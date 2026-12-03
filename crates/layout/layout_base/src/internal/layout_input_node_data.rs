@@ -1,13 +1,11 @@
 #![allow(non_snake_case)]
 
-use foundation::{AtomicString, DynamicTo, EDisplay, LayoutUnit, UnsupportedLayout, Visitor};
+use foundation::{AtomicString, EDisplay, LayoutUnit, UnsupportedLayout, Visitor};
 use layout_style::style::computed_style::ComputedStyle;
 
-use super::form_control_types::FormControlType;
-use super::form_node_metadata::HTMLInputElement;
 use super::layout_box::LayoutBox;
 use super::layout_input_node::LayoutInputNode;
-use super::layout_node_metadata::{Element, ElementType, Node};
+use super::layout_node_metadata::Node;
 use super::layout_object::LayoutObject;
 use super::layout_pass_scope::LayoutPassScope;
 
@@ -178,21 +176,22 @@ impl LayoutInputNode {
     }
     // cpp: layoutng/internal/layout_input_node_data.cc:109-113
     pub fn IsSlider(&self) -> bool {
-        let input = DynamicTo::<HTMLInputElement>(self.box_ref().GetNode());
-        !input.is_null() && unsafe { &*input }.FormControlType() == FormControlType::kInputRange
+        // `input->FormControlType() == FormControlType::kInputRange` on the
+        // real element under the Document lease.
+        self.box_ref()
+            .GetDOMNode()
+            .is_some_and(|input| input.InputType() == Some(dom_node::DOMInputType::kRange))
     }
     // cpp: layoutng/internal/layout_input_node_data.cc:115-121
     pub fn IsSliderThumb(&self) -> bool {
-        let node = self.GetDOMNode();
-        let element = if node.is_null() {
-            std::ptr::null_mut()
-        } else {
-            DynamicTo::<Element>(node)
-        };
+        // `IsA<SliderThumbElement>(element) && element->IsInUserAgentShadowRoot()`:
+        // the range input's UA shadow thumb part, on the real element.
         self.IsBlock()
-            && !element.is_null()
-            && unsafe { &*element }.GetElementType() == ElementType::kSliderThumbElement
-            && unsafe { &*node }.IsInUserAgentShadowRoot()
+            && self.box_ref().GetDOMNode().is_some_and(|element| {
+                element.IsElementNode()
+                    && element.ShadowPseudoId() == Some("-webkit-slider-thumb")
+                    && element.IsInUserAgentShadowRoot()
+            })
     }
     // cpp: layoutng/internal/layout_input_node_data.cc:123
     pub fn IsMathRoot(&self) -> bool {

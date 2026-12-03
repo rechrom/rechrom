@@ -71,8 +71,12 @@ pub(super) fn LayoutObjectInsertedIntoTreeBase(object: &mut LayoutObject) {
     if !parent.is_null() && unsafe { &*parent }.ChildrenInline() {
         unsafe { &mut *parent }.DirtyLinesFromChangedChild(object);
     }
-    let element = DynamicTo::<Element>(object.GetNode());
-    if !element.is_null() && unsafe { &*element }.InputMayBeImplicitAnchor() {
+    // `element->MayBeImplicitAnchor()` on the real element under the
+    // Document lease.
+    if object
+        .GetDOMNode()
+        .is_some_and(|element| element.IsElementNode() && element.MayBeImplicitAnchor())
+    {
         object.MarkMayContainAnchor();
     } else if object.MayContainAnchor() && !parent.is_null() {
         unsafe { &mut *parent }.MarkMayContainAnchor();

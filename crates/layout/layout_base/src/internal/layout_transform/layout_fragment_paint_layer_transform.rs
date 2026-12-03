@@ -10,7 +10,6 @@ use layout_style::style::style_transform::{
 
 use super::super::layout_box::LayoutBox;
 use super::super::layout_box_model_object::LayoutBoxModelObject;
-use super::super::layout_node_metadata::Element;
 use super::super::layout_object::LayoutObject;
 use super::super::paint_layer::DescendantDependentFlagsUpdateFlag;
 use super::super::transform_utils::ComputeReferenceBoxForLayoutBox;
@@ -30,9 +29,13 @@ impl LayoutBoxModelObject {
         } else {
             self.transform_.as_mut().unwrap().MakeIdentity();
         }
-        let element = DynamicTo::<Element>(self.GetNode());
-        if !element.is_null() {
-            if let Some(canvas_transform) = unsafe { &*element }.GetUsedCanvasTransform() {
+        // The element's used canvas transform (drawElementImage layout
+        // subtree), read on the real element under the Document lease.
+        if let Some(element) = self.GetDOMNode().filter(|node| node.IsElementNode()) {
+            if let Some(canvas_transform) = element
+                .GetDocument()
+                .UsedCanvasTransformForLayout(element.Index())
+            {
                 self.transform_
                     .as_mut()
                     .unwrap()
@@ -93,8 +96,13 @@ impl LayoutObject {
     pub fn HasTransform(&self) -> bool {
         self.CheckIsNotDestroyed();
         if self.IsBoxModelObject() {
-            let element = DynamicTo::<Element>(self.GetNode());
-            if !element.is_null() && unsafe { &*element }.GetUsedCanvasTransform().is_some() {
+            if self.GetDOMNode().is_some_and(|element| {
+                element.IsElementNode()
+                    && element
+                        .GetDocument()
+                        .UsedCanvasTransformForLayout(element.Index())
+                        .is_some()
+            }) {
                 return true;
             }
         }

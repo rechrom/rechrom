@@ -407,18 +407,14 @@ impl ScrollAnchor {
             };
             self.saved_block_offset_ = saved;
             unsafe { &mut *self.anchor_object_ }.SetIsScrollAnchorObject();
-            let node = unsafe { &*self.anchor_object_ }.GetNode();
+            let node = unsafe { &*self.anchor_object_ }.DOMNodeHandle();
             browser_tracing::instant(
                 "layout",
                 "ScrollAnchor.Select",
                 &[
                     (
                         "anchor_id",
-                        if node.is_null() {
-                            0.0
-                        } else {
-                            unsafe { &*node }.InputId() as f64
-                        },
+                        node.map_or(0.0, |node| node.Id() as f64),
                     ),
                     ("saved_block_offset", saved as f64),
                 ],
@@ -454,7 +450,7 @@ impl ScrollAnchor {
             return;
         }
         if self.disabling_style_changed_ {
-            let node = unsafe { &*object }.GetNode();
+            let node = unsafe { &*object }.DOMNodeHandle();
             browser_tracing::instant(
                 "layout",
                 "ScrollAnchor.Suppress",
@@ -462,11 +458,7 @@ impl ScrollAnchor {
                     ("delta", delta as f64),
                     (
                         "anchor_id",
-                        if node.is_null() {
-                            0.0
-                        } else {
-                            unsafe { &*node }.InputId() as f64
-                        },
+                        node.map_or(0.0, |node| node.Id() as f64),
                     ),
                 ],
             );
@@ -481,7 +473,7 @@ impl ScrollAnchor {
         };
         let adjusted = area.ClampScrollOffset(&requested);
         area.SetScrollOffsetFromAnchoring(adjusted);
-        let node = unsafe { &*object }.GetNode();
+        let node = unsafe { &*object }.DOMNodeHandle();
         browser_tracing::instant(
             "layout",
             "ScrollAnchor.Adjust",
@@ -489,11 +481,7 @@ impl ScrollAnchor {
                 ("delta", delta as f64),
                 (
                     "anchor_id",
-                    if node.is_null() {
-                        0.0
-                    } else {
-                        unsafe { &*node }.InputId() as f64
-                    },
+                    node.map_or(0.0, |node| node.Id() as f64),
                 ),
             ],
         );

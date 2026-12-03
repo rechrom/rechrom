@@ -219,8 +219,9 @@ impl LayoutBlock {
         if self.IsTextControlInnerEditor() {
             return true;
         }
-        let element = DynamicTo::<Element>(self.GetNode());
-        if !element.is_null() && unsafe { &*element }.InputIsRootEditable() {
+        // `GetNode() && IsRootEditableElement(*GetNode())` on the real node
+        // under the Document lease.
+        if self.GetDOMNode().is_some_and(|node| node.IsRootEditableElement()) {
             return true;
         }
         self.FirstLineStyleRef().HasLineIfEmpty()
@@ -487,8 +488,7 @@ impl LayoutBlock {
         // Source: core/layout/layout_block.cc:501-504.
         self.IsInline()
             && !self.StitchedSize().IsEmpty()
-            && unsafe { self.GetNode().as_ref() }
-                .is_some_and(|node| node.InputEditingFacts().ignores_content)
+            && self.GetDOMNode().is_some_and(|node| node.EditingIgnoresContent())
     }
 
     // This virtual override always returns the block's child-list member.

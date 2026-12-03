@@ -2,7 +2,7 @@
 
 use foundation::{
     gfx, CompositorElementId, CompositorElementIdFromUniqueObjectId, CompositorElementIdNamespace,
-    DynamicTo, EOverflow, EOverscrollBehavior, EScrollbarWidth, EVisibility, LayoutUnit,
+    EOverflow, EOverscrollBehavior, EScrollbarWidth, EVisibility, LayoutUnit,
     MakeGarbageCollected, Member, MinimumValueForLength, OverlayScrollbarClipBehavior,
     PaintInvalidationReason, PhysicalOffset, PhysicalRect, PhysicalSize, ToFlooredPoint,
     ToPixelSnappedRect, ToRoundedPoint, ToRoundedSize, Visitor,
@@ -116,32 +116,47 @@ fn CanHaveOverflowScrollbars(box_: &LayoutBox) -> bool {
     box_.IsLayoutView() || box_.ViewportDefiningElementForLayout() as *mut Node != box_.GetNode()
 }
 
-// Source: core/paint/paint_layer_scrollable_area.cc:1149-1169.
-fn ElementForScrollStart(box_: &LayoutBox) -> *mut Element {
-    let element = DynamicTo::<Element>(box_.GetNode());
-    if !element.is_null() {
-        return element;
+// Source: core/paint/paint_layer_scrollable_area.cc:1149-1169, reading the
+// real node (`GetLayoutBox()->GetNode()`) under the Document lease.
+fn ElementForScrollStart<'a>(box_: &'a LayoutBox) -> Option<dom_node::LiveNode<'a>> {
+    let node = box_.GetDOMNode();
+    if let Some(element) = node.filter(|node| node.IsElementNode()) {
+        return Some(element);
     }
 
-    let node = box_.GetNode();
     let parent = box_.Parent();
-    if node.is_null() && !parent.is_null() && unsafe { &*parent }.IsFieldset() {
-        return DynamicTo::<Element>(unsafe { &*parent }.GetNode());
+    if node.is_none() && !parent.is_null() && unsafe { &*parent }.IsFieldset() {
+        return unsafe { &*parent }
+            .GetDOMNode()
+            .filter(|node| node.IsElementNode());
     }
 
-    if !node.is_null() && unsafe { &*node }.IsDocumentNode() {
+    if node.is_some_and(|node| node.IsDocumentNode()) {
         let root = box_ as *const LayoutBox as *const LayoutObject;
         let mut object = box_.NextInPreOrder(root);
         while !object.is_null() {
             let current = unsafe { &*object };
             if current.IsDocumentElement() {
-                return DynamicTo::<Element>(current.GetNode());
+                return current.GetDOMNode().filter(|node| node.IsElementNode());
             }
             object = current.NextInPreOrder(root);
         }
     }
 
-    std::ptr::null_mut()
+    None
+}
+
+// ComputedStyle::HasCustomScrollbarStyle(const Element* element)
+// (core/style/computed_style.cc) reads `element` only for its null check,
+// so the live element's presence stands in for the pointer.
+fn HasCustomScrollbarStyleFor(
+    style: &ComputedStyle,
+    element: Option<dom_node::LiveNode<'_>>,
+) -> bool {
+    element.is_some()
+        && style.HasCustomScrollbarStyle(
+            std::ptr::NonNull::<layout_style::style::forward::Element>::dangling().as_ptr(),
+        )
 }
 
 // Source: core/paint/paint_layer_scrollable_area.cc:1554-1602.
@@ -165,10 +180,8 @@ fn ScrollbarStyleSource(box_: &LayoutBox) -> *mut LayoutObject {
         let mut document_element = std::ptr::null_mut();
         while !object.is_null() {
             let current = unsafe { &*object };
-            let element = DynamicTo::<Element>(current.GetNode());
-            let has_custom_style = current
-                .StyleRef()
-                .HasCustomScrollbarStyle(element.cast::<layout_style::style::forward::Element>());
+            let element = current.GetDOMNode().filter(|node| node.IsElementNode());
+            let has_custom_style = HasCustomScrollbarStyleFor(current.StyleRef(), element);
             if current.IsBody() && current.IsBox() && has_custom_style {
                 return object;
             }
@@ -180,7 +193,7 @@ fn ScrollbarStyleSource(box_: &LayoutBox) -> *mut LayoutObject {
         if !document_element.is_null() {
             return document_element;
         }
-    } else if box_.GetNode().is_null() && !box_.Parent().is_null() {
+    } else if box_.DOMNodeHandle().is_none() && !box_.Parent().is_null() {
         return box_.Parent();
     }
 
@@ -348,14 +361,12 @@ impl PaintLayerScrollableArea {
         // Source: core/paint/paint_layer_scrollable_area.cc:170-176:
         // `scroll_offset_ = element->SavedLayerScrollOffset();
         // element->SetSavedLayerScrollOffset(ScrollOffset());`, on the real
-        // element's ElementRareData under the Document lease. Until LB-3 the
-        // mirror element also carries the DOM's input scroll offset (reseeded
-        // on every input update), so a non-zero mirror value still wins and
-        // the rare data fills in when the mirror holds none; both are
-        // cleared.
-        let saved = box_
-            .GetDOMNode()
-            .filter(|node| node.IsElementNode())
+        // element's ElementRareData under the Document lease. When the rare
+        // data holds no saved offset, the Document's own scroll offset record
+        // for the element (PersistentDocument::ScrollOffsetFor, the offset
+        // script and restoration set before the box existed) seeds it.
+        let element = box_.GetDOMNode().filter(|node| node.IsElementNode());
+        let saved = element
             .and_then(|node| node.GetElementRareData())
             .map(|data| {
                 let offset = data.SavedLayerScrollOffset();
@@ -363,15 +374,15 @@ impl PaintLayerScrollableArea {
                 offset
             })
             .filter(|offset| *offset != ScrollOffset::default());
-        let element = DynamicTo::<Element>(box_.GetNode());
-        if !element.is_null() {
-            area.scroll_offset_ = unsafe { &*element }.SavedLayerScrollOffset();
-            unsafe { &mut *element }.SetSavedLayerScrollOffset(ScrollOffset::default());
+        if let Some(element) = element {
+            let offset = element.GetDocument().ScrollOffsetFor(element.Index());
+            let valid = |value: f64| value.is_finite() && value.abs() <= f32::MAX as f64;
+            if valid(offset.x) && valid(offset.y) {
+                area.scroll_offset_ = ScrollOffset::new(offset.x as f32, offset.y as f32);
+            }
         }
         if let Some(saved) = saved {
-            if area.scroll_offset_ == ScrollOffset::default() {
-                area.scroll_offset_ = saved;
-            }
+            area.scroll_offset_ = saved;
         }
         area
     }
@@ -491,18 +502,11 @@ impl PaintLayerScrollableArea {
     }
 
     pub fn ClearScrollAnchorForExplicitScroll(&mut self) {
-        let node = unsafe { &*self.GetLayoutBox() }.GetNode();
+        let node = unsafe { &*self.GetLayoutBox() }.DOMNodeHandle();
         browser_tracing::instant(
             "layout",
             "ScrollAnchor.ClearExplicit",
-            &[(
-                "scroll_node",
-                if node.is_null() {
-                    0.0
-                } else {
-                    unsafe { &*node }.InputId() as f64
-                },
-            )],
+            &[("scroll_node", node.map_or(0.0, |node| node.Id() as f64))],
         );
         self.scroll_anchor_.Clear();
     }
@@ -566,25 +570,6 @@ impl PaintLayerScrollableArea {
                 && node
                     .OwnerShadowHost()
                     .is_some_and(|host| host.IsHTMLElement("input"))
-            {
-                return true;
-            }
-        } else if let Some(node) = unsafe { box_.GetNode().as_ref() } {
-            if node.IsElementNode() {
-                let element = unsafe { &*(node as *const Node as *const Element) };
-                if element.GetElementType()
-                    == super::super::layout_node_metadata::ElementType::kHTMLSelectElement
-                {
-                    return true;
-                }
-            }
-            // Source: core/html/forms/text_control_element.cc:1271-1279.
-            // Chromium metadata preserves the actual UA shadow host allocation.
-            let host = node.OwnerShadowHost();
-            if !host.is_null()
-                && node.IsInUserAgentShadowRoot()
-                && unsafe { &*host }.GetElementType()
-                    == super::super::layout_node_metadata::ElementType::kHTMLInputElement
             {
                 return true;
             }
@@ -1252,11 +1237,11 @@ impl PaintLayerScrollableArea {
         position_to_size: &gfx::Transform,
     ) -> Option<NativeResizePlan> {
         let box_ = unsafe { self.GetLayoutBox().as_ref() }?;
-        let node = unsafe { box_.GetNode().as_ref() }?;
+        let node = box_.DOMNodeHandle()?;
         if !self.InResizeMode() || !box_.CanResize() {
             return None;
         }
-        assert!(node.IsElementNode());
+        assert!(box_.GetDOMNode().map_or(true, |node| node.IsElementNode()));
         let zoom = box_.StyleRef().EffectiveZoom();
         let mut current = box_.StitchedSize();
         current.ScaleFloat(1.0 / zoom);
@@ -1285,7 +1270,7 @@ impl PaintLayerScrollableArea {
                 border_padding.VerticalSum()
             };
         Some(NativeResizePlan {
-            node_id: node.InputId(),
+            node_id: node.Id(),
             width_px: (resize != foundation::EResize::kVertical
                 && difference.width != LayoutUnit::default())
             .then(|| {
@@ -1475,9 +1460,7 @@ impl PaintLayerScrollableArea {
         let style_source = ScrollbarStyleSource(box_);
         let element = ElementForScrollStart(box_);
         let needs_custom = unsafe { &*style_source }.IsBox()
-            && unsafe { &*style_source }
-                .StyleRef()
-                .HasCustomScrollbarStyle(element.cast::<layout_style::style::forward::Element>());
+            && HasCustomScrollbarStyleFor(unsafe { &*style_source }.StyleRef(), element);
 
         for scrollbar in [self.HorizontalScrollbar(), self.VerticalScrollbar()] {
             if scrollbar.is_null() {
@@ -1572,9 +1555,7 @@ impl PaintLayerScrollableArea {
         let box_ = unsafe { &*self.GetLayoutBox() };
         let style_source = ScrollbarStyleSource(box_);
         let element = ElementForScrollStart(box_);
-        if unsafe { &*style_source }
-            .StyleRef()
-            .HasCustomScrollbarStyle(element.cast::<layout_style::style::forward::Element>())
+        if HasCustomScrollbarStyleFor(unsafe { &*style_source }.StyleRef(), element)
         {
             let owner = if orientation == ScrollbarOrientation::kHorizontalScrollbar {
                 &self.hypothetical_horizontal_style_owner_
@@ -1692,9 +1673,7 @@ impl PaintLayerScrollableArea {
         let (mut horizontal_mode, mut vertical_mode) = ResolveScrollbarModes(box_);
         let style_source = ScrollbarStyleSource(box_);
         let element = ElementForScrollStart(box_);
-        let has_custom_scrollbar_style = unsafe { &*style_source }
-            .StyleRef()
-            .HasCustomScrollbarStyle(element.cast::<layout_style::style::forward::Element>());
+        let has_custom_scrollbar_style = HasCustomScrollbarStyleFor(unsafe { &*style_source }.StyleRef(), element);
         let will_be_overlay =
             box_.ScrollbarThemeForLayout().uses_overlay_scrollbars && !has_custom_scrollbar_style;
         if will_be_overlay {
@@ -1789,9 +1768,7 @@ impl PaintLayerScrollableArea {
             }
             let style_source = ScrollbarStyleSource(box_);
             let element = ElementForScrollStart(box_);
-            if unsafe { &*style_source }
-                .StyleRef()
-                .HasCustomScrollbarStyle(element.cast::<layout_style::style::forward::Element>())
+            if HasCustomScrollbarStyleFor(unsafe { &*style_source }.StyleRef(), element)
             {
                 return false;
             }
@@ -2227,12 +2204,11 @@ impl PaintLayerScrollableArea {
         let size = if box_.IsLayoutView() {
             box_.ViewportGeometryForLayout().root_scroller_visible_size
         } else {
-            let element = DynamicTo::<Element>(box_.GetNode());
-            if element.is_null() {
-                None
-            } else {
-                unsafe { &*element }.InputRootScrollerVisibleSize()
-            }
+            // Only the document's root scroller (the LayoutView) has a
+            // root-scroller visible size: Rechrom never designates an element
+            // as the global root scroller (RootScrollerController), so no
+            // element carries one.
+            None
         };
         size.map(|size| gfx::Size::new(size.width, size.height))
     }
@@ -2513,10 +2489,10 @@ impl PaintLayerScrollableArea {
         };
         let box_ = unsafe { &*self.GetLayoutBox() };
         let style_source = ScrollbarStyleSource(box_);
-        let element = DynamicTo::<Element>(unsafe { &*style_source }.GetNode());
-        let is_custom = unsafe { &*style_source }
-            .StyleRef()
-            .HasCustomScrollbarStyle(element.cast::<layout_style::style::forward::Element>());
+        let element = unsafe { &*style_source }
+            .GetDOMNode()
+            .filter(|node| node.IsElementNode());
+        let is_custom = HasCustomScrollbarStyleFor(unsafe { &*style_source }.StyleRef(), element);
         let is_overlay = box_.ScrollbarThemeForLayout().uses_overlay_scrollbars && !is_custom;
         let css_scrollbar_width = unsafe { &*style_source }.StyleRef().UsedScrollbarWidth();
         let thickness =
@@ -2623,9 +2599,7 @@ impl PaintLayerScrollableArea {
         self.scroll_anchor_.Dispose();
         // Source: core/paint/paint_layer_scrollable_area.cc:218-220:
         // `element->SetSavedLayerScrollOffset(scroll_offset_)` on the real
-        // element's ElementRareData under the Document lease, and on the
-        // mirror element until LB-3 (a Dispose outside a lease reaches only
-        // the mirror).
+        // element's ElementRareData under the Document lease.
         if let Some(node) = unsafe { &*self.GetLayoutBox() }
             .GetDOMNode()
             .filter(|node| node.IsElementNode())
@@ -2634,10 +2608,6 @@ impl PaintLayerScrollableArea {
                 node.EnsureElementRareData()
                     .SetSavedLayerScrollOffset(self.scroll_offset_);
             }
-        }
-        let element = DynamicTo::<Element>(unsafe { &*self.GetLayoutBox() }.GetNode());
-        if !element.is_null() {
-            unsafe { &mut *element }.SetSavedLayerScrollOffset(self.scroll_offset_);
         }
         // Source: core/paint/paint_layer_scrollable_area.cc:3026-3030.
         self.has_horizontal_scrollbar_ = false;

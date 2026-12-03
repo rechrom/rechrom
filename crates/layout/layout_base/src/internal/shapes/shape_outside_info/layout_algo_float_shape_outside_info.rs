@@ -208,14 +208,12 @@ impl ShapeOutsideInfo {
         if !layout_box.IsFloating() || layout_box.StyleRef().ShapeOutside().is_null() {
             return false;
         }
-        let node = layout_box.GetNode();
-        if node.is_null() {
-            return false;
-        }
-        !unsafe { &*node }
-            .ComputedStyleRef()
-            .ShapeOutside()
-            .is_null()
+        // The real node's ComputedStyle (Node::GetComputedStyle), the owner
+        // the LayoutBox shares, under the Document lease.
+        layout_box
+            .GetDOMNode()
+            .and_then(|node| node.GetComputedStyle())
+            .is_some_and(|style| !style.ShapeOutside().is_null())
     }
 
     // cpp: layoutng/internal/layout_box_geometry.cc:845-849

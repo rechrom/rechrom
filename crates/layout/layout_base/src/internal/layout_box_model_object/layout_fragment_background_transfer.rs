@@ -1,10 +1,9 @@
-//! Root-canvas background transfer policy and retained metadata traversal.
+//! Root-canvas background transfer policy.
 
 use layout_style::style::computed_style::ComputedStyle;
 
 use super::super::layout_box_model_object::LayoutBoxModelObject;
-use super::super::layout_input::DocumentRole;
-use super::super::layout_node_metadata::{ContainerNode, Element, Node};
+use super::super::layout_object::LayoutObjectFromNode;
 
 // Source: third_party/blink/renderer/core/layout/layout_box_model_object.cc:1123-1151.
 #[inline(never)]
@@ -19,63 +18,28 @@ pub(super) fn LayoutBoxModelObjectBackgroundTransfersToView(
         return false;
     }
 
-    // NodeMetadataRelations validates a single document element and a
-    // single primary body role. Walk the retained metadata tree rather than
-    // reaching back into DOM ownership.
-    unsafe fn FindDocumentElement(node: *mut Node) -> *mut Node {
-        if node.is_null() {
-            return std::ptr::null_mut();
-        }
-        let node_ref = unsafe { &*node };
-        if matches!(
-            node_ref.InputDocumentRole(),
-            DocumentRole::kDocumentElement | DocumentRole::kDocumentElementAndBody
-        ) {
-            return node;
-        }
-        if !node_ref.IsContainerNode() {
-            return std::ptr::null_mut();
-        }
-        let mut child = unsafe { &*node.cast::<ContainerNode>() }.firstChild();
-        while !child.is_null() {
-            let found = unsafe { FindDocumentElement(child) };
-            if !found.is_null() {
-                return found;
-            }
-            child = unsafe { &*child }.nextSibling();
-        }
-        std::ptr::null_mut()
-    }
-
-    let mut root = this.GetNode();
-    if root.is_null() {
+    // `DynamicTo<HTMLHtmlElement>(GetDocument().documentElement())`, read on
+    // the real Document under the lease.
+    let Some(body) = this.GetDOMNode() else {
         return false;
-    }
-    loop {
-        let parent = unsafe { &*root }.parentNode();
-        if parent.is_null() {
-            break;
-        }
-        root = unsafe { &mut (*parent).node };
-    }
-    let document_element = unsafe { FindDocumentElement(root) };
-    // IsA<HTMLHtmlElement>(document_element), carried by the element input.
-    if document_element.is_null()
-        || !unsafe { &*document_element }.IsElementNode()
-        || !unsafe { &*document_element.cast::<Element>() }
-            .InputElementData()
-            .as_ref()
-            .is_some_and(|data| data.html_html)
-    {
+    };
+    let document = body.GetDocument();
+    let Some(document_element) = document
+        .DocumentElement()
+        .map(|index| document.LiveNodeAt(index))
+        .filter(|element| element.IsHTMLHtmlElement())
+    else {
         return false;
-    }
+    };
 
-    let document_object = unsafe { &*document_element }.GetLayoutObject();
+    // `document_element->GetLayoutObject()` and, when no style was passed,
+    // its `Style()`.
+    let document_object = LayoutObjectFromNode(document_element);
     if document_object.is_null() {
         return false;
     }
     let document_style = if document_style.is_null() {
-        unsafe { &*document_element }.GetComputedStyle()
+        unsafe { &*document_object }.StylePtr()
     } else {
         document_style
     };

@@ -5,7 +5,6 @@ use foundation::{DynamicTo, EPosition, To};
 use super::super::layout_block::LayoutBlock;
 use super::super::layout_block_flow::LayoutBlockFlow;
 use super::super::layout_box::LayoutBox;
-use super::super::layout_input::NodeKind;
 use super::super::layout_node_metadata::Element;
 use super::super::layout_object::{AncestorSkipInfo, LayoutObject};
 
@@ -113,8 +112,11 @@ impl LayoutObject {
         if parent.is_null() {
             return false;
         }
-        let node = unsafe { &*parent }.GetNode();
-        if node.is_null() || unsafe { &*node }.InputKind() != NodeKind::kFieldset {
+        // `IsA<HTMLFieldSetElement>(parent->GetNode())` on the real node.
+        if !unsafe { &*parent }
+            .GetDOMNode()
+            .is_some_and(|node| node.IsHTMLFieldSetElement())
+        {
             return false;
         }
         let mut child = unsafe { &*parent }.FirstChild();

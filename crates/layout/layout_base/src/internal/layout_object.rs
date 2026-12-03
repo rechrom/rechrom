@@ -45,12 +45,9 @@ use super::hit_test_phase::HitTestPhase;
 use super::layout_block::LayoutBlock;
 use super::layout_box::LayoutBox;
 use super::layout_box_model_object::{LayoutBoxModelObject, PaintLayer};
-use super::layout_input::{CompatibilityMode, DocumentRole, ViewportGeometry};
+use super::layout_input::{CompatibilityMode, ViewportGeometry};
 use super::layout_input_types::ControlThemeMetrics;
-use super::layout_node_metadata::{
-    ContentLockBlocksChildLayout, ContentLockBlocksChildPaint, ContentLockBlocksChildPrePaint,
-    Element, Node,
-};
+use super::layout_node_metadata::{Element, Node};
 use super::layout_object_child_list::LayoutObjectChildList;
 use super::layout_object_factory_set::LayoutObjectFactorySet;
 use super::layout_pass_scope::LayoutObjectFactoryScope;
@@ -1598,8 +1595,23 @@ impl LayoutObject {
         unsafe { &*parent }.InputOwnerForLayout()
     }
 
+    /// HTMLCanvasElement::layoutSubtree() (core/html/canvas/
+    /// html_canvas_element.h: `FastHasAttribute(kLayoutsubtreeAttr)`) on the
+    /// real node that owns this object's layout input: the object's own node,
+    /// or for an anonymous object the nearest ancestor's.
     pub fn InputCanvasLayoutSubtree(&self) -> bool {
-        self.InputOwnerForLayout().InputCanvasLayoutSubtree()
+        self.CheckIsNotDestroyed();
+        let mut object: *const LayoutObject = self;
+        while let Some(current) = unsafe { object.as_ref() } {
+            if let Some(node) = current
+                .node_
+                .and_then(crate::layout_engine::document_lease::LeasedNode)
+            {
+                return node.IsHTMLElement("canvas") && node.FastHasAttribute("layoutsubtree");
+            }
+            object = current.Parent();
+        }
+        false
     }
 
     // cpp: layoutng/internal/layout_node_data.cc:78-83
@@ -1706,39 +1718,22 @@ impl LayoutObject {
     }
 
     // cpp: core/layout/layout_object.h IsDocumentElement:
-    // `GetDocument().documentElement() == node_`. Under the Document lease
-    // it reads the real node; otherwise the mirror's document role
-    // (layoutng/internal/layout_node_data.cc:149-153) until LB-3.
+    // `GetDocument().documentElement() == node_`, read on the real node
+    // under the Document lease.
     pub fn IsDocumentElement(&self) -> bool {
         self.CheckIsNotDestroyed();
-        if let Some(node) = self
-            .node_
+        self.node_
             .and_then(crate::layout_engine::document_lease::LeasedNode)
-        {
-            return node.IsDocumentElement();
-        }
-        let node = self.node_metadata_.Get();
-        !node.is_null()
-            && matches!(
-                unsafe { &*node }.InputDocumentRole(),
-                DocumentRole::kDocumentElement | DocumentRole::kDocumentElementAndBody
-            )
+            .is_some_and(|node| node.IsDocumentElement())
     }
 
     // cpp: core/layout/layout_object.h IsBody:
-    // `IsA<HTMLBodyElement>(GetNode())`; mirror fallback outside the lease
-    // (layoutng/internal/layout_node_data.cc:155-159).
+    // `IsA<HTMLBodyElement>(GetNode())`, read on the real node under the
+    // Document lease.
     pub fn IsBody(&self) -> bool {
         self.CheckIsNotDestroyed();
-        if let Some(node) = self.GetDOMNode() {
-            return node.IsHTMLBodyElement();
-        }
-        let node = self.GetNode();
-        !node.is_null()
-            && matches!(
-                unsafe { &*node }.InputDocumentRole(),
-                DocumentRole::kBody | DocumentRole::kDocumentElementAndBody
-            )
+        self.GetDOMNode()
+            .is_some_and(|node| node.IsHTMLBodyElement())
     }
 
     // cpp: layoutng/internal/layout_node_data.cc:166-175
@@ -3781,11 +3776,11 @@ impl LayoutObject {
         self.IsOutOfFlowPositioned() && self.StyleRef().GetPosition() == EPosition::kAbsolute
     }
 
-    // cpp: layoutng/internal/layout_object.h:1051-1051
+    // cpp: core/layout/layout_object.h IsHR: `IsA<HTMLHRElement>(GetNode())`.
     pub fn IsHR(&self) -> bool {
         self.CheckIsNotDestroyed();
-        let node = self.GetNode();
-        !node.is_null() && unsafe { &*node }.InputIsHTMLHRElement()
+        self.GetDOMNode()
+            .is_some_and(|node| node.IsHTMLElement("hr"))
     }
 
     // cpp: layoutng/internal/layout_object.h:1054-1054

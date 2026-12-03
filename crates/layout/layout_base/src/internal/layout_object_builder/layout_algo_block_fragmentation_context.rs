@@ -10,8 +10,12 @@ use super::*;
 #[inline(never)]
 pub(super) fn fragmentation_context(mut ancestor: *mut LayoutObject) -> FragmentationType {
     while !ancestor.is_null() {
-        let node = unsafe { &*ancestor }.GetNode();
-        if !node.is_null() && unsafe { &*node }.ComputedStyleRef().ColumnCount() > 1 {
+        // The real node's ComputedStyle (Node::GetComputedStyle), the owner
+        // the LayoutObject shares.
+        let style = unsafe { &*ancestor }
+            .GetDOMNode()
+            .and_then(|node| node.GetComputedStyle());
+        if style.is_some_and(|style| style.ColumnCount() > 1) {
             return FragmentationType::kFragmentColumn;
         }
         ancestor = unsafe { &*ancestor }.Parent();

@@ -14,34 +14,25 @@ impl LayoutObject {
     // (layoutng/internal/layout_node_data.cc:51-55) until LB-3.
     pub fn ChildLayoutBlockedByDisplayLock(&self) -> bool {
         self.CheckIsNotDestroyed();
-        if let Some(node) = self.GetDOMNode() {
-            return node
-                .DisplayLockContentState()
-                .is_some_and(|state| !state.should_layout_children);
-        }
-        ContentLockBlocksChildLayout(self.GetNode())
+        self.GetDOMNode()
+            .and_then(|node| node.DisplayLockContentState())
+            .is_some_and(|state| !state.should_layout_children)
     }
 
     // cpp: layoutng/internal/layout_object.h:3168-3168
     pub fn ChildPrePaintBlockedByDisplayLock(&self) -> bool {
         self.CheckIsNotDestroyed();
-        if let Some(node) = self.GetDOMNode() {
-            return node
-                .DisplayLockContentState()
-                .is_some_and(|state| !state.should_prepaint_children);
-        }
-        ContentLockBlocksChildPrePaint(self.GetNode())
+        self.GetDOMNode()
+            .and_then(|node| node.DisplayLockContentState())
+            .is_some_and(|state| !state.should_prepaint_children)
     }
 
     // cpp: layoutng/internal/layout_object.h:3170-3170
     pub fn ChildPaintBlockedByDisplayLock(&self) -> bool {
         self.CheckIsNotDestroyed();
-        if let Some(node) = self.GetDOMNode() {
-            return node
-                .DisplayLockContentState()
-                .is_some_and(|state| !state.should_paint_children);
-        }
-        ContentLockBlocksChildPaint(self.GetNode())
+        self.GetDOMNode()
+            .and_then(|node| node.DisplayLockContentState())
+            .is_some_and(|state| !state.should_paint_children)
     }
 
     // cpp: third_party/blink/renderer/core/display_lock/display_lock_utilities.cc:781-792

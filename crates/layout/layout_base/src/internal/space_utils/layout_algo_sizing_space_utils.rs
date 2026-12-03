@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
 use foundation::{
-    DynamicTo, EBoxSizing, IsParallelWritingMode, LayoutUnit, RuntimeEnabledFeatures,
+    EBoxSizing, IsParallelWritingMode, LayoutUnit, RuntimeEnabledFeatures,
 };
 use crate::box_fragment_builder::BoxFragmentBuilder;
 use layout_geometry::geometry::bfc_offset::BfcOffset;
@@ -9,9 +9,7 @@ use layout_style::style::computed_style::ComputedStyle;
 
 use super::super::block_node::BlockNode;
 use super::super::constraint_space_builder::ConstraintSpaceBuilder;
-use super::super::form_node_metadata::HTMLElement;
 use super::super::layout_input_node::LayoutInputNode;
-use super::super::layout_node_metadata::ElementType;
 
 // cpp: layoutng/internal/space_utils.h:19-21
 // cpp: layoutng/internal/space_utils.cc:19-27
@@ -105,22 +103,20 @@ pub fn ShouldBlockContainerChildStretchAutoInlineSize(child: &BlockNode) -> bool
         return false;
     }
 
-    let element = DynamicTo::<HTMLElement>(child.GetDOMNode());
-    if !element.is_null() {
-        // The base Element stores the concrete virtual identity, whereas
-        // HTMLElement::GetElementType identifies only the base type.
-        let element = unsafe { &*element };
-        if matches!(
-            element.element.GetElementType(),
-            ElementType::kHTMLButtonElement
-                | ElementType::kHTMLInputElement
-                | ElementType::kHTMLSelectElement
-                | ElementType::kHTMLTextAreaElement
-        ) {
+    // `DynamicTo<HTMLElement>(child.GetDOMNode())` that is a button, input,
+    // select or textarea, read on the real element under the Document lease.
+    let element = unsafe { &*child.GetLayoutBox() }
+        .GetDOMNode()
+        .filter(|node| node.IsAnyHTMLElement());
+    if let Some(element) = element {
+        if ["button", "input", "select", "textarea"]
+            .iter()
+            .any(|name| element.IsHTMLElement(name))
+        {
             if !RuntimeEnabledFeatures::BaseAppearanceInlineSizingEnabled() {
                 return false;
             }
-            if !element.element.InputSupportsBaseAppearance() {
+            if !element.SupportsBaseAppearance(child.Style().EffectiveAppearance()) {
                 return false;
             }
         }

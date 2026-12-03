@@ -9,7 +9,6 @@ use crate::internal::layout_box::LayoutBox;
 use crate::internal::layout_box_model_object::LayoutBoxModelObject;
 use crate::internal::layout_inline::LayoutInline;
 use crate::internal::layout_invalidation_reason;
-use crate::internal::layout_node_metadata::Element;
 use crate::internal::layout_object::{LayoutObject, StyleChangeContext};
 use layout_style::style::anonymous_style::CreateAnonymousStyleBuilderWithDisplay;
 use layout_style::style::computed_style::ComputedStyle;
@@ -66,12 +65,12 @@ pub fn LayoutInlineComputeInitialShouldCreateBoxFragmentWithStyle(
     {
         return true;
     }
-    let element = DynamicTo::<Element>(this.GetNode());
-    !element.is_null()
-        && (unsafe { &*element }.InputMayBeImplicitAnchor()
-            || !unsafe { &*element }
-                .InputTrackedElementSubRects()
-                .is_empty())
+    // `element->MayBeImplicitAnchor()` or tracked sub-rects on the real
+    // element under the Document lease.
+    this.GetDOMNode().is_some_and(|element| {
+        element.IsElementNode()
+            && (element.MayBeImplicitAnchor() || !element.TrackedElementSubRects().is_empty())
+    })
 }
 
 // cpp: layoutng_inline/layout_inline_core.cc:60-71

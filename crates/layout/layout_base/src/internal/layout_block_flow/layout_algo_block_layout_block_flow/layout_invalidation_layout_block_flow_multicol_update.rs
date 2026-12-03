@@ -10,11 +10,13 @@ pub(super) fn LayoutBlockFlowUpdateForMulticol(block: &mut LayoutBlockFlow) {
         should_be_multicol = false;
     }
     if should_be_multicol {
-        let element = DynamicTo::<Element>(block.GetNode());
-        if !element.is_null()
-            && unsafe { &*element }.IsFormControlElement()
-            && unsafe { &*element }.GetElementType() != ElementType::kHTMLButtonElement
-        {
+        // `element->IsFormControlElement() && !IsA<HTMLButtonElement>(element)`
+        // on the real element under the Document lease.
+        if block.GetDOMNode().is_some_and(|element| {
+            element.IsElementNode()
+                && element.IsFormControlElement()
+                && !element.IsHTMLElement("button")
+        }) {
             should_be_multicol = false;
         }
     }

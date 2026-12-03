@@ -13,7 +13,7 @@ use crate::inline_cursor::InlineCursor;
 use crate::inline_items_data::InlineItemsData;
 use crate::internal::inline_item_span::InlineItemSpan;
 use crate::internal::layout_invalidation_reason;
-use crate::internal::layout_node_metadata::{Node, Text};
+use crate::internal::layout_node_metadata::Node;
 use crate::internal::layout_object::{LayoutObject, StyleChangeContext};
 use crate::internal::layout_text::LayoutText;
 use crate::internal::layout_text_combine::LayoutTextCombine;
@@ -215,11 +215,12 @@ pub fn LayoutTextOriginalText(this: &LayoutText) -> String {
     if let Some(fragment) = unsafe { fragment.as_ref() } {
         return fragment.OriginalText();
     }
-    let text_node = DynamicTo::<Text>(this.GetNode());
-    if text_node.is_null() {
-        String::default()
-    } else {
-        unsafe { &*text_node }.data().clone()
+    // `auto* text_node = DynamicTo<Text>(GetNode());
+    // return text_node ? text_node->data() : String();` on the real node
+    // under the Document lease.
+    match this.GetDOMNode().filter(|node| node.IsTextNode()) {
+        Some(text_node) => String::from_utf16(text_node.DataUTF16()),
+        None => String::default(),
     }
 }
 

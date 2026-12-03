@@ -45,7 +45,6 @@ use super::constraint_space::LayoutResultCacheSlot;
 use super::disable_layout_side_effects_scope::DisableLayoutSideEffectsScope;
 use super::early_break::EarlyBreak;
 use super::editing::forward::PositionWithAffinity;
-use super::form_node_metadata::{HTMLFieldSetElement, HTMLImageElement};
 use super::fragmentation_utils::{BoxFragmentIndex, FragmentIndex};
 use super::gap::gap_geometry::GapGeometry;
 use super::grid_layout_data::GridLayoutData;
@@ -1289,18 +1288,11 @@ impl LayoutBox {
         // core/layout/layout_box.cc IsSemiReplaced over the real node:
         // IsA<HTMLImageElement>(element) || (IsFormControlElement() &&
         // !IsA<HTMLFieldSetElement>(element)).
-        if let Some(node) = self.GetDOMNode() {
-            return node.IsElementNode()
+        self.GetDOMNode().is_some_and(|node| {
+            node.IsElementNode()
                 && (node.IsHTMLImageElement()
-                    || (node.IsFormControlElement() && !node.IsHTMLFieldSetElement()));
-        }
-        let element = DynamicTo::<Element>(self.GetNode());
-        if !element.is_null() {
-            return !DynamicTo::<HTMLImageElement>(self.GetNode()).is_null()
-                || (unsafe { &*element }.IsFormControlElement()
-                    && DynamicTo::<HTMLFieldSetElement>(self.GetNode()).is_null());
-        }
-        false
+                    || (node.IsFormControlElement() && !node.IsHTMLFieldSetElement()))
+        })
     }
 
     // cpp: layoutng/internal/layout_box_geometry.cc:509-524

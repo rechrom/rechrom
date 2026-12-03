@@ -444,6 +444,12 @@ impl PersistentDocument {
             || !(self.SelectUsesMenuList(select) && self.SelectIsMultiple(select))
     }
 
+    /// Element::MayBeImplicitAnchor (element_rare_data_vector.h).
+    pub fn MayBeImplicitAnchor(&self, element: usize) -> bool {
+        self.popup_lifecycle_state
+            .may_be_implicit_anchors
+            .contains(&self.arena[element].id)
+    }
     pub fn SelectSetMayBeImplicitAnchor(&mut self, select: usize) {
         assert!(matches!(self.arena[select].class, C::HTMLSelectElement(_)));
         self.popup_lifecycle_state

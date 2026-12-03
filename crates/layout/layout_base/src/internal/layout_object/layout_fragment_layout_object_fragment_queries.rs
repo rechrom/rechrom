@@ -63,6 +63,43 @@ impl LayoutObject {
         std::ptr::null_mut()
     }
 
+    /// LayoutObject::NodeForHitTest (core/layout/layout_object.cc:4547-4590)
+    /// as the real node handle: the object's own node, or for anonymous
+    /// generated content of a pseudo-element the nearest ancestor's node.
+    /// Readable without a Document lease. Replaces [`Self::NodeForHitTest`]
+    /// when LB-3 removes the mirror.
+    pub fn DOMNodeForHitTest(&self) -> Option<dom_node::Node> {
+        self.CheckIsNotDestroyed();
+        if let Some(node) = self.DOMNodeHandle() {
+            return Some(node);
+        }
+        let mut parent = self.Parent();
+        let parent_object = unsafe { parent.as_ref() }?;
+        if !matches!(
+            parent_object.StyleRef().StyleType(),
+            PseudoId::kPseudoIdAfter
+                | PseudoId::kPseudoIdBefore
+                | PseudoId::kPseudoIdFirstLetter
+                | PseudoId::kPseudoIdInterestButton
+                | PseudoId::kPseudoIdMarker
+                | PseudoId::kPseudoIdScrollButton
+                | PseudoId::kPseudoIdScrollButtonBlockStart
+                | PseudoId::kPseudoIdScrollButtonInlineStart
+                | PseudoId::kPseudoIdScrollButtonInlineEnd
+                | PseudoId::kPseudoIdScrollButtonBlockEnd
+                | PseudoId::kPseudoIdScrollMarker
+        ) {
+            return None;
+        }
+        while let Some(object) = unsafe { parent.as_ref() } {
+            if let Some(node) = object.DOMNodeHandle() {
+                return Some(node);
+            }
+            parent = object.Parent();
+        }
+        None
+    }
+
     pub fn UpdateHitTestResult(&self, result: &mut HitTestResult, offset: &PhysicalOffset) {
         unsafe { LayoutObjectUpdateHitTestResultProvider(self, result, offset) }
     }

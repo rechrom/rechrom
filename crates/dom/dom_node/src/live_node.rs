@@ -305,3 +305,126 @@ impl<'a> LiveNode<'a> {
         self.Data().RegionCaptureCropId()
     }
 }
+
+// LB-2 S2: editing reads for core/layout (core/editing/editing_utilities.cc).
+impl<'a> LiveNode<'a> {
+    /// EditingIgnoresContent(node) (editing_utilities.cc:1887-1908).
+    pub fn EditingIgnoresContent(self) -> bool {
+        self.document.EditingIgnoresContent(self.index)
+    }
+    /// IsEditable(node) (editing_utilities.cc:224-287).
+    pub fn IsEditable(self) -> bool {
+        self.document.IsEditableForEditing(self.index)
+    }
+    /// IsRootEditableElement(node) (editing_utilities.cc): an editable
+    /// element whose parent is absent, not an editable element, or which is
+    /// the document's body.
+    pub fn IsRootEditableElement(self) -> bool {
+        self.IsElementNode()
+            && self.IsEditable()
+            && (self.IsDocumentBody()
+                || self
+                    .parentNode()
+                    .is_none_or(|parent| !parent.IsElementNode() || !parent.IsEditable()))
+    }
+}
+
+// LB-2 S2: anchor and region facts for core/layout (core/dom/element.h).
+impl<'a> LiveNode<'a> {
+    /// Element::MayBeImplicitAnchor (element_rare_data_vector.h): the
+    /// element was named as some popover's implicit anchor.
+    pub fn MayBeImplicitAnchor(self) -> bool {
+        self.document.MayBeImplicitAnchor(self.index)
+    }
+    /// Element::GetTrackedElementSubRects (element_rare_data_vector.h).
+    pub fn TrackedElementSubRects(
+        self,
+    ) -> &'a [paint_input_types::layout_input::TrackedElementSubRect] {
+        self.Data().TrackedElementSubRects()
+    }
+}
+
+// LB-2 S2: UA shadow and form-control reads for core/layout (core/dom,
+// core/html/forms).
+impl<'a> LiveNode<'a> {
+    /// IsTextControl (text_control_element.h): an HTMLTextAreaElement or an
+    /// HTMLInputElement whose type is a text field.
+    pub fn IsTextControl(self) -> bool {
+        self.IsHTMLElement("textarea")
+            || self
+                .InputType()
+                .is_some_and(DOMInputType::IsTextFieldInputType)
+    }
+    /// Element::ShadowPseudoId (element.h): the UA shadow part name
+    /// (`-webkit-slider-thumb`, `-webkit-input-placeholder`, ...).
+    pub fn ShadowPseudoId(self) -> Option<&'a str> {
+        self.document.ShadowPseudoId(self.index)
+    }
+    /// Element::SupportsBaseAppearance (element.h): HTMLSelectElement's
+    /// base-appearance support; the DOM records no other element's opt-in,
+    /// so every other element answers the Element default, false.
+    pub fn SupportsBaseAppearance(self, appearance: foundation::AppearanceValue) -> bool {
+        self.IsHTMLElement("select")
+            && self.document.SelectSupportsBaseAppearance(self.index, appearance)
+    }
+}
+
+// LB-2 S2: replaced-element reads for core/layout (core/dom/element.cc).
+impl<'a> LiveNode<'a> {
+    /// Element::IsReplacedElementRespectingCSSOverflow (element.cc:13896-13910):
+    /// an image not showing fallback content, canvas, video, a frame owner,
+    /// or an outermost SVG root that is not the document element.
+    pub fn IsReplacedElementRespectingCSSOverflow(self) -> bool {
+        if !self.IsElementNode() {
+            return false;
+        }
+        match self.Namespace() {
+            DOMNamespace::kHTML => match self.LocalName() {
+                "img" => !self.document.HTMLImageUsesFallbackContent(self.index),
+                "canvas" | "video" | "frame" | "iframe" | "fencedframe" | "embed" | "object" => {
+                    true
+                }
+                _ => false,
+            },
+            DOMNamespace::kSVG => {
+                self.LocalName() == "svg"
+                    && self.document.CorrespondingSVGElement(self.index).is_none()
+                    && self.parentNode().is_some_and(|parent| {
+                        !parent.IsDocumentNode()
+                            && (parent.Namespace() != DOMNamespace::kSVG
+                                || parent.LocalName() == "foreignObject")
+                    })
+            }
+            _ => false,
+        }
+    }
+}
+
+// LB-2 S2: pseudo-element reads for core/layout (core/dom/pseudo_element.h).
+impl<'a> LiveNode<'a> {
+    /// Element::GetPseudoElement(pseudo_id) (element.cc): the generated
+    /// PseudoElement of that kind this element originates, if any.
+    pub fn GetPseudoElement(
+        self,
+        pseudo_id: layout_style::style::computed_style_constants::PseudoId,
+    ) -> Option<LiveNode<'a>> {
+        self.At(self.document.GeneratedPseudoElement(self.index, pseudo_id))
+    }
+    /// Node::IsPseudoElement.
+    pub fn IsPseudoElement(self) -> bool {
+        self.document.PseudoElementFacts(self.index).is_some()
+    }
+    /// PseudoElement::UltimateOriginatingElement (pseudo_element.cc): the
+    /// first originating element that is not itself a pseudo-element; None
+    /// for a node that is not a pseudo-element.
+    pub fn UltimateOriginatingElement(self) -> Option<LiveNode<'a>> {
+        let mut facts = self.document.PseudoElementFacts(self.index)?;
+        loop {
+            let origin = facts.originating_element;
+            match self.document.PseudoElementFacts(origin) {
+                Some(next) => facts = next,
+                None => return self.At(Some(origin)),
+            }
+        }
+    }
+}

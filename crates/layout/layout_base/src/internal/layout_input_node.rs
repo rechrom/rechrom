@@ -10,10 +10,8 @@ use layout_geometry::geometry::axis::{
 };
 
 use super::block_node::BlockNode;
-use super::form_node_metadata::TextControlElement;
 use super::inline_node::InlineNode;
 use super::layout_box::LayoutBox;
-use super::layout_node_metadata::Element;
 use super::layout_pass_scope::LayoutPassScope;
 use super::layout_view::LayoutView;
 
@@ -145,11 +143,17 @@ impl LayoutInputNode {
 
     // cpp: layoutng/internal/layout_input_node.cc:106-110
     pub fn IsTextControlPlaceholder(&self) -> bool {
-        let element = DynamicTo::<Element>(self.GetDOMNode());
+        // `host->PlaceholderElement() == element` for a TextControlElement
+        // UA shadow host, read on the real element under the Document lease.
         self.IsBlock()
-            && !element.is_null()
-            && unsafe { &*element }.InputIsTextControlPlaceholder()
-            && !DynamicTo::<TextControlElement>(unsafe { &*element }.OwnerShadowHost()).is_null()
+            && unsafe { &*self.GetLayoutBox() }
+                .GetDOMNode()
+                .is_some_and(|element| {
+                    element.IsElementNode()
+                        && element.IsInUserAgentShadowRoot()
+                        && element.ShadowPseudoId() == Some("-webkit-input-placeholder")
+                        && element.OwnerShadowHost().is_some_and(|host| host.IsTextControl())
+                })
     }
 
     // cpp: layoutng/internal/layout_input_node.cc:112-117
@@ -165,12 +169,17 @@ impl LayoutInputNode {
     pub fn ListMarkerBlockNodeIfListItem(&self) -> BlockNode {
         let box_ = unsafe { &*self.GetLayoutBox() };
         if box_.IsLayoutListItem() {
-            let item = DynamicTo::<Element>(box_.GetNode());
-            let marker = if item.is_null() {
-                std::ptr::null_mut()
-            } else {
-                unsafe { &*item }.InputListMarkerLayoutObject()
-            };
+            // LayoutListItem::Marker(): `GetNode()->GetPseudoElement(
+            // kPseudoIdMarker)->GetLayoutObject()` on the real element.
+            let marker = box_
+                .GetDOMNode()
+                .filter(|item| item.IsElementNode())
+                .and_then(|item| {
+                    item.GetPseudoElement(
+                        layout_style::style::computed_style_constants::PseudoId::kPseudoIdMarker,
+                    )
+                })
+                .map_or(std::ptr::null_mut(), super::layout_object::LayoutObjectFromNode);
             return BlockNode::new(DynamicTo::<LayoutBox>(marker));
         }
         BlockNode::new(std::ptr::null_mut())

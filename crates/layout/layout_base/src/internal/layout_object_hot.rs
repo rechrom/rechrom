@@ -4,7 +4,6 @@ use foundation::DynamicTo;
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::computed_style_constants::PseudoId;
 
-use super::layout_input::NodeKind;
 use super::layout_node_metadata::Element;
 use super::layout_object::LayoutObject;
 
@@ -57,16 +56,23 @@ impl LayoutObject {
     // cpp: layoutng/internal/layout_object_hot.cc:184-189
     pub fn IsRenderedLegendCandidate(&self) -> bool {
         self.CheckIsNotDestroyed();
-        let node = self.GetNode();
+        // `IsA<HTMLLegendElement>(GetNode())` on the real node.
         !self.IsOutOfFlowPositioned()
             && !self.StyleRef().IsFloating()
-            && !node.is_null()
-            && unsafe { &*node }.InputKind() == NodeKind::kLegend
+            && self.GetDOMNode().is_some_and(|node| node.IsHTMLElement("legend"))
     }
 
     // cpp: layoutng/internal/layout_object_hot.cc:199-202
     pub fn IsCanvasLayoutSubtreeContainer(&self) -> bool {
-        let element = DynamicTo::<Element>(self.GetNode());
-        !element.is_null() && unsafe { &*element }.GetUsedCanvasTransform().is_some()
+        // The real element's used canvas transform (Element::
+        // GetUsedCanvasTransform, element_rare_data_vector.h) under the
+        // Document lease.
+        self.GetDOMNode().is_some_and(|element| {
+            element.IsElementNode()
+                && element
+                    .GetDocument()
+                    .UsedCanvasTransformForLayout(element.Index())
+                    .is_some()
+        })
     }
 }

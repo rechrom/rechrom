@@ -14,8 +14,11 @@ pub(super) fn LayoutBoxModelObjectLocalCaretRectForEmptyElement(
     owner.CheckIsNotDestroyed();
     let font = unsafe { owner.StyleRef().GetFont().as_ref() };
     let font_data = font.and_then(|font| unsafe { font.PrimaryFont().as_ref() });
-    let node = unsafe { owner.GetNode().as_ref() };
-    if node.is_none_or(|node| !node.InputEditingFacts().is_editable) || font_data.is_none() {
+    // `!IsEditable(*node)` on the real node under the Document lease.
+    let node = owner.GetDOMNode();
+    if node.is_none_or(|node| !node.IsEditable())
+        || font_data.is_none()
+    {
         shape = CaretShape::kBar;
     }
     let style = owner.FirstLineStyleRef();
@@ -83,13 +86,6 @@ impl LayoutObject {
     /// LocalFrameView::BarCaretWidth (cc:5286-5288), with the original host
     /// device scale carried through the document's existing global input owner.
     pub fn BarCaretWidth(&self) -> LayoutUnit {
-        let mut current = Some(self);
-        while let Some(object) = current {
-            if let Some(node) = unsafe { object.NonPseudoNode().as_ref() } {
-                return LayoutUnit::from_f64(node.InputDevicePixelRatio().max(1.0));
-            }
-            current = unsafe { object.Parent().as_ref() };
-        }
-        panic!("caret geometry requires its document viewport input owner")
+        LayoutUnit::from_f64(self.DevicePixelRatioForLayout().max(1.0))
     }
 }

@@ -461,7 +461,9 @@ impl PaintLayerScrollableArea {
             ScrollOffset::new(rounded.x() as f32, rounded.y() as f32)
         };
         NativePageScrollRequest {
-            node_id: unsafe { &*unsafe { &*self.GetLayoutBox() }.GetNode() }.InputId(),
+            node_id: unsafe { &*self.GetLayoutBox() }
+                .DOMNodeHandle()
+                .map_or(0, |node| node.Id()),
             scroll_element_id: self.GetScrollElementId(),
             source_type,
             offset,
@@ -555,7 +557,9 @@ pub struct NativeLayoutSnapPlan {
 impl PaintLayerScrollableArea {
     pub(crate) fn PendingSnapTarget(&self) -> NativePendingSnapTarget {
         NativePendingSnapTarget {
-            node_id: unsafe { &*unsafe { &*self.GetLayoutBox() }.GetNode() }.InputId(),
+            node_id: unsafe { &*self.GetLayoutBox() }
+                .DOMNodeHandle()
+                .map_or(0, |node| node.Id()),
             scroll_element_id: self.GetScrollElementId(),
         }
     }

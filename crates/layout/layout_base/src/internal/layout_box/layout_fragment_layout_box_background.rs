@@ -5,7 +5,7 @@
 use super::super::scroll_types::IncludeScrollbarsInRect;
 use super::*;
 use foundation::{
-    BlendMode, CompositeOperator, DynamicTo, EBorderStyle, EObjectFit, EVisibility,
+    BlendMode, CompositeOperator, EBorderStyle, EObjectFit, EVisibility,
     RuntimeEnabledFeatures,
 };
 use layout_geometry::geometry::physical_rect::PhysicalRectExt;
@@ -281,16 +281,19 @@ fn LayoutImageForegroundIsKnownToBeOpaqueInRect(
     if box_.ChildPaintBlockedByDisplayLock() {
         return false;
     }
-    let element = DynamicTo::<Element>(box_.GetNode());
-    if element.is_null() {
-        return false;
-    }
-    let Some(data) = unsafe { &*element }.InputElementData().as_ref() else {
+    // `image_resource_->HasImage()` and the loaded CachedImage, read from the
+    // real element's ImageLoader content under the Document lease.
+    let Some(element) = box_.GetDOMNode().filter(|node| node.IsElementNode()) else {
         return false;
     };
-    if !data.image_resource_is_loaded {
+    let Some(image) = element
+        .GetDocument()
+        .ImageLoaderLayoutUpdate(element.Index())
+        .and_then(|update| update.content)
+        .and_then(|content| content.Metadata())
+    else {
         return false;
-    }
+    };
     if !box_.PhysicalContentBoxRect().ContainsRect(local_rect) {
         return false;
     }
@@ -321,10 +324,10 @@ fn LayoutImageForegroundIsKnownToBeOpaqueInRect(
         browser_tracing::instant(
             "devtools.timeline",
             "PaintImage",
-            &[("node_id", unsafe { &*element }.InputId() as f64)],
+            &[("node_id", element.Id() as f64)],
         );
     }
-    data.image_resource_known_to_be_opaque
+    image.known_to_be_opaque
 }
 
 // Source: core/layout/layout_box.cc:2088-2137.

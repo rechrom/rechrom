@@ -108,13 +108,17 @@ pub fn LayoutBoxGetScrollMarkerGroup(box_: &mut LayoutBox) -> *mut LayoutBlock {
     {
         return std::ptr::null_mut();
     }
-    let element = DynamicTo::<Element>(box_.GetNode());
-    if element.is_null() {
+    // `element->GetPseudoElement(kPseudoIdScrollMarkerGroupBefore)`, else the
+    // After group, on the real element under the Document lease.
+    let Some(element) = box_.GetDOMNode().filter(|node| node.IsElementNode()) else {
         return std::ptr::null_mut();
-    }
-    let group = unsafe { &(*element).container.node }.GeneratedScrollMarkerGroup();
-    if group.is_null() {
+    };
+    use layout_style::style::computed_style_constants::PseudoId;
+    let Some(group) = element
+        .GetPseudoElement(PseudoId::kPseudoIdScrollMarkerGroupBefore)
+        .or_else(|| element.GetPseudoElement(PseudoId::kPseudoIdScrollMarkerGroupAfter))
+    else {
         return std::ptr::null_mut();
-    }
-    DynamicTo::<LayoutBlock>(unsafe { &(*group).container.node }.GetLayoutObject())
+    };
+    DynamicTo::<LayoutBlock>(super::layout_object::LayoutObjectFromNode(group))
 }

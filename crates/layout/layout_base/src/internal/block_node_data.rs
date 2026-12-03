@@ -5,14 +5,17 @@ use layout_geometry::geometry::overflow_clip_axes::OverflowClipAxes;
 
 use super::block_node::BlockNode;
 use super::layout_block::LayoutBlock;
-use super::layout_node_metadata::{Element, ElementType};
 
 impl BlockNode {
     // cpp: layoutng/internal/block_node_data.cc:13-17
     pub fn IsMathMLTableCell(&self) -> bool {
-        let element = DynamicTo::<Element>(self.GetDOMNode());
-        !element.is_null()
-            && unsafe { &*element }.GetElementType() == ElementType::kMathMLTableCellElement
+        // `IsA<MathMLTableCellElement>(GetDOMNode())`: MathML `<mtd>`, on the
+        // real element under the Document lease.
+        unsafe { &*self.GetLayoutBox() }
+            .GetDOMNode()
+            .is_some_and(|element| {
+                element.IsMathMLElement() && element.LocalName() == "mtd"
+            })
     }
 
     // cpp: layoutng/internal/block_node_data.cc:19-25

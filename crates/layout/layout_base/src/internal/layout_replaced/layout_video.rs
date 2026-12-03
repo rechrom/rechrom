@@ -19,17 +19,9 @@ pub fn NaturalDimensions(this: &LayoutVideo) -> PhysicalNaturalSizingInfo {
     }
     match mode {
         VideoDisplayMode::Poster => {
-            let element = unsafe {
-                &*foundation::To::<crate::internal::layout_node_metadata::Element>(
-                    this.GetNode(),
-                )
-            };
-            if !element
-                .InputElementData()
-                .as_ref()
-                .expect("video input")
-                .image_resource_error
-            {
+            // `!ImageResource()->ErrorOccurred()`: the poster's
+            // LayoutImageResource, not an element projection.
+            if !this.ImageResource().ErrorOccurred() {
                 return this.PosterNaturalDimensions();
             }
         }

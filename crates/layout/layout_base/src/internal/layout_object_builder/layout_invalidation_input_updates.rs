@@ -332,17 +332,14 @@ fn notify_resource_image_clients(
     let marker = current.IsListMarker()
         && style_image_matches(current.StyleRef().ListStyleImage().Get(), &matches);
     let mut changed = notify_image_changed(root, object, &matches, content || marker);
-    if !node.is_null() && unsafe { &*node }.IsElementNode() {
+    if let Some(video) = current.GetDOMNode().filter(|node| node.IsVideoElement()) {
         // Source: core/html/media/html_media_element.cc:4142-4149
         // HTMLMediaElement::Repaint. A new video frame is a new catalog entry
         // named by the element's current frame resource.
-        let element =
-            unsafe { &*(node as *const crate::internal::layout_node_metadata::Element) };
-        if element
-            .InputElementData()
-            .as_ref()
-            .and_then(|data| data.video_frame_resource_id)
-            .is_some_and(|id| images.contains(&id))
+        if video
+            .GetDocument()
+            .VideoFrameMetadataFor(video.Id())
+            .is_some_and(|frame| images.contains(&frame.resource_id))
         {
             unsafe { &mut *object }.SetShouldDoFullPaintInvalidation();
             changed = true;

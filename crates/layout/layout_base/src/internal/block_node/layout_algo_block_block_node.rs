@@ -36,9 +36,6 @@ use super::super::constraint_space::{
 use super::super::constraint_space_builder::ConstraintSpaceBuilder;
 use super::super::disable_layout_side_effects_scope::DisableLayoutSideEffectsScope;
 use super::super::early_break::EarlyBreak;
-use super::super::form_control_sizing_service::ApplyControlFixedSize;
-use super::super::form_control_types::FormControlType;
-use super::super::form_node_metadata::{HTMLInputElement, HTMLSelectElement};
 use super::super::fragmentation_utils::{
     FragmentIndex, InvolvedInBlockFragmentation, IsBreakInside,
 };
@@ -49,12 +46,10 @@ use super::super::layout_block::LayoutBlock;
 use super::super::layout_block_flow::LayoutBlockFlow;
 use super::super::layout_box::LayoutBox;
 use super::super::layout_box_utils::UpdateChildLayoutBoxLocations;
-use super::super::layout_input::NodeKind;
 use super::super::layout_input_node::{
     LayoutInputNode, LayoutInputNodeType, MinMaxSizesFloatInput,
 };
 use super::super::layout_invalidation_reason;
-use super::super::layout_node_metadata::{Element, Node};
 use super::super::layout_object::{LayoutObject, MarkingBehavior};
 use super::super::layout_pass_scope::LayoutPassScope;
 use super::super::layout_utils::LayoutCacheStatus;
@@ -1050,12 +1045,14 @@ impl BlockNode {
         if self.IsQuirkyAndFillsViewport() {
             return false;
         }
-        let node = self.GetDOMNode();
-        if unsafe { &*node }.IsInUserAgentShadowRoot() {
-            let host = unsafe { &*node }.OwnerShadowHost();
-            let input = DynamicTo::<HTMLInputElement>(host);
-            if !input.is_null()
-                && unsafe { &*input }.FormControlType() == FormControlType::kInputRange
+        // A range input's UA shadow content: `node->IsInUserAgentShadowRoot()`
+        // with an HTMLInputElement host of FormControlType kInputRange, on the
+        // real node under the Document lease.
+        if let Some(node) = block.GetDOMNode() {
+            if node.IsInUserAgentShadowRoot()
+                && node
+                    .OwnerShadowHost()
+                    .is_some_and(|host| host.InputType() == Some(dom_node::DOMInputType::kRange))
             {
                 return true;
             }
@@ -1322,21 +1319,21 @@ fn ContentMinimumInlineSize(
     if block_node.IsTable() {
         return None;
     }
-    let node = block_node.GetDOMNode();
-    let element = if node.is_null() {
-        std::ptr::null_mut()
-    } else {
-        DynamicTo::<Element>(node)
-    };
-    let element_data = if element.is_null() {
-        None
-    } else {
-        unsafe { &*element }.InputElementData().as_ref()
-    };
-    if !node.is_null()
-        && unsafe { &*node }.InputKind() == NodeKind::kMarquee
-        && element_data.map_or(true, |data| data.marquee_horizontal)
-    {
+    // `auto* marquee = DynamicTo<HTMLMarqueeElement>(GetDOMNode());
+    // marquee && marquee->IsHorizontal()` (html_marquee_element.cc: the
+    // direction attribute is neither "up" nor "down"), on the real element
+    // under the Document lease.
+    let horizontal_marquee = unsafe { &*block_node.GetLayoutBox() }
+        .GetDOMNode()
+        .filter(|node| node.IsHTMLElement("marquee"))
+        .is_some_and(|marquee| {
+            let direction = marquee
+                .FastGetAttribute("direction")
+                .unwrap_or("left")
+                .to_ascii_lowercase();
+            direction != "up" && direction != "down"
+        });
+    if horizontal_marquee {
         return Some(border_padding.InlineSum());
     }
     let style = block_node.Style();
@@ -1350,22 +1347,18 @@ fn ContentMinimumInlineSize(
     } else {
         inline_size += border_padding.InlineSum();
     }
-    let apply_form_sizing = ApplyControlFixedSize(style, node as *const Node);
+    let node = unsafe { &*block_node.GetLayoutBox() }.GetDOMNode();
+    let apply_form_sizing =
+        super::super::form_control_sizing_service::ApplyControlFixedSizeForNode(style, node);
     if block_node.IsTextControl() && apply_form_sizing {
         return Some(inline_size);
     }
-    if !DynamicTo::<HTMLSelectElement>(node).is_null() && apply_form_sizing {
+    if node.is_some_and(|node| node.IsHTMLElement("select")) && apply_form_sizing {
         return Some(inline_size);
     }
-    let input_element = DynamicTo::<HTMLInputElement>(node);
-    if !input_element.is_null() {
-        let control_type = unsafe { &*input_element }.FormControlType();
-        if control_type == FormControlType::kInputFile && apply_form_sizing {
-            return Some(inline_size);
-        }
-        if control_type == FormControlType::kInputRange {
-            return Some(inline_size);
-        }
+    match node.and_then(|node| node.InputType()) {
+        Some(dom_node::DOMInputType::kFile) if apply_form_sizing => Some(inline_size),
+        Some(dom_node::DOMInputType::kRange) => Some(inline_size),
+        _ => None,
     }
-    None
 }

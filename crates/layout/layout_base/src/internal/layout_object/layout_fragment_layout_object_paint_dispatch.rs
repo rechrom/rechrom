@@ -78,27 +78,32 @@ impl LayoutObject {
         if !self.IsBoxModelObject() {
             return None;
         }
-        let node = unsafe { self.GetNode().as_ref()? };
-        if !node.InputCanvasDrawElementEnabled() || node.InputIsStyleGenerated() {
+        // The real node under the Document lease; generated content (no DOM
+        // node of its own) never draws as a canvas element.
+        let node = self.GetDOMNode()?;
+        if !self.CanvasDrawElementEnabledForLayout() {
             return None;
         }
-        let mut ancestor = node.parentNode().cast::<Node>();
-        let parent = unsafe { ancestor.as_ref()? };
-        if parent.InputIsHTMLCanvasElement() {
-            return parent
-                .InputCanvasLayoutSubtree()
-                .then(|| parent.GetLayoutObject());
+        // IsA<HTMLCanvasElement>(parent) && canvas->layoutSubtree(), then
+        // the canvas's Node::GetLayoutObject.
+        let canvas_layout_object = |canvas: dom_node::LiveNode<'_>| {
+            canvas
+                .FastHasAttribute("layoutsubtree")
+                .then(|| LayoutObjectFromNode(canvas))
+        };
+        let mut ancestor = node.parentNode();
+        let parent = ancestor?;
+        if parent.IsHTMLElement("canvas") {
+            return canvas_layout_object(parent);
         }
-        if !node.InputHasDrawableAttribute() {
+        if !node.FastHasAttribute("drawable") {
             return None;
         }
-        while let Some(parent) = unsafe { ancestor.as_ref() } {
-            if parent.InputIsHTMLCanvasElement() {
-                return parent
-                    .InputCanvasLayoutSubtree()
-                    .then(|| parent.GetLayoutObject());
+        while let Some(parent) = ancestor {
+            if parent.IsHTMLElement("canvas") {
+                return canvas_layout_object(parent);
             }
-            ancestor = parent.parentNode().cast::<Node>();
+            ancestor = parent.parentNode();
         }
         None
     }

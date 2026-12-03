@@ -216,10 +216,9 @@ fn ScrollIntoView(
         && old != area.GetScrollOffset()
     {
         result.did_scroll = true;
-        let node = unsafe { &*box_ }.GetNode();
-        if let Some(node) = unsafe { node.as_ref() } {
+        if let Some(node) = unsafe { &*box_ }.DOMNodeHandle() {
             result.offsets.push(NativeScrollOffset {
-                node_id: node.InputId(),
+                node_id: node.Id(),
                 offset: super::super::layout_input::Offset {
                     x: new_offset.x() as f64,
                     y: new_offset.y() as f64,
@@ -424,10 +423,9 @@ pub(super) fn LayoutBoxFindAutoscrollableInFrame(
             }
         }
         object = current.Parent();
-        let is_document_node = match current.GetDOMNode() {
-            Some(node) => node.IsDocumentNode(),
-            None => unsafe { current.GetNode().as_ref() }.is_some_and(|node| node.IsDocumentNode()),
-        };
+        let is_document_node = current
+            .GetDOMNode()
+            .is_some_and(|node| node.IsDocumentNode());
         if object.is_null() && is_document_node {
             return (std::ptr::null_mut(), true);
         }

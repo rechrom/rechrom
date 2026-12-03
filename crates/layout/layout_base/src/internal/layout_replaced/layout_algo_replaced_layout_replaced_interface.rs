@@ -321,15 +321,15 @@ impl LayoutInputReplaced {
     // cpp: core/layout/layout_image.cc:52-52
     pub fn new(element: *mut Element) -> Self {
         let element = unsafe { &*element };
-        let image_device_pixel_ratio = element
-            .InputElementData()
-            .as_ref()
-            .map_or(1.0, |data| data.image_device_pixel_ratio as f32);
         Self {
             replaced_: LayoutReplaced::new(element as *const Element as *mut Element),
             image_resource_: RefCell::new(LayoutImageResource::new()),
             natural_dimensions_: RefCell::new(PhysicalNaturalSizingInfo::None()),
-            image_device_pixel_ratio_: Cell::new(image_device_pixel_ratio),
+            // layout_image.cc:52 `image_device_pixel_ratio_(1.0f)`; the
+            // attachment sets the element's density right after construction
+            // (SetImageDevicePixelRatio, as HTMLImageElement::AttachLayoutTree
+            // does).
+            image_device_pixel_ratio_: Cell::new(1.0),
             is_generated_content_: Cell::new(element.InputIsStyleGenerated()),
             did_increment_visually_non_empty_pixel_count_: Cell::new(false),
             cached_resource_priority_: Cell::new(None),
@@ -465,13 +465,16 @@ impl LayoutInputReplaced {
         if self.did_increment_visually_non_empty_pixel_count_.get() {
             return;
         }
-        let element = DynamicTo::<Element>(self.GetNode());
-        if element.is_null()
-            || !unsafe { &*element }
-                .InputElementData()
-                .as_ref()
-                .is_some_and(|data| data.image_resource_is_loaded || data.image_resource_error)
-        {
+        // The element's ImageLoader content has loaded or failed
+        // (`CachedImage()->IsLoaded()`), as ImageChanged gates it; read on
+        // the real element under the Document lease.
+        let loaded = self
+            .GetDOMNode()
+            .filter(|node| node.IsElementNode())
+            .and_then(|node| node.GetDocument().ImageLoaderLayoutUpdate(node.Index()))
+            .and_then(|update| update.content)
+            .is_some_and(|content| content.Metadata().is_some() || content.ErrorOccurred());
+        if !loaded {
             return;
         }
         let view = self.View();
@@ -599,16 +602,15 @@ impl LayoutMedia {
         {
             return false;
         }
-        let node = child.GetNode();
-        assert!(!node.is_null());
-        let element = DynamicTo::<Element>(node);
-        if element.is_null() {
+        assert!(child.DOMNodeHandle().is_some());
+        let Some(element) = child.GetDOMNode().filter(|node| node.IsElementNode()) else {
             return false;
-        }
-        match unsafe { &*element }
-            .InputElementData()
-            .as_ref()
-            .and_then(|data| data.media_child_kind)
+        };
+        // The child's media-element class (IsA<MediaControls>,
+        // IsA<TextTrackContainer>, ...) on the real node.
+        match element
+            .GetDocument()
+            .MediaChildKindForLayout(element.Index())
         {
             Some(super::super::layout_input::MediaChildKind::Controls) => child.IsFlexibleBox(),
             Some(
@@ -651,12 +653,12 @@ impl LayoutVideo {
     }
     pub fn ElementState(&self) -> super::super::layout_input::VideoLayoutState {
         self.CheckIsNotDestroyed();
-        let element = DynamicTo::<Element>(self.GetNode());
-        assert!(!element.is_null());
-        unsafe { &*element }
-            .InputElementData()
-            .as_ref()
-            .and_then(|data| data.video)
+        // HTMLVideoElement's player and poster facts, read live on the real
+        // element under the Document lease.
+        let element = self.GetDOMNode().expect("LayoutVideo has its HTMLVideoElement");
+        element
+            .GetDocument()
+            .VideoLayoutStateForElement(element.Index())
             .expect("HTMLVideoElement publishes its player/poster layout facts")
     }
     // Source: core/layout/layout_video.cc:119-132.

@@ -7,12 +7,12 @@
 
 #![allow(non_snake_case)]
 
-use foundation::{DynamicTo, EOverflow, LayoutUnit, OverlayScrollbarClipBehavior};
+use foundation::{EOverflow, LayoutUnit, OverlayScrollbarClipBehavior};
 use layout_geometry::geometry::box_strut::PhysicalBoxStrut;
 
 use super::super::layout_box::LayoutBox;
 use super::super::layout_box_layout::{ShouldClampToContentBox, ShouldIncludeScrollbarGutter};
-use super::super::layout_node_metadata::{Element, Node};
+use super::super::layout_node_metadata::Node;
 use super::super::scrollbar_orientation::ScrollbarOrientation;
 use super::super::scrollbar_theme_metrics::ScrollbarThemeThickness;
 
@@ -114,12 +114,14 @@ impl LayoutBox {
     // cpp: layoutng/internal/layout_box_scrollbar_gutter.cc:32-41
     pub fn UsesOverlayScrollbars(&self) -> bool {
         self.CheckIsNotDestroyed();
-        let element = DynamicTo::<Element>(self.GetNode());
-        // The style crate's forward Element type and this package's source
-        // Element are the same layout-node boundary, pending crate connection.
-        if self
-            .StyleRef()
-            .HasCustomScrollbarStyle(element as *mut layout_style::style::forward::Element)
+        // `StyleRef().HasCustomScrollbarStyle(DynamicTo<Element>(GetNode()))`:
+        // ComputedStyle reads the element only for its null check, so the
+        // real element's presence (under the Document lease) stands in for it.
+        let has_element = self.GetDOMNode().is_some_and(|node| node.IsElementNode());
+        if has_element
+            && self.StyleRef().HasCustomScrollbarStyle(
+                std::ptr::NonNull::<layout_style::style::forward::Element>::dangling().as_ptr(),
+            )
         {
             return false;
         }

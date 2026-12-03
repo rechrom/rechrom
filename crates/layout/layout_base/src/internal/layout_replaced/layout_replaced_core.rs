@@ -174,12 +174,7 @@ pub fn LayoutInputReplacedStyleDidChange(
     // carries frame identity; retain the source DOM node identity as event
     // data and avoid the unsized test when tracing is inactive.
     if browser_tracing::enabled() && this.IsUnsizedImage() {
-        let node = this.GetNode();
-        let node_id = if node.is_null() {
-            0
-        } else {
-            unsafe { &*node }.InputId()
-        };
+        let node_id = this.DOMNodeHandle().map_or(0, |node| node.Id());
         browser_tracing::instant(
             "devtools.timeline",
             "LayoutImageUnsized",
@@ -291,7 +286,7 @@ pub fn LayoutReplacedPositionForPoint(
     if block_direction_position >= bottom {
         return this.PositionAfterThis();
     }
-    if !this.GetNode().is_null() {
+    if this.DOMNodeHandle().is_some() {
         let is_at_left_side = line_direction_position
             <= logical_rect.offset.inline_offset + logical_rect.InlineSize() / 2;
         let is_at_start = is_at_left_side == IsLtr(this.ResolvedDirection());
@@ -554,14 +549,10 @@ pub fn LayoutReplacedComputeNaturalSizingInfo(
 // cpp: core/layout/layout_replaced.cc:619-623
 pub fn LayoutReplacedRespectsCSSOverflow(this: &LayoutReplaced) -> bool {
     this.CheckIsNotDestroyed();
-    let element = DynamicTo::<Element>(this.GetNode());
-    if element.is_null() {
-        return false;
-    }
-    unsafe { &*element }
-        .InputElementData()
-        .as_ref()
-        .is_some_and(|data| data.replaced_respects_css_overflow)
+    // `auto* element = DynamicTo<Element>(GetNode());
+    // return element && element->IsReplacedElementRespectingCSSOverflow();`
+    this.GetDOMNode()
+        .is_some_and(|node| node.IsReplacedElementRespectingCSSOverflow())
 }
 
 // cpp: core/layout/layout_replaced.cc:625-644

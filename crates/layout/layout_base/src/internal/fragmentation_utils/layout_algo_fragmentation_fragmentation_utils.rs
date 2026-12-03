@@ -28,7 +28,6 @@ use super::super::constraint_space_builder::ConstraintSpaceBuilder;
 use super::super::early_break::{BreakType, EarlyBreak};
 use super::super::layout_box::LayoutBox;
 use super::super::layout_input_node::LayoutInputNode;
-use super::super::layout_node_metadata::Element;
 use super::super::layout_object::LayoutObject;
 use super::super::length_utils::ComputeBlockSizeForFragment;
 use super::super::space_utils::SetTextBoxTrimOnChildSpaceBuilder;
@@ -1682,11 +1681,10 @@ pub fn CanPaintMultipleFragmentsForObject(object: &LayoutObject) -> bool {
         }
         return false;
     }
-    let element = DynamicTo::<Element>(box_.GetNode());
-    if !element.is_null() && unsafe { &*element }.IsFormControlElement() {
-        return false;
-    }
-    true
+    // `element->IsFormControlElement()` on the real element.
+    !box_
+        .GetDOMNode()
+        .is_some_and(|element| element.IsElementNode() && element.IsFormControlElement())
 }
 
 // The C++ vector-traits macro at line 634 has no Rust memory-management

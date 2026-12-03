@@ -16,13 +16,12 @@ use layout_style::style::outline_type::OutlineType;
 use layout_style::style::style_difference::StyleDifference;
 
 use super::super::editing::forward::PositionWithAffinity;
-use super::super::form_node_metadata::HTMLImageElement;
 use super::super::inline_node_data::InlineNodeData;
 use super::super::layout_block::LayoutBlock;
 use super::super::layout_box::LayoutBox;
 use super::super::layout_box_model_object::LayoutBoxModelObject;
 use super::super::layout_invalidation_reason;
-use super::super::layout_node_metadata::{ContainerNode, Element, ElementType, Node};
+use super::super::layout_node_metadata::{ContainerNode, Node};
 use super::super::layout_object::{LayoutObject, StyleChangeContext};
 use super::super::layout_pass_scope::LayoutObjectFactoryScope;
 use super::super::outline_info::LayoutOutlineInfo;
@@ -201,9 +200,12 @@ impl LayoutBlockFlow {
     // cpp: layoutng/internal/layout_block_flow.cc:147-151
     pub fn IsInitialLetterBox(&self) -> bool {
         self.CheckIsNotDestroyed();
-        let node = self.GetNode();
-        !node.is_null()
-            && unsafe { &*node }.IsFirstLetterPseudoElement()
+        // `IsA<FirstLetterPseudoElement>(GetNode())`: Rechrom's first-letter
+        // box is attached under a generated id the DOM arena does not own, so
+        // the FirstLetterPseudoElement identity is the box's own pseudo style
+        // (the ComputedStyle FirstLetterPseudoElement installs).
+        !self.IsAnonymous()
+            && self.StyleRef().StyleType() == PseudoId::kPseudoIdFirstLetter
             && !self.StyleRef().InitialLetter().IsNormal()
     }
 
@@ -297,7 +299,7 @@ impl LayoutBlockFlow {
         if self.IsMathML() {
             return false;
         }
-        if !DynamicTo::<HTMLImageElement>(self.GetNode()).is_null() {
+        if self.GetDOMNode().is_some_and(|node| node.IsHTMLImageElement()) {
             return false;
         }
         true

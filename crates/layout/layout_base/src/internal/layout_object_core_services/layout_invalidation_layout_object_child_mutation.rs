@@ -29,9 +29,8 @@ impl LayoutObject {
                 "layout tree parent cannot contain children: {}",
                 self.GetName()
             );
-            let node = self.GetNode();
-            if !node.is_null() {
-                eprint!(" ({})", unsafe { &*node }.InputDebugName());
+            if let Some(node) = self.GetDOMNode() {
+                eprint!(" ({})", node.LocalName());
             }
             eprintln!();
         }

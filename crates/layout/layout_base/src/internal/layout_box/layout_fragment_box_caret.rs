@@ -14,9 +14,10 @@ pub(super) fn LayoutBoxLocalCaretRectProvider(
         LayoutUnit::from_f64(f64::from(primary.GetFontMetrics().Height()))
     });
     let caret_size = LogicalSize::new(owner.BarCaretWidth(), height);
-    let apply_border_padding = unsafe { owner.GetNode().as_ref() }.is_some_and(|node| {
-        let editing = node.InputEditingFacts();
-        !editing.ignores_content && !editing.is_html_table
+    // `!EditingIgnoresContent(*node) && !IsDisplayInsideTable(node)` on the
+    // real node under the Document lease (editing_utilities.cc).
+    let apply_border_padding = owner.GetDOMNode().is_some_and(|node| {
+        !node.EditingIgnoresContent() && !node.IsHTMLElement("table")
     });
     let direction = owner.StyleRef().GetWritingDirection();
     let mut offset = LogicalOffset::default();

@@ -1,10 +1,9 @@
 //! Source LayoutMedia panel geometry. Chromium 6c1d401fcca5,
 //! core/layout/layout_media.cc:100-187. Coordinates stay on the resident object.
 #![allow(non_snake_case)]
-use foundation::{gfx, DynamicTo, LayoutUnit, PhysicalRect};
+use foundation::{gfx, LayoutUnit, PhysicalRect};
 use crate::internal::{
     layout_input::MediaPanelMainFrame,
-    layout_node_metadata::Element,
     layout_replaced::LayoutMedia,
     map_coordinates_flags::{MapCoordinatesFlags, MapCoordinatesMode},
     scrollbar_mode::mojom::blink::ScrollbarMode,
@@ -15,20 +14,19 @@ pub fn LayoutMediaComputePanelWidth(
     media_rect: &PhysicalRect,
 ) -> LayoutUnit {
     this.CheckIsNotDestroyed();
-    let node = unsafe { &*this.GetNode() };
-    let page = node.InputMediaPanelPageFacts().expect(
+    // The page facts (main-frame topology, VisualViewport width) are
+    // document-environment input, read through the layout input owner.
+    let page = this.InputOwnerForLayout().InputMediaPanelPageFacts().expect(
         "media panel layout requires main-frame topology and the canonical VisualViewport width",
     );
     if page.main_frame == MediaPanelMainFrame::Remote {
         return media_rect.size.width;
     }
-    let element = DynamicTo::<Element>(this.GetNode());
-    if !element.is_null()
-        && unsafe { &*element }
-            .InputElementData()
-            .as_ref()
-            .is_some_and(|data| data.media_is_fullscreen)
-    {
+    // `media_element->IsFullscreen()` (Fullscreen::IsFullscreenElement) on
+    // the real element under the Document lease.
+    if this.GetDOMNode().is_some_and(|element| {
+        element.IsMediaElement() && element.GetDocument().FullscreenFlag(element.Index())
+    }) {
         return media_rect.size.width;
     }
     let view = unsafe { this.View().as_ref() };

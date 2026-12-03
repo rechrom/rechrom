@@ -11,11 +11,8 @@ use layout_geometry::geometry::axis::PhysicalAxis;
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::style_difference::StyleDifference;
 
-use super::form_control_types::FormControlType;
-use super::form_node_metadata::HTMLFormControlElement;
 use super::layout_box::LayoutBox;
 use super::layout_box_model_object::LayoutBoxModelObject;
-use super::layout_node_metadata::Element;
 use super::layout_object::{
     ApplyStyleChanges, LayoutObject, RecalcScrollableOverflowResult, StyleChangeContext,
 };
@@ -79,21 +76,22 @@ impl LayoutObject {
     // cpp: layoutng/internal/layout_object_core_services.cc:325-343
     pub fn IsButtonOrInputButton(&self) -> bool {
         self.CheckIsNotDestroyed();
-        let control = DynamicTo::<HTMLFormControlElement>(self.GetNode());
-        if control.is_null() {
+        // The control's FormControlType on the real element under the
+        // Document lease: every HTMLButtonElement type (button, submit, reset,
+        // popover), or an input of type button, image, reset or submit.
+        let Some(control) = self.GetDOMNode().filter(|node| node.IsElementNode()) else {
             return false;
-        }
-        matches!(
-            unsafe { &*control }.FormControlType(),
-            FormControlType::kButtonButton
-                | FormControlType::kButtonSubmit
-                | FormControlType::kButtonReset
-                | FormControlType::kButtonPopover
-                | FormControlType::kInputButton
-                | FormControlType::kInputImage
-                | FormControlType::kInputReset
-                | FormControlType::kInputSubmit
-        )
+        };
+        control.IsHTMLElement("button")
+            || matches!(
+                control.InputType(),
+                Some(
+                    dom_node::DOMInputType::kButton
+                        | dom_node::DOMInputType::kImage
+                        | dom_node::DOMInputType::kReset
+                        | dom_node::DOMInputType::kSubmit
+                )
+            )
     }
 
     // cpp: layoutng/internal/layout_object_core_services.cc:362-372
@@ -123,16 +121,10 @@ impl LayoutObject {
         !parent.is_null() && unsafe { &*parent }.IsLayoutView()
     }
 
-    /// The document's body element (DocumentRole kBody): the document
-    /// element's own child, never placed in the top layer by
-    /// LayoutTreeBuilder.
+    /// The document's body element (`GetDocument().body() == GetNode()`),
+    /// never placed in the top layer by LayoutTreeBuilder.
     fn IsBodyOfDocument(&self) -> bool {
-        let node = self.GetNode();
-        !node.is_null()
-            && matches!(
-                unsafe { &*node }.InputDocumentRole(),
-                crate::internal::layout_input::DocumentRole::kBody
-            )
+        self.GetDOMNode().is_some_and(|node| node.IsDocumentBody())
     }
 
     // cpp: layoutng/internal/layout_object_core_services.cc:402-408
@@ -180,14 +172,15 @@ impl LayoutObject {
     // cpp: layoutng/internal/layout_object_core_services.cc:513-522
     pub fn OwnerNodeId(&self, _is_internal_content: bool) -> DOMNodeId {
         self.CheckIsNotDestroyed();
-        let node = self.GetNode();
-        if node.is_null()
-            || unsafe { &*node }.InputId() == 0
-            || unsafe { &*node }.InputId() > DOMNodeId::MAX as u64
-        {
+        // `GetNode()->GetDomNodeId()`: the real node's id, readable without
+        // a Document lease.
+        let Some(id) = self.DOMNodeHandle().map(|node| node.Id()) else {
+            return kInvalidDOMNodeId;
+        };
+        if id == 0 || id > DOMNodeId::MAX as u64 {
             return kInvalidDOMNodeId;
         }
-        unsafe { &*node }.InputId() as DOMNodeId
+        id as DOMNodeId
     }
 
     // cpp: layoutng/internal/layout_object.h:351-351

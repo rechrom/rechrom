@@ -32,11 +32,11 @@ impl LayoutObject {
             while unsafe { &*parent }.IsAnonymous() {
                 parent = unsafe { &*parent }.Parent();
             }
-            let node = unsafe { &*parent }.GetNode();
             Some(foundation::layout_detach::LayoutDetachedParent {
-                element: unsafe { node.as_ref() }
+                element: unsafe { &*parent }
+                    .GetDOMNode()
                     .filter(|node| node.IsElementNode())
-                    .map(|node| node.InputId()),
+                    .map(|node| node.Id()),
             })
         } else {
             None
