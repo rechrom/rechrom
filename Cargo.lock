@@ -3563,6 +3563,7 @@ version = "0.0.1"
 dependencies = [
  "foundation",
  "layout",
+ "layout_style",
  "paint_artifact",
  "paint_input_types",
  "paint_painter_base",

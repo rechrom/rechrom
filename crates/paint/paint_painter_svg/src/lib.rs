@@ -3,8 +3,9 @@
 //! The core/paint SVG painter family.
 //!
 //! Source: third_party/blink/renderer/core/paint — SVGContainerPainter,
-//! SVGMaskPainter, SVGModelObjectPainter, SVGRootPainter, SVGShapePainter,
-//! ScopedSVGPaintState. They turn resolved paint inputs into backend-neutral
+//! SVGMaskPainter, SVGModelObjectPainter, SVGObjectPainter, SVGRootPainter,
+//! SVGShapePainter, ScopedSVGPaintState. They read the painted object's live
+//! `ComputedStyle` (`PaintObject::Style()`), turn it into backend-neutral
 //! operations through the `paint_painter_base` infrastructure and record
 //! into `paint_artifact`.
 //!
@@ -65,5 +66,6 @@ mod scoped_svg_paint_state;
 mod svg_container_painter;
 mod svg_mask_painter;
 mod svg_model_object_painter;
+mod svg_object_painter;
 mod svg_root_painter;
 mod svg_shape_painter;
