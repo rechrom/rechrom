@@ -10,3 +10,7 @@ browser_tracing = { path = "../../tracing" }
 # LayerTreeHostId, the MicroBenchmarkController host identity.
 compositor_tree = { path = "../compositor_tree" }
 compositor_values = { path = "../compositor_values" }
+
+[dev-dependencies]
+layout_base = { path = "../../layout/layout_base", features = ["translation_in_progress"] }
+# Untranslated style symbols the test binary links (as style_parser tests).
