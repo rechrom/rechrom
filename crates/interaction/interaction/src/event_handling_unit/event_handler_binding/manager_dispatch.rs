@@ -507,7 +507,7 @@ impl LocalFrameView for PageLocalFrameView<'_, '_> {
         candidate: crate::core::input::touch_adjustment::TouchAdjustmentCandidateType,
         location: &HitTestLocation,
         result: &crate::core::input::event_handler::HitTestResult,
-        facts: &dyn crate::core::input::touch_adjustment::PointerAdjustmentDOMFacts,
+        facts: &crate::core::input::pointer_event_manager_frame::FramePointerFrame<'_, '_>,
     ) -> Option<(u64, foundation::gfx::Point)> {
         let hit = crate::hit_testing_unit::pointer_hit_test::PointerHit {
             location: location.clone(),

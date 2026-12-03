@@ -5,7 +5,7 @@ use super::local_frame::{LocalFrame, LocalFrameDomain, LocalFrameRuntime};
 use super::*;
 use foundation::{gfx, LayoutUnit, PhysicalSize, TouchAction};
 use interaction::embedder::hit_test::{
-    PagePointerGeometry, PointerAdjustmentDOMFacts, PointerGeometryError, PointerHit,
+    FramePointerFrame, PagePointerGeometry, PointerGeometryError, PointerHit,
     PreparedPointerHitTest,
 };
 use interaction::embedder::hit_test::{
@@ -177,7 +177,7 @@ impl PagePointerGeometry for ChildInputGeometry {
         &self,
         kind: TouchAdjustmentCandidateType,
         hit: &PointerHit,
-        facts: &dyn PointerAdjustmentDOMFacts,
+        facts: &FramePointerFrame<'_, '_>,
     ) -> Result<Option<(u64, gfx::Point)>, PointerGeometryError> {
         self.Query(|query| query.BestTouchAdjustment(kind, hit, facts))?
     }
