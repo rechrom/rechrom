@@ -111,16 +111,16 @@ fn DidVisibilityChange(services: &(impl HostImplDebugServices + ?Sized), id: u64
 // Source: cc/trees/layer_tree_host_impl.cc:227-238
 fn PopulateMetadataContentColorUsage(
     tree: &generate_frame::HostTreeView<'_, '_>,
-    frame: &impl HostImplFrameLayerList,
-    metadata: &mut impl HostImplFrameMetadata,
+    frame: &crate::cc::trees::frame_data::FrameData,
+    metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
 ) {
-    metadata.set_content_color_usage(ContentColorUsage::kSRGB);
-    for id in frame.will_draw_layers() {
+    metadata.content_color_usage = ContentColorUsage::kSRGB;
+    for id in &frame.will_draw_layers {
         if let Some(layer) = tree.LayerById(*id) {
-            metadata.set_content_color_usage(std::cmp::max(
-                metadata.content_color_usage(),
+            metadata.content_color_usage = std::cmp::max(
+                metadata.content_color_usage,
                 layer.GetContentColorUsage(),
-            ));
+            );
         }
     }
 }
@@ -3269,7 +3269,7 @@ impl LayerTreeHostImpl {
     ) {
         for callback in callbacks {
             match callback {
-                SuccessfulCallback::External(callback) => callback(details.PresentationTimestamp()),
+                SuccessfulCallback::External(callback) => callback(details.presentation_feedback.timestamp),
                 SuccessfulCallback::FirstScroll { target, payload } => {
                     if target.IsValid() {
                         let current = self.AsWeakPtr();
@@ -3277,7 +3277,7 @@ impl LayerTreeHostImpl {
                         assert!(target.alive.ptr_eq(&current.alive));
                         self.OnFirstScrollPresented(
                             payload,
-                            details.PresentationTimestamp(),
+                            details.presentation_feedback.timestamp,
                             context,
                         );
                     }

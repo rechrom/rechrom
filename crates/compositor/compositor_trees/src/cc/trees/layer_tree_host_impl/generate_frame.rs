@@ -34,7 +34,9 @@
         }
 
         fn quad_resource_id(&self, pass_index: usize, quad_index: usize) -> Self::ResourceId {
-            self.passes[pass_index].quad_resource_id(quad_index)
+            compositor_layers::cc::layers::layer_impl::context::LayerImplDrawQuad::resource_id(
+                &self.passes[pass_index].quad_list[quad_index],
+            )
         }
     }
 
@@ -165,7 +167,7 @@
 
         fn append_embedded_directive(&mut self, index: usize) {
             let request = &self.requests[index];
-            self.metadata.transition_directives_mut().push(
+            self.metadata.transition_directives.push(
                 self.context.services.ConstructTransitionDirective(
                     request,
                     self.elements.as_ref().unwrap(),
@@ -250,27 +252,21 @@
         }
 
         fn set_client_frame_token(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) {
-            metadata.set_frame_token(self.host.next_frame_token_from_client_);
+            metadata.frame_token = self.host.next_frame_token_from_client_;
         }
 
         fn increment_and_set_frame_token(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) {
-            metadata.set_frame_token(
-                self.context
+            metadata.frame_token = self.context
                     .services
-                    .IncrementFrameToken(&mut self.host.next_frame_token_),
-            );
+                    .IncrementFrameToken(&mut self.host.next_frame_token_);
         }
 
         fn populate_viewport_fields(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) {
             let tree = self.host.active_tree_.as_deref().unwrap();
-            metadata.set_device_scale_factor(
-                tree.painted_device_scale_factor() * tree.device_scale_factor(),
-            );
-            metadata.set_page_scale_factor(tree.current_page_scale_factor_for_tree(true));
-            metadata.set_scrollable_viewport_size(
-                self.host
-                    .WithActiveTree(self.context, |tree, c| tree.ScrollableViewportSize(c)),
-            );
+            metadata.device_scale_factor = tree.painted_device_scale_factor() * tree.device_scale_factor();
+            metadata.page_scale_factor = tree.current_page_scale_factor_for_tree(true);
+            metadata.scrollable_viewport_size = self.host
+                    .WithActiveTree(self.context, |tree, c| tree.ScrollableViewportSize(c));
             if let Some(inner) = self
                 .host
                 .active_tree_
@@ -278,23 +274,21 @@
                 .unwrap()
                 .InnerViewportScrollNode()
             {
-                metadata.set_visible_viewport_size(inner.container_bounds);
+                metadata.visible_viewport_size = inner.container_bounds;
             }
-            metadata.set_root_background_color(
-                self.host
+            metadata.root_background_color = self.host
                     .active_tree_
                     .as_deref()
                     .unwrap()
-                    .background_color(),
-            );
-            metadata.set_may_throttle_if_undrawn_frames(self.host.may_throttle_if_undrawn_frames_);
+                    .background_color();
+            metadata.may_throttle_if_undrawn_frames = self.host.may_throttle_if_undrawn_frames_;
         }
 
         fn register_presentation_callbacks(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) {
             self.host
                 .presentation_time_callbacks_
                 .RegisterMainThreadCallbacks(
-                    metadata.frame_token(),
+                    metadata.frame_token,
                     self.host
                         .active_tree_
                         .as_deref_mut()
@@ -304,7 +298,7 @@
             self.host
                 .presentation_time_callbacks_
                 .RegisterMainThreadSuccessfulCallbacks(
-                    metadata.frame_token(),
+                    metadata.frame_token,
                     self.host
                         .active_tree_
                         .as_deref_mut()
@@ -314,24 +308,22 @@
         }
 
         fn populate_activity_fields(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) {
-            metadata.set_is_handling_interaction(self.host.IsHandlingInteraction(self.context));
+            metadata.is_handling_interaction = self.host.IsHandlingInteraction(self.context);
             let active_types = self
                 .context
                 .services
                 .FrameSequenceTrackerActiveTypes(&mut self.host.frame_trackers_);
-            metadata.set_is_handling_animation(
-                self.context.services.HasMainThreadAnimation(&active_types)
+            metadata.is_handling_animation = self.context.services.HasMainThreadAnimation(&active_types)
                     || self
                         .context
                         .services
-                        .HasCompositorThreadAnimation(&active_types),
-            );
+                        .HasCompositorThreadAnimation(&active_types);
         }
 
         fn copy_referenced_surfaces(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) {
             let referenced = self.host.active_tree_.as_deref().unwrap().SurfaceRanges();
             for range in referenced {
-                metadata.referenced_surfaces_mut().push(range.clone());
+                metadata.referenced_surfaces.push(range.clone());
             }
             if &self.host.last_draw_referenced_surfaces_ != referenced {
                 self.host.last_draw_referenced_surfaces_ = referenced.clone();
@@ -339,13 +331,11 @@
         }
 
         fn populate_page_scale_and_browser_controls(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) {
-            metadata.set_min_page_scale_factor(
-                self.host
+            metadata.min_page_scale_factor = self.host
                     .active_tree_
                     .as_deref()
                     .unwrap()
-                    .min_page_scale_factor(),
-            );
+                    .min_page_scale_factor();
             if self
                 .host
                 .WithBrowserControls(self.context, |manager, client| {
@@ -363,7 +353,7 @@
                         .WithBrowserControls(self.context, |manager, client| {
                             manager.TopControlsShownRatio(client)
                         });
-                metadata.set_top_controls_visible_height(visible);
+                metadata.top_controls_visible_height = Some(visible);
                 #[cfg(target_os = "android")]
                 {
                     let top_tag = self
@@ -395,8 +385,10 @@
                                 .TopControlsAdditionalHeight()
                                 as f32;
                         }
-                        metadata
-                            .AppendOffsetTagValue(top_tag, Vector2dF::new(0.0, -offset.round()));
+                        metadata.offset_tag_values.push(crate::runtime::metadata::OffsetTagValue {
+                            tag: top_tag,
+                            offset: Vector2dF::new(0.0, -offset.round()),
+                        });
                     }
                     if !content_tag.IsEmpty() {
                         let offset = self
@@ -405,10 +397,10 @@
                                 manager.TopControlsHeight(client)
                             })
                             - visible;
-                        metadata.AppendOffsetTagValue(
-                            content_tag,
-                            Vector2dF::new(0.0, -offset.round()),
-                        );
+                        metadata.offset_tag_values.push(crate::runtime::metadata::OffsetTagValue {
+                            tag: content_tag,
+                            offset: Vector2dF::new(0.0, -offset.round()),
+                        });
                     }
                 }
             }
@@ -452,7 +444,10 @@
                             .BottomControlsAdditionalHeight()
                             as f32;
                     }
-                    metadata.AppendOffsetTagValue(tag, Vector2dF::new(0.0, offset.round()));
+                    metadata.offset_tag_values.push(crate::runtime::metadata::OffsetTagValue {
+                            tag: tag,
+                            offset: Vector2dF::new(0.0, offset.round()),
+                        });
                 }
             }
         }
@@ -466,24 +461,20 @@
                 .InnerViewportScrollNode()
                 .is_some()
             {
-                metadata.set_root_scroll_offset(
-                    self.host
+                metadata.root_scroll_offset = self.host
                         .active_tree_
                         .as_deref()
                         .unwrap()
-                        .TotalScrollOffset(),
-                );
+                        .TotalScrollOffset();
             }
-            metadata.set_display_transform_hint(
-                self.host
+            metadata.display_transform_hint = self.host
                     .active_tree_
                     .as_deref()
                     .unwrap()
-                    .display_transform_hint(),
-            );
-            metadata.set_is_mobile_optimized(self.host.WithActiveTree(self.context, |tree, c| {
+                    .display_transform_hint();
+            metadata.is_mobile_optimized = self.host.WithActiveTree(self.context, |tree, c| {
                 IsMobileOptimized(&HostTreeView { tree, context: c })
-            }));
+            });
         }
 
         fn populate_delegated_ink(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) {
@@ -502,25 +493,24 @@
                 self.context
                     .services
                     .TraceDelegatedInkOnCompositorFrame(&copy);
-                metadata.set_delegated_ink_metadata(copy);
+                metadata.delegated_ink_metadata = Some(copy);
             }
         }
 
         fn populate_capture_bounds(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) {
-            metadata.set_capture_bounds(self.host.CollectRegionCaptureBounds());
+            metadata.capture_bounds = self.host.CollectRegionCaptureBounds();
         }
 
         fn copy_client_tracked_element_rects(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) {
-            metadata
-                .set_tracked_element_rects(self.host.tracked_element_rects_from_client_.clone());
+            metadata.tracked_element_rects = self.host.tracked_element_rects_from_client_.clone();
         }
 
         fn collect_tracked_element_rects(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) {
-            metadata.set_tracked_element_rects(self.host.CollectTrackedElementRects(
+            metadata.tracked_element_rects = self.host.CollectTrackedElementRects(
                 true,
                 self.frame.tracked_element_status
                     == crate::cc::trees::frame_data::TrackedElementStatus::kHasTrackedElementsNeedingOcclusion,
-            ));
+            );
         }
 
         fn has_screenshot_destination(&self) -> bool {
@@ -528,7 +518,7 @@
         }
 
         fn set_screenshot_destination(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) {
-            metadata.set_screenshot_destination(self.host.screenshot_destination_);
+            metadata.screenshot_destination = Some(self.host.screenshot_destination_);
         }
 
         fn trees_in_viz_client_process(&mut self) -> bool {
@@ -542,9 +532,7 @@
         }
 
         fn populate_draw_mode(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) {
-            metadata.set_is_software(
-                self.host.GetDrawMode(self.context) != DrawMode::DRAW_MODE_HARDWARE,
-            );
+            metadata.is_software = self.host.GetDrawMode(self.context) != DrawMode::DRAW_MODE_HARDWARE;
         }
     }
 
@@ -699,7 +687,7 @@
                     .render_passes
                     .last()
                     .unwrap()
-                    .has_transparent_background();
+                    .has_transparent_background;
                 metadata.has_offset_tag = self
                     .host
                     .browser_controls_offset_manager_
@@ -988,7 +976,7 @@
         }
 
         fn set_shared_element_resources(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) {
-            metadata.set_has_shared_element_resources(self.frame.has_shared_element_resources);
+            metadata.has_shared_element_resources = self.frame.has_shared_element_resources;
         }
 
         fn set_frame_deadline(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>, force_240_frames: bool) {
@@ -997,18 +985,18 @@
             } else {
                 self.frame.deadline_in_frames.unwrap_or(0)
             };
-            metadata.set_deadline(self.context.services.MakeFrameDeadline(
+            metadata.deadline = self.context.services.MakeFrameDeadline(
                 self.host.CurrentBeginFrameArgs().frame_time,
                 frame_deadline,
                 self.host.CurrentBeginFrameArgs().interval,
                 self.frame.use_default_lower_bound_deadline,
-            ));
+            );
         }
 
         fn populate_interval_metadata(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) {
-            metadata.set_interval_frame_time(self.host.CurrentBeginFrameArgs().frame_time);
-            metadata.set_interval_has_input(self.host.has_input_for_frame_interval_);
-            metadata.set_interval_has_user_input(self.host.has_non_fling_input_since_last_frame_);
+            metadata.frame_interval_inputs.frame_time = self.host.CurrentBeginFrameArgs().frame_time;
+            metadata.frame_interval_inputs.has_input = self.host.has_input_for_frame_interval_;
+            metadata.frame_interval_inputs.has_user_input = self.host.has_non_fling_input_since_last_frame_;
             self.host.has_non_fling_input_since_last_frame_ = false;
             use compositor_draw::metadata_interval_policy::{
                 AnimatedImageDuration, ContentIntervalKind, PlanMetadataContentIntervals,
@@ -1032,7 +1020,7 @@
                 },
             );
             if let Some(speed) = interval_plan.major_scroll_speed {
-                metadata.set_major_scroll_speed(speed);
+                metadata.frame_interval_inputs.major_scroll_speed_in_pixels_per_second = speed;
             }
             for interval in interval_plan.intervals {
                 let kind = match interval.kind {
@@ -1047,7 +1035,14 @@
                         HostContentFrameIntervalType::kScrollBarFadeOutAnimation
                     }
                 };
-                metadata.AppendContentInterval(kind, interval.duration, interval.duplicate_count);
+                metadata
+                    .frame_interval_inputs
+                    .content_interval_info
+                    .push(crate::runtime::metadata::ContentFrameIntervalInfo {
+                        kind,
+                        frame_interval: interval.duration,
+                        duplicate_count: interval.duplicate_count,
+                    });
             }
         }
 
@@ -1055,25 +1050,23 @@
             if self.frame.trees_in_viz_timing_details.is_some()
                 && self.host.settings_.trees_in_viz_in_viz_process
             {
-                metadata.set_trees_in_viz_timing_details(
-                    self.frame
+                metadata.trees_in_viz_timing_details = self.frame
                         .trees_in_viz_timing_details
                         .as_ref()
                         .unwrap()
-                        .clone(),
-                );
+                        .clone();
             }
-            metadata.set_has_only_content_frame_interval_updates(self.frame.damage_reasons.empty());
-            metadata.set_activation_dependencies(std::mem::take(
+            metadata.frame_interval_inputs.has_only_content_frame_interval_updates = self.frame.damage_reasons.empty();
+            metadata.activation_dependencies = std::mem::take(
                 &mut self.frame.activation_dependencies,
-            ));
+            );
             self.host
                 .active_tree_
                 .as_deref_mut()
                 .unwrap()
                 .FinishSwapPromises(metadata);
             debug_assert_eq!(
-                metadata.frame_token(),
+                metadata.frame_token,
                 self.host.next_frame_token(self.context)
             );
         }
@@ -1085,7 +1078,7 @@
         fn process_render_frame_metadata(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) {
             self.host.last_draw_render_frame_metadata_ =
                 Some(self.host.MakeRenderFrameMetadata(self.frame, self.context));
-            if let Some(ink) = metadata.delegated_ink_metadata() {
+            if let Some(ink) = metadata.delegated_ink_metadata.as_deref() {
                 self.host
                     .last_draw_render_frame_metadata_
                     .as_mut()
@@ -1125,7 +1118,7 @@
                 );
             }
             if self.host.settings_.trees_in_viz_in_viz_process {
-                metadata.set_send_frame_token_to_embedder(self.host.send_frame_token_to_embedder_);
+                metadata.send_frame_token_to_embedder = self.host.send_frame_token_to_embedder_;
             }
         }
 
@@ -1134,17 +1127,17 @@
         }
 
         fn metadata_has_latency(&self, metadata: &viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) -> bool {
-            !metadata.latency_info().is_empty()
+            !metadata.latency_info.is_empty()
         }
 
         fn annotate_latency(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) {
             let time = self.context.services.MonotonicTimeNow();
             self.host.ApplyFirstScrollTracking(
-                &metadata.latency_info()[0],
-                metadata.frame_token(),
+                &metadata.latency_info[0],
+                metadata.frame_token,
                 self.context,
             );
-            for latency in metadata.latency_info_mut() {
+            for latency in &mut metadata.latency_info {
                 self.context
                     .services
                     .AddRendererSwapLatencyTimestamp(latency, time);
@@ -1169,9 +1162,9 @@
             let mut unbounded_metadata = self
                 .host
                 .MakeCompositorFrameMetadata(self.frame, self.context);
-            unbounded_metadata.set_begin_frame_ack(self.frame.begin_frame_ack.clone());
-            unbounded.set_metadata(unbounded_metadata);
-            unbounded.set_render_passes(std::mem::take(&mut self.frame.unbounded_render_passes));
+            unbounded_metadata.begin_frame_ack = self.frame.begin_frame_ack.clone();
+            unbounded.metadata = unbounded_metadata;
+            unbounded.render_pass_list = std::mem::take(&mut self.frame.unbounded_render_passes);
             LayerTreeHostImpl::PopulateFrameResources(
                 &mut unbounded,
                 None,
@@ -1196,10 +1189,14 @@
         }
 
         fn finalize_frame(&mut self, mut metadata: viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) -> crate::runtime::host_types::CpuFrame {
-            debug_assert!(self.frame.begin_frame_ack.IsSequenceValid());
-            metadata.set_begin_frame_ack(self.frame.begin_frame_ack.clone());
+            // BeginFrameAck::IsSequenceValid (components/viz/common/frame_sinks/begin_frame_args.h).
+            debug_assert!(
+                self.frame.begin_frame_ack.frame_id.sequence_number
+                    >= compositor_scheduler::begin_frame::BeginFrameArgs::kStartingFrameNumber
+            );
+            metadata.begin_frame_ack = self.frame.begin_frame_ack.clone();
             let mut compositor_frame = crate::runtime::host_types::CpuFrame::default();
-            compositor_frame.set_metadata(metadata);
+            compositor_frame.metadata = metadata;
             LayerTreeHostImpl::PopulateFrameResources(
                 &mut compositor_frame,
                 Some(&self.frame.render_passes),
@@ -1207,7 +1204,7 @@
                 self.host.layer_tree_frame_sink_.unwrap(),
                 self.context,
             );
-            compositor_frame.set_render_passes(std::mem::take(&mut self.frame.render_passes));
+            compositor_frame.render_pass_list = std::mem::take(&mut self.frame.render_passes);
             assert!(
                 !self.host.settings_.single_thread_proxy_scheduler
                     || self
@@ -1229,7 +1226,7 @@
                 self.host.GetCurrentLocalSurfaceId(self.context).clone();
             if let Some(name) = self.context.services.GetClientNameForMetrics() {
                 let total = compositor_frame
-                    .render_passes()
+                    .render_pass_list
                     .iter()
                     .map(|pass| pass.quad_count())
                     .sum();
@@ -1383,7 +1380,7 @@
 
         fn generate_compositor_frame(&mut self) {
             let compositor_frame = self.host.GenerateCompositorFrame(self.frame, self.context);
-            self.frame_token = compositor_frame.metadata().frame_token();
+            self.frame_token = compositor_frame.metadata.frame_token;
             self.frame.frame_token = self.frame_token;
             self.compositor_frame = Some(compositor_frame);
         }
@@ -1409,8 +1406,8 @@
                 .compositor_frame
                 .as_ref()
                 .unwrap()
-                .metadata()
-                .top_controls_visible_height()
+                .metadata
+                .top_controls_visible_height
                 .unwrap_or(0.);
             if current == self.host.top_controls_visible_height_ {
                 return false;
@@ -1426,9 +1423,9 @@
                     self.compositor_frame
                         .as_ref()
                         .unwrap()
-                        .metadata()
-                        .begin_frame_ack()
-                        .frame_id(),
+                        .metadata
+                        .begin_frame_ack
+                        .frame_id,
                 );
             }
         }
@@ -1499,9 +1496,9 @@
             self.submit_time = self.context.services.MonotonicTimeNow();
             let compositor_frame = self.compositor_frame.as_mut().unwrap();
             self.host.send_frame_token_to_embedder_ =
-                compositor_frame.metadata().send_frame_token_to_embedder();
-            let latency = compositor_frame.metadata_mut().TakeLatencyInfo();
-            let tracked = compositor_frame.metadata_mut().TakeTrackedElementRects();
+                compositor_frame.metadata.send_frame_token_to_embedder;
+            let latency = std::mem::take(&mut compositor_frame.metadata.latency_info);
+            let tracked = std::mem::take(&mut compositor_frame.metadata.tracked_element_rects);
             self.trees_in_viz_submit_time =
                 self.host
                     .UpdateDisplayTree(self.frame, latency, tracked, false, self.context);
@@ -1515,12 +1512,11 @@
             let mut compositor_frame = self.compositor_frame.take().unwrap();
             self.context.services.TraceSubmitCompositorFrame(
                 self.host.CurrentBeginFrameArgs().trace_id,
-                compositor_frame.metadata().latency_info(),
+                &compositor_frame.metadata.latency_info,
             );
             if self.host.settings_.trees_in_viz_in_viz_process {
                 compositor_frame
-                    .metadata_mut()
-                    .set_submit_compositor_frame_time(self.submit_time);
+                    .metadata.trees_in_viz_timing_details.submit_compositor_frame = self.submit_time;
             }
             self.context.services.FrameSinkSubmitCompositorFrame(
                 self.host.layer_tree_frame_sink_.unwrap(),
@@ -1675,7 +1671,7 @@
         fn notify_devtools_frame_drawn(&mut self) {
             self.context.services.DidDrawDevtoolsFrame(
                 self.host.id_,
-                self.frame.begin_frame_ack.frame_id().sequence_number,
+                self.frame.begin_frame_ack.frame_id.sequence_number,
             );
         }
 
@@ -1884,7 +1880,7 @@
             sink: HostImplFrameSinkId,
             context: &mut HostImplContext<'_>,
         ) {
-            let passes = passes.unwrap_or_else(|| frame.render_passes());
+            let passes = passes.unwrap_or_else(|| &frame.render_pass_list);
             let (resources, _) =
                 compositor_resource::frame_resource_export::CollectFrameResourceIds(
                     &FrameResourcePassesWork { passes },
@@ -1893,7 +1889,7 @@
             context.services.PrepareSendResourcesToParent(
                 provider,
                 &resources,
-                frame.resource_list_mut(),
+                &mut frame.resource_list,
                 interface,
             );
         }
@@ -2014,11 +2010,6 @@
         }
         pub fn viewport_mobile_optimized(&self) -> bool {
             self.tree.viewport_mobile_optimized(self.context)
-        }
-    }
-    impl HostImplFrameLayerList for FrameData {
-        fn will_draw_layers(&self) -> &[i32] {
-            &self.will_draw_layers
         }
     }
 

@@ -47,13 +47,6 @@ pub trait HostImplDebugServices {
     fn BeginVisibilityTrace(&self, owner_id: u64);
     fn EndVisibilityTrace(&self, owner_id: u64);
 }
-pub trait HostImplFrameLayerList {
-    fn will_draw_layers(&self) -> &[i32];
-}
-pub trait HostImplFrameMetadata {
-    fn set_content_color_usage(&mut self, usage: ContentColorUsage);
-    fn content_color_usage(&self) -> ContentColorUsage;
-}
 pub trait HostImplImageDecodeCache {
     /// Safe value identity for the source non-owning ImageDecodeCache*.
     fn ImageDecodeCacheIdentity(&self) -> compositor_tile::tile_manager_services::ImageDecodeCacheId;
@@ -598,10 +591,6 @@ use compositor_scheduler::TimeTicks;
 pub use layerize_commit::mutator_host::AnimationWorkletMutationState;
 // Source: cc/trees/layer_tree_host_impl.cc:173-179.
 
-// Source dependency: components/viz/common/frame_timing_details.h:30.
-pub trait HostFrameTimingDetails {
-    fn PresentationTimestamp(&self) -> TimeTicks;
-}
 // Source dependency: ui/latency/latency_info.h:64-67,163 (a viz frame value,
 // viz_common::latency_info).
 pub use viz_common::latency_info::LatencyComponentType as HostScrollLatencyComponent;
@@ -1657,80 +1646,6 @@ pub mod host_impl_chunk_d {
     use compositor_scheduler::TimeTicks;
     use std::collections::BTreeMap;
 
-    // Source dependency: components/viz/common/quads/compositor_frame_metadata.h.
-    // Every operation corresponds to one native member access; default values and
-    // payload storage belong to the existing Viz metadata implementation.
-    pub trait HostCompositorFrameMetadata:
-        Default + HostImplFrameMetadata
-    {
-        fn frame_token(&self) -> u32;
-        fn set_frame_token(&mut self, value: u32);
-        fn set_device_scale_factor(&mut self, value: f32);
-        fn set_page_scale_factor(&mut self, value: f32);
-        fn set_scrollable_viewport_size(&mut self, value: SizeF);
-        fn set_visible_viewport_size(&mut self, value: Size);
-        fn set_root_background_color(&mut self, value: Color4f);
-        fn set_may_throttle_if_undrawn_frames(&mut self, value: bool);
-        fn set_is_handling_interaction(&mut self, value: bool);
-        fn set_is_handling_animation(&mut self, value: bool);
-        fn referenced_surfaces_mut(&mut self) -> &mut Vec<compositor_values::surface_id::SurfaceRange>;
-        fn set_min_page_scale_factor(&mut self, value: f32);
-        fn set_top_controls_visible_height(&mut self, value: f32);
-        fn top_controls_visible_height(&self) -> Option<f32>;
-        fn AppendOffsetTagValue(
-            &mut self,
-            tag: compositor_input::offset_tag::OffsetTag,
-            value: Vector2dF,
-        );
-        fn set_root_scroll_offset(&mut self, value: PointF);
-        fn set_display_transform_hint(
-            &mut self,
-            value: crate::cc::trees::layer_tree_impl::services::OverlayTransform,
-        );
-        fn set_is_mobile_optimized(&mut self, value: bool);
-        fn delegated_ink_metadata(&self) -> Option<&viz_common::compositor_frame_metadata::DelegatedInkMetadata>;
-        fn set_delegated_ink_metadata(&mut self, value: Box<viz_common::compositor_frame_metadata::DelegatedInkMetadata>);
-        fn set_capture_bounds(
-            &mut self,
-            value: layerize_commit::viz_metadata::RegionCaptureBounds,
-        );
-        fn set_tracked_element_rects(
-            &mut self,
-            value: layerize_commit::viz_metadata::TrackedElementRects,
-        );
-        fn TakeTrackedElementRects(
-            &mut self,
-        ) -> layerize_commit::viz_metadata::TrackedElementRects;
-        fn set_screenshot_destination(
-            &mut self,
-            value: crate::cc::trees::layer_tree_impl::services::UnguessableToken,
-        );
-        fn set_is_software(&mut self, value: bool);
-        fn set_has_shared_element_resources(&mut self, value: bool);
-        fn transition_directives_mut(&mut self) -> &mut Vec<crate::runtime::metadata::TransitionDirective>;
-        fn set_deadline(&mut self, value: crate::runtime::metadata::FrameDeadline);
-        fn set_interval_frame_time(&mut self, value: TimeTicks);
-        fn set_interval_has_input(&mut self, value: bool);
-        fn set_interval_has_user_input(&mut self, value: bool);
-        fn set_major_scroll_speed(&mut self, value: f32);
-        fn AppendContentInterval(
-            &mut self,
-            kind: HostContentFrameIntervalType,
-            interval: TimeDelta,
-            duplicate_count: u32,
-        );
-        fn set_trees_in_viz_timing_details(&mut self, value: crate::runtime::metadata::TreesInVizTiming);
-        fn set_has_only_content_frame_interval_updates(&mut self, value: bool);
-        fn set_activation_dependencies(&mut self, value: Vec<crate::runtime::types::SurfaceId>);
-        fn set_send_frame_token_to_embedder(&mut self, value: bool);
-        fn send_frame_token_to_embedder(&self) -> bool;
-        fn latency_info(&self) -> &[crate::runtime::input::LatencyInfo];
-        fn latency_info_mut(&mut self) -> &mut Vec<crate::runtime::input::LatencyInfo>;
-        fn TakeLatencyInfo(&mut self) -> Vec<crate::runtime::input::LatencyInfo>;
-        fn set_begin_frame_ack(&mut self, value: crate::runtime::frame::BeginFrameAck);
-        fn begin_frame_ack(&self) -> &crate::runtime::frame::BeginFrameAck;
-        fn set_submit_compositor_frame_time(&mut self, value: TimeTicks);
-    }
     pub trait HostImplDServices {
         fn MakeEventMetricsSet(
             &self,
@@ -1862,25 +1777,9 @@ pub mod host_impl_chunk_d {
         ) -> TimeTicks;
     }
 
-    pub trait HostMetadataPass {
-        fn has_transparent_background(&self) -> bool;
-        fn quad_resource_id(&self, index: usize) -> crate::cc::trees::layer_tree_impl::services::ResourceId;
-    }
 
     // External Viz enum identity: components/viz/common/quads/frame_interval_inputs.h:31-36.
     pub use viz_common::compositor_frame_metadata::ContentFrameIntervalType as HostContentFrameIntervalType;
-    pub trait HostMetadataBeginFrameAck {
-        fn frame_id(&self) -> compositor_scheduler::begin_frame::BeginFrameId;
-        fn IsSequenceValid(&self) -> bool;
-    }
-    pub trait HostCompositorFrame: Default {
-        fn metadata(&self) -> &viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>;
-        fn metadata_mut(&mut self) -> &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>;
-        fn set_metadata(&mut self, value: viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>);
-        fn render_passes(&self) -> &[Box<crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>>];
-        fn set_render_passes(&mut self, value: Vec<Box<crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>>>);
-        fn resource_list_mut(&mut self) -> &mut Vec<crate::runtime::resources::RasterTransferableResource>;
-    }
     // Live layer-table borrow only. PropertyTrees is passed separately to the
     // canonical history algorithm; there is no owner/backpointer or capture state.
     pub struct HostDebugDrawState<'a> {
