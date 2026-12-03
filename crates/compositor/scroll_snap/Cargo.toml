@@ -3,3 +3,7 @@ name = "scroll_snap"
 version = "0.0.1"
 edition = "2021"
 publish = false
+
+[dependencies]
+# ui/gfx geometry values (re-exported as `geometry` and `source_geometry`).
+gfx = { path = "../../foundation/gfx" }

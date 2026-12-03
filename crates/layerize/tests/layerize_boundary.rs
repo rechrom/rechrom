@@ -154,6 +154,8 @@ const CLASSIFICATION: &[(&str, Class)] = &[
     ("compositor_values", Shared),
     ("cc_paint", Shared),
     ("cc_raster", Shared),
+    // cc/base (MathUtil, Region): Viz and the renderer name it too.
+    ("cc_base", Shared),
     ("compositor_tree_sync", Impl),
     ("compositor_input", Impl),
     ("compositor_draw", Impl),
@@ -180,6 +182,8 @@ const SHARED_ROOT_VALUE_DEPENDENCIES: &[&str] =
         "browser_tracing",
         "skia",
         "foundation",
+        // ui/gfx values (geometry, transform facets, colour spaces).
+        "gfx",
         "image_resource",
         // Canvas frame and child-record values (value roots since 22dd614a).
         "canvas_resource",

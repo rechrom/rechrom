@@ -1,0 +1,11 @@
+[package]
+name = "cc_base"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# cc/base value root (MathUtil, Region, subnormal-float scope): named by the
+# cc packages and, as in Chromium (components/viz/service depends on
+# //cc/base), by Viz and the display renderer.
+[dependencies]
+gfx = { path = "../../foundation/gfx" }

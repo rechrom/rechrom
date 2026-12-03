@@ -1,4 +1,4 @@
-//! Geometry value boundary shared by compositor packages.
+//! ui/gfx/geometry value types (Point, PointF, Size, SizeF, Vector2dF, RectF).
 //! Rechrom adapter code: not included in Chromium translation coverage.
 //! Native f32 values retain gfx::Vector2dF and SizeF rounding/size-clamp semantics.
 
