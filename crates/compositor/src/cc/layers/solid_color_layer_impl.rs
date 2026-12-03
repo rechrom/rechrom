@@ -1,3 +1,6 @@
+use crate::runtime::owner_types as cc_types;
+#[allow(unused_imports)]
+use crate::runtime::owner_types::traits::*;
 // Translation status: complete
 // Copyright 2012 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
@@ -20,24 +23,24 @@ use crate::{
     cc::trees::occlusion::Occlusion,
 };
 // Source: cc/layers/solid_color_layer_impl.h:16-47. Native derived owner.
-pub struct SolidColorLayerImpl<B: SolidColorLayerImplTypes> {
-    base_: LayerImpl<B>,
+pub struct SolidColorLayerImpl {
+    base_: LayerImpl,
 }
-impl<B: SolidColorLayerImplTypes> SolidColorLayerImpl<B> {
+impl SolidColorLayerImpl {
     // Source: cc/layers/solid_color_layer_impl.h:18-21.
-    pub fn Create(tree: LayerTreeId, id: i32, c: &mut LayerImplContext<'_, B>) -> Box<B::Layer> {
-        Box::new(B::WrapSolidColorLayerImpl(Self::new(tree, id, c)))
+    pub fn Create(tree: LayerTreeId, id: i32, c: &mut LayerImplContext<'_>) -> Box<cc_types::Layer> {
+        Box::new(cc_types::WrapSolidColorLayerImpl(Self::new(tree, id, c)))
     }
     // Source: cc/layers/solid_color_layer_impl.h:46; cc/layers/solid_color_layer_impl.cc:18-20.
-    pub fn new(tree: LayerTreeId, id: i32, c: &mut LayerImplContext<'_, B>) -> Self {
+    pub fn new(tree: LayerTreeId, id: i32, c: &mut LayerImplContext<'_>) -> Self {
         Self {
             base_: LayerImpl::new(tree, id, c),
         }
     }
-    pub fn base(&self) -> &LayerImpl<B> {
+    pub fn base(&self) -> &LayerImpl {
         &self.base_
     }
-    pub fn base_mut(&mut self) -> &mut LayerImpl<B> {
+    pub fn base_mut(&mut self) -> &mut LayerImpl {
         &mut self.base_
     }
     // Source: cc/layers/solid_color_layer_impl.h:38; cc/layers/solid_color_layer_impl.cc:24-26.
@@ -48,20 +51,20 @@ impl<B: SolidColorLayerImplTypes> SolidColorLayerImpl<B> {
     pub fn CreateLayerImpl(
         &self,
         tree: LayerTreeId,
-        c: &mut LayerImplContext<'_, B>,
-    ) -> Box<B::Layer> {
+        c: &mut LayerImplContext<'_>,
+    ) -> Box<cc_types::Layer> {
         Self::Create(tree, self.base_.id(), c)
     }
     // Source: cc/layers/solid_color_layer_impl.h:26-33; cc/layers/solid_color_layer_impl.cc:33-66.
     pub fn AppendSolidQuads(
-        pass: &mut B::RenderPass,
-        occlusion: &Occlusion<B::Transform>,
-        state: B::SharedQuadStateHandle,
+        pass: &mut cc_types::RenderPass,
+        occlusion: &Occlusion<cc_types::Transform>,
+        state: cc_types::SharedQuadStateHandle,
         visible_layer_rect: Rect,
         color: Color4f,
         force_aa_off: bool,
         effect_blend: SkBlendMode,
-        _data: &mut AppendQuadsData<B::SurfaceId>,
+        _data: &mut AppendQuadsData<cc_types::SurfaceId>,
     ) {
         if effect_blend == SkBlendMode::kSrcOver {
             let alpha = color.alpha * pass.SharedQuadState(state).opacity();
@@ -87,20 +90,20 @@ impl<B: SolidColorLayerImplTypes> SolidColorLayerImpl<B> {
     pub fn AppendQuads(
         &mut self,
         context: &AppendQuadsContext,
-        pass: &mut B::RenderPass,
-        data: &mut AppendQuadsData<B::SurfaceId>,
-        c: &mut LayerImplContext<'_, B>,
+        pass: &mut cc_types::RenderPass,
+        data: &mut AppendQuadsData<cc_types::SurfaceId>,
+        c: &mut LayerImplContext<'_>,
     ) {
         Self::AppendQuadsForBase(&mut self.base_, context, pass, data, c);
     }
     // Source: cc/layers/solid_color_layer_impl.cc:68-85.
     // Rust split entry of the exact same source body, not another quad policy.
     fn AppendQuadsForBase(
-        base: &mut LayerImpl<B>,
+        base: &mut LayerImpl,
         _context: &AppendQuadsContext,
-        pass: &mut B::RenderPass,
-        data: &mut AppendQuadsData<B::SurfaceId>,
-        c: &mut LayerImplContext<'_, B>,
+        pass: &mut cc_types::RenderPass,
+        data: &mut AppendQuadsData<cc_types::SurfaceId>,
+        c: &mut LayerImplContext<'_>,
     ) {
         let state = pass.CreateAndAppendSharedQuadState();
         base.PopulateSharedQuadState(
@@ -138,25 +141,25 @@ impl<B: SolidColorLayerImplTypes> SolidColorLayerImpl<B> {
 // Default derived destruction immediately enters canonical resident base Drop.
 /// The derived class has no sibling payload; this is its actual vtable facade.
 pub struct SolidColorLayerImplVirtual;
-impl<B: SolidColorLayerImplTypes> LayerImplVirtual<B> for SolidColorLayerImplVirtual {
-    fn GetLayerType(&self, _base: &LayerImpl<B>) -> LayerType {
+impl LayerImplVirtual for SolidColorLayerImplVirtual {
+    fn GetLayerType(&self, _base: &LayerImpl) -> LayerType {
         LayerType::kSolidColor
     }
     fn CreateLayerImpl(
         &self,
-        base: &LayerImpl<B>,
+        base: &LayerImpl,
         tree: LayerTreeId,
-        c: &mut LayerImplContext<'_, B>,
-    ) -> Box<B::Layer> {
+        c: &mut LayerImplContext<'_>,
+    ) -> Box<cc_types::Layer> {
         SolidColorLayerImpl::Create(tree, base.id(), c)
     }
     fn AppendQuads(
         &mut self,
-        base: &mut LayerImpl<B>,
+        base: &mut LayerImpl,
         context: &AppendQuadsContext,
-        pass: &mut B::RenderPass,
-        data: &mut AppendQuadsData<B::SurfaceId>,
-        c: &mut LayerImplContext<'_, B>,
+        pass: &mut cc_types::RenderPass,
+        data: &mut AppendQuadsData<cc_types::SurfaceId>,
+        c: &mut LayerImplContext<'_>,
     ) {
         SolidColorLayerImpl::AppendQuadsForBase(base, context, pass, data, c);
     }

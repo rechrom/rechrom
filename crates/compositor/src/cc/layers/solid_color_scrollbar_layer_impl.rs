@@ -1,3 +1,6 @@
+use crate::runtime::owner_types as cc_types;
+#[allow(unused_imports)]
+use crate::runtime::owner_types::traits::*;
 use crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryRead;
 // Translation status: complete
 // Copyright 2013 The Chromium Authors
@@ -21,13 +24,13 @@ use crate::adapter::{
 };
 use crate::cc::input::scrollbar::ScrollbarOrientation;
 // Source: cc/layers/solid_color_scrollbar_layer_impl.h:15-62. Native composed resident owner.
-pub struct SolidColorScrollbarLayerImpl<B: SolidColorScrollbarLayerImplTypes> {
-    base_: ScrollbarLayerImplBase<B>,
+pub struct SolidColorScrollbarLayerImpl {
+    base_: ScrollbarLayerImplBase,
     thumb_thickness_: i32,
     track_start_: i32,
     color_: Color4f,
 }
-impl<B: SolidColorScrollbarLayerImplTypes> SolidColorScrollbarLayerImpl<B> {
+impl SolidColorScrollbarLayerImpl {
     // Source: cc/layers/solid_color_scrollbar_layer_impl.h:17-23; cc/layers/solid_color_scrollbar_layer_impl.cc:17-27.
     pub fn Create(
         tree: LayerTreeId,
@@ -36,9 +39,9 @@ impl<B: SolidColorScrollbarLayerImplTypes> SolidColorScrollbarLayerImpl<B> {
         thumb_thickness: i32,
         track_start: i32,
         left: bool,
-        c: &mut LayerImplContext<'_, B>,
-    ) -> Box<B::Layer> {
-        Box::new(B::WrapSolidColorScrollbarLayerImpl(Self::new(
+        c: &mut LayerImplContext<'_>,
+    ) -> Box<cc_types::Layer> {
+        Box::new(cc_types::WrapSolidColorScrollbarLayerImpl(Self::new(
             tree,
             id,
             orientation,
@@ -56,7 +59,7 @@ impl<B: SolidColorScrollbarLayerImplTypes> SolidColorScrollbarLayerImpl<B> {
         thumb_thickness: i32,
         track_start: i32,
         left: bool,
-        c: &mut LayerImplContext<'_, B>,
+        c: &mut LayerImplContext<'_>,
     ) -> Self {
         Self {
             base_: ScrollbarLayerImplBase::new(tree, id, orientation, left, true, c),
@@ -65,20 +68,20 @@ impl<B: SolidColorScrollbarLayerImplTypes> SolidColorScrollbarLayerImpl<B> {
             color_: Color4f::default(),
         }
     }
-    pub fn base(&self) -> &LayerImpl<B> {
+    pub fn base(&self) -> &LayerImpl {
         self.base_.base()
     }
-    pub fn base_mut(&mut self) -> &mut LayerImpl<B> {
+    pub fn base_mut(&mut self) -> &mut LayerImpl {
         self.base_.base_mut()
     }
-    pub fn scrollbar_base(&self) -> &ScrollbarLayerImplBase<B> {
+    pub fn scrollbar_base(&self) -> &ScrollbarLayerImplBase {
         &self.base_
     }
-    pub fn scrollbar_base_mut(&mut self) -> &mut ScrollbarLayerImplBase<B> {
+    pub fn scrollbar_base_mut(&mut self) -> &mut ScrollbarLayerImplBase {
         &mut self.base_
     }
     // Source: cc/layers/solid_color_scrollbar_layer_impl.h:24; cc/layers/solid_color_scrollbar_layer_impl.cc:29.
-    pub fn Shutdown(&mut self, c: &mut ScrollbarLayerImplContext<'_, B>) {
+    pub fn Shutdown(&mut self, c: &mut ScrollbarLayerImplContext<'_>) {
         self.base_.Shutdown(c);
     }
     // Source: cc/layers/solid_color_scrollbar_layer_impl.h:27; cc/layers/solid_color_scrollbar_layer_impl.cc:31-33.
@@ -89,8 +92,8 @@ impl<B: SolidColorScrollbarLayerImplTypes> SolidColorScrollbarLayerImpl<B> {
     pub fn CreateLayerImpl(
         &self,
         tree: LayerTreeId,
-        c: &mut LayerImplContext<'_, B>,
-    ) -> Box<B::Layer> {
+        c: &mut LayerImplContext<'_>,
+    ) -> Box<cc_types::Layer> {
         Self::Create(
             tree,
             self.base().id(),
@@ -105,22 +108,22 @@ impl<B: SolidColorScrollbarLayerImplTypes> SolidColorScrollbarLayerImpl<B> {
     pub fn CopyPropertiesTo(
         &self,
         target: &mut Self,
-        source: &crate::adapter::layer_impl::LayerImplReadContext<'_, B>,
-        c: &mut ScrollbarLayerImplContext<'_, B>,
+        source: &crate::adapter::layer_impl::LayerImplReadContext<'_>,
+        c: &mut ScrollbarLayerImplContext<'_>,
     ) {
         self.base_.CopyPropertiesTo(&mut target.base_, source, c);
         target.set_color(self.color_);
     }
     // Source: cc/layers/solid_color_scrollbar_layer_impl.h:36; cc/layers/solid_color_scrollbar_layer_impl.cc:62-71.
-    pub fn ThumbThickness(&self, c: &dyn ScrollbarGeometryRead<B>) -> i32 {
+    pub fn ThumbThickness(&self, c: &dyn ScrollbarGeometryRead) -> i32 {
         self.Geometry().ThumbThickness(&self.base_, c)
     }
     // Source: cc/layers/solid_color_scrollbar_layer_impl.h:53; cc/layers/solid_color_scrollbar_layer_impl.cc:73-75.
-    pub fn MinimumThumbLength(&self, c: &dyn ScrollbarGeometryRead<B>) -> i32 {
+    pub fn MinimumThumbLength(&self, c: &dyn ScrollbarGeometryRead) -> i32 {
         self.Geometry().MinimumThumbLength(&self.base_, c)
     }
     // Source: cc/layers/solid_color_scrollbar_layer_impl.h:54; cc/layers/solid_color_scrollbar_layer_impl.cc:77-83.
-    pub fn TrackLength(&self, c: &dyn ScrollbarGeometryRead<B>) -> f32 {
+    pub fn TrackLength(&self, c: &dyn ScrollbarGeometryRead) -> f32 {
         self.Geometry().TrackLength(&self.base_, c)
     }
     // Source: cc/layers/solid_color_scrollbar_layer_impl.h:55; cc/layers/solid_color_scrollbar_layer_impl.cc:85.
@@ -151,9 +154,9 @@ impl<B: SolidColorScrollbarLayerImplTypes> SolidColorScrollbarLayerImpl<B> {
     pub fn AppendQuads(
         &mut self,
         _context: &AppendQuadsContext,
-        pass: &mut B::RenderPass,
-        data: &mut AppendQuadsData<B::SurfaceId>,
-        c: &mut LayerImplContext<'_, B>,
+        pass: &mut cc_types::RenderPass,
+        data: &mut AppendQuadsData<cc_types::SurfaceId>,
+        c: &mut LayerImplContext<'_>,
     ) {
         let state = pass.CreateAndAppendSharedQuadState();
         self.base().PopulateSharedQuadState(
@@ -195,14 +198,14 @@ pub struct SolidColorScrollbarGeometry<'a> {
     thumb_thickness: &'a i32,
     track_start: &'a i32,
 }
-impl<B: SolidColorScrollbarLayerImplTypes> ScrollbarLayerImplVirtual<B>
+impl ScrollbarLayerImplVirtual
     for SolidColorScrollbarGeometry<'_>
 {
     // Source: cc/layers/solid_color_scrollbar_layer_impl.cc:62-71.
     fn ThumbThickness(
         &self,
-        base: &ScrollbarLayerImplBase<B>,
-        c: &dyn ScrollbarGeometryRead<B>,
+        base: &ScrollbarLayerImplBase,
+        c: &dyn ScrollbarGeometryRead,
     ) -> i32 {
         if *self.thumb_thickness != -1 {
             return *self.thumb_thickness;
@@ -220,16 +223,16 @@ impl<B: SolidColorScrollbarLayerImplTypes> ScrollbarLayerImplVirtual<B>
     // Source: cc/layers/solid_color_scrollbar_layer_impl.cc:73-75.
     fn MinimumThumbLength(
         &self,
-        base: &ScrollbarLayerImplBase<B>,
-        c: &dyn ScrollbarGeometryRead<B>,
+        base: &ScrollbarLayerImplBase,
+        c: &dyn ScrollbarGeometryRead,
     ) -> i32 {
         self.ThumbThickness(base, c)
     }
     // Source: cc/layers/solid_color_scrollbar_layer_impl.cc:77-83.
     fn TrackLength(
         &self,
-        base: &ScrollbarLayerImplBase<B>,
-        c: &dyn ScrollbarGeometryRead<B>,
+        base: &ScrollbarLayerImplBase,
+        c: &dyn ScrollbarGeometryRead,
     ) -> f32 {
         if base.orientation() == ScrollbarOrientation::kHorizontal {
             (base
@@ -248,8 +251,8 @@ impl<B: SolidColorScrollbarLayerImplTypes> ScrollbarLayerImplVirtual<B>
     // Source: cc/layers/solid_color_scrollbar_layer_impl.cc:85.
     fn TrackStart(
         &self,
-        _base: &ScrollbarLayerImplBase<B>,
-        _c: &dyn ScrollbarGeometryRead<B>,
+        _base: &ScrollbarLayerImplBase,
+        _c: &dyn ScrollbarGeometryRead,
     ) -> i32 {
         *self.track_start
     }
@@ -259,24 +262,24 @@ impl<B: SolidColorScrollbarLayerImplTypes> ScrollbarLayerImplVirtual<B>
     }
 }
 
-impl<B: SolidColorScrollbarLayerImplTypes>
-    super::scrollbar_layer_impl_base::ScrollbarLayerImplOwner<B>
-    for SolidColorScrollbarLayerImpl<B>
+impl
+    super::scrollbar_layer_impl_base::ScrollbarLayerImplOwner
+    for SolidColorScrollbarLayerImpl
 {
-    fn AsScrollbarBase(&self) -> Option<&ScrollbarLayerImplBase<B>> {
+    fn AsScrollbarBase(&self) -> Option<&ScrollbarLayerImplBase> {
         Some(self.scrollbar_base())
     }
-    fn AsScrollbarBaseMutable(&mut self) -> Option<&mut ScrollbarLayerImplBase<B>> {
+    fn AsScrollbarBaseMutable(&mut self) -> Option<&mut ScrollbarLayerImplBase> {
         Some(self.scrollbar_base_mut())
     }
 }
-impl<B: SolidColorScrollbarLayerImplTypes> crate::adapter::layer_impl::LayerImplOwner<B>
-    for SolidColorScrollbarLayerImpl<B>
+impl crate::adapter::layer_impl::LayerImplOwner
+    for SolidColorScrollbarLayerImpl
 {
-    fn impl_base(&self) -> &LayerImpl<B> {
+    fn impl_base(&self) -> &LayerImpl {
         self.base()
     }
-    fn impl_base_mut(&mut self) -> &mut LayerImpl<B> {
+    fn impl_base_mut(&mut self) -> &mut LayerImpl {
         self.base_mut()
     }
 }

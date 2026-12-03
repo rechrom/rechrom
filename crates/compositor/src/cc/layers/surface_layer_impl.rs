@@ -1,3 +1,6 @@
+use crate::runtime::owner_types as cc_types;
+#[allow(unused_imports)]
+use crate::runtime::owner_types::traits::*;
 // Translation status: partial (resident range/quad path complete; submission
 // visibility callback and debug rainbow border require their host services).
 // Copyright 2014 The Chromium Authors
@@ -12,17 +15,17 @@ use super::{
 };
 use crate::adapter::{
     geometry::{Rect, ScaleToEnclosingRect},
-    layer_impl::{LayerImplContext, LayerImplTypes, LayerType},
+    layer_impl::{LayerImplContext,  LayerType},
     layer_tree_impl::{Color4f, LayerTreeId},
     solid_color_layer_impl::SolidColorRenderPass,
-    surface_layer_impl::{SurfaceLayerImplTypes, SurfaceRenderPass},
+    surface_layer_impl::SurfaceRenderPass,
 };
 
 /// Resident implementation-side SurfaceLayer owner. Surface frames and
 /// resources are deliberately not retained here; Viz resolves `surface_range_`.
-pub struct SurfaceLayerImpl<B: LayerImplTypes> {
-    base_: LayerImpl<B>,
-    surface_range_: B::SurfaceRange,
+pub struct SurfaceLayerImpl {
+    base_: LayerImpl,
+    surface_range_: cc_types::SurfaceRange,
     deadline_in_frames_: Option<u32>,
     stretch_content_to_fill_bounds_: bool,
     surface_hit_testable_: bool,
@@ -31,14 +34,14 @@ pub struct SurfaceLayerImpl<B: LayerImplTypes> {
     override_child_paint_flags_: bool,
 }
 
-impl<B: LayerImplTypes> SurfaceLayerImpl<B> {
-    pub fn base(&self) -> &LayerImpl<B> {
+impl SurfaceLayerImpl {
+    pub fn base(&self) -> &LayerImpl {
         &self.base_
     }
-    pub fn base_mut(&mut self) -> &mut LayerImpl<B> {
+    pub fn base_mut(&mut self) -> &mut LayerImpl {
         &mut self.base_
     }
-    pub fn range(&self) -> &B::SurfaceRange {
+    pub fn range(&self) -> &cc_types::SurfaceRange {
         &self.surface_range_
     }
     pub fn GetLayerType(&self) -> LayerType {
@@ -46,15 +49,15 @@ impl<B: LayerImplTypes> SurfaceLayerImpl<B> {
     }
 }
 
-impl<B: SurfaceLayerImplTypes> SurfaceLayerImpl<B> {
-    pub fn Create(tree: LayerTreeId, id: i32, c: &mut LayerImplContext<'_, B>) -> Box<B::Layer> {
-        Box::new(B::WrapSurfaceLayerImpl(Self::new(tree, id, c)))
+impl SurfaceLayerImpl {
+    pub fn Create(tree: LayerTreeId, id: i32, c: &mut LayerImplContext<'_>) -> Box<cc_types::Layer> {
+        Box::new(cc_types::WrapSurfaceLayerImpl(Self::new(tree, id, c)))
     }
 
-    pub fn new(tree: LayerTreeId, id: i32, c: &mut LayerImplContext<'_, B>) -> Self {
+    pub fn new(tree: LayerTreeId, id: i32, c: &mut LayerImplContext<'_>) -> Self {
         Self {
             base_: LayerImpl::new(tree, id, c),
-            surface_range_: B::DefaultSurfaceRange(),
+            surface_range_: cc_types::DefaultSurfaceRange(),
             deadline_in_frames_: Some(0),
             stretch_content_to_fill_bounds_: false,
             surface_hit_testable_: false,
@@ -66,11 +69,11 @@ impl<B: SurfaceLayerImplTypes> SurfaceLayerImpl<B> {
 
     pub fn SetRange(
         &mut self,
-        range: B::SurfaceRange,
+        range: cc_types::SurfaceRange,
         deadline: Option<u32>,
-        c: &mut LayerImplContext<'_, B>,
+        c: &mut LayerImplContext<'_>,
     ) {
-        if B::SurfaceRangesEqual(&self.surface_range_, &range)
+        if cc_types::SurfaceRangesEqual(&self.surface_range_, &range)
             && self.deadline_in_frames_ == deadline
         {
             return;
@@ -80,14 +83,14 @@ impl<B: SurfaceLayerImplTypes> SurfaceLayerImpl<B> {
         self.base_.NoteLayerPropertyChanged(c);
     }
 
-    pub fn SetStretchContentToFillBounds(&mut self, value: bool, c: &mut LayerImplContext<'_, B>) {
+    pub fn SetStretchContentToFillBounds(&mut self, value: bool, c: &mut LayerImplContext<'_>) {
         if self.stretch_content_to_fill_bounds_ != value {
             self.stretch_content_to_fill_bounds_ = value;
             self.base_.NoteLayerPropertyChanged(c);
         }
     }
 
-    pub fn SetIsReflection(&mut self, value: bool, c: &mut LayerImplContext<'_, B>) {
+    pub fn SetIsReflection(&mut self, value: bool, c: &mut LayerImplContext<'_>) {
         if self.is_reflection_ != value {
             self.is_reflection_ = value;
             self.base_.NoteLayerPropertyChanged(c);
@@ -97,16 +100,16 @@ impl<B: SurfaceLayerImplTypes> SurfaceLayerImpl<B> {
     pub fn CreateLayerImpl(
         &self,
         tree: LayerTreeId,
-        c: &mut LayerImplContext<'_, B>,
-    ) -> Box<B::Layer> {
+        c: &mut LayerImplContext<'_>,
+    ) -> Box<cc_types::Layer> {
         Self::Create(tree, self.base_.id(), c)
     }
 
     pub fn CopyPropertiesTo(
         &self,
         target: &mut Self,
-        source: &crate::adapter::layer_impl::LayerImplReadContext<'_, B>,
-        c: &mut LayerImplContext<'_, B>,
+        source: &crate::adapter::layer_impl::LayerImplReadContext<'_>,
+        c: &mut LayerImplContext<'_>,
     ) {
         self.base_.CopyPropertiesTo(&mut target.base_, source, c);
         target.surface_range_ = self.surface_range_.clone();
@@ -121,9 +124,9 @@ impl<B: SurfaceLayerImplTypes> SurfaceLayerImpl<B> {
     pub fn AppendQuads(
         &mut self,
         _context: &AppendQuadsContext,
-        pass: &mut B::RenderPass,
-        data: &mut AppendQuadsData<B::SurfaceId>,
-        c: &mut LayerImplContext<'_, B>,
+        pass: &mut cc_types::RenderPass,
+        data: &mut AppendQuadsData<cc_types::SurfaceId>,
+        c: &mut LayerImplContext<'_>,
     ) {
         let scale = c.tree.device_scale_factor();
         let bounds = self.base_.bounds(c);
@@ -147,7 +150,7 @@ impl<B: SurfaceLayerImplTypes> SurfaceLayerImpl<B> {
             self.base_.contents_opaque(),
             c,
         );
-        if B::SurfaceRangeIsValid(&self.surface_range_) {
+        if cc_types::SurfaceRangeIsValid(&self.surface_range_) {
             pass.AppendSurfaceDrawQuad(
                 state,
                 quad_rect,
@@ -159,7 +162,7 @@ impl<B: SurfaceLayerImplTypes> SurfaceLayerImpl<B> {
                 true,
             );
             data.activation_dependencies
-                .push(B::SurfaceRangeEnd(&self.surface_range_));
+                .push(cc_types::SurfaceRangeEnd(&self.surface_range_));
             if let Some(deadline) = self.deadline_in_frames_ {
                 data.deadline_in_frames = Some(data.deadline_in_frames.unwrap_or(0).max(deadline));
             } else {
@@ -181,23 +184,23 @@ impl<B: SurfaceLayerImplTypes> SurfaceLayerImpl<B> {
 }
 
 pub struct SurfaceLayerImplVirtual;
-impl<B: SurfaceLayerImplTypes> LayerImplVirtual<B> for SurfaceLayerImplVirtual {
-    fn GetLayerType(&self, _base: &LayerImpl<B>) -> LayerType {
+impl LayerImplVirtual for SurfaceLayerImplVirtual {
+    fn GetLayerType(&self, _base: &LayerImpl) -> LayerType {
         LayerType::kSurface
     }
     fn CreateLayerImpl(
         &self,
-        base: &LayerImpl<B>,
+        base: &LayerImpl,
         tree: LayerTreeId,
-        c: &mut LayerImplContext<'_, B>,
-    ) -> Box<B::Layer> {
+        c: &mut LayerImplContext<'_>,
+    ) -> Box<cc_types::Layer> {
         SurfaceLayerImpl::Create(tree, base.id(), c)
     }
 }
 
 #[allow(dead_code)]
-fn _source_field_shape<B: SurfaceLayerImplTypes>(
-    layer: &SurfaceLayerImpl<B>,
+fn _source_field_shape(
+    layer: &SurfaceLayerImpl,
 ) -> (bool, bool, bool) {
     (
         layer.surface_hit_testable_,

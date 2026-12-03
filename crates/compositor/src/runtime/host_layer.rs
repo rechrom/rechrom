@@ -1,27 +1,28 @@
 //! Source virtual dispatch on the actual resident most-derived layer. Tree
 //! queries explicitly borrow this call's property trees; no layer view is owned.
+use crate::runtime::owner_types as cc_types;
+#[allow(unused_imports)]
+use crate::runtime::owner_types::traits::*;
 use super::layer::CompositorLayer;
 use crate::{
     adapter::{
         layer_impl::LayerImplOwner,
         layer_tree_host_impl::{ContentColorUsage, HostImplLayer},
         layer_tree_impl::PropertyTreesFor,
-        picture_layer_impl::PictureLayerImplTypes,
-        solid_color_scrollbar_layer_impl::SolidColorScrollbarLayerImplTypes,
     },
     cc::base::region::Region,
 };
 
-impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes> HostImplLayer
-    for CompositorLayer<B>
+impl HostImplLayer
+    for CompositorLayer
 {
-    type Types = B;
-    type Transform = B::Transform;
-    type RegionBackend = <B as layerize_commit::CommitTypes>::RegionBackend;
+    type Types = crate::CompositorTypes;
+    type Transform = cc_types::Transform;
+    type RegionBackend = cc_types::RegionBackend;
     // Source virtuals: cc/layers/layer_impl.h:494; picture_layer_impl.h:67.
     fn GetInvalidationRegionForDebugging(
         &self,
-    ) -> Region<<B as layerize_commit::CommitTypes>::RegionBackend> {
+    ) -> Region<cc_types::RegionBackend> {
         match self {
             Self::Picture(layer) => layer.GetInvalidationRegionForDebugging(),
             _ => self.impl_base().GetInvalidationRegionForDebugging(),
@@ -32,11 +33,11 @@ impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes> HostImplLayer
     }
     // Source: cc/layers/layer_impl.cc:929-945. The sole canonical helper resolves
     // the actual transform node rather than retaining any tree in this layer.
-    fn ScreenSpaceTransform(&self, trees: &PropertyTreesFor<B>) -> B::Transform {
+    fn ScreenSpaceTransform(&self, trees: &PropertyTreesFor) -> cc_types::Transform {
         self.impl_base().ScreenSpaceTransformForPropertyTrees(trees)
     }
     // Source: cc/layers/layer_impl.cc:947-959.
-    fn VisibleLayerRect(&self, trees: &PropertyTreesFor<B>) -> crate::adapter::geometry::Rect {
+    fn VisibleLayerRect(&self, trees: &PropertyTreesFor) -> crate::adapter::geometry::Rect {
         self.impl_base().VisibleLayerRectForPropertyTrees(trees)
     }
     fn transform_tree_index(&self) -> i32 {
@@ -51,15 +52,15 @@ impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes> HostImplLayer
     }
 }
 
-impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes>
-    crate::adapter::layer_tree_host_impl::HostImplHitTestLayer<B> for CompositorLayer<B>
+impl
+    crate::adapter::layer_tree_host_impl::HostImplHitTestLayer for CompositorLayer
 {
     fn draws_content(&self) -> bool {
         self.impl_base().draws_content()
     }
     fn AsHitTestSurfaceLayer(
         &self,
-    ) -> Option<&dyn crate::adapter::layer_tree_host_impl::HostHitTestSurfaceLayer<B>> {
+    ) -> Option<&dyn crate::adapter::layer_tree_host_impl::HostHitTestSurfaceLayer> {
         // This enum's actual subtype family contains no SurfaceLayerImpl.
         // A future real Surface variant must project its resident owner here.
         None
@@ -68,8 +69,8 @@ impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes>
         self.impl_base().is_clipped()
     }
 }
-impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes, F>
-    crate::adapter::throttle::ThrottleLayer<F> for CompositorLayer<B>
+impl<F>
+    crate::adapter::throttle::ThrottleLayer<F> for CompositorLayer
 {
     fn surface_range(&self) -> Option<&dyn crate::adapter::throttle::SurfaceRange<F>> {
         // Source cc/trees/throttle_decider.cc:90-96 only enters this subtype.
@@ -77,8 +78,8 @@ impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes, F>
     }
 }
 
-impl<B: crate::adapter::tile::TileTypes> crate::adapter::layer_tree_host_impl::HostTile
-    for crate::cc::tiles::tile::Tile<B>
+impl crate::adapter::layer_tree_host_impl::HostTile
+    for crate::cc::tiles::tile::Tile
 {
     fn tiling_id(&self) -> Option<crate::adapter::tile::PictureLayerTilingId> {
         self.tiling()
@@ -91,8 +92,8 @@ impl<B: crate::adapter::tile::TileTypes> crate::adapter::layer_tree_host_impl::H
     }
 }
 
-impl<B: PictureLayerImplTypes> crate::adapter::layer_tree_host_impl::PictureLayerDisplayRead
-    for crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>
+impl crate::adapter::layer_tree_host_impl::PictureLayerDisplayRead
+    for crate::cc::layers::picture_layer_impl::PictureLayerImpl
 {
     fn id(&self) -> i32 {
         self.base().id()
@@ -105,9 +106,9 @@ impl crate::adapter::layer_tree_host_impl::PictureLayerDisplayRead
         crate::cc::layers::layer_impl::LayerImplTileClient::id(self)
     }
 }
-impl<B: crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>
+impl
     crate::adapter::layer_tree_host_impl::HostDisplayTileTiling
-    for crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>
+    for crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState
 {
     fn raster_translation(&self) -> &crate::adapter::geometry::Vector2dF {
         crate::adapter::geometry::AxisTransform2d::translation(self.raster_transform())

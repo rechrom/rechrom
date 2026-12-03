@@ -134,7 +134,7 @@ where
     >,
     B::Layer: crate::adapter::tree_sync::SyncImplLayer<B>,
     B::LayerList: crate::adapter::tree_sync::SyncLayerList<B>,
-    for<'a> B::Layer: crate::adapter::main_layer::MainLayerImpl<
+    for<'a> B::Layer: layerize_commit::push_properties::MainLayerImpl<
         SyncMain,
         ImplContext<'a> = crate::adapter::layer_impl::LayerImplContext<'a, B>,
     >,
