@@ -4,7 +4,6 @@
 // found in the LICENSE file.
 // Source: cc/benchmarks/micro_benchmark_controller_impl.h:1-40;
 //         cc/benchmarks/micro_benchmark_controller_impl.cc:1-15.
-use compositor_scheduler::micro_benchmark::HostHandle;
 use compositor_values::micro_benchmark_impl::{MicroBenchmarkHost, MicroBenchmarkImpl};
 // Source: cc/benchmarks/micro_benchmark_controller_impl.h:18-35.
 // Option<Box<M>> preserves the unique_ptr's moved-from/null representation.
@@ -15,8 +14,9 @@ impl MicroBenchmarkControllerImpl {
     // Source: cc/benchmarks/micro_benchmark_controller_impl.cc:17-23.
     // Only the source non-null precondition is checked here. The resident host
     // is borrowed afresh when a benchmark receives DidCompleteCommit.
-    pub fn new<H: HostHandle + ?Sized>(host: &H) -> Self {
-        debug_assert!(!host.IsNull());
+    pub fn new(host: &compositor_tree::LayerTreeHostId) -> Self {
+        // DCHECK(host_): the null LayerTreeHostImpl* is the zero identity.
+        debug_assert!(host.0 != 0);
         Self {
             benchmarks_: Vec::new(),
         }

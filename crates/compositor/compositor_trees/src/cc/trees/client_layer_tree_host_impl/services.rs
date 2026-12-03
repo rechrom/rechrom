@@ -86,11 +86,6 @@ impl compositor_values::micro_benchmark_impl::MicroBenchmarkHost
     for BenchmarkContext<'_>
 {
 }
-impl compositor_scheduler::micro_benchmark::HostHandle for BenchmarkContext<'_> {
-    fn IsNull(&self) -> bool {
-        self.owner.0 == 0
-    }
-}
 // Keep worklet-specific capabilities separate from the base Host services. They
 // contain only independent external controller/value/painter operations.
 pub trait ClientWorkletCapabilities

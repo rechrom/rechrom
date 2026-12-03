@@ -638,7 +638,6 @@ name = "compositor_scheduler"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "compositor_tree",
  "compositor_values",
  "layout_base",
  "scroll_animation",
