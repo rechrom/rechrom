@@ -108,31 +108,6 @@ impl MouseRemovalNodeRelations for DomEventTargets {
     }
 }
 
-// Source: mouse_event_manager.cc:90-111,267-288,1130-1163
-// CreateDragEvent creates the real translated DragEvent, retaining exactly the
-// supplied DataTransfer owner; it may not serialize or duplicate it. Dispatch
-// routes the same EventRef through the canonical DOM dispatcher/default path.
-// TODO(I2): one impl (FrameMouseDrag, mouse_drag_frame.rs); fold with MouseDragPort onto it.
-pub trait MouseEventDispatchPort {
-    fn DocumentWindow(&self, node: &EventTargetRef) -> Option<AbstractViewRef>;
-    fn FrameDocumentWindow(&self) -> Option<AbstractViewRef>;
-    fn CoordinateContext(&self) -> MouseCoordinateContext;
-    fn SourceCapabilities(
-        &self,
-        window: &AbstractViewRef,
-        from_touch: bool,
-    ) -> InputDeviceCapabilitiesRef;
-    fn DispatchEvent(&self, target: &EventTargetRef, event: &EventRef) -> DispatchEventResult;
-    fn CreateDragEvent(
-        &self,
-        event_type: &str,
-        initializer: &MouseEventInit,
-        data_transfer: Option<&MouseDataTransferRef>,
-        timestamp: TimeTicks,
-        synthetic: SyntheticEventType,
-    ) -> EventRef;
-}
-
 /// Exact services consumed by the ordinary MouseEvent construction/dispatch
 /// branch, including boundary events. Pointer click light-dismiss, drag event
 /// creation and frame services are not read by this branch.
@@ -150,16 +125,12 @@ pub trait MouseBoundaryEventDispatchPort {
 }
 
 // Source: mouse_event_manager.cc:248-265
-// PointerTarget's existing owner carries dialog/popover-specific details. The
-// node projection is read live, since preceding synchronous events can detach
-// it. This is not a second PointerEventFactory target store.
-// TODO(I2): one impl (PointerTargetRef, pointer_event_manager.rs); take it directly.
-pub trait MousePointerTarget {
-    fn Node(&self) -> Option<EventTargetRef>;
-    // Source: core/events/pointer_event_factory.h:117-122
-    // The dialog algorithm consumes the original double-precision client
-    // coordinates alongside the live weak node; neither is reconstructed.
-    fn ClientPosition(&self) -> (f64, f64);
+// PointerTarget's existing owner (pointer_event_factory.h:117-122) carries
+// dialog/popover-specific details: its weak node and its double-precision
+// client coordinates. The node is read live, since preceding synchronous
+// events can detach it. This is not a second PointerEventFactory target store.
+fn PointerTargetNode(target: &PointerTargetRef) -> Option<EventTargetRef> {
+    target.borrow().node.as_ref().and_then(std::rc::Weak::upgrade)
 }
 
 /// The exact retained DOM/dispatch services consumed by Chromium's click
@@ -176,30 +147,19 @@ pub trait MouseClickDispatchPort: MouseBoundaryEventDispatchPort {
     ) -> Option<EventTargetRef>;
     fn LightDismissFromClickEnabled(&self) -> bool;
     fn HandlePopoverLightDismissForClick(&self, down: &EventTargetRef, up: &EventTargetRef);
-    fn HandleDialogLightDismissForClick(
-        &self,
-        down: &dyn MousePointerTarget,
-        up: &dyn MousePointerTarget,
-    );
+    fn HandleDialogLightDismissForClick(&self, down: &PointerTargetRef, up: &PointerTargetRef);
 }
 
 // Source: mouse_event_manager.cc:388-429,648-650,699-707,811-815,1234-1239,1260-1261
-// Geometry is a projection of the live frame view, not another frame model.
-// IsLocalRoot and the synthetic move's EventHandler are the turn's LocalFrame.
-// TODO(I2): one impl (FrameMouseView, event_handler_managers.rs); fold onto it.
-pub trait MouseFrameViewPort {
-    fn HasView(&self) -> bool;
-    fn HasPage(&self) -> bool;
-    fn IsPageActive(&self) -> bool;
-    fn IsCursorVisible(&self) -> bool;
-    fn IsPointerLocked(&self) -> bool;
-    fn CurrentModifierState(&self) -> i32;
-    fn ConvertFromRootFrame(&self, point: PointF) -> PointF;
-    // gfx::Point overload: preserve the view's integer conversion/rounding.
-    // Both argument and returned projection contain integral CSS coordinates.
-    fn ConvertIntPointFromRootFrame(&self, point: PointF) -> PointF;
-    fn ViewportToFrame(&self, point: PointF) -> PointF;
-}
+// The frame's view and Page leaves are FrameMouseView
+// (event_handler_managers.rs): a projection of the live frame view, not
+// another frame model. IsLocalRoot and the synthetic move's EventHandler are
+// the turn's LocalFrame.
+use super::event_handler_managers::{FrameMouseView, MouseDefaultEvent};
+use super::mouse_drag_frame::{DragHit, FrameMouseDrag};
+use super::mouse_focus::{FrameMouseFocus, MouseFocusScrollbarHit};
+use super::mouse_selection_frame::FrameMouseDefaults;
+use interaction_event_dispatch::core::events::pointer_event_factory::PointerTargetRef;
 
 // Source: mouse_event_manager.cc:684-748,1256-1263:
 // frame_->GetDocument()->IsSVGDocument() &&
@@ -228,108 +188,20 @@ fn UpdateSVGPan(document: &DomEventTargets, point: PointF) {
 }
 
 // Source: mouse_event_manager.cc:541-639,727,811-815
-// The focus controller owns the focused node and synchronous focus events.
-// Prepared focusability is read from the canonical style/layout owner.
-// TODO(I2): one impl (FrameMouseFocus, mouse_focus.rs); fold onto it.
-pub trait MouseFocusPort {
-    fn IsMouseFocusable(&self, element: &EventTargetRef) -> bool;
-    fn IsFocusedElementInDocument(&self, element: &EventTargetRef) -> bool;
-    fn IsShadowHostWithDelegatesFocus(&self, element: &EventTargetRef) -> bool;
-    fn FlatTreeParentElement(&self, element: &EventTargetRef) -> Option<EventTargetRef>;
-    fn IsScrollControlPseudoElement(&self, element: &EventTargetRef) -> bool;
-    fn IsNodeFullyContainedInSelection(&self, element: &EventTargetRef) -> bool;
-    fn IsDescendantOfFocusedElement(&self, element: &EventTargetRef) -> bool;
-    fn GetFocusableArea(&self, element: &EventTargetRef) -> Option<EventTargetRef>;
-    fn FocusDelegatedTargetWithMouseAndResetSelection(&self, element: &EventTargetRef);
-    fn IsTextControl(&self, element: &EventTargetRef) -> bool;
-    fn SetFocusedElementWithMouse(
-        &self,
-        element: Option<&EventTargetRef>,
-        source_capabilities: Option<&InputDeviceCapabilitiesRef>,
-    ) -> bool;
-    fn FocusDocumentView(&self);
-    fn SetSequentialFocusNavigationStartingPoint(&self, node: Option<&EventTargetRef>);
-}
-
-// Source: mouse_event_manager.cc:541-639 takes a HitTestResult rather than a
-// MouseEventWithHitTestResults. Focus only reads these scrollbar facts.
-pub trait MouseFocusHitTest {
-    fn HasScrollbar(&self) -> bool;
-    fn ScrollbarIsFrameViewScrollbar(&self) -> bool;
-}
-
-// Source: mouse_event_manager.cc:541-639.  HandleMouseFocus only consumes
-// this narrow slice of EventHandler state.  Keeping it separate lets the Page
-// production adapter call the translated transaction without fabricating the
-// drag, autoscroll, boundary-dispatch, or clock ports used by other methods.
-pub trait MouseFocusPagePort {
-    fn HasPage(&self) -> bool;
-}
-pub trait MouseFocusSelectionPort {
-    fn IsRange(&self) -> bool;
-    fn Clear(&self);
-}
-pub trait MouseFocusFeatures {
-    fn PseudoElementsFocusableEnabled(&self) -> bool;
-}
-pub struct MouseFocusPorts<'a> {
-    pub page: &'a dyn MouseFocusPagePort,
-    pub focus: &'a dyn MouseFocusPort,
-    pub selection: &'a dyn MouseFocusSelectionPort,
-    pub features: &'a dyn MouseFocusFeatures,
-}
-
-/// The press/release source transaction does not read scrollbar focus facts.
-/// Keep its event projection separate from the broader mouse/focus hit port.
-pub trait MouseDefaultHitTest {
-    fn DefaultEvent(&self) -> &WebMouseEvent;
-    fn DefaultInnerNode(&self) -> Option<EventTargetRef>;
-    fn DefaultIsSelectionOverLink(&self) -> bool;
-    fn DefaultIsExtendingSelection(&self) -> bool;
-}
-/// The frame leaves HandleMousePressEvent reads besides its default
-/// interfaces (mouse_event_manager.cc:684-748): ResetDragSource over the
-/// Page's DragController state and frame_->GetPage()->GetFocusController().
-/// FocusDocumentView(frame_).
-pub trait MousePressFrame {
-    fn ResetDragSource(&self);
-    fn FocusDocumentView(&self);
-}
-/// Exact call-scoped leaves consumed by press/release defaults. Geometry and
-/// selection are read live again after every synchronous callback.
-// Source: mouse_event_manager.cc:684-769,1205-1230.
-pub trait MousePressDefaultPort<H: MouseDefaultHitTest + ?Sized> {
-    fn ConvertFromRootFrame(&self, point: PointF) -> PointF;
-    fn SetSequentialFocusNavigationStartingPoint(&self, node: Option<&EventTargetRef>);
-    fn HandleSelectionMousePress(&self, event: &H) -> bool;
-    fn MouseDownMayStartSelect(&self) -> bool;
-    fn HasUserScrollableLayoutBox(&self, node: &EventTargetRef) -> bool;
-}
-pub trait MouseReleaseDefaultPort<H: MouseDefaultHitTest + ?Sized> {
-    fn StopSelectionAutoscrollIfNeeded(&self);
-    fn HandleSelectionMouseRelease(&self, event: &H, drag_start: PointF) -> bool;
-}
-
-// Source: mouse_event_manager.cc:818-922. Retained layout identities are dropped
-// before lifecycle/selection callbacks and looked up again at the source sites.
-pub trait MouseDraggedDefaultPort<H: MouseDefaultHitTest + ?Sized> {
-    fn BarrelButtonForDragEnabled(&self) -> bool;
-    fn FlatTreeParent(&self, node: &EventTargetRef) -> Option<EventTargetRef>;
-    fn GetLayoutObject(&self, node: &EventTargetRef) -> Option<MouseDragLayoutRef>;
-    fn IsMenuListSelect(&self, node: &EventTargetRef) -> bool;
-    fn PrepareForMouseDrag(&self);
-    fn HandleSelectionMouseDragged(
-        &self,
-        event: &H,
-        mouse_down: PointF,
-        last_known_root: PointF,
-    ) -> WebInputEventResult;
-    fn MiddleClickAutoscrollInProgress(&self) -> bool;
-    fn SelectedHtmlForClipboardIsEmpty(&self) -> bool;
-    fn HasAutoscrollController(&self) -> bool;
-    fn PrepareForSelectionAutoscroll(&self, layout: &MouseDragLayoutRef);
-    fn StartAutoscrollForSelection(&self, layout: &MouseDragLayoutRef);
-}
+// HandleMouseFocus runs over FrameMouseFocus (mouse_focus.rs): the focus
+// controller owns the focused node and synchronous focus events, and
+// prepared focusability is read from the canonical style/layout owner.
+// It takes a HitTestResult rather than a MouseEventWithHitTestResults and
+// reads only its scrollbar facts (MouseFocusScrollbarHit).
+//
+// The press/release/drag defaults (mouse_event_manager.cc:684-939) run over
+// the hit's MouseDefaultEvent and the frame's FrameMouseDefaults
+// (mouse_selection_frame.rs); geometry and selection are read live again
+// after every synchronous callback, and retained layout identities are
+// dropped before lifecycle/selection callbacks and looked up again at the
+// source sites. HandleMousePressEvent's other frame leaves (ResetDragSource
+// and FocusDocumentView) are FrameMousePress (event_handler_managers.rs).
+use super::event_handler_managers::FrameMousePress;
 
 // Source: mouse_event_manager.cc:743-744,866-881,901-917
 // This retained projection denotes the very same resident LayoutObject. It is
@@ -344,99 +216,14 @@ pub use interaction_event_dispatch::core::clipboard::data_transfer::{
 };
 pub type MouseDataTransferRef = Rc<MouseDataTransfer>;
 
-/// Source: mouse_event_manager.cc:1205-1230. The Page/DragController remain
-/// the canonical source owner; only these reset leaves enter MouseEventManager.
-// TODO(I2): one impl (MouseDragSourceReset over a MouseDragPort); fold with MouseDragPort.
-pub trait MouseDragSourceResetPort {
-    fn HasPage(&self) -> bool;
-    fn DragSource(&self) -> Option<EventTargetRef>;
-    fn DragSourceHasFrame(&self, source: &EventTargetRef) -> bool;
-    fn DragSourceFrameIsDescendantOfFrame(&self, source: &EventTargetRef) -> bool;
-    fn SetDragSource(&self, source: Option<&EventTargetRef>);
-}
-struct MouseDragSourceReset<'a, D: MouseDragPort + ?Sized> {
-    has_page: bool,
-    drag: &'a D,
-}
-impl<D: MouseDragPort + ?Sized> MouseDragSourceResetPort for MouseDragSourceReset<'_, D> {
-    fn HasPage(&self) -> bool {
-        self.has_page
-    }
-    fn DragSource(&self) -> Option<EventTargetRef> {
-        self.drag.DragSource()
-    }
-    fn DragSourceHasFrame(&self, source: &EventTargetRef) -> bool {
-        self.drag.DragSourceHasFrame(source)
-    }
-    fn DragSourceFrameIsDescendantOfFrame(&self, source: &EventTargetRef) -> bool {
-        self.drag.DragSourceFrameIsDescendantOfFrame(source)
-    }
-    fn SetDragSource(&self, source: Option<&EventTargetRef>) {
-        self.drag.SetDragSource(source)
-    }
-}
-
-// TODO(I2): one impl (FrameMouseDrag, mouse_drag_frame.rs); fold onto it (the drag transaction ports are generic over D).
-pub trait MouseDragPort {
-    fn DragSource(&self) -> Option<EventTargetRef>;
-    fn SetDragSource(&self, source: Option<&EventTargetRef>);
-    fn DragSourceHasFrame(&self, source: &EventTargetRef) -> bool;
-    fn DragSourceFrameIsDescendantOfFrame(&self, source: &EventTargetRef) -> bool;
-    fn HitTestMouseDownReadOnly(&self, mouse_down: PointF) -> Option<EventTargetRef>;
-    // DraggableNode updates the existing DragState.drag_type_ output, as in
-    // cc:947-950, before the caller writes its returned drag_src_ owner.
-    fn DraggableNode(
-        &self,
-        node: &EventTargetRef,
-        mouse_down: PointF,
-        delayed_selection_drag_resolution: bool,
-    ) -> Option<EventTargetRef>;
-    fn DataTransfer(&self) -> Option<MouseDataTransferRef>;
-    fn SetDataTransfer(&self, data_transfer: &MouseDataTransferRef);
-    fn CreateWritableDragAndDropDataTransfer(&self) -> MouseDataTransferRef;
-    fn PopulateDragDataTransfer(&self, mouse_down: PointF, current: PointF) -> bool;
-    fn DragTypeIsSelection(&self) -> bool;
-    fn StartDrag(&self, event: &WebMouseEvent, mouse_down: PointF) -> bool;
-    fn SetDestinationOperation(&self, operation: DragOperation);
-    fn HandlePointerCausesUaAction(&self, pointer_type: PointerType, timestamp: TimeTicks);
-}
-
-pub trait MouseDragEvent {
-    fn DragEvent(&self) -> &WebMouseEvent;
-}
-/// Only the live selection facts consumed by drag initiation. The selection
-/// owner stays shared with the call-scoped SelectionController.
-pub trait MouseDragSelectionPort {
-    fn MouseDownMayStartSelect(&self) -> bool;
-}
-pub trait MouseDragFramePort {
-    fn HasView(&self) -> bool;
-    fn HasPage(&self) -> bool;
-    fn ConvertIntPointFromRootFrame(&self, point: PointF) -> PointF;
-}
-pub trait MouseDragNodePort {
-    fn SameDocument(&self, a: &EventTargetRef, b: &EventTargetRef) -> bool;
-}
-struct MouseDragFrameBridge<'a>(&'a dyn MouseFrameViewPort);
-impl MouseDragFramePort for MouseDragFrameBridge<'_> {
-    fn HasView(&self) -> bool {
-        self.0.HasView()
-    }
-    fn HasPage(&self) -> bool {
-        self.0.HasPage()
-    }
-    fn ConvertIntPointFromRootFrame(&self, p: PointF) -> PointF {
-        self.0.ConvertIntPointFromRootFrame(p)
-    }
-}
-pub struct MouseDragTransactionPorts<'a, D: MouseDragPort + ?Sized> {
-    pub nodes: &'a dyn MouseDragNodePort,
-    pub dispatch: &'a dyn MouseEventDispatchPort,
-    pub view: &'a dyn MouseDragFramePort,
-    pub selection: &'a dyn MouseDragSelectionPort,
+/// MouseEventManager's drag transaction (mouse_event_manager.cc:936-1198)
+/// over the frame's FrameMouseDrag (mouse_drag_frame.rs): its node, event
+/// dispatch, view and selection leaves and the Page DragController's
+/// DragState and DataTransfer, which remain the canonical source owners.
+pub struct MouseDragTransactionPorts<'a, 'd, 'scope> {
+    pub drag: &'a FrameMouseDrag<'d, 'scope>,
     /// frame_->Selection() (LocalFrame::Selection()).
     pub frame_selection: Rc<PageFrameSelection>,
-    pub drag: &'a D,
     pub suppress_pointer_stream_after_drag: bool,
 }
 // Source: mouse_event_manager.h:224-267
@@ -586,9 +373,9 @@ impl MouseEventManager {
     }
 
     /// Same source Clear over only the drag transaction services it consumes.
-    pub fn ClearWithDragPorts<D: MouseDragPort + ?Sized>(
+    pub fn ClearWithDragPorts(
         &self,
-        ports: &MouseDragTransactionPorts<'_, D>,
+        ports: &MouseDragTransactionPorts<'_, '_, '_>,
     ) {
         self.state.ClearSourceInputState();
         Self::ResetDragSourceWithDragPorts(ports);
@@ -803,8 +590,8 @@ impl MouseEventManager {
         event: &WebMouseEvent,
         pointer_id: PointerId,
         pointer_type: &str,
-        pointer_down_target: Option<&dyn MousePointerTarget>,
-        pointer_up_target: Option<&dyn MousePointerTarget>,
+        pointer_down_target: Option<&PointerTargetRef>,
+        pointer_up_target: Option<&PointerTargetRef>,
     ) -> WebInputEventResult {
         let context_menu_event = cfg!(target_os = "macos")
             && event.pointer_properties.button == Button::kLeft
@@ -862,8 +649,8 @@ impl MouseEventManager {
             false,
             ports.CoordinateContext(),
         ));
-        let down = pointer_down_target.and_then(MousePointerTarget::Node);
-        let up = pointer_up_target.and_then(MousePointerTarget::Node);
+        let down = pointer_down_target.and_then(PointerTargetNode);
+        let up = pointer_up_target.and_then(PointerTargetNode);
         if ports.LightDismissFromClickEnabled()
             && event_type == "click"
             && down.as_ref().is_some_and(|node| ports.IsConnected(node))
@@ -880,12 +667,12 @@ impl MouseEventManager {
 
     // Source: mouse_event_manager.cc:376-430. The frame's LocalFrame
     // (IsLocalRoot, GetEventHandler) is the input's turn's.
-    pub fn RecomputeMouseHoverStateWithPorts<'scope, D: MouseDragPort + ?Sized>(
+    pub fn RecomputeMouseHoverStateWithPorts<'scope>(
         &self,
         turn: &dyn crate::core::input::event_handler::EventHandlerTurn<'scope>,
         frame: &Rc<()>,
-        view: &dyn MouseFrameViewPort,
-        drag: &D,
+        view: &FrameMouseView<'_, '_>,
+        drag: &FrameMouseDrag<'_, '_>,
         clock: &dyn EventClock,
     ) {
         // Source: mouse_event_manager.cc:437-440 (HoverStateDirty).
@@ -1090,10 +877,10 @@ impl MouseEventManager {
     }
 
     // Source: mouse_event_manager.cc:541-639.
-    pub fn HandleMouseFocusWithPorts<F: MouseFocusHitTest + ?Sized>(
+    pub fn HandleMouseFocusWithPorts(
         &self,
-        ports: &MouseFocusPorts<'_>,
-        hit: &F,
+        focus: &FrameMouseFocus<'_>,
+        hit: &MouseFocusScrollbarHit,
         capabilities: Option<&InputDeviceCapabilitiesRef>,
     ) -> WebInputEventResult {
         if hit.ScrollbarIsFrameViewScrollbar() {
@@ -1101,25 +888,25 @@ impl MouseEventManager {
         }
         let mut element = self.GetElementUnderMouse();
         while let Some(current) = element.as_ref() {
-            if ports.focus.IsMouseFocusable(current)
-                && ports.focus.IsFocusedElementInDocument(current)
+            if focus.IsMouseFocusable(current)
+                && focus.IsFocusedElementInDocument(current)
             {
                 return WebInputEventResult::kNotHandled;
             }
-            if ports.focus.IsMouseFocusable(current)
-                || ports.focus.IsShadowHostWithDelegatesFocus(current)
+            if focus.IsMouseFocusable(current)
+                || focus.IsShadowHostWithDelegatesFocus(current)
             {
                 break;
             }
-            element = ports.focus.FlatTreeParentElement(current);
+            element = focus.FlatTreeParentElement(current);
         }
-        if let Some(element) = element.as_ref().filter(|_| ports.selection.IsRange()) {
-            if ports.features.PseudoElementsFocusableEnabled()
-                && ports.focus.IsScrollControlPseudoElement(element)
+        if let Some(element) = element.as_ref().filter(|_| focus.IsRange()) {
+            if focus.PseudoElementsFocusableEnabled()
+                && focus.IsScrollControlPseudoElement(element)
             {
-                ports.selection.Clear();
-            } else if ports.focus.IsNodeFullyContainedInSelection(element)
-                && ports.focus.IsDescendantOfFocusedElement(element)
+                focus.Clear();
+            } else if focus.IsNodeFullyContainedInSelection(element)
+                && focus.IsDescendantOfFocusedElement(element)
             {
                 return WebInputEventResult::kNotHandled;
             }
@@ -1127,29 +914,27 @@ impl MouseEventManager {
         if element.is_none() && hit.HasScrollbar() {
             return WebInputEventResult::kHandledSystem;
         }
-        if !ports.page.HasPage() {
+        if !focus.HasPage() {
             return WebInputEventResult::kNotHandled;
         }
         if let Some(element) = element
             .as_ref()
-            .filter(|node| !ports.focus.IsMouseFocusable(node))
+            .filter(|node| !focus.IsMouseFocusable(node))
         {
-            if let Some(target) = ports.focus.GetFocusableArea(element) {
-                if ports.focus.IsFocusedElementInDocument(&target) {
+            if let Some(target) = focus.GetFocusableArea(element) {
+                if focus.IsFocusedElementInDocument(&target) {
                     return WebInputEventResult::kNotHandled;
                 }
-                ports
-                    .focus
+                focus
                     .FocusDelegatedTargetWithMouseAndResetSelection(&target);
-                return if ports.focus.IsTextControl(&target) {
+                return if focus.IsTextControl(&target) {
                     WebInputEventResult::kHandledSystem
                 } else {
                     WebInputEventResult::kNotHandled
                 };
             }
         }
-        if !ports
-            .focus
+        if !focus
             .SetFocusedElementWithMouse(element.as_ref(), capabilities)
         {
             WebInputEventResult::kHandledSystem
@@ -1159,12 +944,12 @@ impl MouseEventManager {
     }
 
     // Source: mouse_event_manager.cc:684-748.
-    pub fn HandleMousePressEventWithDefaultPorts<H: MouseDefaultHitTest + ?Sized>(
+    pub(crate) fn HandleMousePressEventWithDefaultPorts(
         &self,
-        frame: &dyn MousePressFrame,
-        ports: &dyn MousePressDefaultPort<H>,
+        frame: &FrameMousePress<'_, '_>,
+        ports: &FrameMouseDefaults<'_, '_>,
         document: &DomEventTargets,
-        event: &H,
+        event: &MouseDefaultEvent<'_>,
     ) -> WebInputEventResult {
         // TODO: TRACE_EVENT instrumentation (cc:686).
         frame.ResetDragSource();
@@ -1210,10 +995,10 @@ impl MouseEventManager {
     }
 
     // Source: mouse_event_manager.cc:750-769.
-    pub fn HandleMouseReleaseEventWithDefaultPorts<H: MouseDefaultHitTest + ?Sized>(
+    pub fn HandleMouseReleaseEventWithDefaultPorts(
         &self,
-        ports: &dyn MouseReleaseDefaultPort<H>,
-        event: &H,
+        ports: &FrameMouseDefaults<'_, '_>,
+        event: &MouseDefaultEvent<'_>,
     ) -> WebInputEventResult {
         ports.StopSelectionAutoscrollIfNeeded();
         if ports.HandleSelectionMouseRelease(event, self.drag_start_pos_in_root_frame_.get()) {
@@ -1256,20 +1041,17 @@ impl MouseEventManager {
     }
     // Source: mouse_event_manager.cc:798-809. Splitting only at the existing
     // resident hit-test boundary avoids publishing/copying the stack hit result.
-    pub fn HandleDragDropIfPossibleWithPorts<
-        H: MouseDragEvent + ?Sized,
-        D: MouseDragPort + ?Sized,
-    >(
+    pub fn HandleDragDropIfPossibleWithPorts(
         &self,
-        ports: &MouseDragTransactionPorts<'_, D>,
-        event: &H,
+        ports: &MouseDragTransactionPorts<'_, '_, '_>,
+        event: &DragHit<'_>,
         primary_pointer_type: PointerType,
     ) -> DragHandlingResult {
         self.mouse_down_may_start_drag_.set(true);
         Self::ResetDragSourceWithDragPorts(ports);
         self.mouse_down_pos_.set(
             ports
-                .view
+                .drag
                 .ConvertIntPointFromRootFrame(Floored(event.DragEvent().PositionInRootFrame())),
         );
         self.HandleDragWithPorts(
@@ -1283,20 +1065,13 @@ impl MouseEventManager {
         )
     }
 
-    // Source: mouse_event_manager.cc:811-816
-    pub fn FocusDocumentView(&self, view: &dyn MouseFrameViewPort, focus: &dyn MouseFocusPort) {
-        if view.HasPage() {
-            focus.FocusDocumentView();
-        }
-    }
-
     // Source: mouse_event_manager.cc:818-922. `handle_drag` is this
     // manager's HandleDrag over the frame's drag transaction.
-    pub fn HandleMouseDraggedEventWithDefaultPorts<H: MouseDefaultHitTest + ?Sized>(
+    pub fn HandleMouseDraggedEventWithDefaultPorts<'h>(
         &self,
-        ports: &dyn MouseDraggedDefaultPort<H>,
-        handle_drag: &dyn Fn(&H, DragAndDropToolType) -> DragHandlingResult,
-        event: &H,
+        ports: &FrameMouseDefaults<'_, '_>,
+        handle_drag: &dyn Fn(&MouseDefaultEvent<'h>, DragAndDropToolType) -> DragHandlingResult,
+        event: &MouseDefaultEvent<'h>,
     ) -> WebInputEventResult {
         // TODO: TRACE_EVENT instrumentation (cc:820).
         let mouse = event.DefaultEvent();
@@ -1368,15 +1143,15 @@ impl MouseEventManager {
     }
 
     // Source: mouse_event_manager.cc:924-1019
-    pub fn HandleDragWithPorts<H: MouseDragEvent + ?Sized, D: MouseDragPort + ?Sized>(
+    pub fn HandleDragWithPorts(
         &self,
-        ports: &MouseDragTransactionPorts<'_, D>,
-        event: &H,
+        ports: &MouseDragTransactionPorts<'_, '_, '_>,
+        event: &DragHit<'_>,
         initiator: DragAndDropToolType,
     ) -> DragHandlingResult {
         debug_assert_eq!(event.DragEvent().GetType(), Type::kMouseMove);
-        debug_assert!(ports.view.HasView());
-        if !ports.view.HasPage() {
+        debug_assert!(ports.drag.HasView());
+        if !ports.drag.HasPage() {
             return DragHandlingResult::kNotHandled;
         }
         if self.mouse_down_may_start_drag_.get() {
@@ -1404,7 +1179,7 @@ impl MouseEventManager {
         );
         if !self.mouse_down_may_start_drag_.get() {
             let suppressed = initiated_by_button
-                && !ports.selection.MouseDownMayStartSelect()
+                && !ports.drag.MouseDownMayStartSelect()
                 && !self.mouse_down_may_start_autoscroll_.get();
             return if suppressed {
                 DragHandlingResult::kHandledDragNotStarted
@@ -1414,7 +1189,7 @@ impl MouseEventManager {
         }
         if initiated_by_button
             && !self.DragThresholdExceededWithDragView(
-                ports.view,
+                ports.drag,
                 Floored(event.DragEvent().PositionInRootFrame()),
             )
         {
@@ -1453,28 +1228,28 @@ impl MouseEventManager {
     }
 
     // Source: mouse_event_manager.cc:1021-1025
-    fn CreateDraggingDataTransfer<D: MouseDragPort + ?Sized>(
+    fn CreateDraggingDataTransfer(
         &self,
-        drag: &D,
+        drag: &FrameMouseDrag<'_, '_>,
     ) -> MouseDataTransferRef {
         drag.CreateWritableDragAndDropDataTransfer()
     }
 
     // Source: mouse_event_manager.cc:1027-1092
-    fn TryStartDragWithPorts<H: MouseDragEvent + ?Sized, D: MouseDragPort + ?Sized>(
+    fn TryStartDragWithPorts(
         &self,
-        ports: &MouseDragTransactionPorts<'_, D>,
-        event: &H,
+        ports: &MouseDragTransactionPorts<'_, '_, '_>,
+        event: &DragHit<'_>,
     ) -> bool {
         self.ClearDragDataTransferWithPorts(ports);
         ports
             .drag
             .SetDataTransfer(&self.CreateDraggingDataTransfer(ports.drag));
-        if !ports.view.HasView()
+        if !ports.drag.HasView()
             || !ports.drag.PopulateDragDataTransfer(
                 self.mouse_down_pos_.get(),
                 ports
-                    .view
+                    .drag
                     .ConvertIntPointFromRootFrame(Floored(event.DragEvent().PositionInRootFrame())),
             )
         {
@@ -1486,7 +1261,7 @@ impl MouseEventManager {
         {
             return false;
         }
-        if !ports.view.HasPage() || ports.drag.DragSource().is_none() {
+        if !ports.drag.HasPage() || ports.drag.DragSource().is_none() {
             return false;
         }
         if ports.drag.DragTypeIsSelection() && ports.frame_selection.IsInPasswordField() {
@@ -1508,9 +1283,9 @@ impl MouseEventManager {
     }
 
     // Source: mouse_event_manager.cc:1094-1105
-    pub fn DispatchDragSrcEventWithPorts<D: MouseDragPort + ?Sized>(
+    pub fn DispatchDragSrcEventWithPorts(
         &self,
-        ports: &MouseDragTransactionPorts<'_, D>,
+        ports: &MouseDragTransactionPorts<'_, '_, '_>,
         event_type: &str,
         event: &WebMouseEvent,
     ) -> WebInputEventResult {
@@ -1528,23 +1303,23 @@ impl MouseEventManager {
     }
 
     // Source: mouse_event_manager.cc:1107-1172
-    pub fn DispatchDragEventWithPorts<D: MouseDragPort + ?Sized>(
+    pub fn DispatchDragEventWithPorts(
         &self,
-        ports: &MouseDragTransactionPorts<'_, D>,
+        ports: &MouseDragTransactionPorts<'_, '_, '_>,
         event_type: &str,
         target: Option<&EventTargetRef>,
         related_target: Option<&EventTargetRef>,
         event: &WebMouseEvent,
         transfer: Option<&MouseDataTransferRef>,
     ) -> WebInputEventResult {
-        if !ports.view.HasView() {
+        if !ports.drag.HasView() {
             return WebInputEventResult::kNotHandled;
         }
         let target = target.expect("drag dispatch requires a live drag target");
-        let related = related_target.filter(|related| ports.nodes.SameDocument(related, target));
+        let related = related_target.filter(|related| ports.drag.SameDocument(related, target));
         let mut initializer = MouseEventInit::default();
-        let window = ports.dispatch.FrameDocumentWindow();
-        let context = ports.dispatch.CoordinateContext();
+        let window = ports.drag.FrameDocumentWindow();
+        let context = ports.drag.CoordinateContext();
         MouseEvent::SetCoordinatesFromWebPointerProperties(
             &event.FlattenTransform().pointer_properties,
             window.as_ref(),
@@ -1574,21 +1349,21 @@ impl MouseEventManager {
         ui.event_init.composed = true;
         ui.source_capabilities = window
             .as_ref()
-            .map(|window| ports.dispatch.SourceCapabilities(window, event.FromTouch()));
+            .map(|window| ports.drag.SourceCapabilities(window, event.FromTouch()));
         ui.view = window;
         let synthetic = if event.FromTouch() {
             SyntheticEventType::kFromTouch
         } else {
             SyntheticEventType::kRealOrIndistinguishable
         };
-        let dispatched = ports.dispatch.CreateDragEvent(
+        let dispatched = ports.drag.CreateDragEvent(
             event_type,
             &initializer,
             transfer,
             event.TimeStamp(),
             synthetic,
         );
-        let result = ToWebInputEventResult(ports.dispatch.DispatchEvent(target, &dispatched));
+        let result = ToWebInputEventResult(ports.drag.DispatchEvent(target, &dispatched));
         if event_type == "dragleave" {
             transfer
                 .expect("dragleave retains DataTransfer")
@@ -1598,11 +1373,11 @@ impl MouseEventManager {
     }
 
     // Source: mouse_event_manager.cc:1174-1182
-    pub fn ClearDragDataTransferWithPorts<D: MouseDragPort + ?Sized>(
+    pub fn ClearDragDataTransferWithPorts(
         &self,
-        ports: &MouseDragTransactionPorts<'_, D>,
+        ports: &MouseDragTransactionPorts<'_, '_, '_>,
     ) {
-        if !ports.view.HasPage() {
+        if !ports.drag.HasPage() {
             return;
         }
         if let Some(transfer) = ports.drag.DataTransfer() {
@@ -1612,9 +1387,9 @@ impl MouseEventManager {
     }
 
     // Source: mouse_event_manager.cc:1184-1198
-    pub fn DragSourceEndedAtWithPorts<D: MouseDragPort + ?Sized>(
+    pub fn DragSourceEndedAtWithPorts(
         &self,
-        ports: &MouseDragTransactionPorts<'_, D>,
+        ports: &MouseDragTransactionPorts<'_, '_, '_>,
         event: &WebMouseEvent,
         operation: DragOperation,
     ) {
@@ -1630,24 +1405,17 @@ impl MouseEventManager {
 
     /// Source: mouse_event_manager.cc:1205-1230. All source entry points use
     /// this algorithm; the default-action package owns only DragState storage.
-    pub fn ResetDragSourceWithSourcePorts(ports: &dyn MouseDragSourceResetPort) {
-        if !ports.HasPage() {
+    pub fn ResetDragSourceWithDragPorts(ports: &MouseDragTransactionPorts<'_, '_, '_>) {
+        let drag = ports.drag;
+        if !drag.HasPage() {
             return;
         }
-        let Some(source) = ports.DragSource() else {
+        let Some(source) = drag.DragSource() else {
             return;
         };
-        if !ports.DragSourceHasFrame(&source) || ports.DragSourceFrameIsDescendantOfFrame(&source) {
-            ports.SetDragSource(None);
+        if !drag.DragSourceHasFrame(&source) || drag.DragSourceFrameIsDescendantOfFrame(&source) {
+            drag.SetDragSource(None);
         }
-    }
-    pub fn ResetDragSourceWithDragPorts<D: MouseDragPort + ?Sized>(
-        ports: &MouseDragTransactionPorts<'_, D>,
-    ) {
-        Self::ResetDragSourceWithSourcePorts(&MouseDragSourceReset {
-            has_page: ports.view.HasPage(),
-            drag: ports.drag,
-        });
     }
 
     // Source: mouse_event_manager.cc:1200-1203
@@ -1656,12 +1424,9 @@ impl MouseEventManager {
     // read/write in source order against that same state.
 
     // Source: mouse_event_manager.cc:1232-1246
-    fn DragThresholdExceeded(&self, view: &dyn MouseFrameViewPort, location: PointF) -> bool {
-        self.DragThresholdExceededWithDragView(&MouseDragFrameBridge(view), location)
-    }
     fn DragThresholdExceededWithDragView(
         &self,
-        view: &dyn MouseDragFramePort,
+        view: &FrameMouseDrag<'_, '_>,
         location_in_root: PointF,
     ) -> bool {
         if !view.HasView() {
@@ -1676,7 +1441,7 @@ impl MouseEventManager {
     // Source: mouse_event_manager.cc:1256-1263
     pub fn HandleSvgPanIfNeeded(
         &self,
-        view: &dyn MouseFrameViewPort,
+        view: &FrameMouseView<'_, '_>,
         document: &DomEventTargets,
         is_release: bool,
     ) -> bool {
