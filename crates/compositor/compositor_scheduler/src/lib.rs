@@ -60,3 +60,7 @@ pub fn GetThrottlingFactor(
 
 pub use scroll_animation::{TimeDelta, TimeTicks};
 
+
+// Source: cc/scheduler/scheduler_state_machine_unittest.cc (ported cases).
+#[cfg(test)]
+mod scheduler_state_machine_unittest;
