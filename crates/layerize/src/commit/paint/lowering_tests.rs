@@ -1,7 +1,7 @@
 //! Lowering checks that need the main paint services (moved with cc/paint
 //! out of this crate; the lowering itself is cc_paint's).
 use super::*;
-use crate::commit::main_paint_config::{CpuPaintFeatures, SkiaPaintDiagnostics};
+use crate::runtime::main_paint_config::{CpuPaintFeatures, SkiaPaintDiagnostics};
 use paint_artifact::paint_op::PaintOpType as N;
 use paint_artifact::PaintRect;
 use std::sync::Arc;

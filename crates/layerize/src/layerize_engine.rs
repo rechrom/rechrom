@@ -18,7 +18,6 @@ use crate::{
         input_types::ElementId,
         layerize_error::{LayerizeError, LayerizeErrorKind},
         main_effects::{MainHostInit, PacScrollEffect},
-        main_paint_config::{CpuPaintFeatures, SkiaPaintDiagnostics},
         paint::canvas_child_record::CanvasChildRecordReplay,
         mutator_host::MutatorEvents,
         proxy::ProtectedCommitLease,
@@ -29,6 +28,7 @@ use crate::{
     },
     runtime::{
         main_endpoint::EngineMainEndpoint,
+        main_paint_config::{CpuPaintFeatures, SkiaPaintDiagnostics},
         main_frame_lifecycle::MainFrameLifecycle,
         main_host::LayerTreeHost,
         pac_scroll::{PacScrollCallbacks, PacScrollEffects},

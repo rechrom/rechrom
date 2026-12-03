@@ -13,9 +13,9 @@
 use crate::commit::{
     animation_host::AnimationHostOwner,
     layer_tree_settings::{GenerateLayerTreeSettings, LayerTreeSettings},
-    main_paint_config::{CpuPaintFeatures, SkiaPaintDiagnostics},
     property_tree_services::PropertyTreeFeatureValues,
 };
+use crate::runtime::main_paint_config::{CpuPaintFeatures, SkiaPaintDiagnostics};
 use compositor_values::{
     color4f::Color4f, compositor_config::CompositorConfig,
     layer_tree_settings_features::LayerTreeSettingsFeatureValues,

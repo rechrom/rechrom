@@ -9,7 +9,7 @@ pub use compositor_values::color_space;
 // cc/animation/animation_host.h: the one AnimationHost class serving the
 // main and the impl instance.
 pub mod animation_host;
-pub mod commit_family;
+pub(crate) mod commit_family;
 pub mod commit_state;
 pub mod completion_event;
 pub mod geometry;
@@ -23,7 +23,6 @@ pub mod layerize_error;
 pub mod main_callbacks;
 pub mod main_effects;
 pub mod mutator_host;
-pub mod main_paint_config;
 pub mod paint_holding;
 pub mod property_tree;
 pub mod property_tree_services;
@@ -48,17 +47,19 @@ pub mod presentation_time_callback;
 pub use compositor_values::transform;
 pub mod values;
 pub mod view_transition_request;
-pub mod viz_metadata;
+pub(crate) mod viz_metadata;
 
-// cc value modules translated in the shared model packages. Both halves name
-// them through this vocabulary.
+// cc value modules translated in the shared model packages. The impl half
+// names them from their roots; the Page names the few below that its main
+// effects and commit data carry. The rest are crate-local paths of the main
+// translations.
 // Source: cc/base/{math_util,synced_property}.h; cc/trees/{clip_node,
 //         effect_node,transform_node,property_ids,viewport_property_ids,
 //         target_property,damage_reason,property_animation_state,
 //         compositor_commit_data,scroll_source_type}.h;
 //         cc/input/{scroll_snap_data,overscroll_behavior,
 //         main_thread_scrolling_reason}.h.
-pub use compositor_animation::property_animation_state;
+pub(crate) use compositor_animation::property_animation_state;
 
 /// KeyframeModel installs and removals the Page applies to its main
 /// AnimationHost (Blink CompositorAnimation -> cc::Animation::
@@ -76,25 +77,27 @@ pub mod animation {
     };
     pub use compositor_tree::target_property::Type as AnimationTargetProperty;
 }
-pub use compositor_tree::damage_reason;
 pub use compositor_values::{
-    browser_controls_params, compositor_commit_data, event_listener_properties, input_types,
-    layer_selection_bound, main_thread_scrolling_reason, overscroll_behavior, page_scale_animation,
-    scroll_snap_data, scroll_source_type,
+    compositor_commit_data, input_types, scroll_snap_data, scroll_source_type,
 };
-pub use compositor_tree::{
-    clip_node, commit_types, effect_node, math_util, region_backend, property_ids, synced_property, target_property,
-    transform_node, viewport_property_ids,
+pub(crate) use compositor_tree::damage_reason;
+pub(crate) use compositor_values::{
+    browser_controls_params, event_listener_properties, layer_selection_bound,
+    main_thread_scrolling_reason, overscroll_behavior, page_scale_animation,
+};
+pub(crate) use compositor_tree::{
+    clip_node, commit_types, effect_node, math_util, region_backend, property_ids, synced_property,
+    target_property, transform_node, viewport_property_ids,
 };
 
 pub use commit_family::{CommitFamily, MainFamily};
 pub use commit_state::{CommitStateTypes, CommitTypes, PropertyTreesFor};
 
-// Shared cc/gfx values named by cc/paint on both threads.
+// Shared cc/gfx values named by cc/paint on the main thread.
 // Source: cc/tiles/prioritized_tile.h (ScrollOffsetMap);
 //         ui/gfx/display_color_spaces.h (ContentColorUsage).
-pub use compositor_values::surface_id::ContentColorUsage;
-pub use compositor_values::prioritized_tile::ScrollOffsetMap;
+pub(crate) use compositor_values::surface_id::ContentColorUsage;
+pub(crate) use compositor_values::prioritized_tile::ScrollOffsetMap;
 
 // Main cc::Layer owners and their type families. LayerTreeHostImpl::
 // FinishCommit reads them inside the protected sequence
