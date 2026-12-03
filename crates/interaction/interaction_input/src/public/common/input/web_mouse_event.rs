@@ -18,16 +18,7 @@ use super::web_pointer_properties::{Button, PointerType, WebPointerProperties};
 pub use crate::ui::base::mojom::menu_source_type::MenuSourceType;
 
 // Source: third_party/blink/public/common/input/web_mouse_event.h:16,53-59
-// Source: third_party/blink/common/input/web_mouse_event.cc:27-31
-// This borrowed projection is the only gesture state consumed by the source
-// constructor. The concrete WebGestureEvent supplies it when translated.
-pub trait WebGestureEventView {
-    fn PositionInWidget(&self) -> PointF;
-    fn PositionInScreen(&self) -> PointF;
-    fn FrameScale(&self) -> f32;
-    fn FrameTranslate(&self) -> Vector2dF;
-    fn GetType(&self) -> Type;
-}
+use super::web_gesture_event::WebGestureEvent;
 
 // Source: third_party/blink/public/common/input/web_mouse_event.h:20-28
 #[derive(Clone, Debug)]
@@ -80,7 +71,7 @@ impl WebMouseEvent {
     // Source: third_party/blink/common/input/web_mouse_event.cc:11-32
     pub fn FromGesture(
         event_type: Type,
-        gesture_event: &impl WebGestureEventView,
+        gesture_event: &WebGestureEvent,
         button: Button,
         click_count: i32,
         modifiers: i32,
@@ -103,9 +94,9 @@ impl WebMouseEvent {
         event
             .pointer_properties
             .SetPositionInScreen(gesture_event.PositionInScreen());
-        event.SetFrameScale(gesture_event.FrameScale());
-        event.SetFrameTranslate(gesture_event.FrameTranslate());
-        event.SetMenuSourceType(gesture_event.GetType());
+        event.SetFrameScale(gesture_event.event.FrameScale());
+        event.SetFrameTranslate(gesture_event.event.FrameTranslate());
+        event.SetMenuSourceType(gesture_event.event.GetType());
         event
     }
 

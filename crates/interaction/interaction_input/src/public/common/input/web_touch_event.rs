@@ -9,7 +9,6 @@ use std::any::Any;
 use std::ops::{Deref, DerefMut};
 
 use super::web_input_event::{DispatchType, Type, WebInputEvent, WebInputEventPayload};
-use super::web_pointer_event::WebTouchEventView;
 use super::web_touch_point::{TouchState, WebTouchPoint};
 use crate::base::time::time::TimeTicks;
 
@@ -126,27 +125,6 @@ impl Deref for WebTouchEvent {
 impl DerefMut for WebTouchEvent {
     fn deref_mut(&mut self) -> &mut WebInputEvent {
         &mut self.event
-    }
-}
-
-impl WebTouchEventView for WebTouchEvent {
-    fn Event(&self) -> &WebInputEvent {
-        &self.event
-    }
-    fn Hovering(&self) -> bool {
-        self.hovering
-    }
-    fn DispatchType(&self) -> DispatchType {
-        self.dispatch_type
-    }
-    fn MovedBeyondSlopRegion(&self) -> bool {
-        self.moved_beyond_slop_region
-    }
-    fn TouchStartOrFirstTouchMove(&self) -> bool {
-        self.touch_start_or_first_touch_move
-    }
-    fn UniqueTouchEventId(&self) -> u32 {
-        self.unique_touch_event_id
     }
 }
 

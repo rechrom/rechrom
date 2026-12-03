@@ -16,30 +16,8 @@ use super::web_pointer_properties::{Button, PointerType, WebPointerProperties};
 use crate::base::time::time::TimeTicks;
 pub use crate::public::mojom::input::touch_event::TouchState;
 
-// Source: third_party/blink/public/common/input/web_pointer_event.h:41
-// Source: third_party/blink/common/input/web_pointer_event.cc:33-62
-// A borrowed projection of the WebTouchEvent values read by the constructor.
-// The translated concrete touch event supplies this view when it is admitted.
-pub trait WebTouchEventView {
-    fn Event(&self) -> &WebInputEvent;
-    fn Hovering(&self) -> bool;
-    fn DispatchType(&self) -> DispatchType;
-    fn MovedBeyondSlopRegion(&self) -> bool;
-    fn TouchStartOrFirstTouchMove(&self) -> bool;
-    fn UniqueTouchEventId(&self) -> u32;
-}
-
-// Source: third_party/blink/public/common/input/web_touch_point.h:42-55
-// Source: third_party/blink/common/input/web_pointer_event.cc:33-62
-// The base properties are borrowed from the same touch point, preserving the
-// source base-subobject copy rather than reconstructing its fields.
-pub trait WebTouchPointView {
-    fn PointerProperties(&self) -> &WebPointerProperties;
-    fn State(&self) -> TouchState;
-    fn RadiusX(&self) -> f32;
-    fn RadiusY(&self) -> f32;
-    fn RotationAngle(&self) -> f32;
-}
+use super::web_touch_event::WebTouchEvent;
+use super::web_touch_point::WebTouchPoint;
 
 // Source: third_party/blink/public/common/input/web_pointer_event.h:15-23,52-85
 #[derive(Clone, Debug)]
@@ -171,22 +149,22 @@ fn PointerEventTypeForTouchPointState(state: TouchState) -> Type {
 impl WebPointerEvent {
     // Source: third_party/blink/common/input/web_pointer_event.cc:33-62
     pub fn FromTouch(
-        touch_event: &impl WebTouchEventView,
-        touch_point: &impl WebTouchPointView,
+        touch_event: &WebTouchEvent,
+        touch_point: &WebTouchPoint,
     ) -> Self {
-        let source_event = touch_event.Event();
+        let source_event = &touch_event.event;
         let mut event = Self {
             event: WebInputEvent::new(
-                PointerEventTypeForTouchPointState(touch_point.State()),
+                PointerEventTypeForTouchPointState(touch_point.state),
                 Type::kPointerTypeFirst,
                 Type::kPointerTypeLast,
                 source_event.GetModifiers(),
                 source_event.TimeStamp(),
             ),
-            pointer_properties: touch_point.PointerProperties().clone(),
-            hovering: touch_event.Hovering(),
-            width: touch_point.RadiusX() * 2.0,
-            height: touch_point.RadiusY() * 2.0,
+            pointer_properties: touch_point.pointer_properties.clone(),
+            hovering: touch_event.hovering,
+            width: touch_point.radius_x * 2.0,
+            height: touch_point.radius_y * 2.0,
             rotation_angle: 0.0,
             unique_touch_event_id: 0,
             dispatch_type: DispatchType::kBlocking,
@@ -195,11 +173,11 @@ impl WebPointerEvent {
         };
         event.SetFrameScale(source_event.FrameScale());
         event.SetFrameTranslate(source_event.FrameTranslate());
-        event.dispatch_type = touch_event.DispatchType();
-        event.moved_beyond_slop_region = touch_event.MovedBeyondSlopRegion();
-        event.touch_start_or_first_touch_move = touch_event.TouchStartOrFirstTouchMove();
-        event.unique_touch_event_id = touch_event.UniqueTouchEventId();
-        event.rotation_angle = touch_point.RotationAngle();
+        event.dispatch_type = touch_event.dispatch_type;
+        event.moved_beyond_slop_region = touch_event.moved_beyond_slop_region;
+        event.touch_start_or_first_touch_move = touch_event.touch_start_or_first_touch_move;
+        event.unique_touch_event_id = touch_event.unique_touch_event_id;
+        event.rotation_angle = touch_point.rotation_angle;
         // The source touch point does not carry its button at this point yet.
         event.pointer_properties.button =
             if event.GetType() == Type::kPointerDown || event.GetType() == Type::kPointerUp {
