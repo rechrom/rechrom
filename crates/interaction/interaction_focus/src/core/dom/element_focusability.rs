@@ -8,7 +8,7 @@
 //! lifecycle barrier before borrowing this view. No DOM or Layout owner is copied.
 
 use dom::{DOMFormControlClass, DOMInputType, DOMNamespace, DOMNodeType, Document};
-use super::element::{self, ElementMouseFocusability, FocusableState};
+use super::element::{self, FocusableState};
 use layout_style::style::computed_style_constants::PseudoId;
 
 /// Scalar queries over the current resident LayoutObject. A missing object is
@@ -384,27 +384,28 @@ impl<'a> ElementFocusability<'a> {
     }
 }
 
-struct ElementView<'a, 'b> {
+pub struct ElementView<'a, 'b> {
     owner: &'a ElementFocusability<'b>,
     index: usize,
 }
-impl ElementMouseFocusability for ElementView<'_, '_> {
-    fn IsConnected(&self) -> bool {
+// The live Element inputs IsFocusableState/IsMouseFocusable read.
+impl ElementView<'_, '_> {
+    pub fn IsConnected(&self) -> bool {
         self.owner.document.IsConnectedToDocument(self.index)
     }
-    fn IsFocusableStyle(&self) -> bool {
+    pub fn IsFocusableStyle(&self) -> bool {
         self.owner.IsFocusableStyle(self.index)
     }
-    fn SupportsFocus(&self) -> FocusableState {
+    pub fn SupportsFocus(&self) -> FocusableState {
         self.owner.SupportsFocus(self.index)
     }
-    fn HasExplicitTabIndex(&self) -> bool {
+    pub fn HasExplicitTabIndex(&self) -> bool {
         self.owner
             .document
             .IntegralAttribute(self.index, "tabindex")
             .is_some()
     }
-    fn DefaultTabIndex(&self) -> i32 {
+    pub fn DefaultTabIndex(&self) -> i32 {
         self.owner.DefaultTabIndex(self.index)
     }
 }

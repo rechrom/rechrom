@@ -11,22 +11,17 @@ use layout::output::{LayoutOutput, TableFocusgroupCursor};
 use super::{FocusNavigationPolicy, FocusgroupKeyboardTurn};
 use crate::core::frame::local_frame_focus::LocalFrameFocus;
 use crate::core::{
-    dom::{
-        element::{self, ElementNativeArrowKeyState},
-        element_focusability::ElementFocusability,
-    },
+    dom::{element, element_focusability::ElementFocusability},
     html::{
         forms::{html_input_element, html_select_element, html_text_area_element},
-        html_element::{self, HTMLElementNativeArrowKeyState},
+        html_element,
     },
     page::{
         focus_navigation::FocusNavigationNode as Node,
-        focusgroup_controller::{self, FocusgroupContext},
-        focusgroup_controller_utils::{
-            DirectionalFocusgroupTree, FocusgroupDirection, FocusgroupTree,
-        },
+        focusgroup_controller,
+        focusgroup_controller_utils::{FocusgroupDirection, FocusgroupTree},
         grid_focusgroup_structure_info::{
-            AutomaticGridFocusgroupStructureInfo, GridLayout, GridQuery, GridResult,
+            AutomaticGridFocusgroupStructureInfo, GridQuery, GridResult,
         },
     },
 };
@@ -197,57 +192,56 @@ impl FocusgroupTree for PageFocusgroup<'_> {
     }
 }
 
-struct NativeArrowKeyElement<'a, 'b> {
+/// The live Element whose native arrow-key virtual (element.cc:9026-9042,
+/// html_element.cc:4163-4169, html_input_element.cc:2559-2569) is read.
+/// ComputedStyle remains retained by the Element; nothing is copied.
+pub struct NativeArrowKeyElement<'a, 'b> {
     owner: &'a PageFocusgroup<'b>,
     index: usize,
 }
-impl ElementNativeArrowKeyState for NativeArrowKeyElement<'_, '_> {
-    fn IsFocusable(&self) -> bool {
+impl NativeArrowKeyElement<'_, '_> {
+    pub fn IsFocusable(&self) -> bool {
         self.owner.focusability.IsFocusable(self.index)
     }
-    fn ScrollsOverflowX(&self) -> bool {
+    pub fn ScrollsOverflowX(&self) -> bool {
         self.owner
             .document
             .ResolvedStyleFor(self.index)
             .and_then(|style| style.ComputedStyle())
             .is_some_and(|style| style.ScrollsOverflowX())
     }
-    fn ScrollsOverflowY(&self) -> bool {
+    pub fn ScrollsOverflowY(&self) -> bool {
         self.owner
             .document
             .ResolvedStyleFor(self.index)
             .and_then(|style| style.ComputedStyle())
             .is_some_and(|style| style.ScrollsOverflowY())
     }
-}
-impl HTMLElementNativeArrowKeyState for NativeArrowKeyElement<'_, '_> {
-    fn IsContentEditableForBinding(&self) -> bool {
+    pub fn IsContentEditableForBinding(&self) -> bool {
         self.owner.document.IsContentEditableForBinding(self.index)
-    }
-    fn ElementNativeArrowKeyAxes(&self) -> Flags {
-        element::NativeArrowKeyAxes(self)
     }
 }
 
-struct BorrowedGrid<'a> {
+/// The LayoutTable focusgroup cursor AutomaticGridFocusgroupStructureInfo walks
+/// (grid_focusgroup_structure_info.cc), borrowed for one query.
+pub struct BorrowedGrid<'a> {
     document: &'a Document,
     output: LayoutOutput<'a>,
 }
-impl<'a> GridLayout for BorrowedGrid<'a> {
-    type Object = TableFocusgroupCursor<'a>;
-    fn Layout(&self, node: Node) -> Option<Self::Object> {
+impl<'a> BorrowedGrid<'a> {
+    pub fn Layout(&self, node: Node) -> Option<TableFocusgroupCursor<'a>> {
         self.output.Node(node.0)?.TableFocusgroupCursor()
     }
-    fn Node(&self, object: Self::Object) -> Option<Node> {
+    pub fn Node(&self, object: TableFocusgroupCursor<'a>) -> Option<Node> {
         object.NodeId().map(Node)
     }
-    fn Facts(
+    pub fn Facts(
         &self,
-        object: Self::Object,
-    ) -> Option<foundation::table_focusgroup::TableFocusgroupFacts<Self::Object>> {
+        object: TableFocusgroupCursor<'a>,
+    ) -> Option<foundation::table_focusgroup::TableFocusgroupFacts<TableFocusgroupCursor<'a>>> {
         object.Facts()
     }
-    fn Behavior(&self, node: Node) -> foundation::focusgroup_flags::FocusgroupBehavior {
+    pub fn Behavior(&self, node: Node) -> foundation::focusgroup_flags::FocusgroupBehavior {
         self.document
             .FocusgroupData(
                 self.document
@@ -256,7 +250,7 @@ impl<'a> GridLayout for BorrowedGrid<'a> {
             )
             .behavior
     }
-    fn HTMLRowCell(&self, row: Self::Object, index: u32) -> Option<Self::Object> {
+    pub fn HTMLRowCell(&self, row: TableFocusgroupCursor<'a>, index: u32) -> Option<TableFocusgroupCursor<'a>> {
         let row = self.document.FindNodeById(row.NodeId()?)?;
         let cell = self.document.TableRowCellAtIndex(row, index)?;
         self.Layout(Node(self.document.Node(cell).Id()))
@@ -275,7 +269,7 @@ pub fn QueryGridFocusgroup(
     Some(AutomaticGridFocusgroupStructureInfo::new(&layout, Node(root))?.Query(query))
 }
 
-struct KeyboardFocusgroup<'a, 't> {
+pub struct KeyboardFocusgroup<'a, 't> {
     navigation: &'a super::PageFocusNavigation,
     turn: &'a (dyn FocusgroupKeyboardTurn + 't),
 }
@@ -335,8 +329,10 @@ impl FocusgroupTree for KeyboardFocusgroup<'_, '_> {
         self.Read(|tree| tree.ReadingFlowElements(node))
     }
 }
-impl DirectionalFocusgroupTree for KeyboardFocusgroup<'_, '_> {
-    fn V2Enabled(&self) -> bool {
+// Source: focusgroup_controller_utils.cc directional queries over the live DOM
+// and LayoutObject facts of the frame.
+impl KeyboardFocusgroup<'_, '_> {
+    pub fn V2Enabled(&self) -> bool {
         self.navigation
             .owner
             .document
@@ -345,7 +341,7 @@ impl DirectionalFocusgroupTree for KeyboardFocusgroup<'_, '_> {
             .FocusgroupFeatures()
             .v2
     }
-    fn WritingDirection(&self, node: Node) -> Option<foundation::WritingDirectionMode> {
+    pub fn WritingDirection(&self, node: Node) -> Option<foundation::WritingDirectionMode> {
         let owner = self.navigation.owner.document.borrow();
         let document = owner.GetDocument();
         Some(
@@ -355,14 +351,14 @@ impl DirectionalFocusgroupTree for KeyboardFocusgroup<'_, '_> {
                 .GetWritingDirection(),
         )
     }
-    fn IsTable(&self, node: Node) -> bool {
+    pub fn IsTable(&self, node: Node) -> bool {
         self.navigation
             .owner
             .layout
             .Facts(node.0)
             .is_some_and(|facts| facts.is_table)
     }
-    fn IsTableCell(&self, node: Node) -> bool {
+    pub fn IsTableCell(&self, node: Node) -> bool {
         self.navigation
             .owner
             .layout
@@ -370,34 +366,35 @@ impl DirectionalFocusgroupTree for KeyboardFocusgroup<'_, '_> {
             .is_some_and(|facts| facts.is_table_cell)
     }
 }
-impl FocusgroupContext for KeyboardFocusgroup<'_, '_> {
-    fn CaretBrowsingEnabled(&self) -> bool {
+// Source: focusgroup_controller.cc frame, editing and lifecycle requests.
+impl KeyboardFocusgroup<'_, '_> {
+    pub fn CaretBrowsingEnabled(&self) -> bool {
         self.turn.CaretBrowsingEnabled()
     }
-    fn HasEditContext(&self, node: Node) -> bool {
+    pub fn HasEditContext(&self, node: Node) -> bool {
         self.FocusedElement() == Some(node) && self.turn.HasActiveEditContext()
     }
-    fn IsEditable(&self, node: Node) -> bool {
+    pub fn IsEditable(&self, node: Node) -> bool {
         let owner = self.navigation.owner.document.borrow();
         let document = owner.GetDocument();
         document
             .FindNodeById(node.0)
             .is_some_and(|index| document.IsEditableForEditing(index))
     }
-    fn UpdateStyleAndLayoutTreeForElement(&self, _: Node) {
+    pub fn UpdateStyleAndLayoutTreeForElement(&self, _: Node) {
         self.navigation.owner.layout.UpdateStyleAndLayoutForFocus();
     }
-    fn UpdateAllLifecyclePhasesExceptPaint(&self, _: Node) {
+    pub fn UpdateAllLifecyclePhasesExceptPaint(&self, _: Node) {
         self.navigation.owner.layout.UpdateStyleAndLayoutForFocus();
     }
-    fn Grid(&self, root: Node, query: GridQuery) -> GridResult {
+    pub fn Grid(&self, root: Node, query: GridQuery) -> GridResult {
         self.navigation
             .owner
             .layout
             .GridFocusgroup(root.0, query)
             .expect("prepared grid focusgroup native LayoutTable owner")
     }
-    fn Focus(&self, node: Node, direction: FocusgroupDirection) {
+    pub fn Focus(&self, node: Node, direction: FocusgroupDirection) {
         use crate::core::dom::{element::SelectionBehaviorOnFocus, focus_params::FocusParams};
         let Some(target) = self.navigation.owner.targets.ResolveTarget(node.0) else {
             return;

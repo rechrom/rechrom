@@ -40,7 +40,7 @@ use interaction_event_dispatch::core::events::pointer_event::PointerEventRef;
 use interaction_event_dispatch::core::events::toggle_event::ToggleEvent;
 use interaction_focus::core::dom::document_focus::DocumentFocus;
 use interaction_focus::core::dom::element_mouse_focus::DocumentFocusDelegates;
-use interaction_focus::core::dom::focus_delegate::{self, FocusDelegateEnvironment, FocusDelegateTree};
+use interaction_focus::core::dom::focus_delegate::{self, FocusDelegateEnvironment};
 use interaction_focus::core::page::focus_navigation_owner::PageFocusNavigation;
 use interaction_input::public::common::frame::history_user_activation_state::HistoryUserActivationState;
 use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;

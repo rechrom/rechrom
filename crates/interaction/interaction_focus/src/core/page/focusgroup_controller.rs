@@ -4,8 +4,9 @@
 // Source: third_party/blink/renderer/core/page/focusgroup_controller.cc:30-385
 use super::{
     focus_navigation::FocusNavigationNode as Node,
+    focus_navigation_owner::KeyboardFocusgroup,
     focusgroup_controller_utils::{
-        self as utils, DirectionalFocusgroupTree, FocusgroupDirection as D, FocusgroupItemPosition,
+        self as utils, FocusgroupDirection as D, FocusgroupItemPosition, FocusgroupTree,
         FocusgroupType,
     },
     grid_focusgroup_structure_info::{GridQuery as Q, GridResult},
@@ -13,23 +14,17 @@ use super::{
 use foundation::focusgroup_flags::FocusgroupFlags as F;
 use interaction_event_dispatch::core::events::keyboard_event::KeyboardEventRef;
 
-pub trait FocusgroupContext: DirectionalFocusgroupTree {
-    fn CaretBrowsingEnabled(&self) -> bool;
-    fn HasEditContext(&self, node: Node) -> bool;
-    fn IsEditable(&self, node: Node) -> bool;
-    fn UpdateStyleAndLayoutTreeForElement(&self, node: Node);
-    fn UpdateAllLifecyclePhasesExceptPaint(&self, node: Node);
-    fn Grid(&self, root: Node, query: Q) -> GridResult;
-    fn Focus(&self, node: Node, direction: D);
-}
+// The controller runs over the frame's keyboard focusgroup turn
+// (focus_navigation_owner::KeyboardFocusgroup), which answers the caret
+// browsing, edit-context, lifecycle, grid and focus requests directly.
 
-pub fn HandleKeyboardEvent(context: &dyn FocusgroupContext, event: &KeyboardEventRef) -> bool {
+pub fn HandleKeyboardEvent(context: &KeyboardFocusgroup<'_, '_>, event: &KeyboardEventRef) -> bool {
     if !event.borrow().isTrusted() || !context.Enabled() {
         return false;
     }
     HandleArrowKeyboardEvent(context, event) || HandleHomeEndKeyboardEvent(context, event)
 }
-pub fn HandleArrowKeyboardEvent(context: &dyn FocusgroupContext, event: &KeyboardEventRef) -> bool {
+pub fn HandleArrowKeyboardEvent(context: &KeyboardFocusgroup<'_, '_>, event: &KeyboardEventRef) -> bool {
     assert!(context.Enabled());
     let Some(focused) = CurrentTarget(context, event) else {
         return false;
@@ -49,7 +44,7 @@ pub fn HandleArrowKeyboardEvent(context: &dyn FocusgroupContext, event: &Keyboar
     Advance(context, focused, direction)
 }
 pub fn HandleHomeEndKeyboardEvent(
-    context: &dyn FocusgroupContext,
+    context: &KeyboardFocusgroup<'_, '_>,
     event: &KeyboardEventRef,
 ) -> bool {
     assert!(context.Enabled());
@@ -112,11 +107,11 @@ pub fn HandleHomeEndKeyboardEvent(
     );
     true
 }
-fn CurrentTarget(context: &dyn FocusgroupContext, event: &KeyboardEventRef) -> Option<Node> {
+fn CurrentTarget(context: &KeyboardFocusgroup<'_, '_>, event: &KeyboardEventRef) -> Option<Node> {
     let focused = context.FocusedElement()?;
     (event.borrow().RawTarget()?.ToNode().map(|node| node.Id()) == Some(focused.0)).then_some(focused)
 }
-pub fn Advance(context: &dyn FocusgroupContext, initial: Node, direction: D) -> bool {
+pub fn Advance(context: &KeyboardFocusgroup<'_, '_>, initial: Node, direction: D) -> bool {
     if context.V2Enabled() {
         if let Some(grid) =
             utils::FindNearestFocusgroupAncestor(context, initial, FocusgroupType::kGrid)
@@ -154,20 +149,20 @@ pub fn Advance(context: &dyn FocusgroupContext, initial: Node, direction: D) -> 
     context.Focus(candidate, direction);
     true
 }
-fn GridNode(context: &dyn FocusgroupContext, root: Node, query: Q) -> Option<Node> {
+fn GridNode(context: &KeyboardFocusgroup<'_, '_>, root: Node, query: Q) -> Option<Node> {
     let GridResult::Node(node) = context.Grid(root, query) else {
         panic!("grid node query response");
     };
     node
 }
-fn GridIndex(context: &dyn FocusgroupContext, root: Node, query: Q) -> u32 {
+fn GridIndex(context: &KeyboardFocusgroup<'_, '_>, root: Node, query: Q) -> u32 {
     let GridResult::Index(index) = context.Grid(root, query) else {
         panic!("grid index query response");
     };
     index
 }
 pub fn AdvanceInGrid(
-    context: &dyn FocusgroupContext,
+    context: &KeyboardFocusgroup<'_, '_>,
     initial: Node,
     root: Node,
     direction: D,
@@ -199,7 +194,7 @@ pub fn AdvanceInGrid(
     false
 }
 pub fn WrapOrFlowInGrid(
-    context: &dyn FocusgroupContext,
+    context: &KeyboardFocusgroup<'_, '_>,
     element: Node,
     root: Node,
     direction: D,

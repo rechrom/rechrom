@@ -119,16 +119,10 @@ pub fn StoreFocusWithinUpToAncestor(
     update
 }
 
-/// Scalar leaves of Element's own native arrow-key virtual. ComputedStyle
-/// remains retained by Element; no scroll tree or style projection is copied.
-pub trait ElementNativeArrowKeyState {
-    fn IsFocusable(&self) -> bool;
-    fn ScrollsOverflowX(&self) -> bool;
-    fn ScrollsOverflowY(&self) -> bool;
-}
-// Source: element.cc:9026-9042.
+// Source: element.cc:9026-9042. Element's own native arrow-key virtual over
+// the live element; ComputedStyle remains retained by Element.
 pub fn NativeArrowKeyAxes(
-    state: &dyn ElementNativeArrowKeyState,
+    state: &crate::core::page::focus_navigation_owner::NativeArrowKeyElement<'_, '_>,
 ) -> foundation::focusgroup_flags::FocusgroupFlags {
     use foundation::focusgroup_flags::FocusgroupFlags as F;
     let mut axes = F::kNone;
@@ -151,20 +145,15 @@ pub enum FocusableState {
     kKeyboardFocusableScroller,
 }
 
-/// Live Element inputs consumed by IsFocusableState/IsMouseFocusable.  The
-/// concrete subclass remains responsible for SupportsFocus and DefaultTabIndex;
-/// this translation must not infer those virtual results from a copied tree.
+// The live Element (element_focusability::ElementView) supplies the inputs
+// IsFocusableState/IsMouseFocusable read. The concrete subclass remains
+// responsible for SupportsFocus and DefaultTabIndex; this translation must
+// not infer those virtual results from a copied tree.
 // Source: third_party/blink/renderer/core/dom/element.cc:8954-8975,8994-9017.
-pub trait ElementMouseFocusability {
-    fn IsConnected(&self) -> bool;
-    fn IsFocusableStyle(&self) -> bool;
-    fn SupportsFocus(&self) -> FocusableState;
-    fn HasExplicitTabIndex(&self) -> bool;
-    fn DefaultTabIndex(&self) -> i32;
-}
+use super::element_focusability::ElementView;
 
 // Source: third_party/blink/renderer/core/dom/element.cc:8994-8999.
-pub fn IsFocusableState(element: &dyn ElementMouseFocusability) -> FocusableState {
+pub fn IsFocusableState(element: &ElementView<'_, '_>) -> FocusableState {
     if !element.IsConnected() || !element.IsFocusableStyle() {
         FocusableState::kNotFocusable
     } else {
@@ -173,7 +162,7 @@ pub fn IsFocusableState(element: &dyn ElementMouseFocusability) -> FocusableStat
 }
 
 // Source: third_party/blink/renderer/core/dom/element.cc:8954-8975.
-pub fn IsMouseFocusable(element: &dyn ElementMouseFocusability) -> bool {
+pub fn IsMouseFocusable(element: &ElementView<'_, '_>) -> bool {
     let state = IsFocusableState(element);
     if state == FocusableState::kNotFocusable {
         return false;

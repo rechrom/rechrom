@@ -39,6 +39,8 @@ use crate::public::mojom::input::focus_type::FocusType;
 /// the EditingUnit and DefaultActionsUnit, above this crate; the facade's
 /// FocusUnit implements this for the Document (one implementation per
 /// Document, built with its `DocumentFocus`).
+// Kept: upward facet (Document focus -> the EditingUnit and DefaultActionsUnit
+// owners above this crate, through the facade's FocusUnit).
 pub trait DocumentFocusClient {
     /// HTMLSelectElement::DispatchBlurEvent (html_select_element.cc:1159)
     /// resets the element's retained TypeAhead before author blur listeners.

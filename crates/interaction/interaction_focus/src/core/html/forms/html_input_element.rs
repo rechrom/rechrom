@@ -10,7 +10,7 @@ pub fn NativeArrowKeyAxes(
     is_text_field: bool,
     is_steppable: bool,
     is_radio: bool,
-    base: &dyn crate::core::html::html_element::HTMLElementNativeArrowKeyState,
+    base: &crate::core::page::focus_navigation_owner::NativeArrowKeyElement<'_, '_>,
 ) -> foundation::focusgroup_flags::FocusgroupFlags {
     use foundation::focusgroup_flags::FocusgroupFlags as F;
     if is_text_field || is_steppable || is_radio {

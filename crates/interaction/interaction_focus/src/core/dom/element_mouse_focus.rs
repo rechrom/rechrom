@@ -14,7 +14,7 @@ use dom::Document;
 use super::{
     document_focus::DocumentFocus,
     element_focusability::ElementFocusability,
-    focus_delegate::{self, FocusDelegateTree},
+    focus_delegate,
 };
 use crate::core::page::focus_navigation_owner::PageFocusNavigation;
 
@@ -37,32 +37,33 @@ impl DocumentFocusDelegates<'_> {
         self.Read(|document| document.FindNodeById(node).map(|index| read(document, index)))
     }
 }
-impl FocusDelegateTree for DocumentFocusDelegates<'_> {
-    fn ShadowRoot(&self, node: u64) -> Option<u64> {
+// The focus-delegate lookups' DOM, flat-tree and focusability reads.
+impl DocumentFocusDelegates<'_> {
+    pub fn ShadowRoot(&self, node: u64) -> Option<u64> {
         self.Node(node, |d, n| d.ShadowRoot(n).map(|root| d.Node(root).Id()))
             .flatten()
     }
-    fn ShadowRootIsUserAgent(&self, root: u64) -> bool {
+    pub fn ShadowRootIsUserAgent(&self, root: u64) -> bool {
         self.Node(root, |d, root| {
             d.ShadowRootMode(root) == Some(dom::persistent_document::DOMShadowRootMode::kUserAgent)
         })
         .unwrap_or(false)
     }
-    fn DelegatesFocus(&self, node: u64) -> bool {
+    pub fn DelegatesFocus(&self, node: u64) -> bool {
         self.Node(node, |d, n| d.ShadowRootDelegatesFocus(n))
             .unwrap_or(false)
     }
-    fn FocusedElement(&self) -> Option<u64> {
+    pub fn FocusedElement(&self) -> Option<u64> {
         self.focus.FocusedNodeId()
     }
-    fn ShadowIncludingInclusiveAncestor(&self, ancestor: u64, node: u64) -> bool {
+    pub fn ShadowIncludingInclusiveAncestor(&self, ancestor: u64, node: u64) -> bool {
         self.Read(|d| {
             d.FindNodeById(ancestor)
                 .zip(d.FindNodeById(node))
                 .is_some_and(|(ancestor, node)| d.IsShadowIncludingInclusiveAncestor(ancestor, node))
         })
     }
-    fn NextElement(&self, root: u64, after: Option<u64>) -> Option<u64> {
+    pub fn NextElement(&self, root: u64, after: Option<u64>) -> Option<u64> {
         self.Read(|d| {
             let next = d.NextPopupCollectionElement(
                 d.FindNodeById(root)?,
@@ -71,13 +72,13 @@ impl FocusDelegateTree for DocumentFocusDelegates<'_> {
             Some(d.Node(next).Id())
         })
     }
-    fn FirstFlatChild(&self, node: u64) -> Option<u64> {
+    pub fn FirstFlatChild(&self, node: u64) -> Option<u64> {
         self.Read(|d| {
             let first = *d.FlatTreeChildren(d.FindNodeById(node)?).first()?;
             Some(d.Node(first).Id())
         })
     }
-    fn NextFlatNode(&self, node: u64, root: u64, skip_children: bool) -> Option<u64> {
+    pub fn NextFlatNode(&self, node: u64, root: u64, skip_children: bool) -> Option<u64> {
         self.Read(|d| {
             let mut current = d.FindNodeById(node)?;
             let root = d.FindNodeById(root)?;
@@ -98,15 +99,15 @@ impl FocusDelegateTree for DocumentFocusDelegates<'_> {
             None
         })
     }
-    fn IsElement(&self, node: u64) -> bool {
+    pub fn IsElement(&self, node: u64) -> bool {
         self.Node(node, |d, n| d.Node(n).Type() == dom::DOMNodeType::kElement)
             .unwrap_or(false)
     }
-    fn IsDialog(&self, node: u64) -> bool {
+    pub fn IsDialog(&self, node: u64) -> bool {
         self.Node(node, |d, n| d.Node(n).IsHTMLElement("dialog"))
             .unwrap_or(false)
     }
-    fn IsAutofocusable(&self, node: u64) -> bool {
+    pub fn IsAutofocusable(&self, node: u64) -> bool {
         self.Node(node, |d, n| {
             let node = d.Node(n);
             matches!(node.Namespace(), dom::DOMNamespace::kHTML | dom::DOMNamespace::kSVG)
@@ -114,14 +115,14 @@ impl FocusDelegateTree for DocumentFocusDelegates<'_> {
         })
         .unwrap_or(false)
     }
-    fn IsFocusable(&self, node: u64) -> bool {
+    pub fn IsFocusable(&self, node: u64) -> bool {
         self.focus.WithFocusability(|document, focus| {
             document
                 .FindNodeById(node)
                 .is_some_and(|index| focus.IsFocusable(index))
         })
     }
-    fn AdjustedTabIndex(&self, node: u64) -> i32 {
+    pub fn AdjustedTabIndex(&self, node: u64) -> i32 {
         self.navigation
             .expect("the focus-delegate lookups use the frame's FocusController")
             .AdjustedTabIndex(node)

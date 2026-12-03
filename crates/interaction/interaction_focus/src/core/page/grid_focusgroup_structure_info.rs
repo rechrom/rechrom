@@ -3,7 +3,12 @@
 // Source: third_party/blink/renderer/core/page/grid_focusgroup_structure_info.h:36-145
 // Source: third_party/blink/renderer/core/page/grid_focusgroup_structure_info.cc:20-486
 use super::focus_navigation::FocusNavigationNode as Node;
+use super::focus_navigation_owner::BorrowedGrid;
 use foundation::table_focusgroup::TableFocusgroupFacts as Facts;
+
+// The frame's native LayoutTable cursor (sections, rows and cells keep their
+// resident identities; only DOM node IDs cross back).
+type Object<'a> = layout::output::TableFocusgroupCursor<'a>;
 
 #[derive(Clone, Copy)]
 pub enum NoCellFoundAtIndexBehavior {
@@ -12,15 +17,6 @@ pub enum NoCellFoundAtIndexBehavior {
     kFindNextCellInRow,
     kFindPreviousCellInColumn,
     kFindNextCellInColumn,
-}
-pub trait GridLayout {
-    type Object: Copy + Eq;
-    fn Layout(&self, node: Node) -> Option<Self::Object>;
-    fn Node(&self, object: Self::Object) -> Option<Node>;
-    fn Facts(&self, object: Self::Object) -> Option<Facts<Self::Object>>;
-    fn Behavior(&self, node: Node) -> foundation::focusgroup_flags::FocusgroupBehavior;
-    /// HTMLTableRowElement::cells()->item(index), only for actual HTML rows.
-    fn HTMLRowCell(&self, row: Self::Object, index: u32) -> Option<Self::Object>;
 }
 #[derive(Clone, Copy)]
 pub enum GridQuery {
@@ -45,12 +41,12 @@ pub enum GridResult {
     Index(u32),
 }
 
-pub struct AutomaticGridFocusgroupStructureInfo<'a, L: GridLayout> {
-    layout: &'a L,
-    table: L::Object,
+pub struct AutomaticGridFocusgroupStructureInfo<'l, 'a> {
+    layout: &'l BorrowedGrid<'a>,
+    table: Object<'a>,
 }
-impl<'a, L: GridLayout> AutomaticGridFocusgroupStructureInfo<'a, L> {
-    pub fn new(layout: &'a L, root: Node) -> Option<Self> {
+impl<'l, 'a> AutomaticGridFocusgroupStructureInfo<'l, 'a> {
+    pub fn new(layout: &'l BorrowedGrid<'a>, root: Node) -> Option<Self> {
         let table = layout.Layout(root)?;
         if !matches!(layout.Facts(table), Some(Facts::Table { .. })) {
             return None;
@@ -74,7 +70,7 @@ impl<'a, L: GridLayout> AutomaticGridFocusgroupStructureInfo<'a, L> {
             _ => unreachable!(),
         }
     }
-    fn Cell(&self, node: Node) -> Option<(L::Object, L::Object, u32, u32, u32)> {
+    fn Cell(&self, node: Node) -> Option<(Object<'a>, Object<'a>, u32, u32, u32)> {
         let object = self.layout.Layout(node)?;
         let Facts::Cell {
             row,
@@ -258,7 +254,7 @@ impl<'a, L: GridLayout> AutomaticGridFocusgroupStructureInfo<'a, L> {
     }
     // Source: grid_focusgroup_structure_info.cc:328-382. These traverse the
     // original native sections and rows, including anonymous table owners.
-    fn PreviousLayoutRow(&self, row: L::Object) -> Option<L::Object> {
+    fn PreviousLayoutRow(&self, row: Object<'a>) -> Option<Object<'a>> {
         let Facts::Row {
             mut section,
             previous,
@@ -298,7 +294,7 @@ impl<'a, L: GridLayout> AutomaticGridFocusgroupStructureInfo<'a, L> {
             previous = last_row;
         }
     }
-    fn NextLayoutRow(&self, row: L::Object) -> Option<L::Object> {
+    fn NextLayoutRow(&self, row: Object<'a>) -> Option<Object<'a>> {
         let Facts::Row {
             mut section, next, ..
         } = self.layout.Facts(row)?
@@ -331,9 +327,9 @@ impl<'a, L: GridLayout> AutomaticGridFocusgroupStructureInfo<'a, L> {
     fn TableCellAtIndexInRowRecursive(
         &self,
         index: u32,
-        row: L::Object,
+        row: Object<'a>,
         expected_rowspan: Option<u32>,
-    ) -> Option<L::Object> {
+    ) -> Option<Object<'a>> {
         let Facts::Row { last_cell, .. } = self.layout.Facts(row)? else {
             return None;
         };

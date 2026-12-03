@@ -14,7 +14,7 @@
 //! pseudo-element and embedder operations are required ports, rather than
 //! feature guesses or successful no-op default handlers.
 //!
-//! The Page / Frame views stay interfaces (`FocusPage`, `FocusFrame`) over the
+//! The Page view is this owner and the Frame view an interface (`FocusFrame`) over the
 //! Page's FrameTree, which DOM does not own; the Document view's leaves
 //! (`DocumentFocusHost`) and its traversal (`FocusNavigationTree`) are the
 //! concrete `PageFocusNavigationOwner` and `FocusNavigationTree` below. The
@@ -36,7 +36,7 @@ use layout_style::style::computed_style_constants::PseudoId;
 use super::{
     focus_controller::{
         FocusController, FocusDispatchScope, FocusDocumentRef, FocusEffectEmitter,
-        FocusFrame, FocusFrameRef, FocusPage, FocusPageRef,
+        FocusFrame, FocusFrameRef, FocusPageRef,
     },
     focus_navigation::{FocusNavigationFacts, FocusNavigationNode as Node, FocusgroupSegment},
     focusgroup_controller_utils,
@@ -52,7 +52,7 @@ use crate::core::frame::local_frame_focus::LocalFrameFocus;
 use crate::public::mojom::input::focus_type::FocusType;
 
 mod focusgroup;
-pub use focusgroup::QueryGridFocusgroup;
+pub use focusgroup::{BorrowedGrid, KeyboardFocusgroup, NativeArrowKeyElement, QueryGridFocusgroup};
 pub use super::grid_focusgroup_structure_info::{
     GridQuery as FocusgroupGridQuery, GridResult as FocusgroupGridResult,
 };
@@ -94,6 +94,8 @@ pub enum FocusNavigationFrameEffect {
 
 /// Native FrameTree relations and the Page-owned focus controller. Only retained
 /// Interaction identities cross this port; DOM nodes remain in their Document.
+// Kept: upward facet (FocusController -> Page FrameTree); implemented by the
+// browser Page. TODO(I2): merge with LocalFrameFocusHost into one Page facet.
 pub trait FocusNavigationFrameTree {
     fn PageIdentity(&self) -> Rc<()>;
     fn Frame(&self) -> Option<FocusFrameRef>;
@@ -109,6 +111,9 @@ pub trait FocusNavigationFrameTree {
 /// (focusgroup_controller.cc HandleArrowKeyboardEvent): caret browsing, the
 /// active EditContext, and the keyboard focus transaction of the turn's
 /// dispatcher. Implemented by the facade's event dispatcher for one turn.
+// Kept: upward facet (FocusgroupController -> the turn's event dispatcher in
+// the facade). TODO(I2): merge with FocusEventDispatch and DocumentFocusClient
+// into one facet toward the units above.
 pub trait FocusgroupKeyboardTurn {
     fn CaretBrowsingEnabled(&self) -> bool;
     fn HasActiveEditContext(&self) -> bool;
@@ -577,33 +582,35 @@ impl PageFocusNavigationOwner {
     }
 }
 
-impl FocusPage for PageFocusNavigationOwner {
-    fn Identity(&self) -> Rc<()> {
+// Source: focus_controller.cc:1785,1858,1901-1908,1989,2001-2005 (the Page
+// facts FocusController reads).
+impl PageFocusNavigationOwner {
+    pub fn Identity(&self) -> Rc<()> {
         self.frame_tree
             .as_ref()
             .map_or_else(|| self.identity.clone(), |tree| tree.PageIdentity())
     }
-    fn MainFrame(&self) -> Option<FocusFrameRef> {
+    pub fn MainFrame(&self) -> Option<FocusFrameRef> {
         self.frame_tree
             .as_ref()
             .and_then(|tree| tree.Root())
             .or_else(|| Some(self.Owner()))
     }
     // This assembly is the outermost local Page domain, never a fenced frame.
-    fn IsMainFrameFencedFrameRoot(&self) -> bool {
+    pub fn IsMainFrameFencedFrameRoot(&self) -> bool {
         false
     }
-    fn CanTakeFocus(&self, direction: FocusType) -> bool {
+    pub fn CanTakeFocus(&self, direction: FocusType) -> bool {
         self.actions.CanTakeFocus(direction)
     }
-    fn TakeFocus(&self, direction: FocusType) {
+    pub fn TakeFocus(&self, direction: FocusType) {
         self.actions.TakeFocus(direction)
     }
 }
 
 impl FocusFrame for PageFocusNavigationOwner {
     fn PageIdentity(&self) -> Option<Rc<()>> {
-        Some(FocusPage::Identity(self))
+        Some(PageFocusNavigationOwner::Identity(self))
     }
     fn IsLocalFrame(&self) -> bool {
         true
