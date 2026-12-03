@@ -63,10 +63,6 @@ use interaction_input::public::common::input::{
 
 use crate::core::input::{
     event_handler::EventHandlerCursorState,
-    event_handler_cursor::{
-        CursorEventHandlerState, CursorFrame, CursorMouseEventManager, CursorScrollManager,
-        CursorSelectionController, EventHandlerCursor, PointF as CursorPointF,
-    },
     keyboard_event_manager::KeyboardEventManagerState,
     mouse_event_manager::MouseEventManagerState,
     pointer_event_manager::MousePointerEventManager,
@@ -120,30 +116,14 @@ impl ResidentCursorOwners {
         self.event_handler_state.clone()
     }
 
-    /// Scroll/autoscroll and capture facts must come from live source owners.
-    /// They are required ports because SelectCursor reads them unconditionally.
-    pub fn CursorHandler<'a>(
-        &'a self,
-        frame: &'a dyn CursorFrame,
-        scroll: &'a dyn CursorScrollManager,
-        state: &'a dyn CursorEventHandlerState,
-    ) -> EventHandlerCursor<'a> {
-        EventHandlerCursor {
-            frame,
-            mouse_event_manager: self.mouse.as_ref(),
-            scroll_manager: scroll,
-            selection_controller: self.selection.as_ref(),
-            state,
-        }
-    }
-
     /// Prepared resident queries use exactly SelectCursor's frame subset;
     /// this borrows the same retained managers as the full EventHandler path.
+    /// Scroll/autoscroll and capture facts come from the live source owners.
     pub fn CursorPolicy<'a>(
         &'a self,
         frame: &'a dyn crate::core::input::event_handler_cursor::CursorPolicyFrame,
-        scroll: &'a dyn CursorScrollManager,
-        state: &'a dyn CursorEventHandlerState,
+        scroll: &'a interaction_scrolling::core::input::scroll_manager::ScrollManager,
+        state: &'a EventHandlerCursorState,
     ) -> crate::core::input::event_handler_cursor::EventHandlerCursorPolicy<'a> {
         crate::core::input::event_handler_cursor::EventHandlerCursorPolicy {
             frame,
@@ -200,27 +180,6 @@ impl ResidentCursorOwners {
     ) {
         self.mouse
             .HandleMousePressEventState(event, selection_over_link, extending_selection);
-    }
-}
-
-impl CursorMouseEventManager for MouseEventManagerState {
-    fn LastKnownMousePositionInViewport(&self) -> CursorPointF {
-        let point = MouseEventManagerState::LastKnownMousePositionInViewport(self);
-        CursorPointF {
-            x: point.x(),
-            y: point.y(),
-        }
-    }
-    fn MousePressed(&self) -> bool {
-        MouseEventManagerState::MousePressed(self)
-    }
-    fn MouseDownMayStartDrag(&self) -> bool {
-        MouseEventManagerState::MouseDownMayStartDrag(self)
-    }
-}
-impl CursorSelectionController for SelectionControllerState {
-    fn MouseDownMayStartSelect(&self) -> bool {
-        SelectionControllerState::MouseDownMayStartSelect(self)
     }
 }
 

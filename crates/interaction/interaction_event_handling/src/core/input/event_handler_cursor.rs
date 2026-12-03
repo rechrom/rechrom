@@ -191,20 +191,23 @@ pub enum EResize {
 // Source: ui/base/cursor/cursor.h:66-104; cursor.cc:38-61,92-108.
 // A bitmap reference retains the existing immutable resource. Pixel reads borrow
 // that owner; only the native host copies bytes into a platform cursor.
-// Native cursor creation is performed only when CursorView::SetCursor receives
-// this already selected value.
-pub trait CursorBitmap: Send + Sync {
-    fn Size(&self) -> Size;
-    /// Immutable, unpremultiplied RGBA8 pixels in display orientation.
-    /// Rows may be padded; `RowBytes` is at least `Size().width * 4`.
-    fn Rgba8(&self) -> &[u8];
-    fn RowBytes(&self) -> usize;
+// Native cursor creation is performed only when the host receives this
+// already selected value. The resource's immutable current frame is the cursor
+// bitmap (image.cc:396-430, AsSkBitmapForCurrentFrame): unpremultiplied,
+// tightly packed RGBA8 pixels in display orientation.
+pub type CursorBitmap = image_resource::ImmutableImageBitmap;
+
+pub fn CursorBitmapSize(bitmap: &CursorBitmap) -> Size {
+    Size {
+        width: bitmap.width as i32,
+        height: bitmap.height as i32,
+    }
 }
 #[derive(Clone)]
 pub enum Cursor {
     Standard(CursorType),
     Custom {
-        bitmap: Arc<dyn CursorBitmap>,
+        bitmap: Arc<CursorBitmap>,
         hot_spot: Point,
         image_scale_factor: f32,
     },
@@ -245,7 +248,7 @@ impl fmt::Debug for Cursor {
             } => f
                 .debug_struct("Custom")
                 .field("bitmap", &Arc::as_ptr(bitmap))
-                .field("size", &bitmap.Size())
+                .field("size", &CursorBitmapSize(bitmap))
                 .field("hot_spot", hot_spot)
                 .field("image_scale_factor", image_scale_factor)
                 .finish(),
@@ -253,9 +256,9 @@ impl fmt::Debug for Cursor {
     }
 }
 impl Cursor {
-    pub fn NewCustom(bitmap: Arc<dyn CursorBitmap>, hot_spot: Point, scale: f32) -> Self {
+    pub fn NewCustom(bitmap: Arc<CursorBitmap>, hot_spot: Point, scale: f32) -> Self {
         assert!(scale > 0.0);
-        let size = bitmap.Size();
+        let size = CursorBitmapSize(&bitmap);
         let hot_spot = if size.width > 0 && size.height > 0 {
             Point {
                 x: hot_spot.x.clamp(0, size.width - 1),
@@ -284,11 +287,17 @@ impl Cursor {
 // Source: event_handler.cc:215-252,525-757.
 // Every reference borrows its canonical owner. GetCursor invokes the existing
 // LayoutObject virtual override; it must not implement CSS cursor selection.
+//
+// TODO(I2): the projection traits below (CursorHitTestLocation through
+// CursorImageContent, CursorPolicyFrame and CursorPage) each have their one
+// production impl in the `interaction` facade's resident cursor projection
+// (hit_testing_unit/cursor.rs, cursor_image.rs). Folding them needs that
+// projection moved down to the concrete hit-test/layout owners or
+// SelectCursor moved up beside it. CursorComputedStyle (several style owners
+// through one macro) and CursorImage (bitmap and SVG container images, Blink's
+// Image virtual) have several impls.
 pub trait CursorHitTestLocation {
     fn Point(&self) -> PointF;
-}
-pub trait CursorFrameHitTestResult: CursorHitTestResult {
-    fn InnerNodeFrame(&self) -> Option<&dyn CursorFrame>;
 }
 pub trait CursorHitTestResult {
     fn InnerPossiblyPseudoNode(&self) -> Option<&dyn CursorNode>;
@@ -371,6 +380,8 @@ pub trait CursorStyleImage {
 pub trait CursorImageContent {
     fn GetImage(&self) -> &dyn CursorImage;
 }
+// Kept: Blink's Image virtual class (BitmapImage, SVGImageForContainer), two
+// real impls in the resident cursor projection.
 pub trait CursorImage {
     fn IsSVGImage(&self) -> bool;
     fn SizeRespectingOrientation(&self) -> Size;
@@ -379,7 +390,7 @@ pub trait CursorImage {
     // Image::AsSkBitmapForCurrentFrame can return an empty SkBitmap when
     // its producer cannot supply the current frame (image.cc:399-425).
     // Option preserves that absence without manufacturing drawable pixels.
-    fn AsBitmapForCurrentFrameRespectingOrientation(&self) -> Option<Arc<dyn CursorBitmap>>;
+    fn AsBitmapForCurrentFrameRespectingOrientation(&self) -> Option<Arc<CursorBitmap>>;
     // SVGImageForContainer::Create remains with the document-image owner.
     fn SVGImageForContainer(
         &self,
@@ -411,93 +422,22 @@ pub trait CursorPolicyFrame {
     fn ContentLocalToRootAncestorPoint(&self, point: PointF) -> PointF;
     fn MapContentRectToVisualRectInRootAncestorSpace(&self, rect: Rect) -> Rect;
 }
-pub trait CursorFrame: CursorPolicyFrame {
-    fn IsLocalFrameRoot(&self) -> bool;
-    fn View(&self) -> Option<&dyn CursorView>;
-    fn EventHandlerCursor(&self) -> EventHandlerCursor<'_>;
-}
-pub trait CursorView {
-    fn ShouldSetCursor(&self) -> bool;
-    fn LayoutView(&self) -> Option<&dyn CursorLayoutView>;
-    fn ViewportToFrame(&self, point: PointF) -> Box<dyn CursorHitTestLocation + '_>;
-    fn SetCursor(&self, cursor: Cursor);
-}
-pub trait CursorLayoutView {
-    // HitTestRequest::kReadOnly | HitTestRequest::kAllowChildFrameContent.
-    // Named request facts avoid exposing a second hit-test bitmask type.
-    fn HitTest(
-        &self,
-        location: &dyn CursorHitTestLocation,
-        read_only: bool,
-        allow_child_frame_content: bool,
-    ) -> Box<dyn CursorFrameHitTestResult + '_>;
-}
 pub trait CursorPage {
     fn DeviceScaleFactor(&self, frame: &dyn CursorPolicyFrame) -> f32;
     fn SystemCursorSize(&self, frame: &dyn CursorPolicyFrame) -> SizeF;
     fn VisibleContentRectExcludingScrollbars(&self) -> Rect;
 }
-pub trait CursorMouseEventManager {
-    fn LastKnownMousePositionInViewport(&self) -> PointF;
-    fn MousePressed(&self) -> bool;
-    fn MouseDownMayStartDrag(&self) -> bool;
-}
-pub trait CursorScrollManager {
-    fn InResizeMode(&self) -> bool;
-    fn MiddleClickAutoscrollInProgress(&self) -> bool;
-}
-pub trait CursorSelectionController {
-    fn MouseDownMayStartSelect(&self) -> bool;
-}
-// Capture and accessibility values stay live across style/layout reentry.
-pub trait CursorEventHandlerState {
-    fn HasCapturingMouseEventsElement(&self) -> bool;
-    fn cursor_accessibility_scale_factor(&self) -> f32;
-}
 
 // Source: event_handler.h:292-299,340-347,465.
-// Values are borrowed from the existing EventHandler, including the capture
-// slot and scale (not a second retained state store).
-pub struct EventHandlerCursor<'a> {
-    pub frame: &'a dyn CursorFrame,
-    pub mouse_event_manager: &'a dyn CursorMouseEventManager,
-    pub scroll_manager: &'a dyn CursorScrollManager,
-    pub selection_controller: &'a dyn CursorSelectionController,
-    pub state: &'a dyn CursorEventHandlerState,
-}
-
+// The concrete managers are borrowed from the existing EventHandler, including
+// the capture slot and scale (not a second retained state store).
 pub struct EventHandlerCursorPolicy<'a> {
     pub frame: &'a dyn CursorPolicyFrame,
-    pub mouse_event_manager: &'a dyn CursorMouseEventManager,
-    pub scroll_manager: &'a dyn CursorScrollManager,
-    pub selection_controller: &'a dyn CursorSelectionController,
-    pub state: &'a dyn CursorEventHandlerState,
-}
-impl EventHandlerCursor<'_> {
-    pub fn Policy(&self) -> EventHandlerCursorPolicy<'_> {
-        EventHandlerCursorPolicy {
-            frame: self.frame,
-            mouse_event_manager: self.mouse_event_manager,
-            scroll_manager: self.scroll_manager,
-            selection_controller: self.selection_controller,
-            state: self.state,
-        }
-    }
-    pub fn SelectCursor(
-        &self,
-        location: &dyn CursorHitTestLocation,
-        result: &dyn CursorHitTestResult,
-    ) -> Option<Cursor> {
-        self.Policy().SelectCursor(location, result)
-    }
-    pub fn SelectAutoCursor(
-        &self,
-        result: &dyn CursorHitTestResult,
-        node: Option<&dyn CursorNode>,
-        i_beam: CursorType,
-    ) -> Option<Cursor> {
-        self.Policy().SelectAutoCursor(result, node, i_beam)
-    }
+    pub mouse_event_manager: &'a super::mouse_event_manager::MouseEventManagerState,
+    pub scroll_manager: &'a interaction_scrolling::core::input::scroll_manager::ScrollManager,
+    pub selection_controller:
+        &'a interaction_editing::core::editing::selection_controller::SelectionControllerState,
+    pub state: &'a super::event_handler::EventHandlerCursorState,
 }
 
 // Source: event_handler.cc:174-192.
@@ -547,44 +487,15 @@ fn IsSubmitImage(node: &dyn CursorNode) -> bool {
         .is_some_and(|input| input.FormControlType() == CursorFormControlType::kInputImage)
 }
 
-impl EventHandlerCursor<'_> {
+impl EventHandlerCursorPolicy<'_> {
     // Source: event_handler.h:251; event_handler.cc:491-495.
     pub fn UsesHandCursor(node: Option<&dyn CursorNode>) -> bool {
         node.is_some_and(|node| (node.IsLink() || IsSubmitImage(node)) && !node.IsEditable())
     }
 
-    // Source: event_handler.cc:497-502.
-    pub fn CursorUpdateTimerFired(&self) {
-        self.UpdateCursor();
-    }
+    // event_handler.cc:497-535 (CursorUpdateTimerFired / UpdateCursor) runs in
+    // the facade's PageEventHandlerCursorClient over the resident hit.
 
-    // Source: event_handler.h:292; event_handler.cc:504-535.
-    pub fn UpdateCursor(&self) {
-        // TRACE_EVENT0 is an instrumentation-only embedding concern.
-        debug_assert!(self.frame.IsLocalFrameRoot());
-        let Some(view) = self.frame.View().filter(|view| view.ShouldSetCursor()) else {
-            return;
-        };
-        let Some(layout_view) = view.LayoutView() else {
-            return;
-        };
-        self.frame
-            .UpdateStyleAndLayout(CursorDocumentUpdateReason::kInput);
-        let location =
-            view.ViewportToFrame(self.mouse_event_manager.LastKnownMousePositionInViewport());
-        let result = layout_view.HitTest(location.as_ref(), true, true);
-        if let Some(frame) = result.InnerNodeFrame() {
-            if let Some(cursor) = frame
-                .EventHandlerCursor()
-                .SelectCursor(location.as_ref(), result.as_ref())
-            {
-                view.SetCursor(cursor);
-            }
-        }
-    }
-}
-
-impl EventHandlerCursorPolicy<'_> {
     // Source: event_handler.h:342; event_handler.cc:537-544.
     fn ShouldShowResizeForNode(
         &self,
@@ -744,7 +655,7 @@ impl EventHandlerCursorPolicy<'_> {
                 else {
                     unreachable!()
                 };
-                let bitmap_size = bitmap.Size();
+                let bitmap_size = CursorBitmapSize(bitmap);
                 let inverse_scale = 1.0 / image_scale_factor;
                 let custom_bitmap_size = SizeF {
                     width: bitmap_size.width as f32 * inverse_scale,
@@ -755,7 +666,7 @@ impl EventHandlerCursorPolicy<'_> {
                 {
                     let ancestor_location =
                         self.frame.ContentLocalToRootAncestorPoint(location.Point());
-                    let scale_factor = self.state.cursor_accessibility_scale_factor()
+                    let scale_factor = self.state.CursorAccessibilityScaleFactor()
                         * if image.IsSVGImage() {
                             1.0
                         } else {
@@ -881,77 +792,4 @@ pub fn SelectStandardCursor(
         ECursor::kGrab => CursorType::kGrab,
         ECursor::kGrabbing => CursorType::kGrabbing,
     })
-}
-
-// The facade borrows the translated manager instances directly. These adapters
-// project live source values and never retain their own cursor/input state.
-impl CursorMouseEventManager for super::mouse_event_manager::MouseEventManager {
-    fn LastKnownMousePositionInViewport(&self) -> PointF {
-        let point =
-            super::mouse_event_manager::MouseEventManagerState::LastKnownMousePositionInViewport(
-                self,
-            );
-        PointF {
-            x: point.x(),
-            y: point.y(),
-        }
-    }
-    fn MousePressed(&self) -> bool {
-        super::mouse_event_manager::MouseEventManagerState::MousePressed(self)
-    }
-    fn MouseDownMayStartDrag(&self) -> bool {
-        super::mouse_event_manager::MouseEventManagerState::MouseDownMayStartDrag(self)
-    }
-}
-impl CursorScrollManager for interaction_scrolling::core::input::scroll_manager::ScrollManager {
-    fn InResizeMode(&self) -> bool {
-        self.InResizeMode()
-    }
-    fn MiddleClickAutoscrollInProgress(&self) -> bool {
-        self.MiddleClickAutoscrollInProgress()
-    }
-}
-impl<S, H> CursorSelectionController
-    for interaction_editing::core::editing::selection_controller::SelectionController<'_, S, H>
-where
-    S: interaction_editing::core::editing::selection_controller::FlatSelection,
-{
-    fn MouseDownMayStartSelect(&self) -> bool {
-        self.MouseDownMayStartSelect()
-    }
-}
-
-// Production facade assembly and a future full EventHandler borrow this exact
-// source-state Rc. It is not inferred from pointer capture, hover, or pressed
-// compatibility state.
-impl CursorEventHandlerState
-    for crate::core::input::event_handler::EventHandlerCursorState
-{
-    fn HasCapturingMouseEventsElement(&self) -> bool {
-        crate::core::input::event_handler::EventHandlerCursorState::HasCapturingMouseEventsElement(
-            self,
-        )
-    }
-    fn cursor_accessibility_scale_factor(&self) -> f32 {
-        crate::core::input::event_handler::EventHandlerCursorState::CursorAccessibilityScaleFactor(
-            self,
-        )
-    }
-}
-
-// The resource's immutable current frame is the cursor bitmap
-// (image.cc:396-430, AsSkBitmapForCurrentFrame).
-impl CursorBitmap for image_resource::ImmutableImageBitmap {
-    fn Size(&self) -> Size {
-        Size {
-            width: self.width as i32,
-            height: self.height as i32,
-        }
-    }
-    fn Rgba8(&self) -> &[u8] {
-        self.rgba8.as_slice()
-    }
-    fn RowBytes(&self) -> usize {
-        self.width as usize * 4
-    }
 }

@@ -151,8 +151,8 @@ impl source::CursorImage for CursorImageProjection<'_> {
     }
     fn AsBitmapForCurrentFrameRespectingOrientation(
         &self,
-    ) -> Option<Arc<dyn source::CursorBitmap>> {
-        self.Bitmap(None).map(|bitmap| Arc::new(bitmap) as _)
+    ) -> Option<Arc<source::CursorBitmap>> {
+        self.Bitmap(None).map(Arc::new)
     }
     fn SVGImageForContainer(
         &self,
@@ -185,7 +185,7 @@ impl source::CursorImage for ContainerImage {
         true
     }
     fn SizeRespectingOrientation(&self) -> source::Size {
-        source::CursorBitmap::Size(self.bitmap.as_ref())
+        source::CursorBitmapSize(self.bitmap.as_ref())
     }
     fn GetHotSpot(&self) -> Option<source::Point> {
         None
@@ -195,7 +195,7 @@ impl source::CursorImage for ContainerImage {
     }
     fn AsBitmapForCurrentFrameRespectingOrientation(
         &self,
-    ) -> Option<Arc<dyn source::CursorBitmap>> {
+    ) -> Option<Arc<source::CursorBitmap>> {
         Some(self.bitmap.clone())
     }
     fn SVGImageForContainer(

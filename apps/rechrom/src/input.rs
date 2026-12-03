@@ -1294,15 +1294,15 @@ pub fn set_cursor(
             if !image_scale_factor.is_finite() || *image_scale_factor <= 0.0 {
                 return Err("invalid cursor image scale".into());
             }
-            let size = bitmap.Size();
-            let width = u16::try_from(size.width).map_err(|_| "invalid cursor width")?;
-            let height = u16::try_from(size.height).map_err(|_| "invalid cursor height")?;
-            let row_bytes = bitmap.RowBytes();
+            let width = u16::try_from(bitmap.width).map_err(|_| "invalid cursor width")?;
+            let height = u16::try_from(bitmap.height).map_err(|_| "invalid cursor height")?;
+            // The immutable image bitmap is tightly packed RGBA8.
+            let row_bytes = bitmap.width as usize * 4;
             let packed_row_bytes = usize::from(width) * 4;
             let required = row_bytes
                 .checked_mul(usize::from(height))
                 .ok_or("cursor bitmap size overflow")?;
-            let pixels = bitmap.Rgba8();
+            let pixels = bitmap.rgba8.as_slice();
             if width == 0 || height == 0 || row_bytes < packed_row_bytes || pixels.len() < required
             {
                 return Err("invalid cursor bitmap storage".into());
