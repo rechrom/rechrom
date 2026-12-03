@@ -56,7 +56,7 @@ pub mod tiles {
     pub mod tile;
     pub mod tile_draw_info;
     pub mod tiles_with_resource_iterator;
-    pub mod tile_manager;
+    pub use compositor_tile::tile_manager;
     pub mod tiling_coverage_iterator;
     pub mod tiling_internal;
     pub mod mipmap_util;
@@ -79,7 +79,7 @@ pub mod base {
     pub mod spiral_iterator;
     pub mod simple_enclosed_region;
     pub mod synced_property;
-    pub mod unique_notifier;
+    pub use compositor_tile::unique_notifier;
     pub mod protected_sequence_synchronizer;
 }
 pub mod input {

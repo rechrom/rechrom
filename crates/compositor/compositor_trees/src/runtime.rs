@@ -26,7 +26,6 @@ pub mod layer_list;
 pub mod metadata;
 pub mod owner_types;
 pub mod paint;
-pub mod picture_types;
 pub mod raster_execution;
 pub mod raster_resources;
 pub mod resources;

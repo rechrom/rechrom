@@ -32,7 +32,7 @@
             priority: crate::adapter::scheduler::TreePriority,
             queue_type: HostRasterQueueType,
             context: &mut HostImplContext<'_>,
-        ) -> Box<dyn crate::cc::tiles::raster_tile_priority_queue::RasterTilePriorityQueue<crate::CompositorTypes>>
+        ) -> Box<dyn crate::cc::tiles::raster_tile_priority_queue::RasterTilePriorityQueue>
         where
             <crate::runtime::owner_types::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList
 {
@@ -43,7 +43,7 @@
             self.WithRasterQueueContext(context,|queries| {
                 let active=HostPictureQueueLayers::new(queries.active.as_ref());
                 let pending=HostPictureQueueLayers::new(queries.pending.as_ref().filter(|_|self.pending_tree_fully_painted_));
-                <dyn crate::cc::tiles::raster_tile_priority_queue::RasterTilePriorityQueue<crate::CompositorTypes>>::Create(active,pending,priority,queue_type,queries)
+                <dyn crate::cc::tiles::raster_tile_priority_queue::RasterTilePriorityQueue>::Create(active,pending,priority,queue_type,queries)
             })
         }
         // Source: cc/trees/layer_tree_host_impl.cc:1901-1912.

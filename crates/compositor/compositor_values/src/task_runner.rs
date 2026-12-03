@@ -2,7 +2,9 @@
 //! implementations must not run the supplied once closure within PostDelayedTask.
 //! The owner supplies its existing executor and sequence validation; this module
 //! creates neither an OS thread nor a timer.
-use super::time::{TimeDelta, TimeTicks};
+// Source: base/task/sequenced_task_runner.h (the base task-runner interface
+// cc posts to; shared by the tile manager and the impl host).
+use scroll_animation::{TimeDelta, TimeTicks};
 use std::sync::Arc;
 
 pub type OnceClosure = Box<dyn FnOnce() + Send + 'static>;

@@ -5,6 +5,7 @@
     use compositor_tile::tile_types::TileManagerId;
     use crate::cc::tiles::tile_manager::TileManagerCommand;
     use compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries;
+    use compositor_tile::tile_manager_services::{ResourceTileReleaseTraversal, TileStateNotification};
     use crate::{
         adapter::{
             host_picture::{HostPictureReadEnvironment, HostPictureTileServices},
@@ -12,7 +13,6 @@
             picture_layer_impl::{
                 PictureLayerReadHost, PictureReleasedTileClient,
             },
-            tile_manager::{ResourceTileReleaseTraversal, TileStateNotification},
         },
         cc::{
             layers::{
@@ -136,7 +136,7 @@
         tiling: &'a PictureLayerTilingState,
         picture: CurrentPictureNotification<'a, 'p>,
     }
-    impl TileStateNotification<crate::CompositorTypes>
+    impl TileStateNotification
         for CurrentResourceNotification<'_, '_, '_>
     {
         fn NotifyTileStateChanged(&mut self, tile: &Tile, damage: bool, redraw: bool) {
@@ -148,13 +148,13 @@
         tree: &mut LayerTreeImpl,
         active_id: LayerTreeId,
         read: &TileReadFields<'_>,
-        queries: &dyn PictureLayerTilingQueries<crate::CompositorTypes>,
+        queries: &dyn PictureLayerTilingQueries,
         notification: &mut HostPictureNotificationParts<'_>,
         visited: &mut HashSet<compositor_tile::tile_types::TileId>,
         callback: &mut dyn FnMut(
             &mut Tile,
             bool,
-            &mut dyn TileStateNotification<crate::CompositorTypes>,
+            &mut dyn TileStateNotification,
         ) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
         let (layers, fields) = tree.SplitLayerTreeFields();
@@ -189,13 +189,13 @@
             })
         })
     }
-    impl ResourceTileReleaseTraversal<crate::CompositorTypes> for ResourceTraversal<'_> {
+    impl ResourceTileReleaseTraversal for ResourceTraversal<'_> {
         fn ForEachResourceTile(
             &mut self,
             callback: &mut dyn FnMut(
                 &mut Tile,
                 bool,
-                &mut dyn TileStateNotification<crate::CompositorTypes>,
+                &mut dyn TileStateNotification,
             ) -> ControlFlow<()>,
         ) -> ControlFlow<()> {
             let mut visited = HashSet::new();
@@ -279,7 +279,7 @@
             ControlFlow::Continue(())
         }
     }
-    use crate::adapter::tile_manager::TileManagerImageFrameClient;
+    use compositor_tile::tile_manager_services::TileManagerImageFrameClient;
     use compositor_tile::{
         picture_layer_tiling_types::{PendingInvalidationId, PictureLayerTilingClientId},
         tile_types::{PictureLayerTilingId, TileId},
@@ -389,7 +389,7 @@
                 },
             )
         }
-        fn CheckClient(&self, client: crate::adapter::tile_manager::TileManagerClientId) {
+        fn CheckClient(&self, client: compositor_tile::tile_manager_services::TileManagerClientId) {
             assert_eq!(
                 client.0, self.owner.0,
                 "source TileManager client is this actual Host"
@@ -453,12 +453,12 @@
                 .expect("indexed mutable tiling must remain resident for the manager call")
         }
     }
-    impl PictureLayerTilingQueries<crate::CompositorTypes> for Runtime<'_> {
+    impl PictureLayerTilingQueries for Runtime<'_> {
         fn WithClient(
             &self,
             id: PictureLayerTilingClientId,
             callback: &mut dyn FnMut(
-                &dyn crate::cc::tiles::picture_layer_tiling::PictureLayerTilingClient<crate::CompositorTypes>,
+                &dyn crate::cc::tiles::picture_layer_tiling::PictureLayerTilingClient,
             ),
         ) {
             self.WithQueries(|queries| queries.WithClient(id, callback))
@@ -535,7 +535,7 @@
             .InvalidationForTesting()
         }
     }
-    impl RasterQueueContext<crate::CompositorTypes> for Runtime<'_> {
+    impl RasterQueueContext for Runtime<'_> {
         fn TilingSetById(&self, id: PictureLayerTilingSetId) -> &PictureLayerTilingSet {
             let &(tree_id, layer_id) = self
                 .tiling_set_locations
@@ -563,7 +563,7 @@
         pub settings: &'a LayerTreeSettings,
         pub animation: &'a Option<Box<ImageAnimationController>>,
     }
-    impl TileManagerImageFrameClient<crate::CompositorTypes> for ImageFrameFields<'_> {
+    impl TileManagerImageFrameClient for ImageFrameFields<'_> {
         fn GetFrameIndexForImage(
             &self,
             image: &crate::runtime::paint::CpuPaintImage,
@@ -577,9 +577,9 @@
         PoolClockId, PoolSharedImageInterface, ResourcePoolId,
     };
     use compositor_tile::tile_types::{TileTraceContext, TileTraceId};
+    use compositor_tile::tile_manager_services::*;
     use crate::adapter::{
         task_runner::{OnceClosure, RepeatingClosure, SequencedTaskRunner},
-        tile_manager::*,
         time::{TimeDelta, TimeTicks},
     };
     use crate::cc::resources::resource_pool::{InUsePoolResource, ResourcePool};
@@ -589,7 +589,7 @@
         resources::RasterColorSpace,
     };
     use std::sync::{Arc, Weak};
-    impl TileManagerInitialization<crate::CompositorTypes> for Runtime<'_> {
+    impl TileManagerInitialization for Runtime<'_> {
         fn CreateImageController(
             &mut self,
             origin: Arc<dyn SequencedTaskRunner>,
@@ -675,23 +675,23 @@
         fn RasterBufferProvider(
             &mut self,
             id: RasterBufferProviderId,
-        ) -> &mut dyn RasterBufferProvider<crate::CompositorTypes> {
+        ) -> &mut dyn RasterBufferProvider {
             self.CheckRasterProvider(id);
             self.raster_provider.as_deref_mut().unwrap().0.as_mut()
         }
-        fn ImageController(&mut self, id: ImageControllerId) -> &mut dyn ImageController<crate::CompositorTypes> {
+        fn ImageController(&mut self, id: ImageControllerId) -> &mut dyn ImageController {
             self.execution.images.ImageController(id)
         }
         fn DecodedImageTracker(
             &mut self,
             id: DecodedImageTrackerId,
-        ) -> &mut dyn DecodedImageTracker<crate::CompositorTypes> {
+        ) -> &mut dyn DecodedImageTracker {
             self.execution.images.DecodedImageTracker(id)
         }
         fn CheckerImageTracker(
             &mut self,
             id: CheckerImageTrackerId,
-        ) -> &mut dyn CheckerImageTracker<crate::CompositorTypes> {
+        ) -> &mut dyn CheckerImageTracker {
             self.execution.images.CheckerImageTracker(id)
         }
         fn DestroyImageController(&mut self, id: ImageControllerId) {
@@ -707,7 +707,7 @@
             &mut self,
             cache: Option<ImageDecodeCacheId>,
             target: &crate::runtime::paint::TargetColorParams,
-            settings: PlaybackImageProviderSettings<crate::CompositorTypes>,
+            settings: PlaybackImageProviderSettings,
         ) -> CpuPlaybackImageProvider<SkRegion> {
             self.execution
                 .images
@@ -728,7 +728,7 @@
             resource: &InUsePoolResource,
             content: u64,
             previous: u64,
-        ) -> Option<crate::runtime::paint::TileRasterBuffer> {
+        ) -> Option<compositor_tile::tile_types::RasterBuffer> {
             self.CheckRasterProvider(provider);
             let pool = self.pool.as_deref_mut().expect("source resource pool");
             assert_eq!(pool.identity(), pool_id, "same source pool");
@@ -768,11 +768,6 @@
         fn TaskManagerServices(
             &self,
         ) -> Arc<dyn compositor_raster::raster_task::TileTaskManagerServices> {
-            self.execution.diagnostics.clone()
-        }
-        fn WorkerDiagnostics(
-            &self,
-        ) -> Arc<crate::runtime::tile_execution::TileDiagnostics> {
             self.execution.diagnostics.clone()
         }
         fn GraphTrace(&self) -> &dyn crate::cc::tiles::tile_manager::TileManagerGraphTrace {
@@ -1043,7 +1038,7 @@
             rect: Rect,
             client: TileManagerClientId,
             checker: CheckerImageTrackerId,
-        ) -> ImagePartitionParts<'_, crate::CompositorTypes> {
+        ) -> ImagePartitionParts<'_> {
             self.CheckClient(client);
             let tiling = Self::FindTilingIn(
                 [
@@ -1161,10 +1156,10 @@
             client: TileManagerClientId,
             priority: TreePriority,
             kind: Type,
-        ) -> Box<dyn RasterTilePriorityQueue<crate::CompositorTypes>> {
+        ) -> Box<dyn RasterTilePriorityQueue> {
             self.CheckClient(client);
             self.WithQueries(|queries| {
-                <dyn RasterTilePriorityQueue<crate::CompositorTypes>>::Create(
+                <dyn RasterTilePriorityQueue>::Create(
                     HostPictureQueueLayers::new(queries.active.as_ref()),
                     HostPictureQueueLayers::new(queries.pending.as_ref()),
                     priority,
@@ -1255,7 +1250,7 @@
             &mut self,
             client: TileManagerClientId,
             pool_id: ResourcePoolId,
-            body: impl for<'s> FnOnce(ResourceIterationParts<'s, crate::CompositorTypes>) -> Output,
+            body: impl for<'s> FnOnce(ResourceIterationParts<'s>) -> Output,
         ) -> Output {
             self.CheckClient(client);
             let mut body = Some(body);
@@ -1465,7 +1460,7 @@
         }
     }
 
-    impl TileManagerRuntime<crate::CompositorTypes> for Runtime<'_> {
+    impl TileManagerRuntime for Runtime<'_> {
         fn UnregisterDumpProvider(&mut self, owner: TileManagerId) {
             Runtime::UnregisterDumpProvider(self, owner)
         }
@@ -1523,7 +1518,7 @@
             enclosing_rect: Rect,
             client: TileManagerClientId,
             checker: CheckerImageTrackerId,
-        ) -> ImagePartitionParts<'_, crate::CompositorTypes> {
+        ) -> ImagePartitionParts<'_> {
             Runtime::ImagePartitionParts(
                 self,
                 source_tiling,
@@ -1537,7 +1532,7 @@
             &mut self,
             client: TileManagerClientId,
             pool: ResourcePoolId,
-            body: impl for<'s> FnOnce(ResourceIterationParts<'s, crate::CompositorTypes>) -> Output,
+            body: impl for<'s> FnOnce(ResourceIterationParts<'s>) -> Output,
         ) -> Output {
             Runtime::WithTilesWithResourceIterator(self, client, pool, body)
         }
@@ -1639,7 +1634,7 @@
         fn RasterBufferProvider(
             &mut self,
             id: RasterBufferProviderId,
-        ) -> &mut dyn RasterBufferProvider<crate::CompositorTypes> {
+        ) -> &mut dyn RasterBufferProvider {
             Runtime::RasterBufferProvider(self, id)
         }
         fn AcquireRasterBufferForResource(
@@ -1649,7 +1644,7 @@
             resource: &InUsePoolResource,
             resource_content_id: u64,
             previous_content_id: u64,
-        ) -> Option<crate::runtime::paint::TileRasterBuffer> {
+        ) -> Option<compositor_tile::tile_types::RasterBuffer> {
             Runtime::AcquireRasterBufferForResource(
                 self,
                 provider,
@@ -1670,20 +1665,15 @@
         fn GetMSAASampleCountForRaster(
             &self,
             client: TileManagerClientId,
-            display_list: &<crate::runtime::owner_types::RasterSource as TileManagerRasterSource<crate::CompositorTypes>>::DisplayItemList,
+            display_list: &<crate::runtime::owner_types::RasterSource as TileManagerRasterSource>::DisplayItemList,
         ) -> i32 {
             Runtime::GetMSAASampleCountForRaster(self, client, display_list)
-        }
-        fn WorkerDiagnostics(
-            &self,
-        ) -> Arc<crate::runtime::tile_execution::TileDiagnostics> {
-            Runtime::WorkerDiagnostics(self)
         }
         fn CreatePlaybackImageProvider(
             &mut self,
             cache: Option<ImageDecodeCacheId>,
             target: &crate::runtime::owner_types::TargetColorParams,
-            settings: PlaybackImageProviderSettings<crate::CompositorTypes>,
+            settings: PlaybackImageProviderSettings,
         ) -> crate::runtime::paint::CpuPlaybackImageProvider<SkRegion> {
             Runtime::CreatePlaybackImageProvider(self, cache, target, settings)
         }
@@ -1773,7 +1763,7 @@
             client: TileManagerClientId,
             tree_priority: TreePriority,
             kind: Type,
-        ) -> Box<dyn RasterTilePriorityQueue<crate::CompositorTypes>> {
+        ) -> Box<dyn RasterTilePriorityQueue> {
             Runtime::BuildRasterQueue(self, client, tree_priority, kind)
         }
         fn BuildEvictionQueue(
@@ -1804,20 +1794,20 @@
         }
     }
 
-    impl TileManagerImages<crate::CompositorTypes> for Runtime<'_> {
-        fn ImageController(&mut self, id: ImageControllerId) -> &mut dyn ImageController<crate::CompositorTypes> {
+    impl TileManagerImages for Runtime<'_> {
+        fn ImageController(&mut self, id: ImageControllerId) -> &mut dyn ImageController {
             Runtime::ImageController(self, id)
         }
         fn DecodedImageTracker(
             &mut self,
             id: DecodedImageTrackerId,
-        ) -> &mut dyn DecodedImageTracker<crate::CompositorTypes> {
+        ) -> &mut dyn DecodedImageTracker {
             Runtime::DecodedImageTracker(self, id)
         }
         fn CheckerImageTracker(
             &mut self,
             id: CheckerImageTrackerId,
-        ) -> &mut dyn CheckerImageTracker<crate::CompositorTypes> {
+        ) -> &mut dyn CheckerImageTracker {
             Runtime::CheckerImageTracker(self, id)
         }
     }

@@ -12,7 +12,6 @@
 //!. The event lives here rather than on the host so
 //! the impl side can query it without borrowing the host.
 
-use super::proxy_main_state::ProxyMainState;
 use crate::{
     completion_event::CompletionEvent,
     main_callbacks::TaskRunner,
@@ -24,14 +23,34 @@ use std::sync::{
     Arc, Mutex, MutexGuard,
 };
 
+/// Kept: cc::Proxy (cc/trees/proxy.h:40-164). LayerTreeHost reaches its
+/// ProxyMain only through this virtual interface (`LayerTreeHost::proxy_`,
+/// a `std::unique_ptr<Proxy>`); ProxyMain (`layerize_commit`'s
+/// ProxyMainState) implements it above the layer tree, as
+/// cc/trees/proxy_main.h includes layer_tree_host.h. The Proxy calls of the
+/// main LayerTreeHost reach it as `MainHostEffect`s (SetNeedsUpdateLayers,
+/// SetNeedsCommit, SetTargetLocalSurfaceId, ...): one call per Proxy call,
+/// never per Layer property or pushed value.
+pub trait ProxyMainSink: Send + Sync {
+    /// The sequence ProxyMain runs on (LayerTreeHost::IsOwnerThread,
+    /// layer_tree_host.cc:329-332); read once, when the Proxy is built.
+    fn OwnerThread(&self) -> std::thread::ThreadId;
+    fn PostEffect(&self, effect: MainHostEffect);
+    fn TraceCommitRequest(&self, urgent: bool);
+    fn MainThreadTaskRunner(&self) -> TaskRunner;
+}
+
 /// The cc::Proxy (cc/trees/proxy.h:40-164) the main LayerTreeHost holds as
 /// `LayerTreeHost::proxy_`: the calls LayerTreeHost makes on it
 /// (SetNeedsCommit, SetNeedsUpdateLayers, CommitRequested, ...), posted to
-/// ProxyMain through `ProxyMainState`, plus the LayerTreeHost's
+/// ProxyMain through its `ProxyMainSink`, plus the LayerTreeHost's
 /// `commit_completion_event_` protected-sequence state, kept here so the
 /// impl side can query it without borrowing the host.
 pub struct Proxy {
-    sink: Arc<ProxyMainState>,
+    sink: Arc<dyn ProxyMainSink>,
+    // ProxyMain's sequence, read once from the sink: the owner-thread check
+    // of every protected Layer field access stays a direct call.
+    owner: std::thread::ThreadId,
     tasks: TaskRunner,
     commit_requested: AtomicBool,
     rendering_paused: AtomicBool,
@@ -54,8 +73,9 @@ pub struct Proxy {
     impl_on_owner_sequence: bool,
 }
 impl Proxy {
-    pub fn new(sink: Arc<ProxyMainState>, impl_on_owner_sequence: bool) -> Self {
+    pub fn new(sink: Arc<dyn ProxyMainSink>, impl_on_owner_sequence: bool) -> Self {
         Self {
+            owner: sink.OwnerThread(),
             tasks: sink.MainThreadTaskRunner(),
             sink,
             commit_requested: AtomicBool::new(false),
@@ -75,6 +95,16 @@ impl Proxy {
     pub fn SetRenderingPaused(&self, paused: bool) {
         self.rendering_paused.store(paused, Ordering::Release);
     }
+    /// Source: layer_tree_host.cc:329-332 (LayerTreeHost::IsOwnerThread).
+    /// Every ProtectedSequence field access of a main Layer asks this; the
+    /// calling thread's id comes from thread-local storage instead of a
+    /// cloned `Thread` handle.
+    fn RunsTasksInCurrentSequence(&self) -> bool {
+        thread_local! {
+            static CURRENT_THREAD: std::thread::ThreadId = std::thread::current().id();
+        }
+        CURRENT_THREAD.with(|current| *current == self.owner)
+    }
     fn completion(&self) -> MutexGuard<'_, Option<CompletionEvent>> {
         self.commit_completion
             .lock()
@@ -88,7 +118,7 @@ impl Proxy {
     /// (layer_tree_host.cc:428,483,501): the protected sequence starts on
     /// the owner sequence.
     pub fn BeginProtectedSequence(&self, completion: CompletionEvent) {
-        debug_assert!(self.sink.RunsTasksInCurrentSequence());
+        debug_assert!(self.RunsTasksInCurrentSequence());
         let mut current = self.completion();
         // Source: layer_tree_host.cc:428 DCHECK(!commit_completion_event_).
         // A signaled event not yet retired by CommitComplete is allowed; an
@@ -178,7 +208,7 @@ impl Drop for CommitLeaseScope<'_> {
 impl ProtectedSequenceSynchronizer for Proxy {
     // Source: layer_tree_host.cc:329-332.
     fn IsOwnerThread(&self) -> bool {
-        self.sink.RunsTasksInCurrentSequence() && !self.impl_in_commit_lease.load(Ordering::Acquire)
+        self.RunsTasksInCurrentSequence() && !self.impl_in_commit_lease.load(Ordering::Acquire)
     }
     // Source: layer_tree_host.cc:334-336 (in_commit(): a stored completion
     // event that has not been signaled).

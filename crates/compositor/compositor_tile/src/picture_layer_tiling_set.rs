@@ -251,7 +251,7 @@ use crate::{
     picture_layer_tiling::PictureLayerTiling,
     picture_layer_tiling_types::{
         PendingInvalidationId, PictureLayerTileDestroyer, PictureLayerTilingClientId,
-        PictureLayerTilingContext, PictureLayerTilingQueries, PictureLayerTilingTypes,
+        PictureLayerTilingContext, PictureLayerTilingQueries,
         TilingRasterSource,
     },
     prioritized_tile::PrioritizedTile,
@@ -269,8 +269,8 @@ use std::sync::Arc;
 
 // Same-package identity allocation, equivalent to obtaining a new allocation's
 // non-owning pointer identity. It implements no tiling/client/platform policy.
-pub trait PictureLayerTilingSetContext<B: PictureLayerTilingTypes>:
-    PictureLayerTilingQueries<B> + PictureLayerTileDestroyer<B>
+pub trait PictureLayerTilingSetContext:
+    PictureLayerTilingQueries + PictureLayerTileDestroyer
 {
     fn CalculateTileSizeForClient(
         &mut self,
@@ -280,9 +280,9 @@ pub trait PictureLayerTilingSetContext<B: PictureLayerTilingTypes>:
     fn CreateTileForClient(
         &mut self,
         client: PictureLayerTilingClientId,
-        info: &CreateInfo<B::RasterTransform>,
+        info: &CreateInfo<crate::tile_types::RasterTransform>,
         all_tiles_done: &mut bool,
-    ) -> Option<Box<Tile<B>>>;
+    ) -> Option<Box<Tile>>;
     fn IsCCSlimmingEnabled(&self) -> bool;
     fn AllocateTilingId(&mut self) -> PictureLayerTilingId;
 }
@@ -290,25 +290,25 @@ pub trait PictureLayerTilingSetContext<B: PictureLayerTilingTypes>:
 // PictureLayerImpl.cc:855-878 modifies this exact Set bool while the selected
 // child tiling is executing. The facade lends that resident field independently
 // of tilings_; it never retains/re-enters/locks/copies the owning Set.
-struct SetTilingContext<'a, B: PictureLayerTilingTypes> {
-    external: &'a mut dyn PictureLayerTilingSetContext<B>,
+struct SetTilingContext<'a> {
+    external: &'a mut dyn PictureLayerTilingSetContext,
     all_tiles_done: &'a mut bool,
 }
-impl<B: PictureLayerTilingTypes> PictureLayerTilingQueries<B> for SetTilingContext<'_, B> {
+impl PictureLayerTilingQueries for SetTilingContext<'_> {
     fn WithClient(
         &self,
         id: PictureLayerTilingClientId,
-        callback: &mut dyn FnMut(&dyn crate::picture_layer_tiling::PictureLayerTilingClient<B>),
+        callback: &mut dyn FnMut(&dyn crate::picture_layer_tiling::PictureLayerTilingClient),
     ) {
         self.external.WithClient(id, callback)
     }
     fn PaintWorkletRecordsForClient(
         &self,
         id: PictureLayerTilingClientId,
-    ) -> &B::PaintWorkletRecordMap {
+    ) -> &crate::tile_types::PaintWorkletRecordMap {
         self.external.PaintWorkletRecordsForClient(id)
     }
-    fn TilingById(&self, id: PictureLayerTilingId) -> &PictureLayerTiling<B> {
+    fn TilingById(&self, id: PictureLayerTilingId) -> &PictureLayerTiling {
         self.external.TilingById(id)
     }
     fn IsClientOnActiveOrPendingTree(&self, id: PictureLayerTilingClientId) -> bool {
@@ -318,27 +318,27 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingQueries<B> for SetTilingConte
         &self,
         id: PictureLayerTilingClientId,
         scale: f32,
-    ) -> Option<&crate::picture_layer_tiling::PictureLayerTilingState<B>> {
+    ) -> Option<&crate::picture_layer_tiling::PictureLayerTilingState> {
         self.external.TilingStateForClientAndScale(id, scale)
     }
-    fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region<B::RegionBackend> {
+    fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region<crate::tile_types::SkRegion> {
         self.external.PendingInvalidationById(id)
     }
 }
-impl<B: PictureLayerTilingTypes> PictureLayerTileDestroyer<B> for SetTilingContext<'_, B> {
+impl PictureLayerTileDestroyer for SetTilingContext<'_> {
     fn RebindTileWithManager(&mut self, old: TileId, new: TileId) {
         self.external.RebindTileWithManager(old, new)
     }
     fn DestroyTileWithManager(
         &mut self,
         id: TileManagerId,
-        tile: &mut Tile<B>,
-        tiling: &crate::picture_layer_tiling::PictureLayerTilingState<B>,
+        tile: &mut Tile,
+        tiling: &crate::picture_layer_tiling::PictureLayerTilingState,
     ) {
         self.external.DestroyTileWithManager(id, tile, tiling);
     }
 }
-impl<B: PictureLayerTilingTypes> PictureLayerTilingContext<B> for SetTilingContext<'_, B> {
+impl PictureLayerTilingContext for SetTilingContext<'_> {
     fn CalculateTileSizeForClient(
         &mut self,
         id: PictureLayerTilingClientId,
@@ -349,8 +349,8 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingContext<B> for SetTilingConte
     fn CreateTileForClient(
         &mut self,
         id: PictureLayerTilingClientId,
-        info: &CreateInfo<B::RasterTransform>,
-    ) -> Option<Box<Tile<B>>> {
+        info: &CreateInfo<crate::tile_types::RasterTransform>,
+    ) -> Option<Box<Tile>> {
         self.external
             .CreateTileForClient(id, info, self.all_tiles_done)
     }
@@ -361,9 +361,9 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingContext<B> for SetTilingConte
 // Source: cc/tiles/picture_layer_tiling_set.cc:26-32
 struct LargestToSmallestScaleFunctor;
 impl LargestToSmallestScaleFunctor {
-    fn compare<B: PictureLayerTilingTypes>(
-        left: &PictureLayerTiling<B>,
-        right: &PictureLayerTiling<B>,
+    fn compare(
+        left: &PictureLayerTiling,
+        right: &PictureLayerTiling,
     ) -> bool {
         left.contents_scale_key() > right.contents_scale_key()
     }
@@ -372,12 +372,12 @@ impl LargestToSmallestScaleFunctor {
 // The canonical set owns every tiling Box. IDs only name these residents; no
 // external service owns the collection or copies its mutable metadata.
 // Reverse member declaration preserves native member destruction order.
-pub struct PictureLayerTilingSet<B: PictureLayerTilingTypes> {
+pub struct PictureLayerTilingSet {
     eventually_rect_in_layer_space_: Rect,
     soon_border_rect_in_layer_space_: Rect,
     skewport_rect_in_layer_space_: Rect,
     visible_rect_in_layer_space_: Rect,
-    raster_source_: Option<Arc<B::RasterSource>>,
+    raster_source_: Option<Arc<crate::tile_types::RasterSource>>,
     state_since_last_tile_priority_update_: StateSinceLastTilePriorityUpdate,
     visible_rect_history_: Vec<FrameVisibleRect>,
     max_preraster_distance_: f32,
@@ -387,10 +387,10 @@ pub struct PictureLayerTilingSet<B: PictureLayerTilingTypes> {
     skewport_target_time_in_seconds_: f32,
     tiling_interest_area_padding_: i32,
     all_tiles_done_: bool,
-    tilings_: Vec<Box<PictureLayerTiling<B>>>,
+    tilings_: Vec<Box<PictureLayerTiling>>,
     identity_: PictureLayerTilingSetId,
 }
-impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
+impl PictureLayerTilingSet {
     // Source: cc/tiles/picture_layer_tiling_set.h:43-54
     // Source: cc/tiles/picture_layer_tiling_set.cc:45-57
     pub fn Create(
@@ -447,7 +447,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
     // Source: cc/tiles/picture_layer_tiling_set.cc:74
     // Native member destruction needs a live canonical TileManager. Explicit
     // context is its Rust borrow mapping; Drop checks this release happened.
-    pub fn Destroy(&mut self, context: &mut dyn PictureLayerTileDestroyer<B>) {
+    pub fn Destroy(&mut self, context: &mut dyn PictureLayerTileDestroyer) {
         self.raster_source_ = None;
         drop(std::mem::take(&mut self.visible_rect_history_));
         Self::DestroyTilings(&mut self.tilings_, context);
@@ -455,8 +455,8 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
     // Source: cc/tiles/picture_layer_tiling_set.cc:74,340-343
     // Borrow mapping of native unique_ptr member destruction/clear.
     fn DestroyTilings(
-        tilings: &mut Vec<Box<PictureLayerTiling<B>>>,
-        context: &mut dyn PictureLayerTileDestroyer<B>,
+        tilings: &mut Vec<Box<PictureLayerTiling>>,
+        context: &mut dyn PictureLayerTileDestroyer,
     ) {
         // The native vector destructor/clear releases unique_ptrs backwards.
         while let Some(mut tiling) = tilings.pop() {
@@ -479,15 +479,15 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
     pub fn set_all_tiles_done(&mut self, done: bool) {
         self.all_tiles_done_ = done;
     }
-    pub fn tiling_at(&self, index: usize) -> &PictureLayerTiling<B> {
+    pub fn tiling_at(&self, index: usize) -> &PictureLayerTiling {
         &self.tilings_[index]
     }
-    pub fn tiling_at_mut(&mut self, index: usize) -> &mut PictureLayerTiling<B> {
+    pub fn tiling_at_mut(&mut self, index: usize) -> &mut PictureLayerTiling {
         &mut self.tilings_[index]
     }
     // Source: cc/tiles/picture_layer_tiling_set.h:89-92,210
     // Call-scoped native tiling_at traversal, lending the actual Box slice.
-    pub fn TilingsMutable(&mut self) -> std::slice::IterMut<'_, Box<PictureLayerTiling<B>>> {
+    pub fn TilingsMutable(&mut self) -> std::slice::IterMut<'_, Box<PictureLayerTiling>> {
         self.tilings_.iter_mut()
     }
     pub fn tree(&self) -> WhichTree {
@@ -500,9 +500,9 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
     fn CopyTilingsAndPropertiesFromPendingTwin(
         &mut self,
         pending_twin_set: &mut Self,
-        _raster_source: Arc<B::RasterSource>,
-        layer_invalidation: &Region<B::RegionBackend>,
-        context: &mut dyn PictureLayerTilingSetContext<B>,
+        _raster_source: Arc<crate::tile_types::RasterSource>,
+        layer_invalidation: &Region<crate::tile_types::SkRegion>,
+        context: &mut dyn PictureLayerTilingSetContext,
     ) {
         if pending_twin_set.tilings_.is_empty() {
             self.RemoveAllTilings(context);
@@ -578,17 +578,17 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
             }
         });
     }
-    pub fn TilingById(&self, id: PictureLayerTilingId) -> &PictureLayerTiling<B> {
+    pub fn TilingById(&self, id: PictureLayerTilingId) -> &PictureLayerTiling {
         self.TilingByIdIfPresent(id)
             .expect("resident tiling identity")
     }
-    pub fn TilingByIdIfPresent(&self, id: PictureLayerTilingId) -> Option<&PictureLayerTiling<B>> {
+    pub fn TilingByIdIfPresent(&self, id: PictureLayerTilingId) -> Option<&PictureLayerTiling> {
         self.tilings_
             .iter()
             .find(|tiling| tiling.identity() == id)
             .map(Box::as_ref)
     }
-    pub fn TilingByIdMut(&mut self, id: PictureLayerTilingId) -> &mut PictureLayerTiling<B> {
+    pub fn TilingByIdMut(&mut self, id: PictureLayerTilingId) -> &mut PictureLayerTiling {
         self.tilings_
             .iter_mut()
             .find(|tiling| tiling.identity() == id)
@@ -598,12 +598,12 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
     // Source: cc/tiles/picture_layer_tiling_set.cc:121-159
     pub fn UpdateTilingsToCurrentRasterSourceForActivation(
         &mut self,
-        raster_source: Arc<B::RasterSource>,
+        raster_source: Arc<crate::tile_types::RasterSource>,
         pending_twin_set: &mut Self,
-        layer_invalidation: &Region<B::RegionBackend>,
+        layer_invalidation: &Region<crate::tile_types::SkRegion>,
         minimum_contents_scale: f32,
         maximum_contents_scale: f32,
-        context: &mut dyn PictureLayerTilingSetContext<B>,
+        context: &mut dyn PictureLayerTilingSetContext,
     ) {
         self.RemoveTilingsBelowScaleKey(minimum_contents_scale, context);
         self.RemoveTilingsAboveScaleKey(maximum_contents_scale, context);
@@ -658,11 +658,11 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
     // Source: cc/tiles/picture_layer_tiling_set.cc:161-199
     pub fn UpdateTilingsToCurrentRasterSourceForCommit(
         &mut self,
-        raster_source: Arc<B::RasterSource>,
-        layer_invalidation: &Region<B::RegionBackend>,
+        raster_source: Arc<crate::tile_types::RasterSource>,
+        layer_invalidation: &Region<crate::tile_types::SkRegion>,
         minimum_contents_scale: f32,
         maximum_contents_scale: f32,
-        context: &mut dyn PictureLayerTilingSetContext<B>,
+        context: &mut dyn PictureLayerTilingSetContext,
     ) {
         self.RemoveTilingsBelowScaleKey(minimum_contents_scale, context);
         self.RemoveTilingsAboveScaleKey(maximum_contents_scale, context);
@@ -700,8 +700,8 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
     // Source: cc/tiles/picture_layer_tiling_set.cc:201-209
     pub fn Invalidate(
         &mut self,
-        layer_invalidation: &Region<B::RegionBackend>,
-        context: &mut dyn PictureLayerTilingSetContext<B>,
+        layer_invalidation: &Region<crate::tile_types::SkRegion>,
+        context: &mut dyn PictureLayerTilingSetContext,
     ) {
         self.all_tiles_done_ = true;
         for tiling in &mut self.tilings_ {
@@ -725,7 +725,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
     fn VerifyTilings(
         &self,
         pending_twin_set: Option<&Self>,
-        context: &mut dyn PictureLayerTilingSetContext<B>,
+        context: &mut dyn PictureLayerTilingSetContext,
     ) {
         #[cfg(not(debug_assertions))]
         let _ = (pending_twin_set, context);
@@ -767,7 +767,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
     }
     // Source: cc/tiles/picture_layer_tiling_set.h:58
     // Source: cc/tiles/picture_layer_tiling_set.cc:241-245
-    pub fn RemoveNonIdealTilings(&mut self, context: &mut dyn PictureLayerTilingSetContext<B>) {
+    pub fn RemoveNonIdealTilings(&mut self, context: &mut dyn PictureLayerTilingSetContext) {
         self.EraseTilingsIf(
             |tiling| tiling.resolution() == TileResolution::NON_IDEAL_RESOLUTION,
             context,
@@ -784,10 +784,10 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
     // Source: cc/tiles/picture_layer_tiling_set.cc:252-276
     pub fn AddTiling(
         &mut self,
-        raster_transform: &B::RasterTransform,
-        raster_source: Arc<B::RasterSource>,
+        raster_transform: &crate::tile_types::RasterTransform,
+        raster_source: Arc<crate::tile_types::RasterSource>,
         can_use_lcd_text: bool,
-        context: &mut dyn PictureLayerTilingSetContext<B>,
+        context: &mut dyn PictureLayerTilingSetContext,
     ) -> PictureLayerTilingId {
         if self.raster_source_.is_none() {
             self.raster_source_ = Some(Arc::clone(&raster_source));
@@ -836,15 +836,15 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
     }
     // Source: cc/tiles/picture_layer_tiling_set.h:95
     // Source: cc/tiles/picture_layer_tiling_set.cc:283-290
-    pub fn FindTilingWithScaleKeyRef(&self, scale_key: f32) -> Option<&PictureLayerTiling<B>> {
+    pub fn FindTilingWithScaleKeyRef(&self, scale_key: f32) -> Option<&PictureLayerTiling> {
         Self::FindTilingWithScaleKeyIn(&self.tilings_, scale_key)
     }
     /// Source: cc/tiles/picture_layer_tiling_set.cc:282-289. The one source
     /// search body also accepts this owner's disjoint borrowed tilings field.
     pub fn FindTilingWithScaleKeyIn(
-        tilings: &[Box<PictureLayerTiling<B>>],
+        tilings: &[Box<PictureLayerTiling>],
         scale_key: f32,
-    ) -> Option<&PictureLayerTiling<B>> {
+    ) -> Option<&PictureLayerTiling> {
         for tiling in tilings {
             if tiling.contents_scale_key() == scale_key {
                 return Some(tiling);
@@ -852,7 +852,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
         }
         None
     }
-    pub fn SplitTileNotification(&mut self) -> (&[Box<PictureLayerTiling<B>>], &mut bool) {
+    pub fn SplitTileNotification(&mut self) -> (&[Box<PictureLayerTiling>], &mut bool) {
         (&self.tilings_, &mut self.all_tiles_done_)
     }
     pub fn FindTilingWithScaleKey(&self, scale_key: f32) -> Option<PictureLayerTilingId> {
@@ -863,7 +863,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
     pub fn FindTilingWithScaleKeyMutable(
         &mut self,
         scale_key: f32,
-    ) -> Option<&mut PictureLayerTiling<B>> {
+    ) -> Option<&mut PictureLayerTiling> {
         self.tilings_
             .iter_mut()
             .find(|tiling| tiling.contents_scale_key() == scale_key)
@@ -886,7 +886,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
         &self,
         start_scale: f32,
         snap_to_existing_tiling_ratio: f32,
-    ) -> Option<&PictureLayerTiling<B>> {
+    ) -> Option<&PictureLayerTiling> {
         let mut nearest_tiling = None;
         let mut nearest_ratio = snap_to_existing_tiling_ratio;
         for tiling in &self.tilings_ {
@@ -914,7 +914,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
     pub fn RemoveTilingsBelowScaleKey(
         &mut self,
         minimum_scale_key: f32,
-        context: &mut dyn PictureLayerTilingSetContext<B>,
+        context: &mut dyn PictureLayerTilingSetContext,
     ) {
         self.EraseTilingsIf(
             |tiling| tiling.contents_scale_key() < minimum_scale_key,
@@ -926,7 +926,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
     pub fn RemoveTilingsAboveScaleKey(
         &mut self,
         maximum_scale_key: f32,
-        context: &mut dyn PictureLayerTilingSetContext<B>,
+        context: &mut dyn PictureLayerTilingSetContext,
     ) {
         self.EraseTilingsIf(
             |tiling| tiling.contents_scale_key() > maximum_scale_key,
@@ -935,13 +935,13 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
     }
     // Source: cc/tiles/picture_layer_tiling_set.h:122-123
     // Source: cc/tiles/picture_layer_tiling_set.cc:335-338
-    pub fn ReleaseAllResources(&mut self, context: &mut dyn PictureLayerTilingSetContext<B>) {
+    pub fn ReleaseAllResources(&mut self, context: &mut dyn PictureLayerTilingSetContext) {
         self.RemoveAllTilings(context);
         self.raster_source_ = None;
     }
     // Source: cc/tiles/picture_layer_tiling_set.h:125-126
     // Source: cc/tiles/picture_layer_tiling_set.cc:340-343
-    pub fn RemoveAllTilings(&mut self, context: &mut dyn PictureLayerTileDestroyer<B>) {
+    pub fn RemoveAllTilings(&mut self, context: &mut dyn PictureLayerTileDestroyer) {
         Self::DestroyTilings(&mut self.tilings_, context);
         self.all_tiles_done_ = true;
     }
@@ -950,7 +950,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
     pub fn Remove(
         &mut self,
         tiling: PictureLayerTilingId,
-        context: &mut dyn PictureLayerTilingSetContext<B>,
+        context: &mut dyn PictureLayerTilingSetContext,
     ) {
         let Some(iter) = self
             .tilings_
@@ -968,8 +968,8 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
     // Source: cc/tiles/picture_layer_tiling_set.cc:241-245,317-324,326-333
     fn EraseTilingsIf(
         &mut self,
-        predicate: impl Fn(&PictureLayerTiling<B>) -> bool,
-        context: &mut dyn PictureLayerTilingSetContext<B>,
+        predicate: impl Fn(&PictureLayerTiling) -> bool,
+        context: &mut dyn PictureLayerTilingSetContext,
     ) {
         self.tilings_.retain_mut(|tiling| {
             if predicate(tiling) {
@@ -982,7 +982,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
     }
     // Source: cc/tiles/picture_layer_tiling_set.h:128-129
     // Source: cc/tiles/picture_layer_tiling_set.cc:353-357
-    pub fn RemoveAllTiles(&mut self, context: &mut dyn PictureLayerTilingSetContext<B>) {
+    pub fn RemoveAllTiles(&mut self, context: &mut dyn PictureLayerTilingSetContext) {
         for tiling in &mut self.tilings_ {
             tiling.Reset(context);
         }
@@ -1003,9 +1003,9 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
         visible_rect_in_layer_space: Rect,
         ideal_contents_scale: f32,
         current_frame_time_in_seconds: f64,
-        occlusion_in_layer_space: &Occlusion<B::OcclusionTransform>,
+        occlusion_in_layer_space: &Occlusion<crate::tile_types::OcclusionTransform>,
         can_require_tiles_for_activation: bool,
-        context: &mut dyn PictureLayerTilingSetContext<B>,
+        context: &mut dyn PictureLayerTilingSetContext,
     ) -> bool {
         let auto_clear_state = AutoClear::new(&mut self.state_since_last_tile_priority_update_);
         if !TilingsNeedUpdate(
@@ -1087,7 +1087,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
     pub fn GetAllPrioritizedTilesForTracing(
         &mut self,
         prioritized_tiles: &mut Vec<PrioritizedTile>,
-        queries: &dyn PictureLayerTilingQueries<B>,
+        queries: &dyn PictureLayerTilingQueries,
     ) {
         for tiling in &mut self.tilings_ {
             tiling.GetAllPrioritizedTilesForTracing(prioritized_tiles, queries);
@@ -1100,7 +1100,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
         coverage_rect: Rect,
         coverage_scale: f32,
         ideal_contents_scale: f32,
-    ) -> TilingSetCoverageIterator<'_, PictureLayerTiling<B>, B::RegionBackend> {
+    ) -> TilingSetCoverageIterator<'_, PictureLayerTiling, crate::tile_types::SkRegion> {
         TilingSetCoverageIterator::new(
             &self.tilings_,
             coverage_rect,
@@ -1148,7 +1148,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSet<B> {
         range
     }
 }
-impl<B: PictureLayerTilingTypes> Drop for PictureLayerTilingSet<B> {
+impl Drop for PictureLayerTilingSet {
     // Source: cc/tiles/picture_layer_tiling_set.cc:74
     fn drop(&mut self) {
         debug_assert!(
@@ -1164,25 +1164,25 @@ impl<B: PictureLayerTilingTypes> Drop for PictureLayerTilingSet<B> {
 // The source holds a const pending-set pointer while updating an active child.
 // This is an immutable short reborrow of that same pending allocation, released
 // before any subsequent pending mutation. No tiling vector is collected/copied.
-struct PendingTwinSetContext<'a, B: PictureLayerTilingTypes> {
-    external: &'a mut dyn PictureLayerTilingSetContext<B>,
-    pending: &'a PictureLayerTilingSet<B>,
+struct PendingTwinSetContext<'a> {
+    external: &'a mut dyn PictureLayerTilingSetContext,
+    pending: &'a PictureLayerTilingSet,
 }
-impl<B: PictureLayerTilingTypes> PictureLayerTilingQueries<B> for PendingTwinSetContext<'_, B> {
+impl PictureLayerTilingQueries for PendingTwinSetContext<'_> {
     fn WithClient(
         &self,
         id: PictureLayerTilingClientId,
-        callback: &mut dyn FnMut(&dyn crate::picture_layer_tiling::PictureLayerTilingClient<B>),
+        callback: &mut dyn FnMut(&dyn crate::picture_layer_tiling::PictureLayerTilingClient),
     ) {
         self.external.WithClient(id, callback)
     }
     fn PaintWorkletRecordsForClient(
         &self,
         id: PictureLayerTilingClientId,
-    ) -> &B::PaintWorkletRecordMap {
+    ) -> &crate::tile_types::PaintWorkletRecordMap {
         self.external.PaintWorkletRecordsForClient(id)
     }
-    fn TilingById(&self, id: PictureLayerTilingId) -> &PictureLayerTiling<B> {
+    fn TilingById(&self, id: PictureLayerTilingId) -> &PictureLayerTiling {
         self.pending
             .TilingByIdIfPresent(id)
             .unwrap_or_else(|| self.external.TilingById(id))
@@ -1194,7 +1194,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingQueries<B> for PendingTwinSet
         &self,
         id: PictureLayerTilingClientId,
         scale: f32,
-    ) -> Option<&crate::picture_layer_tiling::PictureLayerTilingState<B>> {
+    ) -> Option<&crate::picture_layer_tiling::PictureLayerTilingState> {
         if id == self.pending.client_ {
             self.pending
                 .FindTilingWithScaleKeyRef(scale)
@@ -1203,24 +1203,24 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingQueries<B> for PendingTwinSet
             self.external.TilingStateForClientAndScale(id, scale)
         }
     }
-    fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region<B::RegionBackend> {
+    fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region<crate::tile_types::SkRegion> {
         self.external.PendingInvalidationById(id)
     }
 }
-impl<B: PictureLayerTilingTypes> PictureLayerTileDestroyer<B> for PendingTwinSetContext<'_, B> {
+impl PictureLayerTileDestroyer for PendingTwinSetContext<'_> {
     fn RebindTileWithManager(&mut self, old: TileId, new: TileId) {
         self.external.RebindTileWithManager(old, new)
     }
     fn DestroyTileWithManager(
         &mut self,
         id: TileManagerId,
-        tile: &mut Tile<B>,
-        tiling: &crate::picture_layer_tiling::PictureLayerTilingState<B>,
+        tile: &mut Tile,
+        tiling: &crate::picture_layer_tiling::PictureLayerTilingState,
     ) {
         self.external.DestroyTileWithManager(id, tile, tiling)
     }
 }
-impl<B: PictureLayerTilingTypes> PictureLayerTilingSetContext<B> for PendingTwinSetContext<'_, B> {
+impl PictureLayerTilingSetContext for PendingTwinSetContext<'_> {
     fn CalculateTileSizeForClient(
         &mut self,
         id: PictureLayerTilingClientId,
@@ -1231,9 +1231,9 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingSetContext<B> for PendingTwin
     fn CreateTileForClient(
         &mut self,
         id: PictureLayerTilingClientId,
-        info: &CreateInfo<B::RasterTransform>,
+        info: &CreateInfo<crate::tile_types::RasterTransform>,
         done: &mut bool,
-    ) -> Option<Box<Tile<B>>> {
+    ) -> Option<Box<Tile>> {
         self.external.CreateTileForClient(id, info, done)
     }
     fn IsCCSlimmingEnabled(&self) -> bool {

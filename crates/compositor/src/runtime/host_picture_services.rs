@@ -314,7 +314,7 @@ impl HostPictureMutationServices for CpuHostPictureMutationServices {
 
     fn UpdateCheckerImageDecodingHints(
         &mut self,
-        checker: crate::adapter::tile_manager::CheckerImageTrackerId,
+        checker: compositor_tile::tile_manager_services::CheckerImageTrackerId,
         modes: crate::adapter::picture_layer_impl::PictureImageDecodingModeMap,
     ) {
         self.tile_execution

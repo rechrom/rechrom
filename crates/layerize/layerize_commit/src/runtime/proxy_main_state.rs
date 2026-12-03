@@ -3,14 +3,17 @@
 //!
 //! cc's LayerTreeHost holds its Proxy (`LayerTreeHost::proxy_`) and calls
 //! SetNeedsCommit / SetNeedsUpdateLayers / SetNeedsAnimate on it from inside
-//! the main-frame lifecycle. The main host and the main layers live in this
-//! crate, so the ProxyMain state they reach lives here too; ProxyMain itself (the
-//! BeginMainFrame driver, `layerize::host::ProxyMain`) reads and updates the
-//! pipeline stages through [`ProxyMainState::pipeline`].
+//! the main-frame lifecycle. The main host and the main layers live below,
+//! in `layerize_layer_tree`, and reach this state only through that cc::Proxy
+//! interface (`ProxyMainSink`, implemented below), as cc/trees/proxy_main.h
+//! sits above layer_tree_host.h; ProxyMain itself (the BeginMainFrame driver,
+//! `layerize::host::ProxyMain`) reads and updates the pipeline stages
+//! through [`ProxyMainState::pipeline`].
 use crate::{
     main_callbacks::TaskRunner,
     main_effects::MainHostEffect,
     proxy::{CommitPipelineStage, MainToImpl, ProxyTaskQueue},
+    runtime::layer_tree_host_proxy::ProxyMainSink,
 };
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -200,5 +203,22 @@ impl ProxyMainState {
     }
     pub fn MainThreadTaskRunner(&self) -> TaskRunner {
         self.task_runner.clone()
+    }
+}
+
+/// The cc::Proxy interface of the main LayerTreeHost (cc/trees/proxy.h:40-164),
+/// which ProxyMain implements (cc/trees/proxy_main.h:38-41).
+impl ProxyMainSink for ProxyMainState {
+    fn OwnerThread(&self) -> std::thread::ThreadId {
+        self.owner
+    }
+    fn PostEffect(&self, effect: MainHostEffect) {
+        ProxyMainState::PostEffect(self, effect)
+    }
+    fn TraceCommitRequest(&self, urgent: bool) {
+        ProxyMainState::TraceCommitRequest(self, urgent)
+    }
+    fn MainThreadTaskRunner(&self) -> TaskRunner {
+        ProxyMainState::MainThreadTaskRunner(self)
     }
 }

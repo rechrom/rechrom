@@ -9208,13 +9208,13 @@ impl HostPictureSiblingQueries<'_> {
         (picture, tree)
     }
 }
-impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries<crate::CompositorTypes>
+impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries
     for HostPictureSiblingQueries<'_> {
     fn WithClient(
         &self,
         id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
         callback: &mut dyn FnMut(
-            &dyn crate::cc::tiles::picture_layer_tiling::PictureLayerTilingClient<crate::CompositorTypes>,
+            &dyn crate::cc::tiles::picture_layer_tiling::PictureLayerTilingClient,
         ),
     ) {
         let (picture, tree) = self.PictureByClient(id);
@@ -9283,7 +9283,7 @@ impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries<crat
 struct HostPictureMutableHost<'a> {
     image_animation: &'a mut Option<Box<ImageAnimationController>>,
     worklets: &'a mut AnimatedPaintWorkletTracker,
-    checker: crate::adapter::tile_manager::CheckerImageTrackerId,
+    checker: compositor_tile::tile_manager_services::CheckerImageTrackerId,
     delegate: HostImplDelegateId,
     services: &'a mut dyn crate::adapter::host_picture::HostPictureMutationServices,
 }
@@ -9440,7 +9440,7 @@ impl compositor_tile::tile_types::TileTraceContext for HostPictureTileRelease<'_
         self.trace.TraceTileDeleted(category, event, id, flow)
     }
 }
-impl crate::adapter::tile_manager::TileReleaseRuntime<crate::CompositorTypes> for HostPictureTileRelease<'_, '_>
+impl compositor_tile::tile_manager_services::TileReleaseRuntime for HostPictureTileRelease<'_, '_>
 {
     fn ResourcePoolMutable(
         &mut self,
@@ -9462,7 +9462,7 @@ impl crate::adapter::tile_manager::TileReleaseRuntime<crate::CompositorTypes> fo
     // after the selected current Picture has been located by the native caller.
     fn NotifyTileStateChanged(
         &mut self,
-        _client: crate::adapter::tile_manager::TileManagerClientId,
+        _client: compositor_tile::tile_manager_services::TileManagerClientId,
         tile: &crate::cc::tiles::tile::Tile,
         damage: bool,
         redraw: bool,
@@ -9486,13 +9486,13 @@ struct HostPictureTilingEnvironment<'a,
     tile_services: &'a mut dyn crate::adapter::host_picture::HostPictureTileServices,
     release: HostPictureReleaseParts<'a>,
 }
-impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries<crate::CompositorTypes>
+impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries
     for HostPictureTilingEnvironment<'_> {
     fn WithClient(
         &self,
         id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
         callback: &mut dyn FnMut(
-            &dyn crate::cc::tiles::picture_layer_tiling::PictureLayerTilingClient<crate::CompositorTypes>,
+            &dyn crate::cc::tiles::picture_layer_tiling::PictureLayerTilingClient,
         ),
     ) {
         self.queries.WithClient(id, callback)
@@ -9530,7 +9530,7 @@ impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries<crat
         self.queries.PendingInvalidationById(id)
     }
 }
-impl compositor_tile::picture_layer_tiling_types::PictureLayerTileDestroyer<crate::CompositorTypes>
+impl compositor_tile::picture_layer_tiling_types::PictureLayerTileDestroyer
     for HostPictureTilingEnvironment<'_> {
     fn RebindTileWithManager(
         &mut self,
@@ -9816,7 +9816,7 @@ impl<'a> Iterator for HostPictureQueueLayers<'a> {
             .map(|picture| Self::Item::new(picture, self.tree.unwrap()))
     }
 }
-impl crate::cc::tiles::raster_tile_priority_queue::RasterQueueContext<crate::CompositorTypes>
+impl crate::cc::tiles::raster_tile_priority_queue::RasterQueueContext
     for HostPictureSiblingQueries<'_> {
     fn TilingSetById(
         &self,
@@ -10396,7 +10396,7 @@ pub fn ConfigureCpuTileManagerResources(
     host: &mut LayerTreeHostImpl,
     context: &mut HostImplContext<'_>,
 ) {
-    use crate::adapter::tile_manager::{
+    use compositor_tile::tile_manager_services::{
         ImageDecodeCacheId, RasterBufferProviderId, RasterQueryQueueId,
     };
     use crate::cc::{

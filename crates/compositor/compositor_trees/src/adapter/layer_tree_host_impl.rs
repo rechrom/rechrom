@@ -60,7 +60,7 @@ pub trait HostImplTrackedElementRect {
 }
 pub trait HostImplImageDecodeCache {
     /// Safe value identity for the source non-owning ImageDecodeCache*.
-    fn ImageDecodeCacheIdentity(&self) -> crate::adapter::tile_manager::ImageDecodeCacheId;
+    fn ImageDecodeCacheIdentity(&self) -> compositor_tile::tile_manager_services::ImageDecodeCacheId;
     fn ClearCache(&mut self);
     fn SetShouldAggressivelyFreeResources(&mut self, aggressive: bool);
 }

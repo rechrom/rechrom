@@ -5,19 +5,16 @@
 //! retains no Page, Host, Layer, TileManager, or raster-resource owner.
 use crate::runtime::skia::SkRegion;
 use crate::{
-    adapter::{
-        layer_tree_host_impl::HostImageDecodingMode,
-        tile_manager::{
-            CheckerImageTracker, CheckerImageTrackerId, DecodeQueueItem, DecodeType,
-            DecodedImageTracker, DecodedImageTrackerId, ImageController, ImageControllerId,
-            ImageDecodeCacheId, ImageTracingInfo, TileManagerDrawImage, TileManagerPaintImage,
-            TileManagerTypes,
-        },
-    },
+    adapter::layer_tree_host_impl::HostImageDecodingMode,
     cc::{
         raster::tile_task::TileTaskRef,
         tiles::{tile_manager::RasterCompletion, tile_priority::WhichTree},
     },
+};
+use compositor_tile::tile_manager_services::{
+    CheckerImageTracker, CheckerImageTrackerId, DecodeQueueItem, DecodeType, DecodedImageTracker,
+    DecodedImageTrackerId, ImageController, ImageControllerId, ImageDecodeCacheId,
+    ImageTracingInfo, TileManagerDrawImage, TileManagerPaintImage,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -114,8 +111,7 @@ impl ImageDecodeCacheRegistry {
 struct CpuPlaybackImageProvider {
     cache: Option<Arc<dyn ImageDecodeCacheBackend>>,
     target: crate::runtime::paint::TargetColorParams,
-    settings: crate::adapter::tile_manager::PlaybackImageProviderSettings<crate::CompositorTypes,
-    >,
+    settings: compositor_tile::tile_manager_services::PlaybackImageProviderSettings,
 }
 
 impl crate::runtime::paint::CpuImageProvider<SkRegion>
@@ -126,10 +122,9 @@ impl crate::runtime::paint::CpuImageProvider<SkRegion>
         &mut self,
         image: &crate::runtime::paint::CpuDrawImage,
     ) -> crate::runtime::paint::CpuScopedRasterResult<SkRegion> {
-        use crate::adapter::tile_manager::{TileManagerDrawImage, TileManagerPaintImage};
+        use compositor_tile::tile_manager_services::{TileManagerDrawImage, TileManagerPaintImage};
 
-        let image_id = <crate::runtime::paint::CpuDrawImage as TileManagerDrawImage<crate::CompositorTypes,
-        >>::paint_image(image)
+        let image_id = <crate::runtime::paint::CpuDrawImage as TileManagerDrawImage>::paint_image(image)
         .stable_id();
         if self.settings.images_to_skip.contains(&image_id) {
             return crate::runtime::paint::CpuScopedRasterResult::Unavailable;
@@ -141,8 +136,7 @@ impl crate::runtime::paint::CpuImageProvider<SkRegion>
             .get(&image_id)
             .copied()
             .unwrap_or(crate::adapter::image_animation::kDefaultFrameIndex);
-        let raster_image = <crate::runtime::paint::CpuDrawImage as TileManagerDrawImage<crate::CompositorTypes,
-        >>::WithRasterParameters(image, 1.0, frame_index, &self.target);
+        let raster_image = <crate::runtime::paint::CpuDrawImage as TileManagerDrawImage>::WithRasterParameters(image, 1.0, frame_index, &self.target);
 
         // A missing cache is a real missing embedding capability. Do not
         // fabricate decoded pixels or a placeholder record.
@@ -242,7 +236,7 @@ impl CpuImageControllerHandle {
         self.Cache().UnlockImageDecode(request)
     }
 }
-impl ImageController<crate::CompositorTypes> for CpuImageController {
+impl ImageController for CpuImageController {
     // Source: cc/tiles/image_controller.cc:225-249.
     fn SetImageDecodeCache(&mut self, id: Option<ImageDecodeCacheId>) {
         let mut state = self.0 .0.lock().unwrap();
@@ -464,7 +458,7 @@ impl CpuDecodedImageTracker {
         }
     }
 }
-impl DecodedImageTracker<crate::CompositorTypes> for CpuDecodedImageTracker {
+impl DecodedImageTracker for CpuDecodedImageTracker {
     // Source: cc/tiles/decoded_image_tracker.cc:57-74,111-136.
     fn QueueImageDecode(
         &mut self,
@@ -749,7 +743,7 @@ impl Drop for CpuCheckerImageTracker {
         }
     }
 }
-impl CheckerImageTracker<crate::CompositorTypes> for CpuCheckerImageTracker {
+impl CheckerImageTracker for CpuCheckerImageTracker {
     // Source: cc/tiles/checker_image_tracker.cc:161-194.
     fn ClearTracker(&mut self, clear_policy: bool) {
         self.DrainCompletions();
@@ -795,8 +789,8 @@ impl CheckerImageTracker<crate::CompositorTypes> for CpuCheckerImageTracker {
         let can_checker = !paint.ShouldAnimate()
             && !paint.IsMultipart()
             && paint.IsComplete()
-            && <crate::runtime::owner_types::DrawImage as crate::adapter::tile_manager::TileManagerDrawImage<crate::CompositorTypes>>::EstimatedDecodedBytes(image) >= self.min_image_bytes_to_checker
-            && <crate::runtime::owner_types::DrawImage as crate::adapter::tile_manager::TileManagerDrawImage<crate::CompositorTypes>>::EstimatedDecodedBytes(image) <= max_bytes
+            && <crate::runtime::owner_types::DrawImage as compositor_tile::tile_manager_services::TileManagerDrawImage>::EstimatedDecodedBytes(image) >= self.min_image_bytes_to_checker
+            && <crate::runtime::owner_types::DrawImage as compositor_tile::tile_manager_services::TileManagerDrawImage>::EstimatedDecodedBytes(image) <= max_bytes
             && !self.force_disabled;
         let state = self
             .image_async_decode_state
@@ -935,7 +929,7 @@ impl CpuImageServices {
         );
         id
     }
-    pub fn ImageController(&mut self, id: ImageControllerId) -> &mut dyn ImageController<crate::CompositorTypes> {
+    pub fn ImageController(&mut self, id: ImageControllerId) -> &mut dyn ImageController {
         self.controllers
             .get_mut(&id)
             .expect("live ImageController identity")
@@ -943,7 +937,7 @@ impl CpuImageServices {
     pub fn DecodedImageTracker(
         &mut self,
         id: DecodedImageTrackerId,
-    ) -> &mut dyn DecodedImageTracker<crate::CompositorTypes> {
+    ) -> &mut dyn DecodedImageTracker {
         self.decoded
             .get_mut(&id)
             .expect("live DecodedImageTracker identity")
@@ -951,7 +945,7 @@ impl CpuImageServices {
     pub fn CheckerImageTracker(
         &mut self,
         id: CheckerImageTrackerId,
-    ) -> &mut dyn CheckerImageTracker<crate::CompositorTypes> {
+    ) -> &mut dyn CheckerImageTracker {
         self.checkers
             .get_mut(&id)
             .expect("live CheckerImageTracker identity")
@@ -984,8 +978,7 @@ impl
         &self,
         cache: Option<ImageDecodeCacheId>,
         target: &crate::runtime::paint::TargetColorParams,
-        settings: crate::adapter::tile_manager::PlaybackImageProviderSettings<crate::CompositorTypes,
-        >,
+        settings: compositor_tile::tile_manager_services::PlaybackImageProviderSettings,
     ) -> crate::runtime::paint::CpuPlaybackImageProvider<SkRegion> {
         let cache = cache.and_then(|id| self.caches.TryResolve(id));
         crate::runtime::paint::CpuPlaybackImageProvider(Box::new(CpuPlaybackImageProvider {

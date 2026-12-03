@@ -5,10 +5,8 @@
 // Source: cc/base/unique_notifier.h:1-57
 // Source: cc/base/unique_notifier.cc:1-58
 
-use crate::adapter::{
-    task_runner::{RepeatingClosure, SequencedTaskRunner, TaskLocation},
-    time::TimeDelta,
-};
+use compositor_values::task_runner::{RepeatingClosure, SequencedTaskRunner, TaskLocation};
+use scroll_animation::TimeDelta;
 use std::sync::{Arc, Mutex};
 
 // Source: cc/base/unique_notifier.h:18-53. Arc/Weak callback ownership is the

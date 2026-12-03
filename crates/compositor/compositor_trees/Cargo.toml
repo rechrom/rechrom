@@ -5,8 +5,7 @@ edition = "2021"
 publish = false
 
 # cc's impl-side trees (cc/trees: LayerTreeHostImpl, LayerTreeImpl, tree
-# synchronization and activation, the draw-property walk) with the classes
-# that still reach them directly (cc/tiles TileManager) and their owner
+# synchronization and activation, the draw-property walk) with their owner
 # glue; LayerTreeHostImpl implements compositor_input's
 # CompositorDelegateForInput for InputHandler. Impl-only; the LayerImpl classes are in
 # compositor_layers below, the `compositor` facade above owns the engine,

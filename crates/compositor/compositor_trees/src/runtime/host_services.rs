@@ -3038,7 +3038,7 @@ impl
     }
     fn ClientTakeImagesToInvalidate(
         &mut self,
-        tracker: crate::adapter::tile_manager::CheckerImageTrackerId,
+        tracker: compositor_tile::tile_manager_services::CheckerImageTrackerId,
     ) -> crate::adapter::image_animation::PaintImageIdFlatSet {
         self.client_worklet.ClientTakeImagesToInvalidate(tracker)
     }
