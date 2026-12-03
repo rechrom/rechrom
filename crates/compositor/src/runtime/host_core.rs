@@ -187,14 +187,14 @@ impl HostCoreOwners {
     pub(crate) fn CreateFrameTrackers(
         &self,
         single_threaded: bool,
-    ) -> FrameSequenceTrackers<CompositorTypes> {
+    ) -> FrameSequenceTrackers {
         self.metrics.CreateFrameTrackers(single_threaded)
     }
 
     pub(crate) fn CreateReportingController(
         &self,
         should_report_histograms: bool,
-    ) -> ReportingController<CompositorTypes> {
+    ) -> ReportingController {
         self.metrics
             .CreateReportingController(!should_report_histograms)
     }
@@ -207,7 +207,7 @@ impl HostCoreOwners {
         should_report_histograms: bool,
         id: i32,
         is_trees_in_viz_client: bool,
-    ) -> ReportingController<CompositorTypes> {
+    ) -> ReportingController {
         self.metrics.CreateReportingControllerForHost(
             should_report_histograms,
             id,

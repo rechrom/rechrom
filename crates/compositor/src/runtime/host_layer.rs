@@ -7,44 +7,27 @@ use super::layer::CompositorLayer;
 use crate::{
     adapter::{
         layer_impl::LayerImplOwner,
-        layer_tree_host_impl::{ContentColorUsage, HostImplLayer},
+        layer_tree_host_impl::ContentColorUsage,
         layer_tree_impl::PropertyTreesFor,
     },
     cc::base::region::Region,
 };
 
-impl HostImplLayer
-    for CompositorLayer
-{
-    type Types = crate::CompositorTypes;
-    type Transform = cc_types::Transform;
-    type RegionBackend = cc_types::RegionBackend;
+// Source virtuals LayerTreeHostImpl reaches on the most-derived layer.
+impl CompositorLayer {
     // Source virtuals: cc/layers/layer_impl.h:494; picture_layer_impl.h:67.
-    fn GetInvalidationRegionForDebugging(
-        &self,
-    ) -> Region<cc_types::RegionBackend> {
+    pub fn GetInvalidationRegionForDebugging(&self) -> Region<cc_types::RegionBackend> {
         match self {
             Self::Picture(layer) => layer.GetInvalidationRegionForDebugging(),
             _ => self.impl_base().GetInvalidationRegionForDebugging(),
         }
     }
-    fn draws_content(&self) -> bool {
-        self.impl_base().draws_content()
-    }
-    // Source: cc/layers/layer_impl.cc:929-945. The sole canonical helper resolves
-    // the actual transform node rather than retaining any tree in this layer.
-    fn ScreenSpaceTransform(&self, trees: &PropertyTreesFor) -> cc_types::Transform {
-        self.impl_base().ScreenSpaceTransformForPropertyTrees(trees)
-    }
     // Source: cc/layers/layer_impl.cc:947-959.
-    fn VisibleLayerRect(&self, trees: &PropertyTreesFor) -> crate::adapter::geometry::Rect {
+    pub fn VisibleLayerRect(&self, trees: &PropertyTreesFor) -> crate::adapter::geometry::Rect {
         self.impl_base().VisibleLayerRectForPropertyTrees(trees)
     }
-    fn transform_tree_index(&self) -> i32 {
-        self.impl_base().transform_tree_index()
-    }
     // Source virtuals: cc/layers/layer_impl.h:554; picture_layer_impl.h:68.
-    fn GetContentColorUsage(&self) -> ContentColorUsage {
+    pub fn GetContentColorUsage(&self) -> ContentColorUsage {
         match self {
             Self::Picture(layer) => layer.GetContentColorUsage(),
             _ => self.impl_base().GetContentColorUsage(),

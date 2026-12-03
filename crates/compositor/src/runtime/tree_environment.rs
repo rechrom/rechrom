@@ -83,7 +83,7 @@ impl TreeEnvironmentServices {
         )
     }
 }
-impl HostImplTreeHostServices<CompositorTypes> for TreeEnvironmentServices {
+impl HostImplTreeHostServices for TreeEnvironmentServices {
     fn SelectionEdgeVisibilityUsesFullEdge(&self) -> bool {
         self.capabilities
             .tree_environment
@@ -108,7 +108,7 @@ impl HostImplTreeHostServices<CompositorTypes> for TreeEnvironmentServices {
     fn WithLayerTreeFrameSink(
         &self,
         id: HostImplFrameSinkId,
-        callback: &mut dyn FnMut(&FrameSink<CompositorTypes>),
+        callback: &mut dyn FnMut(&FrameSink),
     ) {
         let endpoint = self
             .capabilities

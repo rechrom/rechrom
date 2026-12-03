@@ -91,7 +91,7 @@ impl HostMetadataServices {
     }
 }
 
-impl HostImplDServices<CompositorTypes> for HostMetadataServices {
+impl HostImplDServices for HostMetadataServices {
     fn MakeEventMetricsSet(
         &self,
         main: Vec<EventMetrics>,
@@ -191,7 +191,7 @@ impl HostImplDServices<CompositorTypes> for HostMetadataServices {
 
     fn StopDrawSequence(
         &mut self,
-        trackers: &mut FrameSequenceTrackers<CompositorTypes>,
+        trackers: &mut FrameSequenceTrackers,
         kind: HostDrawSequence,
     ) {
         trackers.StopDrawSequence(kind)
@@ -223,7 +223,7 @@ impl HostImplDServices<CompositorTypes> for HostMetadataServices {
 
     fn TileManagerMemoryStats<'a>(
         &self,
-        manager: &'a crate::cc::tiles::tile_manager::TileManager<CompositorTypes>,
+        manager: &'a crate::cc::tiles::tile_manager::TileManager,
     ) -> &'a crate::cc::resources::memory_history::Entry {
         manager.memory_stats_from_last_assign()
     }
@@ -248,10 +248,10 @@ impl HostImplDServices<CompositorTypes> for HostMetadataServices {
 
     fn UpdateHudTexture(
         &mut self,
-        _layer: &mut CompositorLayer<CompositorTypes>,
+        _layer: &mut CompositorLayer,
         _mode: crate::cc::layers::draw_mode::DrawMode,
         _sink: HostImplFrameSinkId,
-        _provider: Option<&mut ClientResourceProvider<CompositorTypes>>,
+        _provider: Option<&mut ClientResourceProvider>,
         _caps: &crate::cc::trees::raster_capabilities::RasterCapabilities,
         _passes: &mut Vec<Box<CompositorRenderPass<viz_common::SoftwareFrameValues>>>,
     ) {
@@ -287,9 +287,8 @@ impl HostImplDServices<CompositorTypes> for HostMetadataServices {
 
     fn ObserveRenderFrameSubmission(
         &mut self,
-        observer: &mut RenderFrameMetadataObserver<SkRegion>,
-        render_metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<
-            CompositorTypes,
+        observer: &mut RenderFrameMetadataObserver,
+        render_metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorTypes,
         >,
         metadata: &mut super::metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
         force: bool,
@@ -303,7 +302,7 @@ impl HostImplDServices<CompositorTypes> for HostMetadataServices {
 
     fn PrepareSendResourcesToParent(
         &mut self,
-        provider: &mut ClientResourceProvider<CompositorTypes>,
+        provider: &mut ClientResourceProvider,
         resources: &[crate::adapter::layer_tree_impl::ResourceId],
         output: &mut Vec<RasterTransferableResource>,
         interface: HostSharedImageInterfaceId,
@@ -373,8 +372,8 @@ impl HostImplDServices<CompositorTypes> for HostMetadataServices {
     fn LayerContextUpdateDisplayTreeFrom(
         &mut self,
         _layer_context: &mut LayerContext,
-        _tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<CompositorTypes>,
-        _resource_provider: &mut ClientResourceProvider<CompositorTypes>,
+        _tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
+        _resource_provider: &mut ClientResourceProvider,
         _shared_image_interface: HostSharedImageInterfaceId,
         _damage: Rect,
         _has_damage: bool,

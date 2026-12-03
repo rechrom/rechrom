@@ -223,13 +223,13 @@ impl RasterClientResources {
     fn RunReleases(
         releases: Vec<Imported>,
         mut pool: Option<&mut dyn PoolReleaseBackend>,
-        ui: &mut dyn HostUIResourceReleaseClient<CompositorTypes>,
+        ui: &mut dyn HostUIResourceReleaseClient,
     ) {
         // Source dependency: client_resource_provider.cc:330-341. The source
         // erases all returned entries before invoking impl release callbacks.
         for imported in releases {
             match imported.release {
-                Release::Ui(callback) => callback.Run::<CompositorTypes>(
+                Release::Ui(callback) => callback.Run(
                     &imported.returned_sync_token,
                     imported.returned_lost,
                     ui,
@@ -250,7 +250,7 @@ impl RasterClientResources {
         }
     }
 }
-impl HostUIResourceProvider<CompositorTypes> for RasterClientResources {
+impl HostUIResourceProvider for RasterClientResources {
     fn ImportResource(
         &mut self,
         resource: RasterTransferableResource,
@@ -261,7 +261,7 @@ impl HostUIResourceProvider<CompositorTypes> for RasterClientResources {
     fn RemoveImportedResource(
         &mut self,
         id: ResourceId,
-        client: &mut dyn HostUIResourceReleaseClient<CompositorTypes>,
+        client: &mut dyn HostUIResourceReleaseClient,
     ) {
         if let Some(imported) = self.Remove(id) {
             assert!(
@@ -272,7 +272,7 @@ impl HostUIResourceProvider<CompositorTypes> for RasterClientResources {
         }
     }
 }
-impl ClientResourceProviderBackend<CompositorTypes> for RasterClientResources {
+impl ClientResourceProviderBackend for RasterClientResources {
     fn CreateScopedBatchResourcesRelease(
         &mut self,
         enabled: bool,
@@ -300,7 +300,7 @@ impl ClientResourceProviderBackend<CompositorTypes> for RasterClientResources {
     }
     fn ShutdownAndReleaseAllResources(
         &mut self,
-        client: &mut dyn HostUIResourceReleaseClient<CompositorTypes>,
+        client: &mut dyn HostUIResourceReleaseClient,
     ) {
         // Source dependency: client_resource_provider.cc:409-435.
         let releases = {
@@ -315,7 +315,7 @@ impl ClientResourceProviderBackend<CompositorTypes> for RasterClientResources {
         &mut self,
         resources: Vec<RasterReturnedResource>,
         pool: Option<&mut dyn PoolReleaseBackend>,
-        client: &mut dyn HostUIResourceReleaseClient<CompositorTypes>,
+        client: &mut dyn HostUIResourceReleaseClient,
     ) {
         // Source dependency: client_resource_provider.cc:275-341.
         let releases = {
@@ -328,7 +328,7 @@ impl ClientResourceProviderBackend<CompositorTypes> for RasterClientResources {
         &mut self,
         pool: Option<&mut dyn PoolReleaseBackend>,
         lose: bool,
-        client: &mut dyn HostUIResourceReleaseClient<CompositorTypes>,
+        client: &mut dyn HostUIResourceReleaseClient,
     ) {
         // Source dependency: client_resource_provider.cc:376-407. Mutating
         // retain visits the resident entries once, without ID relookup/snapshot.

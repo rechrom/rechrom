@@ -7,7 +7,7 @@ use crate::adapter::{
     input_services::OffsetTag,
     layer_tree_host_impl::{
         ContentColorUsage, HostCompositorFrameMetadata, HostContentFrameIntervalType,
-        HostImplDTypes, HostImplFrameMetadata,
+        HostImplFrameMetadata,
     },
     layer_tree_impl::{Color4f, OverlayTransform, UnguessableToken},
     time::{TimeDelta, TimeTicks},
@@ -44,20 +44,6 @@ impl FrameTokenGenerator {
     }
 }
 
-/// Bind the root family to exactly the same native values as the output frame.
-pub trait MetadataTypes: HostImplDTypes<TreesInVizTiming = TreesInVizTiming> {
-    type MetadataValues: FrameMetadataValueTypes<
-        MetadataSurfaceRange = compositor_values::surface_id::SurfaceRange,
-        MetadataSurfaceId = crate::runtime::types::SurfaceId,
-        MetadataDeadline = <Self as HostImplDTypes>::FrameDeadline,
-        MetadataDelegatedInk = viz_common::compositor_frame_metadata::DelegatedInkMetadata,
-        MetadataTransition = <Self as HostImplDTypes>::TransitionDirective,
-        MetadataCaptureBounds = <Self as HostImplDTypes>::RegionCaptureBounds,
-        MetadataTrackedRects = <Self as crate::adapter::render_metadata::RenderFrameMetadataTypes>::TrackedElementRects,
-        MetadataLatency = <Self as crate::adapter::input_services::InputHostTypes>::LatencyInfo,
-        MetadataAck = crate::runtime::frame::BeginFrameAck,
-    >;
-}
 impl<V: FrameMetadataValueTypes> HostImplFrameMetadata for CompositorFrameMetadata<V> {
     fn set_content_color_usage(&mut self, usage: ContentColorUsage) {
         self.content_color_usage = usage;
@@ -66,7 +52,7 @@ impl<V: FrameMetadataValueTypes> HostImplFrameMetadata for CompositorFrameMetada
         self.content_color_usage
     }
 }
-impl<B: MetadataTypes> HostCompositorFrameMetadata<B> for CompositorFrameMetadata<B::MetadataValues> {
+impl HostCompositorFrameMetadata for CompositorFrameMetadata<viz_common::SoftwareMetadataValues> {
     fn frame_token(&self) -> u32 {
         self.frame_token
     }
@@ -115,10 +101,10 @@ impl<B: MetadataTypes> HostCompositorFrameMetadata<B> for CompositorFrameMetadat
     fn set_is_mobile_optimized(&mut self, value: bool) {
         self.is_mobile_optimized = value;
     }
-    fn set_capture_bounds(&mut self, value: B::RegionCaptureBounds) {
+    fn set_capture_bounds(&mut self, value: crate::runtime::owner_types::RegionCaptureBounds) {
         self.capture_bounds = value;
     }
-    fn set_tracked_element_rects(&mut self, value: B::TrackedElementRects) {
+    fn set_tracked_element_rects(&mut self, value: crate::runtime::owner_types::TrackedElementRects) {
         self.tracked_element_rects = value;
     }
     fn set_is_software(&mut self, value: bool) {
@@ -127,22 +113,22 @@ impl<B: MetadataTypes> HostCompositorFrameMetadata<B> for CompositorFrameMetadat
     fn set_has_shared_element_resources(&mut self, value: bool) {
         self.has_shared_element_resources = value;
     }
-    fn set_deadline(&mut self, value: B::FrameDeadline) {
+    fn set_deadline(&mut self, value: crate::runtime::metadata::FrameDeadline) {
         self.deadline = value;
     }
     fn set_trees_in_viz_timing_details(&mut self, value: TreesInVizTiming) {
         self.trees_in_viz_timing_details = value;
     }
-    fn set_activation_dependencies(&mut self, value: Vec<B::SurfaceId>) {
+    fn set_activation_dependencies(&mut self, value: Vec<crate::runtime::owner_types::SurfaceId>) {
         self.activation_dependencies = value;
     }
     fn set_send_frame_token_to_embedder(&mut self, value: bool) {
         self.send_frame_token_to_embedder = value;
     }
-    fn set_begin_frame_ack(&mut self, value: B::BeginFrameAck) {
+    fn set_begin_frame_ack(&mut self, value: crate::runtime::frame::BeginFrameAck) {
         self.begin_frame_ack = value;
     }
-    fn referenced_surfaces_mut(&mut self) -> &mut Vec<B::SurfaceRange> {
+    fn referenced_surfaces_mut(&mut self) -> &mut Vec<crate::runtime::owner_types::SurfaceRange> {
         &mut self.referenced_surfaces
     }
     fn set_top_controls_visible_height(&mut self, value: f32) {
@@ -152,19 +138,19 @@ impl<B: MetadataTypes> HostCompositorFrameMetadata<B> for CompositorFrameMetadat
         self.offset_tag_values
             .push(OffsetTagValue { tag, offset: value });
     }
-    fn delegated_ink_metadata(&self) -> Option<&B::DelegatedInkMetadata> {
+    fn delegated_ink_metadata(&self) -> Option<&crate::runtime::owner_types::DelegatedInkMetadata> {
         self.delegated_ink_metadata.as_deref()
     }
-    fn set_delegated_ink_metadata(&mut self, value: Box<B::DelegatedInkMetadata>) {
+    fn set_delegated_ink_metadata(&mut self, value: Box<crate::runtime::owner_types::DelegatedInkMetadata>) {
         self.delegated_ink_metadata = Some(value);
     }
-    fn TakeTrackedElementRects(&mut self) -> B::TrackedElementRects {
+    fn TakeTrackedElementRects(&mut self) -> crate::runtime::owner_types::TrackedElementRects {
         std::mem::take(&mut self.tracked_element_rects)
     }
     fn set_screenshot_destination(&mut self, value: UnguessableToken) {
         self.screenshot_destination = Some(value);
     }
-    fn transition_directives_mut(&mut self) -> &mut Vec<B::TransitionDirective> {
+    fn transition_directives_mut(&mut self) -> &mut Vec<crate::runtime::metadata::TransitionDirective> {
         &mut self.transition_directives
     }
     fn set_interval_frame_time(&mut self, value: TimeTicks) {
@@ -198,16 +184,16 @@ impl<B: MetadataTypes> HostCompositorFrameMetadata<B> for CompositorFrameMetadat
         self.frame_interval_inputs
             .has_only_content_frame_interval_updates = value;
     }
-    fn latency_info(&self) -> &[B::LatencyInfo] {
+    fn latency_info(&self) -> &[crate::runtime::input::LatencyInfo] {
         &self.latency_info
     }
-    fn latency_info_mut(&mut self) -> &mut Vec<B::LatencyInfo> {
+    fn latency_info_mut(&mut self) -> &mut Vec<crate::runtime::input::LatencyInfo> {
         &mut self.latency_info
     }
-    fn TakeLatencyInfo(&mut self) -> Vec<B::LatencyInfo> {
+    fn TakeLatencyInfo(&mut self) -> Vec<crate::runtime::input::LatencyInfo> {
         std::mem::take(&mut self.latency_info)
     }
-    fn begin_frame_ack(&self) -> &B::BeginFrameAck {
+    fn begin_frame_ack(&self) -> &crate::runtime::frame::BeginFrameAck {
         &self.begin_frame_ack
     }
     fn set_submit_compositor_frame_time(&mut self, value: TimeTicks) {
@@ -301,12 +287,7 @@ impl crate::adapter::layer_tree_host_impl::HostMetadataTrackedElementRect for Tr
         self.visible_bounds = bounds;
     }
 }
-impl<
-        B: HostImplDTypes<
-            TrackedElementFeature = TrackedElementFeature,
-            TrackedElementRect = TrackedElementRect,
-        >,
-    > crate::adapter::layer_tree_host_impl::HostTrackedElementRects<B> for TrackedElementRects
+impl crate::adapter::layer_tree_host_impl::HostTrackedElementRects for TrackedElementRects
 {
     type Features<'a>
         = std::iter::Map<
@@ -316,8 +297,7 @@ impl<
         ) -> (&'a TrackedElementFeature, &'a [TrackedElementRect]),
     >
     where
-        Self: 'a,
-        B: 'a;
+        Self: 'a ;
     fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -328,14 +308,13 @@ impl<
         self.0.entry(feature).or_default().push(rect);
     }
 }
-impl<B: HostImplDTypes<RegionCaptureId = RegionCaptureCropId>>
-    crate::adapter::layer_tree_host_impl::HostRegionCaptureBounds<B> for RegionCaptureBounds
+impl
+    crate::adapter::layer_tree_host_impl::HostRegionCaptureBounds for RegionCaptureBounds
 {
     type Bounds<'a>
         = std::collections::btree_map::Iter<'a, RegionCaptureCropId, crate::adapter::geometry::Rect>
     where
-        Self: 'a,
-        B: 'a;
+        Self: 'a ;
     fn bounds(&self) -> Self::Bounds<'_> {
         self.0.iter()
     }

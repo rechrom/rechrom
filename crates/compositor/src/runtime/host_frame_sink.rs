@@ -95,7 +95,7 @@ impl HostImplTaskRunnerServices for HostFrameSinkCallbacks {
     }
 }
 
-impl HostImplResourceReturnServices<CompositorTypes> for HostFrameSinkCallbacks {
+impl HostImplResourceReturnServices for HostFrameSinkCallbacks {
     fn FrameSinkContextProvider(
         &self,
         sink: HostImplFrameSinkId,
@@ -123,10 +123,10 @@ impl HostImplResourceReturnServices<CompositorTypes> for HostFrameSinkCallbacks 
     }
     fn ReceiveReturnsFromParent(
         &mut self,
-        provider: &mut ClientResourceProvider<CompositorTypes>,
+        provider: &mut ClientResourceProvider,
         resources: Vec<RasterReturnedResource>,
         pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
-        client: &mut dyn HostUIResourceReleaseClient<CompositorTypes>,
+        client: &mut dyn HostUIResourceReleaseClient,
     ) {
         let mut pool_release = pool.map(ResidentPoolRelease);
         provider.0.ReceiveReturnsFromParent(
@@ -151,7 +151,7 @@ impl HostImplResourceReturnServices<CompositorTypes> for HostFrameSinkCallbacks 
     }
 }
 
-impl HostFrameSinkCallbackServices<CompositorTypes> for HostFrameSinkCallbacks {
+impl HostFrameSinkCallbackServices for HostFrameSinkCallbacks {
     fn DelegateSetBeginFrameSource(
         &mut self,
         delegate: crate::adapter::layer_tree_host_impl::HostImplDelegateId,
@@ -229,7 +229,7 @@ impl HostImplTaskRunnerServices for HostFrameSinkServices {
         self.callbacks.HasImplThread(provider)
     }
 }
-impl HostImplResourceReturnServices<CompositorTypes> for HostFrameSinkServices {
+impl HostImplResourceReturnServices for HostFrameSinkServices {
     fn FrameSinkContextProvider(
         &self,
         sink: HostImplFrameSinkId,
@@ -248,10 +248,10 @@ impl HostImplResourceReturnServices<CompositorTypes> for HostFrameSinkServices {
     }
     fn ReceiveReturnsFromParent(
         &mut self,
-        provider: &mut ClientResourceProvider<CompositorTypes>,
+        provider: &mut ClientResourceProvider,
         resources: Vec<RasterReturnedResource>,
         pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
-        client: &mut dyn HostUIResourceReleaseClient<CompositorTypes>,
+        client: &mut dyn HostUIResourceReleaseClient,
     ) {
         self.callbacks
             .ReceiveReturnsFromParent(provider, resources, pool, client)
@@ -269,7 +269,7 @@ impl HostImplResourceReturnServices<CompositorTypes> for HostFrameSinkServices {
         self.callbacks.ContextSupportFlushPendingWork(provider)
     }
 }
-impl HostFrameSinkCallbackServices<CompositorTypes> for HostFrameSinkServices {
+impl HostFrameSinkCallbackServices for HostFrameSinkServices {
     fn DelegateSetBeginFrameSource(
         &mut self,
         delegate: HostImplDelegateId,
@@ -280,7 +280,7 @@ impl HostFrameSinkCallbackServices<CompositorTypes> for HostFrameSinkServices {
 }
 
 static NEXT_POOL_ID: AtomicU64 = AtomicU64::new(1);
-impl HostImplGServices<CompositorTypes> for HostFrameSinkServices {
+impl HostImplGServices for HostFrameSinkServices {
     fn MutatorSetLayerTreeMutator(
         &mut self,
         host: &mut MutatorHost,
@@ -355,13 +355,13 @@ impl HostImplGServices<CompositorTypes> for HostFrameSinkServices {
     fn RasterContextOrderingBarrier(&mut self, _lock: &mut RasterContextLock) {
         panic!("CPU compositor has no raster context ordering barrier")
     }
-    fn FrameTrackersClearAll(&mut self, trackers: &mut FrameSequenceTrackers<CompositorTypes>) {
+    fn FrameTrackersClearAll(&mut self, trackers: &mut FrameSequenceTrackers) {
         trackers.0.FrameTrackersClearAll()
     }
     fn FrameSinkAccess(
         &mut self,
         sink: HostImplFrameSinkId,
-    ) -> HostFrameSinkAccess<'_, CompositorTypes> {
+    ) -> HostFrameSinkAccess<'_> {
         self.callbacks.CheckSink(sink);
         HostFrameSinkAccess {
             sink: &mut self.operations,
@@ -370,10 +370,10 @@ impl HostImplGServices<CompositorTypes> for HostFrameSinkServices {
     }
     fn ResourceProviderReleaseAllExportedResources(
         &mut self,
-        provider: &mut ClientResourceProvider<CompositorTypes>,
+        provider: &mut ClientResourceProvider,
         pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
         lose: bool,
-        client: &mut dyn HostUIResourceReleaseClient<CompositorTypes>,
+        client: &mut dyn HostUIResourceReleaseClient,
     ) {
         let mut pool_release = pool.map(ResidentPoolRelease);
         provider.0.ReleaseAllExportedResources(
@@ -398,7 +398,7 @@ impl HostImplGServices<CompositorTypes> for HostFrameSinkServices {
     }
     fn CreateResourcePool(
         &mut self,
-        _provider: &mut ClientResourceProvider<CompositorTypes>,
+        _provider: &mut ClientResourceProvider,
         context: Option<HostImplContextProviderId>,
         runner: HostImplTaskRunnerId,
         expiration: TimeDelta,
@@ -473,7 +473,7 @@ impl HostImplGServices<CompositorTypes> for HostFrameSinkServices {
     }
     fn UpdateCheckerImageDecodingHints(
         &mut self,
-        manager: &mut crate::cc::tiles::tile_manager::TileManager<CompositorTypes>,
+        manager: &mut crate::cc::tiles::tile_manager::TileManager,
         map: BTreeMap<crate::adapter::image_animation::PaintImageId, HostImageDecodingMode>,
     ) {
         let id = manager.checker_image_tracker_id();
@@ -503,7 +503,7 @@ impl HostImplGServices<CompositorTypes> for HostFrameSinkServices {
     }
     fn FrameTrackersStartScrollSequence(
         &mut self,
-        trackers: &mut FrameSequenceTrackers<CompositorTypes>,
+        trackers: &mut FrameSequenceTrackers,
         sequence: super::input::FrameSequenceTrackerType,
         thread: super::input::SmoothEffectDrivingThread,
     ) {
@@ -513,7 +513,7 @@ impl HostImplGServices<CompositorTypes> for HostFrameSinkServices {
     }
     fn FrameTrackersStopSequence(
         &mut self,
-        trackers: &mut FrameSequenceTrackers<CompositorTypes>,
+        trackers: &mut FrameSequenceTrackers,
         sequence: super::input::FrameSequenceTrackerType,
     ) {
         trackers.0.FrameTrackersStopSequence(sequence)
@@ -522,7 +522,7 @@ impl HostImplGServices<CompositorTypes> for HostFrameSinkServices {
         &mut self,
         host: &mut MutatorHost,
         time: crate::adapter::time::TimeTicks,
-        trees: &crate::adapter::layer_tree_impl::PropertyTreesFor<CompositorTypes>,
+        trees: &crate::adapter::layer_tree_impl::PropertyTreesFor,
     ) {
         self.CheckAnimationOwner(host);
         self.animations.TickMutator(time, trees, true)

@@ -58,7 +58,7 @@ impl HostImplTaskRunnerServices for ResourceServices {
         self.returns.HasImplThread(p)
     }
 }
-impl HostImplResourceReturnServices<CompositorTypes> for ResourceServices {
+impl HostImplResourceReturnServices for ResourceServices {
     fn FrameSinkContextProvider(
         &self,
         id: HostImplFrameSinkId,
@@ -77,10 +77,10 @@ impl HostImplResourceReturnServices<CompositorTypes> for ResourceServices {
     }
     fn ReceiveReturnsFromParent(
         &mut self,
-        p: &mut ClientResourceProvider<CompositorTypes>,
+        p: &mut ClientResourceProvider,
         r: Vec<RasterReturnedResource>,
         pool: Option<&mut ResourcePool>,
-        client: &mut dyn HostUIResourceReleaseClient<CompositorTypes>,
+        client: &mut dyn HostUIResourceReleaseClient,
     ) {
         self.returns.ReceiveReturnsFromParent(p, r, pool, client)
     }
@@ -94,7 +94,7 @@ impl HostImplResourceReturnServices<CompositorTypes> for ResourceServices {
         self.returns.ContextSupportFlushPendingWork(id)
     }
 }
-impl HostImplCServices<CompositorTypes> for ResourceServices {
+impl HostImplCServices for ResourceServices {
     fn TraceHostImplCEvent(&mut self, category: &'static str, name: &'static str) {
         self.capabilities.events.Emit(category, name.into());
     }
@@ -112,8 +112,8 @@ impl HostImplCServices<CompositorTypes> for ResourceServices {
         _: &mut LayerContext,
         _: &dyn PictureLayerDisplayRead,
         _: &dyn HostDisplayTileTiling,
-        _: &Tile<CompositorTypes>,
-        _: &mut ClientResourceProvider<CompositorTypes>,
+        _: &Tile,
+        _: &mut ClientResourceProvider,
         _: HostImplFrameSinkId,
         _: bool,
     ) {
@@ -175,7 +175,7 @@ impl HostImplCServices<CompositorTypes> for ResourceServices {
     }
     fn FrameTrackersNotifyPauseFrameProduction(
         &mut self,
-        t: &mut FrameSequenceTrackers<CompositorTypes>,
+        t: &mut FrameSequenceTrackers,
     ) {
         t.0.FrameTrackersNotifyPauseFrameProduction()
     }
@@ -207,7 +207,7 @@ impl HostImplCServices<CompositorTypes> for ResourceServices {
     }
     fn ResourceProviderSetEvicted(
         &mut self,
-        p: &mut ClientResourceProvider<CompositorTypes>,
+        p: &mut ClientResourceProvider,
         evicted: bool,
     ) {
         p.0.SetEvicted(evicted)
@@ -234,7 +234,7 @@ impl PictureReleaseServices {
         Self { capabilities }
     }
 }
-impl HostPictureRedrawServices<CompositorTypes> for PictureReleaseServices {
+impl HostPictureRedrawServices for PictureReleaseServices {
     fn SettingsFeatures(&self) -> &dyn LayerTreeSettingsFeatures {
         self.capabilities.picture.as_ref()
     }
@@ -254,7 +254,7 @@ impl HostPictureRedrawServices<CompositorTypes> for PictureReleaseServices {
         self.capabilities.lifecycle.SetNeedsRedraw(d)
     }
 }
-impl HostPictureReleaseServices<CompositorTypes> for PictureReleaseServices {
+impl HostPictureReleaseServices for PictureReleaseServices {
     fn TraceTileStateNotification(&mut self) {
         self.capabilities
             .events
@@ -264,9 +264,9 @@ impl HostPictureReleaseServices<CompositorTypes> for PictureReleaseServices {
         &mut self,
         _: &mut LayerContext,
         _: &dyn PictureLayerDisplayRead,
-        _: &PictureLayerTilingState<CompositorTypes>,
-        _: &Tile<CompositorTypes>,
-        _: &mut ClientResourceProvider<CompositorTypes>,
+        _: &PictureLayerTilingState,
+        _: &Tile,
+        _: &mut ClientResourceProvider,
         _: HostImplFrameSinkId,
         _: bool,
     ) {

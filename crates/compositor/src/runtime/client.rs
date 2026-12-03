@@ -22,7 +22,7 @@ impl ClientServices {
         Self { capabilities }
     }
 }
-impl ClientHostCapabilities<CompositorTypes> for ClientServices {
+impl ClientHostCapabilities for ClientServices {
     fn ClientFirstContentfulPaintReceived(&self, sorter: &FrameSorter) -> bool {
         sorter.FirstContentfulPaintReceived()
     }
@@ -31,7 +31,7 @@ impl ClientHostCapabilities<CompositorTypes> for ClientServices {
     }
     fn ClientScopedBatchResourceRelease(
         &mut self,
-        provider: &mut ClientResourceProvider<CompositorTypes>,
+        provider: &mut ClientResourceProvider,
     ) -> Box<dyn ClientBatchResourceRelease> {
         // Source: components/viz/common/features.cc:357. The pinned CPU feature
         // configuration has no override for the disabled-by-default batch feature.
@@ -98,7 +98,7 @@ impl ClientWorkletServices {
         );
     }
 }
-impl ClientWorkletCapabilities<CompositorTypes> for ClientWorkletServices {
+impl ClientWorkletCapabilities for ClientWorkletServices {
     fn ClientTraceCommitComplete(
         &self,
         trace: crate::adapter::commit_types::BeginMainFrameTraceId,
@@ -109,7 +109,7 @@ impl ClientWorkletCapabilities<CompositorTypes> for ClientWorkletServices {
     }
     fn ClientScrollingThreadIsRaster(
         &self,
-        trackers: &FrameSequenceTrackers<CompositorTypes>,
+        trackers: &FrameSequenceTrackers,
     ) -> bool {
         trackers.0.GetScrollingThread() == SmoothEffectDrivingThread::kRaster
     }
@@ -132,21 +132,21 @@ impl ClientWorkletCapabilities<CompositorTypes> for ClientWorkletServices {
     }
     fn ClientStartSequence(
         &mut self,
-        trackers: &mut FrameSequenceTrackers<CompositorTypes>,
+        trackers: &mut FrameSequenceTrackers,
         sequence: ClientSequence,
     ) {
         trackers.0.StartMainSequence(sequence);
     }
     fn ClientStartCustomSequence(
         &mut self,
-        trackers: &mut FrameSequenceTrackers<CompositorTypes>,
+        trackers: &mut FrameSequenceTrackers,
         id: usize,
     ) {
         trackers.0.StartCustomSequence(id);
     }
     fn ClientStopCustomSequence(
         &mut self,
-        trackers: &mut FrameSequenceTrackers<CompositorTypes>,
+        trackers: &mut FrameSequenceTrackers,
         id: usize,
     ) {
         trackers.0.StopCustomSequence(id);
@@ -179,9 +179,9 @@ impl ClientWorkletCapabilities<CompositorTypes> for ClientWorkletServices {
     fn ClientDispatchWorklets(
         &mut self,
         painter: &mut PaintWorkletLayerPainter,
-        jobs: PaintWorkletJobMap<CompositorTypes>,
+        jobs: PaintWorkletJobMap,
         owner: crate::adapter::layer_tree_host_impl::HostImplWeak,
-    ) -> Option<PaintWorkletJobMap<CompositorTypes>> {
+    ) -> Option<PaintWorkletJobMap> {
         painter.0.DispatchWorklets(jobs, owner)
     }
 }

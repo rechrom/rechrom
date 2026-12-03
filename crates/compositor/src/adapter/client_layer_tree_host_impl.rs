@@ -2,18 +2,16 @@
 //! No callback can dereference an owner; worker completions return typed values
 //! and are applied by the Engine to the current resident client host.
 use super::layer_tree_host_impl::{
-    HostImplContext, HostImplFrameSinkId, HostImplServices, HostImplTypes,
-};
-use super::layer_tree_impl::{LayerTreeId, LayerTreeTypes};
-use super::picture_layer_impl::PictureLayerImplTypes;
+    HostImplContext, HostImplFrameSinkId, HostImplServices, };
+use super::layer_tree_impl::{LayerTreeId};
 
 pub trait ClientBatchResourceRelease {}
-pub trait ClientHostCapabilities<B: HostImplTypes> {
-    fn ClientFirstContentfulPaintReceived(&self, sorter: &B::FrameSorter) -> bool;
-    fn ClientOnFirstContentfulPaintReceived(&mut self, sorter: &mut B::FrameSorter);
+pub trait ClientHostCapabilities {
+    fn ClientFirstContentfulPaintReceived(&self, sorter: &crate::runtime::owner_types::FrameSorter) -> bool;
+    fn ClientOnFirstContentfulPaintReceived(&mut self, sorter: &mut crate::runtime::owner_types::FrameSorter);
     fn ClientScopedBatchResourceRelease(
         &mut self,
-        provider: &mut B::ClientResourceProvider,
+        provider: &mut crate::runtime::owner_types::ClientResourceProvider,
     ) -> Box<dyn ClientBatchResourceRelease>;
     fn ClientHandleRemovedScrollAnimatingElements(
         &mut self,
@@ -25,26 +23,24 @@ pub trait ClientHostCapabilities<B: HostImplTypes> {
     fn TracePendingTreeWaiting(
         &self,
         pending: LayerTreeId,
-        active_lsid: &<B as layerize_commit::CommitTypes>::LocalSurfaceId,
+        active_lsid: &crate::runtime::owner_types::LocalSurfaceId,
     );
     fn ClientInvalidateFrameSink(&mut self, sink: HostImplFrameSinkId, needs_redraw: bool);
     fn ClientHistogramBoolean(&self, name: &'static str, value: bool);
 }
-pub trait ClientHostServices<B: HostImplTypes + PictureLayerImplTypes>:
-    HostImplServices<B> + ClientHostCapabilities<B> + ClientWorkletCapabilities<B>
+pub trait ClientHostServices:
+    HostImplServices + ClientHostCapabilities + ClientWorkletCapabilities
 {
 }
-impl<
-        B: HostImplTypes + PictureLayerImplTypes,
-        T: HostImplServices<B> + ClientHostCapabilities<B> + ClientWorkletCapabilities<B>,
-    > ClientHostServices<B> for T
+impl<T: HostImplServices + ClientHostCapabilities + ClientWorkletCapabilities,
+    > ClientHostServices for T
 {
 }
-pub struct ClientHostContext<'a, B: HostImplTypes + PictureLayerImplTypes> {
-    pub services: &'a mut dyn ClientHostServices<B>,
+pub struct ClientHostContext<'a> {
+    pub services: &'a mut dyn ClientHostServices,
 }
-impl<B: HostImplTypes + PictureLayerImplTypes> ClientHostContext<'_, B> {
-    pub fn Base(&mut self) -> HostImplContext<'_, B> {
+impl ClientHostContext<'_> {
+    pub fn Base(&mut self) -> HostImplContext<'_> {
         HostImplContext {
             services: self.services,
         }
@@ -57,13 +53,13 @@ use super::{
 use std::{collections::BTreeMap, sync::Arc};
 // External cc/paint job values. Inputs/records retain their actual producer
 // allocations; this is the native worklet dispatch/result payload, not a tree.
-pub struct PaintWorkletJob<B: super::picture_layer_impl::PictureLayerImplTypes> {
+pub struct PaintWorkletJob {
     pub layer_id: i32,
-    pub input: Arc<B::Input>,
-    pub animated_property_values: BTreeMap<B::PropertyKey, B::PropertyValue>,
-    pub output: Option<B::PaintRecord>,
+    pub input: Arc<crate::runtime::owner_types::Input>,
+    pub animated_property_values: BTreeMap<crate::runtime::owner_types::PropertyKey, crate::runtime::owner_types::PropertyValue>,
+    pub output: Option<crate::runtime::owner_types::PaintRecord>,
 }
-pub type PaintWorkletJobMap<B> = BTreeMap<u64, Vec<PaintWorkletJob<B>>>;
+pub type PaintWorkletJobMap = BTreeMap<u64, Vec<PaintWorkletJob>>;
 #[derive(Clone, Copy)]
 pub enum ClientSequence {
     RAF,
@@ -77,59 +73,57 @@ pub use layerize_commit::mutator_host::TrackedAnimationSequenceInfo;
 /// A benchmark call can borrow every actual resource it reads without lending
 /// the controller that is executing the callback. The source owner is never
 /// retained or made available through a reverse-reference capability.
-pub struct BenchmarkContext<'a, B: HostImplTypes> {
+pub struct BenchmarkContext<'a> {
     pub owner: super::layer_tree_impl::LayerTreeHostId,
-    pub active: &'a mut super::super::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
-    pub pending: Option<&'a mut super::super::cc::trees::layer_tree_impl::LayerTreeImpl<B>>,
-    pub recycle: Option<&'a mut super::super::cc::trees::layer_tree_impl::LayerTreeImpl<B>>,
+    pub active: &'a mut super::super::cc::trees::layer_tree_impl::LayerTreeImpl,
+    pub pending: Option<&'a mut super::super::cc::trees::layer_tree_impl::LayerTreeImpl>,
+    pub recycle: Option<&'a mut super::super::cc::trees::layer_tree_impl::LayerTreeImpl>,
     pub settings: &'a crate::cc::trees::layer_tree_settings::LayerTreeSettings,
     pub raster_caps: &'a crate::cc::trees::raster_capabilities::RasterCapabilities,
     pub task_provider: super::layer_tree_host_impl::HostImplTaskRunnerProviderId,
-    pub services: &'a mut dyn HostImplServices<B>,
+    pub services: &'a mut dyn HostImplServices,
 }
-impl<B: HostImplTypes> compositor_values::micro_benchmark_impl::MicroBenchmarkHost
-    for BenchmarkContext<'_, B>
+impl compositor_values::micro_benchmark_impl::MicroBenchmarkHost
+    for BenchmarkContext<'_>
 {
 }
-impl<B: HostImplTypes> super::micro_benchmark::HostHandle for BenchmarkContext<'_, B> {
+impl super::micro_benchmark::HostHandle for BenchmarkContext<'_> {
     fn IsNull(&self) -> bool {
         self.owner.0 == 0
     }
 }
 // Keep worklet-specific capabilities separate from the base Host services. They
 // contain only independent external controller/value/painter operations.
-pub trait ClientWorkletCapabilities<
-    B: HostImplTypes + super::picture_layer_impl::PictureLayerImplTypes,
->
+pub trait ClientWorkletCapabilities
 {
     fn ClientTraceCommitComplete(&self, trace: crate::adapter::commit_types::BeginMainFrameTraceId);
-    fn ClientScrollingThreadIsRaster(&self, trackers: &B::FrameSequenceTrackerCollection) -> bool;
-    fn ClientCurrentFrameHadRAF(&self, mutator: &<B as LayerTreeTypes>::MutatorHost) -> bool;
-    fn ClientMutatorHasViewTransition(&self, mutator: &<B as LayerTreeTypes>::MutatorHost) -> bool;
+    fn ClientScrollingThreadIsRaster(&self, trackers: &crate::runtime::host_metrics::FrameSequenceTrackers) -> bool;
+    fn ClientCurrentFrameHadRAF(&self, mutator: &crate::runtime::owner_types::MutatorHost) -> bool;
+    fn ClientMutatorHasViewTransition(&self, mutator: &crate::runtime::owner_types::MutatorHost) -> bool;
     fn ClientTakePendingTrackerInfos(
         &mut self,
-        mutator: &mut <B as LayerTreeTypes>::MutatorHost,
+        mutator: &mut crate::runtime::owner_types::MutatorHost,
     ) -> Vec<TrackedAnimationSequenceInfo>;
     fn ClientStartSequence(
         &mut self,
-        trackers: &mut B::FrameSequenceTrackerCollection,
+        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
         sequence: ClientSequence,
     );
     fn ClientStartCustomSequence(
         &mut self,
-        trackers: &mut B::FrameSequenceTrackerCollection,
+        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
         id: usize,
     );
     fn ClientStopCustomSequence(
         &mut self,
-        trackers: &mut B::FrameSequenceTrackerCollection,
+        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
         id: usize,
     );
     fn ClientTakeImagesToInvalidate(
         &mut self,
         tracker: super::tile_manager::CheckerImageTrackerId,
     ) -> PaintImageIdFlatSet;
-    fn ClientHasOngoingWorkletDispatch(&self, painter: &B::PaintWorkletLayerPainter) -> bool;
+    fn ClientHasOngoingWorkletDispatch(&self, painter: &crate::runtime::host_owners::PaintWorkletLayerPainter) -> bool;
     fn ClientNotifyPaintWorkletStateChange(
         &mut self,
         delegate: super::layer_tree_host_impl::HostImplDelegateId,
@@ -140,8 +134,8 @@ pub trait ClientWorkletCapabilities<
     /// identity; it cannot call the host or retain its call-scoped context.
     fn ClientDispatchWorklets(
         &mut self,
-        painter: &mut B::PaintWorkletLayerPainter,
-        jobs: PaintWorkletJobMap<B>,
+        painter: &mut crate::runtime::host_owners::PaintWorkletLayerPainter,
+        jobs: PaintWorkletJobMap,
         owner: super::layer_tree_host_impl::HostImplWeak,
-    ) -> Option<PaintWorkletJobMap<B>>;
+    ) -> Option<PaintWorkletJobMap>;
 }

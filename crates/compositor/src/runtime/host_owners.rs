@@ -3,10 +3,9 @@
 use super::resources::{RasterReturnedResource, RasterSyncToken, RasterTransferableResource};
 use crate::adapter::{
     layer_tree_host_impl::{
-        HostImplImageDecodeCache, HostImplResourceTypes, HostRasterContextLock,
+        HostImplImageDecodeCache, HostRasterContextLock,
         HostSharedImageInterfaceId, HostUIResourceProvider, HostUIResourceReleaseClient,
-        HostUIResourceReleaseTask, HostUIResourceTypes,
-    },
+        HostUIResourceReleaseTask, },
     layer_tree_impl::{ResourceId, UIResourceId},
 };
 
@@ -39,10 +38,7 @@ pub trait PoolReleaseClient {
         lost: bool,
     );
 }
-pub trait ClientResourceProviderBackend<
-    B: HostUIResourceTypes<UITransferableResource = RasterTransferableResource>
-        + HostImplResourceTypes<ResourceId = ResourceId>,
->: HostUIResourceProvider<B>
+pub trait ClientResourceProviderBackend: HostUIResourceProvider
 {
     fn CreateScopedBatchResourcesRelease(
         &mut self,
@@ -51,18 +47,18 @@ pub trait ClientResourceProviderBackend<
 
     fn SetVisible(&mut self, visible: bool);
     fn SetEvicted(&mut self, evicted: bool);
-    fn ShutdownAndReleaseAllResources(&mut self, client: &mut dyn HostUIResourceReleaseClient<B>);
+    fn ShutdownAndReleaseAllResources(&mut self, client: &mut dyn HostUIResourceReleaseClient);
     fn ReceiveReturnsFromParent(
         &mut self,
         resources: Vec<RasterReturnedResource>,
         pool: Option<&mut dyn PoolReleaseClient>,
-        client: &mut dyn HostUIResourceReleaseClient<B>,
+        client: &mut dyn HostUIResourceReleaseClient,
     );
     fn ReleaseAllExportedResources(
         &mut self,
         pool: Option<&mut dyn PoolReleaseClient>,
         lose: bool,
-        client: &mut dyn HostUIResourceReleaseClient<B>,
+        client: &mut dyn HostUIResourceReleaseClient,
     );
     fn PrepareSendToParent(
         &mut self,
@@ -71,14 +67,8 @@ pub trait ClientResourceProviderBackend<
         interface: HostSharedImageInterfaceId,
     );
 }
-pub struct ClientResourceProvider<
-    B: HostUIResourceTypes<UITransferableResource = RasterTransferableResource>
-        + HostImplResourceTypes<ResourceId = ResourceId>,
->(pub Box<dyn ClientResourceProviderBackend<B>>);
-impl<
-        B: HostUIResourceTypes<UITransferableResource = RasterTransferableResource>
-            + HostImplResourceTypes<ResourceId = ResourceId>,
-    > HostUIResourceProvider<B> for ClientResourceProvider<B>
+pub struct ClientResourceProvider(pub Box<dyn ClientResourceProviderBackend>);
+impl HostUIResourceProvider for ClientResourceProvider
 {
     fn ImportResource(
         &mut self,
@@ -90,7 +80,7 @@ impl<
     fn RemoveImportedResource(
         &mut self,
         id: ResourceId,
-        client: &mut dyn HostUIResourceReleaseClient<B>,
+        client: &mut dyn HostUIResourceReleaseClient,
     ) {
         self.0.RemoveImportedResource(id, client)
     }
@@ -261,13 +251,13 @@ pub trait EventsMetricsManagerBackend {
 pub struct EventsMetricsManager(pub Box<dyn EventsMetricsManagerBackend>);
 /// Type-only throttle configuration. A native frame is borrowed separately by
 /// BorrowedFrameThrottle; this marker has no `pass()` method or fake pass owner.
-pub struct ThrottleTypes<R: super::types::CpuSkiaBackend>(std::marker::PhantomData<fn() -> R>);
-impl<R: super::types::CpuSkiaBackend> crate::adapter::throttle::ThrottleTypes for ThrottleTypes<R> {
-    type Transform = super::geometry::Transform<R>;
+pub struct ThrottleTypes;
+impl crate::adapter::throttle::ThrottleTypes for ThrottleTypes {
+    type Transform = super::geometry::Transform<super::skia::SkRegion>;
     type PassId = super::frame::RenderPassId;
     type FrameSinkId = super::types::FrameSinkId;
     type PassHandle = crate::adapter::layer_tree_host_impl::HostRenderPassLocation;
-    type Pass = super::frame::CompositorRenderPass<super::types::CpuFrameValues<R>>;
+    type Pass = super::frame::CompositorRenderPass<super::types::CpuFrameValues<super::skia::SkRegion>>;
 }
 
 /// Native SkColorType enum value returned by the external format conversion.
@@ -358,28 +348,24 @@ impl HostRasterContextLock for RasterContextLock {
         self.0.BestSupportedRenderbufferFormat()
     }
 }
-pub trait RenderFrameMetadataObserverBackend<R: super::types::CpuSkiaBackend> {
+pub trait RenderFrameMetadataObserverBackend {
     fn BindToCurrentSequence(&mut self);
     fn DidEndScroll(&mut self);
     fn ReportScrollJankStats(&mut self, total: u32, janky: u32);
     fn ObserveRenderFrameSubmission(
         &mut self,
-        metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<
-            super::types::CpuCompositorTypes<R>,
-        >,
+        metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorTypes>,
         frame: &mut super::metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
         force: bool,
     );
 }
-pub struct RenderFrameMetadataObserver<R: super::types::CpuSkiaBackend>(
-    pub Box<dyn RenderFrameMetadataObserverBackend<R>>,
+pub struct RenderFrameMetadataObserver(
+    pub Box<dyn RenderFrameMetadataObserverBackend>,
 );
-impl<R: super::types::CpuSkiaBackend> RenderFrameMetadataObserver<R> {
+impl RenderFrameMetadataObserver {
     pub(crate) fn ObserveRenderFrameSubmission(
         &mut self,
-        metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<
-            super::types::CpuCompositorTypes<R>,
-        >,
+        metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorTypes>,
         frame: &mut super::metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
         force: bool,
     ) {
@@ -402,14 +388,10 @@ pub use compositor_values::layer_tree_mutator::{LayerTreeMutator, LayerTreeMutat
 pub trait PaintWorkletLayerPainterBackend {
     fn DispatchWorklets(
         &mut self,
-        jobs: crate::adapter::client_layer_tree_host_impl::PaintWorkletJobMap<
-            super::types::CpuCompositorTypes<super::skia::SkRegion>,
-        >,
+        jobs: crate::adapter::client_layer_tree_host_impl::PaintWorkletJobMap,
         owner: crate::adapter::layer_tree_host_impl::HostImplWeak,
     ) -> Option<
-        crate::adapter::client_layer_tree_host_impl::PaintWorkletJobMap<
-            super::types::CpuCompositorTypes<super::skia::SkRegion>,
-        >,
+        crate::adapter::client_layer_tree_host_impl::PaintWorkletJobMap,
     >;
     fn HasOngoingDispatch(&self) -> bool;
 }
@@ -431,16 +413,7 @@ pub trait LayerContextBackend {
     fn SetTargetLocalSurfaceId(&mut self, local: &super::types::LocalSurfaceId);
 }
 pub struct LayerContext(pub Box<dyn LayerContextBackend>);
-impl<B> crate::adapter::layer_tree_host_impl::HostUnboundedLayerContext<B> for LayerContext
-where
-    B: crate::adapter::layer_tree_host_impl::HostImplTypes<
-            ThrottleTypes: crate::adapter::throttle::ThrottleTypes<
-                FrameSinkId = super::types::FrameSinkId,
-            >,
-        > + crate::adapter::layer_tree_impl::LayerTreeTypes<
-            LocalSurfaceId = super::types::LocalSurfaceId,
-        >,
-{
+impl crate::adapter::layer_tree_host_impl::HostUnboundedLayerContext for LayerContext {
     fn SetUnboundedFrameSinkId(
         &mut self,
         sink: &super::types::FrameSinkId,
@@ -458,8 +431,8 @@ where
 /// The native raster provider is owned here, while all acquisition/selection
 /// decisions remain in canonical TileManager. Its private capability is only
 /// lent by actual embedding services during the current call.
-pub struct RasterBufferProvider<B: crate::adapter::tile_manager::TileManagerTypes>(
-    pub(crate) Box<dyn crate::adapter::tile_manager::RasterBufferProvider<B>>,
+pub struct RasterBufferProvider(
+    pub(crate) Box<dyn crate::adapter::tile_manager::RasterBufferProvider<crate::CompositorTypes>>,
 );
 use crate::cc::tiles::tile_manager::TileManagerRasterQueryQueue;
 pub struct RasterQueryQueue(pub(crate) std::sync::Arc<dyn TileManagerRasterQueryQueue>);

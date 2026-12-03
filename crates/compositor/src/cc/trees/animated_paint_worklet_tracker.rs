@@ -29,11 +29,11 @@ impl<V: PropertyValue> PropertyState<V> {
 }
 // Source: cc/trees/animated_paint_worklet_tracker.h:33-106;
 //         cc/trees/animated_paint_worklet_tracker.cc:16-18.
-pub struct AnimatedPaintWorkletTracker<B: PaintWorkletTypes> {
-    input_properties_: BTreeMap<B::PropertyKey, PropertyState<B::PropertyValue>>,
-    input_properties_animated_on_impl_: BTreeSet<B::PropertyKey>,
+pub struct AnimatedPaintWorkletTracker {
+    input_properties_: BTreeMap<crate::runtime::owner_types::PropertyKey, PropertyState<crate::runtime::owner_types::PropertyValue>>,
+    input_properties_animated_on_impl_: BTreeSet<crate::runtime::owner_types::PropertyKey>,
 }
-impl<B: PaintWorkletTypes> Default for AnimatedPaintWorkletTracker<B> {
+impl Default for AnimatedPaintWorkletTracker {
     fn default() -> Self {
         Self {
             input_properties_: BTreeMap::new(),
@@ -41,9 +41,9 @@ impl<B: PaintWorkletTypes> Default for AnimatedPaintWorkletTracker<B> {
         }
     }
 }
-impl<B: PaintWorkletTypes> AnimatedPaintWorkletTracker<B> {
+impl AnimatedPaintWorkletTracker {
     // Source: cc/trees/animated_paint_worklet_tracker.cc:30-48.
-    pub fn OnCustomPropertyMutated(&mut self, key: B::PropertyKey, value: B::PropertyValue) {
+    pub fn OnCustomPropertyMutated(&mut self, key: crate::runtime::owner_types::PropertyKey, value: crate::runtime::owner_types::PropertyValue) {
         let Some(state) = self.input_properties_.get_mut(&key) else {
             return;
         };
@@ -53,7 +53,7 @@ impl<B: PaintWorkletTypes> AnimatedPaintWorkletTracker<B> {
     // Source: cc/trees/animated_paint_worklet_tracker.cc:51-68.
     pub fn TakeAndResetAnimatedProperties(
         &mut self,
-    ) -> PropertyChangeMap<B::PropertyKey, B::PropertyValue> {
+    ) -> PropertyChangeMap<crate::runtime::owner_types::PropertyKey, crate::runtime::owner_types::PropertyValue> {
         let mut result = BTreeMap::new();
         for key in &self.input_properties_animated_on_impl_ {
             let Some(state) = self.input_properties_.get_mut(key) else {
@@ -72,7 +72,7 @@ impl<B: PaintWorkletTypes> AnimatedPaintWorkletTracker<B> {
         result
     }
     // Source: cc/trees/animated_paint_worklet_tracker.cc:71-74.
-    pub fn GetPropertyAnimationValue(&self, key: &B::PropertyKey) -> B::PropertyValue {
+    pub fn GetPropertyAnimationValue(&self, key: &crate::runtime::owner_types::PropertyKey) -> crate::runtime::owner_types::PropertyValue {
         self.input_properties_
             .get(key)
             .expect("source requires tracked input property")
@@ -82,7 +82,7 @@ impl<B: PaintWorkletTypes> AnimatedPaintWorkletTracker<B> {
     // Source: cc/trees/animated_paint_worklet_tracker.cc:76-84.
     pub fn UpdatePaintWorkletInputProperties(
         &mut self,
-        inputs: &[(Arc<B::Input>, B::PaintImageId)],
+        inputs: &[(Arc<crate::runtime::owner_types::Input>, crate::runtime::owner_types::PaintImageId)],
     ) {
         for (input, _) in inputs {
             for key in input.GetPropertyKeys() {
@@ -91,7 +91,7 @@ impl<B: PaintWorkletTypes> AnimatedPaintWorkletTracker<B> {
         }
     }
     // Source: cc/trees/animated_paint_worklet_tracker.cc:86-97.
-    pub fn ClearUnusedInputProperties(&mut self, used: BTreeSet<B::PropertyKey>) {
+    pub fn ClearUnusedInputProperties(&mut self, used: BTreeSet<crate::runtime::owner_types::PropertyKey>) {
         self.input_properties_.retain(|key, _| used.contains(key));
         for state in self.input_properties_.values_mut() {
             state.animation_value.reset();

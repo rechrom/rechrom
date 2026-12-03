@@ -32,7 +32,7 @@ type BeginFrameSource = Arc<dyn crate::adapter::scheduler_host::BeginFrameSource
 
 pub(crate) struct FrameSinkEndpoint {
     id: HostImplFrameSinkId,
-    sink: FrameSink<CompositorTypes>,
+    sink: FrameSink,
     output: FrameOutput<CompositorFrameSubmission>,
     resources: RasterClientResources,
     begin_frame_source: Option<BeginFrameSource>,
@@ -64,7 +64,7 @@ impl FrameSinkEndpoint {
         self.begin_frame_source = source;
     }
 
-    pub(crate) fn LayerTreeFrameSink(&self) -> &FrameSink<CompositorTypes> {
+    pub(crate) fn LayerTreeFrameSink(&self) -> &FrameSink {
         &self.sink
     }
 
@@ -102,7 +102,7 @@ impl FrameSinkEndpoint {
         !self.output.IsEmpty()
     }
 
-    pub(crate) fn CreateClientResourceProvider(&self) -> ClientResourceProvider<CompositorTypes> {
+    pub(crate) fn CreateClientResourceProvider(&self) -> ClientResourceProvider {
         ClientResourceProvider(Box::new(self.resources.clone()))
     }
 
@@ -111,11 +111,11 @@ impl FrameSinkEndpoint {
     }
 }
 
-impl HostFrameSinkOperations<CompositorTypes> for FrameSinkEndpoint {
+impl HostFrameSinkOperations for FrameSinkEndpoint {
     fn BindToClient(
         &mut self,
         target: HostImplWeak,
-        client: &mut dyn HostFrameSinkClientFacade<CompositorTypes>,
+        client: &mut dyn HostFrameSinkClientFacade,
     ) -> bool {
         if !target.IsValid() {
             return false;
@@ -130,7 +130,7 @@ impl HostFrameSinkOperations<CompositorTypes> for FrameSinkEndpoint {
         true
     }
 
-    fn DetachFromClient(&mut self, client: &mut dyn HostFrameSinkClientFacade<CompositorTypes>) {
+    fn DetachFromClient(&mut self, client: &mut dyn HostFrameSinkClientFacade) {
         client.SetBeginFrameSource(None);
         self.sink.DetachFromClient();
     }
@@ -144,11 +144,11 @@ impl FrameSinkOperationsHandle {
         Self(endpoint)
     }
 }
-impl HostFrameSinkOperations<CompositorTypes> for FrameSinkOperationsHandle {
+impl HostFrameSinkOperations for FrameSinkOperationsHandle {
     fn BindToClient(
         &mut self,
         target: HostImplWeak,
-        client: &mut dyn HostFrameSinkClientFacade<CompositorTypes>,
+        client: &mut dyn HostFrameSinkClientFacade,
     ) -> bool {
         self.0
             .lock()
@@ -156,7 +156,7 @@ impl HostFrameSinkOperations<CompositorTypes> for FrameSinkOperationsHandle {
             .BindToClient(target, client)
     }
 
-    fn DetachFromClient(&mut self, client: &mut dyn HostFrameSinkClientFacade<CompositorTypes>) {
+    fn DetachFromClient(&mut self, client: &mut dyn HostFrameSinkClientFacade) {
         self.0
             .lock()
             .expect("native frame-sink endpoint")

@@ -55,7 +55,7 @@ impl BeginFrameServices {
         }
     }
 }
-impl HostImplEServices<CompositorTypes> for BeginFrameServices {
+impl HostImplEServices for BeginFrameServices {
     fn ScaleToEnclosingRect(&self, rect: Rect, scale: f32) -> Rect {
         ScaleToEnclosingRect(rect, scale)
     }
@@ -70,14 +70,14 @@ impl HostImplEServices<CompositorTypes> for BeginFrameServices {
     }
     fn TrackersNotifyBeginImplFrame(
         &mut self,
-        trackers: &mut FrameSequenceTrackers<CompositorTypes>,
+        trackers: &mut FrameSequenceTrackers,
         args: &BeginFrameArgs,
     ) {
         trackers.0.TrackersNotifyBeginImplFrame(args);
     }
     fn ReportingSetNeedsRasterPropertiesAnimated(
         &mut self,
-        reporter: &mut ReportingController<CompositorTypes>,
+        reporter: &mut ReportingController,
         animated: bool,
     ) {
         reporter
@@ -99,7 +99,7 @@ impl HostImplEServices<CompositorTypes> for BeginFrameServices {
     }
     fn TrackersNotifyFrameEnd(
         &mut self,
-        trackers: &mut FrameSequenceTrackers<CompositorTypes>,
+        trackers: &mut FrameSequenceTrackers,
         current: &BeginFrameArgs,
         args: &BeginFrameArgs,
     ) {

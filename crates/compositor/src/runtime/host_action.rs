@@ -26,7 +26,7 @@ impl HostActionServices {
     }
 }
 
-impl HostImplAServices<CompositorTypes> for HostActionServices {
+impl HostImplAServices for HostActionServices {
     fn TraceHostImplAEvent(&self, name: &'static str) {
         self.capabilities.events.Emit("cc", name.into());
     }

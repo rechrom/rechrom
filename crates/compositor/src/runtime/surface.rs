@@ -355,7 +355,7 @@ impl RenderPassContext<'_, '_> {
     }
 }
 
-impl crate::adapter::layer_tree_host_impl::HostDrawSurface<CompositorTypes> for RenderSurfaceImpl {
+impl crate::adapter::layer_tree_host_impl::HostDrawSurface for RenderSurfaceImpl {
     fn GetDamageRect(&self) -> Rect {
         RenderSurfaceImpl::GetDamageRect(self)
     }
@@ -402,7 +402,7 @@ impl crate::adapter::layer_tree_host_impl::HostDrawSurface<CompositorTypes> for 
     }
 }
 
-impl crate::adapter::layer_tree_host_impl::HostScrollRenderSurface<CompositorTypes>
+impl crate::adapter::layer_tree_host_impl::HostScrollRenderSurface
     for RenderSurfaceImpl
 {
     fn DrawableContentRect(&self, trees: &PropertyTrees) -> RectF {

@@ -34,8 +34,8 @@ pub(crate) struct EngineCore {
     // ProxyImpl state: the posted DataForCommit
     // and the ProxyImpl -> ProxyMain task queue.
     pub(crate) proxy_impl: super::proxy_impl::ProxyImpl,
-    pub(crate) host: Option<ClientLayerTreeHostImpl<Root>>,
-    pub(crate) services: CpuHostServices<Root>,
+    pub(crate) host: Option<ClientLayerTreeHostImpl>,
+    pub(crate) services: CpuHostServices,
     lifecycle: Arc<super::host_lifecycle::HostLifecycle>,
     pub(crate) scheduler_queries: Arc<super::engine_queries::CallScopedSchedulerQueries>,
     pub(crate) frame_sink: Arc<Mutex<FrameSinkEndpoint>>,
@@ -51,8 +51,8 @@ pub(crate) struct EngineCore {
 }
 impl EngineCore {
     pub(crate) fn new(
-        mut services: CpuHostServices<Root>,
-        init: HostInit<Root>,
+        mut services: CpuHostServices,
+        init: HostInit,
         lifecycle: Arc<super::host_lifecycle::HostLifecycle>,
         scheduler_queries: Arc<super::engine_queries::CallScopedSchedulerQueries>,
         frame_sink: Arc<Mutex<FrameSinkEndpoint>>,
@@ -178,7 +178,7 @@ impl EngineCore {
         let mut context = HostImplContext {
             services: &mut self.services,
         };
-        let mut frame = FrameData::<Root>::default();
+        let mut frame = FrameData::default();
         frame.begin_frame_ack = scheduler.CurrentBeginFrameAckForActiveTree();
         frame.origin_begin_main_frame_args = scheduler.last_activate_origin_frame_args().clone();
         let mut draw_frame = false;

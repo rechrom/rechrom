@@ -14,29 +14,28 @@ use super::{
     layer_tree_host_impl::LayerTreeHostImpl,
     layer_tree_impl::{LayerTreeContext, LayerTreeImpl},
 };
-use crate::adapter::picture_layer_impl::PictureLayerImplTypes;
 use crate::adapter::{
     client_layer_tree_host_impl::*,
     layer_tree_host_impl::*,
-    layer_tree_impl::{LayerTreeHostId, LayerTreeTypes},
+    layer_tree_impl::{LayerTreeHostId},
 };
 use std::ops::{Deref, DerefMut};
 
-pub struct ClientLayerTreeHostImpl<B: HostImplTypes + PictureLayerImplTypes> {
-    base: LayerTreeHostImpl<B>,
+pub struct ClientLayerTreeHostImpl {
+    base: LayerTreeHostImpl,
 }
-impl<B: HostImplTypes + PictureLayerImplTypes> Deref for ClientLayerTreeHostImpl<B> {
-    type Target = LayerTreeHostImpl<B>;
+impl Deref for ClientLayerTreeHostImpl {
+    type Target = LayerTreeHostImpl;
     fn deref(&self) -> &Self::Target {
         &self.base
     }
 }
-impl<B: HostImplTypes + PictureLayerImplTypes> DerefMut for ClientLayerTreeHostImpl<B> {
+impl DerefMut for ClientLayerTreeHostImpl {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.base
     }
 }
-impl<B: HostImplTypes + PictureLayerImplTypes> ClientLayerTreeHostImpl<B> {
+impl ClientLayerTreeHostImpl {
     // Source: cc/trees/client_layer_tree_host_impl.h:20-30.
     // Source: cc/trees/client_layer_tree_host_impl.cc:43-59.
     #[allow(clippy::too_many_arguments)]
@@ -47,12 +46,12 @@ impl<B: HostImplTypes + PictureLayerImplTypes> ClientLayerTreeHostImpl<B> {
         task_runner_provider: HostImplTaskRunnerProviderId,
         rendering_stats: HostImplRenderingStatsId,
         task_graph_runner: HostImplTaskGraphRunnerId,
-        mutator_host: Box<<B as LayerTreeTypes>::MutatorHost>,
+        mutator_host: Box<crate::runtime::owner_types::MutatorHost>,
         dark_mode_filter: Option<HostImplDarkModeFilterId>,
         id: i32,
-        image_worker_task_runner: B::ImageWorkerTaskRunner,
+        image_worker_task_runner: std::sync::Arc<dyn crate::adapter::task_runner::SequencedTaskRunner>,
         scheduling_delegate: HostImplSchedulingDelegateId,
-        context: &mut HostImplContext<'_, B>,
+        context: &mut HostImplContext<'_>,
     ) -> Self {
         assert!(!settings.trees_in_viz_in_viz_process);
         Self {
@@ -72,10 +71,10 @@ impl<B: HostImplTypes + PictureLayerImplTypes> ClientLayerTreeHostImpl<B> {
             ),
         }
     }
-    pub(crate) fn Base(&self) -> &LayerTreeHostImpl<B> {
+    pub(crate) fn Base(&self) -> &LayerTreeHostImpl {
         &self.base
     }
-    pub(crate) fn BaseMutable(&mut self) -> &mut LayerTreeHostImpl<B> {
+    pub(crate) fn BaseMutable(&mut self) -> &mut LayerTreeHostImpl {
         &mut self.base
     }
 
@@ -85,7 +84,7 @@ impl<B: HostImplTypes + PictureLayerImplTypes> ClientLayerTreeHostImpl<B> {
         &mut self,
         source_frame_number: i32,
         trace_id: BeginMainFrameTraceId,
-        context: &mut ClientHostContext<'_, B>,
+        context: &mut ClientHostContext<'_>,
     ) {
         context
             .services
@@ -101,8 +100,8 @@ impl<B: HostImplTypes + PictureLayerImplTypes> ClientLayerTreeHostImpl<B> {
     // pending/active owner. No tree is taken out of its resident slot.
     fn WithSyncTree<R>(
         &mut self,
-        context: &mut ClientHostContext<'_, B>,
-        callback: impl FnOnce(&mut LayerTreeImpl<B>, &mut LayerTreeContext<'_, B>) -> R,
+        context: &mut ClientHostContext<'_>,
+        callback: impl FnOnce(&mut LayerTreeImpl, &mut LayerTreeContext<'_>) -> R,
     ) -> R {
         if self.base.CommitsToActiveTree() {
             self.base.WithActiveTree(&mut context.Base(), callback)
@@ -112,7 +111,7 @@ impl<B: HostImplTypes + PictureLayerImplTypes> ClientLayerTreeHostImpl<B> {
     }
     // Source: cc/trees/client_layer_tree_host_impl.h:56-56.
     // Source: cc/trees/client_layer_tree_host_impl.cc:343-360.
-    pub fn CreatePendingTree(&mut self, context: &mut ClientHostContext<'_, B>) {
+    pub fn CreatePendingTree(&mut self, context: &mut ClientHostContext<'_>) {
         let host = &mut self.base;
         assert!(!host.CommitsToActiveTree());
         assert!(host.pending_tree_.is_none());
@@ -149,7 +148,7 @@ impl<B: HostImplTypes + PictureLayerImplTypes> ClientLayerTreeHostImpl<B> {
     pub fn SetTreePriority(
         &mut self,
         priority: crate::cc::tiles::tile_priority::TreePriority,
-        context: &mut ClientHostContext<'_, B>,
+        context: &mut ClientHostContext<'_>,
     ) {
         self.base.global_tile_state_.set_tree_priority(priority);
         self.base
@@ -160,7 +159,7 @@ impl<B: HostImplTypes + PictureLayerImplTypes> ClientLayerTreeHostImpl<B> {
     pub fn InvalidateLayerTreeFrameSink(
         &mut self,
         needs_redraw: bool,
-        context: &mut ClientHostContext<'_, B>,
+        context: &mut ClientHostContext<'_>,
     ) {
         let sink = self
             .base
@@ -172,7 +171,7 @@ impl<B: HostImplTypes + PictureLayerImplTypes> ClientLayerTreeHostImpl<B> {
     }
     // Source: cc/trees/client_layer_tree_host_impl.h:59-59.
     // Source: cc/trees/client_layer_tree_host_impl.cc:175-182.
-    pub fn RecordGpuRasterizationHistogram(&self, context: &ClientHostContext<'_, B>) {
+    pub fn RecordGpuRasterizationHistogram(&self, context: &ClientHostContext<'_>) {
         context.services.ClientHistogramBoolean(
             "Renderer4.GpuRasterizationEnabled",
             self.base.raster_caps_.use_gpu_rasterization,
@@ -180,17 +179,17 @@ impl<B: HostImplTypes + PictureLayerImplTypes> ClientLayerTreeHostImpl<B> {
     }
 }
 
-impl<B: HostImplTypes + PictureLayerImplTypes> ClientLayerTreeHostImpl<B> {
+impl ClientLayerTreeHostImpl {
     // Source: cc/trees/client_layer_tree_host_impl.h:38-43.
     // Source: cc/trees/client_layer_tree_host_impl.cc:77-107.
     pub fn BeginMainFrameAborted(
         &mut self,
         reason: crate::cc::scheduler::commit_earlyout_reason::CommitEarlyOutReason,
-        swap_promises: Vec<Box<B::SwapPromise>>,
+        swap_promises: Vec<Box<crate::runtime::owner_types::SwapPromise>>,
         _args: &crate::adapter::begin_frame::BeginFrameArgs,
         next_bmf: bool,
         scroll_and_viewport_changes_synced: bool,
-        context: &mut ClientHostContext<'_, B>,
+        context: &mut ClientHostContext<'_>,
     ) {
         use crate::adapter::layer_tree_impl::{DidNotSwapAction, DidNotSwapReason, SwapPromise};
         let main_frame_applied_deltas =
@@ -228,7 +227,7 @@ impl<B: HostImplTypes + PictureLayerImplTypes> ClientLayerTreeHostImpl<B> {
         scroll_and_viewport_changes_synced: bool,
         metrics: Option<&crate::adapter::scheduler_host::BeginMainFrameMetrics>,
         commit_timeout: bool,
-        context: &mut ClientHostContext<'_, B>,
+        context: &mut ClientHostContext<'_>,
     ) {
         if ((metrics.is_some_and(|metrics| metrics.should_measure_smoothness)) || commit_timeout)
             && !context
@@ -254,8 +253,8 @@ impl<B: HostImplTypes + PictureLayerImplTypes> ClientLayerTreeHostImpl<B> {
     // Source: cc/trees/client_layer_tree_host_impl.cc:160-173.
     fn PullLayerTreeHostPropertiesFrom(
         &mut self,
-        commit: &CommitState<B::Main>,
-        context: &mut ClientHostContext<'_, B>,
+        commit: &CommitState,
+        context: &mut ClientHostContext<'_>,
     ) {
         self.base
             .SetExternalPinchGestureActive(commit.is_external_pinch_gesture_active);
@@ -274,20 +273,14 @@ impl<B: HostImplTypes + PictureLayerImplTypes> ClientLayerTreeHostImpl<B> {
             .SetMayThrottleIfUndrawnFrames(commit.may_throttle_if_undrawn_frames);
     }
 }
-impl<B> ClientLayerTreeHostImpl<B>
-where
-    B: HostImplTypes
-        + PictureLayerImplTypes
-        + crate::adapter::tile_manager::TileManagerTypes
-        + LayerTreeTypes<TileManager = crate::cc::tiles::tile_manager::TileManager<B>>,
-{
+impl ClientLayerTreeHostImpl {
     // Source: cc/trees/client_layer_tree_host_impl.h:35-35.
     // Source: cc/trees/client_layer_tree_host_impl.cc:63-75.
     pub fn SetActiveURL(
         &mut self,
         url: &str,
         _source_id: i64,
-        context: &mut ClientHostContext<'_, B>,
+        context: &mut ClientHostContext<'_>,
     ) {
         self.base.tile_manager_.set_active_url(url);
         self.base.has_observed_first_scroll_delay_ = false;
@@ -296,20 +289,15 @@ where
             .FrameSorterReset(&mut self.base.frame_sorter_, true);
     }
 }
-impl<B> ClientLayerTreeHostImpl<B>
-where
-    B: HostImplTypes
-        + PictureLayerImplTypes
-        + LayerTreeTypes<CommitState = CommitState<<B as LayerTreeTypes>::Main>, UnsafeCommitState = ThreadUnsafeCommitState<<B as LayerTreeTypes>::Main>>,
-{
+impl ClientLayerTreeHostImpl {
     // Source: cc/trees/client_layer_tree_host_impl.h:46-47.
     // Source: cc/trees/client_layer_tree_host_impl.cc:120-158.
     pub fn FinishCommit(
         &mut self,
-        state: &mut CommitState<B::Main>,
-        unsafe_state: &ThreadUnsafeCommitState<B::Main>,
+        state: &mut CommitState,
+        unsafe_state: &ThreadUnsafeCommitState,
         main_context:&mut crate::runtime::sync::MainSynchronizationContext<'_, '_>,
-        context: &mut ClientHostContext<'_, B>,
+        context: &mut ClientHostContext<'_>,
     ) {
         context
             .services
@@ -360,17 +348,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
-impl<B> ClientLayerTreeHostImpl<B>
-where
-    B: HostImplTypes<EventMetricsList = Vec<<B as layerize_commit::CommitTypes>::EventMetrics>>
-        + PictureLayerImplTypes
-        + crate::adapter::tile_manager::TileManagerTypes<PaintImageId = PaintImageId>
-        + LayerTreeTypes<
-            PictureLayer = crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,
-            TileManager = crate::cc::tiles::tile_manager::TileManager<B>,
-        >,
-{
-    fn SyncTreeRead(&self) -> &LayerTreeImpl<B> {
+impl ClientLayerTreeHostImpl {
+    fn SyncTreeRead(&self) -> &LayerTreeImpl {
         if self.base.CommitsToActiveTree() {
             self.base
                 .active_tree_
@@ -385,7 +364,7 @@ where
     }
     // Source: cc/trees/client_layer_tree_host_impl.h:58-58.
     // Source: cc/trees/client_layer_tree_host_impl.cc:536-547.
-    pub fn AnimatePendingTreeAfterCommit(&mut self, context: &mut ClientHostContext<'_, B>) {
+    pub fn AnimatePendingTreeAfterCommit(&mut self, context: &mut ClientHostContext<'_>) {
         debug_assert!(self.base.pending_tree_.is_some());
         let monotonic_time = self.base.CurrentBeginFrameArgs().frame_time;
         self.base
@@ -401,7 +380,7 @@ where
     fn GatherDirtyPaintWorklets(
         &self,
         dirty_ids: &mut PaintImageIdFlatSet,
-    ) -> PaintWorkletJobMap<B> {
+    ) -> PaintWorkletJobMap {
         let mut dirty = BTreeMap::new();
         for layer in self.SyncTreeRead().picture_layers_with_paint_worklets() {
             for (input, (image_id, record)) in layer.GetPaintWorkletRecordMap().iter() {
@@ -434,7 +413,7 @@ where
     }
     // Source: cc/trees/client_layer_tree_host_impl.h:67-67.
     // Source: cc/trees/client_layer_tree_host_impl.cc:509-534.
-    fn NotifyPendingTreeFullyPainted(&mut self, context: &mut ClientHostContext<'_, B>) {
+    fn NotifyPendingTreeFullyPainted(&mut self, context: &mut ClientHostContext<'_>) {
         debug_assert!(
             self.base.pending_tree_fully_painted_
                 && !self.base.settings_.trees_in_viz_in_viz_process
@@ -458,8 +437,8 @@ where
     // Source: cc/trees/client_layer_tree_host_impl.cc:467-507.
     pub fn OnPaintWorkletResultsReady(
         &mut self,
-        results: PaintWorkletJobMap<B>,
-        context: &mut ClientHostContext<'_, B>,
+        results: PaintWorkletJobMap,
+        context: &mut ClientHostContext<'_>,
     ) {
         #[cfg(debug_assertions)]
         {
@@ -472,7 +451,7 @@ where
         for jobs in results.into_values() {
             for job in jobs {
                 self.base.WithPendingTree(&mut context.Base(), |tree, c| {
-                    B::WithPictureLayersContext(tree, c.host, |layers, _picture_context| {
+                    crate::runtime::owner_types::WithPictureLayersContext(tree, c.host, |layers, _picture_context| {
                         let layer = layers
                             .LayerByIdMut(job.layer_id)
                             .expect("source pending layer cannot change during worklet dispatch");
@@ -499,19 +478,10 @@ where
     }
 }
 
-impl<B> ClientLayerTreeHostImpl<B>
-where
-    B: HostImplTypes<EventMetricsList = Vec<<B as layerize_commit::CommitTypes>::EventMetrics>>
-        + PictureLayerImplTypes
-        + crate::adapter::tile_manager::TileManagerTypes<PaintImageId = PaintImageId>
-        + LayerTreeTypes<
-            PictureLayer = crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,
-            TileManager = crate::cc::tiles::tile_manager::TileManager<B>,
-        >,
-{
+impl ClientLayerTreeHostImpl {
     // Source: cc/trees/client_layer_tree_host_impl.h:53-53.
     // Source: cc/trees/client_layer_tree_host_impl.cc:304-330.
-    pub fn InvalidateContentOnImplSide(&mut self, context: &mut ClientHostContext<'_, B>) {
+    pub fn InvalidateContentOnImplSide(&mut self, context: &mut ClientHostContext<'_>) {
         debug_assert!(
             self.base.pending_tree_.is_none() && !self.base.settings_.trees_in_viz_in_viz_process
         );
@@ -546,7 +516,7 @@ where
     // Source: cc/trees/client_layer_tree_host_impl.cc:362-465.
     fn UpdateSyncTreeAfterCommitOrImplSideInvalidation(
         &mut self,
-        context: &mut ClientHostContext<'_, B>,
+        context: &mut ClientHostContext<'_>,
     ) {
         debug_assert!(!self.base.settings_.trees_in_viz_in_viz_process);
         self.base
@@ -654,19 +624,10 @@ where
         }
     }
 }
-impl<B> ClientLayerTreeHostImpl<B>
-where
-    B: HostImplTypes<EventMetricsList = Vec<<B as layerize_commit::CommitTypes>::EventMetrics>>
-        + PictureLayerImplTypes
-        + crate::adapter::tile_manager::TileManagerTypes<PaintImageId = PaintImageId>
-        + LayerTreeTypes<
-            PictureLayer = crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,
-            TileManager = crate::cc::tiles::tile_manager::TileManager<B>,
-        >,
-{
+impl ClientLayerTreeHostImpl {
     // Source: cc/trees/client_layer_tree_host_impl.h:48-48.
     // Source: cc/trees/client_layer_tree_host_impl.cc:184-277.
-    pub fn CommitComplete(&mut self, context: &mut ClientHostContext<'_, B>) {
+    pub fn CommitComplete(&mut self, context: &mut ClientHostContext<'_>) {
         debug_assert!(!self.base.settings_.trees_in_viz_in_viz_process);
         context
             .services
@@ -697,7 +658,7 @@ where
         self.UpdateSyncTreeAfterCommitOrImplSideInvalidation(context);
         if !self.base.tile_priorities_dirty_ {
             let frame = self.SyncTreeRead().source_frame_number();
-            B::SetResidentTileSyncFrame(&mut self.base.tile_manager_, frame, &mut context.Base());
+            crate::runtime::host_types::SetResidentTileSyncFrame(&mut self.base.tile_manager_, frame, &mut context.Base());
         }
         {
             let host = &mut self.base;
@@ -782,8 +743,8 @@ where
 }
 
 // Source: cc/trees/client_layer_tree_host_impl.cc:30-32.
-fn VerboseLogEnabled<B: HostImplTypes + PictureLayerImplTypes>(
-    context: &ClientHostContext<'_, B>,
+fn VerboseLogEnabled(
+    context: &ClientHostContext<'_>,
 ) -> bool {
     context.services.VlogIsOn(3)
 }
@@ -804,10 +765,10 @@ fn ClientNameForVerboseLog() -> &'static str {
 // Source: cc/trees/client_layer_tree_host_impl.h:61-61.
 // Native private helpers remain private Rust methods.
 
-impl<B: HostImplTypes + PictureLayerImplTypes> ClientLayerTreeHostImpl<B> {
+impl ClientLayerTreeHostImpl {
     // Source: cc/trees/client_layer_tree_host_impl.cc:61-61.
     // Rust inherits the base destructor through an explicit current-call context.
-    pub(crate) fn Destroy(self, context: &mut HostImplContext<'_, B>) {
+    pub(crate) fn Destroy(self, context: &mut HostImplContext<'_>) {
         self.base.Destroy(context);
     }
 }

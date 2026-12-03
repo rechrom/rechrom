@@ -4,7 +4,6 @@ use super::{engine_factory::FactoryCapabilities, host_owners::*, resource_events
 use crate::{
     adapter::{layer_tree_host_impl::*, layer_tree_impl::LayerTreeId},
     cc::trees::layer_tree_impl::LayerTreeImpl,
-    CompositorTypes as B,
 };
 use std::sync::Arc;
 
@@ -28,7 +27,7 @@ impl ActivationServices {
         }
     }
 }
-impl HostImplFServices<B> for ActivationServices {
+impl HostImplFServices for ActivationServices {
     // Source: cc/trees/proxy_impl.cc:495-501. The original main-thread signal
     // and scheduler mutation are consumed after this source-call borrow ends.
     fn DelegateDidLoseLayerTreeFrameSink(&mut self, delegate: HostImplDelegateId) {
@@ -91,7 +90,7 @@ impl HostImplFServices<B> for ActivationServices {
     ) {
         callback();
     }
-    fn VerboseLogActivatedTree(&self, tree: &LayerTreeImpl<B>) {
+    fn VerboseLogActivatedTree(&self, tree: &LayerTreeImpl) {
         if self
             .capabilities
             .diagnostics
@@ -105,7 +104,7 @@ impl HostImplFServices<B> for ActivationServices {
     }
     fn ReportingSetVisible(
         &mut self,
-        reporting: &mut super::host_metrics::ReportingController<B>,
+        reporting: &mut super::host_metrics::ReportingController,
         visible: bool,
     ) {
         reporting.0.ReportingSetVisible(visible);
@@ -115,7 +114,7 @@ impl HostImplFServices<B> for ActivationServices {
     }
     fn ResourceProviderSetVisible(
         &mut self,
-        provider: &mut ClientResourceProvider<B>,
+        provider: &mut ClientResourceProvider,
         visible: bool,
     ) {
         provider.0.SetVisible(visible);
@@ -155,7 +154,7 @@ impl HostImplFServices<B> for ActivationServices {
     }
     fn CreateSynchronousTaskGraphRunner(
         &mut self,
-    ) -> Box<<B as HostImplTypes>::SynchronousTaskGraphRunner> {
+    ) -> Box<std::sync::Arc<crate::cc::raster::synchronous_task_graph_runner::SynchronousTaskGraphRunner<crate::cc::tiles::tile_manager::RasterCompletion>>> {
         let execution = self
             .capabilities
             .tile_execution
@@ -191,7 +190,7 @@ impl HostImplFServices<B> for ActivationServices {
         &mut self,
         interface: HostSharedImageInterfaceId,
         is_software: bool,
-    ) -> Box<RasterBufferProvider<B>> {
+    ) -> Box<RasterBufferProvider<crate::CompositorTypes>> {
         assert!(is_software, "CPU zero-copy requires software shared images");
         assert_eq!(
             interface.0,
@@ -219,7 +218,7 @@ impl HostImplFServices<B> for ActivationServices {
         _overlay: bool,
         _max: crate::adapter::geometry::Size,
         _queries: Option<&RasterQueryQueue>,
-    ) -> Box<RasterBufferProvider<B>> {
+    ) -> Box<RasterBufferProvider<crate::CompositorTypes>> {
         panic!("CPU source branch never selects GPU raster")
     }
     fn MissingWorkerContextForcingZeroCopy(&self) {
@@ -237,7 +236,7 @@ impl HostImplFServices<B> for ActivationServices {
         _partial: bool,
         _max: i32,
         _overlay: bool,
-    ) -> Box<RasterBufferProvider<B>> {
+    ) -> Box<RasterBufferProvider<crate::CompositorTypes>> {
         panic!("CPU source branch never selects GPU one-copy raster")
     }
 }

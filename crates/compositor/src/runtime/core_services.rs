@@ -18,7 +18,6 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-type B = CompositorTypes;
 
 /// Actual process feature inputs; no fabricated feature defaults.
 pub(crate) struct CoreConfig {
@@ -207,30 +206,30 @@ impl CoreServices {
         );
     }
 }
-impl CpuHostCoreServices<B> for CoreServices {
+impl CpuHostCoreServices for CoreServices {
     fn CreateChildLocalSurfaceIdAllocator(
         &mut self,
-    ) -> <B as HostImplTypes>::ChildLocalSurfaceIdAllocator {
+    ) -> crate::runtime::host_owners::ChildLocalSurfaceIdAllocator {
         self.owners.CreateChildLocalSurfaceIdAllocator()
     }
     fn CreateAverageLagTrackingManager(
         &mut self,
-    ) -> <B as HostImplTypes>::AverageLagTrackingManager {
+    ) -> crate::runtime::host_owners::AverageLagTrackingManager {
         self.owners.CreateAverageLagTrackingManager()
     }
-    fn CreateEventsMetricsManager(&mut self) -> <B as HostImplTypes>::EventsMetricsManager {
+    fn CreateEventsMetricsManager(&mut self) -> crate::runtime::host_owners::EventsMetricsManager {
         self.owners.CreateEventsMetricsManager()
     }
-    fn DefaultGlobalTileState(&self) -> <B as LayerTreeTypes>::GlobalTileState {
+    fn DefaultGlobalTileState(&self) -> crate::runtime::owner_types::GlobalTileState {
         Default::default()
     }
-    fn CreateFrameSorter(&mut self) -> <B as LayerTreeTypes>::FrameSorter {
+    fn CreateFrameSorter(&mut self) -> crate::runtime::owner_types::FrameSorter {
         self.owners.CreateFrameSorter()
     }
     fn CreateFrameTrackers(
         &mut self,
         single_threaded: bool,
-    ) -> <B as HostImplTypes>::FrameSequenceTrackerCollection {
+    ) -> crate::runtime::host_metrics::FrameSequenceTrackers {
         self.owners.CreateFrameTrackers(single_threaded)
     }
     fn ResolveSequencedTaskRunner(
@@ -245,15 +244,15 @@ impl CpuHostCoreServices<B> for CoreServices {
     ) -> crate::adapter::task_runner::RepeatingClosure {
         self.owners.RouteHostRepeatingClosure(task)
     }
-    fn CreateColorSpaceCache(&mut self, capacity: usize) -> <B as HostImplTypes>::ColorSpaceCache {
+    fn CreateColorSpaceCache(&mut self, capacity: usize) -> crate::runtime::host_owners::ColorSpaceCache {
         self.owners.CreateColorSpaceCache(capacity)
     }
-    fn NewSequenceChecker(&self) -> <B as HostImplTypes>::SequenceChecker {
+    fn NewSequenceChecker(&self) -> crate::runtime::host_owners::SequenceChecker {
         self.owners.NewSequenceChecker()
     }
     fn InvalidFrameSinkId(
         &self,
-    ) -> <<B as HostImplTypes>::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId
+    ) -> <crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId
     {
         super::types::FrameSinkId::default()
     }
@@ -265,7 +264,7 @@ impl CpuHostCoreServices<B> for CoreServices {
     }
     fn CreateStubCompositorFrameReportingController(
         &mut self,
-    ) -> Box<<B as HostImplTypes>::CompositorFrameReportingController> {
+    ) -> Box<crate::runtime::host_metrics::ReportingController> {
         Box::new(self.owners.CreateReportingController(false))
     }
     fn CreateCompositorFrameReportingController(
@@ -273,7 +272,7 @@ impl CpuHostCoreServices<B> for CoreServices {
         should_report_histograms: bool,
         id: i32,
         is_trees_in_viz_client: bool,
-    ) -> Box<<B as HostImplTypes>::CompositorFrameReportingController> {
+    ) -> Box<crate::runtime::host_metrics::ReportingController> {
         Box::new(self.owners.CreateReportingControllerForHost(
             should_report_histograms,
             id,
@@ -285,7 +284,7 @@ impl CpuHostCoreServices<B> for CoreServices {
     }
     fn ReportingSetScrollJankOsReporter(
         &mut self,
-        controller: &mut <B as HostImplTypes>::CompositorFrameReportingController,
+        controller: &mut crate::runtime::host_metrics::ReportingController,
         owner: HostImplWeak,
     ) {
         controller.0.ReportingSetScrollJankOsReporter(owner)
@@ -295,7 +294,7 @@ impl CpuHostCoreServices<B> for CoreServices {
         main: HostImplTaskRunnerId,
         impl_runner: HostImplTaskRunnerId,
         flush: HostImplTask,
-    ) -> Box<<B as LayerTreeTypes>::ClientResourceProvider> {
+    ) -> Box<crate::runtime::owner_types::ClientResourceProvider> {
         self.resources.ConfigureReleaseCapabilities(
             main,
             impl_runner,
@@ -309,7 +308,7 @@ impl CpuHostCoreServices<B> for CoreServices {
     }
     fn MutatorSetDelegate(
         &mut self,
-        mutator: &mut <B as crate::adapter::layer_tree_impl::LayerTreeTypes>::MutatorHost,
+        mutator: &mut crate::runtime::owner_types::MutatorHost,
         owner: Option<crate::adapter::layer_tree_impl::LayerTreeHostId>,
     ) {
         self.CheckMutator(mutator);
@@ -317,8 +316,8 @@ impl CpuHostCoreServices<B> for CoreServices {
     }
     fn MutatorCreateEvents(
         &mut self,
-        mutator: &mut <B as crate::adapter::layer_tree_impl::LayerTreeTypes>::MutatorHost,
-    ) -> Box<<B as HostImplTypes>::HostMutatorEvents> {
+        mutator: &mut crate::runtime::owner_types::MutatorHost,
+    ) -> Box<crate::runtime::host_owners::MutatorEvents> {
         self.CheckMutator(mutator);
         Box::new(self.owners.MutatorCreateEvents())
     }
@@ -340,15 +339,15 @@ impl CpuHostCoreServices<B> for CoreServices {
     }
     fn ReportingSetFrameSorter(
         &mut self,
-        controller: &mut <B as HostImplTypes>::CompositorFrameReportingController,
-        sorter: &mut <B as LayerTreeTypes>::FrameSorter,
+        controller: &mut crate::runtime::host_metrics::ReportingController,
+        sorter: &mut crate::runtime::owner_types::FrameSorter,
     ) {
         controller.0.ReportingSetFrameSorter(sorter)
     }
     fn ReportingSetFrameSequenceTrackerCollection(
         &mut self,
-        controller: &mut <B as HostImplTypes>::CompositorFrameReportingController,
-        trackers: &mut <B as HostImplTypes>::FrameSequenceTrackerCollection,
+        controller: &mut crate::runtime::host_metrics::ReportingController,
+        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
     ) {
         controller
             .0
@@ -356,42 +355,42 @@ impl CpuHostCoreServices<B> for CoreServices {
     }
     fn ReportingSetEventLatencyTracker(
         &mut self,
-        controller: &mut <B as HostImplTypes>::CompositorFrameReportingController,
+        controller: &mut crate::runtime::host_metrics::ReportingController,
         owner: Option<crate::adapter::layer_tree_impl::LayerTreeHostId>,
     ) {
         controller.0.ReportingSetEventLatencyTracker(owner)
     }
     fn TrackersUpdateSmoothMainThreadHistory(
         &mut self,
-        trackers: &mut <B as HostImplTypes>::FrameSequenceTrackerCollection,
+        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
         modifier: i32,
     ) {
         trackers.0.TrackersUpdateSmoothMainThreadHistory(modifier)
     }
     fn TrackersSetCustomResultsAddedCallback(
         &mut self,
-        trackers: &mut <B as HostImplTypes>::FrameSequenceTrackerCollection,
+        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
         callback: HostImplWeak,
     ) {
         trackers.0.TrackersSetCustomResultsAddedCallback(callback)
     }
     fn ResourceProviderShutdownAndReleaseAllResources(
         &mut self,
-        provider: &mut <B as LayerTreeTypes>::ClientResourceProvider,
-        client: &mut dyn HostUIResourceReleaseClient<B>,
+        provider: &mut crate::runtime::owner_types::ClientResourceProvider,
+        client: &mut dyn HostUIResourceReleaseClient,
     ) {
         provider.0.ShutdownAndReleaseAllResources(client)
     }
     fn MutatorClearMutators(
         &mut self,
-        mutator: &mut <B as crate::adapter::layer_tree_impl::LayerTreeTypes>::MutatorHost,
+        mutator: &mut crate::runtime::owner_types::MutatorHost,
     ) {
         self.CheckMutator(mutator);
         self.owners.MutatorClearMutators()
     }
     fn ReportingClearFrameSequenceTrackerCollection(
         &mut self,
-        controller: &mut <B as HostImplTypes>::CompositorFrameReportingController,
+        controller: &mut crate::runtime::host_metrics::ReportingController,
     ) {
         controller.0.ReportingClearFrameSequenceTrackerCollection()
     }
@@ -412,7 +411,7 @@ impl CpuHostCoreServices<B> for CoreServices {
     }
     fn BindRenderFrameMetadataObserverToCurrentSequence(
         &mut self,
-        observer: &mut <B as HostImplTypes>::RenderFrameMetadataObserver,
+        observer: &mut crate::runtime::host_owners::RenderFrameMetadataObserver,
     ) {
         observer.0.BindToCurrentSequence()
     }
@@ -421,7 +420,7 @@ impl CpuHostCoreServices<B> for CoreServices {
     }
     fn ResourcePoolSetResourceUsageLimits(
         &mut self,
-        pool: &mut <B as HostImplTypes>::ResourcePool,
+        pool: &mut crate::cc::resources::resource_pool::ResourcePool,
         bytes: usize,
         resources: usize,
     ) {
@@ -439,39 +438,39 @@ impl CpuHostCoreServices<B> for CoreServices {
     fn ClientBecameVisible(
         &mut self,
         provider: HostImplContextProviderId,
-    ) -> Box<<B as HostImplTypes>::ContextVisibility> {
+    ) -> Box<crate::runtime::host_owners::ContextVisibility> {
         self.gpu.ClientBecameVisible(provider)
     }
     fn ClientBecameNotVisible(
         &mut self,
         provider: HostImplContextProviderId,
-        visibility: Option<Box<<B as HostImplTypes>::ContextVisibility>>,
+        visibility: Option<Box<crate::runtime::host_owners::ContextVisibility>>,
     ) {
         self.gpu.ClientBecameNotVisible(provider, visibility)
     }
     fn LockRasterContext(
         &mut self,
         provider: HostImplContextProviderId,
-    ) -> <B as HostImplTypes>::ScopedRasterContextLock {
+    ) -> crate::runtime::host_owners::RasterContextLock {
         self.gpu.LockRasterContext(provider)
     }
     fn WorkerClientBecameVisible(
         &mut self,
-        lock: &mut <B as HostImplTypes>::ScopedRasterContextLock,
-    ) -> Box<<B as HostImplTypes>::ContextVisibility> {
+        lock: &mut crate::runtime::host_owners::RasterContextLock,
+    ) -> Box<crate::runtime::host_owners::ContextVisibility> {
         self.gpu.WorkerClientBecameVisible(lock)
     }
     fn WorkerClientBecameNotVisible(
         &mut self,
-        lock: &mut <B as HostImplTypes>::ScopedRasterContextLock,
-        visibility: Option<Box<<B as HostImplTypes>::ContextVisibility>>,
+        lock: &mut crate::runtime::host_owners::RasterContextLock,
+        visibility: Option<Box<crate::runtime::host_owners::ContextVisibility>>,
     ) {
         self.gpu.WorkerClientBecameNotVisible(lock, visibility)
     }
     fn DelegateSetNeedsCommitOnImplThread(
         &mut self,
         delegate: HostImplDelegateId,
-        reason: <B as crate::adapter::input_services::InputHostTypes>::BeginMainFrameReason,
+        reason: crate::runtime::owner_types::BeginMainFrameReason,
     ) {
         self.lifecycle.SetNeedsCommit(delegate, reason)
     }
@@ -483,34 +482,34 @@ impl CpuHostCoreServices<B> for CoreServices {
     }
     fn ChildLocalSurfaceIdAllocatorCurrent<'a>(
         &self,
-        allocator: &'a <B as HostImplTypes>::ChildLocalSurfaceIdAllocator,
+        allocator: &'a crate::runtime::host_owners::ChildLocalSurfaceIdAllocator,
     ) -> &'a compositor_values::surface_id::LocalSurfaceId {
         allocator.0.CurrentLocalSurfaceId()
     }
     fn FrameSequenceTrackerActiveTypes(
         &mut self,
-        trackers: &mut <B as HostImplTypes>::FrameSequenceTrackerCollection,
-    ) -> <B as HostImplTypes>::ActiveFrameSequenceTrackers {
+        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
+    ) -> crate::adapter::commit_types::ActiveFrameSequenceTrackers {
         trackers.0.FrameSequenceTrackerActiveTypes()
     }
     fn TakeSavedEventsMetrics(
         &mut self,
-        manager: &mut <B as HostImplTypes>::EventsMetricsManager,
-    ) -> <B as HostImplTypes>::EventMetricsList {
+        manager: &mut crate::runtime::host_owners::EventsMetricsManager,
+    ) -> Vec<crate::runtime::input::EventMetrics> {
         manager.0.TakeSavedEventsMetrics()
     }
-    fn SaveActiveEventMetrics(&mut self, manager: &mut <B as HostImplTypes>::EventsMetricsManager) {
+    fn SaveActiveEventMetrics(&mut self, manager: &mut crate::runtime::host_owners::EventsMetricsManager) {
         manager.0.SaveActiveEventMetrics()
     }
     fn TrackersStartPinchZoom(
         &mut self,
-        trackers: &mut <B as HostImplTypes>::FrameSequenceTrackerCollection,
+        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
     ) {
         trackers.0.TrackersStartPinchZoom()
     }
     fn TrackersStopPinchZoom(
         &mut self,
-        trackers: &mut <B as HostImplTypes>::FrameSequenceTrackerCollection,
+        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
     ) {
         trackers.0.TrackersStopPinchZoom()
     }
@@ -528,7 +527,7 @@ impl CpuHostCoreServices<B> for CoreServices {
     }
     fn RenderFrameMetadataObserverDidEndScroll(
         &mut self,
-        observer: &mut <B as HostImplTypes>::RenderFrameMetadataObserver,
+        observer: &mut crate::runtime::host_owners::RenderFrameMetadataObserver,
     ) {
         observer.0.DidEndScroll()
     }
@@ -542,7 +541,7 @@ impl CpuHostCoreServices<B> for CoreServices {
     }
     fn MutatorHasScrollLinkedAnimation(
         &self,
-        mutator: &<B as crate::adapter::layer_tree_impl::LayerTreeTypes>::MutatorHost,
+        mutator: &crate::runtime::owner_types::MutatorHost,
         scroller: crate::adapter::input_types::ElementId,
     ) -> bool {
         self.CheckMutator(mutator);
@@ -550,7 +549,7 @@ impl CpuHostCoreServices<B> for CoreServices {
     }
     fn SetDidScrollForMetrics(
         &mut self,
-        manager: &mut <B as HostImplTypes>::EventsMetricsManager,
+        manager: &mut crate::runtime::host_owners::EventsMetricsManager,
         did_scroll: bool,
     ) {
         manager.0.SetDidScroll(did_scroll)

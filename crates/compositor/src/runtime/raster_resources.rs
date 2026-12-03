@@ -128,7 +128,7 @@ impl ExternalRasterBufferProvider {
         }
     }
 }
-impl RasterBufferProvider<CpuCompositorTypes<SkRegion>> for ExternalRasterBufferProvider {
+impl RasterBufferProvider<crate::CompositorTypes> for ExternalRasterBufferProvider {
     fn Shutdown(&mut self) {
         if let Err(error) = self.provider.Shutdown() {
             self.failure.OnRasterFailure(error);
