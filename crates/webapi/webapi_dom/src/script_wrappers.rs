@@ -10,7 +10,7 @@
 use std::any::Any;
 use std::rc::Rc;
 
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
+use interaction::script::ScriptNativeObject;
 use javascript::javascript_runtime::HostObjectRef;
 use webapi_bindings::wrapper_store::NativeObjectStore;
 

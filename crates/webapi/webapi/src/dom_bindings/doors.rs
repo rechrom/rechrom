@@ -24,21 +24,21 @@ pub use webapi_dom::doors::{
 /// primitive offsets/direction.
 #[derive(Clone)]
 pub struct TextControlSelectionHost {
-    pub read: Rc<dyn Fn(HostObjectId) -> Option<interaction::TextControlSelectionSnapshot>>,
+    pub read: Rc<dyn Fn(HostObjectId) -> Option<interaction::editor::TextControlSelectionSnapshot>>,
     pub write: Rc<dyn Fn(HostObjectId, usize, usize, bool) -> bool>,
 }
 
 pub type DOMEventTargetResolver = Rc<
-    dyn Fn(HostObjectId) -> Option<interaction::dispatch::core::dom::events::event::EventTargetRef>,
+    dyn Fn(HostObjectId) -> Option<interaction::events::EventTargetRef>,
 >;
 pub type DOMWindowViewConverter = Rc<
     dyn Fn(
         &HostValue,
         &mut dyn JavaScriptHostRuntime,
-    ) -> Option<interaction::dispatch::core::events::ui_event::AbstractViewRef>,
+    ) -> Option<interaction::events::AbstractViewRef>,
 >;
 pub type DOMWindowViewProjector = Rc<
-    dyn Fn(&interaction::dispatch::core::events::ui_event::AbstractViewRef) -> Option<HostValue>,
+    dyn Fn(&interaction::events::AbstractViewRef) -> Option<HostValue>,
 >;
 
 /// HTMLFrameOwnerElement's nullable browsing-context projections. The host
@@ -79,7 +79,7 @@ pub struct DOMBindingsHost {
             dyn Fn(
                 Rc<dom::persistent_document::DOMImageResourceContent>,
             ) -> Rc<
-                dyn interaction::dispatch::core::clipboard::data_transfer::DragImageResource,
+                dyn interaction::clipboard::DragImageResource,
             >,
         >,
     >,
@@ -89,7 +89,7 @@ pub struct DOMBindingsHost {
     pub read_frame: Option<FramePropertyGetter>,
     /// Page supplies its clock domain. Standalone bindings use a real local
     /// monotonic host clock when no embedding override is supplied.
-    pub event_clock: Option<Rc<dyn interaction::dispatch::core::dom::events::event::EventClock>>,
+    pub event_clock: Option<Rc<dyn interaction::events::EventClock>>,
     pub dispatch_synthetic: Option<SyntheticEventHandler>,
     /// Same Style source and the fetcher's read-only policy slot. Bindings only
     /// route the current Document/world; parser decisions remain inside Style.

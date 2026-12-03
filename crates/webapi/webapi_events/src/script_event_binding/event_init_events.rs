@@ -17,14 +17,10 @@
 //! [`CreateMediaQueryListEvent`] for MediaQueryList's `change`
 //! (MediaQueryMatcher::MediaFeaturesChanged -> MediaQueryListEvent(list)).
 
-use interaction::dispatch::core::dom::events::event::{
-    EventClock, EventInit as NativeEventInit, EventRef,
-};
-use interaction::dispatch::core::events::{
-    animation_playback_event::AnimationPlaybackEvent,
-    hash_change_event::HashChangeEvent, media_query_list_event::MediaQueryListEvent,
-    page_transition_event::PageTransitionEvent,
-    progress_event::{ProgressEvent, ProgressEventInit as NativeProgressEventInit},
+use interaction::events::{
+    AnimationPlaybackEvent, EventClock, EventInit as NativeEventInit, EventRef, HashChangeEvent,
+    MediaQueryListEvent, PageTransitionEvent, ProgressEvent,
+    ProgressEventInit as NativeProgressEventInit,
 };
 use javascript::javascript_runtime::HostObjectRef;
 use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
@@ -71,7 +67,7 @@ pub fn CreateAnimationPlaybackEvent(
     EventRef::new(event)
 }
 
-use interaction::dispatch::core::dom::events::event::EventInterface as _;
+use interaction::events::EventInterface as _;
 
 // cpp: third_party/blink/renderer/core/events/animation_playback_event.{h,cc}
 impl<H: EventBindingHost + ?Sized> idl::AnimationPlaybackEventImpl for ScriptEventBinding<'_, H> {
@@ -106,7 +102,7 @@ impl<H: EventBindingHost + ?Sized> ScriptEventBinding<'_, H> {
     /// The receiver's translated Event as Blink subclass `T` (the
     /// generated receiver check already selected the interface, so a miss
     /// declines).
-    fn Typed<T: interaction::dispatch::core::dom::events::event::EventInterface + 'static, R>(
+    fn Typed<T: interaction::events::EventInterface + 'static, R>(
         &self,
         read: impl FnOnce(&T) -> R,
     ) -> IDLResult<R> {

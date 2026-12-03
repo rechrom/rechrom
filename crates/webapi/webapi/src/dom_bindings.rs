@@ -46,7 +46,7 @@ use window_store::{WindowDataTransfer, WindowFetch, WindowGPU, WindowMembers};
 use webapi_window::window_members;
 mod event_listeners;
 use event_listeners::{Listener, ListenerCallback, ListenerTargets};
-use interaction::core::frame::event_handler_registry::EventHandlerRegistryTargets;
+use interaction::events::EventHandlerRegistryTargets;
 /// Read-only access to the original Document's live listener registrations
 /// (crate `webapi_events`).
 pub use webapi_events::event_listeners::DOMEventListenerInterest;
@@ -56,7 +56,7 @@ pub use webapi_events::event_listeners::DOMEventListenerInterest;
 /// Document::FinishedParsing and Document::SetReadyState call
 /// `DispatchEvent(*Event::Create(...))`, core/script/script_loader.cc,
 /// core/dom/document.cc) and names it here, not through the Interaction facade.
-pub use interaction::event::{EventListenerInvocation, EventListenerResult, EventPhase};
+pub use interaction::events::{EventListenerInvocation, EventListenerResult, EventPhase};
 pub use doors::{
     CloseWatcherHost, DOMBindingsHost, DOMSelectionHost, DOMWindowViewConverter,
     DOMWindowViewProjector, DocumentFocusState, FrameProperty, FramePropertyGetter,
@@ -126,9 +126,9 @@ pub use webapi_dom::doors::PointerCaptureOperation;
 pub type PointerCaptureHandler = Rc<
     dyn Fn(
         PointerCaptureOperation,
-        interaction::input::public::common::input::pointer_id::PointerId,
+        interaction::pointer::PointerId,
         HostObjectId,
-    ) -> Result<bool, interaction::PointerCaptureError>,
+    ) -> Result<bool, interaction::pointer::PointerCaptureError>,
 >;
 /// Canvas draw commands request a rendering opportunity without fabricating a
 /// DOM attribute/text mutation. Page supplies the scheduler-facing callback.
@@ -146,7 +146,7 @@ pub trait NativeDOMDocumentOwner {
 }
 pub struct DOMJavaScriptBindings {
     document: Rc<RefCell<DOM>>,
-    form_validation_state: Rc<interaction::input_type::DefaultActionState>,
+    form_validation_state: Rc<interaction::forms::DefaultActionState>,
     native_document_owner: Option<Rc<dyn NativeDOMDocumentOwner>>,
     object_namespace: WeakJavaScriptHostObjectNamespace,
     services: doors::DOMServices,

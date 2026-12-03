@@ -18,10 +18,8 @@
 use crate::blob;
 use crate::idl::{URLImpl, URLSearchParamsImpl};
 use crate::wrapper_store::FetchBindingsHost;
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
-use interaction::dispatch::core::fileapi::{
-    blob_url_registry::BlobData, form_data::EncodeStringAsFormData,
-};
+use interaction::script::ScriptNativeObject;
+use interaction::fileapi::{BlobData, EncodeStringAsFormData};
 use javascript::javascript_runtime::{HostObjectRef, HostValue};
 use std::{
     any::Any,

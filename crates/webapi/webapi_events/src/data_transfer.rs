@@ -8,16 +8,13 @@
 //! data_transfer_item.cc:47-110, file_list.cc:33-58).
 
 use dom::DOM;
-use interaction::dispatch::bindings::script_invocation::{ScriptNativeObject, Value};
-use interaction::dispatch::core::clipboard::data_transfer::DragImageResource;
-use interaction::dispatch::core::clipboard::{
-    data_transfer_item::DataTransferItem,
-    data_transfer_item_list::{DataTransferItemList, DataTransferItemListError},
-};
-use interaction::dispatch::core::dom::events::event::EventTargetRef;
-use interaction::dispatch::core::events::input_event::DataTransferRef;
-use interaction::dispatch::core::events::ui_event::{AbstractViewRef, InputDeviceCapabilitiesRef};
-use interaction::dispatch::core::fileapi::{file::File, file_list::FileList};
+use interaction::script::{ScriptNativeObject, Value};
+use interaction::clipboard::DragImageResource;
+use interaction::clipboard::{DataTransferItem, DataTransferItemList, DataTransferItemListError};
+use interaction::events::EventTargetRef;
+use interaction::events::DataTransferRef;
+use interaction::events::{AbstractViewRef, InputDeviceCapabilitiesRef};
+use interaction::fileapi::{File, FileList};
 use javascript::javascript_runtime::{
     HostContinuation, HostObjectRef, HostObjectTraceChange as C, HostResult, HostValue,
     JavaScriptExceptionKind, JavaScriptHostRuntime, JavaScriptNull,
@@ -337,14 +334,14 @@ pub trait WindowDataTransfer: DataTransferStore + Sized {
             // data_transfer.cc:281-287: constructor creates writable copy/paste
             // data with dropEffect/effectAllowed equal to "none".
             let native = self.InputTransferNative(
-                interaction::dispatch::core::clipboard::data_transfer::DataTransfer::Create(),
+                interaction::clipboard::DataTransfer::Create(),
             );
             let id = self.EnsureObject(native.clone());
             self.Trace(native);
             return result(self.NativeValue(id));
         }
         if member == "__inputDataTransferCapabilitiesCreate" && receiver == 0 {
-            let capabilities = interaction::dispatch::core::input::input_device_capabilities::InputDeviceCapabilities::Create(matches!(args.first(), Some(HostValue::Boolean(true))));
+            let capabilities = interaction::events::InputDeviceCapabilities::Create(matches!(args.first(), Some(HostValue::Boolean(true))));
             return result(self.InputNativeValue(Rc::new(NativeInputCapabilities(capabilities))));
         }
         if let Some(capabilities) =
@@ -869,7 +866,7 @@ impl<S: WindowDataTransfer> idl::DataTransferImpl for DataTransferBinding<'_, S>
     /// dropEffect and effectAllowed are "none".
     fn Constructor(&mut self) -> IDLResult<HostObjectRef> {
         let native = self.store.InputTransferNative(
-            interaction::dispatch::core::clipboard::data_transfer::DataTransfer::Create(),
+            interaction::clipboard::DataTransfer::Create(),
         );
         let id = self.store.EnsureObject(native.clone());
         self.store.Trace(native);
@@ -1044,7 +1041,7 @@ impl<S: WindowDataTransfer> idl::FileListImpl for DataTransferBinding<'_, S> {
 impl<S: WindowDataTransfer> idl::InputDeviceCapabilitiesImpl for DataTransferBinding<'_, S> {
     /// input_device_capabilities.cc:11-17.
     fn Constructor(&mut self, init: idl::InputDeviceCapabilitiesInit) -> IDLResult<HostObjectRef> {
-        let capabilities = interaction::dispatch::core::input::input_device_capabilities::InputDeviceCapabilities::Create(init.firesTouchEvents);
+        let capabilities = interaction::events::InputDeviceCapabilities::Create(init.firesTouchEvents);
         ObjectRef(self.store.InputNativeValue(Rc::new(NativeInputCapabilities(capabilities))))?
             .ok_or(IDLException::NotImplemented)
     }
