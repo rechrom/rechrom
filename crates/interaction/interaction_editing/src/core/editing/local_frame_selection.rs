@@ -81,6 +81,11 @@ pub enum FrameSelectionEffect {
     MarkInitialScrollWasScrolledByUser,
 }
 
+// Kept: upward facet. FrameSelection reaches LocalFrameView, LayoutView,
+// FrameCaret, Settings and the frame client (frame_selection.cc); the impl is
+// the browser's ResidentFrameSelectionHost.
+// TODO(I2): merge SelectionFocusEffects and FrameOwnerSelectionSource into this
+// one browser-facing trait (all three are implemented in crates/browser).
 /// Required live frame/layout/Editor leaves. Missing native owners must be
 /// exposed by assembly; none of these operations has a successful default.
 pub trait PageFrameSelectionHost {

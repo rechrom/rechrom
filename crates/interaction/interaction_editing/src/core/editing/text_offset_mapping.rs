@@ -5,6 +5,12 @@
 use super::position::{Position, PositionTree};
 use crate::core::editing::visible_position::DownstreamVisiblePositionContext;
 
+// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
+// editing_position_context/). The VisibleUnits / VisiblePosition /
+// SelectionModifier translations are generic over these facets and the
+// PositionTree Node; folding the ~30 facets into inherent methods needs a
+// compiler pass (facets share method names such as IsEditable, and C::Node
+// becomes u64 across ~40 files).
 pub trait TextOffsetMappingContext: PositionTree {
     type InlineContents: Clone + PartialEq;
     /// The native owner performs ComputeInlineContentsFromNode and retains the
@@ -106,6 +112,12 @@ pub fn FindBackwardInlineContents<C: TextOffsetMappingContext>(
     None
 }
 
+// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
+// editing_position_context/). The VisibleUnits / VisiblePosition /
+// SelectionModifier translations are generic over these facets and the
+// PositionTree Node; folding the ~30 facets into inherent methods needs a
+// compiler pass (facets share method names such as IsEditable, and C::Node
+// becomes u64 across ~40 files).
 /// Original InlineContents range and the two traversal boundaries. Layout
 /// retains pointer identity; Editing receives canonical native Position values.
 pub trait InlineContentsContext: TextOffsetMappingContext {

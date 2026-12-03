@@ -36,6 +36,10 @@ pub const FORMAT_BLOCK_TAGS: &[&str] = &[
     "pre",
     "section",
 ];
+// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
+// CompositeEditCommand subclasses are generic over these facets with
+// associated Node / Style types; fold them into StructuralCommand's inherent
+// methods in one compiler-checked pass.
 pub trait FormatBlockContext: ListEditingContext + ApplyStyleContext {
     fn CopyFormatBlockStyle(&self, from: u64, to: u64) -> EditResult;
 }

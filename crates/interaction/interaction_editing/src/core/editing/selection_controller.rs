@@ -31,6 +31,7 @@ use std::{
 // FrameSelectionPosition and the mouse hit is a mechanical substitution across
 // ~2000 lines that needs a compiler pass.
 pub trait SelectionPosition: Clone + PartialEq + PartialOrd {}
+// TODO(I2): see SelectionPosition above (SelectionController generic facet).
 pub trait FlatPositionIterator<P: SelectionPosition> {
     fn AtStart(&self) -> bool;
     fn AtEnd(&self) -> bool;
@@ -39,6 +40,7 @@ pub trait FlatPositionIterator<P: SelectionPosition> {
     fn Decrement(&mut self);
     fn Increment(&mut self);
 }
+// TODO(I2): see SelectionPosition above (SelectionController generic facet).
 pub trait FlatSelection: Clone + PartialEq {
     type Position: SelectionPosition;
     fn IsNone(&self) -> bool;

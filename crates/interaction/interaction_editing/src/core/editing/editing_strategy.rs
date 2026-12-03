@@ -3,6 +3,12 @@
 // Source: editing_strategy.h:20-60; editing_strategy.cc:18-32,84-104.
 use super::position::PositionTree;
 use foundation::EUserSelect;
+// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
+// editing_position_context/). The VisibleUnits / VisiblePosition /
+// SelectionModifier translations are generic over these facets and the
+// PositionTree Node; folding the ~30 facets into inherent methods needs a
+// compiler pass (facets share method names such as IsEditable, and C::Node
+// becomes u64 across ~40 files).
 pub trait SelectionStyleContext: PositionTree {
     fn HasLayoutObject(&self, node: &Self::Node) -> bool;
     fn IsTextControlForUserSelect(&self, node: &Self::Node) -> bool;

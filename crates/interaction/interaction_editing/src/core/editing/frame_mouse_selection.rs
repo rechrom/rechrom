@@ -37,6 +37,8 @@ pub struct MouseSelectionSettings {
     pub spellcheck_enabled_by_default: bool,
     pub middle_click_paste_allowed: bool,
 }
+// Kept: upward facet. SelectionController calls EventHandler / MouseEventManager and ContextMenuController (core/input, core/page); the impl is interaction_event_handling's FrameSelectionServices.
+// TODO(I2): merge with the other facade facets once one facade type owns them.
 /// Native frame effects which are outside selection's algorithm/position
 /// owner (Settings, EventHandler's context menu, the clipboard command).
 /// Missing effects are errors, never successful placeholder methods. The

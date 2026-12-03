@@ -2,6 +2,12 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source core/editing/spellcheck/spell_checker.cc:740-752.
 use crate::core::editing::position::{Position, PositionDOM};
+// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
+// editing_position_context/). The VisibleUnits / VisiblePosition /
+// SelectionModifier translations are generic over these facets and the
+// PositionTree Node; folding the ~30 facets into inherent methods needs a
+// compiler pass (facets share method names such as IsEditable, and C::Node
+// becomes u64 across ~40 files).
 pub trait SpellCheckingContext: PositionDOM {
     fn EnclosingTextControl(&self, position: &Position<Self::Node>) -> Option<Self::Node>;
     fn IsInput(&self, node: &Self::Node) -> bool;

@@ -16,6 +16,12 @@ pub enum LinePositionResult<N> {
     NoLine,
     Line(Option<PositionWithAffinity<N>>),
 }
+// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
+// editing_position_context/). The VisibleUnits / VisiblePosition /
+// SelectionModifier translations are generic over these facets and the
+// PositionTree Node; folding the ~30 facets into inherent methods needs a
+// compiler pass (facets share method names such as IsEditable, and C::Node
+// becomes u64 across ~40 files).
 pub trait LineMovementContext: VisiblePositionContext + EditableBoundaryContext {
     fn NativePositionOnLine(
         &self,

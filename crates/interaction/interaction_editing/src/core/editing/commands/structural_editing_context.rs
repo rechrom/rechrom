@@ -59,6 +59,10 @@ pub struct StructuralNodeFacts {
     pub caret_max: usize,
     pub visible: bool,
 }
+// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
+// CompositeEditCommand subclasses are generic over these facets with
+// associated Node / Style types; fold them into StructuralCommand's inherent
+// methods in one compiler-checked pass.
 /// The command context of one composite editing command: the Document it
 /// holds (EditCommand::GetDocument) and the composite's undo owner
 /// (CompositeEditCommand::ApplyCommandToComposite). Tree, attribute, text

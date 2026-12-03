@@ -9,6 +9,10 @@ use super::{
 use crate::core::editing::position::Position;
 use foundation::{AtomicString, CSSPropertyID as P, CSSValueID as V, QualifiedName};
 
+// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
+// CompositeEditCommand subclasses are generic over these facets with
+// associated Node / Style types; fold them into StructuralCommand's inherent
+// methods in one compiler-checked pass.
 pub trait LinkFormatContext: StyleCommandContext {
     fn CreateCommandText(&self, text: &[u16]) -> EditResult<u64>;
 }

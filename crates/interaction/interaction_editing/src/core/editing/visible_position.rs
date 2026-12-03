@@ -5,6 +5,12 @@
 use super::position::{Position, PositionDOM, PositionWithAffinity, TextAffinity};
 use std::cmp::Ordering;
 
+// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
+// editing_position_context/). The VisibleUnits / VisiblePosition /
+// SelectionModifier translations are generic over these facets and the
+// PositionTree Node; folding the ~30 facets into inherent methods needs a
+// compiler pass (facets share method names such as IsEditable, and C::Node
+// becomes u64 across ~40 files).
 /// These queries borrow resident LayoutNG caret/line/offset-mapping owners.
 /// They never infer visual equivalence or line membership from DOM topology.
 pub trait DownstreamVisiblePositionContext: PositionDOM {
@@ -38,6 +44,12 @@ pub trait DownstreamVisiblePositionContext: PositionDOM {
         position: &PositionWithAffinity<Self::Node>,
     ) -> PositionWithAffinity<Self::Node>;
 }
+// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
+// editing_position_context/). The VisibleUnits / VisiblePosition /
+// SelectionModifier translations are generic over these facets and the
+// PositionTree Node; folding the ~30 facets into inherent methods needs a
+// compiler pass (facets share method names such as IsEditable, and C::Node
+// becomes u64 across ~40 files).
 pub trait VisiblePositionContext: DownstreamVisiblePositionContext {
     fn BidiCaretAffinityEnabled(&self) -> bool;
     fn CaretBoundsEqual(

@@ -82,6 +82,12 @@ pub struct TextCaretFacts {
 pub fn CanHaveCaretPosition(is_svg: bool, is_svg_text: bool, is_svg_foreign_object: bool) -> bool {
     !is_svg || is_svg_text || is_svg_foreign_object
 }
+// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
+// editing_position_context/). The VisibleUnits / VisiblePosition /
+// SelectionModifier translations are generic over these facets and the
+// PositionTree Node; folding the ~30 facets into inherent methods needs a
+// compiler pass (facets share method names such as IsEditable, and C::Node
+// becomes u64 across ~40 files).
 pub trait VisibleUnitsContext: PositionIteratorContext {
     type WritingMode: PartialEq;
     fn IsEditable(&self, node: &Self::Node) -> bool;

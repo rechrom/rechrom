@@ -6,6 +6,12 @@ use super::{
     text_offset_mapping::TextOffsetMappingContext,
 };
 use crate::core::editing::visible_position::DownstreamVisiblePositionContext;
+// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
+// editing_position_context/). The VisibleUnits / VisiblePosition /
+// SelectionModifier translations are generic over these facets and the
+// PositionTree Node; folding the ~30 facets into inherent methods needs a
+// compiler pass (facets share method names such as IsEditable, and C::Node
+// becomes u64 across ~40 files).
 pub trait VisibleLineContext: TextOffsetMappingContext {
     fn InlineFormattingContextForPosition(
         &self,
@@ -30,6 +36,12 @@ pub trait VisibleLineContext: TextOffsetMappingContext {
         position: &Position<Self::Node>,
     ) -> Option<Self::InlineContents>;
 }
+// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
+// editing_position_context/). The VisibleUnits / VisiblePosition /
+// SelectionModifier translations are generic over these facets and the
+// PositionTree Node; folding the ~30 facets into inherent methods needs a
+// compiler pass (facets share method names such as IsEditable, and C::Node
+// becomes u64 across ~40 files).
 pub trait StartOfLineContext:
     VisibleLineContext
     + super::inline_box_position::InlineAdjustmentContext
@@ -41,6 +53,12 @@ pub trait StartOfLineContext:
     ) -> PositionWithAffinity<Self::Node>;
     fn IsLayoutBlock(&self, node: &Self::Node) -> bool;
 }
+// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
+// editing_position_context/). The VisibleUnits / VisiblePosition /
+// SelectionModifier translations are generic over these facets and the
+// PositionTree Node; folding the ~30 facets into inherent methods needs a
+// compiler pass (facets share method names such as IsEditable, and C::Node
+// becomes u64 across ~40 files).
 pub trait EndOfLineContext: StartOfLineContext {
     fn NativeEndOfLine(
         &self,
@@ -153,6 +171,12 @@ pub fn InSameLine<C: VisibleLineContext>(
     canonical1 == start2.position || canonical1 == ctx.CanonicalPositionOf(&start2.position)
 }
 
+// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
+// editing_position_context/). The VisibleUnits / VisiblePosition /
+// SelectionModifier translations are generic over these facets and the
+// PositionTree Node; folding the ~30 facets into inherent methods needs a
+// compiler pass (facets share method names such as IsEditable, and C::Node
+// becomes u64 across ~40 files).
 pub trait LogicalLineContext:
     EndOfLineContext + super::visible_position::VisiblePositionContext
 {

@@ -16,10 +16,7 @@ use foundation::QualifiedName;
 use crate::core::editing::{
     commands::{
         delete_selection_command::DeleteSelectionCommand,
-        editing_document::{
-            EditingAttributeValue as CommandAttributeValue, EditingDocument,
-            EditingDocumentLifecycle,
-        },
+        editing_document::{EditingAttributeValue as CommandAttributeValue, EditingDocument},
         insert_line_break_command::InsertLineBreak,
         insert_paragraph_separator_command::InsertParagraphSeparatorCommand,
         paragraph_editing_context::{EditResult, EditingAborted},
@@ -42,21 +39,21 @@ pub(super) use style_commands::ExecuteStyle;
 /// The Document members outside the DOM arena, for the commands' Document:
 /// the frame's editing lifecycle barrier and the Document's marker
 /// controller with the selection state and paint invalidation it feeds.
-struct FrameEditingLifecycle {
+pub(crate) struct FrameEditingLifecycle {
     frame: std::rc::Weak<PageFrameSelection>,
     selections: Rc<SelectionState>,
     markers: Option<crate::core::editing::local_frame_selection::CompositionMarkerOwner>,
 }
-impl EditingDocumentLifecycle for FrameEditingLifecycle {
-    fn HasFrame(&self) -> bool {
+impl FrameEditingLifecycle {
+    pub(crate) fn HasFrame(&self) -> bool {
         self.frame.upgrade().is_some()
     }
-    fn UpdateStyleAndLayout(&self) {
+    pub(crate) fn UpdateStyleAndLayout(&self) {
         if let Some(frame) = self.frame.upgrade() {
             frame.PrepareEditing();
         }
     }
-    fn MoveMarkers(&self, from: u64, length: usize, to: u64) {
+    pub(crate) fn MoveMarkers(&self, from: u64, length: usize, to: u64) {
         if let Some(markers) = &self.markers {
             let (ranges, invalidated) = markers.MoveMarkers(from, length, to);
             self.selections.SetDocumentCompositionMarkers(ranges);

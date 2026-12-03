@@ -36,14 +36,10 @@ pub type EditingDOMMutationEmitter = Rc<dyn Fn(&DOMMutation)>;
 /// The Document members the DOM arena does not own: the frame's lifecycle
 /// barrier (`Document::UpdateStyleAndLayout{,Tree}`, document.h:614-640),
 /// `Document::GetFrame` and the Document's `DocumentMarkerController`
-/// (`Document::Markers`, document.h:1147). The frame's editing owner
-/// implements it; the commands call it where Blink does.
-pub trait EditingDocumentLifecycle {
-    fn HasFrame(&self) -> bool;
-    fn UpdateStyleAndLayout(&self);
-    /// DocumentMarkerController::MoveMarkers (document_marker_controller.cc).
-    fn MoveMarkers(&self, from: u64, length: usize, to: u64);
-}
+/// (`Document::Markers`, document.h:1147): the frame's FrameEditingLifecycle,
+/// which the commands call where Blink does.
+type EditingDocumentLifecycle =
+    crate::core::editing::ime::local_input_method_controller::FrameEditingLifecycle;
 
 /// An attribute value as Element stores it: the text, or for `style` the
 /// compiled inline declaration (`Element::InlineStyle`).
@@ -59,14 +55,14 @@ pub struct EditingDocument {
     /// The Document's identity when the command started; a navigation that
     /// replaces it aborts the command (EditingState::Abort).
     identity: u128,
-    lifecycle: Rc<dyn EditingDocumentLifecycle>,
+    lifecycle: Rc<EditingDocumentLifecycle>,
     password_echo: PasswordEchoSettings,
 }
 impl EditingDocument {
-    pub fn new(
+    pub(crate) fn new(
         owner: EditingDocumentOwner,
         emit: EditingDOMMutationEmitter,
-        lifecycle: Rc<dyn EditingDocumentLifecycle>,
+        lifecycle: Rc<EditingDocumentLifecycle>,
     ) -> Self {
         let identity = owner.borrow().GetDocument().RootHandle().Identity();
         Self {

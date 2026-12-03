@@ -18,6 +18,10 @@ pub struct BlockPlaceholderFacts {
     pub height_zero: bool,
     pub empty_list_item: bool,
 }
+// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
+// CompositeEditCommand subclasses are generic over these facets with
+// associated Node / Style types; fold them into StructuralCommand's inherent
+// methods in one compiler-checked pass.
 pub trait BreakBlockquoteContext: StructuralEditingContext {
     fn ListItemNumber(&self, node: u64) -> Option<i32>;
     fn SetListStart(&self, node: u64, number: i32) -> EditResult;

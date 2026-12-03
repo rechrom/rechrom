@@ -47,6 +47,8 @@ pub enum EditorCommandError {
     RequiredPort(&'static str),
 }
 
+// Kept: upward facet. InputMethodController reads WidgetBase::input_handler().handling_input_event(); the impl is interaction_event_handling's PointerFrameInputState.
+// TODO(I2): merge with the other facade facets once one facade type owns them.
 /// WebFrameWidgetImpl's `handling_input_event_` flag
 /// (WidgetBase::input_handler().handling_input_event()), which
 /// InputMethodController::SelectComposition clears around its selection
@@ -56,6 +58,8 @@ pub trait WidgetInputHandlingFlag {
     fn SetHandlingInputEvent(&self, handling: bool);
 }
 
+// Kept: upward facet. Blink editing reaches LocalFrame, EventDispatcher and InputMethodController through the frame; the impl is the facade's EventDispatcher.
+// TODO(I2): merge with the other facade facets once one facade type owns them.
 /// The LocalFrame services of the editing classes; see the module comment.
 pub trait EditingEventDispatch {
     // --- LocalFrame owners -------------------------------------------------

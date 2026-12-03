@@ -23,6 +23,9 @@ pub const kSmartDelete: u32 = 1 << 2;
 pub trait TypingSelection: Clone + PartialEq {
     fn IsCaret(&self) -> bool;
 }
+// TODO(I2): one impl (the typing Host / History). TypingCommand and UndoStep
+// are generic over the selection value (TypingSelection has two impls), so
+// making them concrete needs a compiler pass.
 pub trait TypingCommandHost<S: TypingSelection> {
     fn LastEditCommandIs(&self, command: &Rc<CompositeEditCommand<S>>) -> bool;
     fn IsValid(&self, selection: &S) -> bool;
@@ -550,6 +553,12 @@ use crate::core::editing::{
 use interaction_event_dispatch::core::events::input_event::InputType as I;
 type GeoNode<C, S> = <<C as TypingDeletionGeometryContext<S>>::Geometry as PositionTree>::Node;
 
+// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
+// editing_position_context/). The VisibleUnits / VisiblePosition /
+// SelectionModifier translations are generic over these facets and the
+// PositionTree Node; folding the ~30 facets into inherent methods needs a
+// compiler pass (facets share method names such as IsEditable, and C::Node
+// becomes u64 across ~40 files).
 /// Read-only source geometry, borrowed only during one synchronous query.
 /// Effects and DOM mutation never execute while this geometry is borrowed.
 pub trait TypingDeletionGeometryContext<S: TypingSelection + SelectionValue> {
@@ -607,6 +616,9 @@ pub enum DeletionGeometryAction<S> {
     Delete { selection: S, after_undo: S },
 }
 
+// TODO(I2): one impl (the typing Host / History). TypingCommand and UndoStep
+// are generic over the selection value (TypingSelection has two impls), so
+// making them concrete needs a compiler pass.
 /// Call-scoped command leaves. Each geometry stage lends the current resident
 /// output and releases it before an effect can synchronously mutate the DOM.
 /// Composite/Editor/undo identity stays on the original command owner.
@@ -994,6 +1006,12 @@ pub struct AnonymousPlaceholderFacts<N> {
     pub parent_is_anonymous: bool,
     pub previous_parent_non_pseudo_node: Option<N>,
 }
+// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
+// editing_position_context/). The VisibleUnits / VisiblePosition /
+// SelectionModifier translations are generic over these facets and the
+// PositionTree Node; folding the ~30 facets into inherent methods needs a
+// compiler pass (facets share method names such as IsEditable, and C::Node
+// becomes u64 across ~40 files).
 pub trait AnonymousPlaceholderContext: PositionDOM {
     fn AnonymousPlaceholderFacts(
         &self,
@@ -1334,6 +1352,10 @@ where
 }
 
 // Source typing_command.cc:855-898.
+// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
+// CompositeEditCommand subclasses are generic over these facets with
+// associated Node / Style types; fold them into StructuralCommand's inherent
+// methods in one compiler-checked pass.
 pub trait TypingDeletionStructuralContext: BreakBlockquoteContext + ReplacementFacts {
     /// Source sets the shared FrameSelection before removing root contents.
     fn SetFrameSelectionBeforeRootRemoval(&self, position: &Position<u64>);

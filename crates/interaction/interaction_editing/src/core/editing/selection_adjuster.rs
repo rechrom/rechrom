@@ -44,6 +44,12 @@ pub enum WordInclusion {
     Middle,
 }
 
+// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
+// editing_position_context/). The VisibleUnits / VisiblePosition /
+// SelectionModifier translations are generic over these facets and the
+// PositionTree Node; folding the ~30 facets into inherent methods needs a
+// compiler pass (facets share method names such as IsEditable, and C::Node
+// becomes u64 across ~40 files).
 /// The source word specialization can be instantiated without admitting
 /// unrelated sentence/document operations. Both selection entry points below
 /// call the same granularity helpers.
@@ -126,6 +132,12 @@ pub fn ComputeWordEnd<C: WordGranularityContext>(
     IncludeParagraphBreak(context, word_end)
 }
 
+// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
+// editing_position_context/). The VisibleUnits / VisiblePosition /
+// SelectionModifier translations are generic over these facets and the
+// PositionTree Node; folding the ~30 facets into inherent methods needs a
+// compiler pass (facets share method names such as IsEditable, and C::Node
+// becomes u64 across ~40 files).
 /// Editing's visible-units operations over the same strategy as its Positions.
 /// The implementations read resident caret/line/text-iterator owners; no
 /// projected DOM text or additional selection state is admitted here.

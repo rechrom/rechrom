@@ -90,6 +90,10 @@ impl ReplacementFragment {
         self.FirstChild(c).is_none() && !self.interchange_start && !self.interchange_end
     }
 }
+// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
+// CompositeEditCommand subclasses are generic over these facets with
+// associated Node / Style types; fold them into StructuralCommand's inherent
+// methods in one compiler-checked pass.
 /// Scalar/live-DOM leaves used by ReplacementFragment's constructor. Fragment
 /// preparation does not enter CompositeEditCommand's undo history.
 pub trait ReplacementPreparationContext: PositionTree<Node = u64> {
@@ -290,6 +294,10 @@ impl ReplacementFragment {
         result
     }
 }
+// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
+// CompositeEditCommand subclasses are generic over these facets with
+// associated Node / Style types; fold them into StructuralCommand's inherent
+// methods in one compiler-checked pass.
 pub trait TrivialReplacementContext: StructuralEditingContext {
     fn Text(&self, node: u64) -> Vec<u16>;
     fn ElementToSplitToAvoidPastingIntoInlineElementsWithStyle(
@@ -303,6 +311,10 @@ pub trait TrivialReplacementContext: StructuralEditingContext {
     fn NormalizeNbspForPasteEnabled(&self) -> bool;
     fn SetEndingReplacementSelection(&self, start: &Position<u64>, end: &Position<u64>);
 }
+// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
+// CompositeEditCommand subclasses are generic over these facets with
+// associated Node / Style types; fold them into StructuralCommand's inherent
+// methods in one compiler-checked pass.
 pub trait ReplacementFacts: StructuralEditingContext {
     fn IsStyledInlineHTMLElement(&self, node: u64) -> EditResult<bool>;
     fn LayoutCanHaveChildren(&self, node: u64) -> bool;
@@ -447,6 +459,10 @@ pub fn PositionAvoidingPrecedingNodes<C: GeneralReplacementContext>(
 
 // Source replace_selection_command.cc:2097-2212.
 use super::{composite_edit_command::InsertNodeAt, smart_replace::IsCharacterSmartReplaceExempt};
+// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
+// CompositeEditCommand subclasses are generic over these facets with
+// associated Node / Style types; fold them into StructuralCommand's inherent
+// methods in one compiler-checked pass.
 pub trait SmartReplacementContext: ReplacementFacts {
     fn CharacterCodePointAtBoundary(&self, position: &Position<u64>, before: bool) -> u32;
     fn CreateReplacementText(&self, text: &[u16]) -> EditResult<u64>;
@@ -716,6 +732,10 @@ impl From<super::paragraph_editing_context::EditingAborted> for ReplacementApply
         Self::Aborted
     }
 }
+// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
+// CompositeEditCommand subclasses are generic over these facets with
+// associated Node / Style types; fold them into StructuralCommand's inherent
+// methods in one compiler-checked pass.
 pub trait GeneralReplacementContext:
     TrivialReplacementContext
     + ReplacementFacts

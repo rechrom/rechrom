@@ -48,6 +48,7 @@ pub mod editor_text_event;
 
 mod typing;
 pub(crate) use typing::Host as TypingHost;
+pub(crate) use typing::FrameEditingLifecycle;
 pub(crate) use typing::ImeTypingSelection;
 
 pub fn PasteEventTarget(
