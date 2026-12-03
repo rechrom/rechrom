@@ -8,6 +8,7 @@ use crate::cc::layers::layer_impl::layer_tree_impl::Color4f;
 use crate::cc::layers::layer_impl::layer_tree_impl::ResourceId;
 use compositor_tile::picture_layer_tiling_types::TilingRasterSource;
 use std::sync::Arc;
+use crate::cc::layers::layer_impl::context::LayerImplServices;
 pub use crate::cc::paint::display_item_list::RasterInducingScrollInfo;
 
 // Source dependency: cc/paint/paint_image.h:219-233. External Paint values.
@@ -92,7 +93,7 @@ pub trait PictureLayerImplTree:
     fn EndDiscardableImageMapUpdate(&mut self);
     fn WithDiscardableImageMapUpdater(
         &mut self,
-        action: &mut dyn DiscardableImageMapUpdateAction,
+        action: &mut crate::cc::layers::picture_layer_impl::RasterSourceTestingUpdate<'_>,
     );
     fn RequestImplSideInvalidationForRerasterTiling(&mut self);
     fn NotifyLayerHasPaintWorkletsChanged(&mut self, layer_id: i32, has_worklets: bool);
@@ -108,28 +109,11 @@ impl PictureLayerSourceContext<'_> {
         crate::cc::layers::layer_impl::context::LayerImplReadContext { tree: self.tree }
     }
 }
-pub trait PictureLayerImplServices:
-    crate::cc::layers::layer_impl::context::LayerImplServices
-{
-    fn AllocateTilingSetId(
-        &mut self,
-    ) -> crate::cc::tiles::raster_tile_priority_queue::PictureLayerTilingSetId;
-    fn ComputeRasterTranslateForExternalScale(&self) -> bool;
-    fn MissedLCPCandidateImageDeadline(&self, missed: bool);
-    fn SetTileIDRef(
-        &self,
-        tile: compositor_tile::tile_types::TileTraceId,
-        value: &mut crate::runtime::host::TraceValue,
-        name: &str,
-    );
-    fn IsUsingRawDraw(&self) -> bool;
-    fn RawDrawTileSizeFactor(&self) -> f64;
-}
 /// Only the current live tree siblings and exact external Paint/diagnostic
 /// capabilities. It is never retained by PictureLayerImpl or one of its children.
 pub struct PictureLayerImplContext<'a> {
     pub tree: &'a mut dyn PictureLayerImplTree,
-    pub services: &'a mut dyn PictureLayerImplServices,
+    pub services: &'a mut dyn LayerImplServices,
     pub tiling: &'a mut dyn PictureLayerImplTilingEnvironment,
 }
 impl PictureLayerImplContext<'_> {
@@ -265,19 +249,12 @@ pub trait PictureLayerContextHost {
         callback: &mut dyn FnMut(
             &dyn PictureLayerReadHost,
             &mut dyn PictureLayerTreeHost,
-            &mut dyn PictureLayerImplServices,
+            &mut dyn LayerImplServices,
             &mut dyn PictureLayerImplTilingEnvironment,
         ),
     ) ;
 }
 
-/// One current native owner action and its post-update live resolution. The
-/// same object owns both phases, so Rust never aliases two closures capturing
-/// the current PictureLayerImpl or captures an owner in a stored callback.
-pub trait DiscardableImageMapUpdateAction {
-    fn Run(&mut self, tree: &mut dyn PictureLayerImplTree, updates: &mut Vec<i32>);
-    fn Regenerate(&mut self, id: i32, tree: &mut dyn PictureLayerImplTree);
-}
 
 /// Source PictureLayerImpl::NotifyTileStateChanged(update_damage=false) during
 /// Tile destruction, followed by the exact native Viz read and redraw phase.

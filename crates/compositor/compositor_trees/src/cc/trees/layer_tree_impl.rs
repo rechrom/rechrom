@@ -5279,15 +5279,15 @@ impl LayerTreeLayerFields<'_> {
 // layer registry, snapshot or retained callback is introduced by this mapping.
 pub fn WithScopedPictureImageMapUpdater(
     tree: &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTree,
-    action: &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::DiscardableImageMapUpdateAction,
+    action: &mut compositor_layers::cc::layers::picture_layer_impl::RasterSourceTestingUpdate<'_>,
 ) {
     tree.BeginDiscardableImageMapUpdate();
-    struct Guard<'a> {
+    struct Guard<'a, 'b> {
         tree: &'a mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTree,
-        action: &'a mut dyn compositor_layers::cc::layers::picture_layer_impl::context::DiscardableImageMapUpdateAction,
+        action: &'a mut compositor_layers::cc::layers::picture_layer_impl::RasterSourceTestingUpdate<'b>,
         updates: Vec<i32>,
     }
-    impl Drop for Guard<'_> {
+    impl Drop for Guard<'_, '_> {
         fn drop(&mut self) {
             for id in &self.updates {
                 self.action.Regenerate(*id, self.tree);

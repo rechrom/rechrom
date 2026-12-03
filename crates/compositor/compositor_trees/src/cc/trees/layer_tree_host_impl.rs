@@ -7162,7 +7162,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         callback: &mut dyn FnMut(
             &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+            &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
             &mut dyn crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarRegistrationHost,
         ),
@@ -8666,7 +8666,7 @@ impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerCon
         callback: &mut dyn FnMut(
             &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+            &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
         ),
     ) {
@@ -8711,7 +8711,7 @@ impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerCon
         callback: &mut dyn FnMut(
             &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+            &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
         ),
     ) {
@@ -9541,7 +9541,7 @@ impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImp
 fn WithHostPictureParts(fields:crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields<'_>,callback:&mut dyn FnMut(
     &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-    &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+    &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
     &mut dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRegistrationServices,
 ))
@@ -9670,7 +9670,7 @@ where
 pub fn WithHostPictureContextParts(fields:crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields<'_>,callback:&mut dyn FnMut(
     &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-    &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+    &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
 ))
 where
@@ -9684,7 +9684,7 @@ where
 pub fn WithHostLayerContextParts(fields:crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields<'_>,mut registration:crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRegistrationOwnerFields<'_>,callback:&mut dyn FnMut(
     &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-    &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+    &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
     &mut dyn crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarRegistrationHost,
 ))
@@ -9811,7 +9811,7 @@ impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerCon
         callback: &mut dyn FnMut(
             &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+            &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
         ),
     ) {

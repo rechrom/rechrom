@@ -201,7 +201,7 @@ impl<E> PictureLayerImplTree for LayerContextTree<'_, E> {
     }
     fn WithDiscardableImageMapUpdater(
         &mut self,
-        action: &mut dyn DiscardableImageMapUpdateAction,
+        action: &mut compositor_layers::cc::layers::picture_layer_impl::RasterSourceTestingUpdate<'_>,
     ) {
         crate::cc::trees::layer_tree_impl::WithScopedPictureImageMapUpdater(self, action);
     }
@@ -224,7 +224,7 @@ impl<E> PictureLayerImplTree for LayerContextTree<'_, E> {
 
 pub struct PictureContext<'a> {
     pub tree: LayerContextTree<'a, ()>,
-    pub services: &'a mut dyn PictureLayerImplServices,
+    pub services: &'a mut dyn LayerImplServices,
     pub tiling: &'a mut dyn PictureLayerImplTilingEnvironment,
 }
 impl PictureContext<'_> {
@@ -626,7 +626,7 @@ impl ScrollbarLayerImplTree
 
 pub struct FullLayerContext<'a> {
     pub tree: LayerContextTree<'a, RegistrationParts<'a>>,
-    pub services: &'a mut dyn PictureLayerImplServices,
+    pub services: &'a mut dyn LayerImplServices,
     pub tiling: &'a mut dyn PictureLayerImplTilingEnvironment,
 }
 impl PictureLayerReadContext for FullLayerContext<'_> {

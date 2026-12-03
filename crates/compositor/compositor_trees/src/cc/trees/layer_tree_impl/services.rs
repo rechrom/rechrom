@@ -84,7 +84,7 @@ pub trait LayerTreeHost:
         callback: &mut dyn FnMut(
             &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+            &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
             &mut dyn LayerTreeScrollbarRegistrationHost,
         ),
@@ -508,7 +508,7 @@ pub mod draw_host {
             callback: &mut dyn FnMut(
                 &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
                 &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-                &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+                &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
                 &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
             ),
         ) {

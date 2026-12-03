@@ -1460,7 +1460,7 @@ struct PictureTilingClient<'a> {
     tree: &'a mut dyn crate::cc::layers::picture_layer_impl::context::PictureLayerImplTree,
     environment:
         &'a mut dyn crate::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
-    services: &'a mut dyn crate::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+    services: &'a mut dyn crate::cc::layers::layer_impl::context::LayerImplServices,
 }
 // Only the calculator is mutable during a tiling client callback. Invalidation,
 // Paint records and source metadata stay borrowed at their actual owner fields,
@@ -3821,18 +3821,15 @@ impl PictureLayerImpl {
 
 // Source: cc/layers/picture_layer_impl.cc:654-660. Borrow-only current-owner
 // action used by the canonical scoped updater's source Drop regeneration loop.
-struct RasterSourceTestingUpdate<'a> {
+pub struct RasterSourceTestingUpdate<'a> {
     picture: &'a mut PictureLayerImpl,
     source: Option<Arc<layerize_commit::paint::RasterSourceStorage<layerize_commit::skia_region::SkRegion>>>,
     invalidation: &'a Region<layerize_commit::skia_region::SkRegion>,
-    services: &'a mut dyn crate::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+    services: &'a mut dyn crate::cc::layers::layer_impl::context::LayerImplServices,
     tiling: &'a mut dyn crate::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
 }
-impl
-    crate::cc::layers::picture_layer_impl::context::DiscardableImageMapUpdateAction
-    for RasterSourceTestingUpdate<'_>
-{
-    fn Run(
+impl RasterSourceTestingUpdate<'_> {
+    pub fn Run(
         &mut self,
         tree: &mut dyn crate::cc::layers::picture_layer_impl::context::PictureLayerImplTree,
         updates: &mut Vec<i32>,
@@ -3850,7 +3847,7 @@ impl
             },
         );
     }
-    fn Regenerate(
+    pub fn Regenerate(
         &mut self,
         id: i32,
         tree: &mut dyn crate::cc::layers::picture_layer_impl::context::PictureLayerImplTree,

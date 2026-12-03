@@ -166,7 +166,7 @@ pub trait HostImplServices:
         &mut self,
         callback: &mut dyn FnMut(
             &dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureReadEnvironment,
-            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+            &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
             &mut dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureTileServices,
             &mut dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureMutationServices,
             &mut dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRegistrationServices,

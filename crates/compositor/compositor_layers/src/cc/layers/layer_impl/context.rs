@@ -89,9 +89,29 @@ pub struct LayerImplScrollContext<'a> {
 pub struct LayerImplReadContext<'a> {
     pub tree: &'a dyn LayerImplReadTree,
 }
-pub trait LayerImplServices:
-    crate::cc::layers::tile_based_layer_impl::render_pass::TileBasedTrace
-{
+// Kept: embedder service. The process-global sequence numbers, trace and
+// histogram sinks, resource validation and gfx helpers every LayerImpl class
+// (LayerImpl, TileBasedLayerImpl, PictureLayerImpl) calls; the compositor
+// facade injects its one implementation (CpuPictureLayerServices).
+pub trait LayerImplServices {
+    // TileBasedLayerImpl: UMA_HISTOGRAM_COUNTS_100(
+    // "Compositing.Renderer.CheckerboardedTiles").
+    fn CheckerboardTrace(&self, missing_tile_count: i32);
+    // PictureLayerImpl services.
+    fn AllocateTilingSetId(
+        &mut self,
+    ) -> crate::cc::tiles::raster_tile_priority_queue::PictureLayerTilingSetId;
+    fn ComputeRasterTranslateForExternalScale(&self) -> bool;
+    fn MissedLCPCandidateImageDeadline(&self, missed: bool);
+    fn SetTileIDRef(
+        &self,
+        tile: compositor_tile::tile_types::TileTraceId,
+        value: &mut crate::runtime::host::TraceValue,
+        name: &str,
+    );
+    fn IsUsingRawDraw(&self) -> bool;
+    fn RawDrawTileSizeFactor(&self) -> f64;
+    // LayerImpl services.
     fn NextStableIdSequenceValue(&self) -> i32;
     fn DeletionTrace(&self) -> crate::runtime::types::DeletionTrace;
     fn TraceElement(&self, event: &str, element: ElementId);
