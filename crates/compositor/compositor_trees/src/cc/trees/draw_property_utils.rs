@@ -3,6 +3,11 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 // Source: cc/trees/draw_property_utils.h:1-124; cc/trees/draw_property_utils.cc:1-51.
+mod initial_render_surface_list;
+use initial_render_surface_list::{
+    CaptureChainSurface, CaptureSurfaceDescriptor, LayerDrawCandidate, LayerEligibility,
+    SurfaceDescriptor, SurfaceIdentity,
+};
 use super::{
     clip_node::ConditionalClip,
     effect_node::{EffectNode, RenderSurfaceReason, RenderSurfaceReasonToString},
@@ -795,12 +800,7 @@ struct InitialRenderSurfaceAdapter<'a, 'c> {
     p: &'a mut DrawPropertyTrees,
 }
 
-impl compositor_draw::initial_render_surface_list::InitialRenderSurfaceContext
-    for InitialRenderSurfaceAdapter<'_, '_>
-{
-    type Layer = i32;
-    type Resource = ViewTransitionElementResourceId;
-
+impl InitialRenderSurfaceAdapter<'_, '_> {
     fn effect_node_count(&self) -> i32 {
         self.p.effect_tree().size() as i32
     }
@@ -824,11 +824,11 @@ impl compositor_draw::initial_render_surface_list::InitialRenderSurfaceContext
     fn surface_descriptor(
         &self,
         id: i32,
-    ) -> compositor_draw::initial_render_surface_list::SurfaceDescriptor {
+    ) -> SurfaceDescriptor {
         let surface = self.p.effect_tree().GetRenderSurface(id).unwrap();
         let effect = self.p.effect_tree().Node(id);
         let resource = effect.view_transition_element_resource_id;
-        compositor_draw::initial_render_surface_list::SurfaceDescriptor {
+        SurfaceDescriptor {
             effect_id: surface.EffectTreeIndex(),
             target_id: surface.render_targetForPropertyTrees(self.p).expect("source target surface"),
             view_transition_target_id: (effect.view_transition_target_id != kInvalidPropertyNodeId)
@@ -843,9 +843,9 @@ impl compositor_draw::initial_render_surface_list::InitialRenderSurfaceContext
     fn surface_identity(
         &self,
         id: i32,
-    ) -> compositor_draw::initial_render_surface_list::SurfaceIdentity {
+    ) -> SurfaceIdentity {
         let surface = self.p.effect_tree().GetRenderSurface(id).unwrap();
-        compositor_draw::initial_render_surface_list::SurfaceIdentity {
+        SurfaceIdentity {
             effect_id: surface.EffectTreeIndex(),
             is_list_member: surface.is_render_surface_list_member(),
         }
@@ -855,7 +855,7 @@ impl compositor_draw::initial_render_surface_list::InitialRenderSurfaceContext
         &mut self,
         id: i32,
         is_root: bool,
-        descriptor: compositor_draw::initial_render_surface_list::SurfaceDescriptor,
+        descriptor: SurfaceDescriptor,
     ) {
         let surface = self
             .p
@@ -918,11 +918,11 @@ impl compositor_draw::initial_render_surface_list::InitialRenderSurfaceContext
         self.context.layer_count()
     }
 
-    fn layer_at(&self, index: usize) -> Self::Layer {
+    fn layer_at(&self, index: usize) -> i32 {
         self.context.layer_id_at(index)
     }
 
-    fn prepare_layer(&mut self, layer: Self::Layer) {
+    fn prepare_layer(&mut self, layer: i32) {
         self.context
             .layer(layer)
             .EnsureValidPropertyTreeIndices(self.p);
@@ -933,11 +933,11 @@ impl compositor_draw::initial_render_surface_list::InitialRenderSurfaceContext
 
     fn layer_eligibility(
         &self,
-        id: Self::Layer,
-    ) -> compositor_draw::initial_render_surface_list::LayerEligibility {
+        id: i32,
+    ) -> LayerEligibility {
         let layer = self.context.layer(id);
         let transform_id = layer.transform_tree_index();
-        compositor_draw::initial_render_surface_list::LayerEligibility {
+        LayerEligibility {
             is_root: self.context.IsRootLayer(id),
             skip_draw: LayerShouldBeSkippedForDrawPropertiesComputation(
                 self.context,
@@ -954,7 +954,7 @@ impl compositor_draw::initial_render_surface_list::InitialRenderSurfaceContext
         }
     }
 
-    fn set_layer_raster_even_if_not_drawn(&mut self, layer: Self::Layer, value: bool) {
+    fn set_layer_raster_even_if_not_drawn(&mut self, layer: i32, value: bool) {
         self.context
             .layer_mut(layer)
             .set_raster_even_if_not_drawn(value);
@@ -962,12 +962,12 @@ impl compositor_draw::initial_render_surface_list::InitialRenderSurfaceContext
 
     fn layer_draw_candidate(
         &self,
-        id: Self::Layer,
-    ) -> compositor_draw::initial_render_surface_list::LayerDrawCandidate<Self::Resource> {
+        id: i32,
+    ) -> LayerDrawCandidate<ViewTransitionElementResourceId> {
         let layer = self.context.layer(id);
         let effect_id = layer.effect_tree_index();
         let resource = layer.ViewTransitionResourceId();
-        compositor_draw::initial_render_surface_list::LayerDrawCandidate {
+        LayerDrawCandidate {
             target_id: layer.render_target(self.p).unwrap(),
             view_transition_resource: resource.IsValid().then_some(resource),
             needs_update: LayerNeedsUpdate(
@@ -980,17 +980,17 @@ impl compositor_draw::initial_render_surface_list::InitialRenderSurfaceContext
         }
     }
 
-    fn adjust_layer_for_pixel_alignment(&mut self, layer: Self::Layer) {
+    fn adjust_layer_for_pixel_alignment(&mut self, layer: i32) {
         AdjustLayerDrawPropertiesForPixelAlignmentOffset(self.context, layer, self.p);
     }
 
-    fn set_layer_contributes_to_drawn_surface(&mut self, layer: Self::Layer, value: bool) {
+    fn set_layer_contributes_to_drawn_surface(&mut self, layer: i32, value: bool) {
         self.context
             .layer_mut(layer)
             .set_contributes_to_drawn_render_surface(value);
     }
 
-    fn accumulate_layer_into_surface(&mut self, surface_id: i32, layer: Self::Layer) {
+    fn accumulate_layer_into_surface(&mut self, surface_id: i32, layer: i32) {
         self.context
             .AccumulateContentRectFromContributingLayer(self.p, surface_id, layer);
     }
@@ -1003,11 +1003,11 @@ impl compositor_draw::initial_render_surface_list::InitialRenderSurfaceContext
             .increment_num_contributors();
     }
 
-    fn resource_matches_capture_token(&self, resource: Self::Resource) -> bool {
+    fn resource_matches_capture_token(&self, resource: ViewTransitionElementResourceId) -> bool {
         self.context.MatchesCaptureViewTransitionToken(resource)
     }
 
-    fn clear_originating_surface_content_rect(&mut self, layer: Self::Layer) {
+    fn clear_originating_surface_content_rect(&mut self, layer: i32) {
         self.context
             .layer_mut(layer)
             .AsViewTransitionContentLayer()
@@ -1018,9 +1018,9 @@ impl compositor_draw::initial_render_surface_list::InitialRenderSurfaceContext
     fn capture_surface_descriptor(
         &self,
         id: i32,
-    ) -> compositor_draw::initial_render_surface_list::CaptureSurfaceDescriptor {
+    ) -> CaptureSurfaceDescriptor {
         let surface = self.p.effect_tree().GetRenderSurface(id).unwrap();
-        compositor_draw::initial_render_surface_list::CaptureSurfaceDescriptor {
+        CaptureSurfaceDescriptor {
             target_id: surface.render_targetForPropertyTrees(self.p).expect("source target surface"),
             has_valid_resource: self
                 .p
@@ -1035,9 +1035,9 @@ impl compositor_draw::initial_render_surface_list::InitialRenderSurfaceContext
     fn capture_chain_surface(
         &self,
         id: i32,
-    ) -> compositor_draw::initial_render_surface_list::CaptureChainSurface {
+    ) -> CaptureChainSurface {
         let surface = self.p.effect_tree().GetRenderSurface(id).unwrap();
-        compositor_draw::initial_render_surface_list::CaptureChainSurface {
+        CaptureChainSurface {
             effect_id: surface.EffectTreeIndex(),
             target_id: surface.render_targetForPropertyTrees(self.p).expect("source target surface"),
             has_capture_contributions: surface.has_view_transition_capture_contributions(),
@@ -1061,126 +1061,13 @@ fn ComputeInitialRenderSurfaceList(
     content_layers: &mut BTreeMap<ViewTransitionElementResourceId, i32>,
 ) {
     let mut adapter = InitialRenderSurfaceAdapter { context, p };
-    let result =
-        compositor_draw::initial_render_surface_list::ComputeInitialRenderSurfaceList(&mut adapter);
+    let result = initial_render_surface_list::ComputeInitialRenderSurfaceList(&mut adapter);
     list.extend_from_slice(&result.surface_list);
     content_layers.extend(result.content_layers);
 }
-struct SurfaceContentRectAdapter<'a, 'c> {
-    context: &'a mut DrawContext<'c>,
-    p: &'a mut DrawPropertyTrees,
-    max_texture_size: i32,
-    content_layers: &'a BTreeMap<ViewTransitionElementResourceId, i32>,
-    content_rects: &'a mut Vec<(ViewTransitionElementResourceId, RectF)>,
-}
-
-impl compositor_draw::render_surface_content::RenderSurfaceContentContext
-    for SurfaceContentRectAdapter<'_, '_>
-{
-    type Resource = ViewTransitionElementResourceId;
-    type ContentRect = Rect;
-
-    fn is_root_surface(&self, id: i32) -> bool {
-        self.p
-            .effect_tree()
-            .GetRenderSurface(id)
-            .unwrap()
-            .EffectTreeIndex()
-            == kContentsRootPropertyNodeId
-    }
-
-    fn set_root_content_rect_to_viewport(&mut self, id: i32) {
-        let viewport_clip = self.p.clip_tree().ViewportClip();
-        self.p
-            .effect_tree_mutable()
-            .GetRenderSurfaceMutable(id)
-            .unwrap()
-            .SetContentRectToViewportForClip(viewport_clip);
-    }
-
-    fn calculate_surface_content_rect(&mut self, id: i32) {
-        self.context.CalculateContentRectFromAccumulatedContentRect(
-            self.p,
-            id,
-            self.max_texture_size,
-        );
-    }
-
-    fn render_target(&self, id: i32) -> i32 {
-        self.p
-            .effect_tree()
-            .GetRenderSurface(id)
-            .unwrap()
-            .render_targetForPropertyTrees(self.p).expect("source target surface")
-    }
-
-    fn target_is_surface_list_member(&self, target_id: i32) -> bool {
-        self.p
-            .effect_tree()
-            .GetRenderSurface(target_id)
-            .unwrap()
-            .is_render_surface_list_member()
-    }
-
-    fn accumulate_surface_into_target(&mut self, target_id: i32, contributor_id: i32) {
-        self.context
-            .AccumulateContentRectFromContributingRenderSurface(self.p, target_id, contributor_id);
-    }
-
-    fn increment_target_contributors(&mut self, target_id: i32) {
-        self.p
-            .effect_tree_mutable()
-            .GetRenderSurfaceMutable(target_id)
-            .unwrap()
-            .increment_num_contributors();
-    }
-
-    fn view_transition_resource(&self, id: i32) -> Option<Self::Resource> {
-        let resource = self
-            .p
-            .effect_tree()
-            .Node(id)
-            .view_transition_element_resource_id;
-        resource.IsValid().then_some(resource)
-    }
-
-    fn view_transition_content_rect(&self, id: i32, resource: Self::Resource) -> Self::ContentRect {
-        let surface = self.p.effect_tree().GetRenderSurface(id).unwrap();
-        let output = if self.context.MatchesCaptureViewTransitionToken(resource) {
-            surface.view_transition_capture_content_rect()
-        } else {
-            surface.content_rect()
-        };
-        surface
-            .SurfaceScaleForPropertyTrees(self.p)
-            .InverseOrIdentity()
-            .MapRectInt(output)
-    }
-
-    fn record_view_transition_content_rect(
-        &mut self,
-        resource: Self::Resource,
-        rect: Self::ContentRect,
-    ) {
-        self.content_rects.push((resource, RectF::from(rect)));
-    }
-
-    fn update_originating_content_layer(
-        &mut self,
-        resource: Self::Resource,
-        rect: Self::ContentRect,
-    ) {
-        if let Some(&layer) = self.content_layers.get(&resource) {
-            self.context
-                .layer_mut(layer)
-                .AsViewTransitionContentLayer()
-                .expect("source valid resource requires VT content subtype")
-                .SetOriginatingSurfaceContentRect(rect);
-        }
-    }
-}
-
-// Source: cc/trees/draw_property_utils.cc:1264-1327.
+// Source: cc/trees/draw_property_utils.cc:1264-1327. Propagates accumulated
+// content bottom-up, in the reverse surface-list order target content bounds
+// require.
 fn ComputeSurfaceContentRects(
     context: &mut DrawContext<'_>,
     p: &mut DrawPropertyTrees,
@@ -1189,14 +1076,75 @@ fn ComputeSurfaceContentRects(
     content_layers: &BTreeMap<ViewTransitionElementResourceId, i32>,
     content_rects: &mut Vec<(ViewTransitionElementResourceId, RectF)>,
 ) {
-    let mut adapter = SurfaceContentRectAdapter {
-        context,
-        p,
-        max_texture_size,
-        content_layers,
-        content_rects,
-    };
-    compositor_draw::render_surface_content::ComputeSurfaceContentRects(&mut adapter, list);
+    let mut trace = browser_tracing::span(
+        "compositor.draw",
+        "Compositor.Draw.ComputeSurfaceContentRects",
+    );
+    let mut root_surfaces = 0usize;
+    let mut contributing_surfaces = 0usize;
+    let mut view_transition_surfaces = 0usize;
+    for &id in list.iter().rev() {
+        if p.effect_tree().GetRenderSurface(id).unwrap().EffectTreeIndex()
+            == kContentsRootPropertyNodeId
+        {
+            root_surfaces += 1;
+            let viewport_clip = p.clip_tree().ViewportClip();
+            p.effect_tree_mutable()
+                .GetRenderSurfaceMutable(id)
+                .unwrap()
+                .SetContentRectToViewportForClip(viewport_clip);
+            continue;
+        }
+
+        contributing_surfaces += 1;
+        context.CalculateContentRectFromAccumulatedContentRect(p, id, max_texture_size);
+        let target_id = p
+            .effect_tree()
+            .GetRenderSurface(id)
+            .unwrap()
+            .render_targetForPropertyTrees(p)
+            .expect("source target surface");
+        debug_assert!(p
+            .effect_tree()
+            .GetRenderSurface(target_id)
+            .unwrap()
+            .is_render_surface_list_member());
+        context.AccumulateContentRectFromContributingRenderSurface(p, target_id, id);
+        p.effect_tree_mutable()
+            .GetRenderSurfaceMutable(target_id)
+            .unwrap()
+            .increment_num_contributors();
+
+        let resource = p.effect_tree().Node(id).view_transition_element_resource_id;
+        if !resource.IsValid() {
+            continue;
+        }
+        view_transition_surfaces += 1;
+        let rect = {
+            let surface = p.effect_tree().GetRenderSurface(id).unwrap();
+            let output = if context.MatchesCaptureViewTransitionToken(resource) {
+                surface.view_transition_capture_content_rect()
+            } else {
+                surface.content_rect()
+            };
+            surface
+                .SurfaceScaleForPropertyTrees(p)
+                .InverseOrIdentity()
+                .MapRectInt(output)
+        };
+        content_rects.push((resource, RectF::from(rect)));
+        if let Some(&layer) = content_layers.get(&resource) {
+            context
+                .layer_mut(layer)
+                .AsViewTransitionContentLayer()
+                .expect("source valid resource requires VT content subtype")
+                .SetOriginatingSurfaceContentRect(rect);
+        }
+    }
+    trace.set("surfaces", list.len() as f64);
+    trace.set("root_surfaces", root_surfaces as f64);
+    trace.set("contributing_surfaces", contributing_surfaces as f64);
+    trace.set("view_transition_surfaces", view_transition_surfaces as f64);
 }
 // Source: cc/trees/draw_property_utils.cc:1329-1385.
 fn ComputeListOfNonEmptySurfaces(
@@ -1358,49 +1306,33 @@ const ALL_RENDER_SURFACE_REASONS: [RenderSurfaceReason; RenderSurfaceReason::kTe
     RenderSurfaceReason::k2DScaleTransformWithCompositedDescendants,
     RenderSurfaceReason::kUnboundedElement,
 ];
-// Source: cc/trees/draw_property_utils.cc:1449-1465.
-struct VisibleLayerDrawAdapter<'a, 'c> {
-    context: &'a mut DrawContext<'c>,
-    p: &'a mut DrawPropertyTrees,
-}
-
-impl compositor_draw::draw_property_walk::VisibleLayerDrawContext
-    for VisibleLayerDrawAdapter<'_, '_>
-{
-    type Layer = i32;
-
-    fn compute_draw_transforms(&mut self, layer: Self::Layer) {
-        ComputeLayerDrawTransforms(self.context, layer, self.p);
-    }
-
-    fn clear_render_surface_common_ancestor_clip(&mut self, layer: Self::Layer) {
-        ClearRenderSurfaceCommonAncestorClip(self.context, layer, self.p);
-    }
-
-    fn compute_draw_opacity(&mut self, layer: Self::Layer) {
-        ComputeLayerDrawOpacity(self.context, layer, self.p);
-    }
-
-    fn update_render_surface_common_ancestor_clip(&mut self, layer: Self::Layer) {
-        UpdateRenderSurfaceCommonAncestorClip(self.context, layer, self.p);
-    }
-
-    fn compute_clip_and_visible_rect(&mut self, layer: Self::Layer) {
-        ComputeLayerClipAndVisibleRect(self.context, layer, self.p);
-    }
-
-    fn compute_drawable_content_rect(&mut self, layer: Self::Layer) {
-        ComputeLayerDrawableContentRect(self.context, layer, self.p);
-    }
-}
-
+// Source: cc/trees/draw_property_utils.cc:1449-1465. Four ordered passes, as
+// inter-layer clip ancestry requires.
 fn ComputeDrawPropertiesOfVisibleLayers(
     context: &mut DrawContext<'_>,
     list: &[i32],
     p: &mut DrawPropertyTrees,
 ) {
-    let mut adapter = VisibleLayerDrawAdapter { context, p };
-    compositor_draw::draw_property_walk::ComputeDrawPropertiesOfVisibleLayers(&mut adapter, list);
+    let mut trace = browser_tracing::span(
+        "compositor.draw",
+        "Compositor.Draw.ComputeVisibleLayerProperties",
+    );
+    for &layer in list {
+        ComputeLayerDrawTransforms(context, layer, p);
+        ClearRenderSurfaceCommonAncestorClip(context, layer, p);
+    }
+    for &layer in list {
+        ComputeLayerDrawOpacity(context, layer, p);
+        UpdateRenderSurfaceCommonAncestorClip(context, layer, p);
+    }
+    for &layer in list {
+        ComputeLayerClipAndVisibleRect(context, layer, p);
+    }
+    for &layer in list {
+        ComputeLayerDrawableContentRect(context, layer, p);
+    }
+    trace.set("layers", list.len() as f64);
+    trace.set("pass_visits", list.len().saturating_mul(4) as f64);
 }
 // Source: cc/trees/draw_property_utils.cc:1469-1479.
 #[cfg(debug_assertions)]
@@ -1442,53 +1374,48 @@ pub fn IsLayerBackFaceVisibleForTesting(
 ) -> bool {
     IsLayerBackFaceVisible(context, layer, p, false)
 }
-// Source: cc/trees/draw_property_utils.h:54-55; cc/trees/draw_property_utils.cc:1535-1551.
-struct LayerUpdateListAdapter<'a, 'c> {
-    context: &'a DrawContext<'c>,
-    p: &'a DrawPropertyTrees,
-}
-
-impl compositor_draw::draw_property_walk::LayerUpdateListContext
-    for LayerUpdateListAdapter<'_, '_>
-{
-    type Layer = i32;
-
-    fn layer_count(&self) -> usize {
-        self.context.layer_count()
-    }
-
-    fn layer_at(&self, index: usize) -> Self::Layer {
-        self.context.layer_id_at(index)
-    }
-
-    fn ensure_valid_property_tree_indices(&self, layer: Self::Layer) {
-        self.context
-            .layer(layer)
-            .EnsureValidPropertyTreeIndices(self.p);
-    }
-
-    fn is_root_layer(&self, layer: Self::Layer, main_thread: bool) -> bool {
-        IsRootLayer(self.context, layer, main_thread)
-    }
-
-    fn should_skip_layer(&self, layer: Self::Layer, main_thread: bool) -> bool {
-        let layer = self.context.layer(layer);
-        if main_thread {
-            MainLayerShouldBeSkipped(layer, self.p)
-        } else {
-            LayerShouldBeSkippedForDrawPropertiesComputation(self.context, layer, self.p)
+// Source: cc/trees/draw_property_utils.h:54-55; cc/trees/draw_property_utils.cc:1535-1574.
+// The Layer (main) and LayerImpl overloads share one walk over the resident
+// layer list.
+fn FindLayersThatNeedUpdatesInternal(
+    context: &DrawContext<'_>,
+    p: &DrawPropertyTrees,
+    list: &mut Vec<i32>,
+    main_thread: bool,
+) {
+    let operation = if main_thread {
+        "Compositor.Draw.FindMainLayersThatNeedUpdates"
+    } else {
+        "Compositor.Draw.FindLayersThatNeedUpdates"
+    };
+    let mut trace = browser_tracing::span("compositor.draw", operation);
+    let candidates = context.layer_count();
+    let mut skipped = 0usize;
+    let start = list.len();
+    for index in 0..candidates {
+        let id = context.layer_id_at(index);
+        let layer = context.layer(id);
+        if !main_thread {
+            layer.EnsureValidPropertyTreeIndices(p);
+        }
+        if !IsRootLayer(context, id, main_thread)
+            && (if main_thread {
+                MainLayerShouldBeSkipped(layer, p)
+            } else {
+                LayerShouldBeSkippedForDrawPropertiesComputation(context, layer, p)
+            })
+        {
+            skipped += 1;
+            continue;
+        }
+        let drawn = p.effect_tree().Node(layer.effect_tree_index()).is_drawn;
+        if LayerNeedsUpdate(context, layer, drawn, p, main_thread) {
+            list.push(id);
         }
     }
-
-    fn layer_needs_update(&self, layer: Self::Layer, main_thread: bool) -> bool {
-        let layer = self.context.layer(layer);
-        let drawn = self
-            .p
-            .effect_tree()
-            .Node(layer.effect_tree_index())
-            .is_drawn;
-        LayerNeedsUpdate(self.context, layer, drawn, self.p, main_thread)
-    }
+    trace.set("candidates", candidates as f64);
+    trace.set("skipped", skipped as f64);
+    trace.set("updates", (list.len() - start) as f64);
 }
 
 pub fn FindMainLayersThatNeedUpdates(
@@ -1496,10 +1423,7 @@ pub fn FindMainLayersThatNeedUpdates(
     p: &DrawPropertyTrees,
     list: &mut Vec<i32>,
 ) {
-    let adapter = LayerUpdateListAdapter { context, p };
-    let (updates, _) =
-        compositor_draw::draw_property_walk::FindLayersThatNeedUpdates(&adapter, true);
-    list.extend(updates);
+    FindLayersThatNeedUpdatesInternal(context, p, list, true);
 }
 // Source: cc/trees/draw_property_utils.h:54-55; cc/trees/draw_property_utils.cc:1553-1574.
 pub fn FindLayersThatNeedUpdates(
@@ -1507,10 +1431,7 @@ pub fn FindLayersThatNeedUpdates(
     p: &DrawPropertyTrees,
     list: &mut Vec<i32>,
 ) {
-    let adapter = LayerUpdateListAdapter { context, p };
-    let (updates, _) =
-        compositor_draw::draw_property_walk::FindLayersThatNeedUpdates(&adapter, false);
-    list.extend(updates);
+    FindLayersThatNeedUpdatesInternal(context, p, list, false);
 }
 // Source: cc/trees/draw_property_utils.h:48-48; cc/trees/draw_property_utils.cc:1590-1605.
 struct PropertyTreeUpdateAdapter<'a, 'c> {
@@ -1604,125 +1525,67 @@ pub fn UpdatePageScaleFactor(
     tree.set_needs_update(true, &mut context);
 }
 // Source: cc/trees/draw_property_utils.h:77-80; cc/trees/draw_property_utils.cc:1748-1809.
-struct DrawPropertyPipelineAdapter<'a, 'c> {
-    context: &'a mut DrawContext<'c>,
-    p: &'a mut DrawPropertyTrees,
-    list: &'a mut Vec<i32>,
-}
-
-impl compositor_draw::draw_property_pipeline::DrawPropertyPipelineContext
-    for DrawPropertyPipelineAdapter<'_, '_>
-{
-    type Layer = i32;
-
-    fn input_layer_count(&self) -> usize {
-        self.context.layer_count()
-    }
-
-    fn transform_node_count(&self) -> usize {
-        self.p.transform_tree().size()
-    }
-
-    fn effect_node_count(&self) -> usize {
-        self.p.effect_tree().size()
-    }
-
-    fn clip_node_count(&self) -> usize {
-        self.p.clip_tree().size()
-    }
-
-    fn clear_render_surface_list(&mut self) {
-        self.list.clear();
-    }
-
-    fn update_page_scale(&mut self) {
-        UpdatePageScaleFactor(
-            self.p,
-            self.context.PageScaleTransformNodeId(),
-            self.context.current_page_scale_factor(),
-        );
-    }
-
-    fn update_viewport_clip(&mut self) {
-        self.p
-            .clip_tree_mutable()
-            .SetViewportClip(RectF::from(self.context.GetDeviceViewport()));
-    }
-
-    fn update_root_transform_and_scale(&mut self) {
-        let (tree, mut view) = self.p.transform_tree_with_context();
-        tree.SetRootScaleAndTransform(
-            self.context.device_scale_factor(),
-            &self.context.DrawTransform(),
-            &mut view,
-        );
-        tree.set_external_page_scale_factor(self.context.external_page_scale_factor());
-    }
-
-    fn update_property_trees_and_render_surfaces(&mut self) {
-        UpdatePropertyTreesAndRenderSurfaces(self.context, self.p);
-    }
-
-    fn find_visible_layers(&mut self) -> Vec<Self::Layer> {
-        self.context
-            .TraceScope("draw_property_utils::FindLayersThatNeedUpdates", None);
-        let mut visible = Vec::new();
-        FindLayersThatNeedUpdates(self.context, self.p, &mut visible);
-        visible
-    }
-
-    fn compute_visible_layer_properties(&mut self, visible: &[Self::Layer]) {
-        self.context.TraceScope(
-            "draw_property_utils::ComputeDrawPropertiesOfVisibleLayers",
-            Some(visible.len()),
-        );
-        ComputeDrawPropertiesOfVisibleLayers(self.context, visible, self.p);
-    }
-
-    fn calculate_render_surface_list(&mut self) {
-        self.context
-            .TraceScope("CalculateRenderSurfaceLayerList", None);
-        let max_texture_size = self.context.max_texture_size();
-        CalculateRenderSurfaceLayerList(self.context, self.p, self.list, max_texture_size);
-    }
-
-    fn validate_no_double_background_blur(&self) -> bool {
-        #[cfg(debug_assertions)]
-        if self.context.log_on_ui_double_background_blur() {
-            return LogDoubleBackgroundBlur(self.context, self.p, self.list);
-        }
-        true
-    }
-
-    fn record_render_surface_reasons(&self) {
-        RecordRenderSurfaceReasonsForTracing(self.context, self.p, self.list);
-    }
-
-    fn render_surface_count(&self) -> usize {
-        self.list.len()
-    }
-
-    fn root_render_surface_exists(&self) -> bool {
-        self.p
-            .effect_tree()
-            .GetRenderSurface(kContentsRootPropertyNodeId)
-            .is_some()
-    }
-}
-
 pub fn CalculateDrawProperties(
     context: &mut DrawContext<'_>,
     p: &mut DrawPropertyTrees,
     list: &mut Vec<i32>,
     output_updates: Option<&mut Vec<i32>>,
 ) {
-    let mut adapter = DrawPropertyPipelineAdapter {
-        context,
+    let mut trace = browser_tracing::span("compositor.draw", "Compositor.Draw.CalculateProperties");
+    let input_layers = context.layer_count();
+    let transform_nodes = p.transform_tree().size();
+    let effect_nodes = p.effect_tree().size();
+    let clip_nodes = p.clip_tree().size();
+
+    list.clear();
+    UpdatePageScaleFactor(
         p,
-        list,
-    };
-    let (visible, _) =
-        compositor_draw::draw_property_pipeline::CalculateDrawProperties(&mut adapter);
+        context.PageScaleTransformNodeId(),
+        context.current_page_scale_factor(),
+    );
+    p.clip_tree_mutable()
+        .SetViewportClip(RectF::from(context.GetDeviceViewport()));
+    {
+        let (tree, mut view) = p.transform_tree_with_context();
+        tree.SetRootScaleAndTransform(
+            context.device_scale_factor(),
+            &context.DrawTransform(),
+            &mut view,
+        );
+        tree.set_external_page_scale_factor(context.external_page_scale_factor());
+    }
+    UpdatePropertyTreesAndRenderSurfaces(context, p);
+
+    context.TraceScope("draw_property_utils::FindLayersThatNeedUpdates", None);
+    let mut visible = Vec::new();
+    FindLayersThatNeedUpdates(context, p, &mut visible);
+
+    context.TraceScope(
+        "draw_property_utils::ComputeDrawPropertiesOfVisibleLayers",
+        Some(visible.len()),
+    );
+    ComputeDrawPropertiesOfVisibleLayers(context, &visible, p);
+
+    context.TraceScope("CalculateRenderSurfaceLayerList", None);
+    let max_texture_size = context.max_texture_size();
+    CalculateRenderSurfaceLayerList(context, p, list, max_texture_size);
+
+    #[cfg(debug_assertions)]
+    if context.log_on_ui_double_background_blur() {
+        debug_assert!(LogDoubleBackgroundBlur(context, p, list));
+    }
+    RecordRenderSurfaceReasonsForTracing(context, p, list);
+
+    debug_assert!(p
+        .effect_tree()
+        .GetRenderSurface(kContentsRootPropertyNodeId)
+        .is_some());
+    trace.set("input_layers", input_layers as f64);
+    trace.set("visible_layers", visible.len() as f64);
+    trace.set("render_surfaces", list.len() as f64);
+    trace.set("transform_nodes", transform_nodes as f64);
+    trace.set("effect_nodes", effect_nodes as f64);
+    trace.set("clip_nodes", clip_nodes as f64);
     if let Some(output) = output_updates {
         *output = visible;
     }
