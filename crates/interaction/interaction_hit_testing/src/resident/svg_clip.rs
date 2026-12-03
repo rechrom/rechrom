@@ -182,7 +182,7 @@ impl ClipPathContent<HitTestLocation> for ResidentClipGeometry<'_> {
     }
     fn NodeAtPointForSvgClipContent(&self, location: &HitTestLocation) -> bool {
         let request: HitTestResultRequest<'_, ()> =
-            HitTestRequest::new(HitTestResultRequest::<()>::kSVGClipContent, None, None);
+            HitTestRequest::new(HitTestResultRequest::<()>::kSVGClipContent, None);
         let mut result = HitTestResult::new(&request, location);
         self.services
             .RecordNativeHitTestResult(svg_dispatch::NodeAtPoint(

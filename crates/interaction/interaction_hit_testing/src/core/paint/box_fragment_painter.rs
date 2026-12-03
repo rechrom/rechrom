@@ -16,7 +16,7 @@ use foundation::{
 
 use crate::core::layout::hit_test_location::HitTestLocation;
 use crate::core::layout::hit_test_phase::HitTestPhase;
-use crate::core::layout::hit_test_request::{HitTestStopNode, ListBasedHitTestBehavior};
+use crate::core::layout::hit_test_request::ListBasedHitTestBehavior;
 use crate::core::layout::hit_test_result::{
     HitTestBoxFragment, HitTestResult, HitTestResultRequest, HitTestNode,
 };
@@ -114,7 +114,6 @@ pub trait FragmentGeometryQueries<L: ?Sized> {
         location: &HitTestLocation,
         offset: PhysicalOffset,
     ) -> bool;
-    fn MatchesStopNode(&self, stop: &dyn HitTestStopNode<L>) -> bool;
     fn ChildPaintBlockedByDisplayLock(&self) -> bool;
     fn AtomicInlineItemHiddenForPaint(&self) -> bool;
     fn IsLayoutView(&self) -> bool;
@@ -626,12 +625,8 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
         }
         let style = fragment.Style();
         let size = fragment.Size();
-        let mut skip_children = hit
-            .result
-            .GetHitTestRequest()
-            .GetStopNode()
-            .is_some_and(|stop| geometry.MatchesStopNode(stop))
-            || geometry.ChildPaintBlockedByDisplayLock();
+        // The request never has a stop node (hit_test_request.rs).
+        let mut skip_children = geometry.ChildPaintBlockedByDisplayLock();
         if !skip_children && flags.clip_overflow {
             if !flags.self_painting_layer {
                 let mut clip = geometry.OverflowClipRect();

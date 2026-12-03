@@ -34,7 +34,7 @@ pub fn NodeAtPointForSvgClipContent<L: ?Sized>(
         return false;
     }
     let request: HitTestResultRequest<'_, L> =
-        HitTestRequest::new(HitTestResultRequest::<L>::kSVGClipContent, None, None);
+        HitTestRequest::new(HitTestResultRequest::<L>::kSVGClipContent, None);
     let mut result = HitTestResult::<L>::new(&request, local);
     for fragment in text.PhysicalFragments() {
         if BoxFragmentPainter::new(fragment).NodeAtPoint(

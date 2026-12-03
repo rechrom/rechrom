@@ -696,7 +696,6 @@ fn HitTestPreparedResident(
     let request = HitTestResultRequest::<()>::new(
         RequestType::kReadOnly as u32 | RequestType::kAllowChildFrameContent as u32 | extra_flags,
         None,
-        None,
     );
     let mut result = HitTestResult::new(&request, &location);
     let area = PhysicalRect::new(PhysicalOffset::default(), query.fragments.Cursor().Size());

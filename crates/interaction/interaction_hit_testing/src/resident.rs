@@ -19,7 +19,6 @@ use crate::{
         layout::{
             hit_test_location::HitTestLocation,
             hit_test_phase::HitTestPhase,
-            hit_test_request::HitTestStopNode,
             hit_test_result::{HitTestBoxFragment, HitTestResult, HitTestNode},
         },
         paint::box_fragment_painter::*,
@@ -530,9 +529,6 @@ impl<L: ?Sized> FragmentGeometryQueries<L> for ResidentFragment<'_, L> {
         self.services
             .MayIntersect(self.cursor, result, location, offset)
     }
-    fn MatchesStopNode(&self, stop: &dyn HitTestStopNode<L>) -> bool {
-        stop.Identity() == self.Object() as *const _ as usize
-    }
     fn ChildPaintBlockedByDisplayLock(&self) -> bool {
         self.Object().ChildPaintBlockedByDisplayLock()
     }
@@ -958,16 +954,6 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
             object = unsafe { current.Parent().as_ref() };
         }
         None
-    }
-    fn IsDescendantOfLayout(&self, identity: usize) -> bool {
-        let mut object = unsafe { self.Object().Parent().as_ref() };
-        while let Some(current) = object {
-            if current as *const _ as usize == identity {
-                return true;
-            }
-            object = unsafe { current.Parent().as_ref() };
-        }
-        false
     }
     fn FirstFragment(&self) -> Rc<dyn LayerFragmentData + '_> {
         Rc::new(self.resident)

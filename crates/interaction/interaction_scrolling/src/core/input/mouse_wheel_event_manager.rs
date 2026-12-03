@@ -223,7 +223,7 @@ impl<M: ?Sized> MouseWheelEventManager<M> {
         let floored = gfx::Point::new(root.x().floor() as i32, root.y().floor() as i32);
         let point = target_query.ConvertFromRootFrame(floored);
         let request =
-            HitTestRequest::<(), ()>::new(HitTestRequest::<(), ()>::kReadOnly, None, None);
+            HitTestRequest::<(), ()>::new(HitTestRequest::<(), ()>::kReadOnly, None);
         let location = HitTestLocation::FromPhysicalOffset(point);
         let result = target_query.HitTest(&location, &request);
         let mut node = result.inner_node;

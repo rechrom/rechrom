@@ -59,8 +59,7 @@ use crate::core::layout::hit_test_result::{HitTestNode, HitTestResult};
 use crate::platform::geometry::path::PathHitTest;
 
 // Source: paint_layer.cc:1039-1092,1326-1328,1576-1659,1940-1941
-// These are the small request values consumed by layer traversal. Stop-owner
-// tokens are the data addresses of the same resident owners used by Request.
+// These are the small request values consumed by layer traversal.
 #[derive(Clone, Copy)]
 pub struct LayerRequest {
     pub active: bool,
@@ -70,7 +69,6 @@ pub struct LayerRequest {
     pub ignore_zero_opacity: bool,
     pub visual_overflow: bool,
     pub list_based: bool,
-    pub stop_node: Option<usize>,
 }
 
 // A projection of the existing HitTestResult owner, not a second result model.
@@ -80,7 +78,6 @@ pub struct LayerRequest {
 // and needs a build to verify.
 pub trait LayerHitTestResult: Sized {
     fn Request(&self) -> LayerRequest;
-    fn StopLayer(&self) -> Option<usize>;
     fn Fresh(&self, location: &HitTestLocation) -> Self;
     fn Assign(&mut self, other: &Self);
     fn Append(&mut self, other: &Self);
@@ -106,15 +103,7 @@ impl<L: ?Sized> LayerHitTestResult for HitTestResult<'_, L> {
                 != 0,
             visual_overflow: request.IsHitTestVisualOverflow(),
             list_based: request.ListBased(),
-            stop_node: request
-                .GetStopNode()
-                .map(|node| node as *const _ as *const () as usize),
         }
-    }
-    fn StopLayer(&self) -> Option<usize> {
-        self.GetHitTestRequest()
-            .GetStopLayer()
-            .map(|layer| layer as *const L as *const () as usize)
     }
     fn Fresh(&self, location: &HitTestLocation) -> Self {
         Self::new(self.GetHitTestRequest(), location)
@@ -324,7 +313,6 @@ pub trait PaintLayerHitTest<R: LayerHitTestResult> {
     fn Features(&self) -> LayerHitTestFeatures;
     fn Parent(&self) -> Option<Box<dyn PaintLayerHitTest<R> + '_>>;
     fn NearestAncestorElementLayoutIdentity(&self) -> Option<usize>;
-    fn IsDescendantOfLayout(&self, identity: usize) -> bool;
     fn FirstFragment(&self) -> Rc<dyn LayerFragmentData + '_>;
     fn FragmentData(&self) -> Box<dyn Iterator<Item = Rc<dyn LayerFragmentData + '_>> + '_>;
     fn PhysicalFragment(&self, index: usize) -> Option<Rc<dyn LayerPhysicalFragment<R> + '_>>;
@@ -699,15 +687,9 @@ pub fn IsHitCandidateForDepthOrder(
     true
 }
 
-// Source: paint_layer.cc:1269-1275
-pub fn IsHitCandidateForStopNode<R: LayerHitTestResult>(
-    candidate: &dyn PaintLayerHitTest<R>,
-    stop_node: Option<usize>,
-) -> bool {
-    stop_node.is_none_or(|stop| {
-        candidate.LayoutFacts().layout_identity == stop || !candidate.IsDescendantOfLayout(stop)
-    })
-}
+// Source: paint_layer.cc:1269-1275 (IsHitCandidateForStopNode) is always true
+// here: the request never has a stop node (hit_test_request.rs), so its calls
+// in HitTestLayer and HitTestChildren are absent.
 
 // Source: paint_layer.h:590-597; paint_layer.cc:1277-1661
 pub fn HitTestLayer<'l, R: LayerHitTestResult>(
@@ -957,7 +939,7 @@ pub fn HitTestLayer<'l, R: LayerHitTestResult>(
                 local_state
             },
             temporary.Request().visual_overflow,
-        ) && IsHitCandidateForStopNode(layer, request.stop_node)
+        )
         {
             if request.list_based {
                 result.Append(&temporary);
@@ -970,7 +952,6 @@ pub fn HitTestLayer<'l, R: LayerHitTestResult>(
             candidate = Some(HitCandidate(layer, request.visual_overflow));
         } else if inside_clip
             && request.list_based
-            && IsHitCandidateForStopNode(layer, request.stop_node)
         {
             result.Append(&temporary);
         }
@@ -1017,7 +998,7 @@ pub fn HitTestLayer<'l, R: LayerHitTestResult>(
                 local_state
             },
             temporary.Request().visual_overflow,
-        ) && IsHitCandidateForStopNode(layer, request.stop_node)
+        )
         {
             if request.list_based {
                 result.Append(&temporary);
@@ -1026,7 +1007,7 @@ pub fn HitTestLayer<'l, R: LayerHitTestResult>(
             }
             return Some(HitCandidate(layer, request.visual_overflow));
         }
-        if inside_clip && request.list_based && IsHitCandidateForStopNode(layer, request.stop_node)
+        if inside_clip && request.list_based
         {
             result.Append(&temporary);
         }
@@ -1356,7 +1337,6 @@ pub fn HitTestChildren<'l, R: LayerHitTestResult>(
         return None;
     }
     let request = result.Request();
-    let stop_layer = result.StopLayer();
     let mut result_layer = None;
     let iterator = if facts.canvas {
         layer.CanvasReversePaintOrder()
@@ -1374,11 +1354,8 @@ pub fn HitTestChildren<'l, R: LayerHitTestResult>(
         if scoped_transition != transition_pseudo_pass {
             return false;
         }
-        if stop_layer == Some(layer.Identity())
-            && !IsHitCandidateForStopNode(child, request.stop_node)
-        {
-            return false;
-        }
+        // Source cc:1972-1975's stop-layer skip is absent: the request never
+        // has a stop node (hit_test_request.rs).
         let mut temporary = result.Fresh(recursion.original_location);
         let hit = HitTestLayer(
             child,

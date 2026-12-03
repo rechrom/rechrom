@@ -289,7 +289,6 @@ impl<L: ?Sized> Default for HitTestResult<'_, L> {
                 HitTestRequest::<L, dom::Node>::kReadOnly
                     | HitTestRequest::<L, dom::Node>::kActive,
                 None,
-                None,
             ),
             cacheable_: true,
             document_: None,
@@ -376,7 +375,6 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
     pub fn CacheValues(&mut self, other: &HitTestResult<'_, L>) {
         self.hit_test_request_ = HitTestRequest::new(
             other.hit_test_request_.GetType() & !HitTestRequest::<L, dom::Node>::kAvoidCache,
-            None,
             None,
         );
     }

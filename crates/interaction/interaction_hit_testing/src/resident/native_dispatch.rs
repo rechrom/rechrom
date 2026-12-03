@@ -12,7 +12,6 @@ use crate::{
         layout::{
             hit_test_location::HitTestLocation,
             hit_test_phase::HitTestPhase,
-            hit_test_request::HitTestStopNode,
             hit_test_result::{HitTestResult, HitTestResultRequest, HitTestNode},
             layout_embedded_content_hit_test::{ChildFrameView, EmbeddedContentHitTestSource},
             layout_inline::{
@@ -403,12 +402,6 @@ impl<'r> EmbeddedContentHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
                 .expect("embedded content retains its original node owner"),
         )
     }
-    fn MatchesStopNode(&self, result: &HitTestResult<'r, ()>) -> bool {
-        result
-            .GetHitTestRequest()
-            .GetStopNode()
-            .is_some_and(|stop| stop.Identity() == self.source.Identity())
-    }
     fn PointOverResizer(
         &self,
         touch: bool,
@@ -486,9 +479,6 @@ impl<'r> ReplacedHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
     }
     fn HasBorderRadius(&self) -> bool {
         self.source.Style().HasBorderRadius()
-    }
-    fn MatchesStopNode(&self, stop: &dyn HitTestStopNode<()>) -> bool {
-        stop.Identity() == self.source.Identity()
     }
     fn ChildPaintBlockedByDisplayLock(&self) -> bool {
         self.source.ChildPaintBlockedByDisplayLock()

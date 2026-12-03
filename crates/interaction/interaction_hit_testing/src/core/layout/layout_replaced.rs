@@ -8,7 +8,7 @@ use super::{
 use foundation::PhysicalOffset;
 
 use super::{
-    hit_test_request::{HitTestStopNode, ListBasedHitTestBehavior},
+    hit_test_request::ListBasedHitTestBehavior,
     hit_test_result::HitTestNode,
 };
 use crate::platform::geometry::{contoured_rect::ContouredRectHitTest, path::PathHitTest};
@@ -23,7 +23,6 @@ pub trait ReplacedHitTestSource<'r> {
     fn HasSelfPaintingLayer(&self) -> bool;
     fn HasBorderShape(&self) -> bool;
     fn HasBorderRadius(&self) -> bool;
-    fn MatchesStopNode(&self, stop: &dyn HitTestStopNode<()>) -> bool;
     fn ChildPaintBlockedByDisplayLock(&self) -> bool;
     fn ShouldClipOverflowAlongEitherAxis(&self) -> bool;
     fn OverflowClipRect(&self) -> PhysicalRect;
@@ -87,11 +86,8 @@ pub fn NodeAtPoint<'r>(
         source.ExpandBorderShapeRectForOverflowClipMargin(&mut border);
         border
     };
-    let mut skip = result
-        .GetHitTestRequest()
-        .GetStopNode()
-        .is_some_and(|stop| source.MatchesStopNode(stop))
-        || source.ChildPaintBlockedByDisplayLock();
+    // The request never has a stop node (hit_test_request.rs).
+    let mut skip = source.ChildPaintBlockedByDisplayLock();
     if !skip && source.ShouldClipOverflowAlongEitherAxis() {
         if !source.HasSelfPaintingLayer() {
             let mut clip = source.OverflowClipRect();

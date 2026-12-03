@@ -663,7 +663,7 @@ fn HasTitleAndNotSVGUseElement(result: &HitTestResult) -> bool {
 fn NewHitTestResult(hit_type: u32, location: &HitTestLocation) -> HitTestResult {
     HitTestResult::new(
         &interaction_hit_testing::core::layout::hit_test_result::HitTestResultRequest::new(
-            hit_type, None, None,
+            hit_type, None,
         ),
         location,
     )

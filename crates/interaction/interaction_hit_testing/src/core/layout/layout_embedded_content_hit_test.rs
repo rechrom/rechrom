@@ -55,7 +55,6 @@ pub trait LocalChildFrameHitTest {
 pub trait EmbeddedContentHitTestSource<'r> {
     fn Replaced(&self) -> &dyn ReplacedHitTestSource<'r>;
     fn ChildFrameView(&self) -> Result<ChildFrameView<'_>, NativeHitTestRequiredPort>;
-    fn MatchesStopNode(&self, result: &HitTestResult<'r, ()>) -> bool;
     fn PointOverResizer(
         &self,
         touch: bool,
@@ -99,8 +98,8 @@ pub fn NodeAtPoint<'r>(
     phase: HitTestPhase,
 ) -> NativeHitTestResult {
     let child = source.ChildFrameView();
-    let skip = source.MatchesStopNode(result)
-        || !result.GetHitTestRequest().AllowsChildFrameContent()
+    // Source cc:249-254; the request never has a stop node (hit_test_request.rs).
+    let skip = !result.GetHitTestRequest().AllowsChildFrameContent()
         || source.PointOverResizer(result.GetHitTestRequest().TouchEvent(), location, offset);
     if skip {
         return NodeAtPointOverEmbeddedContentView(source, result, location, offset, phase);
@@ -125,7 +124,6 @@ pub fn NodeAtPoint<'r>(
         let request = HitTestRequest::new(
             result.GetHitTestRequest().GetType()
                 | HitTestRequest::<(), dom::Node>::kChildFrameHitTest,
-            result.GetHitTestRequest().GetStopNode(),
             None,
         );
         let ChildFrameHitTestResult {
