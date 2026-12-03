@@ -8,35 +8,55 @@ use std::rc::Rc;
 
 // DOM owns style/input state. Chromium tree ownership and application of these
 // synchronous mutation events belong to the Page's LayoutEngine.
-impl DOM {
-    /// Finish the document-owned SVG resource lifecycle after computed style
-    /// resolution and before an assembly root chooses retained paint. This
-    /// conservative invalidation refreshes every consumer on a resource change.
-    pub fn UpdateSVGResources(&mut self) -> bool {
-        if self.GetDocument().SVGResources().is_some() {
-            return false;
-        }
-        let snapshot = super::svg_clip_path_graph::build_persistent(self.GetDocument());
-        let filters = super::svg_filter_graph::build_persistent(self.GetDocument());
-        let changed = self.GetDocumentMut().PublishSVGResources(snapshot, filters);
-        if changed {
-            self.GetDocumentMut().RequireLayoutTree("UpdateSVGResources");
-            // Resource clients can lie outside the local changed-style batch.
-            // Refresh their bindings through the ordinary export lifecycle;
-            // an unrelated element's empty binding cannot certify them.
-            self.GetDocumentMut()
-                .StyleStateMut()
-                .paint_style_requires_export = true;
-            self.InvalidatePaint();
-        }
-        changed
-    }
+//
+// Kept: Document's LayoutTreeBuilder methods (core/dom/document.cc
+// UpdateStyleAndLayoutTree, DetachLayoutTree; Element::AttachLayoutTree).
+// Blink declares them on Document itself; here the Document arena lives in
+// `dom_node`, below Layout, so the methods that hand LayoutMutations to the
+// LayoutEngine are this extension trait on it, in the crate above Layout.
+// Callers bring it into scope with `use dom::DOMLayoutMutations`.
+pub trait DOMLayoutMutations {
+    fn DetachLayoutTree(&self, receive: impl FnMut(LayoutMutation<'_>));
+    fn EmitLayoutMutations(
+        &mut self,
+        interaction: &UserInteractionState,
+        receive: impl FnMut(LayoutMutation<'_>) -> bool,
+    );
+    fn EmitPaintStyle(&self, node_id: u64, receive: impl FnMut(LayoutMutation<'_>)) -> bool;
+    fn EmitGeometryInput(
+        &self,
+        node_id: u64,
+        interaction: &UserInteractionState,
+        receive: impl FnMut(LayoutMutation<'_>) -> bool,
+    ) -> bool;
+    fn EmitPaintInputs(
+        &self,
+        node_id: u64,
+        interaction: &UserInteractionState,
+        receive: impl FnMut(LayoutMutation<'_>) -> bool,
+    ) -> bool;
+    fn EmitScrollOffset(
+        &mut self,
+        node_id: u64,
+        offset: Offset,
+        scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType,
+        receive: impl FnMut(LayoutMutation<'_>) -> bool,
+    ) -> bool;
+    fn EmitEditing(&self, node_id: u64, receive: impl FnMut(LayoutMutation<'_>)) -> bool;
+    fn EmitEditingState(
+        &self,
+        state: Rc<LayoutEditingState>,
+        receive: impl FnMut(LayoutMutation<'_>),
+    );
+    fn EmitConstraints(&self, space: &ConstraintSpace, receive: impl FnMut(LayoutMutation<'_>));
+}
 
+impl DOMLayoutMutations for DOM {
     /// Document::Shutdown -> Document::DetachLayoutTree
     /// (core/dom/document.cc:3315-3428, DetachLayoutTree at 3428): Layout
     /// destroys the LayoutView and the whole resident tree now, before
     /// StyleEngine::DidDetach.
-    pub fn DetachLayoutTree(&self, mut receive: impl FnMut(LayoutMutation<'_>)) {
+    fn DetachLayoutTree(&self, mut receive: impl FnMut(LayoutMutation<'_>)) {
         receive(LayoutMutation::TreeUpdate(&mut |update| {
             update.DetachDocumentLayoutTree()
         }));
@@ -46,7 +66,7 @@ impl DOM {
     /// (core/dom/document.cc:2625-2672): element-local style inputs, then
     /// Element::RebuildLayoutTree per dirty root, else the whole-document
     /// AttachLayoutTree.
-    pub fn EmitLayoutMutations(
+    fn EmitLayoutMutations(
         &mut self,
         interaction: &UserInteractionState,
         mut receive: impl FnMut(LayoutMutation<'_>) -> bool,
@@ -258,7 +278,7 @@ impl DOM {
     /// Emit the resolved style for one element whose animation sample contains
     /// only non-geometric paint properties. LayoutEngine still validates the
     /// resident source object before accepting the targeted update.
-    pub fn EmitPaintStyle(
+    fn EmitPaintStyle(
         &self,
         node_id: u64,
         mut receive: impl FnMut(LayoutMutation<'_>),
@@ -304,122 +324,35 @@ impl DOM {
         true
     }
 
-    /// Deliver ordinary paint-only style and source theme state to resident
-    /// objects. Text uses its resolved flat-tree parent's style, exactly as
-    /// AppendChildren does during attachment. Generated/flattened sources keep
-    /// the ordinary export path until their separate source can be retained.
-    fn EmitPaintInputsWithTextChildren(
-        &self,
-        node_id: u64,
-        interaction: &UserInteractionState,
-        include_text_children: bool,
-        mut receive: impl FnMut(LayoutMutation<'_>) -> bool,
-    ) -> bool {
-        use crate::persistent_document::{DOMNamespace, DOMNodeType};
-        let document = self.GetDocument();
-        let Some(resources) = document.SVGResources() else {
-            return false;
-        };
-        let Some(index) = document.FindNodeById(node_id) else {
-            return false;
-        };
-        let Some(resolved) = document.ResolvedStyleFor(index) else {
-            return false;
-        };
-        if document.Node(index).Namespace() != DOMNamespace::kHTML
-            || resolved.display_contents
-            || !resolved.own_generates_box
-            || resolved.first_letter.is_some()
-            || resolved.marker.is_some()
-        {
-            return false;
-        }
-        let style = resolved.computed_style_owner.Get();
-        let Some(style) = (unsafe { style.as_ref() }) else {
-            return false;
-        };
-        let clip_resources = super::layout_object_tree_builder::svg_clip_resource_binding(
-            style,
-            resources,
-            document.SVGResourceScope(index),
-        );
-        let resolved_resources = document.ResolvedStyleResourcesFor(index);
-        let svg_filter_graphs = document.SVGFilterGraphs().unwrap();
-        let replaced_image_shader = None;
-        let style_resources = layout::values::StyleResourceBindings::FromParts(
-            svg_filter_graphs,
-            &clip_resources,
-            &resolved_resources.svg_mask_resource,
-            resolved_resources.svg_pattern_content_target,
-            &resolved_resources.svg_fill_server,
-            &resolved_resources.svg_stroke_server,
-            &resolved_resources.svg_markers,
-            &replaced_image_shader,
-        );
-        let element = super::persistent_tree_builder::ElementMetadata(
-            document,
-            index,
-            interaction,
-            style.ImageOrientation()
-                == foundation::RespectImageOrientationEnum::kRespectImageOrientation,
-        );
-        if !receive(LayoutMutation::PaintInput {
-            node_id,
-            style,
-            resources: &style_resources,
-            element: Some(element),
-        }) {
-            return false;
-        }
-        if !include_text_children {
-            return true;
-        }
-        for &child in super::persistent_tree_builder::AttachmentChildren(document, index).iter() {
-            let node = document.Node(child);
-            if node.Type() == DOMNodeType::kText
-                && !node.Data().is_empty()
-                && !receive(LayoutMutation::PaintInput {
-                    node_id: node.Id(),
-                    style,
-                    resources: &style_resources,
-                    element: None,
-                })
-            {
-                return false;
-            }
-        }
-        true
-    }
-
     /// Deliver an element's geometry metadata without projecting inherited
     /// style onto its text children. Blink's local geometry notifications
     /// (including scroll offset and replaced-resource facts) target the
     /// element's existing LayoutObject. A whitespace text child may
     /// legitimately have no LayoutObject and cannot reject that update.
-    pub fn EmitGeometryInput(
+    fn EmitGeometryInput(
         &self,
         node_id: u64,
         interaction: &UserInteractionState,
         receive: impl FnMut(LayoutMutation<'_>) -> bool,
     ) -> bool {
-        self.EmitPaintInputsWithTextChildren(node_id, interaction, false, receive)
+        EmitPaintInputsWithTextChildren(self, node_id, interaction, false, receive)
     }
 
     /// Deliver ordinary paint/style input and inherited text-child style to
     /// resident objects. Unlike a geometry-only notification, a parent style
     /// update must refresh the existing text LayoutObjects which inherit it.
-    pub fn EmitPaintInputs(
+    fn EmitPaintInputs(
         &self,
         node_id: u64,
         interaction: &UserInteractionState,
         receive: impl FnMut(LayoutMutation<'_>) -> bool,
     ) -> bool {
-        self.EmitPaintInputsWithTextChildren(node_id, interaction, true, receive)
+        EmitPaintInputsWithTextChildren(self, node_id, interaction, true, receive)
     }
 
     /// Return whether a live DOM node was found and a scroll mutation emitted.
     /// A receiver can separately inspect its source engine's application result.
-    pub fn EmitScrollOffset(
+    fn EmitScrollOffset(
         &mut self,
         node_id: u64,
         offset: Offset,
@@ -448,7 +381,7 @@ impl DOM {
         applied
     }
 
-    pub fn EmitEditing(&self, node_id: u64, mut receive: impl FnMut(LayoutMutation<'_>)) -> bool {
+    fn EmitEditing(&self, node_id: u64, mut receive: impl FnMut(LayoutMutation<'_>)) -> bool {
         if self.GetDocument().FindNodeById(node_id).is_none() {
             return false;
         }
@@ -456,7 +389,7 @@ impl DOM {
         true
     }
 
-    pub fn EmitEditingState(
+    fn EmitEditingState(
         &self,
         state: Rc<LayoutEditingState>,
         mut receive: impl FnMut(LayoutMutation<'_>),
@@ -464,7 +397,7 @@ impl DOM {
         receive(LayoutMutation::EditingState(state));
     }
 
-    pub fn EmitConstraints(
+    fn EmitConstraints(
         &self,
         space: &ConstraintSpace,
         mut receive: impl FnMut(LayoutMutation<'_>),
@@ -487,4 +420,91 @@ impl DOM {
         };
         receive(LayoutMutation::Constraints(&resolved));
     }
+}
+
+/// Deliver ordinary paint-only style and source theme state to resident
+/// objects. Text uses its resolved flat-tree parent's style, exactly as
+/// AppendChildren does during attachment. Generated/flattened sources keep
+/// the ordinary export path until their separate source can be retained.
+fn EmitPaintInputsWithTextChildren(
+    owner: &DOM,
+    node_id: u64,
+    interaction: &UserInteractionState,
+    include_text_children: bool,
+    mut receive: impl FnMut(LayoutMutation<'_>) -> bool,
+) -> bool {
+    use crate::persistent_document::{DOMNamespace, DOMNodeType};
+    let document = owner.GetDocument();
+    let Some(resources) = document.SVGResources() else {
+        return false;
+    };
+    let Some(index) = document.FindNodeById(node_id) else {
+        return false;
+    };
+    let Some(resolved) = document.ResolvedStyleFor(index) else {
+        return false;
+    };
+    if document.Node(index).Namespace() != DOMNamespace::kHTML
+        || resolved.display_contents
+        || !resolved.own_generates_box
+        || resolved.first_letter.is_some()
+        || resolved.marker.is_some()
+    {
+        return false;
+    }
+    let style = resolved.computed_style_owner.Get();
+    let Some(style) = (unsafe { style.as_ref() }) else {
+        return false;
+    };
+    let clip_resources = super::layout_object_tree_builder::svg_clip_resource_binding(
+        style,
+        resources,
+        document.SVGResourceScope(index),
+    );
+    let resolved_resources = document.ResolvedStyleResourcesFor(index);
+    let svg_filter_graphs = document.SVGFilterGraphs().unwrap();
+    let replaced_image_shader = None;
+    let style_resources = layout::values::StyleResourceBindings::FromParts(
+        svg_filter_graphs,
+        &clip_resources,
+        &resolved_resources.svg_mask_resource,
+        resolved_resources.svg_pattern_content_target,
+        &resolved_resources.svg_fill_server,
+        &resolved_resources.svg_stroke_server,
+        &resolved_resources.svg_markers,
+        &replaced_image_shader,
+    );
+    let element = super::persistent_tree_builder::ElementMetadata(
+        document,
+        index,
+        interaction,
+        style.ImageOrientation()
+            == foundation::RespectImageOrientationEnum::kRespectImageOrientation,
+    );
+    if !receive(LayoutMutation::PaintInput {
+        node_id,
+        style,
+        resources: &style_resources,
+        element: Some(element),
+    }) {
+        return false;
+    }
+    if !include_text_children {
+        return true;
+    }
+    for &child in super::persistent_tree_builder::AttachmentChildren(document, index).iter() {
+        let node = document.Node(child);
+        if node.Type() == DOMNodeType::kText
+            && !node.Data().is_empty()
+            && !receive(LayoutMutation::PaintInput {
+                node_id: node.Id(),
+                style,
+                resources: &style_resources,
+                element: None,
+            })
+        {
+            return false;
+        }
+    }
+    true
 }

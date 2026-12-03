@@ -1,101 +1,18 @@
+//! Blink `core/dom` above Layout: the node tree itself lives in `dom_node`
+//! (below Layout and Style) and is re-exported here unchanged, so every
+//! `dom::...` path names the same items. This crate adds what needs Layout:
+//! the `LayoutTreeBuilder` transaction (`layout_mapping`) and the image
+//! completions that write Layout's ConstraintSpace image catalog
+//! (`image_resource`). See AGENTS.md 1.3 "DOM".
+
 // Identifiers keep Chromium's C++ names (methods, enum constants) for source alignment.
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 // Test linkage to the real replaced-object provider used by browser layout.
 #[cfg(test)]
 extern crate layout as _;
-pub mod user_interaction_state;
-pub use user_interaction_state::{InteractionStateMutation, UserInteractionState};
-pub mod use_counter;
-pub use use_counter::WebFeature;
-pub mod attribute_lifecycle;
-pub mod content_security_policy;
-pub mod custom_elements;
-pub mod document_base_url;
-pub mod document_lifecycle;
-pub mod document_metadata;
-pub mod document_mutation;
-pub mod document_policy;
-pub mod dom_mutation;
-pub mod element_internals;
-pub mod error;
-pub mod event_path;
-pub mod lazy_load_frame_observer;
-pub use persistent_document::{DOMFormControlClass, DOMSelectCollection};
-pub mod tree_mutation;
-pub use event_path::{DOMEventPath, DOMEventPathEntry};
+
+pub use dom_node::*;
+
 pub mod image_resource;
-pub mod mutation_observers;
-pub mod native_execution_context_lifetime;
-pub mod node_references;
-pub mod node_iterator;
-pub use node_iterator::DOMNodeIteratorHandle;
-pub mod node_handle;
-pub use node_handle::{Element, Node};
-pub mod node_removal_observer;
-pub mod persistent_document;
-pub mod popup_state;
-pub mod range;
-pub use range::{DOMBoundaryPoint, DOMRangeError, DOMRangeHandle, DOMStaticRange};
-pub mod style_state;
-pub mod svg_path_parser;
-pub use persistent_document::{
-    DOMAutofillState, DOMInputType, DOMNamespace, DOMNodeType, PersistentDocument,
-    PersistentDocument as Document, DOM,
-};
-
-pub use ::image_resource::ImageResourceMetadata;
-
-/// Immutable current-frame metadata retained by HTMLVideoElement. Pixel
-/// storage remains in ConstraintSpace's PaintImage catalog.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct VideoFrameMetadata {
-    pub resource_id: ::image_resource::ImageId,
-    pub revision: u64,
-    pub width: u32,
-    pub height: u32,
-}
-
 pub mod layout_mapping;
-
-mod lifecycle;
-
-pub mod public_url_manager;
-
-pub mod network_permissions_policy;
-pub mod permissions_policy_features;
-
-pub mod frame_ad_evidence;
-
-pub mod document_parser_lifecycle;
-
-pub mod load_event_delay_count;
-
-pub mod navigation_tokens;
-
-pub mod find_buffer;
-
-pub mod render_blocking_resource_manager;
-
-pub mod render_blocking_elements;
-
-pub mod font_loading;
-
-pub mod opaque_range;
-pub use opaque_range::DOMOpaqueRangeHandle;
-
-pub mod range_geometry;
-
-pub mod font_preload;
-
-mod history_url;
-
-pub use persistent_document::content_frames;
-pub mod frame_lifecycle;
-pub mod frame_owner_loading;
-
-pub mod video_timing;
-
-pub mod form_controller;
-
-pub mod atomic_move;
-pub mod input_value;
+pub use layout_mapping::DOMLayoutMutations;

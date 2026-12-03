@@ -1084,7 +1084,7 @@ fn PatternPrimitivesWithShapes(
         }
         if let Some(shape) = shapes.map_or_else(
             || {
-                dom::layout_mapping::layout_object_tree_builder::SVGShapeDataForResourceNode(
+                dom::layout_mapping::SVGShapeDataForResourceNode(
                     element,
                 )
             },
@@ -1932,7 +1932,7 @@ pub(crate) fn ResolveMarkers(
     end_reference: Option<&str>,
     stroke_width: f64,
 ) -> Vec<SvgMarkerInstance> {
-    let Some(shape) = dom::layout_mapping::layout_object_tree_builder::SVGShapeDataForResourceNode(
+    let Some(shape) = dom::layout_mapping::SVGShapeDataForResourceNode(
         document.Node(node),
     ) else {
         return Vec::new();
