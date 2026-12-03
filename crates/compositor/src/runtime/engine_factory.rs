@@ -121,7 +121,7 @@ impl CheckerImageClient for CheckerDelivery {
 }
 
 /// The ProxyImpl construction values are shared cc values (proxy_main.cc:80-89).
-pub use layerize::commit::proxy::ProxyImplInit;
+pub use layerize_commit::proxy::ProxyImplInit;
 
 /// ProxyImpl construction on the impl thread (proxy_main.cc:80-89 ->
 /// proxy_impl.cc:65-137): LayerTreeHostImpl, Scheduler and their services.
@@ -129,7 +129,7 @@ pub(crate) fn CreateImpl(
     config: CompositorConfig,
     injected: CompositorServices,
     init: Box<ProxyImplInit>,
-    to_main: layerize::commit::proxy::ProxyTaskQueue<crate::engine::ImplToMainTask>,
+    to_main: layerize_commit::proxy::ProxyTaskQueue<crate::engine::ImplToMainTask>,
 ) -> Result<super::engine_assembly::EngineAssembly, CompositorError> {
     if config.thread {
         return Err(CompositorError::UnsupportedExecutionConfiguration {
@@ -407,7 +407,7 @@ impl FactoryOptions {
         });
         // The renderer widget's settings, shared with the main half.
         let settings =
-            layerize::commit::layer_tree_settings::GenerateLayerTreeSettings(config, picture.as_ref());
+            layerize_commit::layer_tree_settings::GenerateLayerTreeSettings(config, picture.as_ref());
         Self {
             settings,
             picture,
@@ -435,7 +435,7 @@ impl FactoryOptions {
             },
             render: RenderConfig {
                 size_oopif_effect_surfaces_at_external_scale:
-                    layerize::commit::property_tree_services::PropertyTreeFeatureValues::CpuDesktop()
+                    layerize_commit::property_tree_services::PropertyTreeFeatureValues::CpuDesktop()
                         .size_oopif_effect_surfaces_at_external_scale,
                 allow_undamaged_nonroot_render_pass_to_skip: true,
                 view_transitions_new_rounding_change: true,

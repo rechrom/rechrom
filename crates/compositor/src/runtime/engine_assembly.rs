@@ -23,7 +23,7 @@ use crate::{
     },
     performance::{CompositorPackage, Span},
 };
-use layerize::commit::proxy::ImplToMain;
+use layerize_commit::proxy::ImplToMain;
 use std::sync::Arc;
 
 // InputHandlerProxy owns the exact scroll begin while a source DOM ack or
@@ -160,7 +160,7 @@ impl EngineAssembly {
     pub(crate) fn ReadyToCommit(
         &mut self,
         commit_state: Box<crate::cc::trees::commit_state::CommitState<crate::MainFamily>>,
-        lease: layerize::commit::proxy::ProtectedCommitLease,
+        lease: layerize_commit::proxy::ProtectedCommitLease,
         main_thread_start_time: crate::adapter::time::TimeTicks,
         scroll_and_viewport_changes_synced: bool,
         commit_timeout: bool,
@@ -195,7 +195,7 @@ impl EngineAssembly {
     /// The remaining ProxyMain -> ProxyImpl tasks.
     pub(crate) fn RunMainThreadTask(
         &mut self,
-        task: layerize::commit::proxy::MainToImpl,
+        task: layerize_commit::proxy::MainToImpl,
     ) -> Result<CompositorOutput, CompositorError> {
         self.core.RunMainThreadTask(task, &mut self.scheduler);
         self.Poll()
@@ -1303,7 +1303,7 @@ impl EngineAssembly {
                 // ProxyImpl::NotifyTransitionRequestFinished posts to
                 // ProxyMain (proxy_impl.cc DidFinishViewTransition...).
                 self.core.proxy_impl.PostToMain(
-                    layerize::commit::proxy::ImplToMain::NotifyTransitionRequestFinished {
+                    layerize_commit::proxy::ImplToMain::NotifyTransitionRequestFinished {
                         sequence_id: sequence,
                         rects,
                     },

@@ -25,7 +25,7 @@ pub trait ClientHostCapabilities<B: HostImplTypes> {
     fn TracePendingTreeWaiting(
         &self,
         pending: LayerTreeId,
-        active_lsid: &<B as layerize::commit::CommitTypes>::LocalSurfaceId,
+        active_lsid: &<B as layerize_commit::CommitTypes>::LocalSurfaceId,
     );
     fn ClientInvalidateFrameSink(&mut self, sink: HostImplFrameSinkId, needs_redraw: bool);
     fn ClientHistogramBoolean(&self, name: &'static str, value: bool);
@@ -72,7 +72,7 @@ pub enum ClientSequence {
     MainThreadAnimation,
     SETMainThreadAnimation,
 }
-pub use layerize::commit::mutator_host::TrackedAnimationSequenceInfo;
+pub use layerize_commit::mutator_host::TrackedAnimationSequenceInfo;
 
 /// A benchmark call can borrow every actual resource it reads without lending
 /// the controller that is executing the callback. The source owner is never

@@ -4,38 +4,25 @@ version = "0.0.1"
 edition = "2021"
 publish = false
 
-# Main-thread compositor half (Blink PaintArtifactCompositor and the cc
-# LayerTreeHost side). It depends only on the cc shared roots, never on the
-# `compositor` facade or an impl package; the impl half depends on
-# `layerize::commit` only (guard: tests/layerize_boundary.rs).
+# Main-thread compositor half, the facade: LayerizeEngine and its doors,
+# mutation, queries and the ProxyMain host. Packages, one way:
+# layerize -> layerize_compositing (Blink) -> layerize_commit (cc commit
+# vocabulary and main layer tree). None names `compositor` or an impl
+# package; the impl half depends on `layerize_commit` only
+# (guard: tests/layerize_boundary.rs).
 [dependencies]
-# cc/paint values (commit::paint re-exports them).
-cc_paint = { path = "../compositor/cc_paint" }
+layerize_commit = { path = "layerize_commit" }
+layerize_compositing = { path = "layerize_compositing" }
 compositor_tree = { path = "../compositor/compositor_tree" }
-# cc shared values (cc/input, LayerTreeSettings fields, viz, gfx) named by
-# both sides.
 compositor_values = { path = "../compositor/compositor_values" }
-# components/viz/common values (CopyOutputRequest, surface metadata).
-viz_common = { path = "../viz/viz_common" }
-# cc/raster RasterSource (created by RecordingSource::CreateRasterSource).
-cc_raster = { path = "../compositor/cc_raster" }
 compositor_animation = { path = "../compositor/compositor_animation" }
 # The main AnimationHost mutations (ScrollAnimationMutation and its
-# completions) the main half applies (commit::main_mutator), and base time.
+# completions) and base time.
 scroll_animation = { path = "../compositor/scroll_animation" }
-skia = { path = "../skia" }
-# The PaintArtifact handoff (boundary 5): display items and chunks. Property
-# nodes, PaintRect, clip paths and cc/paint values come from paint_artifact.
+# The PaintArtifact handoff (boundary 5).
 paint = { path = "../paint" }
-# PaintModel's geometry-mapper matrix facets and Paint's Skia path compiler,
-# implemented by the shared Transform / SkRegion value backends.
 paint_artifact = { path = "../paint/paint_artifact" }
-paint_skia = { path = "../paint/paint_skia" }
-paint_input_types = { path = "../layout/paint_input_types" }
 foundation = { path = "../foundation" }
 # canvas::CanvasRecordReadLease, implemented by the canvas child raster input.
 canvas = { path = "../canvas" }
 browser_tracing = { path = "../tracing" }
-serde_json = "1"
-# Paint metric sampler seed of the Skia paint platform (runtime/paint/services.rs).
-getrandom = "0.4"

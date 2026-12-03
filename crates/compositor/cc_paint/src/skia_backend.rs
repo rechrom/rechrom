@@ -12,7 +12,7 @@ use paint_artifact::cc::paint::paint_flags::{Cap, Join};
 use paint_artifact::paint_clip_path::PaintPath;
 
 /// Path projection implemented by the external Skia path type (moved from
-/// layerize::commit::geometry, which re-exports it).
+/// layerize_commit::geometry, which re-exports it).
 pub trait Path {
     fn AsRRect(&self) -> Option<RRectF>;
     fn bounds(&self) -> RectF;

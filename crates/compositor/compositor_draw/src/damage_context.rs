@@ -15,7 +15,7 @@ pub trait DamageTransform: Transform + PropertyTreeTransform {
     fn ToFlattenedSkMatrix(&self) -> SkMatrix;
 }
 
-// Moved from layerize::commit::transform with the shared gfx::Transform.
+// Moved from layerize_commit::transform with the shared gfx::Transform.
 impl<R: compositor_values::transform::RoundedRectTransformBackend> DamageTransform
     for compositor_values::transform::Transform<R>
 {

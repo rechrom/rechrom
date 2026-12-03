@@ -614,7 +614,7 @@ where
     ) {
         RenderSurfaceImpl::AppendQuads(self, c, target, data, surface_context)
     }
-    fn draw_transform(&self) -> &<B as layerize::commit::CommitTypes>::Transform {
+    fn draw_transform(&self) -> &<B as layerize_commit::CommitTypes>::Transform {
         RenderSurfaceImpl::draw_transform(self)
     }
 }

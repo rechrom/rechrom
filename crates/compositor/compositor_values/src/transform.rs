@@ -4,7 +4,7 @@
 //! type in both halves, so it lives in the shared root with the impls of the
 //! shared gfx, property-tree and geometry-mapper facets. The impl packages
 //! implement their own facets (occlusion, damage, scrollbar) for it;
-//! `layerize::commit::transform` re-exports it.
+//! `layerize_commit::transform` re-exports it.
 use compositor_tree::geometry::{self, PointF, RRectF, RectF, Vector2dF};
 use std::marker::PhantomData;
 /// Native SkRRect value operations used by gfx::MaskFilterInfo. This capability

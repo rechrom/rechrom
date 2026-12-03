@@ -1,0 +1,35 @@
+[package]
+name = "layerize_commit"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# The boundary-6 commit vocabulary (CommitState, ThreadUnsafeCommitState,
+# proxy messages, cc property trees, AnimationHost, push-target traits, UI
+# resources) together with the main cc layer tree and LayerTreeHost that
+# CommitState and LayerTreeHostImpl::FinishCommit name. The compositor
+# depends on this package only. It names cc shared roots and value crates,
+# never Blink (`paint`, `layerize_compositing`) or the facade
+# (guard: ../tests/layerize_boundary.rs).
+[dependencies]
+# cc/paint values (`paint` re-exports them).
+cc_paint = { path = "../../compositor/cc_paint" }
+compositor_tree = { path = "../../compositor/compositor_tree" }
+# cc shared values (cc/input, LayerTreeSettings fields, viz, gfx) named by
+# both sides.
+compositor_values = { path = "../../compositor/compositor_values" }
+# components/viz/common values (CopyOutputRequest, surface metadata).
+viz_common = { path = "../../viz/viz_common" }
+# cc/raster RasterSource (created by RecordingSource::CreateRasterSource).
+cc_raster = { path = "../../compositor/cc_raster" }
+compositor_animation = { path = "../../compositor/compositor_animation" }
+scroll_animation = { path = "../../compositor/scroll_animation" }
+skia = { path = "../../skia" }
+# Blink platform/graphics/paint values: the ForeignLayer interface, the
+# ScrollbarDisplayItem values and cc paint value types.
+paint_artifact = { path = "../../paint/paint_artifact" }
+foundation = { path = "../../foundation" }
+browser_tracing = { path = "../../tracing" }
+serde_json = "1"
+# Paint metric sampler seed of the Skia paint platform (runtime/paint/services.rs).
+getrandom = "0.4"

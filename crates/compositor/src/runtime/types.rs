@@ -5,7 +5,7 @@ use super::{frame, geometry::Transform, metadata};
 use crate::adapter::frame_data::FrameDataTypes;
 use std::{marker::PhantomData, sync::Arc};
 
-pub use layerize::commit::skia_value_backend::MainSkiaBackend;
+pub use layerize_commit::skia_value_backend::MainSkiaBackend;
 /// The impl-side filter facets of the Skia value backend. The value types and
 /// the path operations are the main half's `MainSkiaBackend`.
 pub trait SkiaValueBackend:
@@ -24,7 +24,7 @@ where
         + crate::adapter::damage_context::DamageFilters,
 {
 }
-pub use layerize::commit::skia_value_backend::PaintSkiaBackend;
+pub use layerize_commit::skia_value_backend::PaintSkiaBackend;
 /// cc/paint's backend (`PaintSkiaBackend`, commit vocabulary) plus the impl
 /// filter facets.
 pub trait CpuSkiaBackend: PaintSkiaBackend + SkiaValueBackend {}
@@ -44,7 +44,7 @@ impl<R: CpuSkiaBackend> CpuCompositorTypes<R> {
     }
 }
 
-pub use layerize::commit::main_callbacks::{ResultTaskRunner, TaskRunner};
+pub use layerize_commit::main_callbacks::{ResultTaskRunner, TaskRunner};
 // viz::CopyOutputRequest is a viz value; its cc facets live with their
 // traits in layerize::commit.
 pub use viz_common::copy_output_request::{CopyOutputRequest, CopyOutputRequestBackend};
@@ -61,7 +61,7 @@ impl crate::adapter::layer_tree_host_impl::HostHitTestSurfaceId for SurfaceId {
 pub type CpuFrameValues<R> = frame::FrameValues<
     Transform<R>,
     <R as super::types::MainSkiaBackend>::Filters,
-    <R as layerize::commit::paint::skia_backend::RecordSkiaBackend>::Path,
+    <R as layerize_commit::paint::skia_backend::RecordSkiaBackend>::Path,
     CopyOutputRequest,
     super::paint::ContentDisplayItemList<R>,
 >;
@@ -99,7 +99,7 @@ impl<R: CpuSkiaBackend> frame::ViewTransitionGeometry for CpuCompositorTypes<R> 
     }
 }
 
-pub use layerize::commit::paint::NodeId;
+pub use layerize_commit::paint::NodeId;
 impl crate::adapter::layer_impl::LayerImplNodeId for NodeId {
     fn IsNonzero(&self) -> bool {
         self.0 != 0
@@ -108,7 +108,7 @@ impl crate::adapter::layer_impl::LayerImplNodeId for NodeId {
         self.0
     }
 }
-pub use layerize::commit::main_callbacks::DidScrollCallback;
+pub use layerize_commit::main_callbacks::DidScrollCallback;
 /// Only the native global trace effect survives until LayerImpl's destructor.
 /// The injected sink is forbidden from retaining a Layer, tree, host or Page.
 pub struct DeletionTrace(
@@ -121,4 +121,4 @@ impl crate::adapter::layer_impl::LayerImplDeletionTrace for DeletionTrace {
 }
 
 /// Native ThreadUnsafeCommitState's non-owning MutatorHost* identity (shared).
-pub use layerize::commit::mutator_host::MainMutatorHostIdentity;
+pub use layerize_commit::mutator_host::MainMutatorHostIdentity;

@@ -1,8 +1,8 @@
 //! Owned external payload types and non-owning main-thread layer identities.
 //! CommitState, its payload traits and its policy live in the shared commit
 //! vocabulary; only the external concrete payload implementations vary.
-pub use layerize::commit::commit_state::CommitStateTypes;
-pub use layerize::commit::values::InsetsF;
+pub use layerize_commit::commit_state::CommitStateTypes;
+pub use layerize_commit::values::InsetsF;
 
 /// The cc::DrawImage of an impl family's commit (LayerTreeHost::QueueImageDecode
 /// -> LayerTreeHostImpl::QueueImageDecode, cc/trees/layer_tree_host_impl.cc:

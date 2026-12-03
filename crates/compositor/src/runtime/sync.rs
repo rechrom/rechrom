@@ -24,7 +24,7 @@ impl<B: SyncTypes> SyncMainLayer<B> for LayerBorrow {
     }
     fn transform_tree_index_is_valid(
         &self,
-        p: &layerize::commit::PropertyTreesFor<layerize::commit::MainFamily>,
+        p: &layerize_commit::PropertyTreesFor<layerize_commit::MainFamily>,
         c: &MainLayerContext<'_>,
     ) -> bool {
         self.WithSourceRef(c, |layer, c| {
@@ -33,21 +33,21 @@ impl<B: SyncTypes> SyncMainLayer<B> for LayerBorrow {
     }
     fn effect_tree_index_is_valid(
         &self,
-        p: &layerize::commit::PropertyTreesFor<layerize::commit::MainFamily>,
+        p: &layerize_commit::PropertyTreesFor<layerize_commit::MainFamily>,
         c: &MainLayerContext<'_>,
     ) -> bool {
         self.WithSourceRef(c, |layer, c| layer.base().effect_tree_index_is_valid(p, c))
     }
     fn clip_tree_index_is_valid(
         &self,
-        p: &layerize::commit::PropertyTreesFor<layerize::commit::MainFamily>,
+        p: &layerize_commit::PropertyTreesFor<layerize_commit::MainFamily>,
         c: &MainLayerContext<'_>,
     ) -> bool {
         self.WithSourceRef(c, |layer, c| layer.base().clip_tree_index_is_valid(p, c))
     }
     fn scroll_tree_index_is_valid(
         &self,
-        p: &layerize::commit::PropertyTreesFor<layerize::commit::MainFamily>,
+        p: &layerize_commit::PropertyTreesFor<layerize_commit::MainFamily>,
         c: &MainLayerContext<'_>,
     ) -> bool {
         self.WithSourceRef(c, |layer, c| layer.base().scroll_tree_index_is_valid(p, c))

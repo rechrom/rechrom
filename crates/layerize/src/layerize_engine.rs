@@ -154,7 +154,7 @@ impl LayerizeEngine {
         let scroll_effects = PacScrollEffects::default();
         let callbacks = PacScrollCallbacks::new(scroll_effects.clone());
         let pac = {
-            let mut context = LayerContext::new(&mut main, paint.as_ref());
+            let mut context = LayerContext::new(&mut main, &**paint.CcServices());
             paint.CreateCompositor(PacScrollCallbacks::Downgrade(&callbacks), &mut context)
         };
         // PAC::RootLayer() is attached by the first UpdatePaintArtifact
@@ -228,7 +228,7 @@ impl LayerizeEngine {
         range: SurfaceRange,
     ) -> Arc<dyn ::paint::artifact::ForeignLayer> {
         self.main.GetMut(&self.endpoint)
-            .CreateVideoSurfaceForeignLayer(self.paint.as_ref(), range)
+            .CreateVideoSurfaceForeignLayer(&**self.paint.CcServices(), range)
     }
 
     /// Main half of ProxyMain::BeginMainFrame's delta application
@@ -253,7 +253,7 @@ impl LayerizeEngine {
         thumb_width: i32,
         needs_repaint: bool,
     ) -> bool {
-        let mut context = LayerContext::new(self.main.GetMut(&self.endpoint), self.paint.as_ref());
+        let mut context = LayerContext::new(self.main.GetMut(&self.endpoint), &**self.paint.CcServices());
         self.pac.as_ref().is_some_and(|pac| {
             self.paint.ApplyScrollbarPaintMutation(
                 pac,
@@ -270,7 +270,7 @@ impl LayerizeEngine {
         &mut self,
         update: &::paint::artifact::CompositedAnimationPropertyUpdate,
     ) -> bool {
-        let mut context = LayerContext::new(self.main.GetMut(&self.endpoint), self.paint.as_ref());
+        let mut context = LayerContext::new(self.main.GetMut(&self.endpoint), &**self.paint.CcServices());
         self.paint
             .ApplyCompositedAnimationProperties(self.pac.as_ref().unwrap(), update, &mut context)
     }
@@ -331,7 +331,7 @@ impl LayerizeEngine {
     /// (proxy_main.cc:441-455). Returns whether a layer's content updated.
     pub(crate) fn UpdateLayers(&mut self, features: &dyn PropertyTreeFeatures) -> bool {
         let main = self.main.GetMut(&self.endpoint);
-        main.UpdateLayers(self.paint.as_ref(), features)
+        main.UpdateLayers(&**self.paint.CcServices(), features)
     }
 
     /// Source: cc/trees/layer_tree_host.cc:424-503 (LayerTreeHost::
@@ -349,7 +349,7 @@ impl LayerizeEngine {
         blocking: bool,
     ) -> Option<(CommitState<MainFamily>, ProtectedCommitLease)> {
         let main = self.main.GetMut(&self.endpoint);
-        main.WillCommit(self.paint.as_ref());
+        main.WillCommit(&**self.paint.CcServices());
         let state = main.ActivateCommitState(owner);
         if !has_updates {
             let _trace =
@@ -364,7 +364,7 @@ impl LayerizeEngine {
         self.endpoint.DidBeginCommit();
         let lease = ProtectedCommitLease::new(
             self.main.Pointer(),
-            self.paint.clone(),
+            self.paint.CcServices().clone(),
             self.endpoint.clone(),
             completion,
             blocking,
@@ -390,11 +390,11 @@ impl LayerizeEngine {
     pub fn Shutdown(&mut self) {
         self.endpoint.WaitForCommitRelease();
         if let Some(pac) = self.pac.take() {
-            let mut context = LayerContext::new(self.main.GetMut(&self.endpoint), self.paint.as_ref());
+            let mut context = LayerContext::new(self.main.GetMut(&self.endpoint), &**self.paint.CcServices());
             pac.Destroy(&mut context);
         }
         self.main.GetMut(&self.endpoint)
-            .SetRootLayer(None, self.paint.as_ref());
+            .SetRootLayer(None, &**self.paint.CcServices());
     }
 }
 
@@ -438,12 +438,12 @@ impl LayerizeEngine {
             let root = self.pac.as_ref().unwrap().RootLayer().cloned();
             self.main
                 .GetMut(&self.endpoint)
-                .SetRootLayer(root, self.paint.as_ref());
+                .SetRootLayer(root, &**self.paint.CcServices());
         }
         let had_canvas_children = self.pac.as_ref().unwrap().CanvasChildIds().next().is_some();
         let source_frame = u64::try_from(self.main.GetMut(&self.endpoint).pending_commit_state().source_frame_number)
             .expect("source main-frame number is nonnegative");
-        let mut context = LayerContext::new(self.main.GetMut(&self.endpoint), self.paint.as_ref());
+        let mut context = LayerContext::new(self.main.GetMut(&self.endpoint), &**self.paint.CcServices());
         drop(prepare_trace);
         self.paint.UpdateCompositor(
             self.pac.as_mut().unwrap(),

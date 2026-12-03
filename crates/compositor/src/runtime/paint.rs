@@ -1,9 +1,9 @@
 //! Paint input values of the compositor. The main-thread bindings (property
 //! node handles, PAC/PaintChunksToCcLayer/raster-invalidation projections)
 //! and the Skia CPU paint platform live in layerize; this module keeps the impl raster/tiling facets over the shared
-//! cc/paint values of `layerize::commit::paint`.
+//! cc/paint values of `layerize_commit::paint`.
 
-pub use layerize::commit::paint::*;
+pub use layerize_commit::paint::*;
 mod picture;
 pub use picture::*;
 mod raster;

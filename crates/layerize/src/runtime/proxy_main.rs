@@ -23,15 +23,12 @@ use crate::{
         commit_family::MainFamily,
         completion_event::CompletionEvent,
         compositor_commit_data::CompositorCommitData,
-        main_callbacks::TaskRunner,
-        main_effects::MainHostEffect,
         paint_holding::PaintHoldingReason,
         swap_promise::SwapPromise,
         property_tree_services::{PropertyTreeFeatures, PropertyTreesOwnerId},
         proxy::{
             BeginMainFrameAndCommitState, CommitEarlyOutReason, CommitPipelineStage,
             CompletionSignal, ImplToMain, MainToImpl, ProtectedCommitLease, ProxyImplInit,
-            ProxyTaskQueue,
         },
     },
     layerize_engine::LayerizeEngine,
@@ -40,8 +37,12 @@ use compositor_values::begin_frame::BeginFrameArgs;
 use scroll_animation::TimeTicks;
 use std::{
     cell::RefCell,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::Arc,
 };
+
+/// The LayerTreeHost -> Proxy endpoint (cc LayerTreeHost::proxy_) lives with
+/// the main host in the commit vocabulary.
+pub use layerize_commit::runtime::proxy_main_endpoint::ProxyMainEndpoint;
 
 /// The LayerTreeHostClient (and AnimationDelegate) calls ProxyMain makes
 /// into the embedder.
@@ -123,187 +124,6 @@ impl MainFrameAnswer {
     }
 }
 
-/// Source: proxy_main.h max_requested_pipeline_stage_,
-/// current_pipeline_stage_, final_pipeline_stage_,
-/// deferred_final_pipeline_stage_. Shared with the LayerTreeHost's Proxy
-/// endpoint, which calls SetNeedsCommit / SetNeedsUpdateLayers from inside
-/// the main-frame lifecycle (PaintArtifactCompositor::Update, Layer setters).
-struct PipelineState {
-    max_requested: CommitPipelineStage,
-    current: CommitPipelineStage,
-    final_stage: CommitPipelineStage,
-    deferred_final: CommitPipelineStage,
-    has_sent_urgent_commit_request: bool,
-}
-
-/// The LayerTreeHost -> Proxy side of ProxyMain (LayerTreeHost::proxy_):
-/// the request bits of the pipeline and the posted impl tasks. It is the
-/// owner-thread identity of the main LayerTreeHost
-/// (LayerTreeHost::IsOwnerThread, layer_tree_host.cc:329-332).
-pub struct ProxyMainEndpoint {
-    to_impl: ProxyTaskQueue<MainToImpl>,
-    pipeline: Mutex<PipelineState>,
-    owner: std::thread::ThreadId,
-    task_runner: TaskRunner,
-    trace: Arc<dyn Fn(bool) + Send + Sync>,
-    // LayerTreeHostClient notifications the embedder drains after the call
-    // that produced them (SaveActiveEventMetrics,
-    // UpdateDeferMainFrameUpdate).
-    embedder_effects: Mutex<Vec<MainHostEffect>>,
-}
-
-impl ProxyMainEndpoint {
-    pub fn new(
-        to_impl: ProxyTaskQueue<MainToImpl>,
-        task_runner: TaskRunner,
-        trace: Arc<dyn Fn(bool) + Send + Sync>,
-    ) -> Arc<Self> {
-        Arc::new(Self {
-            to_impl,
-            pipeline: Mutex::new(PipelineState {
-                max_requested: CommitPipelineStage::NO_PIPELINE_STAGE,
-                current: CommitPipelineStage::NO_PIPELINE_STAGE,
-                final_stage: CommitPipelineStage::NO_PIPELINE_STAGE,
-                deferred_final: CommitPipelineStage::NO_PIPELINE_STAGE,
-                has_sent_urgent_commit_request: false,
-            }),
-            owner: std::thread::current().id(),
-            task_runner,
-            trace,
-            embedder_effects: Mutex::new(Vec::new()),
-        })
-    }
-    fn pipeline(&self) -> MutexGuard<'_, PipelineState> {
-        self.pipeline
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-    pub fn Post(&self, task: MainToImpl) {
-        // A stopped impl sequence drops the task; its completion guards and
-        // commit lease signal as abandoned.
-        let _ = self.to_impl.PostTask(task);
-    }
-    /// Source: cc/trees/proxy_main.cc:1112-1144. The throttling-related
-    /// unthrottle bits are not translated (`unthrottle_next` stays false,
-    /// as before S1b-7).
-    fn SendCommitRequestToImplThreadIfNeeded(
-        &self,
-        required_stage: CommitPipelineStage,
-        urgent: bool,
-    ) -> bool {
-        debug_assert_ne!(required_stage, CommitPipelineStage::NO_PIPELINE_STAGE);
-        {
-            let mut pipeline = self.pipeline();
-            let already_posted = pipeline.max_requested != CommitPipelineStage::NO_PIPELINE_STAGE;
-            pipeline.max_requested = pipeline.max_requested.max(required_stage);
-            if already_posted && (!urgent || pipeline.has_sent_urgent_commit_request) {
-                return false;
-            }
-            pipeline.has_sent_urgent_commit_request |= urgent;
-        }
-        self.Post(MainToImpl::SetNeedsCommit {
-            urgent,
-            unthrottle_next: false,
-        });
-        true
-    }
-    /// Source: cc/trees/proxy_main.cc:715-723 (ProxyMain::SetNeedsAnimate).
-    pub fn SetNeedsAnimate(&self, urgent: bool) {
-        self.SendCommitRequestToImplThreadIfNeeded(
-            CommitPipelineStage::ANIMATE_PIPELINE_STAGE,
-            urgent,
-        );
-    }
-    /// Source: cc/trees/proxy_main.cc:725-739.
-    pub fn SetNeedsUpdateLayers(&self) {
-        {
-            let mut pipeline = self.pipeline();
-            if pipeline.current == CommitPipelineStage::ANIMATE_PIPELINE_STAGE {
-                pipeline.final_stage = pipeline
-                    .final_stage
-                    .max(CommitPipelineStage::UPDATE_LAYERS_PIPELINE_STAGE);
-                return;
-            }
-        }
-        self.SendCommitRequestToImplThreadIfNeeded(
-            CommitPipelineStage::UPDATE_LAYERS_PIPELINE_STAGE,
-            false,
-        );
-    }
-    /// Source: cc/trees/proxy_main.cc:741-756.
-    pub fn SetNeedsCommit(&self, urgent: bool) {
-        {
-            let mut pipeline = self.pipeline();
-            if pipeline.current == CommitPipelineStage::ANIMATE_PIPELINE_STAGE {
-                pipeline.final_stage = pipeline
-                    .final_stage
-                    .max(CommitPipelineStage::COMMIT_PIPELINE_STAGE);
-                return;
-            }
-        }
-        self.SendCommitRequestToImplThreadIfNeeded(
-            CommitPipelineStage::COMMIT_PIPELINE_STAGE,
-            urgent,
-        );
-    }
-    /// Source: cc/trees/proxy_main.cc:895-899 (ProxyMain::CommitRequested).
-    pub fn CommitRequested(&self) -> bool {
-        let pipeline = self.pipeline();
-        pipeline.current != CommitPipelineStage::NO_PIPELINE_STAGE
-            || pipeline.max_requested == CommitPipelineStage::COMMIT_PIPELINE_STAGE
-    }
-    /// The LayerTreeHostClient notifications produced since the last call.
-    pub fn TakeEmbedderEffects(&self) -> Vec<MainHostEffect> {
-        std::mem::take(
-            &mut *self
-                .embedder_effects
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
-    }
-}
-
-/// The LayerTreeHost -> Proxy calls of the main host (cc::Proxy, implemented
-/// by ProxyMain; cc/trees/layer_tree_host.cc:321-337,520-547,835-849,877-880).
-impl ProxyMainEndpoint {
-    pub fn RunsTasksInCurrentSequence(&self) -> bool {
-        // Every ProtectedSequence field access of a main Layer asks this
-        // (LayerTreeHost::IsOwnerThread, layer_tree_host.cc:328-331). Read the
-        // calling thread's id from thread-local storage instead of cloning the
-        // current `Thread` handle on each access.
-        thread_local! {
-            static CURRENT_THREAD: std::thread::ThreadId = std::thread::current().id();
-        }
-        CURRENT_THREAD.with(|current| *current == self.owner)
-    }
-    pub fn PostEffect(&self, effect: MainHostEffect) {
-        match effect {
-            MainHostEffect::NeedsUpdateLayers => self.SetNeedsUpdateLayers(),
-            MainHostEffect::NeedsCommit { urgent } => self.SetNeedsCommit(urgent),
-            // Source: cc/trees/proxy_main.cc SetTargetLocalSurfaceId,
-            // NotifyNewLocalSurfaceIdExpectedWhilePaused.
-            MainHostEffect::SetTargetLocalSurfaceId(id) => {
-                self.Post(MainToImpl::SetTargetLocalSurfaceId(id))
-            }
-            MainHostEffect::NewLocalSurfaceIdExpectedWhilePaused => {
-                self.Post(MainToImpl::NotifyNewLocalSurfaceIdExpectedWhilePaused)
-            }
-            effect @ (MainHostEffect::SaveActiveEventMetrics
-            | MainHostEffect::UpdateDeferMainFrameUpdate) => self
-                .embedder_effects
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(effect),
-        }
-    }
-    pub fn TraceCommitRequest(&self, urgent: bool) {
-        (self.trace)(urgent)
-    }
-    pub fn MainThreadTaskRunner(&self) -> TaskRunner {
-        self.task_runner.clone()
-    }
-}
-
 pub struct ProxyMain {
     endpoint: Arc<ProxyMainEndpoint>,
     // LayerTreeHost::IsVisible (layer_tree_host.cc SetVisible).
@@ -354,7 +174,7 @@ impl ProxyMain {
     /// its sequence before the main LayerTreeHost; the main thread waits (an
     /// abandoned completion means the impl sequence had already stopped).
     pub fn Stop(&mut self) {
-        if !std::mem::take(&mut self.started) || self.endpoint.to_impl.IsInProcess() {
+        if !std::mem::take(&mut self.started) || self.endpoint.ImplQueueIsInProcess() {
             return;
         }
         let completion = CompletionEvent::new();

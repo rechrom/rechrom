@@ -117,7 +117,7 @@ impl FrameSorter {
 
 // Source: cc/resources/ui_resource_request.h:17-56, a shared cc value; the
 // LayerTreeImpl request facet below is impl-side.
-pub use layerize::commit::ui_resource::UIResourceRequest;
+pub use layerize_commit::ui_resource::UIResourceRequest;
 impl<
         B: crate::adapter::layer_tree_impl::LayerTreeTypes<
             UIResourceBitmap = super::host_resources::UIBitmap,
@@ -162,11 +162,11 @@ impl TaskRunnerProvider {
 }
 /// The std::unique_ptr<cc::SwapPromise> the commit carries is a shared cc
 /// owner (cc/trees/swap_promise.h).
-pub use layerize::commit::swap_promise::SwapPromise;
+pub use layerize_commit::swap_promise::SwapPromise;
 /// cc::ViewTransitionRequest is a shared cc owner
 /// (cc/view_transition/view_transition_request.h); its LayerTreeImpl and
 /// frame-metadata facets are the impl traits below.
-pub use layerize::commit::view_transition_request::{
+pub use layerize_commit::view_transition_request::{
     ViewTransitionCaptureCallback, ViewTransitionRequest,
 };
 impl crate::adapter::layer_tree_impl::LayerTreeViewTransitionRequest for ViewTransitionRequest {
@@ -395,7 +395,7 @@ impl<R: super::types::CpuSkiaBackend> RenderFrameMetadataObserver<R> {
 pub trait ContextVisibilityBackend {}
 pub struct ContextVisibility(pub Box<dyn ContextVisibilityBackend>);
 /// cc::MutatorEvents (cc/trees/mutator_host.h), shared with the main half.
-pub use layerize::commit::mutator_host::MutatorEvents;
+pub use layerize_commit::mutator_host::MutatorEvents;
 /// cc::LayerTreeMutator (cc/trees/layer_tree_mutator.h) is a shared cc owner:
 /// the main thread creates it and ProxyMain::SetMutator moves it to the impl
 /// AnimationHost.

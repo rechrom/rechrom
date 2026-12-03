@@ -21,10 +21,10 @@ use std::collections::BTreeMap;
 // The property-tree updates and clip mapping shared with the main
 // LayerTreeHost (UpdatePropertyTrees(LayerTreeHost*)) live with the shared
 // property trees; this module keeps the impl-only draw-property walk.
-use layerize::commit::draw_property_utils::{
+use layerize_commit::draw_property_utils::{
     ApplyClipNodeToAccumulatedClip, ComputeCurrentClip, ToEnclosingClipRect,
 };
-pub use layerize::commit::draw_property_utils::{
+pub use layerize_commit::draw_property_utils::{
     ComputeClips, ComputeEffects, ComputeTransforms, ConcatInverseSurfaceContentsScale,
 };
 // Source: cc/trees/draw_property_utils.cc:57-63.
@@ -473,7 +473,7 @@ fn ScreenSpaceTransformInternal<C: DrawContext>(
         tree,
     )
 }
-pub use layerize::commit::draw_property_utils::ScreenSpaceTransformForLayer;
+pub use layerize_commit::draw_property_utils::ScreenSpaceTransformForLayer;
 // Source: cc/trees/draw_property_utils.cc:630-655.
 fn SetSurfaceClipRect<C: DrawContext>(p: &mut DrawPropertyTrees<C>, surface_id: i32) {
     let surface = p

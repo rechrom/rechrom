@@ -1,11 +1,11 @@
 //! Compositor-local facets of the external gfx transform value. The value
-//! type and its shared facets live in layerize::commit::transform (moved
+//! type and its shared facets live in layerize_commit::transform (moved
 //! there because CommitTypes::Transform names it in both halves).
 use crate::adapter::{
     geometry::{Point3F, PointF, RRectF, Rect, RectF, Vector2dF},
     property_types::MaskFilterInfo,
 };
-pub use layerize::commit::transform::{RoundedRectTransformBackend, Transform};
+pub use layerize_commit::transform::{RoundedRectTransformBackend, Transform};
 
 impl<R: RoundedRectTransformBackend> crate::adapter::draw_property::DrawTransform for Transform<R> {
     fn InverseOrIdentity(&self) -> Self {

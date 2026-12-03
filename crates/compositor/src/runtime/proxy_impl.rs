@@ -15,7 +15,7 @@ use crate::{
     cc::scheduler::{commit_earlyout_reason::CommitEarlyOutReason, scheduler::Scheduler},
     performance::{CompositorPackage, Span},
 };
-use layerize::commit::{
+use layerize_commit::{
     commit_state::{CommitState, CommitTimestamps},
     completion_event::CompletionEvent,
     proxy::{

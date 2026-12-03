@@ -11,13 +11,13 @@ pub mod layer;
 /// The canvas child raster input (a commit value since S1a-3 B3), at the
 /// path the raster worker names.
 pub mod canvas_child_record {
-    pub use layerize::commit::paint::canvas_child_record::*;
+    pub use layerize_commit::paint::canvas_child_record::*;
 }
 pub mod paint;
 pub mod paint_services;
 
 // cc::NodeInfo (cc/paint/display_item_list.h) is commit vocabulary.
-pub use layerize::commit::paint::node_info as display_item_list;
+pub use layerize_commit::paint::node_info as display_item_list;
 
 pub mod geometry;
 

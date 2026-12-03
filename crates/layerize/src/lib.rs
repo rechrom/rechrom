@@ -11,17 +11,22 @@
 //! The Page names only the engine's doors (`LayerizeEngine::Apply`,
 //! `Update`, `Query`, construction and `Shutdown`), the [`mutation`] and
 //! [`queries`] topics, the ProxyMain [`host`] and [`commit`].
+//!
+//! Packages (one-way): `layerize` (this facade) -> `layerize_compositing`
+//! (Blink PaintArtifactCompositor, raster invalidation, paint bindings and
+//! services) -> `layerize_commit` (the cc commit vocabulary with the main
+//! cc layer tree and LayerTreeHost). The compositor names only
+//! `layerize_commit`.
 
-pub mod third_party;
-mod cc;
-pub mod commit;
-mod skia_path;
+/// The commit vocabulary crossing ProxyMain -> ProxyImpl (boundary 6).
+pub use layerize_commit as commit;
+// Module paths of the lower packages the engine names.
+use layerize_commit::cc;
+use layerize_compositing::third_party;
 mod layerize_engine;
-/// Fixtures of the unit tests: hand-built Paint property nodes and a
-/// PaintArtifact builder (Blink's paint_property_test_helpers.h and
-/// test_paint_artifact.h).
+/// Fixtures of the unit tests (layerize_compositing's hidden `testing`).
 #[cfg(test)]
-mod testing;
+use layerize_compositing::testing;
 /// The main-half engine, owned by the Page domain on its document thread.
 pub use layerize_engine::LayerizeEngine;
 /// Every outside input of the engine (`LayerizeEngine::Apply`) and the

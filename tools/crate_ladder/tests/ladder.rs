@@ -169,7 +169,9 @@ const ENGINES: &[Engine] = &[
         name: "Layerize",
         pipeline: true,
         facades: &["layerize"],
-        internals: &[],
+        // Lowest first (LAYERIZE_ORDER): the boundary-6 commit vocabulary with
+        // the main cc layer tree, then Blink platform/graphics/compositing.
+        internals: &["layerize_commit", "layerize_compositing"],
         // PaintArtifactCompositor publishes canvas child records
         // (platform/graphics/compositing/paint_artifact_compositor.cc).
         uses: &["paint", "canvas"],
@@ -188,7 +190,8 @@ const ENGINES: &[Engine] = &[
             "compositor_scheduler",
             "compositor_input",
         ],
-        // Only `layerize::commit` (guard: layerize_boundary.rs). The `canvas`
+        // Upstream is Layerize, reached only through its `layerize_commit`
+        // package (the cited ALLOWED edge; guard: layerize_boundary.rs). The `canvas`
         // manifest edge has no `canvas::` use in crates/compositor/src.
         uses: &["layerize", "canvas"],
     },
@@ -423,6 +426,13 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     // WebAPI name css_parser directly), canvas values come through
     // paint_input_types and Skia path geometry through paint_skia.
     ("layout_base", "cssom", "third_party/blink/renderer/core/css/out_of_flow_data.h"),
+    // The impl side reads the commit vocabulary directly: ProxyImpl receives
+    // the moved CommitState and LayerTreeHostImpl::FinishCommit reads the main
+    // layers inside the protected sequence (cc/trees/proxy_impl.cc
+    // NotifyReadyToCommitOnImpl, cc/trees/tree_synchronizer.cc
+    // PushLayerProperties). It names no other Layerize package (guard:
+    // layerize_three_doors, crates/layerize/tests/layerize_boundary.rs).
+    ("compositor", "layerize_commit", "cc/trees/proxy_impl.cc, cc/trees/tree_synchronizer.cc"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1512,7 +1522,8 @@ const LAYERIZE_COMPOSITOR_TOPICS: &[&str] = &["commit"];
 /// root, the cc main layers / LayerTreeHost, Blink's compositing and raster
 /// invalidation (PaintArtifactCompositor), then the `layerize` facade (last).
 /// A package names only packages before it, so none names the facade.
-const LAYERIZE_ORDER: &[&str] = &["layerize_commit", "layerize_cc", "layerize_pac", "layerize"];
+const LAYERIZE_ORDER: &[&str] =
+    &["layerize_commit", "layerize_layer_tree", "layerize_compositing", "layerize"];
 
 /// The commit vocabulary package the impl side may depend on directly
 /// (cc/trees/commit_state.h, proxy_main.h, proxy_impl.h).

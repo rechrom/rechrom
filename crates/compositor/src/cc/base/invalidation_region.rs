@@ -1,2 +1,2 @@
 // The translation lives in the commit vocabulary shared by both halves.
-pub use layerize::commit::invalidation_region::*;
+pub use layerize_commit::invalidation_region::*;
