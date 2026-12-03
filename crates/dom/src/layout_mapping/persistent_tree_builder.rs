@@ -2568,11 +2568,11 @@ pub fn AttachLayoutTree(
                 .copied()
                 .collect::<Vec<_>>(),
         );
-        let svg_filter_graphs = super::svg_filter_graph::build_persistent(document);
+        let svg_filter_graphs = dom_node::layout_mapping::svg_filter_graph::build_persistent(document);
         let svg_clip_path_graphs = document
             .SVGResources()
             .cloned()
-            .unwrap_or_else(|| super::svg_clip_path_graph::build_persistent(document));
+            .unwrap_or_else(|| dom_node::layout_mapping::svg_clip_path_graph::build_persistent(document));
         let index = document
             .Node(document.Root())
             .Children()
@@ -2875,11 +2875,11 @@ pub(super) fn RebuildLayoutTree(
         return false;
     }
     let resources_trace = browser_tracing::span("layout", "DOM.PrepareAttachmentResources");
-    let filters = super::svg_filter_graph::build_persistent(document);
+    let filters = dom_node::layout_mapping::svg_filter_graph::build_persistent(document);
     let clips = document
         .SVGResources()
         .cloned()
-        .unwrap_or_else(|| super::svg_clip_path_graph::build_persistent(document));
+        .unwrap_or_else(|| dom_node::layout_mapping::svg_clip_path_graph::build_persistent(document));
     drop(resources_trace);
     let _apply_trace = browser_tracing::span("layout", "DOM.ApplyAttachmentSubtrees");
     let mut reattach = state
