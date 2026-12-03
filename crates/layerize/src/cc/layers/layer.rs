@@ -280,7 +280,9 @@ struct Inputs {
     contents_opaque: bool,
     contents_opaque_for_text: bool,
     is_drawable: bool,
-    double_sided: bool,
+    // layer.h:1090 `double_sided` has no reader or writer in layer.cc at
+    // this revision (EffectNode::double_sided carries the value); it is not
+    // translated.
     background_color: Color4f,
     touch_action_region: TouchActionRegion<SkRegion>,
     element_id: ElementId,
@@ -295,7 +297,6 @@ impl Default for Inputs {
             contents_opaque: false,
             contents_opaque_for_text: false,
             is_drawable: false,
-            double_sided: true,
             background_color: Color4f::default(),
             touch_action_region: Default::default(),
             element_id: Default::default(),

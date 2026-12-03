@@ -372,22 +372,10 @@ impl PropertyTreeState {
     }
 }
 
-fn clear_scroll_changed(node: &paint_property_tree::ScrollPaintPropertyNode, sequence_number: i32) {
-    paint_artifact::property_cell::with_access(|a| node.ClearChangedToRoot(a, sequence_number));
-}
-
 fn clear_transform_changed(
     node: &paint_property_tree::TransformPaintPropertyNode,
     sequence_number: i32,
 ) {
-    paint_artifact::property_cell::with_access(|a| node.ClearChangedToRoot(a, sequence_number));
-}
-
-fn clear_clip_changed(node: &paint_property_tree::ClipPaintPropertyNode, sequence_number: i32) {
-    paint_artifact::property_cell::with_access(|a| node.ClearChangedToRoot(a, sequence_number));
-}
-
-fn clear_effect_changed(node: &paint_property_tree::EffectPaintPropertyNode, sequence_number: i32) {
     paint_artifact::property_cell::with_access(|a| node.ClearChangedToRoot(a, sequence_number));
 }
 

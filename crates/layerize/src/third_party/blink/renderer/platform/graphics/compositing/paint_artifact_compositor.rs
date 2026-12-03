@@ -2875,7 +2875,6 @@ impl PaintArtifactCompositor {
         &self,
         element: ElementId,
         c: &mut LayerContext<'_>,
-        services: &MainPaintServices,
     ) -> bool {
         debug_assert!(self.root_layer_.is_some());
         assert!(IsScrollbarElementId(element));
@@ -2904,7 +2903,6 @@ impl PaintArtifactCompositor {
         thumb_width: i32,
         needs_repaint: bool,
         c: &mut LayerContext<'_>,
-        services: &MainPaintServices,
     ) -> bool {
         debug_assert!(self.root_layer_.is_some());
         assert!(IsScrollbarElementId(element));
@@ -2936,7 +2934,6 @@ impl PaintArtifactCompositor {
         element: ElementId,
         color: crate::adapter::layer_tree_impl::Color4f,
         c: &mut LayerContext<'_>,
-        services: &MainPaintServices,
     ) -> bool {
         debug_assert!(self.root_layer_.is_some());
         assert!(IsScrollbarElementId(element));

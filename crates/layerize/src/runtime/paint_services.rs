@@ -233,7 +233,6 @@ impl CpuMainPaintServices {
             thumb_width,
             needs_repaint,
             context,
-            self,
         );
         trace.set("applied", applied as u8 as f64);
         applied

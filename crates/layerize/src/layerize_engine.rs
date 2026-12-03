@@ -173,9 +173,6 @@ impl LayerizeEngine {
             mutator_host,
         }
     }
-    pub(crate) fn Paint(&self) -> &Arc<CpuMainPaintServices> {
-        &self.paint
-    }
     /// The shared cc/paint value capability the impl half's tile, raster and
     /// image-decode owners replay committed records with.
     pub(crate) fn PaintValues(&self) -> Arc<dyn CpuPaintValueServices<SkRegion>> {
@@ -198,14 +195,6 @@ impl LayerizeEngine {
         self.previous_artifact.is_some()
     }
 
-    // ProxyMain endpoint state (cc/trees/proxy_main.cc
-    // commit_requested_/SetNeedsCommit; layer_tree_host.cc:321-324).
-    pub(crate) fn CommitRequested(&self) -> bool {
-        self.endpoint.CommitRequested()
-    }
-    pub(crate) fn DidBeginCommit(&self) {
-        self.endpoint.DidBeginCommit()
-    }
     /// The main AnimationHost's SetNeedsCommit (MutatorHostClient ->
     /// LayerTreeHost -> ProxyMain::SetNeedsCommit).
     pub(crate) fn SetNeedsCommitFromMutatorHost(&self) {
@@ -284,14 +273,6 @@ impl LayerizeEngine {
             .ApplyCompositedAnimationProperties(self.pac.as_ref().unwrap(), update, &mut context)
     }
 
-    /// PAC half of ApplySourceScrollAnimation.
-    pub(crate) fn DropCompositorScrollDeltaNextCommit(&mut self, element: ElementId) {
-        let mut context = LayerContext::new(self.main.GetMut(&self.endpoint), self.paint.as_ref());
-        if let Some(pac) = self.pac.as_ref() {
-            pac.DropCompositorScrollDeltaNextCommit(element, &mut context);
-        }
-    }
-
     /// The main AnimationHost. It is read by the impl side's
     /// MutatorHost::PushPropertiesTo inside the protected sequence, so this
     /// is a waiting accessor like `Main()` (decision D2; cc::AnimationHost
@@ -299,24 +280,6 @@ impl LayerizeEngine {
     pub(crate) fn MutatorHost(&self) -> &AnimationHostOwner {
         MainHostOwner::Wait(&self.endpoint);
         &self.mutator_host
-    }
-
-    /// Blink's scroll-offset animation update of the main AnimationHost,
-    /// then MutatorHostClient::SetMutatorsNeedCommit -> LayerTreeHost::
-    /// SetNeedsCommit and PAC's DropCompositorScrollDeltaNextCommit for an
-    /// animation that replaces the compositor's delta.
-    pub(crate) fn ApplySourceScrollAnimation(
-        &mut self,
-        mutation: scroll_animation::compositor_mutation::ScrollAnimationMutation,
-    ) {
-        let animations = self.MutatorHost();
-        let drop_delta = animations.ApplySourceScrollAnimation(mutation);
-        if animations.TakeNeedsCommit() {
-            self.SetNeedsCommitFromMutatorHost();
-        }
-        if let Some(element) = drop_delta {
-            self.DropCompositorScrollDeltaNextCommit(element);
-        }
     }
 
     /// Blink CompositorAnimation updates of the main AnimationHost, then
@@ -410,12 +373,6 @@ impl LayerizeEngine {
     /// LayerTreeHost::SourceFrameNumber.
     pub(crate) fn SourceFrameNumber(&mut self) -> i32 {
         self.main.GetMut(&self.endpoint).pending_commit_state().source_frame_number
-    }
-
-    /// LayerTreeHost::WaitForCommitCompletion (layer_tree_host.cc:526-536),
-    /// for ProxyMain's blocking commit (proxy_main.cc:563-564).
-    pub(crate) fn WaitForCommitCompletion(&self) {
-        MainHostOwner::Wait(&self.endpoint);
     }
 
     /// LayerTreeHost::CommitComplete (layer_tree_host.cc:552-570): retires

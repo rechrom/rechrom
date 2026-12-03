@@ -56,10 +56,6 @@ fn nearest_composited_scroll_translation(
     }
 }
 
-fn requires_compositing_for_fixed_position_only(node: &TransformNode) -> bool {
-    super::read(|a| node.node().RequiresCompositingForFixedPositionOnly(a))
-}
-
 fn requires_compositing_for_sticky_position_only(node: &TransformNode) -> bool {
     super::read(|a| node.node().RequiresCompositingForStickyPositionOnly(a))
 }

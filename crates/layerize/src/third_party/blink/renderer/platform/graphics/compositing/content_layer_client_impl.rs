@@ -64,7 +64,8 @@ fn reference_box_offset(state: &CanvasChildPaintState) -> Vector2dF {
 pub struct ContentLayerClientImpl {
     // Source unique/scoped owners in reverse member destruction order.
     paint_chunk_debug_data_: Option<Vec<serde_json::Value>>,
-    debug_name_: String,
+    // content_layer_client_impl.h:76 declares `String debug_name_`, which
+    // no code at this revision writes or reads; it is not translated.
     has_empty_invalidations_: bool,
     canvas_child_paint_state_: Option<CanvasChildPaintState>,
     raster_invalidator_: RasterInvalidator,
@@ -125,7 +126,6 @@ impl ContentLayerClientImpl {
                 raster_invalidator_: invalidator,
                 canvas_child_paint_state_: None,
                 has_empty_invalidations_: false,
-                debug_name_: String::new(),
                 paint_chunk_debug_data_: None,
                 identity_: client,
                 destroyed_: false,

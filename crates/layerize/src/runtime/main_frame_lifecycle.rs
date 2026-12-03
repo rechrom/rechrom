@@ -1,7 +1,7 @@
 //! ProxyMain.cc:282-307,328-337,382-426,793-817,848-887 and
 //! SingleThreadProxy.cc:436-473. State belongs to cc's main-frame proxy;
 //! Page never filters submitted CompositorFrames to implement paint holding.
-use crate::commit::paint_holding::{CommitDeferralReason, PaintHoldingReason};
+use crate::commit::paint_holding::PaintHoldingReason;
 use scroll_animation::{TimeDelta, TimeTicks};
 use std::time::Duration;
 #[derive(Default)]
@@ -51,14 +51,6 @@ impl MainFrameLifecycle {
             self.StopDeferringCommits()
         } else {
             None
-        }
-    }
-    pub fn DeferralReason(&self) -> Option<CommitDeferralReason> {
-        if self.defer_main_frame_updates {
-            Some(CommitDeferralReason::MainFrameUpdates)
-        } else {
-            self.holding
-                .map(|(reason, _)| CommitDeferralReason::PaintHolding(reason))
         }
     }
 }
