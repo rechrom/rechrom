@@ -4,11 +4,9 @@ use super::*;
 use font_engine::text::implementation::word_break_iterator::SentenceBreakIterator;
 use font_engine::text::implementation::word_break_iterator::{kTextBreakDone, WordBreakIterator};
 use crate::core::editing::{
-    editing_strategy::{self, SelectionStyleContext},
-    position_units_word::{self, WordBreakContext},
-    selection_adjuster::{WordGranularityContext, WordInclusion, WordSide},
-    selection_boundary_adjuster::FlatSelectionBoundaryContext,
-    text_offset_mapping::InlineContentsContext,
+    editing_strategy,
+    position_units_word,
+    selection_adjuster::{WordInclusion, WordSide},
     visible_selection, visible_units_commands,
 };
 use std::ffi::CString;
@@ -41,10 +39,11 @@ pub enum SelectionGeometryResult {
     Compare(Option<Ordering>),
     Boolean(bool),
 }
-impl InlineContentsContext for EditingPositionContext<'_> {
-    fn InlineContentsRange(
+// InlineContentsContext
+impl EditingPositionContext<'_> {
+    pub fn InlineContentsRange(
         &self,
-        c: &Self::InlineContents,
+        c: &EditingInlineContentsBlockIdentity,
     ) -> Option<(Position<u64>, Position<u64>)> {
         let (a, b) = c.GetRange()?;
         let source = |p| {
@@ -56,14 +55,14 @@ impl InlineContentsContext for EditingPositionContext<'_> {
         };
         Some((source(a), source(b)))
     }
-    fn FirstPositionAfterBlockFlow(&self, c: &Self::InlineContents) -> Position<u64> {
+    pub fn FirstPositionAfterBlockFlow(&self, c: &EditingInlineContentsBlockIdentity) -> Position<u64> {
         SourcePosition(EditingPositionWithAffinity {
             position: c.FirstPositionAfterBlockFlow(),
             affinity: EditingTextAffinity::Downstream,
         })
         .position
     }
-    fn LastPositionBeforeBlockFlow(&self, c: &Self::InlineContents) -> Position<u64> {
+    pub fn LastPositionBeforeBlockFlow(&self, c: &EditingInlineContentsBlockIdentity) -> Position<u64> {
         SourcePosition(EditingPositionWithAffinity {
             position: c.LastPositionBeforeBlockFlow(),
             affinity: EditingTextAffinity::Downstream,
@@ -71,8 +70,9 @@ impl InlineContentsContext for EditingPositionContext<'_> {
         .position
     }
 }
-impl WordBreakContext for EditingPositionContext<'_> {
-    fn FollowingWordBoundary(&self, text: &[u16], offset: usize) -> Option<usize> {
+// WordBreakContext
+impl EditingPositionContext<'_> {
+    pub fn FollowingWordBoundary(&self, text: &[u16], offset: usize) -> Option<usize> {
         WordBreakIterator(text, self.ui_locale?, |iterator| {
             Some(iterator.Following(i32::try_from(offset).ok()?))
         })
@@ -80,7 +80,7 @@ impl WordBreakContext for EditingPositionContext<'_> {
         .filter(|boundary| *boundary != kTextBreakDone)
         .map(|boundary| boundary as usize)
     }
-    fn PrecedingWordBoundary(&self, text: &[u16], offset: usize) -> Option<usize> {
+    pub fn PrecedingWordBoundary(&self, text: &[u16], offset: usize) -> Option<usize> {
         WordBreakIterator(text, self.ui_locale?, |iterator| {
             Some(iterator.Preceding(i32::try_from(offset).ok()?))
         })
@@ -89,10 +89,9 @@ impl WordBreakContext for EditingPositionContext<'_> {
         .map(|boundary| boundary as usize)
     }
 }
-impl crate::core::editing::position_units_sentence::SentenceBreakContext
-    for EditingPositionContext<'_>
-{
-    fn FollowingSentenceBoundary(&self, text: &[u16], offset: usize) -> Option<usize> {
+// SentenceBreakContext
+impl EditingPositionContext<'_> {
+    pub fn FollowingSentenceBoundary(&self, text: &[u16], offset: usize) -> Option<usize> {
         SentenceBreakIterator(text, self.ui_locale?, |iterator| {
             Some(iterator.Following(i32::try_from(offset).ok()?))
         })
@@ -100,7 +99,7 @@ impl crate::core::editing::position_units_sentence::SentenceBreakContext
         .filter(|boundary| *boundary != kTextBreakDone)
         .map(|boundary| boundary as usize)
     }
-    fn PrecedingSentenceBoundary(&self, text: &[u16], offset: usize) -> Option<usize> {
+    pub fn PrecedingSentenceBoundary(&self, text: &[u16], offset: usize) -> Option<usize> {
         SentenceBreakIterator(text, self.ui_locale?, |iterator| {
             Some(iterator.Preceding(i32::try_from(offset).ok()?))
         })
@@ -109,33 +108,29 @@ impl crate::core::editing::position_units_sentence::SentenceBreakContext
         .map(|boundary| boundary as usize)
     }
 }
-impl crate::core::editing::selection_adjuster::GranularityContext
-    for EditingPositionContext<'_>
-{
-    fn ComparePositions(&self, a: &Position<u64>, b: &Position<u64>) -> Option<Ordering> {
-        EditableBoundaryContext::ComparePositions(self, a, b)
-    }
-    fn StartOfSentence(&self, p: &Position<u64>) -> Position<u64> {
+// GranularityContext
+impl EditingPositionContext<'_> {
+    pub fn StartOfSentence(&self, p: &Position<u64>) -> Position<u64> {
         crate::core::editing::position_units_sentence::StartOfSentencePosition(
             self, p,
         )
     }
-    fn EndOfSentence(&self, p: &VisiblePosition<u64>) -> VisiblePosition<u64> {
+    pub fn EndOfSentence(&self, p: &VisiblePosition<u64>) -> VisiblePosition<u64> {
         crate::core::editing::position_units_sentence::EndOfVisibleSentence(self,p,crate::core::editing::position_units_sentence::SentenceTrailingSpaceBehavior::IncludeSpace)
     }
-    fn EndOfLine(&self, p: &PositionWithAffinity<u64>) -> PositionWithAffinity<u64> {
+    pub fn EndOfLine(&self, p: &PositionWithAffinity<u64>) -> PositionWithAffinity<u64> {
         crate::core::editing::visible_units_line::EndOfLine(self, p)
     }
-    fn StartOfParagraph(&self, p: &VisiblePosition<u64>) -> VisiblePosition<u64> {
+    pub fn StartOfParagraph(&self, p: &VisiblePosition<u64>) -> VisiblePosition<u64> {
         visible_units_commands::StartOfParagraph(self, p)
     }
-    fn EndOfParagraph(&self, p: &VisiblePosition<u64>) -> VisiblePosition<u64> {
+    pub fn EndOfParagraph(&self, p: &VisiblePosition<u64>) -> VisiblePosition<u64> {
         visible_units_commands::EndOfParagraph(self, p)
     }
-    fn StartOfDocument(&self, p: &Position<u64>) -> Position<u64> {
+    pub fn StartOfDocument(&self, p: &Position<u64>) -> Position<u64> {
         visible_navigation::StartOfDocument(self, p)
     }
-    fn EndOfDocument(&self, p: &VisiblePosition<u64>) -> VisiblePosition<u64> {
+    pub fn EndOfDocument(&self, p: &VisiblePosition<u64>) -> VisiblePosition<u64> {
         VisiblePosition::Create(
             self,
             PositionWithAffinity {
@@ -144,41 +139,40 @@ impl crate::core::editing::selection_adjuster::GranularityContext
             },
         )
     }
-    fn PreviousPosition(&self, p: &VisiblePosition<u64>) -> VisiblePosition<u64> {
+    pub fn PreviousPosition(&self, p: &VisiblePosition<u64>) -> VisiblePosition<u64> {
         visible_navigation::PreviousPositionOf(self, p.DeepEquivalent(), Rule::CanCross)
     }
 }
-impl FlatSelectionBoundaryContext for EditingPositionContext<'_> {
-    fn SelectionEditingBoundarySlottedContentEnabled(&self) -> bool {
+// FlatSelectionBoundaryContext
+impl EditingPositionContext<'_> {
+    pub fn SelectionEditingBoundarySlottedContentEnabled(&self) -> bool {
         foundation::RuntimeEnabledFeatures::SelectionEditingBoundarySlottedContentEnabled()
     }
-    fn AssignedSlotWithoutRecalc(&self, n: &u64) -> Option<u64> {
+    pub fn AssignedSlotWithoutRecalc(&self, n: &u64) -> Option<u64> {
         self.document
             .AssignedSlotWithoutRecalc(self.Index(n)?)
             .map(|i| self.document.Node(i).Id())
     }
-    fn OwnerShadowHost(&self, n: &u64) -> Option<u64> {
+    pub fn OwnerShadowHost(&self, n: &u64) -> Option<u64> {
         self.document
             .OwnerShadowHost(self.Index(n)?)
             .map(|i| self.document.Node(i).Id())
     }
-    fn IsSlot(&self, n: &u64) -> bool {
+    pub fn IsSlot(&self, n: &u64) -> bool {
         self.Index(n)
             .is_some_and(|i| self.document.Node(i).IsHTMLElement("slot"))
     }
-    fn HasAssignedNodesNoRecalc(&self, n: &u64) -> bool {
+    pub fn HasAssignedNodesNoRecalc(&self, n: &u64) -> bool {
         self.Index(n)
             .is_some_and(|i| self.document.HasAssignedNodesNoRecalc(i))
     }
 }
-impl SelectionStyleContext for EditingPositionContext<'_> {
-    fn HasLayoutObject(&self, n: &u64) -> bool {
-        self.Layout(n).is_some()
+// SelectionStyleContext
+impl EditingPositionContext<'_> {
+    pub fn IsTextControlForUserSelect(&self, n: &u64) -> bool {
+        EditingPositionContext::IsTextControl(self, n)
     }
-    fn IsTextControlForUserSelect(&self, n: &u64) -> bool {
-        TextOffsetMappingContext::IsTextControl(self, n)
-    }
-    fn LayoutUsedValueOfUserSelect(&self, n: &u64) -> Option<foundation::EUserSelect> {
+    pub fn LayoutUsedValueOfUserSelect(&self, n: &u64) -> Option<foundation::EUserSelect> {
         self.Layout(n)?;
         let mut index = self.Index(n)?;
         loop {
@@ -193,32 +187,33 @@ impl SelectionStyleContext for EditingPositionContext<'_> {
         }
     }
 }
-impl WordGranularityContext for EditingPositionContext<'_> {
-    fn CompareWordPositions(&self, a: &Position<u64>, b: &Position<u64>) -> Option<Ordering> {
-        EditableBoundaryContext::ComparePositions(self, a, b)
+// WordGranularityContext
+impl EditingPositionContext<'_> {
+    pub fn CompareWordPositions(&self, a: &Position<u64>, b: &Position<u64>) -> Option<Ordering> {
+        EditingPositionContext::ComparePositions(self, a, b)
     }
-    fn StartOfWord(&self, p: &Position<u64>, s: WordSide) -> Position<u64> {
+    pub fn StartOfWord(&self, p: &Position<u64>, s: WordSide) -> Position<u64> {
         position_units_word::StartOfWordPosition(self, p, s)
     }
-    fn EndOfWord(&self, p: &Position<u64>, s: WordSide) -> Position<u64> {
+    pub fn EndOfWord(&self, p: &Position<u64>, s: WordSide) -> Position<u64> {
         position_units_word::EndOfWordPosition(self, p, s)
     }
-    fn MiddleOfWord(&self, a: &Position<u64>, b: &Position<u64>) -> Position<u64> {
+    pub fn MiddleOfWord(&self, a: &Position<u64>, b: &Position<u64>) -> Position<u64> {
         position_units_word::MiddleOfWordPosition(self, a, b)
     }
-    fn IsStartOfLine(&self, p: &VisiblePosition<u64>) -> bool {
+    pub fn IsStartOfLine(&self, p: &VisiblePosition<u64>) -> bool {
         visible_units_commands::IsStartOfLine(self, p)
     }
-    fn IsEndOfLine(&self, p: &VisiblePosition<u64>) -> bool {
+    pub fn IsEndOfLine(&self, p: &VisiblePosition<u64>) -> bool {
         visible_units_commands::IsEndOfLine(self, p)
     }
-    fn IsEndOfParagraph(&self, p: &VisiblePosition<u64>) -> bool {
+    pub fn IsEndOfParagraph(&self, p: &VisiblePosition<u64>) -> bool {
         visible_units_commands::IsEndOfParagraph(self, p)
     }
-    fn IsEndOfEditableOrNonEditableContent(&self, p: &VisiblePosition<u64>) -> bool {
+    pub fn IsEndOfEditableOrNonEditableContent(&self, p: &VisiblePosition<u64>) -> bool {
         visible_navigation::IsEndOfEditableOrNonEditableContent(self, p.DeepEquivalent())
     }
-    fn NextPosition(&self, p: &VisiblePosition<u64>, cannot_cross: bool) -> VisiblePosition<u64> {
+    pub fn NextPosition(&self, p: &VisiblePosition<u64>, cannot_cross: bool) -> VisiblePosition<u64> {
         visible_navigation::NextPositionOf(
             self,
             p.ToPositionWithAffinity(),
@@ -229,7 +224,7 @@ impl WordGranularityContext for EditingPositionContext<'_> {
             },
         )
     }
-    fn IsEmptyTableCell(&self, n: Option<&u64>) -> bool {
+    pub fn IsEmptyTableCell(&self, n: Option<&u64>) -> bool {
         let mut current = n.copied();
         while let Some(node) = current {
             if let Some(layout) = self.Layout(&node) {
@@ -241,7 +236,7 @@ impl WordGranularityContext for EditingPositionContext<'_> {
         }
         false
     }
-    fn EnclosingTableCell(&self, p: &Position<u64>) -> Option<u64> {
+    pub fn EnclosingTableCell(&self, p: &Position<u64>) -> Option<u64> {
         let mut node = p.ComputeContainerNode(self);
         while let Some(n) = node {
             if self
@@ -254,7 +249,7 @@ impl WordGranularityContext for EditingPositionContext<'_> {
         }
         None
     }
-    fn TableElementJustBefore(&self, p: &VisiblePosition<u64>) -> Option<u64> {
+    pub fn TableElementJustBefore(&self, p: &VisiblePosition<u64>) -> Option<u64> {
         let upstream = visible_units::MostBackwardCaretPosition(
             self,
             p.DeepEquivalent(),
@@ -265,7 +260,7 @@ impl WordGranularityContext for EditingPositionContext<'_> {
         (PositionDOM::IsDisplayInsideTable(self, &n) && upstream.AtLastEditingPositionForNode(self))
             .then_some(n)
     }
-    fn IsEnclosingBlock(&self, n: &u64) -> bool {
+    pub fn IsEnclosingBlock(&self, n: &u64) -> bool {
         self.Layout(n)
             .is_some_and(|n| n.EditingParagraphLayoutFacts().is_enclosing_block)
     }
@@ -355,7 +350,7 @@ pub fn QuerySelectionGeometry(
         }
         SelectionGeometryQuery::PlainText(selection) => {
             let (a, f, _) = FlatSelection(&ctx, selection);
-            let (start, end) = if EditableBoundaryContext::ComparePositions(&ctx, &a, &f)
+            let (start, end) = if EditingPositionContext::ComparePositions(&ctx, &a, &f)
                 == Some(Ordering::Greater)
             {
                 (f, a)
@@ -420,14 +415,14 @@ pub fn QuerySelectionGeometry(
                 affinity: selection.affinity,
             });
             let (a, f, _) = FlatSelection(&ctx, selection);
-            let start = if EditableBoundaryContext::ComparePositions(&ctx, &a, &f)
+            let start = if EditingPositionContext::ComparePositions(&ctx, &a, &f)
                 == Some(Ordering::Greater)
             {
                 f
             } else {
                 a
             };
-            let last = EditableBoundaryContext::RootEditableElementOf(&ctx, &start).map(|root| {
+            let last = EditingPositionContext::RootEditableElementOf(&ctx, &start).map(|root| {
                 VisiblePosition::Create(
                     &ctx,
                     PositionWithAffinity {
@@ -456,7 +451,7 @@ pub fn QuerySelectionGeometry(
                 position: b,
                 affinity: EditingTextAffinity::Downstream,
             });
-            SelectionGeometryResult::Compare(EditableBoundaryContext::ComparePositions(
+            SelectionGeometryResult::Compare(EditingPositionContext::ComparePositions(
                 &ctx,
                 &a.position,
                 &b.position,

@@ -1,71 +1,22 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: core/editing/visible_units_line.cc:434-481.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::{
     position::{Position, PositionWithAffinity},
-    text_offset_mapping::TextOffsetMappingContext,
 };
-use crate::core::editing::visible_position::DownstreamVisiblePositionContext;
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait VisibleLineContext: TextOffsetMappingContext + DownstreamVisiblePositionContext {
-    fn InlineFormattingContextForPosition(
-        &self,
-        position: &Position<Self::Node>,
-    ) -> Option<(u64, bool)>;
-    fn InSameNGLineBox(
-        &self,
-        a: &PositionWithAffinity<Self::Node>,
-        b: &PositionWithAffinity<Self::Node>,
-    ) -> bool;
-    fn ToFlatPosition(&self, position: &Position<Self::Node>) -> Position<Self::Node>;
-    fn CanonicalPositionOf(&self, position: &Position<Self::Node>) -> Position<Self::Node>;
-    // FindForwardInlineContents always traverses the flat tree, even when the
-    // positions and the enclosing InSameLine call use DOM strategy.
-    fn ForwardInlineContentsInFlatTree(
-        &self,
-        position: &Position<Self::Node>,
-    ) -> Option<Self::InlineContents>;
-}
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait StartOfLineContext:
-    VisibleLineContext
-    + super::inline_box_position::InlineAdjustmentContext
-    + super::editing_boundaries::EditableBoundaryContext
-{
-    fn NativeStartOfLine(
-        &self,
-        position: &PositionWithAffinity<Self::Node>,
-    ) -> PositionWithAffinity<Self::Node>;
-    fn IsLayoutBlock(&self, node: &Self::Node) -> bool;
-}
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait EndOfLineContext: StartOfLineContext {
-    fn NativeEndOfLine(
-        &self,
-        position: &PositionWithAffinity<Self::Node>,
-    ) -> PositionWithAffinity<Self::Node>;
-}
+
 /// Source: visible_units_line.cc:109-152,353-371. Native line queries apply the
 /// source trailing-space soft-wrap adjustment on the same OffsetMapping.
-pub fn EndOfLine<C: EndOfLineContext>(
-    ctx: &C,
-    current: &PositionWithAffinity<C::Node>,
-) -> PositionWithAffinity<C::Node> {
+pub fn EndOfLine(
+    ctx: &EditingPositionContext<'_>,
+    current: &PositionWithAffinity<u64>,
+) -> PositionWithAffinity<u64> {
     if current.position.IsNull() {
         return PositionWithAffinity::default();
     }
@@ -97,10 +48,10 @@ pub fn EndOfLine<C: EndOfLineContext>(
 }
 /// Source visible_units_line.cc:155-189,240-250. Normalization and editing
 /// boundary adjustment remain in Editing; only the resident line query is native.
-pub fn StartOfLine<C: StartOfLineContext>(
-    ctx: &C,
-    current: &PositionWithAffinity<C::Node>,
-) -> PositionWithAffinity<C::Node> {
+pub fn StartOfLine(
+    ctx: &EditingPositionContext<'_>,
+    current: &PositionWithAffinity<u64>,
+) -> PositionWithAffinity<u64> {
     if current.position.IsNull() {
         return PositionWithAffinity::default();
     }
@@ -130,10 +81,10 @@ pub fn StartOfLine<C: StartOfLineContext>(
         &current.position,
     )
 }
-pub fn InSameLine<C: VisibleLineContext>(
-    ctx: &C,
-    first: &PositionWithAffinity<C::Node>,
-    second: &PositionWithAffinity<C::Node>,
+pub fn InSameLine(
+    ctx: &EditingPositionContext<'_>,
+    first: &PositionWithAffinity<u64>,
+    second: &PositionWithAffinity<u64>,
 ) -> bool {
     if first.position.IsNull() || second.position.IsNull() {
         return false;
@@ -166,35 +117,16 @@ pub fn InSameLine<C: VisibleLineContext>(
     canonical1 == start2.position || canonical1 == ctx.CanonicalPositionOf(&start2.position)
 }
 
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait LogicalLineContext:
-    EndOfLineContext + super::visible_position::VisiblePositionContext
-{
-    fn IsLayoutBlockFlowNode(&self, node: &Self::Node) -> bool;
-    fn NativeLogicalStartOfLine(
-        &self,
-        position: &PositionWithAffinity<Self::Node>,
-    ) -> PositionWithAffinity<Self::Node>;
-    fn NativeLogicalEndOfLine(
-        &self,
-        position: &PositionWithAffinity<Self::Node>,
-    ) -> PositionWithAffinity<Self::Node>;
-}
 // visible_units_line.cc:88-106,287-326,383-406. Preserve DOM containment even
 // when the position strategy is flat; native cursor ordering is queried only
 // after the source caret/inline normalization.
-pub fn LogicalLineBoundary<C: LogicalLineContext>(
-    ctx: &C,
-    current: &PositionWithAffinity<C::Node>,
+pub fn LogicalLineBoundary(
+    ctx: &EditingPositionContext<'_>,
+    current: &PositionWithAffinity<u64>,
     end: bool,
-) -> PositionWithAffinity<C::Node> {
+) -> PositionWithAffinity<u64> {
     use super::{
-        editing_boundaries::EditableBoundaryContext, position::PositionAnchorType,
+        position::PositionAnchorType,
         visible_units::EditingBoundaryCrossingRule,
     };
     let position = &current.position;
@@ -209,9 +141,9 @@ pub fn LogicalLineBoundary<C: LogicalLineContext>(
     let normalized = if needs_normalization {
         PositionWithAffinity {
             position: if end {
-                DownstreamVisiblePositionContext::MostForwardCaretPosition(ctx, position)
+                EditingPositionContext::MostForwardCaretPosition(ctx, position)
             } else {
-                DownstreamVisiblePositionContext::MostBackwardCaretPosition(ctx, position)
+                EditingPositionContext::MostBackwardCaretPosition(ctx, position)
             },
             affinity: current.affinity,
         }
@@ -243,7 +175,7 @@ pub fn LogicalLineBoundary<C: LogicalLineContext>(
     } else {
         PositionWithAffinity::default()
     };
-    if let Some(root) = EditableBoundaryContext::HighestEditableRoot(ctx, position) {
+    if let Some(root) = EditingPositionContext::HighestEditableRoot(ctx, position) {
         if !end && candidate.position.IsNull() {
             let mut node = position.ComputeContainerNode(ctx);
             while let Some(current) = node {

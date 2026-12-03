@@ -30,6 +30,12 @@
 
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: core/editing/position_units_paragraph.cc:41-296.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::{
     position::{Position, PositionAnchorType, PositionDOM, PositionTree},
     text_offset_mapping::{NextNode, NextSkippingChildren},
@@ -50,21 +56,7 @@ pub struct ParagraphLayoutFacts {
     pub user_select_all: bool,
     pub text: Option<ParagraphTextFacts>,
 }
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait ParagraphContext: PositionDOM {
-    fn ParagraphLayout(&self, node: &Self::Node) -> Option<ParagraphLayoutFacts>;
-    fn IsRenderedAsNonInlineTableImageOrHR(&self, node: &Self::Node) -> bool;
-    fn EnclosingBlock(&self, position: &Position<Self::Node>, rule: Rule) -> Option<Self::Node>;
-    fn HighestEditableRoot(&self, position: &Position<Self::Node>) -> Option<Self::Node>;
-    fn IsEditable(&self, node: &Self::Node) -> bool;
-    fn IsEnclosingBlock(&self, node: &Self::Node) -> bool;
-    fn IsDOMDescendantOf(&self, node: &Self::Node, ancestor: Option<&Self::Node>) -> bool;
-}
+
 fn LastChild<C: PositionTree>(context: &C, node: &C::Node) -> Option<C::Node> {
     context
         .ChildCount(node)
@@ -88,13 +80,13 @@ fn PreviousSkippingChildren<C: PositionTree>(
     }
     None
 }
-fn Previous<C: ParagraphContext>(
-    context: &C,
-    node: &C::Node,
-    start: &C::Node,
-    position: &Position<C::Node>,
-    block: Option<&C::Node>,
-) -> Option<C::Node> {
+fn Previous(
+    context: &EditingPositionContext<'_>,
+    node: &u64,
+    start: &u64,
+    position: &Position<u64>,
+    block: Option<&u64>,
+) -> Option<u64> {
     if node == start {
         let before = position.ComputeNodeBeforePosition(context);
         let Some(before) = before else {
@@ -106,14 +98,14 @@ fn Previous<C: ParagraphContext>(
     }
     LastChild(context, node).or_else(|| PreviousSkippingChildren(context, node, block))
 }
-fn Next<C: ParagraphContext>(
-    context: &C,
-    node: &C::Node,
-    start: &C::Node,
-    candidate: &C::Node,
-    position: &Position<C::Node>,
-    block: Option<&C::Node>,
-) -> Option<C::Node> {
+fn Next(
+    context: &EditingPositionContext<'_>,
+    node: &u64,
+    start: &u64,
+    candidate: &u64,
+    position: &Position<u64>,
+    block: Option<&u64>,
+) -> Option<u64> {
     if node == start {
         let after = position.ComputeNodeAfterPosition(context);
         let Some(after) = after else {
@@ -138,11 +130,11 @@ fn Candidate<C: PositionTree>(
         PositionAnchorType::AfterChildren => Position::LastPositionInNode(context, &node),
     }
 }
-pub fn StartOfParagraph<C: ParagraphContext>(
-    context: &C,
-    position: &Position<C::Node>,
+pub fn StartOfParagraph(
+    context: &EditingPositionContext<'_>,
+    position: &Position<u64>,
     rule: Rule,
-) -> Position<C::Node> {
+) -> Position<u64> {
     let Some(start) = position.AnchorNode() else {
         return Position::default();
     };
@@ -223,11 +215,11 @@ pub fn StartOfParagraph<C: ParagraphContext>(
     }
     Candidate(context, candidate, kind, offset)
 }
-pub fn EndOfParagraph<C: ParagraphContext>(
-    context: &C,
-    position: &Position<C::Node>,
+pub fn EndOfParagraph(
+    context: &EditingPositionContext<'_>,
+    position: &Position<u64>,
     rule: Rule,
-) -> Position<C::Node> {
+) -> Position<u64> {
     let Some(start) = position.AnchorNode() else {
         return Position::default();
     };
@@ -318,17 +310,17 @@ pub fn EndOfParagraph<C: ParagraphContext>(
 
 /// Source position_units_paragraph.cc:321-326. This is the raw-position
 /// predicate; callers selecting that source API must not canonicalize via VP.
-pub fn IsStartOfParagraph<C: ParagraphContext>(
-    context: &C,
-    position: &Position<C::Node>,
+pub fn IsStartOfParagraph(
+    context: &EditingPositionContext<'_>,
+    position: &Position<u64>,
     rule: Rule,
 ) -> bool {
     !position.IsNull() && position == &StartOfParagraph(context, position, rule)
 }
 /// Source position_units_paragraph.cc:328-333.
-pub fn IsEndOfParagraph<C: ParagraphContext>(
-    context: &C,
-    position: &Position<C::Node>,
+pub fn IsEndOfParagraph(
+    context: &EditingPositionContext<'_>,
+    position: &Position<u64>,
     rule: Rule,
 ) -> bool {
     !position.IsNull() && position == &EndOfParagraph(context, position, rule)
@@ -336,12 +328,10 @@ pub fn IsEndOfParagraph<C: ParagraphContext>(
 
 // Source position_units_paragraph.cc:344-365, including the source guard for
 // paragraph boundaries which unexpectedly reverse under editing boundaries.
-pub fn ExpandToParagraphBoundary<
-    C: ParagraphContext + super::position_conversion::PositionTreeScope,
->(
-    context: &C,
-    range: &super::ephemeral_range::EphemeralRange<C::Node>,
-) -> super::ephemeral_range::EphemeralRange<C::Node> {
+pub fn ExpandToParagraphBoundary(
+    context: &EditingPositionContext<'_>,
+    range: &super::ephemeral_range::EphemeralRange<u64>,
+) -> super::ephemeral_range::EphemeralRange<u64> {
     use std::cmp::Ordering;
     let start = StartOfParagraph(context, range.StartPosition(), Rule::CannotCross);
     let end = EndOfParagraph(context, range.EndPosition(), Rule::CannotCross);

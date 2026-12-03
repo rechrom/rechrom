@@ -2,15 +2,20 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: visible_selection.cc:58-107,240-275;
 // selection_adjuster.cc:115-119,790-851. Character granularity does not expand.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::{
-    editing_boundaries::EditableBoundaryContext,
     position::{Position, PositionWithAffinity, TextAffinity},
     selection_boundary_adjuster::{
         AdjustDOMFocusForEditingBoundary, AdjustDOMFocusForShadowBoundary,
     },
-    visible_position::{CanonicalPositionOf, VisiblePosition, VisiblePositionContext},
+    visible_position::{CanonicalPositionOf, VisiblePosition},
 };
-use crate::core::editing::visible_position::DownstreamVisiblePositionContext;
+
 use std::cmp::Ordering;
 
 #[derive(Clone, Debug)]
@@ -30,12 +35,12 @@ impl<N> Default for VisibleSelection<N> {
 }
 /// The DOM overload used by Editor. Flat selection granularity/boundary
 /// specialization is owned separately and is never replaced by this routine.
-pub fn CreateVisibleSelection<C: VisiblePositionContext + EditableBoundaryContext>(
-    ctx: &C,
-    anchor: &Position<C::Node>,
-    focus: &Position<C::Node>,
+pub fn CreateVisibleSelection(
+    ctx: &EditingPositionContext<'_>,
+    anchor: &Position<u64>,
+    focus: &Position<u64>,
     affinity: TextAffinity,
-) -> VisibleSelection<C::Node> {
+) -> VisibleSelection<u64> {
     let mut result = CanonicalSelection(ctx, anchor, focus, affinity);
     if result.anchor.IsNull() {
         return result;
@@ -44,16 +49,16 @@ pub fn CreateVisibleSelection<C: VisiblePositionContext + EditableBoundaryContex
     result.focus = AdjustDOMFocusForEditingBoundary(ctx, &result.anchor, &result.focus);
     AdjustSelectionType(ctx, result)
 }
-fn CanonicalSelection<C: VisiblePositionContext>(
-    ctx: &C,
-    anchor: &Position<C::Node>,
-    focus: &Position<C::Node>,
+fn CanonicalSelection(
+    ctx: &EditingPositionContext<'_>,
+    anchor: &Position<u64>,
+    focus: &Position<u64>,
     affinity: TextAffinity,
-) -> VisibleSelection<C::Node> {
+) -> VisibleSelection<u64> {
     if anchor.IsNull() {
         return VisibleSelection::default();
     }
-    let visible = |position: &Position<C::Node>| {
+    let visible = |position: &Position<u64>| {
         VisiblePosition::Create(
             ctx,
             PositionWithAffinity {
@@ -89,20 +94,17 @@ fn CanonicalSelection<C: VisiblePositionContext>(
 /// DOM specialization of visible_selection.cc:67-117. Reuses the same
 /// GranularityAdjuster and DOM shadow/editing boundary owners as character
 /// canonicalization, rather than expanding a flattened string selection.
-pub fn ExpandWithGranularity<C>(
-    ctx: &C,
-    selection: &VisibleSelection<C::Node>,
+pub fn ExpandWithGranularity(
+    ctx: &EditingPositionContext<'_>,
+    selection: &VisibleSelection<u64>,
     granularity: super::text_granularity::TextGranularity,
-) -> VisibleSelection<C::Node>
-where
-    C: super::selection_adjuster::GranularityContext + EditableBoundaryContext,
-{
+) -> VisibleSelection<u64> {
     let mut result =
         CanonicalSelection(ctx, &selection.anchor, &selection.focus, selection.affinity);
     if result.anchor.IsNull() {
         return result;
     }
-    let forward = EditableBoundaryContext::ComparePositions(ctx, &result.anchor, &result.focus)
+    let forward = EditingPositionContext::ComparePositions(ctx, &result.anchor, &result.focus)
         != Some(Ordering::Greater);
     let (start, end) = if forward {
         (&result.anchor, &result.focus)
@@ -125,10 +127,10 @@ where
     result.affinity = selection.affinity;
     AdjustSelectionType(ctx, result)
 }
-fn AdjustSelectionType<C: VisiblePositionContext + EditableBoundaryContext>(
-    ctx: &C,
-    result: VisibleSelection<C::Node>,
-) -> VisibleSelection<C::Node> {
+fn AdjustSelectionType(
+    ctx: &EditingPositionContext<'_>,
+    result: VisibleSelection<u64>,
+) -> VisibleSelection<u64> {
     let affinity = result.affinity;
     let forward = ctx.ComparePositions(&result.anchor, &result.focus) != Some(Ordering::Greater);
     let (start, end) = if forward {
@@ -137,8 +139,8 @@ fn AdjustSelectionType<C: VisiblePositionContext + EditableBoundaryContext>(
         (&result.focus, &result.anchor)
     };
     if start == end
-        || DownstreamVisiblePositionContext::MostBackwardCaretPosition(ctx, start)
-            == DownstreamVisiblePositionContext::MostBackwardCaretPosition(ctx, end)
+        || EditingPositionContext::MostBackwardCaretPosition(ctx, start)
+            == EditingPositionContext::MostBackwardCaretPosition(ctx, end)
     {
         return VisibleSelection {
             anchor: start.clone(),
@@ -146,8 +148,8 @@ fn AdjustSelectionType<C: VisiblePositionContext + EditableBoundaryContext>(
             affinity,
         };
     }
-    let mut minimum_start = DownstreamVisiblePositionContext::MostForwardCaretPosition(ctx, start);
-    let mut minimum_end = DownstreamVisiblePositionContext::MostBackwardCaretPosition(ctx, end);
+    let mut minimum_start = EditingPositionContext::MostForwardCaretPosition(ctx, start);
+    let mut minimum_end = EditingPositionContext::MostBackwardCaretPosition(ctx, end);
     if ctx.IsEditablePosition(&minimum_end) && CanonicalPositionOf(ctx, &minimum_start).IsNull() {
         minimum_start = start.clone();
     }
@@ -174,19 +176,14 @@ fn AdjustSelectionType<C: VisiblePositionContext + EditableBoundaryContext>(
 /// Source visible_selection.cc:58-107 and SelectionAdjuster's flat-tree
 /// specializations. Order remains canonicalization, granularity, shadow,
 /// editing and finally selection type adjustment.
-pub fn ComputeVisibleSelectionInFlatTree<C>(
-    ctx: &C,
-    anchor: &Position<C::Node>,
-    focus: &Position<C::Node>,
+pub fn ComputeVisibleSelectionInFlatTree(
+    ctx: &EditingPositionContext<'_>,
+    anchor: &Position<u64>,
+    focus: &Position<u64>,
     affinity: TextAffinity,
     granularity: super::text_granularity::TextGranularity,
     inclusion: super::selection_adjuster::WordInclusion,
-) -> VisibleSelection<C::Node>
-where
-    C: super::selection_adjuster::GranularityContext
-        + super::selection_boundary_adjuster::FlatSelectionBoundaryContext
-        + EditableBoundaryContext,
-{
+) -> VisibleSelection<u64> {
     if granularity == super::text_granularity::TextGranularity::kWord {
         return CreateVisibleWordSelectionInFlatTree(ctx, anchor, focus, affinity, inclusion);
     }
@@ -197,7 +194,7 @@ where
     if result.anchor.IsNull() {
         return result;
     }
-    let forward = EditableBoundaryContext::ComparePositions(ctx, &result.anchor, &result.focus)
+    let forward = EditingPositionContext::ComparePositions(ctx, &result.anchor, &result.focus)
         != Some(Ordering::Greater);
     let (start, end) = if forward {
         (&result.anchor, &result.focus)
@@ -213,7 +210,7 @@ where
         inclusion,
         false,
     );
-    if EditableBoundaryContext::ComparePositions(ctx, &start, &end) == Some(Ordering::Equal) {
+    if EditingPositionContext::ComparePositions(ctx, &start, &end) == Some(Ordering::Equal) {
         let collapse = if forward { start } else { end };
         result.anchor = collapse.clone();
         result.focus = collapse;
@@ -239,23 +236,18 @@ where
 
 /// The same word specialization as ComputeVisibleSelectionInFlatTree. This
 /// admits a scoped word-boundary service without unrelated sentence ports.
-pub fn CreateVisibleWordSelectionInFlatTree<C>(
-    ctx: &C,
-    anchor: &Position<C::Node>,
-    focus: &Position<C::Node>,
+pub fn CreateVisibleWordSelectionInFlatTree(
+    ctx: &EditingPositionContext<'_>,
+    anchor: &Position<u64>,
+    focus: &Position<u64>,
     affinity: TextAffinity,
     inclusion: super::selection_adjuster::WordInclusion,
-) -> VisibleSelection<C::Node>
-where
-    C: super::selection_adjuster::WordGranularityContext
-        + super::selection_boundary_adjuster::FlatSelectionBoundaryContext
-        + EditableBoundaryContext,
-{
+) -> VisibleSelection<u64> {
     let mut result = CanonicalSelection(ctx, anchor, focus, affinity);
     if result.anchor.IsNull() {
         return result;
     }
-    let forward = EditableBoundaryContext::ComparePositions(ctx, &result.anchor, &result.focus)
+    let forward = EditingPositionContext::ComparePositions(ctx, &result.anchor, &result.focus)
         != Some(Ordering::Greater);
     let (start, end) = if forward {
         (&result.anchor, &result.focus)
@@ -289,7 +281,7 @@ where
     } else {
         new_end
     };
-    if EditableBoundaryContext::ComparePositions(ctx, &start, &end) == Some(Ordering::Equal) {
+    if EditingPositionContext::ComparePositions(ctx, &start, &end) == Some(Ordering::Equal) {
         let collapse = if forward { start } else { end };
         result.anchor = collapse.clone();
         result.focus = collapse;
@@ -313,17 +305,12 @@ where
     AdjustSelectionType(ctx, result)
 }
 
-pub fn CreateVisibleCharacterSelectionInFlatTree<C>(
-    ctx: &C,
-    anchor: &Position<C::Node>,
-    focus: &Position<C::Node>,
+pub fn CreateVisibleCharacterSelectionInFlatTree(
+    ctx: &EditingPositionContext<'_>,
+    anchor: &Position<u64>,
+    focus: &Position<u64>,
     affinity: TextAffinity,
-) -> VisibleSelection<C::Node>
-where
-    C: VisiblePositionContext
-        + super::selection_boundary_adjuster::FlatSelectionBoundaryContext
-        + EditableBoundaryContext,
-{
+) -> VisibleSelection<u64> {
     let mut result = CanonicalSelection(ctx, anchor, focus, affinity);
     if result.anchor.IsNull() {
         return result;
@@ -340,17 +327,12 @@ where
     );
     AdjustSelectionType(ctx, result)
 }
-pub fn CreateVisibleSelectionInFlatTree<C>(
-    ctx: &C,
-    anchor: &Position<C::Node>,
-    focus: &Position<C::Node>,
+pub fn CreateVisibleSelectionInFlatTree(
+    ctx: &EditingPositionContext<'_>,
+    anchor: &Position<u64>,
+    focus: &Position<u64>,
     affinity: TextAffinity,
-) -> VisibleSelection<C::Node>
-where
-    C: super::selection_adjuster::GranularityContext
-        + super::selection_boundary_adjuster::FlatSelectionBoundaryContext
-        + EditableBoundaryContext,
-{
+) -> VisibleSelection<u64> {
     ComputeVisibleSelectionInFlatTree(
         ctx,
         anchor,
@@ -364,11 +346,11 @@ where
 /// Source visible_selection.cc:195-234 and editing_utilities.cc:1603-1621.
 /// DOM selection normalization preserves source upstream caret styling and the
 /// minimum rendered range. Only the existing position/caret owners are read.
-pub fn NormalizeSelectionRange<C: VisiblePositionContext + EditableBoundaryContext>(
-    ctx: &C,
-    anchor: &Position<C::Node>,
-    focus: &Position<C::Node>,
-) -> Option<(Position<C::Node>, Position<C::Node>)> {
+pub fn NormalizeSelectionRange(
+    ctx: &EditingPositionContext<'_>,
+    anchor: &Position<u64>,
+    focus: &Position<u64>,
+) -> Option<(Position<u64>, Position<u64>)> {
     if anchor.IsNull() || focus.IsNull() {
         return None;
     }
@@ -380,13 +362,13 @@ pub fn NormalizeSelectionRange<C: VisiblePositionContext + EditableBoundaryConte
         (anchor, focus)
     };
     if anchor == focus {
-        let caret = DownstreamVisiblePositionContext::MostBackwardCaretPosition(ctx, start)
+        let caret = EditingPositionContext::MostBackwardCaretPosition(ctx, start)
             .ParentAnchoredEquivalent(ctx);
         return Some((caret.clone(), caret));
     }
-    let start = DownstreamVisiblePositionContext::MostForwardCaretPosition(ctx, start)
+    let start = EditingPositionContext::MostForwardCaretPosition(ctx, start)
         .ParentAnchoredEquivalent(ctx);
-    let end = DownstreamVisiblePositionContext::MostBackwardCaretPosition(ctx, end)
+    let end = EditingPositionContext::MostBackwardCaretPosition(ctx, end)
         .ParentAnchoredEquivalent(ctx);
     if super::compare_positions::CompareDOMPositions(ctx, &start, &end)? == Ordering::Greater {
         Some((end, start))

@@ -1,9 +1,15 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: visible_units.cc:515-1149; editing_utilities.cc:397-421,490-514.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::{
     position::{Position, PositionWithAffinity, TextAffinity},
-    position_iterator::{PositionIterator, PositionIteratorContext},
+    position_iterator::PositionIterator,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -20,14 +26,10 @@ pub enum SnapToClient {
 
 /// Source: visible_units.cc:399-410. A document edge is a visible caret
 /// boundary, rather than the first/last DOM text node or a geometry extent.
-pub fn IsStartOfDocument<C>(
-    ctx: &C,
-    position: &super::visible_position::VisiblePosition<C::Node>,
-) -> bool
-where
-    C: super::editing_boundaries::EditableBoundaryContext
-        + super::visible_position::DownstreamVisiblePositionContext,
-{
+pub fn IsStartOfDocument(
+    ctx: &EditingPositionContext<'_>,
+    position: &super::visible_position::VisiblePosition<u64>,
+) -> bool {
     !position.IsNull()
         && super::visible_navigation::PreviousPositionOf(
             ctx,
@@ -36,14 +38,10 @@ where
         )
         .IsNull()
 }
-pub fn IsEndOfDocument<C>(
-    ctx: &C,
-    position: &super::visible_position::VisiblePosition<C::Node>,
-) -> bool
-where
-    C: super::editing_boundaries::EditableBoundaryContext
-        + super::visible_position::VisiblePositionContext,
-{
+pub fn IsEndOfDocument(
+    ctx: &EditingPositionContext<'_>,
+    position: &super::visible_position::VisiblePosition<u64>,
+) -> bool {
     !position.IsNull()
         && super::visible_navigation::NextPositionOf(
             ctx,
@@ -82,50 +80,13 @@ pub struct TextCaretFacts {
 pub fn CanHaveCaretPosition(is_svg: bool, is_svg_text: bool, is_svg_foreign_object: bool) -> bool {
     !is_svg || is_svg_text || is_svg_foreign_object
 }
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait VisibleUnitsContext: PositionIteratorContext {
-    type WritingMode: PartialEq;
-    fn IsEditable(&self, node: &Self::Node) -> bool;
-    fn EndsAreVisuallyDistinct(&self, node: &Self::Node) -> bool;
-    fn CanHaveCaretPosition(&self, node: &Self::Node) -> bool;
-    fn CaretFacts(
-        &self,
-        node: &Self::Node,
-        offset: usize,
-        first_letter: bool,
-    ) -> Option<AssociatedCaretFacts<Self::WritingMode>>;
-    fn LayoutCaretFacts(&self, node: &Self::Node) -> Option<CaretObjectFacts<Self::WritingMode>>;
-    fn CaretMaxOffset(&self, node: &Self::Node) -> usize;
-    fn IsBody(&self, node: &Self::Node) -> bool;
-    fn IsDocumentElement(&self, node: &Self::Node) -> bool;
-    fn IsDocument(&self, node: &Self::Node) -> bool;
-    fn IsSelectable(&self, node: &Self::Node) -> bool;
-    fn IsBR(&self, node: &Self::Node) -> bool;
-    fn IsSVG(&self, node: &Self::Node) -> bool;
-    fn IsBlockContainer(&self, node: &Self::Node) -> bool;
-    fn IsBlockFlowElement(&self, node: &Self::Node) -> bool;
-    fn HasLogicalHeight(&self, node: &Self::Node) -> bool;
-    fn HasRenderedNonAnonymousDescendantsWithHeight(&self, node: &Self::Node) -> bool;
-    /// Static source dispatch: DOM uses the flat-tree facade plus DOM boundary
-    /// adjustment; a flat-tree strategy invokes its own core traversal.
-    fn BoundaryCaretPosition(
-        &self,
-        position: &Position<Self::Node>,
-        rule: EditingBoundaryCrossingRule,
-        backward: bool,
-    ) -> Position<Self::Node>;
-}
+
 // Source editing_utilities.cc:959-968; callers use DOM strategy here even
 // when canonicalizing a flat-tree position.
-pub fn EnclosingBlockFlowElement<C: VisibleUnitsContext>(
-    ctx: &C,
-    node: &C::Node,
-) -> Option<C::Node> {
+pub fn EnclosingBlockFlowElement(
+    ctx: &EditingPositionContext<'_>,
+    node: &u64,
+) -> Option<u64> {
     if ctx.IsBlockFlowElement(node) {
         return Some(node.clone());
     }
@@ -138,7 +99,7 @@ pub fn EnclosingBlockFlowElement<C: VisibleUnitsContext>(
     }
     None
 }
-fn EnclosingVisualBoundary<C: VisibleUnitsContext>(ctx: &C, node: &C::Node) -> Option<C::Node> {
+fn EnclosingVisualBoundary(ctx: &EditingPositionContext<'_>, node: &u64) -> Option<u64> {
     let mut node = Some(node.clone());
     while let Some(current) = node {
         if ctx.EndsAreVisuallyDistinct(&current) {
@@ -148,18 +109,18 @@ fn EnclosingVisualBoundary<C: VisibleUnitsContext>(ctx: &C, node: &C::Node) -> O
     }
     None
 }
-fn IsStreamer<C: VisibleUnitsContext>(ctx: &C, cursor: &PositionIterator<C::Node>) -> bool {
+fn IsStreamer(ctx: &EditingPositionContext<'_>, cursor: &PositionIterator<u64>) -> bool {
     cursor
         .GetNode()
         .is_none_or(|node| ctx.ChildCount(node) == 0 || ctx.EditingIgnoresContent(node))
         || cursor.AtStartOfNode(ctx)
 }
-pub fn MostBackwardCaretPosition<C: VisibleUnitsContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
+pub fn MostBackwardCaretPosition(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
     rule: EditingBoundaryCrossingRule,
     client: SnapToClient,
-) -> Position<C::Node> {
+) -> Position<u64> {
     let Some(start) = position.AnchorNode() else {
         return Position::default();
     };
@@ -272,12 +233,12 @@ pub fn MostBackwardCaretPosition<C: VisibleUnitsContext>(
     }
     last_visible.DeprecatedComputePosition(ctx)
 }
-pub fn MostForwardCaretPosition<C: VisibleUnitsContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
+pub fn MostForwardCaretPosition(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
     rule: EditingBoundaryCrossingRule,
     client: SnapToClient,
-) -> Position<C::Node> {
+) -> Position<u64> {
     let Some(start) = position.AnchorNode() else {
         return Position::default();
     };
@@ -387,7 +348,7 @@ pub fn MostForwardCaretPosition<C: VisibleUnitsContext>(
     }
     last_visible.DeprecatedComputePosition(ctx)
 }
-fn AtEditingBoundary<C: VisibleUnitsContext>(ctx: &C, position: &Position<C::Node>) -> bool {
+fn AtEditingBoundary(ctx: &EditingPositionContext<'_>, position: &Position<u64>) -> bool {
     let forward = ctx.BoundaryCaretPosition(position, EditingBoundaryCrossingRule::CanCross, false);
     let forward_noneditable = forward
         .AnchorNode()
@@ -402,9 +363,9 @@ fn AtEditingBoundary<C: VisibleUnitsContext>(ctx: &C, position: &Position<C::Nod
     (position.AtLastEditingPositionForNode(ctx) && backward_noneditable)
         || (forward_noneditable && backward_noneditable)
 }
-pub fn IsVisuallyEquivalentCandidate<C: VisibleUnitsContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
+pub fn IsVisuallyEquivalentCandidate(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
 ) -> bool {
     let Some(node) = position.AnchorNode() else {
         return false;
@@ -467,10 +428,10 @@ pub fn IsVisuallyEquivalentCandidate<C: VisibleUnitsContext>(
     }
     ctx.IsEditable(node) && AtEditingBoundary(ctx, position)
 }
-pub fn NextCandidate<C: VisibleUnitsContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
-) -> Position<C::Node> {
+pub fn NextCandidate(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
+) -> Position<u64> {
     let mut cursor = PositionIterator::new(ctx, position);
     cursor.Increment(ctx);
     while !cursor.AtEnd(ctx) {
@@ -482,10 +443,10 @@ pub fn NextCandidate<C: VisibleUnitsContext>(
     }
     Position::default()
 }
-pub fn PreviousCandidate<C: VisibleUnitsContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
-) -> Position<C::Node> {
+pub fn PreviousCandidate(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
+) -> Position<u64> {
     let mut cursor = PositionIterator::new(ctx, position);
     cursor.Decrement(ctx);
     while !cursor.AtStart(ctx) {
@@ -498,10 +459,10 @@ pub fn PreviousCandidate<C: VisibleUnitsContext>(
     Position::default()
 }
 // Source editing_utilities.cc:1437-1466; used after native point projection.
-pub fn AdjustForEditingBoundary<C: VisibleUnitsContext>(
-    ctx: &C,
-    value: PositionWithAffinity<C::Node>,
-) -> PositionWithAffinity<C::Node> {
+pub fn AdjustForEditingBoundary(
+    ctx: &EditingPositionContext<'_>,
+    value: PositionWithAffinity<u64>,
+) -> PositionWithAffinity<u64> {
     if value.position.IsNull() {
         return value;
     }

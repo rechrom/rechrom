@@ -12,13 +12,13 @@ use crate::core::editing::{
     commands::structural_editing_context::{
         StructuralBooleanQuery, StructuralNodeFacts, StructuralPositionQuery,
     },
-    position_units_paragraph::{self, ParagraphContext, ParagraphLayoutFacts, ParagraphTextFacts},
+    position_units_paragraph::{self, ParagraphLayoutFacts, ParagraphTextFacts},
 };
 use crate::core::editing::{
     ime::input_method_controller::PlainTextRange,
     iterators::{
         text_iterator::{
-            self, TextIterator, TextIteratorContext, TextIteratorLayoutFacts, TextIteratorTextRun,
+            self, TextIterator, TextIteratorLayoutFacts, TextIteratorTextRun,
         },
         text_iterator_behavior::TextIteratorBehavior,
     },
@@ -26,8 +26,9 @@ use crate::core::editing::{
 use layout::editing::DocumentCompositionMarker;
 use std::rc::Rc;
 
-impl ParagraphContext for EditingPositionContext<'_> {
-    fn ParagraphLayout(&self, node: &u64) -> Option<ParagraphLayoutFacts> {
+// ParagraphContext
+impl EditingPositionContext<'_> {
+    pub fn ParagraphLayout(&self, node: &u64) -> Option<ParagraphLayoutFacts> {
         let facts = self.Layout(node)?.EditingParagraphLayoutFacts();
         Some(ParagraphLayoutFacts {
             visible: facts.visible,
@@ -43,13 +44,13 @@ impl ParagraphContext for EditingPositionContext<'_> {
             }),
         })
     }
-    fn IsRenderedAsNonInlineTableImageOrHR(&self, node: &u64) -> bool {
+    pub fn IsRenderedAsNonInlineTableImageOrHR(&self, node: &u64) -> bool {
         self.Layout(node).is_some_and(|node| {
             node.EditingParagraphLayoutFacts()
                 .is_rendered_as_non_inline_table_image_or_hr
         })
     }
-    fn EnclosingBlock(&self, position: &Position<u64>, rule: Rule) -> Option<u64> {
+    pub fn EnclosingBlock(&self, position: &Position<u64>, rule: Rule) -> Option<u64> {
         let mut node = position.ComputeContainerNode(self);
         while let Some(current) = node {
             if self
@@ -65,17 +66,7 @@ impl ParagraphContext for EditingPositionContext<'_> {
         }
         None
     }
-    fn HighestEditableRoot(&self, position: &Position<u64>) -> Option<u64> {
-        EditableBoundaryContext::HighestEditableRoot(self, position)
-    }
-    fn IsEditable(&self, node: &u64) -> bool {
-        self.IsEditableNodeValue(node)
-    }
-    fn IsEnclosingBlock(&self, node: &u64) -> bool {
-        self.Layout(node)
-            .is_some_and(|layout| layout.EditingParagraphLayoutFacts().is_enclosing_block)
-    }
-    fn IsDOMDescendantOf(&self, node: &u64, ancestor: Option<&u64>) -> bool {
+    pub fn IsDOMDescendantOf(&self, node: &u64, ancestor: Option<&u64>) -> bool {
         ancestor.is_some_and(|ancestor| self.Dom().IsDescendant(node, ancestor))
     }
 }
@@ -174,11 +165,9 @@ impl CompositionMarkerUpdate {
     }
 }
 
-impl crate::core::editing::ime::input_method_controller::ImeTextSpanContext
-    for EditingPositionContext<'_>
-{
-    type FlatContext = Self;
-    fn FlatContext(&self) -> Self {
+// ImeTextSpanContext
+impl EditingPositionContext<'_> {
+    pub fn FlatContext(&self) -> Self {
         Self {
             document: self.document,
             layout: self.layout,
@@ -187,10 +176,10 @@ impl crate::core::editing::ime::input_method_controller::ImeTextSpanContext
             behavior: self.behavior,
         }
     }
-    fn ToFlatTreePosition(&self, flat: &Self, position: &Position<u64>) -> Position<u64> {
+    pub fn ToFlatTreePosition(&self, flat: &Self, position: &Position<u64>) -> Position<u64> {
         position_conversion::ToPositionInFlatTree(self, flat, position)
     }
-    fn ImeSpanRange(
+    pub fn ImeSpanRange(
         &self,
         root: &u64,
         start: usize,
@@ -206,7 +195,7 @@ impl crate::core::editing::ime::input_method_controller::ImeTextSpanContext
         )?;
         Some(RangePositions(range))
     }
-    fn SpellCheckingEnabledAt(&self, position: &Position<u64>) -> bool {
+    pub fn SpellCheckingEnabledAt(&self, position: &Position<u64>) -> bool {
         position
             .ComputeContainerNode(self)
             .and_then(|node| self.Index(&node))
@@ -217,10 +206,9 @@ impl crate::core::editing::ime::input_method_controller::ImeTextSpanContext
     }
 }
 
-impl crate::core::editing::visible_units_line::EndOfLineContext
-    for EditingPositionContext<'_>
-{
-    fn NativeEndOfLine(&self, position: &PositionWithAffinity<u64>) -> PositionWithAffinity<u64> {
+// EndOfLineContext
+impl EditingPositionContext<'_> {
+    pub fn NativeEndOfLine(&self, position: &PositionWithAffinity<u64>) -> PositionWithAffinity<u64> {
         self.NativeCaretPosition(position)
             .and_then(|native| {
                 self.Layout(&native.position.node_id?)?
@@ -230,11 +218,9 @@ impl crate::core::editing::visible_units_line::EndOfLineContext
             .unwrap_or_default()
     }
 }
-impl crate::core::editing::visible_units_commands::CommandPositionContext
-    for EditingPositionContext<'_>
-{
-    type CaretQuad = (foundation::gfx::QuadF, bool);
-    fn AbsoluteCaretBoundsOf(&self, position: &PositionWithAffinity<u64>) -> foundation::gfx::Rect {
+// CommandPositionContext
+impl EditingPositionContext<'_> {
+    pub fn AbsoluteCaretBoundsOf(&self, position: &PositionWithAffinity<u64>) -> foundation::gfx::Rect {
         let Some(native) = NativePosition(&position.position, position.affinity) else {
             return Default::default();
         };
@@ -260,33 +246,33 @@ impl crate::core::editing::visible_units_commands::CommandPositionContext
             foundation::gfx::ToEnclosingRect(quad.BoundingBox())
         }
     }
-    fn IsHorizontalWritingMode(&self, node: &u64) -> bool {
+    pub fn IsHorizontalWritingMode(&self, node: &u64) -> bool {
         self.Layout(node).is_some_and(|node| {
             node.EditingCaretFacts().writing_mode == foundation::WritingMode::kHorizontalTb
         })
     }
-    fn IsHTMLBR(&self, node: &u64) -> bool {
+    pub fn IsHTMLBR(&self, node: &u64) -> bool {
         self.Index(node)
             .is_some_and(|index| self.document.Node(index).IsHTMLElement("br"))
     }
-    fn IsLayoutText(&self, node: &u64) -> bool {
+    pub fn IsLayoutText(&self, node: &u64) -> bool {
         self.Layout(node)
             .is_some_and(|node| node.EditingCaretFacts().is_text)
     }
-    fn ShouldCollapseBreaks(&self, node: &u64) -> bool {
+    pub fn ShouldCollapseBreaks(&self, node: &u64) -> bool {
         self.Layout(node)
             .is_some_and(|node| node.EditingParagraphLayoutFacts().collapse_breaks)
     }
-    fn TextCodeUnit(&self, node: &u64, offset: usize) -> Option<u16> {
+    pub fn TextCodeUnit(&self, node: &u64, offset: usize) -> Option<u16> {
         let index = self.Index(node)?;
         PositionTree::IsText(self, node)
             .then(|| self.document.CharacterDataUTF16(index).get(offset).copied())
             .flatten()
     }
-    fn EditingUseDomPositionApiEnabled(&self) -> bool {
+    pub fn EditingUseDomPositionApiEnabled(&self) -> bool {
         false
     }
-    fn IsBeforeNonCollapsedContent(&self, position: &Position<u64>) -> bool {
+    pub fn IsBeforeNonCollapsedContent(&self, position: &Position<u64>) -> bool {
         position
             .AnchorNode()
             .and_then(|node| self.Layout(node))
@@ -295,7 +281,7 @@ impl crate::core::editing::visible_units_commands::CommandPositionContext
             })
             .is_some_and(|facts| facts.is_before_non_collapsed_character)
     }
-    fn CaretQuad(&self, position: &Position<u64>) -> Option<Self::CaretQuad> {
+    pub fn CaretQuad(&self, position: &Position<u64>) -> Option<(foundation::gfx::QuadF, bool)> {
         let native = NativePosition(position, TextAffinity::Downstream)?;
         let node = self.Layout(position.AnchorNode()?)?;
         Some(node.CaretQuadAndEmpty(
@@ -305,7 +291,7 @@ impl crate::core::editing::visible_units_commands::CommandPositionContext
             node.CaretBarWidth(),
         ))
     }
-    fn IsLayoutBlockFlow(&self, node: &u64) -> bool {
+    pub fn IsLayoutBlockFlow(&self, node: &u64) -> bool {
         self.Layout(node)
             .is_some_and(|node| node.EditingIsBlockFlow())
     }
@@ -463,40 +449,39 @@ pub enum CompositionTextResult {
     Length(usize),
 }
 
-impl<'a> TextIteratorContext for EditingPositionContext<'a> {
-    type VisibleContext = Self;
-    type TextCursor = layout::editing::EditingTextRunCursor<'a>;
-    fn VisibleContext(&self) -> &Self {
+// TextIteratorContext
+impl<'a> EditingPositionContext<'a> {
+    pub fn VisibleContext(&self) -> &Self {
         self
     }
-    fn AssertTextIteratorLifecyclePrepared(&self) {
+    pub fn AssertTextIteratorLifecyclePrepared(&self) {
         assert!(self.layout.unwrap().FragmentRoot().is_some());
     }
-    fn IsFlatTreeStrategy(&self) -> bool {
+    pub fn IsFlatTreeStrategy(&self) -> bool {
         self.flat
     }
-    fn OpenShadowRoot(&self, node: &u64) -> Option<u64> {
+    pub fn OpenShadowRoot(&self, node: &u64) -> Option<u64> {
         let root = self.document.ShadowRoot(self.Index(node)?)?;
         (self.document.ShadowRootMode(root) == Some(DOMShadowRootMode::kOpen))
             .then(|| self.document.Node(root).Id())
     }
-    fn UserAgentShadowRoot(&self, node: &u64) -> Option<u64> {
+    pub fn UserAgentShadowRoot(&self, node: &u64) -> Option<u64> {
         let root = self.document.ShadowRoot(self.Index(node)?)?;
         (self.document.ShadowRootMode(root) == Some(DOMShadowRootMode::kUserAgent))
             .then(|| self.document.Node(root).Id())
     }
-    fn IsOpenShadowRoot(&self, node: &u64) -> bool {
+    pub fn IsOpenShadowRoot(&self, node: &u64) -> bool {
         self.Index(node)
             .is_some_and(|i| self.document.ShadowRootMode(i) == Some(DOMShadowRootMode::kOpen))
     }
-    fn TextTreeScopeRoot(&self, node: &u64) -> u64 {
+    pub fn TextTreeScopeRoot(&self, node: &u64) -> u64 {
         PositionTreeScope::TreeScopeRoot(self, node)
     }
-    fn IsAtomicInline(&self, node: &u64) -> bool {
+    pub fn IsAtomicInline(&self, node: &u64) -> bool {
         self.Layout(node).is_some_and(|n| n.EditingIsAtomicInline())
     }
-    fn CountShadowTreeUse(&self, _selection_to_string: bool, _window_find: bool) {}
-    fn LayoutFacts(&self, node: &u64) -> Option<TextIteratorLayoutFacts> {
+    pub fn CountShadowTreeUse(&self, _selection_to_string: bool, _window_find: bool) {}
+    pub fn LayoutFacts(&self, node: &u64) -> Option<TextIteratorLayoutFacts> {
         let facts = self.Layout(node)?.EditingTextIteratorObjectFacts();
         Some(TextIteratorLayoutFacts {
             visible: facts.visible,
@@ -526,23 +511,17 @@ impl<'a> TextIteratorContext for EditingPositionContext<'a> {
             table_inline: facts.table_inline,
         })
     }
-    fn IsHTMLElement(&self, node: &u64, tag: &str) -> bool {
+    pub fn IsHTMLElement(&self, node: &u64, tag: &str) -> bool {
         self.Index(node)
             .is_some_and(|i| self.document.Node(i).IsHTMLElement(tag))
     }
-    fn HasDisplayContents(&self, node: &u64) -> bool {
+    pub fn HasDisplayContents(&self, node: &u64) -> bool {
         self.Index(node)
             .and_then(|i| self.document.ResolvedStyleFor(i))
             .and_then(|style| style.ComputedStyle())
             .is_some_and(|style| style.Display() == foundation::EDisplay::kContents)
     }
-    fn IsShadowRoot(&self, node: &u64) -> bool {
-        PositionTreeScope::IsShadowRoot(self, node)
-    }
-    fn ShadowHost(&self, node: &u64) -> Option<u64> {
-        PositionTreeScope::ShadowHost(self, node)
-    }
-    fn LockedInclusiveAncestorPreventingLayout(&self, node: &u64) -> bool {
+    pub fn LockedInclusiveAncestorPreventingLayout(&self, node: &u64) -> bool {
         let Some(mut index) = self.Index(node) else {
             return false;
         };
@@ -560,46 +539,38 @@ impl<'a> TextIteratorContext for EditingPositionContext<'a> {
             index = parent;
         }
     }
-    fn DisplayLockAllowsSelectionTraversal(&self, node: &u64) -> bool {
+    pub fn DisplayLockAllowsSelectionTraversal(&self, node: &u64) -> bool {
         self.Index(node)
             .and_then(|i| self.document.DisplayLockContentState(i))
             .is_none_or(|state| !state.is_locked || state.should_layout_children)
     }
-    fn IsFormControl(&self, node: &u64) -> bool {
+    pub fn IsFormControl(&self, node: &u64) -> bool {
         self.Index(node)
             .is_some_and(|i| self.document.FormControlClass(i).is_some())
     }
-    fn IsTextControl(&self, node: &u64) -> bool {
-        self.Index(node).is_some_and(|i| {
-            matches!(
-                self.document.FormControlClass(i),
-                Some(DOMFormControlClass::Input | DOMFormControlClass::TextArea)
-            )
-        })
-    }
-    fn EnclosingAutofilledOrPreviewedTextControl(&self, node: &u64) -> bool {
+    pub fn EnclosingAutofilledOrPreviewedTextControl(&self, node: &u64) -> bool {
         text_offset_mapping::EnclosingTextControl(self, &Position::new(*node, 0))
             .and_then(|n| self.Index(&n))
             .is_some_and(|i| self.document.AutofillState(i) != DOMAutofillState::kNotFilled)
     }
-    fn AltText(&self, node: &u64) -> foundation::String {
+    pub fn AltText(&self, node: &u64) -> foundation::String {
         self.Index(node)
             .and_then(|i| self.document.Node(i).FindAttribute("alt"))
             .map_or_else(foundation::String::default, |a| {
                 foundation::String::FromUtf8(a.value.as_bytes())
             })
     }
-    fn IsImageInput(&self, node: &u64) -> bool {
+    pub fn IsImageInput(&self, node: &u64) -> bool {
         self.Index(node)
             .is_some_and(|i| self.document.InputType(i) == Some(dom::DOMInputType::kImage))
     }
-    fn CreateTextCursor(
+    pub fn CreateTextCursor(
         &self,
         node: &u64,
         start: usize,
         end: usize,
         behavior: TextIteratorBehavior,
-    ) -> Option<Self::TextCursor> {
+    ) -> Option<layout::editing::EditingTextRunCursor<'a>> {
         self.Layout(node)?.EditingTextRuns(
             start.try_into().ok()?,
             end.min(u32::MAX as usize) as u32,
@@ -611,7 +582,7 @@ impl<'a> TextIteratorContext for EditingPositionContext<'a> {
             },
         )
     }
-    fn NextTextRun(&self, cursor: &mut Self::TextCursor) -> Option<TextIteratorTextRun> {
+    pub fn NextTextRun(&self, cursor: &mut layout::editing::EditingTextRunCursor<'a>) -> Option<TextIteratorTextRun> {
         let run = cursor.next()?;
         Some(TextIteratorTextRun {
             dom_start: run.dom_start as usize,
@@ -910,7 +881,7 @@ pub fn QueryCompositionText(
                     s.AnchorNode()
                         .is_some_and(|node| context.IsEditableNodeValue(node))
                 })
-                .and_then(|s| EditableBoundaryContext::HighestEditableRoot(&context, s));
+                .and_then(|s| EditingPositionContext::HighestEditableRoot(&context, s));
             let editable_root_is_empty = editable_root
                 .and_then(|root| document.FindNodeById(root))
                 .is_some_and(|root| {
@@ -1132,7 +1103,7 @@ pub fn QueryCompositionText(
                 .and_then(|style| style.ComputedStyle())
                 .is_some_and(|style| style.ShouldPreserveBreaks());
             let block = first.and_then(|node| {
-                ParagraphContext::EnclosingBlock(
+                EditingPositionContext::EnclosingBlock(
                     &context,
                     &Position::FirstPositionInNode(node),
                     Rule::CanCross,
@@ -1358,7 +1329,7 @@ pub fn QueryCompositionText(
                     Rule::CannotCross,
                 ),
                 StructuralPositionQuery::BlockStart | StructuralPositionQuery::BlockEnd => {
-                    let block = ParagraphContext::EnclosingBlock(
+                    let block = EditingPositionContext::EnclosingBlock(
                         &context,
                         &source.position,
                         Rule::CannotCross,
@@ -1380,7 +1351,7 @@ pub fn QueryCompositionText(
                 affinity: EditingTextAffinity::Downstream,
             });
             Some(CompositionTextResult::StructuralBlock(
-                ParagraphContext::EnclosingBlock(&context, &source.position, Rule::CannotCross),
+                EditingPositionContext::EnclosingBlock(&context, &source.position, Rule::CannotCross),
             ))
         }
         CompositionTextQuery::StructuralNode(node) => {

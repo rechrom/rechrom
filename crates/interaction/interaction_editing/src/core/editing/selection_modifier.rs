@@ -3,22 +3,27 @@
 // Source selection_modifier.h:43-156; selection_modifier.cc:54-1165.
 // This is a call-stack owner over original DOM/flat positions. It never
 // publishes another retained selection model or approximates a layout query.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 pub use super::commands::editor_command_input_type::SelectionModifyDirection as ModifyDirection;
 use super::{
     commands::editor_command_input_type::SelectionModifyDirection,
     editing_behavior::EditingBehaviorType,
-    editing_boundaries::EditableBoundaryContext,
-    editing_strategy::{self, SelectionStyleContext},
-    inline_box_position::{self, InlineAdjustmentContext},
+    editing_strategy,
+    inline_box_position,
     position::{Position, PositionWithAffinity, TextAffinity},
-    position_units_paragraph::{self, ParagraphContext},
+    position_units_paragraph,
     position_units_word::PlatformWordBehavior,
     visible_navigation,
-    visible_position::{VisiblePosition, VisiblePositionContext},
+    visible_position::VisiblePosition,
     visible_selection::VisibleSelection,
     visible_units::EditingBoundaryCrossingRule as Rule,
 };
-use crate::core::editing::visible_position::DownstreamVisiblePositionContext;
+
 use foundation::{LayoutUnit, TextDirection};
 use std::cmp::Ordering;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,98 +43,15 @@ pub struct VisualCaretMoveResult<N> {
     pub bidi_level: Option<u8>,
     pub entered_bidi_run: bool,
 }
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-/// Source helpers return original strategy positions. Text segmentation and
-/// line movement are the existing owning modules; native leaves borrow the
-/// resident caret/line cursor, with no copied fragment or DOM model.
-pub trait SelectionModifierContext:
-    VisiblePositionContext
-    + EditableBoundaryContext
-    + InlineAdjustmentContext
-    + ParagraphContext
-    + SelectionStyleContext
-{
-    type LifecycleGuard;
-    fn AssertLayoutPrepared(&self);
-    fn UpdateAllLifecyclePhasesExceptPaint(&self);
-    fn DisallowLifecycleTransitions(&self) -> Self::LifecycleGuard;
-    fn Behavior(&self) -> EditingBehaviorType;
-    fn IsSpatialNavigationEnabled(&self) -> bool;
-    fn CreateVisibleSelectionInFlatTree(
-        &self,
-        selection: &VisibleSelection<Self::Node>,
-    ) -> VisibleSelection<Self::Node>;
-    fn CreateVisibleSelectionInDOMTree(
-        &self,
-        flat: &VisibleSelection<Self::Node>,
-    ) -> VisibleSelection<Self::Node>;
-    fn LayoutTextDirection(&self, node: &Self::Node) -> Option<TextDirection>;
-    fn NativeCaretDirections(
-        &self,
-        adjusted: &PositionWithAffinity<Self::Node>,
-    ) -> Option<(TextDirection, TextDirection)>;
-    fn NativeMoveCaretVisually(
-        &self,
-        position: &PositionWithAffinity<Self::Node>,
-        level: Option<u8>,
-        entered: bool,
-        right: bool,
-    ) -> VisualCaretMoveResult<Self::Node>;
-    fn CaretLineDirectionCoordinateIgnoringTransforms(
-        &self,
-        position: &PositionWithAffinity<Self::Node>,
-    ) -> Option<LayoutUnit>;
-    fn AbsoluteCaretBounds(
-        &self,
-        position: &PositionWithAffinity<Self::Node>,
-    ) -> foundation::gfx::Rect;
-    fn WordPosition(
-        &self,
-        position: &Position<Self::Node>,
-        backward: bool,
-        behavior: PlatformWordBehavior,
-    ) -> PositionWithAffinity<Self::Node>;
-    fn SentencePosition(
-        &self,
-        position: &Position<Self::Node>,
-        backward: bool,
-    ) -> Position<Self::Node>;
-    fn StartOfSentencePosition(&self, position: &Position<Self::Node>) -> Position<Self::Node>;
-    fn EndOfSentencePosition(
-        &self,
-        position: &Position<Self::Node>,
-    ) -> PositionWithAffinity<Self::Node>;
-    fn LogicalLineBoundary(
-        &self,
-        position: &PositionWithAffinity<Self::Node>,
-        end: bool,
-    ) -> PositionWithAffinity<Self::Node>;
-    fn LinePosition(
-        &self,
-        position: &PositionWithAffinity<Self::Node>,
-        coordinate: LayoutUnit,
-        next: bool,
-    ) -> PositionWithAffinity<Self::Node>;
-    fn BidiVisualOrderCaretMovementEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::BidiVisualOrderCaretMovementEnabled()
-    }
-    fn SelectionFocusAffinityEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::SelectionFocusAffinityEnabled()
-    }
-    fn ModifyParagraphCrossEditingBoundaryEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::ModifyParagraphCrossEditingoundaryEnabled()
-    }
-}
-fn visible<C: VisiblePositionContext>(
-    ctx: &C,
-    position: Position<C::Node>,
+// Source helpers return original strategy positions. Text segmentation and
+// line movement are the existing owning modules; native leaves borrow the
+// resident caret/line cursor, with no copied fragment or DOM model.
+// The leaves are EditingPositionContext inherent methods.
+fn visible(
+    ctx: &EditingPositionContext<'_>,
+    position: Position<u64>,
     affinity: TextAffinity,
-) -> VisiblePosition<C::Node> {
+) -> VisiblePosition<u64> {
     VisiblePosition::Create(ctx, PositionWithAffinity { position, affinity })
 }
 fn none<N: Clone + PartialEq>(selection: &VisibleSelection<N>) -> bool {
@@ -138,12 +60,12 @@ fn none<N: Clone + PartialEq>(selection: &VisibleSelection<N>) -> bool {
 fn range<N: Clone + PartialEq>(selection: &VisibleSelection<N>) -> bool {
     !none(selection) && selection.anchor != selection.focus
 }
-fn anchor_first<C: EditableBoundaryContext>(ctx: &C, s: &VisibleSelection<C::Node>) -> bool {
-    EditableBoundaryContext::ComparePositions(ctx, &s.anchor, &s.focus)
+fn anchor_first(ctx: &EditingPositionContext<'_>, s: &VisibleSelection<u64>) -> bool {
+    EditingPositionContext::ComparePositions(ctx, &s.anchor, &s.focus)
         .expect("visible selection retains comparable flat-tree positions")
         != Ordering::Greater
 }
-fn start<C: EditableBoundaryContext>(ctx: &C, s: &VisibleSelection<C::Node>) -> Position<C::Node> {
+fn start(ctx: &EditingPositionContext<'_>, s: &VisibleSelection<u64>) -> Position<u64> {
     if none(s) {
         return Position::default();
     }
@@ -153,7 +75,7 @@ fn start<C: EditableBoundaryContext>(ctx: &C, s: &VisibleSelection<C::Node>) -> 
         s.focus.clone()
     }
 }
-fn end<C: EditableBoundaryContext>(ctx: &C, s: &VisibleSelection<C::Node>) -> Position<C::Node> {
+fn end(ctx: &EditingPositionContext<'_>, s: &VisibleSelection<u64>) -> Position<u64> {
     if none(s) {
         return Position::default();
     }
@@ -164,10 +86,10 @@ fn end<C: EditableBoundaryContext>(ctx: &C, s: &VisibleSelection<C::Node>) -> Po
     }
 }
 // VisibleSelection.cc:317-345; ranges use endpoint-specific affinities.
-fn visible_start<C: SelectionModifierContext>(
-    ctx: &C,
-    s: &VisibleSelection<C::Node>,
-) -> VisiblePosition<C::Node> {
+fn visible_start(
+    ctx: &EditingPositionContext<'_>,
+    s: &VisibleSelection<u64>,
+) -> VisiblePosition<u64> {
     visible(
         ctx,
         start(ctx, s),
@@ -178,10 +100,10 @@ fn visible_start<C: SelectionModifierContext>(
         },
     )
 }
-fn visible_end<C: SelectionModifierContext>(
-    ctx: &C,
-    s: &VisibleSelection<C::Node>,
-) -> VisiblePosition<C::Node> {
+fn visible_end(
+    ctx: &EditingPositionContext<'_>,
+    s: &VisibleSelection<u64>,
+) -> VisiblePosition<u64> {
     visible(
         ctx,
         end(ctx, s),
@@ -192,10 +114,10 @@ fn visible_end<C: SelectionModifierContext>(
         },
     )
 }
-fn visible_anchor<C: SelectionModifierContext>(
-    ctx: &C,
-    s: &VisibleSelection<C::Node>,
-) -> VisiblePosition<C::Node> {
+fn visible_anchor(
+    ctx: &EditingPositionContext<'_>,
+    s: &VisibleSelection<u64>,
+) -> VisiblePosition<u64> {
     visible(
         ctx,
         s.anchor.clone(),
@@ -210,10 +132,10 @@ fn visible_anchor<C: SelectionModifierContext>(
         },
     )
 }
-fn visible_focus<C: SelectionModifierContext>(
-    ctx: &C,
-    s: &VisibleSelection<C::Node>,
-) -> VisiblePosition<C::Node> {
+fn visible_focus(
+    ctx: &EditingPositionContext<'_>,
+    s: &VisibleSelection<u64>,
+) -> VisiblePosition<u64> {
     visible(
         ctx,
         s.focus.clone(),
@@ -228,16 +150,16 @@ fn visible_focus<C: SelectionModifierContext>(
         },
     )
 }
-fn compute_visible_focus<C: SelectionModifierContext>(
-    ctx: &C,
-    s: &VisibleSelection<C::Node>,
-) -> VisiblePosition<C::Node> {
+fn compute_visible_focus(
+    ctx: &EditingPositionContext<'_>,
+    s: &VisibleSelection<u64>,
+) -> VisiblePosition<u64> {
     let mut affinity = s.affinity;
     if ctx.SelectionFocusAffinityEnabled()
         && range(s)
         && s.focus
             .AnchorNode()
-            .is_some_and(|node| crate::core::editing::position_iterator::PositionIteratorContext::HasLayoutObject(ctx, node))
+            .is_some_and(|node| EditingPositionContext::HasLayoutObject(ctx, node))
     {
         let downstream = PositionWithAffinity {
             position: s.focus.clone(),
@@ -247,7 +169,7 @@ fn compute_visible_focus<C: SelectionModifierContext>(
             position: s.focus.clone(),
             affinity: TextAffinity::Upstream,
         };
-        if !DownstreamVisiblePositionContext::InSameLine(ctx, &downstream, &upstream) {
+        if !EditingPositionContext::InSameLine(ctx, &downstream, &upstream) {
             affinity = if anchor_first(ctx, s) {
                 TextAffinity::Downstream
             } else {
@@ -257,9 +179,9 @@ fn compute_visible_focus<C: SelectionModifierContext>(
     }
     visible(ctx, s.focus.clone(), affinity)
 }
-fn block_direction<C: SelectionModifierContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
+fn block_direction(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
 ) -> TextDirection {
     if position.IsNull() {
         return TextDirection::kLtr;
@@ -268,13 +190,13 @@ fn block_direction<C: SelectionModifierContext>(
         .ComputeContainerNode(ctx)
         .expect("non-null visible position has a container");
     let position = Position::FirstPositionInOrBeforeNode(ctx, &node);
-    ParagraphContext::EnclosingBlock(ctx, &position, Rule::CannotCross)
+    EditingPositionContext::EnclosingBlock(ctx, &position, Rule::CannotCross)
         .and_then(|node| ctx.LayoutTextDirection(&node))
         .unwrap_or(TextDirection::kLtr)
 }
-fn caret_directions<C: SelectionModifierContext>(
-    ctx: &C,
-    position: &PositionWithAffinity<C::Node>,
+fn caret_directions(
+    ctx: &EditingPositionContext<'_>,
+    position: &PositionWithAffinity<u64>,
 ) -> Option<(TextDirection, TextDirection)> {
     if position.position.IsNull() {
         return None;
@@ -282,16 +204,16 @@ fn caret_directions<C: SelectionModifierContext>(
     let adjusted =
         inline_box_position::ComputeInlineAdjustedPosition(ctx, position.clone(), Rule::CanCross);
     if adjusted.position.IsNull()
-        || DownstreamVisiblePositionContext::InlineFormattingContext(ctx, &adjusted.position)
+        || EditingPositionContext::InlineFormattingContext(ctx, &adjusted.position)
             .is_none()
     {
         return None;
     }
     ctx.NativeCaretDirections(&adjusted)
 }
-fn direction_of<C: SelectionModifierContext>(
-    ctx: &C,
-    s: &VisibleSelection<C::Node>,
+fn direction_of(
+    ctx: &EditingPositionContext<'_>,
+    s: &VisibleSelection<u64>,
 ) -> TextDirection {
     let a = caret_directions(ctx, visible_start(ctx, s).ToPositionWithAffinity()).map(|d| d.0);
     let b = caret_directions(ctx, visible_end(ctx, s).ToPositionWithAffinity()).map(|d| d.0);
@@ -302,12 +224,12 @@ fn direction_of<C: SelectionModifierContext>(
     }
     block_direction(ctx, &s.focus)
 }
-fn paragraph_boundary<C: SelectionModifierContext>(
-    ctx: &C,
-    p: &VisiblePosition<C::Node>,
+fn paragraph_boundary(
+    ctx: &EditingPositionContext<'_>,
+    p: &VisiblePosition<u64>,
     end: bool,
     rule: Rule,
-) -> VisiblePosition<C::Node> {
+) -> VisiblePosition<u64> {
     let position = if end {
         position_units_paragraph::EndOfParagraph(ctx, p.DeepEquivalent(), rule)
     } else {
@@ -327,10 +249,10 @@ pub struct SelectionModifier<N> {
     selection_is_directional: bool,
     raw_visual_position: PositionWithAffinity<N>,
 }
-impl<N: Clone + PartialEq> SelectionModifier<N> {
+impl SelectionModifier<u64> {
     /// Input is the original DOM selection converted by the original flat-tree
     /// strategy. The value lives only for this source call stack.
-    pub fn new(selection_in_flat_tree: VisibleSelection<N>, x_pos: LayoutUnit) -> Self {
+    pub fn new(selection_in_flat_tree: VisibleSelection<u64>, x_pos: LayoutUnit) -> Self {
         Self {
             selection: VisibleSelection::default(),
             current_selection: selection_in_flat_tree,
@@ -359,24 +281,24 @@ impl<N: Clone + PartialEq> SelectionModifier<N> {
     pub fn SetSelectionIsDirectional(&mut self, value: bool) {
         self.selection_is_directional = value;
     }
-    pub fn Selection<C: SelectionModifierContext<Node = N>>(&self, ctx: &C) -> VisibleSelection<N> {
+    pub fn Selection(&self, ctx: &EditingPositionContext<'_>) -> VisibleSelection<u64> {
         ctx.CreateVisibleSelectionInDOMTree(&self.current_selection)
     }
-    pub fn CurrentSelectionInFlatTree(&self) -> &VisibleSelection<N> {
+    pub fn CurrentSelectionInFlatTree(&self) -> &VisibleSelection<u64> {
         &self.current_selection
     }
-    pub fn DirectionOfSelection<C: SelectionModifierContext<Node = N>>(
+    pub fn DirectionOfSelection(
         &self,
-        ctx: &C,
+        ctx: &EditingPositionContext<'_>,
     ) -> TextDirection {
         direction_of(ctx, &self.selection)
     }
-    fn PrepareToModifySelection<C: SelectionModifierContext<Node = N>>(
+    fn PrepareToModifySelection(
         &self,
-        ctx: &C,
+        ctx: &EditingPositionContext<'_>,
         alter: SelectionModifyAlteration,
         direction: SelectionModifyDirection,
-    ) -> VisibleSelection<N> {
+    ) -> VisibleSelection<u64> {
         let selection = ctx.CreateVisibleSelectionInFlatTree(&self.current_selection);
         if alter != SelectionModifyAlteration::Extend || none(&selection) || !range(&selection) {
             return selection;
@@ -406,11 +328,11 @@ impl<N: Clone + PartialEq> SelectionModifier<N> {
             affinity: TextAffinity::Downstream,
         })
     }
-    fn PositionForPlatform<C: SelectionModifierContext<Node = N>>(
+    fn PositionForPlatform(
         &self,
-        ctx: &C,
+        ctx: &EditingPositionContext<'_>,
         get_start: bool,
-    ) -> VisiblePosition<N> {
+    ) -> VisiblePosition<u64> {
         if ctx.Behavior() == EditingBehaviorType::Mac {
             if get_start {
                 visible_start(ctx, &self.selection)
@@ -423,10 +345,10 @@ impl<N: Clone + PartialEq> SelectionModifier<N> {
             visible_start(ctx, &self.selection)
         }
     }
-    fn LineDirectionPoint<C: SelectionModifierContext<Node = N>>(
+    fn LineDirectionPoint(
         &mut self,
-        ctx: &C,
-        p: &Position<N>,
+        ctx: &EditingPositionContext<'_>,
+        p: &Position<u64>,
     ) -> LayoutUnit {
         if none(&self.selection) {
             return LayoutUnit::default();
@@ -444,13 +366,13 @@ impl<N: Clone + PartialEq> SelectionModifier<N> {
         }
         self.x_pos
     }
-    fn ParagraphPosition<C: SelectionModifierContext<Node = N>>(
+    fn ParagraphPosition(
         &self,
-        ctx: &C,
-        passed: &VisiblePosition<N>,
+        ctx: &EditingPositionContext<'_>,
+        passed: &VisiblePosition<u64>,
         x: LayoutUnit,
         next: bool,
-    ) -> VisiblePosition<N> {
+    ) -> VisiblePosition<u64> {
         let mut position = passed.clone();
         loop {
             let new = VisiblePosition::Create(
@@ -475,11 +397,11 @@ impl<N: Clone + PartialEq> SelectionModifier<N> {
         }
         position
     }
-    fn TryVisual<C: SelectionModifierContext<Node = N>>(
+    fn TryVisual(
         &mut self,
-        ctx: &C,
+        ctx: &EditingPositionContext<'_>,
         right: bool,
-    ) -> Option<VisiblePosition<N>> {
+    ) -> Option<VisiblePosition<u64>> {
         if !ctx.BidiVisualOrderCaretMovementEnabled() {
             return None;
         }
@@ -497,13 +419,13 @@ impl<N: Clone + PartialEq> SelectionModifier<N> {
         self.raw_visual_position = result.position.clone();
         Some(VisiblePosition::Create(ctx, result.position))
     }
-    fn LogicalPosition<C: SelectionModifierContext<Node = N>>(
+    fn LogicalPosition(
         &mut self,
-        ctx: &C,
+        ctx: &EditingPositionContext<'_>,
         forward: bool,
         granularity: G,
         extend: bool,
-    ) -> VisiblePosition<N> {
+    ) -> VisiblePosition<u64> {
         let focus = compute_visible_focus(ctx, &self.selection);
         let platform = || self.PositionForPlatform(ctx, !forward);
         match granularity {
@@ -612,12 +534,12 @@ impl<N: Clone + PartialEq> SelectionModifier<N> {
             }
         }
     }
-    fn AdjustForUserSelectAll<C: SelectionModifierContext<Node = N>>(
+    fn AdjustForUserSelectAll(
         &self,
-        ctx: &C,
-        position: VisiblePosition<N>,
+        ctx: &EditingPositionContext<'_>,
+        position: VisiblePosition<u64>,
         forward: bool,
-    ) -> VisiblePosition<N> {
+    ) -> VisiblePosition<u64> {
         let Some(root) = position
             .DeepEquivalent()
             .AnchorNode()
@@ -633,13 +555,13 @@ impl<N: Clone + PartialEq> SelectionModifier<N> {
         let position = ctx.BoundaryCaretPosition(&boundary, Rule::CanCross, !forward);
         visible(ctx, position, TextAffinity::Downstream)
     }
-    fn ComputeModifyPosition<C: SelectionModifierContext<Node = N>>(
+    fn ComputeModifyPosition(
         &mut self,
-        ctx: &C,
+        ctx: &EditingPositionContext<'_>,
         alter: SelectionModifyAlteration,
         direction: SelectionModifyDirection,
         granularity: G,
-    ) -> VisiblePosition<N> {
+    ) -> VisiblePosition<u64> {
         let extend = alter == SelectionModifyAlteration::Extend;
         let block_ltr = block_direction(ctx, &self.selection.focus) == TextDirection::kLtr;
         match direction {
@@ -720,9 +642,9 @@ impl<N: Clone + PartialEq> SelectionModifier<N> {
             }
         }
     }
-    pub fn Modify<C: SelectionModifierContext<Node = N>>(
+    pub fn Modify(
         &mut self,
-        ctx: &C,
+        ctx: &EditingPositionContext<'_>,
         alter: SelectionModifyAlteration,
         direction: SelectionModifyDirection,
         granularity: G,
@@ -851,9 +773,9 @@ impl<N: Clone + PartialEq> SelectionModifier<N> {
         }
         true
     }
-    pub fn ModifyWithPageGranularity<C: SelectionModifierContext<Node = N>>(
+    pub fn ModifyWithPageGranularity(
         &mut self,
-        ctx: &C,
+        ctx: &EditingPositionContext<'_>,
         alter: SelectionModifyAlteration,
         vertical_distance: i32,
         direction: SelectionModifyVerticalDirection,
@@ -890,7 +812,7 @@ impl<N: Clone + PartialEq> SelectionModifier<N> {
                 self.LineDirectionPoint(ctx, &focus),
             )
         };
-        let caret_y = |position: &VisiblePosition<N>| {
+        let caret_y = |position: &VisiblePosition<u64>| {
             let rect = ctx.AbsoluteCaretBounds(position.ToPositionWithAffinity());
             if rect.IsEmpty() {
                 None

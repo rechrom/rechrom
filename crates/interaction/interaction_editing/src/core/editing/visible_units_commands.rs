@@ -4,44 +4,24 @@
 // Source: visible_units.cc:546-559; visible_units_paragraph.cc:42-55,78-91,
 // 161-191; visible_units_line.cc:509-517; local_caret_rect.cc:57-86;
 // commands/editing_commands_utilities.cc:274-301,843-879; edit_command.cc:54-71.
-use super::{
-    editing_boundaries::EditableBoundaryContext,
-    position::{Position, PositionAnchorType, PositionWithAffinity, TextAffinity},
-    position_units_paragraph::{self, ParagraphContext},
-    visible_position::{VisiblePosition, VisiblePositionContext},
-    visible_units::EditingBoundaryCrossingRule as Rule,
-    visible_units_line::{self, EndOfLineContext},
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
 };
-use crate::core::editing::visible_position::DownstreamVisiblePositionContext;
+use super::{
+    position::{Position, PositionAnchorType, PositionWithAffinity, TextAffinity},
+    position_units_paragraph,
+    visible_position::VisiblePosition,
+    visible_units::EditingBoundaryCrossingRule as Rule,
+    visible_units_line,
+};
 
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-/// Only source leaf facts cross this port. Paragraph, block, line and caret
-/// equivalence decisions remain in their translated Editing owners.
-pub trait CommandPositionContext:
-    ParagraphContext + VisiblePositionContext + EndOfLineContext + EditableBoundaryContext
-{
-    type CaretQuad: PartialEq;
-    fn AbsoluteCaretBoundsOf(
-        &self,
-        position: &PositionWithAffinity<Self::Node>,
-    ) -> foundation::gfx::Rect;
-    fn IsHorizontalWritingMode(&self, node: &Self::Node) -> bool;
-
-    fn IsHTMLBR(&self, node: &Self::Node) -> bool;
-    fn IsLayoutText(&self, node: &Self::Node) -> bool;
-    fn ShouldCollapseBreaks(&self, node: &Self::Node) -> bool;
-    fn TextCodeUnit(&self, node: &Self::Node, offset: usize) -> Option<u16>;
-    fn EditingUseDomPositionApiEnabled(&self) -> bool;
-    fn IsBeforeNonCollapsedContent(&self, position: &Position<Self::Node>) -> bool;
-    fn CaretQuad(&self, position: &Position<Self::Node>) -> Option<Self::CaretQuad>;
-    fn IsLayoutBlockFlow(&self, node: &Self::Node) -> bool;
-}
-fn Visible<C: VisiblePositionContext>(ctx: &C, p: Position<C::Node>) -> VisiblePosition<C::Node> {
+// Only source leaf facts cross this port. Paragraph, block, line and caret
+// equivalence decisions remain in their translated Editing owners.
+// The leaves are EditingPositionContext inherent methods.
+fn Visible(ctx: &EditingPositionContext<'_>, p: Position<u64>) -> VisiblePosition<u64> {
     VisiblePosition::Create(
         ctx,
         PositionWithAffinity {
@@ -50,70 +30,70 @@ fn Visible<C: VisiblePositionContext>(ctx: &C, p: Position<C::Node>) -> VisibleP
         },
     )
 }
-pub fn StartOfParagraph<C: CommandPositionContext>(
-    ctx: &C,
-    p: &VisiblePosition<C::Node>,
-) -> VisiblePosition<C::Node> {
+pub fn StartOfParagraph(
+    ctx: &EditingPositionContext<'_>,
+    p: &VisiblePosition<u64>,
+) -> VisiblePosition<u64> {
     StartOfParagraphWithRule(ctx, p, Rule::CannotCross)
 }
-pub fn EndOfParagraph<C: CommandPositionContext>(
-    ctx: &C,
-    p: &VisiblePosition<C::Node>,
-) -> VisiblePosition<C::Node> {
+pub fn EndOfParagraph(
+    ctx: &EditingPositionContext<'_>,
+    p: &VisiblePosition<u64>,
+) -> VisiblePosition<u64> {
     EndOfParagraphWithRule(ctx, p, Rule::CannotCross)
 }
-pub fn StartOfParagraphWithRule<C: CommandPositionContext>(
-    ctx: &C,
-    p: &VisiblePosition<C::Node>,
+pub fn StartOfParagraphWithRule(
+    ctx: &EditingPositionContext<'_>,
+    p: &VisiblePosition<u64>,
     rule: Rule,
-) -> VisiblePosition<C::Node> {
+) -> VisiblePosition<u64> {
     Visible(
         ctx,
         position_units_paragraph::StartOfParagraph(ctx, p.DeepEquivalent(), rule),
     )
 }
-pub fn EndOfParagraphWithRule<C: CommandPositionContext>(
-    ctx: &C,
-    p: &VisiblePosition<C::Node>,
+pub fn EndOfParagraphWithRule(
+    ctx: &EditingPositionContext<'_>,
+    p: &VisiblePosition<u64>,
     rule: Rule,
-) -> VisiblePosition<C::Node> {
+) -> VisiblePosition<u64> {
     Visible(
         ctx,
         position_units_paragraph::EndOfParagraph(ctx, p.DeepEquivalent(), rule),
     )
 }
-pub fn IsStartOfParagraph<C: CommandPositionContext>(
-    ctx: &C,
-    p: &VisiblePosition<C::Node>,
+pub fn IsStartOfParagraph(
+    ctx: &EditingPositionContext<'_>,
+    p: &VisiblePosition<u64>,
 ) -> bool {
     IsStartOfParagraphWithRule(ctx, p, Rule::CannotCross)
 }
-pub fn IsEndOfParagraph<C: CommandPositionContext>(ctx: &C, p: &VisiblePosition<C::Node>) -> bool {
+pub fn IsEndOfParagraph(ctx: &EditingPositionContext<'_>, p: &VisiblePosition<u64>) -> bool {
     IsEndOfParagraphWithRule(ctx, p, Rule::CannotCross)
 }
-pub fn IsStartOfParagraphWithRule<C: CommandPositionContext>(
-    ctx: &C,
-    p: &VisiblePosition<C::Node>,
+pub fn IsStartOfParagraphWithRule(
+    ctx: &EditingPositionContext<'_>,
+    p: &VisiblePosition<u64>,
     rule: Rule,
 ) -> bool {
     !p.IsNull() && p.DeepEquivalent() == StartOfParagraphWithRule(ctx, p, rule).DeepEquivalent()
 }
-pub fn IsEndOfParagraphWithRule<C: CommandPositionContext>(
-    ctx: &C,
-    p: &VisiblePosition<C::Node>,
+pub fn IsEndOfParagraphWithRule(
+    ctx: &EditingPositionContext<'_>,
+    p: &VisiblePosition<u64>,
     rule: Rule,
 ) -> bool {
     !p.IsNull() && p.DeepEquivalent() == EndOfParagraphWithRule(ctx, p, rule).DeepEquivalent()
 }
-fn BlockBoundary<C: CommandPositionContext>(
-    ctx: &C,
-    p: &VisiblePosition<C::Node>,
+fn BlockBoundary(
+    ctx: &EditingPositionContext<'_>,
+    p: &VisiblePosition<u64>,
     start: bool,
-) -> VisiblePosition<C::Node> {
+) -> VisiblePosition<u64> {
     let Some(container) = p.DeepEquivalent().ComputeContainerNode(ctx) else {
         return VisiblePosition::default();
     };
-    let Some(block) = ParagraphContext::EnclosingBlock(
+    let Some(block) = EditingPositionContext::EnclosingBlock(
         ctx,
         &Position::FirstPositionInOrBeforeNode(ctx, &container),
         Rule::CanCross,
@@ -129,27 +109,27 @@ fn BlockBoundary<C: CommandPositionContext>(
         },
     )
 }
-pub fn IsStartOfBlock<C: CommandPositionContext>(ctx: &C, p: &VisiblePosition<C::Node>) -> bool {
+pub fn IsStartOfBlock(ctx: &EditingPositionContext<'_>, p: &VisiblePosition<u64>) -> bool {
     !p.DeepEquivalent().IsNull()
         && p.DeepEquivalent() == BlockBoundary(ctx, p, true).DeepEquivalent()
 }
-pub fn IsEndOfBlock<C: CommandPositionContext>(ctx: &C, p: &VisiblePosition<C::Node>) -> bool {
+pub fn IsEndOfBlock(ctx: &EditingPositionContext<'_>, p: &VisiblePosition<u64>) -> bool {
     !p.DeepEquivalent().IsNull()
         && p.DeepEquivalent() == BlockBoundary(ctx, p, false).DeepEquivalent()
 }
-pub fn IsStartOfLine<C: CommandPositionContext>(ctx: &C, p: &VisiblePosition<C::Node>) -> bool {
+pub fn IsStartOfLine(ctx: &EditingPositionContext<'_>, p: &VisiblePosition<u64>) -> bool {
     let start = visible_units_line::StartOfLine(ctx, p.ToPositionWithAffinity());
     !p.DeepEquivalent().IsNull()
         && p.DeepEquivalent() == VisiblePosition::Create(ctx, start).DeepEquivalent()
 }
 /// Source visible_units_line.cc:530-541.
-pub fn IsEndOfLine<C: CommandPositionContext>(ctx: &C, p: &VisiblePosition<C::Node>) -> bool {
+pub fn IsEndOfLine(ctx: &EditingPositionContext<'_>, p: &VisiblePosition<u64>) -> bool {
     let end = visible_units_line::EndOfLine(ctx, p.ToPositionWithAffinity());
     !p.DeepEquivalent().IsNull() && p.DeepEquivalent() == &end.position
 }
-pub fn LineBreakExistsAtPosition<C: CommandPositionContext>(
-    ctx: &C,
-    p: &Position<C::Node>,
+pub fn LineBreakExistsAtPosition(
+    ctx: &EditingPositionContext<'_>,
+    p: &Position<u64>,
 ) -> bool {
     let Some(node) = p.AnchorNode() else {
         return false;
@@ -163,7 +143,7 @@ pub fn LineBreakExistsAtPosition<C: CommandPositionContext>(
     {
         return true;
     }
-    if !crate::core::editing::position_iterator::PositionIteratorContext::HasLayoutObject(ctx, node)
+    if !EditingPositionContext::HasLayoutObject(ctx, node)
         || !ctx.IsText(node)
         || ctx.ShouldCollapseBreaks(node)
     {
@@ -171,17 +151,17 @@ pub fn LineBreakExistsAtPosition<C: CommandPositionContext>(
     }
     ctx.TextCodeUnit(node, p.ComputeOffsetInContainerNode(ctx)) == Some(b'\n' as u16)
 }
-pub fn IsRenderedCharacter<C: CommandPositionContext>(ctx: &C, p: &Position<C::Node>) -> bool {
+pub fn IsRenderedCharacter(ctx: &EditingPositionContext<'_>, p: &Position<u64>) -> bool {
     let Some(node) = p.AnchorNode() else {
         return false;
     };
     debug_assert!(p.IsOffsetInAnchor());
     ctx.IsText(node) && ctx.IsLayoutText(node) && ctx.IsBeforeNonCollapsedContent(p)
 }
-pub fn RendersInDifferentPosition<C: CommandPositionContext>(
-    ctx: &C,
-    a: &Position<C::Node>,
-    b: &Position<C::Node>,
+pub fn RendersInDifferentPosition(
+    ctx: &EditingPositionContext<'_>,
+    a: &Position<u64>,
+    b: &Position<u64>,
 ) -> bool {
     if a.IsNull() || b.IsNull() {
         return false;
@@ -190,10 +170,10 @@ pub fn RendersInDifferentPosition<C: CommandPositionContext>(
 }
 /// Source local_caret_rect.cc:57-86. Inline adjustment itself is performed by
 /// the existing InlineAdjustment owner before this source normalization.
-pub fn AdjustForInlineCaretPosition<C: CommandPositionContext>(
-    ctx: &C,
-    p: PositionWithAffinity<C::Node>,
-) -> PositionWithAffinity<C::Node> {
+pub fn AdjustForInlineCaretPosition(
+    ctx: &EditingPositionContext<'_>,
+    p: PositionWithAffinity<u64>,
+) -> PositionWithAffinity<u64> {
     let Some(node) = p.position.AnchorNode() else {
         return p;
     };
@@ -203,7 +183,7 @@ pub fn AdjustForInlineCaretPosition<C: CommandPositionContext>(
         PositionAnchorType::OffsetInAnchor => {
             if ctx.IsText(node)
                 || p.position.ComputeOffsetInContainerNode(ctx) != 0
-                || !crate::core::editing::position_iterator::PositionIteratorContext::HasLayoutObject(ctx, node)
+                || !EditingPositionContext::HasLayoutObject(ctx, node)
                 || ctx.IsLayoutBlockFlow(node)
             {
                 return p;
@@ -219,16 +199,12 @@ pub fn AdjustForInlineCaretPosition<C: CommandPositionContext>(
 
 /// Source visible_units_paragraph.cc:58-65. This overload returns a DOM visible
 /// position after performing only the paragraph traversal with flat strategy.
-pub fn StartOfParagraphInFlatTree<D, F>(
-    dom: &D,
-    flat: &F,
-    p: &VisiblePosition<D::Node>,
+pub fn StartOfParagraphInFlatTree(
+    dom: &EditingPositionContext<'_>,
+    flat: &EditingPositionContext<'_>,
+    p: &VisiblePosition<u64>,
     rule: Rule,
-) -> VisiblePosition<D::Node>
-where
-    D: CommandPositionContext,
-    F: ParagraphContext<Node = D::Node> + super::position_conversion::PositionTreeScope,
-{
+) -> VisiblePosition<u64> {
     let position = super::position_conversion::ToPositionInFlatTree(dom, flat, p.DeepEquivalent());
     let start = position_units_paragraph::StartOfParagraph(flat, &position, rule);
     Visible(
@@ -237,16 +213,12 @@ where
     )
 }
 /// Source visible_units_paragraph.cc:94-101.
-pub fn EndOfParagraphInFlatTree<D, F>(
-    dom: &D,
-    flat: &F,
-    p: &VisiblePosition<D::Node>,
+pub fn EndOfParagraphInFlatTree(
+    dom: &EditingPositionContext<'_>,
+    flat: &EditingPositionContext<'_>,
+    p: &VisiblePosition<u64>,
     rule: Rule,
-) -> VisiblePosition<D::Node>
-where
-    D: CommandPositionContext,
-    F: ParagraphContext<Node = D::Node> + super::position_conversion::PositionTreeScope,
-{
+) -> VisiblePosition<u64> {
     let position = super::position_conversion::ToPositionInFlatTree(dom, flat, p.DeepEquivalent());
     let end = position_units_paragraph::EndOfParagraph(flat, &position, rule);
     Visible(
@@ -257,10 +229,10 @@ where
 
 /// Source visible_units.cc:1385-1436. The zero-width/height endpoint rectangle
 /// is intentional; a selected-range union is not this source query.
-pub fn FirstRectForRange<C: CommandPositionContext>(
-    ctx: &C,
-    start: &Position<C::Node>,
-    end: &Position<C::Node>,
+pub fn FirstRectForRange(
+    ctx: &EditingPositionContext<'_>,
+    start: &Position<u64>,
+    end: &Position<u64>,
 ) -> foundation::gfx::Rect {
     use foundation::gfx::{Point, Rect, Size};
     let start = PositionWithAffinity {

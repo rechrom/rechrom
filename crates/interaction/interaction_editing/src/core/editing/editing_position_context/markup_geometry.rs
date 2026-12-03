@@ -139,20 +139,19 @@ fn SourceSelection(selection: DOMSelection) -> (Position<u64>, Position<u64>) {
         .position,
     )
 }
-impl crate::core::editing::serializers::markup_range::MarkupRangeContext
-    for EditingPositionContext<'_>
-{
-    fn IsHTMLTag(&self, node: u64, name: &str) -> bool {
+// MarkupRangeContext
+impl EditingPositionContext<'_> {
+    pub fn IsHTMLTag(&self, node: u64, name: &str) -> bool {
         self.Index(&node)
             .is_some_and(|i| self.document.Node(i).IsHTMLElement(name))
     }
-    fn IsMathMLMath(&self, node: u64) -> bool {
+    pub fn IsMathMLMath(&self, node: u64) -> bool {
         self.Index(&node).is_some_and(|i| {
             let node = self.document.Node(i);
             node.Namespace() == DOMNamespace::kMathML && node.Name() == "math"
         })
     }
-    fn IsMailBlockquote(&self, node: u64) -> bool {
+    pub fn IsMailBlockquote(&self, node: u64) -> bool {
         self.Index(&node).is_some_and(|i| {
             let node = self.document.Node(i);
             node.IsHTMLElement("blockquote")
@@ -161,7 +160,7 @@ impl crate::core::editing::serializers::markup_range::MarkupRangeContext
                     .is_some_and(|a| a.value == "cite")
         })
     }
-    fn IsTabSpan(&self, node: u64) -> bool {
+    pub fn IsTabSpan(&self, node: u64) -> bool {
         self.Index(&node).is_some_and(|i| {
             let node = self.document.Node(i);
             node.IsHTMLElement("span")
@@ -178,10 +177,10 @@ impl crate::core::editing::serializers::markup_range::MarkupRangeContext
                     })
         })
     }
-    fn HasLayoutOwner(&self, node: u64) -> bool {
+    pub fn HasLayoutOwner(&self, node: u64) -> bool {
         self.Layout(&node).is_some()
     }
-    fn SameNormalizedDOMRange(
+    pub fn SameNormalizedDOMRange(
         &self,
         node: u64,
         start: &Position<u64>,

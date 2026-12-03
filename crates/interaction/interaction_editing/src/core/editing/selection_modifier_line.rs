@@ -2,11 +2,17 @@
 // Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 // Source selection_modifier_line.cc:240-682. Flat traversal and editable-root
 // ownership stay in Editing; native leaves query the resident InlineCursor.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::{
-    editing_boundaries::{self, EditableBoundaryContext},
+    editing_boundaries,
     position::{Position, PositionWithAffinity, TextAffinity},
-    visible_position::{DownstreamVisiblePositionContext, VisiblePosition, VisiblePositionContext},
-    visible_units::{self, VisibleUnitsContext},
+    visible_position::VisiblePosition,
+    visible_units,
 };
 use foundation::LayoutUnit;
 
@@ -16,37 +22,14 @@ pub enum LinePositionResult<N> {
     NoLine,
     Line(Option<PositionWithAffinity<N>>),
 }
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait LineMovementContext: VisiblePositionContext + EditableBoundaryContext {
-    fn NativePositionOnLine(
-        &self,
-        position: &PositionWithAffinity<Self::Node>,
-        coordinate: LayoutUnit,
-        adjacent: Option<bool>,
-        only_editable: bool,
-    ) -> LinePositionResult<Self::Node>;
-    fn AtomicInlineFormattingContextNode(
-        &self,
-        position: &Position<Self::Node>,
-    ) -> Option<Self::Node>;
-    fn InlineBlockLineNavigationEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::InlineBlockLineNavigationEnabled()
-    }
-    fn RootEditableElementOfNode(&self, node: &Self::Node) -> Option<Self::Node>;
-    fn CaretMinOffset(&self, node: &Self::Node) -> usize;
-}
+
 fn pwa<N>(position: Position<N>) -> PositionWithAffinity<N> {
     PositionWithAffinity {
         position,
         affinity: TextAffinity::Downstream,
     }
 }
-fn PreviousNode<C: LineMovementContext>(ctx: &C, start: &C::Node) -> Option<C::Node> {
+fn PreviousNode(ctx: &EditingPositionContext<'_>, start: &u64) -> Option<u64> {
     if let Some(mut node) = ctx.PreviousSibling(start) {
         while !editing_boundaries::IsAtomicNode(ctx, &node) {
             node = ctx.ChildAt(&node, ctx.ChildCount(&node).checked_sub(1)?)?;
@@ -56,7 +39,7 @@ fn PreviousNode<C: LineMovementContext>(ctx: &C, start: &C::Node) -> Option<C::N
         ctx.Parent(start)
     }
 }
-fn NextNode<C: LineMovementContext>(ctx: &C, start: &C::Node) -> Option<C::Node> {
+fn NextNode(ctx: &EditingPositionContext<'_>, start: &u64) -> Option<u64> {
     if !editing_boundaries::IsAtomicNode(ctx, start) {
         if let Some(child) = ctx.ChildAt(start, 0) {
             return Some(child);
@@ -70,12 +53,12 @@ fn NextNode<C: LineMovementContext>(ctx: &C, start: &C::Node) -> Option<C::Node>
         node = ctx.Parent(&node)?;
     }
 }
-fn LeafWithEditability<C: LineMovementContext>(
-    ctx: &C,
-    start: &C::Node,
+fn LeafWithEditability(
+    ctx: &EditingPositionContext<'_>,
+    start: &u64,
     next: bool,
     editable: bool,
-) -> Option<C::Node> {
+) -> Option<u64> {
     let mut node = if next {
         NextNode(ctx, start)
     } else {
@@ -83,7 +66,7 @@ fn LeafWithEditability<C: LineMovementContext>(
     };
     while let Some(current) = node {
         if editing_boundaries::IsAtomicNode(ctx, &current)
-            && VisibleUnitsContext::IsEditable(ctx, &current) == editable
+            && EditingPositionContext::IsEditable(ctx, &current) == editable
         {
             return Some(current);
         }
@@ -95,31 +78,31 @@ fn LeafWithEditability<C: LineMovementContext>(
     }
     None
 }
-fn NodeInSameLine<C: LineMovementContext>(
-    ctx: &C,
-    node: &C::Node,
-    position: &PositionWithAffinity<C::Node>,
+fn NodeInSameLine(
+    ctx: &EditingPositionContext<'_>,
+    node: &u64,
+    position: &PositionWithAffinity<u64>,
 ) -> bool {
-    if !crate::core::editing::position_iterator::PositionIteratorContext::HasLayoutObject(ctx, node) {
+    if !EditingPositionContext::HasLayoutObject(ctx, node) {
         return true;
     }
     let first = VisiblePosition::Create(ctx, pwa(Position::FirstPositionInOrBeforeNode(ctx, node)));
-    DownstreamVisiblePositionContext::InSameLine(ctx, first.ToPositionWithAffinity(), position)
+    EditingPositionContext::InSameLine(ctx, first.ToPositionWithAffinity(), position)
 }
-fn RootInlineCandidate<C: LineMovementContext>(
-    ctx: &C,
-    start: &C::Node,
-    position: &PositionWithAffinity<C::Node>,
+fn RootInlineCandidate(
+    ctx: &EditingPositionContext<'_>,
+    start: &u64,
+    position: &PositionWithAffinity<u64>,
     next: bool,
-) -> Position<C::Node> {
+) -> Position<u64> {
     let root = ctx.HighestEditableRoot(&position.position);
     let editable = if next {
         position
             .position
             .ComputeContainerNode(ctx)
-            .is_some_and(|n| VisibleUnitsContext::IsEditable(ctx, &n))
+            .is_some_and(|n| EditingPositionContext::IsEditable(ctx, &n))
     } else {
-        VisibleUnitsContext::IsEditable(ctx, start)
+        EditingPositionContext::IsEditable(ctx, start)
     };
     let mut node = LeafWithEditability(ctx, start, next, editable);
     while node
@@ -135,7 +118,7 @@ fn RootInlineCandidate<C: LineMovementContext>(
             if next {
                 editable
             } else {
-                VisibleUnitsContext::IsEditable(ctx, current)
+                EditingPositionContext::IsEditable(ctx, current)
             },
         );
     }
@@ -169,22 +152,22 @@ fn RootInlineCandidate<C: LineMovementContext>(
             if next {
                 editable
             } else {
-                VisibleUnitsContext::IsEditable(ctx, &current)
+                EditingPositionContext::IsEditable(ctx, &current)
             },
         );
     }
     Position::default()
 }
-fn LinePosition<C: LineMovementContext>(
-    ctx: &C,
-    position: &PositionWithAffinity<C::Node>,
+fn LinePosition(
+    ctx: &EditingPositionContext<'_>,
+    position: &PositionWithAffinity<u64>,
     coordinate: LayoutUnit,
     next: bool,
-) -> PositionWithAffinity<C::Node> {
+) -> PositionWithAffinity<u64> {
     let Some(node) = position.position.AnchorNode() else {
         return Default::default();
     };
-    if !crate::core::editing::position_iterator::PositionIteratorContext::HasLayoutObject(ctx, node) {
+    if !EditingPositionContext::HasLayoutObject(ctx, node) {
         return Default::default();
     }
     let editable = ctx.IsEditablePosition(&position.position);
@@ -250,7 +233,7 @@ fn LinePosition<C: LineMovementContext>(
         }
         return candidate;
     }
-    let root = if VisibleUnitsContext::IsEditable(ctx, node) {
+    let root = if EditingPositionContext::IsEditable(ctx, node) {
         ctx.RootEditableElementOfNode(node)
     } else {
         ctx.DocumentElement(node)
@@ -263,17 +246,17 @@ fn LinePosition<C: LineMovementContext>(
         })
     })
 }
-pub fn PreviousLinePosition<C: LineMovementContext>(
-    ctx: &C,
-    position: &PositionWithAffinity<C::Node>,
+pub fn PreviousLinePosition(
+    ctx: &EditingPositionContext<'_>,
+    position: &PositionWithAffinity<u64>,
     coordinate: LayoutUnit,
-) -> PositionWithAffinity<C::Node> {
+) -> PositionWithAffinity<u64> {
     LinePosition(ctx, position, coordinate, false)
 }
-pub fn NextLinePosition<C: LineMovementContext>(
-    ctx: &C,
-    position: &PositionWithAffinity<C::Node>,
+pub fn NextLinePosition(
+    ctx: &EditingPositionContext<'_>,
+    position: &PositionWithAffinity<u64>,
     coordinate: LayoutUnit,
-) -> PositionWithAffinity<C::Node> {
+) -> PositionWithAffinity<u64> {
     LinePosition(ctx, position, coordinate, true)
 }

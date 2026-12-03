@@ -76,11 +76,10 @@ fn Raw(selection: DOMSelection) -> VisibleSelection<u64> {
     }
 }
 impl<'a> TypingDeletionGeometryContext<Selection> for Geometry<'a> {
-    type Geometry = EditingPositionContext<'a>;
-    fn Geometry(&self) -> &Self::Geometry {
+    fn Geometry(&self) -> &EditingPositionContext<'_> {
         &self.flat
     }
-    fn DOMGeometry(&self) -> &Self::Geometry {
+    fn DOMGeometry(&self) -> &EditingPositionContext<'_> {
         &self.dom
     }
     fn RawDOMSelection(&self, selection: &Selection) -> VisibleSelection<u64> {
@@ -110,12 +109,10 @@ impl<'a> TypingDeletionGeometryContext<Selection> for Geometry<'a> {
         )
     }
     fn EnclosingTableCell(&self, position: &Position<u64>) -> Option<u64> {
-        use crate::core::editing::selection_adjuster::WordGranularityContext;
-        WordGranularityContext::EnclosingTableCell(&self.dom, position)
+        EditingPositionContext::EnclosingTableCell(&self.dom, position)
     }
     fn TableElementJustBefore(&self, position: &VisiblePosition<u64>) -> Option<u64> {
-        use crate::core::editing::selection_adjuster::WordGranularityContext;
-        WordGranularityContext::TableElementJustBefore(&self.dom, position)
+        EditingPositionContext::TableElementJustBefore(&self.dom, position)
     }
     fn TableElementJustAfter(&self, position: &VisiblePosition<u64>) -> Option<u64> {
         let downstream = visible_units::MostForwardCaretPosition(

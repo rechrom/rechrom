@@ -2,26 +2,20 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: core/editing/selection_adjuster.cc:404-435,507-568,617-739;
 // visible_units.cc:612-665. DOM selection adjustment retains raw positions.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::{
     compare_positions::{AncestorInScope, CompareDOMPositions},
     position::{Position, PositionTree},
     position_conversion::{PositionTreeScope, ToPositionInDOMTree, ToPositionInFlatTree},
-    visible_units::{self, EditingBoundaryCrossingRule, SnapToClient, VisibleUnitsContext},
+    visible_units::{self, EditingBoundaryCrossingRule, SnapToClient},
 };
 use std::cmp::Ordering;
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait FlatSelectionBoundaryContext: VisibleUnitsContext + PositionTreeScope {
-    fn SelectionEditingBoundarySlottedContentEnabled(&self) -> bool;
-    fn AssignedSlotWithoutRecalc(&self, node: &Self::Node) -> Option<Self::Node>;
-    fn OwnerShadowHost(&self, node: &Self::Node) -> Option<Self::Node>;
-    fn IsSlot(&self, node: &Self::Node) -> bool;
-    fn HasAssignedNodesNoRecalc(&self, slot: &Self::Node) -> bool;
-}
+
 fn IsEnclosedBy<C: PositionTree>(ctx: &C, position: &Position<C::Node>, node: &C::Node) -> bool {
     let Some(anchor) = position.AnchorNode() else {
         return false;
@@ -35,11 +29,11 @@ fn IsEnclosedBy<C: PositionTree>(ctx: &C, position: &Position<C::Node>, node: &C
     }
     super::text_offset_mapping::IsDescendantOf(ctx, anchor, node)
 }
-fn EnclosingContainHost<C: FlatSelectionBoundaryContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
+fn EnclosingContainHost(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
     start: bool,
-) -> Option<C::Node> {
+) -> Option<u64> {
     let mut node = if start {
         super::text_offset_mapping::NodeAsRangeFirstNode(ctx, position)
     } else {
@@ -56,11 +50,11 @@ fn EnclosingContainHost<C: FlatSelectionBoundaryContext>(
 }
 // Source: selection_adjuster.cc:404-497,517-537,580-611. Flat-tree selection
 // crosses author shadow trees while respecting the source contain hosts.
-pub fn AdjustFlatFocusForShadowBoundary<C: FlatSelectionBoundaryContext>(
-    ctx: &C,
-    anchor: &Position<C::Node>,
-    focus: &Position<C::Node>,
-) -> Position<C::Node> {
+pub fn AdjustFlatFocusForShadowBoundary(
+    ctx: &EditingPositionContext<'_>,
+    anchor: &Position<u64>,
+    focus: &Position<u64>,
+) -> Position<u64> {
     if anchor == focus {
         return focus.clone();
     }
@@ -111,10 +105,10 @@ pub fn AdjustFlatFocusForShadowBoundary<C: FlatSelectionBoundaryContext>(
         adjusted
     }
 }
-fn IsFlatEditingBoundary<C: FlatSelectionBoundaryContext>(
-    ctx: &C,
-    node: &C::Node,
-    previous: &C::Node,
+fn IsFlatEditingBoundary(
+    ctx: &EditingPositionContext<'_>,
+    node: &u64,
+    previous: &u64,
     previous_editable: bool,
 ) -> bool {
     let slotted = ctx.SelectionEditingBoundarySlottedContentEnabled();
@@ -132,7 +126,7 @@ fn IsFlatEditingBoundary<C: FlatSelectionBoundaryContext>(
     }
     ctx.IsEditable(node) != previous_editable
 }
-fn FlatRootBoundary<C: FlatSelectionBoundaryContext>(ctx: &C, start: &C::Node) -> C::Node {
+fn FlatRootBoundary(ctx: &EditingPositionContext<'_>, start: &u64) -> u64 {
     if ctx.IsBody(start) {
         return start.clone();
     }
@@ -153,11 +147,11 @@ fn FlatRootBoundary<C: FlatSelectionBoundaryContext>(ctx: &C, start: &C::Node) -
 }
 // Source: selection_adjuster.cc:617-783, including the flat-tree slot/host
 // specialization. Editability comes from the same DOM owner as DOM strategy.
-pub fn AdjustFlatFocusForEditingBoundary<C: FlatSelectionBoundaryContext>(
-    ctx: &C,
-    anchor: &Position<C::Node>,
-    focus: &Position<C::Node>,
-) -> Position<C::Node> {
+pub fn AdjustFlatFocusForEditingBoundary(
+    ctx: &EditingPositionContext<'_>,
+    anchor: &Position<u64>,
+    focus: &Position<u64>,
+) -> Position<u64> {
     let (Some(anchor_node), Some(focus_node)) = (
         anchor.ComputeContainerNode(ctx),
         focus.ComputeContainerNode(ctx),
@@ -260,7 +254,7 @@ pub fn AdjustDOMFocusForShadowBoundary<C: PositionTreeScope>(
         adjusted
     }
 }
-fn RootBoundary<C: VisibleUnitsContext>(ctx: &C, start: &C::Node) -> C::Node {
+fn RootBoundary(ctx: &EditingPositionContext<'_>, start: &u64) -> u64 {
     if ctx.IsBody(start) {
         return start.clone();
     }
@@ -277,11 +271,11 @@ fn RootBoundary<C: VisibleUnitsContext>(ctx: &C, start: &C::Node) -> C::Node {
     }
     result
 }
-pub fn AdjustDOMFocusForEditingBoundary<C: VisibleUnitsContext + PositionTreeScope>(
-    ctx: &C,
-    anchor: &Position<C::Node>,
-    focus: &Position<C::Node>,
-) -> Position<C::Node> {
+pub fn AdjustDOMFocusForEditingBoundary(
+    ctx: &EditingPositionContext<'_>,
+    anchor: &Position<u64>,
+    focus: &Position<u64>,
+) -> Position<u64> {
     let (Some(anchor_node), Some(focus_node)) = (
         anchor.ComputeContainerNode(ctx),
         focus.ComputeContainerNode(ctx),
@@ -326,18 +320,14 @@ pub fn AdjustDOMFocusForEditingBoundary<C: VisibleUnitsContext + PositionTreeSco
 }
 /// Source DOM facade: traversal occurs in the canonical flat tree and its
 /// resulting position is adjusted by the original DOM selection algorithms.
-pub fn DOMCaretPosition<D, F>(
-    dom: &D,
-    flat: &F,
-    position: &Position<D::Node>,
+pub fn DOMCaretPosition(
+    dom: &EditingPositionContext<'_>,
+    flat: &EditingPositionContext<'_>,
+    position: &Position<u64>,
     rule: EditingBoundaryCrossingRule,
     client: SnapToClient,
     backward: bool,
-) -> Position<D::Node>
-where
-    D: PositionTreeScope + VisibleUnitsContext,
-    F: VisibleUnitsContext<Node = D::Node>,
-{
+) -> Position<u64> {
     let Some(start) = position.AnchorNode() else {
         return Position::default();
     };
@@ -351,7 +341,7 @@ where
     let Some(end) = candidate.AnchorNode() else {
         return position.clone();
     };
-    let in_shadow = |node: &D::Node| dom.IsShadowRoot(&dom.TreeScopeRoot(node));
+    let in_shadow = |node: &u64| dom.IsShadowRoot(&dom.TreeScopeRoot(node));
     if !in_shadow(start) && !dom.IsShadowHost(start) && !in_shadow(end) && !dom.IsShadowHost(end) {
         return candidate;
     }

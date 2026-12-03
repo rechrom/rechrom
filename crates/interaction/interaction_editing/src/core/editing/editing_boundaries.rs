@@ -2,38 +2,34 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: editing_utilities.cc:318-342,520-566,664-699;
 // visible_units.cc:235-276.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::{
     compare_positions::AncestorInScope,
     position::{Position, PositionWithAffinity, TextAffinity},
     position_conversion::PositionTreeScope,
     position_iterator::PositionIterator,
-    visible_units::{self, EditingBoundaryCrossingRule, VisibleUnitsContext},
+    visible_units::{self, EditingBoundaryCrossingRule},
 };
 use std::cmp::Ordering;
 // Source: editing_utilities.cc:345-367,382-395. DOM strategy supplies
 // editability/root identity; flat callers convert before invoking these leaves.
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait EditingPositionRootContext: super::position::PositionDOM {
-    fn RootEditableElement(&self, node: &Self::Node) -> Option<Self::Node>;
-    fn IsEditableNode(&self, node: &Self::Node) -> bool;
-    fn IsDocumentNode(&self, node: &Self::Node) -> bool;
-}
-pub fn RootEditableElementOf<C: EditingPositionRootContext>(
-    ctx: &C,
-    p: &Position<C::Node>,
-) -> Option<C::Node> {
+// The leaves are EditingPositionContext inherent methods.
+pub fn RootEditableElementOf(
+    ctx: &EditingPositionContext<'_>,
+    p: &Position<u64>,
+) -> Option<u64> {
     let mut node = p.ComputeContainerNode(ctx)?;
     if ctx.IsDisplayInsideTable(&node) {
         node = ctx.Parent(&node)?;
     }
     ctx.RootEditableElement(&node)
 }
-pub fn IsEditablePosition<C: EditingPositionRootContext>(ctx: &C, p: &Position<C::Node>) -> bool {
+pub fn IsEditablePosition(ctx: &EditingPositionContext<'_>, p: &Position<u64>) -> bool {
     let Some(mut node) = p.ComputeContainerNode(ctx) else {
         return false;
     };
@@ -49,32 +45,15 @@ pub fn IsEditablePosition<C: EditingPositionRootContext>(ctx: &C, p: &Position<C
 pub fn IsAtomicNode<C: super::position::PositionDOM>(ctx: &C, node: &C::Node) -> bool {
     ctx.ChildCount(node) == 0 || ctx.EditingIgnoresContent(node)
 }
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait EditableBoundaryContext: VisibleUnitsContext + PositionTreeScope {
-    fn RootEditableElementOf(&self, position: &Position<Self::Node>) -> Option<Self::Node>;
-    fn HighestEditableRoot(&self, position: &Position<Self::Node>) -> Option<Self::Node>;
-    fn IsEditablePosition(&self, position: &Position<Self::Node>) -> bool;
-    fn IsAtomicNodeInDOMTree(&self, node: &Self::Node) -> bool;
-    fn ComparePositions(
-        &self,
-        first: &Position<Self::Node>,
-        second: &Position<Self::Node>,
-    ) -> Option<Ordering>;
-    fn DOMContains(&self, ancestor: &Self::Node, node: &Self::Node) -> bool;
-}
+
 // Source: editing_utilities.cc:427-474,520-566. Both strategy traversals share
 // the source's candidate test; direction changes only cursor stepping/end.
-pub fn VisuallyDistinctCandidate<C: EditableBoundaryContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
+pub fn VisuallyDistinctCandidate(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
     rule: EditingBoundaryCrossingRule,
     backward: bool,
-) -> Position<C::Node> {
+) -> Position<u64> {
     if position.IsNull() {
         return Position::default();
     }
@@ -122,12 +101,12 @@ pub fn VisuallyDistinctCandidate<C: EditableBoundaryContext>(
 }
 // Source: editing_utilities.cc:1186-1225. The predicate belongs to its caller;
 // strategy ancestry and editable-root exclusion remain this source algorithm.
-pub fn EnclosingNodeOfType<C: EditableBoundaryContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
-    predicate: impl Fn(&C::Node) -> bool,
+pub fn EnclosingNodeOfType(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
+    predicate: impl Fn(&u64) -> bool,
     rule: EditingBoundaryCrossingRule,
-) -> Option<C::Node> {
+) -> Option<u64> {
     assert!(matches!(
         rule,
         EditingBoundaryCrossingRule::CanCross | EditingBoundaryCrossingRule::CannotCross
@@ -157,10 +136,10 @@ pub fn EnclosingNodeOfType<C: EditableBoundaryContext>(
 }
 /// Caller supplies DOM strategy; the public flat overload converts to DOM
 /// before entering this source routine because editability is DOM-defined.
-pub fn HighestEditableRoot<C: EditableBoundaryContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
-) -> Option<C::Node> {
+pub fn HighestEditableRoot(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
+) -> Option<u64> {
     let mut root = ctx.RootEditableElementOf(position)?;
     if ctx.IsBody(&root) {
         return Some(root);
@@ -177,10 +156,10 @@ pub fn HighestEditableRoot<C: EditableBoundaryContext>(
     }
     Some(root)
 }
-pub fn PreviousVisuallyDistinctCandidate<C: EditableBoundaryContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
-) -> Position<C::Node> {
+pub fn PreviousVisuallyDistinctCandidate(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
+) -> Position<u64> {
     VisuallyDistinctCandidate(
         ctx,
         position,
@@ -188,11 +167,11 @@ pub fn PreviousVisuallyDistinctCandidate<C: EditableBoundaryContext>(
         true,
     )
 }
-pub fn LastEditablePositionBeforeInRoot<C: EditableBoundaryContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
-    root: &C::Node,
-) -> Position<C::Node> {
+pub fn LastEditablePositionBeforeInRoot(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
+    root: &u64,
+) -> Position<u64> {
     let last = Position::LastPositionInNode(ctx, root);
     if ctx.ComparePositions(position, &last) == Some(Ordering::Greater) {
         return last;
@@ -226,11 +205,11 @@ pub fn LastEditablePositionBeforeInRoot<C: EditableBoundaryContext>(
         editable
     }
 }
-pub fn AdjustBackwardPositionToAvoidCrossingEditingBoundaries<C: EditableBoundaryContext>(
-    ctx: &C,
-    position: PositionWithAffinity<C::Node>,
-    anchor: &Position<C::Node>,
-) -> PositionWithAffinity<C::Node> {
+pub fn AdjustBackwardPositionToAvoidCrossingEditingBoundaries(
+    ctx: &EditingPositionContext<'_>,
+    position: PositionWithAffinity<u64>,
+    anchor: &Position<u64>,
+) -> PositionWithAffinity<u64> {
     if position.position.IsNull() {
         return position;
     }
@@ -265,10 +244,10 @@ pub fn AdjustBackwardPositionToAvoidCrossingEditingBoundaries<C: EditableBoundar
     }
 }
 // Source: editing_utilities.cc:427-474,584-648; visible_units.cc:295-342.
-pub fn NextVisuallyDistinctCandidate<C: EditableBoundaryContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
-) -> Position<C::Node> {
+pub fn NextVisuallyDistinctCandidate(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
+) -> Position<u64> {
     VisuallyDistinctCandidate(
         ctx,
         position,
@@ -276,11 +255,11 @@ pub fn NextVisuallyDistinctCandidate<C: EditableBoundaryContext>(
         false,
     )
 }
-pub fn FirstEditablePositionAfterPositionInRoot<C: EditableBoundaryContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
-    root: &C::Node,
-) -> Position<C::Node> {
+pub fn FirstEditablePositionAfterPositionInRoot(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
+    root: &u64,
+) -> Position<u64> {
     let first = Position::FirstPositionInNode(root.clone());
     if ctx.ComparePositions(position, &first) == Some(Ordering::Less) && ctx.IsEditable(root) {
         return first;
@@ -333,11 +312,11 @@ pub fn FirstEditablePositionAfterPositionInRoot<C: EditableBoundaryContext>(
     }
     editable
 }
-pub fn AdjustForwardPositionToAvoidCrossingEditingBoundaries<C: EditableBoundaryContext>(
-    ctx: &C,
-    position: PositionWithAffinity<C::Node>,
-    anchor: &Position<C::Node>,
-) -> PositionWithAffinity<C::Node> {
+pub fn AdjustForwardPositionToAvoidCrossingEditingBoundaries(
+    ctx: &EditingPositionContext<'_>,
+    position: PositionWithAffinity<u64>,
+    anchor: &Position<u64>,
+) -> PositionWithAffinity<u64> {
     if position.position.IsNull() {
         return position;
     }

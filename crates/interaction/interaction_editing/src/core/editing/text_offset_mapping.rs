@@ -2,24 +2,14 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: text_offset_mapping.cc:97-106,354-365,417-448;
 // position.cc:311-326; html/forms/text_control_element.cc:1262-1280.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::position::{Position, PositionTree};
-use crate::core::editing::visible_position::DownstreamVisiblePositionContext;
 
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait TextOffsetMappingContext: PositionTree {
-    type InlineContents: Clone + PartialEq;
-    /// The native owner performs ComputeInlineContentsFromNode and retains the
-    /// source block identity; an anonymous block is never a fabricated DOM id.
-    fn ComputeInlineContentsFromNode(&self, node: &Self::Node) -> Option<Self::InlineContents>;
-    fn IsTextControl(&self, node: &Self::Node) -> bool;
-    fn HasUserAgentShadowRoot(&self, node: &Self::Node) -> bool;
-    fn UserAgentShadowHost(&self, node: &Self::Node) -> Option<Self::Node>;
-}
 // Source: text_offset_mapping.cc:69-82,365-414.
 fn PreviousNode<C: PositionTree>(
     ctx: &C,
@@ -79,10 +69,10 @@ pub fn NodeAsRangeLastNode<C: PositionTree>(
     }
     Some(last)
 }
-pub fn FindBackwardInlineContents<C: TextOffsetMappingContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
-) -> Option<C::InlineContents> {
+pub fn FindBackwardInlineContents(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
+) -> Option<layout::editing::EditingInlineContentsBlockIdentity> {
     let previous = NodeAsRangeLastNode(ctx, position)?;
     if let Some(control) = EnclosingTextControl(ctx, position) {
         if !IsDescendantOf(ctx, &previous, &control) {
@@ -112,36 +102,23 @@ pub fn FindBackwardInlineContents<C: TextOffsetMappingContext>(
     None
 }
 
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-/// Original InlineContents range and the two traversal boundaries. Layout
-/// retains pointer identity; Editing receives canonical native Position values.
-pub trait InlineContentsContext: TextOffsetMappingContext {
-    fn InlineContentsRange(
-        &self,
-        contents: &Self::InlineContents,
-    ) -> Option<(Position<Self::Node>, Position<Self::Node>)>;
-    fn FirstPositionAfterBlockFlow(&self, contents: &Self::InlineContents) -> Position<Self::Node>;
-    fn LastPositionBeforeBlockFlow(&self, contents: &Self::InlineContents) -> Position<Self::Node>;
-}
-pub struct InlineContentsIterator<'a, C: InlineContentsContext> {
-    context: &'a C,
-    current: Option<C::InlineContents>,
+// Original InlineContents range and the two traversal boundaries. Layout
+// retains pointer identity; Editing receives canonical native Position values.
+// The leaves are EditingPositionContext inherent methods.
+pub struct InlineContentsIterator<'a> {
+    context: &'a EditingPositionContext<'a>,
+    current: Option<layout::editing::EditingInlineContentsBlockIdentity>,
     backward: bool,
 }
-impl<'a, C: InlineContentsContext> InlineContentsIterator<'a, C> {
-    pub fn ForwardRangeOf(context: &'a C, position: &Position<C::Node>) -> Self {
+impl<'a> InlineContentsIterator<'a> {
+    pub fn ForwardRangeOf(context: &'a EditingPositionContext<'a>, position: &Position<u64>) -> Self {
         Self {
             context,
             current: FindForwardInlineContents(context, position),
             backward: false,
         }
     }
-    pub fn BackwardRangeOf(context: &'a C, position: &Position<C::Node>) -> Self {
+    pub fn BackwardRangeOf(context: &'a EditingPositionContext<'a>, position: &Position<u64>) -> Self {
         Self {
             context,
             current: FindBackwardInlineContents(context, position),
@@ -149,8 +126,8 @@ impl<'a, C: InlineContentsContext> InlineContentsIterator<'a, C> {
         }
     }
 }
-impl<C: InlineContentsContext> Iterator for InlineContentsIterator<'_, C> {
-    type Item = C::InlineContents;
+impl Iterator for InlineContentsIterator<'_> {
+    type Item = layout::editing::EditingInlineContentsBlockIdentity;
     fn next(&mut self) -> Option<Self::Item> {
         let current = self.current.take()?;
         let position = if self.backward {
@@ -171,20 +148,20 @@ impl<C: InlineContentsContext> Iterator for InlineContentsIterator<'_, C> {
 
 use super::iterators::{
     character_iterator::CharacterIterator,
-    text_iterator::{PlainText, RangeLength, TextIteratorContext},
+    text_iterator::{PlainText, RangeLength},
     text_iterator_behavior::TextIteratorBehavior,
 };
 /// Source text_offset_mapping.cc:280-346. The range's text is emitted by the
 /// same rendered TextIterator used by selection serialization. Mapping back is
 /// performed by CharacterIterator, including generated separators/replacements.
-pub struct TextOffsetMapping<'a, C: TextIteratorContext + InlineContentsContext> {
-    context: &'a C,
-    range: (Position<C::Node>, Position<C::Node>),
+pub struct TextOffsetMapping<'a> {
+    context: &'a EditingPositionContext<'a>,
+    range: (Position<u64>, Position<u64>),
     behavior: TextIteratorBehavior,
     text: Vec<u16>,
 }
-impl<'a, C: TextIteratorContext + InlineContentsContext> TextOffsetMapping<'a, C> {
-    pub fn new(context: &'a C, contents: &C::InlineContents) -> Option<Self> {
+impl<'a> TextOffsetMapping<'a> {
+    pub fn new(context: &'a EditingPositionContext<'a>, contents: &layout::editing::EditingInlineContentsBlockIdentity) -> Option<Self> {
         let mut behavior = TextIteratorBehavior::default();
         behavior
             .SetEmitsCharactersBetweenAllVisiblePositions(true)
@@ -192,8 +169,8 @@ impl<'a, C: TextIteratorContext + InlineContentsContext> TextOffsetMapping<'a, C
         Self::WithBehavior(context, contents, behavior)
     }
     pub fn WithBehavior(
-        context: &'a C,
-        contents: &C::InlineContents,
+        context: &'a EditingPositionContext<'a>,
+        contents: &layout::editing::EditingInlineContentsBlockIdentity,
         behavior: TextIteratorBehavior,
     ) -> Option<Self> {
         let range = context.InlineContentsRange(contents)?;
@@ -208,10 +185,10 @@ impl<'a, C: TextIteratorContext + InlineContentsContext> TextOffsetMapping<'a, C
     pub fn GetText(&self) -> &[u16] {
         &self.text
     }
-    pub fn GetRange(&self) -> &(Position<C::Node>, Position<C::Node>) {
+    pub fn GetRange(&self) -> &(Position<u64>, Position<u64>) {
         &self.range
     }
-    pub fn ComputeTextOffset(&self, position: &Position<C::Node>) -> usize {
+    pub fn ComputeTextOffset(&self, position: &Position<u64>) -> usize {
         use std::cmp::Ordering;
         if self
             .context
@@ -231,7 +208,7 @@ impl<'a, C: TextIteratorContext + InlineContentsContext> TextOffsetMapping<'a, C
         }
         RangeLength(self.context, &self.range.0, position, self.behavior)
     }
-    pub fn GetPositionBefore(&self, offset: usize) -> Position<C::Node> {
+    pub fn GetPositionBefore(&self, offset: usize) -> Position<u64> {
         assert!(offset <= self.text.len());
         let mut iterator =
             CharacterIterator::new(self.context, &self.range.0, &self.range.1, self.behavior);
@@ -242,7 +219,7 @@ impl<'a, C: TextIteratorContext + InlineContentsContext> TextOffsetMapping<'a, C
         iterator.Advance(offset);
         iterator.GetPositionBefore()
     }
-    pub fn GetPositionAfter(&self, offset: usize) -> Position<C::Node> {
+    pub fn GetPositionAfter(&self, offset: usize) -> Position<u64> {
         assert!(offset <= self.text.len());
         let mut iterator =
             CharacterIterator::new(self.context, &self.range.0, &self.range.1, self.behavior);
@@ -253,7 +230,7 @@ impl<'a, C: TextIteratorContext + InlineContentsContext> TextOffsetMapping<'a, C
         &self,
         start: usize,
         end: usize,
-    ) -> Option<(Position<C::Node>, Position<C::Node>)> {
+    ) -> Option<(Position<u64>, Position<u64>)> {
         assert!(start <= end && end <= self.text.len());
         (start != end).then(|| (self.GetPositionBefore(start), self.GetPositionAfter(end)))
     }
@@ -314,10 +291,10 @@ pub fn NodeAsRangeFirstNode<C: PositionTree>(
     }
     NextSkippingChildren(ctx, node, None)
 }
-pub fn EnclosingTextControl<C: TextOffsetMappingContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
-) -> Option<C::Node> {
+pub fn EnclosingTextControl(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
+) -> Option<u64> {
     let container = position.ComputeContainerNode(ctx)?;
     if ctx.IsTextControl(&container) {
         return Some(container);
@@ -325,10 +302,10 @@ pub fn EnclosingTextControl<C: TextOffsetMappingContext>(
     ctx.UserAgentShadowHost(&container)
         .filter(|host| ctx.IsTextControl(host))
 }
-pub fn FindForwardInlineContents<C: TextOffsetMappingContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
-) -> Option<C::InlineContents> {
+pub fn FindForwardInlineContents(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
+) -> Option<layout::editing::EditingInlineContentsBlockIdentity> {
     let next = NodeAsRangeFirstNode(ctx, position)?;
     let control = EnclosingTextControl(ctx, position);
     if control

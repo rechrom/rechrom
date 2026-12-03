@@ -2,35 +2,30 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: position_units_sentence.cc:85-175,205-221,292-309;
 // visible_units_sentence.cc:46-60. ICU ownership is supplied by the embedding.
-use super::{
-    editing_boundaries::{self, EditableBoundaryContext},
-    iterators::text_iterator::TextIteratorContext,
-    position::{Position, PositionWithAffinity, TextAffinity},
-    text_offset_mapping::InlineContentsContext,
-    text_segments::{FindBoundary, TextSegmentFinder, TextSegmentPosition},
-    visible_position::{VisiblePosition, VisiblePositionContext},
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
 };
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait SentenceBreakContext {
-    fn FollowingSentenceBoundary(&self, text: &[u16], offset: usize) -> Option<usize>;
-    fn PrecedingSentenceBoundary(&self, text: &[u16], offset: usize) -> Option<usize>;
-}
+use super::{
+    editing_boundaries,
+    position::{Position, PositionWithAffinity, TextAffinity},
+    text_segments::{FindBoundary, TextSegmentFinder, TextSegmentPosition},
+    visible_position::VisiblePosition,
+};
+
 #[derive(Clone, Copy)]
 pub enum SentenceTrailingSpaceBehavior {
     IncludeSpace,
     OmitSpace,
 }
-struct SentenceFinder<'a, C> {
-    context: &'a C,
+struct SentenceFinder<'a> {
+    context: &'a EditingPositionContext<'a>,
     backward: bool,
     space: SentenceTrailingSpaceBehavior,
 }
-impl<C: SentenceBreakContext> TextSegmentFinder for SentenceFinder<'_, C> {
+impl TextSegmentFinder for SentenceFinder<'_> {
     fn Find(&mut self, text: &[u16], mut offset: usize) -> TextSegmentPosition {
         assert!(offset <= text.len());
         if self.backward {
@@ -74,10 +69,7 @@ impl<C: SentenceBreakContext> TextSegmentFinder for SentenceFinder<'_, C> {
         }
     }
 }
-pub fn StartOfSentencePosition<C>(context: &C, position: &Position<C::Node>) -> Position<C::Node>
-where
-    C: TextIteratorContext + InlineContentsContext + SentenceBreakContext + EditableBoundaryContext,
-{
+pub fn StartOfSentencePosition(context: &EditingPositionContext<'_>, position: &Position<u64>) -> Position<u64> {
     if position.IsNull() {
         return position.clone();
     }
@@ -101,14 +93,11 @@ where
     )
     .position
 }
-pub fn EndOfSentence<C>(
-    context: &C,
-    position: &Position<C::Node>,
+pub fn EndOfSentence(
+    context: &EditingPositionContext<'_>,
+    position: &Position<u64>,
     space: SentenceTrailingSpaceBehavior,
-) -> PositionWithAffinity<C::Node>
-where
-    C: TextIteratorContext + InlineContentsContext + SentenceBreakContext + EditableBoundaryContext,
-{
+) -> PositionWithAffinity<u64> {
     if position.IsNull() {
         return PositionWithAffinity::default();
     }
@@ -131,18 +120,11 @@ where
         position,
     )
 }
-pub fn EndOfVisibleSentence<C>(
-    context: &C,
-    position: &VisiblePosition<C::Node>,
+pub fn EndOfVisibleSentence(
+    context: &EditingPositionContext<'_>,
+    position: &VisiblePosition<u64>,
     space: SentenceTrailingSpaceBehavior,
-) -> VisiblePosition<C::Node>
-where
-    C: TextIteratorContext
-        + InlineContentsContext
-        + SentenceBreakContext
-        + EditableBoundaryContext
-        + VisiblePositionContext,
-{
+) -> VisiblePosition<u64> {
     VisiblePosition::Create(
         context,
         EndOfSentence(context, position.DeepEquivalent(), space),
@@ -152,12 +134,12 @@ where
 // position_units_sentence.cc:44-77,162-205,262-285. Sentence movement differs
 // from sentence boundaries: a failed ICU search continues into the next inline
 // contents block rather than stopping at that block's edge.
-struct SentenceMovementFinder<'a, C> {
-    context: &'a C,
+struct SentenceMovementFinder<'a> {
+    context: &'a EditingPositionContext<'a>,
     backward: bool,
     stop_at_next_block: bool,
 }
-impl<C: SentenceBreakContext> TextSegmentFinder for SentenceMovementFinder<'_, C> {
+impl TextSegmentFinder for SentenceMovementFinder<'_> {
     fn Find(&mut self, text: &[u16], mut offset: usize) -> TextSegmentPosition {
         assert!(offset <= text.len());
         if self.backward {
@@ -189,14 +171,11 @@ impl<C: SentenceBreakContext> TextSegmentFinder for SentenceMovementFinder<'_, C
         )
     }
 }
-fn SentencePosition<C>(
-    context: &C,
-    position: &Position<C::Node>,
+fn SentencePosition(
+    context: &EditingPositionContext<'_>,
+    position: &Position<u64>,
     backward: bool,
-) -> Position<C::Node>
-where
-    C: TextIteratorContext + InlineContentsContext + SentenceBreakContext + EditableBoundaryContext,
-{
+) -> Position<u64> {
     if position.IsNull() {
         return position.clone();
     }
@@ -224,15 +203,9 @@ where
     }
     .position
 }
-pub fn PreviousSentencePosition<C>(context: &C, position: &Position<C::Node>) -> Position<C::Node>
-where
-    C: TextIteratorContext + InlineContentsContext + SentenceBreakContext + EditableBoundaryContext,
-{
+pub fn PreviousSentencePosition(context: &EditingPositionContext<'_>, position: &Position<u64>) -> Position<u64> {
     SentencePosition(context, position, true)
 }
-pub fn NextSentencePosition<C>(context: &C, position: &Position<C::Node>) -> Position<C::Node>
-where
-    C: TextIteratorContext + InlineContentsContext + SentenceBreakContext + EditableBoundaryContext,
-{
+pub fn NextSentencePosition(context: &EditingPositionContext<'_>, position: &Position<u64>) -> Position<u64> {
     SentencePosition(context, position, false)
 }

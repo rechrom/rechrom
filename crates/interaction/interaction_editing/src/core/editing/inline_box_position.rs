@@ -1,9 +1,15 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: core/editing/inline_box_position.cc:45-186.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::{
     position::{Position, PositionAnchorType, PositionDOM, PositionWithAffinity, TextAffinity},
-    visible_units::{EditingBoundaryCrossingRule, VisibleUnitsContext},
+    visible_units::EditingBoundaryCrossingRule,
 };
 pub struct InlineAdjustmentFacts {
     pub is_text: bool,
@@ -13,25 +19,7 @@ pub struct InlineAdjustmentFacts {
     pub is_block_flow: bool,
     pub has_rendered_descendants: bool,
 }
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait InlineAdjustmentContext: VisibleUnitsContext {
-    fn InlineAdjustmentFacts(
-        &self,
-        position: &Position<Self::Node>,
-    ) -> Option<InlineAdjustmentFacts>;
-    fn CanHaveChildrenForEditing(&self, node: &Self::Node) -> bool;
-    fn LocalCaretEquivalent(
-        &self,
-        position: &Position<Self::Node>,
-        rule: EditingBoundaryCrossingRule,
-        backward: bool,
-    ) -> Position<Self::Node>;
-}
+
 fn Equivalent<C: PositionDOM>(
     ctx: &C,
     first: &Position<C::Node>,
@@ -45,12 +33,12 @@ fn Equivalent<C: PositionDOM>(
     }
     first.ToOffsetInAnchor(ctx) == second.ToOffsetInAnchor(ctx)
 }
-fn VisuallyEquivalent<C: InlineAdjustmentContext>(
-    ctx: &C,
-    mut position: Position<C::Node>,
+fn VisuallyEquivalent(
+    ctx: &EditingPositionContext<'_>,
+    mut position: Position<u64>,
     rule: EditingBoundaryCrossingRule,
     backward: bool,
-) -> Position<C::Node> {
+) -> Position<u64> {
     let mut last = Position::default();
     while !Equivalent(ctx, &position, &last) {
         last = position.clone();
@@ -58,12 +46,12 @@ fn VisuallyEquivalent<C: InlineAdjustmentContext>(
     }
     position
 }
-fn Compute<C: InlineAdjustmentContext>(
-    ctx: &C,
-    position: PositionWithAffinity<C::Node>,
+fn Compute(
+    ctx: &EditingPositionContext<'_>,
+    position: PositionWithAffinity<u64>,
     depth: usize,
     rule: EditingBoundaryCrossingRule,
-) -> PositionWithAffinity<C::Node> {
+) -> PositionWithAffinity<u64> {
     let Some(facts) = ctx.InlineAdjustmentFacts(&position.position) else {
         return PositionWithAffinity::default();
     };
@@ -135,11 +123,11 @@ fn Compute<C: InlineAdjustmentContext>(
         PositionWithAffinity::default()
     }
 }
-pub fn ComputeInlineAdjustedPosition<C: InlineAdjustmentContext>(
-    ctx: &C,
-    position: PositionWithAffinity<C::Node>,
+pub fn ComputeInlineAdjustedPosition(
+    ctx: &EditingPositionContext<'_>,
+    position: PositionWithAffinity<u64>,
     rule: EditingBoundaryCrossingRule,
-) -> PositionWithAffinity<C::Node> {
+) -> PositionWithAffinity<u64> {
     if position.position.IsNull() {
         return PositionWithAffinity::default();
     }

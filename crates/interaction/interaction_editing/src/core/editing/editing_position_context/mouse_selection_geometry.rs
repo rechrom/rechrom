@@ -144,8 +144,8 @@ pub fn QueryMouseSelectionGeometry(
         Q::ParentAnchored(p)=> { let p=flat(p); V::Position(native(&p.position.ParentAnchoredEquivalent(&ctx),p.affinity)) },
         Q::FirstInNode(n)=>V::Position(native(&Position::FirstPositionInNode(n),TextAffinity::Downstream)),
         Q::LastInNode(n)=>V::Position(native(&Position::LastPositionInNode(&ctx,&n),TextAffinity::Downstream)),
-        Q::EnclosingBlock(n)=>V::Node(crate::core::editing::position_units_paragraph::ParagraphContext::EnclosingBlock(&ctx,&Position::FirstPositionInOrBeforeNode(&ctx,&n),Rule::CanCross)),
-        Q::RootEditableHasChildren(n)=>V::OptionalBoolean(EditableBoundaryContext::RootEditableElementOf(&ctx,&Position::FirstPositionInOrBeforeNode(&ctx,&n)).map(|root| PositionTree::ChildCount(&ctx.Dom(),&root)>0)),
+        Q::EnclosingBlock(n)=>V::Node(EditingPositionContext::EnclosingBlock(&ctx,&Position::FirstPositionInOrBeforeNode(&ctx,&n),Rule::CanCross)),
+        Q::RootEditableHasChildren(n)=>V::OptionalBoolean(EditingPositionContext::RootEditableElementOf(&ctx,&Position::FirstPositionInOrBeforeNode(&ctx,&n)).map(|root| PositionTree::ChildCount(&ctx.Dom(),&root)>0)),
         Q::Expand{selection,granularity}=> {
             let(a,f,affinity)=super::selection_geometry::FlatSelection(&ctx,selection);
             V::Selection(super::selection_geometry::DomSelection(&ctx, visible_selection::ComputeVisibleSelectionInFlatTree(&ctx,&a,&f,affinity,granularity,WordInclusion::Default)))
@@ -199,7 +199,7 @@ pub fn CaretSelectionForContentsHit(
         &focus.position,
         anchor.affinity,
     );
-    let start = if EditableBoundaryContext::ComparePositions(&ctx, &visible.anchor, &visible.focus)
+    let start = if EditingPositionContext::ComparePositions(&ctx, &visible.anchor, &visible.focus)
         == Some(Ordering::Greater)
     {
         &visible.focus
@@ -240,10 +240,9 @@ pub fn CaretSelectionForContentsHit(
     NativeDOMSelection(&position.position, &position.position, position.affinity)
 }
 
-impl crate::core::editing::bidi_adjustment::BidiAdjustmentContext
-    for EditingPositionContext<'_>
-{
-    fn AdjustInlineBidiRange(
+// BidiAdjustmentContext
+impl EditingPositionContext<'_> {
+    pub fn AdjustInlineBidiRange(
         &self,
         a: &PositionWithAffinity<u64>,
         b: &PositionWithAffinity<u64>,
@@ -285,55 +284,46 @@ impl crate::core::editing::bidi_adjustment::BidiAdjustmentContext
         }
     }
 }
-struct MouseSelectionHit {
+pub struct MouseSelectionHit {
     target: u64,
     position: PositionWithAffinity<u64>,
     local_point: foundation::PhysicalOffset,
     options: layout::editing::EditingPositionOptions,
 }
-impl
-    crate::core::editing::selection_hit_test::SelectionHitTestContext<
-        MouseSelectionHit,
-    > for EditingPositionContext<'_>
-{
-    fn TargetNode(&self, h: &MouseSelectionHit) -> Option<u64> {
+// SelectionHitTestContext
+impl EditingPositionContext<'_> {
+    pub fn TargetNode(&self, h: &MouseSelectionHit) -> Option<u64> {
         Some(h.target)
     }
-    fn HasLayoutObject(&self, n: &u64) -> bool {
-        self.Layout(n).is_some()
-    }
-    fn IsSelectable(&self, n: &u64) -> bool {
-        self.Layout(n).is_some_and(|n| n.EditingIsSelectable())
-    }
-    fn TextControlForPosition(&self, p: &Position<u64>) -> Option<u64> {
+    pub fn TextControlForPosition(&self, p: &Position<u64>) -> Option<u64> {
         text_offset_mapping::EnclosingTextControl(
             &self.Dom(),
             &position_conversion::ToPositionInDOMTree(&self.Dom(), self, p),
         )
     }
-    fn PlaceholderElement(&self, n: &u64) -> Option<u64> {
+    pub fn PlaceholderElement(&self, n: &u64) -> Option<u64> {
         self.document
             .TextControlPlaceholderElement(self.Index(n)?)
             .map(|i| self.document.Node(i).Id())
     }
-    fn InnerEditorElement(&self, n: &u64) -> Option<u64> {
+    pub fn InnerEditorElement(&self, n: &u64) -> Option<u64> {
         self.document
             .TextControlInnerEditorElement(self.Index(n)?)
             .map(|i| self.document.Node(i).Id())
     }
-    fn HaveSameOutOfFlowAncestor(&self, a: &u64, b: &u64) -> bool {
+    pub fn HaveSameOutOfFlowAncestor(&self, a: &u64, b: &u64) -> bool {
         self.layout
             .unwrap()
             .EditingHaveSameOutOfFlowAncestor(*a, *b)
     }
-    fn VisibleToHitTesting(&self, n: &u64) -> bool {
+    pub fn VisibleToHitTesting(&self, n: &u64) -> bool {
         self.Layout(n)
             .is_some_and(|n| n.EditingVisibleToHitTesting())
     }
-    fn HitPosition(&self, h: &MouseSelectionHit) -> PositionWithAffinity<u64> {
+    pub fn HitPosition(&self, h: &MouseSelectionHit) -> PositionWithAffinity<u64> {
         h.position.clone()
     }
-    fn PositionForPointInContainBoundary(
+    pub fn PositionForPointInContainBoundary(
         &self,
         h: &MouseSelectionHit,
         target: &u64,
@@ -355,10 +345,10 @@ impl
             })
             .unwrap_or_default()
     }
-    fn NoExtendSelectionToUserSelectNoneOutOfFlowEnabled(&self) -> bool {
+    pub fn NoExtendSelectionToUserSelectNoneOutOfFlowEnabled(&self) -> bool {
         foundation::RuntimeEnabledFeatures::NoExtendSelectionToUserSelectNoneOutOfFlowEnabled()
     }
-    fn NoExtendSelectionToUserSelectNoneOutOfFlowUnlessEditableEnabled(&self) -> bool {
+    pub fn NoExtendSelectionToUserSelectNoneOutOfFlowUnlessEditableEnabled(&self) -> bool {
         foundation::RuntimeEnabledFeatures::NoExtendSelectionToUserSelectNoneOutOfFlowUnlessEditableEnabled()
     }
 }
@@ -378,7 +368,7 @@ impl crate::core::editing::selection_focus::SelectionFocusDOM
         let (a, f, affinity) =
             super::selection_geometry::FlatSelection(&self.caret.context, self.selection);
         let s=crate::core::editing::visible_selection::CreateVisibleCharacterSelectionInFlatTree(&self.caret.context.Flat(),&a,&f,affinity);
-        let (start, end) = if EditableBoundaryContext::ComparePositions(
+        let (start, end) = if EditingPositionContext::ComparePositions(
             &self.caret.context.Flat(),
             &s.anchor,
             &s.focus,
@@ -420,38 +410,37 @@ impl crate::core::editing::selection_focus::SelectionFocusDOM
     }
 }
 
-struct MouseSpellCheckingContext<'a> {
+pub struct MouseSpellCheckingContext<'a> {
     context: EditingPositionContext<'a>,
     focused: Option<u64>,
 }
-impl crate::core::editing::spellcheck::spell_checker::SpellCheckingContext
-    for MouseSpellCheckingContext<'_>
-{
-    fn EnclosingTextControl(&self, p: &Position<u64>) -> Option<u64> {
+// SpellCheckingContext
+impl MouseSpellCheckingContext<'_> {
+    pub fn EnclosingTextControl(&self, p: &Position<u64>) -> Option<u64> {
         text_offset_mapping::EnclosingTextControl(&self.context, p)
     }
-    fn IsInput(&self, n: &u64) -> bool {
+    pub fn IsInput(&self, n: &u64) -> bool {
         self.context
             .Index(n)
             .is_some_and(|i| self.context.document.Node(i).IsHTMLElement("input"))
     }
-    fn IsFocusedElementInDocument(&self, n: &u64) -> bool {
+    pub fn IsFocusedElementInDocument(&self, n: &u64) -> bool {
         self.focused == Some(*n)
     }
-    fn IsHTMLElement(&self, n: &u64) -> bool {
+    pub fn IsHTMLElement(&self, n: &u64) -> bool {
         self.context.Index(n).is_some_and(|i| {
             let n = self.context.document.Node(i);
             n.Type() == DOMNodeType::kElement && n.Namespace() == DOMNamespace::kHTML
         })
     }
-    fn IsSpellCheckingEnabled(&self, n: &u64, page_default: bool) -> bool {
+    pub fn IsSpellCheckingEnabled(&self, n: &u64, page_default: bool) -> bool {
         self.context.Index(n).is_some_and(|i| {
             self.context
                 .document
                 .IsSpellCheckingEnabledForElement(i, Some(page_default))
         })
     }
-    fn IsEditable(&self, n: &u64) -> bool {
+    pub fn IsEditable(&self, n: &u64) -> bool {
         self.context.IsEditableNodeValue(n)
     }
 }

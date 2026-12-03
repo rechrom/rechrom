@@ -1,11 +1,17 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 // Source frame_selection.cc:583-715; blink_ax_event_intent.cc:214-344.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::{
     commands::editor_command_input_type::SelectionModifyDirection,
     frame_selection::FrameSelection,
     position::TextAffinity,
-    selection_modifier::{SelectionModifier, SelectionModifierContext, SelectionModifyAlteration},
+    selection_modifier::{SelectionModifier, SelectionModifyAlteration},
     set_selection_options::{SetSelectionBy, SetSelectionOptions},
     text_granularity::TextGranularity,
     visible_selection::VisibleSelection,
@@ -38,14 +44,14 @@ pub struct PreparedSelectionModification<S> {
 }
 /// The same modifier path as Modify below, with only immutable results leaving
 /// the resident geometry call. Publication still belongs to FrameSelection.
-pub fn PrepareSelectionModification<C: SelectionModifierContext, S>(
-    geometry: &C,
-    selection: VisibleSelection<C::Node>,
+pub fn PrepareSelectionModification<S>(
+    geometry: &EditingPositionContext<'_>,
+    selection: VisibleSelection<u64>,
     mut state: SelectionModificationState,
     alter: SelectionModifyAlteration,
     direction: SelectionModifyDirection,
     granularity: TextGranularity,
-    build: impl FnOnce(&VisibleSelection<C::Node>) -> S,
+    build: impl FnOnce(&VisibleSelection<u64>) -> S,
 ) -> PreparedSelectionModification<S> {
     let mut modifier = SelectionModifier::new(selection, state.x_pos);
     if state.bidi_visual_order {

@@ -30,33 +30,28 @@
 
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: core/editing/position_units_word.cc:54-99,284-329.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::{
-    iterators::text_iterator::TextIteratorContext,
     position::Position,
     selection_adjuster::WordSide,
-    text_offset_mapping::InlineContentsContext,
     text_segments::{FindBoundary, TextSegmentFinder, TextSegmentPosition},
 };
-use crate::core::editing::visible_position::DownstreamVisiblePositionContext;
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-/// The platform text owner uses its native UI-locale ICU WordBreakIterator.
-/// No boundary table, regex or alternate segmentation algorithm is supplied.
-pub trait WordBreakContext {
-    fn FollowingWordBoundary(&self, text: &[u16], offset: usize) -> Option<usize>;
-    fn PrecedingWordBoundary(&self, text: &[u16], offset: usize) -> Option<usize>;
-}
-struct WordFinder<'a, C> {
-    context: &'a C,
+
+// The platform text owner uses its native UI-locale ICU WordBreakIterator.
+// No boundary table, regex or alternate segmentation algorithm is supplied.
+// The leaves are EditingPositionContext inherent methods.
+struct WordFinder<'a> {
+    context: &'a EditingPositionContext<'a>,
     side: WordSide,
     first: bool,
     backward: bool,
 }
-impl<C: WordBreakContext> TextSegmentFinder for WordFinder<'_, C> {
+impl TextSegmentFinder for WordFinder<'_> {
     fn Find(&mut self, text: &[u16], mut offset: usize) -> TextSegmentPosition {
         assert!(offset <= text.len());
         if self.first {
@@ -93,13 +88,11 @@ impl<C: WordBreakContext> TextSegmentFinder for WordFinder<'_, C> {
         }
     }
 }
-pub fn StartOfWordPositionInternal<
-    C: TextIteratorContext + InlineContentsContext + WordBreakContext,
->(
-    context: &C,
-    position: &Position<C::Node>,
+pub fn StartOfWordPositionInternal(
+    context: &EditingPositionContext<'_>,
+    position: &Position<u64>,
     side: WordSide,
-) -> Position<C::Node> {
+) -> Position<u64> {
     FindBoundary(
         context,
         position,
@@ -112,13 +105,11 @@ pub fn StartOfWordPositionInternal<
         true,
     )
 }
-pub fn EndOfWordPositionInternal<
-    C: TextIteratorContext + InlineContentsContext + WordBreakContext,
->(
-    context: &C,
-    position: &Position<C::Node>,
+pub fn EndOfWordPositionInternal(
+    context: &EditingPositionContext<'_>,
+    position: &Position<u64>,
     side: WordSide,
-) -> Position<C::Node> {
+) -> Position<u64> {
     FindBoundary(
         context,
         position,
@@ -133,17 +124,11 @@ pub fn EndOfWordPositionInternal<
 }
 // Source: position_units_word.cc:332-345,392-431. Public flat-tree wrappers
 // preserve editability adjustment; DOM callers convert at their source facade.
-pub fn StartOfWordPosition<C>(
-    context: &C,
-    position: &Position<C::Node>,
+pub fn StartOfWordPosition(
+    context: &EditingPositionContext<'_>,
+    position: &Position<u64>,
     side: WordSide,
-) -> Position<C::Node>
-where
-    C: TextIteratorContext
-        + InlineContentsContext
-        + WordBreakContext
-        + super::editing_boundaries::EditableBoundaryContext,
-{
+) -> Position<u64> {
     super::editing_boundaries::AdjustBackwardPositionToAvoidCrossingEditingBoundaries(
         context,
         super::position::PositionWithAffinity {
@@ -154,17 +139,11 @@ where
     )
     .position
 }
-pub fn EndOfWordPosition<C>(
-    context: &C,
-    position: &Position<C::Node>,
+pub fn EndOfWordPosition(
+    context: &EditingPositionContext<'_>,
+    position: &Position<u64>,
     side: WordSide,
-) -> Position<C::Node>
-where
-    C: TextIteratorContext
-        + InlineContentsContext
-        + WordBreakContext
-        + super::editing_boundaries::EditableBoundaryContext,
-{
+) -> Position<u64> {
     super::editing_boundaries::AdjustForwardPositionToAvoidCrossingEditingBoundaries(
         context,
         super::position::PositionWithAffinity {
@@ -175,11 +154,11 @@ where
     )
     .position
 }
-pub fn MiddleOfWordPosition<C: TextIteratorContext + InlineContentsContext>(
-    context: &C,
-    start: &Position<C::Node>,
-    end: &Position<C::Node>,
-) -> Position<C::Node> {
+pub fn MiddleOfWordPosition(
+    context: &EditingPositionContext<'_>,
+    start: &Position<u64>,
+    end: &Position<u64>,
+) -> Position<u64> {
     use super::{
         iterators::{text_iterator::RangeLength, text_iterator_behavior::TextIteratorBehavior},
         text_offset_mapping::{InlineContentsIterator, TextOffsetMapping},
@@ -225,11 +204,11 @@ pub fn IsWordBoundary(ch: u16) -> bool {
         || foundation::unicode::IsSymbol(ch as i32)
         || (0xd800..=0xdfff).contains(&ch)
 }
-struct PreviousWordFinder<'a, C> {
-    context: &'a C,
+struct PreviousWordFinder<'a> {
+    context: &'a EditingPositionContext<'a>,
     first: bool,
 }
-impl<C: WordBreakContext> TextSegmentFinder for PreviousWordFinder<'_, C> {
+impl TextSegmentFinder for PreviousWordFinder<'_> {
     fn Find(&mut self, text: &[u16], offset: usize) -> TextSegmentPosition {
         assert!(offset <= text.len());
         if !self.first && !text.is_empty() && offset > 0 && IsWordBreak(text[offset - 1]) {
@@ -260,16 +239,10 @@ impl<C: WordBreakContext> TextSegmentFinder for PreviousWordFinder<'_, C> {
         TextSegmentPosition::Before(0)
     }
 }
-pub fn PreviousWordPosition<C>(
-    context: &C,
-    start: &Position<C::Node>,
-) -> super::position::PositionWithAffinity<C::Node>
-where
-    C: TextIteratorContext
-        + InlineContentsContext
-        + WordBreakContext
-        + super::editing_boundaries::EditableBoundaryContext,
-{
+pub fn PreviousWordPosition(
+    context: &EditingPositionContext<'_>,
+    start: &Position<u64>,
+) -> super::position::PositionWithAffinity<u64> {
     if start.IsNull() {
         return Default::default();
     }
@@ -298,15 +271,15 @@ pub enum PlatformWordBehavior {
     SkipSpaces,
     DontSkipSpaces,
 }
-struct NextWordFinder<'a, C> {
-    context: &'a C,
+struct NextWordFinder<'a> {
+    context: &'a EditingPositionContext<'a>,
     first: bool,
     behavior: PlatformWordBehavior,
 }
 fn line_break(unit: u16) -> bool {
     matches!(unit, 10 | 13)
 }
-impl<C: WordBreakContext> NextWordFinder<'_, C> {
+impl NextWordFinder<'_> {
     fn SkipWhitespaceIfNeeded(&self, text: &[u16], offset: usize) -> TextSegmentPosition {
         if self.behavior == PlatformWordBehavior::SkipSpaces {
             for runner in offset..text.len() {
@@ -322,7 +295,7 @@ impl<C: WordBreakContext> NextWordFinder<'_, C> {
         TextSegmentPosition::Before(offset)
     }
 }
-impl<C: WordBreakContext> TextSegmentFinder for NextWordFinder<'_, C> {
+impl TextSegmentFinder for NextWordFinder<'_> {
     fn Find(&mut self, text: &[u16], offset: usize) -> TextSegmentPosition {
         assert!(offset <= text.len());
         if !self.first && offset < text.len() && IsWordBreak(text[offset]) {
@@ -384,17 +357,11 @@ impl<C: WordBreakContext> TextSegmentFinder for NextWordFinder<'_, C> {
         }
     }
 }
-pub fn NextWordPosition<C>(
-    context: &C,
-    start: &Position<C::Node>,
+pub fn NextWordPosition(
+    context: &EditingPositionContext<'_>,
+    start: &Position<u64>,
     behavior: PlatformWordBehavior,
-) -> super::position::PositionWithAffinity<C::Node>
-where
-    C: TextIteratorContext
-        + InlineContentsContext
-        + WordBreakContext
-        + super::editing_boundaries::EditableBoundaryContext,
-{
+) -> super::position::PositionWithAffinity<u64> {
     if start.IsNull() {
         return Default::default();
     }

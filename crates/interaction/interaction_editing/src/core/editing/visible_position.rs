@@ -2,64 +2,23 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: core/editing/visible_units.cc:98-229;
 // core/editing/visible_position.cc:70-158.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::position::{Position, PositionWithAffinity, TextAffinity};
 use std::cmp::Ordering;
 
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-/// These queries borrow resident LayoutNG caret/line/offset-mapping owners.
-/// They never infer visual equivalence or line membership from DOM topology.
-pub trait DownstreamVisiblePositionContext:
-    super::editing_boundaries::EditableBoundaryContext
-{
-    fn MostBackwardCaretPosition(&self, position: &Position<Self::Node>) -> Position<Self::Node>;
-    fn MostForwardCaretPosition(&self, position: &Position<Self::Node>) -> Position<Self::Node>;
-    fn IsVisuallyEquivalentCandidate(&self, position: &Position<Self::Node>) -> bool;
-    fn NextCandidate(&self, position: &Position<Self::Node>) -> Position<Self::Node>;
-    fn PreviousCandidate(&self, position: &Position<Self::Node>) -> Position<Self::Node>;
-    fn IsDescendantOf(&self, node: &Self::Node, ancestor: &Self::Node) -> bool;
-    fn EnclosingBlockFlowElement(&self, node: &Self::Node) -> Option<Self::Node>;
-    fn DocumentElement(&self, node: &Self::Node) -> Option<Self::Node>;
-    fn Body(&self, node: &Self::Node) -> Option<Self::Node>;
-    fn UsePositionIfIsVisuallyEquivalentCandidateEnabled(&self) -> bool;
-    fn InSameLine(
-        &self,
-        first: &PositionWithAffinity<Self::Node>,
-        second: &PositionWithAffinity<Self::Node>,
-    ) -> bool;
-    fn InlineFormattingContext(&self, position: &Position<Self::Node>) -> Option<u64>;
-    fn CompareFlatPositions(
-        &self,
-        first: &Position<Self::Node>,
-        second: &Position<Self::Node>,
-    ) -> Option<Ordering>;
-    fn StartOfLine(
-        &self,
-        position: &PositionWithAffinity<Self::Node>,
-    ) -> PositionWithAffinity<Self::Node>;
-}
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait VisiblePositionContext: DownstreamVisiblePositionContext {
-    fn BidiCaretAffinityEnabled(&self) -> bool;
-    fn CaretBoundsEqual(
-        &self,
-        first: &PositionWithAffinity<Self::Node>,
-        second: &PositionWithAffinity<Self::Node>,
-    ) -> bool;
-}
-fn CanonicalizeCandidate<C: DownstreamVisiblePositionContext>(
-    context: &C,
-    candidate: Position<C::Node>,
-) -> Position<C::Node> {
+// These queries borrow resident LayoutNG caret/line/offset-mapping owners.
+// They never infer visual equivalence or line membership from DOM topology.
+// The leaves are EditingPositionContext inherent methods.
+
+fn CanonicalizeCandidate(
+    context: &EditingPositionContext<'_>,
+    candidate: Position<u64>,
+) -> Position<u64> {
     if candidate.IsNull() {
         return candidate;
     }
@@ -70,10 +29,10 @@ fn CanonicalizeCandidate<C: DownstreamVisiblePositionContext>(
         candidate
     }
 }
-fn InSameBlock<C: DownstreamVisiblePositionContext>(
-    context: &C,
-    original: Option<&C::Node>,
-    new: &C::Node,
+fn InSameBlock(
+    context: &EditingPositionContext<'_>,
+    original: Option<&u64>,
+    new: &u64,
 ) -> bool {
     let Some(original) = original else {
         return false;
@@ -89,10 +48,10 @@ fn InSameBlock<C: DownstreamVisiblePositionContext>(
     }
     block == context.EnclosingBlockFlowElement(new)
 }
-pub fn CanonicalPositionOf<C: DownstreamVisiblePositionContext>(
-    context: &C,
-    position: &Position<C::Node>,
-) -> Position<C::Node> {
+pub fn CanonicalPositionOf(
+    context: &EditingPositionContext<'_>,
+    position: &Position<u64>,
+) -> Position<u64> {
     if position.IsNull() {
         return Position::default();
     }
@@ -166,19 +125,19 @@ impl<N> Default for VisiblePosition<N> {
         }
     }
 }
-impl<N: Clone + PartialEq> VisiblePosition<N> {
+impl VisiblePosition<u64> {
     pub fn IsNull(&self) -> bool {
         self.position.position.IsNull()
     }
-    pub fn DeepEquivalent(&self) -> &Position<N> {
+    pub fn DeepEquivalent(&self) -> &Position<u64> {
         &self.position.position
     }
-    pub fn ToPositionWithAffinity(&self) -> &PositionWithAffinity<N> {
+    pub fn ToPositionWithAffinity(&self) -> &PositionWithAffinity<u64> {
         &self.position
     }
-    pub fn CreateDownstream<C: DownstreamVisiblePositionContext<Node = N>>(
-        context: &C,
-        position: PositionWithAffinity<N>,
+    pub fn CreateDownstream(
+        context: &EditingPositionContext<'_>,
+        position: PositionWithAffinity<u64>,
     ) -> Self {
         debug_assert_eq!(position.affinity, TextAffinity::Downstream);
         if position.position.IsNull() {
@@ -198,7 +157,7 @@ impl<N: Clone + PartialEq> VisiblePosition<N> {
             };
         }
         let different_lines_same_context =
-            |first: &PositionWithAffinity<N>, second: &PositionWithAffinity<N>| {
+            |first: &PositionWithAffinity<u64>, second: &PositionWithAffinity<u64>| {
                 if first == second
                     || !first
                         .position
@@ -227,9 +186,9 @@ impl<N: Clone + PartialEq> VisiblePosition<N> {
             position: downstream,
         };
     }
-    pub fn Create<C: VisiblePositionContext<Node = N>>(
-        context: &C,
-        position: PositionWithAffinity<N>,
+    pub fn Create(
+        context: &EditingPositionContext<'_>,
+        position: PositionWithAffinity<u64>,
     ) -> Self {
         if position.affinity == TextAffinity::Downstream {
             return Self::CreateDownstream(context, position);

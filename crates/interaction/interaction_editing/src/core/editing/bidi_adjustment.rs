@@ -3,40 +3,33 @@
 // Source: core/editing/bidi_adjustment.cc:536-589,665-696,766-770.
 // Native Layout resolves visual run boundaries; this owner preserves the
 // original flat-tree visible-position canonicalization and endpoint order.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::{
-    inline_box_position::{ComputeInlineAdjustedPosition, InlineAdjustmentContext},
+    inline_box_position::ComputeInlineAdjustedPosition,
     position::{Position, PositionWithAffinity, TextAffinity},
-    visible_position::{VisiblePosition, VisiblePositionContext},
+    visible_position::VisiblePosition,
     visible_units::EditingBoundaryCrossingRule,
 };
-use crate::core::editing::visible_position::DownstreamVisiblePositionContext;
 
 pub enum BidiRangeAdjustment<N> {
     Unchanged,
     AdjustedBase(Position<N>),
     AdjustedExtent(Position<N>),
 }
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait BidiAdjustmentContext: InlineAdjustmentContext + VisiblePositionContext {
-    fn AdjustInlineBidiRange(
-        &self,
-        base: &PositionWithAffinity<Self::Node>,
-        extent: &PositionWithAffinity<Self::Node>,
-    ) -> BidiRangeAdjustment<Self::Node>;
-}
-fn InlineAdjusted<C: BidiAdjustmentContext>(
-    context: &C,
-    position: &PositionWithAffinity<C::Node>,
-) -> PositionWithAffinity<C::Node> {
+
+fn InlineAdjusted(
+    context: &EditingPositionContext<'_>,
+    position: &PositionWithAffinity<u64>,
+) -> PositionWithAffinity<u64> {
     if !position
         .position
         .AnchorNode()
-        .is_some_and(|node| crate::core::editing::position_iterator::PositionIteratorContext::HasLayoutObject(context, node))
+        .is_some_and(|node| EditingPositionContext::HasLayoutObject(context, node))
     {
         return PositionWithAffinity::default();
     }
@@ -46,11 +39,11 @@ fn InlineAdjusted<C: BidiAdjustmentContext>(
         EditingBoundaryCrossingRule::CanCross,
     )
 }
-pub fn AdjustForRangeSelection<C: BidiAdjustmentContext>(
-    context: &C,
-    visible_base: &PositionWithAffinity<C::Node>,
-    visible_extent: &PositionWithAffinity<C::Node>,
-) -> (Position<C::Node>, Position<C::Node>) {
+pub fn AdjustForRangeSelection(
+    context: &EditingPositionContext<'_>,
+    visible_base: &PositionWithAffinity<u64>,
+    visible_extent: &PositionWithAffinity<u64>,
+) -> (Position<u64>, Position<u64>) {
     let unchanged = || {
         (
             visible_base.position.clone(),

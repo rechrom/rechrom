@@ -26,10 +26,16 @@
 
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: core/editing/selection_adjuster.cc:109-402 (GranularityAdjuster).
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::{
     position::{Position, PositionWithAffinity, TextAffinity},
     text_granularity::TextGranularity,
-    visible_position::{VisiblePosition, VisiblePositionContext},
+    visible_position::VisiblePosition,
 };
 use std::cmp::Ordering;
 
@@ -44,48 +50,16 @@ pub enum WordInclusion {
     Middle,
 }
 
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-/// The source word specialization can be instantiated without admitting
-/// unrelated sentence/document operations. Both selection entry points below
-/// call the same granularity helpers.
-pub trait WordGranularityContext: VisiblePositionContext {
-    fn CompareWordPositions(
-        &self,
-        a: &Position<Self::Node>,
-        b: &Position<Self::Node>,
-    ) -> Option<Ordering>;
-    fn StartOfWord(&self, p: &Position<Self::Node>, side: WordSide) -> Position<Self::Node>;
-    fn EndOfWord(&self, p: &Position<Self::Node>, side: WordSide) -> Position<Self::Node>;
-    fn MiddleOfWord(
-        &self,
-        start: &Position<Self::Node>,
-        end: &Position<Self::Node>,
-    ) -> Position<Self::Node>;
-    fn IsStartOfLine(&self, p: &VisiblePosition<Self::Node>) -> bool;
-    fn IsEndOfLine(&self, p: &VisiblePosition<Self::Node>) -> bool;
-    fn IsEndOfParagraph(&self, p: &VisiblePosition<Self::Node>) -> bool;
-    fn IsEndOfEditableOrNonEditableContent(&self, p: &VisiblePosition<Self::Node>) -> bool;
-    fn NextPosition(
-        &self,
-        p: &VisiblePosition<Self::Node>,
-        cannot_cross: bool,
-    ) -> VisiblePosition<Self::Node>;
-    fn IsEmptyTableCell(&self, node: Option<&Self::Node>) -> bool;
-    fn EnclosingTableCell(&self, p: &Position<Self::Node>) -> Option<Self::Node>;
-    fn TableElementJustBefore(&self, p: &VisiblePosition<Self::Node>) -> Option<Self::Node>;
-    fn IsEnclosingBlock(&self, node: &Self::Node) -> bool;
-}
+// The source word specialization can be instantiated without admitting
+// unrelated sentence/document operations. Both selection entry points below
+// call the same granularity helpers.
+// The leaves are EditingPositionContext inherent methods.
 
-pub fn ComputeWordStart<C: WordGranularityContext>(
-    context: &C,
-    passed: &PositionWithAffinity<C::Node>,
+pub fn ComputeWordStart(
+    context: &EditingPositionContext<'_>,
+    passed: &PositionWithAffinity<u64>,
     inclusion: WordInclusion,
-) -> Position<C::Node> {
+) -> Position<u64> {
     let visible = VisiblePosition::Create(context, passed.clone());
     let side = ChooseWordSide(context, &visible);
     let start = context.StartOfWord(&passed.position, side);
@@ -98,12 +72,12 @@ pub fn ComputeWordStart<C: WordGranularityContext>(
     }
     Visible(context, start).DeepEquivalent().clone()
 }
-pub fn ComputeWordEnd<C: WordGranularityContext>(
-    context: &C,
-    start: &Position<C::Node>,
-    passed: &PositionWithAffinity<C::Node>,
+pub fn ComputeWordEnd(
+    context: &EditingPositionContext<'_>,
+    start: &Position<u64>,
+    passed: &PositionWithAffinity<u64>,
     inclusion: WordInclusion,
-) -> Position<C::Node> {
+) -> Position<u64> {
     let original = VisiblePosition::Create(context, passed.clone());
     let paragraph_end = context.IsEndOfParagraph(&original);
     let side = ChooseWordSide(context, &original);
@@ -132,34 +106,14 @@ pub fn ComputeWordEnd<C: WordGranularityContext>(
     IncludeParagraphBreak(context, word_end)
 }
 
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-/// Editing's visible-units operations over the same strategy as its Positions.
-/// The implementations read resident caret/line/text-iterator owners; no
-/// projected DOM text or additional selection state is admitted here.
-pub trait GranularityContext: WordGranularityContext {
-    fn ComparePositions(
-        &self,
-        a: &Position<Self::Node>,
-        b: &Position<Self::Node>,
-    ) -> Option<Ordering>;
-    fn StartOfSentence(&self, p: &Position<Self::Node>) -> Position<Self::Node>;
-    fn EndOfSentence(&self, p: &VisiblePosition<Self::Node>) -> VisiblePosition<Self::Node>;
-    fn EndOfLine(&self, p: &PositionWithAffinity<Self::Node>) -> PositionWithAffinity<Self::Node>;
-    fn StartOfParagraph(&self, p: &VisiblePosition<Self::Node>) -> VisiblePosition<Self::Node>;
-    fn EndOfParagraph(&self, p: &VisiblePosition<Self::Node>) -> VisiblePosition<Self::Node>;
-    fn StartOfDocument(&self, p: &Position<Self::Node>) -> Position<Self::Node>;
-    fn EndOfDocument(&self, p: &VisiblePosition<Self::Node>) -> VisiblePosition<Self::Node>;
-    fn PreviousPosition(&self, p: &VisiblePosition<Self::Node>) -> VisiblePosition<Self::Node>;
-}
+// Editing's visible-units operations over the same strategy as its Positions.
+// The implementations read resident caret/line/text-iterator owners; no
+// projected DOM text or additional selection state is admitted here.
+// The leaves are EditingPositionContext inherent methods.
 
-fn ChooseWordSide<C: WordGranularityContext>(
-    context: &C,
-    p: &VisiblePosition<C::Node>,
+fn ChooseWordSide(
+    context: &EditingPositionContext<'_>,
+    p: &VisiblePosition<u64>,
 ) -> WordSide {
     if context.IsEndOfEditableOrNonEditableContent(p)
         || (context.IsEndOfLine(p) && !context.IsStartOfLine(p) && !context.IsEndOfParagraph(p))
@@ -169,10 +123,10 @@ fn ChooseWordSide<C: WordGranularityContext>(
         WordSide::NextWordIfOnBoundary
     }
 }
-fn Visible<C: VisiblePositionContext>(
-    context: &C,
-    p: Position<C::Node>,
-) -> VisiblePosition<C::Node> {
+fn Visible(
+    context: &EditingPositionContext<'_>,
+    p: Position<u64>,
+) -> VisiblePosition<u64> {
     VisiblePosition::Create(
         context,
         PositionWithAffinity {
@@ -182,12 +136,12 @@ fn Visible<C: VisiblePositionContext>(
     )
 }
 
-pub fn ComputeStartRespectingGranularity<C: GranularityContext>(
-    context: &C,
-    passed_start: &PositionWithAffinity<C::Node>,
+pub fn ComputeStartRespectingGranularity(
+    context: &EditingPositionContext<'_>,
+    passed_start: &PositionWithAffinity<u64>,
     granularity: TextGranularity,
     inclusion: WordInclusion,
-) -> Position<C::Node> {
+) -> Position<u64> {
     assert!(!passed_start.position.IsNull());
     match granularity {
         TextGranularity::kCharacter => passed_start.position.clone(),
@@ -226,10 +180,10 @@ pub fn ComputeStartRespectingGranularity<C: GranularityContext>(
 // The paragraph break after a block table's last cell extends to the next
 // paragraph. An inline table has no such break. Preserve null fallback and the
 // explicit cannot-cross-editing-boundary second step from the source.
-fn IncludeParagraphBreak<C: WordGranularityContext>(
-    context: &C,
-    end: VisiblePosition<C::Node>,
-) -> Position<C::Node> {
+fn IncludeParagraphBreak(
+    context: &EditingPositionContext<'_>,
+    end: VisiblePosition<u64>,
+) -> Position<u64> {
     let next = context.NextPosition(&end, false);
     let Some(table) = context.TableElementJustBefore(&next) else {
         return if next.IsNull() { end } else { next }
@@ -245,13 +199,13 @@ fn IncludeParagraphBreak<C: WordGranularityContext>(
         .clone()
 }
 
-pub fn ComputeEndRespectingGranularity<C: GranularityContext>(
-    context: &C,
-    start: &Position<C::Node>,
-    passed_end: &PositionWithAffinity<C::Node>,
+pub fn ComputeEndRespectingGranularity(
+    context: &EditingPositionContext<'_>,
+    start: &Position<u64>,
+    passed_end: &PositionWithAffinity<u64>,
     granularity: TextGranularity,
     inclusion: WordInclusion,
-) -> Position<C::Node> {
+) -> Position<u64> {
     assert!(!passed_end.position.IsNull());
     match granularity {
         TextGranularity::kCharacter => passed_end.position.clone(),
@@ -291,15 +245,15 @@ pub fn ComputeEndRespectingGranularity<C: GranularityContext>(
 
 /// The canonical source selection supplies its ordered endpoints, affinity and
 /// direction. Only new endpoint values are returned; no selection is retained.
-pub fn AdjustSelectionRespectingGranularity<C: GranularityContext>(
-    context: &C,
-    start: &Position<C::Node>,
-    end: &Position<C::Node>,
+pub fn AdjustSelectionRespectingGranularity(
+    context: &EditingPositionContext<'_>,
+    start: &Position<u64>,
+    end: &Position<u64>,
     affinity: TextAffinity,
     granularity: TextGranularity,
     inclusion: WordInclusion,
     dom_tree: bool,
-) -> (Position<C::Node>, Position<C::Node>) {
+) -> (Position<u64>, Position<u64>) {
     let expanded_start = ComputeStartRespectingGranularity(
         context,
         &PositionWithAffinity {
@@ -330,7 +284,7 @@ pub fn AdjustSelectionRespectingGranularity<C: GranularityContext>(
         expanded_end
     };
     if dom_tree
-        && GranularityContext::ComparePositions(context, &expanded_start, &expanded_end) == Some(Ordering::Greater)
+        && EditingPositionContext::ComparePositions(context, &expanded_start, &expanded_end) == Some(Ordering::Greater)
     {
         (expanded_end, expanded_start)
     } else {
@@ -340,10 +294,10 @@ pub fn AdjustSelectionRespectingGranularity<C: GranularityContext>(
 
 /// Source: selection_controller.cc:974-983 delegates range endpoint adjustment
 /// to BidiAdjustment. Kept with the source selection adjusters, not Page policy.
-pub fn AdjustSelectionRespectingBidiBoundary<C: super::bidi_adjustment::BidiAdjustmentContext>(
-    context: &C,
-    anchor: &PositionWithAffinity<C::Node>,
-    focus: &PositionWithAffinity<C::Node>,
-) -> (Position<C::Node>, Position<C::Node>) {
+pub fn AdjustSelectionRespectingBidiBoundary(
+    context: &EditingPositionContext<'_>,
+    anchor: &PositionWithAffinity<u64>,
+    focus: &PositionWithAffinity<u64>,
+) -> (Position<u64>, Position<u64>) {
     super::bidi_adjustment::AdjustForRangeSelection(context, anchor, focus)
 }

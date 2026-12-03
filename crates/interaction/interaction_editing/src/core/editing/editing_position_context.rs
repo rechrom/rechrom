@@ -17,27 +17,26 @@ use foundation::{
 use crate::core::editing::{
     compare_positions,
     editing_behavior::EditingBehaviorType,
-    editing_boundaries::{self, EditableBoundaryContext, EditingPositionRootContext},
-    inline_box_position::{InlineAdjustmentContext, InlineAdjustmentFacts},
+    editing_boundaries,
+    inline_box_position::InlineAdjustmentFacts,
     position::{
         Position, PositionAnchorType, PositionDOM, PositionTree, PositionWithAffinity, TextAffinity,
     },
     position_conversion::{self, PositionTreeScope},
-    position_iterator::PositionIteratorContext,
     position_units_sentence::{self, SentenceTrailingSpaceBehavior},
     position_units_word::{self, PlatformWordBehavior},
-    selection_modifier::{SelectionModifierContext, VisualCaretMoveResult},
-    selection_modifier_line::{self, LineMovementContext, LinePositionResult},
+    selection_modifier::VisualCaretMoveResult,
+    selection_modifier_line::{self, LinePositionResult},
     state_machines::{NextGraphemeBoundary, PreviousGraphemeBoundary},
-    text_offset_mapping::{self, TextOffsetMappingContext},
+    text_offset_mapping,
     visible_navigation,
-    visible_position::{DownstreamVisiblePositionContext, VisiblePosition, VisiblePositionContext},
+    visible_position::VisiblePosition,
     visible_selection::{self, VisibleSelection},
     visible_units::{
         self, AssociatedCaretFacts, CaretObjectFacts, EditingBoundaryCrossingRule as Rule,
-        SnapToClient, TextCaretFacts, VisibleUnitsContext,
+        SnapToClient, TextCaretFacts,
     },
-    visible_units_line::{self, StartOfLineContext, VisibleLineContext},
+    visible_units_line,
 };
 use layout::editing::{
     DOMSelection, EditingInlineContentsBlockIdentity, EditingPosition, EditingPositionAnchorType,
@@ -124,6 +123,7 @@ mod editor_selection_geometry;
 mod editor_target_range_geometry;
 pub use editor_selection_geometry::{EditorSelectionGeometryQuery, EditorSelectionGeometryResult};
 mod mouse_selection_geometry;
+pub(crate) use mouse_selection_geometry::{MouseSelectionHit, MouseSpellCheckingContext};
 mod replace_selection_geometry;
 mod selection_geometry;
 pub mod typing_deletion_geometry;
@@ -335,8 +335,9 @@ impl PositionTreeScope for EditingPositionContext<'_> {
             .is_some_and(|i| self.document.ShadowRoot(i).is_some())
     }
 }
-impl PositionIteratorContext for EditingPositionContext<'_> {
-    fn IsUserSelectContain(&self, node: &u64) -> bool {
+// PositionIteratorContext
+impl EditingPositionContext<'_> {
+    pub fn IsUserSelectContain(&self, node: &u64) -> bool {
         self.Index(node).is_some_and(|i| {
             matches!(
                 self.document.FormControlClass(i),
@@ -348,10 +349,10 @@ impl PositionIteratorContext for EditingPositionContext<'_> {
             )
         })
     }
-    fn HasLayoutObject(&self, node: &u64) -> bool {
+    pub fn HasLayoutObject(&self, node: &u64) -> bool {
         self.Layout(node).is_some()
     }
-    fn NextGraphemeBoundary(&self, node: &u64, offset: usize) -> usize {
+    pub fn NextGraphemeBoundary(&self, node: &u64, offset: usize) -> usize {
         if self.IsText(node) {
             NextGraphemeBoundary(
                 &self
@@ -363,11 +364,11 @@ impl PositionIteratorContext for EditingPositionContext<'_> {
             offset + 1
         }
     }
-    fn LastOffsetForEditingInDOMTree(&self, node: &u64) -> usize {
+    pub fn LastOffsetForEditingInDOMTree(&self, node: &u64) -> usize {
         self.Index(node)
             .map_or(0, |i| self.document.LastOffsetForEditing(i))
     }
-    fn PreviousGraphemeBoundary(&self, node: &u64, offset: usize) -> usize {
+    pub fn PreviousGraphemeBoundary(&self, node: &u64, offset: usize) -> usize {
         if self.IsText(node) {
             PreviousGraphemeBoundary(
                 &self
@@ -382,12 +383,12 @@ impl PositionIteratorContext for EditingPositionContext<'_> {
         }
     }
 }
-impl VisibleUnitsContext for EditingPositionContext<'_> {
-    type WritingMode = WritingMode;
-    fn IsEditable(&self, node: &u64) -> bool {
+// VisibleUnitsContext
+impl EditingPositionContext<'_> {
+    pub fn IsEditable(&self, node: &u64) -> bool {
         self.IsEditableNodeValue(node)
     }
-    fn EndsAreVisuallyDistinct(&self, node: &u64) -> bool {
+    pub fn EndsAreVisuallyDistinct(&self, node: &u64) -> bool {
         let Some(index) = self.Index(node) else {
             return false;
         };
@@ -399,7 +400,7 @@ impl VisibleUnitsContext for EditingPositionContext<'_> {
             )
         })
     }
-    fn CanHaveCaretPosition(&self, node: &u64) -> bool {
+    pub fn CanHaveCaretPosition(&self, node: &u64) -> bool {
         let Some(i) = self.Index(node) else {
             return false;
         };
@@ -409,7 +410,7 @@ impl VisibleUnitsContext for EditingPositionContext<'_> {
             self.document.IsSVGForeignObjectElementForEditing(i),
         )
     }
-    fn CaretFacts(
+    pub fn CaretFacts(
         &self,
         node: &u64,
         offset: usize,
@@ -440,7 +441,7 @@ impl VisibleUnitsContext for EditingPositionContext<'_> {
             text: None,
         })
     }
-    fn LayoutCaretFacts(&self, node: &u64) -> Option<CaretObjectFacts<WritingMode>> {
+    pub fn LayoutCaretFacts(&self, node: &u64) -> Option<CaretObjectFacts<WritingMode>> {
         let f = self.Layout(node)?.EditingCaretFacts();
         Some(CaretObjectFacts {
             visible: f.visible,
@@ -449,7 +450,7 @@ impl VisibleUnitsContext for EditingPositionContext<'_> {
             is_text: f.is_text,
         })
     }
-    fn CaretMaxOffset(&self, node: &u64) -> usize {
+    pub fn CaretMaxOffset(&self, node: &u64) -> usize {
         self.Layout(node)
             .and_then(|n| n.EditingTextFacts(0, false))
             .map_or_else(
@@ -457,41 +458,41 @@ impl VisibleUnitsContext for EditingPositionContext<'_> {
                 |f| f.start_offset as usize + f.caret_max_offset,
             )
     }
-    fn IsBody(&self, node: &u64) -> bool {
+    pub fn IsBody(&self, node: &u64) -> bool {
         self.Index(node) == self.document.BodyElement()
     }
-    fn IsDocumentElement(&self, node: &u64) -> bool {
+    pub fn IsDocumentElement(&self, node: &u64) -> bool {
         self.Index(node) == self.document.DocumentElement()
     }
-    fn IsDocument(&self, node: &u64) -> bool {
+    pub fn IsDocument(&self, node: &u64) -> bool {
         self.IsDocumentValue(node)
     }
-    fn IsSelectable(&self, node: &u64) -> bool {
+    pub fn IsSelectable(&self, node: &u64) -> bool {
         self.Layout(node).is_some_and(|n| n.EditingIsSelectable())
     }
-    fn IsBR(&self, node: &u64) -> bool {
+    pub fn IsBR(&self, node: &u64) -> bool {
         self.Layout(node).is_some_and(|n| n.EditingIsBR())
     }
-    fn IsSVG(&self, node: &u64) -> bool {
+    pub fn IsSVG(&self, node: &u64) -> bool {
         self.Index(node)
             .is_some_and(|i| self.document.Node(i).Namespace() == DOMNamespace::kSVG)
     }
-    fn IsBlockContainer(&self, node: &u64) -> bool {
+    pub fn IsBlockContainer(&self, node: &u64) -> bool {
         self.Layout(node)
             .is_some_and(|n| n.EditingIsBlockContainer())
     }
-    fn IsBlockFlowElement(&self, node: &u64) -> bool {
+    pub fn IsBlockFlowElement(&self, node: &u64) -> bool {
         self.Layout(node).is_some_and(|n| n.EditingIsBlockFlow())
     }
-    fn HasLogicalHeight(&self, node: &u64) -> bool {
+    pub fn HasLogicalHeight(&self, node: &u64) -> bool {
         self.Layout(node)
             .is_some_and(|n| n.EditingHasLogicalHeight())
     }
-    fn HasRenderedNonAnonymousDescendantsWithHeight(&self, node: &u64) -> bool {
+    pub fn HasRenderedNonAnonymousDescendantsWithHeight(&self, node: &u64) -> bool {
         self.Layout(node)
             .is_some_and(|n| n.HasRenderedNonAnonymousDescendantsWithHeight())
     }
-    fn BoundaryCaretPosition(
+    pub fn BoundaryCaretPosition(
         &self,
         p: &Position<u64>,
         rule: Rule,
@@ -504,104 +505,108 @@ impl VisibleUnitsContext for EditingPositionContext<'_> {
         }
     }
 }
-impl EditingPositionRootContext for EditingPositionContext<'_> {
-    fn RootEditableElement(&self, node: &u64) -> Option<u64> {
+// EditingPositionRootContext
+impl EditingPositionContext<'_> {
+    pub fn RootEditableElement(&self, node: &u64) -> Option<u64> {
         editable::RootEditableElement(
             &dom::persistent_document::DOMEditableFacts(self.document),
             *node,
             EditableFeatures::default(),
         )
     }
-    fn IsEditableNode(&self, node: &u64) -> bool {
+    pub fn IsEditableNode(&self, node: &u64) -> bool {
         self.IsEditableNodeValue(node)
     }
-    fn IsDocumentNode(&self, node: &u64) -> bool {
+    pub fn IsDocumentNode(&self, node: &u64) -> bool {
         self.IsDocumentValue(node)
     }
 }
-impl EditableBoundaryContext for EditingPositionContext<'_> {
-    fn RootEditableElementOf(&self, p: &Position<u64>) -> Option<u64> {
+// EditableBoundaryContext
+impl EditingPositionContext<'_> {
+    pub fn RootEditableElementOf(&self, p: &Position<u64>) -> Option<u64> {
         editing_boundaries::RootEditableElementOf(&self.Dom(), &self.DomPosition(p))
     }
-    fn HighestEditableRoot(&self, p: &Position<u64>) -> Option<u64> {
+    pub fn HighestEditableRoot(&self, p: &Position<u64>) -> Option<u64> {
         editing_boundaries::HighestEditableRoot(&self.Dom(), &self.DomPosition(p))
     }
-    fn IsEditablePosition(&self, p: &Position<u64>) -> bool {
+    pub fn IsEditablePosition(&self, p: &Position<u64>) -> bool {
         editing_boundaries::IsEditablePosition(&self.Dom(), &self.DomPosition(p))
     }
-    fn IsAtomicNodeInDOMTree(&self, node: &u64) -> bool {
+    pub fn IsAtomicNodeInDOMTree(&self, node: &u64) -> bool {
         editing_boundaries::IsAtomicNode(&self.Dom(), node)
     }
-    fn ComparePositions(&self, a: &Position<u64>, b: &Position<u64>) -> Option<Ordering> {
+    pub fn ComparePositions(&self, a: &Position<u64>, b: &Position<u64>) -> Option<Ordering> {
         if self.flat {
             compare_positions::CompareFlatPositions(self, a, b)
         } else {
             compare_positions::CompareDOMPositions(self, a, b)
         }
     }
-    fn DOMContains(&self, a: &u64, n: &u64) -> bool {
+    pub fn DOMContains(&self, a: &u64, n: &u64) -> bool {
         a == n || self.Dom().IsDescendant(n, a)
     }
 }
-impl DownstreamVisiblePositionContext for EditingPositionContext<'_> {
-    fn MostBackwardCaretPosition(&self, p: &Position<u64>) -> Position<u64> {
+// DownstreamVisiblePositionContext
+impl EditingPositionContext<'_> {
+    pub fn MostBackwardCaretPosition(&self, p: &Position<u64>) -> Position<u64> {
         visible_units::MostBackwardCaretPosition(self, p, Rule::CanCross, SnapToClient::Editing)
     }
-    fn MostForwardCaretPosition(&self, p: &Position<u64>) -> Position<u64> {
+    pub fn MostForwardCaretPosition(&self, p: &Position<u64>) -> Position<u64> {
         visible_units::MostForwardCaretPosition(self, p, Rule::CanCross, SnapToClient::Editing)
     }
-    fn IsVisuallyEquivalentCandidate(&self, p: &Position<u64>) -> bool {
+    pub fn IsVisuallyEquivalentCandidate(&self, p: &Position<u64>) -> bool {
         visible_units::IsVisuallyEquivalentCandidate(self, p)
     }
-    fn NextCandidate(&self, p: &Position<u64>) -> Position<u64> {
+    pub fn NextCandidate(&self, p: &Position<u64>) -> Position<u64> {
         visible_units::NextCandidate(self, p)
     }
-    fn PreviousCandidate(&self, p: &Position<u64>) -> Position<u64> {
+    pub fn PreviousCandidate(&self, p: &Position<u64>) -> Position<u64> {
         visible_units::PreviousCandidate(self, p)
     }
     // IsEditable, RootEditableElementOf, IsDocument and HasLayoutObject are
     // the VisibleUnits / EditableBoundary / PositionIterator methods above.
-    fn IsDescendantOf(&self, n: &u64, a: &u64) -> bool {
+    pub fn IsDescendantOf(&self, n: &u64, a: &u64) -> bool {
         self.IsDescendant(n, a)
     }
-    fn EnclosingBlockFlowElement(&self, node: &u64) -> Option<u64> {
+    pub fn EnclosingBlockFlowElement(&self, node: &u64) -> Option<u64> {
         visible_units::EnclosingBlockFlowElement(self, node)
     }
-    fn DocumentElement(&self, _: &u64) -> Option<u64> {
+    pub fn DocumentElement(&self, _: &u64) -> Option<u64> {
         self.document
             .DocumentElement()
             .map(|i| self.document.Node(i).Id())
     }
-    fn Body(&self, _: &u64) -> Option<u64> {
+    pub fn Body(&self, _: &u64) -> Option<u64> {
         self.document
             .BodyElement()
             .map(|i| self.document.Node(i).Id())
     }
-    fn UsePositionIfIsVisuallyEquivalentCandidateEnabled(&self) -> bool {
+    pub fn UsePositionIfIsVisuallyEquivalentCandidateEnabled(&self) -> bool {
         true
     } // Stable feature in pinned RuntimeEnabledFeatures.json5.
-    fn InSameLine(&self, a: &PositionWithAffinity<u64>, b: &PositionWithAffinity<u64>) -> bool {
+    pub fn InSameLine(&self, a: &PositionWithAffinity<u64>, b: &PositionWithAffinity<u64>) -> bool {
         visible_units_line::InSameLine(self, a, b)
     }
-    fn InlineFormattingContext(&self, p: &Position<u64>) -> Option<u64> {
-        VisibleLineContext::InlineFormattingContextForPosition(self, p).map(|f| f.0)
+    pub fn InlineFormattingContext(&self, p: &Position<u64>) -> Option<u64> {
+        EditingPositionContext::InlineFormattingContextForPosition(self, p).map(|f| f.0)
     }
-    fn CompareFlatPositions(&self, a: &Position<u64>, b: &Position<u64>) -> Option<Ordering> {
+    pub fn CompareFlatPositions(&self, a: &Position<u64>, b: &Position<u64>) -> Option<Ordering> {
         compare_positions::CompareFlatPositions(&self.Flat(), a, b)
     }
-    fn StartOfLine(&self, p: &PositionWithAffinity<u64>) -> PositionWithAffinity<u64> {
+    pub fn StartOfLine(&self, p: &PositionWithAffinity<u64>) -> PositionWithAffinity<u64> {
         visible_units_line::StartOfLine(self, p)
     }
 }
 
-impl VisiblePositionContext for EditingPositionContext<'_> {
-    fn BidiCaretAffinityEnabled(&self) -> bool {
+// VisiblePositionContext
+impl EditingPositionContext<'_> {
+    pub fn BidiCaretAffinityEnabled(&self) -> bool {
         // runtime_enabled_features.json5 leaves BidiCaretAffinity disabled in
         // the pinned default configuration.
         false
     }
 
-    fn CaretBoundsEqual(
+    pub fn CaretBoundsEqual(
         &self,
         first: &PositionWithAffinity<u64>,
         second: &PositionWithAffinity<u64>,
@@ -620,12 +625,12 @@ impl VisiblePositionContext for EditingPositionContext<'_> {
     }
 }
 
-impl TextOffsetMappingContext for EditingPositionContext<'_> {
-    type InlineContents = EditingInlineContentsBlockIdentity;
-    fn ComputeInlineContentsFromNode(&self, n: &u64) -> Option<Self::InlineContents> {
+// TextOffsetMappingContext
+impl EditingPositionContext<'_> {
+    pub fn ComputeInlineContentsFromNode(&self, n: &u64) -> Option<EditingInlineContentsBlockIdentity> {
         self.Layout(n)?.EditingInlineContentsBlockIdentity()
     }
-    fn IsTextControl(&self, n: &u64) -> bool {
+    pub fn IsTextControl(&self, n: &u64) -> bool {
         self.Index(n).is_some_and(|i| {
             matches!(
                 self.document.FormControlClass(i),
@@ -633,7 +638,7 @@ impl TextOffsetMappingContext for EditingPositionContext<'_> {
             )
         })
     }
-    fn HasUserAgentShadowRoot(&self, n: &u64) -> bool {
+    pub fn HasUserAgentShadowRoot(&self, n: &u64) -> bool {
         self.Index(n)
             .and_then(|i| self.document.ShadowRoot(i))
             .is_some_and(|r| {
@@ -641,7 +646,7 @@ impl TextOffsetMappingContext for EditingPositionContext<'_> {
                     == Some(dom::persistent_document::DOMShadowRootMode::kUserAgent)
             })
     }
-    fn UserAgentShadowHost(&self, n: &u64) -> Option<u64> {
+    pub fn UserAgentShadowHost(&self, n: &u64) -> Option<u64> {
         let root = self.document.ContainingShadowRoot(self.Index(n)?)?;
         if self.document.ShadowRootMode(root)
             != Some(dom::persistent_document::DOMShadowRootMode::kUserAgent)
@@ -653,13 +658,14 @@ impl TextOffsetMappingContext for EditingPositionContext<'_> {
             .map(|h| self.document.Node(h).Id())
     }
 }
-impl VisibleLineContext for EditingPositionContext<'_> {
-    fn InlineFormattingContextForPosition(&self, p: &Position<u64>) -> Option<(u64, bool)> {
+// VisibleLineContext
+impl EditingPositionContext<'_> {
+    pub fn InlineFormattingContextForPosition(&self, p: &Position<u64>) -> Option<(u64, bool)> {
         let native = NativePosition(&self.DomPosition(p), TextAffinity::Downstream)?;
         self.Layout(&native.position.node_id?)?
             .EditingInlineFormattingContextForPosition(&native.position)
     }
-    fn InSameNGLineBox(
+    pub fn InSameNGLineBox(
         &self,
         a: &PositionWithAffinity<u64>,
         b: &PositionWithAffinity<u64>,
@@ -671,7 +677,7 @@ impl VisibleLineContext for EditingPositionContext<'_> {
         };
         line(a).zip(line(b)).is_some_and(|(a, b)| a == b)
     }
-    fn ToFlatPosition(&self, p: &Position<u64>) -> Position<u64> {
+    pub fn ToFlatPosition(&self, p: &Position<u64>) -> Position<u64> {
         if self.flat {
             p.clone()
         } else {
@@ -680,15 +686,16 @@ impl VisibleLineContext for EditingPositionContext<'_> {
     }
     // RootEditableElementOf and StartOfLine are the EditableBoundary and
     // DownstreamVisiblePosition methods above.
-    fn CanonicalPositionOf(&self, p: &Position<u64>) -> Position<u64> {
+    pub fn CanonicalPositionOf(&self, p: &Position<u64>) -> Position<u64> {
         crate::core::editing::visible_position::CanonicalPositionOf(self, p)
     }
-    fn ForwardInlineContentsInFlatTree(&self, p: &Position<u64>) -> Option<Self::InlineContents> {
+    pub fn ForwardInlineContentsInFlatTree(&self, p: &Position<u64>) -> Option<EditingInlineContentsBlockIdentity> {
         text_offset_mapping::FindForwardInlineContents(&self.Flat(), p)
     }
 }
-impl InlineAdjustmentContext for EditingPositionContext<'_> {
-    fn InlineAdjustmentFacts(&self, p: &Position<u64>) -> Option<InlineAdjustmentFacts> {
+// InlineAdjustmentContext
+impl EditingPositionContext<'_> {
+    pub fn InlineAdjustmentFacts(&self, p: &Position<u64>) -> Option<InlineAdjustmentFacts> {
         let n = self.Layout(p.AnchorNode()?)?;
         let f = n.EditingInlineAdjustmentFacts();
         Some(InlineAdjustmentFacts {
@@ -700,13 +707,13 @@ impl InlineAdjustmentContext for EditingPositionContext<'_> {
             has_rendered_descendants: n.HasRenderedNonAnonymousDescendantsWithHeight(),
         })
     }
-    fn CanHaveChildrenForEditing(&self, n: &u64) -> bool {
+    pub fn CanHaveChildrenForEditing(&self, n: &u64) -> bool {
         !self.IsText(n)
             && self
                 .Index(n)
                 .is_some_and(|i| self.document.CanContainRangeEndPoint(i))
     }
-    fn LocalCaretEquivalent(&self, p: &Position<u64>, rule: Rule, backward: bool) -> Position<u64> {
+    pub fn LocalCaretEquivalent(&self, p: &Position<u64>, rule: Rule, backward: bool) -> Position<u64> {
         if backward {
             visible_units::MostBackwardCaretPosition(self, p, rule, SnapToClient::LocalCaretRect)
         } else {
@@ -714,8 +721,9 @@ impl InlineAdjustmentContext for EditingPositionContext<'_> {
         }
     }
 }
-impl StartOfLineContext for EditingPositionContext<'_> {
-    fn NativeStartOfLine(&self, position: &PositionWithAffinity<u64>) -> PositionWithAffinity<u64> {
+// StartOfLineContext
+impl EditingPositionContext<'_> {
+    pub fn NativeStartOfLine(&self, position: &PositionWithAffinity<u64>) -> PositionWithAffinity<u64> {
         self.NativeCaretPosition(position)
             .and_then(|native| {
                 self.Layout(&native.position.node_id?)?
@@ -724,7 +732,7 @@ impl StartOfLineContext for EditingPositionContext<'_> {
             .map(|native| self.SourceCaretPosition(native))
             .unwrap_or_default()
     }
-    fn IsLayoutBlock(&self, n: &u64) -> bool {
+    pub fn IsLayoutBlock(&self, n: &u64) -> bool {
         self.Layout(n)
             .is_some_and(|n| n.EditingInlineAdjustmentFacts().is_layout_block)
     }
@@ -995,7 +1003,7 @@ pub fn VisibleDOMSelectionRootEditableElementForFocus(
         behavior: None,
     };
     let start = DOMSelectionStart(&context, visible);
-    EditableBoundaryContext::RootEditableElementOf(&context, &start)
+    EditingPositionContext::RootEditableElementOf(&context, &start)
 }
 
 fn DOMSelectionStart(
@@ -1512,7 +1520,7 @@ pub fn FrameCaretForSelection(
     })?;
     let source_position = SourcePosition(position);
     let source = source_position.position;
-    EditableBoundaryContext::RootEditableElementOf(&context, &source)?;
+    EditingPositionContext::RootEditableElementOf(&context, &source)?;
     if !context.IsEditableNodeValue(source.AnchorNode()?)
         || !crate::core::editing::selection_focus::SelectionHasFocus(
             &CaretSelectionFocus {
@@ -1791,12 +1799,13 @@ impl crate::core::editing::commands::editor_command_target_ranges::BackwardDelet
         self.document.CharacterDataUTF16(self.Index(node).expect("live CharacterData deletion node"))
     }
 }
-impl visible_units_line::LogicalLineContext for EditingPositionContext<'_> {
-    fn IsLayoutBlockFlowNode(&self, node: &u64) -> bool {
+// LogicalLineContext
+impl EditingPositionContext<'_> {
+    pub fn IsLayoutBlockFlowNode(&self, node: &u64) -> bool {
         self.Layout(node)
             .is_some_and(|node| node.EditingIsBlockFlow())
     }
-    fn NativeLogicalStartOfLine(
+    pub fn NativeLogicalStartOfLine(
         &self,
         position: &PositionWithAffinity<u64>,
     ) -> PositionWithAffinity<u64> {
@@ -1808,7 +1817,7 @@ impl visible_units_line::LogicalLineContext for EditingPositionContext<'_> {
             .map(|native| self.SourceCaretPosition(native))
             .unwrap_or_default()
     }
-    fn NativeLogicalEndOfLine(
+    pub fn NativeLogicalEndOfLine(
         &self,
         position: &PositionWithAffinity<u64>,
     ) -> PositionWithAffinity<u64> {
@@ -1821,8 +1830,12 @@ impl visible_units_line::LogicalLineContext for EditingPositionContext<'_> {
             .unwrap_or_default()
     }
 }
-impl LineMovementContext for EditingPositionContext<'_> {
-    fn NativePositionOnLine(
+// LineMovementContext
+impl EditingPositionContext<'_> {
+    pub fn InlineBlockLineNavigationEnabled(&self) -> bool {
+        foundation::RuntimeEnabledFeatures::InlineBlockLineNavigationEnabled()
+    }
+    pub fn NativePositionOnLine(
         &self,
         position: &PositionWithAffinity<u64>,
         coordinate: LayoutUnit,
@@ -1862,15 +1875,15 @@ impl LineMovementContext for EditingPositionContext<'_> {
             }
         }
     }
-    fn AtomicInlineFormattingContextNode(&self, position: &Position<u64>) -> Option<u64> {
+    pub fn AtomicInlineFormattingContextNode(&self, position: &Position<u64>) -> Option<u64> {
         let native = NativePosition(&self.DomPosition(position), TextAffinity::Downstream)?;
         self.Layout(&native.position.node_id?)?
             .EditingAtomicInlineFormattingContextNode(&native.position)
     }
-    fn RootEditableElementOfNode(&self, node: &u64) -> Option<u64> {
-        EditingPositionRootContext::RootEditableElement(&self.Dom(), node)
+    pub fn RootEditableElementOfNode(&self, node: &u64) -> Option<u64> {
+        EditingPositionContext::RootEditableElement(&self.Dom(), node)
     }
-    fn CaretMinOffset(&self, node: &u64) -> usize {
+    pub fn CaretMinOffset(&self, node: &u64) -> usize {
         self.Layout(node)
             .and_then(|node| node.EditingTextFacts(0, false))
             .map_or(0, |facts| {
@@ -1878,9 +1891,18 @@ impl LineMovementContext for EditingPositionContext<'_> {
             })
     }
 }
-impl SelectionModifierContext for EditingPositionContext<'_> {
-    type LifecycleGuard = dom::document_lifecycle::DisallowTransitionScope;
-    fn AssertLayoutPrepared(&self) {
+// SelectionModifierContext
+impl EditingPositionContext<'_> {
+    pub fn BidiVisualOrderCaretMovementEnabled(&self) -> bool {
+        foundation::RuntimeEnabledFeatures::BidiVisualOrderCaretMovementEnabled()
+    }
+    pub fn SelectionFocusAffinityEnabled(&self) -> bool {
+        foundation::RuntimeEnabledFeatures::SelectionFocusAffinityEnabled()
+    }
+    pub fn ModifyParagraphCrossEditingBoundaryEnabled(&self) -> bool {
+        foundation::RuntimeEnabledFeatures::ModifyParagraphCrossEditingoundaryEnabled()
+    }
+    pub fn AssertLayoutPrepared(&self) {
         use dom::document_lifecycle::LifecycleState;
         assert!(
             self.layout
@@ -1893,23 +1915,23 @@ impl SelectionModifierContext for EditingPositionContext<'_> {
             "selection modification requires the editing lifecycle barrier"
         );
     }
-    fn UpdateAllLifecyclePhasesExceptPaint(&self) {
+    pub fn UpdateAllLifecyclePhasesExceptPaint(&self) {
         // The embedding completes the synchronous barrier before lending Layout.
         // No rendering engine is called through this call-scoped read adapter.
         self.AssertLayoutPrepared();
     }
-    fn DisallowLifecycleTransitions(&self) -> Self::LifecycleGuard {
+    pub fn DisallowLifecycleTransitions(&self) -> dom::document_lifecycle::DisallowTransitionScope {
         self.document.Lifecycle().DisallowTransition()
     }
-    fn Behavior(&self) -> EditingBehaviorType {
+    pub fn Behavior(&self) -> EditingBehaviorType {
         self.behavior
             .expect("selection modifier requires current Page editing behavior")
     }
-    fn IsSpatialNavigationEnabled(&self) -> bool {
+    pub fn IsSpatialNavigationEnabled(&self) -> bool {
         // Rechrom's Settings do not enable spatial navigation.
         false
     }
-    fn CreateVisibleSelectionInFlatTree(
+    pub fn CreateVisibleSelectionInFlatTree(
         &self,
         selection: &VisibleSelection<u64>,
     ) -> VisibleSelection<u64> {
@@ -1920,7 +1942,7 @@ impl SelectionModifierContext for EditingPositionContext<'_> {
             selection.affinity,
         )
     }
-    fn CreateVisibleSelectionInDOMTree(
+    pub fn CreateVisibleSelectionInDOMTree(
         &self,
         selection: &VisibleSelection<u64>,
     ) -> VisibleSelection<u64> {
@@ -1930,7 +1952,7 @@ impl SelectionModifierContext for EditingPositionContext<'_> {
             position_conversion::ToPositionInDOMTree(&self.Dom(), &self.Flat(), &selection.focus);
         visible_selection::CreateVisibleSelection(&self.Dom(), &anchor, &focus, selection.affinity)
     }
-    fn LayoutTextDirection(&self, node: &u64) -> Option<TextDirection> {
+    pub fn LayoutTextDirection(&self, node: &u64) -> Option<TextDirection> {
         self.Layout(node)?;
         let mut index = self.Index(node)?;
         loop {
@@ -1944,7 +1966,7 @@ impl SelectionModifierContext for EditingPositionContext<'_> {
             index = self.document.FlatTreeParent(index)?;
         }
     }
-    fn NativeCaretDirections(
+    pub fn NativeCaretDirections(
         &self,
         adjusted: &PositionWithAffinity<u64>,
     ) -> Option<(TextDirection, TextDirection)> {
@@ -1957,7 +1979,7 @@ impl SelectionModifierContext for EditingPositionContext<'_> {
             directions.line_base_direction,
         ))
     }
-    fn NativeMoveCaretVisually(
+    pub fn NativeMoveCaretVisually(
         &self,
         position: &PositionWithAffinity<u64>,
         level: Option<u8>,
@@ -1990,7 +2012,7 @@ impl SelectionModifierContext for EditingPositionContext<'_> {
             },
         )
     }
-    fn CaretLineDirectionCoordinateIgnoringTransforms(
+    pub fn CaretLineDirectionCoordinateIgnoringTransforms(
         &self,
         position: &PositionWithAffinity<u64>,
     ) -> Option<LayoutUnit> {
@@ -2002,13 +2024,13 @@ impl SelectionModifierContext for EditingPositionContext<'_> {
             node.CaretBarWidth(),
         )
     }
-    fn AbsoluteCaretBounds(&self, position: &PositionWithAffinity<u64>) -> foundation::gfx::Rect {
+    pub fn AbsoluteCaretBounds(&self, position: &PositionWithAffinity<u64>) -> foundation::gfx::Rect {
         let dom = self.Dom();
-        crate::core::editing::visible_units_commands::CommandPositionContext::AbsoluteCaretBoundsOf(
+        EditingPositionContext::AbsoluteCaretBoundsOf(
             &dom, &PositionWithAffinity { position: self.DomPosition(&position.position), affinity: position.affinity },
         )
     }
-    fn WordPosition(
+    pub fn WordPosition(
         &self,
         position: &Position<u64>,
         backward: bool,
@@ -2020,31 +2042,31 @@ impl SelectionModifierContext for EditingPositionContext<'_> {
             position_units_word::NextWordPosition(self, position, behavior)
         }
     }
-    fn SentencePosition(&self, position: &Position<u64>, backward: bool) -> Position<u64> {
+    pub fn SentencePosition(&self, position: &Position<u64>, backward: bool) -> Position<u64> {
         if backward {
             position_units_sentence::PreviousSentencePosition(self, position)
         } else {
             position_units_sentence::NextSentencePosition(self, position)
         }
     }
-    fn StartOfSentencePosition(&self, position: &Position<u64>) -> Position<u64> {
+    pub fn StartOfSentencePosition(&self, position: &Position<u64>) -> Position<u64> {
         position_units_sentence::StartOfSentencePosition(self, position)
     }
-    fn EndOfSentencePosition(&self, position: &Position<u64>) -> PositionWithAffinity<u64> {
+    pub fn EndOfSentencePosition(&self, position: &Position<u64>) -> PositionWithAffinity<u64> {
         position_units_sentence::EndOfSentence(
             self,
             position,
             SentenceTrailingSpaceBehavior::IncludeSpace,
         )
     }
-    fn LogicalLineBoundary(
+    pub fn LogicalLineBoundary(
         &self,
         position: &PositionWithAffinity<u64>,
         end: bool,
     ) -> PositionWithAffinity<u64> {
         visible_units_line::LogicalLineBoundary(self, position, end)
     }
-    fn LinePosition(
+    pub fn LinePosition(
         &self,
         position: &PositionWithAffinity<u64>,
         coordinate: LayoutUnit,

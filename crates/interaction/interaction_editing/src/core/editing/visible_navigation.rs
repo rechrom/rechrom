@@ -26,10 +26,16 @@
 
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: visible_units.cc:1191-1282; position_units.cc:140-194.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::{
-    editing_boundaries::{self, EditableBoundaryContext},
+    editing_boundaries,
     position::{Position, PositionWithAffinity, TextAffinity},
-    visible_position::{DownstreamVisiblePositionContext, VisiblePosition, VisiblePositionContext},
+    visible_position::VisiblePosition,
     visible_units::EditingBoundaryCrossingRule as Rule,
 };
 fn WithPosition<N>(position: Position<N>) -> PositionWithAffinity<N> {
@@ -38,11 +44,11 @@ fn WithPosition<N>(position: Position<N>) -> PositionWithAffinity<N> {
         affinity: TextAffinity::Downstream,
     }
 }
-pub fn SkipToEndOfEditingBoundary<C: EditableBoundaryContext>(
-    ctx: &C,
-    position: Position<C::Node>,
-    anchor: &Position<C::Node>,
-) -> Position<C::Node> {
+pub fn SkipToEndOfEditingBoundary(
+    ctx: &EditingPositionContext<'_>,
+    position: Position<u64>,
+    anchor: &Position<u64>,
+) -> Position<u64> {
     if position.IsNull() {
         return position;
     }
@@ -62,11 +68,11 @@ pub fn SkipToEndOfEditingBoundary<C: EditableBoundaryContext>(
         &root.expect("source editable root"),
     )
 }
-pub fn SkipToStartOfEditingBoundary<C: EditableBoundaryContext>(
-    ctx: &C,
-    position: Position<C::Node>,
-    anchor: &Position<C::Node>,
-) -> Position<C::Node> {
+pub fn SkipToStartOfEditingBoundary(
+    ctx: &EditingPositionContext<'_>,
+    position: Position<u64>,
+    anchor: &Position<u64>,
+) -> Position<u64> {
     if position.IsNull() {
         return position;
     }
@@ -89,11 +95,11 @@ pub fn SkipToStartOfEditingBoundary<C: EditableBoundaryContext>(
         &root.expect("source editable root"),
     )
 }
-pub fn NextPositionOf<C: EditableBoundaryContext + VisiblePositionContext>(
-    ctx: &C,
-    position: &PositionWithAffinity<C::Node>,
+pub fn NextPositionOf(
+    ctx: &EditingPositionContext<'_>,
+    position: &PositionWithAffinity<u64>,
     rule: Rule,
-) -> VisiblePosition<C::Node> {
+) -> VisiblePosition<u64> {
     let next = VisiblePosition::Create(
         ctx,
         PositionWithAffinity {
@@ -126,11 +132,11 @@ pub fn NextPositionOf<C: EditableBoundaryContext + VisiblePositionContext>(
         ),
     }
 }
-pub fn PreviousPositionOf<C: EditableBoundaryContext + DownstreamVisiblePositionContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
+pub fn PreviousPositionOf(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
     rule: Rule,
-) -> VisiblePosition<C::Node> {
+) -> VisiblePosition<u64> {
     let previous = editing_boundaries::VisuallyDistinctCandidate(ctx, position, rule, true);
     if previous.AtStartOfTree(ctx) {
         return VisiblePosition::default();
@@ -160,19 +166,19 @@ pub fn PreviousPositionOf<C: EditableBoundaryContext + DownstreamVisiblePosition
     }
 }
 // Source: position_units.cc:42-64,248-269.
-pub fn StartOfDocument<C: VisiblePositionContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
-) -> Position<C::Node> {
+pub fn StartOfDocument(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
+) -> Position<u64> {
     position
         .AnchorNode()
         .and_then(|node| ctx.DocumentElement(node))
         .map_or_else(Position::default, Position::FirstPositionInNode)
 }
-pub fn EndOfDocument<C: VisiblePositionContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
-) -> Position<C::Node> {
+pub fn EndOfDocument(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
+) -> Position<u64> {
     position
         .AnchorNode()
         .and_then(|node| ctx.DocumentElement(node))
@@ -180,9 +186,9 @@ pub fn EndOfDocument<C: VisiblePositionContext>(
             Position::LastPositionInNode(ctx, &node)
         })
 }
-pub fn IsEndOfEditableOrNonEditableContent<C: EditableBoundaryContext + VisiblePositionContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
+pub fn IsEndOfEditableOrNonEditableContent(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
 ) -> bool {
     if position.IsNull() {
         return false;
@@ -195,10 +201,7 @@ pub fn IsEndOfEditableOrNonEditableContent<C: EditableBoundaryContext + VisibleP
 }
 // Source: visible_units.cc:1284-1335. Searching stops at the original DOM
 // enclosing block-flow while emitted characters/positions use this strategy.
-pub fn SkipWhitespace<C>(ctx: &C, position: &Position<C::Node>) -> Position<C::Node>
-where
-    C: VisiblePositionContext + super::iterators::text_iterator::TextIteratorContext,
-{
+pub fn SkipWhitespace(ctx: &EditingPositionContext<'_>, position: &Position<u64>) -> Position<u64> {
     let Some(node) = position.ComputeContainerNode(ctx) else {
         return position.clone();
     };
@@ -227,17 +230,17 @@ where
 
 // position_units.cc:218-234. These are source positions in the current flat
 // strategy's highest editable root, not a DOM-text-offset approximation.
-pub fn StartOfEditableContent<C: EditableBoundaryContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
-) -> Position<C::Node> {
+pub fn StartOfEditableContent(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
+) -> Position<u64> {
     ctx.HighestEditableRoot(position)
         .map_or_else(Position::default, Position::FirstPositionInNode)
 }
-pub fn EndOfEditableContent<C: EditableBoundaryContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
-) -> Position<C::Node> {
+pub fn EndOfEditableContent(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
+) -> Position<u64> {
     ctx.HighestEditableRoot(position)
         .map_or_else(Position::default, |root| {
             Position::LastPositionInNode(ctx, &root)

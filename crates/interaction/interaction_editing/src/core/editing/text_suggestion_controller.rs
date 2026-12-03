@@ -1,11 +1,17 @@
 //! Chromium suggestion/text_suggestion_controller.cc:78-103,215-254,565-599.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::{
     ephemeral_range::EphemeralRange,
     markers::document_marker_controller::{
         DocumentMarker, DocumentMarkerController, MarkerType, MarkerTypes,
     },
     position::Position,
-    position_iterator::{NextGraphemePosition, PositionIteratorContext, PreviousGraphemePosition},
+    position_iterator::{NextGraphemePosition, PreviousGraphemePosition},
 };
 use std::{cell::Cell, hash::Hash, rc::Rc};
 
@@ -17,10 +23,10 @@ pub struct TextSuggestionControllerState {
 pub trait TextSuggestionHost {
     fn StartSuggestionMenuTimer(&self) -> Result<(), &'static str>;
 }
-pub fn ComputeRangeSurroundingCaret<C: PositionIteratorContext>(
-    context: &C,
-    caret: &Position<C::Node>,
-) -> EphemeralRange<C::Node> {
+pub fn ComputeRangeSurroundingCaret(
+    context: &EditingPositionContext<'_>,
+    caret: &Position<u64>,
+) -> EphemeralRange<u64> {
     let offset = caret.ComputeOffsetInContainerNode(context);
     if let Some(text) = caret
         .ComputeContainerNode(context)
@@ -44,15 +50,12 @@ pub fn ComputeRangeSurroundingCaret<C: PositionIteratorContext>(
         if next.IsNull() { caret.clone() } else { next },
     )
 }
-pub fn FirstMarkerIntersectingRange<C: PositionIteratorContext>(
-    context: &C,
-    markers: &DocumentMarkerController<C::Node>,
-    range: &EphemeralRange<C::Node>,
+pub fn FirstMarkerIntersectingRange(
+    context: &EditingPositionContext<'_>,
+    markers: &DocumentMarkerController<u64>,
+    range: &EphemeralRange<u64>,
     types: MarkerTypes,
-) -> Option<(C::Node, Rc<DocumentMarker>)>
-where
-    C::Node: Eq + Hash + 'static,
-{
+) -> Option<(u64, Rc<DocumentMarker>)> {
     let start = range.StartPosition();
     let end = range.EndPosition();
     let start_node = start.ComputeContainerNode(context);
@@ -76,14 +79,11 @@ where
     }
     None
 }
-pub fn HasPotentialSuggestionTap<C: PositionIteratorContext>(
-    context: &C,
-    markers: &DocumentMarkerController<C::Node>,
-    caret: &Position<C::Node>,
-) -> bool
-where
-    C::Node: Eq + Hash + 'static,
-{
+pub fn HasPotentialSuggestionTap(
+    context: &EditingPositionContext<'_>,
+    markers: &DocumentMarkerController<u64>,
+    caret: &Position<u64>,
+) -> bool {
     let types = MarkerTypes::Misspelling().Union(MarkerTypes::Single(MarkerType::Suggestion));
     let range = ComputeRangeSurroundingCaret(context, caret);
     FirstMarkerIntersectingRange(context, markers, &range, types).is_some_and(|(_, marker)| {

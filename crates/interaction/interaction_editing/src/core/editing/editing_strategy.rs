@@ -1,24 +1,20 @@
 // Copyright 2015 The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: editing_strategy.h:20-60; editing_strategy.cc:18-32,84-104.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::position::PositionTree;
 use foundation::EUserSelect;
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait SelectionStyleContext: PositionTree {
-    fn HasLayoutObject(&self, node: &Self::Node) -> bool;
-    fn IsTextControlForUserSelect(&self, node: &Self::Node) -> bool;
-    fn LayoutUsedValueOfUserSelect(&self, node: &Self::Node) -> Option<EUserSelect>;
-}
-pub fn RootUserSelectAllForNode<C: SelectionStyleContext>(
-    ctx: &C,
-    node: &C::Node,
-) -> Option<C::Node> {
-    let used = |node: &C::Node| {
+
+pub fn RootUserSelectAllForNode(
+    ctx: &EditingPositionContext<'_>,
+    node: &u64,
+) -> Option<u64> {
+    let used = |node: &u64| {
         if ctx.IsTextControlForUserSelect(node) {
             EUserSelect::kText
         } else {

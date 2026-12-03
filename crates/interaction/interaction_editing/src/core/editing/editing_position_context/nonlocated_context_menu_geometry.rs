@@ -104,7 +104,7 @@ pub fn QueryNonLocatedGeometry(
             let is_caret = a.position.IsEquivalent(&context, &f.position);
             let flags = NonLocatedSelectionFlags {
                 is_range: !is_caret,
-                has_editable_root: EditableBoundaryContext::RootEditableElementOf(
+                has_editable_root: EditingPositionContext::RootEditableElementOf(
                     &context,
                     &start.position,
                 )
