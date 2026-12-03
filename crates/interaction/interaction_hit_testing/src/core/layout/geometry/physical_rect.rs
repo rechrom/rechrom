@@ -5,6 +5,7 @@
 pub use foundation::PhysicalRect;
 use foundation::{gfx, PhysicalOffset};
 
+// Kept: extension methods on the foreign foundation::PhysicalRect value type.
 pub trait PhysicalRectHitTestExt {
     fn Center(&self) -> PhysicalOffset;
     fn Contains(&self, other: &Self) -> bool;

@@ -109,7 +109,7 @@ impl ScrollAutoscrollController for PageMouseAutoscroll {
     fn StopAutoscrollWithNodeRelease(&self, release: &dyn Fn(u64)) {
         PageMouseAutoscroll::StopAutoscrollWithNodeRelease(self, release);
     }
-    fn StopMiddleClickAutoscroll(&self, _: &Rc<dyn ScrollFrame>) {
+    fn StopMiddleClickAutoscroll(&self, _: &Rc<ScrollFrame>) {
         self.state.StopMiddleClickAutoscroll(self.stop.as_ref());
     }
     fn MiddleClickAutoscrollInProgress(&self) -> bool {

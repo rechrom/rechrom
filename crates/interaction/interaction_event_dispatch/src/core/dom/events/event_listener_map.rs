@@ -48,6 +48,7 @@ pub type EventListenerVectorSnapshot = Vec<RegisteredEventListenerRef>;
 // Source: event_listener_map.cc:208-218
 // This is precisely the receiving target operation used by source copying.
 // The target owns registration, signal handling and mutation notification.
+// TODO(I2): one impl, in this crate; name the concrete type here (public type, WebAPI may name it).
 pub trait EventListenerCopyTarget {
     fn addEventListener(
         &self,

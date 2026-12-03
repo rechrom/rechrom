@@ -127,11 +127,6 @@ impl EventRef {
     }
 }
 
-// Source: event.h:41-42,339-340
-pub trait DOMOrigin {}
-pub trait DOMWrapperWorld {
-    fn WorldId(&self) -> i32;
-}
 
 // Source: event.cc:261-267,284-290,339-354,365-374
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,6 +188,9 @@ pub trait EventTarget {
 // Source: event.cc:280-291,405-410,445-449
 /// The DOM owner supplies these individual scope operations, retaining its
 /// live tree identity. No tree getter or mutable DOM access crosses the port.
+// TODO(I2): zero impls. Answer from DomEventTargets' tree-scope retargeting
+// (TreeScope::Retarget) or drop Retarget/pseudoTarget, CommandEvent::source and
+// SnapEvent::snapTarget* with their WebAPI bindings.
 pub trait EventRetargeting {
     fn RetargetInTreeScope(
         &self,
@@ -202,10 +200,13 @@ pub trait EventRetargeting {
     fn RetargetInDocument(&self, node: &EventTargetRef) -> EventTargetRef;
 }
 
+// TODO(I2): one impl each (DomEventTarget / DomEventTargets in node_event_targets);
+// name them directly once pseudoTarget's retargeting is wired.
 pub trait CSSPseudoElement {
     fn Element(&self) -> EventTargetRef;
 }
 
+// TODO(I2): one impl, in this crate; name the concrete type here (public type, WebAPI may name it).
 pub trait CSSPseudoElementFactory {
     fn From(&self, pseudo: &EventTargetRef) -> Rc<dyn CSSPseudoElement>;
 }
@@ -226,6 +227,8 @@ impl EventClock for interaction_input::host::host_event_clock::HostEventClock {
 // Source: event.cc:376-394
 /// Performance supplies its existing origin/clamping conversion. The optional
 /// window and worker results retain the source branch ordering.
+// Kept: upward facet; WindowPerformance lives in interaction_default and is
+// bound per window by WebAPI.
 pub trait EventTimeStampContext {
     fn WindowTimeStamp(&self, timestamp: TimeTicks) -> Option<f64>;
     fn WorkerTimeStamp(&self, timestamp: TimeTicks) -> Option<f64>;
@@ -1015,22 +1018,17 @@ pub trait EventInterface {
     fn IsPatchEvent(&self) -> bool {
         false
     }
-    // Source: event.h:287-291
-    fn CanBeDispatchedInWorld(&self, _world: &dyn DOMWrapperWorld) -> bool {
+    // Source: event.h:287-291. The world is the DOMWrapperWorld's id.
+    fn CanBeDispatchedInWorld(&self, _world_id: i32) -> bool {
         true
     }
     // Source: event.h:328-333
     fn ShouldDispatchEvenWhenExecutionContextIsPaused(&self) -> bool {
         false
     }
-    // Source: event.h:335; event.cc:401-403
-    fn DispatchEvent(&mut self, dispatcher: &mut dyn EventDispatcher) -> DispatchEventResult {
-        dispatcher.Dispatch()
-    }
-    // Source: event.h:339-340
-    fn GetDOMOrigin(&self) -> Option<Rc<dyn DOMOrigin>> {
-        None
-    }
+    // Event::DispatchEvent (event.h:335; event.cc:401-403) is the
+    // EventDispatchHook on the concrete EventDispatcher. Event::GetDOMOrigin
+    // (event.h:339-340) is null for every event here.
     // Source: event.h:345; event.cc:278
     fn ReceivedTarget(&mut self) {}
     // Source: event.cc:269-276
@@ -1093,7 +1091,3 @@ impl EventInterface for Event {
     }
 }
 
-// Source: event.cc:401-403
-pub trait EventDispatcher {
-    fn Dispatch(&mut self) -> DispatchEventResult;
-}

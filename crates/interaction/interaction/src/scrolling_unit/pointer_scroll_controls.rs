@@ -10,7 +10,7 @@ use interaction_input::public::common::input::{
     web_pointer_event::WebPointerEvent,
 };
 use interaction_scrolling::core::scroll::scrollbar::{
-    self, ScrollOffsets, ScrollbarGesture, ScrollbarGestureSource, ScrollbarPointerSource,
+    self, ScrollOffsets, ScrollbarGesture, ScrollbarSource,
     ScrollbarThumbUse, ThumbGeometry,
 };
 use interaction_scrolling::core::scroll::{scrollbar_animation as animation, scrollbar_theme};
@@ -442,7 +442,17 @@ impl crate::core::input::event_handler::EventHandlerScrollbar for NativePointerS
         self.CheckError();
     }
 }
-impl scrollbar::ScrollbarMouseSource for NativePointerScrollbar {
+impl PointerScrollbar for NativePointerScrollbar {
+    fn HandlePointerEvent(&self, event: &WebPointerEvent) -> bool {
+        let handled = scrollbar::HandlePointerEvent(self, event);
+        if let Some(error) = self.error.borrow_mut().take() {
+            std::panic::panic_any(error);
+        }
+        handled
+    }
+}
+// Scrollbar input source over the native Scrollbar (scrollbar.cc).
+impl ScrollbarSource for NativePointerScrollbar {
     fn HoveredPart(&self) -> ScrollbarPart {
         self.native().HoveredPart()
     }
@@ -523,17 +533,6 @@ impl scrollbar::ScrollbarMouseSource for NativePointerScrollbar {
     fn SetPaintArtifactCompositorNeedsUpdate(&self) {
         self.controls.ScrollbarPaintArtifactCompositorNeedsUpdate();
     }
-}
-impl PointerScrollbar for NativePointerScrollbar {
-    fn HandlePointerEvent(&self, event: &WebPointerEvent) -> bool {
-        let handled = scrollbar::HandlePointerEvent(self, event);
-        if let Some(error) = self.error.borrow_mut().take() {
-            std::panic::panic_any(error);
-        }
-        handled
-    }
-}
-impl ScrollbarPointerSource for NativePointerScrollbar {
     fn InputState(&self) -> &foundation::scrollbar_input_state::ScrollbarInputState {
         self.native().InputState()
     }
@@ -601,8 +600,6 @@ impl ScrollbarPointerSource for NativePointerScrollbar {
             *self.error.borrow_mut() = Some(error);
         }
     }
-}
-impl ScrollbarGestureSource for NativePointerScrollbar {
     fn PressedPart(&self) -> ScrollbarPart {
         self.native().PressedPart()
     }
@@ -623,8 +620,6 @@ impl ScrollbarGestureSource for NativePointerScrollbar {
         self.native()
             .HitTestScrollbarPoint(self.ConvertFromRootFrame(point))
     }
-}
-impl scrollbar::ScrollbarAutoscrollSource for NativePointerScrollbar {
     fn TargetThumbGeometry(&self) -> (i32, i32) {
         self.controls.TargetThumbGeometry(&self.owner)
     }

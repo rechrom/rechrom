@@ -58,6 +58,7 @@ pub enum KeyLocationCode {
 // Source: keyboard_event.cc:72-79,107,111-114
 // These are the window's existing shared view/capabilities owners and the
 // source frame's composition fact. None is retained as a broad window model.
+// Kept: upward facet; the only impl lives in interaction_event_handling.
 pub trait KeyboardEventWindow {
     fn View(&self) -> AbstractViewRef;
     fn FrameHasComposition(&self) -> Option<bool>;
@@ -67,14 +68,10 @@ pub trait KeyboardEventWindow {
 // Source: keyboard_event.cc:117-120
 // The embedding projects Chromium KeycodeConverter. KeyboardEvent supplies the
 // encoded DomCode/DomKey untouched; it does not maintain a second key mapping.
+// Kept: upward facet; the only impl lives in the interaction facade.
 pub trait KeyboardEventKeycodeConverter {
     fn DomCodeToCodeString(&self, dom_code: i32) -> String;
     fn DomKeyToKeyString(&self, dom_key: u32) -> String;
-}
-
-// Source: keyboard_event.cc:87-95,175-177
-pub trait KeyboardEventScriptState {
-    fn IsIsolatedWorld(&self) -> bool;
 }
 
 // Source: keyboard_event.h:38-39,109-115
@@ -106,13 +103,15 @@ impl KeyboardEvent {
     }
 
     // Source: keyboard_event.h:60-62; keyboard_event.cc:87-96
+    // `is_isolated_world` is ScriptState::World().IsIsolatedWorld()
+    // (keyboard_event.cc:87-95,175-177).
     pub fn CreateWithInitializer(
-        script_state: &dyn KeyboardEventScriptState,
+        is_isolated_world: bool,
         event_type: impl Into<String>,
         initializer: &KeyboardEventInit,
         clock: &dyn EventClock,
     ) -> Self {
-        if script_state.IsIsolatedWorld() {
+        if is_isolated_world {
             let modifiers = &initializer.event_modifier_init;
             // The call retains the source ctrl/alt/shift/meta argument order;
             // the helper consumes only the platform's new-tab modifier.
@@ -229,7 +228,7 @@ impl KeyboardEvent {
     // Source: keyboard_event.h:73-83; keyboard_event.cc:161-184
     pub fn initKeyboardEvent(
         &mut self,
-        script_state: &dyn KeyboardEventScriptState,
+        is_isolated_world: bool,
         event_type: impl Into<String>,
         bubbles: bool,
         cancelable: bool,
@@ -244,7 +243,7 @@ impl KeyboardEvent {
         if self.IsBeingDispatched() {
             return;
         }
-        if script_state.IsIsolatedWorld() {
+        if is_isolated_world {
             UIEventWithKeyState::DidCreateEventInIsolatedWorld(
                 ctrl_key, alt_key, shift_key, meta_key,
             );

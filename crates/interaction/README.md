@@ -536,7 +536,6 @@ Listener and dispatch modules:
 | Rust module | Chromium sources |
 | --- | --- |
 | `core/dom/events/event_listener.rs` | `core/dom/events/event_listener.h` |
-| `core/dom/events/native_event_listener.rs` | `core/dom/events/native_event_listener.h` |
 | `core/dom/events/registered_event_listener.rs` | `core/dom/events/registered_event_listener.{h,cc}` |
 | `core/dom/events/event_listener_map.rs` | `core/dom/events/event_listener_map.{h,cc}` |
 | `core/dom/events/event_target.rs` | `core/dom/events/event_target.{h,cc}` |
@@ -568,7 +567,6 @@ Complete logical source pairs:
 | `core/layout/hit_test_cache.rs` | `core/layout/hit_test_cache.{h,cc}` |
 | `core/layout/svg/transformed_hit_test_location.rs` | `core/layout/svg/transformed_hit_test_location.{h,cc}` |
 | `core/paint/hit_testing_transform_state.rs` | `core/paint/hit_testing_transform_state.{h,cc}` |
-| `core/paint/paint_layer_paint_order_iterator.rs` | `core/paint/paint_layer_paint_order_iterator.{h,cc}` |
 | `core/page/event_with_hit_test_results.rs` | `core/page/event_with_hit_test_results.h` |
 
 Shared-source translated ranges, kept as modules with the same Chromium name:
@@ -673,10 +671,10 @@ Complete source pairs:
 Shared-source translated ranges:
 
 - `core/input/event_handler.rs`: wheel dispatch and default-scroll routing.
-- `core/scroll/scrollable_area.rs`: user-scrollability, clamping, chaining,
-  and scroll-result calculations only.
-- `core/paint/paint_layer_scrollable_area.rs`: canonical min/max offset and
-  scroll-container decision ranges only.
+- `core/scroll/scrollable_area.rs`: shared scroll values and scrollbar
+  gesture injection; the resident ScrollableArea lives in Layout.
+- `core/paint/paint_layer_scrollable_area.rs`: the scrollbar use-counter
+  branch of DidScrollWithScrollbar only.
 
 `WheelEvent` itself lives in `interaction_event_dispatch`; the raw
 `WebMouseWheelEvent` lives in `interaction_input`.

@@ -8,7 +8,7 @@
 
 // core/dom/events/event.h
 pub use interaction_event_dispatch::core::dom::events::event::{
-    Bubbles, Cancelable, ComposedMode, DOMWrapperWorld, Event, EventClock, EventInit,
+    Bubbles, Cancelable, ComposedMode, Event, EventClock, EventInit,
     EventInterface, EventRef, EventTargetKind, EventTargetRef, EventTimeStampContext, PassiveMode,
     PhaseType,
 };

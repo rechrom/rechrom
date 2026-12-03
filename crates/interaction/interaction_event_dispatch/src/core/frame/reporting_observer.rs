@@ -8,14 +8,10 @@ use std::{
 
 use super::{report::Report, reporting_context::ReportingContext};
 
-pub trait ReportingObserver {
-    fn Buffered(&self) -> bool;
-    fn ClearBuffered(&self);
-    fn QueueReport(&self, report: Rc<Report>);
-}
-
 /// Source reporting_observer.cc:27-91. The script binding supplies its original
 /// callback and MiscPlatformAPI task runner, never a report-selection algorithm.
+// TODO(I2): zero impls; WebAPI's ReportingObserver binding should supply the
+// callback and task runner (embedder services), or the owner goes.
 pub trait ReportingObserverCallback {
     fn InvokeAndReportException(
         &self,
@@ -23,6 +19,7 @@ pub trait ReportingObserverCallback {
         observer: Rc<ReportingObserverOwner>,
     );
 }
+// TODO(I2): zero impls; see ReportingObserverCallback.
 pub trait ReportingObserverTaskRunner {
     fn PostMiscPlatformTask(&self, task: Box<dyn FnOnce()>);
 }
@@ -67,8 +64,7 @@ impl ReportingObserverOwner {
     pub fn Disconnect(self: &Rc<Self>) {
         self.registered.set(false);
         if let Some(context) = self.context.upgrade() {
-            let observer: Rc<dyn ReportingObserver> = self.clone();
-            context.UnregisterObserver(&observer);
+            context.UnregisterObserver(self);
         }
     }
     pub fn TakeRecords(&self) -> Vec<Rc<Report>> {
@@ -80,14 +76,15 @@ impl ReportingObserverOwner {
             .InvokeAndReportException(reports, self.clone());
     }
 }
-impl ReportingObserver for ReportingObserverOwner {
-    fn Buffered(&self) -> bool {
+// Source: reporting_observer.cc:56-82 (Buffered, ClearBuffered, QueueReport).
+impl ReportingObserverOwner {
+    pub fn Buffered(&self) -> bool {
         self.buffered.get()
     }
-    fn ClearBuffered(&self) {
+    pub fn ClearBuffered(&self) {
         self.buffered.set(false);
     }
-    fn QueueReport(&self, report: Rc<Report>) {
+    pub fn QueueReport(&self, report: Rc<Report>) {
         if self.types.as_ref().is_some_and(|types| {
             !types.is_empty() && !types.iter().any(|kind| kind == report.Type())
         }) {

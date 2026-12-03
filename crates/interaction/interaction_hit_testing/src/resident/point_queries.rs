@@ -26,11 +26,16 @@ use layout_geometry::geometry::physical_rect::PhysicalRectExt;
 use paint_shape::path_hit_test::PaintPathHitTestFactory;
 use std::cell::Cell;
 
-/// The two live DOM facts consumed by this point-query contract. Neither DOM
-/// storage nor a callback into another engine's object model crosses the port.
-pub trait DocumentFacts {
-    fn ContainsNode(&self, node_id: u64) -> bool;
-    fn DocumentElementNodeId(&self) -> Option<u64>;
+// The two live DOM facts this point-query contract reads from the frame's
+// Document (Node::isConnected, Document::documentElement).
+fn ContainsNode(document: &dom::Document, node_id: u64) -> bool {
+    document.FindNodeById(node_id).is_some()
+}
+
+fn DocumentElementNodeId(document: &dom::Document) -> Option<u64> {
+    document
+        .DocumentElement()
+        .map(|element| document.Node(element).Id())
 }
 
 #[derive(Clone, Copy)]
@@ -395,7 +400,7 @@ pub struct ResidentHitTarget<'a> {
 type CursorHit<'a> = ResidentHitTarget<'a>;
 
 fn ScrollbarHitTarget<'f>(
-    document: &dyn DocumentFacts,
+    document: &dom::Document,
     fragment: ResidentFragmentSource<'f>,
     point: Offset,
     absolute: Offset,
@@ -403,7 +408,7 @@ fn ScrollbarHitTarget<'f>(
     let style = fragment.ViewStyle();
     if !(style.visible()
         && !style.pointer_events_none()
-        && document.ContainsNode(fragment.ViewNodeId()))
+        && ContainsNode(document, fragment.ViewNodeId()))
     {
         return None;
     }
@@ -451,13 +456,13 @@ fn CanHitTestSelf(fragment: &FragmentPaintData) -> bool {
 // DOM node of its own. When its box is the hit, use the document element only
 // when that element is represented by a direct physical child fragment.
 fn ViewHitTarget<'f>(
-    document: &dyn DocumentFacts,
+    document: &dom::Document,
     fragment: ResidentFragmentSource<'f>,
 ) -> Option<ResidentFragmentSource<'f>> {
     if !fragment.paint.IsLayoutView() {
         return None;
     }
-    let element_id = document.DocumentElementNodeId()?;
+    let element_id = DocumentElementNodeId(document)?;
     fragment
         .Children()
         .into_iter()
@@ -466,7 +471,7 @@ fn ViewHitTarget<'f>(
 
 fn SelfHitTarget<'f>(
     query: &PointQuery<'_>,
-    document: &dyn DocumentFacts,
+    document: &dom::Document,
     fragment: ResidentFragmentSource<'f>,
     containing_box: Option<&ResidentFragmentSource<'f>>,
     inside: bool,
@@ -498,7 +503,7 @@ fn SelfHitTarget<'f>(
             native_scrollbar: None,
         });
     }
-    document.ContainsNode(fragment.ViewNodeId()).then(|| CursorHit {
+    ContainsNode(document, fragment.ViewNodeId()).then(|| CursorHit {
         node_id: fragment.ViewNodeId(),
         fragment: fragment.Cursor(),
         local_point: Offset {
@@ -622,7 +627,7 @@ fn SelfHitPhase(fragment: &FragmentPaintData) -> EventHitPhase {
 
 fn HitTestNormalFlowPhase<'f>(
     query: &PointQuery<'_>,
-    document: &dyn DocumentFacts,
+    document: &dom::Document,
     fragment: ResidentFragmentSource<'f>,
     point: Offset,
     parent: Offset,
@@ -740,7 +745,7 @@ fn HitTestNormalFlowPhase<'f>(
 
 fn HitTestNormalFlow<'f>(
     query: &PointQuery<'_>,
-    document: &dyn DocumentFacts,
+    document: &dom::Document,
     fragment: ResidentFragmentSource<'f>,
     point: Offset,
     parent: Offset,
@@ -772,7 +777,7 @@ fn HitTestNormalFlow<'f>(
 
 fn HitTestPaintLayer<'f>(
     query: &PointQuery<'_>,
-    document: &dyn DocumentFacts,
+    document: &dom::Document,
     layer: &HitLayer<'f>,
     root_point: Offset,
 ) -> Option<CursorHit<'f>> {
@@ -801,7 +806,7 @@ fn HitTestPaintLayer<'f>(
 
 fn HitTestStackingContext<'f>(
     query: &PointQuery<'_>,
-    document: &dyn DocumentFacts,
+    document: &dom::Document,
     fragment: ResidentFragmentSource<'f>,
     point: Offset,
     parent: Offset,
@@ -875,7 +880,7 @@ fn HitTestStackingContext<'f>(
 }
 
 pub fn HitTest<'f>(
-    document: &dyn DocumentFacts,
+    document: &dom::Document,
     fragment: impl Into<ResidentFragmentSource<'f>>,
     point: Offset,
 ) -> Result<Option<ResidentHitTarget<'f>>, ResidentCursorGeometryError> {

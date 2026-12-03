@@ -123,11 +123,8 @@ impl DerefMut for ErrorEvent {
 }
 impl EventInterface for ErrorEvent {
     // error_event.cc:112-114: script errors remain in their originating world.
-    fn CanBeDispatchedInWorld(
-        &self,
-        world: &dyn crate::core::dom::events::event::DOMWrapperWorld,
-    ) -> bool {
-        self.world.is_none_or(|id| id == world.WorldId())
+    fn CanBeDispatchedInWorld(&self, world_id: i32) -> bool {
+        self.world.is_none_or(|id| id == world_id)
     }
     fn BaseEvent(&self) -> &Event {
         &self.event
@@ -143,59 +140,6 @@ impl EventInterface for ErrorEvent {
     }
     fn AsErrorEvent(&self) -> Option<&ErrorEvent> {
         Some(self)
-    }
-}
-
-/// ExecutionContext::DispatchErrorEvent, cc:283-319. The original Window
-/// execution context retains this guard and pending exception list. Native
-/// browser errors use kDoNotSanitize and a null world/script exception value.
-#[derive(Default)]
-pub struct ErrorEventDispatchState {
-    in_dispatch: std::cell::Cell<bool>,
-    pending: std::cell::RefCell<Vec<crate::core::dom::events::event::EventRef>>,
-}
-pub trait ErrorEventDispatchOperations {
-    fn ErrorEventTarget(&self) -> Option<crate::core::dom::events::event::EventTargetRef>;
-    fn DispatchEvent(
-        &self,
-        target: crate::core::dom::events::event::EventTargetRef,
-        event: crate::core::dom::events::event::EventRef,
-    );
-    fn ExceptionThrown(&self, event: &crate::core::dom::events::event::EventRef);
-}
-impl ErrorEventDispatchState {
-    pub fn Dispatch(
-        &self,
-        event: crate::core::dom::events::event::EventRef,
-        operations: &dyn ErrorEventDispatchOperations,
-    ) {
-        if self.in_dispatch.get() {
-            self.pending.borrow_mut().push(event);
-            return;
-        }
-        let handled = if let Some(target) = operations.ErrorEventTarget() {
-            self.in_dispatch.set(true);
-            struct Reset<'a>(&'a std::cell::Cell<bool>);
-            impl Drop for Reset<'_> {
-                fn drop(&mut self) {
-                    self.0.set(false);
-                }
-            }
-            {
-                let _reset = Reset(&self.in_dispatch);
-                operations.DispatchEvent(target, event.clone());
-            }
-            event.borrow().BaseEvent().defaultPrevented()
-        } else {
-            false
-        };
-        if !handled {
-            operations.ExceptionThrown(&event);
-        }
-        let pending = std::mem::take(&mut *self.pending.borrow_mut());
-        for nested in pending {
-            operations.ExceptionThrown(&nested);
-        }
     }
 }
 

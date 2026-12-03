@@ -11,6 +11,7 @@ pub struct ScriptState {
     pub world_id: i32,
 }
 
+// Kept: upward facet; the only impl lives in webapi_events (the V8 binding).
 pub trait JSListenerInvocation {
     fn IsExecutionTerminating(&self) -> bool;
     fn CanBeDispatchedInWorld(&self, event: &EventRef) -> bool;
@@ -28,6 +29,7 @@ pub trait JSListenerInvocation {
 }
 /// A stack-scoped restore guard. It may borrow this invocation, but cannot be
 /// retained as an Any value or outlive the synchronous listener call.
+// Kept: upward facet; the only impl lives in webapi_events (the V8 binding).
 pub trait CurrentEventScope {}
 
 pub fn Invoke(invocation: &dyn JSListenerInvocation, event: &EventRef) {

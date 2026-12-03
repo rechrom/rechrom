@@ -42,10 +42,13 @@ use std::{
 };
 /// ExecutionContext's source feature and real ImageDecoder factory. File and
 /// Blob reads retain their canonical owning File API values below.
+// TODO(I2): zero impls; every caller passes None. Supply the ExecutionContext facts or
+// drop the parameter.
 pub trait WebDragDataContext {
     fn DragAndDropJSFileObjectsEnabled(&self) -> bool;
     fn IsImageDataValid(&self, data: Arc<[u8]>) -> bool;
 }
+// TODO(I2): one impl, in this crate; name the concrete type here (public type, WebAPI may name it).
 pub trait DataObjectObserver {
     fn OnItemListChanged(&self);
 }

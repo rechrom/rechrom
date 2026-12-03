@@ -136,14 +136,14 @@ pub(crate) use interaction_event_dispatch::core::{
     },
 };
 pub(crate) use interaction_hit_testing::resident::point_queries::{
-    DocumentFacts as WheelHitDocumentFacts, HitTest as ResidentWheelHitTest, ResidentFragmentSource,
+    HitTest as ResidentWheelHitTest, ResidentFragmentSource,
 };
 pub(crate) use interaction_input::public::common::input::{
     web_mouse_event::WebMouseEvent, web_mouse_wheel_event::WebMouseWheelEvent,
     web_pointer_properties::PointF,
 };
 pub(crate) use interaction_scrolling::core::input::mouse_wheel_event_manager::{
-    MouseWheelEventManager, WheelDocument, WheelFrameView, WheelHitTestResult, WheelTargetQuery,
+    MouseWheelEventManager, WheelHitTestResult, WheelTargetQuery,
 };
 pub(crate) use layout::editing::SelectionState;
 pub(crate) use layout::input::Offset;
@@ -156,20 +156,6 @@ pub(crate) use std::{
 pub use interaction_event_handling::event_handling_unit::mouse_frame_geometry::{
     MouseFrameGeometry, MouseFrameGeometryRef,
 };
-
-struct PageWheelHitDocumentFacts<'a>(&'a dom::Document);
-
-impl WheelHitDocumentFacts for PageWheelHitDocumentFacts<'_> {
-    fn ContainsNode(&self, node_id: u64) -> bool {
-        self.0.FindNodeById(node_id).is_some()
-    }
-
-    fn DocumentElementNodeId(&self) -> Option<u64> {
-        self.0
-            .DocumentElement()
-            .map(|element| self.0.Node(element).Id())
-    }
-}
 
 struct PageMouseViewGeometry {
     window: AbstractViewRef,
@@ -246,7 +232,9 @@ impl PageWheelDocumentQuery<'_, '_, '_, '_> {
     }
 }
 
-impl WheelDocument for PageWheelDocumentQuery<'_, '_, '_, '_> {
+// The Document half of the wheel transaction (mouse_wheel_event_manager.cc:
+// 44,98,102-103,140-143).
+impl PageWheelDocumentQuery<'_, '_, '_, '_> {
     fn HasLayoutView(&self) -> bool {
         self.FrameGeometry()
             .is_some_and(|geometry| geometry.HasFrameView())
@@ -291,7 +279,7 @@ impl WheelDocument for PageWheelDocumentQuery<'_, '_, '_, '_> {
         let owner = self.dispatcher.document.borrow();
         let document = owner.GetDocument();
         let hit =
-            match ResidentWheelHitTest(&PageWheelHitDocumentFacts(document), self.fragments, point)
+            match ResidentWheelHitTest(document, self.fragments, point)
             {
                 Ok(hit) => hit,
                 Err(error) => {
@@ -319,7 +307,8 @@ struct PageWheelFrameView {
     frame: Option<MouseFrameGeometryRef>,
 }
 
-impl WheelFrameView for PageWheelFrameView {
+// LocalFrameView::ConvertFromRootFrame (mouse_wheel_event_manager.cc:137-138).
+impl PageWheelFrameView {
     fn ConvertFromRootFrame(&self, point: foundation::gfx::Point) -> foundation::PhysicalOffset {
         let point = PointF::new(point.x() as f32, point.y() as f32);
         let converted = self
@@ -341,12 +330,20 @@ struct PageWheelTargetQuery<'scope, 'listener, 'frame, 'fragment> {
 }
 
 impl WheelTargetQuery for PageWheelTargetQuery<'_, '_, '_, '_> {
-    fn Document(&self) -> &dyn WheelDocument {
-        &self.document
+    fn HasLayoutView(&self) -> bool {
+        self.document.HasLayoutView()
     }
 
-    fn View(&self) -> &dyn WheelFrameView {
-        &self.view
+    fn HitTest(
+        &self,
+        location: &interaction_hit_testing::core::layout::hit_test_location::HitTestLocation,
+        request: &interaction_hit_testing::core::layout::hit_test_request::HitTestRequest<'_, (), ()>,
+    ) -> WheelHitTestResult {
+        self.document.HitTest(location, request)
+    }
+
+    fn ConvertFromRootFrame(&self, point: foundation::gfx::Point) -> foundation::PhysicalOffset {
+        self.view.ConvertFromRootFrame(point)
     }
 
     fn DOM(&self) -> &InteractionDocument {

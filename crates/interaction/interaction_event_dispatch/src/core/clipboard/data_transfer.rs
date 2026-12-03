@@ -143,6 +143,7 @@ pub struct DragImageBitmap {
     pub row_bytes: usize,
     pub rgba8: Arc<Vec<u8>>,
 }
+// Kept: embedder service; the Page (browser) decodes the drag image.
 pub trait DragImageResource {
     fn Bitmap(&self) -> Option<Arc<DragImageBitmap>>;
     /// Source Create + Scale happens before the native bitmap packet is
@@ -173,6 +174,7 @@ pub struct DataTransfer {
 /// LocalFrame/VisualViewport coordinate leaves of DataTransfer.cc442-449.
 /// The original active viewport supplies its VisibleRect, never a LayoutView
 /// or document-root scroll approximation.
+// Kept: embedder service; the Page (browser) owns the VisualViewport.
 pub trait DragVisualViewportClip {
     fn VisibleRect(&self) -> foundation::gfx::RectF;
     fn ConvertRectFromRootFrame(&self, rect: foundation::gfx::Rect) -> foundation::gfx::Rect;

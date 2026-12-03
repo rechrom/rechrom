@@ -30,14 +30,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use interaction_input::base::time::time::TimeTicks;
-use interaction_input::public::common::input::web_input_event::{
-    Type as WebInputEventType, WebInputEvent,
-};
-use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent;
-
 use super::event::{
-    EventDispatcher as EventDispatcherInterface, EventRef, EventTargetRef, PhaseType,
+    EventRef, EventTargetRef, PhaseType,
 };
 use super::event_dispatch_forbidden_scope::EventDispatchForbiddenScope;
 use super::event_dispatch_result::DispatchEventResult;
@@ -66,6 +60,8 @@ pub type DispatchPathRef = Rc<RefCell<EventPath>>;
 // factory and returns that very same concrete owner. It applies the path's
 // TakeInitializationEffect at this initialization point. Neither operation
 // traverses the live DOM or constructs a second path.
+// Kept: upward facet; the only impl lives in the interaction facade.
+// TODO(I2): merge with DispatchDocument, NodeDefaultActions and LocalEventDispatch.
 pub trait DispatchPathAccess {
     fn InitEventPath(&self, node: &EventTargetRef, event: &EventRef) -> DispatchPathRef;
     fn EventTargetRespectingTargetRules(&self, node: &EventTargetRef) -> EventTargetRef;
@@ -80,6 +76,8 @@ pub trait SimulatedNodeDefaultActions {
     fn SetActive(&self, node: &EventTargetRef, active: bool);
 }
 
+// Kept: upward facet; the only impl lives in interaction_default.
+// TODO(I2): merge with DispatchDocument, DispatchPathAccess and LocalEventDispatch.
 pub trait NodeDefaultActions {
     fn IsHTMLSelectElement(&self, node: &EventTargetRef) -> bool;
     fn HasActivationBehavior(&self, node: &EventTargetRef) -> bool;
@@ -100,12 +98,6 @@ pub trait NodeDefaultActions {
         event: &EventRef,
         invocation: Option<&dyn crate::bindings::script_invocation::ScriptInvocation>,
     );
-}
-
-// Source: event_dispatcher.cc:84,468-469
-// The captured view is retained for this dispatch transaction only.
-pub trait DispatchFrameView {
-    fn SyncSelectionForced(&self);
 }
 
 // Source: event_dispatcher.cc:401-402
@@ -139,8 +131,6 @@ pub struct AXSelectionIntent {
     pub direction: AXSelectionMoveDirection,
     pub boundary: AXSelectionTextBoundary,
 }
-/// The actual AX cache retains the source active-intents counted set until Drop.
-pub trait DispatchAccessibilityIntentScope {}
 #[derive(Clone, Copy, Debug)]
 pub enum AXPositionAnchorKind {
     OffsetInAnchor,
@@ -154,50 +144,23 @@ pub struct AXTextSelectionEndpoint {
     pub offset: usize,
     pub anchor: AXPositionAnchorKind,
 }
-pub trait DispatchAccessibilityCache {
-    /// AXObjectCache load notifications; the caller only reads ExistingCache.
-    fn HandleLoadStart(&self);
-    fn HandleLoadComplete(&self);
-    fn HandleDeletionOrInsertionInTextField(
-        &self,
-        anchor: AXTextSelectionEndpoint,
-        focus: AXTextSelectionEndpoint,
-        is_deletion: bool,
-    );
-    /// ScopedBlinkAXEventIntent.cc:15-31,49-64. No cache is created here.
-    fn BeginSelectionIntent(
-        &self,
-        intent: AXSelectionIntent,
-    ) -> Box<dyn DispatchAccessibilityIntentScope>;
-    // Document::RefreshAccessibilityTree / HTMLElement popover invoker dirtiness.
-    fn MarkDocumentDirty(&self);
-    fn MarkElementDirty(&self, node: EventTargetRef);
-    fn HandleClicked(&self, target_node: Option<EventTargetRef>);
-    /// AXObjectCache::HandleScrolledToAnchor, used by element/text anchors.
-    fn HandleScrolledToAnchor(&self, target_node: EventTargetRef);
-    /// Source frame_selection.cc:1161-1170 and editor.cc:420-425.
-    fn SelectionChanged(&self, target_node: EventTargetRef);
-    fn HandleEditableTextContentChanged(&self, anchor_node: Option<EventTargetRef>);
-    /// Source DocumentMarkerController::InvalidatePaintForNode, cc:170-174.
-    fn HandleTextMarkerDataAdded(&self, start: &EventTargetRef, end: &EventTargetRef);
-}
-
 // Source: event_dispatcher.cc:76,84,161,300-301,401-402,433-434,474
 // These individual document facts/effects keep document and rendering
 // ownership outside dispatch. They carry no propagation or activation policy.
+// The frame view (macOS keypress SyncSelectionForced, cc:464-470) and the
+// AXObjectCache (HandleClicked, cc:401-402) are absent in this embedding:
+// the Document has no LocalFrameView selection sync or accessibility cache.
+// Kept: upward facet; the Document and its frame live in the interaction
+// facade. TODO(I2): merge with DispatchPathAccess, NodeDefaultActions and
+// LocalEventDispatch into one dispatcher host facet.
 pub trait DispatchDocument {
     /// EventDispatcher.cc:195-198. The returned stack scope performs source
     /// processing-end bookkeeping after listener/default action reentry.
     fn BeginUIEventTiming(&self, event: &EventRef) -> Box<dyn std::any::Any>;
     fn IsMainSequence(&self) -> bool;
-    fn View(&self, node: &EventTargetRef) -> Option<Rc<dyn DispatchFrameView>>;
     fn HasCaptureListener(&self, node: &EventTargetRef) -> bool;
     fn SkipEventCaptureEnabled(&self) -> bool;
     fn WideViewportQuirkEnabled(&self, node: &EventTargetRef) -> Option<bool>;
-    fn ExistingAXObjectCache(
-        &self,
-        node: &EventTargetRef,
-    ) -> Option<Rc<dyn DispatchAccessibilityCache>>;
     fn ClearPopoverPickerPointerdown(&self, node: &EventTargetRef);
 }
 
@@ -218,15 +181,6 @@ pub trait SimulatedEventFactory {
         underlying_event: Option<&EventRef>,
         creation_scope: SimulatedClickCreationScope,
     ) -> Result<EventRef, RequiredSimulatedEventInput>;
-}
-pub trait SimulatedKeyboardEventFactory {
-    fn CreateKeyboardEvent(
-        &self,
-        raw_event: WebKeyboardEvent,
-        input_element: &EventTargetRef,
-        cancelable: bool,
-    ) -> EventRef;
-    fn Now(&self) -> TimeTicks;
 }
 
 // Source: event_dispatcher.cc:79; event.cc:401-403
@@ -263,7 +217,6 @@ pub struct EventDispatcherContext<'a> {
     // host facts. Their separate source entry points require these extensions.
     pub scoped_queue: Option<&'a dyn ScopedEventQueue>,
     pub simulated_events: Option<&'a dyn SimulatedEventFactory>,
-    pub simulated_keyboard_events: Option<&'a dyn SimulatedKeyboardEventFactory>,
     pub simulated_defaults: Option<&'a dyn SimulatedNodeDefaultActions>,
     pub event_dispatch: &'a dyn EventDispatchHook,
     pub observer: Option<&'a dyn EventDispatchObserver>,
@@ -273,7 +226,6 @@ pub struct EventDispatcherContext<'a> {
 pub struct EventDispatcher<'a> {
     node_: EventTargetRef,
     event_: EventRef,
-    view_: Option<Rc<dyn DispatchFrameView>>,
     path_: DispatchPathRef,
     context_: &'a EventDispatcherContext<'a>,
     #[cfg(debug_assertions)]
@@ -330,12 +282,10 @@ impl<'a> EventDispatcher<'a> {
         event: EventRef,
         context: &'a EventDispatcherContext<'a>,
     ) -> Self {
-        let view = context.document.View(&node);
         let path = context.paths.InitEventPath(&node, &event);
         Self {
             node_: node,
             event_: event,
-            view_: view,
             path_: path,
             context_: context,
             #[cfg(debug_assertions)]
@@ -453,45 +403,8 @@ impl<'a> EventDispatcher<'a> {
         Ok(())
     }
 
-    // Source: event_dispatcher.h:62; event_dispatcher.cc:159-178
-    pub fn DispatchSimulatedEnterEvent(
-        input_element: &EventTargetRef,
-        context: &EventDispatcherContext<'_>,
-    ) {
-        for event_type in [
-            WebInputEventType::kRawKeyDown,
-            WebInputEventType::kChar,
-            WebInputEventType::kKeyUp,
-        ] {
-            let mut enter = WebKeyboardEvent::new(
-                event_type,
-                WebInputEvent::kNoModifiers,
-                context
-                    .simulated_keyboard_events
-                    .expect("simulated enter requires its keyboard-event factory")
-                    .Now(),
-            );
-            // Source: ui/events/keycodes/dom/dom_key_data.inc:35 and
-            // ui/events/keycodes/dom/dom_key.h:68-78,130-133,158-160.
-            // DomKey::ENTER is TYPE_UNICODE | U+000D, not the raw code point.
-            const ENTER_DOM_KEY: u32 = (1 << 22) | 0x000d;
-            // Source: platform/keyboard_codes.h:56-57;
-            // ui/events/keycodes/keyboard_codes_posix.h:50
-            const VKEY_RETURN: i32 = 0x0d;
-            enter.dom_key = ENTER_DOM_KEY;
-            enter.dom_code = ENTER_DOM_KEY as i32;
-            enter.native_key_code = VKEY_RETURN;
-            enter.windows_key_code = VKEY_RETURN;
-            enter.text[0] = VKEY_RETURN as u16;
-            enter.unmodified_text[0] = VKEY_RETURN as u16;
-            let event = context
-                .simulated_keyboard_events
-                .expect("simulated enter requires its keyboard-event factory")
-                .CreateKeyboardEvent(enter, input_element, true);
-            event.borrow_mut().BaseEventMut().SetTrusted(true);
-            Self::DispatchScopedEvent(input_element, event, context);
-        }
-    }
+    // EventDispatcher::DispatchSimulatedEnterEvent (event_dispatcher.h:62;
+    // event_dispatcher.cc:159-178) has no caller in this embedding.
 
     // Source: event_dispatcher.h:64; event_dispatcher.cc:180-275
     pub fn Dispatch(&mut self) -> DispatchEventResult {
@@ -710,15 +623,8 @@ impl<'a> EventDispatcher<'a> {
             event.IsMouseEvent() && event.BaseEvent().r#type() == "click"
         };
         if is_click {
-            if let Some(cache) = self.context_.document.ExistingAXObjectCache(&self.node_) {
-                let target_node = self
-                    .event_
-                    .borrow()
-                    .BaseEvent()
-                    .RawTarget()
-                    .filter(|target| target.Kind() == super::event::EventTargetKind::Node);
-                cache.HandleClicked(target_node);
-            }
+            // Source: event_dispatcher.cc:401-402 (AXObjectCache::HandleClicked)
+            // needs Document::ExistingAXObjectCache, which this embedding lacks.
             if let Some(target) = activation_target {
                 self.context_.defaults.RunActivationBehavior(
                     target,
@@ -784,15 +690,10 @@ impl<'a> EventDispatcher<'a> {
                     }
                 }
             }
-        } else {
-            // Source: event_dispatcher.cc:464-470
-            #[cfg(target_os = "macos")]
-            if self.event_.borrow().BaseEvent().r#type() == "keypress" {
-                if let Some(view) = &self.view_ {
-                    view.SyncSelectionForced();
-                }
-            }
         }
+        // Source: event_dispatcher.cc:464-470. The macOS keypress
+        // LocalFrameView::SyncSelectionForced branch needs a frame view owner
+        // this embedding does not have.
         let is_mouse_up = {
             let owner = self.event_.borrow();
             owner.IsMouseEvent() && owner.BaseEvent().r#type() == "mouseup"
@@ -821,8 +722,3 @@ impl<'a> EventDispatcher<'a> {
     }
 }
 
-impl EventDispatcherInterface for EventDispatcher<'_> {
-    fn Dispatch(&mut self) -> DispatchEventResult {
-        EventDispatcher::Dispatch(self)
-    }
-}

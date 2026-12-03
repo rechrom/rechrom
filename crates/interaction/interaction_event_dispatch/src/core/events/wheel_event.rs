@@ -36,7 +36,7 @@ use interaction_input::public::common::input::web_mouse_wheel_event::{
 };
 
 use crate::core::dom::events::event::{
-    Event, EventClock, EventDispatcher as EventDispatcherInterface, EventInterface, EventTargetRef,
+    Event, EventClock, EventInterface, EventTargetRef,
     PassiveMode,
 };
 use crate::core::dom::events::event_dispatch_result::DispatchEventResult;
@@ -72,6 +72,8 @@ pub struct WheelEventWindow {
 // Source: wheel_event.cc:153-164
 // The embedding supplies the frame-owned report sink. Dispatch does not gain
 // access to the frame or its lifecycle through this effect interface.
+// TODO(I2): zero impls; the frame ReportingContext should report the intervention,
+// or WheelEventWindow.intervention goes with its facade/WebAPI initializers.
 pub trait WheelInterventionReport {
     fn HasLocalFrame(&self, view: &AbstractViewRef) -> bool;
     fn GenerateReport(
@@ -470,13 +472,6 @@ impl EventInterface for WheelEvent {
         location: crate::core::frame::reporting_context::ReportLocation,
     ) {
         WheelEvent::preventDefaultWithLocation(self, location);
-    }
-
-    fn DispatchEvent(
-        &mut self,
-        dispatcher: &mut dyn EventDispatcherInterface,
-    ) -> DispatchEventResult {
-        dispatcher.Dispatch()
     }
 }
 impl UIEventInterface for WheelEvent {

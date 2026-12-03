@@ -94,14 +94,9 @@ pub struct UserScrollAnimatedOffset {
     pub finished: bool,
 }
 
-/// The existing Page/compositor owners implement this typed scheduling edge.
+/// The ScrollableArea / animation-host edge of the frame's ScrollAnimators.
 /// Acceptance is synchronous, matching `RegisterAndScheduleAnimation()`.
-pub trait UserScrollAnimatorSink {
-    fn StartOrUpdate(&self, request: UserScrollAnimationStart) -> Option<UserScrollAnimationRoute>;
-    fn Cancel(&self, area_identity: usize, token: UserScrollAnimationToken);
-    fn ApplyOffset(&self, mutation: UserScrollAnimatedOffset);
-    fn RequestAnimationFrame(&self, area_identity: usize);
-}
+pub use crate::core::frame::local_frame_scroll::UserScrollAnimatorSink;
 
 pub struct UserScrollAnimationRequest {
     pub node_id: Option<u64>,
@@ -135,7 +130,7 @@ struct AnimatorState {
 pub struct RetainedUserScrollAnimator {
     area_identity: usize,
     enabled: Cell<bool>,
-    sink: Rc<dyn UserScrollAnimatorSink>,
+    sink: Rc<UserScrollAnimatorSink>,
     curve_config: Arc<ScrollCurveConfig>,
     state: RefCell<AnimatorState>,
 }
@@ -144,7 +139,7 @@ impl RetainedUserScrollAnimator {
     pub fn new(
         area_identity: usize,
         enabled: bool,
-        sink: Rc<dyn UserScrollAnimatorSink>,
+        sink: Rc<UserScrollAnimatorSink>,
         curve_config: Arc<ScrollCurveConfig>,
     ) -> Self {
         Self {
@@ -420,13 +415,13 @@ impl Drop for RetainedUserScrollAnimator {
 /// One per Page domain. It preserves the native ScrollableArea identity while
 /// each entry remains the lazily-created source animator for that area.
 pub struct UserScrollAnimatorRegistry {
-    sink: Rc<dyn UserScrollAnimatorSink>,
+    sink: Rc<UserScrollAnimatorSink>,
     curve_config: Arc<ScrollCurveConfig>,
     animators: RefCell<HashMap<usize, Rc<RetainedUserScrollAnimator>>>,
 }
 
 impl UserScrollAnimatorRegistry {
-    pub fn new(sink: Rc<dyn UserScrollAnimatorSink>, curve_config: Arc<ScrollCurveConfig>) -> Self {
+    pub fn new(sink: Rc<UserScrollAnimatorSink>, curve_config: Arc<ScrollCurveConfig>) -> Self {
         Self {
             sink,
             curve_config,

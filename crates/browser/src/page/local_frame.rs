@@ -10,7 +10,7 @@ use dom::{
 use interaction::embedder::hit_test::{
     HitTestLocation, HitTestResultRequest, ChildFrameHitTestResult, LocalChildFrameFacts,
     LocalChildFrameHitTest, NativeHitTestRequiredPort, LocalChildFrameIdentity,
-    PreparedLocalChildFrameQueries, PreparedLocalChildLayoutView, PreparedLayoutViewLifecycle,
+    PreparedLocalChildFrameQueries, PreparedLayoutViewLifecycle,
     PreparedResidentLayoutView, ResidentQueryServices, ResidentQueryViewport,
 };
 use std::sync::atomic::{AtomicU64, Ordering};

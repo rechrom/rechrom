@@ -51,6 +51,9 @@ impl LayoutViewHitTestState {
 
 /// Only the values read by LayoutView::HitTestNoLifecycleUpdate. The resident
 /// adapter borrows the original frame/view/layer owners and performs no update.
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait LayoutViewHitTestSource<'r> {
     type Error;
     fn State(&self) -> &LayoutViewHitTestState;

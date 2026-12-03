@@ -36,6 +36,9 @@ use super::hit_test_result::{HitTestRegion, HitTestResult, HitTestResultRequest,
 // The iterator borrows the existing InlineCursor/FragmentItems owner. Its
 // items are call-scoped adapters borrowing native entries, rather than a
 // copied fragment list. Each adapter is produced lazily as the cursor advances.
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait InlineHitTestItem<'a, L: ?Sized> {
     fn ContainerFragmentIndex(&self) -> usize;
     fn HasBoxFragment(&self) -> bool;
@@ -54,17 +57,26 @@ pub trait InlineHitTestItem<'a, L: ?Sized> {
     ) -> bool;
 }
 
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait InlineHitTestParentCursor {
     fn Identity(&self) -> usize;
 }
 
 // The existing cc::Region implementation supplies union/containment; Layout
 // traverses element by element and does not retain a second geometric model.
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait InlineHitTestRegion: HitTestRegion {
     fn Union(&mut self, rect: gfx::Rect);
     fn AsRegion(&self) -> &dyn HitTestRegion;
 }
 
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait LayoutInlineHitTestSource<'a, L: ?Sized> {
     fn IsInLayoutNGInlineFormattingContext(&self) -> bool;
     fn NeedsLayout(&self) -> bool;

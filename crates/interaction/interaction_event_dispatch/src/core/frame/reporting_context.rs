@@ -17,8 +17,7 @@ pub use super::{
     report::Report,
     report_body::ReportBody,
     reporting_observer::{
-        ReportingObserver, ReportingObserverCallback, ReportingObserverOwner,
-        ReportingObserverTaskRunner,
+        ReportingObserverCallback, ReportingObserverOwner, ReportingObserverTaskRunner,
     },
 };
 pub use crate::core::inspector::{
@@ -45,7 +44,7 @@ pub enum ReportingFeature {
 }
 #[derive(Default)]
 pub struct ReportingContext {
-    observers: RefCell<Vec<Rc<dyn ReportingObserver>>>,
+    observers: RefCell<Vec<Rc<ReportingObserverOwner>>>,
     report_buffer: RefCell<HashMap<&'static str, VecDeque<Rc<Report>>>>,
     csp_service_reports: RefCell<VecDeque<CSPServiceReport>>,
     counted_features: RefCell<HashSet<ReportingFeature>>,
@@ -108,7 +107,7 @@ impl ReportingContext {
             observer.QueueReport(report.clone());
         }
     }
-    pub fn RegisterObserver(&self, observer: Rc<dyn ReportingObserver>) {
+    pub fn RegisterObserver(&self, observer: Rc<ReportingObserverOwner>) {
         self.CountFeature(ReportingFeature::ReportingObserver);
         let mut observers = self.observers.borrow_mut();
         if !observers.iter().any(|old| Rc::ptr_eq(old, &observer)) {
@@ -129,7 +128,7 @@ impl ReportingContext {
             observer.QueueReport(report);
         }
     }
-    pub fn UnregisterObserver(&self, observer: &Rc<dyn ReportingObserver>) {
+    pub fn UnregisterObserver(&self, observer: &Rc<ReportingObserverOwner>) {
         self.observers
             .borrow_mut()
             .retain(|old| !Rc::ptr_eq(old, observer));

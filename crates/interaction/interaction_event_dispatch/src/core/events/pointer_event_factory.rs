@@ -46,6 +46,7 @@ impl PointerTarget {
 
 // Source: pointer_event_factory.cc:819-840
 // The DOM owner supplies only the two tree queries used by this operation.
+// Kept: upward facet; the only impl lives in interaction_event_handling.
 pub trait PointerPseudoElement {
     fn ParentOrShadowHostElement(&self) -> Option<EventTargetRef>;
     fn IsShadowIncludingInclusiveAncestorOf(&self, target: &EventTargetRef) -> bool;

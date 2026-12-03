@@ -19,43 +19,23 @@ use super::scroll_manager::{
 };
 use crate::core::scroll::scroll_types::{ScrollConsumption, ScrollDirectionPhysical};
 
-/// The live layout-viewport half of Chromium's RootFrameViewport decorator.
-///
-/// `WillConsumeUserScroll` is the source `ScrollAnimator::ComputeDeltaToConsume`
-/// admission from root_frame_viewport.cc:561-583. It must inspect the same
-/// desired/current native scroll owner used by `UserScroll`; returning true
-/// only for a non-zero layout consumption lets the root sequence flag become
-/// visible before a synchronous completion callback runs.
-pub trait RootFrameLayoutViewport {
-    fn Facts(&self) -> ScrollableAreaFacts;
-    fn HasRunningUserScrollAnimation(&self) -> bool;
-    fn WillConsumeUserScroll(&self, request: &UserScrollRequest) -> bool;
-    fn SnapScroll(
-        &self,
-        kind: SnapScrollKind,
-        direction: ScrollDirectionPhysical,
-        emit: &ScrollEffectEmitter,
-    ) -> bool;
-    fn UserScroll(
-        &self,
-        request: UserScrollRequest,
-        completion: ScrollCompletion,
-        emit: &ScrollEffectEmitter,
-    ) -> ScrollConsumption;
-    fn OnScrollFinished(&self, enqueue_scrollend: bool, emit: &ScrollEffectEmitter);
-}
+/// The live layout-viewport half of Chromium's RootFrameViewport decorator:
+/// the frame's layout-viewport ScrollableArea. Its `WillConsumeUserScroll` is
+/// the source `ScrollAnimator::ComputeDeltaToConsume` admission from
+/// root_frame_viewport.cc:561-583.
+use crate::core::frame::local_frame_scroll::FrameScrollableArea;
 
 /// Source RootFrameViewport identity for a Page without a resident visual
 /// viewport. The wrapper owns only Chromium's sequence bit; offsets, animator,
 /// snap state and completion stay on the live layout-viewport port.
 pub struct RootFrameViewport {
-    layout_viewport: Rc<dyn RootFrameLayoutViewport>,
+    layout_viewport: Rc<FrameScrollableArea>,
     user_scroll_sequence_affects_layout_viewport_: Cell<bool>,
 }
 
 impl RootFrameViewport {
     // Source: root_frame_viewport.cc:78-84.
-    pub fn new(layout_viewport: Rc<dyn RootFrameLayoutViewport>) -> Rc<Self> {
+    pub fn new(layout_viewport: Rc<FrameScrollableArea>) -> Rc<Self> {
         Rc::new(Self {
             layout_viewport,
             user_scroll_sequence_affects_layout_viewport_: Cell::new(false),
@@ -66,7 +46,7 @@ impl RootFrameViewport {
         self.clone()
     }
 
-    pub fn LayoutViewport(&self) -> Rc<dyn RootFrameLayoutViewport> {
+    pub fn LayoutViewport(&self) -> Rc<FrameScrollableArea> {
         self.layout_viewport.clone()
     }
 

@@ -14,7 +14,7 @@ use crate::core::{
     clipboard::data_transfer::DataTransfer,
     dom::events::{
         event::{
-            Event, EventDispatcher as EventDispatcherInterface, EventInterface, EventTargetRef,
+            Event, EventInterface, EventTargetRef,
         },
         event_dispatch_result::DispatchEventResult,
         event_dispatcher::{EventDispatchHook, EventDispatcher},
@@ -122,12 +122,6 @@ impl EventInterface for DragEvent {
     }
     fn ReceivedTarget(&mut self) {
         self.mouse_event.ReceivedTarget();
-    }
-    fn DispatchEvent(
-        &mut self,
-        dispatcher: &mut dyn EventDispatcherInterface,
-    ) -> DispatchEventResult {
-        dispatcher.Dispatch()
     }
 }
 impl UIEventInterface for DragEvent {

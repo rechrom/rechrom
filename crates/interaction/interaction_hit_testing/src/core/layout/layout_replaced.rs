@@ -14,6 +14,9 @@ use super::{
 use crate::platform::geometry::{contoured_rect::ContouredRectHitTest, path::PathHitTest};
 use foundation::{PhysicalRect, PhysicalSize};
 
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait ReplacedHitTestSource<'r> {
     // Source layout_replaced.cc:138-183 reads the LayoutBox owner, not
     // PhysicalFragment flags or fragment-local overflow geometry.

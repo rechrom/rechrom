@@ -27,7 +27,7 @@ use interaction_event_dispatch::core::{
             event::{EventRef, EventTargetKind, EventTargetRef},
             event_dispatch_result::DispatchEventResult as NativeResult,
             event_dispatcher::{
-                DispatchAccessibilityCache, DispatchDocument, DispatchFrameView,
+                DispatchDocument,
                 EventDispatchObserver, EventDispatcher, EventDispatcherContext,
                 ScopedEventQueue, SimulatedEventFactory,
                 SimulatedNodeDefaultActions,
@@ -156,7 +156,6 @@ fn DispatchNative<'listener, 'frame>(
                 local_events: dispatcher,
                 scoped_queue: Some(dispatcher),
                 simulated_events: Some(dispatcher),
-                simulated_keyboard_events: None,
                 simulated_defaults: Some(dispatcher),
                 event_dispatch: hook.as_ref(),
                 observer: Some(dispatcher),
@@ -667,9 +666,6 @@ impl DispatchDocument for PageEventDispatcher<'_, '_> {
     fn IsMainSequence(&self) -> bool {
         true
     }
-    fn View(&self, _: &EventTargetRef) -> Option<Rc<dyn DispatchFrameView>> {
-        None
-    }
     // The old Page endpoint does not provide listener-interest summaries. Do
     // not skip capture: WebAPI performs its own registration selection.
     fn HasCaptureListener(&self, _: &EventTargetRef) -> bool {
@@ -679,12 +675,6 @@ impl DispatchDocument for PageEventDispatcher<'_, '_> {
         false
     }
     fn WideViewportQuirkEnabled(&self, _: &EventTargetRef) -> Option<bool> {
-        None
-    }
-    fn ExistingAXObjectCache(
-        &self,
-        _: &EventTargetRef,
-    ) -> Option<Rc<dyn DispatchAccessibilityCache>> {
         None
     }
     fn ClearPopoverPickerPointerdown(&self, _: &EventTargetRef) {}

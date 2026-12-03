@@ -75,6 +75,9 @@ pub struct ItemFlags {
 
 // Source: .cc:102-183,2298-2313,2338-2367,2539-2547,2655
 // Borrow the canonical ComputedStyle owner and read only the source properties.
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait HitTestStyle {
     fn Visibility(&self) -> EVisibility;
     fn UsedPointerEvents(&self) -> EPointerEvents;
@@ -87,6 +90,9 @@ pub trait HitTestStyle {
 
 // Source: .cc:188-258. These are borrowed LayoutObject identities for the
 // culled-inline ancestor walk; Layout retains all storage and sibling links.
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait CulledInlineLayout: std::any::Any {
     fn Identity(&self) -> usize;
     fn Parent(&self) -> Option<&dyn CulledInlineLayout>;
@@ -98,6 +104,9 @@ pub trait CulledInlineLayout: std::any::Any {
 // Source: .cc:323-393,598-607,2280-2313,2430-2443,2492-2503,3000-3018
 // These independent synchronous geometry operations project existing Layout
 // and Paint queries. They never mutate a sending engine or select traversal.
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait FragmentGeometryQueries<L: ?Sized> {
     fn MayIntersect(
         &self,
@@ -164,6 +173,9 @@ pub trait FragmentGeometryQueries<L: ?Sized> {
 }
 
 // Source: .h:263-340; .cc:2715-2716,2890-2891. Borrow the resident child slice.
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait FragmentChildren<L: ?Sized> {
     fn len(&self) -> usize;
     fn at(&self, index: usize) -> FragmentLink<'_, L>;
@@ -200,6 +212,9 @@ impl<'a, L: ?Sized> std::ops::Deref for FragmentItemRef<'a, L> {
         }
     }
 }
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait PhysicalFragment<L: ?Sized> {
     fn Flags(&self) -> FragmentFlags;
     fn Size(&self) -> PhysicalSize;
@@ -216,6 +231,9 @@ pub trait PhysicalFragment<L: ?Sized> {
     fn IsInSelfHitTestingPhase(&self, phase: HitTestPhase) -> bool;
 }
 
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait FragmentItem<L: ?Sized> {
     fn Flags(&self) -> ItemFlags;
     fn Style(&self) -> &dyn HitTestStyle;
@@ -237,6 +255,9 @@ pub trait FragmentItem<L: ?Sized> {
 
 // Source: .cc:2487-2489,2518-2525,2613-2616,2805-2807,2854,2945-2946
 // A cursor is a borrowed owner and an item position, never an item vector copy.
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait FragmentItems<L: ?Sized> {
     fn ContainerFragment(&self) -> &dyn PhysicalFragment<L>;
     fn At(&self, position: usize) -> FragmentItemRef<'_, L>;

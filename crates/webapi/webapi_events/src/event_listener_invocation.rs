@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::event_listeners::Listener;
-use interaction::events::{DOMWrapperWorld, EventRef};
+use interaction::events::EventRef;
 use interaction::script::{
     js_based_event_listener as source, CurrentEventScope, JSListenerInvocation, ScriptState,
 };
@@ -13,13 +13,6 @@ use javascript::javascript_runtime::{
     HostValue, JavaScriptCallbackContext, JavaScriptExceptionKind, JavaScriptFunction,
     JavaScriptHostRuntime,
 };
-
-struct World(i32);
-impl DOMWrapperWorld for World {
-    fn WorldId(&self) -> i32 {
-        self.0
-    }
-}
 
 struct RestoreCurrentEvent {
     slot: Rc<RefCell<Option<HostValue>>>,
@@ -63,7 +56,7 @@ impl JSListenerInvocation for Invocation<'_, '_> {
         self.listener.context.as_ref().is_some_and(|context| {
             event
                 .borrow()
-                .CanBeDispatchedInWorld(&World(context.WorldId()))
+                .CanBeDispatchedInWorld(context.WorldId())
         })
     }
     fn ListenerObjectIsObject(&self) -> bool {

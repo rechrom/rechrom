@@ -75,6 +75,9 @@ pub struct LayerRequest {
 
 // A projection of the existing HitTestResult owner, not a second result model.
 // The concrete implementation below routes to the canonical translated type.
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait LayerHitTestResult: Sized {
     fn Request(&self) -> LayerRequest;
     fn StopLayer(&self) -> Option<usize>;
@@ -224,17 +227,25 @@ impl LayerClipRect {
 }
 
 // Source: paint_layer.cc:1154-1204,1438-1455,2166-2187
+// TODO(I2): one impl (Arc<paint_artifact TransformPaintPropertyNode>, resident.rs); use the
+// concrete live property node here with a build.
 pub trait LayerTransformNode: TransformPaintPropertyNode {
     fn NativeOwner(
         &self,
     ) -> &std::sync::Arc<paint_artifact::paint_property_tree::TransformPaintPropertyNode>;
     fn Identity(&self) -> usize;
 }
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait LayerRadiusClip {
     /// Owned: the clip state is read under the document sequence proof.
     fn LocalTransformSpace(&self) -> std::sync::Arc<paint_artifact::paint_property_tree::TransformPaintPropertyNode>;
     fn IntersectsQuad(&self, quad: &gfx::QuadF) -> bool;
 }
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait LayerPaintProperties {
     fn HasCSSTransformPropertyNode(&self) -> bool;
     fn Perspective(&self) -> Option<&dyn LayerTransformNode>;
@@ -244,6 +255,9 @@ pub trait LayerPaintProperties {
     ) -> Box<dyn Iterator<Item = &dyn LayerTransformNode> + '_>;
     fn InnerBorderRadiusClip(&self) -> Option<&dyn LayerRadiusClip>;
 }
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait LayerFragmentData {
     fn NativeOwner(&self) -> paint::queries::ResidentPaintHitTest<'_>;
     fn Identity(&self) -> usize;
@@ -256,6 +270,9 @@ pub trait LayerFragmentData {
 
 // A physical fragment port invokes only the existing owning package's query.
 // The same canonical result is passed to the translated BoxFragmentPainter.
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait LayerPhysicalFragment<R> {
     fn MayIntersect(&self, result: &R, location: &HitTestLocation, offset: PhysicalOffset) -> bool;
     fn NodeAtPoint(
@@ -290,10 +307,16 @@ impl<R> Clone for LayerFragment<'_, R> {
     }
 }
 
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait LayerVisibilityScope {}
 
 // Narrow source operations over the retained layer. Read-only iterator ports
 // borrow native PaintOrder/Canvas/FragmentData links without copying lists.
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait PaintLayerHitTest<R: LayerHitTestResult> {
     fn Identity(&self) -> usize;
     fn Facts(&self) -> LayerFacts;
