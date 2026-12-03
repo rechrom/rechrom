@@ -714,11 +714,6 @@ impl<'a> LiveNode<'a> {
 
 // LB-2 S2: anchor and region facts for core/layout (core/dom/element.h).
 impl<'a> LiveNode<'a> {
-    /// Element::MayBeImplicitAnchor (element_rare_data_vector.h): the
-    /// element was named as some popover's implicit anchor.
-    pub fn MayBeImplicitAnchor(self) -> bool {
-        self.document.MayBeImplicitAnchor(self.index)
-    }
     /// Element::GetTrackedElementSubRects (element_rare_data_vector.h).
     pub fn TrackedElementSubRects(
         self,
@@ -754,33 +749,6 @@ impl<'a> LiveNode<'a> {
 
 // LB-2 S2: replaced-element reads for core/layout (core/dom/element.cc).
 impl<'a> LiveNode<'a> {
-    /// Element::IsReplacedElementRespectingCSSOverflow (element.cc:13896-13910):
-    /// an image not showing fallback content, canvas, video, a frame owner,
-    /// or an outermost SVG root that is not the document element.
-    pub fn IsReplacedElementRespectingCSSOverflow(self) -> bool {
-        if !self.IsElementNode() {
-            return false;
-        }
-        match self.Namespace() {
-            DOMNamespace::kHTML => match self.LocalName() {
-                "img" => !self.document.HTMLImageUsesFallbackContent(self.index),
-                "canvas" | "video" | "frame" | "iframe" | "fencedframe" | "embed" | "object" => {
-                    true
-                }
-                _ => false,
-            },
-            DOMNamespace::kSVG => {
-                self.LocalName() == "svg"
-                    && self.document.CorrespondingSVGElement(self.index).is_none()
-                    && self.parentNode().is_some_and(|parent| {
-                        !parent.IsDocumentNode()
-                            && (parent.Namespace() != DOMNamespace::kSVG
-                                || parent.LocalName() == "foreignObject")
-                    })
-            }
-            _ => false,
-        }
-    }
 }
 
 // LB-2 S2: pseudo-element reads for core/layout (core/dom/pseudo_element.h).

@@ -9,12 +9,11 @@ use crate::offset_mapping::OffsetMapping;
 fn Fragment(text: &LayoutText) -> Option<&LayoutTextFragment> {
     unsafe { DynamicTo::<LayoutTextFragment>(text as *const _).as_ref() }
 }
-fn AssociatedNode(text: &LayoutText) -> Option<&Node> {
-    if let Some(fragment) = Fragment(text) {
-        unsafe { fragment.AssociatedTextNode().cast::<Node>().as_ref() }
-    } else {
-        unsafe { text.GetNode().as_ref() }
-    }
+// LayoutTextFragment::AssociatedTextNode is the object's own node as a Text
+// (layout_text_fragment.cc:111-114); both read the real DOM node.
+fn AssociatedNode(text: &LayoutText) -> Option<dom_node::LiveNode<'_>> {
+    let node = text.GetDOMNode()?;
+    (Fragment(text).is_none() || node.IsTextNode()).then_some(node)
 }
 fn Mapping(text: &LayoutText) -> Option<&OffsetMapping> {
     unsafe { OffsetMapping::GetForLayoutObject(text as *const _ as *const LayoutObject).as_ref() }
@@ -29,7 +28,7 @@ pub fn LayoutTextPositionForCaretOffset(text: &LayoutText, offset: u32) -> Posit
     if text.IsBR() || text.IsWordBreak() {
         debug_assert!(offset <= u32::from(text.IsBR()));
         return Position::WithAnchor(
-            node.InputId(),
+            node.Id(),
             0,
             if offset == 0 {
                 PositionAnchorType::BeforeAnchor
@@ -39,7 +38,7 @@ pub fn LayoutTextPositionForCaretOffset(text: &LayoutText, offset: u32) -> Posit
         );
     }
     Position::new(
-        node.InputId(),
+        node.Id(),
         offset.min(text.OriginalTextLength()) as usize,
     )
 }
@@ -51,7 +50,7 @@ pub fn LayoutTextCaretOffsetForPosition(
         return LayoutTextFragmentCaretOffsetForPosition(fragment, position);
     }
     let node = AssociatedNode(text)?;
-    if position.node_id != Some(node.InputId()) {
+    if position.node_id != Some(node.Id()) {
         return None;
     }
     if text.IsWordBreak() {
