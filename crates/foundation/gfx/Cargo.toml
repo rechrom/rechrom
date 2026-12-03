@@ -1,0 +1,13 @@
+[package]
+name = "gfx"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# ui/gfx value root: the geometry, transform-facet, colour-space and SkColor4f
+# values cc, Viz, the renderer and the raster service all name (Chromium's
+# components/viz and cc both depend on //ui/gfx). Values only; names no cc
+# package.
+[dependencies]
+# gfx::Transform float clamping (AxisTransform2d).
+foundation = { path = ".." }

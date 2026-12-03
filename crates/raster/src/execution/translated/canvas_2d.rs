@@ -7,8 +7,8 @@ use canvas::{canvas_2d::*, child_paint_record::*};
 use cc_paint::{
     canvas_child_record::CanvasChildRecordReplay, CpuDecodedImageLease, CpuImageProvider,
 };
-use compositor_tree::geometry::{SizeF, Vector2dF};
-use compositor_values::shared_image_format::{SharedImageFormat, SinglePlaneFormat};
+use gfx::geometry::{SizeF, Vector2dF};
+use viz_common::shared_image_format::{SharedImageFormat, SinglePlaneFormat};
 use std::collections::BTreeMap;
 
 pub struct Canvas2DRasterBackendFactory;

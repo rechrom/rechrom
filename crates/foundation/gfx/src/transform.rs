@@ -4,7 +4,7 @@
 //! contract in the tree package lets draw, input, and animation algorithms
 //! depend on tree semantics without depending on the compositor facade.
 
-use crate::source_geometry::{PointF, RectF, Transform, Vector2dF};
+use crate::geometry::{PointF, RectF, Transform, Vector2dF};
 
 pub trait PropertyTransform: Transform + Clone + Default + PartialEq {
     fn IsInvertible(&self) -> bool;

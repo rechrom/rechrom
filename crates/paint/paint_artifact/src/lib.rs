@@ -93,7 +93,8 @@ pub mod geometry_mapper_source;
 pub mod source_enum_set;
 pub mod source_geometry;
 pub mod source_input_geometry;
-pub mod source_transform;
+/// gfx::Transform property-tree facets, owned by the `gfx` value root.
+pub use gfx::transform as source_transform;
 
 pub mod contoured_rect;
 

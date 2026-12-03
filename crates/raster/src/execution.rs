@@ -23,15 +23,17 @@ use cc_raster::{
     raster_buffer_provider::{RasterBuffer, RasterBufferProviderBackend, RasterPlayback},
     raster_source::RasterSourceStorage,
 };
-use compositor_tree::geometry::{AxisTransform2d, Rect, Size};
-use compositor_values::{
+use gfx::geometry::{AxisTransform2d, Rect, Size};
+use cc_raster::raster_source::TilingRasterSource;
+use gfx::{
     axis_transform2d::RasterTransform,
     color_space::{ColorMatrixId, ColorPrimaryId, ColorRangeId, ColorTransferId, RasterColorSpace},
-    prioritized_tile::ScrollOffsetMap,
-    raster_source::TilingRasterSource,
+};
+use viz_common::{
     shared_image_format::{
         ChannelFormat, PlaneConfig, SharedImageFormat, SinglePlaneFormat, Subsampling,
     },
+    ScrollOffsetMap,
 };
 use viz_common::{
     raster_resource_lease::RasterResourceLease,

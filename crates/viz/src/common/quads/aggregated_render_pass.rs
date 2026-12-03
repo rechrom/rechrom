@@ -4,7 +4,7 @@
 // payloads remain Renderer capabilities; pass/quads and copy algorithms live here.
 #![allow(non_snake_case)]
 
-use compositor_tree::geometry::Rect;
+use gfx::geometry::Rect;
 use viz_common::compositor_render_pass::FrameValueTypes;
 use viz_common::draw_quad::{DrawQuad as FrameDrawQuad, QuadMaterial, RenderPassId};
 use viz_common::surfaces::ContentColorUsage;

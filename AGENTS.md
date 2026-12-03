@@ -398,11 +398,14 @@ with `ProxyImpl` receiving the commit.
   DisplayItemList, image values, the SkRegion/SkPath value backend;
   re-exported as `layerize::commit::paint`) and `cc_raster` (cc/raster
   interfaces the raster service implements: RasterSource, RasterBuffer /
-  RasterBufferProvider, the UI-resource raster capability) live under
+  RasterBufferProvider, the UI-resource raster capability) and `cc_base`
+  (cc/base: MathUtil, Region; `compositor_tree` re-exports it) live under
   `crates/compositor/`. They
   carry only source-aligned values and algorithms used by both sides, depend
-  only on each other and on value crates (`paint_artifact` geometry,
-  `foundation`, `skia`, `browser_tracing`, `image_resource`), and never own
+  only on each other and on value crates (`gfx` for ui/gfx geometry, colour
+  spaces and SkColor4f, which `compositor_tree::geometry` and
+  `compositor_values` re-export; `paint_artifact`, `foundation`, `skia`,
+  `browser_tracing`, `image_resource`), and never own
   Page, facade or thread lifecycle. Every other `crates/compositor` package
   is impl-only: neither Layerize nor any crate outside the compositor family
   may depend on it. Impl packages implement their own facets (occlusion,
@@ -443,8 +446,17 @@ with `ProxyImpl` receiving the commit.
 scheduling. The frame values are the value root `viz_common`
 (components/viz/common: quads, render passes, frame metadata, surface ids,
 transferable/returned resources and shared-image values, CopyOutputRequest,
-LatencyInfo); cc fills them, Viz and the renderer read them, and none of the
-three names a cc package. Input is `CompositorFrame`, surface lifecycle, BeginFrame/deadline
+LatencyInfo); cc fills them, Viz and the renderer read them. The ui/gfx
+values they carry (geometry, the gfx::Transform facets, colour spaces,
+SkColor4f) come from the base root `gfx` (`crates/foundation/gfx`). Viz and
+the renderer name no cc package except `cc_base` (cc/base MathUtil and
+Region), as components/viz/service depends on //cc/base; viz values that
+still sit in a cc shared root (surface ids, SharedImageFormat, SkBlendMode,
+the SkRegion backend) are named through their `viz_common` re-export.
+`viz_common` itself names cc/paint, as components/viz/common does, and,
+until those viz values move below cc_paint, `compositor_tree` and
+`compositor_values`. `tools/crate_ladder`
+(`viz_renderer_and_raster_name_no_other_cc_package`) enforces it. Input is `CompositorFrame`, surface lifecycle, BeginFrame/deadline
 and swap acknowledgements; output is a validated aggregate and swap decision.
 Pure state and logic: no Skia, window, IOSurface, GPU or OS dependency.
 
@@ -547,7 +559,9 @@ swap/present are host responsibilities.
   backend-neutral raster-command vocabulary, Skia replay (typefaces through
   CoreText on Apple, Fontations elsewhere) and tile pixel resources. Never
   owns layerization, layers, tilings, tile priority, activation, DOM, Style,
-  Layout, Paint, Page, Viz or the native window.
+  Layout, Paint, Page, Viz or the native window. Among cc packages it names
+  only `cc_raster` (the interfaces it implements) and `cc_paint` (the records
+  it replays); gfx values come from `gfx`, viz values from `viz_common`.
 
 ### 1.5 Page domains and the embedding
 

@@ -8,8 +8,11 @@ browser_tracing = { path = "../tracing" }
 renderer = { path = "../renderer" }
 bytemuck = "1.24"
 viz_common = { path = "../viz/viz_common" }
-compositor_tree = { path = "../compositor/compositor_tree" }
-compositor_values = { path = "../compositor/compositor_values" }
+# ui/gfx values.
+gfx = { path = "../foundation/gfx" }
+# cc/base MathUtil: software_renderer.cc includes cc/base/math_util.h
+# (components/viz/service/BUILD.gn depends on //cc/base).
+cc_base = { path = "../compositor/cc_base" }
 foundation = { path = "../foundation" }
 skia = { path = "../skia" }
 paint_artifact = { path = "../paint/paint_artifact" }

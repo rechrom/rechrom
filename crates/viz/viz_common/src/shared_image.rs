@@ -5,7 +5,7 @@
 use crate::raster_resource_lease::RasterResourceLease;
 use crate::returned_resource::RasterSyncToken;
 use crate::ResourceId;
-use compositor_tree::geometry::Size;
+use gfx::geometry::Size;
 use compositor_values::shared_image_format::SharedImageFormat;
 use std::{io, sync::Arc};
 
