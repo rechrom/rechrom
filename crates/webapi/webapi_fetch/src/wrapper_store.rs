@@ -8,12 +8,9 @@
 //! [`FetchBindingsHost`]. Each trait has one focus.
 
 use dom::DOM;
-use interaction::default::core::dom::abort_signal::{AbortSignal, AbortSignalContext};
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
-use interaction::dispatch::core::dom::events::{
-    event::{EventClock, EventRef},
-    event_target::EventTarget,
-};
+use interaction::abort::{AbortSignal, AbortSignalContext};
+use interaction::script::ScriptNativeObject;
+use interaction::events::{EventClock, EventRef, EventTarget};
 use javascript::javascript_runtime::{HostObjectTraceChange, HostValue};
 use std::{any::Any, cell::RefCell, rc::Rc};
 use webapi_bindings::wrapper_store::NativeObjectStore;

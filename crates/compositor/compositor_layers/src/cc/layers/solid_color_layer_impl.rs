@@ -14,7 +14,6 @@ use super::{
 };
 use layerize_commit::geometry::Rect;
 use crate::cc::layers::layer_impl::context::LayerImplContext;
-use crate::cc::layers::layer_impl::context::LayerImplSharedQuadState;
 use crate::cc::layers::layer_impl::context::LayerType;
 use crate::cc::layers::layer_impl::layer_tree_impl::Color4f;
 use crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeId;

@@ -105,6 +105,62 @@ impl<R: RoundedRectTransformBackend> Transform<R> {
             m.rc(3, 3) as f32,
         ]
     }
+    // Source: ui/gfx/geometry/transform.h IsIdentity.
+    pub fn IsIdentity(&self) -> bool {
+        self.source.IsIdentity()
+    }
+    // Source: ui/gfx/geometry/transform.h InverseOrIdentity.
+    pub fn InverseOrIdentity(&self) -> Self {
+        Self::FromSource(self.source.InverseOrIdentity())
+    }
+    // Source: ui/gfx/geometry/transform.h MapRect(const Rect&) (enclosing).
+    pub fn MapRectInt(&self, rect: geometry::Rect) -> geometry::Rect {
+        geometry::ToEnclosingRect(self.MapRect(RectF::from(rect)))
+    }
+    // Source: ui/gfx/geometry/transform.h MapPoint(const Point3F&).
+    pub fn MapPoint3D(&self, point: geometry::Point3F) -> geometry::Point3F {
+        let p = self.source.MapPoint3d([point.x, point.y, point.z]);
+        geometry::Point3F {
+            x: p[0],
+            y: p[1],
+            z: p[2],
+        }
+    }
+    // Source: ui/gfx/geometry/mask_filter_info.cc:15-47 (ApplyTransform).
+    pub fn ApplyMaskFilterInfo(&self, info: &mut compositor_tree::property_types::MaskFilterInfo) {
+        if info.rounded_corner_bounds.rect.IsEmpty() {
+            return;
+        }
+        let mut rounded = self.FlattenedSkMatrix();
+        for index in [0, 1, 3, 4] {
+            if rounded[index].abs() < f32::EPSILON {
+                rounded[index] = 0.;
+            }
+        }
+        let mut new_rect = RRectF::default();
+        if !R::TransformRoundedRect(rounded, &info.rounded_corner_bounds, &mut new_rect)
+            || !R::IsRoundedRectValid(&new_rect)
+        {
+            info.rounded_corner_bounds = RRectF::default();
+            return;
+        }
+        info.rounded_corner_bounds = new_rect;
+        if let Some(gradient) = info.gradient_mask.as_mut().filter(|g| !g.steps.is_empty()) {
+            // Source: ui/gfx/geometry/linear_gradient.cc:52-64
+            if self.as_source().IsIdentityOrTranslation() {
+                return;
+            }
+            let radian = (gradient.angle as f32).to_radians();
+            let y = -radian.sin();
+            let x = radian.cos();
+            let origin = self.MapPoint(PointF::default());
+            let end = self.MapPoint(PointF::new(x, y));
+            let new_angle = (end.y() - origin.y())
+                .atan2(end.x() - origin.x())
+                .to_degrees();
+            gradient.angle = -(new_angle.round() as i16);
+        }
+    }
 }
 impl<R: RoundedRectTransformBackend> geometry::Transform for Transform<R> {
     fn FromColMajor(matrix: &[f64; 16]) -> Self {

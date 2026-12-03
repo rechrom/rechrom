@@ -10,7 +10,7 @@
 use crate::idl::HeadersImpl;
 use crate::wrapper_store::FetchBindingsHost;
 #[allow(unused_imports)]
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
+use interaction::script::ScriptNativeObject;
 use javascript::javascript_runtime::{HostObjectRef, HostValue};
 use std::any::Any;
 use std::cell::RefCell;

@@ -33,7 +33,7 @@
             context: &mut HostImplContext<'_>,
         ) -> Box<dyn crate::cc::tiles::raster_tile_priority_queue::RasterTilePriorityQueue>
         where
-            <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+            layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
             context.services.TraceHostImplCEvent(
                 "disabled-by-default-cc.debug",
@@ -51,7 +51,7 @@
             context: &mut HostImplContext<'_>,
         ) -> Box<crate::cc::tiles::eviction_tile_priority_queue::EvictionTilePriorityQueue>
         where
-            <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+            layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
             context.services.TraceHostImplCEvent(
                 "disabled-by-default-cc.debug",
@@ -214,13 +214,18 @@
             // Rust live-borrow mapping of source tile->tiling()->tree(): the
             // non-owning tiling pointer is an id, resolved only through these
             // actual resident PictureLayerImpl owners before a mutable borrow.
-            let Some(tiling_id) = tile.tiling_id() else {
+            let Some(tiling_id) = tile.tiling() else {
                 return;
             };
             let find_tree = |tree: Option<&LayerTreeImpl>| {
                 tree.and_then(|tree| tree.LayerById(tile.layer_id()))
                     .and_then(|layer| layer.AsPictureLayer())
-                    .and_then(|picture| picture.ResidentTilingTree(tiling_id))
+                    .and_then(|picture| {
+                        picture
+                            .picture_layer_tiling_set()
+                            .TilingByIdIfPresent(tiling_id)
+                            .map(|tiling| tiling.tree())
+                    })
             };
             let tile_tree = find_tree(self.pending_tree_.as_deref())
                 .or_else(|| find_tree(self.active_tree_.as_deref()));
@@ -233,11 +238,23 @@
             // again for the subsequent Viz transport query.
             let mut notify = |tree: &mut LayerTreeImpl, c: &mut LayerTreeContext<'_>| {
                 crate::runtime::layer_context::WithPictureLayersContext(tree, c.host, |storage, picture_context| {
-                    use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerStorage;
                     let Some(layer) = storage.LayerByIdMut(tile.layer_id()) else {
                         return false;
                     };
-                    layer.NotifyTileStateChanged(tile, update_damage, picture_context);
+                    match layer {
+                        crate::runtime::layer::CompositorLayer::Picture(layer) => {
+                            use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
+                            picture_context.WithPicture(|context| {
+                                layer.NotifyTileStateChanged(
+                                    tile,
+                                    update_damage,
+                                    &mut context.BaseContext(),
+                                )
+                            })
+                        }
+                        // Source cc/layers/layer_impl.h:169 base virtual is empty.
+                        _ => {}
+                    }
                     true
                 })
             };
@@ -269,7 +286,9 @@
                     layer_impl
                         .AsPictureLayer()
                         .unwrap()
-                        .ResidentDisplayTiling(tiling_id)
+                        .picture_layer_tiling_set()
+                        .TilingByIdIfPresent(tiling_id)
+                        .map(|tiling| &**tiling)
                         .expect("native resident tile tiling"),
                     tile,
                     self.resource_provider_.as_mut().unwrap(),

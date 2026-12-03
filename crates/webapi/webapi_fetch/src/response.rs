@@ -17,7 +17,7 @@ use crate::headers::{FetchHeaderList, Headers};
 use crate::idl::{ResponseImpl, ResponseInit, ResponseType};
 use crate::promise::{Completed, ScriptJSON};
 use crate::wrapper_store::FetchBindingsHost;
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
+use interaction::script::ScriptNativeObject;
 use javascript::javascript_runtime::{HostObjectRef, HostValue, JavaScriptHostRuntime};
 use std::{any::Any, cell::RefCell, rc::Rc, sync::Arc};
 use url::Url;

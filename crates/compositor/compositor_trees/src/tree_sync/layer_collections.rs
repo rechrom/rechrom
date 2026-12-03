@@ -16,6 +16,9 @@ use std::{
 // These are the operations used by this source file on LayerImpl and
 // PictureLayerImpl. The canonical LayerImpl translation implements this
 // same-package facet; no external service owns or copies layer state.
+// C6 (not folded yet): LayerCollectionEntry/Picture have one impl each
+// (CompositorLayer, PictureLayerImpl in runtime/layer_list.rs); folding makes
+// OwnedLayerImplList and its ranges concrete over CompositorLayer.
 pub trait LayerCollectionPicture {
     fn id(&self) -> i32;
     fn GetPaintWorkletRecordMapSize(&self) -> usize;

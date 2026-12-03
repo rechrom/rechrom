@@ -5,14 +5,8 @@
 //! event ownership and first-contentful-paint) remains real in either mode.
 
 use super::{
-    host_metrics::{
-        FrameSequenceTrackers, FrameSequenceTrackersBackend, ReportingController,
-        ReportingControllerBackend,
-    },
-    host_owners::{
-        AverageLagTrackingManager, AverageLagTrackingManagerBackend, EventsMetricsManager,
-        EventsMetricsManagerBackend, FrameSorter, FrameSorterBackend,
-    },
+    host_metrics::{FrameSequenceTrackers, ReportingController},
+    host_owners::{AverageLagTrackingManager, EventsMetricsManager, FrameSorter},
     input::{
         EventMetrics, EventMetricsDoneCallback, EventMetricsScopedMonitor, EventMetricsSet,
         FrameSequenceTrackerType, SmoothEffectDrivingThread,
@@ -23,13 +17,13 @@ use compositor_scheduler::begin_frame::BeginFrameArgs;
 use compositor_scheduler::begin_frame::BeginFrameId;
 use compositor_tree::commit_types::ActiveFrameSequenceTrackers;
 use compositor_input::input_types::ElementId;
-use compositor_trees::cc::trees::layer_tree_host_impl::services::HostAnimationSequence;
-use compositor_trees::cc::trees::layer_tree_host_impl::services::HostDrawSequence;
-use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplWeak;
+use crate::cc::trees::layer_tree_host_impl::services::HostAnimationSequence;
+use crate::cc::trees::layer_tree_host_impl::services::HostDrawSequence;
+use crate::cc::trees::layer_tree_host_impl::services::HostImplWeak;
 use compositor_scheduler::scheduler_host::BeginMainFrameMetrics;
 use compositor_scheduler::scheduler_host::CompositorFrameReportingController;
-use compositor_trees::runtime::metadata::FrameTimingDetails;
-use compositor_trees::cc::scheduler::scheduler::SubmitInfo;
+use crate::runtime::metadata::FrameTimingDetails;
+use crate::cc::scheduler::scheduler::SubmitInfo;
 use compositor_scheduler::TimeTicks;
 use crate::cc::scheduler::commit_earlyout_reason::CommitEarlyOutReason;
 use crate::cc::scheduler::scheduler::FrameSkippedReason;
@@ -50,10 +44,10 @@ pub struct MetricsConfig {
 /// owners are independent allocations retained by the canonical host.
 pub struct MetricsServices {
     config: MetricsConfig,
-    sink: Arc<dyn EventSink>,
+    sink: Arc<EventSink>,
 }
 impl MetricsServices {
-    pub fn new(config: MetricsConfig, sink: Arc<dyn EventSink>) -> Self {
+    pub fn new(config: MetricsConfig, sink: Arc<EventSink>) -> Self {
         Self { config, sink }
     }
     pub fn CreateFrameSorter(&self) -> FrameSorter {
@@ -78,7 +72,7 @@ impl MetricsServices {
             self.sink.clone(),
         )))
     }
-    pub(crate) fn CreateReportingControllerForHost(
+    pub fn CreateReportingControllerForHost(
         &self,
         should_report_histograms: bool,
         host_id: i32,
@@ -114,16 +108,16 @@ impl CpuFrameSorter {
         }
     }
 }
-impl FrameSorterBackend for CpuFrameSorter {
-    fn Reset(&mut self, reset_first_contentful_paint: bool) {
+impl CpuFrameSorter {
+    pub fn Reset(&mut self, reset_first_contentful_paint: bool) {
         if reset_first_contentful_paint {
             self.first_contentful_paint_received = false;
         }
     }
-    fn FirstContentfulPaintReceived(&self) -> bool {
+    pub fn FirstContentfulPaintReceived(&self) -> bool {
         self.first_contentful_paint_received
     }
-    fn OnFirstContentfulPaintReceived(&mut self) {
+    pub fn OnFirstContentfulPaintReceived(&mut self) {
         debug_assert!(!self.first_contentful_paint_received);
         self.first_contentful_paint_received = true;
     }
@@ -141,14 +135,14 @@ struct ReportingState {
 }
 pub struct CpuReportingController {
     enabled: bool,
-    sink: Arc<dyn EventSink>,
+    sink: Arc<EventSink>,
     state: Mutex<ReportingState>,
     // Source constructor facts belong to the external reporting allocation,
     // not to a compositor-side metrics registry.
     host: Option<(i32, bool)>,
 }
 impl CpuReportingController {
-    pub fn new(enabled: bool, sink: Arc<dyn EventSink>) -> Self {
+    pub fn new(enabled: bool, sink: Arc<EventSink>) -> Self {
         Self {
             enabled,
             sink,
@@ -171,20 +165,20 @@ impl CpuReportingController {
         }
     }
 }
-impl ReportingControllerBackend for CpuReportingController {
-    fn ReportingSetScrollJankOsReporter(&self, owner: HostImplWeak) {
+impl CpuReportingController {
+    pub fn ReportingSetScrollJankOsReporter(&self, owner: HostImplWeak) {
         self.state
             .lock()
             .expect("reporting state")
             .scroll_jank_owner = Some(owner.owner.0);
     }
-    fn ReportingSetFrameSorter(&self, _sorter: &mut FrameSorter) {
+    pub fn ReportingSetFrameSorter(&self, _sorter: &mut FrameSorter) {
         self.state
             .lock()
             .expect("reporting state")
             .frame_sorter_attached = true;
     }
-    fn ReportingSetFrameSequenceTrackerCollection(
+    pub fn ReportingSetFrameSequenceTrackerCollection(
         &self,
         _trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
     ) {
@@ -193,32 +187,32 @@ impl ReportingControllerBackend for CpuReportingController {
             .expect("reporting state")
             .trackers_attached = true;
     }
-    fn ReportingSetEventLatencyTracker(
+    pub fn ReportingSetEventLatencyTracker(
         &self,
-        owner: Option<compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeHostId>,
+        owner: Option<crate::cc::trees::layer_tree_impl::services::LayerTreeHostId>,
     ) {
         self.state
             .lock()
             .expect("reporting state")
             .event_latency_owner = owner.map(|id| id.0);
     }
-    fn ReportingClearFrameSequenceTrackerCollection(&self) {
+    pub fn ReportingClearFrameSequenceTrackerCollection(&self) {
         self.state
             .lock()
             .expect("reporting state")
             .trackers_attached = false;
     }
-    fn ReportingSetNeedsRasterPropertiesAnimated(&self, animated: bool) {
+    pub fn ReportingSetNeedsRasterPropertiesAnimated(&self, animated: bool) {
         self.state
             .lock()
             .expect("reporting state")
             .needs_raster_properties_animated = animated;
     }
-    fn ReportingSetVisible(&self, visible: bool) {
+    pub fn ReportingSetVisible(&self, visible: bool) {
         self.state.lock().expect("reporting state").visible = visible;
     }
 }
-impl CompositorFrameReportingController<compositor_trees::cc::scheduler::scheduler::FacadeSchedulerTypes>
+impl CompositorFrameReportingController<crate::cc::scheduler::scheduler::FacadeSchedulerTypes>
     for CpuReportingController
 {
     fn OnFinishImplFrame(&self, frame_id: BeginFrameId, waiting_for_main: bool) {
@@ -299,11 +293,11 @@ struct TrackerState {
 pub struct CpuFrameSequenceTrackers {
     enabled: bool,
     single_threaded: bool,
-    sink: Arc<dyn EventSink>,
+    sink: Arc<EventSink>,
     state: Mutex<TrackerState>,
 }
 impl CpuFrameSequenceTrackers {
-    pub fn new(enabled: bool, single_threaded: bool, sink: Arc<dyn EventSink>) -> Self {
+    pub fn new(enabled: bool, single_threaded: bool, sink: Arc<EventSink>) -> Self {
         Self {
             enabled,
             single_threaded,
@@ -341,15 +335,15 @@ impl CpuFrameSequenceTrackers {
         }
     }
 }
-impl FrameSequenceTrackersBackend for CpuFrameSequenceTrackers {
-    fn GetScrollingThread(&self) -> SmoothEffectDrivingThread {
+impl CpuFrameSequenceTrackers {
+    pub fn GetScrollingThread(&self) -> SmoothEffectDrivingThread {
         self.state.lock().expect("tracker state").scrolling_thread
     }
-    fn StartMainSequence(
+    pub fn StartMainSequence(
         &self,
-        sequence: compositor_trees::cc::trees::client_layer_tree_host_impl::services::ClientSequence,
+        sequence: crate::cc::trees::client_layer_tree_host_impl::services::ClientSequence,
     ) {
-        use compositor_trees::cc::trees::client_layer_tree_host_impl::services::ClientSequence;
+        use crate::cc::trees::client_layer_tree_host_impl::services::ClientSequence;
         let kind = match sequence {
             ClientSequence::RAF => FrameSequenceTrackerType::kRAF,
             ClientSequence::CanvasAnimation => FrameSequenceTrackerType::kCanvasAnimation,
@@ -361,7 +355,7 @@ impl FrameSequenceTrackersBackend for CpuFrameSequenceTrackers {
         };
         self.Start(kind as u8, SmoothEffectDrivingThread::kMain);
     }
-    fn StartCustomSequence(&self, id: usize) {
+    pub fn StartCustomSequence(&self, id: usize) {
         // Source external tracker lifecycle: frame_sequence_tracker_collection.cc:245-256.
         let mut state = self.state.lock().expect("tracker state");
         assert!(
@@ -369,7 +363,7 @@ impl FrameSequenceTrackersBackend for CpuFrameSequenceTrackers {
             "custom sequence already active"
         );
     }
-    fn StopCustomSequence(&self, id: usize) {
+    pub fn StopCustomSequence(&self, id: usize) {
         // Source: frame_sequence_tracker_collection.cc:258-271. No fabricated
         // metric results are emitted; the native tracker retains termination.
         let mut state = self.state.lock().expect("tracker state");
@@ -378,19 +372,19 @@ impl FrameSequenceTrackersBackend for CpuFrameSequenceTrackers {
         }
     }
 
-    fn TrackersUpdateSmoothMainThreadHistory(&self, modifier: i32) {
+    pub fn TrackersUpdateSmoothMainThreadHistory(&self, modifier: i32) {
         self.state
             .lock()
             .expect("tracker state")
             .smooth_main_thread_count += modifier;
     }
-    fn TrackersSetCustomResultsAddedCallback(&self, callback: HostImplWeak) {
+    pub fn TrackersSetCustomResultsAddedCallback(&self, callback: HostImplWeak) {
         self.state
             .lock()
             .expect("tracker state")
             .custom_results_callback = Some(callback);
     }
-    fn FrameSequenceTrackerActiveTypes(&self) -> ActiveFrameSequenceTrackers {
+    pub fn FrameSequenceTrackerActiveTypes(&self) -> ActiveFrameSequenceTrackers {
         self.state
             .lock()
             .expect("tracker state")
@@ -398,16 +392,16 @@ impl FrameSequenceTrackersBackend for CpuFrameSequenceTrackers {
             .keys()
             .fold(0u16, |bits, kind| bits | (1u16 << u32::from(*kind)))
     }
-    fn TrackersStartPinchZoom(&self) {
+    pub fn TrackersStartPinchZoom(&self) {
         self.Start(
             FrameSequenceTrackerType::kPinchZoom as u8,
             SmoothEffectDrivingThread::kCompositor,
         );
     }
-    fn TrackersStopPinchZoom(&self) {
+    pub fn TrackersStopPinchZoom(&self) {
         self.Stop(FrameSequenceTrackerType::kPinchZoom as u8);
     }
-    fn TrackersStartSequence(&self, kind: HostAnimationSequence) {
+    pub fn TrackersStartSequence(&self, kind: HostAnimationSequence) {
         let (kind, thread) = match kind {
             HostAnimationSequence::kCompositorNativeAnimation => (
                 FrameSequenceTrackerType::kCompositorNativeAnimation,
@@ -428,45 +422,45 @@ impl FrameSequenceTrackersBackend for CpuFrameSequenceTrackers {
         };
         self.Start(kind as u8, thread);
     }
-    fn TrackersStopSequence(&self, kind: HostAnimationSequence) {
+    pub fn TrackersStopSequence(&self, kind: HostAnimationSequence) {
         self.Stop(kind as u8);
     }
-    fn TrackersNotifyBeginImplFrame(&self, _args: &BeginFrameArgs) {
+    pub fn TrackersNotifyBeginImplFrame(&self, _args: &BeginFrameArgs) {
         self.state.lock().expect("tracker state").begin_frames += 1;
     }
-    fn TrackersNotifyFrameEnd(&self, _current: &BeginFrameArgs, _args: &BeginFrameArgs) {}
-    fn FrameTrackersNotifyPauseFrameProduction(&self) {
+    pub fn TrackersNotifyFrameEnd(&self, _current: &BeginFrameArgs, _args: &BeginFrameArgs) {}
+    pub fn FrameTrackersNotifyPauseFrameProduction(&self) {
         self.state.lock().expect("tracker state").paused = true;
     }
-    fn FrameTrackersClearAll(&self) {
+    pub fn FrameTrackersClearAll(&self) {
         let mut state = self.state.lock().expect("tracker state");
         state.active.clear();
         state.custom_active.clear();
         state.custom_terminating.clear();
     }
-    fn FrameTrackersStartScrollSequence(
+    pub fn FrameTrackersStartScrollSequence(
         &self,
         sequence: FrameSequenceTrackerType,
         thread: SmoothEffectDrivingThread,
     ) {
         self.Start(sequence as u8, thread);
     }
-    fn FrameTrackersStopSequence(&self, sequence: FrameSequenceTrackerType) {
+    pub fn FrameTrackersStopSequence(&self, sequence: FrameSequenceTrackerType) {
         self.Stop(sequence as u8);
     }
-    fn StopDrawSequence(&self, kind: HostDrawSequence) {
+    pub fn StopDrawSequence(&self, kind: HostDrawSequence) {
         self.Stop(kind as u8);
     }
 }
 
 pub struct CpuAverageLagTrackingManager {
     enabled: bool,
-    sink: Arc<dyn EventSink>,
+    sink: Arc<EventSink>,
     presented_frames: u64,
     collected_scroll_frames: u64,
 }
 impl CpuAverageLagTrackingManager {
-    pub fn new(enabled: bool, sink: Arc<dyn EventSink>) -> Self {
+    pub fn new(enabled: bool, sink: Arc<EventSink>) -> Self {
         Self {
             enabled,
             sink,
@@ -475,12 +469,12 @@ impl CpuAverageLagTrackingManager {
         }
     }
 }
-impl AverageLagTrackingManagerBackend for CpuAverageLagTrackingManager {
-    fn Clear(&mut self) {
+impl CpuAverageLagTrackingManager {
+    pub fn Clear(&mut self) {
         self.presented_frames = 0;
         self.collected_scroll_frames = 0;
     }
-    fn DidPresentCompositorFrame(
+    pub fn DidPresentCompositorFrame(
         &mut self,
         token: u32,
         _details: &super::metadata::FrameTimingDetails,
@@ -491,7 +485,7 @@ impl AverageLagTrackingManagerBackend for CpuAverageLagTrackingManager {
                 .Emit("compositor.average_lag", format!("present token={token}"));
         }
     }
-    fn CollectScrollEventsFromFrame(&mut self, token: u32, _events: &EventMetricsSet) {
+    pub fn CollectScrollEventsFromFrame(&mut self, token: u32, _events: &EventMetricsSet) {
         self.collected_scroll_frames += 1;
         if self.enabled {
             self.sink
@@ -546,33 +540,33 @@ impl CpuEventsMetricsManager {
         }
     }
 }
-impl EventsMetricsManagerBackend for CpuEventsMetricsManager {
-    fn TakeSavedEventsMetrics(&mut self) -> Vec<EventMetrics> {
+impl CpuEventsMetricsManager {
+    pub fn TakeSavedEventsMetrics(&mut self) -> Vec<EventMetrics> {
         std::mem::take(&mut self.state.lock().expect("event metrics state").saved)
     }
-    fn SaveActiveEventMetrics(&mut self) {
+    pub fn SaveActiveEventMetrics(&mut self) {
         let mut state = self.state.lock().expect("event metrics state");
         let active = std::mem::take(&mut state.active);
         state.saved.extend(active);
     }
-    fn SetDidScroll(&mut self, scrolled: bool) {
+    pub fn SetDidScroll(&mut self, scrolled: bool) {
         self.state.lock().expect("event metrics state").did_scroll = scrolled;
     }
-    fn DropSavedEventMetricsForNoFrameUpdate(&mut self) {
+    pub fn DropSavedEventMetricsForNoFrameUpdate(&mut self) {
         self.state
             .lock()
             .expect("event metrics state")
             .saved
             .clear();
     }
-    fn DidApplyScroll(&mut self, id: ElementId) {
+    pub fn DidApplyScroll(&mut self, id: ElementId) {
         self.state
             .lock()
             .expect("event metrics state")
             .applied_scrolls
             .push(id);
     }
-    fn GetScopedMonitor(
+    pub fn GetScopedMonitor(
         &mut self,
         callback: EventMetricsDoneCallback,
     ) -> Box<dyn EventMetricsScopedMonitor> {

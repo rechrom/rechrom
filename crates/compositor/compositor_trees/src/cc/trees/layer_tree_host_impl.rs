@@ -111,16 +111,16 @@ fn DidVisibilityChange(services: &(impl HostImplDebugServices + ?Sized), id: u64
 // Source: cc/trees/layer_tree_host_impl.cc:227-238
 fn PopulateMetadataContentColorUsage(
     tree: &generate_frame::HostTreeView<'_, '_>,
-    frame: &impl HostImplFrameLayerList,
-    metadata: &mut impl HostImplFrameMetadata,
+    frame: &crate::cc::trees::frame_data::FrameData,
+    metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
 ) {
-    metadata.set_content_color_usage(ContentColorUsage::kSRGB);
-    for id in frame.will_draw_layers() {
+    metadata.content_color_usage = ContentColorUsage::kSRGB;
+    for id in &frame.will_draw_layers {
         if let Some(layer) = tree.LayerById(*id) {
-            metadata.set_content_color_usage(std::cmp::max(
-                metadata.content_color_usage(),
+            metadata.content_color_usage = std::cmp::max(
+                metadata.content_color_usage,
                 layer.GetContentColorUsage(),
-            ));
+            );
         }
     }
 }
@@ -215,7 +215,7 @@ fn IsFixedOrStickyOccluderTransform<T: PropertyTreeTransform>(
 fn CalculateVisibleBounds(
     layer: &crate::runtime::layer::CompositorLayer,
     trees: &PropertyTreesFor,
-    rect: &impl HostImplTrackedElementRect,
+    rect: &crate::runtime::metadata::TrackedElementRect,
     occluders: &[HeuristicFixedOrStickyOccluder],
     tree: &TransformTree<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>,
     inner: i32,
@@ -223,10 +223,10 @@ fn CalculateVisibleBounds(
     cache: &mut BTreeMap<i32, i32>,
 ) -> Rect {
     let mut visible = layer.VisibleLayerRect(trees);
-    visible.Intersect(rect.visible_bounds());
+    visible.Intersect(rect.visible_bounds);
     let mut screen =
         MathUtil::ProjectEnclosingClippedRect(&layer.ScreenSpaceTransform(trees), visible);
-    if rect.should_exclude_fixed_and_sticky_occlusions() {
+    if rect.should_exclude_fixed_and_sticky_occlusions {
         let id = layer.transform_tree_index();
         let nearest = GetFirstStickyAncestorOrViewportScrollNode(id, tree, inner, outer, cache);
         for occluder in occluders {
@@ -255,17 +255,17 @@ fn CalculateVisibleBounds(
 enum ImageDecodeCacheAlias {
     Owned,
 }
-struct ImageDecodeCacheHolder<F: HostImplImageDecodeFactory> {
-    image_decode_cache_: Option<Box<F::ImageDecodeCache>>,
+struct ImageDecodeCacheHolder {
+    image_decode_cache_: Option<Box<crate::runtime::host_owners::ImageDecodeCache>>,
     image_decode_cache_ptr_: Option<ImageDecodeCacheAlias>,
 }
-impl<F: HostImplImageDecodeFactory> ImageDecodeCacheHolder<F> {
+impl ImageDecodeCacheHolder {
     fn new(
-        factory: &F,
+        factory: &crate::runtime::host_owners::ImageDecodeFactory,
         caps: &RasterCapabilities,
-        provider: F::RasterContextProvider,
+        provider: Option<crate::runtime::host_owners::RasterContextProvider>,
         budget: usize,
-        filter: Option<&F::DarkModeFilter>,
+        filter: Option<&crate::runtime::host_owners::DarkModeFilter>,
     ) -> Self {
         let cache;
         if caps.use_gpu_rasterization {
@@ -298,7 +298,7 @@ impl<F: HostImplImageDecodeFactory> ImageDecodeCacheHolder<F> {
             cache.SetShouldAggressivelyFreeResources(aggressive);
         }
     }
-    fn image_decode_cache(&self) -> &F::ImageDecodeCache {
+    fn image_decode_cache(&self) -> &crate::runtime::host_owners::ImageDecodeCache {
         debug_assert!(self.image_decode_cache_ptr_.is_some());
         match self.image_decode_cache_ptr_.as_ref().unwrap() {
             ImageDecodeCacheAlias::Owned => self.image_decode_cache_.as_deref().unwrap(),
@@ -307,7 +307,7 @@ impl<F: HostImplImageDecodeFactory> ImageDecodeCacheHolder<F> {
     // Source: cc/trees/layer_tree_host_impl.cc:457-460.
     // Const C++ pointer getter permits mutation of the same owned allocation;
     // Rust exposes a separate mutable borrow for callers owning &mut self.
-    fn image_decode_cache_mut(&mut self) -> &mut F::ImageDecodeCache {
+    fn image_decode_cache_mut(&mut self) -> &mut crate::runtime::host_owners::ImageDecodeCache {
         debug_assert!(self.image_decode_cache_ptr_.is_some());
         match self.image_decode_cache_ptr_.as_ref().unwrap() {
             ImageDecodeCacheAlias::Owned => self.image_decode_cache_.as_deref_mut().unwrap(),
@@ -562,7 +562,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1147.
     pub global_tile_state_: crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority,
     // Source: cc/trees/layer_tree_host_impl.h:1145.
-    image_decode_cache_holder_: Option<Box<ImageDecodeCacheHolder<crate::runtime::host_owners::ImageDecodeFactory>>>,
+    image_decode_cache_holder_: Option<Box<ImageDecodeCacheHolder>>,
     // Source: cc/trees/layer_tree_host_impl.h:1144.
     pending_raster_queries_: Option<Box<crate::runtime::host_owners::RasterQueryQueue>>,
     // Source: cc/trees/layer_tree_host_impl.h:1143.
@@ -1073,27 +1073,23 @@ impl LayerTreeHostImpl {
         if self.resource_pool_.is_none() {
             return;
         }
-        self.global_tile_state_.set_hard_memory_limit_in_bytes(0);
-        self.global_tile_state_.set_soft_memory_limit_in_bytes(0);
+        self.global_tile_state_.hard_memory_limit_in_bytes = 0;
+        self.global_tile_state_.soft_memory_limit_in_bytes = 0;
         if self.visible_ && policy.bytes_limit_when_visible > 0 {
-            self.global_tile_state_
-                .set_hard_memory_limit_in_bytes(policy.bytes_limit_when_visible);
-            let soft = (self.global_tile_state_.hard_memory_limit_in_bytes() as i64
+            self.global_tile_state_.hard_memory_limit_in_bytes = policy.bytes_limit_when_visible;
+            let soft = (self.global_tile_state_.hard_memory_limit_in_bytes as i64
                 * self.settings_.max_memory_for_prepaint_percentage as i64)
                 / 100;
-            self.global_tile_state_
-                .set_soft_memory_limit_in_bytes(soft as usize);
+            self.global_tile_state_.soft_memory_limit_in_bytes = soft as usize;
         }
-        self.global_tile_state_.set_memory_limit_policy(
+        self.global_tile_state_.memory_limit_policy =
             ManagedMemoryPolicy::PriorityCutoffToTileMemoryLimitPolicy(if self.visible_ {
                 policy.priority_cutoff_when_visible
             } else {
                 compositor_resource::resource_types::PriorityCutoff::CUTOFF_ALLOW_NOTHING
-            }),
-        );
-        self.global_tile_state_
-            .set_num_resources_limit(policy.num_resources_limit);
-        if self.global_tile_state_.hard_memory_limit_in_bytes() > 0 {
+            });
+        self.global_tile_state_.num_resources_limit = policy.num_resources_limit;
+        if self.global_tile_state_.hard_memory_limit_in_bytes > 0 {
             self.SetContextVisibility(true, context);
             if let Some(holder) = self.image_decode_cache_holder_.as_mut() {
                 holder.SetShouldAggressivelyFreeResources(false);
@@ -1109,8 +1105,8 @@ impl LayerTreeHostImpl {
         debug_assert!(self.resource_pool_.is_some());
         context.services.ResourcePoolSetResourceUsageLimits(
             self.resource_pool_.as_mut().unwrap(),
-            self.global_tile_state_.soft_memory_limit_in_bytes(),
-            self.global_tile_state_.num_resources_limit(),
+            self.global_tile_state_.soft_memory_limit_in_bytes,
+            self.global_tile_state_.num_resources_limit,
         );
         self.DidModifyTilePriorities(false, context);
     }
@@ -1272,15 +1268,17 @@ fn OnUIResourceReleasedInMap(
     deleted.remove(&uid);
 }
 // Source dependency: base::BindOnce callback delivery at cc:5783-5785.
-struct UIResourceReleaseClient<'a> {
+/// The live release target for UI resources returned to this host: the
+/// deleted-resource map of the owner whose weak identity the task carries.
+pub struct UIResourceReleaseClient<'a> {
     owner: LayerTreeHostId,
     deleted: &'a mut HashMap<crate::cc::trees::layer_tree_impl::services::UIResourceId, UIResourceData>,
 }
-impl HostUIResourceReleaseClient for UIResourceReleaseClient<'_> {
-    fn OwnerId(&self) -> LayerTreeHostId {
+impl UIResourceReleaseClient<'_> {
+    pub fn OwnerId(&self) -> LayerTreeHostId {
         self.owner
     }
-    fn OnUIResourceReleased(
+    pub fn OnUIResourceReleased(
         &mut self,
         uid: crate::cc::trees::layer_tree_impl::services::UIResourceId,
         token: &crate::runtime::resources::RasterSyncToken,
@@ -3271,7 +3269,7 @@ impl LayerTreeHostImpl {
     ) {
         for callback in callbacks {
             match callback {
-                SuccessfulCallback::External(callback) => callback(details.PresentationTimestamp()),
+                SuccessfulCallback::External(callback) => callback(details.presentation_feedback.timestamp),
                 SuccessfulCallback::FirstScroll { target, payload } => {
                     if target.IsValid() {
                         let current = self.AsWeakPtr();
@@ -3279,7 +3277,7 @@ impl LayerTreeHostImpl {
                         assert!(target.alive.ptr_eq(&current.alive));
                         self.OnFirstScrollPresented(
                             payload,
-                            details.PresentationTimestamp(),
+                            details.presentation_feedback.timestamp,
                             context,
                         );
                     }
@@ -3345,7 +3343,7 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:6261-6294.
     pub fn ApplyFirstScrollTracking(
         &mut self,
-        latency: &impl HostScrollLatency,
+        latency: &crate::runtime::input::LatencyInfo,
         frame_token: u32,
         context: &mut HostImplContext<'_>,
     ) {
@@ -3554,7 +3552,6 @@ impl LayerTreeHostImpl {
 
 use layerize_commit::property_types::PropertyTrace;
 
-use compositor_layers::cc::trees::draw_property_utils::draw_property::DrawTransform;
 use layerize_commit::geometry::RRectF;
 use layerize_commit::geometry::RectF;
 use layerize_commit::geometry::Transform;
@@ -3628,7 +3625,7 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:3582-3586.
     pub fn GetImageDecodeCache(
         &self,
-    ) -> Option<&<crate::runtime::host_owners::ImageDecodeFactory as HostImplImageDecodeFactory>::ImageDecodeCache> {
+    ) -> Option<&crate::runtime::host_owners::ImageDecodeCache> {
         self.image_decode_cache_holder_
             .as_ref()
             .map(|holder| holder.image_decode_cache())
@@ -3895,17 +3892,15 @@ struct HostHitTestListWork<'a, 'c> {
 impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::runtime::layer::CompositorLayer>
     for HostHitTestListWork<'_, '_>
 {
+    // Source IsSurfaceLayer()/static_cast<SurfaceLayerImpl*>
+    // (cc/trees/layer_tree_host_impl.cc:3780-3930). The resident SurfaceLayerImpl
+    // does not yet carry surface_hit_testable_ or the pointer-events state these
+    // reads need, so no layer projects as a hit-test surface.
     fn surface_layer_state(
         &self,
-        layer: &'layer crate::runtime::layer::CompositorLayer,
+        _layer: &'layer crate::runtime::layer::CompositorLayer,
     ) -> Option<compositor_input::hit_test_list::SurfaceLayerState> {
-        layer.AsHitTestSurfaceLayer().map(|surface| {
-            compositor_input::hit_test_list::SurfaceLayerState {
-                has_pointer_events_none: surface.has_pointer_events_none(),
-                surface_hit_testable: surface.surface_hit_testable(),
-                surface_range_valid: surface.surface_range_is_valid(),
-            }
-        })
+        None
     }
 
     fn layer_hit_testable(&self, layer: &'layer crate::runtime::layer::CompositorLayer) -> bool {
@@ -3913,7 +3908,8 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
     }
 
     fn layer_draws_content(&self, layer: &'layer crate::runtime::layer::CompositorLayer) -> bool {
-        HostImplHitTestLayer::draws_content(layer)
+        compositor_layers::cc::layers::layer_impl::context::LayerImplOwner::impl_base(layer)
+            .draws_content()
     }
 
     fn add_layer_to_overlapping_region(&mut self, layer: &'layer crate::runtime::layer::CompositorLayer) {
@@ -3961,7 +3957,8 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
     }
 
     fn layer_is_clipped(&self, layer: &'layer crate::runtime::layer::CompositorLayer) -> bool {
-        layer.is_clipped()
+        compositor_layers::cc::layers::layer_impl::context::LayerImplOwner::impl_base(layer)
+            .is_clipped()
     }
 
     fn hit_test_may_be_affected_by_mask(&self, layer: &'layer crate::runtime::layer::CompositorLayer) -> bool {
@@ -3988,10 +3985,11 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
         plan: compositor_input::hit_test_list::HitTestRegionPlan,
     ) {
         use HostHitTestFlags::*;
-        let surface = layer
-            .AsHitTestSurfaceLayer()
-            .expect("surface-layer plan must resolve the same resident subtype");
-        let mut flags = GetFlagsForSurfaceLayer(surface);
+        // surface_layer_state projects no layer as a surface yet (see above),
+        // so the hit-test list never plans a surface region.
+        let surface: &crate::cc::layers::surface_layer_impl::SurfaceLayerImpl =
+            unreachable!("no resident layer projects as a hit-test surface");
+        let mut flags = GetFlagsForSurfaceLayer(surface.range().IsValid());
         let mut async_reasons = kNotAsyncHitTest;
         if plan.ignore {
             flags |= kHitTestIgnore;
@@ -4020,7 +4018,7 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
                 ),
                 ..Default::default()
             },
-            surface.surface_range_end(),
+            &surface.range().end,
             self.device_scale_factor,
             self.tree.property_trees(),
         );
@@ -4028,10 +4026,11 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
 }
 
 // Source: cc/trees/layer_tree_host_impl.cc:3780-3790.
-fn GetFlagsForSurfaceLayer(layer: &dyn HostHitTestSurfaceLayer) -> u32 {
+// Takes the layer's range().IsValid().
+fn GetFlagsForSurfaceLayer(surface_range_is_valid: bool) -> u32 {
     use HostHitTestFlags::*;
     let mut flags = kHitTestMouse | kHitTestTouch;
-    if layer.surface_range_is_valid() {
+    if surface_range_is_valid {
         flags |= kHitTestChildSurface;
     } else {
         flags |= kHitTestMine;
@@ -4049,7 +4048,7 @@ fn PopulateHitTestRegion(
     device_scale_factor: f32,
     trees: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
 ) {
-    hit_test_region.frame_sink_id = surface_id.frame_sink_id();
+    hit_test_region.frame_sink_id = surface_id.frame_sink_id;
     hit_test_region.flags = flags;
     hit_test_region.async_hit_test_reasons = async_hit_test_reasons;
     debug_assert_eq!(
@@ -4136,7 +4135,7 @@ impl LayerTreeHostImpl {
         context: &mut HostImplContext<'_>,
         callback: impl FnOnce(
             &HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
-            &mut dyn HostImplScrollbarOpacityClient,
+            &mut HostImplScrollbarClient<'_, '_>,
             &mut LayerTreeImpl,
         ) -> SkRegion,
     ) -> SkRegion {
@@ -4156,16 +4155,7 @@ impl LayerTreeHostImpl {
     }
 }
 /// Narrow live view required by source PushScrollbarOpacitiesFromActiveToPending.
-pub trait HostImplScrollbarOpacityClient:
-    ScrollbarAnimationControllerClient<Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>
-{
-    fn ActivePropertyTrees(&self) -> &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor;
-    fn Scrollbar_element_id(
-        &mut self,
-        layer: &compositor_input::input_types::InputLayerId,
-    ) -> ElementId;
-}
-impl HostImplScrollbarOpacityClient for HostImplScrollbarClient<'_, '_> {
+impl HostImplScrollbarClient<'_, '_> {
     fn ActivePropertyTrees(&self) -> &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor {
         self.active_tree.property_trees()
     }
@@ -4213,7 +4203,7 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:3582-3586.
     pub fn GetImageDecodeCacheMutable(
         &mut self,
-    ) -> Option<&mut <crate::runtime::host_owners::ImageDecodeFactory as HostImplImageDecodeFactory>::ImageDecodeCache> {
+    ) -> Option<&mut crate::runtime::host_owners::ImageDecodeCache> {
         self.image_decode_cache_holder_
             .as_mut()
             .map(|holder| holder.image_decode_cache_mut())
@@ -4226,6 +4216,8 @@ mod prepare_to_draw;
 mod draw_layers;
 
 mod compositor_deltas;
+// The live frame-sink client the sink operations call during bind and detach.
+pub use compositor_deltas::HostImplLiveFrameSinkClient;
 
 // Source: cc/trees/layer_tree_host_impl.h:948-1412.
 // Rust borrow split: these are references to the unique owner fields, never a
@@ -4333,7 +4325,7 @@ pub struct HostImplRuntimeCore<'a> {
     pub scroll_accumulated_this_frame_: &'a mut Vector2dF,
     pub global_tile_state_: &'a mut crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority,
     pub image_decode_cache_holder_:
-        &'a mut Option<Box<ImageDecodeCacheHolder<crate::runtime::host_owners::ImageDecodeFactory>>>,
+        &'a mut Option<Box<ImageDecodeCacheHolder>>,
     pub pending_raster_queries_: &'a mut Option<Box<crate::runtime::host_owners::RasterQueryQueue>>,
     pub resource_pool_: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool>>,
     pub raster_buffer_provider_: &'a mut Option<Box<crate::runtime::host_owners::RasterBufferProvider>>,
@@ -5684,8 +5676,7 @@ impl LayerTreeHostImpl {
         }
         if let Some(active) = self.active_tree_.as_ref() {
             let viewport = active.GetDeviceViewportWithExternal(self.external_viewport_);
-            self.global_tile_state_
-                .set_viewport_size(Size::new(viewport.width, viewport.height));
+            self.global_tile_state_.viewport_size = Size::new(viewport.width, viewport.height);
         }
         let did_prepare_tiles = crate::runtime::host_types::PrepareResidentTiles(self, context);
         if did_prepare_tiles {
@@ -6021,13 +6012,13 @@ impl compositor_input::browser_controls::BrowserControlsEnvironment
     }
 }
 
-pub struct HostImplBrowserControlsReadClient<'a, 'c> {
+pub struct HostImplBrowserControlsReadClient<'a> {
     pub active_tree: &'a LayerTreeImpl,
     pub frame_tracker: &'a BeginFrameTracker,
-    pub services: &'a (dyn HostImplServices + 'c),
+    pub services: &'a crate::runtime::host_services::CpuHostServices,
 }
 impl compositor_input::browser_controls::BrowserControlsReadEnvironment
-    for HostImplBrowserControlsReadClient<'_, '_>
+    for HostImplBrowserControlsReadClient<'_>
 {
     type BeginMainFrameReason =
         crate::runtime::input::BeginMainFrameReason;
@@ -6045,7 +6036,7 @@ impl compositor_input::browser_controls::BrowserControlsReadEnvironment
     }
 }
 impl BrowserControlsOffsetManagerQueries
-    for HostImplBrowserControlsReadClient<'_, '_>
+    for HostImplBrowserControlsReadClient<'_>
 {
     fn TopControlsHeight(&self) -> f32 {
         self.active_tree.top_controls_height()
@@ -6085,7 +6076,7 @@ impl BrowserControlsOffsetManagerQueries
     }
 }
 impl HostImplBrowserControlsClient<'_, '_> {
-    fn ReadClient(&self) -> HostImplBrowserControlsReadClient<'_, '_> {
+    fn ReadClient(&self) -> HostImplBrowserControlsReadClient<'_> {
         HostImplBrowserControlsReadClient {
             active_tree: self.active_tree_.as_ref().unwrap(),
             frame_tracker: self.core.current_begin_frame_tracker_,
@@ -6772,7 +6763,7 @@ impl<'a> HostImplUIResourceState<'a> {
                 debug_assert_eq!(bitmap.GetFormat(), HostUIBitmapFormat::RGBA8);
                 let src_info = context.services.MakeN32Premul(source_size);
                 let dst_info = context.services.MakeN32Premul(upload_size);
-                let row_bytes = dst_info.minRowBytes();
+                let row_bytes = dst_info.min_row_bytes;
                 let mut surface = context
                     .services
                     .WrapUIResourcePixels(
@@ -6807,7 +6798,7 @@ impl<'a> HostImplUIResourceState<'a> {
                     .expect("CHECK scaled_surface: OOM");
             } else {
                 let dst_info = context.services.MakeN32Premul(upload_size);
-                let row_bytes = dst_info.minRowBytes();
+                let row_bytes = dst_info.min_row_bytes;
                 scaled_surface = context
                     .services
                     .WrapUIResourcePixels(
@@ -6930,7 +6921,7 @@ fn CanDrawForHost(
     evicted_surface: &compositor_values::surface_id::LocalSurfaceId,
     external: &Rect,
     evicted_ui: &BTreeSet<crate::cc::trees::layer_tree_impl::services::UIResourceId>,
-    services: &dyn HostImplServices,
+    services: &crate::runtime::host_services::CpuHostServices,
 ) -> bool {
     use compositor_values::local_surface_id::LocalSurfaceId;
     if sink.is_none() {
@@ -7109,7 +7100,7 @@ fn DidAnimateScrollOffsetForHost(
 fn ClearCachesForHost(
     settings: &LayerTreeSettings,
     manager: &mut crate::cc::tiles::tile_manager::TileManager,
-    holder: &mut Option<Box<ImageDecodeCacheHolder<crate::runtime::host_owners::ImageDecodeFactory>>>,
+    holder: &mut Option<Box<ImageDecodeCacheHolder>>,
     images: &mut Option<Box<ImageAnimationController>>,
     context: &mut HostImplContext<'_>,
 ) {
@@ -7133,7 +7124,6 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         &mut self,
         id: crate::cc::layers::picture_layer_impl::PictureLayerImplId,
     ) -> crate::cc::layers::picture_layer_impl::PictureLayerImplId {
-        use crate::cc::trees::layer_tree_impl::services::LayerTreePictureLayer;
         for slot in [
             &mut self.active_tree_,
             &mut self.pending_tree_,
@@ -7153,7 +7143,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
             let picture = layer
                 .AsPictureLayerMut()
                 .expect("native twin is a PictureLayerImpl");
-            assert_eq!(picture.IdentityForDestruction(), id);
+            assert_eq!(picture.identity(), id);
             return picture.ClearTwinForDestruction();
         }
         panic!("native PictureLayerImpl twin must belong to another resident tree")
@@ -7164,7 +7154,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         callback: &mut dyn FnMut(
             &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+            &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
             &mut dyn crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarRegistrationHost,
         ),
@@ -8668,7 +8658,7 @@ impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerCon
         callback: &mut dyn FnMut(
             &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+            &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
         ),
     ) {
@@ -8713,7 +8703,7 @@ impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerCon
         callback: &mut dyn FnMut(
             &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+            &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
         ),
     ) {
@@ -8797,12 +8787,12 @@ struct HostPictureReadHost<'a> {
 }
 impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost for HostPictureReadHost<'_>
 where
-    <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+    layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
     fn ResourceIdForUIResource(&self,id:crate::cc::trees::layer_tree_impl::services::UIResourceId)->crate::cc::trees::layer_tree_impl::services::ResourceId{self.ui_resources.ResourceIdForUIResource(id)}
     fn GetUIResourceSize(&self,id:crate::cc::trees::layer_tree_impl::services::UIResourceId)->Size{self.ui_resources.GetUIResourceSize(id)}
     // Source: cc/trees/layer_tree_host_impl.cc:2009-2024,3492-3514.
-    fn GetMSAASampleCountForRaster(&self,list:&<crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList,selected:LayerTreeId,device_scale:&f32)->i32{
+    fn GetMSAASampleCountForRaster(&self,list:&layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>,selected:LayerTreeId,device_scale:&f32)->i32{
         RasterMSAASampleCountForHost(list,self.caps,self.settings,||self.environment.IsLowEndDevice(),||{
             let scale_tree=if self.pending.id.is_some(){self.pending}else{self.active};
             if scale_tree.id==Some(selected){*device_scale}else{scale_tree.tree.expect("actual native scale tree").device_scale_factor()}
@@ -9010,7 +9000,7 @@ impl
     }
     fn GetMSAASampleCountForRaster(
         &self,
-        list:&<crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList,
+        list:&layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>,
     ) -> i32 {
         self.host
             .GetMSAASampleCountForRaster(list, self.tree.id, &self.tree.device_scale_factor())
@@ -9297,7 +9287,7 @@ fn NotifyLatencyMonitorsWithPictureServices(
         .filter_map(|&monitor| services.NotifyLatencyInfoSwapPromiseMonitor(monitor))
         .collect()
 }
-struct HostFullPictureRedraw<'a>(&'a mut dyn HostImplServices);
+struct HostFullPictureRedraw<'a>(&'a mut crate::runtime::host_services::CpuHostServices);
 impl crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRedrawServices
     for HostFullPictureRedraw<'_>
 {
@@ -9543,12 +9533,12 @@ impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImp
 fn WithHostPictureParts(fields:crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields<'_>,callback:&mut dyn FnMut(
     &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-    &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+    &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
     &mut dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRegistrationServices,
 ))
 where
-    <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+    layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
     let crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields {
         owner_id: _,
@@ -9672,11 +9662,11 @@ where
 pub fn WithHostPictureContextParts(fields:crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields<'_>,callback:&mut dyn FnMut(
     &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-    &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+    &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
 ))
 where
-    <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+    layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
     WithHostPictureParts(
         fields,
@@ -9686,12 +9676,12 @@ where
 pub fn WithHostLayerContextParts(fields:crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields<'_>,mut registration:crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRegistrationOwnerFields<'_>,callback:&mut dyn FnMut(
     &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-    &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+    &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
     &mut dyn crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarRegistrationHost,
 ))
 where
-    <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+    layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
     WithHostPictureParts(
         fields,
@@ -9769,7 +9759,7 @@ impl crate::cc::tiles::raster_tile_priority_queue::RasterQueueContext
 }
 impl LayerTreeHostImpl
 where
-    <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+    layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
     // Source: cc/trees/layer_tree_host_impl.cc:1887-1912. The source raw tree
     // pointers become these call-scoped references to the same live owners.
@@ -9813,7 +9803,7 @@ impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerCon
         callback: &mut dyn FnMut(
             &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+            &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
         ),
     ) {
@@ -9989,7 +9979,7 @@ fn SetContextVisibilityForLiveParts(
     compositor_visibility: &mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,
     worker_visibility: &mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,
     is_visible: bool,
-    services: &mut dyn HostImplServices,
+    services: &mut crate::runtime::host_services::CpuHostServices,
 ) {
     let Some(sink) = sink else {
         return;
@@ -10020,7 +10010,7 @@ fn SetContextVisibilityForLiveParts(
 fn NotifyReadyToActivateForLiveParts(
     pending_tree_fully_painted: bool,
     delegate: HostImplDelegateId,
-    services: &mut dyn HostImplServices,
+    services: &mut crate::runtime::host_services::CpuHostServices,
 ) {
     if !pending_tree_fully_painted {
         return;
@@ -10032,7 +10022,7 @@ fn NotifyReadyToActivateForLiveParts(
 fn NotifyReadyToDrawForLiveParts(
     is_likely_to_require_a_draw: &mut bool,
     delegate: HostImplDelegateId,
-    services: &mut dyn HostImplServices,
+    services: &mut crate::runtime::host_services::CpuHostServices,
 ) {
     *is_likely_to_require_a_draw = false;
     services.DelegateNotifyReadyToDraw(delegate);
@@ -10044,14 +10034,14 @@ fn NotifyReadyToDrawForLiveParts(
 fn NotifyAllTileTasksCompletedForLiveParts(
     settings: &LayerTreeSettings,
     global_tile_state: &crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority,
-    image_decode_cache_holder: &mut Option<Box<ImageDecodeCacheHolder<crate::runtime::host_owners::ImageDecodeFactory>>>,
+    image_decode_cache_holder: &mut Option<Box<ImageDecodeCacheHolder>>,
     sink: Option<HostImplFrameSinkId>,
     compositor_visibility: &mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,
     worker_visibility: &mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,
-    services: &mut dyn HostImplServices,
+    services: &mut crate::runtime::host_services::CpuHostServices,
 ) {
     debug_assert!(!settings.trees_in_viz_in_viz_process);
-    if global_tile_state.hard_memory_limit_in_bytes() == 0 {
+    if global_tile_state.hard_memory_limit_in_bytes == 0 {
         if let Some(holder) = image_decode_cache_holder.as_mut() {
             holder.SetShouldAggressivelyFreeResources(true);
         }
@@ -10196,13 +10186,13 @@ impl HostPictureNotificationParts<'_> {
 }
 // Source: cc/trees/layer_tree_host_impl.cc:1997-2007. The manager client
 // and owner entry borrow the same animation controller, with one source body.
-fn GetFrameIndexForImageForLiveParts<P: HostPaintImage>(
-    image: &P,
+fn GetFrameIndexForImageForLiveParts(
+    image: &crate::runtime::paint::CpuPaintImage,
     tree: compositor_layers::cc::trees::image_animation_controller::image_animation::WhichTree,
     settings: &LayerTreeSettings,
     image_animation: &Option<Box<ImageAnimationController>>,
 ) -> usize {
-    if !image.ShouldAnimate() {
+    if !image.0.ShouldAnimate() {
         return compositor_layers::cc::trees::image_animation_controller::image_animation::kDefaultFrameIndex;
     }
     assert!(!settings.trees_in_viz_in_viz_process);
@@ -10210,7 +10200,7 @@ fn GetFrameIndexForImageForLiveParts<P: HostPaintImage>(
     image_animation
         .as_ref()
         .unwrap()
-        .GetFrameIndexForImage(image.stable_id(), tree)
+        .GetFrameIndexForImage(image.0.stable_id(), tree)
 }
 
 // Source: cc/trees/layer_tree_host_impl.cc:1914-1920,2068-2108;

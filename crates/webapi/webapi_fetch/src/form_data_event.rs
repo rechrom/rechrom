@@ -11,9 +11,9 @@
 //! area's.
 
 use crate::wrapper_store::{FetchBindingsHost, NativeFromValue};
-use interaction::dispatch::core::dom::events::event::{EventInit, EventRef};
-use interaction::dispatch::core::events::form_data_event::FormDataEvent;
-use interaction::dispatch::core::fileapi::form_data_object::FormDataObject;
+use interaction::events::{EventInit, EventRef};
+use interaction::events::FormDataEvent;
+use interaction::fileapi::FormDataObject;
 use javascript::javascript_runtime::{
     HostObjectRef, HostObjectTraceChange, HostResult, HostValue,
 };

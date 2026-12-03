@@ -9,13 +9,13 @@
 //! here is each area's port onto the store (the store's own facts), the
 //! members that hand one area's value to another, and the Page edges.
 use super::*;
-use interaction::default::core::dom::abort_signal::{AbortSignal, AbortSignalContext};
-use interaction::default::core::html::closewatcher::close_watcher::NativeCloseWatcher;
-use interaction::dispatch::bindings::script_invocation::{ScriptInvocation, ScriptNativeObject, Value};
-use interaction::dispatch::core::dom::events::event::{EventClock, EventRef};
-use interaction::dispatch::core::dom::events::event_listener::EventListenerRef;
-use interaction::dispatch::core::dom::events::event_target::{EventTarget, ScopedEventListenerInvoker};
-use interaction::dispatch::core::fileapi::{file::File, form_data::EntryValue};
+use interaction::abort::{AbortSignal, AbortSignalContext};
+use interaction::close_watcher::NativeCloseWatcher;
+use interaction::script::{ScriptInvocation, ScriptNativeObject, Value};
+use interaction::events::{EventClock, EventRef};
+use interaction::events::EventListenerRef;
+use interaction::events::{EventTarget, ScopedEventListenerInvoker};
+use interaction::fileapi::{EntryValue, File};
 use javascript::javascript_runtime::{HostObjectTraceChange as C, WeakJavaScriptValue};
 use std::{any::Any, rc::Weak, sync::Arc};
 use webapi_bindings::wrapper_store::{NativeObjectStore, WrapperHooks, WrapperStore};
@@ -177,7 +177,7 @@ impl WindowWrapperStore {
 
     // ---- ... and fetch area (AbortSignal: core/dom; navigation, Trusted Types) ----
     pub(super) fn SignalFromValue(&self, value: &HostValue) -> Option<Rc<AbortSignal>> { webapi_fetch::abort_context::SignalFromValue(self, value) }
-    pub(super) fn RegisterAbortAlgorithm(&self, listener: &EventListenerRef, handle: Rc<dyn interaction::dispatch::core::dom::events::add_event_listener_options_resolved::AbortAlgorithmHandle>) {
+    pub(super) fn RegisterAbortAlgorithm(&self, listener: &EventListenerRef, handle: Rc<dyn interaction::events::AbortAlgorithmHandle>) {
         self.fetch.abort.RegisterAbortAlgorithm(listener, handle)
     }
     pub(super) fn WeakKeysReleased(&self, ids: &[u64]) { webapi_fetch::abort_context::WeakKeysReleased(self, ids) }
@@ -214,12 +214,12 @@ impl WindowWrapperStore {
         match value {
             V::String(value) => HostValue::String(value),
             V::File(file) => self.FormValue(EntryValue::File(file)),
-            V::FormData(data) => self.WrapTraced(interaction::dispatch::core::fileapi::form_data_object::FormDataObject::new(Rc::unwrap_or_clone(data))),
+            V::FormData(data) => self.WrapTraced(interaction::fileapi::FormDataObject::new(Rc::unwrap_or_clone(data))),
         }
     }
     pub(in crate::dom_bindings) fn ElementInternalsValue(&self, value: &HostValue) -> Option<Option<dom::element_internals::ElementInternalsValue>> {
         use dom::element_internals::ElementInternalsValue as V;
-        use interaction::dispatch::core::fileapi::form_data_object::FormDataObject;
+        use interaction::fileapi::FormDataObject;
         match value {
             HostValue::Null(_) => Some(None),
             HostValue::String(text) => Some(Some(V::String(text.clone()))),
@@ -308,7 +308,7 @@ impl webapi_fetch::wrapper_store::FetchExecutionContext for WindowWrapperStore {
 /// The events area's invocation as the fetch area runs it.
 struct FetchInvocation<'x, 'a, 'r>(&'x Invocation<'a, 'r>);
 impl WindowEventInvocation for FetchInvocation<'_, '_, '_> {
-    fn Signal(&self) -> &dyn interaction::default::core::dom::abort_signal::AbortSignalInvocation { self.0 }
+    fn Signal(&self) -> &dyn interaction::abort::AbortSignalInvocation { self.0 }
     fn WithRuntime(&self, callback: &mut dyn FnMut(&mut dyn JavaScriptHostRuntime)) { self.0.WithRuntime(callback) }
 }
 impl WindowFetchStore for WindowWrapperStore {
@@ -337,7 +337,7 @@ impl WindowFetchStore for WindowWrapperStore {
     fn CreateAbortTarget(&self, id: u64, signal: Weak<AbortSignal>) -> Rc<EventTarget> { self.events.CreateAbortTarget(id, signal) }
     fn WindowNamespace(&self) -> Option<JavaScriptHostObjectNamespace> { self.wrappers.Namespace() }
     // Two areas: PopStateEvent.state and window.history read the Window area's History.
-    fn CurrentHistory(&self) -> Option<Rc<interaction::default::core::frame::history::History>> { self.window.history.Current() }
+    fn CurrentHistory(&self) -> Option<Rc<interaction::navigation::History>> { self.window.history.Current() }
 }
 impl DataTransferStore for WindowWrapperStore {
     fn WeakSelf(&self) -> Weak<Self> { self.self_.clone() }
@@ -404,19 +404,19 @@ impl DOMJavaScriptBindings {
         self.ListenerTarget(0)
     }
     /// The Window's Event::timeStamp context bound by the Page.
-    pub(in crate::dom_bindings) fn EventTimeStampContext(&self) -> Option<Rc<dyn interaction::dispatch::core::dom::events::event::EventTimeStampContext>> {
+    pub(in crate::dom_bindings) fn EventTimeStampContext(&self) -> Option<Rc<dyn interaction::events::EventTimeStampContext>> {
         self.window_store.fetch.navigation.TimeStampContext()
     }
-    pub fn BindNavigationTimeStampContext(&self, context: Rc<dyn interaction::dispatch::core::dom::events::event::EventTimeStampContext>) {
+    pub fn BindNavigationTimeStampContext(&self, context: Rc<dyn interaction::events::EventTimeStampContext>) {
         self.window_store.fetch.navigation.BindTimeStampContext(context);
     }
     /// Assemble the native Window owner before exposing its Web IDL getter.
-    pub fn InstallNavigationApi(&mut self, api: Rc<interaction::default::core::navigation_api::navigation_api::NavigationApi>) {
+    pub fn InstallNavigationApi(&mut self, api: Rc<interaction::navigation::NavigationApi>) {
         let owner = &*self.window_store;
         owner.fetch.navigation.InstallNavigationApi(owner, api);
     }
     /// The Window's History wrapper is rooted for the context's lifetime.
-    pub fn InstallHistory(&mut self, history: Rc<interaction::default::core::frame::history::History>) {
+    pub fn InstallHistory(&mut self, history: Rc<interaction::navigation::History>) {
         self.window_store.InstallHistory(history);
     }
     pub fn RunNavigationInvocation(bindings: &Rc<RefCell<Self>>, runtime: &mut dyn JavaScriptHostRuntime, callback: &mut dyn FnMut(&dyn ScriptInvocation)) {
@@ -437,7 +437,7 @@ impl DOMJavaScriptBindings {
     }
     /// Lend Navigation's native listener invoker to the existing synchronous
     /// Interaction focus transaction. No runtime or DOM borrow crosses a call.
-    pub fn DispatchNavigationDOMListeners(bindings: &Rc<RefCell<Self>>, invocation: &interaction::event::EventListenerInvocation<'_>, script: &dyn ScriptInvocation) -> interaction::event::EventListenerResult {
+    pub fn DispatchNavigationDOMListeners(bindings: &Rc<RefCell<Self>>, invocation: &interaction::events::EventListenerInvocation<'_>, script: &dyn ScriptInvocation) -> interaction::events::EventListenerResult {
         let listeners = bindings.borrow().listeners.clone();
         invocation::DispatchDOMListeners(&listeners, invocation, script)
     }

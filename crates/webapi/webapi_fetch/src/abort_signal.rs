@@ -7,12 +7,9 @@
 use crate::idl::{AbortControllerImpl, AbortSignalImpl};
 use crate::script_value::{host, value};
 use crate::wrapper_store::FetchBindingsHost;
-use interaction::default::core::dom::{
-    abort_controller::AbortController,
-    abort_signal::{AbortSignal, AbortSignalInvocation},
-};
+use interaction::abort::{AbortController, AbortSignal, AbortSignalInvocation};
 #[allow(unused_imports)]
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
+use interaction::script::ScriptNativeObject;
 use javascript::javascript_runtime::{
     HostObjectRef, HostValue, JavaScriptException, JavaScriptExceptionKind,
 };

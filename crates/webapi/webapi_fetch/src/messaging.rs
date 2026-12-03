@@ -27,14 +27,12 @@
 use crate::idl::{self, MessageChannelImpl, MessageEventImpl, MessagePortImpl};
 use crate::script_value::{host, value};
 use crate::wrapper_store::FetchBindingsHost;
-use interaction::dispatch::bindings::script_invocation::{
+use interaction::script::{
     ScriptInvocation, ScriptNativeObject, SerializedScriptValue, Value,
 };
-use interaction::dispatch::core::dom::events::{
-    event::{EventClock, EventInit as NativeEventInit, EventRef},
-    event_target::EventTarget,
+use interaction::events::{
+    EventClock, EventInit as NativeEventInit, EventRef, EventTarget, MessageEvent,
 };
-use interaction::dispatch::core::events::message_event::MessageEvent;
 use javascript::javascript_runtime::{HostObjectRef, HostResult, HostValue};
 use std::{
     any::Any,

@@ -149,7 +149,7 @@ impl ClientLayerTreeHostImpl {
         priority: crate::cc::tiles::tile_priority::TreePriority,
         context: &mut ClientHostContext<'_>,
     ) {
-        self.base.global_tile_state_.set_tree_priority(priority);
+        self.base.global_tile_state_.tree_priority = priority;
         self.base
             .DidModifyTilePriorities(false, &mut context.Base());
     }
@@ -343,7 +343,6 @@ impl ClientLayerTreeHostImpl {
 use compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId;
 use compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageIdFlatSet;
 use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList;
-use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerStorage;
 use compositor_animation::paint_worklet::PaintWorkletInput;
 use compositor_animation::paint_worklet::PropertyValue;
 use std::{

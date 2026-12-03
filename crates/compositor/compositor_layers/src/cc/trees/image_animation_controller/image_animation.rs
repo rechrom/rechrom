@@ -37,10 +37,14 @@ impl ImageAnimationTask {
 /// An injected runner capability, never its thread/platform implementation.
 /// PostDelayedTask must enqueue the weak task, routing it back through
 /// ImageAnimationController::RunDelayedTask on this sequence.
+// Kept: embedder service (the compositor sequence task runner, injected by the
+// compositor facade).
 pub trait ImageAnimationTaskRunner {
     fn BelongsToCurrentThread(&self) -> bool;
     fn PostDelayedTask(&mut self, task: ImageAnimationTask, delay: TimeDelta);
 }
+// Kept: ImageAnimationController::Client upward call into LayerTreeHostImpl,
+// implemented in compositor_trees.
 pub trait ImageAnimationClient {
     fn MonotonicTimeNow(&self) -> TimeTicks;
     fn RequestBeginFrameForAnimatedImages(&mut self);

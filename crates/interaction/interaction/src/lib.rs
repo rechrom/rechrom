@@ -21,6 +21,20 @@ pub mod native_interaction;
 pub mod page_interaction;
 pub mod scrolling_unit;
 
+// WebAPI topics: the Blink core classes the bindings call, each listed by
+// item (AGENTS.md 1.4 `javascript / webapi`). WebAPI names only these.
+pub mod abort;
+pub mod clipboard;
+pub mod close_watcher;
+pub mod editor;
+pub mod events;
+pub mod fileapi;
+pub mod forms;
+pub mod navigation;
+pub mod performance;
+pub mod pointer;
+pub mod script;
+
 pub use engine::{
     DispatchHost, InteractionEngine, InteractionFrameId, InteractionMutation, NoScriptDispatchHost,
     TurnScope,
@@ -63,6 +77,7 @@ pub mod ownership {
         ReadNode,
     };
 }
+// I1-A: still used by the Page (WebAPI names the topic modules above).
 pub use interaction_default as default;
 pub use interaction_editing as editing;
 pub use interaction_event_dispatch as dispatch;

@@ -2,7 +2,7 @@
 //! core/events (Event, UIEvent, MouseEvent, InputEvent, ... wrappers over the
 //! translated Blink Events; EventTarget listener records and their
 //! JSBasedEventListener invocation). The Events and EventTargets themselves
-//! are Interaction's (`interaction::dispatch`, the translated
+//! are Interaction's (`interaction::events`, over the translated
 //! interaction_event_dispatch); this package binds script values to them.
 //!
 //! An area package (crates/webapi/README.md): it names `webapi_bindings`,

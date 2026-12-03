@@ -303,7 +303,7 @@
         pub pending_fully_painted: &'a bool,
         pub likely_draw: &'a mut bool,
         pub image_cache: &'a mut Option<
-            Box<ImageDecodeCacheHolder<crate::runtime::host_owners::ImageDecodeFactory>>,
+            Box<ImageDecodeCacheHolder>,
         >,
         pub compositor_visibility:
             &'a mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,
@@ -312,7 +312,7 @@
         pub execution: &'a mut crate::runtime::tile_execution::TileExecution,
         pub raster_provider: &'a mut Option<Box<crate::runtime::host_owners::RasterBufferProvider>>,
         pub raster_queries: &'a mut Option<Box<crate::runtime::host_owners::RasterQueryQueue>>,
-        pub services: &'a mut dyn HostImplServices,
+        pub services: &'a mut crate::runtime::host_services::CpuHostServices,
         // C++ carries direct PictureLayerTiling*/PictureLayerImpl* identities.
         // Resolve the Rust IDs once per native TileManager call so hot raster
         // queue iteration keeps the same O(1) owner lookup semantics instead
@@ -1311,7 +1311,6 @@
         environment: &dyn HostPictureReadEnvironment,
         host: &mut HostPictureNotificationParts<'_>,
     ) {
-        use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerStorage;
         let (layers, fields) = tree.SplitLayerTreeFields();
         layers.WithStorageAndTracking(|storage, tracking| {
             let Some(layer) = storage.LayerByIdMut(layer_id) else {
