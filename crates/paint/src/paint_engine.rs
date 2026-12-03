@@ -357,7 +357,8 @@ pub trait PaintLifecycleObserver {
 /// retains geometry and FragmentPaintData; Paint retains only opaque leases.
 pub struct LocalFrameViewPaintInput<'a> {
     pub owner: layout::paint::PaintFragmentCursor<'a>,
-    pub layout: &'a layout::paint::LayoutPaintOutput,
+    /// The child LayoutView's borrowed root fragment.
+    pub layout: &'a layout::paint::LayoutPaintOutput<'a>,
     pub is_cross_origin_to_parent: bool,
     pub blocking_wheel_targets: Arc<[u64]>,
     pub lifecycle: &'a dyn PaintLifecycleObserver,
@@ -1036,7 +1037,7 @@ impl PaintEngine {
     }
     fn PaintInternal(
         &mut self,
-        layout_output: &layout::paint::LayoutPaintOutput,
+        layout_output: &layout::paint::LayoutPaintOutput<'_>,
         editing: EditingPaintState,
         lifecycle: Option<&dyn PaintLifecycleObserver>,
         document: Option<canvas::CanvasDocumentIdentity>,
@@ -1175,7 +1176,9 @@ pub enum Until {
 /// Call-scoped borrowed input of `PaintEngine::Update`. Nothing is copied:
 /// Paint walks the resident fragments and the child frames' owners in place.
 pub struct PaintUpdateInput<'a, 'f> {
-    pub layout: &'a layout::paint::LayoutPaintOutput,
+    /// The root LayoutView's borrowed root fragment
+    /// (`LayoutEngine::GetLayoutResult`).
+    pub layout: &'a layout::paint::LayoutPaintOutput<'a>,
     /// ForAllNonThrottledLocalFrameViews: the same-Page child
     /// LocalFrameViews this walk publishes and whose lifecycle it advances.
     /// `None` keeps the views the engine already holds and advances none.
@@ -1305,7 +1308,7 @@ impl PaintEngine {
                         &mut result,
                     );
                 if painted {
-                    result.output = Some(self.CommitPaint());
+                    result.output = Some(self.CommitPaint(layout, frames));
                 }
             }
         }
@@ -1332,7 +1335,7 @@ impl PaintEngine {
     /// `None` when no walk ran.
     fn RunPrePaintLifecyclePhase(
         &mut self,
-        layout: &layout::paint::LayoutPaintOutput,
+        layout: &layout::paint::LayoutPaintOutput<'_>,
         frames: Option<&[LocalFrameViewPaintInput<'_>]>,
         lifecycle: Option<&dyn PaintLifecycleObserver>,
         execute_pending_updates: bool,
@@ -1378,7 +1381,7 @@ impl PaintEngine {
     #[allow(clippy::too_many_arguments)]
     fn RunPaintLifecyclePhase(
         &mut self,
-        layout: &layout::paint::LayoutPaintOutput,
+        layout: &layout::paint::LayoutPaintOutput<'_>,
         frames: Option<&[LocalFrameViewPaintInput<'_>]>,
         editing: EditingPaintState,
         lifecycle: Option<&dyn PaintLifecycleObserver>,
@@ -1464,7 +1467,7 @@ impl PaintEngine {
     /// (local_frame_view.cc:2884-2937).
     fn WalkPrePaintPhase(
         &mut self,
-        layout: &layout::paint::LayoutPaintOutput,
+        layout: &layout::paint::LayoutPaintOutput<'_>,
         lifecycle: Option<&dyn PaintLifecycleObserver>,
     ) -> PreparedPrePaint {
         if let Some(lifecycle) = lifecycle {
@@ -1497,7 +1500,7 @@ impl PaintEngine {
     /// complete PrePaint walk, leaving it prepared for Paint.
     fn ExecuteAllPendingUpdates(
         &mut self,
-        layout: &layout::paint::LayoutPaintOutput,
+        layout: &layout::paint::LayoutPaintOutput<'_>,
         lifecycle: Option<&dyn PaintLifecycleObserver>,
     ) -> (
         Option<PreparedPrePaint>,
@@ -1553,7 +1556,7 @@ impl PaintEngine {
     /// geometry retained. A rejection leaves the artifact unchanged.
     fn DirectlyUpdateScrollOffset(
         &mut self,
-        layout_output: &layout::paint::LayoutPaintOutput,
+        layout_output: &layout::paint::LayoutPaintOutput<'_>,
     ) -> Result<
         crate::scroll_paint_update::ScrollPropertyUpdate,
         crate::scroll_paint_update::ScrollPaintInvalidation,
@@ -1596,13 +1599,18 @@ impl PaintEngine {
         result
     }
 
-    /// End of the PaintController cycle: complete Paint-owned client
-    /// validation and publish an immutable output
-    /// (PaintController::~PaintController / CommitNewDisplayItems,
-    /// paint_controller.cc:127-143; local_frame_view.cc:3220-3241). Layout
-    /// consumes the opaque client receipt at its own boundary; Page never
-    /// receives mutable access to the artifact or the client set.
-    fn CommitPaint(&mut self) -> PaintOutput {
+    /// End of the PaintController cycle: complete client validation and
+    /// publish an immutable output (PaintController::~PaintController /
+    /// CommitNewDisplayItems, paint_controller.cc:127-143;
+    /// LocalFrameView::PaintTree, local_frame_view.cc:3220-3241). The clients
+    /// on the LayoutObjects of every painted LocalFrameView are validated
+    /// through the borrowed root fragments; Page never receives mutable
+    /// access to the artifact or the client set.
+    fn CommitPaint(
+        &mut self,
+        layout: &layout::paint::LayoutPaintOutput<'_>,
+        frames: Option<&[LocalFrameViewPaintInput<'_>]>,
+    ) -> PaintOutput {
         let mut trace = browser_tracing::span("paint_commit", "PaintCommit.Publish");
         self.recorded_since_commit = false;
         self.pending_updates_executed = false;
@@ -1648,17 +1656,21 @@ impl PaintEngine {
         // LayoutObject tree. PrePaint's committed-client directory, kept by
         // the walk for the occurrences it visits, resolves each id to its
         // live client in O(used clients); only the ids it cannot resolve
-        // (the caret clients, a payload without a live client) go to the
-        // Layout commit, which validates them on its source owners.
+        // (the caret clients, a payload without a live client) are validated
+        // on their source owners, in every painted frame's LayoutObject tree,
+        // which LocalFrameView::PaintTree then clears of repaint flags.
         let unresolved = self.pre_paint.ValidateLiveClientsForCommittedPaint(&clients);
         trace.set("unresolved_clients", unresolved.len() as f64);
         self.pre_paint.CommitClients(clients.iter().copied());
+        layout.CommitPaintClients(&unresolved);
+        for view in frames.unwrap_or_default() {
+            view.layout.CommitPaintClients(&unresolved);
+        }
         PaintOutput::new(
             self.persistent_data
                 .GetPaintArtifact()
                 .expect("committed Paint result")
                 .clone(),
-            layout::paint::PaintClientCommit::FromClientSet(unresolved),
         )
     }
 }

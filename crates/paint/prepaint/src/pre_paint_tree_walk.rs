@@ -90,7 +90,7 @@ pub struct EmbeddedLocalFrameView {
 impl EmbeddedLocalFrameView {
     pub fn new(
         owner: PaintFragmentCursor<'_>,
-        layout: &layout::paint::LayoutPaintOutput,
+        layout: &layout::paint::LayoutPaintOutput<'_>,
         cross_origin_to_parent: bool,
     ) -> Self {
         assert!(owner

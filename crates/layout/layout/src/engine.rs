@@ -131,6 +131,7 @@ impl LayoutEngine {
         self.engine.UpdatePrePaintInputs(update)
     }
 }
+
 /// Queries: synchronous geometry, scroll, selection, client-rect and hit-test
 /// entry points over the resident fragments.
 impl LayoutEngine {

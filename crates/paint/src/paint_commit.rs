@@ -121,37 +121,27 @@ impl DocumentImageContainerRecords for PaintRecording {
     }
 }
 
-/// One completed PaintEngine publication. The artifact is immutable behind
-/// `Arc`; the client receipt is opaque and can only be consumed through
-/// Layout's commit interface. Neither value contains a copied fragment tree.
+/// One completed PaintEngine publication: the committed artifact, shared
+/// with PaintController's persistent data behind `Arc`. The clients it names
+/// were validated by Paint's own commit; nothing is handed back to Layout.
 #[derive(Clone)]
 pub struct PaintOutput {
     artifact: Arc<PaintArtifact>,
-    layout_commit: layout::paint::PaintClientCommit,
 }
 
 impl PaintOutput {
-    pub fn new(
-        artifact: Arc<PaintArtifact>,
-        layout_commit: layout::paint::PaintClientCommit,
-    ) -> Self {
-        Self {
-            artifact,
-            layout_commit,
-        }
+    pub fn new(artifact: Arc<PaintArtifact>) -> Self {
+        Self { artifact }
     }
-}
 
-impl layout::paint::PaintCommitOutput for PaintOutput {
-    type Artifact = Arc<PaintArtifact>;
+    /// The committed artifact, for the embedder's post-commit inspection
+    /// (use counters, document-image records).
+    pub fn Artifact(&self) -> &Arc<PaintArtifact> {
+        &self.artifact
+    }
 
-    fn IntoLayoutCommit(
-        self,
-    ) -> (
-        Self::Artifact,
-        layout::paint::PaintClientCommit,
-    ) {
-        (self.artifact, self.layout_commit)
+    pub fn IntoArtifact(self) -> Arc<PaintArtifact> {
+        self.artifact
     }
 }
 
