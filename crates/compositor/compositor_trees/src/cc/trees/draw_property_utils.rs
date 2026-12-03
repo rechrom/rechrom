@@ -142,7 +142,7 @@ fn ClearRenderSurfaceCommonAncestorClip(
 }
 // Source: cc/trees/draw_property_utils.cc:406-418.
 fn TransformNodeForBackfaceVisibility<'a>(
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     tree: &'a TransformTree<GfxTransform>,
 ) -> &'a TransformNode<GfxTransform> {
     let mut node = tree.Node(layer.transform_tree_index());
@@ -157,7 +157,7 @@ fn TransformNodeForBackfaceVisibility<'a>(
 }
 // Source: cc/trees/draw_property_utils.cc:420-430.
 fn IsTargetSpaceTransformBackFaceVisible(
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     p: &DrawPropertyTrees,
 ) -> bool {
     let node = TransformNodeForBackfaceVisibility(layer, p.transform_tree());
@@ -171,7 +171,7 @@ fn IsTargetSpaceTransformBackFaceVisible(
 }
 // Source: cc/trees/draw_property_utils.cc:432-463.
 fn IsTransformToRootOf3DRenderingContextBackFaceVisible(
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     p: &DrawPropertyTrees,
 ) -> bool {
     let tree = p.transform_tree();
@@ -198,7 +198,7 @@ fn IsTransformToRootOf3DRenderingContextBackFaceVisible(
 // Source: cc/trees/draw_property_utils.cc:465-486.
 fn IsLayerBackFaceVisible(
     context: &DrawContext<'_>,
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     p: &DrawPropertyTrees,
     main_thread: bool,
 ) -> bool {
@@ -217,7 +217,7 @@ fn IsLayerBackFaceVisible(
 // Source: cc/trees/draw_property_utils.cc:489-533.
 fn LayerNeedsUpdate(
     context: &DrawContext<'_>,
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     layer_is_drawn: bool,
     p: &DrawPropertyTrees,
     main_thread: bool,
@@ -238,7 +238,7 @@ fn LayerNeedsUpdate(
 }
 // Source: cc/trees/draw_property_utils.cc:535-550.
 fn MainLayerShouldBeSkipped(
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     p: &DrawPropertyTrees,
 ) -> bool {
     let effect = p.effect_tree().Node(layer.effect_tree_index());
@@ -251,7 +251,7 @@ fn MainLayerShouldBeSkipped(
 }
 // Source: cc/trees/draw_property_utils.cc:552-560.
 fn LayerDrawableContentRect(
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     bounds: Rect,
     clip: Rect,
 ) -> Rect {
@@ -323,7 +323,7 @@ fn SetSurfaceDrawOpacity(p: &mut DrawPropertyTrees, surface_id: i32) {
 }
 // Source: cc/trees/draw_property_utils.cc:600-617.
 fn LayerDrawOpacity(
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     p: &DrawPropertyTrees,
 ) -> f32 {
     let Some(target_id) = layer.render_target(p) else {
@@ -349,7 +349,7 @@ fn LayerDrawOpacity(
 }
 // Source: cc/trees/draw_property_utils.cc:620-628.
 fn ScreenSpaceTransformInternal(
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     tree: &TransformTree<GfxTransform>,
 ) -> GfxTransform {
     ScreenSpaceTransformForLayer(
@@ -441,7 +441,7 @@ fn SetSurfaceDrawTransform(p: &mut DrawPropertyTrees, surface_id: i32) {
 // Source: cc/trees/draw_property_utils.cc:699-708.
 fn LayerClipRect(
     p: &DrawPropertyTrees,
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
 ) -> ConditionalClip {
     let effect = p.effect_tree().Node(layer.effect_tree_index());
     let target = if effect.HasRenderSurface() {
@@ -657,7 +657,7 @@ fn ComputeSurfaceDrawProperties(p: &mut DrawPropertyTrees, surface_id: i32) {
 }
 // Source: cc/trees/draw_property_utils.cc:1011-1031.
 fn SkipForInvertibility(
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     p: &DrawPropertyTrees,
 ) -> bool {
     let transform = p.transform_tree().Node(layer.transform_tree_index());
@@ -1412,7 +1412,7 @@ fn NodeMayContainBackdropBlurFilter(
 // Source: cc/trees/draw_property_utils.h:82-84; cc/trees/draw_property_utils.cc:1484-1518.
 pub fn LayerShouldBeSkippedForDrawPropertiesComputation(
     context: &DrawContext<'_>,
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     p: &DrawPropertyTrees,
 ) -> bool {
     let tree = p.effect_tree();
@@ -1437,7 +1437,7 @@ pub fn LayerShouldBeSkippedForDrawPropertiesComputation(
 // Source: cc/trees/draw_property_utils.cc:1520-1523.
 pub fn IsLayerBackFaceVisibleForTesting(
     context: &DrawContext<'_>,
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     p: &DrawPropertyTrees,
 ) -> bool {
     IsLayerBackFaceVisible(context, layer, p, false)
@@ -1566,7 +1566,7 @@ pub fn UpdatePropertyTreesAndRenderSurfaces(
 }
 // Source: cc/trees/draw_property_utils.h:61-63; cc/trees/draw_property_utils.cc:1623-1636.
 pub fn DrawTransform(
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     p: &DrawPropertyTrees,
 ) -> GfxTransform {
     DrawTransformForLayer(
@@ -1579,7 +1579,7 @@ pub fn DrawTransform(
 // Source: cc/trees/draw_property_utils.h:65-68; cc/trees/draw_property_utils.cc:1638-1646.
 // The C++ Layer and LayerImpl overloads share this generic live-layer entry.
 pub fn ScreenSpaceTransform(
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     tree: &TransformTree<GfxTransform>,
 ) -> GfxTransform {
     ScreenSpaceTransformInternal(layer, tree)

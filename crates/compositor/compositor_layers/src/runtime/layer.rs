@@ -262,7 +262,7 @@ use crate::adapter::{
 
 use crate::adapter::{
     damage_context::DamageLayer,
-    draw_property::{DrawLayer, DrawLayerMut, DrawTransform},
+    draw_property::{DrawTransform, LayerVisibleRectLayer, ViewTransitionContentDrawLayer},
     geometry::Size,
     layer_impl::LayerType,
     layer_tree_impl::PropertyTreesFor,
@@ -287,124 +287,117 @@ impl CompositorLayer {
         }
     }
 }
-impl DrawLayer for CompositorLayer {
-    fn transform_tree_index(&self) -> i32 {
-        self.impl_base().transform_tree_index()
-    }
-    fn effect_tree_index(&self) -> i32 {
-        self.impl_base().effect_tree_index()
-    }
-    fn clip_tree_index(&self) -> i32 {
-        self.impl_base().clip_tree_index()
-    }
-    fn offset_to_transform_parent(&self) -> Vector2dF {
+// The draw-property walk's reads of the resident LayerImpl draw properties
+// (cc/trees/draw_property_utils.cc reads LayerImpl directly).
+impl CompositorLayer {
+    pub fn offset_to_transform_parent(&self) -> Vector2dF {
         self.impl_base().offset_to_transform_parent()
     }
-    fn draws_content(&self) -> bool {
-        self.impl_base().draws_content()
-    }
-    fn should_check_backface_visibility(&self) -> bool {
-        self.impl_base().should_check_backface_visibility()
-    }
-    fn is_clipped(&self) -> bool {
+    pub fn is_clipped(&self) -> bool {
         self.impl_base().is_clipped()
     }
-    fn clip_rect(&self) -> Rect {
+    pub fn clip_rect(&self) -> Rect {
         self.impl_base().clip_rect()
     }
-    fn visible_layer_rect(&self) -> Rect {
-        self.impl_base().visible_layer_rect()
-    }
-    fn contributes_to_drawn_render_surface(&self) -> bool {
-        self.impl_base().contributes_to_drawn_render_surface()
-    }
-    fn ViewTransitionResourceId(&self) -> ViewTransitionElementResourceId {
+    pub fn ViewTransitionResourceId(&self) -> ViewTransitionElementResourceId {
         self.impl_base().ViewTransitionResourceId()
     }
-    fn DebugName(&self) -> String {
+    pub fn DebugName(&self) -> String {
         self.impl_base().DebugName()
     }
-    fn render_target_effect_tree_index(&self, trees: &PropertyTreesFor) -> i32 {
-        self.impl_base()
-            .render_target_effect_tree_index_for_property_trees(trees)
-    }
-    fn render_target(&self, trees: &PropertyTreesFor) -> Option<i32> {
+    pub fn render_target(&self, trees: &PropertyTreesFor) -> Option<i32> {
         let id = self
             .impl_base()
             .render_target_effect_tree_index_for_property_trees(trees);
         trees.effect_tree().GetRenderSurface(id).map(|_| id)
     }
-    fn bounds(&self, trees: &PropertyTreesFor) -> Size {
-        self.impl_base().bounds_for_property_trees(trees)
-    }
-    fn EnsureValidPropertyTreeIndices(&self, _trees: &PropertyTreesFor) {
+    pub fn EnsureValidPropertyTreeIndices(&self, _trees: &PropertyTreesFor) {
         self.impl_base().EnsureValidPropertyTreeIndices()
     }
-    fn target_space_transform(&self, _trees: &PropertyTreesFor) -> layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion> {
+    pub fn target_space_transform(&self, _trees: &PropertyTreesFor) -> layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion> {
         self.impl_base()
             .draw_properties()
             .target_space_transform
             .clone()
     }
-    fn IsViewTransitionContentLayer(&self) -> bool {
+    pub fn IsViewTransitionContentLayer(&self) -> bool {
         self.layer_type() == LayerType::kViewTransitionContent
     }
 }
-impl DrawLayerMut for CompositorLayer {
-    fn SetScreenSpaceTransform(&mut self, value: layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>) {
+// The draw-property walk's writes of the resident LayerImpl draw properties.
+impl CompositorLayer {
+    pub fn SetScreenSpaceTransform(&mut self, value: layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>) {
         self.impl_base_mut()
             .draw_properties_mut()
             .screen_space_transform = value;
     }
-    fn SetTargetSpaceTransform(&mut self, value: layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>) {
+    pub fn SetTargetSpaceTransform(&mut self, value: layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>) {
         self.impl_base_mut()
             .draw_properties_mut()
             .target_space_transform = value;
     }
-    fn SetScreenSpaceTransformIsAnimating(&mut self, value: bool) {
+    pub fn SetScreenSpaceTransformIsAnimating(&mut self, value: bool) {
         self.impl_base_mut()
             .draw_properties_mut()
             .screen_space_transform_is_animating = value;
     }
-    fn SetDrawOpacity(&mut self, value: f32) {
+    pub fn SetDrawOpacity(&mut self, value: f32) {
         self.impl_base_mut().draw_properties_mut().opacity = value;
     }
-    fn SetIsClipped(&mut self, value: bool) {
+    pub fn SetIsClipped(&mut self, value: bool) {
         self.impl_base_mut().draw_properties_mut().is_clipped = value;
     }
-    fn SetClipRect(&mut self, value: Rect) {
+    pub fn SetClipRect(&mut self, value: Rect) {
         self.impl_base_mut().draw_properties_mut().clip_rect = value;
     }
-    fn SetVisibleLayerRect(&mut self, value: Rect) {
+    pub fn SetVisibleLayerRect(&mut self, value: Rect) {
         self.impl_base_mut()
             .draw_properties_mut()
             .visible_layer_rect = value;
     }
-    fn SetVisibleDrawableContentRect(&mut self, value: Rect) {
+    pub fn SetVisibleDrawableContentRect(&mut self, value: Rect) {
         self.impl_base_mut()
             .draw_properties_mut()
             .visible_drawable_content_rect = value;
     }
-    fn SetMaskFilterInfo(&mut self, info: MaskFilterInfo, is_fast_rounded_corner: bool) {
+    pub fn SetMaskFilterInfo(&mut self, info: MaskFilterInfo, is_fast_rounded_corner: bool) {
         let draw = self.impl_base_mut().draw_properties_mut();
         draw.mask_filter_info = info;
         draw.is_fast_rounded_corner = is_fast_rounded_corner;
     }
-    fn ApplyMaskFilterInfoTransform(&mut self, transform: &layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>) {
+    pub fn ApplyMaskFilterInfoTransform(&mut self, transform: &layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>) {
         DrawTransform::ApplyMaskFilterInfo(
             transform,
             &mut self.impl_base_mut().draw_properties_mut().mask_filter_info,
         );
     }
-    fn set_contributes_to_drawn_render_surface(&mut self, value: bool) {
+    pub fn set_contributes_to_drawn_render_surface(&mut self, value: bool) {
         self.impl_base_mut()
             .set_contributes_to_drawn_render_surface(value)
     }
-    fn set_raster_even_if_not_drawn(&mut self, value: bool) {
+    pub fn set_raster_even_if_not_drawn(&mut self, value: bool) {
         self.impl_base_mut().set_raster_even_if_not_drawn(value)
     }
-    // No represented variant is the specialized ViewTransitionContent owner;
-    // the optional source subtype projection therefore remains None.
+    /// Native static_cast after the valid VT-resource check. No represented
+    /// variant is the specialized ViewTransitionContent owner, so the optional
+    /// source subtype projection remains None.
+    pub fn AsViewTransitionContentLayer(&mut self) -> Option<&mut dyn ViewTransitionContentDrawLayer> {
+        None
+    }
+}
+impl LayerVisibleRectLayer for CompositorLayer {
+    fn effect_tree_index(&self) -> i32 {
+        CompositorLayer::effect_tree_index(self)
+    }
+    fn clip_tree_index(&self) -> i32 {
+        CompositorLayer::clip_tree_index(self)
+    }
+    fn transform_tree_index(&self) -> i32 {
+        CompositorLayer::transform_tree_index(self)
+    }
+    fn offset_to_transform_parent(&self) -> Vector2dF {
+        CompositorLayer::offset_to_transform_parent(self)
+    }
 }
 impl DamageLayer<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>, i32> for CompositorLayer {
     type Trees = PropertyTreesFor;
