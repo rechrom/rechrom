@@ -260,13 +260,16 @@ fn log_op(op: CpuPaintOpRef<'_, SkRegion>, offset: usize) -> serde_json::Value {
 }
 /// PaintRecord recording output: replay appends real operations/immutable payload
 /// leases into the new record owner. It does not render pixels or copy a scene.
-pub struct CpuPictureRecorder {
+/// The SkPictureRecorder of cc::PictureLayer / SolidColorLayer recording
+/// (beginRecording / finishRecordingAsPicture), also serving as Blink's
+/// LoggingCanvas.
+pub struct SkPictureRecorder {
     buffer: CpuPaintOpBuffer<SkRegion>,
     bounds: Rect,
     clips: super::discardable_image_map::MapCanvas,
     log: Vec<serde_json::Value>,
 }
-impl CpuPictureRecorder {
+impl SkPictureRecorder {
     pub(crate) fn new(values: Arc<dyn CpuPaintValueServices<SkRegion>>) -> Self {
         Self {
             buffer: CpuPaintOpBuffer::new(values),
@@ -323,12 +326,12 @@ impl CpuPictureRecorder {
         }
     }
 }
-impl DisplayCanvas for CpuPictureRecorder {
+impl DisplayCanvas for SkPictureRecorder {
     fn LocalClipBounds(&self) -> Option<Rect> {
         self.clips.LocalClipBounds()
     }
 }
-impl CpuPaintCanvas<SkRegion> for CpuPictureRecorder {
+impl CpuPaintCanvas<SkRegion> for SkPictureRecorder {
     fn Playback(
         &mut self,
         b: &CpuPaintOpBuffer<SkRegion>,
@@ -339,13 +342,15 @@ impl CpuPaintCanvas<SkRegion> for CpuPictureRecorder {
         self.record(b, p, offsets)
     }
 }
-impl CpuLoggingCanvasValue for CpuPictureRecorder {
-    fn IntoLog(self: Box<Self>) -> serde_json::Value {
+// Source: third_party/blink/renderer/platform/graphics/logging_canvas.h
+// LoggingCanvas::Log, the recorded ops as a JSON array.
+impl SkPictureRecorder {
+    pub fn Log(self) -> serde_json::Value {
         serde_json::Value::Array(self.log)
     }
 }
 // The SkPictureRecorder calls of cc::PictureLayer / SolidColorLayer recording.
-impl CpuPictureRecorder {
+impl SkPictureRecorder {
     pub fn BeginRecording(&mut self, w: i32, h: i32) {
         assert!(self.buffer.Used() == 0, "source recorder begins once");
         self.bounds = Rect::new(0, 0, w, h);
@@ -465,8 +470,10 @@ impl SkiaPaintPlatform {
             )
         }
     }
-    pub fn CreateLoggingCanvas(&self) -> CpuLoggingCanvas {
-        CpuLoggingCanvas(Box::new(CpuPictureRecorder::new(self.values.clone())))
+    /// Blink's LoggingCanvas (platform/graphics/logging_canvas.h): the
+    /// picture recorder, whose op log is `Log`.
+    pub fn CreateLoggingCanvas(&self) -> SkPictureRecorder {
+        SkPictureRecorder::new(self.values.clone())
     }
     pub fn Diagnostic(&self, message: &str) {
         eprintln!("Paint: {message}");
@@ -516,8 +523,8 @@ impl SkiaPaintPlatform {
             || serde_json::json!({"layer":layer,"host":host}),
         )
     }
-    pub fn CreatePictureRecorder(&self) -> CpuPictureRecorder {
-        CpuPictureRecorder::new(self.values.clone())
+    pub fn CreatePictureRecorder(&self) -> SkPictureRecorder {
+        SkPictureRecorder::new(self.values.clone())
     }
 }
 pub struct SkiaRasterTrackingServices {

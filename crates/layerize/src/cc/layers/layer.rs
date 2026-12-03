@@ -20,7 +20,6 @@ use crate::commit::viz_metadata::RegionCaptureBounds;
 use crate::commit::viz_metadata::TrackedElementRects;
 use crate::commit::MainFamily;
 use crate::commit::paint::Picture;
-use crate::runtime::paint::MicroBenchmark;
 use crate::runtime::paint::Scrollbar;
 use crate::{
     commit::{geometry::{LinearGradient, Point3F, PointF, Rect, Size, Vector2dF}, input_types::ElementId, property_types::SubtreeCaptureId},
@@ -276,7 +275,9 @@ struct Inputs {
     contents_opaque: bool,
     contents_opaque_for_text: bool,
     is_drawable: bool,
-    double_sided: bool,
+    // layer.h:1090 `double_sided` has no reader or writer in layer.cc at
+    // this revision (EffectNode::double_sided carries the value); it is not
+    // translated.
     background_color: Color4f,
     touch_action_region: TouchActionRegion<SkRegion>,
     element_id: ElementId,
@@ -291,7 +292,6 @@ impl Default for Inputs {
             contents_opaque: false,
             contents_opaque_for_text: false,
             is_drawable: false,
-            double_sided: true,
             background_color: Color4f::default(),
             touch_action_region: Default::default(),
             element_id: Default::default(),
@@ -484,9 +484,6 @@ pub trait LayerObject: Send + Sync {
     }
     fn GetPicture(&self, _c: &mut LayerContext<'_>) -> Option<Arc<Picture>> {
         self.base().GetPicture()
-    }
-    fn RunMicroBenchmark(&self, benchmark: &mut MicroBenchmark, _c: &mut LayerContext<'_>) {
-        self.base().RunMicroBenchmark(benchmark);
     }
     /// The most-derived Layer class, for the two virtuals whose argument is
     /// the impl push target: Layer::CreateLayerImpl (cc/layers/layer.h:
@@ -2942,8 +2939,6 @@ impl Layer {
     pub fn GetElementTypeForAnimation(&self) -> ::compositor_animation::ElementListType {
         ::compositor_animation::ElementListType::ACTIVE
     }
-    // Source: cc/layers/layer.cc:1753.
-    pub fn RunMicroBenchmark(&self, _benchmark: &mut MicroBenchmark) {}
     // Source: cc/layers/layer.cc:1779-1788.
     pub fn SetFilterQuality(&self, quality: CpuFilterQuality, c: &mut LayerContext<'_>) {
         let old = self
@@ -3603,13 +3598,6 @@ impl LayerRef {
         c: &mut LayerContext<'_>,
     ) {
         self.0.CaptureContent(rect, content, c);
-    }
-    pub fn RunMicroBenchmark(
-        &self,
-        benchmark: &mut MicroBenchmark,
-        c: &mut LayerContext<'_>,
-    ) {
-        self.0.RunMicroBenchmark(benchmark, c);
     }
 }
 impl LayerRef {

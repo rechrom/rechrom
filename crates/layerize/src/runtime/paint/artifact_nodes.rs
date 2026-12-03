@@ -1,7 +1,6 @@
 //! PaintArtifactCompositor's reads of the live nodes and recorded items it
 //! borrows (paint_artifact_compositor.cc). Display items are Paint's own
 //! type, so their reads are free functions over the borrowed item.
-use crate::commit::skia_region::SkRegion;
 use super::*;
 use crate::commit::{paint::NodeId, skia_value_backend::PaintSkiaBackend};
 use crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache;
@@ -40,9 +39,9 @@ impl TransformNode {
     pub fn ClearChangedToRoot(&self, s: i32) {
         super::clear_transform_changed(self.as_arc(), s)
     }
-    pub fn DirectCompositingReasonsForDebugging(&self) -> CpuCompositingReasons {
+    pub fn DirectCompositingReasonsForDebugging(&self) -> CompositingReasons {
         read(|a| {
-            CpuCompositingReasons::from_source(&self.node().DirectCompositingReasonsForDebugging(a))
+            CompositingReasons::from_source(&self.node().DirectCompositingReasonsForDebugging(a))
         })
     }
     // Source: paint_artifact_compositor.cc:460-467 (node pointer and ToJSON).
@@ -89,9 +88,9 @@ impl EffectNode {
             self.node().DrawsContent(a)
         })
     }
-    pub fn DirectCompositingReasonsForDebugging(&self) -> CpuCompositingReasons {
+    pub fn DirectCompositingReasonsForDebugging(&self) -> CompositingReasons {
         read(|a| {
-            CpuCompositingReasons::from_source(&self.node().state(a).direct_compositing_reasons)
+            CompositingReasons::from_source(&self.node().state(a).direct_compositing_reasons)
         })
     }
     pub fn DebugPointer(&self) -> String {
@@ -163,24 +162,27 @@ pub fn DisplayItemScrollTranslation(item: &DisplayItem) -> Option<TransformNode>
         .as_ref()
         .map(|n| TransformNode::from_arc(n.clone()))
 }
+// Source: display_item.h GetType(), for the cases of the
+// PaintArtifactCompositor::GetCompositingReasons switch
+// (paint_artifact_compositor.cc:1641-1670), foreign layers included.
 pub fn DisplayItemGetType(item: &DisplayItem) -> ArtifactDisplayItemType {
     use paint_artifact::display_item_id::DisplayItemIdType as T;
     use ArtifactDisplayItemType as D;
     let t = item.id.r#type;
-    if t == T::kFixedAttachmentBackground {
-        return D::FixedAttachmentBackground;
+    match t {
+        T::kFixedAttachmentBackground => D::FixedAttachmentBackground,
+        T::kCaret => D::Caret,
+        T::kScrollbarHorizontal => D::ScrollbarHorizontal,
+        T::kScrollbarVertical => D::ScrollbarVertical,
+        T::kForeignLayerCanvas => D::ForeignLayerCanvas,
+        T::kForeignLayerDevToolsOverlay => D::ForeignLayerDevToolsOverlay,
+        T::kForeignLayerPlugin => D::ForeignLayerPlugin,
+        T::kForeignLayerVideo => D::ForeignLayerVideo,
+        T::kForeignLayerRemoteFrame => D::ForeignLayerRemoteFrame,
+        T::kForeignLayerLinkHighlight => D::ForeignLayerLinkHighlight,
+        T::kForeignLayerViewportScroll => D::ForeignLayerViewportScroll,
+        T::kForeignLayerViewportScrollbar => D::ForeignLayerViewportScrollbar,
+        T::kForeignLayerViewTransitionContent => D::ForeignLayerViewTransitionContent,
+        _ => D::Other,
     }
-    if t == T::kCaret {
-        return D::Caret;
-    }
-    if t == T::kScrollbarHorizontal {
-        return D::ScrollbarHorizontal;
-    }
-    if t == T::kScrollbarVertical {
-        return D::ScrollbarVertical;
-    }
-    D::Other
-}
-pub trait CpuCanvasSnapshot {
-    fn Snapshot(&self, child: NodeId) -> Option<CpuPaintRecord<SkRegion>>;
 }

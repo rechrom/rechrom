@@ -27,7 +27,7 @@ mod scrollbar;
 pub use artifact_nodes::*;
 pub use scrollbar::{Scrollbar, ScrollbarCanvas};
 mod reasons;
-pub use reasons::{CompositingReason, CpuCompositingReasons};
+pub use reasons::{CompositingReason, CompositingReasons};
 mod geometry_nodes;
 mod invalidation;
 pub use invalidation::*;
@@ -38,8 +38,6 @@ mod pending_values;
 pub use pending_values::*;
 mod property_state;
 pub use property_state::PendingUpcastResult;
-mod layer_services;
-pub use layer_services::*;
 mod subset;
 mod validation;
 pub use paint_artifact::paint_property_tree::PaintPropertyChangeType as PaintPropertyChange;
@@ -48,7 +46,7 @@ pub use validation::{PaintInputError, ValidateArtifact};
 // Skia CPU paint platform (moved from compositor/src/runtime/paint/services.rs).
 mod services;
 pub use services::{
-    CpuPictureRecorder, NewCpuMainPaintServices, PaintConfigurationError, SkiaPaintDiagnostics,
+    SkPictureRecorder, NewCpuMainPaintServices, PaintConfigurationError, SkiaPaintDiagnostics,
     SkiaPaintPlatform,
     SkiaPaintValueServices, SkiaRasterTrackingServices,
 };
@@ -372,22 +370,10 @@ impl PropertyTreeState {
     }
 }
 
-fn clear_scroll_changed(node: &paint_property_tree::ScrollPaintPropertyNode, sequence_number: i32) {
-    paint_artifact::property_cell::with_access(|a| node.ClearChangedToRoot(a, sequence_number));
-}
-
 fn clear_transform_changed(
     node: &paint_property_tree::TransformPaintPropertyNode,
     sequence_number: i32,
 ) {
-    paint_artifact::property_cell::with_access(|a| node.ClearChangedToRoot(a, sequence_number));
-}
-
-fn clear_clip_changed(node: &paint_property_tree::ClipPaintPropertyNode, sequence_number: i32) {
-    paint_artifact::property_cell::with_access(|a| node.ClearChangedToRoot(a, sequence_number));
-}
-
-fn clear_effect_changed(node: &paint_property_tree::EffectPaintPropertyNode, sequence_number: i32) {
     paint_artifact::property_cell::with_access(|a| node.ClearChangedToRoot(a, sequence_number));
 }
 

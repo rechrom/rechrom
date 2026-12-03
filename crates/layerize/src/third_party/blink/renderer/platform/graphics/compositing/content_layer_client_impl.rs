@@ -23,7 +23,7 @@ use crate::{
     commit::{skia_region::SkRegion, MainFamily},
     runtime::{
         paint::{
-            ContentDisplayItemList, CpuCanvasChildPaintRecord, CpuLoggingCanvas, CpuPaintOp,
+            ContentDisplayItemList, CanvasChildPaintRecord, CpuPaintOp,
             PaintArtifact, PaintChunkSubset, PropertyTreeState,
         },
         paint_services::CpuMainPaintServices,
@@ -60,7 +60,8 @@ fn reference_box_offset(state: &CanvasChildPaintState) -> Vector2dF {
 pub struct ContentLayerClientImpl {
     // Source unique/scoped owners in reverse member destruction order.
     paint_chunk_debug_data_: Option<Vec<serde_json::Value>>,
-    debug_name_: String,
+    // content_layer_client_impl.h:76 declares `String debug_name_`, which
+    // no code at this revision writes or reads; it is not translated.
     has_empty_invalidations_: bool,
     canvas_child_paint_state_: Option<CanvasChildPaintState>,
     raster_invalidator_: RasterInvalidator,
@@ -121,7 +122,6 @@ impl ContentLayerClientImpl {
                 raster_invalidator_: invalidator,
                 canvas_child_paint_state_: None,
                 has_empty_invalidations_: false,
-                debug_name_: String::new(),
                 paint_chunk_debug_data_: None,
                 identity_: client,
                 destroyed_: false,
@@ -179,7 +179,7 @@ impl ContentLayerClientImpl {
         }
         #[cfg(debug_assertions)]
         if flags.includes_paint_records() {
-            let mut canvas: CpuLoggingCanvas = services.Platform().CreateLoggingCanvas();
+            let mut canvas = services.Platform().CreateLoggingCanvas();
             let mut offsets = crate::commit::ScrollOffsetMap::new();
             let list = self
                 .cc_display_item_list_
@@ -198,7 +198,7 @@ impl ContentLayerClientImpl {
                 );
             }
             list.Raster(&mut canvas, Some(&offsets));
-            json["paintRecord"] = canvas.0.IntoLog();
+            json["paintRecord"] = canvas.Log();
         }
         #[cfg(not(debug_assertions))]
         let _ = (layer, c);
@@ -423,7 +423,7 @@ impl ContentLayerClientImpl {
         &self,
         c: &LayerContext<'_>,
         services: &PaintServices,
-    ) -> Option<CpuCanvasChildPaintRecord> {
+    ) -> Option<CanvasChildPaintRecord> {
         let view = self.GetCanvasChildPaintRecordReadLease(c)?;
         let offset = view.offset;
         let list = view.list.as_ref();
@@ -435,7 +435,7 @@ impl ContentLayerClientImpl {
             result.AppendBuffer(list.paint_op_buffer());
             result.ReleaseAsRecord()
         };
-        Some(CpuCanvasChildPaintRecord {
+        Some(CanvasChildPaintRecord {
             state: view.state,
             record,
         })
@@ -605,7 +605,7 @@ impl ContentLayerClientRef {
         &self,
         c: &LayerContext<'_>,
         services: &PaintServices,
-    ) -> Option<CpuCanvasChildPaintRecord> {
+    ) -> Option<CanvasChildPaintRecord> {
         self.0
             .read()
             .unwrap()

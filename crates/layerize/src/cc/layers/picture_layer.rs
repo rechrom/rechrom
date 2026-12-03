@@ -21,7 +21,7 @@ use crate::{
         transform::Transform,
         MainFamily,
     },
-    runtime::paint::{MicroBenchmark, ObjectTracker},
+    runtime::paint::ObjectTracker,
     cc::{
         base::{
             math_util::MathUtil,
@@ -416,11 +416,6 @@ impl LayerObject for PictureLayer {
     //         cc/layers/picture_layer.cc:179-181.
     fn HasDrawableContent(&self, c: &LayerContext<'_>) -> bool {
         self.client_.read().unwrap().is_some() && self.base_.HasDrawableContent(c)
-    }
-    // Source: cc/layers/picture_layer.h:44;
-    //         cc/layers/picture_layer.cc:192-194.
-    fn RunMicroBenchmark(&self, benchmark: &mut MicroBenchmark, _c: &mut LayerContext<'_>) {
-        benchmark.0.RunOnPictureLayer(self);
     }
     // Source: cc/layers/picture_layer.h:45-46;
     //         cc/layers/picture_layer.cc:196-236.
