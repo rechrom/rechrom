@@ -1,32 +1,35 @@
 //! editor_command.cc:260-281,325-342,382-396. Geometry is borrowed from the
 //! existing native position owner; no alternate selection or text model.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
 use crate::core::editing::{
-    editing_boundaries::EditableBoundaryContext,
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
+use crate::core::editing::{
     position::{Position, PositionWithAffinity},
-    selection_adjuster::GranularityContext,
-    selection_modifier::SelectionModifierContext,
     text_granularity::TextGranularity,
     visible_navigation,
     visible_position::VisiblePosition,
     visible_selection::{self, VisibleSelection},
     visible_units::EditingBoundaryCrossingRule as Rule,
-    visible_units_commands::{self, CommandPositionContext},
+    visible_units_commands,
 };
 use std::cmp::Ordering;
-pub fn ExpandSelectionToGranularity<C: GranularityContext + EditableBoundaryContext>(
-    ctx: &C,
-    selection: &VisibleSelection<C::Node>,
+pub fn ExpandSelectionToGranularity(
+    ctx: &EditingPositionContext<'_>,
+    selection: &VisibleSelection<u64>,
     granularity: TextGranularity,
-) -> Option<(Position<C::Node>, Position<C::Node>)> {
+) -> Option<(Position<u64>, Position<u64>)> {
     let expanded = visible_selection::ExpandWithGranularity(ctx, selection, granularity);
     let range = visible_selection::NormalizeSelectionRange(ctx, &expanded.anchor, &expanded.focus)?;
     (range.0 != range.1).then_some(range)
 }
-pub fn UnionEphemeralRanges<C: EditableBoundaryContext>(
-    ctx: &C,
-    a: (Position<C::Node>, Position<C::Node>),
-    b: (Position<C::Node>, Position<C::Node>),
-) -> Option<(Position<C::Node>, Position<C::Node>)> {
+pub fn UnionEphemeralRanges(
+    ctx: &EditingPositionContext<'_>,
+    a: (Position<u64>, Position<u64>),
+    b: (Position<u64>, Position<u64>),
+) -> Option<(Position<u64>, Position<u64>)> {
     // Retain the source endpoint comparisons, including its <= end choice.
     let start = if ctx.ComparePositions(&a.0, &b.0)? != Ordering::Greater {
         a.0
@@ -40,10 +43,10 @@ pub fn UnionEphemeralRanges<C: EditableBoundaryContext>(
     };
     Some((start, end))
 }
-pub fn ComputeRangeForTranspose<C: SelectionModifierContext + CommandPositionContext>(
-    ctx: &C,
-    selection: &VisibleSelection<C::Node>,
-) -> Option<(Position<C::Node>, Position<C::Node>)> {
+pub fn ComputeRangeForTranspose(
+    ctx: &EditingPositionContext<'_>,
+    selection: &VisibleSelection<u64>,
+) -> Option<(Position<u64>, Position<u64>)> {
     if selection.anchor.IsNull() || selection.anchor != selection.focus {
         return None;
     }

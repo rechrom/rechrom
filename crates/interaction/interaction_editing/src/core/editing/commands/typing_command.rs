@@ -1,6 +1,12 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Chromium: typing_command.cc:153-174,199-246,329-350,402-537,662-834,
 // 1266-1279; typing_command.h:50-60,152-154.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::{
     composite_edit_command::CompositeEditCommand, edit_command::PasswordEchoBehavior,
     undo_step::UndoStep,
@@ -534,24 +540,21 @@ use super::{
     paragraph_editing_context::EditResult,
     replace_selection_command::ReplacementFacts,
 };
-use crate::core::editing::visible_position::DownstreamVisiblePositionContext;
+
 use crate::core::editing::{
-    editing_boundaries::EditableBoundaryContext,
     frame_selection::SelectionValue,
     position::{Position, PositionDOM, PositionTree, PositionWithAffinity, TextAffinity},
     selection_modifier::{
-        NoXPosForVerticalArrowNavigation, SelectionModifier, SelectionModifierContext,
-        SelectionModifyAlteration,
+        NoXPosForVerticalArrowNavigation, SelectionModifier, SelectionModifyAlteration,
     },
     text_granularity::TextGranularity as G,
     visible_navigation,
-    visible_position::{VisiblePosition, VisiblePositionContext},
+    visible_position::VisiblePosition,
     visible_selection::VisibleSelection,
     visible_units::EditingBoundaryCrossingRule as Rule,
-    visible_units_commands::{self, CommandPositionContext},
+    visible_units_commands,
 };
 use interaction_event_dispatch::core::events::input_event::InputType as I;
-type GeoNode<C, S> = <<C as TypingDeletionGeometryContext<S>>::Geometry as PositionTree>::Node;
 
 // TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
 // editing_position_context/). The VisibleUnits / VisiblePosition /
@@ -562,28 +565,27 @@ type GeoNode<C, S> = <<C as TypingDeletionGeometryContext<S>>::Geometry as Posit
 /// Read-only source geometry, borrowed only during one synchronous query.
 /// Effects and DOM mutation never execute while this geometry is borrowed.
 pub trait TypingDeletionGeometryContext<S: TypingSelection + SelectionValue> {
-    type Geometry: SelectionModifierContext;
-    fn Geometry(&self) -> &Self::Geometry;
-    fn DOMGeometry(&self) -> &Self::Geometry;
-    fn RawDOMSelection(&self, selection: &S) -> VisibleSelection<GeoNode<Self, S>>;
-    fn ConvertRawDOMSelectionToFlat(&self, selection: &S) -> VisibleSelection<GeoNode<Self, S>>;
-    fn ComputeVisibleDOMSelection(&self, selection: &S) -> VisibleSelection<GeoNode<Self, S>>;
-    fn BuildDOMSelection(&self, selection: &VisibleSelection<GeoNode<Self, S>>) -> S;
-    fn EnclosingTableCell(&self, position: &Position<GeoNode<Self, S>>)
-        -> Option<GeoNode<Self, S>>;
+    fn Geometry(&self) -> &EditingPositionContext<'_>;
+    fn DOMGeometry(&self) -> &EditingPositionContext<'_>;
+    fn RawDOMSelection(&self, selection: &S) -> VisibleSelection<u64>;
+    fn ConvertRawDOMSelectionToFlat(&self, selection: &S) -> VisibleSelection<u64>;
+    fn ComputeVisibleDOMSelection(&self, selection: &S) -> VisibleSelection<u64>;
+    fn BuildDOMSelection(&self, selection: &VisibleSelection<u64>) -> S;
+    fn EnclosingTableCell(&self, position: &Position<u64>)
+        -> Option<u64>;
     fn TableElementJustBefore(
         &self,
-        position: &VisiblePosition<GeoNode<Self, S>>,
-    ) -> Option<GeoNode<Self, S>>;
+        position: &VisiblePosition<u64>,
+    ) -> Option<u64>;
     fn TableElementJustAfter(
         &self,
-        position: &VisiblePosition<GeoNode<Self, S>>,
-    ) -> Option<GeoNode<Self, S>>;
-    fn CaretMinOffset(&self, node: &GeoNode<Self, S>) -> usize;
+        position: &VisiblePosition<u64>,
+    ) -> Option<u64>;
+    fn CaretMinOffset(&self, node: &u64) -> usize;
     fn AfterBlockIfBeforeAnonymousPlaceholder(
         &self,
-        position: &Position<GeoNode<Self, S>>,
-    ) -> Option<Position<GeoNode<Self, S>>>;
+        position: &Position<u64>,
+    ) -> Option<Position<u64>>;
 }
 
 /// The original SelectionModifier and native node/position values survive
@@ -675,27 +677,27 @@ pub trait TypingDeletionContext<S: TypingSelection + SelectionValue> {
         expand_special: bool,
     ) -> EditResult<S>;
 }
-fn start<C: VisiblePositionContext + EditableBoundaryContext>(
-    ctx: &C,
-    s: &VisibleSelection<C::Node>,
-) -> Position<C::Node> {
+fn start(
+    ctx: &EditingPositionContext<'_>,
+    s: &VisibleSelection<u64>,
+) -> Position<u64> {
     if ctx.ComparePositions(&s.anchor, &s.focus) == Some(std::cmp::Ordering::Greater) {
         s.focus.clone()
     } else {
         s.anchor.clone()
     }
 }
-fn end<C: VisiblePositionContext + EditableBoundaryContext>(
-    ctx: &C,
-    s: &VisibleSelection<C::Node>,
-) -> Position<C::Node> {
+fn end(
+    ctx: &EditingPositionContext<'_>,
+    s: &VisibleSelection<u64>,
+) -> Position<u64> {
     if ctx.ComparePositions(&s.anchor, &s.focus) == Some(std::cmp::Ordering::Greater) {
         s.anchor.clone()
     } else {
         s.focus.clone()
     }
 }
-fn visible<C: VisiblePositionContext>(ctx: &C, p: Position<C::Node>) -> VisiblePosition<C::Node> {
+fn visible(ctx: &EditingPositionContext<'_>, p: Position<u64>) -> VisiblePosition<u64> {
     VisiblePosition::Create(
         ctx,
         PositionWithAffinity {
@@ -704,10 +706,10 @@ fn visible<C: VisiblePositionContext>(ctx: &C, p: Position<C::Node>) -> VisibleP
         },
     )
 }
-fn visible_start<C: VisiblePositionContext + EditableBoundaryContext>(
-    ctx: &C,
-    s: &VisibleSelection<C::Node>,
-) -> VisiblePosition<C::Node> {
+fn visible_start(
+    ctx: &EditingPositionContext<'_>,
+    s: &VisibleSelection<u64>,
+) -> VisiblePosition<u64> {
     VisiblePosition::Create(
         ctx,
         PositionWithAffinity {
@@ -720,10 +722,10 @@ fn visible_start<C: VisiblePositionContext + EditableBoundaryContext>(
         },
     )
 }
-fn selection_visible_end<C: VisiblePositionContext + EditableBoundaryContext>(
-    ctx: &C,
-    s: &VisibleSelection<C::Node>,
-) -> VisiblePosition<C::Node> {
+fn selection_visible_end(
+    ctx: &EditingPositionContext<'_>,
+    s: &VisibleSelection<u64>,
+) -> VisiblePosition<u64> {
     VisiblePosition::Create(
         ctx,
         PositionWithAffinity {
@@ -1045,9 +1047,7 @@ pub fn ModifierForDeletion<
     granularity: G,
     kill_ring: bool,
     forward: bool,
-) -> SelectionModifier<GeoNode<C, S>>
-where
-    C::Geometry: BackwardDeletionContext + CommandPositionContext,
+) -> SelectionModifier<u64>
 {
     let mut modifier = SelectionModifier::new(
         ctx.ConvertRawDOMSelectionToFlat(ending),
@@ -1081,9 +1081,7 @@ pub fn BeginBackwardDeletionGeometry<
     directional: bool,
     granularity: G,
     kill_ring: bool,
-) -> BackwardDeletionGeometry<GeoNode<C, S>>
-where
-    C::Geometry: BackwardDeletionContext + CommandPositionContext,
+) -> BackwardDeletionGeometry<u64>
 {
     let modifier = ModifierForDeletion(
         ctx,
@@ -1116,10 +1114,8 @@ pub fn BackwardDeletionNeedsEmptyRoot<
     C: TypingDeletionGeometryContext<S>,
 >(
     ctx: &C,
-    geometry: &BackwardDeletionGeometry<GeoNode<C, S>>,
+    geometry: &BackwardDeletionGeometry<u64>,
 ) -> bool
-where
-    C::Geometry: BackwardDeletionContext + CommandPositionContext,
 {
     let geometry = geometry.0.borrow();
     let geometry = geometry.as_ref().expect("live source deletion geometry");
@@ -1136,13 +1132,11 @@ pub fn FinishBackwardDeletionGeometry<
     C: TypingDeletionGeometryContext<S>,
 >(
     ctx: &C,
-    geometry: BackwardDeletionGeometry<GeoNode<C, S>>,
+    geometry: BackwardDeletionGeometry<u64>,
     ending_selection: &S,
     starting_selection: &S,
     granularity: G,
 ) -> DeletionGeometryAction<S>
-where
-    C::Geometry: BackwardDeletionContext + CommandPositionContext,
 {
     let BackwardDeletionGeometryState {
         mut modifier,
@@ -1231,8 +1225,6 @@ pub fn ForwardDeletionGeometry<
     granularity: G,
     kill_ring: bool,
 ) -> DeletionGeometryAction<S>
-where
-    C::Geometry: BackwardDeletionContext + CommandPositionContext,
 {
     let raw = ctx.RawDOMSelection(ending_selection);
     let mut modifier = ModifierForDeletion(
@@ -1244,7 +1236,7 @@ where
         true,
     );
     let ending = ctx.ComputeVisibleDOMSelection(ending_selection);
-    let mut downstream_end = DownstreamVisiblePositionContext::MostForwardCaretPosition(
+    let mut downstream_end = EditingPositionContext::MostForwardCaretPosition(
         ctx.DOMGeometry(),
         &end(ctx.DOMGeometry(), &raw),
     );
@@ -1270,7 +1262,7 @@ where
             &visible_end.ToPositionWithAffinity(),
             Rule::CannotCross,
         );
-        downstream_end = DownstreamVisiblePositionContext::MostForwardCaretPosition(
+        downstream_end = EditingPositionContext::MostForwardCaretPosition(
             ctx.DOMGeometry(),
             next.DeepEquivalent(),
         );
@@ -1307,7 +1299,7 @@ where
     let to_delete = ctx.BuildDOMSelection(&selection);
     let starting = ctx.RawDOMSelection(starting_selection);
     if !range(&starting)
-        || DownstreamVisiblePositionContext::MostBackwardCaretPosition(
+        || EditingPositionContext::MostBackwardCaretPosition(
             ctx.DOMGeometry(),
             &selection.anchor,
         ) != start(ctx.DOMGeometry(), &starting)
