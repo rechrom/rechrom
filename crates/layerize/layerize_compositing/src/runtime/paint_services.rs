@@ -112,7 +112,8 @@ impl MainPaintServices {
     /// Source: PaintArtifactCompositor::DirectlyUpdateTransform and
     /// DirectlyUpdateCompositedOpacityValue (paint_artifact_compositor.cc:
     /// 1458-1469,1479-1495), called per node as in
-    /// paint_property_tree_builder.cc (FragmentPaintPropertyTreeBuilder::
+    /// paint_property_tree_builder.cc:1672-1714,2143-2363
+    /// (FragmentPaintPropertyTreeBuilder::
     /// UpdateTransform / UpdateEffect; CompositorSimpleValuesUpdated,
     /// paint_property_node.h:82-85). Page has already run Blink's deferred
     /// property builder and admitted only simple animated values. Returns

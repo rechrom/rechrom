@@ -36,7 +36,7 @@ use std::sync::{Arc, RwLock, Weak};
 
 type DisplayItemList = ContentDisplayItemList<SkRegion>;
 type PaintServices = MainPaintServices;
-/// CanvasChildPaintState (canvas_child_paint_state.h), shared with the
+/// CanvasChildPaintState (canvas_child_paint_state.h:22-39), shared with the
 /// effect node that carries it.
 pub type CanvasChildPaintState = Arc<PaintCanvasChildState>;
 
@@ -48,7 +48,7 @@ pub struct CanvasChildPaintRecordReadLease {
     pub offset: Vector2dF,
 }
 
-// CanvasChildPaintState::reference_box_offset (canvas_child_paint_state.h).
+// CanvasChildPaintState::reference_box_offset (canvas_child_paint_state.h:29).
 fn reference_box_offset(state: &CanvasChildPaintState) -> Vector2dF {
     Vector2dF::new(
         state.paint_state.reference_box_offset.x as f32,

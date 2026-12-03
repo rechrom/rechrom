@@ -33,7 +33,7 @@ use std::sync::Arc;
 /// The GeometryMapper context the invalidator maps chunks through.
 type Mapper = GeometryMapperContext;
 
-/// Comparison-only DisplayItemClient identity (display_item_client.h).
+/// Comparison-only DisplayItemClient identity (display_item_client.h:33-35).
 pub type DisplayItemClientId = usize;
 
 // Source: raster_invalidator.h:140 (enum ClientIsOldOrNew).

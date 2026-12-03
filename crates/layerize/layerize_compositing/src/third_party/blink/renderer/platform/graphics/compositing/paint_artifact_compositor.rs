@@ -51,7 +51,7 @@ type PaintOpBuffer = rp::CpuPaintOpBuffer<SkRegion>;
 type PaintFlags = rp::CpuPaintFlags<SkRegion>;
 type ClipPath = rp::CpuClipPath<SkRegion>;
 pub type CanvasChildPaintRecord = rp::CanvasChildPaintRecord;
-// Source: paint_artifact_compositor.h GetCanvasSnapshotCallback, a
+// Source: paint_artifact_compositor.h:224-225 GetCanvasSnapshotCallback, a
 // base::RepeatingCallback<std::optional<cc::PaintRecord>(uint32_t)>.
 pub type CanvasSnapshotCallback = Arc<dyn Fn(DomNodeId) -> Option<PaintRecord>>;
 pub type CompositingReasons = rp::CompositingReasons;
@@ -66,7 +66,7 @@ pub use super::property_tree_manager::{
 pub use crate::runtime::paint::PaintTraceScope;
 use crate::runtime::paint::CompositingReason;
 
-// PaintChunk's invalid DOMNodeId (dom_node_id.h kInvalidDOMNodeId).
+// PaintChunk's invalid DOMNodeId (dom_node_id.h:15 kInvalidDOMNodeId).
 pub fn InvalidDomNodeId() -> DomNodeId {
     crate::commit::paint::NodeId(0)
 }

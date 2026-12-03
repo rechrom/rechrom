@@ -115,7 +115,7 @@ pub fn create_translation(
     Arc::new(node)
 }
 
-/// paint_property_test_helpers.h CreateClip (FloatRoundedRect with uniform
+/// paint_property_test_helpers.h:205-220 CreateClip (FloatRoundedRect with uniform
 /// corner radius `radius`; zero is a rectangular clip).
 pub fn create_clip(
     parent: &Arc<ClipPaintPropertyNode>,

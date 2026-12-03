@@ -26,7 +26,7 @@ pub struct CanvasChildPaintRecord {
     pub state: Arc<paint_property_tree::PaintCanvasChildState>,
     pub record: CpuPaintRecord<SkRegion>,
 }
-/// PaintChunk::background_color (paint_chunk.h BackgroundColor).
+/// PaintChunk::background_color (paint_chunk.h:159-160).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PendingChunkBackgroundColor {
     pub color: Color4f,
@@ -129,7 +129,7 @@ pub fn ChunkIdToString(chunk: &PaintChunk) -> String {
     format!("{:?}", chunk.id)
 }
 
-// Source: paint_artifact.h (PaintChunks(), ClientDebugName, ClientOwnerNodeId,
+// Source: paint_artifact.h:45-69 (PaintChunks(), ClientDebugName, ClientOwnerNodeId,
 // DisplayItemsInChunk).
 pub fn ArtifactPaintChunk<'a>(
     artifact: &'a PaintArtifact,
@@ -155,7 +155,7 @@ pub fn DisplayItemsForChunk<'a>(
     &artifact.display_items.get(access)[chunk.begin_index as usize..chunk.end_index as usize]
 }
 
-// Source: foreign_layer_display_item.h and scrollbar_display_item.h members
+// Source: foreign_layer_display_item.h:25-55 and scrollbar_display_item.h:32-107 members
 // PendingLayer reads (pending_layer.cc:627-739).
 pub fn ForeignLayerVisualRect(item: &DisplayItem) -> RectF {
     rect(item.visual_rect)
@@ -185,7 +185,7 @@ pub fn ForeignVideoPresentationStyle(item: &DisplayItem) -> Option<(FilterQualit
 pub fn DisplayItemIsScrollbar(item: &DisplayItem) -> bool {
     matches!(item.kind, RecordedDisplayItemKind::Scrollbar) && item.scrollbar.is_some()
 }
-// Source: scrollbar_display_item.cc CreateOrReuseLayer.
+// Source: scrollbar_display_item.cc:77-108 CreateOrReuseLayer.
 pub fn CreateOrReuseScrollbarLayer(
     item: &DisplayItem,
     old: Option<crate::cc::layers::layer::LayerRef>,

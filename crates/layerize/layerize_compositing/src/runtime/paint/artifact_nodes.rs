@@ -140,14 +140,14 @@ pub enum ArtifactDisplayItemType {
     Other,
 }
 
-// Source: display_item.h IsForeignLayer().
+// Source: display_item.h:229-233,249 IsForeignLayer().
 pub fn DisplayItemIsForeignLayer(item: &DisplayItem) -> bool {
     let t = item.id.r#type.0;
     (paint_artifact::display_item_id::DisplayItemIdType::kForeignLayerFirst.0
         ..=paint_artifact::display_item_id::DisplayItemIdType::kForeignLayerLast.0)
         .contains(&t)
 }
-// Source: foreign_layer_display_item.h GetLayer(); the resident cc layer.
+// Source: foreign_layer_display_item.h:34-37 GetLayer(); the resident cc layer.
 pub fn DisplayItemForeignLayerBorrow(item: &DisplayItem) -> crate::cc::layers::layer::LayerBorrow {
     item.GetForeignLayer()
         .AsAny()
@@ -156,13 +156,13 @@ pub fn DisplayItemForeignLayerBorrow(item: &DisplayItem) -> crate::cc::layers::l
         .Layer()
         .borrow()
 }
-// Source: scrollbar_display_item.h ScrollTranslation().
+// Source: scrollbar_display_item.h:45-48 ScrollTranslation().
 pub fn DisplayItemScrollTranslation(item: &DisplayItem) -> Option<TransformNode> {
     item.scroll_translation
         .as_ref()
         .map(|n| TransformNode::from_arc(n.clone()))
 }
-// Source: display_item.h GetType(), for the cases of the
+// Source: display_item.h:221 GetType(), for the cases of the
 // PaintArtifactCompositor::GetCompositingReasons switch
 // (paint_artifact_compositor.cc:1641-1670), foreign layers included.
 pub fn DisplayItemGetType(item: &DisplayItem) -> ArtifactDisplayItemType {

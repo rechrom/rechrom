@@ -76,7 +76,7 @@ fn rect_f(p: PaintRect) -> RectF {
     RectF::new(p.x as f32, p.y as f32, p.width as f32, p.height as f32)
 }
 
-// PaintChunk accessors (paint_chunk.h).
+// PaintChunk accessors (paint_chunk.h:39-206).
 fn drawable_bounds(chunk: &PaintChunk) -> Rect {
     rect(chunk.drawable_bounds)
 }
@@ -133,7 +133,7 @@ pub fn raster_effect_outset(chunk: &PaintChunk) -> RasterEffectOutset {
         ::paint::artifact::RasterEffectOutset::kWholePixel => RasterEffectOutset::kWholePixel,
     }
 }
-// PaintChunkIterator::DisplayItems (paint_chunk_subset.h): the chunk's
+// PaintChunkIterator::DisplayItems (paint_chunk_subset.h:80-85): the chunk's
 // source index range of the artifact's resident items, never copied.
 fn DisplayItemsForChunk<'a>(
     artifact: &'a PaintArtifact,
@@ -143,8 +143,8 @@ fn DisplayItemsForChunk<'a>(
     &artifact.display_items.get(access)[chunk.begin_index as usize..chunk.end_index as usize]
 }
 
-// DisplayItem accessors (display_item.h, drawing_display_item.h,
-// scrollbar_display_item.h).
+// DisplayItem accessors (display_item.h:215-258, drawing_display_item.h:21-76,
+// scrollbar_display_item.h:32-107).
 fn visual_rect(item: &DisplayItem) -> Rect {
     rect(item.visual_rect)
 }
@@ -180,7 +180,7 @@ fn GetPaintRecord(
     )
 }
 
-// HitTestData accessors (hit_test_data.h).
+// HitTestData accessors (hit_test_data.h:18-52).
 pub(super) fn touch_action_rects(data: &PaintHitTestData) -> impl Iterator<Item = (Rect, TouchAction)> + '_ {
     data.touch_action_rects.iter().map(|(r, bits)| {
         use TouchAction as T;
@@ -1356,7 +1356,7 @@ pub fn Convert(
     }
     buffer.ReleaseAsRecord()
 }
-// PaintedSelectionBound (painted_selection_bound.h) in the layer's
+// PaintedSelectionBound (painted_selection_bound.h:18-25) in the layer's
 // SelectionBoundType.
 #[derive(Clone, Copy)]
 struct PaintedSelectionBound {

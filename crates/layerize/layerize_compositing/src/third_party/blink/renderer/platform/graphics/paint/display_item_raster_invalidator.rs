@@ -1,5 +1,6 @@
 // Copyright 2015 The Chromium Authors. BSD-style license in LICENSE.
-// Source: third_party/blink/renderer/platform/graphics/paint/display_item_raster_invalidator.{h,cc}.
+// Source: third_party/blink/renderer/platform/graphics/paint/display_item_raster_invalidator.h:1-68.
+// Source: third_party/blink/renderer/platform/graphics/paint/display_item_raster_invalidator.cc:1-254.
 use super::raster_invalidator::{ClientIsOldOrNew, DisplayItemClientId, RasterInvalidatorSink};
 use crate::{
     commit::geometry::{Rect, RectF, ToEnclosingRect},
@@ -36,7 +37,7 @@ fn paint_invalidation_reason(item: &DisplayItem) -> Reason {
     item.GetPaintInvalidationReason()
         .expect("validated native DisplayItem reason")
 }
-/// ScrollbarDisplayItem::NeedsUpdateDisplay (scrollbar_display_item.cc),
+/// ScrollbarDisplayItem::NeedsUpdateDisplay (scrollbar_display_item.cc:73-75),
 /// `None` for any other display item type.
 pub(super) fn scrollbar_needs_update_display(item: &DisplayItem) -> Option<bool> {
     (item.kind == RecordedDisplayItemKind::Scrollbar).then(|| item.NeedsUpdateDisplay())
@@ -512,7 +513,7 @@ mod tests {
     };
     use std::sync::Arc;
 
-    // kBackgroundType / kForegroundType of paint_controller_test.h.
+    // kBackgroundType / kForegroundType of paint_controller_test.h:209-211.
     const BACKGROUND: T = T::kBoxDecorationBackground;
     const FOREGROUND: T = T::kDrawingPaintPhaseFirst;
     const CHUNK_CLIENT: u64 = 1000;

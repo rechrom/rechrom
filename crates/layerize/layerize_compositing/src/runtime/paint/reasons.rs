@@ -3,7 +3,7 @@
 //! (paint_artifact_compositor.cc:1629-1745).
 
 /// The CompositingReason values PaintArtifactCompositor reports for a layer
-/// (platform/graphics/compositing_reasons.h). Moved from the deleted
+/// (platform/graphics/compositing_reasons.h:20-102). Moved from the deleted
 /// compositor_layerize crate.
 #[derive(Clone, Copy)]
 pub enum CompositingReason {
