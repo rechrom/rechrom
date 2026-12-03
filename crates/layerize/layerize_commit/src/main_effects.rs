@@ -1,7 +1,8 @@
 //! Values the main half reports to its client from the commit protocol
 //! (LayerTreeHostClient::UpdateCompositorScrollState and the
 //! cc::ScrollCallbacks notifications PAC installs on the scroll tree).
-//! Source: cc/trees/layer_tree_host_client.h; cc/trees/property_tree.h:583-598.
+//! Source: cc/trees/layer_tree_host_delegate.h:97-228,161 (LayerTreeHostClient
+//! is LayerTreeHostDelegate at this revision); cc/trees/property_tree.h:583-598.
 //! `CompositorScrollState` moved from compositor/src/engine.rs and
 //! `PacScrollEffect` from compositor/src/runtime/pac_scroll.rs.
 use super::{
@@ -40,7 +41,7 @@ pub use compositor_values::surface_id::LocalSurfaceId;
 
 /// The first parent LocalSurfaceId of a Page widget (Blink's
 /// ParentLocalSurfaceIdAllocator::GenerateId with a new embed token,
-/// components/viz/common/surfaces/parent_local_surface_id_allocator.cc),
+/// components/viz/common/surfaces/parent_local_surface_id_allocator.cc:74-94),
 /// which LayerTreeHost::SetViewportRectAndScale carries. Moved from
 /// compositor/src/engine.rs.
 pub fn NewParentLocalSurfaceId() -> LocalSurfaceId {
@@ -81,10 +82,10 @@ pub struct MainHostInit {
     /// Proxy transport): protected-sequence waits
     /// return immediately, as for CompositorMode::SINGLE_THREADED.
     pub impl_on_owner_sequence: bool,
-    /// LayerTreeHost::proxy_ (layer_tree_host.h): the ProxyMain endpoint the
+    /// LayerTreeHost::proxy_ (layer_tree_host.h:1087): the ProxyMain state the
     /// host posts its requests to (the sequence the main half runs on, the
     /// posted Proxy effects and the main task runner). No Host, Layer or Page
     /// reference can be recovered from it; it is read from the impl thread
     /// inside the protected sequence.
-    pub sink: std::sync::Arc<crate::runtime::proxy_main_endpoint::ProxyMainEndpoint>,
+    pub sink: std::sync::Arc<crate::runtime::proxy_main_state::ProxyMainState>,
 }

@@ -24,7 +24,7 @@ use crate::runtime::paint::Scrollbar;
 use crate::{
      {geometry::{LinearGradient, Point3F, PointF, Rect, Size, Vector2dF}, input_types::ElementId, property_types::SubtreeCaptureId},
      {layer_impl_factory::LayerImplFactory, push_properties::MainLayerImpl},
-    runtime::{main_host::LayerTreeHost, paint_services::CcMainPaintServices},
+    runtime::{main_host::LayerTreeHost, paint_services::MainLayerServices},
     cc::{
         base::{protected_sequence_synchronizer::*, region::Region},
         input::hit_test_opaqueness::HitTestOpaqueness,
@@ -47,12 +47,12 @@ const NO_LAYER_TREE_HOST: u64 = u64::MAX;
 // a Layer; the native weak host pointer is a stable identity resolved only
 // through the current context.
 
-/// Source: cc/layers/layer.h `raw_ptr<LayerTreeHost> layer_tree_host_`, as a
+/// Source: cc/layers/layer.h:1189 `raw_ptr<LayerTreeHost> layer_tree_host_`, as a
 /// stable identity of the one LayerTreeHost that owns the layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MainLayerHostId(pub u64);
 
-/// The LayerTreeHost reads a Layer makes (cc/trees/layer_tree_host.h).
+/// The LayerTreeHost reads a Layer makes (cc/trees/layer_tree_host.h:146-1198).
 // Kept: two production implementations. The LayerTreeHost itself while the
 // main thread runs, and its read-only view lent to the impl thread while
 // FinishCommit pulls the commit (main parked in the protected sequence).
@@ -89,11 +89,11 @@ pub enum LayerHosts<'a> {
 /// The current host and paint services lent to one Layer call.
 pub struct LayerContext<'a> {
     hosts: Option<LayerHosts<'a>>,
-    services: Option<&'a CcMainPaintServices>,
+    services: Option<&'a MainLayerServices>,
     pub destruction_layer: Option<i32>,
 }
 impl<'a> LayerContext<'a> {
-    pub fn new(host: &'a mut LayerTreeHost, services: &'a CcMainPaintServices) -> Self {
+    pub fn new(host: &'a mut LayerTreeHost, services: &'a MainLayerServices) -> Self {
         Self {
             hosts: Some(LayerHosts::Write(host)),
             services: Some(services),
@@ -102,7 +102,7 @@ impl<'a> LayerContext<'a> {
     }
     pub fn new_read_only(
         host: &'a dyn MainLayerHostRead,
-        services: &'a CcMainPaintServices,
+        services: &'a MainLayerServices,
     ) -> Self {
         Self {
             hosts: Some(LayerHosts::Read(host)),
@@ -146,7 +146,7 @@ impl<'a> LayerContext<'a> {
     }
     /// The main paint services (Layer, PictureLayer, SolidColorLayer and
     /// RecordingSource capabilities).
-    pub fn Services(&self) -> &'a CcMainPaintServices {
+    pub fn Services(&self) -> &'a MainLayerServices {
         self.services
             .expect("this native Layer branch requires injected services")
     }
@@ -215,7 +215,7 @@ impl<G: std::ops::DerefMut, T: ?Sized> std::ops::DerefMut for LiveFieldWrite<G, 
     }
 }
 
-// External gfx::MaskFilterInfo value constructor (ui/gfx/geometry/mask_filter_info.h).
+// External gfx::MaskFilterInfo value constructor (ui/gfx/geometry/mask_filter_info.h:28-31).
 // This constructs the requested owned value; source decisions remain above.
 pub fn MaskFilterInfoForLayer(
     rect: crate::geometry::RectF,
@@ -368,7 +368,7 @@ pub struct Layer {
     owners_: AtomicUsize,
     lifecycle_: AtomicU8,
     parent_: ProtectedSequenceReadable<Option<Weak<dyn LayerObject>>>,
-    // Source: cc/layers/layer.h `raw_ptr<LayerTreeHost> layer_tree_host_`: a
+    // Source: cc/layers/layer.h:1189 `raw_ptr<LayerTreeHost> layer_tree_host_`: a
     // plain pointer read by every protected-field access (IsOwnerThread,
     // WaitForProtectedSequenceCompletion). The weak host identity is one
     // atomic word (NO_LAYER_TREE_HOST = detached), never a lock.
@@ -392,9 +392,9 @@ pub struct Layer {
     bitflags_: ProtectedSequenceReadable<u8>,
     changed_properties_: ProtectedSequenceWritable<u8>,
 }
-// Source dependency: base/memory/scoped_refptr.h. This strong handle owns only
+// Source dependency: base/memory/scoped_refptr.h:232-385. This strong handle owns only
 // this resident Layer, and never stores a host/tree/context capability.
-// Source: cc/layers/layer.h virtual interface. Derived canonical layer owners
+// Source: cc/layers/layer.h:90-1274 virtual interface. Derived canonical layer owners
 // compose this resident base and override their actual native virtual methods.
 // This Rust vtable carries no host/service/backpointer or cloned base state.
 // Kept: cc::Layer virtual (one implementation per derived Layer class).
@@ -521,8 +521,8 @@ impl LayerObject for Layer {
 
 /// The LayerImpl a main Layer pushes into: every setter the Layer
 /// PushPropertiesTo overrides call (cc/layers/layer.cc:1510-1594,
-/// picture_layer.cc:43-74, painted_scrollbar_layer.cc, solid_color_scrollbar_layer.cc,
-/// surface_layer.cc, scrollbar_layer_base.cc PushPropertiesTo). Chromium's
+/// picture_layer.cc:43-74, painted_scrollbar_layer.cc:62-121, solid_color_scrollbar_layer.cc:94-103,
+/// surface_layer.cc:184-215, scrollbar_layer_base.cc:82-96 PushDirtyPropertiesTo). Chromium's
 /// overrides static_cast the `LayerImpl*` to their impl class; the impl
 /// layer implements every facet.
 // Kept: the union of the push-target facets the compositor's LayerImpl
@@ -553,7 +553,7 @@ pub enum DerivedLayerRef<'a> {
 impl dyn LayerObject + '_ {
     // Source: cc/layers/layer.h:1012-1013 (virtual CreateLayerImpl) and the
     // overrides in picture_layer.cc:38-41, solid_color_layer.cc:14-17,
-    // surface_layer.cc, painted_scrollbar_layer.cc and
+    // surface_layer.cc:142-147, painted_scrollbar_layer.cc:20-25 and
     // solid_color_scrollbar_layer.cc:16-21.
     pub fn CreateLayerImpl<L>(
         &self,
@@ -667,15 +667,15 @@ impl Layer {
     const kHasClipNodeFlagMask: u8 = 1 << 6;
     const kSubtreeHasCopyRequestFlagMask: u8 = 1 << 7;
     // Source: cc/layers/layer.cc:97-100. Atomic generation is supplied by the owner.
-    pub fn GetNextLayerId(services: &CcMainPaintServices) -> i32 {
+    pub fn GetNextLayerId(services: &MainLayerServices) -> i32 {
         services.NextLayerIdSequenceValue() + 1
     }
     // Source: cc/layers/layer.cc:102-104.
-    pub fn Create(services: &CcMainPaintServices) -> LayerRef {
+    pub fn Create(services: &MainLayerServices) -> LayerRef {
         LayerRef(Arc::new(Self::new(services)))
     }
     // Source: cc/layers/layer.cc:106-119.
-    pub fn new(services: &CcMainPaintServices) -> Self {
+    pub fn new(services: &MainLayerServices) -> Self {
         Self {
             owners_: AtomicUsize::new(1),
             lifecycle_: AtomicU8::new(0),

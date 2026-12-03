@@ -4,7 +4,7 @@ use crate::geometry::RRectF;
 use skia::src::core::SkPath::SkPath;
 
 /// `SkPath::RRect(SkRRect(bounds))`: the backdrop-filter bounds path of
-/// Layer::SetBackdropFilterBounds (cc/layers/layer.cc).
+/// Layer::SetBackdropFilterBounds (cc/layers/layer.cc:704-706).
 pub fn SkPathFromRRect(value: &RRectF) -> SkPath {
     use skia::{
         include::core::SkPathTypes::SkPathDirection,

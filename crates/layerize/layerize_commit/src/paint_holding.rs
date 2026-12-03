@@ -1,5 +1,5 @@
 //! Commit-deferral values shared by ProxyMain and ProxyImpl.
-//! Source: cc/trees/paint_holding_reason.h; cc/trees/proxy.h
+//! Source: cc/trees/paint_holding_reason.h:10-17; cc/trees/proxy.h:76,90-94
 //! (StartDeferringCommits, SetDeferMainFrameUpdate). Cut from
 //! compositor/src/runtime/main_frame_lifecycle.rs; the deferral state
 //! itself is main-half (layerize runtime/main_frame_lifecycle.rs).

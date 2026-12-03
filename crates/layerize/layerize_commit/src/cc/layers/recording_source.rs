@@ -14,14 +14,14 @@ use crate::{
         paint::{display_item_list_types::DirectlyCompositedImageInfo, ContentDisplayItemList},
         skia_region::SkRegion,
     },
-    runtime::paint_services::CcMainPaintServices,
+    runtime::paint_services::MainLayerServices,
 };
 use compositor_values::color4f::Color4f;
 // cc::RasterSource and its partial-raster replay value (cc_raster).
 pub use cc_raster::raster_source::{PartialRasterFullReplay, RasterSourceStorage};
 use std::sync::{Arc, RwLock};
 
-/// The recorded cc::DisplayItemList (cc/paint/display_item_list.h).
+/// The recorded cc::DisplayItemList (cc/paint/display_item_list.h:44-287).
 pub type DisplayItemList = ContentDisplayItemList<SkRegion>;
 
 // Source: cc/layers/recording_source.cc:18-24.
@@ -282,7 +282,7 @@ impl RecordingSource {
         invalidation.Union(&no_longer_exposed_region);
     }
     // Source: cc/layers/recording_source.cc:45-58.
-    fn FinishDisplayItemListUpdate(&mut self, services: &CcMainPaintServices) {
+    fn FinishDisplayItemListUpdate(&mut self, services: &MainLayerServices) {
         services
             .Platform()
             .TraceScope("cc", "RecordingSource::FinishDisplayItemListUpdate", None);
@@ -316,7 +316,7 @@ impl RecordingSource {
 
     // Source: cc/layers/recording_source.h:80-84;
     //         cc/layers/recording_source.cc:150-166.
-    fn DetermineIfSolidColor(&mut self, services: &CcMainPaintServices) {
+    fn DetermineIfSolidColor(&mut self, services: &MainLayerServices) {
         let display_list = self.display_list_.as_ref().expect("display list");
         self.is_solid_color_ = false;
         self.solid_color_ = Color4f::default();

@@ -1,6 +1,6 @@
 // Copyright 2014 The Chromium Authors
 // Use of this source code is governed by a BSD-style license.
-// Source: cc/layers/painted_scrollbar_layer.{h,cc}.
+// Source: cc/layers/painted_scrollbar_layer.h:25-119, painted_scrollbar_layer.cc:1-368.
 use super::{
     layer::{Layer, LayerBorrow, LayerContext, LayerObject, LayerRef, MainLayerHostId},
     scrollbar_layer_base::{
@@ -17,7 +17,7 @@ use std::sync::{Arc, RwLock};
 
 /// The PaintedScrollbarLayerImpl setters that
 /// PaintedScrollbarLayer::PushPropertiesTo calls
-/// (cc/layers/painted_scrollbar_layer.cc PushPropertiesTo), on the resident
+/// (cc/layers/painted_scrollbar_layer.cc:62-121 PushDirtyPropertiesTo), on the resident
 /// push target. Implementors forward each call to the native setter.
 // Kept: push target the compositor's LayerImpl implements.
 pub trait PaintedScrollbarLayerImplTarget: ScrollbarLayerImplTarget {
@@ -30,10 +30,10 @@ pub trait PaintedScrollbarLayerImplTarget: ScrollbarLayerImplTarget {
     fn painted_set_is_overlay_scrollbar(&mut self, is_overlay: bool);
 }
 
-/// Source: cc/layers/painted_scrollbar_layer.cc RasterizeScrollbarPart. The
+/// Source: cc/layers/painted_scrollbar_layer.cc:322-361 RasterizeScrollbarPart. The
 /// thumb is painted on the main thread through the layer's own scrollbar
 /// adapter, which clears its thumb-repaint flag exactly as Blink's
-/// ScrollbarLayerDelegate::PaintThumb does (scrollbar_layer_delegate.cc
+/// ScrollbarLayerDelegate::PaintThumb does (scrollbar_layer_delegate.cc:205-216
 /// PaintThumb -> ClearThumbNeedsRepaint); the UIResourceBitmap is allocated
 /// from the painted pixels.
 fn RasterizeScrollbarThumb(scrollbar: &mut Scrollbar, logical_size: Size, pixel_size: Size) -> UIBitmap {
@@ -144,10 +144,10 @@ impl PaintedScrollbarLayer {
             || state.internal_content_bounds != pixel
             || scrollbar.ThumbNeedsRepaint();
         if repaint && !pixel.IsEmpty() {
-            // Source: painted_scrollbar_layer.cc Update/RasterizeScrollbarPart
+            // Source: painted_scrollbar_layer.cc:278-320 UpdateThumbIfNeeded/RasterizeScrollbarPart
             // paint the thumb through the layer's live cc::Scrollbar, whose
             // PaintThumb clears ThumbNeedsRepaint (Blink
-            // scrollbar_layer_delegate.cc PaintThumb). The resident snapshot
+            // scrollbar_layer_delegate.cc:205-216 PaintThumb). The resident snapshot
             // is that adapter here: keep the painted (cleared) value, so an
             // unchanged scrollbar does not re-raster its thumb and replace
             // its UI resource on every later main frame. A new snapshot from
@@ -273,7 +273,7 @@ impl LayerObject for PaintedScrollbarLayer {
     }
 }
 impl PaintedScrollbarLayer {
-    // Source: cc/layers/painted_scrollbar_layer.cc CreateLayerImpl.
+    // Source: cc/layers/painted_scrollbar_layer.cc:20-25 CreateLayerImpl.
     pub fn CreateLayerImpl<L>(
         &self,
         tree: &mut dyn crate::layer_impl_factory::LayerImplFactory<L>,
@@ -284,7 +284,7 @@ impl PaintedScrollbarLayer {
             self.base_.is_left_side_vertical_scrollbar(),
         )
     }
-    // Source: cc/layers/painted_scrollbar_layer.cc PushPropertiesTo.
+    // Source: cc/layers/painted_scrollbar_layer.cc:62-121 PushDirtyPropertiesTo.
     pub fn PushDirtyPropertiesTo<T: PaintedScrollbarLayerImplTarget>(
         &self,
         target: &mut T,

@@ -6,11 +6,11 @@
 
 pub use crate::paint::*;
 mod foreign_layer;
-pub use foreign_layer::CpuForeignLayer;
+pub use foreign_layer::ForeignLayerRef;
 mod scrollbar;
 pub use scrollbar::{Scrollbar, ScrollbarCanvas};
 mod services;
 pub use services::{
-    NewSkiaPaintPlatform, PaintConfigurationError, SkPictureRecorder, SkiaPaintDiagnostics,
+    PaintConfigurationError, SkPictureRecorder, SkiaPaintDiagnostics,
     SkiaPaintPlatform, SkiaPaintValueServices,
 };

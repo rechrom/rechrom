@@ -12,12 +12,12 @@ use crate::{
         push_properties::MainLayerImpl, skia_region::SkRegion, surface_range::SurfaceRangeTypes,
         MainFamily,
     },
-    runtime::paint_services::CcMainPaintServices,
+    runtime::paint_services::MainLayerServices,
 };
 use std::sync::RwLock;
 
 /// The SurfaceLayerImpl setters SurfaceLayer::PushPropertiesTo calls
-/// (cc/layers/surface_layer.cc PushPropertiesTo).
+/// (cc/layers/surface_layer.cc:184-215 PushDirtyPropertiesTo).
 // Kept: push target the compositor's LayerImpl implements.
 pub trait SurfaceLayerImplTarget: MainLayerImpl<MainFamily> {
     fn SurfaceSetRange(
@@ -41,10 +41,10 @@ pub struct SurfaceLayer {
 }
 
 impl SurfaceLayer {
-    pub fn Create(services: &CcMainPaintServices) -> LayerRef {
+    pub fn Create(services: &MainLayerServices) -> LayerRef {
         LayerRef::FromObject(Self::new(services))
     }
-    pub fn new(services: &CcMainPaintServices) -> Self {
+    pub fn new(services: &MainLayerServices) -> Self {
         Self {
             base_: Layer::new(services),
             surface_range_: RwLock::new(MainFamily::DefaultSurfaceRange()),
@@ -121,14 +121,14 @@ impl LayerObject for SurfaceLayer {
     }
 }
 impl SurfaceLayer {
-    // Source: cc/layers/surface_layer.cc SurfaceLayer::CreateLayerImpl.
+    // Source: cc/layers/surface_layer.cc:142-147 SurfaceLayer::CreateLayerImpl.
     pub fn CreateLayerImpl<L>(
         &self,
         tree: &mut dyn crate::layer_impl_factory::LayerImplFactory<L>,
     ) -> Box<L> {
         tree.CreateSurfaceLayer(self.base_.id())
     }
-    // Source: cc/layers/surface_layer.cc SurfaceLayer::PushPropertiesTo.
+    // Source: cc/layers/surface_layer.cc:184-215 SurfaceLayer::PushDirtyPropertiesTo.
     pub fn PushDirtyPropertiesTo<T: SurfaceLayerImplTarget>(
         &self,
         target: &mut T,

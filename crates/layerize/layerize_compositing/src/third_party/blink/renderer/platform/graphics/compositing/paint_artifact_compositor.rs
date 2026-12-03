@@ -3234,7 +3234,7 @@ mod custom_data_tests {
             paint::display_item_list_types::DisplayPaintOpBuffer as _,
         },
         runtime::{
-            main_paint_config::{CpuPaintFeatures, SkiaPaintDiagnostics},
+            main_paint_config::{PaintFeatureValues, SkiaPaintDiagnostics},
             paint::{CpuPaintOp, CpuPaintOpRef, NewCpuMainPaintServices},
             paint_services::CpuMainPaintServices,
         },
@@ -3243,7 +3243,7 @@ mod custom_data_tests {
 
     fn services() -> CpuMainPaintServices {
         NewCpuMainPaintServices(
-            CpuPaintFeatures {
+            PaintFeatureValues {
                 cc_slimming: false,
                 singular_transform_fix: false,
                 merge_fixed_layers: false,

@@ -3,7 +3,7 @@
 //! implementation. Request/sequence effects are independent injected capabilities.
 //! Moved from compositor/src/runtime/main_host.rs; concrete over the one
 //! main family (`MainFamily`).
-use super::{main_endpoint::EngineMainEndpoint, paint::CpuForeignLayer, paint_services::CcMainPaintServices};
+use super::{layer_tree_host_proxy::Proxy, paint::ForeignLayerRef, paint_services::MainLayerServices};
 use crate::{
     cc::{
         input::layer_selection_bound::LayerSelection,
@@ -41,7 +41,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
 };
-/// Source: cc/trees/layer_tree_host.h. The main-thread cc::LayerTreeHost of
+/// Source: cc/trees/layer_tree_host.h:146-1198. The main-thread cc::LayerTreeHost of
 /// the layer-list (PaintArtifactCompositor) mode.
 pub struct LayerTreeHost {
     // Source: cc/trees/layer_tree_host.h:1180-1188. Rust fields drop forward,
@@ -63,7 +63,7 @@ pub struct LayerTreeHost {
     id: MainLayerHostId,
     threaded: bool,
     has_copy_request: bool,
-    endpoint: Arc<EngineMainEndpoint>,
+    endpoint: Arc<Proxy>,
 }
 impl LayerTreeHost {
     // Source: cc/trees/layer_tree_host.cc:143-182. The caller supplies the
@@ -74,7 +74,7 @@ impl LayerTreeHost {
         mutator: AnimationHostOwner,
         settings: LayerTreeSettings,
         threaded: bool,
-        endpoint: Arc<EngineMainEndpoint>,
+        endpoint: Arc<Proxy>,
     ) -> Self {
         assert!(
             settings.use_layer_lists,
@@ -112,7 +112,7 @@ impl LayerTreeHost {
     /// services, LayerContext and the concrete SurfaceLayer stay internal.
     pub fn CreateVideoSurfaceForeignLayer(
         &mut self,
-        services: &CcMainPaintServices,
+        services: &MainLayerServices,
         range: compositor_values::surface_id::SurfaceRange,
     ) -> Arc<dyn paint_artifact::ForeignLayer> {
         let layer = crate::cc::layers::surface_layer::SurfaceLayer::Create(services);
@@ -127,7 +127,7 @@ impl LayerTreeHost {
             layer.SetStretchContentToFillBounds(true, c);
             layer.SetIsDrawable(true, c);
             layer.SetHitTestable(true, c);
-            Arc::new(CpuForeignLayer::new(layer, c)) as Arc<dyn paint_artifact::ForeignLayer>
+            Arc::new(ForeignLayerRef::new(layer, c)) as Arc<dyn paint_artifact::ForeignLayer>
         })
     }
 
@@ -280,7 +280,7 @@ impl LayerTreeHost {
     }
     fn with_layer_context<T>(
         &mut self,
-        services: &CcMainPaintServices,
+        services: &MainLayerServices,
         f: impl FnOnce(&mut LayerContext<'_>) -> T,
     ) -> T {
         let mut context = LayerContext::new(self, services);
@@ -293,7 +293,7 @@ impl LayerTreeHost {
     /// read-only LayerContext in its TreeSynchronizer context.
     pub fn WithCommitContext<T>(
         &mut self,
-        services: &CcMainPaintServices,
+        services: &MainLayerServices,
         f: impl FnOnce(&ThreadUnsafeCommitState<MainFamily>, &mut LayerContext<'_>, MainLayerHostId) -> T,
     ) -> T {
         let Self {
@@ -331,7 +331,7 @@ impl LayerTreeHost {
     pub fn SetRootLayer(
         &mut self,
         root: Option<LayerRef>,
-        services: &CcMainPaintServices,
+        services: &MainLayerServices,
     ) {
         if self.unsafe_state.root_layer == root {
             return;
@@ -407,7 +407,7 @@ impl LayerTreeHost {
     // move-only CommitState consumed by the impl tree.
     pub fn WillCommit(
         &mut self,
-        services: &CcMainPaintServices,
+        services: &MainLayerServices,
     ) {
         let mut trace =
             browser_tracing::span("layerize", "Layerize.LayerTreeHost.CollectLayerUpdateRects");
@@ -438,7 +438,7 @@ impl LayerTreeHost {
     }
     // Source: cc/trees/layer_tree_host.cc:1477-1530,1719-1771. Surface identity
     // remains an Engine-owned Viz protocol value; Page supplies no Host/tree
-    // object. All Proxy side effects are emitted through the injected endpoint.
+    // object. All Proxy side effects are emitted through the injected cc::Proxy.
     pub fn SetViewportRectAndScale(
         &mut self,
         device_viewport_rect: Rect,
@@ -586,7 +586,7 @@ impl LayerTreeHost {
     // remains on the same resident main host here.
     pub fn UpdateLayers(
         &mut self,
-        services: &CcMainPaintServices,
+        services: &MainLayerServices,
         features: &dyn PropertyTreeFeatures,
     ) -> bool {
         if self.unsafe_state.root_layer.is_none() {
@@ -782,13 +782,13 @@ impl MainLayerHostRead for LayerTreeHost {
     fn property_trees(&self) -> &PropertyTreesFor<MainFamily> {
         &self.property_trees
     }
-    // Source: cc/trees/layer_tree_host.cc IsElementAnimating ->
-    // mutator_host_->IsElementAnimating (the main AnimationHost, S1b-5).
+    // Source: cc/layers/layer.cc:196 host->mutator_host()->IsElementAnimating
+    // (cc/trees/mutator_host.h:124; the main AnimationHost, S1b-5).
     fn IsElementAnimating(&self, id: ElementId) -> bool {
         self.unsafe_state.mutator_host.IsElementAnimating(id)
     }
 }
-// The LayerTreeHost methods a main Layer calls (cc/trees/layer_tree_host.h).
+// The LayerTreeHost methods a main Layer calls (cc/trees/layer_tree_host.h:146-1198).
 impl LayerTreeHost {
     pub fn CreateUIResource(&mut self, bitmap: UIBitmap) -> UIResourceId {
         let id = UIResourceId(self.next_ui_resource_id);
@@ -968,7 +968,7 @@ struct LayerTreeHostCommitView<'a> {
     settings: &'a LayerTreeSettings,
     id: MainLayerHostId,
     threaded: bool,
-    endpoint: &'a Arc<EngineMainEndpoint>,
+    endpoint: &'a Arc<Proxy>,
 }
 impl ProtectedSequenceSynchronizer for LayerTreeHostCommitView<'_> {
     fn IsOwnerThread(&self) -> bool {
@@ -1044,8 +1044,8 @@ impl MainLayerHostRead for LayerTreeHostCommitView<'_> {
     fn property_trees(&self) -> &PropertyTreesFor<MainFamily> {
         self.property_trees
     }
-    // Source: cc/trees/layer_tree_host.cc IsElementAnimating ->
-    // mutator_host_->IsElementAnimating (the main AnimationHost, S1b-5).
+    // Source: cc/layers/layer.cc:196 host->mutator_host()->IsElementAnimating
+    // (cc/trees/mutator_host.h:124; the main AnimationHost, S1b-5).
     fn IsElementAnimating(&self, id: ElementId) -> bool {
         self.unsafe_state.mutator_host.IsElementAnimating(id)
     }

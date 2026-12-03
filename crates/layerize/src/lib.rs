@@ -4,7 +4,7 @@
 //!
 //! Chromium runs PaintArtifactCompositor::Update and the cc LayerTreeHost side
 //! of the commit on the main thread (local_frame_view.cc:2965-2975,3348;
-//! cc/trees/proxy_main.cc BeginMainFrame). This crate is that half. The impl
+//! cc/trees/proxy_main.cc:174-580 BeginMainFrame). This crate is that half. The impl
 //! half (`compositor`) may name only [`commit`], the values that cross the
 //! ProxyMain -> ProxyImpl commit.
 //!
@@ -42,10 +42,10 @@ pub(crate) mod runtime;
 /// The ProxyMain host of the main half (boundary 6, cc
 /// LayerTreeHost::CreateThreaded): the construction values Blink's
 /// LayerTreeView::Initialize supplies, ProxyMain with its Send + Sync request
-/// endpoint, and the LayerTreeHostClient traits ProxyMain calls.
+/// state (ProxyMainState), and the LayerTreeHostClient traits ProxyMain calls.
 pub mod host {
     pub use crate::runtime::main_host_params::{CreateMainHostParams, MainHostParams};
     pub use crate::runtime::proxy_main::{
-        MainFrameClient, MainFrameResult, ProxyMain, ProxyMainClient, ProxyMainEndpoint,
+        MainFrameClient, MainFrameResult, ProxyMain, ProxyMainClient, ProxyMainState,
     };
 }

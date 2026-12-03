@@ -1,5 +1,6 @@
-//! The cc::MutatorHost interface (cc/trees/mutator_host.h) and its client
-//! (cc/trees/mutator_host_client.h, mutator_host_delegate.h), shared by the
+//! The cc::MutatorHost interface (cc/trees/mutator_host.h:52-191) and its client
+//! (cc/trees/mutator_host_delegate.h:34-82; there is no mutator_host_client.h
+//! at this revision), shared by the
 //! main LayerTreeHost and the impl LayerTreeHostImpl. The AnimationHost
 //! (`super::animation_host`) implements the host side; each tree host
 //! implements the client side. Moved from compositor/src/adapter
@@ -38,13 +39,13 @@ pub struct HostAnimationTickResult {
 
 /// A FrameSequenceTracker start/stop request the AnimationHost queues for
 /// its tree host (AnimationHost::pending_compositor_metrics_tracker_infos_,
-/// cc/animation/animation_host.h).
+/// cc/animation/animation_host.h:359).
 pub struct TrackedAnimationSequenceInfo {
     pub id: usize,
     pub start: bool,
 }
 
-/// Call-scoped MutatorHostClient capabilities (cc/trees/mutator_host_client.h).
+/// Call-scoped MutatorHostClient capabilities (cc/trees/mutator_host_delegate.h:34-82).
 /// All reads borrow the current resident trees; all writes synchronously
 /// enter canonical Host code. No animation callback retains a Host, tree or
 /// this borrowed facade.
@@ -122,7 +123,7 @@ pub trait ScrollAnimationReentry {
     fn ElementHasImplOnlyScrollAnimation(&self, element: ElementId) -> bool;
 }
 
-/// The cc::MutatorHost queries LayerTreeImpl makes (cc/trees/mutator_host.h).
+/// The cc::MutatorHost queries LayerTreeImpl makes (cc/trees/mutator_host.h:107-128).
 // Kept: impl family (compositor plan), the bound of LayerTreeTypes::MutatorHost.
 pub trait LayerTreeMutatorHost {
     fn HasAnyAnimationTargetingProperty(&self, id: ElementId, property: TargetProperty) -> bool;
@@ -142,13 +143,13 @@ pub trait LayerTreeMutatorHost {
 pub struct MainMutatorHostIdentity(pub u64);
 
 /// The std::unique_ptr<MutatorHost> LayerTreeHostImpl owns
-/// (cc/trees/layer_tree_host_impl.h mutator_host_): the impl AnimationHost
+/// (cc/trees/layer_tree_host_impl.h:1208 mutator_host_): the impl AnimationHost
 /// instance (AnimationHost::CreateImplInstance, animation_host.cc:74-79). Its
 /// cc::MutatorHost methods are implemented in `super::animation_host`.
 pub struct MutatorHost(pub super::animation_host::AnimationHostOwner);
 
-/// cc::MutatorEvents (cc/trees/mutator_host.h): the AnimationHost's
-/// AnimationEvents (cc/animation/animation_events.h), moved whole. The host
+/// cc::MutatorEvents (cc/trees/mutator_host.h:193-197): the AnimationHost's
+/// AnimationEvents (cc/animation/animation_events.h:79-100), moved whole. The host
 /// only tests emptiness and transfers the same owner to the mutator.
 /// `Send`: ProxyImpl::ScheduledActionSendBeginMainFrame moves the events to
 /// ProxyMain::BeginMainFrame inside BeginMainFrameAndCommitState

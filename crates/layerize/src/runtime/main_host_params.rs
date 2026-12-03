@@ -1,11 +1,11 @@
 //! The construction values of one Page compositor's main half: Blink's
 //! LayerTreeView::Initialize inputs (GenerateLayerTreeSettings,
 //! third_party/blink/renderer/platform/widget/compositing/
-//! layer_tree_settings.cc; the main AnimationHost::CreateMainInstance,
+//! layer_tree_settings.cc:196-583; the main AnimationHost::CreateMainInstance,
 //! cc/animation/animation_host.cc:55-57) and the Blink paint feature state of
 //! its PaintArtifactCompositor. These are plain values: the Page constructs
 //! the main LayerTreeHost (`LayerizeEngine`) and its ProxyMain from them
-//! itself (LayerTreeHost::CreateThreaded, cc/trees/layer_tree_host.cc), and
+//! itself (LayerTreeHost::CreateThreaded, cc/trees/layer_tree_host.cc:115-128), and
 //! ProxyMain::Start posts the `ProxyImplInit` made from them with Initialize
 //! (cc/trees/proxy_main.cc:80-89,898-914). Moved from compositor/src/engine.rs
 //! and compositor/src/runtime/engine_factory.rs (MainHostParamsFor): the
@@ -15,7 +15,7 @@ use crate::commit::{
     layer_tree_settings::{GenerateLayerTreeSettings, LayerTreeSettings},
     property_tree_services::PropertyTreeFeatureValues,
 };
-use crate::runtime::main_paint_config::{CpuPaintFeatures, SkiaPaintDiagnostics};
+use crate::runtime::main_paint_config::{PaintFeatureValues, SkiaPaintDiagnostics};
 use compositor_values::{
     color4f::Color4f, compositor_config::CompositorConfig,
     layer_tree_settings_features::LayerTreeSettingsFeatureValues,
@@ -32,7 +32,7 @@ pub struct MainHostParams {
     pub first_property_owner: u64,
     /// LayerTreeHost::InitParams::settings.
     pub settings: LayerTreeSettings,
-    pub paint_features: CpuPaintFeatures,
+    pub paint_features: PaintFeatureValues,
     pub paint_diagnostics: SkiaPaintDiagnostics,
     /// LayerTreeHost::InitParams::mutator_host: the main AnimationHost
     /// instance. ProxyImpl's impl instance is created from it
@@ -45,7 +45,7 @@ pub struct MainHostParams {
     /// The feature values LayerTreeHost::UpdateLayers' property-tree
     /// computation reads.
     pub property_tree_features: PropertyTreeFeatureValues,
-    /// The `compositor.main` SetNeedsCommit trace of the ProxyMain endpoint.
+    /// The `compositor.main` SetNeedsCommit trace of the ProxyMain state.
     pub commit_request_trace: Arc<dyn Fn(bool) + Send + Sync>,
 }
 
@@ -86,8 +86,8 @@ pub fn CreateMainHostParams(config: &CompositorConfig) -> std::io::Result<MainHo
 }
 
 /// The Blink paint feature state of the main half's PAC/conversion owner.
-fn DefaultPaintFeatures() -> CpuPaintFeatures {
-    CpuPaintFeatures {
+fn DefaultPaintFeatures() -> PaintFeatureValues {
+    PaintFeatureValues {
         cc_slimming: true,
         singular_transform_fix: true,
         merge_fixed_layers: true,

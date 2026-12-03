@@ -1,10 +1,10 @@
 //! cc UI resources the main LayerTreeHost creates and the impl
-//! LayerTreeHostImpl uploads: cc/resources/ui_resource_bitmap.h (the bitmap
-//! PaintedScrollbarLayer paints, cc/layers/painted_scrollbar_layer.cc) and
-//! cc/resources/ui_resource_request.h (queued by
-//! LayerTreeHost::CreateUIResource / DeleteUIResource,
-//! cc/trees/layer_tree_host.cc, and carried by
-//! CommitState::ui_resource_request_queue). Both are shared cc values; the
+//! LayerTreeHostImpl uploads: cc/resources/ui_resource_bitmap.h:24-65 (the bitmap
+//! PaintedScrollbarLayer paints, cc/layers/painted_scrollbar_layer.cc:322-361) and
+//! cc/resources/ui_resource_request.h:17-43 (queued by
+//! UIResourceManager::CreateUIResource / DeleteUIResource,
+//! cc/resources/ui_resource_manager.cc:22-50, and carried by
+//! CommitState::ui_resource_request_queue, commit_state.h:170). Both are shared cc values; the
 //! impl request facet (LayerTreeImpl::ProcessUIResourceRequestQueue) is
 //! implemented impl-side.
 use super::{
@@ -41,7 +41,7 @@ impl UIBitmap {
     /// Source: cc/resources/ui_resource_bitmap.cc:79-100
     /// UIResourceBitmap(const SkBitmap&): the N32 pixels the main half
     /// painted (PaintedScrollbarLayer::RasterizeScrollbarPart,
-    /// cc/layers/painted_scrollbar_layer.cc).
+    /// cc/layers/painted_scrollbar_layer.cc:322-361; ui_resource_bitmap.h:41).
     pub fn FromPixels(size: Size, pixels: Vec<u8>, row_bytes: usize, opaque: bool) -> Self {
         Self(Arc::new(RawUIBitmap::new(size, pixels, row_bytes, opaque)))
     }

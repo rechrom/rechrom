@@ -6,7 +6,7 @@
 use crate::geometry::{Rect, Size};
 use compositor_values::color4f::Color4f;
 
-// External gfx::Insets value (ui/gfx/geometry/insets.h) returned by
+// External gfx::Insets value (ui/gfx/geometry/insets.h:21-40) returned by
 // Scrollbar::SolidColorThumbInsets.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Insets {

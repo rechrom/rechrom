@@ -4,19 +4,21 @@
 //! is a cc-side value; it names only the paint_artifact ForeignLayer
 //! interface, never a Blink compositing type.
 // Source: third_party/blink/renderer/platform/graphics/paint/
-//         foreign_layer_display_item.h (scoped_refptr<cc::Layer> layer_).
+//         foreign_layer_display_item.h:46 (scoped_refptr<cc::Layer> layer_).
 use std::sync::Arc;
 
-/// Concrete resident cc layer owner carried through Paint's type-erased
+/// The `scoped_refptr<cc::Layer> layer_` of a ForeignLayerDisplayItem
+/// (foreign_layer_display_item.h:46): the resident cc layer owner carried
+/// through Paint's type-erased
 /// `scoped_refptr` boundary. Bounds are captured from the same layer at record
 /// time, exactly when Blink's ForeignLayerDisplayItem constructor reads them.
 #[derive(Clone)]
-pub struct CpuForeignLayer {
+pub struct ForeignLayerRef {
     layer: crate::cc::layers::layer::LayerRef,
     bounds: Arc<std::sync::RwLock<paint_artifact::ForeignLayerSize>>,
 }
 
-impl CpuForeignLayer {
+impl ForeignLayerRef {
     pub fn new(
         layer: crate::cc::layers::layer::LayerRef,
         c: &crate::cc::layers::layer::LayerContext<'_>,
@@ -38,7 +40,7 @@ impl CpuForeignLayer {
     }
 }
 
-impl paint_artifact::ForeignLayer for CpuForeignLayer {
+impl paint_artifact::ForeignLayer for ForeignLayerRef {
     fn LayerId(&self) -> i32 {
         self.layer.id()
     }

@@ -35,12 +35,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// LayerTreeHostImpl. Both the main (Layerize) and impl (compositor) type
 /// families implement it; the impl family's `LayerTreeTypes` builds on it and
 /// adds the impl-only bounds. This is the template-parameter projection of
-/// the concrete C++ types named by cc/trees/commit_state.h and
-/// cc/trees/property_tree.h.
+/// the concrete C++ types named by cc/trees/commit_state.h:62-214 and
+/// cc/trees/property_tree.h:867-1042.
 // Kept: impl family (compositor plan). Implemented by the commit family and by
 // the compositor's own LayerImpl family.
 pub trait CommitTypes: Sized + 'static {
-    // Source: cc/trees/property_tree.h PropertyTrees members.
+    // Source: cc/trees/property_tree.h:1002-1005 PropertyTrees members.
     type Transform: PropertyTreeTransform;
     type Filters: PropertyTreeFilters;
     type Path: PropertyPath;
@@ -59,7 +59,8 @@ pub trait CommitTypes: Sized + 'static {
     type SwapPromise;
     type CompositorFrameMetadata;
     type UIResourceRequest;
-    // Source: cc/resources/ui_resource_bitmap.h; LayerTreeHost::CreateUIResource.
+    // Source: cc/resources/ui_resource_bitmap.h:24-65; UIResourceManager::CreateUIResource
+    // (cc/resources/ui_resource_manager.cc:22-39).
     type UIResourceBitmap;
 }
 

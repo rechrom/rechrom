@@ -5,9 +5,9 @@
 use super::*;
 use crate::{
     commit::{geometry::Rect, skia_region::SkRegion},
-    runtime::paint_services::{CpuMainPaintServices, CpuPaintFeatures},
+    runtime::paint_services::{CpuMainPaintServices, PaintFeatureValues},
 };
-use layerize_commit::runtime::paint_services::NewCcMainPaintServices;
+use layerize_commit::runtime::paint_services::MainLayerServices;
 use std::sync::Arc;
 
 pub struct SkiaRasterTrackingServices {
@@ -41,17 +41,17 @@ impl CpuRasterTrackingServices for SkiaRasterTrackingServices {
     }
 }
 /// The single default CPU assembly constructor of the main paint services
-/// (CpuMainPaintServices over the cc CcMainPaintServices). All normal Paint
+/// (CpuMainPaintServices over the cc MainLayerServices). All normal Paint
 /// services are real value/record owners; unsupported pixel diagnostics fail
 /// here.
 pub fn NewCpuMainPaintServices(
-    features: CpuPaintFeatures,
+    features: PaintFeatureValues,
     diagnostics: SkiaPaintDiagnostics,
 ) -> Result<CpuMainPaintServices, PaintConfigurationError> {
     if features.paint_under_invalidation_checking {
         return Err(PaintConfigurationError::UnderInvalidationRasterBackendRequired);
     }
-    let cc = Arc::new(NewCcMainPaintServices(features, diagnostics)?);
+    let cc = Arc::new(MainLayerServices::Create(features, diagnostics)?);
     let tracking = Arc::new(SkiaRasterTrackingServices {
         platform: cc.Platform().clone(),
     });

@@ -771,8 +771,8 @@ struct PageDomainServices {
     // (stopped before the LayerTreeHost shuts down), its Send + Sync request
     // endpoint, the LayerizeEngine and its PropertyTreeFeatures.
     proxy_main: std::cell::OnceCell<RefCell<main_compositor::MainProxy>>,
-    proxy_main_endpoint: std::cell::OnceCell<
-        Arc<layerize::host::ProxyMainEndpoint>,
+    proxy_main_state: std::cell::OnceCell<
+        Arc<layerize::host::ProxyMainState>,
     >,
     layerize: std::cell::OnceCell<RefCell<main_compositor::MainLayerize>>,
     main_property_tree_features:
@@ -2093,7 +2093,7 @@ impl PageState {
                     raster_engine: compositor_input::NewPageRasterEngine(),
                     external_presentation: Cell::new(false),
                     proxy_main: Default::default(),
-                    proxy_main_endpoint: Default::default(),
+                    proxy_main_state: Default::default(),
                     layerize: Default::default(),
                     main_property_tree_features: Default::default(),
                     main_compositor_shut_down: Cell::new(false),

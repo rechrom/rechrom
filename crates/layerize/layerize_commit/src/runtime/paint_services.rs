@@ -1,34 +1,49 @@
-//! The cc main layer services (cc/layers/layer.cc, picture_layer.cc,
-//! solid_color_layer.cc, recording_source.cc): layer ids, cc feature
+//! The cc main layer services (cc/layers/layer.cc:79,97-100,1584,1759,
+//! picture_layer.cc:27-36,49,116-150, solid_color_layer.cc:19-23,
+//! recording_source.cc:45-66,150-164): layer ids, cc feature
 //! switches, DisplayItemList / PaintOpBuffer creation, picture recording and
 //! the trace hooks. Split from layerize's CpuMainPaintServices so the cc
 //! layers name no Blink type: Chromium's cc::Layer reads its LayerTreeHost
 //! settings and cc/paint factories, never Blink's GeometryMapper or
-//! PaintArtifactCompositor (cc/layers/layer.cc:79-100, picture_layer.cc,
-//! recording_source.cc). The Blink services (`layerize`'s
+//! PaintArtifactCompositor (cc/layers/layer.cc:79-100, picture_layer.cc:116-150,
+//! recording_source.cc:45-66). The Blink services (`layerize`'s
 //! CpuMainPaintServices) own one of these and lend it to the LayerContext.
 //! This owner holds independent raster value/diagnostic leases, never a Page,
 //! Layer, PAC or PaintArtifact backpointer. It is concrete over the one cc
 //! family (`MainFamily`) and the one Skia value backend (`SkRegion`).
-use super::paint::{self, NewSkiaPaintPlatform, PaintConfigurationError, SkiaPaintPlatform};
+use super::paint::{self, PaintConfigurationError, SkiaPaintPlatform};
 use crate::{geometry::Vector2dF, input_types::ElementId, skia_region::SkRegion};
 use std::sync::{
     atomic::{AtomicI32, Ordering},
     Arc,
 };
 
-pub use crate::runtime::main_paint_config::{CpuPaintFeatures, SkiaPaintDiagnostics};
+pub use crate::runtime::main_paint_config::{PaintFeatureValues, SkiaPaintDiagnostics};
 
-/// The cc main paint services the LayerContext lends to the main layers.
-pub struct CcMainPaintServices {
-    pub features: CpuPaintFeatures,
+/// The cc main layer services the LayerContext lends to the main layers.
+/// No single Chromium class matches; this owner gathers the process-wide cc
+/// objects and functions a main cc::Layer reaches directly:
+/// - the layer id sequence of `Layer::GetNextLayerId`
+///   (cc/layers/layer.cc:79,97-100, `base::AtomicSequenceNumber`);
+/// - the cc feature switch the layers read (`features::IsCCSlimmingEnabled`,
+///   cc/base/features.h:84) and the Blink runtime features PictureLayer and
+///   the PAC read (RasterInducingScroll, ScrollingContentsCullRectOnScrollNode;
+///   runtime_enabled_features.json5:4964,5375), carried in `PaintFeatureValues`;
+/// - `cc::DisplayItemList` / `cc::PaintOpBuffer` construction
+///   (cc/paint/display_item_list.h:44-287, cc/paint/paint_op_buffer.h:115-401);
+/// - the picture recorder (`cc::PaintRecorder`, cc/paint/paint_recorder.h:16-32);
+/// - the TRACE_EVENT scopes of cc/layers/layer.cc:1584,1759,
+///   picture_layer.cc:49,128, recording_source.cc:46,159 and
+///   cc/trees/tree_synchronizer.cc:77,111,141,159.
+pub struct MainLayerServices {
+    pub features: PaintFeatureValues,
     values: Arc<dyn paint::CpuPaintValueServices<SkRegion>>,
     /// Native diagnostics and the external SkPicture recording target.
     platform: Arc<SkiaPaintPlatform>,
 }
-impl CcMainPaintServices {
+impl MainLayerServices {
     pub fn new(
-        features: CpuPaintFeatures,
+        features: PaintFeatureValues,
         values: Arc<dyn paint::CpuPaintValueServices<SkRegion>>,
         platform: Arc<SkiaPaintPlatform>,
     ) -> Self {
@@ -54,22 +69,25 @@ impl CcMainPaintServices {
         paint::ContentDisplayItemList::new_with_buffer(self.CreatePaintOpBuffer())
     }
 }
-/// The default CPU construction of the cc main services over the Skia paint
-/// platform. Unsupported pixel diagnostics fail in layerize's
-/// NewCpuMainPaintServices before this runs.
-pub fn NewCcMainPaintServices(
-    features: CpuPaintFeatures,
-    diagnostics: SkiaPaintDiagnostics,
-) -> Result<CcMainPaintServices, PaintConfigurationError> {
-    let platform = NewSkiaPaintPlatform(diagnostics)?;
-    Ok(CcMainPaintServices::new(features, platform.Values(), platform))
+impl MainLayerServices {
+    /// The default CPU construction of the cc main services over the Skia
+    /// paint platform. Unsupported pixel diagnostics fail in layerize's
+    /// NewCpuMainPaintServices before this runs.
+    pub fn Create(
+        features: PaintFeatureValues,
+        diagnostics: SkiaPaintDiagnostics,
+    ) -> Result<MainLayerServices, PaintConfigurationError> {
+        let platform = SkiaPaintPlatform::Create(diagnostics)?;
+        Ok(MainLayerServices::new(features, platform.Values(), platform))
+    }
 }
 // Source: cc/layers/layer.cc:79,97-100. AtomicSequenceNumber starts at zero;
 // canonical Layer::GetNextLayerId adds one at its original source call site.
 static NEXT_LAYER_ID: AtomicI32 = AtomicI32::new(0);
-// The main cc Layer services (cc/layers/layer.cc, picture_layer.cc,
-// solid_color_layer.cc) the LayerContext lends.
-impl CcMainPaintServices {
+// The main cc Layer services (cc/layers/layer.cc:79,97-100,1584,1759,
+// picture_layer.cc:49,128,
+// solid_color_layer.cc:19-23) the LayerContext lends.
+impl MainLayerServices {
     pub fn TraceLayer(&self, event: &str, element: Option<ElementId>) {
         self.platform.TraceLayer(event, element)
     }
@@ -105,10 +123,10 @@ impl CcMainPaintServices {
     }
 }
 
-// Source: cc/trees/tree_synchronizer.cc TRACE_EVENT scopes, which
+// Source: cc/trees/tree_synchronizer.cc:77,111,141,159 TRACE_EVENT scopes, which
 // FinishCommit runs on impl with the main services lent to the commit.
 // Moved from compositor/src/runtime/paint_services.rs.
-impl crate::main_callbacks::SynchronizationTrace for CcMainPaintServices {
+impl crate::main_callbacks::SynchronizationTrace for MainLayerServices {
     fn TraceScope(&self, name: &str, count: Option<usize>) {
         self.Platform().TraceScope("cc", name, count)
     }

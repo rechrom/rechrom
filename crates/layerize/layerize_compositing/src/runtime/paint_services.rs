@@ -7,7 +7,7 @@
 //!
 //! The cc main layer services (layer ids, cc feature switches, DisplayItemList
 //! creation, picture recording, trace hooks) are the cc-side
-//! `CcMainPaintServices` in layerize_commit, which the cc layers name. This
+//! `MainLayerServices` in layerize_commit, which the cc layers name. This
 //! owner adds the Blink side on top of it: the GeometryMapper context, the
 //! PaintArtifact input and the PaintArtifactCompositor entry points. It
 //! dereferences to the cc services, so Blink code lends them to the cc
@@ -26,8 +26,8 @@ use crate::{
 use compositor_values::color4f::Color4f;
 use std::sync::Arc;
 
-pub use layerize_commit::runtime::paint_services::CcMainPaintServices;
-pub use crate::runtime::main_paint_config::CpuPaintFeatures;
+pub use layerize_commit::runtime::paint_services::MainLayerServices;
+pub use crate::runtime::main_paint_config::PaintFeatureValues;
 
 /// Main-thread (Layerize) paint services: PaintArtifactCompositor and
 /// PaintChunksToCcLayer conversion, the GeometryMapper, PaintRecord
@@ -36,12 +36,12 @@ pub use crate::runtime::main_paint_config::CpuPaintFeatures;
 /// (local_frame_view.cc:3348). The impl half never holds this owner; it
 /// receives [`CpuImplPaintServices`].
 pub struct CpuMainPaintServices {
-    cc: Arc<CcMainPaintServices>,
+    cc: Arc<MainLayerServices>,
     mapper: Arc<CpuGeometryMapper>,
 }
 impl CpuMainPaintServices {
     pub fn new(
-        cc: Arc<CcMainPaintServices>,
+        cc: Arc<MainLayerServices>,
         tracking: Arc<dyn paint::CpuRasterTrackingServices>,
     ) -> Self {
         Self {
@@ -54,7 +54,7 @@ impl CpuMainPaintServices {
     }
     /// The cc main layer services the LayerContext lends and the commit
     /// lease carries to FinishCommit's TreeSynchronizer trace.
-    pub fn CcServices(&self) -> &Arc<CcMainPaintServices> {
+    pub fn CcServices(&self) -> &Arc<MainLayerServices> {
         &self.cc
     }
     pub fn PrepareInput(
@@ -68,8 +68,8 @@ impl CpuMainPaintServices {
     }
 }
 impl std::ops::Deref for CpuMainPaintServices {
-    type Target = CcMainPaintServices;
-    fn deref(&self) -> &CcMainPaintServices {
+    type Target = MainLayerServices;
+    fn deref(&self) -> &MainLayerServices {
         &self.cc
     }
 }

@@ -151,7 +151,7 @@ pub fn DisplayItemIsForeignLayer(item: &DisplayItem) -> bool {
 pub fn DisplayItemForeignLayerBorrow(item: &DisplayItem) -> crate::cc::layers::layer::LayerBorrow {
     item.GetForeignLayer()
         .AsAny()
-        .downcast_ref::<CpuForeignLayer>()
+        .downcast_ref::<ForeignLayerRef>()
         .expect("ForeignLayerDisplayItem owner must match the active compositor backend")
         .Layer()
         .borrow()

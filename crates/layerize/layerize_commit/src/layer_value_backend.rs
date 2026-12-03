@@ -9,8 +9,9 @@ use super::{
     property_tree_services::PropertyTreeFilters,
 };
 
-/// cc::FilterOperations queries used by cc/trees/draw_property_utils.cc and
-/// cc/layers/layer.cc (FilterIsAnimating / HasFilterThatMovesPixels).
+/// cc::FilterOperations queries (cc/paint/filter_operations.h:70-75) used by
+/// cc/trees/draw_property_utils.cc:188,520,990-992,1347 and
+/// cc/layers/layer.cc:647 (HasFilterThatMovesPixels).
 /// Kept: impl family (compositor plan). The compositor's generic draw,
 /// occlusion and damage code bounds its filter value by it; the one impl is
 /// cc::FilterOperations (`super::skia_filters`).

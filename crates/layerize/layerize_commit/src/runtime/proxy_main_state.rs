@@ -1,12 +1,12 @@
-//! The LayerTreeHost -> Proxy endpoint of ProxyMain
-//! (cc/trees/proxy_main.{h,cc} at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15).
+//! The ProxyMain members the LayerTreeHost's cc::Proxy reaches
+//! (cc/trees/proxy_main.h:38-270).
 //!
 //! cc's LayerTreeHost holds its Proxy (`LayerTreeHost::proxy_`) and calls
 //! SetNeedsCommit / SetNeedsUpdateLayers / SetNeedsAnimate on it from inside
 //! the main-frame lifecycle. The main host and the main layers live in this
-//! crate, so the endpoint they call lives here too; ProxyMain itself (the
+//! crate, so the ProxyMain state they reach lives here too; ProxyMain itself (the
 //! BeginMainFrame driver, `layerize::host::ProxyMain`) reads and updates the
-//! pipeline stages through [`ProxyMainEndpoint::pipeline`].
+//! pipeline stages through [`ProxyMainState::pipeline`].
 use crate::{
     main_callbacks::TaskRunner,
     main_effects::MainHostEffect,
@@ -14,10 +14,10 @@ use crate::{
 };
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// Source: proxy_main.h max_requested_pipeline_stage_,
+/// Source: proxy_main.h:211-225 max_requested_pipeline_stage_,
 /// current_pipeline_stage_, final_pipeline_stage_,
-/// deferred_final_pipeline_stage_. Shared with the LayerTreeHost's Proxy
-/// endpoint, which calls SetNeedsCommit / SetNeedsUpdateLayers from inside
+/// deferred_final_pipeline_stage_. Shared with the LayerTreeHost's
+/// cc::Proxy, which calls SetNeedsCommit / SetNeedsUpdateLayers from inside
 /// the main-frame lifecycle (PaintArtifactCompositor::Update, Layer setters).
 pub struct PipelineState {
     pub max_requested: CommitPipelineStage,
@@ -27,11 +27,13 @@ pub struct PipelineState {
     pub has_sent_urgent_commit_request: bool,
 }
 
-/// The LayerTreeHost -> Proxy side of ProxyMain (LayerTreeHost::proxy_):
+/// The ProxyMain state the LayerTreeHost's Proxy (LayerTreeHost::proxy_)
+/// reaches. It is not a Chromium class of its own: it holds the part of
+/// ProxyMain (proxy_main.h:38-270) that LayerTreeHost reaches through proxy_:
 /// the request bits of the pipeline and the posted impl tasks. It is the
 /// owner-thread identity of the main LayerTreeHost
 /// (LayerTreeHost::IsOwnerThread, layer_tree_host.cc:329-332).
-pub struct ProxyMainEndpoint {
+pub struct ProxyMainState {
     to_impl: ProxyTaskQueue<MainToImpl>,
     pipeline: Mutex<PipelineState>,
     owner: std::thread::ThreadId,
@@ -43,7 +45,7 @@ pub struct ProxyMainEndpoint {
     embedder_effects: Mutex<Vec<MainHostEffect>>,
 }
 
-impl ProxyMainEndpoint {
+impl ProxyMainState {
     pub fn new(
         to_impl: ProxyTaskQueue<MainToImpl>,
         task_runner: TaskRunner,
@@ -162,7 +164,7 @@ impl ProxyMainEndpoint {
 
 /// The LayerTreeHost -> Proxy calls of the main host (cc::Proxy, implemented
 /// by ProxyMain; cc/trees/layer_tree_host.cc:321-337,520-547,835-849,877-880).
-impl ProxyMainEndpoint {
+impl ProxyMainState {
     pub fn RunsTasksInCurrentSequence(&self) -> bool {
         // Every ProtectedSequence field access of a main Layer asks this
         // (LayerTreeHost::IsOwnerThread, layer_tree_host.cc:328-331). Read the
@@ -177,8 +179,8 @@ impl ProxyMainEndpoint {
         match effect {
             MainHostEffect::NeedsUpdateLayers => self.SetNeedsUpdateLayers(),
             MainHostEffect::NeedsCommit { urgent } => self.SetNeedsCommit(urgent),
-            // Source: cc/trees/proxy_main.cc SetTargetLocalSurfaceId,
-            // NotifyNewLocalSurfaceIdExpectedWhilePaused.
+            // Source: cc/trees/proxy_main.cc:767-774 SetTargetLocalSurfaceId,
+            // 1196-1201 NotifyNewLocalSurfaceIdExpectedWhilePaused.
             MainHostEffect::SetTargetLocalSurfaceId(id) => {
                 self.Post(MainToImpl::SetTargetLocalSurfaceId(id))
             }
