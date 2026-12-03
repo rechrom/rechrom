@@ -87,5 +87,5 @@ pub struct MainHostInit {
     /// posted Proxy effects and the main task runner). No Host, Layer or Page
     /// reference can be recovered from it; it is read from the impl thread
     /// inside the protected sequence.
-    pub sink: std::sync::Arc<crate::runtime::proxy_main_state::ProxyMainState>,
+    pub sink: std::sync::Arc<dyn crate::runtime::layer_tree_host_proxy::ProxyMainSink>,
 }

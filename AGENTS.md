@@ -331,15 +331,22 @@ and lifecycle owner (`LayerizeEngine` and its doors, `mutation`, `queries`,
 `ContentLayerClientImpl`, `PendingLayer`, `LayersAsJSON`,
 `RasterInvalidator`, `DisplayItemRasterInvalidator`,
 `RasterInvalidationTracking`, with the Paint-value bindings and the main
-paint services) → `layerize_layer_tree` (cc main layers and the main
-`LayerTreeHost`) → `layerize_commit` (the commit vocabulary). Each package
-names only packages after it and none names the facade. Until the commit
-vocabulary stops naming the main layers (the main layer
-handles, `ProtectedCommitLease` lending the `LayerTreeHost`, the impl
-`TreeSynchronizer` walking main layers), the layer tree lives inside
-`layerize_commit`, and `layerize_layer_tree` is not yet its own package. The
-cc main layers name only the cc-side `MainLayerServices`, never a Blink
-type.
+paint services) → `layerize_commit` (the commit vocabulary: the ProxyMain
+↔ ProxyImpl messages and task queues, `ProtectedCommitLease`, and
+`ProxyMainState`, the ProxyMain state behind the host's cc::Proxy) →
+`layerize_layer_tree` (cc/layers Layer side and `RecordingSource`, the main
+`LayerTreeHost` with the `CommitState` and `ThreadUnsafeCommitState` it
+owns, the cc property trees, the `AnimationHost`, and the push-target
+traits the layers call). Each package names only packages after it and
+none names the facade. The layer tree sits below the commit vocabulary as
+cc/layers and cc/trees/layer_tree_host sit below cc/trees/proxy_main:
+`CommitState` holds the concrete `LayerRef` / `LayerBorrow`, layers push
+concrete values, and `LayerTreeHost` reaches ProxyMain only through its
+cc::Proxy (`ProxyMainSink`, marked `// Kept: cc::Proxy`), one call per
+Proxy request. `layerize_commit` re-exports every `layerize_layer_tree`
+module under its own path, so the impl side names the layer types through
+the commit vocabulary only. The cc main layers name only the cc-side
+`MainLayerServices`, never a Blink type.
 `LayerizeEngine` has three doors: `Apply(LayerizeMutation) ->
 LifecycleInvalidation` (every outside input), `Update(LayerizeUpdateInput {
 artifact }) -> Result<LayerizeUpdateResult, LayerizeError>` (Blink
