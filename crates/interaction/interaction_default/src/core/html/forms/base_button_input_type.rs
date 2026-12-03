@@ -35,7 +35,6 @@
 // concrete button types (submit, reset, button, image) are the views; each
 // forwards the keyboard handling here and adds its DOMActivate default.
 
-pub use super::input_type::InputTypeFormData as ButtonFormData;
 use super::html_input_element::HTMLInputElement;
 use super::input_type::{BaseAppearanceValue, InputType, Type, ValueMode};
 use super::keyboard_clickable_input_type_view::KeyboardClickableInputTypeView;
@@ -77,7 +76,7 @@ impl<'a> BaseButtonInputType<'a> {
     pub fn IsAutoDirectionalityFormAssociated(&self) -> bool {
         true
     }
-    pub fn AppendToFormData(&self, _data: &mut dyn ButtonFormData) {}
+    pub fn AppendToFormData(&self, _data: &mut interaction_event_dispatch::core::fileapi::form_data::FormData) {}
     pub fn AutoAppearance(&self) -> ButtonAppearance {
         ButtonAppearance::PushButton
     }

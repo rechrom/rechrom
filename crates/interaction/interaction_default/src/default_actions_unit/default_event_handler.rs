@@ -22,9 +22,7 @@ use crate::{
         html_label_element::{
             HTMLLabelElement, LabelClickValues, LabelDefaultOperations, PreparedLabelSelection,
         },
-        text_control_inner_elements::{
-            SearchCancelInputOperations, SearchFieldCancelButtonElement,
-        },
+        text_control_inner_elements::SearchFieldCancelButtonElement,
     },
     core::html::html_element_class::HTMLElementClass,
     core::html::html_summary_element::HTMLSummaryElement,
@@ -32,16 +30,18 @@ use crate::{
     public::web::web_autofill_state::WebAutofillState,
 };
 
-struct SearchCancelHost<'a, 'b> {
+/// The search field's host input, borrowed for the cancel button's default
+/// action (text_control_inner_elements.cc:231-247).
+pub(crate) struct SearchCancelHost<'a, 'b> {
     context: &'a InputTypeContext<'b>,
     host: u64,
 }
-impl SearchCancelInputOperations for SearchCancelHost<'_, '_> {
-    fn IsDisabledOrReadOnly(&self) -> bool {
+impl SearchCancelHost<'_, '_> {
+    pub(crate) fn IsDisabledOrReadOnly(&self) -> bool {
         IsDisabledFormControl(&self.context.document, self.host)
             || super::HasAttribute(&self.context.document, self.host, "readonly")
     }
-    fn SetValueForUser(&self, value: &[u16]) {
+    pub(crate) fn SetValueForUser(&self, value: &[u16]) {
         let value = String::from_utf16_lossy(value);
         let changed = ReadNode(&self.context.document, self.host, |document, _, index| {
             document.ControlValue(index) != value
@@ -57,7 +57,7 @@ impl SearchCancelInputOperations for SearchCancelHost<'_, '_> {
             self.context.DispatchChangeEvent(self.host);
         }
     }
-    fn SetAutofillState(&self, state: WebAutofillState) {
+    pub(crate) fn SetAutofillState(&self, state: WebAutofillState) {
         (self.context.emit_mutation)(&DOMMutation {
             mutation_type: DOMMutationType::kSetControlAutofillState,
             target_node_id: self.host,
@@ -69,7 +69,7 @@ impl SearchCancelInputOperations for SearchCancelHost<'_, '_> {
             ..Default::default()
         });
     }
-    fn OnSearch(&self) {
+    pub(crate) fn OnSearch(&self) {
         // Source search_input_type.cc DispatchSearchEvent:
         // GetElement().DispatchEvent(*Event::CreateBubble(event_type_names::kSearch)).
         use interaction_event_dispatch::core::dom::events::event::{Event, EventRef};

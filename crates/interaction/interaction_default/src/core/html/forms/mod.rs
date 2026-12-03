@@ -29,7 +29,6 @@ pub mod type_ahead;
 pub mod email_input_type;
 pub mod url_input_type;
 
-pub mod spin_button_element;
 
 pub mod file_input_type;
 pub mod image_input_type;

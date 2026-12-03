@@ -26,7 +26,6 @@
 // Source: third_party/blink/renderer/core/html/forms/html_button_element.h:47-60,67-75,89-108,121,127-128
 // Source: third_party/blink/renderer/core/html/forms/html_button_element.cc:206-309,316-337
 
-use super::base_button_input_type::ButtonFormData;
 use super::html_form_element::{FormControlRef, HTMLFormElement};
 use crate::public::mojom::forms::form_control_type::FormControlType;
 use interaction_event_dispatch::core::dom::events::event::EventRef;
@@ -212,7 +211,7 @@ impl HTMLButtonElement {
     pub fn SetActivatedSubmit(&self, flag: bool) {
         self.is_activated_submit_.set(flag);
     }
-    pub fn AppendToFormData(&self, data: &mut dyn ButtonFormData) {
+    pub fn AppendToFormData(&self, data: &mut interaction_event_dispatch::core::fileapi::form_data::FormData) {
         Self::AppendWithOperations(
             self.type_.get(),
             self.is_activated_submit_.get(),
@@ -227,10 +226,10 @@ impl HTMLButtonElement {
         activated: bool,
         name: Rc<[u16]>,
         value: Rc<[u16]>,
-        data: &mut dyn ButtonFormData,
+        data: &mut interaction_event_dispatch::core::fileapi::form_data::FormData,
     ) {
         if button_type == Type::kSubmit && !name.is_empty() && activated {
-            data.AppendFromElement(name, value);
+            data.AppendFromElement(&name, &value);
         }
     }
     pub fn AccessKeyAction(&self, scope: SimulatedClickCreationScope) {

@@ -49,7 +49,6 @@ pub enum CheckableLayoutObject {
 }
 
 /// The existing form-data owner consumes the source name/value append.
-pub use super::input_type::InputTypeFormData as CheckableFormData;
 
 // Source: base_checkable_input_type.h:40-57.
 pub struct BaseCheckableInputType<'a> {
@@ -91,10 +90,10 @@ impl<'a> BaseCheckableInputType<'a> {
         checked: bool,
         name: Rc<[u16]>,
         value: Rc<[u16]>,
-        data: &mut dyn CheckableFormData,
+        data: &mut interaction_event_dispatch::core::fileapi::form_data::FormData,
     ) {
         if checked {
-            data.AppendFromElement(name, value);
+            data.AppendFromElement(&name, &value);
         }
     }
     // Source: base_checkable_input_type.cc:82-89. Space intentionally does
