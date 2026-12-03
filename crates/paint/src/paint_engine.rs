@@ -358,6 +358,9 @@ pub struct LocalFrameViewPaintInput<'a> {
     pub owner: layout::result::PaintFragmentCursor<'a>,
     /// The child LayoutView's borrowed root fragment.
     pub layout: &'a layout::result::LayoutPaintOutput<'a>,
+    /// The child frame's Document, leased for the Update so its
+    /// LayoutObjects read their nodes (LayoutObject::GetNode).
+    pub dom: &'a layout::lifecycle::LayoutDocument,
     pub is_cross_origin_to_parent: bool,
     pub blocking_wheel_targets: Arc<[u64]>,
     pub lifecycle: &'a dyn PaintLifecycleObserver,
@@ -1180,6 +1183,12 @@ pub struct PaintUpdateInput<'a, 'f> {
     /// The root LayoutView's borrowed root fragment
     /// (`LayoutEngine::GetLayoutResult`).
     pub layout: &'a layout::result::LayoutPaintOutput<'a>,
+    /// The root LayoutView's Document. Update leases it, and the Document of
+    /// every child view in `frames`, for the call: PrePaint and Paint run on
+    /// the document's sequence inside LocalFrameView::UpdateLifecyclePhases
+    /// (local_frame_view.cc:2315), where Blink's LayoutObject::GetNode reads
+    /// the live node.
+    pub dom: &'a layout::lifecycle::LayoutDocument,
     /// ForAllNonThrottledLocalFrameViews: the same-Page child
     /// LocalFrameViews this walk publishes and whose lifecycle it advances.
     /// `None` keeps the views the engine already holds and advances none.
@@ -1261,11 +1270,19 @@ impl PaintEngine {
     pub fn Update(&mut self, input: PaintUpdateInput<'_, '_>, until: Until) -> PaintUpdateResult {
         let PaintUpdateInput {
             layout,
+            dom,
             frames,
             editing,
             lifecycle,
             document,
         } = input;
+        let _document_lease = layout::lifecycle::DocumentLease::new(dom);
+        let _frame_document_leases = frames.map(|views| {
+            views
+                .iter()
+                .map(|view| layout::lifecycle::DocumentLease::new(view.dom))
+                .collect::<Vec<_>>()
+        });
         let mut result = PaintUpdateResult::default();
         // Only the Update that immediately continues a rendering update
         // stopped after ExecuteAllPendingUpdates, on the same Layout lease,

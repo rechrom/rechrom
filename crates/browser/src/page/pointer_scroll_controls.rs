@@ -15,7 +15,11 @@ impl PageState {
     fn InvalidateCompositedScrollbarPaint(&self, element: foundation::CompositorElementId) {
         let frames = self.local_frames.get().unwrap();
         let requested_main_frame = frames.InvalidateCompositorScrollbarElement(element) || {
-            let target = self.layout_engine.borrow().Query().CompositorScrollbarOwner(element);
+            let target = {
+                let _document_lease = super::LeaseLayoutDocument(&self.document);
+                let target = self.layout_engine.borrow().Query().CompositorScrollbarOwner(element);
+                target
+            };
             let invalidated = target
                 .is_some_and(|target| self.document.borrow_mut().InvalidatePaintForNode(target));
             if invalidated {

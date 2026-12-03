@@ -304,6 +304,318 @@ impl<'a> LiveNode<'a> {
     pub fn RegionCaptureCropId(self) -> Option<[u64; 2]> {
         self.Data().RegionCaptureCropId()
     }
+
+    // LB-2 S3: the element facts the Layout algorithms read through
+    // `GetNode()` (layout_algo_*). Each block cites its Blink accessor; the
+    // parsing lives in `html_parser_idioms` and `svg_element_layout`.
+
+    /// HTMLTableCellElement::colSpan (html_table_cell_element.cc) or
+    /// MathMLTableCellElement::colSpan (mathml_table_cell_element.cc); None
+    /// for any other node (LayoutTableCell::ParseColSpanFromDOM).
+    pub fn colSpan(self) -> Option<u32> {
+        let name = if self.IsHTMLElement("td") || self.IsHTMLElement("th") {
+            "colspan"
+        } else if self.HasTagName(DOMNamespace::kMathML, "mtd") {
+            "columnspan"
+        } else {
+            return None;
+        };
+        Some(
+            self.FastGetAttribute(name)
+                .and_then(|value| {
+                    crate::html_parser_idioms::ParseHTMLClampedNonNegativeInteger(
+                        value,
+                        kMinColSpan,
+                        kMaxColSpan,
+                    )
+                })
+                .unwrap_or(kDefaultColSpan),
+        )
+    }
+
+    /// HTMLTextAreaElement::cols (html_text_area_element.cc ParseAttribute:
+    /// a positive non-negative integer, else kDefaultCols = 20).
+    pub fn cols(self) -> Option<u32> {
+        self.IsHTMLElement("textarea")
+            .then(|| self.PositiveIntegerAttribute("cols", 20))
+    }
+
+    /// ListItemOrdinal's explicit value: HTMLLIElement::ParseValue
+    /// (html_li_element.cc) sets it when `value` parses as an HTML integer.
+    pub fn ExplicitListItemValue(self) -> Option<i32> {
+        if !self.IsHTMLElement("li") {
+            return None;
+        }
+        self.FastGetAttribute("value")
+            .and_then(crate::html_parser_idioms::ParseHTMLInteger)
+    }
+
+    /// FileInputType::UploadButton (file_input_type.cc): the file input's
+    /// UA-shadow upload button.
+    pub fn FileUploadButton(self) -> Option<LiveNode<'a>> {
+        self.At(self.document.FileUploadButtonElement(self.index))
+    }
+
+    /// HTMLInputElement::files (html_input_element.cc); None for other nodes.
+    pub fn files(self) -> Option<std::rc::Rc<fileapi::FileList>> {
+        self.document.InputFiles(self.index)
+    }
+
+    /// HTMLFormControlElement::GetAutofillState
+    /// (html_form_control_element.h).
+    pub fn GetAutofillState(self) -> crate::persistent_document::DOMAutofillState {
+        self.document.AutofillState(self.index)
+    }
+
+    /// Element::GetPseudoElement(pseudo_id) (element.cc).
+    pub fn GetPseudoElement(
+        self,
+        pseudo_id: layout_style::style::computed_style_constants::PseudoId,
+    ) -> Option<LiveNode<'a>> {
+        self.At(self.document.GeneratedPseudoElement(self.index, pseudo_id))
+    }
+
+    /// FileInputType's "No file selected" label (IDS_FORM_FILE_NO_FILE_LABEL
+    /// as the embedder localized it), when the input owns one.
+    pub fn InputFileNoFileLabel(self) -> Option<&'a str> {
+        self.document.InputFileNoFileLabel(self.index)
+    }
+
+    /// HTMLOListElement::IsReversed (html_olist_element.h): the `reversed`
+    /// attribute is present.
+    pub fn IsReversed(self) -> bool {
+        self.IsHTMLElement("ol") && self.FastHasAttribute("reversed")
+    }
+
+    /// LayoutTreeBuilderTraversal::FirstChild (layout_tree_builder_traversal.cc),
+    /// including pseudo elements in their layout order.
+    pub fn LayoutTreeBuilderFirstChild(self) -> Option<LiveNode<'a>> {
+        self.At(self.document.LayoutTreeBuilderFirstChild(self.index))
+    }
+    /// LayoutTreeBuilderTraversal::LastChild.
+    pub fn LayoutTreeBuilderLastChild(self) -> Option<LiveNode<'a>> {
+        self.At(self.document.LayoutTreeBuilderLastChild(self.index))
+    }
+    /// LayoutTreeBuilderTraversal::NextSibling.
+    pub fn LayoutTreeBuilderNextSibling(self) -> Option<LiveNode<'a>> {
+        self.At(self.document.LayoutTreeBuilderNextSibling(self.index))
+    }
+    /// LayoutTreeBuilderTraversal::PreviousSibling.
+    pub fn LayoutTreeBuilderPreviousSibling(self) -> Option<LiveNode<'a>> {
+        self.At(self.document.LayoutTreeBuilderPreviousSibling(self.index))
+    }
+    /// LayoutTreeBuilderTraversal::Parent (not LayoutParent: display:contents
+    /// ancestors are not skipped).
+    pub fn LayoutTreeBuilderTraversalParent(self) -> Option<LiveNode<'a>> {
+        self.At(self.document.LayoutTreeBuilderTraversalParent(self.index))
+    }
+
+    /// The media UA child class (MediaControlsElement, TextTrackContainer,
+    /// the remoting / picture-in-picture interstitials) LayoutMedia lays out.
+    pub fn MediaChildKind(self) -> Option<crate::node_layout_facts::MediaChildKind> {
+        self.document.MediaChildKindForLayout(self.index)
+    }
+
+    /// HTMLOListElement's explicit start (html_olist_element.cc
+    /// ParseAttribute: has_explicit_start_ when `start` parses as an HTML
+    /// integer); None without one.
+    pub fn OrderedListStart(self) -> Option<i32> {
+        if !self.IsHTMLElement("ol") {
+            return None;
+        }
+        self.FastGetAttribute("start")
+            .and_then(crate::html_parser_idioms::ParseHTMLInteger)
+    }
+
+    // A positive HTML non-negative integer attribute, else `fallback`
+    // (HTMLTextAreaElement cols/rows, HTMLInputElement size).
+    fn PositiveIntegerAttribute(self, name: &str, fallback: u32) -> u32 {
+        self.FastGetAttribute(name)
+            .and_then(crate::html_parser_idioms::ParseHTMLNonNegativeInteger)
+            .filter(|value| *value > 0 && *value <= i32::MAX as u32)
+            .unwrap_or(fallback)
+    }
+
+    /// HTMLTableCellElement::rowSpan or MathMLTableCellElement::rowSpan;
+    /// None for any other node (LayoutTableCell::ParseRowSpanFromDOM).
+    pub fn rowSpan(self) -> Option<u32> {
+        if !(self.IsHTMLElement("td")
+            || self.IsHTMLElement("th")
+            || self.HasTagName(DOMNamespace::kMathML, "mtd"))
+        {
+            return None;
+        }
+        Some(
+            self.FastGetAttribute("rowspan")
+                .and_then(|value| {
+                    crate::html_parser_idioms::ParseHTMLClampedNonNegativeInteger(
+                        value,
+                        kMinRowSpan,
+                        kMaxRowSpan,
+                    )
+                })
+                .unwrap_or(kDefaultRowSpan),
+        )
+    }
+
+    /// HTMLTextAreaElement::rows (kDefaultRows = 2).
+    pub fn rows(self) -> Option<u32> {
+        self.IsHTMLElement("textarea")
+            .then(|| self.PositiveIntegerAttribute("rows", 2))
+    }
+
+    /// HTMLInputElement::size (html_input_element.cc ParseAttribute: a
+    /// positive non-negative integer, else kDefaultSize = 20).
+    pub fn size(self) -> Option<u32> {
+        self.IsHTMLElement("input")
+            .then(|| self.PositiveIntegerAttribute("size", 20))
+    }
+
+    /// TextFieldInputType::GetSpinButtonElement (text_field_input_type.cc):
+    /// the text field's UA-shadow inner spin button.
+    pub fn SpinButtonElement(self) -> Option<LiveNode<'a>> {
+        self.At(self.document.TextFieldSpinButton(self.index))
+    }
+
+    /// HTMLTableColElement::span (html_table_col_element.cc ParseAttribute);
+    /// None for any other node (LayoutTableColumn::UpdateFromElement).
+    pub fn span(self) -> Option<u32> {
+        if !(self.IsHTMLElement("col") || self.IsHTMLElement("colgroup")) {
+            return None;
+        }
+        Some(
+            self.FastGetAttribute("span")
+                .filter(|value| !value.is_empty())
+                .and_then(|value| {
+                    crate::html_parser_idioms::ParseHTMLClampedNonNegativeInteger(
+                        value,
+                        kMinColSpan,
+                        kMaxColSpan,
+                    )
+                })
+                .unwrap_or(kDefaultColSpan),
+        )
+    }
+
+    /// SVGSVGElement::CurrentTranslate (svg_svg_element.cc).
+    pub fn SVGCurrentTranslate(self) -> [f32; 2] {
+        self.document.SVGCurrentTranslate(self.index)
+    }
+
+    /// The direct feImage children's SVGFEImageElement::TargetElement of an
+    /// SVGFilterElement (LayoutSVGResourceFilter::FindCycleFromSelf).
+    pub fn SVGFilterImageTargets(self) -> Vec<LiveNode<'a>> {
+        crate::svg_element_layout::SVGFilterImageTargets(self.document, self.index)
+            .into_iter()
+            .map(|index| self.document.LiveNodeAt(index))
+            .collect()
+    }
+
+    /// Whether the `<svg>` is a nested viewport (LayoutSVGViewportContainer)
+    /// rather than the outermost root (SVGElement::IsOutermostSVGSVGElement).
+    pub fn SVGIsNestedViewport(self) -> bool {
+        crate::svg_element_layout::IsNestedSVGViewport(self.document, self.index)
+    }
+
+    /// SVGTextContentElement::lengthAdjust()->CurrentEnumValue() ==
+    /// kSVGLengthAdjustSpacingAndGlyphs.
+    pub fn SVGLengthAdjustIsSpacingAndGlyphs(self) -> bool {
+        crate::svg_element_layout::SVGLengthAdjustIsSpacingAndGlyphs(self.Data())
+    }
+
+    /// The SVGLength container sizes Style resolved for the element.
+    pub fn SVGLengthContainerSizes(
+        self,
+    ) -> Option<layout_style::css::css_to_length_conversion_data::ContainerSizes> {
+        self.Data().SVGLengthContainerSizes()
+    }
+
+    /// SVGMarkerElement's refX/refY/markerWidth/markerHeight SVGLengths.
+    pub fn SVGMarkerLengthValues(
+        self,
+    ) -> std::sync::Arc<layout_style::css::svg_length_value::SVGMarkerLengthValues> {
+        self.Data().SVGMarkerLengthValues()
+    }
+
+    /// SVGMarkerElement::orientType / orientAngle.
+    pub fn SVGMarkerOrient(self) -> crate::svg_element_layout::SVGMarkerOrientValue {
+        crate::svg_element_layout::SVGMarkerOrient(self.Data())
+    }
+
+    /// SVGSVGElement intrinsic sizing for LayoutSVGRoot (width/height in px
+    /// and the aspect ratio, after the document's SVGViewSpec); None for
+    /// other elements.
+    pub fn SVGNaturalSizing(self) -> Option<crate::svg_element_layout::SVGNaturalSizing> {
+        crate::svg_element_layout::SVGViewBoxAndNaturalSizing(self.document, self.index)
+            .map(|(_, sizing)| sizing)
+    }
+
+    /// SVGNumberList attribute (SVGTextPositioningElement x/y/dx/dy/rotate);
+    /// empty when absent or invalid.
+    pub fn SVGNumberList(self, name: &str) -> Vec<f64> {
+        crate::svg_element_layout::SVGNumberList(self.Data(), name)
+    }
+
+    /// SVGGeometryElement::pathLength as authored (non-negative, finite).
+    pub fn SVGPathLength(self) -> Option<f32> {
+        crate::svg_element_layout::SVGPathLength(self.Data())
+    }
+
+    /// SVGPatternElement's PatternAttributes::PatternContentElement (with
+    /// href inheritance) as Style resolved it: the content element's node id.
+    pub fn SVGPatternContentTarget(self) -> Option<u64> {
+        self.document
+            .ResolvedStyleResourcesFor(self.index)
+            .svg_pattern_content_target
+    }
+
+    /// The SVG basic shape or path geometry of an SVGGeometryElement
+    /// (SVGGeometryElement::AsPath inputs); None for other elements or an
+    /// unparsable path or points list.
+    pub fn SVGShapeData(self) -> Option<paint_input_types::layout_input::SvgShapeData> {
+        let mut shape = None;
+        crate::layout_mapping::svg_shape_data::UpdateSVGShapeData(self.Data(), &mut shape);
+        shape
+    }
+
+    /// SVGTextContentElement::textLength as authored (finite).
+    pub fn SVGTextLength(self) -> Option<f64> {
+        crate::svg_element_layout::FiniteAttributeNumber(self.Data(), "textLength")
+    }
+
+    /// SVGTextPathElement's referenced path, startOffset and side.
+    pub fn SVGTextPathLayoutPath(self) -> Option<crate::svg_element_layout::SVGTextPathGeometry> {
+        crate::svg_element_layout::SVGTextPathLayoutPath(self.document, self.index)
+    }
+
+    /// SVGUseElement's instance status (svg_use_element.cc); None while the
+    /// instance tree is unbuilt.
+    pub fn SVGUseInstanceStatus(self) -> Option<crate::persistent_document::SVGUseInstanceStatus> {
+        self.document.SVGUseInstanceStatus(self.index)
+    }
+
+    /// SVGSVGElement::CurrentViewBox with CurrentPreserveAspectRatio and
+    /// ViewBoxToViewTransform, or SVGMarkerElement's viewBox; None without a
+    /// valid viewBox.
+    pub fn SVGViewBox(self) -> Option<paint_input_types::layout_input::SvgViewBoxData> {
+        crate::svg_element_layout::SVGViewBoxAndNaturalSizing(self.document, self.index)
+            .and_then(|(view_box, _)| view_box)
+    }
+
+    /// A nested `<svg>` viewport SVGLength attribute (x, y, width, height);
+    /// None when absent.
+    pub fn SVGViewportLength(
+        self,
+        name: &str,
+    ) -> Option<crate::svg_element_layout::SVGViewportLengthValue> {
+        self.FastGetAttribute(name)
+            .map(crate::svg_element_layout::SVGViewportLength)
+    }
+
+    /// TextControlElement::InnerEditorElement (text_control_element.cc).
+    pub fn TextControlInnerEditorElement(self) -> Option<LiveNode<'a>> {
+        self.At(self.document.TextControlInnerEditorElement(self.index))
+    }
 }
 
 // LB-2 S2: editing reads for core/layout (core/editing/editing_utilities.cc).
@@ -402,14 +714,6 @@ impl<'a> LiveNode<'a> {
 
 // LB-2 S2: pseudo-element reads for core/layout (core/dom/pseudo_element.h).
 impl<'a> LiveNode<'a> {
-    /// Element::GetPseudoElement(pseudo_id) (element.cc): the generated
-    /// PseudoElement of that kind this element originates, if any.
-    pub fn GetPseudoElement(
-        self,
-        pseudo_id: layout_style::style::computed_style_constants::PseudoId,
-    ) -> Option<LiveNode<'a>> {
-        self.At(self.document.GeneratedPseudoElement(self.index, pseudo_id))
-    }
     /// Node::IsPseudoElement.
     pub fn IsPseudoElement(self) -> bool {
         self.document.PseudoElementFacts(self.index).is_some()
@@ -428,3 +732,10 @@ impl<'a> LiveNode<'a> {
         }
     }
 }
+// html_table_cell_element.h / html_table_col_element.h span bounds.
+const kDefaultColSpan: u32 = 1;
+const kMinColSpan: u32 = 1;
+const kMaxColSpan: u32 = 1000;
+const kDefaultRowSpan: u32 = 1;
+const kMinRowSpan: u32 = 0;
+const kMaxRowSpan: u32 = 65534;

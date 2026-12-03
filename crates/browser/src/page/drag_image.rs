@@ -206,6 +206,9 @@ impl PageMouseFrameGeometry {
             return Ok(None);
         };
         let b = geometry.bounding_box;
+        // LocalFrameView::PaintOutsideOfLifecycle still paints on the
+        // document's sequence (LayoutObject::GetNode).
+        let document_lease = super::LeaseLayoutDocument(&state.document);
         let recording = state.paint_engine.borrow_mut().RecordNodeDragImage(
             geometry.layer_client_id,
             paint::artifact::PaintRect {
@@ -217,6 +220,7 @@ impl PageMouseFrameGeometry {
             state.layout_editing.PaintState(),
             &PagePaintLifecycle(state.DocumentLifecycle()),
         );
+        drop(document_lease);
         let result = recording
             .map(|record| state.RasterDragRecording(record, 1.))
             .transpose()
@@ -247,6 +251,7 @@ impl PageMouseFrameGeometry {
             foundation::gfx::RectF::from(bounds),
             &Viewport(&state),
         );
+        let document_lease = super::LeaseLayoutDocument(&state.document);
         let recording = state.paint_engine.borrow_mut().RecordSelectionDragImage(
             paint::artifact::PaintRect {
                 x: f64::from(rect.x()),
@@ -257,6 +262,7 @@ impl PageMouseFrameGeometry {
             state.layout_editing.PaintState(),
             &PagePaintLifecycle(state.DocumentLifecycle()),
         );
+        drop(document_lease);
         let image = recording
             .map(|record| state.RasterDragRecording(record, 0.75))
             .transpose()?

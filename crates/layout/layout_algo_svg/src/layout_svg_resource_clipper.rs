@@ -65,11 +65,13 @@ impl LayoutSVGResourceClipper {
     /// core/layout/svg/layout_svg_resource_clipper.cc:230-235. Read the
     /// live element metadata, never a synthesized clip graph.
     pub fn UsesObjectBoundingBoxUnits(&self) -> bool {
-        let element = foundation::DynamicTo::<Element>(self.GetNode());
-        unsafe { element.as_ref() }
-            .and_then(|e| e.InputElementData().as_ref())
-            .and_then(|d| d.svg_clip_path_object_bounding_box)
-            .expect("clipper requires SVGClipPathElement metadata")
+        // To<SVGClipPathElement>(GetNode())->clipPathUnits()->CurrentEnumValue()
+        // == kSvgUnitTypeObjectboundingbox.
+        let node = self
+            .GetDOMNode()
+            .filter(|node| node.IsSVGElement() && node.LocalName() == "clipPath")
+            .expect("clipper requires SVGClipPathElement metadata");
+        node.FastGetAttribute("clipPathUnits") == Some("objectBoundingBox")
     }
     pub fn ElementTransformIncludingMotion(
         &self,

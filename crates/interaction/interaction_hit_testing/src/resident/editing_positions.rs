@@ -7,7 +7,7 @@
 //! call borrows the frame's current LayoutOutput and returns only the DOM
 //! position value, so nodes retain no Layout loan.
 use crate::core::layout::hit_test_result::{CaretPositionQuery, HitTestPositionData};
-use ::layout::values::Node;
+use ::layout::queries::hit_test::LayoutObject;
 use foundation::{Persistent, PhysicalOffset};
 
 // Kept: embedder service; the Page (browser) owns the frame view geometry.
@@ -30,12 +30,9 @@ pub trait ResidentEditingPositionQueries {
         &self,
         rect: foundation::gfx::RectF,
     ) -> foundation::gfx::RectF;
-    /// Resolve another live DOM/native association (for example area→image)
-    /// through Layout's existing attachment index, without keeping its loan.
-    fn NodeOwner(&self, node: u64) -> Option<Persistent<Node>>;
     fn PositionForPoint(
         &self,
-        node: &Persistent<Node>,
+        object: &Persistent<LayoutObject>,
         point: &PhysicalOffset,
     ) -> Option<HitTestPositionData>;
     fn CaretPosition(&self, node: u64, query: CaretPositionQuery) -> Option<HitTestPositionData>;

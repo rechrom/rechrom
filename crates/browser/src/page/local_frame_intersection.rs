@@ -252,13 +252,17 @@ impl LocalFrameDomain {
         frame: u64,
         read: impl FnOnce(&layout::LayoutEngine) -> T,
     ) -> Option<T> {
+        // The frame's LayoutObjects read their nodes on its document's
+        // sequence (LayoutObject::GetNode).
         if frame == self.root {
             let page = self.page.upgrade()?;
+            let _document_lease = super::LeaseLayoutDocument(&page.document);
             let result = read(&page.layout_engine.borrow());
             Some(result)
         } else {
             let frame = self.Frame(frame)?;
             let runtime = frame.runtime.borrow().clone()?;
+            let _document_lease = super::LeaseLayoutDocument(&runtime.document);
             let result = read(&runtime.layout.borrow());
             Some(result)
         }

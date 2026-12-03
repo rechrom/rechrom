@@ -106,25 +106,30 @@ impl LayoutSVGGroup {
     }
     fn UpdateLocalTransform(&mut self) -> bool {
         self.local_transform = crate::svg_viewport::LocalTransform(self);
-        let element = foundation::DynamicTo::<Element>(self.GetNode());
-        let use_data = unsafe { element.as_ref() }
-            .and_then(|element| element.InputElementData().as_ref())
-            .and_then(|element| element.svg_use);
+        // IsA<SVGUseElement>(GetNode()) and its live instance status.
+        let use_status = self
+            .GetDOMNode()
+            .filter(|node| node.IsSVGElement() && node.LocalName() == "use")
+            .map(|node| node.SVGUseInstanceStatus());
         let mut relative = false;
-        if let Some(use_data) = use_data {
-            use layout_base::internal::layout_input::SvgUseData;
-            match use_data {
-                SvgUseData::Local => {}
-                SvgUseData::UnsupportedReference => crate::svg_viewport::Unsupported(
-                    "SVG use external/normalized/encoded IRI is not translated",
-                ),
-                SvgUseData::UnsupportedViewport => crate::svg_viewport::Unsupported(
-                    "SVG use svg/symbol viewport instances are not translated",
-                ),
-                SvgUseData::UnsupportedSwitch => {
+        if let Some(use_status) = use_status {
+            use layout_base::internal::layout_input::SVGUseInstanceStatus;
+            match use_status {
+                Some(SVGUseInstanceStatus::UnsupportedReference) => {
+                    crate::svg_viewport::Unsupported(
+                        "SVG use external/normalized/encoded IRI is not translated",
+                    )
+                }
+                Some(SVGUseInstanceStatus::UnsupportedViewport) => {
+                    crate::svg_viewport::Unsupported(
+                        "SVG use svg/symbol viewport instances are not translated",
+                    )
+                }
+                Some(SVGUseInstanceStatus::UnsupportedSwitch) => {
                     crate::svg_viewport::Unsupported("SVG use switch instances are not translated")
                 }
-                SvgUseData::UnbuiltInstance => crate::svg_viewport::Unsupported(
+                Some(_) => {}
+                None => crate::svg_viewport::Unsupported(
                     "SVG use instance lifecycle was not updated before layout",
                 ),
             }

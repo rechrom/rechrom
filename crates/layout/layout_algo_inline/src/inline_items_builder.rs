@@ -8,7 +8,6 @@ use foundation::{
     kNotFound, EOrder, ETextTransform, HeapVector, IsA, MakeGarbageCollected, Member, String,
     StringBuilder, StringView, TextDirection, TextEmphasisMark, To, UChar, UnicodeBidi, Visitor,
 };
-use layout_base::internal::form_node_metadata::HTMLAreaElement;
 use layout_base::internal::inline_item::{CollapseType, InlineItem, InlineItemType, InlineItems};
 use layout_base::internal::inline_node_data::InlineNodeData;
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;
@@ -1015,8 +1014,11 @@ impl<MappingBuilder: InlineItemsMappingMode> InlineItemsBuilderTemplate<MappingB
                     let item = unsafe { &mut *items[i].Get() };
                     if i == open_item_index {
                         debug_assert_eq!(i, current_box.item_index as usize);
-                        let node = unsafe { &*item.GetLayoutObject() }.GetNode();
-                        if !IsA::<HTMLAreaElement>(node) {
+                        // !IsA<HTMLAreaElement>(item.GetLayoutObject()->GetNode()).
+                        let is_area = unsafe { &*item.GetLayoutObject() }
+                            .GetDOMNode()
+                            .is_some_and(|node| node.IsHTMLElement("area"));
+                        if !is_area {
                             item.SetShouldCreateBoxFragment();
                         }
                         break;

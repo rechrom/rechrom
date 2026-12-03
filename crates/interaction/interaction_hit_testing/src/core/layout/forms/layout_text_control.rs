@@ -8,12 +8,9 @@ use super::super::{
 use foundation::PhysicalOffset;
 pub(super) fn SameNode(a: Option<&HitTestNode>, b: Option<&HitTestNode>) -> bool {
     match (a, b) {
-        (Some(a), Some(b)) => match (a.layout_object.as_ref(), b.layout_object.as_ref()) {
-            // Chromium compares Node*. Anonymous control shadow nodes may
-            // share a projected DOM host while retaining distinct owners.
-            (Some(a), Some(b)) => a.Get() == b.Get(),
-            _ => a.node == b.node,
-        },
+        // Chromium compares Node*: the control's shadow nodes are real DOM
+        // nodes with their own handles.
+        (Some(a), Some(b)) => a.node == b.node,
         (None, None) => true,
         _ => false,
     }

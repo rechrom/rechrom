@@ -248,6 +248,9 @@ impl LocalChildFrameHitTest for CurrentLocalFrameQuery<'_> {
         request: &HitTestResultRequest<'r, ()>,
     ) -> Result<ChildFrameHitTestResult<'r>, NativeHitTestRequiredPort> {
         let runtime = self.Validate()?;
+        // LayoutView::HitTest reads each LayoutObject's node on the child
+        // document's sequence (LayoutObject::GetNode).
+        let _document_lease = super::LeaseLayoutDocument(&runtime.document);
         let layout = runtime.layout.borrow();
         let result = layout.GetLayoutResult().ok_or_else(|| self.Required())?;
         let cursor = result.PaintCursor();
@@ -328,6 +331,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
 {
     fn VisibleContentRectExcludingScrollbars(&self) -> foundation::gfx::RectF {
         let (_, runtime, _) = self.Owners();
+        let _document_lease = super::LeaseLayoutDocument(&runtime.document);
         let result = runtime
             .layout
             .borrow()
@@ -351,32 +355,20 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
             "child cursor requires its current prepared lifecycle"
         );
     }
-    fn NodeOwner(
-        &self,
-        node: u64,
-    ) -> Option<foundation::Persistent<layout::values::Node>>
-    {
-        let runtime = self.runtime.upgrade()?;
-        let result = runtime
-            .layout
-            .borrow()
-            .Query().CurrentLayoutNode(node)?
-            .NativeNodeOwner();
-        result
-    }
     fn PositionForPoint(
         &self,
-        node: &foundation::Persistent<layout::values::Node>,
+        object: &foundation::Persistent<layout::object::LayoutObject>,
         point: &foundation::PhysicalOffset,
     ) -> Option<interaction::embedder::hit_test::HitTestPositionData> {
         let (_, runtime, domain) = self.Owners();
         let settings = Self::Settings(&domain);
         let document = runtime.document.borrow();
+        let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
         let layout = runtime.layout.borrow();
         interaction::embedder::editing::QueryPositionForPoint(
             document.GetDocument(),
             layout.Query().Output()?,
-            unsafe { node.Get().as_ref() }?,
+            unsafe { object.Get().as_ref() }?,
             point,
             layout::values::EditingPositionOptions {
                 move_caret_to_horizontal_boundary_when_past_top_or_bottom: settings
@@ -395,6 +387,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         let (_, runtime, domain) = self.Owners();
         let settings = Self::Settings(&domain);
         let document = runtime.document.borrow();
+        let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
         let layout = runtime.layout.borrow();
         interaction::embedder::editing::QueryCaretPosition(
             document.GetDocument(),
@@ -408,6 +401,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         let (frame, runtime, domain) = self.Owners();
         let settings = Self::Settings(&domain);
         let document = runtime.document.borrow();
+        let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
         let layout = runtime.layout.borrow();
         let Some(output) = layout.Query().Output() else {
             return false;
@@ -496,6 +490,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         point: foundation::gfx::PointF,
     ) -> foundation::gfx::PointF {
         let (frame, runtime, domain) = self.Owners();
+        let _document_lease = super::LeaseLayoutDocument(&runtime.document);
         let point = runtime
             .layout
             .borrow()
@@ -509,6 +504,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         rect: foundation::gfx::RectF,
     ) -> foundation::gfx::RectF {
         let (frame, runtime, domain) = self.Owners();
+        let _document_lease = super::LeaseLayoutDocument(&runtime.document);
         let rect = runtime
             .layout
             .borrow()
@@ -565,13 +561,17 @@ impl LocalFrameDomain {
         frame: &LocalFrame,
         read: impl FnOnce(&layout::LayoutEngine) -> T,
     ) -> T {
+        // The parent LayoutView's objects read their nodes on the parent
+        // document's sequence (LayoutObject::GetNode).
         if frame.parent == self.root {
             let page = self.page.upgrade().expect("live local root");
+            let _document_lease = super::LeaseLayoutDocument(&page.document);
             let value = read(&page.layout_engine.borrow());
             value
         } else {
             let parent = self.Frame(frame.parent).expect("native frame parent");
             let runtime = parent.runtime.borrow().clone().expect("parent Document");
+            let _document_lease = super::LeaseLayoutDocument(&runtime.document);
             let value = read(&runtime.layout.borrow());
             value
         }
@@ -655,6 +655,12 @@ impl LocalFrameDomain {
             let Some(owner) = frame.state.Owner() else {
                 continue;
             };
+            // The parent LayoutView's owner reads below run on the parent
+            // document's sequence (LayoutObject::GetNode).
+            let parent_document_owner = self.Document(parent);
+            let parent_document_lease = parent_document_owner
+                .as_deref()
+                .and_then(super::LeaseLayoutDocument);
             let Some(size) = parent_layout
                 .Query().Output()
                 .and_then(|output| output.Node(owner.Id()))
@@ -693,6 +699,7 @@ impl LocalFrameDomain {
                 .map_err(|error| {
                     io::Error::other(format!("child FrameView intersection: {error:?}"))
                 })?;
+            drop(parent_document_lease);
             let rect = geometry.intersection_rect;
             let scale = page.constraints.borrow().device_pixel_ratio as f32;
             let rect =
@@ -777,12 +784,22 @@ impl LocalFrameDomain {
             })
             .collect()
     }
+    /// The prepared child frames' Documents, borrowed in `prepared` order for
+    /// the Paint Update that leases them (LayoutObject::GetNode on each
+    /// child LayoutView).
+    pub fn ChildDocuments(prepared: &[LocalFramePaint]) -> Vec<std::cell::Ref<'_, dom::DOM>> {
+        prepared
+            .iter()
+            .map(|child| child.runtime.document.borrow())
+            .collect()
+    }
     pub fn PaintInputs<'a>(
         root: &'a LayoutPaintOutput<'a>,
         root_layout: &'a layout::LayoutEngine,
         prepared: &'a [LocalFramePaint],
         layouts: &'a [std::cell::Ref<'_, layout::LayoutEngine>],
         outputs: &'a [LayoutPaintOutput<'a>],
+        documents: &'a [std::cell::Ref<'_, dom::DOM>],
     ) -> Vec<paint::LocalFrameViewPaintInput<'a>> {
         prepared
             .iter()
@@ -802,6 +819,7 @@ impl LocalFrameDomain {
                         .ForPaintObject(node.PaintObjectIdentity())
                         .expect("original embedded owner fragment"),
                     layout: &outputs[child_index],
+                    dom: documents[child_index].GetDocument(),
                     is_cross_origin_to_parent: child.is_cross_origin,
                     blocking_wheel_targets: child.blocking_wheel_targets.clone(),
                     lifecycle: &child.lifecycle,
@@ -1471,6 +1489,7 @@ impl LocalFrame {
         let position = hit.Result().GetPosition().map(|position| position.Value());
         let layout = runtime.layout.borrow();
         let owner = runtime.document.borrow();
+        let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         let selection = interaction::embedder::editing::CurrentDOMSelectionForFocus(
             owner.GetDocument(),
             &runtime.editing.selections,

@@ -115,6 +115,56 @@ impl PersistentDocument {
             .find_map(|slot| self.LayoutTreeBuilderChildAtSlot(parent, slot))
     }
 
+    // Source: LayoutTreeBuilderTraversal::Parent, LastChild and
+    // PreviousSibling, layout_tree_builder_traversal.cc: the reverse of
+    // FirstChild/NextSibling above over the same pseudo order. A
+    // PseudoElement's parent is its parentNode, otherwise the flat-tree
+    // parent (no display:contents skipping, unlike LayoutTreeBuilderParent,
+    // which is LayoutTreeBuilderTraversal::LayoutParent).
+    pub fn LayoutTreeBuilderTraversalParent(&self, node: usize) -> Option<usize> {
+        if self.PseudoElementFacts(node).is_some() {
+            self.Node(node).Parent()
+        } else {
+            self.FlatTreeParent(node)
+        }
+    }
+
+    fn LayoutTreeBuilderLastChildAtSlot(
+        &self,
+        parent: usize,
+        slot: Option<PseudoId>,
+    ) -> Option<usize> {
+        match slot {
+            None => self.FlatTreeChildren(parent).last().copied(),
+            _ => self.LayoutTreeBuilderChildAtSlot(parent, slot),
+        }
+    }
+
+    pub fn LayoutTreeBuilderLastChild(&self, parent: usize) -> Option<usize> {
+        Self::LAYOUT_TREE_BUILDER_PSEUDO_ORDER
+            .into_iter()
+            .rev()
+            .find_map(|slot| self.LayoutTreeBuilderLastChildAtSlot(parent, slot))
+    }
+
+    pub fn LayoutTreeBuilderPreviousSibling(&self, node: usize) -> Option<usize> {
+        if self.PseudoElementFacts(node).is_none() {
+            if let Some(previous) = self.FlatTreePreviousSibling(node) {
+                return Some(previous);
+            }
+        }
+        let parent = self.LayoutTreeBuilderTraversalParent(node)?;
+        let current = self.PseudoElementFacts(node).map(|facts| facts.pseudo_id);
+        let end = Self::LAYOUT_TREE_BUILDER_PSEUDO_ORDER
+            .iter()
+            .position(|slot| *slot == current)?;
+        Self::LAYOUT_TREE_BUILDER_PSEUDO_ORDER[..end]
+            .iter()
+            .rev()
+            .copied()
+            .find_map(|slot| self.LayoutTreeBuilderLastChildAtSlot(parent, slot))
+    }
+
     pub fn PseudoElementFacts(&self, node: usize) -> Option<DOMPseudoElementFacts> {
         self.generated_pseudo_facts.get(&node).copied()
     }

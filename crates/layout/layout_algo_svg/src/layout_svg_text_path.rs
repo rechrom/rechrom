@@ -2,7 +2,7 @@
 
 use std::ops::{Deref, DerefMut};
 
-use foundation::{gfx, DowncastFrom, DynamicTo, Traceable, Visitor};
+use foundation::{gfx, DowncastFrom, Traceable, Visitor};
 use layout_base::internal::layout_inline::LayoutInline;
 use layout_base::internal::layout_input::SvgTextPathData;
 use layout_base::internal::layout_node_metadata::Element;
@@ -134,11 +134,20 @@ impl LayoutSVGTextPath {
 
     // cpp: layoutng_svg/layout_svg_text_path.cc:78-89
     pub fn LayoutPath(&self) -> Option<PathPositionMapper> {
-        let element = DynamicTo::<Element>(self.inline.ModelObjectForInline().GetNode());
-        assert!(!element.is_null());
-        let data = unsafe { &*element }.InputElementData().as_ref()?;
-        let path = data.svg_text_path.as_ref()?;
-        let mapper = PathPositionMapper::new(path);
+        // To<SVGTextPathElement>(*GetNode()): its target path, startOffset
+        // and side.
+        let node = self.inline.ModelObjectForInline().GetDOMNode();
+        debug_assert!(node.is_some_and(|node| node.IsElementNode()));
+        let node = node?;
+        if !(node.IsSVGElement() && node.LocalName() == "textPath") {
+            return None;
+        }
+        let geometry = node.SVGTextPathLayoutPath()?;
+        let mapper = PathPositionMapper::new(&SvgTextPathData {
+            points: geometry.points,
+            start_offset: geometry.start_offset,
+            reverse_direction: geometry.reverse_direction,
+        });
         (mapper.length() > 0.0).then_some(mapper)
     }
 

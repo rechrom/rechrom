@@ -1,7 +1,7 @@
 use std::cell::Cell;
 
-use layout_base::internal::layout_node_metadata::{ContainerNode, Node};
-use layout_base::internal::layout_object::LayoutObjectClass;
+use layout_base::internal::layout_input::LiveNode;
+use layout_base::internal::layout_object::{LayoutObjectClass, LayoutObjectFromNode};
 
 use crate::layout_inline_list_item::LayoutInlineListItem;
 use crate::layout_list_item::LayoutListItem;
@@ -26,10 +26,16 @@ impl ListItemOrdinal {
     // RuntimeEnabledFeatures branch has CSSListCounterAccounting disabled, so
     // counter-set/reset accounting is intentionally excluded here just as it
     // is by Chromium in that configuration.
-    pub fn Value(&self, node: &Node) -> i32 {
+    //
+    // `node` is the list item's GetNode(). Outside a Layout door's Document
+    // lease it is None; the last computed value is returned then.
+    pub fn Value(&self, node: Option<LiveNode<'_>>) -> i32 {
         if !self.needs_update.get() {
             return self.value.get();
         }
+        let Some(node) = node else {
+            return self.value.get();
+        };
         let value = CalculateValue(node);
         self.value.set(value);
         self.needs_update.set(false);
@@ -48,89 +54,75 @@ impl ListItemOrdinal {
     }
 }
 
-fn IsListOwner(node: &Node) -> bool {
-    if node.InputIsHTMLListOwner() && !node.GetLayoutObject().is_null() {
+// list_item_ordinal.cc IsListOwner: counters must not cross an <ol>, <ul> or
+// <menu> list owner with a layout object, nor an element with style
+// containment.
+fn IsListOwner(node: LiveNode<'_>) -> bool {
+    let object = LayoutObjectFromNode(node);
+    if (node.IsHTMLElement("ol") || node.IsHTMLElement("ul") || node.IsHTMLElement("menu"))
+        && !object.is_null()
+    {
         return true;
     }
-    let object = node.GetLayoutObject();
     !object.is_null() && unsafe { &*object }.ShouldApplyStyleContainment()
 }
 
-fn EnclosingList(item: &Node) -> *mut Node {
-    let mut first: *mut Node = std::ptr::null_mut();
-    let mut parent = item.parentNode();
-    while !parent.is_null() {
-        let node = unsafe { &mut (*parent).node } as *mut Node;
-        if first.is_null() {
-            first = node;
+// list_item_ordinal.cc EnclosingList: the nearest list owner ancestor
+// (LayoutTreeBuilderTraversal::Parent), else the first ancestor.
+fn EnclosingList<'a>(item: LiveNode<'a>) -> Option<LiveNode<'a>> {
+    let mut first = None;
+    let mut parent = item.LayoutTreeBuilderTraversalParent();
+    while let Some(node) = parent {
+        if first.is_none() {
+            first = Some(node);
         }
-        if IsListOwner(unsafe { &*node }) {
-            return node;
+        if IsListOwner(node) {
+            return Some(node);
         }
-        parent = unsafe { &*node }.parentNode();
+        parent = node.LayoutTreeBuilderTraversalParent();
     }
     first
 }
 
-fn Previous(node: *mut Node, boundary: *mut Node) -> *mut Node {
-    if node.is_null() || node == boundary {
-        return std::ptr::null_mut();
+// LayoutTreeBuilderTraversal::Previous(node, stay_within).
+fn Previous<'a>(node: LiveNode<'a>, stay_within: Option<LiveNode<'a>>) -> Option<LiveNode<'a>> {
+    if Some(node) == stay_within {
+        return None;
     }
-    let previous = unsafe { &*node }.previousSibling();
-    if !previous.is_null() {
-        let mut candidate = previous;
-        loop {
-            if !unsafe { &*candidate }.IsContainerNode() {
-                return candidate;
-            }
-            let last = unsafe { &*candidate.cast::<ContainerNode>() }.lastChild();
-            if last.is_null() {
-                return candidate;
-            }
-            candidate = last;
+    if let Some(mut previous) = node.LayoutTreeBuilderPreviousSibling() {
+        while let Some(last) = previous.LayoutTreeBuilderLastChild() {
+            previous = last;
         }
+        return Some(previous);
     }
-    let parent = unsafe { &*node }.parentNode();
-    if parent.is_null() {
-        std::ptr::null_mut()
-    } else {
-        let parent = unsafe { &mut (*parent).node } as *mut Node;
-        (parent != boundary)
-            .then_some(parent)
-            .unwrap_or(std::ptr::null_mut())
-    }
+    node.LayoutTreeBuilderTraversalParent()
 }
 
-fn Next(node: *mut Node, boundary: *mut Node, skip_children: bool) -> *mut Node {
-    if node.is_null() {
-        return std::ptr::null_mut();
-    }
-    if !skip_children && unsafe { &*node }.IsContainerNode() {
-        let child = unsafe { &*node.cast::<ContainerNode>() }.firstChild();
-        if !child.is_null() {
-            return child;
+// LayoutTreeBuilderTraversal::Next / NextSkippingChildren(node, stay_within).
+fn Next<'a>(
+    node: LiveNode<'a>,
+    stay_within: LiveNode<'a>,
+    skip_children: bool,
+) -> Option<LiveNode<'a>> {
+    if !skip_children {
+        if let Some(child) = node.LayoutTreeBuilderFirstChild() {
+            return Some(child);
         }
     }
     let mut current = node;
-    while current != boundary {
-        let sibling = unsafe { &*current }.nextSibling();
-        if !sibling.is_null() {
-            return sibling;
+    while current != stay_within {
+        if let Some(sibling) = current.LayoutTreeBuilderNextSibling() {
+            return Some(sibling);
         }
-        let parent = unsafe { &*current }.parentNode();
-        if parent.is_null() {
-            break;
-        }
-        current = unsafe { &mut (*parent).node } as *mut Node;
+        current = current.LayoutTreeBuilderTraversalParent()?;
     }
-    std::ptr::null_mut()
+    None
 }
 
-fn Ordinal(node: *mut Node) -> *mut ListItemOrdinal {
-    if node.is_null() {
-        return std::ptr::null_mut();
-    }
-    let object = unsafe { &*node }.GetLayoutObject();
+// ListItemOrdinal::Get: the ordinal of a LayoutListItem or
+// LayoutInlineListItem attached to `node`.
+fn Ordinal(node: LiveNode<'_>) -> *mut ListItemOrdinal {
+    let object = LayoutObjectFromNode(node);
     if object.is_null() {
         return std::ptr::null_mut();
     }
@@ -143,58 +135,72 @@ fn Ordinal(node: *mut Node) -> *mut ListItemOrdinal {
     }
 }
 
-fn PreviousListItem(list: *mut Node, item: *mut Node) -> (*mut Node, *mut ListItemOrdinal) {
+// list_item_ordinal.cc PreviousListItem.
+fn PreviousListItem<'a>(
+    list: Option<LiveNode<'a>>,
+    item: LiveNode<'a>,
+) -> Option<(LiveNode<'a>, *mut ListItemOrdinal)> {
     let mut current = Previous(item, list);
-    while !current.is_null() {
-        let ordinal = Ordinal(current);
+    while let Some(node) = current {
+        if Some(node) == list {
+            break;
+        }
+        let ordinal = Ordinal(node);
         if !ordinal.is_null() {
-            let other_list = EnclosingList(unsafe { &*current });
+            let other_list = EnclosingList(node);
             if other_list == list {
-                return (current, ordinal);
+                return Some((node, ordinal));
             }
-            if !other_list.is_null() {
-                current = Previous(other_list, list);
+            // We found ourself inside another list; skip the rest of it.
+            // Chromium steps to Next(other_list) so that the loop's
+            // Previous() lands on other_list itself, which may be a list
+            // item: examine it next.
+            if let Some(other_list) = other_list {
+                current = Some(other_list);
                 continue;
             }
         }
-        current = Previous(current, list);
+        current = Previous(node, list);
     }
-    (std::ptr::null_mut(), std::ptr::null_mut())
+    None
 }
 
-fn ListItemCount(list: *mut Node) -> i32 {
+// list_item_ordinal.cc ItemCountForOrderedList.
+fn ListItemCount(list: LiveNode<'_>) -> i32 {
     let mut count = 0i64;
     let mut current = Next(list, list, false);
-    while !current.is_null() {
-        if IsListOwner(unsafe { &*current }) {
-            current = Next(current, list, true);
+    while let Some(node) = current {
+        if IsListOwner(node) {
+            current = Next(node, list, true);
             continue;
         }
-        if !Ordinal(current).is_null() && EnclosingList(unsafe { &*current }) == list {
+        if !Ordinal(node).is_null() && EnclosingList(node) == Some(list) {
             count += 1;
         }
-        current = Next(current, list, false);
+        current = Next(node, list, false);
     }
     count.min(i64::from(i32::MAX)) as i32
 }
 
-fn CalculateValue(node: &Node) -> i32 {
-    if let Some(explicit) = node.InputListItemExplicitValue() {
+// list_item_ordinal.cc CalculateValue, reading HTMLLIElement's explicit
+// value and HTMLOListElement's reversed / start from the live elements.
+fn CalculateValue(node: LiveNode<'_>) -> i32 {
+    if let Some(explicit) = node.ExplicitListItemValue() {
         return explicit;
     }
     let list = EnclosingList(node);
-    let reversed = !list.is_null() && unsafe { &*list }.InputOrderedListReversed();
+    let reversed = list.is_some_and(|list| list.IsReversed());
     let step = if reversed { -1i64 } else { 1i64 };
-    let (previous_node, previous_ordinal) =
-        PreviousListItem(list, node as *const Node as *mut Node);
-    let base = if !previous_ordinal.is_null() {
-        i64::from(unsafe { &*previous_ordinal }.Value(unsafe { &*previous_node }))
-    } else if list.is_null() {
-        0
-    } else if let Some(start) = unsafe { &*list }.InputOrderedListStart() {
-        i64::from(start) - step
-    } else if reversed {
-        i64::from(ListItemCount(list)) - step
+    let base = if let Some((previous_node, previous_ordinal)) = PreviousListItem(list, node) {
+        i64::from(unsafe { &*previous_ordinal }.Value(Some(previous_node)))
+    } else if let Some(list) = list {
+        if let Some(start) = list.OrderedListStart() {
+            i64::from(start) - step
+        } else if reversed {
+            i64::from(ListItemCount(list)) - step
+        } else {
+            0
+        }
     } else {
         0
     };

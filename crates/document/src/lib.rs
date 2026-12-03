@@ -113,6 +113,12 @@ impl DocumentEngine {
         self.dom.borrow_mut()
     }
 
+    /// The `RefCell<DOM>` owner itself, for a reader that leases the
+    /// Document for Layout (`layout::lifecycle::HeldDocumentLease::TryNew`).
+    pub fn Cell(&self) -> &RefCell<DOM> {
+        &self.dom
+    }
+
     /// The document-side half of the initial rendering barrier. Navigation
     /// and frame policy stay with Page/LoaderEngine; DOM tree inspection stays
     /// with the document owner.

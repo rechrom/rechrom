@@ -60,6 +60,9 @@ impl ChildInputGeometry {
         read: impl FnOnce(&PreparedPointerHitTest<'_>) -> T,
     ) -> Result<T, PointerGeometryError> {
         let (frame, runtime, page) = self.Owners()?;
+        // LayoutView::HitTest reads each LayoutObject's node on the child
+        // document's sequence (LayoutObject::GetNode).
+        let _document_lease = super::LeaseLayoutDocument(&runtime.document);
         let layout = runtime.layout.borrow();
         let output = layout.Query().Output().ok_or(PointerGeometryError::NoLayout)?;
         let retained = layout
@@ -262,6 +265,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
             return false;
         };
         frame.EnsureFocusLayout(&runtime);
+        let _document_lease = super::LeaseLayoutDocument(&runtime.document);
         let layout = runtime.layout.borrow();
         let Some(output) = layout.Query().Output() else {
             return false;
@@ -338,22 +342,26 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
     }
     fn IsUserScrollable(&self, node: u64) -> bool {
         self.Owners().is_ok_and(|(_, runtime, _)| {
-            runtime
+            let _document_lease = super::LeaseLayoutDocument(&runtime.document);
+            let result = runtime
                 .layout
                 .borrow()
                 .Query().Output()
                 .and_then(|output| output.Node(node))
-                .is_some_and(|node| node.FocusNavigationFacts().is_user_scrollable)
+                .is_some_and(|node| node.FocusNavigationFacts().is_user_scrollable);
+            result
         })
     }
     fn IsCanvasLayoutObject(&self, node: u64) -> bool {
         self.Owners().is_ok_and(|(_, runtime, _)| {
-            runtime
+            let _document_lease = super::LeaseLayoutDocument(&runtime.document);
+            let result = runtime
                 .layout
                 .borrow()
                 .Query().Output()
                 .and_then(|output| output.Node(node))
-                .is_some_and(|node| node.FocusNavigationFacts().is_canvas)
+                .is_some_and(|node| node.FocusNavigationFacts().is_canvas);
+            result
         })
     }
     fn ConvertFromRootFrame(&self, point: gfx::PointF) -> Option<gfx::PointF> {

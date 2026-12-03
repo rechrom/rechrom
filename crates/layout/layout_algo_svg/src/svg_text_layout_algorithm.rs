@@ -6,13 +6,12 @@ use crate::layout_svg_text_path::{
 };
 use foundation::style_constants::ETextAnchor;
 use foundation::{
-    gfx, DynamicTo, IsHorizontalWritingMode, LayoutUnit, MakeGarbageCollected, PhysicalDirection,
+    gfx, IsHorizontalWritingMode, LayoutUnit, MakeGarbageCollected, PhysicalDirection,
     PhysicalRect, PhysicalSize, StringView, TextDirection, To, WritingDirectionMode, WritingMode,
 };
 use layout_base::fragment_item::{ItemType, TextFragmentRareData};
 use layout_base::fragment_items_builder::{FragmentItemsBuilder, ItemWithOffsetList};
 use layout_base::internal::inline_node::InlineNode;
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::resolved_text_layout_attributes_iterator::ResolvedTextLayoutAttributesIterator;
 use layout_base::internal::svg_inline_node_data::SvgTextContentRange;
 use layout_base::internal::svg_length_adjust_type::SVGLengthAdjustType;
@@ -257,17 +256,20 @@ impl SvgTextLayoutAlgorithm {
         let start = range.start_index as usize;
         let end = range.end_index as usize + 1;
         let object = unsafe { &*range.layout_object.Get() };
-        let element = DynamicTo::<Element>(object.GetNode());
-        assert!(!element.is_null());
-        let element = unsafe { &*element };
-        let input = element
-            .InputElementData()
-            .as_ref()
+        // To<SVGTextContentElement>(object.GetNode()): textLength and
+        // lengthAdjust.
+        let element = object
+            .GetDOMNode()
+            .filter(|node| node.IsElementNode())
             .expect("SVG text metadata is missing");
-        let length = input.svg_text_length.expect("SVG textLength is missing");
+        let length = element.SVGTextLength().expect("SVG textLength is missing");
         assert!(length > 0.0);
         let text_length = ClampDoubleToFloat(length * self.ScalingFactorAt(items, start) as f64);
-        let length_adjust = element.InputSvgLengthAdjust();
+        let length_adjust = if element.SVGLengthAdjustIsSpacingAndGlyphs() {
+            SVGLengthAdjustType::kSVGLengthAdjustSpacingAndGlyphs
+        } else {
+            SVGLengthAdjustType::kSVGLengthAdjustSpacing
+        };
         let mut min_position = f32::INFINITY;
         let mut max_position = f32::NEG_INFINITY;
         for info in &self.result[start..end] {

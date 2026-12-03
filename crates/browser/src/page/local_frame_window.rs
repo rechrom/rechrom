@@ -802,6 +802,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
         read_viewport_scroll: Some(Box::new(move || {
             let frame = viewport_frame.upgrade()?;
             frame.EnsureFocusLayout(&viewport_runtime);
+            let _document_lease = super::LeaseLayoutDocument(&viewport_runtime.document);
             let layout = viewport_runtime.layout.borrow();
             let range = layout.Query().Output()?.Root().ScrollRange();
             let owner = viewport_runtime.document.borrow();
@@ -913,7 +914,8 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
                 .borrow()
                 .GetDocument()
                 .StandardizedBrowserZoomEnabled();
-            geometry
+            let _document_lease = super::LeaseLayoutDocument(&geometry.document);
+            let rects = geometry
                 .layout
                 .borrow()
                 .Query().Output()
@@ -928,23 +930,27 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
                             height: rect.height,
                         })
                         .collect()
-                })
+                });
+            rects
         })),
         read_metric: Some(Box::new(move |element: dom::Element, name: &str| {
             let id = element.Id();
             let query = layout::result::LayoutMetric::try_from(name).ok()?;
-            metric
+            let _document_lease = super::LeaseLayoutDocument(&metric.document);
+            let value = metric
                 .layout
                 .borrow()
                 .Query().Output()?
                 .Node(id)
-                .and_then(|node| node.Metric(query))
+                .and_then(|node| node.Metric(query));
+            value
         })),
         // Element::innerText (element_inner_text.cc:502-513): the
         // ElementInnerTextCollector over the resident layout tree.
         read_inner_text: Some(Box::new(move |element: dom::Element| {
             let layout = inner_text.layout.borrow();
             let owner = inner_text.document.borrow();
+            let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
             ElementInnerTextFromLayout(layout.Query().Output().as_ref(), owner.GetDocument(), element)
         })),
         ..Default::default()

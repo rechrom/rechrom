@@ -7,7 +7,7 @@ use interaction::embedder::editing::{
     resident_editing_positions::{self},
 };
 use interaction::embedder::hit_test::{CaretPositionQuery, HitTestPositionData};
-use layout::values::Node;
+use layout::object::LayoutObject;
 pub(super) struct PageResidentEditingPositions(pub(super) Weak<PageState>);
 impl ResidentEditingPositionQueries for PageResidentEditingPositions {
     fn VisibleContentRectExcludingScrollbars(&self) -> foundation::gfx::RectF {
@@ -20,6 +20,7 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
                 .expect("active viewport geometry");
             return state.web_view_zoom.borrow().VisibleRect(facts.size);
         }
+        let _document_lease = super::LeaseLayoutDocument(&state.document);
         let layout = state.layout_engine.borrow();
         layout
             .Query().Output()
@@ -112,6 +113,7 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
         point: foundation::gfx::PointF,
     ) -> foundation::gfx::PointF {
         let state = self.0.upgrade().expect("live cursor frame");
+        let _document_lease = super::LeaseLayoutDocument(&state.document);
         let layout = state.layout_engine.borrow();
         layout
             .Query().Output()
@@ -123,6 +125,7 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
         rect: foundation::gfx::RectF,
     ) -> foundation::gfx::RectF {
         let state = self.0.upgrade().expect("live cursor frame");
+        let _document_lease = super::LeaseLayoutDocument(&state.document);
         let layout = state.layout_engine.borrow();
         layout
             .Query().Output()
@@ -130,18 +133,9 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
             .CursorMapContentRectToRootAncestorSpace(rect)
     }
 
-    fn NodeOwner(&self, node: u64) -> Option<Persistent<Node>> {
-        let state = self.0.upgrade()?;
-        let result = state
-            .layout_engine
-            .borrow()
-            .Query().CurrentLayoutNode(node)?
-            .NativeNodeOwner();
-        result
-    }
     fn PositionForPoint(
         &self,
-        node: &Persistent<Node>,
+        object: &Persistent<LayoutObject>,
         point: &PhysicalOffset,
     ) -> Option<HitTestPositionData> {
         let state = self.0.upgrade()?;
@@ -156,7 +150,7 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
                 resident_editing_positions::QueryPositionForPoint(
                     owner.GetDocument(),
                     query.layout,
-                    unsafe { &*node.Get() },
+                    unsafe { &*object.Get() },
                     point,
                     layout::values::EditingPositionOptions {
                         move_caret_to_horizontal_boundary_when_past_top_or_bottom: behavior

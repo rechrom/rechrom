@@ -3,7 +3,7 @@ use crate::{
     layout_table::LayoutTable, layout_table_row::LayoutTableRow,
     layout_table_section::LayoutTableSection, table_constants::*,
 };
-use foundation::{DynamicTo, EDisplay, MakeGarbageCollected, To, Traceable, Visitor};
+use foundation::{EDisplay, MakeGarbageCollected, To, Traceable, Visitor};
 use layout_base::internal::{
     layout_block::LayoutBlock,
     layout_block_flow::LayoutBlockFlow,
@@ -144,6 +144,13 @@ impl LayoutTableCell {
         context: &StyleChangeContext,
     ) {
         self.CheckIsNotDestroyed();
+        if old.is_null() {
+            // Blink's constructor reads the spans through the node it was
+            // created over. Rechrom's LayoutTreeBuilder binds `node_` after
+            // construction (BindDOMNode, before the first SetStyle), so the
+            // first style change refreshes the flags from the bound node.
+            self.UpdateColAndRowSpanFlags();
+        }
         if let Some(table) = unsafe { self.Table().as_mut() } {
             if let Some(old) = unsafe { old.as_ref() } {
                 if !old.BorderVisuallyEqual(new)
@@ -219,21 +226,24 @@ impl LayoutTableCell {
             1
         }
     }
+    // cpp: layoutng_table/layout_table_cell.cc ParseColSpanFromDOM: the
+    // HTMLTableCellElement / MathMLTableCellElement colSpan() of GetNode().
     fn ParseColSpanFromDOM(&self) -> u32 {
         self.CheckIsNotDestroyed();
-        let element = DynamicTo::<Element>(self.GetNode());
-        let span = unsafe { element.as_ref() }
-            .and_then(|e| e.InputElementData().as_ref())
-            .map_or(kDefaultColSpan, |d| d.column_span);
+        let span = self
+            .GetDOMNode()
+            .and_then(|node| node.colSpan())
+            .unwrap_or(kDefaultColSpan);
         assert!(span >= kMinColSpan && span <= kMaxColSpan);
         span
     }
+    // cpp: layoutng_table/layout_table_cell.cc ParseRowSpanFromDOM.
     fn ParseRowSpanFromDOM(&self) -> u32 {
         self.CheckIsNotDestroyed();
-        let element = DynamicTo::<Element>(self.GetNode());
-        let span = unsafe { element.as_ref() }
-            .and_then(|e| e.InputElementData().as_ref())
-            .map_or(kDefaultRowSpan, |d| d.row_span);
+        let span = self
+            .GetDOMNode()
+            .and_then(|node| node.rowSpan())
+            .unwrap_or(kDefaultRowSpan);
         assert!(span <= kMaxRowSpan);
         span
     }
