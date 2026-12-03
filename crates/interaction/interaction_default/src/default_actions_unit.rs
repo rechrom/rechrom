@@ -89,13 +89,15 @@ pub fn HasAttribute(document: &InteractionDocument, id: u64, name: &str) -> bool
 /// the navigation may proceed, synchronously, so it is a borrowed port and
 /// not an OutputUnit effect; it dispatches only the target frame's lifecycle
 /// events and cannot escape the listener scope.
-// TODO(I2): upward facet implemented by the browser frame; merge into one upward facet per
-// direction.
+// Kept: embedder service, the Page's FrameLoader for the target frame
+// (browser `FormNavigationPreparation`, installed through
+// `InteractionBinding::FormNavigationPreparation`); its only upward call is
+// the source frame's readystatechange dispatch through `DefaultActionsHost`.
 pub trait FormNavigationPreparation {
     fn Prepare(
         &self,
         target: &crate::core::loader::frame_load_request::FrameNavigationTarget,
-        events: &dyn crate::core::loader::frame_navigation_lifecycle::FrameLifecycleEventDispatcher,
+        events: &dyn DefaultActionsHost,
     ) -> bool;
 }
 
@@ -163,6 +165,10 @@ pub trait DefaultActionsHost {
     fn BeginEventQueueScope(&self) -> Box<dyn EventQueueScope + '_>;
     /// HTMLDialogElement::close(result) for a dialog-method form submission.
     fn CloseDialog(&self, dialog: u64, result: Rc<[u16]>);
+    /// Document::SetReadyState's readystatechange dispatch on the frame's
+    /// Document (document.cc), which FrameLoader::CancelParsing runs while
+    /// preparing a form navigation.
+    fn DispatchReadyStateChanged(&self);
     /// EventTarget::DispatchEvent on a script CloseWatcher (a direct
     /// EventTarget, not a Node) with the turn's script listeners.
     fn DispatchCloseWatcherEvent(

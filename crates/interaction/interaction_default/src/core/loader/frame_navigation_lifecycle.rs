@@ -9,13 +9,6 @@ use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
 };
-/// Borrowed current-dispatch capability. CancelParsing releases the Document
-/// borrow before invoking this source lifecycle event in the original realm.
-// TODO(I2): merge into the crate's one upward facet (DefaultActionsHost);
-// its only impl is the facade's event dispatcher.
-pub trait FrameLifecycleEventDispatcher {
-    fn DispatchReadyStateChanged(&self);
-}
 // Kept: embedder service, the handle of a task posted on the frame's
 // DOM-manipulation task runner (Blink TaskHandle), implemented by the Page.
 pub trait CancellableNavigationTask {

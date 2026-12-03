@@ -254,7 +254,7 @@ impl interaction::output::FormNavigationPreparation for FormNavigationPreparatio
     fn Prepare(
         &self,
         target: &super::NavigationTarget,
-        events: &dyn interaction::embedder::navigation::FrameLifecycleEventDispatcher,
+        events: &dyn interaction::embedder::navigation::DefaultActionsHost,
     ) -> bool {
         let Some(domain) = self.domain.upgrade() else {
             return false;

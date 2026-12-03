@@ -2002,25 +2002,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     }
 }
 
-impl interaction_default::core::loader::frame_navigation_lifecycle::FrameLifecycleEventDispatcher
-    for EventDispatcher<'_, '_>
-{
-    fn DispatchReadyStateChanged(&self) {
-        let target = {
-            let document = self.document.borrow().GetDocument().RootHandle();
-            self.targets.Target(document)
-        };
-        // Source document.cc SetReadyState:
-        // DispatchEvent(*Event::Create(event_type_names::kReadystatechange)).
-        let mut event = interaction_event_dispatch::core::dom::events::event::Event::CreateWithType(
-            "readystatechange",
-            self.units.event_dispatch.clock.as_ref(),
-        );
-        event.SetTrusted(true);
-        ports::DispatchCanonical(self, EventRef::new(event), &target);
-    }
-}
-
 /// The frame's DOM dispatch as core/input names it (`LocalFrameDOMDispatch`).
 impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatcher<'_, '_> {
     fn DispatchEvent(&self, target: &EventTargetRef, event: EventRef) -> NativeDispatchEventResult {
