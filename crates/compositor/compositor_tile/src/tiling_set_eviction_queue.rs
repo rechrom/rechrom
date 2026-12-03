@@ -338,7 +338,6 @@ cursor_impl!(ReverseSpiralDifferenceIterator);
 // Source: cc/tiles/tiling_set_eviction_queue.h:92-122
 struct EvictionRectIterator {
     prioritized_tile_: PrioritizedTile,
-    tree_: WhichTree,
     priority_rect_type_: Option<PriorityRectType>,
     tiling_index_: usize,
 }
@@ -347,7 +346,6 @@ impl Default for EvictionRectIterator {
     fn default() -> Self {
         Self {
             prioritized_tile_: PrioritizedTile::default(),
-            tree_: WhichTree::ACTIVE_TREE,
             priority_rect_type_: None,
             tiling_index_: 0,
         }
@@ -355,10 +353,11 @@ impl Default for EvictionRectIterator {
 }
 impl EvictionRectIterator {
     // Source: cc/tiles/tiling_set_eviction_queue.cc:180-187
-    fn new(tree: WhichTree, priority_rect_type: PriorityRectType) -> Self {
+    // The source stores tree_ (tiling_set_eviction_queue.h:119) but never
+    // reads it; the tree reaches each iterator through its tilings.
+    fn new(_tree: WhichTree, priority_rect_type: PriorityRectType) -> Self {
         Self {
             prioritized_tile_: PrioritizedTile::default(),
-            tree_: tree,
             priority_rect_type_: Some(priority_rect_type),
             tiling_index_: 0,
         }

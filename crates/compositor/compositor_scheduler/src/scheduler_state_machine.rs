@@ -142,10 +142,9 @@ pub struct SchedulerStateMachine {
     pub(super) did_prepare_tiles_: bool,
     pub(super) consecutive_checkerboard_animations_: i32,
     pub(super) consecutive_no_damage_main_frames_: i32,
-    pub(super) repeated_no_damage_frame_throttling_threshold1_: i32,
-    pub(super) repeated_no_damage_frame_throttling_threshold2_: i32,
-    pub(super) repeated_no_damage_frame_throttling_factor1_: i32,
-    pub(super) repeated_no_damage_frame_throttling_factor2_: i32,
+    // The repeated_no_damage_frame_throttling_* consts
+    // (scheduler_state_machine.h:483-486) are only initialized, never read, in
+    // Chromium; GetThrottlingFactor reads the feature values.
     pub(super) pending_submit_frames_: i32,
     pub(super) submit_frames_with_current_layer_tree_frame_sink_: i32,
     pub(super) needs_redraw_: bool,
@@ -288,7 +287,6 @@ pub trait SchedulerStateMachineOverrides {
 impl SchedulerStateMachine {
     // Source: cc/scheduler/scheduler_state_machine.cc:86-99
     pub fn new(settings: &SchedulerSettings, services: Arc<dyn SchedulerServices>) -> Self {
-        let features = services.features();
         Self {
             settings_: settings.clone(),
             layer_tree_frame_sink_state_: LayerTreeFrameSinkState::NONE,
@@ -316,22 +314,6 @@ impl SchedulerStateMachine {
             did_prepare_tiles_: false,
             consecutive_checkerboard_animations_: 0,
             consecutive_no_damage_main_frames_: 0,
-            repeated_no_damage_frame_throttling_threshold1_: std::cmp::max(
-                1,
-                features.kThrottleRepeatedNoDamageFramesThreshold1,
-            ),
-            repeated_no_damage_frame_throttling_threshold2_: std::cmp::max(
-                1,
-                features.kThrottleRepeatedNoDamageFramesThreshold2,
-            ),
-            repeated_no_damage_frame_throttling_factor1_: std::cmp::max(
-                1,
-                features.kThrottleRepeatedNoDamageFramesIntervalFactor1,
-            ),
-            repeated_no_damage_frame_throttling_factor2_: std::cmp::max(
-                1,
-                features.kThrottleRepeatedNoDamageFramesIntervalFactor2,
-            ),
             pending_submit_frames_: 0,
             submit_frames_with_current_layer_tree_frame_sink_: 0,
             needs_redraw_: false,

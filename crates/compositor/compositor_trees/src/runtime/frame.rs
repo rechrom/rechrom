@@ -23,7 +23,6 @@ pub use viz_common::{FrameTransform, SoftwareFrameValues};
 /// The one production pass: viz::CompositorRenderPass over the software frame
 /// values (gfx::Transform, cc::FilterOperations, SkPath, viz::CopyOutputRequest).
 type Pass = CompositorRenderPass<SoftwareFrameValues>;
-type DisplayList = <SoftwareFrameValues as FrameValueTypes>::PictureDisplayItemList;
 
 
 impl<V: FrameValueTypes> crate::cc::trees::layer_tree_host_impl::services::HostMetadataPass

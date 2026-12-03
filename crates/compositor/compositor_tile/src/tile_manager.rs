@@ -16,7 +16,7 @@ use compositor_raster::completion_task::{
 use crate::tile_manager_policy::{
     DecideEvictionStep, DecideNoRasterWorkAction, EvictionStep, MemoryUsage, NoRasterWorkAction,
     ShouldRasterOccludedTiles as ShouldRasterOccludedTilesForPolicy, Signals,
-    TilePriorityViolatesMemoryPolicy as TilePriorityViolatesMemoryPolicyForPolicy,
+
 };
 use crate::tile_assignment::{
     AssignTileWork, TileAssignmentConfig, TileAssignmentContext,
@@ -860,14 +860,6 @@ impl TileManager {
         state.EndDictionary();
         state
     }
-    // Source: cc/tiles/tile_manager.h:338
-    // Source: cc/tiles/tile_manager.cc:896-910
-    fn TilePriorityViolatesMemoryPolicy(
-        &self,
-        priority: &crate::tile_priority::TilePriority,
-    ) -> bool {
-        TilePriorityViolatesMemoryPolicyForPolicy(self.global_state_.memory_limit_policy, priority)
-    }
     // Source: cc/tiles/tile_manager.h:382
     // Source: cc/tiles/tile_manager.cc:2323-2326
     fn ShouldRasterOccludedTiles(&self) -> bool {
@@ -1150,20 +1142,6 @@ impl TileManager {
             context,
         }
     }
-    // Source: cc/tiles/tile_manager.h:315-316
-    // Source: cc/tiles/tile_manager.cc:1190-1202
-    fn FreeResourcesForTile(
-        &mut self,
-        tile: &mut Tile,
-        context: &mut impl TileManagerRuntime,
-    ) {
-        FreeResourcesForTile(
-            tile,
-            context.ResourcePoolMutable(self.resource_pool_.expect("source resource_pool_")),
-            &mut self.num_of_tiles_with_checker_images_,
-            &mut self.pending_gpu_work_tiles_,
-        );
-    }
     // Source: cc/tiles/tile_manager.h:317-319
     // Source: cc/tiles/tile_manager.cc:1204-1215
     fn FreeResourcesForTileAndNotifyClientIfTileWasReadyToDraw(
@@ -1362,23 +1340,12 @@ impl TileManager {
             .ImageController(self.image_controller_)
             .SetImageDecodeCache(image_decode_cache);
         // The source bound ExternalDependencyCompletedForNonRasterTask is
-        // explicit in the current call-scoped completion consumer, not stored
+        // TileManagerCompletionParts::ExternalDependencyCompleted, not stored
         // as a closure with a manager backreference.
         self.tile_task_manager_ = Some(TileTaskManagerImpl::Create(
             task_graph_runner,
         ));
         self.raster_buffer_provider_ = raster_buffer_provider;
-    }
-    // Source: cc/tiles/tile_manager.h:350-351
-    // Source: cc/tiles/tile_manager.cc:668-671
-    fn ExternalDependencyCompletedForNonRasterTask(
-        &mut self,
-        dependent: TileTaskRef<RasterCompletion>,
-        context: &mut impl TileManagerRuntime,
-    ) {
-        context
-            .ImageController(self.image_controller_)
-            .ExternalDependencyCompletedForTask(dependent);
     }
     // Source: cc/tiles/tile_manager.h:344
     // Source: cc/tiles/tile_manager.cc:615-624

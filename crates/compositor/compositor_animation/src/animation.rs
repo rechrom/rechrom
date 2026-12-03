@@ -269,7 +269,7 @@ impl<C: KeyframeCurve + AnimationEventCurve> Animation<C> {
             is_replacement_: false,
             animation_host_: None,
             animation_timeline_: None,
-            keyframe_effect_: KeyframeEffect::new(id),
+            keyframe_effect_: KeyframeEffect::new(),
         }
     }
     pub fn CreateImplInstance(&self) -> AnimationRef<C> {

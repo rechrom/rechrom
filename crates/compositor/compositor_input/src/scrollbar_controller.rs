@@ -828,7 +828,8 @@ impl ScrollbarController {
         scrollbar_part: ScrollbarPart,
         jump_key_modifier: bool,
     ) -> f32 {
-        let mut scroll_delta = 0.;
+        // float scroll_delta = 0; every switch arm assigns it.
+        let scroll_delta: f32;
         match scrollbar_part {
             ScrollbarPart::kBackButton | ScrollbarPart::kForwardButton => {
                 scroll_delta = kPixelsPerLineStep as f32 * self.ScreenSpaceScaleFactor(host);
