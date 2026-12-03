@@ -33,3 +33,7 @@ browser_tracing = { path = "../../tracing" }
 serde_json = "1"
 # Paint metric sampler seed of the Skia paint platform (runtime/paint/services.rs).
 getrandom = "0.4"
+
+[dev-dependencies]
+# Untranslated style symbols the test binary links (as style_parser tests).
+layout_base = { path = "../../layout/layout_base" }
