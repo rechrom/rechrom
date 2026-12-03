@@ -32,6 +32,20 @@ impl DOM {
         changed
     }
 
+    /// Document::Shutdown -> Document::DetachLayoutTree
+    /// (core/dom/document.cc:3315-3428, DetachLayoutTree at 3428): Layout
+    /// destroys the LayoutView and the whole resident tree now, before
+    /// StyleEngine::DidDetach.
+    pub fn DetachLayoutTree(&self, mut receive: impl FnMut(LayoutMutation<'_>)) {
+        receive(LayoutMutation::TreeUpdate(&mut |update| {
+            update.DetachDocumentLayoutTree()
+        }));
+    }
+
+    /// Document::UpdateStyleAndLayoutTree's layout-tree stage
+    /// (core/dom/document.cc:2625-2672): element-local style inputs, then
+    /// Element::RebuildLayoutTree per dirty root, else the whole-document
+    /// AttachLayoutTree.
     pub fn EmitLayoutMutations(
         &mut self,
         interaction: &UserInteractionState,
@@ -76,14 +90,23 @@ impl DOM {
         trace.set("paint_style_nodes", state.paint_style_nodes.len() as f64);
         // Style/layout can already have consumed attachment inputs during a
         // synchronous query while the frame's paint impact remains pending.
-        // The engine confirms residency; a new engine still needs attachment.
+        // Blink's LayoutView exists from Document::Initialize on
+        // (document.cc:3292-3306), so with no layout-tree work pending
+        // Document::UpdateStyleAndLayoutTree attaches nothing. Layout knows
+        // whether its LayoutView is resident; a new engine still attaches the
+        // whole document in the same transaction.
         if !state.layout_inputs_require_tree
             && state.layout_tree_roots.is_empty()
             && state.layout_reattach_nodes.is_empty()
             && state.layout_style_nodes.is_empty()
             && state.geometry_input_nodes.is_empty()
-            && receive(LayoutMutation::RetainTree)
         {
+            let owner: &DOM = self;
+            receive(LayoutMutation::TreeUpdate(&mut |update| {
+                if !update.HasLayoutView() {
+                    super::AttachLayoutTree(owner, interaction, update);
+                }
+            }));
             return;
         }
         // Paint impact remains pending until frame commit. Only unconsumed
@@ -212,12 +235,15 @@ impl DOM {
         let mut accepted = !locally_applied.is_empty() && !has_pending_attachment;
         if !accepted && !state.layout_inputs_require_tree {
             accepted =
-                super::persistent_tree_builder::EmitLayoutSubtrees(self, interaction, &mut receive);
+                super::persistent_tree_builder::RebuildLayoutTree(self, interaction, &mut receive);
         }
         if !accepted {
-            super::EmitLayoutMutations(self, interaction, |mutation| {
-                accepted = receive(mutation);
-            });
+            // The whole-document attach always applies.
+            let owner: &DOM = self;
+            receive(LayoutMutation::TreeUpdate(&mut |update| {
+                super::AttachLayoutTree(owner, interaction, update)
+            }));
+            accepted = true;
         }
         if accepted {
             let state = self.GetDocumentMut().StyleStateMut();

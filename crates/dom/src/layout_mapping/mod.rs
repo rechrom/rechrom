@@ -5,6 +5,6 @@ mod svg_clip_path_graph;
 mod svg_filter_graph;
 #[cfg(test)]
 pub use persistent_tree_builder::BuildLayoutObjectTree;
-pub use persistent_tree_builder::EmitLayoutMutations;
+pub use persistent_tree_builder::AttachLayoutTree;
 
 pub use svg_clip_path_graph::SVGMaskShape;

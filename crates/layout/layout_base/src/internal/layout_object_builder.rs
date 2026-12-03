@@ -278,9 +278,9 @@ impl LayoutObjectTree {
     /// retains ownership and transaction control; no additional Update begins.
     pub fn WithAttachment<T>(
         &mut self,
-        build: impl FnOnce(&mut crate::layout_engine::LayoutTreeUpdate<'_>) -> T,
+        build: impl FnOnce(&mut crate::layout_engine::LayoutTreeBuilder<'_>) -> T,
     ) -> T {
-        build(&mut crate::layout_engine::LayoutTreeUpdate::new(self))
+        build(&mut crate::layout_engine::LayoutTreeBuilder::new(self))
     }
 
     pub fn BeginUpdate(&mut self) {

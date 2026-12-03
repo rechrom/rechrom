@@ -125,7 +125,7 @@ mod block_fixture_test {
 
         let mut engine = LayoutEngine::new(&registry);
         engine.ApplyMutation(LayoutMutation::Constraints(&space));
-        engine.ApplyMutation(LayoutMutation::ReplaceTree(tree));
+        engine.ReplaceLayoutTreeForTesting(tree);
         engine.Layout();
         let result = engine
             .TakeLayoutResult()

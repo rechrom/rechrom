@@ -1,7 +1,7 @@
 mod support;
 use support::test_thread;
 
-use layout::{LayoutEngine, input::{ComputedStyle, Display, ElementData, NodeKind}, testing::{LayoutObject, LayoutObjectTree, LayoutInputReplaced, LayoutView}, mutation::{LayoutMutation, LayoutTreeUpdate}};
+use layout::{LayoutEngine, input::{ComputedStyle, Display, ElementData, NodeKind}, testing::{LayoutObject, LayoutObjectTree, LayoutInputReplaced, LayoutView}, mutation::{LayoutMutation, LayoutTreeBuilder, LayoutTreeUpdate}};
 
 fn project_image(
     engine: &mut LayoutEngine,
@@ -12,8 +12,8 @@ fn project_image(
     image_resource_maybe_animated: bool,
     image_resource_error: bool,
 ) {
-    engine.ApplyMutation(LayoutMutation::TreeUpdate(
-        &mut |tree: &mut LayoutTreeUpdate<'_>| {
+    engine.ApplyMutation(LayoutMutation::TreeUpdate(&mut |update: &mut LayoutTreeUpdate<'_>| {
+        update.AttachLayoutTree(|tree: &mut LayoutTreeBuilder<'_>| {
             let root_style = ComputedStyle {
                 width: Some(320.0),
                 height: Some(240.0),
@@ -57,8 +57,8 @@ fn project_image(
                 "img".into(),
                 NodeKind::kReplaced,
             );
-        },
-    ));
+        })
+    }));
 }
 
 #[test]
@@ -69,9 +69,7 @@ fn fixed_layout_image_natural_size_change_is_paint_only() {
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
         engine.ApplyMutation(LayoutMutation::Constraints(&space));
-        engine.ApplyMutation(LayoutMutation::ReplaceTree(
-            LayoutObjectTree::new_with_factories(&space, &registry.objects),
-        ));
+        layout::testing::ReplaceLayoutTree(&mut engine, LayoutObjectTree::new_with_factories(&space, &registry.objects));
 
         project_image(&mut engine, 40.0, false, true, 1.0, false, false);
         engine.Layout();
@@ -104,9 +102,7 @@ fn flex_or_auto_sized_layout_image_natural_size_change_requires_layout() {
             let registry = browser::CreateLayoutRegistry();
             let mut engine = LayoutEngine::new(&registry);
             engine.ApplyMutation(LayoutMutation::Constraints(&space));
-            engine.ApplyMutation(LayoutMutation::ReplaceTree(
-                LayoutObjectTree::new_with_factories(&space, &registry.objects),
-            ));
+            layout::testing::ReplaceLayoutTree(&mut engine, LayoutObjectTree::new_with_factories(&space, &registry.objects));
 
             project_image(
                 &mut engine,
@@ -153,9 +149,7 @@ fn retained_layout_image_updates_device_pixel_ratio_member() {
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
         engine.ApplyMutation(LayoutMutation::Constraints(&space));
-        engine.ApplyMutation(LayoutMutation::ReplaceTree(
-            LayoutObjectTree::new_with_factories(&space, &registry.objects),
-        ));
+        layout::testing::ReplaceLayoutTree(&mut engine, LayoutObjectTree::new_with_factories(&space, &registry.objects));
 
         project_image(&mut engine, 40.0, false, true, 1.0, false, false);
         engine.Layout();
@@ -185,9 +179,7 @@ fn animated_layout_image_change_delays_full_paint_invalidation() {
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
         engine.ApplyMutation(LayoutMutation::Constraints(&space));
-        engine.ApplyMutation(LayoutMutation::ReplaceTree(
-            LayoutObjectTree::new_with_factories(&space, &registry.objects),
-        ));
+        layout::testing::ReplaceLayoutTree(&mut engine, LayoutObjectTree::new_with_factories(&space, &registry.objects));
 
         project_image(&mut engine, 40.0, false, true, 1.0, false, false);
         engine.Layout();
@@ -215,9 +207,7 @@ fn failed_layout_image_retains_last_successful_natural_dimensions() {
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
         engine.ApplyMutation(LayoutMutation::Constraints(&space));
-        engine.ApplyMutation(LayoutMutation::ReplaceTree(
-            LayoutObjectTree::new_with_factories(&space, &registry.objects),
-        ));
+        layout::testing::ReplaceLayoutTree(&mut engine, LayoutObjectTree::new_with_factories(&space, &registry.objects));
 
         project_image(&mut engine, 40.0, false, true, 1.0, false, false);
         engine.Layout();
@@ -246,9 +236,7 @@ fn layout_image_contributes_visually_non_empty_pixels_only_once() {
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
         engine.ApplyMutation(LayoutMutation::Constraints(&space));
-        engine.ApplyMutation(LayoutMutation::ReplaceTree(
-            LayoutObjectTree::new_with_factories(&space, &registry.objects),
-        ));
+        layout::testing::ReplaceLayoutTree(&mut engine, LayoutObjectTree::new_with_factories(&space, &registry.objects));
 
         project_image(&mut engine, 10.0, false, true, 1.0, false, false);
         let root = engine.Pointer().ResidentLayoutTree().unwrap().Root();

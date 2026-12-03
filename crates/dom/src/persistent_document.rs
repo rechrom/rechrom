@@ -3756,7 +3756,7 @@ impl PersistentDocument {
         self.file_status_elements.remove(&element);
     }
     /// Element::SetForceReattachLayoutTree. Route the canonical node through
-    /// the existing LayoutTreeUpdate::Reattach owner even when CSS is equal.
+    /// the existing LayoutTreeBuilder::Reattach owner even when CSS is equal.
     pub fn ForceInputTypeLayoutReattach(&mut self, element: usize) {
         self.ForceElementLayoutReattach(element);
     }

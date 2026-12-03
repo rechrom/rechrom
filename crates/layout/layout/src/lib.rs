@@ -19,7 +19,7 @@
 //! | crate root | [`LayoutEngine`], [`LayoutRegistry`], [`CreateLayoutRegistry`], [`LayoutPlatformServices`] |
 //! | [`registry`] | the [`LayoutRegistry`] that Layout packages register their algorithms and factories into |
 //! | [`lifecycle`] | lifecycle results and errors (`LayoutEngineError`, `ScrollLayoutUpdate`, `LayoutUpdateKind`) |
-//! | [`mutation`] | boundary 3: `LayoutMutation`, `LayoutTreeUpdate`, the tree builder's parent `LayoutObject`, and mutation results |
+//! | [`mutation`] | boundary 3: `LayoutMutation`, the `LayoutTreeUpdate` transaction and its `LayoutTreeBuilder`, the tree builder's parent `LayoutObject`, and mutation results |
 //! | [`input`] | Style/DOM-projected inputs: `ConstraintSpace`, `ElementData`, `NodeKind`, style projection, theme metrics |
 //! | [`result`] | what Layout produces for Paint/Interaction: `LayoutResultHandle`, `LayoutPaintOutput`, `PaintFragmentCursor`, fragment views (`ResidentBoxGeometry`, `FragmentCursor`), fragment Paint sidecars, `PaintResources` |
 //! | [`output`] | borrowed `LayoutOutput` access, `LayoutNode`, hit-test cursors, intersection roots |
@@ -196,6 +196,12 @@ pub mod testing {
     pub use layout_base::internal::layout_block_flow::text_overflow_members::LayoutBlockFlowShouldTruncateOverflowingTextFromInline;
     pub use layout_base::internal::css_zoom::ZoomedStyle;
     pub use layout_base::style_projection::ProjectListMarkerImage;
+
+    /// Install a LayoutObjectTree a fixture built directly, without a DOM
+    /// (the former `LayoutMutation::ReplaceTree`, which only tests sent).
+    pub fn ReplaceLayoutTree(engine: &mut crate::LayoutEngine, tree: LayoutObjectTree) {
+        engine.engine.ReplaceLayoutTreeForTesting(tree);
+    }
 }
 
 /// Platform services the embedding injects into Layout. They are

@@ -35,7 +35,7 @@ mod layout_invalidation_tree_facts;
 use layout_invalidation_tree_facts::{collect_layout_tree_facts, LayoutTreeFacts};
 
 mod layout_tree_update;
-pub use layout_tree_update::LayoutTreeUpdate;
+pub use layout_tree_update::{LayoutTreeBuilder, LayoutTreeUpdate};
 // `impl LayoutEngine` families, grouped like the facade's `layout::views`.
 // A child of this module so the families keep access to the engine's private
 // state; the crate root re-exports it as `crate::engine`.
@@ -113,37 +113,25 @@ pub struct HTMLImageResourceUpdate {
 }
 
 // cpp: layoutng/layout_engine.h:19-31
-/// Mutations of the engine-owned input tree. TreeUpdate reconciles one complete
-/// DOM projection using the existing source insert/style/text/remove logic;
-/// the callback receives only the attachment methods for this transaction.
+/// Mutations of the engine-owned input tree.
 pub enum LayoutMutation<'a> {
     Constraints(&'a ConstraintSpace),
     /// A contextual platform fallback association changed while the primary
     /// font catalog and every element's ComputedStyle binding stayed stable.
     /// Layout invalidates shaped text on its resident objects in place.
     FontFallbackChanged,
+    /// The DOM's synchronous layout-tree work. Blink's DOM calls Layout
+    /// directly inside Document::UpdateStyleAndLayoutTree
+    /// (core/dom/document.cc:2625-2672; StyleEngine::RebuildLayoutTree ->
+    /// Element::RebuildLayoutTree -> Element::ReattachLayoutTree, which runs
+    /// Node::DetachLayoutTree then Element::AttachLayoutTree through
+    /// LayoutTreeBuilderForElement / LayoutTreeBuilderForText,
+    /// core/dom/layout_tree_builder.cc) and Document::Shutdown
+    /// (core/dom/document.cc:3315-3428, DetachLayoutTree at 3428). This lends
+    /// the engine's resident tree to the callback for one synchronous
+    /// transaction; [`LayoutTreeUpdate`] carries those operations under their
+    /// Blink names.
     TreeUpdate(&'a mut dyn FnMut(&mut LayoutTreeUpdate<'_>)),
-    /// No pending DOM attachment inputs. A fresh engine rejects this so the
-    /// caller still supplies a complete projection when no resident tree exists.
-    RetainTree,
-    /// Element::DetachLayoutTree destroys this same resident subtree now;
-    /// the ordinary attachment transaction may subsequently recreate it.
-    /// Document::DetachLayoutTree during Shutdown; destroys the original root.
-    DetachDocumentLayoutTree,
-    DetachElementLayoutTree {
-        node_id: u64,
-        performing_reattach: bool,
-    },
-    /// Element::RebuildLayoutTree attachment rooted at one dirty element.
-    /// The parent is borrowed only for this synchronous attachment callback.
-    SubtreeUpdate {
-        node_id: u64,
-        parent_id: u64,
-        update: &'a mut dyn FnMut(
-            &mut LayoutTreeUpdate<'_>,
-            &mut super::internal::layout_object::LayoutObject,
-        ),
-    },
     NodeInput {
         node_id: u64,
         style: &'a StyleComputedStyle,
@@ -163,7 +151,6 @@ pub enum LayoutMutation<'a> {
         resources: &'a crate::style_projection::StyleResourceBindings<'a>,
         element: Option<crate::internal::layout_input::ElementData>,
     },
-    ReplaceTree(LayoutObjectTree),
     ScrollOffset {
         node_id: u64,
         offset: crate::internal::layout_input::Offset,
@@ -479,6 +466,31 @@ impl LayoutEngine {
         EngineMutation::apply_mutation(self, mutation)
     }
 
+    /// Test fixtures only (`layout::testing::ReplaceLayoutTree`): install a
+    /// LayoutObjectTree the fixture built directly, without a DOM. Production
+    /// trees are attached through `LayoutMutation::TreeUpdate`.
+    #[doc(hidden)]
+    pub fn ReplaceLayoutTreeForTesting(&mut self, mut tree: LayoutObjectTree) {
+        if let Some(controller) = &self.autoscroll_controller_ {
+            tree.SetAutoscrollController(controller);
+        }
+        self.boundary_cache_.Clear();
+        self.tree_facts_ = None;
+        self.fragments = None;
+        self.invalidated_fragments_ = None;
+        self.tree_ = Some(tree);
+        self.tree_relations_dirty_ = true;
+        self.targeted_font_objects_ = None;
+        self.pending_paint_ids_.clear();
+        self.pending_inline_ink_ids_.clear();
+        if let Some(index) = self.scroll_paint_index_.take() {
+            self.scroll_paint_index_spare_ = Some(index);
+        }
+        self.pending_scroll_ids_.clear();
+        self.scroll_paint_index_replay_pending_ = false;
+        self.pending_subtree_layout_id_ = None;
+    }
+
     /// Frame/viewport scalars captured after the current constraints are
     /// installed, immediately before the native layout pass. Preparing the
     /// existing tree publishes these onto its same global Node input owner.
@@ -609,7 +621,7 @@ impl LayoutEngine {
             .expect("LayoutImageResource facts query is not installed");
         let replaced = object.cast::<crate::internal::layout_replaced::LayoutReplaced>();
         let before = query(unsafe { &*replaced });
-        if !LayoutTreeUpdate::UpdateHTMLImageResource(unsafe { &mut *object }, update) {
+        if !LayoutTreeBuilder::UpdateHTMLImageResource(unsafe { &mut *object }, update) {
             return None;
         }
         let after = query(unsafe { &*replaced });
@@ -651,7 +663,7 @@ impl LayoutEngine {
             .as_mut()
             .and_then(|tree| tree.GetLayoutObjectForNodeMut(node_id))
             .map(std::ptr::from_mut)?;
-        if !LayoutTreeUpdate::UpdateVideoPosterResource(unsafe { &mut *object }, update) {
+        if !LayoutTreeBuilder::UpdateVideoPosterResource(unsafe { &mut *object }, update) {
             return None;
         }
         let needs_layout = self
@@ -886,7 +898,8 @@ impl LayoutEngine {
         let mut trace = browser_tracing::span("layout", "LayoutEngine.Layout");
         // LayoutView::UpdateLayout returns immediately once Blink's lifecycle
         // is layout-clean. Keep the same boundary here: a coalesced resize can
-        // deliver the already-active constraints again, and RetainTree leaves
+        // deliver the already-active constraints again, and a TreeUpdate that
+        // finds its LayoutView resident (HasLayoutView, no attach) leaves
         // both the source result and its fragment-local Paint data current.
         // Paint output is a strict superset of layout-only output, while the
         // reverse still requires Paint-data population.
