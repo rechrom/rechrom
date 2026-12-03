@@ -210,6 +210,38 @@ impl PersistentDocument {
     pub fn ConnectedSubframeCount(&self, root: usize) -> u32 {
         self.Node(root).connected_subframe_count
     }
+    /// FrameTree::ScopedChild(name) (frame_tree.cc:160-172) over this
+    /// Document's child frames: the first frame owner, in tree order and
+    /// outside shadow trees (Frame::Client()->InShadowTree()), whose content
+    /// frame is named `name`. The frame's name is its owner's browsing
+    /// context container name: this DOM retains no FrameTree::name_ a child
+    /// window.name could rename. A Document without connected subframes
+    /// answers without a walk.
+    pub fn ScopedChildFrameOwner(&self, name: &str) -> Option<usize> {
+        if name.is_empty() {
+            return None;
+        }
+        let root = self.Root();
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            if self.ConnectedSubframeCount(node) == 0 {
+                continue;
+            }
+            if self.IsFrameOwnerElement(node)
+                && self.ContentFrame(node).is_some()
+                && self
+                    .Node(node)
+                    .FindAttribute("name")
+                    .is_some_and(|attribute| attribute.value == name)
+            {
+                return Some(node);
+            }
+            // Light children only: a shadow tree's frames are not scoped
+            // children.
+            pending.extend(self.Node(node).Children().iter().rev().copied());
+        }
+        None
+    }
     /// ChildFrameDisconnector::CollectFrameOwners; copies only the retained
     /// owner identities, not a Frame/DOM tree. Script runs after this borrow.
     pub fn CollectChildFrameOwners(&self, root: usize) -> Vec<ContentFrameOwner> {
