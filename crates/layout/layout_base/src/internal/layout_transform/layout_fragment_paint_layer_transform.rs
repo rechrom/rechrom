@@ -31,16 +31,20 @@ impl LayoutBoxModelObject {
         }
         // The element's used canvas transform (drawElementImage layout
         // subtree), read on the real element under the Document lease.
-        if let Some(element) = self.GetDOMNode().filter(|node| node.IsElementNode()) {
-            if let Some(canvas_transform) = element
-                .GetDocument()
-                .UsedCanvasTransformForLayout(element.Index())
-            {
-                self.transform_
-                    .as_mut()
-                    .unwrap()
-                    .PreConcat(canvas_transform);
-            }
+        let canvas_transform = self
+            .GetDOMNode()
+            .filter(|node| node.IsElementNode())
+            .and_then(|element| {
+                element
+                    .GetDocument()
+                    .UsedCanvasTransformForLayout(element.Index())
+                    .cloned()
+            });
+        if let Some(canvas_transform) = canvas_transform {
+            self.transform_
+                .as_mut()
+                .unwrap()
+                .PreConcat(&canvas_transform);
         }
         let box_ = DynamicTo::<LayoutBox>(self as *const LayoutBoxModelObject);
         if !box_.is_null() {
