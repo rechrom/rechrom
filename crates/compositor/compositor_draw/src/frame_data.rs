@@ -9,7 +9,7 @@ use crate::surface_id::SurfaceId;
 use compositor_scheduler::scheduler_host::BeginFrameAck;
 use viz_common::compositor_frame_metadata::TreesInVizTiming;
 use viz_common::{CompositorRenderPass, ResourceId};
-use compositor_draw::damage_reason::DamageReasonSet;
+use crate::damage_reason::DamageReasonSet;
 use compositor_scheduler::{begin_frame::BeginFrameArgs, TimeDelta};
 use compositor_tree::LayerTreeId;
 use std::collections::{BTreeMap, HashMap};

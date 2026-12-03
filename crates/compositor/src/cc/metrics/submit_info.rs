@@ -1,1 +1,1 @@
-pub use compositor_frame::submit_info::*;
+pub use compositor_draw::submit_info::*;

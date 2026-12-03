@@ -14571,7 +14571,7 @@ mod source_chunk_d {
         tokens: &'a BTreeSet<crate::adapter::draw_property::ViewTransitionToken>,
     }
 
-    impl compositor_frame::view_transition_metadata::ViewTransitionSurfaceList
+    impl compositor_draw::view_transition_metadata::ViewTransitionSurfaceList
         for ViewTransitionSurfaceListAdapter<'_>
     {
         type ResourceId = crate::adapter::property_types::ViewTransitionElementResourceId;
@@ -14644,7 +14644,7 @@ mod source_chunk_d {
         }
     }
 
-    impl compositor_frame::view_transition_requests::ViewTransitionRequestContext
+    impl compositor_draw::view_transition_requests::ViewTransitionRequestContext
         for FrameViewTransitionRequestAdapter<'_, '_>
     {
         fn embeds_transition_directives(&mut self) -> bool {
@@ -14660,7 +14660,7 @@ mod source_chunk_d {
             });
             let tree = self.host.active_tree_.as_deref().unwrap();
             self.elements = Some(
-                compositor_frame::view_transition_metadata::BuildViewTransitionElementMap(
+                compositor_draw::view_transition_metadata::BuildViewTransitionElementMap(
                     &ViewTransitionSurfaceListAdapter {
                         tree,
                         surface_ids: self.frame.RenderSurfaceList(tree).unwrap(),
@@ -14772,7 +14772,7 @@ mod source_chunk_d {
         context: &'a mut HostImplContext<'services>,
     }
 
-    impl compositor_frame::metadata_build::CompositorMetadataContext
+    impl compositor_draw::metadata_build::CompositorMetadataContext
         for CompositorMetadataAdapter<'_, '_>
     {
         type Metadata = crate::runtime::owner_types::CompositorFrameMetadata;
@@ -15090,7 +15090,7 @@ mod source_chunk_d {
         context: &'a mut HostImplContext<'services>,
     }
 
-    impl compositor_frame::metadata_build::RenderMetadataContext
+    impl compositor_draw::metadata_build::RenderMetadataContext
         for RenderMetadataAdapter<'_, '_>
     {
         type Metadata = crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorTypes>;
@@ -15248,8 +15248,8 @@ mod source_chunk_d {
             }
         }
 
-        fn tracked_element_status(&self) -> compositor_frame::metadata_build::TrackedElementStatus {
-            use compositor_frame::metadata_build::TrackedElementStatus;
+        fn tracked_element_status(&self) -> compositor_draw::metadata_build::TrackedElementStatus {
+            use compositor_draw::metadata_build::TrackedElementStatus;
             match self.frame.tracked_element_status {
                 crate::cc::trees::frame_data::TrackedElementStatus::kNone => {
                     TrackedElementStatus::None
@@ -15391,7 +15391,7 @@ mod source_chunk_d {
         }
     }
 
-    impl compositor_frame::frame_generation::FrameGenerationContext
+    impl compositor_draw::frame_generation::FrameGenerationContext
         for FrameGenerationAdapter<'_, '_>
     {
         type Metadata = crate::runtime::owner_types::CompositorFrameMetadata;
@@ -15509,8 +15509,8 @@ mod source_chunk_d {
         fn process_view_transition_requests(
             &mut self,
             metadata: &mut Self::Metadata,
-        ) -> compositor_frame::view_transition_requests::ViewTransitionRequestResult {
-            compositor_frame::view_transition_requests::ProcessViewTransitionRequests(
+        ) -> compositor_draw::view_transition_requests::ViewTransitionRequestResult {
+            compositor_draw::view_transition_requests::ProcessViewTransitionRequests(
                 &mut FrameViewTransitionRequestAdapter::new(
                     self.host,
                     self.frame,
@@ -15553,7 +15553,7 @@ mod source_chunk_d {
             metadata.set_interval_has_input(self.host.has_input_for_frame_interval_);
             metadata.set_interval_has_user_input(self.host.has_non_fling_input_since_last_frame_);
             self.host.has_non_fling_input_since_last_frame_ = false;
-            use compositor_frame::metadata_interval_policy::{
+            use compositor_draw::metadata_interval_policy::{
                 AnimatedImageDuration, ContentIntervalKind, PlanMetadataContentIntervals,
             };
             let interval_plan = PlanMetadataContentIntervals(
@@ -15818,7 +15818,7 @@ mod source_chunk_d {
         }
     }
 
-    impl compositor_frame::draw_submission::DrawSubmissionContext
+    impl compositor_draw::draw_submission::DrawSubmissionContext
         for FrameDrawSubmissionAdapter<'_, '_>
     {
         type SubmitInfo = crate::cc::metrics::submit_info::SubmitInfo<crate::runtime::input::EventMetricsSet>;
@@ -16342,7 +16342,7 @@ mod source_chunk_d {
             frame: &FrameData,
             context: &mut HostImplContext<'_>,
         ) -> crate::runtime::owner_types::CompositorFrameMetadata {
-            compositor_frame::metadata_build::BuildCompositorMetadata(
+            compositor_draw::metadata_build::BuildCompositorMetadata(
                 &mut CompositorMetadataAdapter {
                     host: self,
                     frame,
@@ -16357,7 +16357,7 @@ mod source_chunk_d {
             frame: &FrameData,
             context: &mut HostImplContext<'_>,
         ) -> crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorTypes> {
-            compositor_frame::metadata_build::BuildRenderMetadata(&mut RenderMetadataAdapter {
+            compositor_draw::metadata_build::BuildRenderMetadata(&mut RenderMetadataAdapter {
                 host: self,
                 frame,
                 context,
@@ -16407,7 +16407,7 @@ mod source_chunk_d {
                     trace.set("active_scroll_y", offset.y() as f64);
                 }
             }
-            compositor_frame::draw_submission::SubmitDrawnFrame(
+            compositor_draw::draw_submission::SubmitDrawnFrame(
                 &mut FrameDrawSubmissionAdapter::new(self, frame, context),
             )
             .0
@@ -16417,7 +16417,7 @@ mod source_chunk_d {
             frame: &mut FrameData,
             context: &mut HostImplContext<'_>,
         ) -> crate::runtime::host_types::CpuFrame {
-            compositor_frame::frame_generation::GenerateCompositorFrame(
+            compositor_draw::frame_generation::GenerateCompositorFrame(
                 &mut FrameGenerationAdapter::new(self, frame, context),
             )
             .0

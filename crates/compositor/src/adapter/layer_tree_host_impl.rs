@@ -9,7 +9,7 @@ use compositor_resource::resource_types::SharedImageFormat;
 use compositor_tree::region_backend::SkRegionBackend;
 use crate::cc::base::region::Region;
 // Source dependency: ui/gfx/display_color_spaces.h:36-45.
-pub use compositor_frame::surface_id::ContentColorUsage;
+pub use compositor_draw::surface_id::ContentColorUsage;
 /// CheckedNumeric<uint32_t> retains invalid state through additional additions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CheckedU32(Option<u32>);

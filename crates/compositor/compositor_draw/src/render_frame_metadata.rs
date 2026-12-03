@@ -5,7 +5,7 @@
 // Source: cc/trees/render_frame_metadata.h:1-159;
 //         cc/trees/render_frame_metadata.cc:1-24.
 use crate::render_metadata::{RenderFrameMetadataTypes, VerticalScrollDirection};
-use compositor_draw::Color4f;
+use crate::Color4f;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 use compositor_tree::geometry::SizeF;
 use compositor_tree::geometry::{PointF, Size};

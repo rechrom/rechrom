@@ -185,7 +185,6 @@ const ENGINES: &[Engine] = &[
             "compositor_tile",
             "compositor_raster",
             "compositor_draw",
-            "compositor_frame",
             "compositor_resource",
             "compositor_scheduler",
             "compositor_input",

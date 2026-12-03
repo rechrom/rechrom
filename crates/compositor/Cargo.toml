@@ -18,7 +18,6 @@ compositor_tree_sync = { path = "compositor_tree_sync" }
 compositor_tile = { path = "compositor_tile" }
 compositor_raster = { path = "compositor_raster" }
 compositor_draw = { path = "compositor_draw" }
-compositor_frame = { path = "compositor_frame" }
 compositor_resource = { path = "compositor_resource" }
 compositor_scheduler = { path = "compositor_scheduler" }
 compositor_input = { path = "compositor_input" }

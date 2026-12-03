@@ -1,6 +1,6 @@
 //! Platform sequence affinity and callback argument types stay with the owner.
 //! The queue never executes callbacks and does not create or schedule threads.
-pub use compositor_frame::presentation_callback_buffer::SequenceChecker;
+pub use compositor_draw::presentation_callback_buffer::SequenceChecker;
 // The callback types are shared with the main LayerTreeHost
 // (cc/trees/presentation_time_callback_buffer.h).
 pub use layerize_commit::presentation_time_callback::{Callback, SuccessfulCallbackWithDetails};

@@ -31,7 +31,7 @@ pub use layerize_commit::main_callbacks::{ResultTaskRunner, TaskRunner};
 pub use viz_common::copy_output_request::{CopyOutputRequest, CopyOutputRequestBackend};
 /// Native SurfaceId values live in compositor_frame; routing/aggregation is
 /// external Viz work.
-pub use compositor_frame::surface_id::{FrameSinkId, LocalSurfaceId, SurfaceId, SurfaceRange};
+pub use compositor_draw::surface_id::{FrameSinkId, LocalSurfaceId, SurfaceId, SurfaceRange};
 impl crate::adapter::layer_tree_host_impl::HostHitTestSurfaceId for SurfaceId {
     type FrameSinkId = FrameSinkId;
     fn frame_sink_id(&self) -> FrameSinkId {

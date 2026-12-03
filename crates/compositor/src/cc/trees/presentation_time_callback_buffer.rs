@@ -2,14 +2,14 @@
 
 use crate::adapter::presentation::{Callback, SuccessfulCallback, SuccessfulCallbackWithDetails};
 
-pub type PendingCallbacks<F, D> = compositor_frame::presentation_callback_buffer::PendingCallbacks<
+pub type PendingCallbacks<F, D> = compositor_draw::presentation_callback_buffer::PendingCallbacks<
     Callback<F>,
     SuccessfulCallbackWithDetails<D>,
     SuccessfulCallback,
 >;
 
 pub type PresentationTimeCallbackBuffer<F, D, Q> =
-    compositor_frame::presentation_callback_buffer::PresentationTimeCallbackBuffer<
+    compositor_draw::presentation_callback_buffer::PresentationTimeCallbackBuffer<
         Callback<F>,
         SuccessfulCallbackWithDetails<D>,
         SuccessfulCallback,

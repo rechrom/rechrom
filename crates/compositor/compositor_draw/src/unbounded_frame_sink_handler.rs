@@ -5,7 +5,7 @@
 // Source: cc/trees/unbounded_frame_sink_handler.h:1-73;
 //         cc/trees/unbounded_frame_sink_handler.cc:1-15.
 use crate::unbounded::*;
-use compositor_resource::managed_memory_policy::ManagedMemoryPolicy;
+use compositor_values::managed_memory_policy::ManagedMemoryPolicy;
 use compositor_tree::geometry::{Rect, Size};
 // Source: cc/trees/unbounded_frame_sink_handler.h:27-69.
 pub struct UnboundedFrameSinkHandler<B: UnboundedTypes> {

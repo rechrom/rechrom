@@ -68,7 +68,6 @@ members = [
     "crates/compositor/compositor_tile",
     "crates/compositor/compositor_raster",
     "crates/compositor/compositor_draw",
-    "crates/compositor/compositor_frame",
     "crates/compositor/compositor_resource",
     "crates/compositor/compositor_scheduler",
     "crates/compositor/compositor_input",

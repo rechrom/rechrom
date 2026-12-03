@@ -5,7 +5,7 @@ use crate::adapter::{
     geometry::TracedValue as _, property_tree::PropertyTreeTransform as _,
     property_types::PropertyTrace as _,
 };
-use compositor_frame::swap_promise::{
+use compositor_draw::swap_promise::{
     BreakSwapPromises as BreakSwapPromisesPolicy, ClearSwapPromises as ClearSwapPromisesPolicy,
     FinishSwapPromises as FinishSwapPromisesPolicy, PassSwapPromises as PassSwapPromisesPolicy,
 };

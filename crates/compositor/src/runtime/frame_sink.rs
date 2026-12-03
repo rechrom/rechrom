@@ -28,7 +28,7 @@ impl FrameSinkTransport<crate::CompositorTypes> for FrameSink {
             .SubmitCompositorFrame(frame, hit_test_data_changed)
     }
 }
-// The unbounded-sink facet of the viz frame is compositor_frame::viz_frame.
+// The unbounded-sink facet of the viz frame is compositor_draw::viz_frame.
 
 /// Independent transport for complete, move-only native frames. The queue owns
 /// only submitted output, including its actual resource leases; it never owns

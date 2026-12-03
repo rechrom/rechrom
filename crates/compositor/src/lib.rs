@@ -37,7 +37,7 @@ pub type RasterResourceLease = dyn runtime::raster_execution::RasterResourceLeas
 /// LocalSurfaceId beside each CompositorFrame; keeping that pair intact lets
 /// Viz reject an older resize generation instead of guessing from dimensions.
 pub type CompositorFrameSubmission =
-    compositor_frame::CompositorFrameSubmission<runtime::types::LocalSurfaceId, CompositorFrame>;
+    compositor_draw::CompositorFrameSubmission<runtime::types::LocalSurfaceId, CompositorFrame>;
 
 pub mod engine;
 pub use engine::{

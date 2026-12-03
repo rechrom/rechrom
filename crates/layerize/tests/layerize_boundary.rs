@@ -159,7 +159,6 @@ const CLASSIFICATION: &[(&str, Class)] = &[
     ("compositor_draw", Impl),
     ("compositor_scheduler", Impl),
     ("compositor_tile", Impl),
-    ("compositor_frame", Impl),
     ("compositor_resource", Impl),
     ("compositor_raster", Impl),
     ("compositor", ImplFacade),
