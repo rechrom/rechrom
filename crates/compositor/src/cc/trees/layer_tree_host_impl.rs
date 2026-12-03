@@ -18394,7 +18394,6 @@ pub(crate) mod source_tile_manager_runtime {
         family: PhantomData<fn() -> SkRegion>,
     }
     impl LayerImplPushContext for ResourcePush<'_> {
-        type Types = Cpu;
         fn id(&self) -> LayerTreeId {
             self.id
         }
@@ -18417,7 +18416,7 @@ pub(crate) mod source_tile_manager_runtime {
     }
     struct CurrentPictureNotification<'a, 'p> {
         picture: &'a mut PictureResourceTileNotificationParts<'p>,
-        push: &'a mut dyn LayerImplPushContext<Types = Cpu>,
+        push: &'a mut dyn LayerImplPushContext,
     }
     impl PictureReleasedTileClient<Cpu>
         for CurrentPictureNotification<'_, '_>
@@ -19277,7 +19276,7 @@ pub(crate) mod source_tile_manager_runtime {
     struct CurrentFullPictureNotification<'a, 'p> {
         parts:
             &'a mut crate::cc::layers::picture_layer_impl::PictureTileNotificationParts<'p, Cpu>,
-        push: &'a mut dyn LayerImplPushContext<Types = Cpu>,
+        push: &'a mut dyn LayerImplPushContext,
     }
     impl HostPictureNotification<Cpu>
         for CurrentFullPictureNotification<'_, '_>
