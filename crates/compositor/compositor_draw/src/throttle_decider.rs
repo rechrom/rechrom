@@ -1,6 +1,6 @@
 //! Compositing-based frame-sink throttling decision.
 
-use compositor_draw::throttle::*;
+use crate::throttle::*;
 use compositor_tree::geometry::RectF;
 use std::collections::{BTreeMap, BTreeSet};
 

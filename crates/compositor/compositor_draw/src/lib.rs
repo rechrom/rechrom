@@ -31,6 +31,7 @@ pub mod render_surface_policy;
 pub mod render_surface_pruning;
 pub mod subnormal_float;
 pub mod throttle;
+pub mod throttle_decider;
 pub mod tree_draw_update;
 
 // blink::ViewTransitionToken, carried by viz transition directives.
