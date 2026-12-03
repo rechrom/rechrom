@@ -7,10 +7,7 @@ use crate::runtime::owner_types::traits::*;
 use super::{
     image_animation::PaintImageId,
     layer_tree_impl::{Color4f,  ResourceId},
-    
     picture_layer_tiling::TilingRasterSource,
-    
-    
 };
 use std::sync::Arc;
 pub trait PicturePaintWorkletInput<K, V>: super::paint_worklet::PaintWorkletInput<K> {

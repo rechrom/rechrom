@@ -13,7 +13,6 @@ use crate::adapter::{
     geometry::{Rect, RectF, Size},
     layer_impl::{LayerImplContext, LayerType},
     layer_tree_impl::{Color4f, LayerTreeId, UIResourceId},
-    
     scrollbar_layer_impl_base::{ScrollbarGeometryRead, ScrollbarGeometryStyle},
     solid_color_layer_impl::SolidColorRenderPass,
 };

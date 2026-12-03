@@ -44,7 +44,6 @@ use crate::{
         geometry::{Size, Vector2dF},
         layer_impl::LayerImplContext,
         layer_tree_impl::LayerTreeId,
-        
         picture_layer_impl::{
             LCDTextDisallowedReason, PaintWorkletRecordMap, 
             PictureRasterSource,
