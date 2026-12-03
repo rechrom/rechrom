@@ -21,7 +21,7 @@ use std::sync::{
     Arc,
 };
 
-pub use crate::commit::main_paint_config::CpuPaintFeatures;
+pub use crate::runtime::main_paint_config::CpuPaintFeatures;
 
 /// Main-thread (Layerize) paint services: PaintArtifactCompositor and
 /// PaintChunksToCcLayer conversion, the GeometryMapper, PaintRecord

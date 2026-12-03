@@ -2,7 +2,7 @@
 // Source: third_party/blink/renderer/platform/graphics/paint/display_item_raster_invalidator.{h,cc}.
 use super::raster_invalidator::{ClientIsOldOrNew, DisplayItemClientId, RasterInvalidatorSink};
 use crate::{
-    adapter::geometry::{Rect, RectF, ToEnclosingRect},
+    commit::geometry::{Rect, RectF, ToEnclosingRect},
     commit::skia_region::SkRegion,
     runtime::paint::{CpuGeometryMapper, DisplayItem, RecordedDisplayItemKind},
     third_party::blink::renderer::platform::graphics::compositing::chunk_to_layer_mapper::ChunkToLayerMapper,

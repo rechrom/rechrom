@@ -4,15 +4,12 @@
 //! actual Paint owner under the document-sequence proof.
 use super::*;
 use crate::{
-    adapter::{
-        geometry::{RRectF, Rect, RectF, Vector2dF},
-        input_types::ElementId,
-    },
+    commit::{geometry::{RRectF, Rect, RectF, Vector2dF}, input_types::ElementId},
     commit::skia_region::SkRegion,
 };
 use crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache;
 fn rect(p: paint_artifact::PaintRect) -> Rect {
-    crate::adapter::geometry::ToEnclosingRect(RectF::new(
+    crate::commit::geometry::ToEnclosingRect(RectF::new(
         p.x as f32,
         p.y as f32,
         p.width as f32,
@@ -50,7 +47,7 @@ impl TransformNode {
         self.is_ancestor_of(other)
     }
     pub fn IsIdentity(&self) -> bool {
-        crate::adapter::paint_geometry::TransformCacheNode::IsIdentity(self)
+        ::paint_artifact::geometry_mapper_source::traits::TransformCacheNode::IsIdentity(self)
     }
     /// Exact Parent() pointer equality before unaliasing, as used by CombineClip.
     pub fn ParentIs(&self, other: &Self) -> bool {

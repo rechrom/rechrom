@@ -11,7 +11,7 @@ use super::{
     },
 };
 use crate::{
-    adapter::{geometry::Rect, layer_tree_impl::Color4f},
+    commit::geometry::Rect,
     cc::{
         base::protected_sequence_synchronizer::ProtectedSequenceReadable,
         input::scrollbar::{Scrollbar, ScrollbarOrientation},
@@ -19,6 +19,7 @@ use crate::{
     },
     commit::MainFamily,
 };
+use compositor_values::color4f::Color4f;
 
 /// The SolidColorScrollbarLayerImpl setter
 /// SolidColorScrollbarLayer::PushPropertiesTo calls

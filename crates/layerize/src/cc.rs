@@ -28,14 +28,14 @@ pub mod layers {
 // Module paths of the shared cc value roots under which the moved
 // translations name them (the compositor keeps the same paths). Aliases only.
 pub(crate) mod base {
-    pub use crate::commit::{invalidation_region, math_util, protected_sequence_synchronizer};
+    pub(crate) use crate::commit::{invalidation_region, math_util, protected_sequence_synchronizer};
     pub use compositor_tree::region;
 }
 pub(crate) mod debug {
-    pub use crate::commit::layer_tree_debug_state;
+    pub(crate) use crate::commit::layer_tree_debug_state;
 }
 pub(crate) mod trees {
-    pub use crate::commit::{
+    pub(crate) use crate::commit::{
         commit_state, damage_reason, draw_property_utils, effect_node, layer_tree_settings,
         property_ids, property_tree, scroll_node, viewport_property_ids,
     };

@@ -8,10 +8,7 @@
 
 use super::{content_layer_client::ContentLayerClient, layer::LayerContext};
 use crate::{
-    adapter::{
-        geometry::{Rect, Size},
-        layer_tree_impl::Color4f,
-    },
+    commit::geometry::{Rect, Size},
     cc::base::{invalidation_region::InvalidationRegion, region::Region},
     commit::{
         paint::{display_item_list_types::DirectlyCompositedImageInfo, ContentDisplayItemList},
@@ -19,6 +16,7 @@ use crate::{
     },
     runtime::paint_services::CpuMainPaintServices,
 };
+use compositor_values::color4f::Color4f;
 // cc::RasterSource and its partial-raster replay value (cc_raster).
 pub use cc_raster::raster_source::{PartialRasterFullReplay, RasterSourceStorage};
 use std::sync::{Arc, RwLock};

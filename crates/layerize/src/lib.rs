@@ -12,7 +12,6 @@
 //! `Update`, `Query`, construction and `Shutdown`), the [`mutation`] and
 //! [`queries`] topics, the ProxyMain [`host`] and [`commit`].
 
-mod adapter;
 pub mod third_party;
 mod cc;
 pub mod commit;

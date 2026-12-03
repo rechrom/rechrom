@@ -8,8 +8,9 @@ use crate::commit::skia_region::SkRegion;
 use crate::commit::paint::Picture;
 use super::layer::{Layer, LayerContext, LayerObject, LayerRef};
 use crate::{
-    adapter::layer_tree_impl::Color4f, runtime::paint_services::CpuMainPaintServices,
+    runtime::paint_services::CpuMainPaintServices,
 };
+use compositor_values::color4f::Color4f;
 use std::sync::Arc;
 // Source: cc/layers/solid_color_layer.h:18-37. Native empty derived resident owner.
 pub struct SolidColorLayer {

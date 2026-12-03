@@ -14,12 +14,7 @@ use super::{
     pending_layer::PendingLayer,
 };
 use crate::{
-    adapter::{
-        display_item_list::DisplayPaintOpBuffer,
-        geometry::{Rect, RectF, Vector2dF},
-        layer_tree_impl::Color4f,
-        property_types::BlendMode,
-    },
+    commit::{paint::display_item_list_types::DisplayPaintOpBuffer, geometry::{Rect, RectF, Vector2dF}, property_types::BlendMode},
     cc::layers::{
         content_layer_client::ContentLayerClient,
         layer::{Layer, PictureLayerRef},
@@ -35,6 +30,7 @@ use crate::{
     },
     third_party::blink::renderer::platform::graphics::paint::raster_invalidator::RasterInvalidator,
 };
+use compositor_values::color4f::Color4f;
 use paint_artifact::paint_property_tree::PaintCanvasChildState;
 use std::sync::{Arc, RwLock, Weak};
 
@@ -92,7 +88,7 @@ fn DrawingShouldFillScrollingContentsLayer(
             .map(|scroll| scroll.ContentsRect(a))
     })
     .map(|contents| {
-        crate::adapter::geometry::ToEnclosingRect(RectF::new(
+        crate::commit::geometry::ToEnclosingRect(RectF::new(
             contents.x as f32,
             contents.y as f32,
             contents.width as f32,
@@ -184,7 +180,7 @@ impl ContentLayerClientImpl {
         #[cfg(debug_assertions)]
         if flags.includes_paint_records() {
             let mut canvas: CpuLoggingCanvas = services.Platform().CreateLoggingCanvas();
-            let mut offsets = crate::adapter::prioritized_tile::ScrollOffsetMap::new();
+            let mut offsets = crate::commit::ScrollOffsetMap::new();
             let list = self
                 .cc_display_item_list_
                 .as_ref()

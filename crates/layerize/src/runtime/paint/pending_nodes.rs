@@ -5,12 +5,9 @@
 //! call them directly.
 use crate::commit::skia_region::SkRegion;
 use super::*;
-use crate::adapter::{
-    input_types::ElementId,
-    property_types::{BlendMode, SubtreeCaptureId, ViewTransitionElementResourceId},
-};
+use crate::commit::{input_types::ElementId, property_types::{BlendMode, SubtreeCaptureId, ViewTransitionElementResourceId}};
 use crate::{
-    adapter::geometry::{RRectF, RectF, Vector2dF},
+    commit::geometry::{RRectF, RectF, Vector2dF},
     commit::skia_value_backend::PaintSkiaBackend,
 };
 fn element(id: foundation::CompositorElementId) -> ElementId {
@@ -219,7 +216,7 @@ impl TransformNode {
                         .copied()
                         .map(element)
                         .collect(),
-                    accumulated_scroll_origin: crate::adapter::geometry::Vector2d::new(
+                    accumulated_scroll_origin: crate::commit::geometry::Vector2d::new(
                         v.accumulated_scroll_origin[0],
                         v.accumulated_scroll_origin[1],
                     ),
@@ -267,12 +264,12 @@ impl TransformNode {
         })
     }
     pub fn Matrix(&self) -> crate::commit::transform::Transform<SkRegion> {
-        crate::adapter::paint_geometry::GeometryMapperNode::Matrix(self)
+        ::paint_artifact::geometry_mapper_source::traits::GeometryMapperNode::Matrix(self)
     }
-    pub fn Origin(&self) -> crate::adapter::geometry::Point3F {
+    pub fn Origin(&self) -> crate::commit::geometry::Point3F {
         read(|a| {
             let o = self.node().Origin(a);
-            crate::adapter::geometry::Point3F::new(o[0] as f32, o[1] as f32, o[2] as f32)
+            crate::commit::geometry::Point3F::new(o[0] as f32, o[1] as f32, o[2] as f32)
         })
     }
     pub fn NodeChanged(&self) -> PaintPropertyChange {
@@ -283,8 +280,8 @@ impl TransformNode {
             self.node().ScrollNode(a).expect("source ScrollNode").GetCompositorElementId(a)
         }))
     }
-    pub fn ScrollContainerRect(&self) -> crate::adapter::geometry::Rect {
-        crate::adapter::paint_geometry::GeometryMapperNode::ScrollContainerRect(self)
+    pub fn ScrollContainerRect(&self) -> crate::commit::geometry::Rect {
+        ::paint_artifact::geometry_mapper_source::traits::GeometryMapperNode::ScrollContainerRect(self)
     }
 }
 impl EffectNode {

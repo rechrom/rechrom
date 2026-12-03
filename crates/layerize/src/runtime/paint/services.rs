@@ -26,7 +26,7 @@ use std::{
     },
 };
 
-pub use crate::commit::main_paint_config::SkiaPaintDiagnostics;
+pub use crate::runtime::main_paint_config::SkiaPaintDiagnostics;
 #[derive(Debug)]
 pub enum PaintConfigurationError {
     UnderInvalidationRasterBackendRequired,

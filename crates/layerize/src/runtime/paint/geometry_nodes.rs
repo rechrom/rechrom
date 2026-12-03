@@ -1,12 +1,12 @@
 //! Thin resident-node reads for the canonical GeometryMapper caches.
 use super::{read, PropertyTreeState, TransformNode};
 use crate::{
-    adapter::{
-        geometry::{Rect, RectF, ToEnclosingRect, Vector2dF},
-        paint_geometry::{GeometryMapperNode, GeometryMapperState, TransformCacheNode},
-    },
+    commit::geometry::{Rect, RectF, ToEnclosingRect, Vector2dF},
     commit::{skia_region::SkRegion, transform::Transform},
 };
+use paint_artifact::geometry_mapper_source::traits::GeometryMapperNode;
+use paint_artifact::geometry_mapper_source::traits::GeometryMapperState;
+use paint_artifact::geometry_mapper_source::traits::TransformCacheNode;
 use paint_artifact::paint_property_tree;
 use std::sync::Arc;
 fn rect(value: paint_artifact::PaintRect) -> Rect {

@@ -1,17 +1,15 @@
 use crate::{
-    adapter::{
-        geometry::{Rect, Size},
-        layer_tree_impl::Color4f,
-    },
+    commit::geometry::{Rect, Size},
     cc::input::scrollbar::{Insets, Scrollbar as ScrollbarContract, ScrollbarOrientation},
 };
+use compositor_values::color4f::Color4f;
 
 /// The retained Blink ScrollbarDisplayItem inputs consumed by cc's native
 /// solid-color scrollbar layer. Geometry remains relative to the layer, as in
 /// Chromium's WebScrollbar adapter.
 #[derive(Clone)]
 pub struct Scrollbar {
-    pub element_id: crate::adapter::input_types::ElementId,
+    pub element_id: crate::commit::input_types::ElementId,
     orientation: ScrollbarOrientation,
     left_side_vertical: bool,
     overlay: bool,
@@ -37,7 +35,7 @@ impl Scrollbar {
             )
         };
         Self {
-            element_id: crate::adapter::input_types::ElementId::new(
+            element_id: crate::commit::input_types::ElementId::new(
                 value.element_id.GetInternalValue(),
             ),
             orientation: if value.horizontal {

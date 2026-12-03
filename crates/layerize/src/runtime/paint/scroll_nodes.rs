@@ -3,7 +3,7 @@
 //! at PaintInput until the full Layout/Paint scroll payload is available.
 use super::*;
 use crate::{
-    adapter::geometry::{Rect, RectF},
+    commit::geometry::{Rect, RectF},
     cc::input::{
         main_thread_scrolling_reason::{MainThreadRepaintReason, MainThreadRepaintReasons},
         overscroll_behavior::{OverscrollBehavior, Type},
@@ -28,7 +28,7 @@ fn scroll_snap_type(value: paint_artifact::paint_property_tree::PaintScrollSnapT
     ScrollSnapType::new(false, axis, strictness)
 }
 fn rect(p: paint_artifact::PaintRect) -> Rect {
-    crate::adapter::geometry::ToEnclosingRect(RectF::new(
+    crate::commit::geometry::ToEnclosingRect(RectF::new(
         p.x as f32,
         p.y as f32,
         p.width as f32,

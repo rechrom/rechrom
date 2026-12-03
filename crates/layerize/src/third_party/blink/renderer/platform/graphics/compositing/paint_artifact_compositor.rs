@@ -9,11 +9,7 @@ use paint_artifact::geometry_mapper_source::traits::FloatClipRectTransform;
 use crate::cc::layers::layer::{LayerContext};
 use super::adjust_mask_layer_geometry::AdjustMaskLayerGeometry;
 use crate::{
-    adapter::{
-        
-        geometry::{Rect, RectF, ToEnclosingRect, Vector2dF},
-        input_types::ElementId,
-    },
+    commit::{geometry::{Rect, RectF, ToEnclosingRect, Vector2dF}, input_types::ElementId},
     cc::layers::{
         content_layer_client::ContentLayerClient,
         layer::{LayerRef, PictureLayerRef},
@@ -196,14 +192,14 @@ impl SynthesizedClip {
                 &clip.LocalTransformSpaceUnalias(),
                 transform,
             );
-        layer_rect = ToEnclosingRect(crate::adapter::paint_geometry::FloatClipRectTransform::MapRect(
+        layer_rect = ToEnclosingRect(::paint_artifact::geometry_mapper_source::traits::FloatClipRectTransform::MapRect(
             &new_projection,
             RectF::from(layer_rect),
         ));
         let mut offset = Vector2dF::new(layer_rect.x as f32, layer_rect.y as f32);
         let mut bounds = layer_rect.size();
         AdjustMaskLayerGeometry(transform, &mut offset, &mut bounds);
-        crate::adapter::property_tree::PropertyTreeTransform::PostTranslate(
+        crate::commit::property_tree_services::PropertyTreeTransform::PostTranslate(
             &mut new_projection,
             Vector2dF::new(-offset.x(), -offset.y()),
         );
@@ -1041,7 +1037,7 @@ fn NeedsFullUpdateAfterPaintingChunk(
         debug_assert_eq!(ChunkHasText(previous), ChunkHasText(repainted));
     }
     let raw_properties_equal = || ChunkSameRawProperties(previous, repainted);
-    let transparent = crate::adapter::layer_tree_impl::Color4f::default();
+    let transparent = ::compositor_values::color4f::Color4f::default();
     let decision = if !repainted.Matches(previous) {
         ChunkIdentityChanged
     } else if repainted.is_moved_from_cached_subsequence {
@@ -1312,7 +1308,7 @@ impl<'a> Layerizer<'a> {
             .upcasted_state
             .SetEffectNode(parent_effect.clone());
         let has_non_source_over_blend =
-            effect.BlendMode() != crate::adapter::property_types::BlendMode::kSrcOver;
+            effect.BlendMode() != crate::commit::property_types::BlendMode::kSrcOver;
         let previous_sibling_count = layer_index - first_layer_in_parent_group_index;
         let first_sibling_draws_content = previous_sibling_count == 2
             && self.pending_layers_[first_layer_in_parent_group_index].DrawsContent();
@@ -2093,7 +2089,7 @@ impl FullUpdateAdapter<'_, '_, '_, '_, '_> {
                 let parent = effect_tree.Node(effect_id).parent_id;
                 if parent != crate::cc::trees::property_ids::kInvalidPropertyNodeId {
                     let node = effect_tree.MutableNode(parent);
-                    if !crate::adapter::property_types::FilterOperations::IsEmpty(
+                    if !crate::commit::property_types::FilterOperations::IsEmpty(
                         &node.backdrop_filters,
                     ) {
                         node.backdrop_mask_element_id = effect.GetCompositorElementId();
@@ -2389,7 +2385,7 @@ impl PaintArtifactCompositor {
     pub fn DirectlySetScrollOffset(
         &self,
         element_id: ElementId,
-        offset: &crate::adapter::geometry::PointF,
+        offset: &crate::commit::geometry::PointF,
         c: &mut LayerContext<'_>,
     ) -> bool {
         let Some(host) = self.root_layer_.as_ref().and_then(|root| root.host_id()) else {
@@ -2475,7 +2471,7 @@ fn FindCustomDataPlaceholders(
     callback: &CanvasSnapshotCallback,
     replacements: &mut BTreeMap<u32, PaintRecord>,
 ) {
-    use crate::adapter::display_item_list::DisplayPaintOpBuffer as _;
+    use crate::commit::paint::display_item_list_types::DisplayPaintOpBuffer as _;
     for op in record.buffer().into_iter().flat_map(|b| b.iter()) {
         let custom_data_id = match op {
             CpuPaintOpRef::PaintRecord { op, .. }
@@ -2504,7 +2500,7 @@ pub(crate) fn ReplaceCustomDataInRecord(
     record: &PaintRecord,
     replacements: &BTreeMap<u32, PaintRecord>,
 ) -> PaintRecord {
-    use crate::adapter::display_item_list::DisplayPaintOpBuffer as _;
+    use crate::commit::paint::display_item_list_types::DisplayPaintOpBuffer as _;
     if replacements.is_empty() {
         return record.clone();
     }
@@ -2926,7 +2922,7 @@ impl PaintArtifactCompositor {
     pub fn SetScrollbarSolidColor(
         &self,
         element: ElementId,
-        color: crate::adapter::layer_tree_impl::Color4f,
+        color: ::compositor_values::color4f::Color4f,
         c: &mut LayerContext<'_>,
         services: &MainPaintServices,
     ) -> bool {

@@ -9,7 +9,7 @@
 // one GeometryMapper context (CpuGeometryMapper) directly.
 
 use super::paint_artifact_compositor::{GeometryMapperContext, GfxTransform, PropertyTreeState};
-use crate::adapter::geometry::{Rect, RectF, ToEnclosingRect, Vector2dF};
+use crate::commit::geometry::{Rect, RectF, ToEnclosingRect, Vector2dF};
 use crate::third_party::blink::renderer::platform::graphics::paint::float_clip_rect::FloatClipRect;
 pub use ::paint::artifact::RasterEffectOutset;
 

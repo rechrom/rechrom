@@ -7,7 +7,7 @@
 // pixels is the injected raster-diagnostics service.
 
 use crate::{
-    adapter::geometry::Rect,
+    commit::geometry::Rect,
     cc::{base::region::Region, layers::layer::LayerDebugInfo},
     commit::{paint::CpuPaintRecord, skia_region::SkRegion},
     runtime::paint::CpuRasterTrackingServices,
@@ -319,7 +319,7 @@ impl RasterInvalidationTracking {
                 let new_pixel = new_bitmap.Pixel(bitmap_x, bitmap_y);
                 if PixelsDiffer(old_pixel, new_pixel)
                     && !invalidation_region
-                        .Contains(&crate::adapter::geometry::Point::new(layer_x, layer_y))
+                        .Contains(&crate::commit::geometry::Point::new(layer_x, layer_y))
                 {
                     if mismatching_pixels < K_MAX_MISMATCHES_TO_REPORT {
                         self.under_invalidations_.push(RasterUnderInvalidation {

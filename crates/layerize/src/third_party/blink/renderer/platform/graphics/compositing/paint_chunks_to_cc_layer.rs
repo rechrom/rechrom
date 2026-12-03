@@ -9,14 +9,7 @@ use crate::commit::viz_metadata as metadata;
 use crate::cc::layers::layer::{LayerContext};
 use super::chunk_to_layer_mapper::ChunkToLayerMapper;
 use crate::{
-    adapter::{
-        display_item_list::DisplayPaintOpBuffer,
-        geometry::{Point, PointF, RRectF, Rect, RectF, ToEnclosingRect, Vector2dF},
-        input_types::ElementId,
-        layer_tree_impl::SelectionBoundType,
-        paint_geometry::RasterEffectOutset,
-        property_types::BlendMode,
-    },
+    commit::{paint::display_item_list_types::DisplayPaintOpBuffer, geometry::{Point, PointF, RRectF, Rect, RectF, ToEnclosingRect, Vector2dF}, input_types::ElementId, property_types::BlendMode},
     cc::{
         base::region::Region,
         input::{
@@ -41,6 +34,8 @@ use crate::{
     },
     third_party::blink::renderer::platform::graphics::paint::raster_invalidation_tracking::RasterInvalidationTracking,
 };
+use compositor_values::layer_selection_bound::SelectionBoundType;
+use ::paint::artifact::RasterEffectOutset;
 use ::paint::artifact::{
     paint_clip_path::PaintClipPath, ArtifactAccess, PaintHitTestData, PaintLayerSelectionData,
     PaintRect, PaintTrackedElementRect,
