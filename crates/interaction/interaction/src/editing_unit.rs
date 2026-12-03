@@ -32,14 +32,6 @@ pub mod input_method_controller;
 /// `commands::local_editor_commands`).
 pub mod editor_commands;
 
-/// FrameSelection keeps the frame's focus transaction owner weakly; the
-/// owner (FocusController's SetFocusedNodeIfNeeded leaf) is the FocusUnit's.
-impl frame_selection::FrameSelectionFocusActions for crate::focus_unit::SelectionFocusActions {
-    fn SetFocusedNodeForSelection(&self) {
-        crate::focus_unit::SelectionFocusActions::SetFocusedNodeForSelection(self);
-    }
-}
-
 /// One LocalFrame's editing owners.
 pub(crate) struct FrameEditing {
     /// Editor: undo stack, typing style, kill ring and the typing command.

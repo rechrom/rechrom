@@ -132,6 +132,7 @@ pub struct SpellingCheckResult {
     pub misspelled_length: usize,
     pub suggestions: Vec<Vec<u16>>,
 }
+// Kept: embedder service (WebTextCheckClient, web_text_check_client.h).
 pub trait TextCheckerClient {
     fn CheckSpelling(&self, text: &[u16]) -> SpellingCheckResult;
     // Original optional WebTextCheckClient is shared by ContextMenu and the
@@ -146,58 +147,3 @@ pub trait TextCheckerClient {
     );
 }
 
-// SpellChecker.cc:400-425. This is separate from the asynchronous requester:
-// ending text-field editing removes existing markers from original Text nodes.
-pub trait SpellCheckerEditingLifecycleContext: PositionDOM {
-    fn TextControlInnerEditor(&self, element: &Self::Node) -> Self::Node;
-    fn IsEditableNode(&self, node: &Self::Node) -> bool;
-    fn UpdateStyleAndLayoutTreeForSpellCheckElement(&self, element: &Self::Node);
-}
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ElementsType {
-    All,
-    OnlyNonEditable,
-}
-pub fn RemoveSpellingAndGrammarMarkers<C>(
-    ctx: &C,
-    markers: &super::super::markers::document_marker_controller::DocumentMarkerController<C::Node>,
-    element: &C::Node,
-    elements: ElementsType,
-) -> Vec<super::super::markers::document_marker_controller::MarkerEffect<C::Node>>
-where
-    C: SpellCheckerEditingLifecycleContext,
-    C::Node: Eq + std::hash::Hash + 'static,
-{
-    use super::super::{
-        markers::document_marker_controller::MarkerTypes, text_offset_mapping::NextNode,
-    };
-    if elements == ElementsType::OnlyNonEditable {
-        ctx.UpdateStyleAndLayoutTreeForSpellCheckElement(element);
-    }
-    let mut node = Some(element.clone());
-    let mut effects = Vec::new();
-    while let Some(current) = node {
-        node = NextNode(ctx, &current, Some(element));
-        if (elements == ElementsType::All || !ctx.IsEditableNode(&current)) && ctx.IsText(&current)
-        {
-            effects.extend(markers.RemoveMarkersForNode(&current, MarkerTypes::Misspelling()));
-        }
-    }
-    effects
-}
-pub fn DidEndEditingOnTextField<C>(
-    ctx: &C,
-    markers: &super::super::markers::document_marker_controller::DocumentMarkerController<C::Node>,
-    element: &C::Node,
-) -> Vec<super::super::markers::document_marker_controller::MarkerEffect<C::Node>>
-where
-    C: SpellCheckerEditingLifecycleContext,
-    C::Node: Eq + std::hash::Hash + 'static,
-{
-    RemoveSpellingAndGrammarMarkers(
-        ctx,
-        markers,
-        &ctx.TextControlInnerEditor(element),
-        ElementsType::All,
-    )
-}

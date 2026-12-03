@@ -3,6 +3,9 @@
 /// Identity-bearing capability of the active source EditContext. The IME
 /// controller retains the original object; absence is not a boolean mirror.
 /// The full EditContext API remains with that object's owning implementation.
+// Kept: upward facet. EditContext (core/editing/ime/edit_context.h) is a
+// script-created object owned by WebAPI above editing; no impl is connected
+// yet, so the active context is always absent.
 pub trait ActiveEditContext {
     fn InsertText(&self, text: &[u16]) -> bool;
     // Source editor_command.cc:2163-2178. These are virtual operations of the

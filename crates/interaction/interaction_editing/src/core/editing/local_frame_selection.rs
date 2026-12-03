@@ -196,13 +196,6 @@ pub trait PageFrameSelectionHost {
     );
 }
 
-/// FrameSelection::SetFocusedNodeIfNeeded (frame_selection.cc:1283-1313):
-/// the frame's focus transaction owner, which FrameSelection keeps weakly
-/// (FocusController sits above editing).
-pub trait FrameSelectionFocusActions {
-    fn SetFocusedNodeForSelection(&self);
-}
-
 /// SelectionEditor: the canonical selection owner (selection_editor.cc).
 pub(crate) struct CanonicalSelectionOwner {
     document: InteractionDocument,
@@ -343,7 +336,7 @@ impl NativeSelectionEffects {
     pub(crate) fn SetFocusedNodeIfNeeded(&self) {
         if let Some(owner) = self.owner.upgrade() {
             if let Some(actions) = owner.focus_actions.get().and_then(Weak::upgrade) {
-                actions.SetFocusedNodeForSelection();
+                crate::core::editing::selection_focus::SetFocusedNodeIfNeeded(actions.as_ref());
             }
         }
     }
@@ -437,8 +430,12 @@ pub struct PageFrameSelection {
     frame: FrameSelection<FrameSelectionValue>,
     selections: Rc<SelectionState>,
     host: Rc<dyn PageFrameSelectionHost>,
-    focus_actions:
-        std::cell::OnceCell<Weak<dyn FrameSelectionFocusActions>>,
+    /// FrameSelection::SetFocusedNodeIfNeeded (frame_selection.cc:1283-1313):
+    /// the frame's focus transaction owner, which FrameSelection keeps weakly
+    /// (FocusController sits above editing).
+    focus_actions: std::cell::OnceCell<
+        Weak<dyn crate::core::editing::selection_focus::FocusedNodeSelectionSource>,
+    >,
 }
 impl PageFrameSelection {
     pub(crate) fn SelectAll(&self, context: &crate::core::editing::commands::local_editor_commands::MovementContext<'_>, by: SetSelectionBy) -> Result<(), &'static str>{
@@ -780,8 +777,14 @@ impl PageFrameSelection {
         owner.frame.BindFocusEffects(focus_effects);
         owner
     }
-    pub fn BindFocusActions<A: FrameSelectionFocusActions + 'static>(&self, actions: &Rc<A>) {
-        let actions: Weak<dyn FrameSelectionFocusActions> = Rc::downgrade(actions) as _;
+    pub fn BindFocusActions<
+        A: crate::core::editing::selection_focus::FocusedNodeSelectionSource + 'static,
+    >(
+        &self,
+        actions: &Rc<A>,
+    ) {
+        let actions: Weak<dyn crate::core::editing::selection_focus::FocusedNodeSelectionSource> =
+            Rc::downgrade(actions) as _;
         assert!(
             self.focus_actions.set(actions).is_ok(),
             "one FrameSelection focus transaction owner"
