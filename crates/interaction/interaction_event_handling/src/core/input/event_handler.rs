@@ -146,9 +146,14 @@ fn DomNodeId(node: &dom::Node) -> i32 {
         .map_or(0, |id| i32::try_from(id).expect("DOMNodeId must fit Chromium's source integer"))
 }
 
-// Source: event_handler.cc:1120-1122,1140-1142,1199-1202,1298-1301,2547-2577.
-// Kept: upward facet (EventHandler -> the frame's Scrollbar owners in the facade's scrolling unit). TODO(I2): merge per direction.
-pub trait EventHandlerScrollbar {
+// Source: event_handler.cc:1120-1122,1140-1142,1199-1202,1298-1301,2547-2577;
+// pointer_event_manager.cc:884-898; gesture_manager.cc HandleGestureTap.
+// Blink's Scrollbar as EventHandler, PointerEventManager and GestureManager
+// call it.
+// Kept: upward facet (the input managers -> the frame's Scrollbar owners in
+// the facade's scrolling unit), one for its one implementing type.
+pub trait Scrollbar {
+    fn HandlePointerEvent(&self, event: &WebPointerEvent) -> bool;
     fn HandleGestureTapOrPress(
         &self,
         event: &interaction_input::public::common::input::web_gesture_event::WebGestureEvent,
@@ -208,7 +213,7 @@ pub fn HandleLastScrollbarMouseUp(
 // widget-capture transition shared by the complete handler and native binder.
 pub fn PassMousePressToScrollbar(
     state: &EventHandlerCursorState,
-    scrollbar: Option<Rc<dyn EventHandlerScrollbar>>,
+    scrollbar: Option<Rc<dyn Scrollbar>>,
     event: &WebMouseEvent,
     capture_mouse_to_widget: impl FnOnce(bool),
 ) -> bool {
@@ -513,10 +518,10 @@ pub trait EventHandlerHitTest {
     // HitTestResult::GetScrollbar names the LayoutObject's Scrollbar; these
     // project it to and from the frame's retained scrollbar controller, which
     // owns its press and hover state.
-    fn Scrollbar(&self, result: &HitTestResult) -> Option<Rc<dyn EventHandlerScrollbar>>;
+    fn Scrollbar(&self, result: &HitTestResult) -> Option<Rc<dyn Scrollbar>>;
     fn HitTestScrollbar(
         &self,
-        scrollbar: &Rc<dyn EventHandlerScrollbar>,
+        scrollbar: &Rc<dyn Scrollbar>,
     ) -> Option<interaction_hit_testing::core::layout::hit_test_result::ScrollbarRef>;
     // Source: event_handler.cc:992-995: the node's LayoutObject's
     // EnclosingLayer()'s ScrollableArea, for its resize control.
@@ -678,7 +683,7 @@ fn NewHitTestResult(hit_type: u32, location: &HitTestLocation) -> HitTestResult 
 // and accessibility state. Pointer capture is intentionally not stored here.
 pub struct EventHandlerCursorState {
     is_widget_capturing_mouse_events_: Cell<bool>,
-    last_scrollbar_under_mouse_: RefCell<Option<Rc<dyn EventHandlerScrollbar>>>,
+    last_scrollbar_under_mouse_: RefCell<Option<Rc<dyn Scrollbar>>>,
     capturing_mouse_events_element_: RefCell<Option<dom::Node>>,
     cursor_accessibility_scale_factor_: Cell<f32>,
     touch_adjustment_unique_event_id_: Cell<u32>,
@@ -718,7 +723,7 @@ impl EventHandlerCursorState {
         set_mouse_capture(capture);
         self.is_widget_capturing_mouse_events_.set(capture);
     }
-    pub fn LastScrollbarUnderMouse(&self) -> Option<Rc<dyn EventHandlerScrollbar>> {
+    pub fn LastScrollbarUnderMouse(&self) -> Option<Rc<dyn Scrollbar>> {
         self.last_scrollbar_under_mouse_.borrow().clone()
     }
     pub fn ClearLastScrollbarUnderMouse(&self) {
@@ -728,7 +733,7 @@ impl EventHandlerCursorState {
     // boundaries and a full EventHandler update this same retained identity.
     pub fn UpdateLastScrollbarUnderMouse(
         &self,
-        scrollbar: Option<Rc<dyn EventHandlerScrollbar>>,
+        scrollbar: Option<Rc<dyn Scrollbar>>,
         set_last: bool,
     ) {
         let last = self.LastScrollbarUnderMouse();
@@ -2017,7 +2022,7 @@ impl<'scope> EventHandler {
     }
 
     // Source: event_handler.cc:1541-1545.
-    pub fn OnScrollbarDestroyed(&self, scrollbar: &Rc<dyn EventHandlerScrollbar>) {
+    pub fn OnScrollbarDestroyed(&self, scrollbar: &Rc<dyn Scrollbar>) {
         let last = self
             .cursor_state_
             .last_scrollbar_under_mouse_
@@ -2341,7 +2346,7 @@ impl<'scope> EventHandler {
     // Source: event_handler.cc:2565-2578.
     pub fn UpdateLastScrollbarUnderMouse(
         &self,
-        scrollbar: Option<Rc<dyn EventHandlerScrollbar>>,
+        scrollbar: Option<Rc<dyn Scrollbar>>,
         set_last: bool,
     ) {
         self.cursor_state_

@@ -127,7 +127,7 @@ pub trait FrameScrollControls {
     fn Scrollbar(
         &self,
         owner: foundation::Persistent<layout::scroll::Scrollbar>,
-    ) -> Rc<dyn crate::core::input::pointer_event_manager::PointerScrollbar>;
+    ) -> Rc<dyn crate::core::input::event_handler::Scrollbar>;
     /// Scrollbar::HandleGestureTapOrPress (scrollbar.cc); Err when the
     /// scrollbar's owner failed.
     fn HandleGestureTapOrPress(

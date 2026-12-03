@@ -36,6 +36,7 @@ use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
 use interaction_input::public::common::input::web_pointer_event::WebPointerEvent;
 use interaction_input::public::common::input::web_pointer_properties::{PointF, PointerType};
 
+use super::event_handler::Scrollbar;
 use super::mouse_event_manager::{MouseEventManagerState, MouseFrameDispatch};
 use super::pointer_event_manager_frame::FramePointerFrame;
 use super::touch_event_manager::TouchEventManager;
@@ -73,12 +74,6 @@ pub enum PointerPanAction {
     kStylusWritable,
 }
 
-// Source: pointer_event_manager.cc:884-898
-// Kept: upward facet (PointerEventManager -> the frame's Scrollbar owner in the facade's scrolling unit). TODO(I2): merge per direction.
-pub trait PointerScrollbar {
-    fn HandlePointerEvent(&self, event: &WebPointerEvent) -> bool;
-}
-
 // Source: pointer_event_manager.cc:920-945
 // This opaque transform is the area owner's canonical gfx::Transform value;
 // no matrix or scrollable-area model is retained by the manager.
@@ -110,7 +105,7 @@ pub struct PointerAdjustment {
 pub struct PointerEventTarget {
     pub target_element: Option<EventTargetRef>,
     pub target_frame: Option<Rc<()>>,
-    pub scrollbar: Option<Rc<dyn PointerScrollbar>>,
+    pub scrollbar: Option<Rc<dyn Scrollbar>>,
 }
 
 // Source: pointer_event_manager.cc:81-91,175,281-282,321-322,352-354,
@@ -191,7 +186,7 @@ pub struct PointerEventManagerState {
     light_dismiss_from_click_: bool,
     resize_scrollable_area_: RefCell<Option<Weak<dyn PointerResizeArea>>>,
     resize_position_to_size_transform_: RefCell<Option<Rc<dyn PointerResizeTransform>>>,
-    captured_scrollbar_: RefCell<Option<Weak<dyn PointerScrollbar>>>,
+    captured_scrollbar_: RefCell<Option<Weak<dyn Scrollbar>>>,
     handwriting_radius_: Cell<i32>,
     skip_touch_filter_discrete_: Cell<bool>,
     skip_touch_filter_all_: Cell<bool>,
@@ -1502,7 +1497,7 @@ impl PointerEventManager<'_, '_> {
     fn HandleScrollbarTouchDrag(
         &self,
         event: &WebPointerEvent,
-        scrollbar: Option<&Rc<dyn PointerScrollbar>>,
+        scrollbar: Option<&Rc<dyn Scrollbar>>,
     ) -> bool {
         let Some(scrollbar) = scrollbar else {
             return false;
