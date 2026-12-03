@@ -393,10 +393,11 @@ fn impl_side_does_not_depend_on_main() {
         for dependency in &manifest.dependencies {
             let main = matches!(class(dependency), Some(Main | MainFacade));
             // The commit vocabulary package; sources name it as layerize_commit
-            // (compositor_names_only_the_commit_vocabulary).
+            // (compositor_names_only_the_commit_vocabulary). compositor_input
+            // reads LayerTreeSettings and ScrollNode through it (InputHandler).
             let commit = matches!(
                 manifest.package.as_str(),
-                "compositor" | "compositor_trees" | "compositor_layers"
+                "compositor" | "compositor_trees" | "compositor_layers" | "compositor_input"
             )
                 && dependency == "layerize_commit";
             if main && !commit {

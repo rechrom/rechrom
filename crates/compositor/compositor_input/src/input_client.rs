@@ -229,7 +229,9 @@ mod tests {
             client.RouteUpdate(ScrollStateData::default(), TimeTicks::default()),
             ScrollUpdateRoute::Enqueue
         );
-        assert_eq!(client.TakeQueued().len(), 2);
+        // Compatible updates waiting for the same frame coalesce, as in
+        // Chromium's CompositorThreadEventQueue.
+        assert_eq!(client.TakeQueued().len(), 1);
     }
 
     #[test]
