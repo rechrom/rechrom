@@ -51,7 +51,7 @@ pub mod traits {
         LayerTreeLayerStorage as _, LayerTreeMutatorHost as _, LayerTreePictureContext as _,
         LayerTreePictureLayer as _, LayerTreeRemainingStorage as _, LayerTreeRenderSurface as _,
         LayerTreeScrollbar as _, LayerTreeScrollbarGeometry as _, LayerTreeSelectionBound as _,
-        LayerTreeSettings as _, LayerTreeSourceContext as _, LayerTreeSurfaceTransform as _,
+        LayerTreeSourceContext as _, LayerTreeSurfaceTransform as _,
         LayerTreeSynchronizer as _, LayerTreeTransform as _, LayerTreeUIResourceRequest as _,
         LayerTreeUnsafeCommitState as _, LayerTreeViewTransitionRequest as _,
         SwapPromise as _,

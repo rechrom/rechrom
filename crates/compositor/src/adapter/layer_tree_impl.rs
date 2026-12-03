@@ -105,69 +105,52 @@ pub trait LayerTreeSourceContext {
         callback: impl FnOnce(&super::picture_layer_impl::PictureLayerSourceContext<'_>) -> Output,
     ) -> Output ;
 }
-pub trait LayerTreeSettings {
-    fn enable_hit_test_opaqueness(&self) -> bool;
-    fn is_layer_tree_for_ui(&self) -> bool;
-    fn scrollbar_fade_delay(&self) -> super::time::TimeDelta;
-    fn scrollbar_fade_duration(&self) -> super::time::TimeDelta;
-    fn scrollbar_animator(&self) -> ScrollbarAnimator;
-    fn scrollbar_thinning_duration(&self) -> super::time::TimeDelta;
-    fn idle_thickness_scale(&self) -> f32;
-    fn enable_fluent_overlay_scrollbar(&self) -> bool;
-    fn minimum_occlusion_tracking_size(&self) -> Size;
-    fn release_tile_resources_for_hidden_layers(&self) -> bool;
-    fn commit_fractional_scroll_deltas(&self) -> bool;
-    fn is_for_scalable_page(&self) -> bool;
-    fn trees_in_viz_in_viz_process(&self) -> bool;
-    fn scrollbar_flash_once_after_scroll_update(&self) -> bool;
-    fn scrollbar_flash_after_any_scroll_update(&self) -> bool;
-}
 // Field-only facet of the canonical source value; feature decisions stay with
 // LayerTreeSettings source methods called through the current live host.
-impl LayerTreeSettings for crate::cc::trees::layer_tree_settings::LayerTreeSettings {
-    fn enable_hit_test_opaqueness(&self) -> bool {
+impl crate::cc::trees::layer_tree_settings::LayerTreeSettings {
+    pub fn enable_hit_test_opaqueness(&self) -> bool {
         self.enable_hit_test_opaqueness
     }
-    fn is_layer_tree_for_ui(&self) -> bool {
+    pub fn is_layer_tree_for_ui(&self) -> bool {
         self.is_layer_tree_for_ui
     }
-    fn scrollbar_fade_delay(&self) -> super::time::TimeDelta {
+    pub fn scrollbar_fade_delay(&self) -> super::time::TimeDelta {
         self.scrollbar_fade_delay
     }
-    fn scrollbar_fade_duration(&self) -> super::time::TimeDelta {
+    pub fn scrollbar_fade_duration(&self) -> super::time::TimeDelta {
         self.scrollbar_fade_duration
     }
-    fn scrollbar_animator(&self) -> ScrollbarAnimator {
+    pub fn scrollbar_animator(&self) -> ScrollbarAnimator {
         self.scrollbar_animator
     }
-    fn scrollbar_thinning_duration(&self) -> super::time::TimeDelta {
+    pub fn scrollbar_thinning_duration(&self) -> super::time::TimeDelta {
         self.scrollbar_thinning_duration
     }
-    fn enable_fluent_overlay_scrollbar(&self) -> bool {
+    pub fn enable_fluent_overlay_scrollbar(&self) -> bool {
         self.enable_fluent_overlay_scrollbar
     }
-    fn idle_thickness_scale(&self) -> f32 {
+    pub fn idle_thickness_scale(&self) -> f32 {
         self.idle_thickness_scale
     }
-    fn minimum_occlusion_tracking_size(&self) -> Size {
+    pub fn minimum_occlusion_tracking_size(&self) -> Size {
         self.minimum_occlusion_tracking_size
     }
-    fn release_tile_resources_for_hidden_layers(&self) -> bool {
+    pub fn release_tile_resources_for_hidden_layers(&self) -> bool {
         self.release_tile_resources_for_hidden_layers
     }
-    fn commit_fractional_scroll_deltas(&self) -> bool {
+    pub fn commit_fractional_scroll_deltas(&self) -> bool {
         self.commit_fractional_scroll_deltas
     }
-    fn is_for_scalable_page(&self) -> bool {
+    pub fn is_for_scalable_page(&self) -> bool {
         self.is_for_scalable_page
     }
-    fn trees_in_viz_in_viz_process(&self) -> bool {
+    pub fn trees_in_viz_in_viz_process(&self) -> bool {
         self.trees_in_viz_in_viz_process
     }
-    fn scrollbar_flash_once_after_scroll_update(&self) -> bool {
+    pub fn scrollbar_flash_once_after_scroll_update(&self) -> bool {
         self.scrollbar_flash_once_after_scroll_update
     }
-    fn scrollbar_flash_after_any_scroll_update(&self) -> bool {
+    pub fn scrollbar_flash_after_any_scroll_update(&self) -> bool {
         self.scrollbar_flash_after_any_scroll_update
     }
 }
