@@ -78,30 +78,12 @@ pub fn ComputeRangeForTranspose<C: SelectionModifierContext + CommandPositionCon
     ))
 }
 
-pub trait MarkCommandContext {
-    type Selection;
-    type Error;
-    fn CurrentVisibleSelection(&self) -> Option<Self::Selection>;
-    fn MarkVisibleSelection(&self) -> Option<Self::Selection>;
-    fn MarkIsDirectional(&self) -> bool;
-    fn SetMarkFromCurrentSelection(&self);
-    fn UnionMarkAndSelection(
-        &self,
-        mark: Self::Selection,
-        selection: Self::Selection,
-    ) -> Result<Option<Self::Selection>, Self::Error>;
-    fn SetSelection(
-        &self,
-        selection: Self::Selection,
-        options: crate::core::editing::set_selection_options::SetSelectionOptions,
-    );
-    fn DeleteSelectionWithKillRing(&self) -> Result<(), Self::Error>;
-    fn UpdateStyleAndLayout(&self);
-}
-pub fn ExecuteMarkCommand<C: MarkCommandContext>(
-    ctx: &C,
+/// editor_command.cc:1065-1120's mark commands over the frame's
+/// ExtendedContext (local_editor_commands.rs).
+pub fn ExecuteMarkCommand(
+    ctx: &super::local_editor_commands::ExtendedContext<'_>,
     command: super::editor_command_table::ExecuteFunction,
-) -> Option<Result<bool, C::Error>> {
+) -> Option<Result<bool, super::super::editing_event_dispatch::EditorCommandError>> {
     use super::editor_command_table::ExecuteFunction as F;
     use crate::core::editing::set_selection_options::SetSelectionOptions as O;
     if !matches!(
@@ -175,23 +157,11 @@ pub fn ExecuteMarkCommand<C: MarkCommandContext>(
         Ok(true)
     })())
 }
-pub trait TransposeCommandContext {
-    type Range;
-    type Error;
-    fn PrepareForEditing(&self);
-    fn ComputeRangeAndText(&self) -> Result<Option<(Self::Range, [u16; 2])>, Self::Error>;
-    fn DispatchBeforeInput(
-        &self,
-        range: &Self::Range,
-        text: &[u16; 2],
-    ) -> Result<bool, Self::Error>;
-    fn IsDocumentAttached(&self) -> bool;
-    fn SelectRangeIfDifferent(&self, range: &Self::Range);
-    fn ReplaceSelection(&self, text: &[u16; 2]) -> Result<(), Self::Error>;
-}
 /// editor_command.cc:964-1037. beforeinput is deliberately between two
 /// independent reads of the original range and text owners.
-pub fn ExecuteTranspose<C: TransposeCommandContext>(ctx: &C) -> Result<bool, C::Error> {
+pub fn ExecuteTranspose(
+    ctx: &super::local_editor_commands::ExtendedContext<'_>,
+) -> Result<bool, super::super::editing_event_dispatch::EditorCommandError> {
     ctx.PrepareForEditing();
     let Some((range, text)) = ctx.ComputeRangeAndText()? else {
         return Ok(false);

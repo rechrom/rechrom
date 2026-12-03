@@ -19,7 +19,7 @@ use crate::core::editing::local_frame_selection::{
 };
 use crate::core::editing::commands::{
     editor_command_table::{EditingCommandType, EditorCommandSource},
-    editor_selection_commands::{self, MarkCommandContext, TransposeCommandContext},
+    editor_selection_commands,
 };
 use crate::core::editing::set_selection_options::SetSelectionOptions;
 use crate::core::editing::{
@@ -36,31 +36,30 @@ use interaction_event_dispatch::core::dom::events::{
 };
 use layout::editing::{DOMSelection, EditingPosition, EditingTextAffinity};
 
-struct ExtendedContext<'a>(&'a dyn EditingEventDispatch, u128);
-impl MarkCommandContext for ExtendedContext<'_> {
-    type Selection = DOMSelection;
-    type Error = EditorCommandError;
-    fn CurrentVisibleSelection(&self) -> Option<DOMSelection> {
+/// The mark and transpose commands' frame leaves (editor_command.cc).
+pub struct ExtendedContext<'a>(&'a dyn EditingEventDispatch, u128);
+impl ExtendedContext<'_> {
+    pub(crate) fn CurrentVisibleSelection(&self) -> Option<DOMSelection> {
         self.0
             .FrameSelection()
             .CreateVisibleSelection(self.0.FrameSelection().Current())
     }
-    fn MarkVisibleSelection(&self) -> Option<DOMSelection> {
+    pub(crate) fn MarkVisibleSelection(&self) -> Option<DOMSelection> {
         self.0
             .FrameSelection()
             .CreateVisibleSelection(self.0.EditingOwners().ime_typing.editor.Mark().map(|s| s.0))
     }
-    fn MarkIsDirectional(&self) -> bool {
+    pub(crate) fn MarkIsDirectional(&self) -> bool {
         self.0.EditingOwners().ime_typing.editor.MarkIsDirectional()
     }
-    fn SetMarkFromCurrentSelection(&self) {
+    pub(crate) fn SetMarkFromCurrentSelection(&self) {
         self.0.EditingOwners().ime_typing.editor.SetMarkSelection(
             self.CurrentVisibleSelection()
                 .map(crate::core::editing::ime::local_input_method_controller::ImeTypingSelection),
             self.0.FrameSelection().SelectionIsDirectional(),
         );
     }
-    fn UnionMarkAndSelection(
+    pub(crate) fn UnionMarkAndSelection(
         &self,
         mark: DOMSelection,
         selection: DOMSelection,
@@ -73,26 +72,24 @@ impl MarkCommandContext for ExtendedContext<'_> {
             _ => Err(EditorCommandError::RequiredPort("mark selection union")),
         }
     }
-    fn SetSelection(&self, selection: DOMSelection, options: SetSelectionOptions) {
+    pub(crate) fn SetSelection(&self, selection: DOMSelection, options: SetSelectionOptions) {
         self.0
             .FrameSelection()
             .SetSelection(Some(selection), options);
     }
-    fn DeleteSelectionWithKillRing(&self) -> Result<(), EditorCommandError> {
+    pub(crate) fn DeleteSelectionWithKillRing(&self) -> Result<(), EditorCommandError> {
         crate::core::editing::ime::local_input_method_controller::DeleteEditorSelection(self.0)
             .map_err(EditorCommandError::Aborted)
     }
-    fn UpdateStyleAndLayout(&self) {
+    pub(crate) fn UpdateStyleAndLayout(&self) {
         self.0.FrameSelection().PrepareEditing();
     }
 }
-impl TransposeCommandContext for ExtendedContext<'_> {
-    type Range = dom::DOMStaticRange;
-    type Error = EditorCommandError;
-    fn PrepareForEditing(&self) {
+impl ExtendedContext<'_> {
+    pub(crate) fn PrepareForEditing(&self) {
         self.0.FrameSelection().PrepareEditing();
     }
-    fn ComputeRangeAndText(
+    pub(crate) fn ComputeRangeAndText(
         &self,
     ) -> Result<Option<(dom::DOMStaticRange, [u16; 2])>, EditorCommandError> {
         let Some(selection) = self.0.FrameSelection().Current() else {
@@ -112,7 +109,7 @@ impl TransposeCommandContext for ExtendedContext<'_> {
         };
         Ok(<[u16; 2]>::try_from(text).ok().map(|text| (range, text)))
     }
-    fn DispatchBeforeInput(
+    pub(crate) fn DispatchBeforeInput(
         &self,
         range: &dom::DOMStaticRange,
         text: &[u16; 2],
@@ -141,7 +138,7 @@ impl TransposeCommandContext for ExtendedContext<'_> {
             .DispatchEvent(&target, EventRef::new(event))
             == DispatchEventResult::kNotCanceled)
     }
-    fn IsDocumentAttached(&self) -> bool {
+    pub(crate) fn IsDocumentAttached(&self) -> bool {
         self.0.FrameSelection().IsAvailable()
             && self
                 .0
@@ -152,7 +149,7 @@ impl TransposeCommandContext for ExtendedContext<'_> {
                 .Identity()
                 == self.1
     }
-    fn SelectRangeIfDifferent(&self, range: &dom::DOMStaticRange) {
+    pub(crate) fn SelectRangeIfDifferent(&self, range: &dom::DOMStaticRange) {
         let selection = DOMSelection {
             anchor: EditingPosition::new(range.start.node_id, range.start.offset),
             focus: EditingPosition::new(range.end.node_id, range.end.offset),
@@ -169,7 +166,7 @@ impl TransposeCommandContext for ExtendedContext<'_> {
                 .SetSelectionAndEndTyping(Some(selection));
         }
     }
-    fn ReplaceSelection(&self, text: &[u16; 2]) -> Result<(), EditorCommandError> {
+    pub(crate) fn ReplaceSelection(&self, text: &[u16; 2]) -> Result<(), EditorCommandError> {
         if !self.IsDocumentAttached() {
             return Ok(());
         }
