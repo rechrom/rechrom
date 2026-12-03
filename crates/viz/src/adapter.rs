@@ -39,12 +39,12 @@ use std::{
     sync::Arc,
 };
 
-pub type DeviceRect = compositor_tree::geometry::Rect;
+pub type DeviceRect = gfx::geometry::Rect;
 pub use crate::common::quads::aggregated_render_pass::{
     AggregatedRenderPass, SharedQuadState, Transform,
 };
 pub use crate::service::display::aggregated_frame::AggregatedFrame;
-pub use compositor_values::color4f::Color4f;
+pub use gfx::color4f::Color4f;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SurfaceId(pub u64);
@@ -283,7 +283,7 @@ impl VizEngine {
                 .render_pass_list
                 .last()
                 .ok_or(VizError::MissingRenderPass)?;
-            let size = compositor_tree::geometry::Size::new(
+            let size = gfx::geometry::Size::new(
                 root.output_rect.width,
                 root.output_rect.height,
             );
@@ -619,7 +619,7 @@ mod tests {
                 },
                 material: QuadMaterial::Tile {
                     resource_id: child_id,
-                    tex_coord_rect: compositor_tree::geometry::RectF::new(
+                    tex_coord_rect: gfx::geometry::RectF::new(
                         0.0, 0.0, 10.0, 10.0,
                     ),
                     nearest_neighbor: false,

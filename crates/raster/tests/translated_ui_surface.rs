@@ -1,5 +1,5 @@
 use cc_raster::ui_resource::{HostUICanvas, HostUISourceBitmap, HostUISurface, UiRasterServices};
-use compositor_tree::geometry::Size;
+use gfx::geometry::Size;
 use raster::RasterEngine;
 
 #[test]

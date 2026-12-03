@@ -24,7 +24,7 @@ pub enum FrameToken {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TrackedElementRect {
     pub id: [u64; 2],
-    pub visible_bounds: compositor_tree::geometry::Rect,
+    pub visible_bounds: gfx::geometry::Rect,
     pub should_add_to_compositor_frame_metadata: bool,
     pub should_exclude_fixed_and_sticky_occlusions: bool,
     pub frame_token: Option<FrameToken>,
@@ -39,5 +39,5 @@ pub struct TrackedElementRects(
 pub struct RegionCaptureCropId(pub [u64; 2]);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RegionCaptureBounds(
-    pub std::collections::BTreeMap<RegionCaptureCropId, compositor_tree::geometry::Rect>,
+    pub std::collections::BTreeMap<RegionCaptureCropId, gfx::geometry::Rect>,
 );

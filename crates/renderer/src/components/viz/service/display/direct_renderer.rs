@@ -10,10 +10,8 @@ use super::{
 use crate::components::viz::common::display::renderer_settings::{
     DebugRendererSettings, RendererSettings,
 };
-use compositor_tree::{
-    geometry::{PointF, Rect, RectF, Size},
-    math_util::MathUtil,
-};
+use cc_base::math_util::MathUtil;
+use gfx::geometry::{PointF, Rect, RectF, Size};
 use viz_common::draw_quad::{QuadMaterial, RenderPassId};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},

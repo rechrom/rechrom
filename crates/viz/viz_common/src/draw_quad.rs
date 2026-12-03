@@ -2,12 +2,13 @@
 //! (components/viz/common/quads). Producers append them; Viz and the renderer
 //! read them. No layerization, tiling or draw-order logic lives here.
 use crate::ResourceId;
-use compositor_tree::geometry::{PointF, Rect, RectF, Size, Vector2dF};
-use compositor_values::color4f::Color4f;
+use gfx::geometry::{PointF, Rect, RectF, Size, Vector2dF};
+use gfx::color4f::Color4f;
 use compositor_values::prioritized_tile::ScrollOffsetMap;
 use compositor_values::surface_id::SurfaceRange;
+use paint_artifact::cc::paint::blend_mode::BlendMode as SkBlendMode;
 use compositor_tree::property_types::{
-    BlendMode as SkBlendMode, MaskFilterInfo, ViewTransitionElementResourceId,
+    MaskFilterInfo, ViewTransitionElementResourceId,
 };
 use image_resource::PaintImageId;
 use std::sync::Arc;

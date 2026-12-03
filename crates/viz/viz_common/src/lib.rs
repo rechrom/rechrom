@@ -24,6 +24,23 @@ pub mod transferable_resource;
 /// BeginFrameAck), shared with the cc scheduler.
 pub use compositor_values::begin_frame;
 
+// The viz values below sit physically in the cc shared roots because cc_paint
+// (which viz_common names, as components/viz/common depends on //cc/paint)
+// names them too. viz_common is their viz face: Viz, the renderer and the
+// raster service name them here, never through a cc package.
+
+/// components/viz/common/shared_image/shared_image_format.h.
+pub use compositor_values::shared_image_format;
+/// SkBlendMode (third_party/skia/include/core/SkBlendMode.h), carried by
+/// SharedQuadState::blend_mode.
+pub use paint_artifact::cc::paint::blend_mode::BlendMode as SkBlendMode;
+/// The SkRegion value backend the software frame family (`FrameTransform`,
+/// cc::Region in the renderer's occlusion culling) is built over.
+pub use cc_paint::skia_region::SkRegion;
+/// cc/paint/scroll_offset_map.h, carried by PictureDrawQuad
+/// (components/viz/common/quads/picture_draw_quad.h includes it).
+pub use compositor_values::prioritized_tile::ScrollOffsetMap;
+
 // Source: components/viz/common/resources/resource_id.h.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ResourceId(pub u32);

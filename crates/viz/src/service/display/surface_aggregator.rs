@@ -21,9 +21,9 @@ use crate::{
         surfaces::surface_manager::SurfaceManager,
     },
 };
-use compositor_tree::geometry::{Rect, RectF, ToEnclosingRect};
-use compositor_tree::math_util::MathUtil;
-use compositor_values::color4f::Color4f;
+use gfx::geometry::{Rect, RectF, ToEnclosingRect};
+use cc_base::math_util::MathUtil;
+use gfx::color4f::Color4f;
 use viz_common::draw_quad::{QuadMaterial, RenderPassId, SharedQuadStateHandle};
 use viz_common::{CompositorFrame, CompositorRenderPass, ResourceId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -666,7 +666,7 @@ impl SurfaceAggregator {
                                 mask_resource_id: ResourceId::default(),
                                 mask_uv_rect: Default::default(),
                                 mask_texture_size: Default::default(),
-                                filters_scale: compositor_tree::geometry::Vector2dF::new(
+                                filters_scale: gfx::geometry::Vector2dF::new(
                                     1.0, 1.0,
                                 ),
                                 filters_origin: Default::default(),
@@ -761,12 +761,8 @@ impl SurfaceAggregator {
                     && !pass.quad_list.is_empty()
                     && !pass.cache_render_pass
                     && !pass.generate_mipmap
-                    && compositor_tree::property_types::FilterOperations::IsEmpty(
-                        &pass.filters,
-                    )
-                    && compositor_tree::property_types::FilterOperations::IsEmpty(
-                        &pass.backdrop_filters,
-                    )
+                    && pass.filters.IsEmpty()
+                    && pass.backdrop_filters.IsEmpty()
                     && pass.backdrop_filter_bounds.is_none()
                     && pass
                         .shared_quad_state_list
@@ -892,7 +888,7 @@ impl SurfaceAggregator {
                             mask_resource_id: ResourceId::default(),
                             mask_uv_rect: Default::default(),
                             mask_texture_size: Default::default(),
-                            filters_scale: compositor_tree::geometry::Vector2dF::new(
+                            filters_scale: gfx::geometry::Vector2dF::new(
                                 1.0, 1.0,
                             ),
                             filters_origin: Default::default(),

@@ -4,8 +4,8 @@
 //! forwards only the request's native fields. The cc facets
 //! (`PropertyTreeCopyOutputRequest`, `MainLayerCopyOutputRequest`) are
 //! implemented by `layerize::commit`, which owns those traits.
-use compositor_tree::geometry::{Rect, Vector2d};
-use compositor_values::unguessable_token::UnguessableToken;
+use gfx::geometry::{Rect, Vector2d};
+use gfx::unguessable_token::UnguessableToken;
 use std::sync::Arc;
 
 /// Strong native sequenced-task-runner capability, supplied by the embedding.

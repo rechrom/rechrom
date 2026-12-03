@@ -10,7 +10,7 @@ use crate::common::{
     surfaces::{surface_id::SurfaceId, surface_info::SurfaceInfo, surface_range::SurfaceRange},
 };
 use crate::service::surfaces::surface_dependency_deadline::SurfaceDependencyDeadline;
-use compositor_tree::geometry::Rect;
+use gfx::geometry::Rect;
 use viz_common::draw_quad::RenderPassId;
 use viz_common::returned_resource::RasterReturnedResource;
 use viz_common::{CompositorFrame, TransferableResource};
