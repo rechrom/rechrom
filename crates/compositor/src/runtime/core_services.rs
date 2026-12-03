@@ -402,7 +402,7 @@ impl CpuHostCoreServices for CoreServices {
         &mut self,
         observer: &mut crate::runtime::host_owners::RenderFrameMetadataObserver,
     ) {
-        observer.0.BindToCurrentSequence()
+        observer.BindToCurrentSequence()
     }
     fn SetRecordRenderingStats(&mut self, stats: HostImplRenderingStatsId, enabled: bool) {
         self.stats.SetRecordRenderingStats(stats, enabled)
@@ -475,7 +475,7 @@ impl CpuHostCoreServices for CoreServices {
         &self,
         allocator: &'a crate::runtime::host_owners::ChildLocalSurfaceIdAllocator,
     ) -> &'a compositor_values::surface_id::LocalSurfaceId {
-        allocator.0.CurrentLocalSurfaceId()
+        allocator.CurrentLocalSurfaceId()
     }
     fn FrameSequenceTrackerActiveTypes(
         &mut self,
@@ -520,7 +520,7 @@ impl CpuHostCoreServices for CoreServices {
         &mut self,
         observer: &mut crate::runtime::host_owners::RenderFrameMetadataObserver,
     ) {
-        observer.0.DidEndScroll()
+        observer.DidEndScroll()
     }
     fn DelegateSetDeferBeginMainFrameFromImpl(
         &mut self,

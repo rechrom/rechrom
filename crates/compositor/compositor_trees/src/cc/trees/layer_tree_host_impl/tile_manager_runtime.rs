@@ -303,7 +303,7 @@
         pub pending_fully_painted: &'a bool,
         pub likely_draw: &'a mut bool,
         pub image_cache: &'a mut Option<
-            Box<ImageDecodeCacheHolder<crate::runtime::host_owners::ImageDecodeFactory>>,
+            Box<ImageDecodeCacheHolder>,
         >,
         pub compositor_visibility:
             &'a mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,

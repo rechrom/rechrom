@@ -553,7 +553,7 @@ impl HostImplGServices for HostFrameSinkServices {
         allocator: &mut ChildLocalSurfaceIdAllocator,
         id: &LocalSurfaceId,
     ) {
-        allocator.0.UpdateFromParent(id)
+        allocator.UpdateFromParent(id)
     }
     fn DelegateReturnResource(
         &mut self,

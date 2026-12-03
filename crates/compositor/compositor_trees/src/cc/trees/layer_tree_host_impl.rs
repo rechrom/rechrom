@@ -255,17 +255,17 @@ fn CalculateVisibleBounds(
 enum ImageDecodeCacheAlias {
     Owned,
 }
-struct ImageDecodeCacheHolder<F: HostImplImageDecodeFactory> {
-    image_decode_cache_: Option<Box<F::ImageDecodeCache>>,
+struct ImageDecodeCacheHolder {
+    image_decode_cache_: Option<Box<crate::runtime::host_owners::ImageDecodeCache>>,
     image_decode_cache_ptr_: Option<ImageDecodeCacheAlias>,
 }
-impl<F: HostImplImageDecodeFactory> ImageDecodeCacheHolder<F> {
+impl ImageDecodeCacheHolder {
     fn new(
-        factory: &F,
+        factory: &crate::runtime::host_owners::ImageDecodeFactory,
         caps: &RasterCapabilities,
-        provider: F::RasterContextProvider,
+        provider: Option<crate::runtime::host_owners::RasterContextProvider>,
         budget: usize,
-        filter: Option<&F::DarkModeFilter>,
+        filter: Option<&crate::runtime::host_owners::DarkModeFilter>,
     ) -> Self {
         let cache;
         if caps.use_gpu_rasterization {
@@ -298,7 +298,7 @@ impl<F: HostImplImageDecodeFactory> ImageDecodeCacheHolder<F> {
             cache.SetShouldAggressivelyFreeResources(aggressive);
         }
     }
-    fn image_decode_cache(&self) -> &F::ImageDecodeCache {
+    fn image_decode_cache(&self) -> &crate::runtime::host_owners::ImageDecodeCache {
         debug_assert!(self.image_decode_cache_ptr_.is_some());
         match self.image_decode_cache_ptr_.as_ref().unwrap() {
             ImageDecodeCacheAlias::Owned => self.image_decode_cache_.as_deref().unwrap(),
@@ -307,7 +307,7 @@ impl<F: HostImplImageDecodeFactory> ImageDecodeCacheHolder<F> {
     // Source: cc/trees/layer_tree_host_impl.cc:457-460.
     // Const C++ pointer getter permits mutation of the same owned allocation;
     // Rust exposes a separate mutable borrow for callers owning &mut self.
-    fn image_decode_cache_mut(&mut self) -> &mut F::ImageDecodeCache {
+    fn image_decode_cache_mut(&mut self) -> &mut crate::runtime::host_owners::ImageDecodeCache {
         debug_assert!(self.image_decode_cache_ptr_.is_some());
         match self.image_decode_cache_ptr_.as_ref().unwrap() {
             ImageDecodeCacheAlias::Owned => self.image_decode_cache_.as_deref_mut().unwrap(),
@@ -562,7 +562,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1147.
     pub global_tile_state_: crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority,
     // Source: cc/trees/layer_tree_host_impl.h:1145.
-    image_decode_cache_holder_: Option<Box<ImageDecodeCacheHolder<crate::runtime::host_owners::ImageDecodeFactory>>>,
+    image_decode_cache_holder_: Option<Box<ImageDecodeCacheHolder>>,
     // Source: cc/trees/layer_tree_host_impl.h:1144.
     pending_raster_queries_: Option<Box<crate::runtime::host_owners::RasterQueryQueue>>,
     // Source: cc/trees/layer_tree_host_impl.h:1143.
@@ -3624,7 +3624,7 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:3582-3586.
     pub fn GetImageDecodeCache(
         &self,
-    ) -> Option<&<crate::runtime::host_owners::ImageDecodeFactory as HostImplImageDecodeFactory>::ImageDecodeCache> {
+    ) -> Option<&crate::runtime::host_owners::ImageDecodeCache> {
         self.image_decode_cache_holder_
             .as_ref()
             .map(|holder| holder.image_decode_cache())
@@ -4211,7 +4211,7 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:3582-3586.
     pub fn GetImageDecodeCacheMutable(
         &mut self,
-    ) -> Option<&mut <crate::runtime::host_owners::ImageDecodeFactory as HostImplImageDecodeFactory>::ImageDecodeCache> {
+    ) -> Option<&mut crate::runtime::host_owners::ImageDecodeCache> {
         self.image_decode_cache_holder_
             .as_mut()
             .map(|holder| holder.image_decode_cache_mut())
@@ -4331,7 +4331,7 @@ pub struct HostImplRuntimeCore<'a> {
     pub scroll_accumulated_this_frame_: &'a mut Vector2dF,
     pub global_tile_state_: &'a mut crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority,
     pub image_decode_cache_holder_:
-        &'a mut Option<Box<ImageDecodeCacheHolder<crate::runtime::host_owners::ImageDecodeFactory>>>,
+        &'a mut Option<Box<ImageDecodeCacheHolder>>,
     pub pending_raster_queries_: &'a mut Option<Box<crate::runtime::host_owners::RasterQueryQueue>>,
     pub resource_pool_: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool>>,
     pub raster_buffer_provider_: &'a mut Option<Box<crate::runtime::host_owners::RasterBufferProvider>>,
@@ -7106,7 +7106,7 @@ fn DidAnimateScrollOffsetForHost(
 fn ClearCachesForHost(
     settings: &LayerTreeSettings,
     manager: &mut crate::cc::tiles::tile_manager::TileManager,
-    holder: &mut Option<Box<ImageDecodeCacheHolder<crate::runtime::host_owners::ImageDecodeFactory>>>,
+    holder: &mut Option<Box<ImageDecodeCacheHolder>>,
     images: &mut Option<Box<ImageAnimationController>>,
     context: &mut HostImplContext<'_>,
 ) {
@@ -10041,7 +10041,7 @@ fn NotifyReadyToDrawForLiveParts(
 fn NotifyAllTileTasksCompletedForLiveParts(
     settings: &LayerTreeSettings,
     global_tile_state: &crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority,
-    image_decode_cache_holder: &mut Option<Box<ImageDecodeCacheHolder<crate::runtime::host_owners::ImageDecodeFactory>>>,
+    image_decode_cache_holder: &mut Option<Box<ImageDecodeCacheHolder>>,
     sink: Option<HostImplFrameSinkId>,
     compositor_visibility: &mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,
     worker_visibility: &mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,

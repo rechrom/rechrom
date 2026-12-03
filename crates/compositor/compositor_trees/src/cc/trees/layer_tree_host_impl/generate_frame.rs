@@ -154,13 +154,13 @@
         }
 
         fn embedded_request_delays_deletion(&self, index: usize) -> bool {
-            HostMetadataTransitionRequest::delay_layer_tree_view_deletion(
+            crate::runtime::host_owners::ViewTransitionRequest::delay_layer_tree_view_deletion(
                 self.requests[index].as_ref(),
             )
         }
 
         fn embedded_request_animates_renderer(&self, index: usize) -> bool {
-            HostMetadataTransitionRequest::IsAnimateRenderer(self.requests[index].as_ref())
+            crate::runtime::host_owners::ViewTransitionRequest::IsAnimateRenderer(self.requests[index].as_ref())
         }
 
         fn append_embedded_directive(&mut self, index: usize) {
@@ -170,7 +170,7 @@
                     request,
                     self.elements.as_ref().unwrap(),
                     self.display_colors.as_ref().unwrap(),
-                    HostMetadataTransitionRequest::delay_layer_tree_view_deletion(request.as_ref()),
+                    crate::runtime::host_owners::ViewTransitionRequest::delay_layer_tree_view_deletion(request.as_ref()),
                 ),
             );
         }
@@ -199,7 +199,7 @@
         }
 
         fn resident_request_delays_deletion(&self, index: usize) -> bool {
-            HostMetadataTransitionRequest::delay_layer_tree_view_deletion(
+            crate::runtime::host_owners::ViewTransitionRequest::delay_layer_tree_view_deletion(
                 self.host
                     .active_tree_
                     .as_deref()
@@ -210,7 +210,7 @@
         }
 
         fn resident_request_animates_renderer(&self, index: usize) -> bool {
-            HostMetadataTransitionRequest::IsAnimateRenderer(
+            crate::runtime::host_owners::ViewTransitionRequest::IsAnimateRenderer(
                 self.host
                     .active_tree_
                     .as_deref()

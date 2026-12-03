@@ -94,7 +94,7 @@ impl HostImplCServices for ResourceServices {
         self.capabilities.events.Emit(category, name.into());
     }
     fn LayerContextSetTargetLocalSurfaceId(&mut self, c: &mut LayerContext, id: &LocalSurfaceId) {
-        c.0.SetTargetLocalSurfaceId(id)
+        c.SetTargetLocalSurfaceId(id)
     }
     fn DelegateNotifyReadyToActivate(&mut self, _: HostImplDelegateId) {
         self.capabilities.lifecycle.NotifyReadyToActivate()

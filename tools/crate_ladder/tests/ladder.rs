@@ -1916,20 +1916,13 @@ const COMPOSITOR_SHARED_ROOT_NAMES: &[&str] = &[
 const COMPOSITOR_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
     // `*Backend` service traits of compositor_trees and the facade.
     "AverageLagTrackingManagerBackend",   // TODO(compositor plan C3/C4): remove
-    "ChildLocalSurfaceIdAllocatorBackend", // TODO(compositor plan C3/C4): remove
     "ClientResourceProviderBackend",      // TODO(compositor plan C3/C4): remove
-    "ContextVisibilityBackend",           // TODO(compositor plan C3/C4): remove
-    "DarkModeFilterBackend",              // TODO(compositor plan C3/C4): remove
     "EventsMetricsManagerBackend",        // TODO(compositor plan C3/C4): remove
     "FrameSequenceTrackersBackend",       // TODO(compositor plan C3/C4): remove
     "FrameSorterBackend",                 // TODO(compositor plan C3/C4): remove
     "ImageDecodeCacheBackend",            // TODO(compositor plan C3/C4): remove
     "ImageDecodeFactoryBackend",          // TODO(compositor plan C3/C4): remove
-    "LayerContextBackend",                // TODO(compositor plan C3/C4): remove
-    "PaintWorkletLayerPainterBackend",    // TODO(compositor plan C3/C4): remove
-    "RasterContextProviderBackend",       // TODO(compositor plan C3/C4): remove
     "RegionBackend",                      // TODO(compositor plan C3/C4): remove (compositor_trees)
-    "RenderFrameMetadataObserverBackend", // TODO(compositor plan C3/C4): remove
     "ReportingControllerBackend",         // TODO(compositor plan C3/C4): remove
     "TraceValueBackend",                  // TODO(compositor plan C3/C4): remove
     // `CompositorError::Backend(io::Error)`: name the failing service.

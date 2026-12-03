@@ -1708,14 +1708,14 @@ impl HostImplFServices for CpuHostServices {
     fn ImageDecodeContextProvider(
         &self,
         provider: Option<HostImplContextProviderId>,
-    ) -> <crate::runtime::host_owners::ImageDecodeFactory as HostImplImageDecodeFactory>::RasterContextProvider {
+    ) -> Option<crate::runtime::host_owners::RasterContextProvider> {
         self.activation.ImageDecodeContextProvider(provider)
     }
 
     fn ImageDecodeDarkModeFilter(
         &self,
         id: Option<HostImplDarkModeFilterId>,
-    ) -> Option<&<crate::runtime::host_owners::ImageDecodeFactory as HostImplImageDecodeFactory>::DarkModeFilter> {
+    ) -> Option<&crate::runtime::host_owners::DarkModeFilter> {
         self.activation.ImageDecodeDarkModeFilter(id)
     }
 

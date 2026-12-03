@@ -14,7 +14,7 @@ use super::{
     execution::{EngineTask, EngineTaskQueue},
     frame_build::FrameBuildServices,
     host_action::HostActionServices,
-    host_core::{HostCoreOwners, ImageAnimationDispatch, OsSurfaceTokenSource},
+    host_core::HostCoreOwners,
     host_frame_sink::{HostFrameSinkConfig, HostFrameSinkServices},
     host_lifecycle::{HostLifecycle, HostLifecycleEffects},
     host_metadata::{HostMetadataConfig, HostMetadataServices},
@@ -93,12 +93,6 @@ pub(crate) struct FactoryCapabilities {
     pub picture: Arc<HostPictureFeatures>,
     pub resource_effects: ResourceEffects,
     pub scheduler_queries: Arc<CallScopedSchedulerQueries>,
-}
-struct ImageAnimationDelivery(EngineTaskQueue);
-impl ImageAnimationDispatch for ImageAnimationDelivery {
-    fn Dispatch(&self, task: compositor_layers::cc::trees::image_animation_controller::image_animation::ImageAnimationTask) {
-        self.0.Push(EngineTask::ImageAnimation(task));
-    }
 }
 struct CheckerDelivery {
     commands: EngineTaskQueue,
@@ -213,8 +207,6 @@ pub(crate) fn CreateImpl(
         impl_animations.clone(),
         TaskRunnerServices::new_threaded_on_single_executor(injected.compositor.clone()),
         commands.clone(),
-        Arc::new(ImageAnimationDelivery(commands.clone())),
-        Arc::new(OsSurfaceTokenSource),
     );
     let core = CoreServices::new(
         core_owners,

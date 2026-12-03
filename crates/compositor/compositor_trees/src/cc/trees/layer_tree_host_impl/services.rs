@@ -64,26 +64,6 @@ pub trait HostImplImageDecodeCache {
     fn ClearCache(&mut self);
     fn SetShouldAggressivelyFreeResources(&mut self, aggressive: bool);
 }
-pub trait HostImplImageDecodeFactory {
-    type ImageDecodeCache: HostImplImageDecodeCache;
-    type RasterContextProvider;
-    type DarkModeFilter: ?Sized;
-    type ColorType;
-    fn ToClosestSkColorType(&self, format: SharedImageFormat) -> Self::ColorType;
-    fn CreateGpuImageDecodeCache(
-        &self,
-        provider: Self::RasterContextProvider,
-        color: Self::ColorType,
-        budget: usize,
-        max_texture_size: i32,
-        filter: Option<&Self::DarkModeFilter>,
-    ) -> Box<Self::ImageDecodeCache>;
-    fn CreateSoftwareImageDecodeCache(
-        &self,
-        color: Self::ColorType,
-        budget: usize,
-    ) -> Box<Self::ImageDecodeCache>;
-}
 
 /// Stable identities replace source non-owning service pointers. Resolving a
 /// service always uses the current call's HostImplContext, never an owner copy.
@@ -629,10 +609,6 @@ use compositor_scheduler::TimeTicks;
 pub use layerize_commit::mutator_host::AnimationWorkletMutationState;
 // Source: cc/trees/layer_tree_host_impl.cc:173-179.
 
-// Source dependency: components/viz/common/surfaces/child_local_surface_id_allocator.h:39.
-pub trait HostChildLocalSurfaceIdAllocator {
-    fn GenerateId(&mut self);
-}
 // Source dependency: components/viz/common/frame_timing_details.h:30.
 pub trait HostFrameTimingDetails {
     fn PresentationTimestamp(&self) -> TimeTicks;
@@ -649,16 +625,6 @@ pub trait HostScrollLatency {
 pub struct FirstScrollTrackingPayload {
     pub source_frame_number: i32,
     pub event_creation: TimeTicks,
-}
-// Source dependency: cc/trees/layer_context.h:69-74.
-pub trait HostUnboundedLayerContext {
-    fn SetUnboundedFrameSinkId(
-        &mut self,
-        frame_sink: &crate::runtime::types::FrameSinkId,
-        local: &compositor_values::surface_id::LocalSurfaceId,
-    );
-    fn DismissUnboundedFrameSink(&mut self);
-    fn SetUnboundedLocalSurfaceId(&mut self, local: &compositor_values::surface_id::LocalSurfaceId);
 }
 // Direct delegate/platform forwarding only; all branching, native flash state,
 // scroll mutation and callback arithmetic are in translated chunk J.
@@ -793,17 +759,6 @@ pub enum HostGpuFeatureType {
     GPU_FEATURE_TYPE_WEBGPU_ON_VK_VIA_GL_INTEROP = 12,
     NUMBER_OF_GPU_FEATURE_TYPES = 13,
 }
-// Live calls on the existing RAII lock; owner supplies context/GPU interfaces.
-// Source consumer: cc/trees/layer_tree_host_impl.cc:3537-3579.
-pub trait HostRasterContextLock {
-    fn max_texture_size(&self) -> i32;
-    fn BestSupportedTextureFormat(&self) -> compositor_resource::resource_types::SharedImageFormat;
-    fn supports_scanout_shared_images(&self) -> bool;
-    fn FeatureStatus(&self, feature: HostGpuFeatureType) -> HostGpuFeatureStatus;
-    fn msaa_is_slow(&self) -> bool;
-    fn avoid_stencil_buffers(&self) -> bool;
-    fn BestSupportedRenderbufferFormat(&self) -> compositor_resource::resource_types::SharedImageFormat;
-}
 // A live facet of the injected CpuHostServices. No callback below makes cc state
 // decisions; canonical frame/damage/input/animation code owns all sequencing.
 pub trait HostImplEServices {
@@ -913,11 +868,11 @@ pub trait HostImplFServices {
     fn ImageDecodeContextProvider(
         &self,
         provider: Option<HostImplContextProviderId>,
-    ) -> <crate::runtime::host_owners::ImageDecodeFactory as HostImplImageDecodeFactory>::RasterContextProvider;
+    ) -> Option<crate::runtime::host_owners::RasterContextProvider>;
     fn ImageDecodeDarkModeFilter(
         &self,
         id: Option<HostImplDarkModeFilterId>,
-    ) -> Option<&<crate::runtime::host_owners::ImageDecodeFactory as HostImplImageDecodeFactory>::DarkModeFilter>;
+    ) -> Option<&crate::runtime::host_owners::DarkModeFilter>;
     fn CreateRasterQueryQueue(
         &mut self,
         worker: HostImplContextProviderId,
@@ -2073,10 +2028,6 @@ pub mod host_impl_chunk_d {
         kPerFrame,
     }
 
-    pub trait HostMetadataTransitionRequest {
-        fn delay_layer_tree_view_deletion(&self) -> bool;
-        fn IsAnimateRenderer(&self) -> bool;
-    }
 }
 pub use host_impl_chunk_d::*;
 
