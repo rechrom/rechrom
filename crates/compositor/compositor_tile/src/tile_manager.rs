@@ -55,7 +55,7 @@ use compositor_raster::{
     task::{Task, TaskImpl},
     tile_task::{SupportsBackgroundThreadPriority, SupportsConcurrentExecution, TileTask},
 };
-use compositor_values::task_runner::SequencedTaskRunner;
+use compositor_values::task_runner::{SequencedTaskRunner, TaskLocation};
 use scroll_animation::TimeDelta;
 use std::sync::{Arc, Mutex};
 
