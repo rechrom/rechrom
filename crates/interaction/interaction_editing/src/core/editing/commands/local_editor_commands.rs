@@ -475,9 +475,7 @@ impl<'d> dyn EditingEventDispatch + 'd {
             ExecuteFunction::ExecuteSelectAll => {
                 self.FrameSelection().PrepareEditing();
                 let context = MovementContext(self, std::cell::Cell::new(None));
-                use crate::core::editing::frame_selection_select_all::{
-                    EnabledSelectAllForSource, FrameSelectionSelectAllContext,
-                };
+                use crate::core::editing::frame_selection_select_all::EnabledSelectAllForSource;
                 let Some(facts) = context.Facts() else {
                     return Some(Err(EditorCommandError::RequiredPort(
                         "resident SelectAll geometry",
