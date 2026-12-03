@@ -1,0 +1,44 @@
+[package]
+name = "layerize_layer_tree"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# The main cc layer tree (cc/layers Layer side, cc/input Scrollbar,
+# RecordingSource), the main LayerTreeHost with the CommitState and
+# ThreadUnsafeCommitState it owns (cc/trees/layer_tree_host.h
+# pending_commit_state_, thread_unsafe_commit_state_; Layer::PushPropertiesTo
+# reads CommitState), the cc property trees, the AnimationHost (cc/animation
+# sits below cc/trees/layer_tree_host in Chromium) and the push-target traits
+# the layers call. It sits below the commit vocabulary (`layerize_commit`), as
+# cc/layers and LayerTreeHost sit below cc/trees/proxy_main.h: LayerTreeHost
+# reaches ProxyMain only through its cc::Proxy
+# (`runtime::layer_tree_host_proxy::ProxyMainSink`). Names cc shared roots and
+# value crates, never Blink (`paint`, `layerize_compositing`), the commit
+# vocabulary or the facade (guard: ../tests/layerize_boundary.rs).
+[dependencies]
+# cc/paint values (`paint` re-exports them).
+cc_paint = { path = "../../compositor/cc_paint" }
+compositor_tree = { path = "../../compositor/compositor_tree" }
+# cc shared values (cc/input, LayerTreeSettings fields, viz, gfx) named by
+# both sides.
+compositor_values = { path = "../../compositor/compositor_values" }
+# components/viz/common values (CopyOutputRequest, surface metadata).
+viz_common = { path = "../../viz/viz_common" }
+# cc/raster RasterSource (created by RecordingSource::CreateRasterSource).
+cc_raster = { path = "../../compositor/cc_raster" }
+compositor_animation = { path = "../../compositor/compositor_animation" }
+scroll_animation = { path = "../../compositor/scroll_animation" }
+skia = { path = "../../skia" }
+# Blink platform/graphics/paint values: the ForeignLayer interface, the
+# ScrollbarDisplayItem values and cc paint value types.
+paint_artifact = { path = "../../paint/paint_artifact" }
+foundation = { path = "../../foundation" }
+browser_tracing = { path = "../../tracing" }
+serde_json = "1"
+# Paint metric sampler seed of the Skia paint platform (runtime/paint/services.rs).
+getrandom = "0.4"
+
+[dev-dependencies]
+# Untranslated style symbols the test binary links (as style_parser tests).
+layout_base = { path = "../../layout/layout_base" }
