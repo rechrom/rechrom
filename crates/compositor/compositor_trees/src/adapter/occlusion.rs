@@ -1,2 +1,1 @@
-pub use compositor_tile::occlusion::SkMatrix;
-pub use compositor_draw::occlusion_context::*;
+pub use compositor_layers::adapter::occlusion::*;

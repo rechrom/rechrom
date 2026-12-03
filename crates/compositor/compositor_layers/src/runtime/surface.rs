@@ -1,17 +1,17 @@
-//! Bindings of the canonical resident RenderSurfaceImpl: the package damage and
-//! occlusion facets and the render-pass/quad context. No state, tree, owner or
+//! Bindings of the canonical resident RenderSurfaceImpl: the render-pass/quad
+//! context. No state, tree, owner or
 //! cache is retained; tree-dependent queries borrow the exact current
 //! PropertyTrees supplied by their source call site. The draw-property walk's
 //! content-rect builders and the host facets stay in compositor_trees.
 use crate::{
     adapter::{
-        damage_context::DamageSurface,
+
         draw_property::ViewTransitionToken,
         geometry::{Rect, RectF, Size, SizeF, Vector2dF},
         input_types::ElementId,
         layer_impl::LayerImplOwner,
         layer_tree_impl::{LayerTreeId, ResourceId},
-        occlusion::{OcclusionRenderSurface, SkBlendMode, SkMatrix},
+        occlusion::{SkBlendMode, SkMatrix},
         property_types::ViewTransitionElementResourceId,
         render_surface_impl::RenderSurfaceServices,
     },
@@ -29,126 +29,6 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
-
-// Source: cc/trees/damage_tracker.cc reads these RenderSurfaceImpl members.
-impl DamageSurface<Transform, i32> for RenderSurfaceImpl {
-    type Trees = PropertyTrees;
-    fn id(&self) -> ElementId {
-        self.id()
-    }
-    fn render_target(&self, trees: &PropertyTrees) -> i32 {
-        self.render_targetForPropertyTrees(trees)
-            .expect("source target surface")
-    }
-    fn EffectTreeIndex(&self) -> i32 {
-        self.EffectTreeIndex()
-    }
-    fn ViewTransitionElementResourceId(&self, trees: &PropertyTrees) -> ViewTransitionElementResourceId {
-        self.OwningEffectNodeForPropertyTrees(trees)
-            .expect("source owning effect")
-            .view_transition_element_resource_id
-    }
-    fn BackdropFiltersMovePixels(&self, trees: &PropertyTrees) -> bool {
-        self.BackdropFiltersForPropertyTrees(trees)
-            .HasFilterThatMovesPixels()
-    }
-    fn MapFiltersRect(&self, rect: Rect, transform: &SkMatrix, trees: &PropertyTrees) -> Rect {
-        super::skia::FilterOperationsMapRect(self.FiltersForPropertyTrees(trees), rect, transform)
-    }
-    fn intersects_damage_under(&self) -> bool {
-        self.intersects_damage_under()
-    }
-    fn set_intersects_damage_under(&self, value: bool) {
-        self.set_intersects_damage_under(value);
-    }
-    fn SurfacePropertyChanged(&self) -> bool {
-        self.SurfacePropertyChanged()
-    }
-    fn AncestorPropertyChanged(&self, trees: &PropertyTrees) -> bool {
-        self.AncestorPropertyChangedForPropertyTrees(trees)
-    }
-    fn SurfaceScale(&self, trees: &PropertyTrees) -> Transform {
-        self.SurfaceScaleForPropertyTrees(trees)
-    }
-    fn content_rect(&self) -> Rect {
-        self.content_rect()
-    }
-    fn DrawableContentRect(&self, trees: &PropertyTrees) -> RectF {
-        self.DrawableContentRectForPropertyTrees(trees)
-    }
-    fn draw_transform(&self) -> &Transform {
-        self.draw_transform()
-    }
-}
-// Source: cc/trees/occlusion_tracker.cc reads these RenderSurfaceImpl members.
-impl OcclusionRenderSurface<Transform, i32> for RenderSurfaceImpl {
-    type Trees = PropertyTrees;
-    fn screen_space_transform(&self) -> &Transform {
-        self.screen_space_transform()
-    }
-    fn content_rect(&self) -> Rect {
-        self.content_rect()
-    }
-    fn nearest_occlusion_immune_ancestor(&self) -> Option<i32> {
-        self.nearest_occlusion_immune_ancestor()
-    }
-    fn render_target(&self, trees: &PropertyTrees) -> i32 {
-        self.render_targetForPropertyTrees(trees)
-            .expect("source target surface")
-    }
-    fn screen_space_opacity(&self, trees: &PropertyTrees) -> f32 {
-        self.OwningEffectNodeForPropertyTrees(trees)
-            .expect("source owning effect")
-            .screen_space_opacity
-    }
-    fn view_transition_element_resource_id_is_valid(&self, trees: &PropertyTrees) -> bool {
-        self.OwningEffectNodeForPropertyTrees(trees)
-            .expect("source owning effect")
-            .view_transition_element_resource_id
-            .IsValid()
-    }
-    fn CopyOfOutputRequired(&self, trees: &PropertyTrees) -> bool {
-        self.CopyOfOutputRequiredForPropertyTrees(trees)
-    }
-    fn HasMaskingContributingSurface(&self, trees: &PropertyTrees) -> bool {
-        self.HasMaskingContributingSurfaceForPropertyTrees(trees)
-    }
-    fn draw_opacity(&self) -> f32 {
-        self.draw_opacity()
-    }
-    fn BlendMode(&self, trees: &PropertyTrees) -> SkBlendMode {
-        self.BlendModeForPropertyTrees(trees)
-    }
-    fn FiltersAffectOpacity(&self, trees: &PropertyTrees) -> bool {
-        self.FiltersForPropertyTrees(trees)
-            .HasFilterThatAffectsOpacity()
-    }
-    fn BackdropFiltersMovePixels(&self, trees: &PropertyTrees) -> bool {
-        self.BackdropFiltersForPropertyTrees(trees)
-            .HasFilterThatMovesPixels()
-    }
-    fn MapBackdropFilterRectReverse(
-        &self,
-        rect: Rect,
-        transform: &SkMatrix,
-        trees: &PropertyTrees,
-    ) -> Rect {
-        super::skia::FilterOperationsMapRectReverse(
-            self.BackdropFiltersForPropertyTrees(trees),
-            rect,
-            transform,
-        )
-    }
-    fn is_clipped(&self) -> bool {
-        self.is_clipped()
-    }
-    fn clip_rect(&self) -> Rect {
-        self.clip_rect()
-    }
-    fn draw_transform(&self) -> &Transform {
-        self.draw_transform()
-    }
-}
 
 /// The resident layer list a render surface resolves its contributing and
 /// mask layers in (LayerTreeImpl::LayerById / LayerByElementId).

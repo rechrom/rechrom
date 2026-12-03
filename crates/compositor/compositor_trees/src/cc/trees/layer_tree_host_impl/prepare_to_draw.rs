@@ -10,7 +10,7 @@
         layer_tree_host_impl::*,
         layer_tree_impl::{
             Color4f, LayerTreeLayerList, LayerTreeLayerStorage, },
-        occlusion::{OcclusionTransform, SkBlendMode},
+        occlusion::SkBlendMode,
         property_types::{MaskFilterInfo, ViewTransitionElementResourceId},
         throttle::{ThrottleContext, ThrottlePass},
     };

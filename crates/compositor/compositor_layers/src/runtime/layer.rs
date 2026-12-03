@@ -261,12 +261,10 @@ use crate::adapter::{
 };
 
 use crate::adapter::{
-    damage_context::DamageLayer,
     draw_property::{DrawTransform, LayerVisibleRectLayer, ViewTransitionContentDrawLayer},
     geometry::Size,
     layer_impl::LayerType,
     layer_tree_impl::PropertyTreesFor,
-    occlusion::OcclusionLayer,
     property_types::{MaskFilterInfo, ViewTransitionElementResourceId},
 };
 impl CompositorLayer {
@@ -280,10 +278,58 @@ impl CompositorLayer {
             Self::PaintedScrollbar(layer) => layer.GetLayerType(),
         }
     }
-    fn damage_rect(&self) -> Rect {
+}
+// The most-derived LayerImpl virtuals DamageTracker reads
+// (cc/trees/damage_tracker.cc:385-490 over cc/layers/layer_impl.h:395-506).
+impl CompositorLayer {
+    // Source: cc/layers/layer_impl.h:395 virtual GetDamageRect
+    // (PictureLayerImpl overrides it).
+    pub fn GetDamageRect(&self) -> Rect {
         match self {
             Self::Picture(layer) => layer.GetDamageRectForDispatch(),
             _ => self.impl_base().GetDamageRect(),
+        }
+    }
+    // Source: cc/layers/layer_impl.h:403 virtual GetDamageReasons.
+    pub fn GetDamageReasons(
+        &self,
+        trees: &PropertyTreesFor,
+    ) -> crate::cc::trees::damage_reason::DamageReasonSet {
+        match self {
+            // ScrollbarLayerImplBase overrides LayerImpl::GetDamageReasons so
+            // opacity-only fade frames damage the thumb even though the base
+            // layer has no update rect. Preserve that most-derived dispatch.
+            Self::SolidColorScrollbar(layer) => layer.scrollbar_base().GetDamageReasons(),
+            Self::PaintedScrollbar(layer) => layer.scrollbar_base().GetDamageReasons(),
+            _ => self
+                .impl_base()
+                .GetDamageReasonsForPropertyTrees(trees, || self.GetDamageRect()),
+        }
+    }
+    // Source: cc/layers/layer_impl.h:411 LayerPropertyChanged as the damage
+    // walk sees it.
+    pub fn LayerPropertyChangedForDamage(&self, trees: &PropertyTreesFor) -> bool {
+        self.impl_base().LayerPropertyChangedForPropertyTrees(trees)
+            || match self {
+                // ScrollbarLayerImplBase tracks compositor-only opacity and
+                // geometry mutations outside LayerImpl's generic flags. The
+                // native virtual damage path treats those as a changed layer
+                // so DamageTracker includes the thumb's visible rectangle.
+                Self::SolidColorScrollbar(layer) => {
+                    !layer.scrollbar_base().GetDamageReasons().empty()
+                }
+                Self::PaintedScrollbar(layer) => !layer.scrollbar_base().GetDamageReasons().empty(),
+                _ => false,
+            }
+    }
+    // Source: cc/layers/layer_impl.h:506 virtual
+    // GetEnclosingVisibleRectInTargetSpace (PictureLayerImpl overrides it).
+    pub fn GetEnclosingVisibleRectInTargetSpace(&self, trees: &PropertyTreesFor) -> Rect {
+        match self {
+            Self::Picture(layer) => layer.GetEnclosingVisibleRectForPropertyTrees(trees),
+            _ => self
+                .impl_base()
+                .GetScaledEnclosingVisibleRectInTargetSpaceForPropertyTrees(1., trees),
         }
     }
 }
@@ -397,128 +443,6 @@ impl LayerVisibleRectLayer for CompositorLayer {
     }
     fn offset_to_transform_parent(&self) -> Vector2dF {
         CompositorLayer::offset_to_transform_parent(self)
-    }
-}
-impl DamageLayer<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>, i32> for CompositorLayer {
-    type Trees = PropertyTreesFor;
-    fn id(&self) -> i32 {
-        self.impl_base().id()
-    }
-    fn contributes_to_drawn_render_surface(&self) -> bool {
-        self.impl_base().contributes_to_drawn_render_surface()
-    }
-    fn ViewTransitionResourceId(&self) -> ViewTransitionElementResourceId {
-        self.impl_base().ViewTransitionResourceId()
-    }
-    fn update_rect(&self) -> Rect {
-        *self.impl_base().update_rect()
-    }
-    fn visible_layer_rect(&self) -> Rect {
-        self.impl_base().visible_layer_rect()
-    }
-    fn effect_tree_index(&self) -> i32 {
-        self.impl_base().effect_tree_index()
-    }
-    fn transform_tree_index(&self) -> i32 {
-        self.impl_base().transform_tree_index()
-    }
-    fn LayerPropertyChangedNotFromPropertyTrees(&self) -> bool {
-        self.impl_base().LayerPropertyChangedNotFromPropertyTrees()
-    }
-    fn render_target_effect_tree_index(&self, trees: &PropertyTreesFor) -> i32 {
-        self.impl_base()
-            .render_target_effect_tree_index_for_property_trees(trees)
-    }
-    fn render_target(&self, trees: &PropertyTreesFor) -> i32 {
-        self.impl_base()
-            .render_target_effect_tree_index_for_property_trees(trees)
-    }
-    fn LayerPropertyChanged(&self, trees: &PropertyTreesFor) -> bool {
-        self.impl_base().LayerPropertyChangedForPropertyTrees(trees)
-            || match self {
-                // ScrollbarLayerImplBase tracks compositor-only opacity and
-                // geometry mutations outside LayerImpl's generic flags. The
-                // native virtual damage path treats those as a changed layer
-                // so DamageTracker includes the thumb's visible rectangle.
-                Self::SolidColorScrollbar(layer) => {
-                    !layer.scrollbar_base().GetDamageReasons().empty()
-                }
-                Self::PaintedScrollbar(layer) => !layer.scrollbar_base().GetDamageReasons().empty(),
-                _ => false,
-            }
-    }
-    fn bounds(&self, trees: &PropertyTreesFor) -> Size {
-        self.impl_base().bounds_for_property_trees(trees)
-    }
-    fn DrawTransform(&self, trees: &PropertyTreesFor) -> layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion> {
-        self.impl_base().DrawTransformForPropertyTrees(trees)
-    }
-    fn LayerPropertyChangedFromPropertyTrees(&self, trees: &PropertyTreesFor) -> bool {
-        self.impl_base()
-            .LayerPropertyChangedFromPropertyTreesForPropertyTrees(trees)
-    }
-    fn GetDamageRect(&self) -> Rect {
-        self.damage_rect()
-    }
-    fn GetDamageReasons(
-        &self,
-        trees: &PropertyTreesFor,
-    ) -> crate::cc::trees::damage_reason::DamageReasonSet {
-        match self {
-            // ScrollbarLayerImplBase overrides LayerImpl::GetDamageReasons so
-            // opacity-only fade frames damage the thumb even though the base
-            // layer has no update rect. Preserve that most-derived dispatch.
-            Self::SolidColorScrollbar(layer) => layer.scrollbar_base().GetDamageReasons(),
-            Self::PaintedScrollbar(layer) => layer.scrollbar_base().GetDamageReasons(),
-            _ => self
-                .impl_base()
-                .GetDamageReasonsForPropertyTrees(trees, || self.damage_rect()),
-        }
-    }
-    fn GetEnclosingVisibleRectInTargetSpace(&self, trees: &PropertyTreesFor) -> Rect {
-        match self {
-            Self::Picture(layer) => layer.GetEnclosingVisibleRectForPropertyTrees(trees),
-            _ => self
-                .impl_base()
-                .GetScaledEnclosingVisibleRectInTargetSpaceForPropertyTrees(1., trees),
-        }
-    }
-}
-impl OcclusionLayer<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>, i32> for CompositorLayer {
-    type Trees = PropertyTreesFor;
-    fn render_target(&self, trees: &PropertyTreesFor) -> i32 {
-        self.impl_base()
-            .render_target_effect_tree_index_for_property_trees(trees)
-    }
-    fn Is3dSorted(&self, trees: &PropertyTreesFor) -> bool {
-        self.impl_base().Is3dSortedForPropertyTrees(trees)
-    }
-    fn DrawTransform(&self, trees: &PropertyTreesFor) -> layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion> {
-        self.impl_base().DrawTransformForPropertyTrees(trees)
-    }
-    fn effect_tree_index(&self) -> i32 {
-        self.impl_base().effect_tree_index()
-    }
-    fn visible_layer_rect(&self) -> Rect {
-        self.impl_base().visible_layer_rect()
-    }
-    fn is_clipped(&self) -> bool {
-        self.impl_base().is_clipped()
-    }
-    fn clip_rect(&self) -> Rect {
-        self.impl_base().clip_rect()
-    }
-    fn draw_opacity(&self) -> f32 {
-        self.impl_base().draw_properties().opacity
-    }
-    fn MaskFilterInfoIsEmpty(&self) -> bool {
-        self.impl_base()
-            .draw_properties()
-            .mask_filter_info
-            .IsEmpty()
-    }
-    fn VisibleOpaqueRegion(&self) -> crate::cc::base::simple_enclosed_region::SimpleEnclosedRegion {
-        self.impl_base().VisibleOpaqueRegion()
     }
 }
 

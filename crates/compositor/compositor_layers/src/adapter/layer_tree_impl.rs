@@ -153,7 +153,9 @@ pub use compositor_animation::ElementListType;
 
 // Kept: LayerImpl::layer_tree_impl() upward call
 pub trait LayerTreeSurfaceTransform {
-    type Transform: super::occlusion::OcclusionTransform;
+    type Transform: compositor_tile::occlusion::OcclusionTransform
+        + compositor_tree::geometry::Transform
+        + compositor_tree::transform::PropertyTreeTransform;
 }
 
 pub use crate::cc::trees::layer_tree_settings::ScrollbarAnimator;
@@ -162,7 +164,9 @@ pub use layerize_commit::values::UIResourceRequestType;
 
 // Kept: LayerImpl::layer_tree_impl() upward call
 pub trait LayerTreeTransform:
-    super::draw_property::DrawTransform + super::occlusion::OcclusionTransform
+    super::draw_property::DrawTransform
+    + compositor_tile::occlusion::OcclusionTransform
+    + compositor_tree::geometry::Transform
 {
     fn MapPoint3D(&self, point: super::geometry::Point3F) -> super::geometry::Point3F;
 }

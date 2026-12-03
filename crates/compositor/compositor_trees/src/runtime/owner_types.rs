@@ -69,7 +69,6 @@ pub mod traits {
     };
     pub use crate::adapter::{
         draw_property::{DrawFilters as _, DrawTransform as _},
-        occlusion::OcclusionTransform as _,
         paint_worklet::PaintWorkletInput as _,
         property_tree::PropertyTreeRenderSurface as _,
 

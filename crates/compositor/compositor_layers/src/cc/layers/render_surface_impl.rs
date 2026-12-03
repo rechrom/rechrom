@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     adapter::{
-        damage_context::DamageTransform,
+        occlusion::SkMatrix,
         draw_property::ViewTransitionToken,
         geometry::{
             PointF, Rect, RectF, Size, SizeF, ToEnclosedRect, ToEnclosingRect,
@@ -99,7 +99,7 @@ pub struct RenderSurfaceImpl {
     intersects_damage_under_: Cell<bool>,
     occlusion_in_content_space_: Occlusion<Transform>,
     nearest_occlusion_immune_ancestor_: Option<i32>,
-    damage_tracker_: Box<DamageTracker<i32>>,
+    damage_tracker_: Box<DamageTracker>,
     deferred_contributing_layers_: Vec<i32>,
     view_transition_capture_content_rect_: Rect,
     has_view_transition_capture_contributions_: bool,
@@ -195,7 +195,9 @@ impl RenderSurfaceImpl {
             rect = crate::runtime::skia::FilterOperationsMapRect(
                 filters,
                 rect,
-                &self.SurfaceScaleForQueries(q).ToFlattenedSkMatrix(),
+                &SkMatrix {
+                    values: self.SurfaceScaleForQueries(q).FlattenedSkMatrix(),
+                },
             );
         }
         let mut drawable = MathUtil::MapClippedRect(self.draw_transform(), RectF::from(rect));
@@ -541,7 +543,9 @@ impl RenderSurfaceImpl {
         let expanded = crate::runtime::skia::FilterOperationsExpandRect(
             self.FiltersForQueries(&c.queries),
             clip,
-            &self.SurfaceScaleForQueries(&c.queries).ToFlattenedSkMatrix(),
+            &SkMatrix {
+                values: self.SurfaceScaleForQueries(&c.queries).FlattenedSkMatrix(),
+            },
         );
         MathUtil::MapEnclosingClippedRect(self.draw_transform(), expanded)
     }
@@ -1153,7 +1157,7 @@ impl RenderSurfaceImpl {
             .into()
     }
     // Source: cc/layers/render_surface_impl.h:264.
-    pub fn damage_tracker(&self) -> &DamageTracker<i32> {
+    pub fn damage_tracker(&self) -> &DamageTracker {
         &self.damage_tracker_
     }
     // Source: cc/layers/render_surface_impl.h:283.

@@ -23,7 +23,6 @@ pub use crate::adapter::tile_based_layer_impl::{
 };
 pub use crate::adapter::{
     draw_property::{DrawFilters as _, DrawTransform as _},
-    occlusion::OcclusionTransform as _,
     paint_worklet::PaintWorkletInput as _,
     property_tree::PropertyTreeRenderSurface as _,
     scrollbar::ScrollbarTransform as _,
