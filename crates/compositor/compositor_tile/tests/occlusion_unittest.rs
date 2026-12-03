@@ -15,22 +15,8 @@
 use layout_base as _;
 use compositor_tile::occlusion::Occlusion;
 use compositor_tile::simple_enclosed_region::SimpleEnclosedRegion;
-use compositor_tree::geometry::{RRectF, Rect};
-use compositor_values::transform::{RoundedRectTransformBackend, Transform as CcTransform};
-
-// Occlusion never maps a rounded rect; the SkRRect capability is unused here.
-struct NoRoundedRects;
-
-impl RoundedRectTransformBackend for NoRoundedRects {
-    fn TransformRoundedRect(_matrix: [f32; 9], _source: &RRectF, _output: &mut RRectF) -> bool {
-        unreachable!("occlusion tests map no rounded rect")
-    }
-    fn IsRoundedRectValid(_value: &RRectF) -> bool {
-        unreachable!("occlusion tests map no rounded rect")
-    }
-}
-
-type Transform = CcTransform<NoRoundedRects>;
+use compositor_tree::geometry::Rect;
+use compositor_tile::occlusion::Transform;
 
 fn Region() -> SimpleEnclosedRegion {
     SimpleEnclosedRegion::default()

@@ -8,32 +8,12 @@ use scroll_animation::TimeDelta;
 use compositor_tree::geometry::{self, PointF, Rect, SizeF, Vector2dF};
 use std::sync::Weak;
 
-// C2: one implementor (the facade gfx Transform); goes with the facade B.
-pub trait ScrollbarTransform: geometry::Transform + Clone + Default {
-    fn GetInverse(&self, result: &mut Self) -> bool;
-    fn ProjectPoint(&self, point: PointF, clipped: &mut bool) -> PointF;
-    fn MapClippedRect(&self, rect: geometry::RectF) -> geometry::RectF;
-}
-
-// The scrollbar facet of the shared gfx::Transform. Moved from
-// layerize_commit::transform with that value (coherence: the facet is this
-// package's).
-impl<R: compositor_values::transform::RoundedRectTransformBackend> ScrollbarTransform
-    for compositor_values::transform::Transform<R>
-{
-    fn GetInverse(&self, result: &mut Self) -> bool {
-        compositor_values::transform::Transform::GetInverse(self, result)
-    }
-    fn ProjectPoint(&self, point: PointF, clipped: &mut bool) -> PointF {
-        compositor_tree::math_util::MathUtil::ProjectPoint(self, point, clipped)
-    }
-    fn MapClippedRect(&self, rect: geometry::RectF) -> geometry::RectF {
-        compositor_tree::math_util::MathUtil::MapClippedRect(self, rect)
-    }
-}
-// C2: moves with LayerTreeHostImpl; implemented by its facade borrow splits.
+// Kept: documented upward facet (AGENTS.md 1.3, compositor_input): the
+// scrollbar-layer reads ScrollbarController and the scrollbar animation
+// controllers make through LayerTreeHostImpl (cc/input/scrollbar_controller.h,
+// cc/input/scrollbar_animation_controller.h). Two implementors in
+// compositor_trees: InputHandler's scrollbar host and the animation client.
 pub trait ScrollbarLayerAccess {
-    type Transform: ScrollbarTransform;
     fn Scrollbar_orientation(&mut self, layer: &InputLayerId) -> ScrollbarOrientation;
     fn Scrollbar_scroll_element_id(&mut self, layer: &InputLayerId) -> ElementId;
     fn Scrollbar_OverlayScrollbarOpacity(&mut self, layer: &InputLayerId) -> f32;
@@ -51,7 +31,10 @@ pub trait ScrollbarLayerAccess {
     fn Scrollbar_ThumbThickness(&mut self, layer: &InputLayerId) -> i32;
     fn Scrollbar_ThumbLength(&mut self, layer: &InputLayerId) -> i32;
     fn Scrollbar_TrackLength(&mut self, layer: &InputLayerId) -> f32;
-    fn Scrollbar_ScreenSpaceTransform(&mut self, layer: &InputLayerId) -> Self::Transform;
+    fn Scrollbar_ScreenSpaceTransform(
+        &mut self,
+        layer: &InputLayerId,
+    ) -> crate::compositor_input_interfaces::Transform;
     fn Scrollbar_IdentifyScrollbarPart(
         &mut self,
         layer: &InputLayerId,
@@ -96,7 +79,10 @@ impl Eq for AutoscrollTask {}
 /// Registration only schedules the canonical autoscroll continuation or aborts
 /// its native animation. It cannot query viewport/tree/input state.
 /// Source callers: cc/input/scrollbar_controller.cc:147-158,482-506.
-// C2: blanket impl over ScrollbarHost; goes with it.
+// Kept: documented upward facet: ScrollbarController::DidRegisterScrollbar
+// and the autoscroll task post into LayerTreeHostImpl
+// (cc/input/scrollbar_controller.cc:147-158,482-506); two implementors (every
+// ScrollbarHost, and LayerTreeHostImpl's registration path).
 pub trait ScrollbarRegistrationHost {
     fn PostDelayedAutoscrollTask(&mut self, task: AutoscrollTask, delay: TimeDelta);
     fn ScrollAnimationAbort(&mut self, element: ElementId);
@@ -111,8 +97,10 @@ impl<H: ScrollbarHost + ?Sized> ScrollbarRegistrationHost for H {
 }
 /// Every layer/node access resolves and validates its resident tree ID. There
 /// are no node/layer/tree handles with implicit owner backpointers.
-// C2: moves with ScrollbarController's host (one impl,
-// HostImplInputScrollbarHost in the facade).
+// Kept: documented upward facet: ScrollbarController's LayerTreeHostImpl*
+// (cc/input/scrollbar_controller.h), implemented by LayerTreeHostImpl's
+// input borrow split in compositor_trees. Reported: Chromium calls it
+// concretely; ScrollbarController belongs with LayerTreeHostImpl.
 pub trait ScrollbarHost: ScrollbarLayerAccess {
     fn ScrollbarsFor(&mut self, element: ElementId) -> Vec<InputLayerId>;
     fn IsScrollbarLayer(&mut self, layer: &InputLayerId) -> bool;
@@ -163,7 +151,9 @@ pub use crate::input_types::{InputHandlerPointerResult, PointerResultType};
 /// The exact client subset read by native scrollbar animation constructors.
 /// Source decisions remain in canonical Controller/Thinning; this does not
 /// pretend initialization owns the later input/task/animation capabilities.
-// C2: moves with LayerTreeImpl/LayerTreeHostImpl, which implement it in the facade.
+// Kept: the ScrollbarAnimationControllerClient subset the animation
+// controllers' constructors read (cc/input/scrollbar_animation_controller.h);
+// a blanket impl over that client.
 pub trait ScrollbarInitializationClient {
     fn ScrollbarsFor(&mut self, element: ElementId) -> Vec<InputLayerId>;
     fn Scrollbar_orientation(&mut self, layer: &InputLayerId) -> ScrollbarOrientation;

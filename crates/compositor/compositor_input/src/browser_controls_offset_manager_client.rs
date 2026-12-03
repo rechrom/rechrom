@@ -11,8 +11,8 @@ use crate::browser_controls::{BrowserControlsEnvironment, BrowserControlsReadEnv
 use scroll_animation::TimeDelta;
 use compositor_tree::input_geometry::PointF;
 /// Source const client queries, split so a getter can borrow live fields shared.
-// C2: moves with BrowserControlsOffsetManager; two LayerTreeHostImpl borrow
-// splits implement it in the facade.
+// Kept: cc::BrowserControlsOffsetManagerClient const queries (cc/input/
+// browser_controls_offset_manager_client.h:18-28); two LayerTreeHostImpl borrow splits.
 pub trait BrowserControlsOffsetManagerQueries: BrowserControlsReadEnvironment {
     // Source: cc/input/browser_controls_offset_manager_client.h:18-21.
     fn TopControlsHeight(&self) -> f32;
@@ -30,9 +30,9 @@ pub trait BrowserControlsOffsetManagerQueries: BrowserControlsReadEnvironment {
     fn CurrentFrameInterval(&self) -> TimeDelta;
     fn DeviceScaleFactor(&self) -> f32;
 }
-// C2: cc::BrowserControlsOffsetManagerClient is virtual in Chromium but has one
-// impl here (LayerTreeHostImpl, in the facade); moves with
-// BrowserControlsOffsetManager.
+// Kept: cc::BrowserControlsOffsetManagerClient, a Chromium virtual
+// (cc/input/browser_controls_offset_manager_client.h), implemented by
+// LayerTreeHostImpl above this crate.
 pub trait BrowserControlsOffsetManagerClient:
     BrowserControlsOffsetManagerQueries + BrowserControlsEnvironment
 {

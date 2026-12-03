@@ -348,7 +348,7 @@ pub trait LayerTreeHost:
         &mut self,
         receiver: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         id: ElementId,
-        callback: &mut dyn FnMut(Option<&mut crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController>, &mut dyn crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationControllerClient<Transform=layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>),
+        callback: &mut dyn FnMut(Option<&mut crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController>, &mut dyn crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationControllerClient),
     );
     fn DidAnimateScrollOffset(&mut self);
     fn TraceImageInvalidationCounts(
@@ -713,7 +713,7 @@ pub mod mutation {
             &mut self,
             receiver: &mut LayerTreeImpl,
             id: ElementId,
-            callback:&mut dyn FnMut(Option<&mut crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController>, &mut dyn crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationControllerClient<Transform=layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>),
+            callback:&mut dyn FnMut(Option<&mut crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController>, &mut dyn crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationControllerClient),
         );
     }
     impl LayerTreeScaleHost for dyn LayerTreeHost + '_ {
@@ -739,7 +739,7 @@ pub mod mutation {
             &mut self,
             receiver: &mut LayerTreeImpl,
             id: ElementId,
-            callback:&mut dyn FnMut(Option<&mut crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController>, &mut dyn crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationControllerClient<Transform=layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>),
+            callback:&mut dyn FnMut(Option<&mut crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController>, &mut dyn crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationControllerClient),
         ) {
             LayerTreeHost::WithScrollbarAnimationController(self, receiver, id, callback)
         }

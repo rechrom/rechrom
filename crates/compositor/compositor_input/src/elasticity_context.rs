@@ -14,9 +14,11 @@ use layerize_commit::{
     property_tree_services::PropertyTreeTransform,
     scroll_elasticity::LayerTreeHostImpl,
 };
+// Kept: ScrollElasticityHelperImpl's LayerTreeHostImpl* facet (see module doc).
 pub trait ElasticityTreeEffects {
     fn set_needs_update_draw_properties(&mut self);
 }
+// Kept: ScrollElasticityHelperImpl's LayerTreeHostImpl* facet (see module doc).
 pub trait ElasticityHostEffects: LayerTreeHostImpl {
     fn SetNeedsRedraw(&mut self, animation_only: bool, skip_if_inside_draw: bool);
     fn SetFullViewportDamage(&mut self);
@@ -31,9 +33,11 @@ pub struct ElasticityTreeMutation<'a, T: PropertyTreeTransform> {
     pub is_active_tree: bool,
 }
 /// Non-owning source owner identity, validated at every helper invocation.
+// Kept: ScrollElasticityHelperImpl's LayerTreeHostImpl* facet (see module doc).
 pub trait ElasticityOwner {
     fn identity(&self) -> compositor_tree::LayerTreeHostId;
 }
+// Kept: ScrollElasticityHelperImpl's LayerTreeHostImpl* facet (see module doc).
 pub trait ElasticityQueries: ElasticityOwner + LayerTreeHostImpl {
     fn GetScrollTree(&self) -> &ScrollTree;
     fn InnerViewportScrollNodeId(&self) -> Option<i32>;
@@ -44,6 +48,7 @@ pub trait ElasticityQueries: ElasticityOwner + LayerTreeHostImpl {
     fn TotalScrollOffset(&self, id: Option<ElementId>) -> PointF;
     fn TotalMaxScrollOffset(&self, id: Option<ElementId>) -> PointF;
 }
+// Kept: ScrollElasticityHelperImpl's LayerTreeHostImpl* facet (see module doc).
 pub trait ElasticityContext: ElasticityQueries {
     type Transform: PropertyTreeTransform;
     /// Source cc/input/scroll_elasticity_helper.cc:174-290. Callback-local

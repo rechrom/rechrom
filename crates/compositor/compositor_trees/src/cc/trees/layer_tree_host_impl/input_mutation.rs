@@ -140,9 +140,7 @@
             id: ElementId,
             callback: impl FnOnce(
                 Option<&mut ScrollbarAnimationController>,
-                &mut dyn ScrollbarAnimationControllerClient<
-                    Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
-                >,
+                &mut dyn ScrollbarAnimationControllerClient,
             ) -> SkRegion,
         ) -> SkRegion {
             assert_eq!(self.active_tree_.identity(), Some(receiver.id));
@@ -261,9 +259,7 @@
             id: ElementId,
             callback: &mut dyn FnMut(
                 Option<&mut ScrollbarAnimationController>,
-                &mut dyn ScrollbarAnimationControllerClient<
-                    Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
-                >,
+                &mut dyn ScrollbarAnimationControllerClient,
             ),
         ) {
             self.WithScrollbarController(receiver, id, |controller, client| {

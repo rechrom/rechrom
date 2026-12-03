@@ -180,8 +180,8 @@ pub trait LayerTreeTransform:
 /// The impl-side bounds on the shared commit `CommitTypes::Transform`. Facets
 /// that bind `LayerTreeTypes<Transform = T>` name this one bound so `T`
 /// satisfies the impl family's supertrait requirement.
-pub trait ImplTreeTransform: LayerTreeTransform + compositor_input::scrollbar_controller_boundary::ScrollbarTransform {}
-impl<T: LayerTreeTransform + compositor_input::scrollbar_controller_boundary::ScrollbarTransform> ImplTreeTransform for T {}
+pub trait ImplTreeTransform: LayerTreeTransform {}
+impl<T: LayerTreeTransform> ImplTreeTransform for T {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ScrollbarLayerHandle {
     pub object_identity: usize,

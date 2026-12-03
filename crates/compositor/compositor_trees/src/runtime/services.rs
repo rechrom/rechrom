@@ -207,8 +207,6 @@ pub struct InputConfig {
     pub late_scroll_deadline_ratio: f64,
 }
 
-struct CpuInputTraceSpan;
-impl InputTraceSpan for CpuInputTraceSpan {}
 
 pub struct InputEnvironmentServices {
     config: InputConfig,
@@ -262,10 +260,10 @@ impl HostImplInputEnvironmentServices for InputEnvironmentServices {
     fn InputHistogramTimes(&self, name: &str, value: TimeDelta) {
         self.sink.HistogramTime(name, value)
     }
-    fn InputBeginTrace(&self, event: &str, fields: &[InputTraceField]) -> Box<dyn InputTraceSpan> {
+    fn InputBeginTrace(&self, event: &'static str, fields: &[InputTraceField]) -> InputTraceSpan {
         self.sink
             .Emit("compositor.input", Self::FormatTrace(event, fields));
-        Box::new(CpuInputTraceSpan)
+        browser_tracing::span("compositor.input", event)
     }
     fn InputInstantTrace(&self, event: &str, fields: &[InputTraceField]) {
         self.sink

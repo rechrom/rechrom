@@ -36,9 +36,7 @@
                 &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
                 &mut HashSet<ElementId>,
                 &mut BTreeSet<ElementId>,
-                &mut dyn ScrollbarAnimationControllerClient<
-                    Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
-                >,
+                &mut dyn ScrollbarAnimationControllerClient,
             ) -> SkRegion,
         ) -> SkRegion {
             let mut client = HostImplScrollbarClient {
@@ -259,9 +257,7 @@
             id: ElementId,
             callback: impl FnOnce(
                 Option<&mut ScrollbarAnimationController>,
-                &mut dyn ScrollbarAnimationControllerClient<
-                    Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
-                >,
+                &mut dyn ScrollbarAnimationControllerClient,
             ) -> SkRegion,
         ) -> SkRegion {
             self.WithActiveMutation(|tree, host| host.WithScrollbarController(tree, id, callback))
@@ -270,9 +266,7 @@
             &mut self,
             callback: impl FnOnce(
                 &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
-                &mut dyn ScrollbarAnimationControllerClient<
-                    Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
-                >,
+                &mut dyn ScrollbarAnimationControllerClient,
             ) -> SkRegion,
         ) -> SkRegion {
             let mut client = HostImplScrollbarClient {
@@ -1391,9 +1385,9 @@
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
         pub fn BeginTrace(
             &self,
-            event: &str,
+            event: &'static str,
             fields: &[InputTraceField],
-        ) -> Box<dyn crate::runtime::input::InputTraceSpan> {
+        ) -> crate::runtime::input::InputTraceSpan {
             self.context.services.InputBeginTrace(event, fields)
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.

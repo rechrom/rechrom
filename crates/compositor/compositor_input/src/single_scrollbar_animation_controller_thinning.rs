@@ -12,7 +12,7 @@ use crate::{
     input_types::{ElementId, InputLayerId},
     scrollbar_animation::ManhattanDistanceToPoint,
     scrollbar_controller_boundary::{
-        ScrollbarInitializationClient, ScrollbarTransform,
+        ScrollbarInitializationClient,
     },
 };
 use scroll_animation::{TimeDelta, TimeTicks};
@@ -25,9 +25,10 @@ fn DistanceToRect<C: ScrollbarAnimationControllerClient + ?Sized>(
     scrollbar: &InputLayerId,
     rect: Rect,
 ) -> f32 {
-    let device_rect = client
-        .Scrollbar_ScreenSpaceTransform(&scrollbar)
-        .MapClippedRect(RectF::from(rect));
+    let device_rect = compositor_tree::math_util::MathUtil::MapClippedRect(
+        &client.Scrollbar_ScreenSpaceTransform(&scrollbar),
+        RectF::from(rect),
+    );
     ManhattanDistanceToPoint(device_rect, point) / client.Scrollbar_device_scale_factor(&scrollbar)
 }
 fn DistanceToScrollbar<C: ScrollbarAnimationControllerClient + ?Sized>(
