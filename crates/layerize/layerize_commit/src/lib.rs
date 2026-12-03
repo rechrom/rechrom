@@ -10,22 +10,22 @@
 //! (cc/trees/commit_state.h:206-208), ProtectedCommitLease lends the main
 //! LayerTreeHost and LayerContext to FinishCommit, and the impl
 //! TreeSynchronizer walks the main layers concretely
-//! (cc/trees/tree_synchronizer.cc PushLayerProperties), so the layer tree and
+//! (cc/trees/tree_synchronizer.cc:155-169 PushLayerProperties), so the layer tree and
 //! the vocabulary form one dependency cycle in this translation. The main
 //! layers use only the cc-side services of `runtime::paint_services`
-//! (CcMainPaintServices), never a Blink type.
+//! (MainLayerServices), never a Blink type.
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 #[cfg(test)]
 use layout_base as _;
 
 /// Main-thread cc translations: cc/layers (Layer side) and cc/input Scrollbar.
 pub mod cc;
-/// The main cc runtime: LayerTreeHost (main), the ProxyMain endpoint it
+/// The main cc runtime: LayerTreeHost (main), its cc::Proxy and the ProxyMain state it
 /// calls, the cc main layer services and the cc-side paint values.
 pub mod runtime;
 mod skia_path;
 
-// ui/gfx/color_space.h moved to the cc value root.
+// ui/gfx/color_space.h:61-436 (gfx::ColorSpace) moved to the cc value root.
 pub use compositor_values::color_space;
 // cc/animation/animation_host.h: the one AnimationHost class serving the
 // main and the impl instance.
@@ -62,7 +62,7 @@ pub mod skia_value_backend;
 pub mod surface_range;
 pub mod swap_promise;
 pub mod ui_resource;
-// cc/trees/presentation_time_callback_buffer.h callback types.
+// cc/trees/presentation_time_callback_buffer.h:45-48 callback types.
 pub mod presentation_time_callback;
 // gfx::Transform lives in the cc shared root (both halves name it).
 pub use compositor_values::transform;
@@ -84,8 +84,9 @@ pub use compositor_animation::property_animation_state;
 
 /// KeyframeModel installs and removals the Page applies to its main
 /// AnimationHost (Blink CompositorAnimation -> cc::Animation::
-/// AddKeyframeModel on the main thread; cc/animation/keyframe_model.h,
-/// keyframed_animation_curve.h). They reach the impl AnimationHost only
+/// AddKeyframeModel on the main thread; cc/animation/keyframe_model.h:27-201,
+/// ui/gfx/animation/keyframe/keyframed_animation_curve.h:142-404). They
+/// reach the impl AnimationHost only
 /// through PushPropertiesTo in the commit.
 pub mod animation {
     pub use compositor_animation::compositor_mutation::PropertyAnimationMutation;
@@ -115,8 +116,8 @@ pub use commit_family::{CommitFamily, MainFamily};
 pub use commit_state::{CommitStateTypes, CommitTypes, PropertyTreesFor};
 
 // Shared cc/gfx values named by cc/paint on the main thread.
-// Source: cc/tiles/prioritized_tile.h (ScrollOffsetMap);
-//         ui/gfx/display_color_spaces.h (ContentColorUsage).
+// Source: cc/paint/scroll_offset_map.h:14 (ScrollOffsetMap);
+//         ui/gfx/display_color_spaces.h:36-44 (ContentColorUsage).
 pub use compositor_values::surface_id::ContentColorUsage;
 pub use compositor_values::prioritized_tile::ScrollOffsetMap;
 
@@ -124,7 +125,7 @@ pub use compositor_values::prioritized_tile::ScrollOffsetMap;
 // FinishCommit reads them inside the protected sequence
 // (TreeSynchronizer::PushLayerProperties -> Layer::PushPropertiesTo), so the
 // impl half names them here. Their construction and update stay main-side.
-// Source: cc/layers/layer.h; cc/trees/tree_synchronizer.cc.
+// Source: cc/layers/layer.h:90-1274,759; cc/trees/tree_synchronizer.cc:155-169.
 pub mod layers {
     pub use crate::cc::input::scrollbar;
     pub use crate::cc::layers::*;

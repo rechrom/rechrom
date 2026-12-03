@@ -163,7 +163,7 @@ pub fn ForeignLayerVisualRect(item: &DisplayItem) -> RectF {
 pub fn DisplayItemForeignLayer(item: &DisplayItem) -> crate::cc::layers::layer::LayerRef {
     item.GetForeignLayer()
         .AsAny()
-        .downcast_ref::<CpuForeignLayer>()
+        .downcast_ref::<ForeignLayerRef>()
         .expect("ForeignLayerDisplayItem owner must match the active compositor backend")
         .Layer()
         .clone()

@@ -4,7 +4,7 @@
 //! ComputeClips and the clip mapping they use, and the main-thread
 //! UpdatePropertyTrees(LayerTreeHost*). They read only the property trees, so
 //! they are generic over the render-surface type: the main trees carry none
-//! (cc/trees/property_tree.cc EffectTree::operator= does not copy
+//! (cc/trees/property_tree.cc:1716-1723 EffectTree::operator= does not copy
 //! render_surfaces_), the impl trees carry RenderSurfaceImpl. The impl-only
 //! draw-property walk (render targets, surfaces, layer draw properties) stays
 //! in the compositor (compositor/src/cc/trees/draw_property_utils.rs).

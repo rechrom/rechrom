@@ -1,5 +1,5 @@
 //! ProxyMain: the main-thread half of cc's threaded Proxy
-//! (cc/trees/proxy_main.{h,cc} at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15).
+//! (cc/trees/proxy_main.h:38-270 at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15).
 //!
 //! It owns the main-side state of the main-frame pipeline. Requests reach
 //! ProxyImpl as posted `MainToImpl` tasks (`ProxyTaskQueue`: a cross-thread
@@ -40,9 +40,9 @@ use std::{
     sync::Arc,
 };
 
-/// The LayerTreeHost -> Proxy endpoint (cc LayerTreeHost::proxy_) lives with
+/// The ProxyMain state LayerTreeHost::proxy_ reaches lives with
 /// the main host in the commit vocabulary.
-pub use layerize_commit::runtime::proxy_main_endpoint::ProxyMainEndpoint;
+pub use layerize_commit::runtime::proxy_main_state::ProxyMainState;
 
 /// The LayerTreeHostClient (and AnimationDelegate) calls ProxyMain makes
 /// into the embedder.
@@ -125,10 +125,10 @@ impl MainFrameAnswer {
 }
 
 pub struct ProxyMain {
-    endpoint: Arc<ProxyMainEndpoint>,
-    // LayerTreeHost::IsVisible (layer_tree_host.cc SetVisible).
+    endpoint: Arc<ProxyMainState>,
+    // LayerTreeHost::IsVisible (layer_tree_host.cc:920-932 SetVisible).
     visible: bool,
-    // proxy_main.h block_on_next_commit_ (decision D5: stays false).
+    // proxy_main.h:240 block_on_next_commit_ (decision D5: stays false).
     block_on_next_commit: bool,
     started: bool,
     // Identity of the property trees of the next commit's CommitState.
@@ -136,10 +136,10 @@ pub struct ProxyMain {
 }
 
 impl ProxyMain {
-    pub fn new(endpoint: Arc<ProxyMainEndpoint>, first_property_owner: u64) -> Self {
+    pub fn new(endpoint: Arc<ProxyMainState>, first_property_owner: u64) -> Self {
         Self {
             endpoint,
-            // Source: cc/trees/layer_tree_host.h `bool visible_ = false;`.
+            // Source: cc/trees/layer_tree_host.h:1109 `bool visible_ = false;`.
             // The impl Scheduler also starts invisible; the widget's first
             // SetVisible(true) (WidgetBase::WasShown) posts SetVisibleOnImpl,
             // without which the Scheduler never sends a BeginMainFrame.
@@ -149,7 +149,7 @@ impl ProxyMain {
             next_property_owner: first_property_owner,
         }
     }
-    pub fn Endpoint(&self) -> &Arc<ProxyMainEndpoint> {
+    pub fn Endpoint(&self) -> &Arc<ProxyMainState> {
         &self.endpoint
     }
 
@@ -268,7 +268,7 @@ impl ProxyMain {
                 layerize.CommitComplete();
                 client.DidCommit(source_frame_number, timestamps);
             }
-            // Source: proxy_main.cc NotifyTransitionRequestFinished ->
+            // Source: proxy_main.cc:639-643 NotifyTransitionRequestFinished ->
             // LayerTreeHost::NotifyTransitionRequestsFinished.
             ImplToMain::NotifyTransitionRequestFinished { sequence_id, rects } => {
                 layerize.NotifyTransitionRequestsFinished(sequence_id, &rects)

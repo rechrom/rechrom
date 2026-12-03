@@ -109,7 +109,7 @@ impl PageDomainServices {
             Arc::new(PageMainTaskRunner(self.compositor_executor.clone()));
         let params = layerize::host::CreateMainHostParams(&config)?;
         let in_process = to_impl.IsInProcess();
-        let endpoint = layerize::host::ProxyMainEndpoint::new(
+        let endpoint = layerize::host::ProxyMainState::new(
             to_impl,
             main_tasks,
             params.commit_request_trace,
@@ -141,7 +141,7 @@ impl PageDomainServices {
             layerize.Query().PaintValues(),
         ));
         let features = params.property_tree_features;
-        let _ = self.proxy_main_endpoint.set(proxy.Endpoint().clone());
+        let _ = self.proxy_main_state.set(proxy.Endpoint().clone());
         let _ = self.proxy_main.set(RefCell::new(proxy));
         let _ = self.layerize.set(RefCell::new(layerize));
         let _ = self.main_property_tree_features.set(features);
@@ -188,8 +188,8 @@ impl PageDomainServices {
     }
     fn MainEndpoint(
         &self,
-    ) -> &Arc<layerize::host::ProxyMainEndpoint> {
-        self.proxy_main_endpoint
+    ) -> &Arc<layerize::host::ProxyMainState> {
+        self.proxy_main_state
             .get()
             .expect("created main compositor half")
     }
@@ -252,7 +252,7 @@ impl PageDomainServices {
     }
     pub(super) fn TakeMainCompositorEffects(&self) -> Vec<CompositorMainThreadEffect> {
         let mut effects = std::mem::take(&mut *self.main_compositor_effects.borrow_mut());
-        let Some(endpoint) = self.proxy_main_endpoint.get() else {
+        let Some(endpoint) = self.proxy_main_state.get() else {
             return effects;
         };
         for effect in endpoint.TakeEmbedderEffects() {
@@ -272,7 +272,7 @@ impl PageDomainServices {
 
     /// ProxyMain::SetNeedsAnimate (Blink ScheduleAnimation).
     pub(super) fn SetNeedsMainCompositorAnimate(&self) {
-        if let Some(endpoint) = self.proxy_main_endpoint.get() {
+        if let Some(endpoint) = self.proxy_main_state.get() {
             endpoint.SetNeedsAnimate(false);
         }
     }
@@ -283,9 +283,9 @@ impl PageDomainServices {
     /// The Send + Sync request side of ProxyMain, for frame sources.
     pub(super) fn MainCompositorRequests(
         &self,
-    ) -> Option<Arc<layerize::host::ProxyMainEndpoint>>
+    ) -> Option<Arc<layerize::host::ProxyMainState>>
     {
-        self.proxy_main_endpoint.get().cloned()
+        self.proxy_main_state.get().cloned()
     }
 
     /// LayerTreeHost::SetViewportRectAndScale with the parent LocalSurfaceId,

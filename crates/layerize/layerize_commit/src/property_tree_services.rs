@@ -63,7 +63,7 @@ pub trait PropertyTreeCopyOutputRequest {
     fn SetScaleRatio(&mut self, from: super::geometry::Vector2d, to: super::geometry::Vector2d);
 }
 // The property-tree facet of viz::CopyOutputRequest
-// (cc/trees/property_tree.cc EffectTree copy requests).
+// (cc/trees/property_tree.cc:1403-1505 EffectTree copy requests).
 impl PropertyTreeCopyOutputRequest for viz_common::copy_output_request::CopyOutputRequest {
     fn has_area(&self) -> bool {
         Self::has_area(self)
@@ -97,8 +97,8 @@ pub trait PropertyTreeFeatures {
 }
 
 /// The feature values property-tree computation reads on either thread
-/// (features::kSizeOopifEffectSurfacesAtExternalScale, cc/base/features.h,
-/// read by draw_property_utils.cc and property_tree.cc). The main half's
+/// (features::kSizeOopifEffectSurfacesAtExternalScale, cc/base/features.h:18,
+/// read by property_tree.cc:1298). The main half's
 /// UpdateLayers reads only these, never the impl's render services.
 #[derive(Clone, Copy, Debug)]
 pub struct PropertyTreeFeatureValues {

@@ -1,10 +1,10 @@
-//! Engine-local Proxy effect endpoint for the canonical main LayerTreeHost.
+//! The cc::Proxy of the main LayerTreeHost (LayerTreeHost::proxy_).
 //! No reference to a main/impl Host or Page can be recovered from this object.
 //! Moved from compositor/src/runtime/main_endpoint.rs. ProxyMain supplies
 //! the sequence, effect queue and task runner (LayerTreeHost::proxy_); the
 //! main AnimationHost keeps its mutations itself.
 //!
-//! The protected sequence (cc/base/protected_sequence_synchronizer.h,
+//! The protected sequence (cc/base/protected_sequence_synchronizer.h:19-41,
 //! LayerTreeHost::IsOwnerThread / InProtectedSequence /
 //! WaitForProtectedSequenceCompletion, layer_tree_host.cc:329-336,520-570)
 //! is started on the owner sequence by WillCommit storing the commit
@@ -12,7 +12,7 @@
 //!. The event lives here rather than on the host so
 //! the impl side can query it without borrowing the host.
 
-use super::proxy_main_endpoint::ProxyMainEndpoint;
+use super::proxy_main_state::ProxyMainState;
 use crate::{
     completion_event::CompletionEvent,
     main_callbacks::TaskRunner,
@@ -24,12 +24,18 @@ use std::sync::{
     Arc, Mutex, MutexGuard,
 };
 
-pub struct EngineMainEndpoint {
-    sink: Arc<ProxyMainEndpoint>,
+/// The cc::Proxy (cc/trees/proxy.h:40-164) the main LayerTreeHost holds as
+/// `LayerTreeHost::proxy_`: the calls LayerTreeHost makes on it
+/// (SetNeedsCommit, SetNeedsUpdateLayers, CommitRequested, ...), posted to
+/// ProxyMain through `ProxyMainState`, plus the LayerTreeHost's
+/// `commit_completion_event_` protected-sequence state, kept here so the
+/// impl side can query it without borrowing the host.
+pub struct Proxy {
+    sink: Arc<ProxyMainState>,
     tasks: TaskRunner,
     commit_requested: AtomicBool,
     rendering_paused: AtomicBool,
-    // Source: layer_tree_host.h commit_completion_event_.
+    // Source: layer_tree_host.h:1174 commit_completion_event_.
     commit_completion: Mutex<Option<CompletionEvent>>,
     // Whether `commit_completion` holds an event: Chromium tests the raw
     // `commit_completion_event_` pointer before waiting
@@ -47,8 +53,8 @@ pub struct EngineMainEndpoint {
     // layer_tree_host.cc:521-522.
     impl_on_owner_sequence: bool,
 }
-impl EngineMainEndpoint {
-    pub fn new(sink: Arc<ProxyMainEndpoint>, impl_on_owner_sequence: bool) -> Self {
+impl Proxy {
+    pub fn new(sink: Arc<ProxyMainState>, impl_on_owner_sequence: bool) -> Self {
         Self {
             tasks: sink.MainThreadTaskRunner(),
             sink,
@@ -163,13 +169,13 @@ impl EngineMainEndpoint {
         CommitLeaseScope(self)
     }
 }
-pub struct CommitLeaseScope<'a>(&'a EngineMainEndpoint);
+pub struct CommitLeaseScope<'a>(&'a Proxy);
 impl Drop for CommitLeaseScope<'_> {
     fn drop(&mut self) {
         assert!(self.0.impl_in_commit_lease.swap(false, Ordering::AcqRel));
     }
 }
-impl ProtectedSequenceSynchronizer for EngineMainEndpoint {
+impl ProtectedSequenceSynchronizer for Proxy {
     // Source: layer_tree_host.cc:329-332.
     fn IsOwnerThread(&self) -> bool {
         self.sink.RunsTasksInCurrentSequence() && !self.impl_in_commit_lease.load(Ordering::Acquire)
@@ -194,7 +200,7 @@ impl ProtectedSequenceSynchronizer for EngineMainEndpoint {
 }
 // The cc::Proxy calls of the main LayerTreeHost (layer_tree_host.cc:321-337,
 // 520-547,835-849,877-880), posted in source order to ProxyMain.
-impl EngineMainEndpoint {
+impl Proxy {
     pub fn IsMainThread(&self) -> bool {
         self.IsOwnerThread()
     }

@@ -3,8 +3,8 @@
 //! Chromium keeps the LayerTreeHost, PaintArtifactCompositor, the previously
 //! pushed artifact, the cc::ScrollCallbacks client and the main-frame
 //! deferral state on the main thread (local_frame_view.cc:3253,3348;
-//! layer_tree_host.cc; proxy_main.cc:282-307,793-817). This engine owns
-//! exactly those objects and the ProxyMain endpoint of the LayerTreeHost.
+//! layer_tree_host.h:146-1198; proxy_main.cc:282-307,793-817). This engine owns
+//! exactly those objects and the cc::Proxy of the LayerTreeHost.
 //! During S1a the compositor's EngineCore holds it and calls it at the points
 //! where it ran the main half itself, on the same thread and in the same
 //! order. In S1b Page owns this engine.
@@ -27,8 +27,8 @@ use crate::{
         MainFamily,
     },
     runtime::{
-        main_endpoint::EngineMainEndpoint,
-        main_paint_config::{CpuPaintFeatures, SkiaPaintDiagnostics},
+        layer_tree_host_proxy::Proxy,
+        main_paint_config::{PaintFeatureValues, SkiaPaintDiagnostics},
         main_frame_lifecycle::MainFrameLifecycle,
         main_host::LayerTreeHost,
         pac_scroll::{PacScrollCallbacks, PacScrollEffects},
@@ -59,18 +59,18 @@ impl MainHostOwner {
     fn new(host: Box<LayerTreeHost>) -> Self {
         Self(NonNull::from(Box::leak(host)))
     }
-    fn Wait(endpoint: &EngineMainEndpoint) {
+    fn Wait(endpoint: &Proxy) {
         use crate::commit::protected_sequence_synchronizer::ProtectedSequenceSynchronizer;
         endpoint.WaitForProtectedSequenceCompletion();
         debug_assert!(endpoint.ImplOnOwnerSequence() || !endpoint.InProtectedSequence());
     }
-    fn Get(&self, endpoint: &EngineMainEndpoint) -> &LayerTreeHost {
+    fn Get(&self, endpoint: &Proxy) -> &LayerTreeHost {
         Self::Wait(endpoint);
         // SAFETY: owned allocation; the impl side holds no lease after the
         // wait above.
         unsafe { self.0.as_ref() }
     }
-    fn GetMut(&mut self, endpoint: &EngineMainEndpoint) -> &mut LayerTreeHost {
+    fn GetMut(&mut self, endpoint: &Proxy) -> &mut LayerTreeHost {
         Self::Wait(endpoint);
         // SAFETY: as in `Get`; `&mut self` excludes other owner-side borrows.
         unsafe { self.0.as_mut() }
@@ -94,7 +94,7 @@ impl Drop for MainHostOwner {
 const _: () = {
     fn assert_send_sync<T: Send + Sync>() {}
     fn assertions() {
-        assert_send_sync::<EngineMainEndpoint>();
+        assert_send_sync::<Proxy>();
         assert_send_sync::<MainPaintServices>();
     }
 };
@@ -121,7 +121,7 @@ pub struct LayerizeEngine {
     // Shutdown after PAC destruction). A stable allocation: the protected
     // commit lease points at it.
     main: MainHostOwner,
-    endpoint: Arc<EngineMainEndpoint>,
+    endpoint: Arc<Proxy>,
     // The main cc::AnimationHost (AnimationHost::CreateMainInstance), owned
     // here as Blink's LayerTreeView owns animation_host_; the main host holds
     // the same instance as ThreadUnsafeCommitState::mutator_host, which the
@@ -138,7 +138,7 @@ impl LayerizeEngine {
         paint: Arc<MainPaintServices>,
         init: MainHostInit,
     ) -> Self {
-        let endpoint = Arc::new(EngineMainEndpoint::new(init.sink, init.impl_on_owner_sequence));
+        let endpoint = Arc::new(Proxy::new(init.sink, init.impl_on_owner_sequence));
         let mutator_host = init.mutator;
         let mut main = Box::new(LayerTreeHost::new(
             MainLayerHostId(init.id),
@@ -210,7 +210,7 @@ impl LayerizeEngine {
     }
 
     /// Source: third_party/blink/renderer/platform/graphics/compositing/
-    /// paint_chunks_to_cc_layer.cc PaintChunksToCcLayer::Convert over a whole
+    /// paint_chunks_to_cc_layer.cc:1240-1247 PaintChunksToCcLayer::Convert over a whole
     /// artifact (the document-thread video/drag-image recording).
     pub(crate) fn ConvertPaintArtifactSubsetToRecord(
         &self,
@@ -413,7 +413,7 @@ impl LayerizeEngine {
     /// (`NewMainPaintServices`) with the embedding's feature state, then
     /// the main host and PAC as in `WithPaintServices`.
     pub fn new(
-        features: CpuPaintFeatures,
+        features: PaintFeatureValues,
         diagnostics: SkiaPaintDiagnostics,
         init: MainHostInit,
     ) -> Result<Self, PaintConfigurationError> {

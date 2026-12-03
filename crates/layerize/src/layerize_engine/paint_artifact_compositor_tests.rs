@@ -1,6 +1,6 @@
 //! Ports of Blink's PaintArtifactCompositorTest
 //! (third_party/blink/renderer/platform/graphics/compositing/
-//! paint_artifact_compositor_test.cc, Chromium
+//! paint_artifact_compositor_test.cc:77-5504, Chromium
 //! 6c1d401fcca5e1b0030563a90c2f2bba168e0c15) over the concrete engine: the
 //! main LayerTreeHost and PaintArtifactCompositor a `LayerizeEngine` owns,
 //! fed with real PaintArtifacts and Paint property nodes.
@@ -20,8 +20,8 @@ use crate::{
     },
     runtime::{
         main_host_params::CreateMainHostParams,
-        paint::{CpuForeignLayer, PaintArtifact},
-        proxy_main::ProxyMainEndpoint,
+        paint::{ForeignLayerRef, PaintArtifact},
+        proxy_main::ProxyMainState,
     },
     testing::{
         color, create_clip, create_opacity_effect, create_scroll_translation_state,
@@ -55,7 +55,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let params = CreateMainHostParams(&CompositorConfig::default()).expect("main host params");
-        let endpoint = ProxyMainEndpoint::new(
+        let endpoint = ProxyMainState::new(
             Default::default(),
             Arc::new(NoMainTasks),
             params.commit_request_trace,
@@ -251,7 +251,7 @@ fn one_chunk_with_an_offset() {
 // Source: paint_artifact_compositor_test.cc:343-382 (OneTransform). Blink
 // uses a rotation; here the composited transform is a 2D translation with
 // will-change: transform, because a 2D translation whose only reason is
-// k3DTransform is decomposited (pending_layer.cc DecompositeTransforms). The
+// k3DTransform is decomposited (pending_layer.cc:541-625 DecompositeTransforms). The
 // two chunks under it share one layer and the chunk between them, which does
 // not overlap the second, gets its own layer.
 #[test]
@@ -291,7 +291,7 @@ fn foreign_layer_passes_through() {
         layer
     });
     let foreign = f.with_context(|c| {
-        Arc::new(CpuForeignLayer::new(layer.clone(), c)) as Arc<dyn paint_artifact::ForeignLayer>
+        Arc::new(ForeignLayerRef::new(layer.clone(), c)) as Arc<dyn paint_artifact::ForeignLayer>
     });
     let artifact = TestPaintArtifact::new()
         .chunk(&root())

@@ -338,7 +338,7 @@ vocabulary stops naming the main layers (the concrete `CommitFamily` layer
 handles, `ProtectedCommitLease` lending the `LayerTreeHost`, the impl
 `TreeSynchronizer` walking main layers), the layer tree lives inside
 `layerize_commit`, and `layerize_layer_tree` is not yet its own package. The
-cc main layers name only the cc-side `CcMainPaintServices`, never a Blink
+cc main layers name only the cc-side `MainLayerServices`, never a Blink
 type.
 `LayerizeEngine` has three doors: `Apply(LayerizeMutation) ->
 LifecycleInvalidation` (every outside input), `Update(LayerizeUpdateInput {
@@ -347,7 +347,7 @@ artifact }) -> Result<LayerizeUpdateResult, LayerizeError>` (Blink
 `PaintArtifactCompositor::Update`) and `Query()` (a
 `layerize::queries::LayerizeQuery` view), plus construction, `Shutdown`
 and, for now, `CreateVideoSurfaceForeignLayer`. The other public topics are
-`layerize::host` (`ProxyMain`, `ProxyMainEndpoint`, `ProxyMainClient`,
+`layerize::host` (`ProxyMain`, `ProxyMainState`, `ProxyMainClient`,
 `MainFrameClient`, `MainFrameResult`, `MainHostParams`,
 `CreateMainHostParams`; commit deferral is
 `ProxyMain::Start/StopDeferringCommits`) and `layerize::commit`, the

@@ -6,12 +6,12 @@ use crate::{
 use std::sync::Arc;
 
 // The CopyOutputRequest result task runner is a viz value
-// (components/viz/common/frame_sinks/copy_output_request.h).
+// (components/viz/common/frame_sinks/copy_output_request.h:77-80,175).
 pub use viz_common::copy_output_request::{ResultTaskRunner, TaskRunner};
 
 /// Native base::RepeatingCallback void(PointF,ElementId). Cloning shares only
 /// the callback allocation, not any compositor tree or Layer state.
-// Source: cc/layers/layer.h did_scroll_callback_.
+// Source: cc/layers/layer.h:1164-1165 (Inputs::did_scroll_callback).
 #[derive(Clone, Default)]
 pub struct DidScrollCallback(pub Option<Arc<dyn Fn(PointF, ElementId) + Send + Sync>>);
 impl DidScrollCallback {
@@ -23,7 +23,7 @@ impl DidScrollCallback {
     }
 }
 
-/// TRACE_EVENT scopes of cc/trees/tree_synchronizer.cc, which
+/// TRACE_EVENT scopes of cc/trees/tree_synchronizer.cc:77,111,141,159, which
 /// LayerTreeHostImpl::FinishCommit runs with the main paint services lent to
 /// the commit. Moved from compositor/src/adapter/tree_sync.rs, which
 /// re-exports it.

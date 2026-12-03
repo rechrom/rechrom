@@ -8,7 +8,7 @@ use crate::skia_region::SkRegion;
 use crate::paint::Picture;
 use super::layer::{Layer, LayerContext, LayerObject, LayerRef};
 use crate::{
-    runtime::paint_services::CcMainPaintServices,
+    runtime::paint_services::MainLayerServices,
 };
 use compositor_values::color4f::Color4f;
 use std::sync::Arc;
@@ -18,11 +18,11 @@ pub struct SolidColorLayer {
 }
 impl SolidColorLayer {
     // Source: cc/layers/solid_color_layer.h:20; cc/layers/solid_color_layer.cc:19-21.
-    pub fn Create(services: &CcMainPaintServices) -> LayerRef {
+    pub fn Create(services: &MainLayerServices) -> LayerRef {
         LayerRef::FromObject(Self::new(services))
     }
     // Source: cc/layers/solid_color_layer.h:33; cc/layers/solid_color_layer.cc:23.
-    pub fn new(services: &CcMainPaintServices) -> Self {
+    pub fn new(services: &MainLayerServices) -> Self {
         Self {
             base_: Layer::new(services),
         }

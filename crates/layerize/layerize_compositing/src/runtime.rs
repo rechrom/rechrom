@@ -9,4 +9,4 @@ pub mod paint;
 pub mod paint_services;
 // The cc main host, its endpoint, the PAC scroll callbacks and the paint
 // construction values, under the paths the translated files name.
-pub use layerize_commit::runtime::{main_endpoint, main_host, main_paint_config, pac_scroll};
+pub use layerize_commit::runtime::{layer_tree_host_proxy, main_host, main_paint_config, pac_scroll};

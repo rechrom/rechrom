@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 pub use compositor_values::overlay_transform::OverlayTransform;
 pub use compositor_values::unguessable_token::UnguessableToken;
 
-/// base::UnguessableToken::Create (base/unguessable_token.cc): 128 bits from
+/// base::UnguessableToken::Create (base/unguessable_token.cc:21-25): 128 bits from
 /// the OS cryptographic source, never the empty token. Both halves' viz
 /// LocalSurfaceId embed tokens come from it (the main widget's parent id and
 /// the impl ParentLocalSurfaceIdAllocator). Moved from
@@ -27,7 +27,7 @@ pub fn CreateUnguessableToken() -> UnguessableToken {
     }
 }
 
-// Source dependency: cc/trees/layer_tree_host.h
+// Source dependency: cc/trees/layer_tree_host_delegate.h:83
 // PropertyChangeForcesCommitCriteria.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PropertyChangeForcesCommitCriteria {

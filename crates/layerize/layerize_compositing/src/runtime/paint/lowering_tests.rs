@@ -1,7 +1,7 @@
 //! Lowering checks that need the main paint services (moved with cc/paint
 //! out of this crate; the lowering itself is cc_paint's).
 use super::*;
-use crate::runtime::main_paint_config::{CpuPaintFeatures, SkiaPaintDiagnostics};
+use crate::runtime::main_paint_config::{PaintFeatureValues, SkiaPaintDiagnostics};
 use paint_artifact::paint_op::PaintOpType as N;
 use paint_artifact::PaintRect;
 use std::sync::Arc;
@@ -9,7 +9,7 @@ use std::sync::Arc;
 #[test]
 fn lowering_retains_prepaint_canonical_filter_owner() {
     let services = crate::runtime::paint::NewMainPaintServices(
-        CpuPaintFeatures {
+        PaintFeatureValues {
             cc_slimming: false,
             singular_transform_fix: false,
             merge_fixed_layers: false,
@@ -57,7 +57,7 @@ fn lowering_retains_prepaint_canonical_filter_owner() {
 #[test]
 fn equal_wavy_geometry_and_color_reuse_the_cached_tile_record() {
     let services = crate::runtime::paint::NewMainPaintServices(
-        CpuPaintFeatures {
+        PaintFeatureValues {
             cc_slimming: false,
             singular_transform_fix: false,
             merge_fixed_layers: false,

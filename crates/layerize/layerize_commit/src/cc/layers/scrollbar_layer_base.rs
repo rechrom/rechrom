@@ -13,7 +13,7 @@ use crate::{
         trees::commit_state::CommitState,
     },
      {push_properties::MainLayerImpl, skia_region::SkRegion, MainFamily},
-    runtime::paint_services::CcMainPaintServices,
+    runtime::paint_services::MainLayerServices,
 };
 use std::sync::Arc;
 
@@ -62,7 +62,7 @@ impl ScrollbarLayerBase {
     pub fn new(
         orientation: ScrollbarOrientation,
         is_left_side_vertical_scrollbar: bool,
-        services: &CcMainPaintServices,
+        services: &MainLayerServices,
     ) -> Self {
         Self {
             base_: Layer::new(services),

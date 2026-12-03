@@ -1394,7 +1394,8 @@ impl<
     pub fn GetRenderSurfaceMutable(&mut self, id: i32) -> Option<&mut R> {
         self.render_surfaces_[id as usize].as_deref_mut()
     }
-    /// Rust field split of cc/property_tree.cc's resident surface access. The
+    /// Rust field split of cc/trees/property_tree.h:526-532 resident surface
+    /// access (EffectTree::GetRenderSurface). The
     /// caller can mutate only the selected surface; nodes and all other slots
     /// remain borrowed read-only for exactly this current operation.
     pub fn GetRenderSurfaceMutableWithQueries(

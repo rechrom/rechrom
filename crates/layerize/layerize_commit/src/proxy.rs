@@ -1,6 +1,6 @@
 //! Values that cross between ProxyMain (the document thread, layerize) and
 //! ProxyImpl (the compositor thread) for one commit.
-//! Source: cc/trees/proxy_main.cc, cc/trees/proxy_impl.cc.
+//! Source: cc/trees/proxy_main.h:38-270, cc/trees/proxy_impl.h:56-296.
 
 use crate::cc::layers::layer::{LayerContext, MainLayerHostId};
 use crate::{
@@ -9,8 +9,8 @@ use crate::{
         commit_family::MainFamily,
     },
     runtime::{
-        main_endpoint::EngineMainEndpoint, main_host::LayerTreeHost,
-        paint_services::CcMainPaintServices,
+        layer_tree_host_proxy::Proxy, main_host::LayerTreeHost,
+        paint_services::MainLayerServices,
     },
 };
 use std::{ptr::NonNull, sync::Arc};
@@ -20,7 +20,7 @@ use std::{ptr::NonNull, sync::Arc};
 /// (`&unsafe_state` and `commit_completion_event_`,
 /// cc/trees/proxy_main.cc:474-477,555-560). LayerTreeHostImpl::FinishCommit
 /// reads the main Layers through it while the main thread may not touch them
-/// (cc/base/protected_sequence_synchronizer.h).
+/// (cc/base/protected_sequence_synchronizer.h:19-41).
 ///
 /// Soundness: the pointer targets the main host allocation owned by
 /// `LayerizeEngine`. Every owner-side access goes through the engine's single
@@ -31,8 +31,8 @@ use std::{ptr::NonNull, sync::Arc};
 /// signals it as abandoned.
 pub struct ProtectedCommitLease {
     host: NonNull<LayerTreeHost>,
-    paint: Arc<CcMainPaintServices>,
-    endpoint: Arc<EngineMainEndpoint>,
+    paint: Arc<MainLayerServices>,
+    endpoint: Arc<Proxy>,
     completion: Option<CompletionEvent>,
     // Source: proxy_main.cc:552-566 (block_on_next_commit_): the main thread
     // waits for this commit right after posting it.
@@ -50,8 +50,8 @@ impl ProtectedCommitLease {
     /// sequence with `completion`.
     pub fn new(
         host: NonNull<LayerTreeHost>,
-        paint: Arc<CcMainPaintServices>,
-        endpoint: Arc<EngineMainEndpoint>,
+        paint: Arc<MainLayerServices>,
+        endpoint: Arc<Proxy>,
         completion: CompletionEvent,
         blocking: bool,
     ) -> Self {
@@ -71,7 +71,7 @@ impl ProtectedCommitLease {
 
     /// The main paint services lent with the unsafe state; FinishCommit's
     /// TreeSynchronizer traces through them (SynchronizationTrace).
-    pub fn PaintServices(&self) -> &Arc<CcMainPaintServices> {
+    pub fn PaintServices(&self) -> &Arc<MainLayerServices> {
         &self.paint
     }
 
@@ -113,7 +113,8 @@ impl Drop for ProtectedCommitLease {
 
 // ---------------------------------------------------------------------------
 // Proxy messages (S1b-3). The enums are the posted tasks of
-// cc/trees/proxy_main.cc (ProxyMain -> ProxyImpl) and proxy_impl.cc
+// cc/trees/proxy_main.cc:264-1197 (ProxyMain -> ProxyImpl PostTask sites)
+// and proxy_impl.cc:100-1032
 // (ProxyImpl -> ProxyMain), over the concrete cc payloads.
 
 pub use compositor_values::commit_earlyout_reason::CommitEarlyOutReason;
@@ -129,7 +130,7 @@ use scroll_animation::TimeTicks;
 /// The values ProxyMain::InitializeOnImplThread passes to the ProxyImpl
 /// constructor (proxy_main.cc:80-89): the LayerTreeHost id, the impl
 /// AnimationHost instance (LayerTreeHost::CreateLayerTreeHostImpl ->
-/// mutator_host_->CreateImplInstance(), cc/trees/layer_tree_host.cc;
+/// mutator_host_->CreateImplInstance(), cc/trees/layer_tree_host.cc:697;
 /// animation_host.cc:74-79) and the shared cc/paint value capability the impl
 /// tiles and images replay committed records with. Moved from
 /// compositor/src/runtime/engine_factory.rs.
@@ -161,7 +162,7 @@ impl ProxyImplInit {
 
 /// Rechrom: the impl notifications Chromium delivers to the main thread
 /// outside ProxyMain (ReportTimeSwapPromise's posted callbacks,
-/// cc/trees/swap_promise.h; LayerTreeFrameSink DidNotProduceFrame; the video
+/// cc/trees/swap_promise.h:47-80; LayerTreeFrameSink DidNotProduceFrame; the video
 /// frame provider's BeginFrames for VideoFrameSubmitter; custom tracker
 /// metrics, LayerTreeHostClient::NotifyCompositorMetricsTrackerResults).
 /// They share the ProxyImpl -> ProxyMain queue as
@@ -169,7 +170,7 @@ impl ProxyImplInit {
 /// main-thread effects. Plain cc / viz values.
 #[derive(Clone, Debug)]
 pub enum CompositorEmbedderNotification {
-    /// ReportTimeSwapPromise::DidSwap (cc/trees/swap_promise.h).
+    /// ReportTimeSwapPromise::DidSwap (cc/trees/swap_promise.h:66).
     PresentationPromiseSwapped {
         request: u64,
         frame_token: u32,
@@ -276,8 +277,8 @@ pub enum MainToImpl {
 }
 
 /// The posted-task queue of one Proxy direction (the PostTask of
-/// MainThreadTaskRunner / ImplThreadTaskRunner in proxy_main.cc and
-/// proxy_impl.cc). Decision D1: the same type is the in-process queue of a
+/// MainThreadTaskRunner / ImplThreadTaskRunner in proxy_main.cc:1154 and
+/// proxy_impl.cc:1058). Decision D1: the same type is the in-process queue of a
 /// single-sequence embedding (drained by that embedding after each call) and
 /// the cross-thread transport, whose poster hands every task to the
 /// receiving sequence (S1b-7).
@@ -365,7 +366,7 @@ pub enum ImplToMain {
         frame_token: u32,
         feedback: viz_common::frame_timing_details::FrameTimingDetails,
     },
-    /// Source: cc/trees/proxy_main.h NotifyImageDecodeRequestFinished
+    /// Source: cc/trees/proxy_main.h:82 NotifyImageDecodeRequestFinished
     /// (request_id, speculative, decode_succeeded).
     NotifyImageDecodeRequestFinished {
         request_id: i32,

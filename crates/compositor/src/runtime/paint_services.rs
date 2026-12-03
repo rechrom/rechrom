@@ -1,5 +1,5 @@
 //! Impl half of the production Paint value capabilities. The main paint
-//! services (`CpuMainPaintServices`: PAC, chunk conversion, GeometryMapper,
+//! services (`MainPaintServices`: PAC, chunk conversion, GeometryMapper,
 //! main Layer services) are owned by layerize's LayerizeEngine.
 use crate::runtime::skia::SkRegion;
 use super::types::{CpuCompositorTypes, CpuSkiaBackend};

@@ -27,7 +27,7 @@ impl<'a> LayerizeQuery<'a> {
 
     /// PaintChunksToCcLayer::Convert over a whole artifact
     /// (third_party/blink/renderer/platform/graphics/compositing/
-    /// paint_chunks_to_cc_layer.cc), the document-thread drag-image and
+    /// paint_chunks_to_cc_layer.cc:1240-1247), the document-thread drag-image and
     /// video recording.
     pub fn ConvertPaintArtifactSubsetToRecord(
         &self,

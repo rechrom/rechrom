@@ -1,6 +1,7 @@
 //! Page-local canonical animation owner used by both main and impl compositor hosts.
 //!
-//! Source: cc/animation/animation_host.h, animation_host.cc. Chromium has one
+//! Source: cc/animation/animation_host.h:47-362 (the class; its
+//! animation_host.cc definitions are cited per method). Chromium has one
 //! AnimationHost class for the main instance (owned by the LayerTreeView /
 //! LayerizeEngine) and the impl instance (owned by LayerTreeHostImpl); it is a
 //! shared cc owner here because it reads cc::PropertyTrees
@@ -1138,7 +1139,7 @@ impl AnimationHostOwner {
     }
 
     // `_trees` is the impl LayerTreeImpl's property trees (AnimationHost::
-    // TickMutator, cc/animation/animation_host.cc), unread by this translation.
+    // TickMutator, cc/animation/animation_host.cc:604-639), unread by this translation.
     pub fn TickMutator<Trees: ?Sized>(
         &self,
         _time: TimeTicks,
@@ -2001,7 +2002,8 @@ impl PropertyTreeMutatorHost for MutatorHost {
             })
     }
 }
-// The cc::MutatorHost queries of the impl instance (cc/animation/animation_host.cc).
+// The cc::MutatorHost queries of the impl instance (cc/animation/animation_host.cc:195-239,
+// 986-990,1037-1039).
 impl MutatorHost {
     pub fn SetLayerTreeMutator(&mut self, mutator: Option<Box<LayerTreeMutator>>) {
         // Source: cc/animation/animation_host.cc:986-990. Only the impl

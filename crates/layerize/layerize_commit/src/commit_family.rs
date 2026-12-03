@@ -2,8 +2,8 @@
 //! (CommitState, ThreadUnsafeCommitState) is instantiated over.
 //!
 //! Chromium has one cc::Layer / CommitState / Proxy message definition,
-//! named by both threads (cc/trees/commit_state.h, cc/trees/proxy_main.h,
-//! cc/trees/proxy_impl.h), over concrete value types (gfx::Transform,
+//! named by both threads (cc/trees/commit_state.h:62-214, cc/trees/proxy_main.h:38-270,
+//! cc/trees/proxy_impl.h:56-296), over concrete value types (gfx::Transform,
 //! cc::FilterOperations, viz::SurfaceRange, ...). This type is that set. The
 //! main half (LayerizeEngine, ProxyMain, cc main layers, the Proxy messages)
 //! names only the concrete `MainFamily`. The impl family (the compositor's
@@ -90,7 +90,7 @@ impl SurfaceRangeTypes for CommitFamily {
     fn SurfaceRangesEqual(a: &SurfaceRange, b: &SurfaceRange) -> bool {
         a == b
     }
-    // Source: components/viz/common/surfaces/surface_range.cc IsValid.
+    // Source: components/viz/common/surfaces/surface_range.cc:54-75 IsValid.
     fn SurfaceRangeIsValid(range: &SurfaceRange) -> bool {
         let valid = |id: &SurfaceId| {
             id.frame_sink_id.client_id != 0
