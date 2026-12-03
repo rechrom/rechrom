@@ -7,12 +7,9 @@
 
 use std::rc::Rc;
 
-// Source: add_event_listener_options.idl:10
-// EventTarget owns registration/removal of the signal's abort algorithm.
-// Kept: upward facet; the only impl lives in interaction_default (AbortSignal).
-// TODO(I2): merge into the AbortSignal facet.
-pub trait AbortAlgorithmHandle: std::any::Any {}
-// Source: core/dom/abort_signal.h:103,115-122
+// Source: core/dom/abort_signal.h:103,115-122; add_event_listener_options.idl:10
+// EventTarget owns registration/removal of the signal's abort algorithm; the
+// returned AbortSignal::AlgorithmHandle is an opaque owner (`Rc<dyn Any>`).
 // Kept: upward facet; the only impl lives in interaction_default (core/dom/abort_signal).
 pub trait AbortSignal {
     fn aborted(&self) -> bool;

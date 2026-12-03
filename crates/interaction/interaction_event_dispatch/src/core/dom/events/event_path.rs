@@ -71,12 +71,15 @@ pub struct EventPathNodeFacts {
 // Source: node_event_context.cc:62; window_event_context.cc:71
 // Listener invocation receives the same Event owner with no borrow held by
 // these contexts, preserving synchronous nested dispatch and script reentry.
-// Kept: upward facet (the one frame-side facet of EventDispatcher); the
-// Document, its Window and its frame live in the interaction facade, whose
-// PageEventDispatcher is the only impl. It also carries the individual
-// Document facts of event_dispatcher.cc:76,84,161,300-301,433-434,474; the
-// frame view (macOS keypress SyncSelectionForced, cc:464-470) and the
-// AXObjectCache (HandleClicked, cc:401-402) are absent in this embedding.
+// Kept: upward facet (the one frame-side facet of EventDispatcher, merging
+// the former DispatchDocument, NodeDefaultActions, EventDispatchObserver and
+// LocalEventDispatch);
+// the Document, its Window, its frame and the element default-action
+// classes live above this crate, and the interaction facade's per-dispatch
+// FrameDispatch is the only impl. It carries the individual Document facts
+// of event_dispatcher.cc:76,84,161,300-301,433-434,474; the frame view
+// (macOS keypress SyncSelectionForced, cc:464-470) and the AXObjectCache
+// (HandleClicked, cc:401-402) are absent in this embedding.
 pub trait LocalEventDispatch {
     /// EventDispatcher.cc:195-198. The returned stack scope performs source
     /// processing-end bookkeeping after listener/default action reentry.
@@ -86,6 +89,31 @@ pub trait LocalEventDispatch {
     fn SkipEventCaptureEnabled(&self) -> bool;
     fn WideViewportQuirkEnabled(&self, node: &EventTargetRef) -> Option<bool>;
     fn ClearPopoverPickerPointerdown(&self, node: &EventTargetRef);
+
+    // Node's virtual default-action methods with their element overrides
+    // (Node::HasActivationBehavior, LegacyPreActivationBehavior,
+    // ActivationBehavior, DefaultEventHandler; IsA<HTMLSelectElement>), as
+    // EventDispatcher calls them at event_dispatcher.cc:228-249,284-287,
+    // 413-457.
+    fn IsHTMLSelectElement(&self, node: &EventTargetRef) -> bool;
+    fn HasActivationBehavior(&self, node: &EventTargetRef) -> bool;
+    fn LegacyPreActivationBehavior(
+        &self,
+        node: &EventTargetRef,
+        event: &EventRef,
+    ) -> Option<super::event_dispatcher::EventDispatchHandlingStateRef>;
+    fn RunActivationBehavior(
+        &self,
+        node: &EventTargetRef,
+        event: &EventRef,
+        state: Option<&super::event_dispatcher::EventDispatchHandlingStateRef>,
+    );
+    fn DefaultEventHandler(
+        &self,
+        node: &EventTargetRef,
+        event: &EventRef,
+        invocation: Option<&dyn crate::bindings::script_invocation::ScriptInvocation>,
+    );
 
     /// Default actions borrow the current ScriptState after listener borrows
     /// have ended. Native-only dispatch has no VM scope to lend.
@@ -116,6 +144,14 @@ pub trait LocalEventDispatch {
     /// Release the script binding projection created for this canonical event.
     /// This runs once at the outer dispatch boundary, after source postprocess.
     fn DidFinishEvent(&self, event: &EventRef);
+    /// Embedding observation at the source dispatch cleanup boundary
+    /// (event_dispatcher.cc:377-380): propagation flags are read before
+    /// PostProcess clears them. The event is the canonical owner; no Event
+    /// borrow may cross this callback.
+    fn DidFinishPropagation(&self, event: &EventRef);
+    /// Embedding observation after EventDispatcher::DispatchEvent returns
+    /// (event_dispatcher.cc:79), before DidFinishEvent.
+    fn DidDispatch(&self, event: &EventRef);
 }
 
 // Source: event_path.cc:342-405 and core/input/touch.h: CloneWithNewTarget.
