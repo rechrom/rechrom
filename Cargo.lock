@@ -2355,8 +2355,10 @@ dependencies = [
  "layout",
  "layout_geometry",
  "layout_style",
+ "layout_style_paint",
  "paint",
  "paint_artifact",
+ "paint_input_types",
  "paint_shape",
 ]
 
@@ -3434,6 +3436,7 @@ dependencies = [
  "foundation",
  "image_resource",
  "layout",
+ "layout_style",
  "paint_artifact",
  "paint_input_types",
  "paint_painter_base",

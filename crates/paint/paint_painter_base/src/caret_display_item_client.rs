@@ -63,17 +63,22 @@ fn PaintCaretWithState(
     {
         return;
     }
-    let mut color = caret
-        .native
-        .map_or_else(|| fragment.paint.style.caret_color(), |native| native.color);
+    // The caret owner's live style (CaretDisplayItemClient::UpdateStyle-
+    // AndLayoutIfNeeded reads `layout_block->StyleRef()`'s
+    // ResolvedCaretColor(), caret_display_item_client.cc).
+    let style = fragment.Style();
+    let mut color = caret.native.map_or_else(
+        || {
+            style.map_or_else(Default::default, |style| {
+                layout_style_paint::paint_style_export::ColorValue(style.ResolvedCaretColor())
+            })
+        },
+        |native| native.color,
+    );
     if caret.native.is_none()
         && context.borrow().caret_shape
             == Some(paint_input_types::CaretShape::kBlock)
-        && fragment
-            .paint
-            .style
-            .Source()
-            .is_some_and(|style| style.IsCaretColorAuto() && style.IsCaretTextColorAuto())
+        && style.is_some_and(|style| style.IsCaretColorAuto() && style.IsCaretTextColorAuto())
     {
         color.alpha = 0.5;
     }

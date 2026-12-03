@@ -113,14 +113,28 @@ impl<'n, 'f, 'c, 'o> TextDecorationPainter<'n, 'f, 'c, 'o> {
                     height: f64::from(expanded.height()),
                 }
             } else {
-                let ink_overflow = fragment
-                    .ViewInkOverflow()
-                    .expect("text fragment has source ink overflow");
+                // The text item's InkOverflowRect() (text_decoration_painter.cc
+                // ClipIfNeeded), read live from the cursor; a detached fixture
+                // keeps its stored rect.
+                let (ink_top, ink_height) = match self.node.SourceCursor() {
+                    Some(cursor) => {
+                        let ink = cursor
+                            .InkOverflowRect()
+                            .expect("text fragment has source ink overflow");
+                        (ink.offset.top.ToDouble(), ink.size.height.ToDouble())
+                    }
+                    None => {
+                        let ink = fragment
+                            .ViewInkOverflow()
+                            .expect("text fragment has source ink overflow");
+                        (ink.offset.y, ink.size.height)
+                    }
+                };
                 PaintRect {
                     x: rect.x,
-                    y: FragmentPaintOffset(self.node).y + ink_overflow.offset.y,
+                    y: FragmentPaintOffset(self.node).y + ink_top,
                     width: rect.width,
-                    height: ink_overflow.size.height,
+                    height: ink_height,
                 }
             }
         });
