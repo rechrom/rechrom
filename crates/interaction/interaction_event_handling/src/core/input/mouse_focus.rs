@@ -22,10 +22,7 @@ use interaction_focus::core::{
 use layout::editing::SelectionState;
 use std::rc::Rc;
 
-use super::mouse_event_manager::{
-    MouseEventManager, MouseEventManagerState, MouseFocusFeatures, MouseFocusHitTest,
-    MouseFocusPagePort, MouseFocusPort, MouseFocusPorts, MouseFocusSelectionPort,
-};
+use super::mouse_event_manager::{MouseEventManager, MouseEventManagerState};
 
 pub struct FrameMouseFocus<'a> {
     /// frame_->GetDocument(): the frame's live Document and its Nodes'
@@ -78,79 +75,60 @@ impl<'a> FrameMouseFocus<'a> {
         self.document.ResolveTarget(id)
     }
 
-    /// The frame's focus owners MouseEventManager::HandleMouseFocus runs over.
-    pub fn Ports(&self) -> MouseFocusPorts<'_> {
-        MouseFocusPorts {
-            page: self,
-            focus: self,
-            selection: self,
-            features: self,
-        }
-    }
-
     /// MouseEventManager::HandleMouseFocus over the member's retained state
     /// (mouse_event_manager.cc:541-639).
     pub fn HandleMouseFocus(
         &self,
         mouse: &Rc<MouseEventManagerState>,
-        hit: &dyn MouseFocusHitTest,
+        hit: &MouseFocusScrollbarHit,
         capabilities: Option<&InputDeviceCapabilitiesRef>,
     ) -> WebInputEventResult {
         MouseEventManager::WithState(mouse.clone()).HandleMouseFocusWithPorts(
-            &self.Ports(),
+            self,
             hit,
             capabilities,
         )
     }
-}
 
-impl MouseFocusPagePort for FrameMouseFocus<'_> {
-    fn HasPage(&self) -> bool {
+    // frame_->GetPage() (mouse_event_manager.cc:541-639).
+    pub fn HasPage(&self) -> bool {
         self.has_page
     }
-}
-
-impl MouseFocusSelectionPort for FrameMouseFocus<'_> {
-    fn IsRange(&self) -> bool {
+    // frame_->Selection() IsRange() / Clear() (mouse_event_manager.cc:541-639).
+    pub fn IsRange(&self) -> bool {
         self.editor.DocumentSelectionIsRange()
     }
-    fn Clear(&self) {
+    pub fn Clear(&self) {
         self.selections.Clear()
     }
-}
-
-impl MouseFocusFeatures for FrameMouseFocus<'_> {
-    fn PseudoElementsFocusableEnabled(&self) -> bool {
+    pub fn PseudoElementsFocusableEnabled(&self) -> bool {
         foundation::RuntimeEnabledFeatures::PseudoElementsFocusableEnabled()
     }
-}
-
-impl MouseFocusPort for FrameMouseFocus<'_> {
-    fn IsMouseFocusable(&self, element: &EventTargetRef) -> bool {
+    pub fn IsMouseFocusable(&self, element: &EventTargetRef) -> bool {
         self.Id(element).is_some_and(|id| self.focus.IsMouseFocusable(id))
     }
 
-    fn IsFocusedElementInDocument(&self, element: &EventTargetRef) -> bool {
+    pub fn IsFocusedElementInDocument(&self, element: &EventTargetRef) -> bool {
         self.Id(element)
             .is_some_and(|id| self.focus.IsFocusedElementInDocument(id))
     }
 
-    fn IsShadowHostWithDelegatesFocus(&self, element: &EventTargetRef) -> bool {
+    pub fn IsShadowHostWithDelegatesFocus(&self, element: &EventTargetRef) -> bool {
         self.Id(element)
             .is_some_and(|id| self.focus.IsShadowHostWithDelegatesFocus(id))
     }
 
-    fn FlatTreeParentElement(&self, element: &EventTargetRef) -> Option<EventTargetRef> {
+    pub fn FlatTreeParentElement(&self, element: &EventTargetRef) -> Option<EventTargetRef> {
         let parent = self.focus.FlatTreeParentElement(self.Id(element)?)?;
         self.Target(parent)
     }
 
-    fn IsScrollControlPseudoElement(&self, element: &EventTargetRef) -> bool {
+    pub fn IsScrollControlPseudoElement(&self, element: &EventTargetRef) -> bool {
         self.Id(element)
             .is_some_and(|id| self.focus.IsScrollControlPseudoElement(id))
     }
 
-    fn IsNodeFullyContainedInSelection(&self, element: &EventTargetRef) -> bool {
+    pub fn IsNodeFullyContainedInSelection(&self, element: &EventTargetRef) -> bool {
         let Some(selection) = self.selections.DOMSelection() else {
             return false;
         };
@@ -163,17 +141,17 @@ impl MouseFocusPort for FrameMouseFocus<'_> {
             .unwrap_or(false)
     }
 
-    fn IsDescendantOfFocusedElement(&self, element: &EventTargetRef) -> bool {
+    pub fn IsDescendantOfFocusedElement(&self, element: &EventTargetRef) -> bool {
         self.Id(element)
             .is_some_and(|id| self.focus.IsDescendantOfFocusedElement(id))
     }
 
-    fn GetFocusableArea(&self, element: &EventTargetRef) -> Option<EventTargetRef> {
+    pub fn GetFocusableArea(&self, element: &EventTargetRef) -> Option<EventTargetRef> {
         let area = self.focus.GetFocusableArea(self.Id(element)?, &self.navigation)?;
         self.Target(area)
     }
 
-    fn FocusDelegatedTargetWithMouseAndResetSelection(&self, element: &EventTargetRef) {
+    pub fn FocusDelegatedTargetWithMouseAndResetSelection(&self, element: &EventTargetRef) {
         if let Some(id) = self.Id(element) {
             self.focus.SetFocusedElementWithMouse(
                 Some(id),
@@ -187,7 +165,7 @@ impl MouseFocusPort for FrameMouseFocus<'_> {
 
     // Source: mouse_event_manager.cc:541-639: IsTextControl(element), read
     // on the Element's live node (a textarea or a text-field input).
-    fn IsTextControl(&self, element: &EventTargetRef) -> bool {
+    pub fn IsTextControl(&self, element: &EventTargetRef) -> bool {
         self.document
             .ReadNode(element, |document, index| {
                 document.Node(index).IsHTMLElement("textarea")
@@ -198,7 +176,7 @@ impl MouseFocusPort for FrameMouseFocus<'_> {
             .unwrap_or(false)
     }
 
-    fn SetFocusedElementWithMouse(
+    pub fn SetFocusedElementWithMouse(
         &self,
         element: Option<&EventTargetRef>,
         source_capabilities: Option<&InputDeviceCapabilitiesRef>,
@@ -212,7 +190,7 @@ impl MouseFocusPort for FrameMouseFocus<'_> {
         )
     }
 
-    fn FocusDocumentView(&self) {
+    pub fn FocusDocumentView(&self) {
         (self.focus_document_view)();
     }
 
@@ -220,7 +198,7 @@ impl MouseFocusPort for FrameMouseFocus<'_> {
     // Keep Chromium's live Range owner on PersistentDocument. The target is
     // resolved again under the mutation borrow because focus listeners may
     // have synchronously detached it before this stage of the transaction.
-    fn SetSequentialFocusNavigationStartingPoint(&self, element: Option<&EventTargetRef>) {
+    pub fn SetSequentialFocusNavigationStartingPoint(&self, element: Option<&EventTargetRef>) {
         let id = element.and_then(|element| self.Id(element));
         interaction_focus::core::dom::document_focus::SetSequentialFocusNavigationStartingPoint(
             &self.document.DocumentOwner(),
@@ -236,11 +214,11 @@ pub struct MouseFocusScrollbarHit {
     pub over_scrollbar: bool,
     pub frame_view_scrollbar: bool,
 }
-impl MouseFocusHitTest for MouseFocusScrollbarHit {
-    fn HasScrollbar(&self) -> bool {
+impl MouseFocusScrollbarHit {
+    pub fn HasScrollbar(&self) -> bool {
         self.over_scrollbar
     }
-    fn ScrollbarIsFrameViewScrollbar(&self) -> bool {
+    pub fn ScrollbarIsFrameViewScrollbar(&self) -> bool {
         self.frame_view_scrollbar
     }
 }

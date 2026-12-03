@@ -1,28 +1,14 @@
 // Copyright The Chromium Authors. BSD license; see Chromium LICENSE.
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
-// Source: element.cc:8339-8403; container_node.cc:1873-1901;
-// html_dialog_element.cc:58-111,672-705.
+// Source: element.cc:8339-8403; container_node.cc:1873-1901. The dialog
+// focus steps (html_dialog_element.cc:58-111,672-705) run on the dialog
+// owner (interaction_default's PopupLifecycle).
 // Traversal operations borrow the existing DOM/flat-tree owner one node at a
 // time. These routines never retain a copied subtree or computed style.
 // The DOM / flat-tree and focusability reads of the focus-delegate lookups
 // (Element::GetFocusableArea / GetFocusDelegate, ContainerNode::
 // GetAutofocusDelegate) are the Document's DocumentFocusDelegates.
 use super::element_mouse_focus::DocumentFocusDelegates;
-
-/// The dialog focus steps' writes. The steps read the Document through
-/// `DocumentFocusDelegates`, which borrows it per query, so these writes run
-/// between the reads.
-// TODO(I2): the one impl is interaction_default's PopupLifecycle (the
-// HTMLDialogElement owner). Move SetFocusForDialog / SetFocusForDialogLegacy
-// (html_dialog_element.cc) beside it and delete this trait.
-pub trait FocusDelegateEnvironment {
-    fn Connected(&self, node: u64) -> bool;
-    fn SetPreviousFocus(&self, dialog: u64, focused: Option<u64>);
-    fn Focus(&self, node: u64);
-    fn ClearFocusedElement(&self);
-    fn IsModal(&self, node: u64) -> bool;
-    fn FinalizeAutofocus(&self, node: u64);
-}
 
 // Source: element.cc:8345-8370.
 pub fn GetFocusableArea(
@@ -91,57 +77,4 @@ pub fn GetFocusDelegate(
         descendant = e.NextElement(root, Some(current));
     }
     None
-}
-
-// Source: html_dialog_element.cc:58-111. FlatTreeTraversal skips the children
-// of nested dialogs, but still considers the nested dialog element itself.
-pub fn SetFocusForDialogLegacy<E>(t: &DocumentFocusDelegates<'_>, e: &E, dialog: u64)
-where
-    E: FocusDelegateEnvironment + ?Sized,
-{
-    if !e.Connected(dialog) {
-        return;
-    }
-    e.SetPreviousFocus(dialog, t.FocusedElement());
-    let mut control = None;
-    let mut node = t.FirstFlatChild(dialog);
-    while let Some(current) = node {
-        node = t.NextFlatNode(current, dialog, t.IsDialog(current));
-        if !t.IsElement(current) {
-            continue;
-        }
-        if t.IsAutofocusable(current) && t.IsFocusable(current) {
-            control = Some(current);
-            break;
-        }
-        if control.is_none() && t.IsFocusable(current) {
-            control = Some(current);
-        }
-    }
-    let control = control.unwrap_or(dialog);
-    if t.IsFocusable(control) {
-        e.Focus(control);
-    } else {
-        e.ClearFocusedElement();
-    }
-    e.FinalizeAutofocus(control);
-}
-
-// Source: html_dialog_element.cc:672-705.
-pub fn SetFocusForDialog<E>(t: &DocumentFocusDelegates<'_>, e: &E, dialog: u64)
-where
-    E: FocusDelegateEnvironment + ?Sized,
-{
-    e.SetPreviousFocus(dialog, t.FocusedElement());
-    let mut control = GetFocusDelegate(t, dialog, false);
-    if t.IsAutofocusable(dialog) {
-        control = Some(dialog);
-    }
-    let control = control.unwrap_or(dialog);
-    if t.IsFocusable(control) {
-        e.Focus(control);
-    } else if e.IsModal(dialog) {
-        e.ClearFocusedElement();
-    }
-    e.FinalizeAutofocus(control);
 }

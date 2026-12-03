@@ -33,7 +33,8 @@ pub type ResidentCursorHitResult =
     interaction_hit_testing::core::layout::hit_test_result::HitTestResult<'static, ()>;
 
 struct ResidentCursorLocation(foundation::PhysicalOffset);
-impl crate::core::input::event_handler_cursor::CursorHitTestLocation for ResidentCursorLocation {
+impl ResidentCursorLocation {
+    // HitTestLocation::Point().
     fn Point(&self) -> crate::core::input::event_handler_cursor::PointF {
         crate::core::input::event_handler_cursor::PointF {
             x: self.0.left.ToFloat(),
@@ -523,85 +524,6 @@ pub struct PreparedResidentCursorQuery<'a> {
         Rc<dyn interaction_editing::core::editing::editing_position_context::resident_editing_positions::ResidentEditingPositionQueries>,
 }
 
-/// The LocalFrame facts cursor policy reads, each answered by the frame's
-/// editing owner for that one query.
-struct CursorPolicyFrame<'a> {
-    queries: &'a dyn interaction_editing::core::editing::editing_position_context::resident_editing_positions::ResidentEditingPositionQueries,
-    screen: CursorScreenInfo,
-}
-impl source_cursor::CursorPolicyFrame for CursorPolicyFrame<'_> {
-    fn Page(&self) -> Option<&dyn source_cursor::CursorPage> {
-        Some(self)
-    }
-    fn UpdateStyleAndLayout(&self, _: source_cursor::CursorDocumentUpdateReason) {
-        self.queries.UpdateCursorStyleAndLayout();
-    }
-    fn HTMLAreaElementDisplayNoneEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::HTMLAreaElementDisplayNoneEnabled()
-    }
-    fn ResolveColorSchemeForEmbedding(
-        &self,
-        style: &dyn source_cursor::CursorComputedStyle,
-    ) -> source_cursor::ColorScheme {
-        // Source StyleEngine::ResolveColorSchemeForEmbedding, cc:4659-4671.
-        if style.ColorSchemeFlagsIsNormal() {
-            self.screen.preferred_color_scheme
-        } else if style.DarkColorScheme() {
-            source_cursor::ColorScheme::kDark
-        } else {
-            source_cursor::ColorScheme::kLight
-        }
-    }
-    fn VisibleSelectionInDomTreeIsNone(&self) -> bool {
-        self.queries.VisibleSelectionInDomTreeIsNone()
-    }
-    fn ContentLocalToRootAncestorPoint(
-        &self,
-        point: source_cursor::PointF,
-    ) -> source_cursor::PointF {
-        let point = self
-            .queries
-            .ContentLocalToRootAncestorPoint(gfx::PointF::new(point.x, point.y));
-        source_cursor::PointF {
-            x: point.x(),
-            y: point.y(),
-        }
-    }
-    fn MapContentRectToVisualRectInRootAncestorSpace(
-        &self,
-        rect: source_cursor::Rect,
-    ) -> source_cursor::Rect {
-        let rect = self.queries.MapContentRectToRootAncestorSpace(gfx::RectF::new(
-            gfx::PointF::new(rect.origin.x, rect.origin.y),
-            gfx::SizeF::new(rect.size.width, rect.size.height),
-        ));
-        RectValue(rect)
-    }
-}
-fn RectValue(rect: gfx::RectF) -> source_cursor::Rect {
-    source_cursor::Rect {
-        origin: source_cursor::PointF {
-            x: rect.x(),
-            y: rect.y(),
-        },
-        size: source_cursor::SizeF {
-            width: rect.width(),
-            height: rect.height(),
-        },
-    }
-}
-impl source_cursor::CursorPage for CursorPolicyFrame<'_> {
-    fn DeviceScaleFactor(&self, _: &dyn source_cursor::CursorPolicyFrame) -> f32 {
-        self.screen.host_metrics.device_scale_factor
-    }
-    fn SystemCursorSize(&self, _: &dyn source_cursor::CursorPolicyFrame) -> source_cursor::SizeF {
-        self.screen.host_metrics.system_cursor_size_dip
-    }
-    fn VisibleContentRectExcludingScrollbars(&self) -> source_cursor::Rect {
-        RectValue(self.queries.VisibleContentRectExcludingScrollbars())
-    }
-}
-
 /// The root frame of a resident query has no VisualViewport area, matching
 /// the PageScrollFrameState its ScrollManager uses.
 struct RootFrameViewport;
@@ -739,14 +661,16 @@ pub fn SelectPreparedResidentCursor(
     screen: CursorScreenInfo,
     image_failures: &mut Vec<ResidentCursorImageFailure>,
 ) -> Result<Option<crate::cursor::Cursor>, ResidentCursorError> {
-    let frame = CursorPolicyFrame {
+    let frame = source_cursor::CursorPolicyFrame {
         queries: hit.editing.as_ref(),
-        screen,
+        device_scale_factor: screen.host_metrics.device_scale_factor,
+        system_cursor_size_dip: screen.host_metrics.system_cursor_size_dip,
+        preferred_color_scheme: screen.preferred_color_scheme,
     };
     let owners = interaction.SourceInputOwners();
     let selected = owners
         .CursorPolicy(&frame, scroll, owners.event_handler.as_ref())
-        .SelectCursor(&hit.location, &hit.result);
+        .SelectCursor(hit.location.Point(), &hit.result);
     image_failures.extend(hit.gap.TakeImageFailures());
     hit.gap
         .Check()

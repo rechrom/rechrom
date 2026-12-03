@@ -121,7 +121,7 @@ impl ResidentCursorOwners {
     /// Scroll/autoscroll and capture facts come from the live source owners.
     pub fn CursorPolicy<'a>(
         &'a self,
-        frame: &'a dyn crate::core::input::event_handler_cursor::CursorPolicyFrame,
+        frame: &'a crate::core::input::event_handler_cursor::CursorPolicyFrame<'a>,
         scroll: &'a interaction_scrolling::core::input::scroll_manager::ScrollManager,
         state: &'a EventHandlerCursorState,
     ) -> crate::core::input::event_handler_cursor::EventHandlerCursorPolicy<'a> {

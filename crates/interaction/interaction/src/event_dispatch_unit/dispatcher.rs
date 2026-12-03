@@ -109,6 +109,28 @@ impl interaction_focus::core::page::focus_controller::FocusEventDispatch
         event.SetTrusted(true);
         ports::DispatchCanonical(self, EventRef::new(event), &self.targets.DomWindow());
     }
+    // The keyboard event's LocalFrame leaves FocusgroupController reads
+    // (keyboard_event_manager.cc DefaultKeyboardEventHandler →
+    // focusgroup_controller.cc HandleArrowKeyboardEvent).
+    fn CaretBrowsingEnabled(&self) -> bool {
+        self.InputFrame()
+            .as_ref()
+            .expect("keyboard LocalFrame input owner")
+            .caret_browsing_enabled
+            .get()
+    }
+    fn HasActiveEditContext(&self) -> bool {
+        self.InputMethodState()
+            .as_ref()
+            .is_some_and(|state| state.GetActiveEditContext().is_some())
+    }
+    fn FocusKeyboardTarget(
+        &self,
+        target: &interaction_event_dispatch::core::dom::events::event::EventTargetRef,
+        params: &interaction_focus::core::dom::focus_params::FocusParams,
+    ) {
+        EventDispatcher::FocusKeyboardTarget(self, target, params)
+    }
 }
 pub(crate) use dom::UserInteractionState;
 pub(crate) use interaction_event_dispatch::core::dom::events::scoped_event_queue::{
@@ -536,7 +558,7 @@ pub(crate) struct PageMouseBoundaryDispatch<'a, 'listener, 'frame> {
     pub(crate) result: Cell<Option<DispatchEventResult>>,
 }
 
-impl crate::core::input::mouse_event_manager::MouseBoundaryEventDispatchPort
+impl crate::core::input::mouse_event_manager::MouseFrameDispatch
     for PageMouseBoundaryDispatch<'_, '_, '_>
 {
     fn DocumentWindow(&self, node: &EventTargetRef) -> Option<AbstractViewRef> {
@@ -577,11 +599,7 @@ impl crate::core::input::mouse_event_manager::MouseBoundaryEventDispatchPort
         self.result.set(Some(result));
         native
     }
-}
 
-impl crate::core::input::mouse_event_manager::MouseClickDispatchPort
-    for PageMouseBoundaryDispatch<'_, '_, '_>
-{
     fn IsConnected(&self, node: &EventTargetRef) -> bool {
         let owner = self.dispatcher.document.borrow();
         let document = owner.GetDocument();
@@ -636,16 +654,12 @@ impl crate::core::input::mouse_event_manager::MouseClickDispatchPort
 
     fn HandleDialogLightDismissForClick(
         &self,
-        _: &dyn crate::core::input::mouse_event_manager::MousePointerTarget,
-        _: &dyn crate::core::input::mouse_event_manager::MousePointerTarget,
+        _: &interaction_event_dispatch::core::events::pointer_event_factory::PointerTargetRef,
+        _: &interaction_event_dispatch::core::events::pointer_event_factory::PointerTargetRef,
     ) {
         debug_assert!(!self.LightDismissFromClickEnabled());
     }
-}
 
-impl crate::core::input::pointer_event_manager::MousePointerEventDispatchPort
-    for PageMouseBoundaryDispatch<'_, '_, '_>
-{
     fn View(&self) -> Option<AbstractViewRef> {
         Some(self.dispatcher.targets.WindowView())
     }
@@ -673,10 +687,6 @@ impl crate::core::input::pointer_event_manager::MousePointerEventDispatchPort
         self.dispatcher.HasEventListeners(target, event_type)
     }
 
-    fn CoordinateContext(&self) -> MouseCoordinateContext {
-        self.coordinates.clone()
-    }
-
     fn DispatchPointerEvent(
         &self,
         target: &EventTargetRef,
@@ -686,7 +696,7 @@ impl crate::core::input::pointer_event_manager::MousePointerEventDispatchPort
         let event_ref = EventRef::FromShared(event.clone());
         event_ref.borrow_mut().BaseEventMut().SetTrusted(true);
         ToWebInputEventResult(
-            crate::core::input::mouse_event_manager::MouseBoundaryEventDispatchPort::DispatchEvent(
+            crate::core::input::mouse_event_manager::MouseFrameDispatch::DispatchEvent(
                 self, target, &event_ref,
             ),
         )
@@ -729,7 +739,7 @@ impl crate::core::input::pointer_event_manager::MousePointerEventDispatchPort
                 &boundary_dom,
                 self,
                 &|target| {
-                    crate::core::input::pointer_event_manager::MousePointerEventDispatchPort::IsInDocument(
+                    crate::core::input::mouse_event_manager::MouseFrameDispatch::IsInDocument(
                         self, target,
                     )
                 },
@@ -747,8 +757,8 @@ impl crate::core::input::pointer_event_manager::MousePointerEventDispatchPort
         event: &WebMouseEvent,
         pointer_id: interaction_input::public::common::input::pointer_id::PointerId,
         pointer_type: &str,
-        down_target: Option<&dyn crate::core::input::mouse_event_manager::MousePointerTarget>,
-        up_target: Option<&dyn crate::core::input::mouse_event_manager::MousePointerTarget>,
+        down_target: Option<&interaction_event_dispatch::core::events::pointer_event_factory::PointerTargetRef>,
+        up_target: Option<&interaction_event_dispatch::core::events::pointer_event_factory::PointerTargetRef>,
     ) {
         // PointerEventManager returns the merged pointerup/mouseup disposition;
         // click is synchronously dispatched afterwards but does not replace it.
