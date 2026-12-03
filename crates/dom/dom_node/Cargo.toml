@@ -1,0 +1,39 @@
+[package]
+name = "dom_node"
+version = "0.0.1"
+edition = "2021"
+
+# Blink core/dom node tree below Layout and Style: the Document arena, DOM
+# mutation, event paths, ranges and the DOM-owned SVG resource graphs. It
+# names no Layout package, so Layout (LayoutObject::GetNode) and Style can
+# name the real node. The `dom` crate above Layout re-exports it and hosts
+# LayoutTreeBuilder.
+[dependencies]
+navigation_history = { path = "../../document/navigation_history" }
+intersection_observer = { path = "../../webapi/intersection_observer" }
+resize_observer = { path = "../../webapi/resize_observer" }
+getrandom = "0.4"
+base64 = "0.22"
+sha2 = "0.10"
+# Chromium net/http structured-header parser wrapper uses this exact RFC parser.
+sfv = "=0.15.0"
+fileapi = { path = "../../webapi/fileapi" }
+canvas = { path = "../../canvas" }
+browser_tracing = { path = "../../tracing" }
+cssom = { path = "../../cssom" }
+
+css_parser = { path = "../../css_parser", features = ["tokenizer", "color_parser"] }
+font_engine = { path = "../../font_engine" }
+foundation = { path = "../../foundation" }
+image_resource = { path = "../../image_resource" }
+layout_style = { path = "../../layout/layout_style" }
+# Plain paint and SVG resource values (paths, shapes, clip/mask/filter graphs,
+# tracked-element rects) the DOM owners store; never layout_base.
+paint_input_types = { path = "../../layout/paint_input_types" }
+style_parser = { path = "../../style/style_parser" }
+url = "2"
+
+# Unit tests link the real Layout providers of the link-time symbols
+# layout_style declares (as `dom` did before the split); tests only.
+[dev-dependencies]
+layout = { path = "../../layout/layout" }

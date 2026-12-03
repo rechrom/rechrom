@@ -6,7 +6,7 @@ use cssom::{CSSDeclaration, CSSOMAdoptionError, CSSOMEvent, CSSOMMutation, CSSSt
 use font_engine::text::implementation::bidi_paragraph::BidiParagraph;
 use foundation::Persistent;
 use foundation::{StringView, TextDirection};
-use layout::values::{Offset, TrackedElementSubRect};
+use paint_input_types::layout_input::{Offset, TrackedElementSubRect};
 use layout_style::style::computed_style::ComputedStyle as StyleComputedStyle;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -832,7 +832,7 @@ impl DOMNode {
         &self.tracked_element_sub_rects
     }
 
-    pub(crate) fn SVGLengthContainerSizes(
+    pub fn SVGLengthContainerSizes(
         &self,
     ) -> Option<layout_style::css::css_to_length_conversion_data::ContainerSizes> {
         self.resolved_style.resources.svg_length_container_sizes
@@ -951,7 +951,7 @@ pub enum PseudoContent {
     Text(String),
     Image {
         resource_id: u64,
-        shader: Option<std::sync::Arc<layout::values::PaintShader>>,
+        shader: Option<std::sync::Arc<paint_input_types::paint_input::PaintShader>>,
         natural_width: Option<f64>,
         natural_height: Option<f64>,
         resolution_scale: f64,
@@ -1102,7 +1102,7 @@ pub struct ResolvedNodeStyle {
 #[derive(Clone, Default, PartialEq)]
 pub struct ResolvedStyleResources {
     pub svg_mask_resource:
-        Option<std::sync::Arc<layout::values::SvgMaskGraph>>,
+        Option<std::sync::Arc<paint_input_types::paint_input::SvgMaskGraph>>,
     pub svg_pattern_content_target: Option<u64>,
     // Source ContainerQueryEvaluator dimensions for SVG animated length units.
     // None means the embedding has not supplied a container-query environment;
@@ -1113,9 +1113,9 @@ pub struct ResolvedStyleResources {
     /// substitution. Layout borrows it without parser or custom-property data.
     pub svg_marker_resolved_lengths:
         Option<std::sync::Arc<layout_style::css::svg_length_value::SVGMarkerLengthValues>>,
-    pub svg_fill_server: Option<layout::values::SvgPaintServer>,
-    pub svg_stroke_server: Option<layout::values::SvgPaintServer>,
-    pub svg_markers: Vec<layout::values::SvgMarkerInstance>,
+    pub svg_fill_server: Option<paint_input_types::paint_input::SvgPaintServer>,
+    pub svg_stroke_server: Option<paint_input_types::paint_input::SvgPaintServer>,
+    pub svg_markers: Vec<paint_input_types::paint_input::SvgMarkerInstance>,
 }
 
 impl PartialEq for ResolvedNodeStyle {
@@ -1401,10 +1401,10 @@ pub struct PersistentDocument {
     // Local SVG resource identity/content is owned by this document. Frames
     // retain immutable graph Arcs; style replacement never rewrites them.
     svg_clip_resources:
-        Option<std::sync::Arc<layout::values::SvgClipResourceSnapshot>>,
+        Option<std::sync::Arc<paint_input_types::paint_input::SvgClipResourceSnapshot>>,
     svg_clip_resource_inputs: Option<(u64, u64)>,
     svg_filter_graphs:
-        std::sync::Arc<Vec<layout::values::SvgFilterGraph>>,
+        std::sync::Arc<Vec<paint_input_types::paint_input::SvgFilterGraph>>,
     resolved_style_revision: u64,
     // SVGResources tracks changes to resource definitions/descendants, rather
     // than invalidating the catalog for an unrelated HTML color or hover edit.
@@ -2372,7 +2372,7 @@ impl PersistentDocument {
 
     pub fn SVGResources(
         &self,
-    ) -> Option<&std::sync::Arc<layout::values::SvgClipResourceSnapshot>>
+    ) -> Option<&std::sync::Arc<paint_input_types::paint_input::SvgClipResourceSnapshot>>
     {
         let inputs = self.SVGResourceInputKey()?;
         (self.svg_clip_resource_inputs == Some(inputs))
@@ -2380,9 +2380,9 @@ impl PersistentDocument {
             .flatten()
     }
 
-    pub(crate) fn SVGFilterGraphs(
+    pub fn SVGFilterGraphs(
         &self,
-    ) -> Option<&std::sync::Arc<Vec<layout::values::SvgFilterGraph>>>
+    ) -> Option<&std::sync::Arc<Vec<paint_input_types::paint_input::SvgFilterGraph>>>
     {
         self.SVGResources()?;
         Some(&self.svg_filter_graphs)
@@ -2391,9 +2391,9 @@ impl PersistentDocument {
     pub(crate) fn PublishSVGResources(
         &mut self,
         mut snapshot: std::sync::Arc<
-            layout::values::SvgClipResourceSnapshot,
+            paint_input_types::paint_input::SvgClipResourceSnapshot,
         >,
-        filters: std::sync::Arc<Vec<layout::values::SvgFilterGraph>>,
+        filters: std::sync::Arc<Vec<paint_input_types::paint_input::SvgFilterGraph>>,
     ) -> bool {
         // cpp: SVGFilterElement::PrimitiveAttributeChanged/InvalidateFilterChain.
         // Filter content participates in the same document resource lifecycle;
@@ -2441,7 +2441,7 @@ impl PersistentDocument {
                 .expect("SVG resource revision exhausted")
         });
         std::sync::Arc::make_mut(&mut snapshot).version =
-            layout::values::SvgClipResourceVersion {
+            paint_input_types::paint_input::SvgClipResourceVersion {
                 document_id: self.arena_id,
                 revision,
             };

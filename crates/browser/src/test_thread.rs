@@ -5,6 +5,7 @@ use std::{
     any::Any,
     sync::{mpsc, OnceLock},
 };
+use dom::DOMLayoutMutations as _;
 type Reply = Result<(), Box<dyn Any + Send>>;
 type Request = (fn(), mpsc::Sender<Reply>);
 pub(crate) fn run(body: fn()) {

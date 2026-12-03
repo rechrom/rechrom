@@ -1,15 +1,20 @@
 use crate::persistent_document::{DOMNamespace, DOMNode};
-use crate::svg_path_parser::ParseSVGPathDefault;
 use font_engine::text::implementation::character_break_iterator::LengthOfGraphemeCluster;
 use font_engine::text::implementation::unicode_category::Category;
 use foundation::{unicode, StringView};
 use layout::values::FormControlType;
-use layout::values::{ComputedStyle, Display, ElementData, ExtendedStyle, FrameDimension, FrameDimensionType, MathTokenKind, NodeKind, Offset, PaintPathCommand, PaintPathVerb, SvgLengthAdjust, SvgShapeData, SvgShapeGeometry, SvgTextPathData, SvgUseData, SvgViewBoxData, SvgViewportData, SvgViewportLength, WhiteSpace};
+use layout::values::{ComputedStyle, Display, ElementData, ExtendedStyle, FrameDimension, FrameDimensionType, MathTokenKind, NodeKind, SvgLengthAdjust, SvgTextPathData, SvgUseData, SvgViewBoxData, SvgViewportData, SvgViewportLength, WhiteSpace};
 use layout::object::LayoutObject;
 use layout_style::style::appearance::AppearanceValue;
 
+// The attribute parsing and SVG shape geometry shared with Style's resource
+// readers live with the node tree in `dom_node`.
+pub(super) use dom_node::layout_mapping::svg_shape_data::{
+    attribute, attribute_number, c_string_bytes, cpp_max, parse_c_double_prefix,
+};
+pub use dom_node::layout_mapping::SVGShapeDataForResourceNode;
+
 unsafe extern "C" {
-    fn strtod(begin: *const std::ffi::c_char, end: *mut *mut std::ffi::c_char) -> f64;
     pub(super) fn strtol(
         begin: *const std::ffi::c_char,
         end: *mut *mut std::ffi::c_char,
@@ -22,38 +27,9 @@ unsafe extern "C" {
     ) -> std::ffi::c_ulong;
 }
 
-// Element::getAttribute on the live node (LayoutTreeBuilder reads the
-// Element it attaches; there is no projected copy).
-pub(super) fn attribute<'a>(element: &'a DOMNode, name: &str) -> Option<&'a str> {
-    element.FindAttribute(name).map(|a| a.value.as_str())
-}
-
-pub(super) fn c_string_bytes(input: &str) -> Vec<u8> {
-    let mut bytes = input.as_bytes().to_vec();
-    bytes.push(0);
-    bytes
-}
-
-pub(crate) fn parse_c_double_prefix(input: &str) -> Option<(f64, usize)> {
-    let bytes = c_string_bytes(input);
-    let begin = bytes.as_ptr().cast::<std::ffi::c_char>();
-    let mut end = std::ptr::null_mut();
-    let value = unsafe { strtod(begin, &mut end) };
-    let consumed = unsafe { end.offset_from(begin) } as usize;
-    (consumed != 0).then_some((value, consumed))
-}
-
 // cpp: dom_to_layout/layout_object_tree_builder.cc:26-30
 pub(super) fn lower_ascii(value: &str) -> String {
     value.to_ascii_lowercase()
-}
-
-// cpp: dom_to_layout/layout_object_tree_builder.cc:33-41
-pub(super) fn attribute_number(element: &DOMNode, name: &str, fallback: f64) -> f64 {
-    let Some(value) = attribute(element, name) else {
-        return fallback;
-    };
-    parse_c_double_prefix(value).map_or(fallback, |(number, _)| number)
 }
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:43-63
@@ -376,52 +352,9 @@ pub(super) fn range_value_ratio_from_control_value(
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:182-193
 
-// cpp: dom_to_layout/layout_object_tree_builder.cc:195-224
-fn linear_svg_shape(mut points: Vec<Offset>, close: bool) -> Option<SvgShapeData> {
-    if points.is_empty() {
-        return None;
-    }
-    if close && points.len() > 1 && points.last() == points.first() {
-        points.pop();
-    }
-    let mut shape = SvgShapeData {
-        geometry: SvgShapeGeometry::kPath,
-        ..SvgShapeData::default()
-    };
-    shape.path.reserve(points.len() + usize::from(close));
-    shape.path.push(PaintPathCommand {
-        verb: PaintPathVerb::kMoveTo,
-        point: points[0],
-        ..PaintPathCommand::default()
-    });
-    for point in points.iter().skip(1) {
-        shape.path.push(PaintPathCommand {
-            verb: PaintPathVerb::kLineTo,
-            point: *point,
-            ..PaintPathCommand::default()
-        });
-    }
-    if close {
-        shape.path.push(PaintPathCommand {
-            verb: PaintPathVerb::kClose,
-            ..PaintPathCommand::default()
-        });
-    }
-    let mut left = points[0].x;
-    let mut right = points[0].x;
-    let mut top = points[0].y;
-    let mut bottom = points[0].y;
-    for point in points {
-        left = if point.x < left { point.x } else { left };
-        right = if right < point.x { point.x } else { right };
-        top = if point.y < top { point.y } else { top };
-        bottom = if bottom < point.y { point.y } else { bottom };
-    }
-    shape.bounds_offset = Offset { x: left, y: top };
-    shape.bounds_width = right - left;
-    shape.bounds_height = bottom - top;
-    Some(shape)
-}
+// cpp: dom_to_layout/layout_object_tree_builder.cc:195-224 (linear_svg_shape)
+// and the shape branch of element_metadata_svg live in
+// dom_node::layout_mapping::svg_shape_data, shared with Style's resources.
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:302-308
 
@@ -500,22 +433,6 @@ pub(super) fn is_single_line_text_control(control_type: FormControlType) -> bool
             | FormControlType::kInputUrl
             | FormControlType::kInputNumber
     )
-}
-
-fn cpp_min(a: f64, b: f64) -> f64 {
-    if b < a {
-        b
-    } else {
-        a
-    }
-}
-
-pub(super) fn cpp_max(a: f64, b: f64) -> f64 {
-    if a < b {
-        b
-    } else {
-        a
-    }
 }
 
 // The namespace branch is selected by DOMNode::Namespace in C++. The
@@ -663,97 +580,7 @@ pub(super) fn element_metadata_svg(
     }
 
     // cpp: dom_to_layout/layout_object_tree_builder.cc:444-474
-    if node.Name() == "rect" {
-        let x = attribute_number(node, "x", 0.0);
-        let y = attribute_number(node, "y", 0.0);
-        let rx_attribute = attribute(node, "rx");
-        let ry_attribute = attribute(node, "ry");
-        let mut rx = cpp_max(0.0, attribute_number(node, "rx", 0.0));
-        let mut ry = cpp_max(0.0, attribute_number(node, "ry", 0.0));
-        if rx_attribute.is_none() {
-            rx = ry;
-        }
-        if ry_attribute.is_none() {
-            ry = rx;
-        }
-        let width = cpp_max(0.0, attribute_number(node, "width", 0.0));
-        let height = cpp_max(0.0, attribute_number(node, "height", 0.0));
-        data.svg_shape = Some(SvgShapeData {
-            geometry: SvgShapeGeometry::kRectangle,
-            bounds_offset: Offset { x, y },
-            bounds_width: width,
-            bounds_height: height,
-            rectangle_radius_x: cpp_min(rx, width / 2.0),
-            rectangle_radius_y: cpp_min(ry, height / 2.0),
-            ..SvgShapeData::default()
-        });
-    } else if node.Name() == "circle" || node.Name() == "ellipse" {
-        let rx = cpp_max(
-            0.0,
-            attribute_number(
-                node,
-                if node.Name() == "circle" {
-                    "r"
-                } else {
-                    "rx"
-                },
-                0.0,
-            ),
-        );
-        let ry = if node.Name() == "circle" {
-            rx
-        } else {
-            cpp_max(0.0, attribute_number(node, "ry", 0.0))
-        };
-        let cx = attribute_number(node, "cx", 0.0);
-        let cy = attribute_number(node, "cy", 0.0);
-        data.svg_shape = Some(SvgShapeData {
-            geometry: SvgShapeGeometry::kEllipse,
-            bounds_offset: Offset {
-                x: cx - rx,
-                y: cy - ry,
-            },
-            bounds_width: rx * 2.0,
-            bounds_height: ry * 2.0,
-            ..SvgShapeData::default()
-        });
-    } else if node.Name() == "line" {
-        // cpp: dom_to_layout/layout_object_tree_builder.cc:237-243
-        data.svg_shape = linear_svg_shape(
-            vec![
-                Offset {
-                    x: attribute_number(node, "x1", 0.0),
-                    y: attribute_number(node, "y1", 0.0),
-                },
-                Offset {
-                    x: attribute_number(node, "x2", 0.0),
-                    y: attribute_number(node, "y2", 0.0),
-                },
-            ],
-            false,
-        );
-    } else if node.Name() == "polyline" || node.Name() == "polygon" {
-        if let Some(points) = attribute(node, "points") {
-            let path = format!("M {points}");
-            if let Some(parsed) = ParseSVGPathDefault(&path) {
-                data.svg_shape =
-                    linear_svg_shape(parsed.flattened_points, node.Name() == "polygon");
-            }
-        }
-    } else if node.Name() == "path" {
-        if let Some(path) = attribute(node, "d") {
-            if let Some(parsed) = ParseSVGPathDefault(path) {
-                data.svg_shape = Some(SvgShapeData {
-                    geometry: SvgShapeGeometry::kPath,
-                    bounds_offset: parsed.bounds_offset,
-                    bounds_width: parsed.bounds_width,
-                    bounds_height: parsed.bounds_height,
-                    path: parsed.commands,
-                    ..SvgShapeData::default()
-                });
-            }
-        }
-    }
+    dom_node::layout_mapping::svg_shape_data::UpdateSVGShapeData(node, &mut data.svg_shape);
 
     if node.Name() == "textPath" {
         data.svg_text_path = text_path;
@@ -775,18 +602,6 @@ pub(super) fn element_metadata_svg(
             };
         }
     }
-}
-
-/// Returns the same geometry projection used when this SVG element enters the
-/// LayoutObject tree. Resource subtrees such as <pattern> do not themselves
-/// create ordinary layout descendants, but their graphics children must use
-/// identical path parsing and shape bounds.
-pub fn SVGShapeDataForResourceNode(
-    node: &crate::persistent_document::DOMNode,
-) -> Option<SvgShapeData> {
-    let mut data = ElementData::default();
-    element_metadata_svg(node, None, &mut data);
-    data.svg_shape
 }
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:376-504

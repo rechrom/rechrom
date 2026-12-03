@@ -1,6 +1,7 @@
 //! Document-owned SVG clip resources survive canonical style and frame updates.
 mod support;
 use support::test_thread;
+use dom::DOMLayoutMutations;
 
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
