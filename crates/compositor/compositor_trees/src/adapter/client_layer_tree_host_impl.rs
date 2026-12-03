@@ -121,7 +121,7 @@ pub trait ClientWorkletCapabilities
     );
     fn ClientTakeImagesToInvalidate(
         &mut self,
-        tracker: super::tile_manager::CheckerImageTrackerId,
+        tracker: compositor_tile::tile_manager_services::CheckerImageTrackerId,
     ) -> PaintImageIdFlatSet;
     fn ClientHasOngoingWorkletDispatch(&self, painter: &crate::runtime::host_owners::PaintWorkletLayerPainter) -> bool;
     fn ClientNotifyPaintWorkletStateChange(

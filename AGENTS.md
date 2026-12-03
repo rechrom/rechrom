@@ -331,15 +331,22 @@ and lifecycle owner (`LayerizeEngine` and its doors, `mutation`, `queries`,
 `ContentLayerClientImpl`, `PendingLayer`, `LayersAsJSON`,
 `RasterInvalidator`, `DisplayItemRasterInvalidator`,
 `RasterInvalidationTracking`, with the Paint-value bindings and the main
-paint services) → `layerize_layer_tree` (cc main layers and the main
-`LayerTreeHost`) → `layerize_commit` (the commit vocabulary). Each package
-names only packages after it and none names the facade. Until the commit
-vocabulary stops naming the main layers (the main layer
-handles, `ProtectedCommitLease` lending the `LayerTreeHost`, the impl
-`TreeSynchronizer` walking main layers), the layer tree lives inside
-`layerize_commit`, and `layerize_layer_tree` is not yet its own package. The
-cc main layers name only the cc-side `MainLayerServices`, never a Blink
-type.
+paint services) → `layerize_commit` (the commit vocabulary: the ProxyMain
+↔ ProxyImpl messages and task queues, `ProtectedCommitLease`, and
+`ProxyMainState`, the ProxyMain state behind the host's cc::Proxy) →
+`layerize_layer_tree` (cc/layers Layer side and `RecordingSource`, the main
+`LayerTreeHost` with the `CommitState` and `ThreadUnsafeCommitState` it
+owns, the cc property trees, the `AnimationHost`, and the push-target
+traits the layers call). Each package names only packages after it and
+none names the facade. The layer tree sits below the commit vocabulary as
+cc/layers and cc/trees/layer_tree_host sit below cc/trees/proxy_main:
+`CommitState` holds the concrete `LayerRef` / `LayerBorrow`, layers push
+concrete values, and `LayerTreeHost` reaches ProxyMain only through its
+cc::Proxy (`ProxyMainSink`, marked `// Kept: cc::Proxy`), one call per
+Proxy request. `layerize_commit` re-exports every `layerize_layer_tree`
+module under its own path, so the impl side names the layer types through
+the commit vocabulary only. The cc main layers name only the cc-side
+`MainLayerServices`, never a Blink type.
 `LayerizeEngine` has three doors: `Apply(LayerizeMutation) ->
 LifecycleInvalidation` (every outside input), `Update(LayerizeUpdateInput {
 artifact }) -> Result<LayerizeUpdateResult, LayerizeError>` (Blink
@@ -422,8 +429,10 @@ new adapter name or module fails it.
   LayerTreeHostImpl, split into one module file per Chromium section,
   LayerTreeImpl, TreeSynchronizer, tree sync and activation, the
   draw-property walk, OcclusionTracker, ThrottleDecider and the
-  PrepareToDraw / GenerateCompositorFrame phases; for now also TileManager, InputHandler and the owner
-  glue under `runtime`, which still reach LayerTreeHostImpl directly) →
+  PrepareToDraw / GenerateCompositorFrame phases, and LayerTreeHostImpl's
+  implementation of cc's CompositorDelegateForInput for InputHandler; for
+  now also the owner glue under `runtime`, which still reaches
+  LayerTreeHostImpl directly) →
   `compositor_layers` (cc/layers: LayerImpl, PictureLayerImpl,
   TileBasedLayerImpl, scrollbar/surface/solid-color layers,
   RenderSurfaceImpl and the DamageTracker it owns, the `CompositorLayer`
@@ -434,12 +443,15 @@ new adapter name or module fails it.
   FrameData, SwapPromise, render-frame metadata, the unbounded frame-sink
   handler, and pure draw-property / render-surface policies) →
   `compositor_tile` →
-  `compositor_resource` → `compositor_raster`; `compositor_input` and
-  `compositor_scheduler` (the leaf: it names no other impl package). The
-  target moves TileManager and InputHandler down into `compositor_tile` /
-  `compositor_input` once their host facets (TileDiagnostics and the
-  runtime resource values; cc's CompositorDelegateForInput over
-  LayerTreeHostImpl) are typed there.
+  `compositor_resource` → `compositor_raster`; `compositor_input` (cc/input:
+  InputHandler, which reaches LayerTreeHostImpl only through the
+  `CompositorDelegateForInput` it defines, with the scrollbar, viewport,
+  browser-controls and elasticity helpers) and `compositor_scheduler` (the
+  leaves: they name no other impl package). TileManager lives in
+  `compositor_tile` with the concrete tile classes (no type family); it
+  reaches LayerTreeHostImpl only through its TileManagerClient traits and
+  the injected raster, image and diagnostics services in
+  `compositor_tile::tile_manager_services`.
 - `compositor` is the Page-facing facade of the impl side. The cc shared
   roots `scroll_snap`, `scroll_animation`, `compositor_tree` (cc property
   trees and their nodes), `compositor_animation` (cc/animation: animations,

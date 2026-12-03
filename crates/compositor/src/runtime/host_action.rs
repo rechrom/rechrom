@@ -5,10 +5,7 @@
 use super::{
     engine_factory::FactoryCapabilities,
     host_owners::EventsMetricsManager,
-    input::{
-        EventMetricsDoneCallback, EventMetricsScopedMonitor, LatencyInfo,
-        LatencyInfoSwapPromiseMonitor,
-    },
+    input::{EventMetricsDoneCallback, EventMetricsScopedMonitor, LatencyInfo},
 };
 use crate::{
     adapter::layer_tree_host_impl::{HostImplAServices, HostImplDelegateId, HostImplWeak},
@@ -39,7 +36,7 @@ impl HostImplAServices for HostActionServices {
         &mut self,
         latency: Option<&mut LatencyInfo>,
         owner: HostImplWeak,
-    ) -> Box<dyn LatencyInfoSwapPromiseMonitor> {
+    ) -> Box<dyn crate::adapter::layer_tree_host_impl::HostLatencyInfoSwapPromiseMonitor> {
         self.capabilities.latency_monitors.Create(
             latency,
             owner,

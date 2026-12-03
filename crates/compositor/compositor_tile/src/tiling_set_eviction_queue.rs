@@ -11,7 +11,6 @@ use super::{
     WhichTree,
 };
 use crate::{
-    picture_layer_tiling_types::PictureLayerTilingTypes,
     prioritized_tile_types::PrioritizedTileResidentExt,
     tile_types::PictureLayerTilingId,
     tiling_data::{DifferenceIterator, Iterator, ReverseSpiralDifferenceIterator},
@@ -60,25 +59,25 @@ impl Phase {
 // Source non-owning tiling pointers are identities, never copied tiling state.
 // Iterators receive this same resident ordered vector as a call-scoped slice,
 // replacing their vector* without making a self-referential Rust object.
-pub struct TilingSetEvictionQueue<B: PictureLayerTilingTypes> {
+pub struct TilingSetEvictionQueue {
     tree_: WhichTree,
     phase_: Phase,
     current_tile_: PrioritizedTile,
     tilings_: Vec<PictureLayerTilingId>,
-    eventually_iterator_: EventuallyTilingIterator<B>,
-    soon_iterator_: SoonBorderTilingIterator<B>,
-    skewport_iterator_: SkewportTilingIterator<B>,
-    pending_visible_iterator_: PendingVisibleTilingIterator<B>,
-    visible_iterator_: VisibleTilingIterator<B>,
+    eventually_iterator_: EventuallyTilingIterator,
+    soon_iterator_: SoonBorderTilingIterator,
+    skewport_iterator_: SkewportTilingIterator,
+    pending_visible_iterator_: PendingVisibleTilingIterator,
+    visible_iterator_: VisibleTilingIterator,
     is_drawing_layer_: bool,
 }
-impl<B: PictureLayerTilingTypes> TilingSetEvictionQueue<B> {
+impl TilingSetEvictionQueue {
     // Source: cc/tiles/tiling_set_eviction_queue.h:68-70
     // Source: cc/tiles/tiling_set_eviction_queue.cc:15-33
     pub fn new(
         tiling_set: PictureLayerTilingSetId,
         is_drawing_layer: bool,
-        context: &dyn EvictionQueueContext<B>,
+        context: &dyn EvictionQueueContext,
     ) -> Self {
         let mut result = Self {
             tree_: context.TilingSetById(tiling_set).tree(),
@@ -110,7 +109,7 @@ impl<B: PictureLayerTilingTypes> TilingSetEvictionQueue<B> {
     fn GenerateTilingOrder(
         &mut self,
         tiling_set: PictureLayerTilingSetId,
-        context: &dyn EvictionQueueContext<B>,
+        context: &dyn EvictionQueueContext,
     ) {
         self.tilings_
             .reserve(context.TilingSetById(tiling_set).num_tilings());
@@ -155,7 +154,7 @@ impl<B: PictureLayerTilingTypes> TilingSetEvictionQueue<B> {
     }
     // Source: cc/tiles/tiling_set_eviction_queue.h:199
     // Source: cc/tiles/tiling_set_eviction_queue.cc:66-126
-    fn AdvancePhase(&mut self, context: &dyn EvictionQueueContext<B>) {
+    fn AdvancePhase(&mut self, context: &dyn EvictionQueueContext) {
         self.current_tile_ = PrioritizedTile::default();
         while self.current_tile_.tile_id().is_none()
             && self.phase_ != Phase::VISIBLE_RECT_REQUIRED_FOR_ACTIVATION_UNOCCLUDED
@@ -262,7 +261,7 @@ impl<B: PictureLayerTilingTypes> TilingSetEvictionQueue<B> {
     }
     // Source: cc/tiles/tiling_set_eviction_queue.h:73
     // Source: cc/tiles/tiling_set_eviction_queue.cc:137-173
-    pub fn Pop(&mut self, context: &dyn EvictionQueueContext<B>) {
+    pub fn Pop(&mut self, context: &dyn EvictionQueueContext) {
         debug_assert!(!self.IsEmpty());
         self.current_tile_ = PrioritizedTile::default();
         match self.phase_ {
@@ -338,14 +337,13 @@ cursor_impl!(Iterator);
 cursor_impl!(DifferenceIterator);
 cursor_impl!(ReverseSpiralDifferenceIterator);
 // Source: cc/tiles/tiling_set_eviction_queue.h:92-122
-struct EvictionRectIterator<B: PictureLayerTilingTypes> {
+struct EvictionRectIterator {
     prioritized_tile_: PrioritizedTile,
     tree_: WhichTree,
     priority_rect_type_: Option<PriorityRectType>,
     tiling_index_: usize,
-    source_type_: std::marker::PhantomData<fn() -> B>,
 }
-impl<B: PictureLayerTilingTypes> Default for EvictionRectIterator<B> {
+impl Default for EvictionRectIterator {
     // Source: cc/tiles/tiling_set_eviction_queue.cc:175-178
     fn default() -> Self {
         Self {
@@ -353,11 +351,10 @@ impl<B: PictureLayerTilingTypes> Default for EvictionRectIterator<B> {
             tree_: WhichTree::ACTIVE_TREE,
             priority_rect_type_: None,
             tiling_index_: 0,
-            source_type_: std::marker::PhantomData,
         }
     }
 }
-impl<B: PictureLayerTilingTypes> EvictionRectIterator<B> {
+impl EvictionRectIterator {
     // Source: cc/tiles/tiling_set_eviction_queue.cc:180-187
     fn new(tree: WhichTree, priority_rect_type: PriorityRectType) -> Self {
         Self {
@@ -365,7 +362,6 @@ impl<B: PictureLayerTilingTypes> EvictionRectIterator<B> {
             tree_: tree,
             priority_rect_type_: Some(priority_rect_type),
             tiling_index_: 0,
-            source_type_: std::marker::PhantomData,
         }
     }
     // Source: cc/tiles/tiling_set_eviction_queue.h:101-102
@@ -380,7 +376,7 @@ impl<B: PictureLayerTilingTypes> EvictionRectIterator<B> {
         &mut self,
         iterator: &mut impl TileCursor,
         tilings: &[PictureLayerTilingId],
-        context: &dyn EvictionQueueContext<B>,
+        context: &dyn EvictionQueueContext,
     ) -> bool {
         let mut found_tile = false;
         while !found_tile {
@@ -398,7 +394,7 @@ impl<B: PictureLayerTilingTypes> EvictionRectIterator<B> {
         &mut self,
         iterator: &impl TileCursor,
         tilings: &[PictureLayerTilingId],
-        context: &dyn EvictionQueueContext<B>,
+        context: &dyn EvictionQueueContext,
     ) -> bool {
         let tiling = tilings[self.tiling_index_];
         let tile = context
@@ -440,11 +436,11 @@ impl<B: PictureLayerTilingTypes> EvictionRectIterator<B> {
 }
 
 // Source: cc/tiles/tiling_set_eviction_queue.h:186-197
-struct EventuallyTilingIterator<B: PictureLayerTilingTypes> {
-    base: EvictionRectIterator<B>,
+struct EventuallyTilingIterator {
+    base: EvictionRectIterator,
     iterator_: ReverseSpiralDifferenceIterator,
 }
-impl<B: PictureLayerTilingTypes> Default for EventuallyTilingIterator<B> {
+impl Default for EventuallyTilingIterator {
     fn default() -> Self {
         Self {
             base: EvictionRectIterator::default(),
@@ -452,12 +448,12 @@ impl<B: PictureLayerTilingTypes> Default for EventuallyTilingIterator<B> {
         }
     }
 }
-impl<B: PictureLayerTilingTypes> EventuallyTilingIterator<B> {
+impl EventuallyTilingIterator {
     // Source: cc/tiles/tiling_set_eviction_queue.cc:228-254
     fn new(
         tilings: &[PictureLayerTilingId],
         tree: WhichTree,
-        context: &dyn EvictionQueueContext<B>,
+        context: &dyn EvictionQueueContext,
     ) -> Self {
         let mut result = Self {
             base: EvictionRectIterator::new(tree, PriorityRectType::EVENTUALLY_RECT),
@@ -499,7 +495,7 @@ impl<B: PictureLayerTilingTypes> EventuallyTilingIterator<B> {
     fn Advance(
         &mut self,
         tilings: &[PictureLayerTilingId],
-        context: &dyn EvictionQueueContext<B>,
+        context: &dyn EvictionQueueContext,
     ) -> &mut Self {
         let mut found_tile = self
             .base
@@ -536,11 +532,11 @@ impl<B: PictureLayerTilingTypes> EventuallyTilingIterator<B> {
 }
 
 // Source: cc/tiles/tiling_set_eviction_queue.h:173-184
-struct SoonBorderTilingIterator<B: PictureLayerTilingTypes> {
-    base: EvictionRectIterator<B>,
+struct SoonBorderTilingIterator {
+    base: EvictionRectIterator,
     iterator_: ReverseSpiralDifferenceIterator,
 }
-impl<B: PictureLayerTilingTypes> Default for SoonBorderTilingIterator<B> {
+impl Default for SoonBorderTilingIterator {
     fn default() -> Self {
         Self {
             base: EvictionRectIterator::default(),
@@ -548,12 +544,12 @@ impl<B: PictureLayerTilingTypes> Default for SoonBorderTilingIterator<B> {
         }
     }
 }
-impl<B: PictureLayerTilingTypes> SoonBorderTilingIterator<B> {
+impl SoonBorderTilingIterator {
     // Source: cc/tiles/tiling_set_eviction_queue.cc:278-306
     fn new(
         tilings: &[PictureLayerTilingId],
         tree: WhichTree,
-        context: &dyn EvictionQueueContext<B>,
+        context: &dyn EvictionQueueContext,
     ) -> Self {
         let mut result = Self {
             base: EvictionRectIterator::new(tree, PriorityRectType::SOON_BORDER_RECT),
@@ -595,7 +591,7 @@ impl<B: PictureLayerTilingTypes> SoonBorderTilingIterator<B> {
     fn Advance(
         &mut self,
         tilings: &[PictureLayerTilingId],
-        context: &dyn EvictionQueueContext<B>,
+        context: &dyn EvictionQueueContext,
     ) -> &mut Self {
         let mut found_tile = self
             .base
@@ -632,11 +628,11 @@ impl<B: PictureLayerTilingTypes> SoonBorderTilingIterator<B> {
 }
 
 // Source: cc/tiles/tiling_set_eviction_queue.h:160-171
-struct SkewportTilingIterator<B: PictureLayerTilingTypes> {
-    base: EvictionRectIterator<B>,
+struct SkewportTilingIterator {
+    base: EvictionRectIterator,
     iterator_: ReverseSpiralDifferenceIterator,
 }
-impl<B: PictureLayerTilingTypes> Default for SkewportTilingIterator<B> {
+impl Default for SkewportTilingIterator {
     fn default() -> Self {
         Self {
             base: EvictionRectIterator::default(),
@@ -644,12 +640,12 @@ impl<B: PictureLayerTilingTypes> Default for SkewportTilingIterator<B> {
         }
     }
 }
-impl<B: PictureLayerTilingTypes> SkewportTilingIterator<B> {
+impl SkewportTilingIterator {
     // Source: cc/tiles/tiling_set_eviction_queue.cc:330-356
     fn new(
         tilings: &[PictureLayerTilingId],
         tree: WhichTree,
-        context: &dyn EvictionQueueContext<B>,
+        context: &dyn EvictionQueueContext,
     ) -> Self {
         let mut result = Self {
             base: EvictionRectIterator::new(tree, PriorityRectType::SKEWPORT_RECT),
@@ -691,7 +687,7 @@ impl<B: PictureLayerTilingTypes> SkewportTilingIterator<B> {
     fn Advance(
         &mut self,
         tilings: &[PictureLayerTilingId],
-        context: &dyn EvictionQueueContext<B>,
+        context: &dyn EvictionQueueContext,
     ) -> &mut Self {
         let mut found_tile = self
             .base
@@ -728,12 +724,12 @@ impl<B: PictureLayerTilingTypes> SkewportTilingIterator<B> {
 }
 
 // Source: cc/tiles/tiling_set_eviction_queue.h:124-139
-struct PendingVisibleTilingIterator<B: PictureLayerTilingTypes> {
-    base: EvictionRectIterator<B>,
+struct PendingVisibleTilingIterator {
+    base: EvictionRectIterator,
     iterator_: DifferenceIterator,
     return_required_for_activation_tiles_: Option<bool>,
 }
-impl<B: PictureLayerTilingTypes> Default for PendingVisibleTilingIterator<B> {
+impl Default for PendingVisibleTilingIterator {
     // Source: cc/tiles/tiling_set_eviction_queue.h:126
     // The default native bool is uninitialized and never read before the
     // parameterized constructor; None preserves that inaccessible state.
@@ -745,13 +741,13 @@ impl<B: PictureLayerTilingTypes> Default for PendingVisibleTilingIterator<B> {
         }
     }
 }
-impl<B: PictureLayerTilingTypes> PendingVisibleTilingIterator<B> {
+impl PendingVisibleTilingIterator {
     // Source: cc/tiles/tiling_set_eviction_queue.cc:380-413
     fn new(
         tilings: &[PictureLayerTilingId],
         tree: WhichTree,
         return_required_for_activation_tiles: bool,
-        context: &dyn EvictionQueueContext<B>,
+        context: &dyn EvictionQueueContext,
     ) -> Self {
         let mut result = Self {
             base: EvictionRectIterator::new(tree, PriorityRectType::PENDING_VISIBLE_RECT),
@@ -791,7 +787,7 @@ impl<B: PictureLayerTilingTypes> PendingVisibleTilingIterator<B> {
     fn Advance(
         &mut self,
         tilings: &[PictureLayerTilingId],
-        context: &dyn EvictionQueueContext<B>,
+        context: &dyn EvictionQueueContext,
     ) -> &mut Self {
         let mut found_tile = self
             .base
@@ -832,10 +828,10 @@ impl<B: PictureLayerTilingTypes> PendingVisibleTilingIterator<B> {
     fn TileMatchesRequiredFlags(
         &self,
         tile: &PrioritizedTile,
-        context: &dyn EvictionQueueContext<B>,
+        context: &dyn EvictionQueueContext,
     ) -> bool {
         let activation_flag_matches = tile
-            .tile::<PictureLayerTiling<B>>(context)
+            .tile::<PictureLayerTiling>(context)
             .expect("source nonnull tile")
             .required_for_activation()
             == self
@@ -846,13 +842,13 @@ impl<B: PictureLayerTilingTypes> PendingVisibleTilingIterator<B> {
 }
 
 // Source: cc/tiles/tiling_set_eviction_queue.h:141-158
-struct VisibleTilingIterator<B: PictureLayerTilingTypes> {
-    base: EvictionRectIterator<B>,
+struct VisibleTilingIterator {
+    base: EvictionRectIterator,
     iterator_: Iterator,
     return_occluded_tiles_: Option<bool>,
     return_required_for_activation_tiles_: Option<bool>,
 }
-impl<B: PictureLayerTilingTypes> Default for VisibleTilingIterator<B> {
+impl Default for VisibleTilingIterator {
     // Source: cc/tiles/tiling_set_eviction_queue.h:143
     fn default() -> Self {
         Self {
@@ -863,14 +859,14 @@ impl<B: PictureLayerTilingTypes> Default for VisibleTilingIterator<B> {
         }
     }
 }
-impl<B: PictureLayerTilingTypes> VisibleTilingIterator<B> {
+impl VisibleTilingIterator {
     // Source: cc/tiles/tiling_set_eviction_queue.cc:446-481
     fn new(
         tilings: &[PictureLayerTilingId],
         tree: WhichTree,
         return_occluded_tiles: bool,
         return_required_for_activation_tiles: bool,
-        context: &dyn EvictionQueueContext<B>,
+        context: &dyn EvictionQueueContext,
     ) -> Self {
         let mut result = Self {
             base: EvictionRectIterator::new(tree, PriorityRectType::VISIBLE_RECT),
@@ -915,7 +911,7 @@ impl<B: PictureLayerTilingTypes> VisibleTilingIterator<B> {
     fn Advance(
         &mut self,
         tilings: &[PictureLayerTilingId],
-        context: &dyn EvictionQueueContext<B>,
+        context: &dyn EvictionQueueContext,
     ) -> &mut Self {
         let mut found_tile = self
             .base
@@ -959,10 +955,10 @@ impl<B: PictureLayerTilingTypes> VisibleTilingIterator<B> {
     fn TileMatchesRequiredFlags(
         &self,
         tile: &PrioritizedTile,
-        context: &dyn EvictionQueueContext<B>,
+        context: &dyn EvictionQueueContext,
     ) -> bool {
         let activation_flag_matches = tile
-            .tile::<PictureLayerTiling<B>>(context)
+            .tile::<PictureLayerTiling>(context)
             .expect("source nonnull tile")
             .required_for_activation()
             == self

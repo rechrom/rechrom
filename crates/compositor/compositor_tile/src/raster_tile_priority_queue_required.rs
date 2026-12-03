@@ -1,5 +1,4 @@
 // Translation status: complete
-use crate::picture_layer_tiling_types::PictureLayerTilingTypes;
 // Copyright 2015 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
@@ -12,17 +11,15 @@ use super::{
         RasterQueueContext, RasterQueueLayer, RasterTilePriorityQueue, Type,
     },
 };
-use std::marker::PhantomData;
 
 // Source: cc/tiles/raster_tile_priority_queue_required.cc:17-37.
 fn AppendTilingSetRequiredQueues<
-    B: PictureLayerTilingTypes,
-    L: RasterQueueLayer<B>,
+    L: RasterQueueLayer,
     R: IntoIterator<Item = L>,
 >(
     layers: R,
-    queues: &mut Vec<Box<TilingSetRasterQueueRequired<B>>>,
-    context: &dyn RasterQueueContext<B>,
+    queues: &mut Vec<Box<TilingSetRasterQueueRequired>>,
+    context: &dyn RasterQueueContext,
 ) {
     let cc_slimming_enabled = context.IsCCSlimmingEnabled();
     for layer in layers {
@@ -49,28 +46,26 @@ fn AppendTilingSetRequiredQueues<
 // Source: cc/tiles/raster_tile_priority_queue_required.h:20-44.
 // Native unique_ptr ownership remains Box; each inner queue is now the same
 // package canonical concrete type. Only source non-owning identities persist.
-pub struct RasterTilePriorityQueueRequired<B: PictureLayerTilingTypes> {
-    tiling_set_queues_: Vec<Box<TilingSetRasterQueueRequired<B>>>,
-    source_type_: PhantomData<fn() -> B>,
+pub struct RasterTilePriorityQueueRequired {
+    tiling_set_queues_: Vec<Box<TilingSetRasterQueueRequired>>,
 }
-impl<B: PictureLayerTilingTypes> RasterTilePriorityQueueRequired<B> {
+impl RasterTilePriorityQueueRequired {
     // Source: cc/tiles/raster_tile_priority_queue_required.h:22-28;
     //         cc/tiles/raster_tile_priority_queue_required.cc:41-43.
     // Empty constructor/default destructor; deleted copy maps to no Clone.
     pub fn new() -> Self {
         Self {
             tiling_set_queues_: Vec::new(),
-            source_type_: PhantomData,
         }
     }
     // Source: cc/tiles/raster_tile_priority_queue_required.h:35-41;
     //         cc/tiles/raster_tile_priority_queue_required.cc:45-56.
-    pub fn Build<L: RasterQueueLayer<B>, R: IntoIterator<Item = L>>(
+    pub fn Build<L: RasterQueueLayer, R: IntoIterator<Item = L>>(
         &mut self,
         active_layers: R,
         pending_layers: R,
         r#type: Type,
-        context: &dyn RasterQueueContext<B>,
+        context: &dyn RasterQueueContext,
     ) {
         debug_assert_ne!(r#type as i32, Type::ALL as i32);
         if r#type == Type::REQUIRED_FOR_DRAW {
@@ -80,10 +75,10 @@ impl<B: PictureLayerTilingTypes> RasterTilePriorityQueueRequired<B> {
         }
     }
     // Source: cc/tiles/raster_tile_priority_queue_required.cc:58-76.
-    fn BuildRequiredForDraw<L: RasterQueueLayer<B>, R: IntoIterator<Item = L>>(
+    fn BuildRequiredForDraw<L: RasterQueueLayer, R: IntoIterator<Item = L>>(
         &mut self,
         active_layers: R,
-        context: &dyn RasterQueueContext<B>,
+        context: &dyn RasterQueueContext,
     ) {
         let cc_slimming_enabled = context.IsCCSlimmingEnabled();
         for layer in active_layers {
@@ -107,17 +102,17 @@ impl<B: PictureLayerTilingTypes> RasterTilePriorityQueueRequired<B> {
         }
     }
     // Source: cc/tiles/raster_tile_priority_queue_required.cc:78-83.
-    fn BuildRequiredForActivation<L: RasterQueueLayer<B>, R: IntoIterator<Item = L>>(
+    fn BuildRequiredForActivation<L: RasterQueueLayer, R: IntoIterator<Item = L>>(
         &mut self,
         active_layers: R,
         pending_layers: R,
-        context: &dyn RasterQueueContext<B>,
+        context: &dyn RasterQueueContext,
     ) {
         AppendTilingSetRequiredQueues(active_layers, &mut self.tiling_set_queues_, context);
         AppendTilingSetRequiredQueues(pending_layers, &mut self.tiling_set_queues_, context);
     }
 }
-impl<B: PictureLayerTilingTypes> RasterTilePriorityQueue<B> for RasterTilePriorityQueueRequired<B> {
+impl RasterTilePriorityQueue for RasterTilePriorityQueueRequired {
     // Source: cc/tiles/raster_tile_priority_queue_required.h:29-31;
     //         cc/tiles/raster_tile_priority_queue_required.cc:85-87.
     fn IsEmpty(&self) -> bool {
@@ -132,7 +127,7 @@ impl<B: PictureLayerTilingTypes> RasterTilePriorityQueue<B> for RasterTilePriori
             .Top()
     }
     // Source: cc/tiles/raster_tile_priority_queue_required.cc:94-99.
-    fn Pop(&mut self, context: &dyn RasterQueueContext<B>) {
+    fn Pop(&mut self, context: &dyn RasterQueueContext) {
         debug_assert!(!self.IsEmpty());
         self.tiling_set_queues_
             .last_mut()

@@ -4,36 +4,24 @@ version = "0.0.1"
 edition = "2021"
 publish = false
 
-# The boundary-6 commit vocabulary (CommitState, ThreadUnsafeCommitState,
-# proxy messages, cc property trees, AnimationHost, push-target traits, UI
-# resources) together with the main cc layer tree and LayerTreeHost that
-# CommitState and LayerTreeHostImpl::FinishCommit name. The compositor
-# depends on this package only. It names cc shared roots and value crates,
-# never Blink (`paint`, `layerize_compositing`) or the facade
+# The boundary-6 commit vocabulary: the ProxyMain <-> ProxyImpl messages and
+# task queues, the ProtectedCommitLease, the ProxyMain state behind the
+# LayerTreeHost's cc::Proxy, and the re-exports of the main cc layer tree,
+# CommitState, property trees and AnimationHost (`layerize_layer_tree`, below
+# it) that LayerTreeHostImpl::FinishCommit names. The compositor depends on
+# this package only. It names cc shared roots, value crates and the layer
+# tree, never Blink (`paint`, `layerize_compositing`) or the facade
 # (guard: ../tests/layerize_boundary.rs).
 [dependencies]
-# cc/paint values (`paint` re-exports them).
-cc_paint = { path = "../../compositor/cc_paint" }
-compositor_tree = { path = "../../compositor/compositor_tree" }
-# cc shared values (cc/input, LayerTreeSettings fields, viz, gfx) named by
-# both sides.
+# cc/layers, the main LayerTreeHost, CommitState, property trees,
+# AnimationHost (cc/trees/proxy_main.h includes layer_tree_host.h).
+layerize_layer_tree = { path = "../layerize_layer_tree" }
+# cc shared values (BeginFrameArgs, CommitEarlyOutReason).
 compositor_values = { path = "../../compositor/compositor_values" }
-# components/viz/common values (CopyOutputRequest, surface metadata).
+# components/viz/common values carried by the proxy messages.
 viz_common = { path = "../../viz/viz_common" }
-# cc/raster RasterSource (created by RecordingSource::CreateRasterSource).
-cc_raster = { path = "../../compositor/cc_raster" }
-compositor_animation = { path = "../../compositor/compositor_animation" }
 scroll_animation = { path = "../../compositor/scroll_animation" }
-skia = { path = "../../skia" }
-# Blink platform/graphics/paint values: the ForeignLayer interface, the
-# ScrollbarDisplayItem values and cc paint value types.
-paint_artifact = { path = "../../paint/paint_artifact" }
-foundation = { path = "../../foundation" }
-browser_tracing = { path = "../../tracing" }
-serde_json = "1"
-# Paint metric sampler seed of the Skia paint platform (runtime/paint/services.rs).
-getrandom = "0.4"
 
 [dev-dependencies]
 # Untranslated style symbols the test binary links (as style_parser tests).
-layout_base = { path = "../../layout/layout_base" }
+layout_base = { path = "../../layout/layout_base", features = ["translation_in_progress"] }

@@ -1,5 +1,4 @@
 // Translation status: complete
-use crate::picture_layer_tiling_types::PictureLayerTilingTypes;
 // Copyright 2014 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
@@ -19,22 +18,21 @@ use crate::{
     tile_types::{PictureLayerTilingId, TileId},
     tiling_data::Iterator,
 };
-use std::marker::PhantomData;
 
 // Source: cc/tiles/tiling_set_raster_queue_required.h:24-31,60-67.
 // The default C++ ctor leaves type_ uninitialized. None represents that
 // inaccessible value on the empty-queue path, rather than inventing a Type.
-pub struct TilingSetRasterQueueRequired<B: PictureLayerTilingTypes> {
-    iterator_: TilingIterator<B>,
+pub struct TilingSetRasterQueueRequired {
+    iterator_: TilingIterator,
     type_: Option<Type>,
 }
-impl<B: PictureLayerTilingTypes> TilingSetRasterQueueRequired<B> {
+impl TilingSetRasterQueueRequired {
     // Source: cc/tiles/tiling_set_raster_queue_required.h:24-26;
     //         cc/tiles/tiling_set_raster_queue_required.cc:18-51.
     pub fn Create(
         set: PictureLayerTilingSetId,
         r#type: Type,
-        context: &dyn RasterQueueContext<B>,
+        context: &dyn RasterQueueContext,
     ) -> Option<Box<Self>> {
         debug_assert_ne!(r#type as i32, Type::ALL as i32);
         let mut tiling = None;
@@ -90,7 +88,7 @@ impl<B: PictureLayerTilingTypes> TilingSetRasterQueueRequired<B> {
     fn with_tiling(
         tiling: PictureLayerTilingId,
         r#type: Type,
-        context: &dyn RasterQueueContext<B>,
+        context: &dyn RasterQueueContext,
     ) -> Self {
         debug_assert!(!context.TilingById(tiling).all_tiles_done());
         let iterator = if r#type == Type::REQUIRED_FOR_ACTIVATION {
@@ -117,7 +115,7 @@ impl<B: PictureLayerTilingTypes> TilingSetRasterQueueRequired<B> {
     }
     // Source: cc/tiles/tiling_set_raster_queue_required.h:30;
     //         cc/tiles/tiling_set_raster_queue_required.cc:80-85.
-    pub fn Pop(&mut self, context: &dyn RasterQueueContext<B>) {
+    pub fn Pop(&mut self, context: &dyn RasterQueueContext) {
         debug_assert!(!self.IsEmpty());
         self.iterator_.Advance(context);
         while !self.iterator_.done() && !self.IsTileRequired(self.iterator_.get(), context) {
@@ -132,15 +130,15 @@ impl<B: PictureLayerTilingTypes> TilingSetRasterQueueRequired<B> {
     }
     // Source: cc/tiles/tiling_set_raster_queue_required.h:64;
     //         cc/tiles/tiling_set_raster_queue_required.cc:92-98.
-    fn IsTileRequired(&self, tile: &PrioritizedTile, context: &dyn RasterQueueContext<B>) -> bool {
+    fn IsTileRequired(&self, tile: &PrioritizedTile, context: &dyn RasterQueueContext) -> bool {
         (self.type_ == Some(Type::REQUIRED_FOR_ACTIVATION)
             && tile
-                .tile::<crate::picture_layer_tiling::PictureLayerTiling<B>>(context)
+                .tile::<crate::picture_layer_tiling::PictureLayerTiling>(context)
                 .expect("source nonnull tile")
                 .required_for_activation())
             || (self.type_ == Some(Type::REQUIRED_FOR_DRAW)
                 && tile
-                    .tile::<crate::picture_layer_tiling::PictureLayerTiling<B>>(context)
+                    .tile::<crate::picture_layer_tiling::PictureLayerTiling>(context)
                     .expect("source nonnull tile")
                     .required_for_draw())
     }
@@ -149,13 +147,12 @@ impl<B: PictureLayerTilingTypes> TilingSetRasterQueueRequired<B> {
 // Source: cc/tiles/tiling_set_raster_queue_required.h:37-58.
 // tiling_data_ aliases the selected tiling's own data; retaining the tiling ID
 // resolves the same object. The native Iterator owns only its cursor/IndexRect.
-struct TilingIterator<B: PictureLayerTilingTypes> {
+struct TilingIterator {
     tiling_: Option<PictureLayerTilingId>,
     current_tile_: PrioritizedTile,
     visible_iterator_: Iterator,
-    source_type_: PhantomData<fn() -> B>,
 }
-impl<B: PictureLayerTilingTypes> Default for TilingIterator<B> {
+impl Default for TilingIterator {
     // Source: cc/tiles/tiling_set_raster_queue_required.h:39;
     //         cc/tiles/tiling_set_raster_queue_required.cc:100-102.
     fn default() -> Self {
@@ -163,17 +160,16 @@ impl<B: PictureLayerTilingTypes> Default for TilingIterator<B> {
             tiling_: None,
             current_tile_: PrioritizedTile::default(),
             visible_iterator_: Iterator::default(),
-            source_type_: PhantomData,
         }
     }
 }
-impl<B: PictureLayerTilingTypes> TilingIterator<B> {
+impl TilingIterator {
     // Source: cc/tiles/tiling_set_raster_queue_required.h:40-42;
     //         cc/tiles/tiling_set_raster_queue_required.cc:104-125.
     fn new(
         tiling: PictureLayerTilingId,
         pending: bool,
-        context: &dyn RasterQueueContext<B>,
+        context: &dyn RasterQueueContext,
     ) -> Self {
         let mut result = Self {
             tiling_: Some(tiling),
@@ -194,7 +190,6 @@ impl<B: PictureLayerTilingTypes> TilingIterator<B> {
                     )
                 }
             },
-            source_type_: PhantomData,
         };
         if !result.visible_iterator_.IsValid() {
             return result;
@@ -232,7 +227,7 @@ impl<B: PictureLayerTilingTypes> TilingIterator<B> {
     }
     // Source: cc/tiles/tiling_set_raster_queue_required.h:47;
     //         cc/tiles/tiling_set_raster_queue_required.cc:129-161.
-    fn Advance(&mut self, context: &dyn RasterQueueContext<B>) -> &mut Self {
+    fn Advance(&mut self, context: &dyn RasterQueueContext) -> &mut Self {
         let tiling = self.tiling_.expect("source nonnull tiling");
         let tile;
         loop {
@@ -272,7 +267,7 @@ impl<B: PictureLayerTilingTypes> TilingIterator<B> {
     fn MakePrioritizedTile(
         tiling: PictureLayerTilingId,
         tile: TileId,
-        context: &dyn RasterQueueContext<B>,
+        context: &dyn RasterQueueContext,
     ) -> PrioritizedTile {
         let rect_type = context
             .TilingById(tiling)

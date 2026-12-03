@@ -1121,7 +1121,7 @@
             self.core
                 .latency_info_swap_promise_monitor_
                 .insert(monitor.identity());
-            Some(monitor)
+            Some(monitor as Box<dyn crate::runtime::input::LatencyInfoSwapPromiseMonitor>)
         }
         // Source: cc/trees/layer_tree_host_impl.cc:953-957.
         pub fn GetScopedEventMetricsMonitor(

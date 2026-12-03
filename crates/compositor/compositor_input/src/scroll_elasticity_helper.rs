@@ -24,17 +24,16 @@
  * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
-use crate::adapter::{
-    elasticity_context::*,
-    geometry::{PointF, Size, Vector2dF},
-    input_types::ElementId,
-    property_tree::PropertyTreeTransform,
-    scroll_elasticity::LayerTreeHostImpl,
-};
-use crate::cc::trees::{
+use crate::{elasticity_context::*, input_types::ElementId};
+use compositor_tree::{
     damage_reason::DamageReason,
+    geometry::{PointF, Size, Vector2dF},
     property_ids::kInvalidPropertyNodeId,
+};
+use layerize_commit::{
     property_tree::{ScrollTree, TransformTree, TransformTreeContext},
+    property_tree_services::PropertyTreeTransform,
+    scroll_elasticity::LayerTreeHostImpl,
     scroll_elasticity_utils::ShouldAllowOverscrollEffect,
     scroll_node::ScrollNode,
 };
@@ -78,15 +77,15 @@ fn ApplyDrawnStretchAmount<T: PropertyTreeTransform>(
 pub struct ScrollElasticityHelperImpl {
     // Rust identity mapping of source non-owning raw_ptr. The current call
     // supplies its live host; no Page/HostImpl reference is retained.
-    host_impl_: crate::adapter::layer_tree_impl::LayerTreeHostId,
+    host_impl_: compositor_tree::LayerTreeHostId,
 }
 impl ScrollElasticityHelperImpl {
     // Source: cc/input/scroll_elasticity_helper.cc:97-101.
     // The defaulted C++ destructor has the same empty-body Rust drop behavior.
-    pub fn new(owner: crate::adapter::layer_tree_impl::LayerTreeHostId) -> Self {
+    pub fn new(owner: compositor_tree::LayerTreeHostId) -> Self {
         Self { host_impl_: owner }
     }
-    pub fn owner_id(&self) -> crate::adapter::layer_tree_impl::LayerTreeHostId {
+    pub fn owner_id(&self) -> compositor_tree::LayerTreeHostId {
         self.host_impl_
     }
     fn ValidateHost<C: ElasticityOwner>(&self, host: &C) {
@@ -396,10 +395,10 @@ impl ScrollElasticityHelperImpl {
     }
     // Source: cc/input/scroll_elasticity_helper.cc:328-330.
     // The callback reaches the InputHandler that owns this helper.
-    pub fn AnimationFinished(
+    pub fn AnimationFinished<D: crate::compositor_input_interfaces::CompositorDelegateForInput>(
         &mut self,
-        input_handler: &mut crate::cc::input::input_handler::InputHandler,
-        host: &mut crate::cc::input::input_handler::InputHost<'_>,
+        input_handler: &mut crate::input_handler::InputHandler,
+        host: &mut D,
         id: ElementId,
     ) {
         input_handler.ElasticOverscrollAnimationFinished(host, id);

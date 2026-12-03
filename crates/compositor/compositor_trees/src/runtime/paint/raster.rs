@@ -3,17 +3,9 @@
 //! of tile policy, cancellation, resource accounting and completion ordering.
 use crate::runtime::skia::SkRegion;
 use super::*;
-use crate::{
-    adapter::{
-        tile_manager::{
-            RasterImageProvider, RasterPlaybackRequest, TileManagerRasterBuffer,
-            WorkletImageProvider,
-        },
-    },
-    runtime::{
-        raster_execution::{RasterBuffer, RasterPlayback},
-        types::{CpuCompositorTypes, CpuSkiaBackend},
-    },
+use crate::runtime::raster_execution::{RasterBuffer, RasterPlayback};
+use compositor_tile::tile_manager_services::{
+    RasterImageProvider, RasterPlaybackRequest, TileManagerRasterBuffer,
 };
 use compositor_tile::prioritized_tile_types::ScrollOffsetMap;
 use std::{io, sync::Arc};
@@ -49,27 +41,17 @@ impl TileRasterBuffer {
         }
     }
 }
-impl RasterImageProvider<CpuCompositorTypes<SkRegion>> for CpuPlaybackImageProvider<SkRegion> {
-    fn GetRasterContent(&mut self, image: &CpuDrawImage) -> CpuScopedRasterResult<SkRegion> {
-        self.0.GetRasterContent(image)
-    }
-}
-impl WorkletImageProvider<CpuCompositorTypes<SkRegion>> for CpuWorkletProvider<SkRegion> {
-    fn GetPaintRecordResult(&mut self, input: &CpuWorkletInput) -> CpuScopedRasterResult<SkRegion> {
-        self.0.GetPaintRecordResult(input)
-    }
-}
-struct ImageProvider<'a>(&'a mut dyn RasterImageProvider<CpuCompositorTypes<SkRegion>>);
+struct ImageProvider<'a>(&'a mut dyn RasterImageProvider);
 impl CpuImageProvider<SkRegion> for ImageProvider<'_> {
     fn GetRasterContent(&mut self, image: &CpuDrawImage) -> CpuScopedRasterResult<SkRegion> {
         self.0.GetRasterContent(image)
     }
 }
-impl TileManagerRasterBuffer<CpuCompositorTypes<SkRegion>> for TileRasterBuffer {
+impl TileManagerRasterBuffer for TileRasterBuffer {
     fn SupportsBackgroundThreadPriority(&self) -> bool {
         self.external.SupportsBackgroundThreadPriority()
     }
-    fn Playback(&mut self, request: RasterPlaybackRequest<'_, CpuCompositorTypes<SkRegion>>) {
+    fn Playback(&mut self, request: RasterPlaybackRequest<'_>) {
         let mut image_provider = ImageProvider(request.settings.image_provider);
         let mut provider = RasterImageProviderRef(&mut image_provider);
         let result = self.external.Playback(RasterPlayback {

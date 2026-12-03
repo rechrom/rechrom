@@ -1798,7 +1798,7 @@ impl HostImplAServices for CpuHostServices {
         &mut self,
         latency: Option<&mut crate::runtime::input::LatencyInfo>,
         owner: HostImplWeak,
-    ) -> Box<dyn crate::runtime::input::LatencyInfoSwapPromiseMonitor> {
+    ) -> Box<dyn crate::adapter::layer_tree_host_impl::HostLatencyInfoSwapPromiseMonitor> {
         self.lifecycle
             .CreateLatencyInfoSwapPromiseMonitor(latency, owner)
     }
@@ -3038,7 +3038,7 @@ impl
     }
     fn ClientTakeImagesToInvalidate(
         &mut self,
-        tracker: crate::adapter::tile_manager::CheckerImageTrackerId,
+        tracker: compositor_tile::tile_manager_services::CheckerImageTrackerId,
     ) -> crate::adapter::image_animation::PaintImageIdFlatSet {
         self.client_worklet.ClientTakeImagesToInvalidate(tracker)
     }

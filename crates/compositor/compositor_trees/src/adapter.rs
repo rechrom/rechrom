@@ -10,7 +10,7 @@ pub mod damage_context;
 pub mod debug_rect;
 pub use layerize_commit::paint::display_item_list_types as display_item_list;
 pub use compositor_layers::adapter::draw_property;
-pub mod elasticity_context;
+pub use compositor_input::elasticity_context;
 pub mod frame_data;
 pub mod geometry;
 pub mod history;
@@ -38,7 +38,7 @@ pub use compositor_layers::adapter::scrollbar_layer_impl_base;
 pub mod settings;
 pub use compositor_layers::adapter::solid_color_layer_impl;
 pub use compositor_layers::adapter::surface_layer_impl;
-pub mod task_runner;
+pub use compositor_values::task_runner;
 pub use compositor_layers::adapter::tile_based_layer_impl;
 pub mod time;
 pub mod trace_sink;
@@ -48,7 +48,6 @@ pub mod viewport;
 /// Compatibility export for the platform-neutral structured trace value now
 /// owned by the scheduler package.
 pub use compositor_scheduler::TraceValue;
-pub mod tile_manager;
 
 
 pub use compositor_layers::adapter::render_surface_impl;

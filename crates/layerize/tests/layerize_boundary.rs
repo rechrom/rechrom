@@ -2,8 +2,9 @@
 //!
 //! `layerize` is the main-thread half and never depends on `compositor`.
 //! The impl half (`crates/compositor`) may name only `layerize_commit` (the
-//! commit vocabulary package), never the `layerize` facade or
-//! `layerize_compositing`, and
+//! commit vocabulary package), never the `layerize` facade,
+//! `layerize_compositing` or `layerize_layer_tree` (whose layer types it
+//! names through the `layerize_commit` re-exports), and
 //! must not name Blink paint property nodes, which stay on the main thread.
 //! Cargo cannot express either rule, so this scans manifests and sources.
 //!
@@ -89,7 +90,11 @@ fn compositor_names_only_the_commit_vocabulary() {
         let text = std::fs::read_to_string(&path).unwrap();
         for (number, line) in text.lines().enumerate() {
             let line = code(line);
-            for (index, _) in line.match_indices("layerize::").chain(line.match_indices("layerize_compositing::")) {
+            for (index, _) in line
+                .match_indices("layerize::")
+                .chain(line.match_indices("layerize_compositing::"))
+                .chain(line.match_indices("layerize_layer_tree::"))
+            {
                 let preceded = line[..index]
                     .chars()
                     .next_back()
@@ -165,8 +170,12 @@ const CLASSIFICATION: &[(&str, Class)] = &[
     ("compositor_resource", Impl),
     ("compositor_raster", Impl),
     ("compositor", ImplFacade),
-    // The commit vocabulary with the main cc layer tree (the only package the
-    // impl facade names), and Blink platform/graphics/compositing.
+    // The main cc layer tree, LayerTreeHost, CommitState and AnimationHost.
+    // Main, not Shared: the impl side reaches it only through the
+    // `layerize_commit` re-exports (impl_side_does_not_depend_on_main).
+    ("layerize_layer_tree", Main),
+    // The commit vocabulary over it (the only package the impl side names),
+    // and Blink platform/graphics/compositing.
     ("layerize_commit", Main),
     ("layerize_compositing", Main),
     ("layerize", MainFacade),

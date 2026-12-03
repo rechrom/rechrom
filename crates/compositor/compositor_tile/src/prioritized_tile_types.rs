@@ -3,7 +3,7 @@
 use crate::{
     prioritized_tile::PrioritizedTile,
     tile::Tile,
-    tile_types::{PictureLayerTilingId, TileId, TileTraceContext, TileTypes},
+    tile_types::{PictureLayerTilingId, TileId, TileTraceContext},
 };
 use compositor_tree::property_types::PropertyTrace;
 use std::sync::Arc;
@@ -15,22 +15,20 @@ pub trait PrioritizedTileTraceContext: TileTraceContext {
 }
 
 pub trait PrioritizedTileTiling {
-    type Types: TileTypes;
     type RasterSource: ?Sized;
     type PaintWorkletRecordMap: ?Sized;
     fn raster_source(&self) -> &Option<Arc<Self::RasterSource>>;
 }
 
 pub trait PrioritizedTileContext<T: PrioritizedTileTiling + ?Sized> {
-    fn TileById(&self, id: TileId) -> &Tile<T::Types>;
+    fn TileById(&self, id: TileId) -> &Tile;
     fn PrioritizedTilingById(&self, id: PictureLayerTilingId) -> &T;
     fn GetPaintWorkletRecords<'a>(
         &'a self,
         id: PictureLayerTilingId,
     ) -> &'a T::PaintWorkletRecordMap
     where
-        T: 'a,
-        T::Types: 'a;
+        T: 'a;
     fn GetRasterInducingScrollOffsets(&self, id: PictureLayerTilingId) -> ScrollOffsetMap;
 }
 
@@ -38,7 +36,7 @@ pub trait PrioritizedTileResidentExt {
     fn tile<'c, T: PrioritizedTileTiling + ?Sized>(
         &self,
         context: &'c (impl PrioritizedTileContext<T> + ?Sized),
-    ) -> Option<&'c Tile<T::Types>>;
+    ) -> Option<&'c Tile>;
     fn raster_source<'c, T: PrioritizedTileTiling + ?Sized + 'c>(
         &self,
         context: &'c (impl PrioritizedTileContext<T> + ?Sized),
@@ -46,9 +44,7 @@ pub trait PrioritizedTileResidentExt {
     fn GetPaintWorkletRecords<'c, T: PrioritizedTileTiling + ?Sized + 'c>(
         &self,
         context: &'c (impl PrioritizedTileContext<T> + ?Sized),
-    ) -> &'c T::PaintWorkletRecordMap
-    where
-        T::Types: 'c;
+    ) -> &'c T::PaintWorkletRecordMap;
     fn GetRasterInducingScrollOffsets<T: PrioritizedTileTiling + ?Sized>(
         &self,
         context: &(impl PrioritizedTileContext<T> + ?Sized),
@@ -63,7 +59,7 @@ impl PrioritizedTileResidentExt for PrioritizedTile {
     fn tile<'c, T: PrioritizedTileTiling + ?Sized>(
         &self,
         context: &'c (impl PrioritizedTileContext<T> + ?Sized),
-    ) -> Option<&'c Tile<T::Types>> {
+    ) -> Option<&'c Tile> {
         self.tile_id().map(|id| context.TileById(id))
     }
     fn raster_source<'c, T: PrioritizedTileTiling + ?Sized + 'c>(
@@ -77,10 +73,7 @@ impl PrioritizedTileResidentExt for PrioritizedTile {
     fn GetPaintWorkletRecords<'c, T: PrioritizedTileTiling + ?Sized + 'c>(
         &self,
         context: &'c (impl PrioritizedTileContext<T> + ?Sized),
-    ) -> &'c T::PaintWorkletRecordMap
-    where
-        T::Types: 'c,
-    {
+    ) -> &'c T::PaintWorkletRecordMap {
         context.GetPaintWorkletRecords(self.source_tiling_id().expect("source nonnull tiling"))
     }
     fn GetRasterInducingScrollOffsets<T: PrioritizedTileTiling + ?Sized>(

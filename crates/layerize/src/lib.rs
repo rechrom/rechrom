@@ -14,8 +14,10 @@
 //!
 //! Packages (one-way): `layerize` (this facade) -> `layerize_compositing`
 //! (Blink PaintArtifactCompositor, raster invalidation, paint bindings and
-//! services) -> `layerize_commit` (the cc commit vocabulary with the main
-//! cc layer tree and LayerTreeHost). The compositor names only
+//! services) -> `layerize_commit` (the cc commit vocabulary: proxy
+//! messages, ProtectedCommitLease, ProxyMainState) -> `layerize_layer_tree`
+//! (the main cc layer tree, LayerTreeHost, CommitState, AnimationHost,
+//! re-exported by `layerize_commit`). The compositor names only
 //! `layerize_commit`.
 
 /// The commit vocabulary crossing ProxyMain -> ProxyImpl (boundary 6).

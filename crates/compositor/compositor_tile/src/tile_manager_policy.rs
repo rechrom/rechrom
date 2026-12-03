@@ -11,7 +11,6 @@ use crate::{
     tile::Tile,
     tile_draw_info::TileDrawResource,
     tile_priority::{PriorityBin, TilePriority},
-    tile_types::TileTypes,
     TileMemoryLimitPolicy, TreePriority,
 };
 use std::ops::{AddAssign, Sub, SubAssign};
@@ -37,7 +36,7 @@ impl MemoryUsage {
         Self::new(memory_bytes, 1)
     }
 
-    pub fn FromTile<B: TileTypes>(tile: &Tile<B>) -> Self {
+    pub fn FromTile(tile: &Tile) -> Self {
         let draw_info = tile.draw_info();
         if draw_info.has_resource() {
             return Self::new(draw_info.GetResource().memory_usage(), 1);

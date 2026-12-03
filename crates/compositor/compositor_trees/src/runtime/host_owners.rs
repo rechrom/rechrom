@@ -15,7 +15,7 @@ pub trait RasterContextProviderBackend: Send + Sync {
 pub type RasterContextProvider = std::sync::Arc<dyn RasterContextProviderBackend>;
 pub struct ImageDecodeCache(pub Box<dyn HostImplImageDecodeCache>);
 impl HostImplImageDecodeCache for ImageDecodeCache {
-    fn ImageDecodeCacheIdentity(&self) -> crate::adapter::tile_manager::ImageDecodeCacheId {
+    fn ImageDecodeCacheIdentity(&self) -> compositor_tile::tile_manager_services::ImageDecodeCacheId {
         self.0.ImageDecodeCacheIdentity()
     }
     fn ClearCache(&mut self) {
@@ -422,7 +422,7 @@ impl crate::adapter::layer_tree_host_impl::HostUnboundedLayerContext for LayerCo
 /// decisions remain in canonical TileManager. Its private capability is only
 /// lent by actual embedding services during the current call.
 pub struct RasterBufferProvider(
-    pub Box<dyn crate::adapter::tile_manager::RasterBufferProvider<crate::CompositorTypes>>,
+    pub Box<dyn compositor_tile::tile_manager_services::RasterBufferProvider>,
 );
 use crate::cc::tiles::tile_manager::TileManagerRasterQueryQueue;
 pub struct RasterQueryQueue(pub std::sync::Arc<dyn TileManagerRasterQueryQueue>);

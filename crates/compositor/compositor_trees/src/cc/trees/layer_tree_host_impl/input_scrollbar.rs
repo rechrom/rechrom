@@ -2,7 +2,7 @@
     use super::*;
     use crate::adapter::{
         geometry::{PointF, Rect, SizeF, Vector2dF},
-        input_handler::{InputHost, InputScrollNodeId, InputScrollbarHost},
+        input_handler::{InputScrollNodeId, InputScrollbarHost},
         scrollbar::{AutoscrollTask, ScrollbarHost, ScrollbarLayerAccess},
     };
     use crate::cc::input::{
@@ -264,10 +264,10 @@
             )
         }
         fn ScrollAnimationAbort(&mut self, element: ElementId) {
-            InputHost::ScrollAnimationAbort(self.host, element)
+            HostImplInputFacade::ScrollAnimationAbort(self.host, element)
         }
         fn IsElementAnimating(&mut self, element: ElementId) -> bool {
-            InputHost::ElementHasImplOnlyScrollAnimation(self.host, element)
+            HostImplInputFacade::ElementHasImplOnlyScrollAnimation(self.host, element)
         }
         // Source: cc/trees/layer_tree_host_impl.cc:4771-4789.
         fn AutoScrollAnimationCreate(

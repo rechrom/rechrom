@@ -442,7 +442,7 @@
             context: &mut HostImplContext<'_>,
         ) -> bool {
             self.WithInputRuntime(context, |host| {
-                crate::adapter::input_handler::InputHost::ScrollAnimationCreate(
+                crate::cc::trees::layer_tree_host_impl::HostImplInputFacade::ScrollAnimationCreate(
                     host,
                     &scroll_node,
                     delta,
@@ -467,7 +467,7 @@
             context: &mut HostImplContext<'_>,
         ) {
             self.WithInputRuntime(context, |host| {
-                crate::adapter::input_handler::InputHost::WillScrollContent(host, element_id)
+                crate::cc::trees::layer_tree_host_impl::HostImplInputFacade::WillScrollContent(host, element_id)
             })
         }
         // Source: cc/trees/layer_tree_host_impl.cc:4864-4970.
@@ -479,7 +479,7 @@
             context: &mut HostImplContext<'_>,
         ) {
             self.WithInputRuntimeView(context, |host, view| {
-                crate::adapter::input_handler::InputHost::DidScrollContent(
+                crate::cc::trees::layer_tree_host_impl::HostImplInputFacade::DidScrollContent(
                     host,
                     view,
                     element_id,
@@ -548,7 +548,7 @@
             context: &mut HostImplContext<'_>,
         ) {
             self.WithInputRuntime(context, |host| {
-                crate::adapter::input_handler::InputHost::ScrollAnimationAbort(
+                crate::cc::trees::layer_tree_host_impl::HostImplInputFacade::ScrollAnimationAbort(
                     host, element_id,
                 )
             })
@@ -560,13 +560,13 @@
         // Source: cc/trees/layer_tree_host_impl.cc:5033-5035.
         pub fn ScrollBegin(&mut self, context: &mut HostImplContext<'_>) {
             self.WithInputRuntime(context, |host| {
-                crate::adapter::input_handler::InputHost::ScrollBegin(host)
+                crate::cc::trees::layer_tree_host_impl::HostImplInputFacade::ScrollBegin(host)
             })
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5037-5040.
         pub fn ScrollEnd(&mut self, delta: &Vector2dF, context: &mut HostImplContext<'_>) {
             self.WithInputRuntime(context, |host| {
-                crate::adapter::input_handler::InputHost::ScrollEnd(host, delta)
+                crate::cc::trees::layer_tree_host_impl::HostImplInputFacade::ScrollEnd(host, delta)
             })
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5042-5046.
@@ -577,7 +577,7 @@
             context: &mut HostImplContext<'_>,
         ) {
             self.WithInputRuntime(context, |host| {
-                crate::adapter::input_handler::InputHost::StartScrollSequence(
+                crate::cc::trees::layer_tree_host_impl::HostImplInputFacade::StartScrollSequence(
                     host, sequence, thread,
                 )
             })
@@ -589,19 +589,19 @@
             context: &mut HostImplContext<'_>,
         ) {
             self.WithInputRuntime(context, |host| {
-                crate::adapter::input_handler::InputHost::StopSequence(host, sequence)
+                crate::cc::trees::layer_tree_host_impl::HostImplInputFacade::StopSequence(host, sequence)
             })
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5052-5054.
         pub fn PinchBegin(&mut self, context: &mut HostImplContext<'_>) {
             self.WithInputRuntime(context, |host| {
-                crate::adapter::input_handler::InputHost::PinchBegin(host)
+                crate::cc::trees::layer_tree_host_impl::HostImplInputFacade::PinchBegin(host)
             })
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5056-5058.
         pub fn PinchEnd(&mut self, context: &mut HostImplContext<'_>) {
             self.WithInputRuntime(context, |host| {
-                crate::adapter::input_handler::InputHost::PinchEnd(host)
+                crate::cc::trees::layer_tree_host_impl::HostImplInputFacade::PinchEnd(host)
             })
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5060-5067.
@@ -611,7 +611,7 @@
             context: &mut HostImplContext<'_>,
         ) {
             self.WithInputRuntime(context, |host| {
-                crate::adapter::input_handler::InputHost::ScrollbarAnimationMouseLeave(
+                crate::cc::trees::layer_tree_host_impl::HostImplInputFacade::ScrollbarAnimationMouseLeave(
                     host, id,
                 )
             })
@@ -624,7 +624,7 @@
             context: &mut HostImplContext<'_>,
         ) {
             self.WithInputRuntime(context, |host| {
-                crate::adapter::input_handler::InputHost::ScrollbarAnimationMouseMove(
+                crate::cc::trees::layer_tree_host_impl::HostImplInputFacade::ScrollbarAnimationMouseMove(
                     host, id, point,
                 )
             })
@@ -636,7 +636,7 @@
             context: &mut HostImplContext<'_>,
         ) -> bool {
             self.WithInputRuntime(context, |host| {
-                crate::adapter::input_handler::InputHost::ScrollbarAnimationMouseDown(host, id)
+                crate::cc::trees::layer_tree_host_impl::HostImplInputFacade::ScrollbarAnimationMouseDown(host, id)
             })
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5090-5098.
@@ -646,13 +646,13 @@
             context: &mut HostImplContext<'_>,
         ) -> bool {
             self.WithInputRuntime(context, |host| {
-                crate::adapter::input_handler::InputHost::ScrollbarAnimationMouseUp(host, id)
+                crate::cc::trees::layer_tree_host_impl::HostImplInputFacade::ScrollbarAnimationMouseUp(host, id)
             })
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5100-5103.
         pub fn TickScrollAnimations(&mut self, context: &mut HostImplContext<'_>) {
             self.WithInputRuntime(context, |host| {
-                crate::adapter::input_handler::InputHost::TickScrollAnimations(host)
+                crate::cc::trees::layer_tree_host_impl::HostImplInputFacade::TickScrollAnimations(host)
             })
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5105-5110.
@@ -685,7 +685,7 @@
             id: ElementId,
             context: &mut HostImplContext<'_>,
         ) -> Option<PointF> {
-            self.WithInputRuntime(context,|host|crate::adapter::input_handler::InputHost::UpdateImplAnimationScrollTargetWithDelta(host,delta,node_id,delayed_by,id))
+            self.WithInputRuntime(context,|host|crate::cc::trees::layer_tree_host_impl::HostImplInputFacade::UpdateImplAnimationScrollTargetWithDelta(host,delta,node_id,delayed_by,id))
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5128-5130.
         pub fn HasAnimatedScrollbars(&self) -> bool {

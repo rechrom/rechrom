@@ -7,11 +7,11 @@ use crate::{
     adapter::{
         geometry::{Size, SizeF, Vector2dF},
         layer_tree_host_impl::HostImplImageDecodeCache,
-        tile_manager::{ImageDecodeCacheId, ImageTracingInfo},
     },
     cc::{raster::tile_task::TileTaskRef, tiles::tile_manager::RasterCompletion},
 };
 use compositor_resource::resource_types::SharedImageFormat;
+use compositor_tile::tile_manager_services::{ImageDecodeCacheId, ImageTracingInfo};
 use std::{
     collections::{HashMap, VecDeque},
     io,

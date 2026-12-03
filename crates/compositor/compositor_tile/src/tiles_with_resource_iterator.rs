@@ -7,7 +7,7 @@
 use crate::{
     picture_layer_tiling::{PictureLayerTiling, PictureLayerTilingState, TileIterator},
     picture_layer_tiling_set::PictureLayerTilingSet,
-    picture_layer_tiling_types::{PictureLayerTilingQueries, PictureLayerTilingTypes},
+    picture_layer_tiling_types::{PictureLayerTilingQueries},
     tile::Tile,
     tile_types::TileId,
 };
@@ -15,8 +15,8 @@ use std::{collections::HashSet, ops::ControlFlow, slice::IterMut};
 
 /// Actual mutable resident range projection for callers that can lend each
 /// layer for the entire cursor lifetime. Production map ranges use traversal.
-pub trait ResourceQueueLayer<B: PictureLayerTilingTypes> {
-    fn picture_layer_tiling_set(&mut self) -> &mut PictureLayerTilingSet<B>;
+pub trait ResourceQueueLayer {
+    fn picture_layer_tiling_set(&mut self) -> &mut PictureLayerTilingSet;
 }
 
 // Source: cc/tiles/tiles_with_resource_iterator.h:25-74
@@ -24,26 +24,24 @@ pub trait ResourceQueueLayer<B: PictureLayerTilingTypes> {
 // represented by disjoint borrows of their actual residents. No range, layer,
 // tiling, map or tile is copied. Consuming one native iterator item lends the
 // pointee for the traversal lifetime, so no self-reference is necessary.
-pub struct TilesWithResourceIterator<'a, B, L, R>
+pub struct TilesWithResourceIterator<'a, L, R>
 where
-    B: PictureLayerTilingTypes + 'a,
-    L: ResourceQueueLayer<B> + 'a,
+    L: ResourceQueueLayer + 'a,
     R: Iterator<Item = &'a mut L>,
 {
     visited_: HashSet<TileId>,
-    tile_iterator_: Option<TileIterator<'a, B>>,
-    current_tiling_state_: Option<&'a PictureLayerTilingState<B>>,
+    tile_iterator_: Option<TileIterator<'a>>,
+    current_tiling_state_: Option<&'a PictureLayerTilingState>,
     current_picture_layer_tiling_index_: usize,
-    current_picture_layer_tilings_: Option<IterMut<'a, Box<PictureLayerTiling<B>>>>,
+    current_picture_layer_tilings_: Option<IterMut<'a, Box<PictureLayerTiling>>>,
     active_layers_: R,
     is_active_layers_secondary_layers_: bool,
     secondary_picture_layers_: Option<R>,
 }
 
-impl<'a, B, L, R> TilesWithResourceIterator<'a, B, L, R>
+impl<'a, L, R> TilesWithResourceIterator<'a, L, R>
 where
-    B: PictureLayerTilingTypes + 'a,
-    L: ResourceQueueLayer<B> + 'a,
+    L: ResourceQueueLayer + 'a,
     R: Iterator<Item = &'a mut L>,
 {
     // Source: cc/tiles/tiles_with_resource_iterator.h:26-31
@@ -71,7 +69,7 @@ where
 
     // Source: cc/tiles/tiles_with_resource_iterator.h:35
     // Source: cc/tiles/tiles_with_resource_iterator.cc:28-30
-    pub fn GetCurrent(&mut self) -> Option<&mut Tile<B>> {
+    pub fn GetCurrent(&mut self) -> Option<&mut Tile> {
         if self.AtEnd() {
             None
         } else {
@@ -81,7 +79,7 @@ where
 
     // Source: cc/tiles/tiles_with_resource_iterator.h:37-38
     // Source: cc/tiles/tiles_with_resource_iterator.cc:32-35
-    pub fn IsCurrentTileOccluded(&mut self, queries: &dyn PictureLayerTilingQueries<B>) -> bool {
+    pub fn IsCurrentTileOccluded(&mut self, queries: &dyn PictureLayerTilingQueries) -> bool {
         let Some(iterator) = self.tile_iterator_.as_mut() else {
             return false;
         };
@@ -193,14 +191,12 @@ where
 // Source: cc/tiles/tiles_with_resource_iterator.cc:84-103. This is the
 // package-owned resource eligibility and ordering algorithm. The facade lends
 // the concrete Picture notification state as an opaque value.
-pub fn ForEachResourceTileInTilingSet<B, N>(
-    set: &mut PictureLayerTilingSet<B>,
+pub fn ForEachResourceTileInTilingSet<N>(
+    set: &mut PictureLayerTilingSet,
     visited: &mut HashSet<TileId>,
     notification: &mut N,
-    callback: &mut dyn FnMut(&mut Tile<B>, &PictureLayerTilingState<B>, &mut N) -> ControlFlow<()>,
+    callback: &mut dyn FnMut(&mut Tile, &PictureLayerTilingState, &mut N) -> ControlFlow<()>,
 ) -> ControlFlow<()>
-where
-    B: PictureLayerTilingTypes,
 {
     let mut tilings = set.TilingsMutable();
     while let Some(tiling) = tilings.next() {

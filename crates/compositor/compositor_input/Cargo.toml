@@ -12,6 +12,10 @@ compositor_animation = { path = "../compositor_animation" }
 compositor_tree = { path = "../compositor_tree" }
 compositor_values = { path = "../compositor_values" }
 viz_common = { path = "../../viz/viz_common" }
+# The boundary-6 commit vocabulary InputHandler names: cc ScrollTree and
+# ScrollNode, LayerTreeSettings, MutatorHost, gfx geometry and the Skia region
+# value of gfx::Transform.
+layerize_commit = { path = "../../layerize/layerize_commit" }
 
 [dev-dependencies]
 layout_base = { path = "../../layout/layout_base", features = ["translation_in_progress"] }

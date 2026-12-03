@@ -175,7 +175,7 @@ pub trait HostPictureMutationServices {
     );
     fn UpdateCheckerImageDecodingHints(
         &mut self,
-        checker: super::tile_manager::CheckerImageTrackerId,
+        checker: compositor_tile::tile_manager_services::CheckerImageTrackerId,
         modes: super::picture_layer_impl::PictureImageDecodingModeMap,
     );
 }
