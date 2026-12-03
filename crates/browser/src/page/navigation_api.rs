@@ -1130,7 +1130,7 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
         invocation: &dyn ScriptInvocation,
         entry: &Rc<NavigationHistoryEntryOwner>,
     ) {
-        if let Some(target) = entry.EventTarget() {
+        if let Some(target) = interaction::script::ScriptNativeObject::EventTarget(&**entry) {
             self.Dispatch(invocation, &target, self.SimpleEvent("dispose"));
         }
     }

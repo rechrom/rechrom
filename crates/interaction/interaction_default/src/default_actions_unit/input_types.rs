@@ -1941,7 +1941,7 @@ impl PageFormEntries<'_, '_> {
         &self,
         node: &u64,
         data: &mut interaction_event_dispatch::core::fileapi::form_data::FormData,
-    ) -> Result<(), Self::Error> {
+    ) -> Result<(), FormDataAdmission> {
         use crate::core::html::forms::input_type::{
             FormDataAppendAdmission, InputType as SourceInput,
         };
