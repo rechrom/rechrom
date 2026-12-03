@@ -79,29 +79,23 @@ impl ExportableClientResource for Imported {
     }
 }
 struct ProviderState {
-    release_capabilities: Option<ReleaseCapabilities>,
     imports: HashMap<ResourceId, Imported>,
     next_id: u32,
     visible: bool,
     evicted: bool,
     batch_release_callbacks: bool,
 }
-// Source dependency: components/viz/client/client_resource_provider.cc:205-214.
-// These are the original provider's runner/callback leases, shared by its
-// clones alongside the one resident import table, never another provider.
-struct ReleaseCapabilities {
-    flush: crate::adapter::task_runner::RepeatingClosure,
-    main: Arc<dyn crate::adapter::task_runner::SequencedTaskRunner>,
-    impl_runner: Arc<dyn crate::adapter::task_runner::SequencedTaskRunner>,
-    threaded_release_callbacks_supported: bool,
-}
+// Chromium's ClientResourceProvider also keeps the main / impl task runners,
+// a flush callback and threaded_release_callbacks_supported_
+// (client_resource_provider.cc:205-214); they serve only main-thread release
+// callbacks. Every import here registers an impl release callback (see
+// BatchResourceRelease below), so the CPU provider holds none of them.
 #[derive(Clone)]
 pub(crate) struct RasterClientResources(Arc<Mutex<ProviderState>>);
 impl RasterClientResources {
     pub(crate) fn new() -> Self {
         // Source dependency: client_resource_provider.h:171-182, resource_id.h:32-46.
         Self(Arc::new(Mutex::new(ProviderState {
-            release_capabilities: None,
             imports: HashMap::new(),
             next_id: 1,
             visible: false,
@@ -109,26 +103,7 @@ impl RasterClientResources {
             batch_release_callbacks: false,
         })))
     }
-    pub(crate) fn ConfigureReleaseCapabilities(
-        &self,
-        main_id: crate::adapter::layer_tree_host_impl::HostImplTaskRunnerId,
-        impl_id: crate::adapter::layer_tree_host_impl::HostImplTaskRunnerId,
-        main: Arc<dyn crate::adapter::task_runner::SequencedTaskRunner>,
-        impl_runner: Arc<dyn crate::adapter::task_runner::SequencedTaskRunner>,
-        flush: crate::adapter::task_runner::RepeatingClosure,
-    ) {
-        let mut state = self.0.lock().expect("native client resource provider");
-        assert!(
-            state.release_capabilities.is_none(),
-            "configure actual provider once"
-        );
-        state.release_capabilities = Some(ReleaseCapabilities {
-            flush,
-            main,
-            impl_runner,
-            threaded_release_callbacks_supported: main_id != impl_id,
-        });
-    }
+
     // Source dependency: components/viz/client/client_resource_provider.cc:436-440.
     // This checks the same resident import table used for export/return; callers
     // never receive a copied resource set or a validation snapshot.

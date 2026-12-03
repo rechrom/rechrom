@@ -9,8 +9,6 @@ use super::{
     host_services::{CpuHostServices, HostInit},
     layer_tree_frame_sink_endpoint::FrameSinkEndpoint,
     resources::RasterReturnedResource,
-    skia::SkRegion,
-    types::CpuCompositorTypes,
 };
 use crate::{
     adapter::{
@@ -26,7 +24,6 @@ use crate::{
     CompositorFrameSubmission,
 };
 use std::sync::{Arc, Mutex};
-type Root = CpuCompositorTypes<SkRegion>;
 
 /// All constructor inputs are actual owners/capabilities, never test stand-ins.
 /// This is private to compositor: Page only provides executors/pixel primitives.
@@ -311,7 +308,6 @@ impl crate::cc::scheduler::scheduler::SchedulerClient for EngineCore {
         // BeginMainFrame to the main thread. NotifyBeginMainFrameStarted
         // follows with the main start time (proxy_impl.cc:318,440).
         let _ = scheduler;
-        self.lifecycle.DidBeginMainFrame();
         self.SendBeginMainFrame(args);
     }
     fn ScheduledActionDrawIfPossible(&mut self, scheduler: &mut Scheduler) -> DrawResult {

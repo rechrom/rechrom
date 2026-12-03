@@ -5,7 +5,6 @@ use super::{
     engine_core::EngineCore,
     execution::{EngineTask, EngineTaskQueue},
     host_lifecycle::{HostLifecycleEffect, HostLifecycleEffects},
-    render::RenderServices,
     resource_events::{ResourceEffect, ResourceEffects},
     resources::RasterReturnedResource,
     scheduler_services::{EngineSchedulerHost, SchedulerEffect, SchedulerEffects, TimingHistory},
@@ -52,7 +51,6 @@ pub(crate) struct EngineAssembly {
     commands: EngineTaskQueue,
     lifecycle: HostLifecycleEffects,
     scheduler_effects: SchedulerEffects,
-    main_features: RenderServices,
     needs_begin_frames: bool,
     deferred: Option<HostLifecycleEffect>,
     resource_effects: ResourceEffects,
@@ -71,7 +69,6 @@ impl EngineAssembly {
         commands: EngineTaskQueue,
         lifecycle: HostLifecycleEffects,
         scheduler_effects: SchedulerEffects,
-        main_features: RenderServices,
         resource_effects: ResourceEffects,
         latency_monitors: super::latency_info_swap_promise_monitor::LatencyMonitorRegistry,
         input_client: Arc<super::input_client::QueuedInputHandlerClient>,
@@ -133,7 +130,6 @@ impl EngineAssembly {
             commands,
             lifecycle,
             scheduler_effects,
-            main_features,
             needs_begin_frames: false,
             deferred: None,
             resource_effects,
@@ -156,43 +152,8 @@ impl EngineAssembly {
         self.Poll()
     }
 
-    /// ProxyImpl::NotifyReadyToCommitOnImpl (proxy_impl.cc:425-493).
-    pub(crate) fn ReadyToCommit(
-        &mut self,
-        commit_state: Box<crate::cc::trees::commit_state::CommitState>,
-        lease: layerize_commit::proxy::ProtectedCommitLease,
-        main_thread_start_time: crate::adapter::time::TimeTicks,
-        scroll_and_viewport_changes_synced: bool,
-        commit_timeout: bool,
-    ) -> Result<CompositorOutput, CompositorError> {
-        self.core.NotifyReadyToCommitOnImpl(
-            lease,
-            commit_state,
-            main_thread_start_time,
-            scroll_and_viewport_changes_synced,
-            commit_timeout,
-            &mut self.scheduler,
-        );
-        self.Poll()
-    }
-    /// ProxyImpl::BeginMainFrameAbortedOnImpl (proxy_impl.cc:306-323).
-    pub(crate) fn BeginMainFrameAborted(
-        &mut self,
-        reason: crate::cc::scheduler::commit_earlyout_reason::CommitEarlyOutReason,
-        main_thread_start_time: crate::adapter::time::TimeTicks,
-        swap_promises: Vec<Box<super::host_owners::SwapPromise>>,
-        scroll_and_viewport_changes_synced: bool,
-    ) -> Result<CompositorOutput, CompositorError> {
-        self.core.BeginMainFrameAbortedOnImpl(
-            reason,
-            main_thread_start_time,
-            swap_promises,
-            scroll_and_viewport_changes_synced,
-            &mut self.scheduler,
-        );
-        self.Poll()
-    }
-    /// The remaining ProxyMain -> ProxyImpl tasks.
+    /// ProxyMain -> ProxyImpl tasks, including NotifyReadyToCommit
+    /// (proxy_impl.cc:425-493) and BeginMainFrameAborted (proxy_impl.cc:306-323).
     pub(crate) fn RunMainThreadTask(
         &mut self,
         task: layerize_commit::proxy::MainToImpl,
@@ -1195,26 +1156,6 @@ impl EngineAssembly {
             .Base()
             .delegate_for_testing();
         match effect {
-            ResourceEffect::ReportTimeSwapped {
-                request,
-                frame_token,
-                swap_time,
-            } => self.core.proxy_impl.PostToMain(ImplToMain::EmbedderNotification(
-                CompositorEmbedderNotification::PresentationPromiseSwapped {
-                    request,
-                    frame_token,
-                    swap_time,
-                },
-            )),
-            ResourceEffect::ReportTimeDidNotSwap {
-                request,
-                failure_time,
-            } => self.core.proxy_impl.PostToMain(ImplToMain::EmbedderNotification(
-                CompositorEmbedderNotification::PresentationPromiseDidNotSwap {
-                    request,
-                    failure_time,
-                },
-            )),
             ResourceEffect::DidLoseLayerTreeFrameSink { delegate: target } => {
                 assert_eq!(target, delegate);
                 self.scheduler.DidLoseLayerTreeFrameSink(&mut self.core);
@@ -1224,10 +1165,7 @@ impl EngineAssembly {
                     .proxy_impl
                     .PostToMain(ImplToMain::DidLoseLayerTreeFrameSink);
             }
-            ResourceEffect::CanDrawStateChanged {
-                delegate: target,
-                can_draw: _,
-            } => {
+            ResourceEffect::CanDrawStateChanged { delegate: target } => {
                 assert_eq!(target, delegate);
                 // Source delivers this delegate callback synchronously. Our typed
                 // mailbox may consume it after activation, so the captured value
@@ -1403,7 +1341,7 @@ impl EngineAssembly {
                 progressed = true;
             }
             while let Some(effect) = self.scheduler_effects.Pop() {
-                let SchedulerEffect::NeedsBeginFrameChanged { needed, .. } = effect;
+                let SchedulerEffect::NeedsBeginFrameChanged { needed } = effect;
                 self.needs_begin_frames = needed;
             }
             let can_draw = {

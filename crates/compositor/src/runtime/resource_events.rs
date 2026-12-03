@@ -14,21 +14,11 @@ use std::{
     sync::{Arc, Mutex},
 };
 pub(crate) enum ResourceEffect {
-    ReportTimeSwapped {
-        request: u64,
-        frame_token: u32,
-        swap_time: crate::adapter::time::TimeTicks,
-    },
-    ReportTimeDidNotSwap {
-        request: u64,
-        failure_time: crate::adapter::time::TimeTicks,
-    },
     DidLoseLayerTreeFrameSink {
         delegate: HostImplDelegateId,
     },
     CanDrawStateChanged {
         delegate: HostImplDelegateId,
-        can_draw: bool,
     },
     PageScaleAnimationCompleted {
         delegate: HostImplDelegateId,
@@ -58,8 +48,6 @@ pub(crate) enum ResourceEffect {
     },
 }
 #[derive(Clone, Default)]
-// Arc<Mutex>: swap promises that push into this queue are queued on the main
-// LayerTreeHost and move to the impl thread with the commit (ReportTimeSwapPromise).
 pub(crate) struct ResourceEffects(Arc<Mutex<VecDeque<ResourceEffect>>>);
 impl ResourceEffects {
     pub(crate) fn Push(&self, effect: ResourceEffect) {

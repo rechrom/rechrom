@@ -38,10 +38,10 @@ impl HostImplJServices for WorkletServices {
                 list,
             });
     }
-    fn SetNeedsImplSideInvalidation(&mut self, delegate: HostImplDelegateId, first: bool) {
+    fn SetNeedsImplSideInvalidation(&mut self, _delegate: HostImplDelegateId, first: bool) {
         self.capabilities
             .lifecycle
-            .SetNeedsImplSideInvalidation(delegate, first);
+            .SetNeedsImplSideInvalidation(first);
     }
     fn IsInSynchronousComposite(&self, _: HostImplDelegateId) -> bool {
         // Source: cc/trees/proxy_impl.cc:381-383. This native constructor does

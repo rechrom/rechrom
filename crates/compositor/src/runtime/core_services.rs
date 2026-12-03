@@ -81,9 +81,6 @@ impl RenderingStats {
             .expect("rendering stats")
             .approximated_visible_content_area += area;
     }
-    pub(crate) fn record_rendering_stats(&self) -> bool {
-        self.record.load(Ordering::Relaxed)
-    }
 }
 
 /// GPU primitives remain external. A CPU endpoint reports no worker provider;
@@ -289,19 +286,14 @@ impl CpuHostCoreServices for CoreServices {
     ) {
         controller.0.ReportingSetScrollJankOsReporter(owner)
     }
+    // The runners and flush callback serve only main-thread release
+    // callbacks, which this provider never registers (client_resources.rs).
     fn CreateClientResourceProvider(
         &mut self,
-        main: HostImplTaskRunnerId,
-        impl_runner: HostImplTaskRunnerId,
-        flush: HostImplTask,
+        _main: HostImplTaskRunnerId,
+        _impl_runner: HostImplTaskRunnerId,
+        _flush: HostImplTask,
     ) -> Box<crate::runtime::owner_types::ClientResourceProvider> {
-        self.resources.ConfigureReleaseCapabilities(
-            main,
-            impl_runner,
-            self.owners.ResolveSequencedTaskRunner(main),
-            self.owners.ResolveSequencedTaskRunner(impl_runner),
-            self.owners.RouteHostRepeatingClosure(flush),
-        );
         Box::new(super::host_owners::ClientResourceProvider(Box::new(
             self.resources.clone(),
         )))
@@ -426,8 +418,8 @@ impl CpuHostCoreServices for CoreServices {
     ) {
         pool.SetResourceUsageLimits(bytes, resources)
     }
-    fn DelegateSetNeedsPrepareTilesOnImplThread(&mut self, delegate: HostImplDelegateId) {
-        self.lifecycle.SetNeedsPrepareTiles(delegate)
+    fn DelegateSetNeedsPrepareTilesOnImplThread(&mut self, _delegate: HostImplDelegateId) {
+        self.lifecycle.SetNeedsPrepareTiles()
     }
     fn FrameSinkWorkerContextProvider(
         &self,
@@ -467,15 +459,17 @@ impl CpuHostCoreServices for CoreServices {
     ) {
         self.gpu.WorkerClientBecameNotVisible(lock, visibility)
     }
+    // The reason feeds only the untranslated BeginMainFrameAndCommitState
+    // metrics field (proxy_impl.cc:567-574,825).
     fn DelegateSetNeedsCommitOnImplThread(
         &mut self,
-        delegate: HostImplDelegateId,
-        reason: crate::runtime::owner_types::BeginMainFrameReason,
+        _delegate: HostImplDelegateId,
+        _reason: crate::runtime::owner_types::BeginMainFrameReason,
     ) {
-        self.lifecycle.SetNeedsCommit(delegate, reason)
+        self.lifecycle.SetNeedsCommit()
     }
-    fn DelegateRenewTreePriority(&mut self, delegate: HostImplDelegateId) {
-        self.lifecycle.RenewTreePriority(delegate)
+    fn DelegateRenewTreePriority(&mut self, _delegate: HostImplDelegateId) {
+        self.lifecycle.RenewTreePriority()
     }
     fn TraceCanDrawReason(&self, reason: &'static str) {
         self.events.Emit("cc", format!("CanDraw: {reason}"))
@@ -513,11 +507,11 @@ impl CpuHostCoreServices for CoreServices {
     ) {
         trackers.0.TrackersStopPinchZoom()
     }
-    fn DelegateSetHasActiveThreadedScroll(&mut self, delegate: HostImplDelegateId, active: bool) {
-        self.lifecycle.SetHasActiveThreadedScroll(delegate, active)
+    fn DelegateSetHasActiveThreadedScroll(&mut self, _delegate: HostImplDelegateId, active: bool) {
+        self.lifecycle.SetHasActiveThreadedScroll(active)
     }
-    fn DelegateSetWaitingForScrollEvent(&mut self, delegate: HostImplDelegateId, waiting: bool) {
-        self.lifecycle.SetWaitingForScrollEvent(delegate, waiting)
+    fn DelegateSetWaitingForScrollEvent(&mut self, _delegate: HostImplDelegateId, waiting: bool) {
+        self.lifecycle.SetWaitingForScrollEvent(waiting)
     }
     fn NewContentForCheckerboardedScrollsEnabled(&self) -> bool {
         self.config.new_content_for_checkerboarded_scrolls
@@ -533,11 +527,10 @@ impl CpuHostCoreServices for CoreServices {
     }
     fn DelegateSetDeferBeginMainFrameFromImpl(
         &mut self,
-        delegate: HostImplDelegateId,
+        _delegate: HostImplDelegateId,
         defer: bool,
     ) {
-        self.lifecycle
-            .SetDeferBeginMainFrameFromImpl(delegate, defer)
+        self.lifecycle.SetDeferBeginMainFrameFromImpl(defer)
     }
     fn MutatorHasScrollLinkedAnimation(
         &self,
@@ -554,15 +547,14 @@ impl CpuHostCoreServices for CoreServices {
     ) {
         manager.0.SetDidScroll(did_scroll)
     }
-    fn DelegateSetNeedsOneBeginImplFrameOnImplThread(&mut self, delegate: HostImplDelegateId) {
-        self.lifecycle.SetNeedsOneBeginImplFrame(delegate)
+    fn DelegateSetNeedsOneBeginImplFrameOnImplThread(&mut self, _delegate: HostImplDelegateId) {
+        self.lifecycle.SetNeedsOneBeginImplFrame()
     }
-    fn DelegateIsInsideDraw(&self, delegate: HostImplDelegateId) -> bool {
-        let _ = delegate;
+    fn DelegateIsInsideDraw(&self, _delegate: HostImplDelegateId) -> bool {
         self.lifecycle.IsInsideDraw()
     }
-    fn DelegateSetNeedsRedrawOnImplThread(&mut self, delegate: HostImplDelegateId) {
-        self.lifecycle.SetNeedsRedraw(delegate)
+    fn DelegateSetNeedsRedrawOnImplThread(&mut self, _delegate: HostImplDelegateId) {
+        self.lifecycle.SetNeedsRedraw()
     }
     fn ImageAnimationTraceEnabled(&self, event: &'static str) -> bool {
         let _ = event;

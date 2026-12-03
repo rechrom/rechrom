@@ -1056,22 +1056,6 @@ impl LayerImpl {
         Default::default()
     }
 }
-// Optional source const-ref empty singleton representation. Nonempty state is
-// always borrowed, and only the native zero/empty fallback owns a default.
-enum ValueOrEmpty<'a, T> {
-    Borrow(&'a T),
-    Empty(T),
-}
-impl<T> std::ops::Deref for ValueOrEmpty<'_, T> {
-    type Target = T;
-    fn deref(&self) -> &T {
-        match self {
-            Self::Borrow(value) => value,
-            Self::Empty(value) => value,
-        }
-    }
-}
-
 impl LayerImpl {
     // Source: cc/layers/layer_impl.cc:620-627.
     pub fn SetBounds(&mut self, value: Size, c: &mut LayerImplContext<'_>) {
