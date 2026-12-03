@@ -90,12 +90,10 @@ fn DebugVlogLayers(services: &MainPaintServices, event: &str, json: serde_json::
 }
 
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.cc:1055-1104
-// call arguments. The source static sequence starts at 1; its same mutable
-// scalar is lent here and incremented only at the source site.
+// call arguments.
 pub struct PaintArtifactCompositorContext<'a, 'c> {
     pub layer: &'a mut LayerContext<'c>,
     pub services: &'a MainPaintServices,
-    pub property_tree_sequence_number: &'a mut i32,
 }
 
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.h:44-56.
@@ -430,6 +428,14 @@ pub struct PaintArtifactCompositor {
     layer_debug_info_enabled_: bool,
     tracks_raster_invalidations_: bool,
     scroll_callbacks_: std::sync::Weak<crate::runtime::pac_scroll::PacScrollCallbacks>,
+    // Source: paint_artifact_compositor.cc:58 (`static int
+    // g_s_property_tree_sequence_number = 1;`), advanced once per full
+    // Update (:1378). Chromium's file static serves every PAC of the
+    // renderer's single main thread; Rechrom Page domains share no mutable
+    // state and may run on different threads, so each PAC owns the counter.
+    // A paint property node belongs to the one PAC of its document, so the
+    // cc node ids it caches per sequence number keep Chromium's meaning.
+    property_tree_sequence_number_: i32,
 }
 impl PaintArtifactCompositor {
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.cc:113-128.
@@ -456,6 +462,7 @@ impl PaintArtifactCompositor {
             get_canvas_snapshot_callback_: None,
             painted_scroll_translations_: HashMap::new(),
             range_dependent_scrolls_: HashSet::new(),
+            property_tree_sequence_number_: 1,
         }
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.h:159-179.
@@ -1894,7 +1901,7 @@ impl FullUpdateAdapter<'_, '_, '_, '_, '_> {
             .as_ref()
             .unwrap()
             .set_property_tree_sequence_number(
-                *self.context.property_tree_sequence_number,
+                self.compositor.property_tree_sequence_number_,
                 self.context.layer,
             );
     }
@@ -1972,6 +1979,7 @@ impl FullUpdateAdapter<'_, '_, '_, '_, '_> {
             .expect("source root")
             .host_id()
             .expect("source attached host");
+        let property_tree_sequence_number = self.compositor.property_tree_sequence_number_;
         let compositor = &mut *self.compositor;
         let old_matcher = self.old_matcher.as_mut().expect("prepared old layers");
         // Each pending layer adds one cc layer (synthesized clip mask layers
@@ -1998,7 +2006,7 @@ impl FullUpdateAdapter<'_, '_, '_, '_, '_> {
             root,
             &mut builder,
             self.context.layer,
-            *self.context.property_tree_sequence_number,
+            property_tree_sequence_number,
             scale,
             viewport_rect,
             RootEffectElementId(),
@@ -2070,7 +2078,7 @@ impl FullUpdateAdapter<'_, '_, '_, '_, '_> {
                 manager.SwitchToEffectNodeWithSynthesizedClip(&effect, &clip, draws_content);
             let clip_id = manager.EnsureCompositorClipNode(&clip);
             if state.EffectRequiresCompositingForBackdropFilterMask()
-                && effect.CcNodeId(*self.context.property_tree_sequence_number) == effect_id
+                && effect.CcNodeId(property_tree_sequence_number) == effect_id
             {
                 assert!(pending.GetContentLayerClient().is_some());
                 let picture = layer
@@ -2200,7 +2208,7 @@ impl FullUpdateAdapter<'_, '_, '_, '_, '_> {
             .LayerContextMutable()
             .HostMut(host)
             .property_trees_mut()
-            .set_sequence_number(*self.context.property_tree_sequence_number);
+            .set_sequence_number(property_tree_sequence_number);
         drop(finalize_trace);
         let _layer_list_trace = browser_tracing::span(
             "compositor.layerize",
@@ -2241,7 +2249,7 @@ impl FullUpdateAdapter<'_, '_, '_, '_, '_> {
             .UpdateDebugInfo(self.context.layer, self.context.services);
         self.compositor.painted_scroll_translations_.clear();
         self.compositor.needs_update_ = UpdateType::kNone;
-        *self.context.property_tree_sequence_number += 1;
+        self.compositor.property_tree_sequence_number_ += 1;
     }
 
     fn clear_paint_property_change_markers(&mut self) -> usize {
@@ -2250,11 +2258,11 @@ impl FullUpdateAdapter<'_, '_, '_, '_, '_> {
         for index in 0..count {
             let chunk = ArtifactPaintChunk(&self.artifact, &access, index).unwrap();
             ChunkPropertiesUnalias(chunk)
-                .ClearChangedToRoot(*self.context.property_tree_sequence_number);
+                .ClearChangedToRoot(self.compositor.property_tree_sequence_number_);
             if let Some(translation) = hit_test_data(chunk)
             .and_then(scroll_translation)
             {
-                translation.ClearChangedToRoot(*self.context.property_tree_sequence_number);
+                translation.ClearChangedToRoot(self.compositor.property_tree_sequence_number_);
             }
         }
         count
@@ -3183,8 +3191,8 @@ impl PaintArtifactCompositor {
 // Test friendship, namespace close and WTF allocation decorations are Rust
 // module visibility/type allocation rules; they add no runtime control flow.
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.cc:53-61.
-// The source static sequence starts at 1. Its same mutable scalar is supplied
-// through PaintArtifactCompositorContext, incremented only at the source site.
+// The source static sequence is PaintArtifactCompositor::
+// property_tree_sequence_number_ (see that field).
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.cc:80-81.
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.cc:630-632.
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.cc:1838-1839.

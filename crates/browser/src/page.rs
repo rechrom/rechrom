@@ -797,9 +797,6 @@ struct PageDomainServices {
     // (InputThreadTaskRunner(kInputBlocking) falls back to the main-thread
     // runner, widget_input_handler_manager.cc:1250-1258).
     compositor_input_blocking_task_runner: RefCell<Option<CompositorInputBlockingTaskRunner>>,
-    // PaintArtifactCompositor update sequence (paint_artifact_compositor.cc
-    // g_s_property_tree_sequence_number role).
-    compositor_pac_sequence: Cell<i32>,
     // Blink's ParentLocalSurfaceIdAllocator: the parent sequence advances
     // whenever the surface parameters change
     // (components/viz/common/surfaces/parent_local_surface_id_allocator.cc:
@@ -2106,7 +2103,6 @@ impl PageState {
                     main_compositor_effects: RefCell::new(Vec::new()),
                     compositor_task_runner: RefCell::new(CompositorTaskRunner::default()),
                     compositor_input_blocking_task_runner: RefCell::new(None),
-                    compositor_pac_sequence: Cell::new(0),
                     compositor_local_surface_id: Cell::new(None),
                     compositor_surface_parameters: Cell::new(None),
                     compositor_page_scale: Cell::new((1.0, 1.0, 1.0)),

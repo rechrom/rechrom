@@ -95,8 +95,6 @@ pub enum LayerizeMutation<'a> {
 pub struct LayerizeUpdateInput<'a> {
     /// The artifact Paint committed; it becomes the resident one.
     pub artifact: &'a Arc<::paint::artifact::PaintArtifact>,
-    /// The embedder's PAC update sequence, advanced by PAC::Update.
-    pub sequence: &'a mut i32,
 }
 
 /// The output of `LayerizeEngine::Update`.

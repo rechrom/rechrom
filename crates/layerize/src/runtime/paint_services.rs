@@ -248,7 +248,6 @@ impl CpuMainPaintServices {
         previous_artifact: Option<&Arc<paint::PaintArtifact>>,
         requests: Vec<Box<crate::commit::view_transition_request::ViewTransitionRequest>>,
         c: &mut LayerContext<'_>,
-        sequence: &mut i32,
     ) -> Result<(), paint::PaintInputError> {
         let mut classify_trace =
             browser_tracing::span("layerize", "Layerize.UpdateCompositor.Classify");
@@ -257,7 +256,6 @@ impl CpuMainPaintServices {
             crate::third_party::blink::renderer::platform::graphics::compositing::paint_artifact_compositor::PaintArtifactCompositorContext {
                 layer: c,
                 services: self,
-                property_tree_sequence_number: sequence,
             };
         // A compositor scroll translation whose simple-values change the
         // direct update below did not absorb (no direct compositing reasons

@@ -470,7 +470,6 @@ impl LayerizeEngine {
         &mut self,
         artifact: &Arc<PaintArtifact>,
         input: PaintInput,
-        sequence: &mut i32,
     ) -> Result<Option<Arc<canvas::CanvasChildRecordPublication>>, LayerizeError> {
         let prepare_trace =
             browser_tracing::span("layerize", "Layerize.UpdatePaintArtifact.Prepare");
@@ -493,7 +492,6 @@ impl LayerizeEngine {
             self.previous_artifact.as_ref(),
             Vec::new(),
             &mut context,
-            sequence,
         )?;
         let _publication_trace =
             browser_tracing::span("layerize", "Layerize.UpdatePaintArtifact.CanvasPublication");

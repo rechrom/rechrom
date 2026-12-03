@@ -419,16 +419,11 @@ impl PageDomainServices {
         let mut trace = browser_tracing::span("compositor_layerize", "Layerize.PaintArtifact");
         trace.set("display_items", artifact.display_items.get(&paint::artifact::artifact_access()).len() as f64);
         trace.set("chunks", artifact.chunks.get(&paint::artifact::artifact_access()).len() as f64);
-        let mut sequence = self.compositor_pac_sequence.get();
         let result = self
             .MainLayerize()
             .borrow_mut()
-            .Update(LayerizeUpdateInput {
-                artifact,
-                sequence: &mut sequence,
-            })
+            .Update(LayerizeUpdateInput { artifact })
             .map_err(|error| io::Error::other(error.to_string()))?;
-        self.compositor_pac_sequence.set(sequence);
         if let Some(publication) = result.canvas_child_records {
             self.main_compositor_effects
                 .borrow_mut()

@@ -120,7 +120,7 @@ impl LayerizeEngine {
         input: LayerizeUpdateInput<'_>,
     ) -> Result<LayerizeUpdateResult, LayerizeError> {
         let prepared = self.PrepareInput(input.artifact.clone())?;
-        let canvas_child_records = self.UpdatePaintArtifact(input.artifact, prepared, input.sequence)?;
+        let canvas_child_records = self.UpdatePaintArtifact(input.artifact, prepared)?;
         Ok(LayerizeUpdateResult {
             canvas_child_records,
         })
