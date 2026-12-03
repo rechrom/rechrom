@@ -547,7 +547,7 @@ impl ComputedStyleBase {
     }
 
     // cpp: layoutng_style/style/computed_style_base.h:8437-8439
-    pub(crate) fn InternalVisitedBackgroundColor(&self) -> &StyleColor {
+    pub fn InternalVisitedBackgroundColor(&self) -> &StyleColor {
         unsafe {
             &(*(*self.misc_data_.Get()).visited_data_.Get()).internal_visited_background_color_
         }
@@ -572,14 +572,14 @@ impl ComputedStyleBase {
     }
 
     // cpp: layoutng_style/style/computed_style_base.h:8547-8549
-    pub(crate) fn InternalVisitedTextDecorationColor(&self) -> &StyleColor {
+    pub fn InternalVisitedTextDecorationColor(&self) -> &StyleColor {
         unsafe {
             &(*(*self.misc_data_.Get()).visited_data_.Get()).internal_visited_text_decoration_color_
         }
     }
 
     // cpp: layoutng_style/style/computed_style_base.h:8557-8559
-    pub(crate) fn InternalVisitedTextEmphasisColor(&self) -> &StyleColor {
+    pub fn InternalVisitedTextEmphasisColor(&self) -> &StyleColor {
         unsafe {
             &(*(*self.inherited_data_.Get()).inherited_visited_data_.Get())
                 .internal_visited_text_emphasis_color_
@@ -587,7 +587,7 @@ impl ComputedStyleBase {
     }
 
     // cpp: layoutng_style/style/computed_style_base.h:8567-8569
-    pub(crate) fn InternalVisitedTextFillColor(&self) -> &StyleColor {
+    pub fn InternalVisitedTextFillColor(&self) -> &StyleColor {
         unsafe {
             &(*(*self.inherited_data_.Get()).inherited_visited_data_.Get())
                 .internal_visited_text_fill_color_
@@ -595,7 +595,7 @@ impl ComputedStyleBase {
     }
 
     // cpp: layoutng_style/style/computed_style_base.h:8577-8579
-    pub(crate) fn InternalVisitedTextStrokeColor(&self) -> &StyleColor {
+    pub fn InternalVisitedTextStrokeColor(&self) -> &StyleColor {
         unsafe {
             &(*(*self.inherited_data_.Get()).inherited_visited_data_.Get())
                 .internal_visited_text_stroke_color_

@@ -20,3 +20,4 @@ extern crate layout as _;
 
 pub mod paint_style_export;
 pub mod scrollbar_metrics;
+pub mod visited_dependent_color;
