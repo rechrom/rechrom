@@ -188,7 +188,7 @@ pub mod navigation {
     };
     pub use interaction_default::core::html::{anchor_element_utils, html_anchor_element};
     pub use interaction_default::core::html::anchor_element_utils::{
-        AnchorElementUtilsEnvironment, AnchorNavigationApi, DownloadNavigateEventParams,
+        AnchorNavigationApi, DownloadNavigateEventParams,
         NavigateDispatchResult,
     };
     pub use interaction_default::core::html::html_anchor_element::AnchorNavigationHost;

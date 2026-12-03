@@ -7,7 +7,8 @@ use crate::default_actions_unit::default_event_handler::anchor::{AnchorEnvironme
 // host calls preserve their source order and identity, including delayed tasks.
 
 use crate::core::loader::frame_load_request::FrameLoadRequest;
-use crate::core::loader::resource_request::ResourceRequest;
+use crate::core::loader::resource_request::{ReferrerPolicy, RequestorOrigin, ResourceRequest};
+use crate::core::html::anchor_element_utils::AnchorNavigationApi;
 use crate::core::loader::navigation_policy::{
     NavigationEventModifiers, NavigationPolicy, NavigationPolicyFromEvent,
 };
@@ -25,13 +26,16 @@ pub enum AnchorNavigationLookup {
     Pending(Rc<dyn AnchorNavigationPending>),
     Denied,
 }
-// TODO(I2): upward facet implemented by the browser frame; merge into one upward facet per
-// direction.
+// Kept: documented upward facet, the one facet of the browser's pending
+// auxiliary-window creation (PendingAuxiliaryNavigation): the continuation of
+// FindOrCreateFrameForNavigation once the embedding admits the window.
 pub trait AnchorNavigationPending {
     /// Resumes the source statements AFTER FindOrCreateFrameForNavigation.
     /// Pending never stands in for a fabricated Frame or an accepted window.
     fn Resume(&self, continuation: Box<dyn FnOnce(Option<Rc<dyn AnchorNavigationTarget>>)>);
 }
+// Kept: Blink virtual Frame::Navigate with two real impls (the local and the
+// auxiliary navigation target).
 pub trait AnchorNavigationTarget {
     fn IsCurrentFrame(&self) -> bool;
     fn NavigateStandard(&self, request: Rc<FrameLoadRequest>);
@@ -48,8 +52,10 @@ pub trait AnchorNavigationTarget {
 /// LocalFrame's retained loader/navigation services. DOM facts and source
 /// hyperlink decisions stay in HTMLAnchorElementBase; the embedding supplies
 /// the live request, FrameTree, network and task owners at this small boundary.
-// TODO(I2): upward facet implemented by the browser frame; merge into one upward facet per
-// direction.
+/// anchor_element_utils.cc reads the same LocalFrame / Document (download
+/// policy, referrer, pings), formerly `AnchorElementUtilsEnvironment`.
+// Kept: documented upward facet, the one anchor-navigation facet the browser
+// frame (NativeAnchorNavigationHost) implements.
 pub trait AnchorNavigationHost {
     fn ServerMapContentPoint(
         &self,
@@ -90,6 +96,32 @@ pub trait AnchorNavigationHost {
         target: &str,
     ) -> AnchorNavigationLookup;
     fn HrefTranslateEnabled(&self) -> bool;
+    // anchor_element_utils.cc and PingLoader.
+    fn HasTransientUserActivation(&self) -> bool;
+    fn IsAdFrame(&self) -> bool;
+    fn IsAdScriptInStack(&self) -> bool;
+    fn SandboxedDownloads(&self) -> bool;
+    fn RequestorOrigin(&self) -> RequestorOrigin;
+    fn DocumentReferrerPolicy(&self) -> ReferrerPolicy;
+    fn OutgoingReferrer(&self) -> String;
+    fn GenerateReferrer(&self, policy: ReferrerPolicy, url: &str, source: &str) -> String;
+    fn NavigationApi(&self) -> &dyn AnchorNavigationApi;
+    fn DownloadURL(&self, request: Rc<ResourceRequest>);
+    fn HyperlinkAuditingEnabled(&self) -> bool;
+    fn HasArchive(&self) -> bool;
+    fn CompleteURL(&self, url: &str) -> String;
+    fn DocumentURL(&self) -> String;
+    fn IsHTTPFamily(&self, url: &str) -> bool;
+    fn IsHTTP(&self, url: &str) -> bool;
+    fn CanAccessPingOrigin(&self, url: &str) -> bool;
+    fn FetchLinkAuditPing(
+        &self,
+        invocation: Option<&dyn ScriptInvocation>,
+        request: Rc<ResourceRequest>,
+    );
+    fn CountUse(&self, feature: &'static str);
+    fn CountDeprecation(&self, feature: &'static str);
+    fn DownloadAttributeTooLong(&self, length: usize);
 }
 pub struct HTMLAnchorElementBase {
     environment: Rc<AnchorEnvironment>,
