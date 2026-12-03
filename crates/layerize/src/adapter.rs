@@ -1,14 +1,7 @@
 //! Typed template-parameter families of the main cc layers (the Rechrom
 //! projection of cc::Layer's virtuals and its LayerImpl push targets).
 
-pub mod main_layer;
 pub mod paint_geometry;
-pub mod painted_scrollbar_layer;
-pub mod picture_layer;
-pub mod scrollbar_layer_base;
-pub mod solid_color_layer;
-pub mod solid_color_scrollbar_layer;
-pub mod surface_layer;
 
 // Module paths of the shared value roots under which the moved translations
 // name them (the compositor keeps the same paths). Aliases only.

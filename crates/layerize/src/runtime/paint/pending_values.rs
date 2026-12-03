@@ -35,7 +35,7 @@ pub struct CpuForeignLayer {
 impl CpuForeignLayer {
     pub fn new(
         layer: crate::cc::layers::layer::LayerRef,
-        c: &crate::adapter::main_layer::LayerContext<'_>,
+        c: &crate::cc::layers::layer::LayerContext<'_>,
     ) -> Self {
         let bounds = *layer.bounds(c);
         Self {
@@ -273,7 +273,7 @@ pub fn CreateOrReuseScrollbarLayer(
     item: &DisplayItem,
     old: Option<crate::cc::layers::layer::LayerRef>,
     offset: Vector2dF,
-    c: &mut crate::adapter::main_layer::LayerContext<'_>,
+    c: &mut crate::cc::layers::layer::LayerContext<'_>,
 ) -> crate::cc::layers::layer::LayerRef {
     use crate::{
         adapter::{geometry::Size, input_types::ElementId},

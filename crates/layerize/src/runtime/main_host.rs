@@ -1,17 +1,14 @@
 //! The resident layer-list main-host subset required by PAC and TreeSynchronizer.
 //! Source algorithms are identified individually; this is not a Proxy/platform
 //! implementation. Request/sequence effects are independent injected capabilities.
-//! Moved from compositor/src/runtime/main_host.rs; generic over the one `LayerizeFamily`.
-use super::paint::{CpuForeignLayer, CpuPaintServices};
+//! Moved from compositor/src/runtime/main_host.rs; concrete over the one
+//! main family (`MainFamily`).
+use super::{main_endpoint::EngineMainEndpoint, paint::CpuForeignLayer, paint_services::CpuMainPaintServices};
 use crate::{
-    adapter::main_layer::{
-        LayerContext, MainLayerHost, MainLayerHostId, MainLayerHostRead, MainLayerHosts,
-        MainLayerReadHosts, MainLayerServices,
-    },
     cc::{
         input::layer_selection_bound::LayerSelection,
         layers::{
-            layer::{Layer, LayerBorrow, LayerRef},
+            layer::{Layer, LayerBorrow, LayerContext, LayerRef, MainLayerHostId, MainLayerHostRead},
             layer_list_iterator::LayerListConstIterator,
         },
     },
@@ -23,57 +20,39 @@ use crate::{
         input_types::ElementId,
         layer_tree_debug_state::LayerTreeDebugState,
         layer_tree_settings::LayerTreeSettings,
-        layerize_family::LayerizeFamily,
-        main_callbacks::{MainViewTransitionRequest, TaskRunner},
+        animation_host::AnimationHostOwner,
+        main_callbacks::TaskRunner,
         main_effects::{CompositorScrollState, LocalSurfaceId},
         property_ids::kInvalidPropertyNodeId,
         property_tree_services::{PropertyTreeFeatures, PropertyTreesOwnerId},
         protected_sequence_synchronizer::ProtectedSequenceSynchronizer,
         scroll_source_type::ScrollSourceType,
+        ui_resource::{UIBitmap, UIResourceRequest},
         values::{UIResourceId, UIResourceRequestType},
+        view_transition_request::{
+            ViewTransitionCaptureCallback, ViewTransitionElementResourceRects,
+            ViewTransitionRequest,
+        },
         viewport_property_ids::ViewportPropertyIds,
-        CommitTypes, PropertyTreesFor,
+        MainFamily, PropertyTreesFor,
     },
 };
 use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
 };
-type ViewTransitionRequestOf<F> = <F as CommitTypes>::ViewTransitionRequest;
-type ViewTransitionCaptureCallback<F> =
-    <ViewTransitionRequestOf<F> as MainViewTransitionRequest>::FinishedCallback;
-/// ViewTransitionElementResourceRects of the family's request type.
-pub type ViewTransitionElementResourceRects<F> =
-    <ViewTransitionRequestOf<F> as MainViewTransitionRequest>::ElementResourceRects;
-/// Source effects at LayerTreeHost.cc:321-337,520-547,835-849,877-880.
-/// The endpoint schedules actual embedding work and preserves monitor/metrics
-/// notifications. It never owns a Layer, PAC, or this host. `Send + Sync`:
-/// the impl thread reaches it through the main host inside the protected
-/// sequence.
-pub trait CpuMainHostEndpoint: ProtectedSequenceSynchronizer + Send + Sync {
-    fn IsMainThread(&self) -> bool;
-    fn CommitRequested(&self) -> bool;
-    fn SetNeedsUpdateLayers(&self);
-    fn SetNeedsCommit(&self, urgent: bool);
-    fn NotifyLatencyInfoSwapPromiseMonitors(&self);
-    fn SaveActiveEventMetrics(&self);
-    fn TraceCommitRequest(&self, urgent: bool);
-    fn SetTargetLocalSurfaceId(&self, id: LocalSurfaceId);
-    fn IsRenderingPaused(&self) -> bool;
-    fn NotifyNewLocalSurfaceIdExpectedWhilePaused(&self);
-    fn UpdateDeferMainFrameUpdate(&self);
-    fn MainThreadTaskRunner(&self) -> TaskRunner;
-}
-pub struct CpuMainLayerHost<F: LayerizeFamily> {
+/// Source: cc/trees/layer_tree_host.h. The main-thread cc::LayerTreeHost of
+/// the layer-list (PaintArtifactCompositor) mode.
+pub struct LayerTreeHost {
     // Source: cc/trees/layer_tree_host.h:1180-1188. Rust fields drop forward,
     // matching the callback-before-token-map C++ reverse declaration order.
-    view_transition_callbacks: BTreeMap<u32, Option<ViewTransitionCaptureCallback<F>>>,
+    view_transition_callbacks: BTreeMap<u32, Option<ViewTransitionCaptureCallback>>,
     view_transition_needs_new_lsid: BTreeMap<[u64; 2], bool>,
     // Source: cc/trees/layer_tree_host.h:1093-1095,1132,1146-1150.
-    property_trees: PropertyTreesFor<F>,
-    pending: CommitState<F>,
-    unsafe_state: ThreadUnsafeCommitState<F>,
-    element_layers: HashMap<ElementId, LayerBorrow<F>>,
+    property_trees: PropertyTreesFor<MainFamily>,
+    pending: CommitState<MainFamily>,
+    unsafe_state: ThreadUnsafeCommitState<MainFamily>,
+    element_layers: HashMap<ElementId, LayerBorrow>,
     recording_scale_factor: f32,
     in_paint_layer_contents: bool,
     inside_will_commit: bool,
@@ -84,18 +63,18 @@ pub struct CpuMainLayerHost<F: LayerizeFamily> {
     id: MainLayerHostId,
     threaded: bool,
     has_copy_request: bool,
-    endpoint: Arc<dyn CpuMainHostEndpoint>,
+    endpoint: Arc<EngineMainEndpoint>,
 }
-impl<F: LayerizeFamily> CpuMainLayerHost<F> {
+impl LayerTreeHost {
     // Source: cc/trees/layer_tree_host.cc:143-182. The caller supplies the
     // source global-sequence ID and actual executor mode; no thread is created.
     pub fn new(
         id: MainLayerHostId,
         owner: PropertyTreesOwnerId,
-        mutator: F::MutatorHostHandle,
+        mutator: AnimationHostOwner,
         settings: LayerTreeSettings,
         threaded: bool,
-        endpoint: Arc<dyn CpuMainHostEndpoint>,
+        endpoint: Arc<EngineMainEndpoint>,
     ) -> Self {
         assert!(
             settings.use_layer_lists,
@@ -109,7 +88,7 @@ impl<F: LayerizeFamily> CpuMainLayerHost<F> {
         Self {
             view_transition_callbacks: BTreeMap::new(),
             view_transition_needs_new_lsid: BTreeMap::new(),
-            property_trees: PropertyTreesFor::<F>::new(owner),
+            property_trees: PropertyTreesFor::<MainFamily>::new(owner),
             pending,
             unsafe_state: ThreadUnsafeCommitState::new(mutator),
             element_layers: HashMap::new(),
@@ -133,12 +112,11 @@ impl<F: LayerizeFamily> CpuMainLayerHost<F> {
     /// services, LayerContext and the concrete SurfaceLayer stay internal.
     pub fn CreateVideoSurfaceForeignLayer(
         &mut self,
-        services: &dyn MainLayerServices,
-        derived: &(dyn CpuPaintServices<F> + 'static),
-        range: <F as CommitTypes>::SurfaceRange,
+        services: &CpuMainPaintServices,
+        range: compositor_values::surface_id::SurfaceRange,
     ) -> Arc<dyn paint::artifact::ForeignLayer> {
-        let layer = crate::cc::layers::surface_layer::SurfaceLayer::<F>::Create(services);
-        self.with_layer_context(services, derived, |c| {
+        let layer = crate::cc::layers::surface_layer::SurfaceLayer::Create(services);
+        self.with_layer_context(services, |c| {
             layer.SetSurfaceRange(range, None, c);
             // Blink's SurfaceLayerBridge stretches the child Surface into the
             // layer bounds.  Besides ordinary element resizing, this is what
@@ -198,9 +176,9 @@ impl<F: LayerizeFamily> CpuMainLayerHost<F> {
         }
         if changed {
             if realize_on_main {
-                <Self as MainLayerHost<F>>::SetNeedsCommit(self);
+                self.SetNeedsCommit();
             }
-            <Self as MainLayerHost<F>>::SetNeedsUpdateLayers(self);
+            self.SetNeedsUpdateLayers();
         }
         let (scroll_tree, _, state) = self.property_trees.scroll_tree_read_context();
         scroll_tree.NotifyDidCompositorScroll(
@@ -288,26 +266,24 @@ impl<F: LayerizeFamily> CpuMainLayerHost<F> {
         *slot = properties;
         self.SetNeedsCommit();
     }
-    pub fn pending_commit_state(&self) -> &CommitState<F> {
+    pub fn pending_commit_state(&self) -> &CommitState<MainFamily> {
         &self.pending
     }
-    pub fn pending_commit_state_mut(&mut self) -> &mut CommitState<F> {
+    pub fn pending_commit_state_mut(&mut self) -> &mut CommitState<MainFamily> {
         &mut self.pending
     }
-    pub fn thread_unsafe_commit_state(&self) -> &ThreadUnsafeCommitState<F> {
+    pub fn thread_unsafe_commit_state(&self) -> &ThreadUnsafeCommitState<MainFamily> {
         &self.unsafe_state
     }
-    pub fn root_layer(&self) -> Option<&LayerRef<F>> {
+    pub fn root_layer(&self) -> Option<&LayerRef> {
         self.unsafe_state.root_layer.as_ref()
     }
     fn with_layer_context<T>(
         &mut self,
-        services: &dyn MainLayerServices,
-        derived: &(dyn CpuPaintServices<F> + 'static),
-        f: impl FnOnce(&mut LayerContext<'_, F>) -> T,
+        services: &CpuMainPaintServices,
+        f: impl FnOnce(&mut LayerContext<'_>) -> T,
     ) -> T {
-        let mut hosts = CpuMainLayerHosts { host: self };
-        let mut context = LayerContext::new(&mut hosts, services).WithDerivedServices(derived);
+        let mut context = LayerContext::new(self, services);
         f(&mut context)
     }
     /// Lends the same resident main-thread state to Chromium's commit walk.
@@ -317,9 +293,8 @@ impl<F: LayerizeFamily> CpuMainLayerHost<F> {
     /// read-only LayerContext in its TreeSynchronizer context.
     pub fn WithCommitContext<T>(
         &mut self,
-        services: &dyn MainLayerServices,
-        derived: &(dyn CpuPaintServices<F> + 'static),
-        f: impl FnOnce(&ThreadUnsafeCommitState<F>, &mut LayerContext<'_, F>, MainLayerHostId) -> T,
+        services: &CpuMainPaintServices,
+        f: impl FnOnce(&ThreadUnsafeCommitState<MainFamily>, &mut LayerContext<'_>, MainLayerHostId) -> T,
     ) -> T {
         let Self {
             property_trees,
@@ -335,43 +310,40 @@ impl<F: LayerizeFamily> CpuMainLayerHost<F> {
             endpoint,
             ..
         } = self;
-        let hosts = CpuMainLayerReadHosts {
-            host: CpuMainLayerReadHost {
-                property_trees,
-                pending,
-                unsafe_state,
-                element_layers,
-                recording_scale_factor: *recording_scale_factor,
-                in_paint_layer_contents: *in_paint_layer_contents,
-                inside_will_commit: *inside_will_commit,
-                settings,
-                id: *id,
-                threaded: *threaded,
-                endpoint,
-            },
+        let host = LayerTreeHostCommitView {
+            property_trees,
+            pending,
+            unsafe_state,
+            element_layers,
+            recording_scale_factor: *recording_scale_factor,
+            in_paint_layer_contents: *in_paint_layer_contents,
+            inside_will_commit: *inside_will_commit,
+            settings,
+            id: *id,
+            threaded: *threaded,
+            endpoint,
         };
-        let mut layer = LayerContext::new_read_only(&hosts, services).WithDerivedServices(derived);
+        let mut layer = LayerContext::new_read_only(&host, services);
         f(unsafe_state, &mut layer, *id)
     }
     // Source: cc/trees/layer_tree_host.cc:1393-1407,1417. HUD ownership and
     // Proxy lifecycle are outside this explicitly selected layer-list owner.
     pub fn SetRootLayer(
         &mut self,
-        root: Option<LayerRef<F>>,
-        services: &dyn MainLayerServices,
-        derived: &(dyn CpuPaintServices<F> + 'static),
+        root: Option<LayerRef>,
+        services: &CpuMainPaintServices,
     ) {
         if self.unsafe_state.root_layer == root {
             return;
         }
         if let Some(old) = self.unsafe_state.root_layer.as_ref().map(LayerRef::borrow) {
             self.WaitForProtectedSequenceCompletion();
-            self.with_layer_context(services, derived, |c| old.SetLayerTreeHost(None, c));
+            self.with_layer_context(services, |c| old.SetLayerTreeHost(None, c));
         }
         self.unsafe_state.root_layer = root;
         if let Some(root) = self.unsafe_state.root_layer.as_ref().map(LayerRef::borrow) {
             let id = self.id;
-            self.with_layer_context(services, derived, |c| {
+            self.with_layer_context(services, |c| {
                 root.WithSourceRef(c, |object, c| {
                     debug_assert!(object.base().parent(c).is_none())
                 });
@@ -383,7 +355,7 @@ impl<F: LayerizeFamily> CpuMainLayerHost<F> {
     // Source: cc/trees/layer_tree_host.cc:504-517. This is the source's explicit
     // commit transfer: property-tree assignment, take change state, reset, then
     // move the commit and retain only its selective persistent constructor.
-    pub fn ActivateCommitState(&mut self, owner: PropertyTreesOwnerId) -> CommitState<F> {
+    pub fn ActivateCommitState(&mut self, owner: PropertyTreesOwnerId) -> CommitState<MainFamily> {
         debug_assert!(self.IsMainThread());
         // Chromium copies the main trees here (`pending_commit_state()->
         // property_trees = *property_trees();`, layer_tree_host.cc:509-511):
@@ -421,7 +393,7 @@ impl<F: LayerizeFamily> CpuMainLayerHost<F> {
     /// Source: cc/trees/layer_tree_host.cc:470-483. WillCommit found no
     /// update: undo ActivateCommitState, keep the change tracking of the
     /// snapshot on the main property trees and advance the source frame.
-    pub fn UnwindCommitState(&mut self, activated: CommitState<F>) {
+    pub fn UnwindCommitState(&mut self, activated: CommitState<MainFamily>) {
         debug_assert!(self.IsMainThread());
         self.pending = activated;
         self.pending.source_frame_number += 1;
@@ -435,8 +407,7 @@ impl<F: LayerizeFamily> CpuMainLayerHost<F> {
     // move-only CommitState consumed by the impl tree.
     pub fn WillCommit(
         &mut self,
-        services: &dyn MainLayerServices,
-        derived: &(dyn CpuPaintServices<F> + 'static),
+        services: &CpuMainPaintServices,
     ) {
         let mut trace =
             browser_tracing::span("layerize", "Layerize.LayerTreeHost.CollectLayerUpdateRects");
@@ -445,7 +416,7 @@ impl<F: LayerizeFamily> CpuMainLayerHost<F> {
             return;
         };
         let mut update_rects = Vec::new();
-        self.with_layer_context(services, derived, |context| {
+        self.with_layer_context(services, |context| {
             let mut iterator = LayerListConstIterator::new(Some(root), context);
             while let Some(layer) = iterator.Dereference().cloned() {
                 layer.WithSource(context, |object, context| {
@@ -454,7 +425,7 @@ impl<F: LayerizeFamily> CpuMainLayerHost<F> {
                     if rect.IsEmpty() {
                         return;
                     }
-                    layer.SetNeedsPushProperties(Layer::<F>::kChangedGeneralProperty, context);
+                    layer.SetNeedsPushProperties(Layer::kChangedGeneralProperty, context);
                     update_rects.push((layer.id(), rect));
                     layer.ResetUpdateRect(context);
                 });
@@ -615,8 +586,7 @@ impl<F: LayerizeFamily> CpuMainLayerHost<F> {
     // remains on the same resident main host here.
     pub fn UpdateLayers(
         &mut self,
-        services: &dyn MainLayerServices,
-        derived: &(dyn CpuPaintServices<F> + 'static),
+        services: &CpuMainPaintServices,
         features: &dyn PropertyTreeFeatures,
     ) -> bool {
         if self.unsafe_state.root_layer.is_none() {
@@ -651,7 +621,7 @@ impl<F: LayerizeFamily> CpuMainLayerHost<F> {
         let root_id = root.id();
         let host_id = self.id;
         let mut updates = Vec::new();
-        self.with_layer_context(services, derived, |context| {
+        self.with_layer_context(services, |context| {
             let mut iterator = LayerListConstIterator::new(Some(root), context);
             while let Some(layer) = iterator.Dereference().cloned() {
                 layer.WithSourceRef(context, |object, context| {
@@ -694,7 +664,7 @@ impl<F: LayerizeFamily> CpuMainLayerHost<F> {
             browser_tracing::span("layerize", "Layerize.LayerTreeHost.PaintContent");
         self.in_paint_layer_contents = true;
         let mut updated = false;
-        self.with_layer_context(services, derived, |context| {
+        self.with_layer_context(services, |context| {
             for id in updates {
                 let layer = context
                     .Host(host_id)
@@ -711,7 +681,7 @@ impl<F: LayerizeFamily> CpuMainLayerHost<F> {
     pub fn NotifyTransitionRequestsFinished(
         &mut self,
         id: u32,
-        rects: &ViewTransitionElementResourceRects<F>,
+        rects: &ViewTransitionElementResourceRects,
     ) {
         debug_assert!(self.IsMainThread());
         if let Some(callback) = self
@@ -735,7 +705,7 @@ impl<F: LayerizeFamily> CpuMainLayerHost<F> {
         self.SetNeedsCommit();
     }
 }
-impl<F: LayerizeFamily> ProtectedSequenceSynchronizer for CpuMainLayerHost<F> {
+impl ProtectedSequenceSynchronizer for LayerTreeHost {
     // Source: cc/trees/layer_tree_host.cc:329-337,520-524.
     fn IsOwnerThread(&self) -> bool {
         self.endpoint.IsOwnerThread()
@@ -749,7 +719,7 @@ impl<F: LayerizeFamily> ProtectedSequenceSynchronizer for CpuMainLayerHost<F> {
         }
     }
 }
-impl<F: LayerizeFamily> MainLayerHostRead<F> for CpuMainLayerHost<F> {
+impl MainLayerHostRead for LayerTreeHost {
     // Source: cc/trees/layer_tree_host.h:205-237,695-696,713-718,928-931;
     // cc/trees/layer_tree_host.cc:304-310,321-324,356-358,399-401,548-550.
     fn device_scale_factor(&self) -> f32 {
@@ -788,11 +758,11 @@ impl<F: LayerizeFamily> MainLayerHostRead<F> for CpuMainLayerHost<F> {
             ElementId::default()
         }
     }
-    fn LayerByElementId(&self, id: ElementId) -> Option<LayerBorrow<F>> {
+    fn LayerByElementId(&self, id: ElementId) -> Option<LayerBorrow> {
         debug_assert!(self.IsMainThread());
         self.element_layers.get(&id).cloned()
     }
-    fn LayerById(&self, id: i32) -> Option<LayerBorrow<F>> {
+    fn LayerById(&self, id: i32) -> Option<LayerBorrow> {
         debug_assert!(self.IsMainThread());
         self.unsafe_state.LayerById(id)
     }
@@ -809,21 +779,18 @@ impl<F: LayerizeFamily> MainLayerHostRead<F> for CpuMainLayerHost<F> {
     fn MainThreadTaskRunner(&self) -> TaskRunner {
         self.endpoint.MainThreadTaskRunner()
     }
-    fn property_trees(&self) -> &PropertyTreesFor<F> {
+    fn property_trees(&self) -> &PropertyTreesFor<MainFamily> {
         &self.property_trees
     }
     // Source: cc/trees/layer_tree_host.cc IsElementAnimating ->
     // mutator_host_->IsElementAnimating (the main AnimationHost, S1b-5).
     fn IsElementAnimating(&self, id: ElementId) -> bool {
-        use crate::commit::main_mutator::MainMutatorHost;
         self.unsafe_state.mutator_host.IsElementAnimating(id)
     }
 }
-impl<F: LayerizeFamily> MainLayerHost<F> for CpuMainLayerHost<F> {
-    fn CreateUIResource(
-        &mut self,
-        bitmap: <F as CommitTypes>::UIResourceBitmap,
-    ) -> UIResourceId {
+// The LayerTreeHost methods a main Layer calls (cc/trees/layer_tree_host.h).
+impl LayerTreeHost {
+    pub fn CreateUIResource(&mut self, bitmap: UIBitmap) -> UIResourceId {
         let id = UIResourceId(self.next_ui_resource_id);
         self.next_ui_resource_id = self
             .next_ui_resource_id
@@ -831,34 +798,26 @@ impl<F: LayerizeFamily> MainLayerHost<F> for CpuMainLayerHost<F> {
             .expect("UIResourceId overflow");
         self.pending
             .ui_resource_sizes
-            .insert(id, F::UIResourceBitmapSize(&bitmap));
+            .insert(id, bitmap.GetSize());
         self.pending
             .ui_resource_request_queue
-            .push(F::CreateUIResourceRequest(
-                UIResourceRequestType::kCreate,
-                id,
-                bitmap,
-            ));
+            .push(UIResourceRequest::new(UIResourceRequestType::kCreate, id, bitmap));
         self.SetNeedsCommit();
         id
     }
 
-    fn DeleteUIResource(&mut self, id: UIResourceId) {
+    pub fn DeleteUIResource(&mut self, id: UIResourceId) {
         self.pending.ui_resource_sizes.remove(&id);
         // DELETE retains the source request shape. The bitmap payload is not
         // read by LayerTreeHostImpl for this request type.
         self.pending
             .ui_resource_request_queue
-            .push(F::CreateUIResourceRequest(
-                UIResourceRequestType::kDelete,
-                id,
-                F::EmptyUIResourceBitmap(),
-            ));
+            .push(UIResourceRequest::WithoutBitmap(UIResourceRequestType::kDelete, id));
         self.SetNeedsCommit();
     }
 
     // Source: cc/trees/layer_tree_host.cc:1044-1090.
-    fn AddViewTransitionRequest(&mut self, mut request: Box<ViewTransitionRequestOf<F>>) {
+    pub fn AddViewTransitionRequest(&mut self, mut request: Box<ViewTransitionRequest>) {
         debug_assert!(!self
             .view_transition_callbacks
             .contains_key(&request.sequence_id()));
@@ -891,7 +850,7 @@ impl<F: LayerizeFamily> MainLayerHost<F> for CpuMainLayerHost<F> {
         self.SetNeedsCommit();
     }
     // Source: cc/trees/layer_tree_host.cc:1451-1457.
-    fn RegisterSelection(&mut self, selection: LayerSelection) {
+    pub fn RegisterSelection(&mut self, selection: LayerSelection) {
         if self.pending.selection == selection {
             return;
         }
@@ -901,7 +860,7 @@ impl<F: LayerizeFamily> MainLayerHost<F> for CpuMainLayerHost<F> {
     // Source: cc/trees/property_tree_layer_list_delegate.cc:112-119;
     // cc/trees/layer_tree_host.cc:1420-1427. The delegate is the fixed native
     // layer-list variant, so it owns no separate host backpointer.
-    fn RegisterViewportPropertyIds(&mut self, ids: ViewportPropertyIds) {
+    pub fn RegisterViewportPropertyIds(&mut self, ids: ViewportPropertyIds) {
         self.pending.viewport_property_ids = ids;
         debug_assert!(
             ids.inner_scroll != kInvalidPropertyNodeId
@@ -910,25 +869,25 @@ impl<F: LayerizeFamily> MainLayerHost<F> for CpuMainLayerHost<F> {
         );
     }
     // Source: cc/trees/layer_tree_host.cc:835-849.
-    fn SetNeedsUpdateLayers(&mut self) {
+    pub fn SetNeedsUpdateLayers(&mut self) {
         debug_assert!(self.IsMainThread());
         self.endpoint.SetNeedsUpdateLayers();
         self.endpoint.NotifyLatencyInfoSwapPromiseMonitors();
         self.endpoint.SaveActiveEventMetrics();
     }
-    fn SetNeedsCommit(&mut self) {
+    pub fn SetNeedsCommit(&mut self) {
         self.endpoint.TraceCommitRequest(false);
         debug_assert!(self.IsMainThread());
         self.endpoint.SetNeedsCommit(false);
         self.endpoint.NotifyLatencyInfoSwapPromiseMonitors();
         self.endpoint.SaveActiveEventMetrics();
     }
-    fn property_trees_mut(&mut self) -> &mut PropertyTreesFor<F> {
+    pub fn property_trees_mut(&mut self) -> &mut PropertyTreesFor<MainFamily> {
         &mut self.property_trees
     }
     // Source: cc/trees/layer_tree_host.cc:1809-1823. allocation is the actual
     // most-derived raw pointer equivalence, not a reconstructed base owner.
-    fn RegisterLayer(&mut self, layer: &Layer<F>, allocation: LayerBorrow<F>) {
+    pub fn RegisterLayer(&mut self, layer: &Layer, allocation: LayerBorrow) {
         debug_assert!(self.IsMainThread());
         debug_assert!(!self.unsafe_state.layer_id_map.contains_key(&layer.id()));
         debug_assert!(!self.in_paint_layer_contents);
@@ -937,7 +896,7 @@ impl<F: LayerizeFamily> MainLayerHost<F> for CpuMainLayerHost<F> {
             .layer_id_map
             .insert(layer.id(), allocation);
     }
-    fn UnregisterLayer(&mut self, layer: &Layer<F>) {
+    pub fn UnregisterLayer(&mut self, layer: &Layer) {
         debug_assert!(self.IsMainThread());
         debug_assert!(self.unsafe_state.layer_id_map.contains_key(&layer.id()));
         debug_assert!(!self.in_paint_layer_contents);
@@ -947,7 +906,7 @@ impl<F: LayerizeFamily> MainLayerHost<F> for CpuMainLayerHost<F> {
         self.unsafe_state.layer_id_map.remove(&layer.id());
     }
     // Source: cc/trees/layer_tree_host.cc:1936-1965.
-    fn RegisterElement(&mut self, id: ElementId, layer: &Layer<F>) {
+    pub fn RegisterElement(&mut self, id: ElementId, layer: &Layer) {
         debug_assert!(self.IsMainThread());
         if let Some(old) = self.element_layers.get(&id) {
             if old.MatchesBase(layer) {
@@ -963,7 +922,7 @@ impl<F: LayerizeFamily> MainLayerHost<F> for CpuMainLayerHost<F> {
         assert!(allocation.MatchesBase(layer));
         self.element_layers.insert(id, allocation.clone());
     }
-    fn UnregisterElement(&mut self, id: ElementId, layer: &Layer<F>) {
+    pub fn UnregisterElement(&mut self, id: ElementId, layer: &Layer) {
         debug_assert!(self.IsMainThread());
         if !self
             .element_layers
@@ -975,43 +934,43 @@ impl<F: LayerizeFamily> MainLayerHost<F> for CpuMainLayerHost<F> {
         self.element_layers.remove(&id);
     }
     // Source: cc/trees/layer_tree_host.cc:1860-1863,1909-1913,2132-2135,2186-2189.
-    fn AddLayerShouldPushProperties(&mut self, layer: &Layer<F>) {
+    pub fn AddLayerShouldPushProperties(&mut self, layer: &Layer) {
         self.pending
             .layer_ids_that_should_push_properties
             .insert(layer.id());
     }
-    fn SetNeedsFullTreeSync(&mut self) {
+    pub fn SetNeedsFullTreeSync(&mut self) {
         self.pending.needs_full_tree_sync = true;
         self.property_trees.set_needs_rebuild(true);
         self.SetNeedsCommit();
     }
-    fn SetHasCopyRequest(&mut self, value: bool) {
+    pub fn SetHasCopyRequest(&mut self, value: bool) {
         debug_assert!(self.IsMainThread());
         self.has_copy_request = value;
     }
-    fn DropActiveScrollDeltaNextCommit(&mut self, id: ElementId) {
+    pub fn DropActiveScrollDeltaNextCommit(&mut self, id: ElementId) {
         self.pending.scrollers_clobbering_active_value.insert(id);
         self.SetNeedsCommit();
     }
 }
 
 /// Read-only phase view used only while the impl tree pulls a commit. The
-/// fields are direct borrows of `CpuMainLayerHost`; this is a capability view,
+/// fields are direct borrows of `LayerTreeHost`; this is a capability view,
 /// not a copied host or a state snapshot.
-struct CpuMainLayerReadHost<'a, F: LayerizeFamily> {
-    property_trees: &'a PropertyTreesFor<F>,
-    pending: &'a CommitState<F>,
-    unsafe_state: &'a ThreadUnsafeCommitState<F>,
-    element_layers: &'a HashMap<ElementId, LayerBorrow<F>>,
+struct LayerTreeHostCommitView<'a> {
+    property_trees: &'a PropertyTreesFor<MainFamily>,
+    pending: &'a CommitState<MainFamily>,
+    unsafe_state: &'a ThreadUnsafeCommitState<MainFamily>,
+    element_layers: &'a HashMap<ElementId, LayerBorrow>,
     recording_scale_factor: f32,
     in_paint_layer_contents: bool,
     inside_will_commit: bool,
     settings: &'a LayerTreeSettings,
     id: MainLayerHostId,
     threaded: bool,
-    endpoint: &'a Arc<dyn CpuMainHostEndpoint>,
+    endpoint: &'a Arc<EngineMainEndpoint>,
 }
-impl<F: LayerizeFamily> ProtectedSequenceSynchronizer for CpuMainLayerReadHost<'_, F> {
+impl ProtectedSequenceSynchronizer for LayerTreeHostCommitView<'_> {
     fn IsOwnerThread(&self) -> bool {
         self.endpoint.IsOwnerThread()
     }
@@ -1024,7 +983,7 @@ impl<F: LayerizeFamily> ProtectedSequenceSynchronizer for CpuMainLayerReadHost<'
         }
     }
 }
-impl<F: LayerizeFamily> MainLayerHostRead<F> for CpuMainLayerReadHost<'_, F> {
+impl MainLayerHostRead for LayerTreeHostCommitView<'_> {
     fn device_scale_factor(&self) -> f32 {
         self.pending.device_scale_factor
     }
@@ -1061,11 +1020,11 @@ impl<F: LayerizeFamily> MainLayerHostRead<F> for CpuMainLayerReadHost<'_, F> {
             ElementId::default()
         }
     }
-    fn LayerByElementId(&self, id: ElementId) -> Option<LayerBorrow<F>> {
+    fn LayerByElementId(&self, id: ElementId) -> Option<LayerBorrow> {
         debug_assert!(self.IsMainThread());
         self.element_layers.get(&id).cloned()
     }
-    fn LayerById(&self, id: i32) -> Option<LayerBorrow<F>> {
+    fn LayerById(&self, id: i32) -> Option<LayerBorrow> {
         debug_assert!(self.IsMainThread());
         self.unsafe_state.LayerById(id)
     }
@@ -1082,42 +1041,16 @@ impl<F: LayerizeFamily> MainLayerHostRead<F> for CpuMainLayerReadHost<'_, F> {
     fn MainThreadTaskRunner(&self) -> TaskRunner {
         self.endpoint.MainThreadTaskRunner()
     }
-    fn property_trees(&self) -> &PropertyTreesFor<F> {
+    fn property_trees(&self) -> &PropertyTreesFor<MainFamily> {
         self.property_trees
     }
     // Source: cc/trees/layer_tree_host.cc IsElementAnimating ->
     // mutator_host_->IsElementAnimating (the main AnimationHost, S1b-5).
     fn IsElementAnimating(&self, id: ElementId) -> bool {
-        use crate::commit::main_mutator::MainMutatorHost;
         self.unsafe_state.mutator_host.IsElementAnimating(id)
     }
 }
-struct CpuMainLayerReadHosts<'a, F: LayerizeFamily> {
-    host: CpuMainLayerReadHost<'a, F>,
-}
-impl<F: LayerizeFamily> MainLayerReadHosts<F> for CpuMainLayerReadHosts<'_, F> {
-    fn Host(&self, id: MainLayerHostId) -> &dyn MainLayerHostRead<F> {
-        assert_eq!(id, self.host.id);
-        &self.host
-    }
-}
-
-pub struct CpuMainLayerHosts<'a, F: LayerizeFamily> {
-    pub host: &'a mut CpuMainLayerHost<F>,
-}
-impl<F: LayerizeFamily> MainLayerReadHosts<F> for CpuMainLayerHosts<'_, F> {
-    fn Host(&self, id: MainLayerHostId) -> &dyn MainLayerHostRead<F> {
-        assert_eq!(id, self.host.id);
-        self.host
-    }
-}
-impl<F: LayerizeFamily> MainLayerHosts<F> for CpuMainLayerHosts<'_, F> {
-    fn HostMut(&mut self, id: MainLayerHostId) -> &mut dyn MainLayerHost<F> {
-        assert_eq!(id, self.host.id);
-        self.host
-    }
-}
-impl<F: LayerizeFamily> Drop for CpuMainLayerHost<F> {
+impl Drop for LayerTreeHost {
     fn drop(&mut self) {
         assert!(
             self.unsafe_state.root_layer.is_none(),

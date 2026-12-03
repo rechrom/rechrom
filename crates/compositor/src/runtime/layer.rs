@@ -1293,14 +1293,41 @@ where
     }
 }
 
-impl<B> crate::adapter::picture_layer::PictureLayerImplTarget<B::Main> for CompositorLayer<B>
-where
- B:PictureLayerImplTypes+SolidColorScrollbarLayerImplTypes+crate::adapter::layer_tree_impl::LayerTreeTypes<Layer=CompositorLayer<B>,Main:crate::adapter::picture_layer::PictureLayerTypes>,
- <B::Main as crate::adapter::picture_layer::PictureLayerTypes>::Recording:crate::adapter::recording_source::RecordingSourceTypes<RasterSource=<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource>,
-{
- fn set_has_non_animated_image_update_rect(&mut self){self.picture_impl_mut().expect("native Picture target").set_has_non_animated_image_update_rect()}
- fn set_gpu_raster_max_texture_size(&mut self,size:crate::adapter::geometry::Size,tree:&mut Self::ImplContext<'_>){self.picture_impl_mut().expect("native Picture target").set_gpu_raster_max_texture_size(size,tree)}
- fn SetIsBackdropFilterMask(&mut self,value:bool,tree:&mut Self::ImplContext<'_>){self.picture_impl_mut().expect("native Picture target").SetIsBackdropFilterMask(value,tree)}
- fn StageNewRasterSourceForCommit(&mut self,source:std::sync::Arc<<<B::Main as crate::adapter::picture_layer::PictureLayerTypes>::Recording as crate::adapter::recording_source::RecordingSourceTypes>::RasterSource>,invalidation:crate::cc::base::region::Region<<B as layerize::commit::CommitTypes>::RegionBackend>){self.picture_impl_mut().expect("native Picture target").StageNewRasterSourceForCommit(source,invalidation)}
- fn set_should_batch_updated_tiles(&mut self){self.picture_impl_mut().expect("native Picture target").set_should_batch_updated_tiles()}
+// Concrete over the one Skia value backend: the main PictureLayer pushes the
+// concrete cc::RasterSource (RasterSourceStorage<SkRegion>).
+type CpuLayer = CompositorLayer<super::types::CpuCompositorTypes<super::skia::SkRegion>>;
+impl crate::adapter::picture_layer::PictureLayerImplTarget for CpuLayer {
+    fn set_has_non_animated_image_update_rect(&mut self) {
+        self.picture_impl_mut()
+            .expect("native Picture target")
+            .set_has_non_animated_image_update_rect()
+    }
+    fn set_gpu_raster_max_texture_size(
+        &mut self,
+        size: crate::adapter::geometry::Size,
+        tree: &mut Self::ImplContext<'_>,
+    ) {
+        self.picture_impl_mut()
+            .expect("native Picture target")
+            .set_gpu_raster_max_texture_size(size, tree)
+    }
+    fn SetIsBackdropFilterMask(&mut self, value: bool, tree: &mut Self::ImplContext<'_>) {
+        self.picture_impl_mut()
+            .expect("native Picture target")
+            .SetIsBackdropFilterMask(value, tree)
+    }
+    fn StageNewRasterSourceForCommit(
+        &mut self,
+        source: std::sync::Arc<cc_raster::raster_source::RasterSourceStorage<super::skia::SkRegion>>,
+        invalidation: crate::cc::base::region::Region<super::skia::SkRegion>,
+    ) {
+        self.picture_impl_mut()
+            .expect("native Picture target")
+            .StageNewRasterSourceForCommit(source, invalidation)
+    }
+    fn set_should_batch_updated_tiles(&mut self) {
+        self.picture_impl_mut()
+            .expect("native Picture target")
+            .set_should_batch_updated_tiles()
+    }
 }

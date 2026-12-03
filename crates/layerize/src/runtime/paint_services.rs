@@ -6,9 +6,6 @@
 //! family (`MainFamily`) and the one Skia value backend (`SkRegion`).
 use super::paint::{self, CpuGeometryMapper, SkiaPaintPlatform};
 use crate::{
-    adapter::{
-        main_layer::MainLayerServices, picture_layer::PictureLayerServices,
-    },
     commit::{
         commit_family::MainFamily,
         geometry::{Point, PointF, RRectF, Rect, RectF, Vector2dF},
@@ -86,53 +83,45 @@ impl CpuMainPaintServices {
 // Source: cc/layers/layer.cc:79,97-100. AtomicSequenceNumber starts at zero;
 // canonical Layer::GetNextLayerId adds one at its original source call site.
 static NEXT_LAYER_ID: AtomicI32 = AtomicI32::new(0);
-impl MainLayerServices for CpuMainPaintServices {
-    fn TraceLayer(&self, event: &str, element: Option<ElementId>) {
+// The main cc Layer services (cc/layers/layer.cc, picture_layer.cc,
+// solid_color_layer.cc) the LayerContext lends.
+impl CpuMainPaintServices {
+    pub fn TraceLayer(&self, event: &str, element: Option<ElementId>) {
         self.platform.TraceLayer(event, element)
     }
-    fn Vector2dFToString(&self, value: Vector2dF) -> String {
+    pub fn Vector2dFToString(&self, value: Vector2dF) -> String {
         self.platform.Vector2dFToString(value)
     }
-    fn NextLayerIdSequenceValue(&self) -> i32 {
+    pub fn NextLayerIdSequenceValue(&self) -> i32 {
         NEXT_LAYER_ID.fetch_add(1, Ordering::Relaxed)
     }
-    fn IsCCSlimmingEnabled(&self) -> bool {
+    pub fn IsCCSlimmingEnabled(&self) -> bool {
         self.features.cc_slimming
     }
-    fn RasterInducingScrollEnabled(&self) -> bool {
+    pub fn RasterInducingScrollEnabled(&self) -> bool {
         self.features.raster_inducing_scroll
     }
-    fn ScrollingContentsCullRectOnScrollNodeEnabled(&self) -> bool {
+    pub fn ScrollingContentsCullRectOnScrollNodeEnabled(&self) -> bool {
         self.features.scrolling_contents_cull_rect
     }
-}
-impl PictureLayerServices<MainFamily> for CpuMainPaintServices {
-    fn CreateObjectTracker(&self, id: i32) -> paint::ObjectTracker {
+    pub fn CreateObjectTracker(&self, id: i32) -> paint::ObjectTracker {
         self.platform.CreateObjectTracker(id)
     }
-    fn BeginPushPropertiesTrace(&self) -> paint::PaintTraceScope {
+    pub fn BeginPushPropertiesTrace(&self) -> paint::PaintTraceScope {
         self.platform.BeginPushPropertiesTrace()
     }
-    fn BeginUpdateTrace(&self, frame: i32) -> paint::PaintTraceScope {
+    pub fn BeginUpdateTrace(&self, frame: i32) -> paint::PaintTraceScope {
         self.platform.BeginUpdateTrace(frame)
     }
-    fn BeginUpdateLayerTask(&self, id: i32, host: i32) -> paint::PaintTraceScope {
+    pub fn BeginUpdateLayerTask(&self, id: i32, host: i32) -> paint::PaintTraceScope {
         self.platform.BeginUpdateLayerTask(id, host)
     }
-    fn CreatePictureRecorder(&self) -> paint::CpuPictureRecorder {
-        self.platform.CreatePictureRecorder()
-    }
-}
-impl 
-    crate::adapter::solid_color_layer::SolidColorLayerServices<MainFamily>
-    for CpuMainPaintServices
-{
-    fn CreateSolidPictureRecorder(&self) -> paint::CpuPictureRecorder {
+    pub fn CreatePictureRecorder(&self) -> paint::CpuPictureRecorder {
         self.platform.CreatePictureRecorder()
     }
 }
 
-use crate::adapter::main_layer::LayerContext;
+use crate::cc::layers::layer::LayerContext;
 use crate::third_party::blink::renderer::platform::graphics::paint::{
     float_clip_rect::FloatClipRect, geometry_mapper::GeometryMapper,
     geometry_mapper_clip_cache::OverlayScrollbarClipBehavior,
@@ -158,7 +147,7 @@ fn SharesRecording(previous: &paint::PaintArtifact, current: &paint::PaintArtifa
 
 impl CpuMainPaintServices {
     /// Engine-internal construction of the actual canonical PAC. The caller
-    /// attaches RootLayer to CpuMainLayerHost using its live main context.
+    /// attaches RootLayer to LayerTreeHost using its live main context.
     pub fn CreateCompositor(&self,callbacks:std::sync::Weak<super::pac_scroll::PacScrollCallbacks>,c:&mut LayerContext<'_>)->crate::third_party::blink::renderer::platform::graphics::compositing::paint_artifact_compositor::PaintArtifactCompositor{
         crate::third_party::blink::renderer::platform::graphics::compositing::paint_artifact_compositor::PaintArtifactCompositor::new(callbacks,c,self)
     }

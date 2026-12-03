@@ -2,14 +2,14 @@
 //! ProxyImpl (the compositor thread) for one commit.
 //! Source: cc/trees/proxy_main.cc, cc/trees/proxy_impl.cc.
 
+use crate::cc::layers::layer::{LayerContext, MainLayerHostId};
 use crate::{
-    adapter::main_layer::{LayerContext, MainLayerHostId},
     commit::{
         commit_state::ThreadUnsafeCommitState, completion_event::CompletionEvent,
         commit_family::MainFamily,
     },
     runtime::{
-        main_endpoint::EngineMainEndpoint, main_host::CpuMainLayerHost,
+        main_endpoint::EngineMainEndpoint, main_host::LayerTreeHost,
         paint_services::CpuMainPaintServices,
     },
 };
@@ -30,7 +30,7 @@ use std::{ptr::NonNull, sync::Arc};
 /// channel teardown); a lease dropped without having run FinishCommit
 /// signals it as abandoned.
 pub struct ProtectedCommitLease {
-    host: NonNull<CpuMainLayerHost>,
+    host: NonNull<LayerTreeHost>,
     paint: Arc<CpuMainPaintServices>,
     endpoint: Arc<EngineMainEndpoint>,
     completion: Option<CompletionEvent>,
@@ -49,7 +49,7 @@ impl ProtectedCommitLease {
     /// Created by `LayerizeEngine` after WillCommit started the protected
     /// sequence with `completion`.
     pub(crate) fn new(
-        host: NonNull<CpuMainLayerHost>,
+        host: NonNull<LayerTreeHost>,
         paint: Arc<CpuMainPaintServices>,
         endpoint: Arc<EngineMainEndpoint>,
         completion: CompletionEvent,
@@ -86,7 +86,7 @@ impl ProtectedCommitLease {
         // EnterCommitLease) and the owner side only reaches the host through
         // the waiting accessor; see the type comment.
         let host = unsafe { &mut *self.host.as_ptr() };
-        let result = host.WithCommitContext(self.paint.as_ref(), self.paint.as_ref(), f);
+        let result = host.WithCommitContext(self.paint.as_ref(), f);
         self.committed = true;
         result
     }

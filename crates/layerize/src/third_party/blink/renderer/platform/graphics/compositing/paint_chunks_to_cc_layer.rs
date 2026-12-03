@@ -5,6 +5,7 @@
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.h:1-28,45-81.
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1-39.
 // Includes, namespace and static-only declarations map to this Rust module.
+use crate::cc::layers::layer::{LayerContext};
 use super::chunk_to_layer_mapper::ChunkToLayerMapper;
 use crate::{
     adapter::{
@@ -12,7 +13,6 @@ use crate::{
         geometry::{Point, PointF, RRectF, Rect, RectF, ToEnclosingRect, Vector2dF},
         input_types::ElementId,
         layer_tree_impl::SelectionBoundType,
-        main_layer::LayerContext,
         paint_geometry::RasterEffectOutset,
         property_types::BlendMode,
     },
@@ -1391,7 +1391,7 @@ struct NonCompositedScroll {
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1267-1334.
 struct LayerPropertiesUpdater<'a, 'c> {
     chunk_to_layer_mapper_: ChunkToLayerMapper<'a>,
-    layer_: &'a LayerRef<MainFamily>,
+    layer_: &'a LayerRef,
     chunks_: &'a PaintChunkSubset,
     layer_selection_: &'a mut LayerSelection,
     selection_only_: bool,
@@ -1406,18 +1406,18 @@ struct LayerPropertiesUpdater<'a, 'c> {
     capture_bounds_: metadata::RegionCaptureBounds,
     tracked_element_rects_: metadata::TrackedElementRects,
     top_non_composited_scrolls_: Vec<NonCompositedScroll>,
-    c: &'a mut LayerContext<'c, MainFamily>,
+    c: &'a mut LayerContext<'c>,
     services: &'a PaintServices,
 }
 impl<'a, 'c> LayerPropertiesUpdater<'a, 'c> {
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1271-1282.
     fn new(
-        layer: &'a LayerRef<MainFamily>,
+        layer: &'a LayerRef,
         state: &PropertyTreeState,
         chunks: &'a PaintChunkSubset,
         selection: &'a mut LayerSelection,
         selection_only: bool,
-        c: &'a mut LayerContext<'c, MainFamily>,
+        c: &'a mut LayerContext<'c>,
         services: &'a PaintServices,
     ) -> Self {
         Self {
@@ -1873,8 +1873,8 @@ fn NonCompositedScrollbarDisplayItem<'a>(
     access: &'a ::paint::artifact::ArtifactAccess,
     artifact: &'a PaintArtifact,
     chunk: &'a PaintChunk,
-    layer: &LayerRef<MainFamily>,
-    c: &LayerContext<'_, MainFamily>,
+    layer: &LayerRef,
+    c: &LayerContext<'_>,
 ) -> Option<&'a DisplayItem> {
     if display_item_count(chunk) != 1 {
         return None;
@@ -1890,12 +1890,12 @@ fn NonCompositedScrollbarDisplayItem<'a>(
 }
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1802-1819.
 pub fn UpdateLayerProperties(
-    layer: &LayerRef<MainFamily>,
+    layer: &LayerRef,
     state: &PropertyTreeState,
     chunks: &PaintChunkSubset,
     selection: &mut LayerSelection,
     selection_only: bool,
-    c: &mut LayerContext<'_, MainFamily>,
+    c: &mut LayerContext<'_>,
     services: &PaintServices,
 ) {
     LayerPropertiesUpdater::new(layer, state, chunks, selection, selection_only, c, services)

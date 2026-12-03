@@ -5,13 +5,13 @@
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.h:1-43.
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.cc:1-52.
 // Includes, namespaces and export/allocation decorations map to Rust modules.
+use crate::cc::layers::layer::{LayerContext};
 use super::adjust_mask_layer_geometry::AdjustMaskLayerGeometry;
 use crate::{
     adapter::{
         
         geometry::{Rect, RectF, ToEnclosingRect, Vector2dF},
         input_types::ElementId,
-        main_layer::LayerContext,
     },
     cc::layers::{
         content_layer_client::ContentLayerClient,
@@ -241,7 +241,7 @@ impl<'c> ContentLayerClient<ContentDisplayItemList, LayerContext<'c>> for Synthe
         &mut self,
         c: &mut LayerContext<'c>,
     ) -> Option<Arc<ContentDisplayItemList>> {
-        let mut list = c.DerivedServices().CreateDisplayItemList();
+        let mut list = c.Services().CreateDisplayItemList();
         // cc::PaintFlags flags; flags.setAntiAlias(true);
         let mut flags = rp::CpuPaintFlags::<SkRegion>::default();
         flags.setAntiAlias(true);
@@ -2958,7 +2958,7 @@ impl PaintArtifactCompositor {
 fn UpdateCompositorViewportProperties(
     properties: &ViewportProperties,
     manager: &mut PropertyTreeManager<'_, '_, '_>,
-    host: crate::adapter::main_layer::MainLayerHostId,
+    host: crate::cc::layers::layer::MainLayerHostId,
 ) {
     assert_eq!(
         properties.outer_scroll_translation.is_some(),

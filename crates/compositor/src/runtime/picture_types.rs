@@ -55,11 +55,6 @@ impl<R: CpuSkiaBackend> PictureLayerImplTypes for CpuCompositorTypes<R> {
         super::layer::CompositorLayer::Picture(layer)
     }
 }
-impl<R: CpuSkiaBackend>
-    crate::adapter::solid_color_layer::SolidColorLayerImplTarget<layerize::commit::CommitFamily<R>>
-    for super::layer::CompositorLayer<CpuCompositorTypes<R>>
-{
-}
 impl<R: CpuSkiaBackend> crate::adapter::tile_manager::TileManagerTypes for CpuCompositorTypes<R> {
     type PaintImage = paint::CpuPaintImage;
     type PaintImageId = crate::adapter::image_animation::PaintImageId;

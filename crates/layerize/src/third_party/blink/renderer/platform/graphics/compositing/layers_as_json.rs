@@ -5,7 +5,8 @@
 use super::content_layer_client_impl::{ContentLayerClientRef, LayerTreeFlags};
 use super::paint_artifact_compositor::{MainPaintServices, TransformPaintPropertyNode};
 use crate::{
-    adapter::{geometry::Transform, main_layer::LayerContext},
+    adapter::geometry::Transform,
+    cc::layers::layer::LayerContext,
     cc::layers::layer::{Layer, LayerRef},
 };
 use serde_json::{json, Value};
