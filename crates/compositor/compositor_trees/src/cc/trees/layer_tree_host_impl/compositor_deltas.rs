@@ -303,7 +303,7 @@
                 .OnCanDrawStateChanged(self.delegate_, can_draw);
             self.SetFullViewportDamage(context);
             self.SetRequiresHighResToDraw();
-            use compositor_draw::unbounded::LocalSurfaceId;
+            use compositor_values::local_surface_id::LocalSurfaceId;
             if self.GetCurrentLocalSurfaceId(context).is_valid()
                 && !self.settings_.trees_in_viz_in_viz_process
             {
@@ -692,7 +692,7 @@
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5132-5153.
         pub fn UpdateChildLocalSurfaceId(&mut self, context: &mut HostImplContext<'_>) {
-            use compositor_draw::unbounded::LocalSurfaceId;
+            use compositor_values::local_surface_id::LocalSurfaceId;
             if !self
                 .active_tree_
                 .as_ref()

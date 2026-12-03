@@ -512,13 +512,13 @@ fn GetMaskFilterInfoPair(
     }
     result
 }
-struct RenderTargetUpdateAdapter<'a, 'c> {
+struct RenderTargetUpdateWork<'a, 'c> {
     context: &'a DrawContext<'c>,
     p: &'a mut DrawPropertyTrees,
 }
 
 impl crate::tree_sync::render_target_update::RenderTargetUpdateContext
-    for RenderTargetUpdateAdapter<'_, '_>
+    for RenderTargetUpdateWork<'_, '_>
 {
     type Layer = i32;
     type Resource = ViewTransitionElementResourceId;
@@ -612,7 +612,7 @@ impl crate::tree_sync::render_target_update::RenderTargetUpdateContext
 
 // Source: cc/trees/draw_property_utils.cc:781-856.
 fn UpdateRenderTarget(context: &DrawContext<'_>, p: &mut DrawPropertyTrees) {
-    let mut adapter = RenderTargetUpdateAdapter { context, p };
+    let mut adapter = RenderTargetUpdateWork { context, p };
     crate::tree_sync::render_target_update::UpdateRenderTargets(&mut adapter);
 }
 // Source: cc/trees/draw_property_utils.cc:887-907.
@@ -798,12 +798,12 @@ fn AdjustLayerDrawPropertiesForPixelAlignmentOffset(
     }
     ComputeLayerDrawableContentRect(context, id, p);
 }
-struct InitialRenderSurfaceAdapter<'a, 'c> {
+struct InitialRenderSurfaceWork<'a, 'c> {
     context: &'a mut DrawContext<'c>,
     p: &'a mut DrawPropertyTrees,
 }
 
-impl InitialRenderSurfaceAdapter<'_, '_> {
+impl InitialRenderSurfaceWork<'_, '_> {
     fn effect_node_count(&self) -> i32 {
         self.p.effect_tree().size() as i32
     }
@@ -1063,7 +1063,7 @@ fn ComputeInitialRenderSurfaceList(
     list: &mut Vec<i32>,
     content_layers: &mut BTreeMap<ViewTransitionElementResourceId, i32>,
 ) {
-    let mut adapter = InitialRenderSurfaceAdapter { context, p };
+    let mut adapter = InitialRenderSurfaceWork { context, p };
     let result = initial_render_surface_list::ComputeInitialRenderSurfaceList(&mut adapter);
     list.extend_from_slice(&result.surface_list);
     content_layers.extend(result.content_layers);
@@ -1437,13 +1437,13 @@ pub fn FindLayersThatNeedUpdates(
     FindLayersThatNeedUpdatesInternal(context, p, list, false);
 }
 // Source: cc/trees/draw_property_utils.h:48-48; cc/trees/draw_property_utils.cc:1590-1605.
-struct PropertyTreeUpdateAdapter<'a, 'c> {
+struct PropertyTreeUpdateWork<'a, 'c> {
     context: &'a DrawContext<'c>,
     p: &'a mut DrawPropertyTrees,
 }
 
 impl crate::tree_sync::property_tree_update::PropertyTreeUpdateContext
-    for PropertyTreeUpdateAdapter<'_, '_>
+    for PropertyTreeUpdateWork<'_, '_>
 {
     fn transform_tree_needs_update(&self) -> bool {
         self.p.transform_tree().needs_update()
@@ -1477,7 +1477,7 @@ impl crate::tree_sync::property_tree_update::PropertyTreeUpdateContext
 }
 
 pub fn UpdatePropertyTrees(context: &DrawContext<'_>, p: &mut DrawPropertyTrees) {
-    let mut adapter = PropertyTreeUpdateAdapter { context, p };
+    let mut adapter = PropertyTreeUpdateWork { context, p };
     crate::tree_sync::property_tree_update::UpdatePropertyTrees(&mut adapter, false);
 }
 // Source: cc/trees/draw_property_utils.cc:1607-1621.
@@ -1485,7 +1485,7 @@ pub fn UpdatePropertyTreesAndRenderSurfaces(
     context: &DrawContext<'_>,
     p: &mut DrawPropertyTrees,
 ) {
-    let mut adapter = PropertyTreeUpdateAdapter { context, p };
+    let mut adapter = PropertyTreeUpdateWork { context, p };
     crate::tree_sync::property_tree_update::UpdatePropertyTrees(&mut adapter, true);
 }
 // Source: cc/trees/draw_property_utils.h:61-63; cc/trees/draw_property_utils.cc:1623-1636.

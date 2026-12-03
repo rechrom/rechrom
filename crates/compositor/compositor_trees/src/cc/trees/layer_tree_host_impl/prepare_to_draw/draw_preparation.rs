@@ -1,7 +1,7 @@
 //! Per-frame draw preparation ordering of LayerTreeHostImpl::PrepareToDraw
 //! (cc/trees/layer_tree_host_impl.cc:1809-1960).
 
-use super::PrepareToDrawAdapter;
+use super::PrepareToDrawWork;
 use crate::cc::scheduler::draw_result::DrawResult;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -13,7 +13,7 @@ pub struct PrepareToDrawStats {
 }
 
 pub fn PrepareToDraw(
-    context: &mut PrepareToDrawAdapter<'_, '_>,
+    context: &mut PrepareToDrawWork<'_, '_>,
     expects_to_draw: bool,
 ) -> (DrawResult, PrepareToDrawStats) {
     let mut trace = browser_tracing::span("compositor.draw", "Compositor.Draw.PrepareToDraw");

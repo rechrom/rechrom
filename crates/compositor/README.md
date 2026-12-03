@@ -19,13 +19,14 @@ Outside code (only `browser` and `rechrom_app`) names the engine and its
 construction values at the crate root (`CompositorConfig`,
 `CompositorServices`, `CompositorExecutor`, `CompositorRasterProvider`,
 `CompositorViewportState`, `ProxyImplInit`, `MainToImplTask`,
-`ImplToMainTask`, `BeginMainFrameState`, the `CompositorTypes` /
-`CompositorFrame*` / resource aliases) and the topics `mutation`, `input`,
-`output`, `frame` and `resources`. Everything else (`cc`, `ui`, `adapter`,
-`runtime`, `engine`) is crate-private; `performance` is public only for
+`ImplToMainTask`, `BeginMainFrameState`, the `CompositorFrame*` /
+resource aliases) and the topics `mutation`, `input`, `output`, `frame` and
+`resources`. Everything else (`cc`, `ui`, `runtime`, `engine`) is
+crate-private; `performance` is public only for
 trace attribution and is not a door. `tools/crate_ladder`
 (`compositor_three_doors`) enforces this, the package order and the
-remaining adapter allowances. The source-aligned core is the production
+remaining `*Backend` allowances; there is no `adapter` module and no
+compositor type family. The source-aligned core is the production
 implementation; the previous compositor and separate layer/tile package
 have been removed.
 
@@ -82,7 +83,7 @@ concrete type/service adapters after an algorithm moves. They may translate
 resident Chromium objects into package trait calls, but do not own the
 iteration, selection, phase-order, or fallback policy. This keeps downstream
 imports stable while making Cargo ownership and package-level compilation
-expose accidental reverse dependencies. These adapters are leftovers being
+expose accidental reverse dependencies. The `*Backend` service traits among them are leftovers being
 dissolved (listed as allowances in `compositor_three_doors`); the doors and
 their topic values, including `CompositorFrameSubmission`, remain
 facade-owned boundary names.

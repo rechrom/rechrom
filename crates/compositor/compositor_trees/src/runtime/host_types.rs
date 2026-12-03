@@ -2,11 +2,8 @@
 //! operations LayerTreeHostImpl calls (cc/trees/layer_tree_host_impl.cc
 //! reaches `tile_manager_` directly; the image and checker trackers live with
 //! the injected tile execution capabilities, borrowed for the call).
-use crate::runtime::skia::SkRegion;
-use super::{frame, frame_sink, metadata, types::CpuCompositorTypes};
-use crate::cc::trees::layer_tree_host_impl::services::HostHitTestRegionList;
+use super::{frame, metadata};
 use crate::cc::trees::layer_tree_host_impl::services::HostImplContext;
-use compositor_draw::unbounded::UnboundedTypes;
 use crate::cc::trees::layer_tree_host_impl::LayerTreeHostImpl;
 
 
@@ -16,27 +13,9 @@ use crate::cc::trees::layer_tree_host_impl::LayerTreeHostImpl;
 pub struct UnboundedClientIdentity(pub u64);
 pub type CpuFrame = frame::CompositorFrame<
     metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
-    frame::CompositorRenderPass<super::types::CpuFrameValues<SkRegion>>,
+    frame::CompositorRenderPass<super::types::CpuFrameValues>,
     super::resources::RasterTransferableResource,
 >;
-/// The host-side marker of the viz frame values: UnboundedFrameSinkHandler and
-/// RenderFrameMetadata name these. The tile/layer family (`CompositorTypes`)
-/// lives in compositor_layers.
-pub struct CpuHostTypes;
-// Kept: compositor_draw's UnboundedFrameSinkHandler (an impl package below
-// this one) is generic over these values.
-impl UnboundedTypes for CpuHostTypes {
-    type LocalSurfaceId = super::types::LocalSurfaceId;
-    type ClientIdentity = UnboundedClientIdentity;
-    type Frame = CpuFrame;
-    type FrameSink = frame_sink::FrameSink;
-    type ReturnedResource = super::resources::RasterReturnedResource;
-    type HitTestRegionList = HostHitTestRegionList;
-    type BeginFrameSource = std::sync::Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>;
-    type RepeatingClosure = compositor_values::task_runner::RepeatingClosure;
-    type FrameTimingDetails = metadata::FrameTimingDetails;
-    type Transform = super::geometry::Transform<SkRegion>;
-}
 
 pub fn TracePrioritizedTile(
     tile: &crate::cc::tiles::prioritized_tile::PrioritizedTile,

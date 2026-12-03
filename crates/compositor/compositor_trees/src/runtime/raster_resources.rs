@@ -5,8 +5,6 @@ use crate::cc::trees::layer_tree_impl::services::ResourceId;
 use crate::cc::resources::resource_pool::InUsePoolResource;
 use crate::cc::resources::resource_pool::ResourcePool;
 use crate::CompositorRasterProvider;
-use crate::runtime::types::CpuCompositorTypes;
-use crate::runtime::types::CpuSkiaBackend;
 use crate::runtime::execution::EngineTask;
 use crate::runtime::execution::EngineTaskQueue;
 use crate::runtime::paint::TileRasterBuffer;

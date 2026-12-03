@@ -4,7 +4,7 @@
 //! owns early-out behavior, submit-route selection, post-submit cleanup order,
 //! and the metrics that identify where submission time was spent.
 
-use super::FrameDrawSubmissionAdapter;
+use super::FrameDrawSubmissionWork;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DrawSubmissionStats {
@@ -17,7 +17,7 @@ pub struct DrawSubmissionStats {
 }
 
 pub fn SubmitDrawnFrame(
-    context: &mut FrameDrawSubmissionAdapter<'_, '_>,
+    context: &mut FrameDrawSubmissionWork<'_, '_>,
 ) -> (Option<crate::cc::metrics::submit_info::SubmitInfo<crate::runtime::input::EventMetricsSet>>, DrawSubmissionStats) {
     let mut trace = browser_tracing::span("compositor.frame", "Compositor.Frame.DrawLayers");
     context.reset_requires_high_resolution_draw();

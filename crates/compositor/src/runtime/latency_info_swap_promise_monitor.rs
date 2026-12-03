@@ -15,7 +15,6 @@ use compositor_scheduler::TimeTicks;
 use crate::cc::trees::swap_promise::DidNotSwapAction;
 use crate::cc::trees::swap_promise::DidNotSwapReason;
 use crate::cc::trees::swap_promise::SwapPromise as SwapPromiseContract;
-use crate::CompositorTypes;
 use std::{
     collections::BTreeMap,
     sync::{

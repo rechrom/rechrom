@@ -15,7 +15,7 @@
             id: &compositor_values::surface_id::LocalSurfaceId,
             context: &mut HostImplContext<'_>,
         ) {
-            use compositor_draw::unbounded::LocalSurfaceId;
+            use compositor_values::local_surface_id::LocalSurfaceId;
             self.target_local_surface_id_ = id.clone();
             if let Some(layer_context) = self.layer_context_.as_mut() {
                 if id.is_valid() {

@@ -51,7 +51,6 @@ use crate::cc::trees::layer_tree_settings::LayerTreeSettings;
 use crate::engine::CompositorConfig;
 use crate::engine::CompositorError;
 use crate::engine::CompositorServices;
-use crate::CompositorTypes;
 use std::sync::{Arc, Mutex};
 
 /// Explicit capabilities feature/configuration values. These are ownerless process

@@ -1,7 +1,6 @@
 //! Pure CPU-family entry points into canonical HostImpl's live field factory.
 //! All native queries, mutation and release control flow remain in that stem.
 use crate::runtime::skia::SkRegion;
-use super::types::{CpuCompositorTypes, CpuSkiaBackend};
 use crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields;
 use crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRegistrationOwnerFields;
 use crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarRegistrationHost;

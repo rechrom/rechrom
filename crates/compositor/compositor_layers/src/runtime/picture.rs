@@ -9,7 +9,6 @@ use crate::cc::layers::layer_impl::layer_tree_impl::Color4f;
 use crate::cc::layers::picture_layer_impl::context::DirectlyCompositedImageInfo;
 use crate::cc::layers::picture_layer_impl::context::PictureRasterSource;
 use layerize_commit::property_types::PropertyTrace;
-use crate::runtime::types::CpuSkiaBackend;
 use layerize_commit::paint::{
     ContentDisplayItemList, CpuDiscardableImageMap, CpuDrawImage, CpuWorkletInput,
     RasterDebugName, RasterSourceStorage, WorkletPropertyKey, WorkletPropertyValue,

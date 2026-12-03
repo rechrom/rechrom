@@ -2,7 +2,7 @@
 //! LayerTreeHostImpl::CalculateRenderPasses
 //! (cc/trees/layer_tree_host_impl.cc:1124-1500).
 
-use super::RenderPassPipelineAdapter;
+use super::RenderPassPipelineWork;
 use crate::cc::scheduler::draw_result::DrawResult;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -22,7 +22,7 @@ pub struct RenderPassPipelineStats {
 }
 
 pub fn CalculateRenderPasses(
-    context: &mut RenderPassPipelineAdapter<'_, '_>,
+    context: &mut RenderPassPipelineWork<'_, '_>,
     expects_to_draw: bool,
 ) -> (DrawResult, RenderPassPipelineStats) {
     let mut trace =

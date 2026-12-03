@@ -1256,7 +1256,7 @@ impl PropertyTreeRenderSurfaceFactory<crate::cc::layers::render_surface_impl::Re
     }
 }
 
-struct TreeCommitSyncAdapter<'a, 'context, 'main, 'main_context> where 'main_context: 'main {
+struct TreeCommitSyncWork<'a, 'context, 'main, 'main_context> where 'main_context: 'main {
     tree: &'a mut LayerTreeImpl,
     commit: &'a mut crate::cc::trees::commit_state::CommitState,
     unsafe_state: &'a crate::cc::trees::commit_state::ThreadUnsafeCommitState,
@@ -1266,7 +1266,7 @@ struct TreeCommitSyncAdapter<'a, 'context, 'main, 'main_context> where 'main_con
 }
 
 impl<'main, 'main_context> crate::tree_sync::commit_sync::CommitSyncContext
-    for TreeCommitSyncAdapter<'_, '_, 'main, 'main_context> where 'main_context: 'main {
+    for TreeCommitSyncWork<'_, '_, 'main, 'main_context> where 'main_context: 'main {
     fn begin_sync(&mut self) {
         self.tree
             .lifecycle_
@@ -1433,14 +1433,14 @@ impl<'main, 'main_context> crate::tree_sync::commit_sync::CommitSyncContext
     }
 }
 
-struct TreeCommitPropertyAdapter<'a, 'context> {
+struct TreeCommitPropertyWork<'a, 'context> {
     tree: &'a mut LayerTreeImpl,
     commit: &'a mut crate::cc::trees::commit_state::CommitState,
     context: &'a mut LayerTreeContext<'context>,
 }
 
 impl crate::tree_sync::commit_properties::CommitPropertyContext
-    for TreeCommitPropertyAdapter<'_, '_>
+    for TreeCommitPropertyWork<'_, '_>
 {
     fn trees_in_viz_client_process(&self) -> bool {
         self.context.host.TreesInVizInClientProcess()
@@ -1636,7 +1636,7 @@ impl LayerTreeImpl {
         context: &mut LayerTreeContext<'_>,
         main_context: &mut crate::runtime::sync::MainSynchronizationContext<'_, '_>,
     ) {
-        crate::tree_sync::commit_sync::PullCommitIntoSyncTree(&mut TreeCommitSyncAdapter {
+        crate::tree_sync::commit_sync::PullCommitIntoSyncTree(&mut TreeCommitSyncWork {
             tree: self,
             commit,
             unsafe_state,
@@ -1671,7 +1671,7 @@ impl LayerTreeImpl {
         commit: &mut crate::cc::trees::commit_state::CommitState,
         context: &mut LayerTreeContext<'_>,
     ) {
-        crate::tree_sync::commit_properties::PullCommitProperties(&mut TreeCommitPropertyAdapter {
+        crate::tree_sync::commit_properties::PullCommitProperties(&mut TreeCommitPropertyWork {
             tree: self,
             commit,
             context,
@@ -1769,14 +1769,14 @@ impl Drop for DiscardableImageMapUpdater<'_, '_> {
 /// Resident-object adapter for the Tree-owned pending-to-active property push
 /// pipeline. Each method performs one named transfer and contains no
 /// cross-stage ordering.
-struct TreePropertyPushAdapter<'a, 'services> {
+struct TreePropertyPushWork<'a, 'services> {
     source: &'a mut LayerTreeImpl,
     target: &'a mut LayerTreeImpl,
     context: &'a mut LayerTreeContext<'services>,
 }
 
 impl crate::tree_sync::property_push::PropertyPushContext
-    for TreePropertyPushAdapter<'_, '_>
+    for TreePropertyPushWork<'_, '_>
 {
     type ViewTransitionRequest = Box<layerize_commit::view_transition_request::ViewTransitionRequest>;
 
@@ -2173,13 +2173,13 @@ fn ComputeOcclusion(tree: &mut LayerTreeImpl, minimum_tracking_size: Size) {
     trace.set("contributing_surfaces", contributing_surfaces as f64);
 }
 
-struct ResidentPictureLayerUpdateAdapter<'a, 'context> {
+struct ResidentPictureLayerUpdateWork<'a, 'context> {
     layer: &'a mut crate::cc::layers::picture_layer_impl::PictureLayerImpl,
     context: &'a mut crate::runtime::layer_context::PictureContext<'context>,
 }
 
 impl compositor_tile::picture_layer_update::PictureLayerUpdate
-    for ResidentPictureLayerUpdateAdapter<'_, '_>
+    for ResidentPictureLayerUpdateWork<'_, '_>
 {
     fn has_valid_tile_priorities(&self) -> bool {
         self.layer.HasValidTilePrioritiesWithReadContext(&*self.context)
@@ -2194,13 +2194,13 @@ impl compositor_tile::picture_layer_update::PictureLayerUpdate
     }
 }
 
-struct TilePictureLayerUpdateAdapter<'a> {
+struct TilePictureLayerUpdateWork<'a> {
     tree: &'a mut LayerTreeImpl,
     host: &'a mut dyn draw_host::LayerTreeDrawHost,
 }
 
 impl compositor_tile::picture_layer_update::PictureLayerUpdateContext
-    for TilePictureLayerUpdateAdapter<'_>
+    for TilePictureLayerUpdateWork<'_>
 {
     fn needs_tile_update(&self) -> bool {
         self.tree.needs_update_tiles_
@@ -2222,7 +2222,7 @@ impl compositor_tile::picture_layer_update::PictureLayerUpdateContext
     ) {
         crate::runtime::layer_context::WithPictureLayersContext(self.tree, self.host, |layers, layer_context| {
             let _ = layers.ForEachPictureLayer(&mut |layer| {
-                visitor(&mut ResidentPictureLayerUpdateAdapter {
+                visitor(&mut ResidentPictureLayerUpdateWork {
                     layer,
                     context: layer_context,
                 });
@@ -2239,7 +2239,7 @@ impl compositor_tile::picture_layer_update::PictureLayerUpdateContext
 impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:989-1121.
     pub fn PushPropertiesTo(&mut self, target: &mut Self, context: &mut LayerTreeContext<'_>) {
-        crate::tree_sync::property_push::PushPropertiesToActive(&mut TreePropertyPushAdapter {
+        crate::tree_sync::property_push::PushPropertiesToActive(&mut TreePropertyPushWork {
             source: self,
             target,
             context,
@@ -3359,7 +3359,7 @@ impl LayerTreeImpl {
     // Same source body; the host factory only splits resident fields/services.
     pub fn UpdateTilesWithHost(&mut self, host: &mut dyn draw_host::LayerTreeDrawHost) -> bool {
         compositor_tile::picture_layer_update::UpdatePictureLayerTiles(
-            &mut TilePictureLayerUpdateAdapter { tree: self, host },
+            &mut TilePictureLayerUpdateWork { tree: self, host },
         )
         .changed
     }

@@ -1,29 +1,9 @@
-//! One concrete CPU compositor family. R is the external Skia value backend;
-//! cc owners are canonical types, never supplied by R or copied from old core.
+//! The concrete CPU/Skia values the cc owners name: viz surface ids, the
+//! software frame values and the LayerImpl deletion trace.
 use crate::runtime::skia::SkRegion;
 use super::{frame, geometry::Transform};
-use std::{marker::PhantomData, sync::Arc};
+use std::sync::Arc;
 
-/// cc/paint's Skia value backend (region, rounded-rect and path values). The
-/// property-tree filter value is the concrete cc::FilterOperations
-/// (cc/paint/filter_operations.h); the one backend is `SkRegion`.
-// C0 seam: remove with the `R` parameter of `CpuCompositorTypes`.
-pub trait CpuSkiaBackend: layerize_commit::paint::skia_backend::RecordSkiaBackend {}
-impl CpuSkiaBackend for SkRegion {}
-
-/// This marker has no resident service/host/tree. All owner constructors receive
-/// actual owned native components and all runtime services remain call-scoped.
-pub struct CpuCompositorTypes<R: CpuSkiaBackend>(PhantomData<fn() -> R>);
-impl<R: CpuSkiaBackend> Default for CpuCompositorTypes<R> {
-    fn default() -> Self {
-        Self(PhantomData)
-    }
-}
-impl<R: CpuSkiaBackend> CpuCompositorTypes<R> {
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
 
 pub use layerize_commit::main_callbacks::{ResultTaskRunner, TaskRunner};
 // viz::CopyOutputRequest is a viz value; its cc facets live with their
@@ -32,13 +12,13 @@ pub use viz_common::copy_output_request::{CopyOutputRequest, CopyOutputRequestBa
 /// Native SurfaceId values live in compositor_frame; routing/aggregation is
 /// external Viz work.
 pub use compositor_draw::surface_id::{FrameSinkId, LocalSurfaceId, SurfaceId, SurfaceRange};
-/// The viz frame values this family produces (viz_common::FrameValues).
-pub type CpuFrameValues<R> = frame::FrameValues<
-    Transform<R>,
+/// The software viz frame values (viz_common::FrameValues).
+pub type CpuFrameValues = frame::FrameValues<
+    Transform<SkRegion>,
     paint_artifact::cc::paint::filter_operations::FilterOperations,
-    <R as layerize_commit::paint::skia_backend::RecordSkiaBackend>::Path,
+    <SkRegion as layerize_commit::paint::skia_backend::RecordSkiaBackend>::Path,
     CopyOutputRequest,
-    layerize_commit::paint::ContentDisplayItemList<R>,
+    layerize_commit::paint::ContentDisplayItemList<SkRegion>,
 >;
 
 

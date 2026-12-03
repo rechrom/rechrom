@@ -48,7 +48,6 @@ use crate::runtime::resources::RasterColorSpace;
 use crate::runtime::resources::RasterReturnedResource;
 use crate::runtime::types::FrameSinkId;
 use crate::runtime::types::LocalSurfaceId;
-use crate::CompositorTypes;
 use std::{
     collections::BTreeMap,
     sync::atomic::{AtomicU64, Ordering},

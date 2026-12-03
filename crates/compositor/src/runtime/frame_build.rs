@@ -6,7 +6,6 @@ use layerize_commit::geometry::Rect;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::*;
 use crate::cc::scheduler::draw_result::DrawResult;
 use crate::cc::trees::frame_data::FrameData;
-use crate::CompositorTypes;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},

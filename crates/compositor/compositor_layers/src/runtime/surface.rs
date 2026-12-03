@@ -25,7 +25,6 @@ use crate::cc::layers::render_surface_impl::SurfaceContentContext;
 use crate::cc::layers::render_surface_impl::SurfaceQueries;
 use crate::cc::layers::render_surface_impl::Transform;
 use crate::cc::trees::layer_tree_settings::LayerTreeSettings;
-use crate::CompositorTypes;
 use std::collections::BTreeSet;
 
 

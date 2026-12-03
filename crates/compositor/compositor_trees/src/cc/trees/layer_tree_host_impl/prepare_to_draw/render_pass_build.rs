@@ -2,7 +2,7 @@
 //! LayerTreeHostImpl::CalculateRenderPasses
 //! (cc/trees/layer_tree_host_impl.cc:1203-1236).
 
-use super::RenderSurfacePassBuildAdapter;
+use super::RenderSurfacePassBuildWork;
 use layerize_commit::property_types::ViewTransitionElementResourceId;
 
 use std::collections::BTreeSet;
@@ -26,7 +26,7 @@ pub struct RenderSurfacePassBuildResult<ResourceId: Ord> {
 }
 
 pub fn BuildRenderSurfacePasses(
-    context: &mut RenderSurfacePassBuildAdapter<'_, '_>,
+    context: &mut RenderSurfacePassBuildWork<'_, '_>,
 ) -> RenderSurfacePassBuildResult<ViewTransitionElementResourceId> {
     let mut trace = browser_tracing::span(
         "compositor.draw",

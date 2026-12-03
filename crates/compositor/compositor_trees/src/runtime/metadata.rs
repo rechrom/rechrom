@@ -335,11 +335,4 @@ impl crate::cc::trees::layer_tree_host_impl::services::HostFrameTimingDetails fo
     }
 }
 
-impl compositor_draw::render_metadata::RenderFrameMetadataTypes
-    for super::host_types::CpuHostTypes
-{
-    type Selection = crate::cc::trees::layer_tree_impl::services::Selection<SelectionBound>;
-    type LocalSurfaceId = super::types::LocalSurfaceId;
-    type TrackedElementRects = TrackedElementRects;
-}
 

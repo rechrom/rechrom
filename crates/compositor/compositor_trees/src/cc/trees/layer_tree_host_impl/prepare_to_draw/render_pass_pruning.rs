@@ -2,7 +2,7 @@
 //! (cc/trees/layer_tree_host_impl.cc:1637-1748
 //! LayerTreeHostImpl::RemoveRenderPasses and its helpers).
 
-use super::RenderPassPruningAdapter;
+use super::RenderPassPruningWork;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,7 +23,7 @@ pub struct RenderPassPruningStats {
 }
 
 pub fn RemoveUnreachableRenderPasses(
-    context: &mut RenderPassPruningAdapter<'_>,
+    context: &mut RenderPassPruningWork<'_>,
 ) -> RenderPassPruningStats {
     let mut trace = browser_tracing::span(
         "compositor.draw",

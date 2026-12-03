@@ -20,10 +20,9 @@ use compositor_trees::cc::trees::layer_tree_host_impl::services::HostFrameSinkCl
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostFrameSinkOperations;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplFrameSinkId;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplWeak;
-use compositor_draw::unbounded::FrameSink as FrameSinkTransport;
+use compositor_trees::cc::trees::layer_tree_frame_sink::LayerTreeFrameSink as FrameSinkTransport;
 use crate::CompositorFrame;
 use crate::CompositorFrameSubmission;
-use crate::CompositorTypes;
 use std::sync::Arc;
 use std::sync::Mutex;
 

@@ -23,7 +23,6 @@ use crate::cc::resources::resource_pool::ResourcePool;
 use crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState;
 use crate::cc::tiles::tile::Tile;
 use crate::cc::trees::presentation_time_callback_buffer::PendingCallbacks;
-use crate::CompositorTypes;
 use std::sync::Arc;
 pub(crate) struct ResourceServices {
     capabilities: Arc<FactoryCapabilities>,

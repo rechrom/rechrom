@@ -10,7 +10,6 @@ use super::{
     layer_tree_frame_sink_endpoint::FrameSinkEndpoint,
     resources::RasterReturnedResource,
     skia::SkRegion,
-    types::CpuCompositorTypes,
 };
 use compositor_scheduler::begin_frame::BeginFrameArgs;
 use compositor_trees::cc::trees::client_layer_tree_host_impl::services::ClientHostContext;
@@ -24,7 +23,6 @@ use crate::performance::CompositorPackage;
 use crate::performance::Span;
 use crate::CompositorFrameSubmission;
 use std::sync::{Arc, Mutex};
-type Root = CpuCompositorTypes<SkRegion>;
 
 /// All constructor inputs are actual owners/capabilities, never test stand-ins.
 /// This is private to compositor: Page only provides executors/pixel primitives.

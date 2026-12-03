@@ -19,7 +19,6 @@ use crate::CompositorExecutor;
 use crate::runtime::input::FrameSequenceTrackerType;
 use crate::runtime::input::InputTraceSpan;
 use crate::runtime::input::SmoothEffectDrivingThread;
-use crate::CompositorTypes;
 use std::{path::Path, sync::Arc};
 
 /// Optional diagnostics and metrics are observable through one narrow sink.

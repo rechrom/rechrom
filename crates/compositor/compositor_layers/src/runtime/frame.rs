@@ -20,7 +20,6 @@ use crate::cc::layers::solid_color_layer_impl::render_pass::SolidColorRenderPass
 use crate::cc::layers::surface_layer_impl::render_pass::SurfaceRenderPass;
 use crate::cc::layers::tile_based_layer_impl::render_pass::TileBasedRenderPass;
 use crate::cc::layers::tile_based_layer_impl::render_pass::TileBasedSharedQuadState;
-use crate::CompositorTypes;
 use std::sync::Arc;
 pub use viz_common::compositor_render_pass::{
     CompositorFrame, CompositorRenderPass, FrameValueTypes, FrameValues,

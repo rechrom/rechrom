@@ -13,7 +13,6 @@ use compositor_trees::cc::trees::layer_tree_host_impl::services::*;
 use compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeHostId;
 use layerize_commit::property_types::PropertyTrace;
 use compositor_scheduler::TimeTicks;
-use crate::CompositorTypes;
 use std::{collections::BTreeSet, sync::Arc};
 pub(crate) struct AnimationServices {
     animations: AnimationHostOwner,

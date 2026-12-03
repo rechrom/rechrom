@@ -11,7 +11,6 @@ use compositor_layers::cc::trees::image_animation_controller::image_animation::I
 use compositor_trees::cc::trees::layer_tree_host_impl::services::*;
 use compositor_trees::cc::trees::layer_tree_impl::services::*;
 use crate::engine::CompositorExecutor;
-use crate::CompositorTypes;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,

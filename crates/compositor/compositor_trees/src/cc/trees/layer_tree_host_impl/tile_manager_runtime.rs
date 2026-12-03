@@ -17,9 +17,7 @@
     use crate::cc::tiles::tile::Tile;
     use crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority;
     use crate::cc::tiles::tiles_with_resource_iterator::ForEachResourceTileInPicture;
-    use crate::runtime::types::CpuCompositorTypes;
-    use crate::runtime::types::CpuSkiaBackend;
-    use std::{collections::HashSet, marker::PhantomData, ops::ControlFlow};
+    use std::{collections::HashSet, ops::ControlFlow};
 
     /// Only actual resident Host fields used by the source readonly query
     /// facade. The tree roles themselves are lent afresh for each source walk.
@@ -36,7 +34,6 @@
         pub input: Option<InputHandlerView<'a>>,
         pub delegate: HostImplDelegateId,
         pub environment: &'a dyn HostPictureReadEnvironment,
-        pub family: PhantomData<fn() -> SkRegion>,
     }
     impl TileReadFields<'_> {
         fn WithReadHost<Output>(
@@ -83,7 +80,6 @@
         environment: &'a dyn HostPictureReadEnvironment,
         should_push: &'a mut BTreeSet<i32>,
         needs_update: &'a mut bool,
-        family: PhantomData<fn() -> SkRegion>,
     }
     impl LayerImplPushContext for ResourcePush<'_> {
         fn id(&self) -> LayerTreeId {
@@ -158,7 +154,6 @@
                 environment: read.environment,
                 should_push: tracking.should_push_properties,
                 needs_update: fields.needs_update_draw_properties,
-                family: PhantomData,
             };
             storage.ForEachPictureLayer(&mut |picture| {
                 ForEachResourceTileInPicture(
@@ -341,7 +336,6 @@
                 input: self.input.as_ref().map(InputHandlerView::reborrow),
                 delegate: self.delegate,
                 environment: self.services.PictureReadEnvironment(),
-                family: PhantomData,
             }
         }
         fn WithQueries<Output>(
@@ -1270,7 +1264,6 @@
                         input: input.as_ref().map(InputHandlerView::reborrow),
                         delegate: self.delegate,
                         environment,
-                        family: PhantomData,
                     };
                     let traversal = ResourceTraversal {
                         active,
@@ -1334,7 +1327,6 @@
                 environment,
                 should_push: tracking.should_push_properties,
                 needs_update: fields.needs_update_draw_properties,
-                family: PhantomData,
             };
             let mut parts = picture.TileNotificationParts();
             if let Some(tile) = external {

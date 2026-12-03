@@ -5,7 +5,7 @@
 //! order, metadata filtering, occluder accumulation and region capture
 //! collection, attributed to draw rather than frame submission.
 
-use super::{RegionCaptureGeometryAdapter, TrackedElementGeometryAdapter};
+use super::{RegionCaptureGeometryWork, TrackedElementGeometryWork};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TrackedElementGeometryStats {
@@ -17,7 +17,7 @@ pub struct TrackedElementGeometryStats {
 }
 
 pub fn CollectTrackedElementGeometry(
-    context: &mut TrackedElementGeometryAdapter<'_>,
+    context: &mut TrackedElementGeometryWork<'_>,
     is_for_compositor_frame_metadata: bool,
     need_occlusion: bool,
 ) -> (layerize_commit::viz_metadata::TrackedElementRects, TrackedElementGeometryStats) {
@@ -79,7 +79,7 @@ pub struct RegionCaptureGeometryStats {
 }
 
 pub fn CollectRegionCaptureGeometry(
-    context: &mut RegionCaptureGeometryAdapter<'_>,
+    context: &mut RegionCaptureGeometryWork<'_>,
 ) -> (layerize_commit::viz_metadata::RegionCaptureBounds, RegionCaptureGeometryStats) {
     let mut trace = browser_tracing::span(
         "compositor.draw",

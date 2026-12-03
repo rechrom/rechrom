@@ -1,20 +1,19 @@
 //! Injected native frame transport. The wrapper is the actual external sink
 //! allocation; it contains no Host/Page reference and creates no window or Viz.
-use compositor_draw::unbounded::FrameSink as FrameSinkTransport;
-use compositor_draw::unbounded::UnboundedTypes;
+use crate::cc::trees::layer_tree_frame_sink::LayerTreeFrameSink as FrameSinkTransport;
 
 /// Native Bind registers only the source client identity. Future callbacks are
 /// delivered by the Page with a fresh live owner context; this object never
 /// stores a callable child-to-owner pointer.
 pub struct FrameSink {
-    backend: Box<dyn FrameSinkTransport<crate::CompositorHostTypes>>,
+    backend: Box<dyn FrameSinkTransport>,
 }
 impl FrameSink {
-    pub fn new(backend: Box<dyn FrameSinkTransport<crate::CompositorHostTypes>>) -> Self {
+    pub fn new(backend: Box<dyn FrameSinkTransport>) -> Self {
         Self { backend }
     }
 }
-impl FrameSinkTransport<crate::CompositorHostTypes> for FrameSink {
+impl FrameSinkTransport for FrameSink {
     fn BindToClient(&mut self, client: crate::runtime::host_types::UnboundedClientIdentity) -> bool {
         self.backend.BindToClient(client)
     }
@@ -29,7 +28,6 @@ impl FrameSinkTransport<crate::CompositorHostTypes> for FrameSink {
             .SubmitCompositorFrame(frame, hit_test_data_changed)
     }
 }
-// The unbounded-sink facet of the viz frame is compositor_draw::viz_frame.
 
 /// Independent transport for complete, move-only native frames. The queue owns
 /// only submitted output, including its actual resource leases; it never owns
@@ -77,7 +75,7 @@ impl OutputFrameSink {
         }
     }
 }
-impl FrameSinkTransport<crate::CompositorHostTypes> for OutputFrameSink {
+impl FrameSinkTransport for OutputFrameSink {
     fn BindToClient(&mut self, client: super::host_types::UnboundedClientIdentity) -> bool {
         assert!(self.client.is_none(), "native frame sink already bound");
         assert_ne!(client.0, 0, "native client identity is non-null");

@@ -39,7 +39,6 @@ use crate::runtime::host_metrics::FrameSequenceTrackers;
 use crate::runtime::layer::CompositorLayer;
 use crate::runtime::skia::SkRegion;
 use crate::CompositorFrame;
-use crate::CompositorTypes;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -292,8 +291,7 @@ impl HostImplDServices for HostMetadataServices {
     fn ObserveRenderFrameSubmission(
         &mut self,
         observer: &mut RenderFrameMetadataObserver,
-        render_metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorHostTypes,
-        >,
+        render_metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata,
         metadata: &mut super::metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
         force: bool,
     ) {

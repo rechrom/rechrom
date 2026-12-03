@@ -35,7 +35,6 @@ use compositor_values::task_runner::RepeatingClosure;
 use compositor_values::task_runner::SequencedTaskRunner;
 use compositor_scheduler::TimeDelta;
 use crate::engine::CompositorExecutor;
-use crate::CompositorTypes;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc,

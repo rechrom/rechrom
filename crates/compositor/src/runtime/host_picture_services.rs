@@ -17,7 +17,7 @@ use super::{
     host_lifecycle::HostLifecycle,
     services::EventSink,
     tile_execution::TileExecution,
-    types::{CpuCompositorTypes, CpuSkiaBackend, DeletionTrace},
+    types::DeletionTrace,
 };
 use layerize_commit::geometry::Size;
 use layerize_commit::geometry::TracedValue;
@@ -333,7 +333,6 @@ pub(crate) struct CpuPictureLayerServices {
     features: Arc<HostPictureFeatures>,
     events: Arc<dyn EventSink>,
     resources: RasterClientResources,
-    marker: std::marker::PhantomData<fn() -> SkRegion>,
 }
 
 impl CpuPictureLayerServices {
@@ -346,7 +345,6 @@ impl CpuPictureLayerServices {
             features,
             events,
             resources,
-            marker: std::marker::PhantomData,
         }
     }
 }

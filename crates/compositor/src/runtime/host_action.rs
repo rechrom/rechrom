@@ -10,7 +10,6 @@ use super::{
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplAServices;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplDelegateId;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplWeak;
-use crate::CompositorTypes;
 use std::sync::Arc;
 
 pub(crate) struct HostActionServices {

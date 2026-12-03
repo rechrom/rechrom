@@ -19,7 +19,6 @@ use super::{
 };
 use compositor_trees::cc::trees::layer_tree_host_impl::services::*;
 use compositor_trees::cc::trees::layer_tree_impl::services::ResourceId;
-use crate::CompositorTypes;
 use std::sync::Arc;
 pub(crate) struct UiResourceServices {
     capabilities: Arc<FactoryCapabilities>,

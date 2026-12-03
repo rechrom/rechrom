@@ -9,7 +9,6 @@ use crate::cc::trees::layer_tree_impl::services::Color4f;
 use compositor_layers::cc::layers::picture_layer_impl::context::DirectlyCompositedImageInfo;
 use compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource;
 use layerize_commit::property_types::PropertyTrace;
-use crate::runtime::types::CpuSkiaBackend;
 use std::sync::Arc;
 // gfx::AxisTransform2d is a cc/gfx shared value.
 pub use compositor_values::axis_transform2d::RasterTransform;

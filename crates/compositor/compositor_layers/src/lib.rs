@@ -26,7 +26,3 @@
 pub mod cc;
 pub mod runtime;
 pub mod traits;
-
-/// The concrete CPU/Skia tile and layer family the not-yet-concrete tile
-/// packages are implemented on.
-pub type CompositorTypes = runtime::types::CpuCompositorTypes<runtime::skia::SkRegion>;

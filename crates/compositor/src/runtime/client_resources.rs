@@ -11,7 +11,6 @@ use compositor_trees::cc::trees::layer_tree_host_impl::services::HostUIResourceR
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostUIResourceReleaseTask;
 use compositor_trees::cc::trees::layer_tree_impl::services::ResourceId;
 use crate::cc::resources::resource_pool::ResourcePool;
-use crate::CompositorTypes;
 use compositor_resource::resource_pool_boundary::{
     ResourcePoolId, ResourcePoolReleaseCallback, ResourceSyncToken,
 };

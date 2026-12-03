@@ -13,7 +13,6 @@ use compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeHostId;
 use compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeId;
 use crate::cc::layers::render_surface_impl::RenderSurfaceImpl;
 use crate::cc::trees::commit_state::ThreadUnsafeCommitState;
-use crate::CompositorTypes;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,

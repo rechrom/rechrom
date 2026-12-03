@@ -11,7 +11,6 @@ use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplWeak;
 use compositor_trees::cc::trees::layer_tree_impl::services::ElementListType;
 use compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeHostId;
 use compositor_trees::cc::trees::presentation_time_callback_buffer::callback::SuccessfulCallback;
-use crate::CompositorTypes;
 use std::sync::Arc;
 pub(crate) struct WorkletServices {
     capabilities: Arc<FactoryCapabilities>,

@@ -7,9 +7,3 @@ pub trait PaintWorkletInput<K> {
     fn GetPropertyKeys(&self) -> &[K];
     fn WorkletId(&self) -> u64;
 }
-pub trait PaintWorkletTypes {
-    type PropertyKey: Ord + Clone;
-    type PropertyValue: PropertyValue;
-    type Input: PaintWorkletInput<Self::PropertyKey>;
-    type PaintImageId;
-}

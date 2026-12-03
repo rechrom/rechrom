@@ -2331,7 +2331,7 @@ pub mod host_impl_chunk_d {
         fn ObserveRenderFrameSubmission(
             &mut self,
             observer: &mut crate::runtime::host_owners::RenderFrameMetadataObserver,
-            render_metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorHostTypes>,
+            render_metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata,
             metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
             force: bool,
         );

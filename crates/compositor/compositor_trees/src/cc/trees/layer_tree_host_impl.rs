@@ -346,7 +346,7 @@ use layerize_commit::geometry::Vector2dF;
 use compositor_input::input_types::ElementId;
 use crate::cc::trees::layer_tree_impl::services::LayerTreeHostId;
 use crate::cc::trees::layer_tree_impl::services::UnguessableToken;
-use compositor_draw::render_metadata::VerticalScrollDirection;
+use crate::cc::trees::render_frame_metadata::VerticalScrollDirection;
 use crate::cc::{
     benchmarks::micro_benchmark_controller_impl::MicroBenchmarkControllerImpl,
     debug::layer_tree_debug_state::LayerTreeDebugState,
@@ -394,7 +394,7 @@ pub struct LayerTreeHostImpl {
     unbounded_frame_sink_id_:
         crate::runtime::types::FrameSinkId,
     // Source: cc/trees/layer_tree_host_impl.h:1405.
-    unbounded_frame_sink_handler_: Option<Box<UnboundedFrameSinkHandler<crate::CompositorHostTypes>>>,
+    unbounded_frame_sink_handler_: Option<Box<UnboundedFrameSinkHandler>>,
     // Source: cc/trees/layer_tree_host_impl.h:1403.
     dump_compositor_frame_end_: u32,
     // Source: cc/trees/layer_tree_host_impl.h:1402.
@@ -476,7 +476,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1291.
     target_local_surface_id_: compositor_values::surface_id::LocalSurfaceId,
     // Source: cc/trees/layer_tree_host_impl.h:1289.
-    last_draw_render_frame_metadata_: Option<RenderFrameMetadata<crate::CompositorHostTypes>>,
+    last_draw_render_frame_metadata_: Option<RenderFrameMetadata>,
     // Source: cc/trees/layer_tree_host_impl.h:1288.
     last_draw_referenced_surfaces_: BTreeSet<compositor_values::surface_id::SurfaceRange>,
     // Source: cc/trees/layer_tree_host_impl.h:1287.
@@ -3941,7 +3941,7 @@ impl LayerTreeHostImpl {
         hit_test_region_list.transform = self.DrawTransform().clone();
         let tree = self.active_tree_.as_ref().unwrap();
         let mut overlapping_region = Region::<crate::runtime::skia::SkRegion>::default();
-        let mut adapter = HostHitTestListAdapter {
+        let mut adapter = HostHitTestListWork {
             tree,
             context,
             overlapping_region: &mut overlapping_region,
@@ -3957,7 +3957,7 @@ impl LayerTreeHostImpl {
     }
 }
 
-struct HostHitTestListAdapter<'a, 'c> {
+struct HostHitTestListWork<'a, 'c> {
     tree: &'a LayerTreeImpl,
     context: &'a mut HostImplContext<'c>,
     overlapping_region: &'a mut Region<crate::runtime::skia::SkRegion>,
@@ -3966,7 +3966,7 @@ struct HostHitTestListAdapter<'a, 'c> {
 }
 
 impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::runtime::layer::CompositorLayer>
-    for HostHitTestListAdapter<'_, '_>
+    for HostHitTestListWork<'_, '_>
 {
     fn surface_layer_state(
         &self,
@@ -4308,7 +4308,7 @@ pub struct HostImplRuntimeCore<'a> {
     pub unbounded_local_surface_id_: &'a mut compositor_values::surface_id::LocalSurfaceId,
     pub unbounded_frame_sink_id_:
         &'a mut crate::runtime::types::FrameSinkId,
-    pub unbounded_frame_sink_handler_: &'a mut Option<Box<UnboundedFrameSinkHandler<crate::CompositorHostTypes>>>,
+    pub unbounded_frame_sink_handler_: &'a mut Option<Box<UnboundedFrameSinkHandler>>,
     pub dump_compositor_frame_end_: &'a mut u32,
     pub dump_compositor_frame_begin_: &'a mut u32,
     pub dump_compositor_frame_: &'a mut bool,
@@ -4354,7 +4354,7 @@ pub struct HostImplRuntimeCore<'a> {
     pub child_local_surface_id_allocator_: &'a mut crate::runtime::host_owners::ChildLocalSurfaceIdAllocator,
     pub evicted_local_surface_id_: &'a mut compositor_values::surface_id::LocalSurfaceId,
     pub target_local_surface_id_: &'a mut compositor_values::surface_id::LocalSurfaceId,
-    pub last_draw_render_frame_metadata_: &'a mut Option<RenderFrameMetadata<crate::CompositorHostTypes>>,
+    pub last_draw_render_frame_metadata_: &'a mut Option<RenderFrameMetadata>,
     pub last_draw_referenced_surfaces_: &'a mut BTreeSet<compositor_values::surface_id::SurfaceRange>,
     pub last_draw_local_surface_id_: &'a mut compositor_values::surface_id::LocalSurfaceId,
     pub next_frame_token_from_client_: &'a mut u32,
@@ -4995,7 +4995,7 @@ impl LayerTreeHostImpl {
     }
 }
 
-use compositor_draw::unbounded::LocalSurfaceId;
+use compositor_values::local_surface_id::LocalSurfaceId;
 use crate::cc::trees::scroll_node::ScrollNode;
 use crate::cc::{
     input::actively_scrolling_type::ActivelyScrollingType,
@@ -5005,13 +5005,13 @@ use crate::cc::{
 /// Resolves the resident HostImpl objects required by the Tree-owned
 /// activation state machine.  This adapter contains no activation branching or
 /// cross-stage ordering.
-struct TreeActivationAdapter<'a, 'services> {
+struct TreeActivationWork<'a, 'services> {
     host: &'a mut LayerTreeHostImpl,
     context: &'a mut HostImplContext<'services>,
 }
 
 impl crate::tree_sync::activation::ActivationContext
-    for TreeActivationAdapter<'_, '_>
+    for TreeActivationWork<'_, '_>
 {
     fn trace_source_activation(&mut self) {
         let trace_id = self.host.sync_tree().unwrap().trace_id();
@@ -5452,7 +5452,7 @@ impl LayerTreeHostImpl {
     }
     // Source: cc/trees/layer_tree_host_impl.cc:4051-4197.
     pub fn ActivateSyncTree(&mut self, context: &mut HostImplContext<'_>) {
-        crate::tree_sync::activation::ActivateSyncTree(&mut TreeActivationAdapter {
+        crate::tree_sync::activation::ActivateSyncTree(&mut TreeActivationWork {
             host: self,
             context,
         });
@@ -7005,7 +7005,7 @@ fn CanDrawForHost(
     evicted_ui: &BTreeSet<crate::cc::trees::layer_tree_impl::services::UIResourceId>,
     services: &dyn HostImplServices,
 ) -> bool {
-    use compositor_draw::unbounded::LocalSurfaceId;
+    use compositor_values::local_surface_id::LocalSurfaceId;
     if sink.is_none() {
         services.TraceCanDrawReason("LayerTreeHostImpl::CanDraw no LayerTreeFrameSink");
         return false;
@@ -8293,7 +8293,7 @@ impl HostImplInputTree<'_> {
 }
 
 // Source: cc/trees/layer_tree_host_impl.cc:6324-6333.
-struct HostScrollbarFlashAdapter<'a, T: compositor_input::scrollbar_controller_boundary::ScrollbarTransform> {
+struct HostScrollbarFlashWork<'a, T: compositor_input::scrollbar_controller_boundary::ScrollbarTransform> {
     ids: Vec<ElementId>,
     controllers: &'a mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
     flashed: Option<&'a mut HashSet<ElementId>>,
@@ -8301,7 +8301,7 @@ struct HostScrollbarFlashAdapter<'a, T: compositor_input::scrollbar_controller_b
 }
 
 impl<T: compositor_input::scrollbar_controller_boundary::ScrollbarTransform>
-    compositor_input::scrollbar_flash::ScrollbarFlashContext for HostScrollbarFlashAdapter<'_, T>
+    compositor_input::scrollbar_flash::ScrollbarFlashContext for HostScrollbarFlashWork<'_, T>
 {
     type ElementId = ElementId;
 
@@ -8352,7 +8352,7 @@ fn FlashAllScrollbarsForHost(
     assert!(settings.scrollbar_flash_after_any_scroll_update);
     let ids = controllers.keys().copied().collect();
     compositor_input::scrollbar_flash::FlashScrollbars(
-        &mut HostScrollbarFlashAdapter {
+        &mut HostScrollbarFlashWork {
             ids,
             controllers,
             flashed: None,
@@ -8382,7 +8382,7 @@ fn MaybeFlashAllScrollbarsOnceForHost(
     assert!(settings.scrollbar_flash_once_after_scroll_update);
     let ids = controllers.keys().copied().collect();
     compositor_input::scrollbar_flash::FlashScrollbars(
-        &mut HostScrollbarFlashAdapter {
+        &mut HostScrollbarFlashWork {
             ids,
             controllers,
             flashed: Some(flashed),
@@ -8717,6 +8717,7 @@ fn SetFullViewportDamageForViewport(
 mod elasticity;
 
 mod generate_frame;
+pub(crate) use generate_frame::HostUnboundedResourceReturn;
 
 // Source owner split for PictureLayerImpl's synchronous per-call environment.
 // The slot conversion lends resident fields; Selected carries identity only.

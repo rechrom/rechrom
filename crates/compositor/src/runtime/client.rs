@@ -10,7 +10,6 @@ use compositor_trees::cc::trees::client_layer_tree_host_impl::services::ClientHo
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplFrameSinkId;
 use compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeHostId;
 use compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeId;
-use crate::CompositorTypes;
 use std::sync::Arc;
 pub(crate) struct ClientServices {
     capabilities: Arc<FactoryCapabilities>,

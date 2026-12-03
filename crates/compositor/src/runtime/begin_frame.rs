@@ -21,7 +21,6 @@ use compositor_scheduler::trace_sink::TraceSink;
 use crate::cc::raster::synchronous_task_graph_runner::SynchronousTaskGraphRunner;
 use crate::cc::scheduler::scheduler::FrameSkippedReason;
 use crate::cc::tiles::tile_manager::RasterCompletion;
-use crate::CompositorTypes;
 use std::sync::Arc;
 struct FrameTrace {
     events: Arc<dyn super::services::EventSink>,

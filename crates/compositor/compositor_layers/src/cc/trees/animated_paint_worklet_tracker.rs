@@ -5,7 +5,6 @@
 // Source: cc/trees/animated_paint_worklet_tracker.h:1-110;
 //         cc/trees/animated_paint_worklet_tracker.cc:1-14.
 use compositor_animation::paint_worklet::PaintWorkletInput;
-use compositor_animation::paint_worklet::PaintWorkletTypes;
 use compositor_animation::paint_worklet::PropertyValue;
 use std::{
     collections::{BTreeMap, BTreeSet},

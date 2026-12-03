@@ -105,14 +105,14 @@
             .map(HostRenderPassLocation::Unbounded)
     }
 
-    struct RenderSurfacePassBuildAdapter<'a, 'services> {
+    struct RenderSurfacePassBuildWork<'a, 'services> {
         host: &'a mut LayerTreeHostImpl,
         frame: &'a mut FrameData,
         context: &'a mut HostImplContext<'services>,
         capture_tokens: &'a BTreeSet<ViewTransitionToken>,
     }
 
-    impl RenderSurfacePassBuildAdapter<'_, '_> {
+    impl RenderSurfacePassBuildWork<'_, '_> {
 
         fn render_surface_count(&self) -> usize {
             self.frame
@@ -197,7 +197,7 @@
         }
     }
 
-    struct RenderPassQuadWalkAdapter<'a, 'services> {
+    struct RenderPassQuadWalkWork<'a, 'services> {
         host: &'a mut LayerTreeHostImpl,
         frame: &'a mut FrameData,
         host_context: &'a mut HostImplContext<'services>,
@@ -207,7 +207,7 @@
         capture_context: AppendQuadsContext,
     }
 
-    impl<'a, 'services> RenderPassQuadWalkAdapter<'a, 'services> {
+    impl<'a, 'services> RenderPassQuadWalkWork<'a, 'services> {
         fn new(
             host: &'a mut LayerTreeHostImpl,
             frame: &'a mut FrameData,
@@ -259,7 +259,7 @@
         }
     }
 
-    impl RenderPassQuadWalkAdapter<'_, '_> {
+    impl RenderPassQuadWalkWork<'_, '_> {
 
         fn current_entry(
             &mut self,
@@ -557,11 +557,11 @@
         }
     }
 
-    struct RenderPassPruningAdapter<'a> {
+    struct RenderPassPruningWork<'a> {
         frame: &'a mut FrameData,
     }
 
-    impl RenderPassPruningAdapter<'_> {
+    impl RenderPassPruningWork<'_> {
 
         fn pass_count(&self) -> usize {
             self.frame.render_passes.len()
@@ -626,13 +626,13 @@
         }
     }
 
-    struct PrepareToDrawAdapter<'a, 'services> {
+    struct PrepareToDrawWork<'a, 'services> {
         host: &'a mut LayerTreeHostImpl,
         frame: &'a mut FrameData,
         context: &'a mut HostImplContext<'services>,
     }
 
-    impl PrepareToDrawAdapter<'_, '_> {
+    impl PrepareToDrawWork<'_, '_> {
 
         fn trace_source_prepare(&mut self) {
             self.context.services.TracePrepareToDraw(
@@ -747,12 +747,12 @@
         }
     }
 
-    struct FrameDamageAdapter<'a, 'services> {
+    struct FrameDamageWork<'a, 'services> {
         host: &'a LayerTreeHostImpl,
         context: &'a mut HostImplContext<'services>,
     }
 
-    impl FrameDamageAdapter<'_, '_> {
+    impl FrameDamageWork<'_, '_> {
         fn visibility_changed(&mut self) -> bool {
             self.host
                 .active_tree_
@@ -858,7 +858,7 @@
         }
     }
 
-    struct RenderPassPipelineAdapter<'a, 'services> {
+    struct RenderPassPipelineWork<'a, 'services> {
         host: &'a mut LayerTreeHostImpl,
         frame: &'a mut FrameData,
         context: &'a mut HostImplContext<'services>,
@@ -872,7 +872,7 @@
         debug_viewport_origin: Option<layerize_commit::geometry::Point>,
     }
 
-    impl<'a, 'services> RenderPassPipelineAdapter<'a, 'services> {
+    impl<'a, 'services> RenderPassPipelineWork<'a, 'services> {
         fn new(
             host: &'a mut LayerTreeHostImpl,
             frame: &'a mut FrameData,
@@ -894,7 +894,7 @@
         }
     }
 
-    impl RenderPassPipelineAdapter<'_, '_> {
+    impl RenderPassPipelineWork<'_, '_> {
         fn layer_list_empty(&self) -> bool {
             self.host.active_tree_.as_ref().unwrap().LayerListIsEmpty()
         }
@@ -1100,7 +1100,7 @@
 
         fn build_render_surface_passes(&mut self) {
             self.known_resource_ids = render_pass_build::BuildRenderSurfacePasses(
-                &mut RenderSurfacePassBuildAdapter {
+                &mut RenderSurfacePassBuildWork {
                     host: self.host,
                     frame: self.frame,
                     context: self.context,
@@ -1160,7 +1160,7 @@
             let throttling_enabled = self.host.settings_.enable_compositing_based_throttling;
             let ui_tree = self.host.settings_.is_layer_tree_for_ui;
             let quad_walk = render_pass_quad_walk::AppendRenderPassQuads(
-                &mut RenderPassQuadWalkAdapter::new(
+                &mut RenderPassQuadWalkWork::new(
                     self.host,
                     self.frame,
                     self.context,
@@ -1333,7 +1333,7 @@
         }
     }
 
-    pub struct TrackedElementGeometryAdapter<'a> {
+    pub struct TrackedElementGeometryWork<'a> {
         pub tree: &'a LayerTreeImpl,
         pub layers: Vec<&'a crate::runtime::layer::CompositorLayer>,
         pub inner_scroll_id: i32,
@@ -1341,7 +1341,7 @@
         pub sticky_or_viewport_scroll_cache: BTreeMap<i32, i32>,
     }
 
-    impl TrackedElementGeometryAdapter<'_> {
+    impl TrackedElementGeometryWork<'_> {
 
         fn layer_count(&self) -> usize {
             self.layers.len()
@@ -1436,12 +1436,12 @@
         }
     }
 
-    pub struct RegionCaptureGeometryAdapter<'a> {
+    pub struct RegionCaptureGeometryWork<'a> {
         pub tree: &'a LayerTreeImpl,
         pub layers: Vec<&'a crate::runtime::layer::CompositorLayer>,
     }
 
-    impl RegionCaptureGeometryAdapter<'_> {
+    impl RegionCaptureGeometryWork<'_> {
 
         fn layer_count(&self) -> usize {
             self.layers.len()
@@ -1489,7 +1489,7 @@
             let tree = self.active_tree_.as_ref().unwrap();
             debug_assert!(!tree.needs_update_draw_properties());
             debug_assert!(self.CanDraw(context));
-            frame_damage::HasFrameDamage(&mut FrameDamageAdapter {
+            frame_damage::HasFrameDamage(&mut FrameDamageWork {
                 host: self,
                 context,
             })
@@ -1507,7 +1507,7 @@
             debug_assert!(self.CanDraw(host_context));
             debug_assert!(!expects_to_draw || self.settings_.trees_in_viz_in_viz_process);
             render_pass_pipeline::CalculateRenderPasses(
-                &mut RenderPassPipelineAdapter::new(self, frame, host_context),
+                &mut RenderPassPipelineWork::new(self, frame, host_context),
                 expects_to_draw,
             )
             .0
@@ -1526,7 +1526,7 @@
         ) -> DrawResult {
             debug_assert!(!expects_to_draw || self.settings_.trees_in_viz_in_viz_process);
             draw_preparation::PrepareToDraw(
-                &mut PrepareToDrawAdapter {
+                &mut PrepareToDrawWork {
                     host: self,
                     frame,
                     context,
@@ -1538,7 +1538,7 @@
         // Source: cc/trees/layer_tree_host_impl.cc:1663-1766.
         pub fn RemoveRenderPasses(&mut self, frame: &mut FrameData) {
             render_pass_pruning::RemoveUnreachableRenderPasses(
-                &mut RenderPassPruningAdapter { frame },
+                &mut RenderPassPruningWork { frame },
             );
         }
         // Source: cc/trees/layer_tree_host_impl.cc:1768-1770.

@@ -33,7 +33,6 @@ use compositor_trees::cc::scheduler::scheduler::SubmitInfo;
 use compositor_scheduler::TimeTicks;
 use crate::cc::scheduler::commit_earlyout_reason::CommitEarlyOutReason;
 use crate::cc::scheduler::scheduler::FrameSkippedReason;
-use crate::CompositorTypes;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},

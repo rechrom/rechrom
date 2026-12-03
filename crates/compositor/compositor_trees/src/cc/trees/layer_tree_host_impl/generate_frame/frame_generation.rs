@@ -4,7 +4,7 @@
 //! This module owns the phase order and every branch that decides which frame
 //! generation work runs, so generation cost is attributable to Frame.
 
-use super::FrameGenerationAdapter;
+use super::FrameGenerationWork;
 use super::view_transition_requests::ViewTransitionRequestResult;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -20,7 +20,7 @@ pub struct FrameGenerationStats {
 }
 
 pub fn GenerateCompositorFrame(
-    context: &mut FrameGenerationAdapter<'_, '_>,
+    context: &mut FrameGenerationWork<'_, '_>,
 ) -> (crate::runtime::host_types::CpuFrame, FrameGenerationStats) {
     let mut trace = browser_tracing::span("compositor.frame", "Compositor.Frame.Generate");
     let mut stats = FrameGenerationStats::default();

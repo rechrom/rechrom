@@ -16,12 +16,12 @@
     use layerize_commit::geometry::SizeF;
     use crate::cc::layers::draw_mode::DrawMode;
 
-    struct FrameResourcePassesAdapter<'a> {
+    struct FrameResourcePassesWork<'a> {
         passes: &'a [Box<crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>>],
     }
 
     impl compositor_resource::frame_resource_export::FrameResourcePasses
-        for FrameResourcePassesAdapter<'_>
+        for FrameResourcePassesWork<'_>
     {
         type ResourceId = crate::cc::trees::layer_tree_impl::services::ResourceId;
 
@@ -38,13 +38,13 @@
         }
     }
 
-    struct ViewTransitionSurfaceListAdapter<'a> {
+    struct ViewTransitionSurfaceListWork<'a> {
         tree: &'a LayerTreeImpl,
         surface_ids: &'a [i32],
         tokens: &'a BTreeSet<compositor_layers::cc::trees::draw_property_utils::draw_property::ViewTransitionToken>,
     }
 
-    impl ViewTransitionSurfaceListAdapter<'_> {
+    impl ViewTransitionSurfaceListWork<'_> {
 
         fn surface_count(&self) -> usize {
             self.surface_ids.len()
@@ -79,7 +79,7 @@
         }
     }
 
-    struct FrameViewTransitionRequestAdapter<'a, 'services> {
+    struct FrameViewTransitionRequestWork<'a, 'services> {
         host: &'a mut LayerTreeHostImpl,
         frame: &'a FrameData,
         context: &'a mut HostImplContext<'services>,
@@ -94,7 +94,7 @@
         display_colors: Option<compositor_values::display_color_spaces::RasterDisplayColorSpaces>,
     }
 
-    impl<'a, 'services> FrameViewTransitionRequestAdapter<'a, 'services> {
+    impl<'a, 'services> FrameViewTransitionRequestWork<'a, 'services> {
         fn new(
             host: &'a mut LayerTreeHostImpl,
             frame: &'a FrameData,
@@ -113,7 +113,7 @@
         }
     }
 
-    impl FrameViewTransitionRequestAdapter<'_, '_> {
+    impl FrameViewTransitionRequestWork<'_, '_> {
         fn embeds_transition_directives(&mut self) -> bool {
             !self
                 .host
@@ -128,7 +128,7 @@
             let tree = self.host.active_tree_.as_deref().unwrap();
             self.elements = Some(
                 view_transition_metadata::BuildViewTransitionElementMap(
-                    &ViewTransitionSurfaceListAdapter {
+                    &ViewTransitionSurfaceListWork {
                         tree,
                         surface_ids: self.frame.RenderSurfaceList(tree).unwrap(),
                         tokens: &tokens,
@@ -233,13 +233,13 @@
         }
     }
 
-    struct CompositorMetadataAdapter<'a, 'services> {
+    struct CompositorMetadataWork<'a, 'services> {
         host: &'a mut LayerTreeHostImpl,
         frame: &'a FrameData,
         context: &'a mut HostImplContext<'services>,
     }
 
-    impl CompositorMetadataAdapter<'_, '_> {
+    impl CompositorMetadataWork<'_, '_> {
 
         fn new_metadata(&mut self) -> viz_common::compositor_frame_metadata::CompositorFrameMetadata::<viz_common::SoftwareMetadataValues> {
             viz_common::compositor_frame_metadata::CompositorFrameMetadata::<viz_common::SoftwareMetadataValues>::default()
@@ -548,19 +548,19 @@
         }
     }
 
-    struct RenderMetadataAdapter<'a, 'services> {
+    struct RenderMetadataWork<'a, 'services> {
         host: &'a mut LayerTreeHostImpl,
         frame: &'a FrameData,
         context: &'a mut HostImplContext<'services>,
     }
 
-    impl RenderMetadataAdapter<'_, '_> {
+    impl RenderMetadataWork<'_, '_> {
 
-        fn new_metadata(&mut self) -> crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorHostTypes> {
-            crate::cc::trees::render_frame_metadata::RenderFrameMetadata::<crate::CompositorHostTypes>::default()
+        fn new_metadata(&mut self) -> crate::cc::trees::render_frame_metadata::RenderFrameMetadata {
+            crate::cc::trees::render_frame_metadata::RenderFrameMetadata::default()
         }
 
-        fn populate_base_fields(&mut self, metadata: &mut crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorHostTypes>) {
+        fn populate_base_fields(&mut self, metadata: &mut crate::cc::trees::render_frame_metadata::RenderFrameMetadata) {
             metadata.root_scroll_offset = Some(
                 self.host
                     .active_tree_
@@ -726,7 +726,7 @@
 
         fn collect_tracked_element_rects(
             &mut self,
-            metadata: &mut crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorHostTypes>,
+            metadata: &mut crate::cc::trees::render_frame_metadata::RenderFrameMetadata,
             needs_occlusion: bool,
         ) {
             metadata.tracked_element_rects =
@@ -737,7 +737,7 @@
             self.host.last_draw_render_frame_metadata_.is_some()
         }
 
-        fn update_vertical_scroll_direction(&mut self, metadata: &mut crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorHostTypes>) -> bool {
+        fn update_vertical_scroll_direction(&mut self, metadata: &mut crate::cc::trees::render_frame_metadata::RenderFrameMetadata) -> bool {
             let last = self
                 .host
                 .last_draw_render_frame_metadata_
@@ -762,7 +762,7 @@
 
         fn previous_metadata_requires_new_local_surface_id(
             &mut self,
-            metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorHostTypes>,
+            metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata,
         ) -> bool {
             let last = self
                 .host
@@ -817,12 +817,12 @@
             self.host.AllocateLocalSurfaceId();
         }
 
-        fn set_current_local_surface_id(&mut self, metadata: &mut crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorHostTypes>) {
+        fn set_current_local_surface_id(&mut self, metadata: &mut crate::cc::trees::render_frame_metadata::RenderFrameMetadata) {
             metadata.local_surface_id =
                 Some(self.host.GetCurrentLocalSurfaceId(self.context).clone());
         }
 
-        fn set_primary_main_frame_item_sequence_number(&mut self, metadata: &mut crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorHostTypes>) {
+        fn set_primary_main_frame_item_sequence_number(&mut self, metadata: &mut crate::cc::trees::render_frame_metadata::RenderFrameMetadata) {
             metadata.primary_main_frame_item_sequence_number = self
                 .host
                 .active_tree_
@@ -832,13 +832,13 @@
         }
     }
 
-    struct FrameGenerationAdapter<'a, 'services> {
+    struct FrameGenerationWork<'a, 'services> {
         host: &'a mut LayerTreeHostImpl,
         frame: &'a mut FrameData,
         context: &'a mut HostImplContext<'services>,
     }
 
-    impl<'a, 'services> FrameGenerationAdapter<'a, 'services> {
+    impl<'a, 'services> FrameGenerationWork<'a, 'services> {
         fn new(
             host: &'a mut LayerTreeHostImpl,
             frame: &'a mut FrameData,
@@ -852,7 +852,7 @@
         }
     }
 
-    impl FrameGenerationAdapter<'_, '_> {
+    impl FrameGenerationWork<'_, '_> {
 
         fn trees_in_viz_process(&self) -> bool {
             self.host.settings_.trees_in_viz_in_viz_process
@@ -968,7 +968,7 @@
             metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
         ) -> view_transition_requests::ViewTransitionRequestResult {
             view_transition_requests::ProcessViewTransitionRequests(
-                &mut FrameViewTransitionRequestAdapter::new(
+                &mut FrameViewTransitionRequestWork::new(
                     self.host,
                     self.frame,
                     self.context,
@@ -1102,7 +1102,7 @@
                 .as_ref()
                 .unwrap()
                 .new_vertical_scroll_direction
-                != compositor_draw::render_metadata::VerticalScrollDirection::kNull
+                != crate::cc::trees::render_frame_metadata::VerticalScrollDirection::kNull
             {
                 self.host.last_vertical_scroll_direction_ = self
                     .host
@@ -1241,7 +1241,7 @@
         }
     }
 
-    struct FrameDrawSubmissionAdapter<'a, 'services> {
+    struct FrameDrawSubmissionWork<'a, 'services> {
         host: &'a mut LayerTreeHostImpl,
         frame: &'a mut FrameData,
         context: &'a mut HostImplContext<'services>,
@@ -1254,7 +1254,7 @@
         trees_in_viz_submit_time: TimeTicks,
     }
 
-    impl<'a, 'services> FrameDrawSubmissionAdapter<'a, 'services> {
+    impl<'a, 'services> FrameDrawSubmissionWork<'a, 'services> {
         fn new(
             host: &'a mut LayerTreeHostImpl,
             frame: &'a mut FrameData,
@@ -1275,7 +1275,7 @@
         }
     }
 
-    impl FrameDrawSubmissionAdapter<'_, '_> {
+    impl FrameDrawSubmissionWork<'_, '_> {
 
         fn reset_requires_high_resolution_draw(&mut self) {
             self.host.ResetRequiresHighResToDraw();
@@ -1764,7 +1764,7 @@
                 .OuterViewportScrollNode()
                 .map_or(kInvalidPropertyNodeId, |node| node.transform_id);
             super::prepare_to_draw::metadata_geometry::CollectTrackedElementGeometry(
-                &mut super::prepare_to_draw::TrackedElementGeometryAdapter {
+                &mut super::prepare_to_draw::TrackedElementGeometryWork {
                     tree,
                     layers: tree.begin().rev().collect(),
                     inner_scroll_id,
@@ -1783,7 +1783,7 @@
         {
             let tree = self.active_tree_.as_deref().unwrap();
             super::prepare_to_draw::metadata_geometry::CollectRegionCaptureGeometry(
-                &mut super::prepare_to_draw::RegionCaptureGeometryAdapter {
+                &mut super::prepare_to_draw::RegionCaptureGeometryWork {
                     tree,
                     layers: tree.begin().rev().collect(),
                 },
@@ -1797,7 +1797,7 @@
             context: &mut HostImplContext<'_>,
         ) -> viz_common::compositor_frame_metadata::CompositorFrameMetadata::<viz_common::SoftwareMetadataValues> {
             metadata_build::BuildCompositorMetadata(
-                &mut CompositorMetadataAdapter {
+                &mut CompositorMetadataWork {
                     host: self,
                     frame,
                     context,
@@ -1810,8 +1810,8 @@
             &mut self,
             frame: &FrameData,
             context: &mut HostImplContext<'_>,
-        ) -> crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorHostTypes> {
-            metadata_build::BuildRenderMetadata(&mut RenderMetadataAdapter {
+        ) -> crate::cc::trees::render_frame_metadata::RenderFrameMetadata {
+            metadata_build::BuildRenderMetadata(&mut RenderMetadataWork {
                 host: self,
                 frame,
                 context,
@@ -1862,7 +1862,7 @@
                 }
             }
             draw_submission::SubmitDrawnFrame(
-                &mut FrameDrawSubmissionAdapter::new(self, frame, context),
+                &mut FrameDrawSubmissionWork::new(self, frame, context),
             )
             .0
         }
@@ -1872,7 +1872,7 @@
             context: &mut HostImplContext<'_>,
         ) -> crate::runtime::host_types::CpuFrame {
             frame_generation::GenerateCompositorFrame(
-                &mut FrameGenerationAdapter::new(self, frame, context),
+                &mut FrameGenerationWork::new(self, frame, context),
             )
             .0
         }
@@ -1887,7 +1887,7 @@
             let passes = passes.unwrap_or_else(|| frame.render_passes());
             let (resources, _) =
                 compositor_resource::frame_resource_export::CollectFrameResourceIds(
-                    &FrameResourcePassesAdapter { passes },
+                    &FrameResourcePassesWork { passes },
                 );
             let interface = context.services.FrameSinkSharedImageInterface(sink);
             context.services.PrepareSendResourcesToParent(
@@ -2024,16 +2024,14 @@
 
     // Synchronous callback into the actual resource provider only. The native
     // SubmitFrame path cannot access or retain a tree/host/handler through this facet.
-    struct HostUnboundedResourceReturn<'a> {
+    pub struct HostUnboundedResourceReturn<'a> {
         provider: &'a mut crate::runtime::host_owners::ClientResourceProvider,
         pool: Option<&'a mut crate::cc::resources::resource_pool::ResourcePool>,
         release: UIResourceReleaseClient<'a>,
         services: &'a mut dyn HostImplResourceReturnServices,
     }
-    impl compositor_draw::unbounded::UnboundedResourceHost<crate::CompositorHostTypes>
-        for HostUnboundedResourceReturn<'_>
-    {
-        fn ReceiveReturnsFromParent(&mut self, resources: Vec<crate::runtime::resources::RasterReturnedResource>) {
+    impl HostUnboundedResourceReturn<'_> {
+        pub fn ReceiveReturnsFromParent(&mut self, resources: Vec<crate::runtime::resources::RasterReturnedResource>) {
             self.services.ReceiveReturnsFromParent(
                 self.provider,
                 resources,

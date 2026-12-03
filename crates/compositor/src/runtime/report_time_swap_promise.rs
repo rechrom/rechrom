@@ -10,7 +10,6 @@ use compositor_scheduler::TimeTicks;
 use crate::cc::trees::swap_promise::DidNotSwapAction;
 use crate::cc::trees::swap_promise::DidNotSwapReason;
 use crate::cc::trees::swap_promise::SwapPromise as Promise;
-use crate::CompositorTypes;
 use std::sync::Arc;
 struct ReportTimeSwapPromise {
     request: u64,

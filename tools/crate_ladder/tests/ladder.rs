@@ -1812,7 +1812,6 @@ const COMPOSITOR_DOORS: &[&str] = &[
     "MainToImplTask",
     "ImplToMainTask",
     "BeginMainFrameState",
-    "CompositorTypes",
     "CompositorFrame",
     "CompositorRenderPass",
     "CompositorFrameMetadata",
@@ -1909,18 +1908,17 @@ const COMPOSITOR_SHARED_ROOT_NAMES: &[&str] = &[
     "SharedImageBackend",
 ];
 
-/// Impl adapter-layer names still present in the compositor family. cc
+/// Impl service-trait names still present in the compositor family. cc
 /// calls LayerTreeHostImpl, LayerTreeImpl, TileManager and the frame
-/// builders directly; these traits and phase adapters go as compositor
-/// plan C3/C4 dissolves the `adapter` layer. Remove an entry when its name
-/// goes; do not add one.
+/// builders directly; these `*Backend` traits go as compositor plan C3/C4
+/// makes their owners concrete. Remove an entry when its name goes; do not
+/// add one.
 const COMPOSITOR_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
     // `*Backend` service traits of compositor_trees and the facade.
     "AverageLagTrackingManagerBackend",   // TODO(compositor plan C3/C4): remove
     "ChildLocalSurfaceIdAllocatorBackend", // TODO(compositor plan C3/C4): remove
     "ClientResourceProviderBackend",      // TODO(compositor plan C3/C4): remove
     "ContextVisibilityBackend",           // TODO(compositor plan C3/C4): remove
-    "CpuSkiaBackend",                     // TODO(compositor plan C3/C4): remove
     "DarkModeFilterBackend",              // TODO(compositor plan C3/C4): remove
     "EventsMetricsManagerBackend",        // TODO(compositor plan C3/C4): remove
     "FrameSequenceTrackersBackend",       // TODO(compositor plan C3/C4): remove
@@ -1937,46 +1935,6 @@ const COMPOSITOR_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
     "TraceValueBackend",                  // TODO(compositor plan C3/C4): remove
     // `CompositorError::Backend(io::Error)`: name the failing service.
     "Backend", // TODO(compositor plan C3/C4): remove
-    // `*Adapter` phase adapters over LayerTreeHostImpl / LayerTreeImpl.
-    "CompositorMetadataAdapter",         // TODO(compositor plan C3/C4): remove
-    "FrameDamageAdapter",                // TODO(compositor plan C3/C4): remove
-    "FrameDrawSubmissionAdapter",        // TODO(compositor plan C3/C4): remove
-    "FrameGenerationAdapter",            // TODO(compositor plan C3/C4): remove
-    "FrameResourcePassesAdapter",        // TODO(compositor plan C3/C4): remove
-    "FrameViewTransitionRequestAdapter", // TODO(compositor plan C3/C4): remove
-    "HostHitTestListAdapter",            // TODO(compositor plan C3/C4): remove
-    "HostScrollbarFlashAdapter",         // TODO(compositor plan C3/C4): remove
-    "InitialRenderSurfaceAdapter",       // TODO(compositor plan C3/C4): remove
-    "PrepareToDrawAdapter",              // TODO(compositor plan C3/C4): remove
-    "PropertyTreeUpdateAdapter",         // TODO(compositor plan C3/C4): remove
-    "RegionCaptureGeometryAdapter",      // TODO(compositor plan C3/C4): remove
-    "RenderMetadataAdapter",             // TODO(compositor plan C3/C4): remove
-    "RenderPassPipelineAdapter",         // TODO(compositor plan C3/C4): remove
-    "RenderPassPruningAdapter",          // TODO(compositor plan C3/C4): remove
-    "RenderPassQuadWalkAdapter",         // TODO(compositor plan C3/C4): remove
-    "RenderSurfacePassBuildAdapter",     // TODO(compositor plan C3/C4): remove
-    "RenderTargetUpdateAdapter",         // TODO(compositor plan C3/C4): remove
-    "ResidentPictureLayerUpdateAdapter", // TODO(compositor plan C3/C4): remove
-    "TilePictureLayerUpdateAdapter",     // TODO(compositor plan C3/C4): remove
-    "TrackedElementGeometryAdapter",     // TODO(compositor plan C3/C4): remove
-    "TreeActivationAdapter",             // TODO(compositor plan C3/C4): remove
-    "TreeCommitPropertyAdapter",         // TODO(compositor plan C3/C4): remove
-    "TreeCommitSyncAdapter",             // TODO(compositor plan C3/C4): remove
-    "TreePropertyPushAdapter",           // TODO(compositor plan C3/C4): remove
-    "ViewTransitionSurfaceListAdapter",  // TODO(compositor plan C3/C4): remove
-];
-
-/// Packages that still hold an `adapter` module (a `src/adapter/` tree or a
-/// `mod adapter`). Remove an entry when its module goes; do not add one.
-const COMPOSITOR_ADAPTER_MODULE_ALLOWANCES: &[&str] = &[
-    // compositor_trees/src/adapter/: LayerTreeHostImpl, LayerTreeImpl and
-    // LayerImpl services behind traits.
-    "compositor_trees", // TODO(compositor plan C3/C4): remove
-    // compositor_layers/src/adapter/: the LayerImpl per-class facets and the
-    // tree/host facets a LayerImpl calls upward (moved with the family).
-    "compositor_layers", // TODO(compositor plan C3/C4): remove
-    // compositor_scheduler/src/lib.rs `pub(crate) mod adapter`.
-    "compositor_scheduler", // TODO(compositor plan C3/C4): remove
 ];
 
 /// Whether `compositor::<segment>` may be named outside `crates/compositor`.
@@ -1996,7 +1954,7 @@ fn compositor_item_allowed(segment: &str, in_test: bool) -> bool {
 ///     `*Family`, `*Adapter`, `*Collaborators`, `Production*` or
 ///     `Persistent*` names beyond the shared-root value capabilities and the
 ///     `COMPOSITOR_ADAPTER_NAME_ALLOWANCES` leftovers, and no `adapter`
-///     module outside `COMPOSITOR_ADAPTER_MODULE_ALLOWANCES`;
+///     module;
 /// (c) the impl packages follow `COMPOSITOR_ORDER` one way, leaves and
 ///     shared roots name no impl package (nor the facade), and every
 ///     package under `crates/compositor` is classified.
@@ -2108,19 +2066,11 @@ fn compositor_three_doors() {
     let mut files = Vec::new();
     all_rust_files(&family_root, &mut files);
     for file in files {
-        // The owning package: the deepest family directory holding the file.
-        let package = family
-            .iter()
-            .filter(|(dir, _)| file.starts_with(dir))
-            .max_by_key(|(dir, _)| dir.components().count())
-            .map(|(_, name)| name.as_str())
-            .unwrap_or(COMPOSITOR_FACADE);
-        let module_allowed = COMPOSITOR_ADAPTER_MODULE_ALLOWANCES.contains(&package);
         let relative = file
             .strip_prefix(&family_root)
             .map(|path| path.to_string_lossy().replace('\\', "/"))
             .unwrap_or_default();
-        if !module_allowed && relative.split('/').any(|part| part == "adapter" || part == "adapter.rs") {
+        if relative.split('/').any(|part| part == "adapter" || part == "adapter.rs") {
             violations.push(format!("{}: no `adapter` module in crates/compositor", file.display()));
         }
         let text = std::fs::read_to_string(&file).expect("read Rust source");
@@ -2129,7 +2079,7 @@ fn compositor_three_doors() {
             let tokens: Vec<&str> =
                 code.split(|c: char| !is_ident_char(c)).filter(|token| !token.is_empty()).collect();
             for (index, token) in tokens.iter().enumerate() {
-                if *token == "mod" && tokens.get(index + 1) == Some(&"adapter") && !module_allowed {
+                if *token == "mod" && tokens.get(index + 1) == Some(&"adapter") {
                     violations.push(format!(
                         "{}:{}: no `adapter` module in crates/compositor",
                         file.display(),
