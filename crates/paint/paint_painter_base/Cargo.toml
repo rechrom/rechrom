@@ -10,6 +10,7 @@ edition = "2021"
 foundation = { path = "../../foundation" }
 layout = { path = "../../layout/layout" }
 layout_style = { path = "../../layout/layout_style" }
+layout_style_paint = { path = "../../layout/layout_style_paint" }
 paint_artifact = { path = "../paint_artifact" }
 paint_input_types = { path = "../../layout/paint_input_types" }
 prepaint = { path = "../prepaint" }

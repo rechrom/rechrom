@@ -70,6 +70,9 @@ pub use layout_output::{
     PaintFragmentLease, PaintLayerClipGeometry, PaintLayoutObjectIdentity,
     PaintObjectFragmentCursors, TableFocusgroupCursor,
 };
+pub use layout_output::{
+    MathMLAxisHeight, MathMLFractionLineThickness, MathMLRadicalVerticalGapAndRuleThickness,
+};
 
 // Rust panic payloads retain the two standard C++ failure categories emitted
 // by this entry point; unsupported modules use foundation::UnsupportedLayout.

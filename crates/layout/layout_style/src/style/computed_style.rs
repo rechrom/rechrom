@@ -284,8 +284,36 @@ impl ComputedStyle {
     }
 
     // cpp: layoutng_style/style/computed_style.h:2762
-    pub(crate) fn DecorationColorIncludingFallback(&self, visited_link: bool) -> StyleColor {
-        unsafe { ComputedStyleDecorationColorIncludingFallback(self, visited_link) }
+    // Source: core/style/computed_style.cc:2466-2487.
+    pub fn DecorationColorIncludingFallback(&self, visited_link: bool) -> StyleColor {
+        let style_color = if visited_link {
+            self.InternalVisitedTextDecorationColor()
+        } else {
+            self.TextDecorationColor()
+        };
+        if !style_color.IsCurrentColor() {
+            return style_color.clone();
+        }
+        if self.TextStrokeWidth() != 0.0 {
+            // Prefer stroke color if possible, but not if it's fully transparent.
+            let text_stroke_style_color = if visited_link {
+                self.InternalVisitedTextStrokeColor()
+            } else {
+                self.TextStrokeColor()
+            };
+            if !text_stroke_style_color.IsCurrentColor()
+                && !text_stroke_style_color
+                    .Resolve(Color::default(), self.UsedColorScheme(), None)
+                    .IsFullyTransparent()
+            {
+                return text_stroke_style_color.clone();
+            }
+        }
+        if visited_link {
+            self.InternalVisitedTextFillColor().clone()
+        } else {
+            self.TextFillColor().clone()
+        }
     }
 
     // cpp: third_party/blink/renderer/core/style/computed_style.cc:916-929
@@ -537,11 +565,20 @@ impl ComputedStyle {
     }
 
     // cpp: layoutng_style/style/computed_style.h:2804-2805
-    pub(crate) fn GetInternalForcedVisitedCurrentColor(
+    // Source: core/style/computed_style.cc:2769-2777.
+    pub fn GetInternalForcedVisitedCurrentColor(
         &self,
         is_current_color: Option<&mut bool>,
     ) -> Color {
-        unsafe { ComputedStyleGetInternalForcedVisitedCurrentColor(self, is_current_color) }
+        debug_assert!(!self.InternalForcedVisitedColor().IsCurrentColor());
+        if self.InternalVisitedColor().IsSystemColorIncludingDeprecated() {
+            return self.GetInternalVisitedCurrentColor(is_current_color);
+        }
+        self.InternalForcedVisitedColor().Resolve(
+            Color::default(),
+            self.UsedColorScheme(),
+            is_current_color,
+        )
     }
 
     // cpp: layoutng_style/style/computed_style.h:2807-2809
@@ -5019,16 +5056,6 @@ impl ComputedStyleBuilder {
 }
 
 unsafe extern "Rust" {
-    // cpp: layoutng_style/style/computed_style.h:2804-2805
-    fn ComputedStyleGetInternalForcedVisitedCurrentColor(
-        style: &ComputedStyle,
-        is_current_color: Option<&mut bool>,
-    ) -> Color;
-    // cpp: layoutng_style/style/computed_style.h:2762
-    fn ComputedStyleDecorationColorIncludingFallback(
-        style: &ComputedStyle,
-        visited_link: bool,
-    ) -> StyleColor;
     // cpp: layoutng_style/style/computed_style.h:2793-2794
     fn ComputedStylePropertiesEqual(
         style: &ComputedStyle,

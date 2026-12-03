@@ -28,6 +28,7 @@ use std::sync::Arc;
 use layout::result::FragmentKind;
 use layout::result::{FragmentPaintData, PaintFragmentCursor};
 use layout::queries::paint_layer::PaintLayer;
+use layout_style::style::computed_style::ComputedStyle;
 use paint_input_types::layout_input::{
     Offset, PaintClipPathChild, PaintPathCommand, TransformMatrix,
 };
@@ -252,6 +253,23 @@ impl<'n, 'f> PaintObject<'n, 'f> {
     /// the PhysicalBoxFragment / FragmentItem and its LayoutObject.
     pub fn Fragment(self) -> Option<&'n FragmentPaintData> {
         self.fragment
+    }
+
+    /// The painted fragment's live `ComputedStyle`, as Chromium painters read
+    /// `box_fragment_.Style()` / `fragment.Style()` (core/paint/
+    /// box_fragment_painter.cc, text_fragment_painter.cc;
+    /// physical_fragment.h:300): the LayoutObject's own owner for the
+    /// fragment's style variant, borrowed through the cursor for the walk's
+    /// LayoutResult lease. A hand-built fixture without a cursor answers its
+    /// slot's live source; one without any live style panics, as a fragment
+    /// without a style cannot exist in Chromium.
+    pub fn Style(self) -> &'n ComputedStyle {
+        if let Some(cursor) = self.cursor {
+            return cursor.Style();
+        }
+        self.fragment
+            .and_then(FragmentPaintData::Style)
+            .expect("painted object has no live ComputedStyle")
     }
 
     /// FragmentData of this occurrence (core/paint/fragment_data.h).

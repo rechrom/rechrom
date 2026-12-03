@@ -6,6 +6,7 @@
 
 use crate::PaintRect;
 use layout::values::PaintStyle;
+use layout_style::style::computed_style::ComputedStyle;
 use paint_input_types::layout_input_types::Color;
 use paint_artifact::DisplayMaskLayer;
 
@@ -29,6 +30,24 @@ pub fn InvertColorIfNeeded(style: &PaintStyle, color: Color, role: ElementRole) 
     InvertColorIfEnabled(
         style.force_dark() && !style.auto_dark_mode_paused(),
         style.background_color(),
+        color,
+        role,
+    )
+}
+
+/// `InvertColorIfNeeded` over the painted fragment's live ComputedStyle
+/// (PaintAutoDarkMode(style, role), paint_auto_dark_mode.h:20-24:
+/// `AutoDarkMode(role, style.ForceDark())`). `auto_dark_mode_paused` is the
+/// GraphicsContext's ScopedAutoDarkModeState, which is not a style value.
+pub fn InvertColorIfNeededForStyle(
+    style: &ComputedStyle,
+    auto_dark_mode_paused: bool,
+    color: Color,
+    role: ElementRole,
+) -> Color {
+    InvertColorIfEnabled(
+        style.ForceDark() && !auto_dark_mode_paused,
+        layout_style_paint::paint_style_export::StyleColor(style, style.BackgroundColor()),
         color,
         role,
     )
@@ -114,13 +133,36 @@ pub fn ApplyMaskLayerImageAutoDarkMode(
     layout_zoom: f64,
     layers: &mut [DisplayMaskLayer],
 ) {
+    ApplyMaskLayerImageAutoDarkModeIfForceDark(style.force_dark(), layout_zoom, layers);
+}
+
+/// `ApplyMaskLayerImageAutoDarkMode` over the painted fragment's live
+/// ComputedStyle (`style.ForceDark()`).
+pub fn ApplyMaskLayerImageAutoDarkModeForStyle(
+    style: &ComputedStyle,
+    layout_zoom: f64,
+    layers: &mut [DisplayMaskLayer],
+) {
+    ApplyMaskLayerImageAutoDarkModeIfForceDark(style.ForceDark(), layout_zoom, layers);
+}
+
+fn ApplyMaskLayerImageAutoDarkModeIfForceDark(
+    force_dark: bool,
+    layout_zoom: f64,
+    layers: &mut [DisplayMaskLayer],
+) {
     for layer in layers {
         if layer.source_rect.width <= 0.0 || layer.source_rect.height <= 0.0 {
             continue;
         }
-        let use_dark_mode =
-            GetImageAutoDarkMode(style, layout_zoom, layer.clip_rect, layer.source_rect)
-                .ShouldUseRasterDarkMode();
+        let use_dark_mode = ImageAutoDarkModeIfForceDark(
+            force_dark,
+            layout_zoom,
+            layer.clip_rect,
+            layer.source_rect,
+            ElementRole::kBackground,
+        )
+        .ShouldUseRasterDarkMode();
         layer.use_dark_mode_for_image = use_dark_mode;
         if use_dark_mode {
             if let Some(shader) = &mut layer.paint_shader {
@@ -137,7 +179,30 @@ pub fn GetImageAutoDarkModeWithRole(
     source: PaintRect,
     role: ElementRole,
 ) -> ImageAutoDarkMode {
-    if !style.force_dark() {
+    ImageAutoDarkModeIfForceDark(style.force_dark(), layout_zoom, destination, source, role)
+}
+
+/// ImageClassifierHelper::GetImageAutoDarkMode over the painted fragment's
+/// live ComputedStyle (paint_auto_dark_mode.cc: `if (!style.ForceDark())
+/// return ImageAutoDarkMode::Disabled();`).
+pub fn GetImageAutoDarkModeForStyle(
+    style: &ComputedStyle,
+    layout_zoom: f64,
+    destination: PaintRect,
+    source: PaintRect,
+    role: ElementRole,
+) -> ImageAutoDarkMode {
+    ImageAutoDarkModeIfForceDark(style.ForceDark(), layout_zoom, destination, source, role)
+}
+
+fn ImageAutoDarkModeIfForceDark(
+    force_dark: bool,
+    layout_zoom: f64,
+    destination: PaintRect,
+    source: PaintRect,
+    role: ElementRole,
+) -> ImageAutoDarkMode {
+    if !force_dark {
         return ImageAutoDarkMode::Disabled();
     }
     ImageAutoDarkMode {

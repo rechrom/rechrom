@@ -9,18 +9,30 @@ use paint_artifact::PaintHitTestOpaqueness;
 
 /// The exported subset of ObjectPainter::GetHitTestOpaqueness() used by both
 /// scroll-container metadata and source scrollbar recording.
+///
+/// Reads the fragment's live `ComputedStyle` (`FragmentPaintData::Style()`;
+/// the LayoutObject's `StyleRef()` in core/paint/object_painter.cc). A
+/// detached fixture without a live style keeps its exported projection.
 pub fn GetHitTestOpaqueness(fragment: &FragmentPaintData) -> PaintHitTestOpaqueness {
-    let style = &fragment.paint.style;
-    if !fragment.paint.VisibleToHitTesting() || !style.visible() || style.pointer_events_none() {
+    if !fragment.paint.VisibleToHitTesting() {
         return PaintHitTestOpaqueness::Transparent;
     }
-    // ObjectPainter::GetHitTestOpaqueness reads StyleRef().HasBorderRadius()
-    // (core/paint/object_painter.cc); a live source answers that directly
-    // instead of projecting all four corner radii. Detached projections keep
-    // their exported radius values.
-    let has_border_radius = match style.Source() {
-        Some(computed) => computed.HasBorderRadius(),
-        None => style.border_radius > 0.0 || style.border_radii().is_some(),
+    let has_border_radius = match fragment.Style() {
+        Some(style) => {
+            if style.Visibility() != foundation::EVisibility::kVisible
+                || style.PointerEvents() == foundation::EPointerEvents::kNone
+            {
+                return PaintHitTestOpaqueness::Transparent;
+            }
+            style.HasBorderRadius()
+        }
+        None => {
+            let style = &fragment.paint.style;
+            if !style.visible() || style.pointer_events_none() {
+                return PaintHitTestOpaqueness::Transparent;
+            }
+            style.border_radius > 0.0 || style.border_radii().is_some()
+        }
     };
     if has_border_radius || fragment.paint.IsSVGChild() {
         PaintHitTestOpaqueness::Mixed

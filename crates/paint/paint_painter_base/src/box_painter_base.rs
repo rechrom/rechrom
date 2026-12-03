@@ -259,7 +259,7 @@ pub fn BackgroundInsets(node: PaintObject<'_, '_>, box_type: BackgroundBox) -> E
 /// the radii stay specified, so a border-shape style, like a detached
 /// projection without a live source, keeps the resolving path.
 pub fn StyleMayHaveCornerRadius(fragment: &FragmentPaintData) -> bool {
-    match fragment.paint.style.Source() {
+    match fragment.Style() {
         Some(computed) => computed.HasBorderShape() || computed.HasBorderRadius(),
         None => true,
     }
