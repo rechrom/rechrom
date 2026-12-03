@@ -197,7 +197,7 @@ fn DoDumpCompositorFrame(
     assert!(result);
 }
 // Source: cc/trees/layer_tree_host_impl.cc:301-304
-struct HeuristicFixedOrStickyOccluder {
+pub struct HeuristicFixedOrStickyOccluder {
     rect: Rect,
     transform_tree_index: i32,
 }
