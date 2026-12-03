@@ -3,6 +3,7 @@ use crate::{
     layout_table_column::LayoutTableColumn, layout_table_row::LayoutTableRow,
     layout_table_section::LayoutTableSection,
 };
+use dom::DOMLayoutMutations as _;
 use foundation::To;
 use layout_algo_replaced as _;
 use layout_base::internal::{

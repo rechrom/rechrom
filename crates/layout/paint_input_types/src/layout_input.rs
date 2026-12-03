@@ -259,3 +259,44 @@ impl OverscrollBehavior {
         matches!(self, Self::kAuto | Self::kChain)
     }
 }
+
+/// Source: platform/graphics/paint/tracked_element_data.h:29-46.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackedElementSubRectType {
+    IntersectWithElementRect,
+    NoIntersection,
+}
+
+/// Source: public/common/tokens/tokens.h FrameToken. The tagged identity must
+/// survive the DOM/Layout boundary; local and remote tokens can share words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackedElementFrameToken {
+    Local([u64; 2]),
+    Remote([u64; 2]),
+}
+
+/// Source: platform/graphics/paint/tracked_element_data.h:29-46.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackedElementRelativeRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub r#type: TrackedElementSubRectType,
+}
+
+/// Element-owned input corresponding to one entry in TrackedElementSubRects.
+/// `feature` is the flat-map key in Chromium and therefore defines stable
+/// publication order when more than one feature tracks the same element.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackedElementSubRect {
+    pub feature: i32,
+    pub id: [u64; 2],
+    pub should_add_to_compositor_frame_metadata: bool,
+    pub should_exclude_fixed_and_sticky_occlusions: bool,
+    pub sub_rect: Option<TrackedElementRelativeRect>,
+    pub frame_token: Option<TrackedElementFrameToken>,
+    /// Chromium stores a LocalFrameToken for the parent frame, not the tagged
+    /// local-or-remote FrameToken used by `frame_token`.
+    pub parent_frame_token: Option<[u64; 2]>,
+}

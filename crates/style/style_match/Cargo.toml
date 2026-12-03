@@ -8,7 +8,9 @@ browser_tracing = { path = "../../tracing" }
 cssom = { path = "../../cssom" }
 # SelectorChecker, SelectorQuery and SelectorFilter read the live DOM directly,
 # as Blink's read Element. dom depends on no style_* crate but style_parser.
-dom = { path = "../../dom" }
+# The node tree below Layout (`dom_node`), named `dom` in source; Style no
+# longer sits above Layout through the LayoutTreeBuilder host.
+dom = { package = "dom_node", path = "../../dom/dom_node" }
 foundation = { path = "../../foundation" }
 layout_style = { path = "../../layout/layout_style" }
 style_model = { path = "../style_model" }
