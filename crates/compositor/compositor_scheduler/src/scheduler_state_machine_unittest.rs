@@ -7,6 +7,10 @@
 //! `StateMachine` reaches the protected state fields as the C++ subclass does,
 //! so it lives inside the crate.
 
+// layout_style declares untranslated symbols that layout_base provides at
+// link time (compositor_tree -> paint_artifact -> paint_input_types).
+use layout_base as _;
+
 use crate::{
     begin_frame::{BeginFrameArgs, BeginFrameArgsType, BeginFrameId},
     commit_earlyout_reason::CommitEarlyOutReason,
