@@ -237,15 +237,21 @@ impl WebApiEngine {
                 |dom| dom.borrow().WrapIdleDeadline(deadline),
             )
         }));
+        // Each runner below holds the Window's task runner itself
+        // (ExecutionContext::GetTaskRunner returns a runner the poster keeps),
+        // so a post from inside a script call that holds these Window
+        // bindings never borrows them; the weak Window only gates liveness.
+        let task_runner = window.borrow().TaskRunner();
         let posted = Rc::downgrade(window);
+        let posted_runner = task_runner.clone();
         // MessagePort's accept tasks (TaskType::kPostedMessage): the
         // Window's host task source, like the former `__queueTask`.
         dom.borrow().BindPostedMessageTaskRunner(Rc::new(move |callback| {
-            let Some(window) = posted.upgrade() else {
+            if posted.strong_count() == 0 {
                 return;
-            };
+            }
             let mut callback = Some(callback);
-            window.borrow_mut().EnqueueTaskWithRuntime(
+            posted_runner.EnqueueTaskWithRuntime(
                 Box::new(move |runtime, realm| {
                     let _ = runtime.WithHostRuntime(realm, &mut |runtime| {
                         if let Some(callback) = callback.take() {
@@ -259,12 +265,13 @@ impl WebApiEngine {
         // Performance's observer delivery task (TaskType::
         // kPerformanceTimeline): the Window's host task source.
         let timeline = Rc::downgrade(window);
+        let timeline_runner = task_runner.clone();
         dom.borrow().BindPerformanceTimelineTaskRunner(Rc::new(move |callback| {
-            let Some(window) = timeline.upgrade() else {
+            if timeline.strong_count() == 0 {
                 return;
-            };
+            }
             let mut callback = Some(callback);
-            window.borrow_mut().EnqueueTaskWithRuntime(
+            timeline_runner.EnqueueTaskWithRuntime(
                 Box::new(move |runtime, realm| {
                     let _ = runtime.WithHostRuntime(realm, &mut |runtime| {
                         if let Some(callback) = callback.take() {
@@ -280,10 +287,8 @@ impl WebApiEngine {
             move |milliseconds, high_nesting, callback| {
                 debug_assert_eq!(high_nesting, milliseconds != 0);
                 let mut callback = Some(callback);
-                window
-                    .upgrade()
-                    .expect("live AbortSignal Window task runner")
-                    .borrow_mut()
+                assert!(window.strong_count() > 0, "live AbortSignal Window task runner");
+                task_runner
                     .EnqueueAbortTimeout(
                         std::time::Duration::from_millis(milliseconds),
                         Box::new(move |runtime, realm| {

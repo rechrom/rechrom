@@ -190,6 +190,10 @@ impl LocalFrameNavigation {
 }
 struct FormTaskRunner {
     window: Weak<RefCell<WindowJavaScriptBindings>>,
+    /// The target Window's task runner (ExecutionContext::GetTaskRunner),
+    /// held so the post never borrows the Window bindings a running script
+    /// call may hold.
+    task_runner: Option<webapi::realm_global::WindowTaskQueue>,
     page: Weak<PageState>,
 }
 struct FormTask(Rc<RefCell<Option<Box<dyn FnOnce()>>>>);
@@ -208,9 +212,13 @@ impl interaction::default::core::loader::frame_navigation_lifecycle::FormSubmiss
 {
     fn PostDOMManipulationTask(&self, task: Box<dyn FnOnce()>) -> Rc<dyn interaction::default::core::loader::frame_navigation_lifecycle::CancellableNavigationTask>{
         let task = Rc::new(RefCell::new(Some(task)));
-        if let Some(window) = self.window.upgrade() {
+        if let Some(task_runner) = self
+            .task_runner
+            .as_ref()
+            .filter(|_| self.window.strong_count() > 0)
+        {
             let callback = task.clone();
-            window.borrow_mut().EnqueueDelayedNativeTask(
+            task_runner.EnqueueDelayedNativeTask(
                 std::time::Duration::ZERO,
                 Box::new(move || {
                     let task = callback.borrow_mut().take();
@@ -374,8 +382,13 @@ impl LocalFrameDomain {
         let task_token = scheduling
             .as_ref()
             .map(|scheduling| scheduling.task.clone());
+        let task_runner = window.upgrade().map(|window| {
+            let task_runner = window.borrow().TaskRunner();
+            task_runner
+        });
         let runner = FormTaskRunner {
             window,
+            task_runner,
             page: self.page.Downgrade(),
         };
         let navigate = Box::new(move || {

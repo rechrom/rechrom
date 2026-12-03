@@ -49,18 +49,33 @@ pub struct HostTaskReadiness {
 }
 
 #[derive(Default)]
-pub struct WindowTaskQueue {
+struct WindowTaskQueueState {
     host_tasks: Vec<HostTask>,
     next_host_task: u64,
 }
+
+/// The Window's task runner (Blink `ExecutionContext::GetTaskRunner(TaskType)`
+/// returns a `scoped_refptr<base::SingleThreadTaskRunner>` that posters hold
+/// on their own). A clone is a handle to the same ordered queue, so a poster
+/// never goes through the Window bindings: a native task posted while a
+/// script call holds the Window (FormController::ScheduleRestore reached
+/// from the layout update of `window.scrollTo`) lands in the queue the
+/// Window's task turn selects from. Every borrow of the queue state is
+/// released before a task, readiness callback or dropped payload runs.
+#[derive(Clone, Default)]
+pub struct WindowTaskQueue(Rc<RefCell<WindowTaskQueueState>>);
 
 impl WindowTaskQueue {
     pub fn new() -> Self {
         Self::default()
     }
 
-    pub fn EnqueueTask(&mut self, task: Box<dyn FnOnce()>, ready: Option<Rc<dyn Fn() -> bool>>) {
-        self.host_tasks.push(HostTask {
+    fn Push(&self, task: HostTask) {
+        self.0.borrow_mut().host_tasks.push(task);
+    }
+
+    pub fn EnqueueTask(&self, task: Box<dyn FnOnce()>, ready: Option<Rc<dyn Fn() -> bool>>) {
+        self.Push(HostTask {
             identity: None,
             ready_at: None,
             never_ready: false,
@@ -71,12 +86,13 @@ impl WindowTaskQueue {
 
     /// Cancellable native task on the same Window task source. EventHandler
     /// timers are task-runner timers, so DOMTimer's nesting clamp does not apply.
-    pub fn EnqueueDelayedNativeTask(&mut self, delay: Duration, task: Box<dyn FnOnce()>) -> u64 {
-        let identity = self.next_host_task;
-        self.next_host_task = identity
+    pub fn EnqueueDelayedNativeTask(&self, delay: Duration, task: Box<dyn FnOnce()>) -> u64 {
+        let mut state = self.0.borrow_mut();
+        let identity = state.next_host_task;
+        state.next_host_task = identity
             .checked_add(1)
             .expect("native Window task identity");
-        self.host_tasks.push(HostTask {
+        state.host_tasks.push(HostTask {
             identity: Some(identity),
             ready_at: Some(Instant::now() + delay),
             never_ready: false,
@@ -89,14 +105,14 @@ impl WindowTaskQueue {
     /// AbortSignal::timeout uses the same Window task source with a
     /// cancellable callback payload, released synchronously on cancellation.
     pub fn EnqueueAbortTimeout(
-        &mut self,
+        &self,
         delay: Duration,
         callback: RuntimeTask,
     ) -> Rc<dyn interaction::default::core::dom::abort_signal::CancellableAbortTask> {
         let callback = Rc::new(RefCell::new(Some(callback)));
         let captured = callback.clone();
         let ready_at = Instant::now().checked_add(delay);
-        self.host_tasks.push(HostTask {
+        self.Push(HostTask {
             identity: None,
             ready_at,
             never_ready: ready_at.is_none(),
@@ -113,20 +129,24 @@ impl WindowTaskQueue {
         Rc::new(AbortTimeoutCancellation(callback))
     }
 
-    pub fn CancelNativeTask(&mut self, identity: u64) {
-        self.host_tasks
-            .retain(|task| task.identity != Some(identity));
+    pub fn CancelNativeTask(&self, identity: u64) {
+        let cancelled = {
+            let mut state = self.0.borrow_mut();
+            let index = state
+                .host_tasks
+                .iter()
+                .position(|task| task.identity == Some(identity));
+            index.map(|index| state.host_tasks.remove(index))
+        };
+        // The cancelled payload drops after the queue borrow is released.
+        drop(cancelled);
     }
 
     // cpp: webapi/window_bindings.cc:354-360
     // Same host queue/readiness as EnqueueTask. Explicit runtime reborrowing
     // replaces C++ Page::Impl's retained JavaScriptRuntime pointer.
-    pub fn EnqueueTaskWithRuntime(
-        &mut self,
-        task: RuntimeTask,
-        ready: Option<Rc<dyn Fn() -> bool>>,
-    ) {
-        self.host_tasks.push(HostTask {
+    pub fn EnqueueTaskWithRuntime(&self, task: RuntimeTask, ready: Option<Rc<dyn Fn() -> bool>>) {
+        self.Push(HostTask {
             identity: None,
             ready_at: None,
             never_ready: false,
@@ -137,8 +157,8 @@ impl WindowTaskQueue {
 
     /// Prepare/poll runtime-owned resources before a task becomes runnable.
     /// Called without a Window borrow. Readiness must not execute page script.
-    pub fn EnqueueTaskWithRuntimeReadiness(&mut self, task: RuntimeTask, ready: RuntimeTaskReady) {
-        self.host_tasks.push(HostTask {
+    pub fn EnqueueTaskWithRuntimeReadiness(&self, task: RuntimeTask, ready: RuntimeTaskReady) {
+        self.Push(HostTask {
             identity: None,
             ready_at: None,
             never_ready: false,
@@ -151,14 +171,23 @@ impl WindowTaskQueue {
     /// delay, now when ready, or polled again in one millisecond.
     pub fn NextDeadline(&self, now: Instant) -> Option<Instant> {
         let mut wake: Option<Instant> = None;
-        for task in &self.host_tasks {
-            if task.never_ready {
+        let mut index = 0;
+        // A plain readiness callback runs without the queue borrow, so it
+        // may post to this queue.
+        while let Some(HostTaskReadiness {
+            ready,
+            ready_at,
+            never_ready,
+        }) = self.ReadinessAt(index)
+        {
+            index += 1;
+            if never_ready {
                 continue;
             }
-            let due = if let Some(due) = task.ready_at.filter(|due| *due > now) {
+            let due = if let Some(due) = ready_at.filter(|due| *due > now) {
                 due
             } else {
-                let ready = match &task.ready {
+                let ready = match &ready {
                     None => true,
                     Some(HostTaskReady::Plain(ready)) => ready(),
                     Some(HostTaskReady::WithRuntime(_)) => false,
@@ -177,7 +206,7 @@ impl WindowTaskQueue {
     /// Readiness inputs of the task at `index`, read without running any
     /// readiness callback (they may reenter the Window).
     pub fn ReadinessAt(&self, index: usize) -> Option<HostTaskReadiness> {
-        self.host_tasks.get(index).map(|t| HostTaskReadiness {
+        self.0.borrow().host_tasks.get(index).map(|t| HostTaskReadiness {
             ready: t.ready.clone(),
             ready_at: t.ready_at,
             never_ready: t.never_ready,
@@ -185,15 +214,18 @@ impl WindowTaskQueue {
     }
 
     /// Remove the selected task and return its callback.
-    pub fn TakeAt(&mut self, index: usize) -> HostTaskCallback {
-        self.host_tasks.remove(index).run.take().unwrap()
+    pub fn TakeAt(&self, index: usize) -> HostTaskCallback {
+        let task = self.0.borrow_mut().host_tasks.remove(index);
+        task.run.unwrap()
     }
 
     pub fn IsEmpty(&self) -> bool {
-        self.host_tasks.is_empty()
+        self.0.borrow().host_tasks.is_empty()
     }
 
-    pub fn Clear(&mut self) {
-        self.host_tasks.clear();
+    pub fn Clear(&self) {
+        let cleared = std::mem::take(&mut self.0.borrow_mut().host_tasks);
+        // The stopped tasks drop after the queue borrow is released.
+        drop(cleared);
     }
 }

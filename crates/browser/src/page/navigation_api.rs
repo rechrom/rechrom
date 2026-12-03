@@ -126,6 +126,10 @@ pub(super) struct NavigationWindowEnvironment {
     document: RefCell<Weak<DocumentEngine>>,
     bindings: RefCell<Weak<RefCell<DOMJavaScriptBindings>>>,
     window: Weak<RefCell<WindowJavaScriptBindings>>,
+    /// The Window's task runner (ExecutionContext::GetTaskRunner), held
+    /// directly so a post from inside a script call that holds the Window
+    /// bindings never borrows them.
+    task_runner: webapi::realm_global::WindowTaskQueue,
     interaction: RefCell<Weak<crate::interaction_services::PageInteraction>>,
     performance: RefCell<Weak<WindowPerformance>>,
     loader: RefCell<Option<Rc<document_loader::DocumentLoaderNavigationState>>>,
@@ -156,11 +160,11 @@ impl NavigationWindowEnvironment {
         if !self.Live() {
             return false;
         }
-        let Some(window) = self.window.upgrade() else {
+        if self.window.strong_count() == 0 {
             return false;
-        };
+        }
         let environment = self.Retain();
-        window.borrow_mut().EnqueueTaskWithRuntime(Box::new(move |runtime, realm| {
+        self.task_runner.EnqueueTaskWithRuntime(Box::new(move |runtime, realm| {
             let _ = runtime.WithHostRuntime(realm, &mut |host| {
                 let Some(bindings) = environment.bindings.borrow().upgrade() else { return; };
                 DOMJavaScriptBindings::RunNavigationInvocation(&bindings, host, &mut |invocation| {
@@ -214,6 +218,7 @@ impl NavigationWindowEnvironment {
             document: RefCell::new(Rc::downgrade(document)),
             bindings: RefCell::new(Rc::downgrade(web_api.DOMBindings())),
             window: Rc::downgrade(web_api.WindowBindings()),
+            task_runner: web_api.WindowBindings().borrow().TaskRunner(),
             interaction: RefCell::new(Rc::downgrade(interaction)),
             performance: RefCell::new(performance.as_ref().map_or_else(Weak::new, Rc::downgrade)),
             loader: RefCell::new(None),
@@ -241,13 +246,14 @@ impl NavigationWindowEnvironment {
                 *domain.root_navigation.borrow_mut() = Rc::downgrade(&owner);
             }
         }
-        let task_window = Rc::downgrade(web_api.WindowBindings());
+        // form_controller.cc:537-542: FormController::ScheduleRestore posts to
+        // document_->GetTaskRunner(TaskType::kInternalLoading). The runner
+        // holds the Window's task queue itself: the post can run inside a
+        // script call that holds the Window bindings (window.scrollTo's
+        // layout update drains DocumentFinishedParsing).
+        let task_runner = owner.task_runner.clone();
         interaction.SetFormStateTaskRunner(Rc::new(move |task| {
-            if let Some(window) = task_window.upgrade() {
-                window
-                    .borrow_mut()
-                    .EnqueueDelayedNativeTask(Duration::ZERO, task);
-            }
+            task_runner.EnqueueDelayedNativeTask(Duration::ZERO, task);
         }));
         let api = NavigationApi::new(owner.clone());
         assert!(owner.navigation.set(Rc::downgrade(&api)).is_ok());
@@ -337,13 +343,11 @@ impl NavigationWindowEnvironment {
                 interaction.Engine().SetAnchorNavigationHost(Some(host));
             }
         }
-        let window = self.window.clone();
+        // form_controller.cc:537-542 (see Install): the runner holds the
+        // Window's task queue, never the Window bindings.
+        let task_runner = self.task_runner.clone();
         interaction.SetFormStateTaskRunner(Rc::new(move |task| {
-            if let Some(window) = window.upgrade() {
-                window
-                    .borrow_mut()
-                    .EnqueueDelayedNativeTask(Duration::ZERO, task);
-            }
+            task_runner.EnqueueDelayedNativeTask(Duration::ZERO, task);
         }));
         document
             .borrow()
@@ -807,9 +811,9 @@ impl NavigationWindowEnvironment {
         new_url: String,
         involvement: UserNavigationInvolvement,
     ) {
-        let Some(window) = self.window.upgrade() else {
+        if self.window.strong_count() == 0 {
             return;
-        };
+        }
         let event = interaction::dispatch::core::events::hash_change_event::HashChangeEvent::Create(
             old_url,
             new_url,
@@ -819,7 +823,9 @@ impl NavigationWindowEnvironment {
         let user_initiated = event.IsUserInitiated();
         let event = EventRef::new(event);
         let environment = self.Retain();
-        window.borrow_mut().EnqueueTaskWithRuntime(
+        // Posted through the held Window task runner: `location.hash = ...`
+        // reaches here inside a script call that holds the Window bindings.
+        self.task_runner.EnqueueTaskWithRuntime(
             Box::new(move |runtime, realm| {
                 let _ = runtime.WithHostRuntime(realm, &mut |runtime| {
                     if !environment.Live() {
@@ -1125,11 +1131,11 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
         id
     }
     fn NavigateToNavigationApiKey(&self, request: NavigationTraverseRequest) {
-        let Some(window) = self.window.upgrade() else {
+        if self.window.strong_count() == 0 {
             return;
-        };
+        }
         let environment = self.Retain();
-        window.borrow_mut().EnqueueTaskWithRuntime(Box::new(move |runtime, realm| {
+        self.task_runner.EnqueueTaskWithRuntime(Box::new(move |runtime, realm| {
             let _ = runtime.WithHostRuntime(realm, &mut |host_runtime| {
             let Some(bindings) = environment.bindings.borrow().upgrade() else { return; };
             DOMJavaScriptBindings::RunNavigationInvocation(&bindings, host_runtime, &mut |invocation| {
@@ -1482,14 +1488,12 @@ fn EqualIgnoringFragment(url: &str, current: &str) -> bool {
     url == current
 }
 struct NavigationLoadTask {
-    window: Weak<RefCell<WindowJavaScriptBindings>>,
+    task_runner: webapi::realm_global::WindowTaskQueue,
     identity: u64,
 }
 impl NavigateEventTask for NavigationLoadTask {
     fn Cancel(&self) {
-        if let Some(window) = self.window.upgrade() {
-            window.borrow_mut().CancelNativeTask(self.identity);
-        }
+        self.task_runner.CancelNativeTask(self.identity);
     }
 }
 impl NavigateEventEnvironment for NavigationWindowEnvironment {
@@ -1585,8 +1589,9 @@ impl NavigateEventEnvironment for NavigationWindowEnvironment {
         event: Weak<NavigateEventOwner>,
         delay: Duration,
     ) -> Rc<dyn NavigateEventTask> {
-        let window = self.window.upgrade().expect("live navigation task queue");
-        let identity = window.borrow_mut().EnqueueDelayedNativeTask(
+        // NavigateEvent's delayed load-start timer is a task-runner timer on
+        // the Window; posted through the held runner, never the bindings.
+        let identity = self.task_runner.EnqueueDelayedNativeTask(
             delay,
             Box::new(move || {
                 if let Some(event) = event.upgrade() {
@@ -1595,7 +1600,7 @@ impl NavigateEventEnvironment for NavigationWindowEnvironment {
             }),
         );
         Rc::new(NavigationLoadTask {
-            window: self.window.clone(),
+            task_runner: self.task_runner.clone(),
             identity,
         })
     }
