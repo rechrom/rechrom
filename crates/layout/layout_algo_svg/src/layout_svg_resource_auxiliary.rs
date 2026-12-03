@@ -35,11 +35,25 @@ impl LayoutSVGResourceAuxiliary {
     }
 
     fn MarkerData(&self) -> layout_base::internal::layout_input::SvgMarkerData {
-        let element = foundation::DynamicTo::<Element>(self.GetNode());
-        unsafe { element.as_ref() }
-            .and_then(|element| element.InputElementData().as_ref())
-            .and_then(|data| data.svg_marker.clone())
-            .expect("native SVGMarkerElement owns its animated marker data")
+        // SVGMarkerElement's animated refX/refY/markerWidth/markerHeight,
+        // markerUnits and orient, read from GetNode().
+        use layout_base::internal::layout_input::{
+            SVGMarkerOrientValue, SvgMarkerData, SvgMarkerOrient,
+        };
+        let node = self
+            .GetDOMNode()
+            .filter(|node| node.IsSVGElement() && node.LocalName() == "marker")
+            .expect("native SVGMarkerElement owns its animated marker data");
+        SvgMarkerData {
+            lengths: node.SVGMarkerLengthValues(),
+            container_sizes: node.SVGLengthContainerSizes(),
+            stroke_width_units: node.FastGetAttribute("markerUnits") != Some("userSpaceOnUse"),
+            orient: match node.SVGMarkerOrient() {
+                SVGMarkerOrientValue::Auto => SvgMarkerOrient::Auto,
+                SVGMarkerOrientValue::AutoStartReverse => SvgMarkerOrient::AutoStartReverse,
+                SVGMarkerOrientValue::Angle(angle) => SvgMarkerOrient::Angle(angle),
+            },
+        }
     }
     pub fn Viewport(&self) -> foundation::gfx::RectF {
         foundation::gfx::RectF::new(Default::default(), self.viewport)

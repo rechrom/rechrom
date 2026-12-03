@@ -44,12 +44,29 @@ impl LayoutSVGViewportContainer {
         svg_viewport::Geometry(self, self.viewport, self.content_transform, true)
     }
     pub fn UpdateSVGLayout(&mut self, info: &SVGLayoutInfo) -> SVGLayoutResult {
-        let element = unsafe { &*self.GetNode().cast::<Element>() };
-        let input = element
-            .InputElementData()
-            .as_ref()
-            .and_then(|e| e.svg_viewport)
+        // To<SVGSVGElement>(GetNode())'s x/y/width/height SVGLengths, with
+        // SVGViewportContainerElement's initial values (0, 0, 100%, 100%).
+        let node = self
+            .GetDOMNode()
+            .filter(|node| node.IsSVGElement() && node.LocalName() == "svg")
             .expect("nested SVG viewport requires geometry input");
+        let length = |name: &str, initial: SvgViewportLength| {
+            use layout_base::internal::layout_input::SVGViewportLengthValue;
+            node.SVGViewportLength(name).map_or(initial, |value| match value {
+                SVGViewportLengthValue::kUserUnits(value) => SvgViewportLength::kUserUnits(value),
+                SVGViewportLengthValue::kPercentage(value) => {
+                    SvgViewportLength::kPercentage(value)
+                }
+                SVGViewportLengthValue::kUnsupported => SvgViewportLength::kUnsupported,
+            })
+        };
+        let initial = layout_base::internal::layout_input::SvgViewportData::default();
+        let input = layout_base::internal::layout_input::SvgViewportData {
+            x: length("x", initial.x),
+            y: length("y", initial.y),
+            width: length("width", initial.width),
+            height: length("height", initial.height),
+        };
         let parent_size = svg_viewport::ResolveViewport(self);
         let resolve = |value: SvgViewportLength, dimension: f32| {
             let resolved = match value {

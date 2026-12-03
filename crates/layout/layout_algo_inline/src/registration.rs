@@ -112,7 +112,7 @@ fn UpdateAnonymousTextCombineStyle(child: &mut LayoutObject, builder: &mut Compu
         debug_assert!(
             unsafe { &*first_child }.IsBR()
                 || unsafe { &*To::<LayoutText>(first_child) }.IsWordBreak()
-                || unsafe { &*first_child }.GetNode().is_null()
+                || unsafe { &*first_child }.DOMNodeHandle().is_none()
         );
         return;
     }

@@ -5,11 +5,10 @@
 use crate::layout_svg_root::LayoutSVGRoot;
 use crate::layout_svg_viewport_container::LayoutSVGViewportContainer;
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
-use foundation::{gfx, DynamicTo, EOverflow, ETransformBox, UnsupportedLayout};
+use foundation::{gfx, EOverflow, ETransformBox, UnsupportedLayout};
 use layout_base::fragment_tree::{FragmentPaintRect, SvgViewportGeometry};
 use layout_base::internal::layout_box::LayoutBox;
 use layout_base::internal::layout_input::{Offset, Size, SvgViewBoxData, TransformMatrix};
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::LayoutObject;
 use layout_style::style::style_transform::{
     ApplyIndependentTransformProperties, ApplyMotionPath, ApplyTransformOperations,
@@ -21,10 +20,8 @@ pub(crate) fn Unsupported(reason: &'static str) -> ! {
 }
 
 pub(crate) fn ViewBox(object: &LayoutObject) -> Option<SvgViewBoxData> {
-    let element = DynamicTo::<Element>(object.GetNode());
-    unsafe { element.as_ref() }
-        .and_then(|e| e.InputElementData().as_ref())
-        .and_then(|e| e.svg_view_box)
+    // SVGSVGElement::CurrentViewBox / SVGMarkerElement viewBox of GetNode().
+    object.GetDOMNode().and_then(|node| node.SVGViewBox())
 }
 
 // core/svg/svg_length_functions.cc:44-70. A nested viewport's own lengths

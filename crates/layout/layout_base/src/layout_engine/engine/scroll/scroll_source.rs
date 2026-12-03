@@ -442,7 +442,7 @@ impl NativeScrollSource<'_> {
             let host = object
                 .GetDOMNode()
                 .expect("native text field retains its source TextControlElement");
-            if let Some(editor) = host.InnerEditorElement() {
+            if let Some(editor) = host.TextControlInnerEditorElement() {
                 // Node::GetLayoutBox (node.h).
                 return unsafe {
                     foundation::DynamicTo::<LayoutBox>(

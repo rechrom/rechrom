@@ -146,8 +146,7 @@ fn layout_box_by_id<'a>(page: &'a Page, id: &str) -> &'a LayoutBox {
     let mut object = root as *const LayoutObject;
     while !object.is_null() {
         let current = unsafe { &*object };
-        let node = current.GetNode();
-        if !node.is_null() && unsafe { &*node }.InputId() == wanted {
+        if current.DOMNodeHandle().is_some_and(|node| node.Id() == wanted) {
             assert!(current.IsBox());
             return unsafe { &*object.cast::<LayoutBox>() };
         }
@@ -173,8 +172,7 @@ fn image_box_ptr(page: &Page) -> *mut LayoutReplaced {
     let mut object = root as *const LayoutObject;
     while !object.is_null() {
         let current = unsafe { &*object };
-        let node = current.GetNode();
-        if !node.is_null() && unsafe { &*node }.InputId() == wanted {
+        if current.DOMNodeHandle().is_some_and(|node| node.Id() == wanted) {
             assert!(current.IsLayoutImage());
             let replaced = DynamicTo::<LayoutReplaced>(object.cast_mut());
             assert!(!replaced.is_null());
@@ -190,9 +188,7 @@ fn image_box(page: &Page) -> &LayoutReplaced {
 }
 
 fn image_background_is_recorded(page: &Page) -> bool {
-    let node = image_box(page).GetNode();
-    assert!(!node.is_null());
-    let node_id = unsafe { &*node }.InputId();
+    let node_id = image_box(page).DOMNodeHandle().expect("box has a DOM node").Id();
     page.CurrentPaintArtifact()
         .unwrap()
         .items
@@ -306,9 +302,7 @@ fn rounded_box_background_is_skipped_when_opaque_child_obscures_it() {
         let target = layout_box_by_id(&page, "target");
         assert!(target.ComputeBackgroundIsKnownToBeObscured());
 
-        let node = target.GetNode();
-        assert!(!node.is_null());
-        let node_id = unsafe { &*node }.InputId();
+        let node_id = target.DOMNodeHandle().expect("box has a DOM node").Id();
         assert!(!page
             .CurrentPaintArtifact()
             .unwrap()

@@ -2,7 +2,7 @@
 
 use std::ops::{Deref, DerefMut};
 
-use foundation::{DynamicTo, PhysicalSize};
+use foundation::PhysicalSize;
 use layout_base::block_break_token::BlockBreakToken;
 use layout_base::box_fragment_builder::BoxFragmentBuilder;
 use layout_base::internal::algorithm_entry::LayoutAlgorithmImplementation;
@@ -11,7 +11,6 @@ use layout_base::internal::constraint_space_builder::ConstraintSpaceBuilder;
 use layout_base::internal::layout_algorithm::{LayoutAlgorithm, LayoutAlgorithmParams};
 use layout_base::internal::layout_input::MediaChildKind;
 use layout_base::internal::layout_input_node::MinMaxSizesFloatInput;
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_replaced::LayoutMedia;
 use layout_base::internal::length_utils::ShrinkLogicalSize;
 use layout_base::internal::min_max_sizes::MinMaxSizesResult;
@@ -78,12 +77,12 @@ impl ReplacedLayoutAlgorithm {
         let mut child = self.Node().FirstChild();
         while child.is_non_null() {
             let mut width = rect.size.width;
-            let element = DynamicTo::<Element>(child.GetDOMNode());
-            assert!(!element.is_null(), "native media child is an element");
-            if unsafe { &*element }
-                .InputElementData()
-                .as_ref()
-                .and_then(|data| data.media_child_kind)
+            // IsA<MediaControlsElement>(child.GetDOMNode()).
+            let element = unsafe { &*child.GetLayoutBox() }
+                .GetDOMNode()
+                .filter(|node| node.IsElementNode());
+            assert!(element.is_some(), "native media child is an element");
+            if element.and_then(|element| element.MediaChildKind())
                 == Some(MediaChildKind::Controls)
             {
                 width = media.ComputePanelWidth(&rect);

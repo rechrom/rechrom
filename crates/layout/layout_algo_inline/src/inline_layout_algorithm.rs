@@ -8,7 +8,7 @@ use font_engine::text::implementation::character::Character;
 use font_engine::{FontBaseline, FontHeight, ShapeResult};
 use foundation::style_constants::{EBlockEllipsis, EFloat, ETextAlign, TextWrapStyle};
 use foundation::{
-    kIndefiniteSize, ClearCollectionScope, DynamicTo, IsFlippedLinesWritingMode, IsLtr, LayoutUnit,
+    kIndefiniteSize, ClearCollectionScope, IsFlippedLinesWritingMode, IsLtr, LayoutUnit,
     MarginStrut, Member, RuntimeEnabledFeatures, String, TextDirection, To, WritingDirectionMode,
 };
 use crate::inline_break_token::InlineBreakToken;
@@ -24,7 +24,6 @@ use layout_base::internal::constraint_space::{AdjoiningObjectTypeValue, Constrai
 use layout_base::internal::exclusions::exclusion_space::ExclusionSpace;
 use layout_base::internal::exclusions::layout_opportunity::LayoutOpportunity;
 use layout_base::internal::exclusions::line_layout_opportunity::LineLayoutOpportunity;
-use layout_base::internal::form_control_types::FormControlType;
 use layout_base::internal::inline_item::{CollapseType, InlineItem, InlineItemType, InlineItems};
 use layout_base::internal::inline_item_result::InlineItemResult;
 use layout_base::internal::inline_item_text_index::InlineItemTextIndex;
@@ -32,7 +31,6 @@ use layout_base::internal::inline_node::InlineNode;
 use layout_base::internal::layout_algorithm::LayoutAlgorithm;
 use layout_base::internal::layout_box::LayoutBox;
 use layout_base::internal::layout_input_node::MinMaxSizesFloatInput;
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::LayoutObject;
 use layout_base::internal::layout_pass_scope::LayoutPassScope;
 use layout_base::internal::length_utils::{
@@ -645,17 +643,13 @@ impl InlineLayoutAlgorithm {
                 line_info,
                 line_clamp_state == LineClampState::kLineClampEllipsis,
             );
-            let node = unsafe { &*self.base_.node_.GetLayoutBlockFlow() }.GetNode();
-            let element = DynamicTo::<Element>(node);
-            let element_data = if element.is_null() {
-                None
-            } else {
-                unsafe { &*element }.InputElementData().as_ref()
-            };
-            if element_data.is_some_and(|data| {
-                data.form_control_type == Some(FormControlType::kInputFile)
-                    && data.selected_file_count <= 1
-            }) {
+            // HTMLInputElement::ShouldApplyMiddleEllipsis: a file input
+            // GetNode() with at most one selected file.
+            let middle_ellipsis = unsafe { &*self.base_.node_.GetLayoutBlockFlow() }
+                .GetDOMNode()
+                .and_then(|node| node.files())
+                .is_some_and(|files| files.length() <= 1);
+            if middle_ellipsis {
                 inline_size = truncator.TruncateLineInTheMiddle(inline_size, line_box, unsafe {
                     &mut *self.box_states_
                 });

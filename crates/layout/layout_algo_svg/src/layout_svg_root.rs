@@ -129,22 +129,23 @@ impl LayoutSVGRoot {
 
     // cpp: layoutng_svg/svg_layout_objects.cc:79-103
     pub fn GetNaturalDimensions(&self) -> PhysicalNaturalSizingInfo {
-        let element = DynamicTo::<Element>(self.GetNode());
-        assert!(!element.is_null());
+        // To<SVGSVGElement>(GetNode()) intrinsic width/height and viewBox.
+        let node = self.GetDOMNode();
+        debug_assert!(node.is_some_and(|node| node.IsElementNode()));
         let mut result = PhysicalNaturalSizingInfo::None();
-        let Some(data) = unsafe { &*element }.InputElementData().as_ref() else {
+        let Some(data) = node.and_then(|node| node.SVGNaturalSizing()) else {
             return result;
         };
         let zoom = self.StyleRef().EffectiveZoom() as f64;
-        if let Some(width) = data.natural_width {
+        if let Some(width) = data.width {
             result.size.width = LayoutUnit::from_f64(width * zoom);
             result.has_width = true;
         }
-        if let Some(height) = data.natural_height {
+        if let Some(height) = data.height {
             result.size.height = LayoutUnit::from_f64(height * zoom);
             result.has_height = true;
         }
-        if let Some(ratio) = data.natural_aspect_ratio.filter(|ratio| *ratio > 0.0) {
+        if let Some(ratio) = data.aspect_ratio.filter(|ratio| *ratio > 0.0) {
             result.aspect_ratio = PhysicalSize::new(
                 LayoutUnit::from_f64(ratio * 1000.0),
                 LayoutUnit::from_signed(1000),
@@ -198,9 +199,11 @@ impl LayoutSVGRoot {
                 content_rect.size.height.ToFloat(),
             ),
         );
-        let translate = unsafe { DynamicTo::<Element>(self.GetNode()).as_ref() }
-            .and_then(|element| element.InputElementData().as_ref())
-            .map_or([0.; 2], |element| element.svg_current_translate);
+        // To<SVGSVGElement>(GetNode())->CurrentTranslate().
+        let translate = self
+            .GetDOMNode()
+            .filter(|node| node.IsSVGElement() && node.LocalName() == "svg")
+            .map_or([0.; 2], |node| node.SVGCurrentTranslate());
         // LayoutSVGRoot::BuildLocalToBorderBoxTransform, cc:434-454.
         self.content_transform =
             foundation::blink_geometry::transforms::affine_transform::AffineTransform::new(

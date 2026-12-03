@@ -142,6 +142,7 @@ impl PageState {
             }
             document.Node(anchor).Id()
         };
+        let _document_lease = crate::page::LeaseLayoutDocument(&owner);
         let rect = if frame == domain.root {
             self.layout_engine
                 .borrow()

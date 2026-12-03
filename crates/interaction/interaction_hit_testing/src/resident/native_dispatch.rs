@@ -116,25 +116,50 @@ impl<'a> ResidentNativeHitTestSource<'a> {
             source.Kind(),
             Kind::TextControlSingleLine | Kind::TextControlMultiLine
         ) {
-            let (control, editor, container) = source.TextControlNodes();
-            let resolve = |node| {
+            // LayoutTextControl::InnerEditorElement and
+            // LayoutTextControlSingleLine::ContainerElement
+            // (layout_text_control_single_line.cc:39-75,
+            // layout_text_control_multi_line.cc:44-47): the control's actual
+            // UA shadow nodes, read from the DOM owner of its GetNode().
+            let object = SourceObject(source);
+            let control = services
+                .ResolveLayoutObject(object)
+                .ok_or(NativeHitTestRequiredPort::TextControl)?;
+            let single_line = source.Kind() == Kind::TextControlSingleLine;
+            let (editor, container) = services
+                .nodes
+                .Context()
+                .Read(control.node, |document, index| {
+                    (
+                        document
+                            .TextControlInnerEditorElement(index)
+                            .map(|editor| document.NodeHandle(editor)),
+                        single_line
+                            .then(|| document.TextControlContainerElement(index))
+                            .flatten()
+                            .map(|container| document.NodeHandle(container)),
+                    )
+                })
+                .ok_or(NativeHitTestRequiredPort::TextControl)?;
+            let resolve = |node: dom::Node| {
                 services
-                    .ResolveNativeNode(node)
+                    .ResolveDOMNode(node)
                     .ok_or(NativeHitTestRequiredPort::TextControl)
             };
             Some(ResidentTextControlNodes {
-                control: resolve(control)?,
-                editor: resolve(editor)?,
+                control,
+                editor: resolve(editor.ok_or(NativeHitTestRequiredPort::TextControl)?)?,
                 container: container.map(resolve).transpose()?,
             })
         } else {
             None
         };
+        // Source layout_embedded_content.cc:222,236: the original GetNode
+        // owner, independently of NodeForHitTest's result retargeting.
         let embedded_owner = if source.Kind() == Kind::EmbeddedContent {
             Some(
-                source
-                    .EmbeddedContentOwnerNode()
-                    .and_then(|node| services.ResolveNativeNode(node))
+                services
+                    .ResolveLayoutObject(SourceObject(source))
                     .ok_or(NativeHitTestRequiredPort::EmbeddedContent)?,
             )
         } else {
@@ -351,10 +376,9 @@ impl ResidentNativeHitTestSource<'_> {
     pub fn NewRegion(&self) -> crate::core::layout::hit_test_result::HitTestRegion {
         self.services.NewInlineHitTestRegion()
     }
+    /// LayoutObject::GetNode(), the real node_.
     pub fn GetNode(&self) -> Option<HitTestNode> {
-        self.source
-            .NodeId()
-            .and_then(|id| self.services.ResolveNode(id))
+        self.services.ResolveLayoutObject(SourceObject(self.source))
     }
 }
 
@@ -396,9 +420,10 @@ pub fn HitTestCulledInline(
 impl ResidentNativeHitTestSource<'_> {
     pub fn ChildFrameView(&self) -> Result<ChildFrameView<'_>, NativeHitTestRequiredPort> {
         self.services.EmbeddedChildFrameView(
-            self.source
-                .EmbeddedContentOwnerNode()
-                .expect("embedded content retains its original node owner"),
+            self.embedded_owner
+                .as_ref()
+                .expect("embedded content retains its original node owner")
+                .node,
         )
     }
     pub fn PointOverResizer(
@@ -456,10 +481,27 @@ impl ResidentNativeHitTestSource<'_> {
             .container
             .clone()
     }
+    /// Node::IsDescendantOf(InnerEditorElement()) (node.cc): walk the hit
+    /// node's parentNode chain in the live DOM.
     pub fn IsDescendantOfInnerEditor(&self, node: &HitTestNode) -> bool {
-        node.layout_object.as_ref()
-            .and_then(|owner| unsafe { owner.Get().as_ref() })
-            .is_some_and(|node| self.source.HitNodeIsDescendantOfInnerEditor(node))
+        let editor = self
+            .text_control
+            .as_ref()
+            .expect("text control source")
+            .editor
+            .node;
+        node.document
+            .Read(node.node, |document, index| {
+                let mut parent = document.LiveNodeAt(index).parentNode();
+                while let Some(current) = parent {
+                    if current.Handle() == editor {
+                        return true;
+                    }
+                    parent = current.parentNode();
+                }
+                false
+            })
+            .unwrap_or(false)
     }
     pub fn InnerEditorOffset(&self) -> Option<PhysicalOffset> {
         self.source.InnerEditorOffset()
@@ -523,10 +565,9 @@ impl ResidentNativeHitTestSource<'_> {
         self.services
             .ContouredBorder(self.PaintCursor(), rect, inner, false)
     }
+    /// LayoutObject::NodeForHitTest() over the real node_.
     pub fn NodeForHitTest(&self) -> Option<HitTestNode> {
-        self.source
-            .NodeForHitTestId()
-            .and_then(|id| self.services.ResolveNode(id))
+        self.services.ResolveNodeForHitTest(SourceObject(self.source))
     }
     // Source layout_replaced.cc:214-237: walk the live LayoutObject siblings,
     // skip self-painting children and add only a LayoutBox's physical location.
@@ -581,6 +622,13 @@ pub fn DispatchNativeNodeAtPoint(
 ) -> NativeHitTestResult {
     let source = ResidentNativeHitTestSource::new(root, cursor, services)?;
     native_hit_test::NodeAtPoint(&source, result, location, offset, phase)
+}
+
+/// The LayoutObject a source cursor stands for: NativeHitTestCursor wraps
+/// exactly one `&LayoutObject` and its Identity() is that object's address
+/// (layout_output/hit_test.rs ForObject / Identity).
+fn SourceObject<'a>(source: NativeHitTestCursor<'a>) -> &'a LayoutObject {
+    unsafe { &*(source.Identity() as *const LayoutObject) }
 }
 
 fn SourceCursor(

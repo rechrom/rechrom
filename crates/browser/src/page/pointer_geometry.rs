@@ -109,13 +109,17 @@ impl PagePointerGeometryProvider {
                     .collect::<Vec<_>>();
                 let child_outputs =
                     super::local_frame::LocalFrameDomain::ChildLayoutResults(&child_layouts);
+                let child_documents =
+                    super::local_frame::LocalFrameDomain::ChildDocuments(&children);
                 let views = super::local_frame::LocalFrameDomain::PaintInputs(
                     &output,
                     &layout,
                     &children,
                     &child_layouts,
                     &child_outputs,
+                    &child_documents,
                 );
+                let dom = state.document.borrow();
                 state.SyncVisualViewportPaintState();
                 // The PrePaint below consumes the dirty bits Paint marks for
                 // the new blocking wheel targets; nothing is scheduled.
@@ -146,6 +150,7 @@ impl PagePointerGeometryProvider {
                 state.paint_engine.borrow_mut().Update(
                     paint::PaintUpdateInput {
                         layout: &output,
+                        dom: dom.GetDocument(),
                         frames: Some(views.as_slice()),
                         editing: Default::default(),
                         lifecycle: Some(&lifecycle),
@@ -171,6 +176,9 @@ impl PagePointerGeometryProvider {
     ) -> Result<T, PointerGeometryError> {
         let state = self.0.upgrade().ok_or(PointerGeometryError::Detached)?;
         let document = state.document.Handle();
+        // LayoutView::HitTest reads each LayoutObject's node on the
+        // document's sequence (LayoutObject::GetNode).
+        let _document_lease = super::LeaseLayoutDocument(&state.document);
         let layout = state.layout_engine.borrow();
         let output = layout.Query().Output().ok_or(PointerGeometryError::NoLayout)?;
         let retained = layout

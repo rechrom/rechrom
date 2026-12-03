@@ -2,7 +2,7 @@
 
 use std::ops::{Deref, DerefMut};
 
-use foundation::{DynamicTo, Traceable, Visitor};
+use foundation::{Traceable, Visitor};
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;
 use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
@@ -64,20 +64,14 @@ impl LayoutOutsideListMarker {
         let next_sibling = self.NextSibling();
         if !next_sibling.is_null() {
             let next = unsafe { &*next_sibling };
+            // IsA<HTMLUListElement, HTMLOListElement>(*next->GetNode()).
             if !next.IsInline()
                 && !next.IsFloatingOrOutOfFlowPositioned()
-                && !next.GetNode().is_null()
+                && next
+                    .GetDOMNode()
+                    .is_some_and(|node| node.IsHTMLElement("ul") || node.IsHTMLElement("ol"))
             {
-                let element = DynamicTo::<Element>(next.GetNode());
-                if !element.is_null() {
-                    if unsafe { &*element }
-                        .InputElementData()
-                        .as_ref()
-                        .is_some_and(|data| data.html_ordered_or_unordered_list)
-                    {
-                        return true;
-                    }
-                }
+                return true;
             }
         }
         false

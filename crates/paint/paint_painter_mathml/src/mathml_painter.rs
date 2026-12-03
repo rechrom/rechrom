@@ -17,7 +17,6 @@ use layout::result::{
     MathMLAxisHeight, MathMLFractionLineThickness, MathMLOperatorGlyphRuns, MathMLPaintInfo,
     MathMLRadicalVerticalGapAndRuleThickness, PhysicalBoxFragment,
 };
-use layout::values::NodeKind;
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style_paint::paint_style_export::ColorValue;
 use layout_style_paint::visited_dependent_color::{ColorLonghand, VisitedDependentColor};
@@ -329,13 +328,15 @@ impl<'n, 'f, 'c, 'o> MathMLPainter<'n, 'f, 'c, 'o> {
 
         // Paint the vertical symbol (.cc:118-143).
         // To<MathMLRadicalElement>(box_fragment_.GetNode())->HasIndex(): an
-        // <mroot> has an index, an <msqrt> has none.
+        // <mroot> has an index, an <msqrt> has none
+        // (MathMLRadicalElement::HasIndex, mathml_radical_element.cc:16-18:
+        // HasTagName(mathml_names::kMrootTag)), read on the real node.
         let has_index = self
             .node
             .SourceCursor()
             .and_then(|cursor| cursor.ViewLayoutObject())
-            .and_then(|object| unsafe { object.GetNode().as_ref() })
-            .is_some_and(|node| node.InputKind() == NodeKind::kMathRoot);
+            .and_then(|object| object.GetDOMNode())
+            .is_some_and(|node| node.IsMathMLElement() && node.LocalName() == "mroot");
         let (vertical_gap, rule_thickness) =
             MathMLRadicalVerticalGapAndRuleThickness(style, has_index);
         let radical_base_ascent =

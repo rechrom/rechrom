@@ -4,7 +4,7 @@ use std::ops::{Deref, DerefMut};
 
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 use foundation::native_path::{NativePath, ShapeFillGeometry, ShapeStrokeGeometry, StrokeData};
-use foundation::{gfx, DynamicTo, Traceable, Visitor};
+use foundation::{gfx, Traceable, Visitor};
 use layout_base::internal::block_node::BlockNode;
 use layout_base::internal::constraint_space_builder::ConstraintSpaceBuilder;
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;
@@ -262,10 +262,8 @@ impl LayoutSVGShape {
         if self.StyleRef().StrokeDashArray().is_null() {
             return 1.;
         }
-        let element = foundation::DynamicTo::<Element>(self.GetNode());
-        let author = unsafe { element.as_ref() }
-            .and_then(|e| e.InputElementData().as_ref())
-            .and_then(|e| e.svg_path_length);
+        // To<SVGGeometryElement>(GetNode())->pathLength() as authored.
+        let author = self.GetDOMNode().and_then(|node| node.SVGPathLength());
         let Some(author) = author else {
             return 1.;
         };
@@ -344,10 +342,10 @@ impl LayoutSVGShape {
         {
             return;
         }
-        let element = DynamicTo::<Element>(self.GetNode());
-        let path_element = unsafe { element.as_ref() }
-            .and_then(|element| element.InputElementData().as_ref())
-            .is_some_and(|data| data.svg_path_element);
+        // IsA<SVGPathElement>(GetNode()).
+        let path_element = self
+            .GetDOMNode()
+            .is_some_and(|node| node.IsSVGElement() && node.LocalName() == "path");
         let stream = if path_element {
             unsafe { self.StyleRef().D().as_ref() }
         } else {
@@ -462,14 +460,12 @@ impl LayoutSVGShape {
         self.marker_bounds = bounds;
     }
     fn UpdateShapeFromElement(&mut self) {
-        let element = DynamicTo::<Element>(self.GetNode());
-        let shape = unsafe { element.as_ref() }
-            .and_then(|e| e.InputElementData().as_ref())
-            .and_then(|e| e.svg_shape.as_ref());
-        if shape == self.shape.as_deref() {
+        // The SVGGeometryElement's shape or path, read from GetNode().
+        let shape = self.GetDOMNode().and_then(|node| node.SVGShapeData());
+        if shape.as_ref() == self.shape.as_deref() {
             return;
         }
-        let Some(shape) = shape else {
+        let Some(shape) = shape.as_ref() else {
             self.path = None;
             self.shape = None;
             return;

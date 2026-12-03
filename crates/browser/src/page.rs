@@ -715,6 +715,18 @@ impl PageDocumentFontInputs {
 }
 
 struct PagePaintLifecycle(Rc<dom::document_lifecycle::DocumentLifecycle>);
+/// Lease `document` to Layout for a synchronous read outside the Layout and
+/// Paint doors (hit testing, geometry, scroll and selection queries over
+/// `LayoutEngine::Query` / `GetLayoutResult`), so LayoutObject::GetDOMNode
+/// reads the live node as Blink's LayoutObject::GetNode does on the
+/// document's sequence. None while a caller up the stack is changing the DOM.
+/// Keep the returned lease for the read only: the DOM stays borrowed.
+pub(crate) fn LeaseLayoutDocument(
+    document: &DocumentEngine,
+) -> Option<layout::lifecycle::HeldDocumentLease<'_>> {
+    layout::lifecycle::HeldDocumentLease::TryNew(document.Cell())
+}
+
 impl paint::PaintLifecycleObserver for PagePaintLifecycle {
     fn SetIntersectionObservationState(
         &self,
@@ -1331,6 +1343,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
             return false;
         };
         state.EnsureLayoutOutput();
+        let _document_lease = LeaseLayoutDocument(&state.document);
         let layout = state.layout_engine.borrow();
         let Some(output) = layout.Query().Output() else {
             return false;
@@ -1396,21 +1409,25 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
 
     fn IsUserScrollable(&self, node_id: u64) -> bool {
         self.0.upgrade().is_some_and(|state| {
+            let _document_lease = LeaseLayoutDocument(&state.document);
             let engine = state.layout_engine.borrow();
-            engine
+            let result = engine
                 .Query().Output()
                 .and_then(|output| output.Node(node_id))
-                .is_some_and(|node| node.FocusNavigationFacts().is_user_scrollable)
+                .is_some_and(|node| node.FocusNavigationFacts().is_user_scrollable);
+            result
         })
     }
 
     fn IsCanvasLayoutObject(&self, node_id: u64) -> bool {
         self.0.upgrade().is_some_and(|state| {
+            let _document_lease = LeaseLayoutDocument(&state.document);
             let engine = state.layout_engine.borrow();
-            engine
+            let result = engine
                 .Query().Output()
                 .and_then(|output| output.Node(node_id))
-                .is_some_and(|node| node.FocusNavigationFacts().is_canvas)
+                .is_some_and(|node| node.FocusNavigationFacts().is_canvas);
+            result
         })
     }
 
@@ -2404,12 +2421,14 @@ impl PageState {
             .map(|child| child.runtime.layout.borrow())
             .collect::<Vec<_>>();
         let child_outputs = local_frame::LocalFrameDomain::ChildLayoutResults(&child_layouts);
+        let child_documents = local_frame::LocalFrameDomain::ChildDocuments(child_paint);
         let views = local_frame::LocalFrameDomain::PaintInputs(
             &layout_output,
             &layout,
             child_paint,
             &child_layouts,
             &child_outputs,
+            &child_documents,
         );
         // Until::Paint here only ends the PaintController cycle the
         // PaintRecorded updates held open: nothing is recorded, so no
@@ -2419,9 +2438,13 @@ impl PageState {
         if records {
             self.SyncVisualViewportPaintState();
         }
+        // Borrowed after SyncVisualViewportPaintState, which may write the
+        // Document; Paint's Update leases it for the call.
+        let dom = self.document.borrow();
         let result = self.paint_engine.borrow_mut().Update(
             paint::PaintUpdateInput {
                 layout: &layout_output,
+                dom: dom.GetDocument(),
                 frames: Some(views.as_slice()),
                 editing: if records {
                     self.layout_editing.PaintState()
@@ -3127,6 +3150,7 @@ impl PageState {
                 // Assembly only: Layout supplies its viewport range, DOM owns
                 // the latest offset, and canonical Style supplies scroll policy.
                 viewport_scroll.EnsureLayoutOutput();
+                let _document_lease = LeaseLayoutDocument(&viewport_scroll.document);
                 let layout = viewport_scroll.layout_engine.borrow();
                 let range = layout.Query().Output()?.Root().ScrollRange();
                 let owner = viewport_scroll.document.borrow();
@@ -3156,6 +3180,7 @@ impl PageState {
                     return None;
                 }
                 let query = layout::result::LayoutMetric::try_from(name).ok()?;
+                let _document_lease = LeaseLayoutDocument(&metric.document);
                 let layout = metric.layout_engine.borrow();
                 let output = layout.Query().Output()?;
                 output.Node(id).map_or(Some(0.0), |node| node.Metric(query))
@@ -3166,6 +3191,7 @@ impl PageState {
                 inner_text.EnsureLayoutOutputForNode(element.Id());
                 let layout = inner_text.layout_engine.borrow();
                 let owner = inner_text.document.borrow();
+                let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
                 local_frame_window::ElementInnerTextFromLayout(
                     layout.Query().Output().as_ref(),
                     owner.GetDocument(),
@@ -3185,7 +3211,8 @@ impl PageState {
                     .borrow()
                     .GetDocument()
                     .StandardizedBrowserZoomEnabled();
-                geometry
+                let _document_lease = LeaseLayoutDocument(&geometry.document);
+                let rects = geometry
                     .layout_engine
                     .borrow()
                     .Query().Output()
@@ -3203,7 +3230,8 @@ impl PageState {
                             height: rect.height,
                         })
                         .collect()
-                    })
+                    });
+                rects
             })),
         };
         host
@@ -3468,18 +3496,15 @@ impl PageState {
                 // reads no SVG resource.
                 let _svg_resources = layout.Pointer().SVGResourceQueryScope();
                 let lifecycle = PagePaintLifecycle(self.DocumentLifecycle());
+                let dom = self.document.borrow();
                 let update = paint.Update(
                     paint::PaintUpdateInput {
                         layout: &layout_output,
+                        dom: dom.GetDocument(),
                         frames: None,
                         editing: self.layout_editing.PaintState(),
                         lifecycle: Some(&lifecycle),
-                        document: Some(
-                            self.document
-                                .borrow()
-                                .GetDocument()
-                                .CanvasDocumentIdentity(),
-                        ),
+                        document: Some(dom.GetDocument().CanvasDocumentIdentity()),
                     },
                     paint::Until::Paint,
                 );
@@ -3833,6 +3858,7 @@ impl PageState {
                     }
                     return updated;
                 }
+                let _document_lease = LeaseLayoutDocument(&self.document);
                 layout.Query().ContainerQuerySizes()
             };
             let changed = {
@@ -3877,11 +3903,15 @@ impl PageState {
     // final native values to Document and the existing scroll-event queue; this
     // is not a new scroll request and must not invalidate the completed layout.
     fn ReflectLayoutScrollOffsets(&self) -> bool {
-        let mut offsets = self
-            .layout_engine
-            .borrow()
-            .Query().Output()
-            .map_or_else(Vec::new, |output| output.ScrollOffsets());
+        let mut offsets = {
+            let _document_lease = LeaseLayoutDocument(&self.document);
+            let offsets = self
+                .layout_engine
+                .borrow()
+                .Query().Output()
+                .map_or_else(Vec::new, |output| output.ScrollOffsets());
+            offsets
+        };
         offsets.retain(|(id, offset)| {
             let owner = self.document.borrow();
             let document = owner.GetDocument();
@@ -4487,6 +4517,7 @@ impl Page {
             let widths = {
                 let _trace = browser_tracing::span("lifecycle", "Page.CollectResponsiveAutoSizes");
                 let owner = self.state.document.borrow();
+                let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
                 let layout = self.state.layout_engine.borrow();
                 let output = layout
                     .GetLayoutResult()
@@ -4597,6 +4628,7 @@ impl Page {
             // Only document (SVG) images have per-container variants
             // (SVGImageForContainer); without one the walk finds nothing.
             if constraints.images.iter().any(|image| image.IsDocumentImage()) {
+                let _document_lease = LeaseLayoutDocument(&self.state.document);
                 let layout = self.state.layout_engine.borrow();
                 let output = layout
                     .GetLayoutResult()
@@ -4955,13 +4987,17 @@ impl Page {
     /// Blink's frame lifecycle. The resulting owner is retained for the Page
     /// domain and reused by every later wheel transaction.
     fn EnsureInteractionScrollOwners(&mut self) {
-        let layout_viewport_identity = self
-            .state
-            .layout_engine
-            .borrow()
-            .Query().LayoutViewportLogicalScrollArea()
-            .expect("prepared local root owns a layout viewport ScrollableArea")
-            .Identity();
+        let layout_viewport_identity = {
+            let _document_lease = LeaseLayoutDocument(&self.state.document);
+            let identity = self
+                .state
+                .layout_engine
+                .borrow()
+                .Query().LayoutViewportLogicalScrollArea()
+                .expect("prepared local root owns a layout viewport ScrollableArea")
+                .Identity();
+            identity
+        };
         if self
             .state
             .interaction_engine
@@ -6305,6 +6341,7 @@ impl Page {
             self.state.EnsureLayoutOutput();
             let layout = self.state.layout_engine.borrow();
             let document = self.state.document.borrow();
+            let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
             interaction::embedder::editing::DragCaretForSelection(
                 document.GetDocument(),
                 layout.Query().Output()?,
@@ -6349,6 +6386,7 @@ impl Page {
             self.state.EnsureLayoutOutput();
             let layout = self.state.layout_engine.borrow();
             let document = self.state.document.borrow();
+            let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
             layout.Query().Output().and_then(|output| {
                 interaction::embedder::editing::FrameCaretForSelection(
                     document.GetDocument(),
@@ -6733,6 +6771,7 @@ impl Page {
                 // Source hit traversal borrows the live Layout/Paint owners.
                 // Only canonical node/scrollbar identities escape this scope.
                 let hit = {
+                    let _document_lease = LeaseLayoutDocument(&self.state.document);
                     let layout = self.state.layout_engine.borrow();
                     let output = layout
                         .Query().Output()
@@ -6850,6 +6889,12 @@ impl Page {
     ) -> std::cell::Ref<'_, layout::LayoutEngine> {
         self.state.layout_engine.borrow()
     }
+    /// The Document lease a host read over [`Self::GetLayoutEngine`] holds
+    /// so the LayoutObjects it reads resolve their nodes
+    /// (LayoutObject::GetNode); see [`LeaseLayoutDocument`].
+    pub fn LeaseLayoutDocument(&self) -> Option<layout::lifecycle::HeldDocumentLease<'_>> {
+        LeaseLayoutDocument(&self.state.document)
+    }
     /// Last semantic alert/visibility event, shared by native and headless hosts.
     pub fn ValidationMessageVisibility(&self) -> Option<ValidationMessageVisibility> {
         self.state.validation_message_visibility.borrow().clone()
@@ -6933,6 +6978,7 @@ impl Page {
                 .find(|&index| document.Node(index).IsHTMLElement("html"));
             let document_viewport_origin =
                 viewport_root.map_or_else(Offset::default, |root| document.ScrollOffsetFor(root));
+            let _document_lease = layout::lifecycle::DocumentLease::new(document);
             let layout = self.state.layout_engine.borrow();
             let Some(output) = layout.Query().Output() else {
                 return Ok(0);

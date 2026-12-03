@@ -331,6 +331,7 @@ impl PopupLifecycleServices for PagePopupLifecycleServices {
     fn DialogRectContains(&self, node: u64, x: f64, y: f64) -> Result<bool, PointerDomError> {
         let state = self.State()?;
         state.EnsureLayoutOutputForNode(node);
+        let _document_lease = super::LeaseLayoutDocument(&state.document);
         let layout = state.layout_engine.borrow();
         let output = layout
             .Query().Output()
@@ -358,6 +359,7 @@ impl PopupLifecycleServices for PagePopupLifecycleServices {
     ) -> Result<Option<Vec<foundation::gfx::QuadF>>, PointerDomError> {
         let state = self.State()?;
         state.EnsureLayoutOutputForNode(node);
+        let _document_lease = super::LeaseLayoutDocument(&state.document);
         let layout = state.layout_engine.borrow();
         let output = layout
             .Query().Output()

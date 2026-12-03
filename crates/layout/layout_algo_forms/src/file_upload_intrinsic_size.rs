@@ -4,19 +4,16 @@ use font_engine::fonts::shaping::text_width::ComputeTextWidth;
 use foundation::{LayoutUnit, String as BlinkString, StringView};
 use layout_base::internal::block_node::BlockNode;
 use layout_base::internal::constraint_space_builder::ConstraintSpaceBuilder;
-use layout_base::internal::form_node_metadata::HTMLInputElement;
 use layout_base::internal::layout_box::LayoutBox;
+use layout_base::internal::layout_input::LiveNode;
 use layout_base::internal::layout_input_node::MinMaxSizesFloatInput;
 use layout_base::internal::length_utils::SizeType;
 
-use crate::form_node_metadata::FormNodeMetadataProvider;
+use crate::control_intrinsic_size::ElementLayoutBox;
 
 // cpp: layoutng_forms/file_upload_intrinsic_size.h:9-9
 // cpp: layoutng_forms/file_upload_intrinsic_size.cc:36-69
-pub fn FileUploadControlIntrinsicInlineSize(
-    input: &HTMLInputElement,
-    box_: &LayoutBox,
-) -> LayoutUnit {
+pub fn FileUploadControlIntrinsicInlineSize(input: LiveNode<'_>, box_: &LayoutBox) -> LayoutUnit {
     // cpp: layoutng_forms/file_upload_intrinsic_size.cc:38-44
     const K_AFTER_BUTTON_SPACING: i32 = 4;
     const K_DEFAULT_WIDTH_NUM_CHARS: i32 = 34;
@@ -31,14 +28,20 @@ pub fn FileUploadControlIntrinsicInlineSize(
         * ComputeTextWidth(&character_view, box_.StyleRef().GetFont());
 
     // cpp: layoutng_forms/file_upload_intrinsic_size.cc:50-52
-    let label = FormNodeMetadataProvider::FileNoFileLabelForLayout(input);
+    // input.GetLocale().QueryString(IDS_FORM_FILE_NO_FILE_LABEL), as the
+    // embedder localized it on the file input.
+    let label = BlinkString::FromUtf8(
+        input
+            .InputFileNoFileLabel()
+            .unwrap_or("No file selected")
+            .as_bytes(),
+    );
     let label_view = StringView::from_blink_string_range(&label, 0, label.length());
     let mut default_label_width = ComputeTextWidth(&label_view, box_.StyleRef().GetFont());
 
     // cpp: layoutng_forms/file_upload_intrinsic_size.cc:53-66
-    let button = input.UploadButton();
-    if !button.is_null() {
-        let button_box = unsafe { &*button }.GetLayoutBox();
+    if let Some(button) = input.FileUploadButton() {
+        let button_box = ElementLayoutBox(Some(button));
         if !button_box.is_null() {
             let button_style = unsafe { &*button_box }.StyleRef();
             let mode = button_style.GetWritingMode();

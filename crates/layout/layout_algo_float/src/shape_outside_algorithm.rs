@@ -538,9 +538,9 @@ fn InputBorderRadii(box_: &LayoutBox, physical_size: PhysicalSize) -> [gfx::Size
 
 // cpp: layoutng_float/shape_outside_algorithm.cc:422-429
 fn InputGeometry(box_: &LayoutBox) -> ShapeOutsideGeometry {
-    let node = box_.GetNode();
-    assert!(!node.is_null());
-    layout_base::style_projection::ReadShapeOutside(unsafe { &*node }.ComputedStyleRef())
+    // The box's ComputedStyle is the one its element stores (the same
+    // owner), as ShapeOutsideInfo reads layout_box_->StyleRef().
+    layout_base::style_projection::ReadShapeOutside(box_.StyleRef())
         .expect("shape outside geometry")
 }
 

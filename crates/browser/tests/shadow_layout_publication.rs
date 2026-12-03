@@ -159,8 +159,7 @@ fn layout_object_count(page: &Page, id: u64) -> usize {
     let mut count = 0;
     while !object.is_null() {
         let current = unsafe { &*object };
-        let node = current.GetNode();
-        if !node.is_null() && unsafe { &*node }.InputId() == id {
+        if current.DOMNodeHandle().is_some_and(|node| node.Id() == id) {
             count += 1;
         }
         object = current.NextInPreOrder(root);

@@ -119,6 +119,13 @@ impl LayoutTableColumn {
         context: &StyleChangeContext,
     ) {
         self.CheckIsNotDestroyed();
+        if old.is_null() {
+            // Blink's constructor reads span() through the node it was
+            // created over. Rechrom's LayoutTreeBuilder binds `node_` after
+            // construction (BindDOMNode, before the first SetStyle), so the
+            // first style change reads it from the bound node.
+            self.UpdateFromElement();
+        }
         if diff.HasDifference() {
             if let Some(table) = unsafe { self.Table().as_mut() } {
                 if let Some(old) = unsafe { old.as_ref() } {
@@ -213,11 +220,9 @@ impl LayoutTableColumn {
     }
     pub fn UpdateFromElement(&mut self) {
         self.CheckIsNotDestroyed();
-        let element = DynamicTo::<Element>(self.GetNode());
+        // HTMLTableColElement::span() of GetNode(), else 1.
         let old = self.span;
-        self.span = unsafe { element.as_ref() }
-            .and_then(|e| e.InputElementData().as_ref())
-            .map_or(1, |d| d.column_span);
+        self.span = self.GetDOMNode().and_then(|node| node.span()).unwrap_or(1);
         if self.span == old {
             return;
         }

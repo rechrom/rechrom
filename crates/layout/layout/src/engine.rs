@@ -295,7 +295,9 @@ impl LayoutEngine {
 impl LayoutEngine {
     /// LayoutView::GetPhysicalFragment(0) (core/layout/layout_view.cc): the
     /// borrowed root fragment of the resident result, with Layout's virtual
-    /// tables lent for the borrow.
+    /// tables lent for the borrow. Readers walk it under a Document lease
+    /// (`PaintEngine::Update` opens its own; see
+    /// `layout::lifecycle::DocumentLease`).
     #[inline]
     pub fn GetLayoutResult(&self) -> Option<LayoutPaintOutput<'_>> {
         self.engine.GetLayoutResult()

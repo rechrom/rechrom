@@ -1,13 +1,12 @@
 #![allow(non_snake_case)]
 
 use foundation::{
-    DynamicTo, HeapVector, MakeGarbageCollected, Member, String as BlinkString, StringView, To,
+    HeapVector, MakeGarbageCollected, Member, String as BlinkString, StringView, To,
 };
 use layout_base::internal::inline_item::{InlineItemType, InlineItems};
 use layout_base::internal::inline_node::InlineNode;
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;
-use layout_base::internal::layout_input::ElementData;
-use layout_base::internal::layout_node_metadata::Element;
+use layout_base::internal::layout_input::LiveNode;
 use layout_base::internal::layout_object::LayoutObject;
 use layout_base::internal::svg_character_data::SvgCharacterData;
 use layout_base::internal::svg_inline_node_data::{SvgInlineNodeData, SvgTextContentRange};
@@ -23,9 +22,35 @@ fn ClampToFloat(value: f64) -> f32 {
     }
 }
 
+// SVGTextPositioningElement x/y/dx/dy/rotate and SVGTextContentElement
+// textLength of one positioning scope (svg_text_layout_attributes_builder.cc
+// reads them from the scope's element through GetNode()).
+struct PositioningInput {
+    svg_x: Vec<f64>,
+    svg_y: Vec<f64>,
+    svg_dx: Vec<f64>,
+    svg_dy: Vec<f64>,
+    svg_rotate: Vec<f64>,
+    svg_text_length: Option<f64>,
+}
+
+impl PositioningInput {
+    fn FromNode(node: Option<LiveNode<'_>>, missing: &'static str) -> Self {
+        let node = node.filter(|node| node.IsElementNode()).expect(missing);
+        Self {
+            svg_x: node.SVGNumberList("x"),
+            svg_y: node.SVGNumberList("y"),
+            svg_dx: node.SVGNumberList("dx"),
+            svg_dy: node.SVGNumberList("dy"),
+            svg_rotate: node.SVGNumberList("rotate"),
+            svg_text_length: node.SVGTextLength(),
+        }
+    }
+}
+
 struct PositioningScope {
     object: *const LayoutObject,
-    input: *const ElementData,
+    input: PositioningInput,
     local_index: usize,
     start_index: u32,
 }
@@ -54,12 +79,10 @@ impl SvgTextLayoutAttributesBuilder {
 
     // cpp: layoutng_svg/svg_text_layout_attributes_builder.cc:18-142
     pub fn Build(&mut self, text: &BlinkString, items: &InlineItems) {
-        let element = DynamicTo::<Element>(unsafe { &*self.block_flow }.GetNode());
-        assert!(!element.is_null());
-        let root_data = unsafe { &*element }
-            .InputElementData()
-            .as_ref()
-            .expect("SVG text metadata is missing");
+        let root_data = PositioningInput::FromNode(
+            unsafe { &*self.block_flow }.GetDOMNode(),
+            "SVG text metadata is missing",
+        );
         let mut scopes = vec![PositioningScope {
             object: self.block_flow.cast(),
             input: root_data,
@@ -82,12 +105,10 @@ impl SvgTextLayoutAttributesBuilder {
                     text_path_start = Some(addressable_index);
                 }
                 if unsafe { &*object }.IsSVGTSpan() || unsafe { &*object }.IsSVGTextPath() {
-                    let scope_element = DynamicTo::<Element>(unsafe { &*object }.GetNode());
-                    assert!(!scope_element.is_null());
-                    let scope_data = unsafe { &*scope_element }
-                        .InputElementData()
-                        .as_ref()
-                        .expect("SVG positioning metadata is missing");
+                    let scope_data = PositioningInput::FromNode(
+                        unsafe { &*object }.GetDOMNode(),
+                        "SVG positioning metadata is missing",
+                    );
                     scopes.push(PositioningScope {
                         object,
                         input: scope_data,
@@ -116,7 +137,7 @@ impl SvgTextLayoutAttributesBuilder {
                     assert!(scopes.len() > 1);
                     let scope = scopes.last().unwrap();
                     assert_eq!(scope.object, object);
-                    let input = unsafe { &*scope.input };
+                    let input = &scope.input;
                     if input.svg_text_length.is_some_and(|length| length > 0.0)
                         && addressable_index != scope.start_index
                     {
@@ -139,7 +160,7 @@ impl SvgTextLayoutAttributesBuilder {
             while offset < item.Length() {
                 let mut character = SvgCharacterData::default();
                 for scope in &scopes {
-                    let input = unsafe { &*scope.input };
+                    let input = &scope.input;
                     let index = scope.local_index;
                     if let Some(value) = input.svg_x.get(index) {
                         character.x = ClampToFloat(*value);
@@ -193,7 +214,7 @@ impl SvgTextLayoutAttributesBuilder {
         assert!(!in_text_path);
         assert!(text_path_start.is_none());
         assert_eq!(scopes.len(), 1);
-        let root_input = unsafe { &*scopes[0].input };
+        let root_input = &scopes[0].input;
         if root_input
             .svg_text_length
             .is_some_and(|length| length > 0.0)

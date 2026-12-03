@@ -170,13 +170,20 @@ impl PreparedResidentLayoutView<'_> {
         let Some(box_) = (unsafe { area.GetLayoutBox().as_ref() }) else {
             return Ok(None);
         };
-        let Some(node) = (unsafe { box_.GetNode().as_ref() }) else {
+        // Scrollbar::GetLayoutBox()->GetNode(): the real node_.
+        let Some(node) = box_.DOMNodeHandle() else {
             return Ok(None);
         };
-        Ok(if node.IsDocumentNode() {
+        let is_document = self
+            .services
+            .nodes
+            .Context()
+            .Read(node, |document, index| document.LiveNodeAt(index).IsDocumentNode())
+            .unwrap_or(false);
+        Ok(if is_document {
             self.services.DocumentElement()
         } else {
-            self.services.ResolveNativeNode(node)
+            self.services.ResolveLayoutObject(box_)
         })
     }
 }

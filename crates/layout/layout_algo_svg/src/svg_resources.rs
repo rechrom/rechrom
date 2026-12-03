@@ -278,7 +278,7 @@ fn ClientCycleStateWithIdentity(
     client: &LayoutObject,
     identity: ResourceClientKind,
 ) -> CycleCheck {
-    let node = unsafe { &*client.GetNode() };
+    let client_id = ClientNodeId(client);
     // All clients observe the target's resource generation. Borrowing a
     // client's older style binding here could reset a live DFS mid-check.
     let version = unsafe { &*resource.GetNode() }
@@ -290,8 +290,16 @@ fn ClientCycleStateWithIdentity(
     cache.InvalidateFor(version);
     *cache
         .clients
-        .entry((node.InputId(), identity))
+        .entry((client_id, identity))
         .or_insert(CycleCheck::NeedCheck)
+}
+// The client element's DOM node id (SVGResourceClient identity is the
+// client's GetNode()).
+fn ClientNodeId(client: &LayoutObject) -> u64 {
+    client
+        .GetDOMNode()
+        .expect("SVG resource clients are element layout objects")
+        .Id()
 }
 fn SetClientCycleStateWithIdentity(
     resource: &crate::layout_svg_resource_clipper::LayoutSVGResourceContainer,
@@ -299,7 +307,7 @@ fn SetClientCycleStateWithIdentity(
     state: CycleCheck,
     identity: ResourceClientKind,
 ) {
-    let node = unsafe { &*client.GetNode() };
+    let client_id = ClientNodeId(client);
     // All clients observe the target's resource generation. Borrowing a
     // client's older style binding here could reset a live DFS mid-check.
     let version = unsafe { &*resource.GetNode() }
@@ -309,7 +317,7 @@ fn SetClientCycleStateWithIdentity(
         .version;
     let mut cache = resource.client_cycle_cache.borrow_mut();
     cache.InvalidateFor(version);
-    cache.clients.insert((node.InputId(), identity), state);
+    cache.clients.insert((client_id, identity), state);
 }
 fn ReferenceOperation(
     object: &LayoutObject,
@@ -476,17 +484,15 @@ fn FindCycleFromSelf(
         if !resource.IsFilter() {
             return FindCycleInSubtree(tree, root);
         }
-        let element = foundation::DynamicTo::<
-            layout_base::internal::layout_node_metadata::Element,
-        >(root.GetNode());
-        return unsafe { element.as_ref() }
-            .and_then(|element| element.InputElementData().as_ref())
-            .is_some_and(|data| {
-                data.svg_filter_image_targets
-                    .iter()
-                    .filter_map(|id| tree.GetLayoutObjectForNode(*id))
-                    .any(|target| FindCycleInSubtree(tree, target))
-            });
+        // The direct feImage children's TargetElement of the filter
+        // element GetNode().
+        return root.GetDOMNode().is_some_and(|filter| {
+            filter
+                .SVGFilterImageTargets()
+                .into_iter()
+                .filter_map(|target| tree.GetLayoutObjectForNode(target.Id()))
+                .any(|target| FindCycleInSubtree(tree, target))
+        });
     }
     if root.RuntimeClass() == LayoutObjectClass::SvgResourcePaintServer {
         let server = unsafe {
@@ -496,9 +502,9 @@ fn FindCycleFromSelf(
         if server.IsPattern() {
             // pattern.cc:115-124 uses the DOM-collected content element,
             // including href inheritance, then traverses its native descendants.
-            let target = unsafe { &*root.GetNode() }
-                .InputStyleResources()
-                .svg_pattern_content_target;
+            let target = root
+                .GetDOMNode()
+                .and_then(|pattern| pattern.SVGPatternContentTarget());
             return target
                 .and_then(|id| tree.GetLayoutObjectForNode(id))
                 .is_some_and(|content| FindCycleInDescendants(tree, content));
@@ -591,26 +597,20 @@ pub(crate) fn FilterResourceTarget(
         &*(resource as *const _ as *const LayoutObject)
             .cast::<crate::layout_svg_resource_auxiliary::LayoutSVGResourceAuxiliary>()
     };
-    filter
-        .IsFilter()
-        .then(|| unsafe { &*resource.GetNode() }.InputId())
+    if !filter.IsFilter() {
+        return None;
+    }
+    resource.GetDOMNode().map(|node| node.Id())
 }
+// SVGResources::SupportsMarkers (svg_resources.cc): the client element is an
+// SVGPathElement, SVGLineElement, SVGPolylineElement or SVGPolygonElement.
 fn HasMarkerClient(object: &LayoutObject) -> bool {
     if !object.IsSVGShape() {
         return false;
     }
-    let element = foundation::DynamicTo::<layout_base::internal::layout_node_metadata::Element>(
-        object.GetNode(),
-    );
-    unsafe { element.as_ref() }
-        .and_then(|element| element.InputElementData().as_ref())
-        .is_some_and(|data| {
-            data.svg_path_element
-                || data.svg_shape.as_ref().is_some_and(|shape| {
-                    shape.geometry
-                        == layout_base::internal::layout_input::SvgShapeGeometry::kPath
-                })
-        })
+    object.GetDOMNode().is_some_and(|node| {
+        node.IsSVGElement() && matches!(node.LocalName(), "path" | "line" | "polyline" | "polygon")
+    })
 }
 pub(crate) fn ResolveMarker<'a>(
     tree: &'a layout_base::internal::layout_object_builder::LayoutObjectTree,
@@ -650,7 +650,11 @@ pub(crate) fn LayoutMarkerResourcesIfNeeded(
             let Some(marker) = ResolveMarker(tree, object, reference) else {
                 continue;
             };
-            let pointer = unsafe { &*marker.GetNode() }.GetLayoutObject();
+            // marker->GetNode()->GetLayoutObject(): the mutable marker object.
+            let pointer = marker.GetDOMNode().map_or(
+                std::ptr::null_mut(),
+                layout_base::internal::layout_object::LayoutObjectFromNode,
+            );
             let Some(marker) = (unsafe { pointer.as_mut() }) else {
                 continue;
             };

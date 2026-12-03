@@ -177,9 +177,22 @@ impl InteractionScrollOwner {
         &self,
         query: impl FnOnce(&mut layout::LayoutEngine) -> T,
     ) -> Option<T> {
+        // ScrollableArea reads its LayoutBox's node on the document's
+        // sequence (LayoutObject::GetNode); the Document is leased unless a
+        // caller up the stack is changing it.
         match self {
-            Self::Root(page) => Some(query(&mut page.upgrade()?.layout_engine.borrow_mut())),
-            Self::Child { .. } => Some(query(&mut self.ChildOwners()?.1.layout.borrow_mut())),
+            Self::Root(page) => {
+                let page = page.upgrade()?;
+                let _document_lease = super::LeaseLayoutDocument(&page.document);
+                let result = query(&mut page.layout_engine.borrow_mut());
+                Some(result)
+            }
+            Self::Child { .. } => {
+                let (_, runtime) = self.ChildOwners()?;
+                let _document_lease = super::LeaseLayoutDocument(&runtime.document);
+                let result = query(&mut runtime.layout.borrow_mut());
+                Some(result)
+            }
         }
     }
     /// WithLayout for a Layout door call (`Apply` / `Update`): the frame's
@@ -473,12 +486,16 @@ impl LocalFrameRuntime {
                 }
             }
         }
-        let Some(identity) = self
-            .layout
-            .borrow()
-            .Query().LayoutViewportLogicalScrollArea()
-            .map(|area| area.Identity())
-        else {
+        let identity = {
+            let _document_lease = super::LeaseLayoutDocument(&self.document);
+            let identity = self
+                .layout
+                .borrow()
+                .Query().LayoutViewportLogicalScrollArea()
+                .map(|area| area.Identity());
+            identity
+        };
+        let Some(identity) = identity else {
             return;
         };
         if self
@@ -632,11 +649,15 @@ impl LocalFrameDomain {
             let Some(runtime) = frame.runtime.borrow().clone() else {
                 continue;
             };
-            let target = runtime
-                .layout
-                .borrow()
-                .Query().CompositorScrollArea(element)
-                .map(|area| area.target_node_id);
+            let target = {
+                let _document_lease = super::LeaseLayoutDocument(&runtime.document);
+                let target = runtime
+                    .layout
+                    .borrow()
+                    .Query().CompositorScrollArea(element)
+                    .map(|area| area.target_node_id);
+                target
+            };
             let Some(target) = target else {
                 continue;
             };
@@ -667,7 +688,11 @@ impl LocalFrameDomain {
             let Some(runtime) = frame.runtime.borrow().clone() else {
                 continue;
             };
-            let target = runtime.layout.borrow().Query().CompositorScrollbarOwner(element);
+            let target = {
+                let _document_lease = super::LeaseLayoutDocument(&runtime.document);
+                let target = runtime.layout.borrow().Query().CompositorScrollbarOwner(element);
+                target
+            };
             let Some(target) = target else {
                 continue;
             };

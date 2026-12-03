@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use foundation::{BlinkString, MakeGarbageCollected, UnsupportedLayout, Visitor};
+use foundation::{MakeGarbageCollected, Visitor};
 use layout_base::internal::form_control_types::{AutofillState, FormControlType as Type};
 use layout_base::internal::form_node_metadata::{
     HTMLButtonElement, HTMLDivElement, HTMLElement, HTMLFieldSetElement,
@@ -167,72 +167,11 @@ fn TraceInput(input: &HTMLInputElement, visitor: &mut Visitor) {
     TraceTextControl(&input.text_control, visitor);
 }
 
-// cpp: layoutng_forms/form_node_metadata.cc:76-82
-fn GetSizeWithDecoration(input: &HTMLInputElement, preferred_size: &mut i32) -> bool {
-    let sizing = input
-        .text_control
-        .state
-        .control
-        .html
-        .element
-        .InputElementData()
-        .as_ref()
-        .and_then(|element| element.text_field_sizing.as_ref())
-        .unwrap_or_else(|| {
-            std::panic::panic_any(UnsupportedLayout::new(
-                "Text-field intrinsic width requires ElementData::text_field_sizing",
-            ))
-        });
-    *preferred_size = sizing.preferred_size;
-    sizing.includes_decoration
-}
-
-// cpp: layoutng_forms/form_node_metadata.cc:87-94
-fn FileNoFileLabelForLayout(input: &HTMLInputElement) -> BlinkString {
-    assert_eq!(input.FormControlType(), Type::kInputFile);
-    let label = input
-        .text_control
-        .state
-        .control
-        .html
-        .element
-        .InputElementData()
-        .as_ref()
-        .and_then(|element| element.file_no_file_label.as_ref())
-        .unwrap_or_else(|| {
-            std::panic::panic_any(UnsupportedLayout::new(
-                "File control intrinsic width requires ElementData::file_no_file_label",
-            ))
-        });
-    BlinkString::FromUtf8(label.as_bytes())
-}
-
-// cpp: layoutng_forms/form_node_metadata.cc:96-108
-fn LayoutValueRatio(input: &HTMLInputElement) -> f64 {
-    assert_eq!(input.FormControlType(), Type::kInputRange);
-    input
-        .text_control
-        .state
-        .control
-        .html
-        .element
-        .InputElementData()
-        .as_ref()
-        .and_then(|element| element.range_value_ratio)
-        .expect("input-range requires a resolved value ratio")
-}
-fn ShouldApplyMiddleEllipsis(input: &HTMLInputElement) -> bool {
-    input.FormControlType() == Type::kInputFile
-        && input
-            .text_control
-            .state
-            .control
-            .html
-            .element
-            .InputElementData()
-            .as_ref()
-            .is_some_and(|element| element.selected_file_count <= 1)
-}
+// form_node_metadata.cc:76-108 (GetSizeWithDecoration,
+// FileNoFileLabelForLayout, LayoutValueRatio, ShouldApplyMiddleEllipsis) read
+// the projected ElementData; their Layout callers now read the live
+// HTMLInputElement through LayoutObject::GetDOMNode (control_intrinsic_size,
+// file_upload_intrinsic_size, layout_algo_inline's line truncation).
 
 // cpp: layoutng_forms/form_node_metadata.cc:109-116
 fn select_element(input: &NodeConstructionData, style: *const ComputedStyle) -> HTMLSelectElement {
@@ -326,14 +265,6 @@ fn marquee_element(
         "HTMLMarqueeElement requires a marquee",
     );
     marquee
-}
-fn IsHorizontal(marquee: &HTMLMarqueeElement) -> bool {
-    marquee
-        .html
-        .element
-        .InputElementData()
-        .as_ref()
-        .is_none_or(|element| element.marquee_horizontal)
 }
 fn slider_thumb_element(
     input: &NodeConstructionData,
@@ -451,23 +382,8 @@ impl FormNodeMetadataProvider {
     pub fn TraceTextControl(element: &TextControlElement, visitor: &mut Visitor) {
         TraceTextControl(element, visitor)
     }
-    pub fn LayoutValueRatio(input: &HTMLInputElement) -> f64 {
-        LayoutValueRatio(input)
-    }
-    pub fn GetSizeWithDecoration(input: &HTMLInputElement, preferred_size: &mut i32) -> bool {
-        GetSizeWithDecoration(input, preferred_size)
-    }
-    pub fn ShouldApplyMiddleEllipsis(input: &HTMLInputElement) -> bool {
-        ShouldApplyMiddleEllipsis(input)
-    }
-    pub fn FileNoFileLabelForLayout(input: &HTMLInputElement) -> BlinkString {
-        FileNoFileLabelForLayout(input)
-    }
     pub fn TraceInput(input: &HTMLInputElement, visitor: &mut Visitor) {
         TraceInput(input, visitor)
-    }
-    pub fn IsHorizontal(marquee: &HTMLMarqueeElement) -> bool {
-        IsHorizontal(marquee)
     }
     pub fn CreateFormElementMetadata(
         input: &NodeConstructionData,

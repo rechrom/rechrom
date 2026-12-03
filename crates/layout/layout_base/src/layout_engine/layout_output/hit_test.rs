@@ -260,7 +260,7 @@ impl<'a> NativeHitTestCursor<'a> {
         // TextControlElement::InnerEditorElement and
         // LayoutTextControlSingleLine::ContainerElement on the host.
         let editor = node
-            .InnerEditorElement()
+            .TextControlInnerEditorElement()
             .expect("laid-out text control retains its actual inner editor");
         let container = node.TextControlContainerElement();
         (node, editor, container)
@@ -270,7 +270,7 @@ impl<'a> NativeHitTestCursor<'a> {
     pub fn InnerEditorOffset(self) -> Option<PhysicalOffset> {
         use crate::internal::map_coordinates_flags::MapCoordinatesFlags;
         let host = self.object.GetDOMNode().expect("native text control");
-        let editor = host.InnerEditorElement().expect("native inner editor");
+        let editor = host.TextControlInnerEditorElement().expect("native inner editor");
         let object =
             unsafe { crate::internal::layout_object::LayoutObjectFromNode(editor).as_ref() }?;
         Some(object.LocalToAncestorPointPhysical(
