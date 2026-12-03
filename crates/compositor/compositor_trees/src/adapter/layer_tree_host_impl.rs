@@ -593,9 +593,7 @@ pub enum HostAnimationSequence {
     kCompositorNativeAnimation = 15,
     kSETCompositorAnimation = 13,
 }
-pub trait HostTraceValue: crate::adapter::property_types::PropertyTrace {
-    fn ToFormattedJSON(&self) -> String;
-}
+pub use compositor_layers::adapter::layer_tree_host_impl::HostTraceValue;
 
 // Merge these method declarations into HostImplServices.
 pub trait HostImplHServices {
@@ -1629,10 +1627,7 @@ pub mod host_impl_chunk_c {
         fn ShouldAnimate(&self) -> bool;
         fn stable_id(&self) -> PaintImageId;
     }
-    pub trait HostDisplayItemList {
-        fn num_slow_paths_up_to_min_for_MSAA(&self) -> i32;
-        fn has_non_aa_paint(&self) -> bool;
-    }
+    pub use compositor_layers::adapter::layer_tree_host_impl::HostDisplayItemList;
     // A resident paint-owned tile, not a copied tiling/tree record.
     // Source dependency: cc/tiles/tile.h:94,126,169; cc/tiles/picture_layer_tiling.h:435.
     pub trait HostTile {
@@ -1648,9 +1643,7 @@ pub mod host_impl_chunk_c {
             context: &mut crate::runtime::owner_types::PictureLayerContext<'_>,
         );
     }
-    pub trait PictureLayerDisplayRead {
-        fn id(&self) -> i32;
-    }
+    pub use compositor_layers::adapter::layer_tree_host_impl::PictureLayerDisplayRead;
     /// Vtable on the actual resident PictureLayerTilingState. The external Viz
     /// serializer only reads these native geometry getters; no fields are copied.
     pub trait HostDisplayTileTiling {

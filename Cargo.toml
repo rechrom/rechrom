@@ -64,6 +64,7 @@ members = [
     "crates/compositor/cc_base",
     "crates/compositor/compositor_tree",
     "crates/compositor/compositor_trees",
+    "crates/compositor/compositor_layers",
     "crates/compositor/compositor_values",
     "crates/compositor/cc_paint",
     "crates/compositor/cc_raster",

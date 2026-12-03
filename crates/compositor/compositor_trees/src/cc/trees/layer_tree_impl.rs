@@ -113,20 +113,8 @@ pub enum PropertyMutation {
 impl PropertyMutation {
     pub const kMaxValue: Self = Self::kBackdropFilter;
 }
-// Source: cc/trees/layer_tree_impl.h:966-969.
-#[derive(Clone, Copy, Debug)]
-pub struct ScrollbarLayerIds {
-    pub horizontal: i32,
-    pub vertical: i32,
-}
-impl Default for ScrollbarLayerIds {
-    fn default() -> Self {
-        Self {
-            horizontal: -1,
-            vertical: -1,
-        }
-    }
-}
+// Source: cc/trees/layer_tree_impl.h:966-969 (moved with the LayerImpl facets).
+pub use compositor_layers::adapter::layer_tree_impl::ScrollbarLayerIds;
 
 /// Live non-owning host access. Canonical host owns active/pending/recycle trees;
 /// this borrow only exposes the source host services during a method call.

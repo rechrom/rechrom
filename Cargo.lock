@@ -593,6 +593,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "compositor_layers"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "cc_raster",
+ "compositor_animation",
+ "compositor_draw",
+ "compositor_input",
+ "compositor_raster",
+ "compositor_resource",
+ "compositor_scheduler",
+ "compositor_tile",
+ "compositor_tree",
+ "compositor_values",
+ "layerize_commit",
+ "paint_artifact",
+ "viz_common",
+]
+
+[[package]]
 name = "compositor_raster"
 version = "0.0.1"
 dependencies = [
@@ -652,6 +672,7 @@ dependencies = [
  "compositor_animation",
  "compositor_draw",
  "compositor_input",
+ "compositor_layers",
  "compositor_raster",
  "compositor_resource",
  "compositor_scheduler",

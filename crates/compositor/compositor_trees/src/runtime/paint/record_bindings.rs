@@ -115,17 +115,3 @@ impl<
         }
     }
 }
-impl
-    crate::adapter::picture_layer_impl::PicturePaintWorkletInput<
-        WorkletPropertyKey,
-        WorkletPropertyValue,
-    > for CpuWorkletInput
-{
-    fn ValueChangeShouldCauseRepaint(
-        &self,
-        previous: &WorkletPropertyValue,
-        next: &WorkletPropertyValue,
-    ) -> bool {
-        self.0.ValueChangeShouldCauseRepaint(previous, next)
-    }
-}

@@ -1,0 +1,31 @@
+[package]
+name = "compositor_layers"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# cc/layers on the impl side: LayerImpl, PictureLayerImpl, TileBasedLayerImpl,
+# the scrollbar, solid-color and surface LayerImpls, RenderSurfaceImpl, the
+# CompositorLayer most-derived dispatch and the boundary-6 push targets, with
+# the per-layer draw_property_utils queries, ImageAnimationController and
+# AnimatedPaintWorkletTracker they call. Impl-only; compositor_trees above
+# owns LayerTreeImpl and implements the tree facets these classes call.
+[features]
+default = []
+chromeos = ["compositor_values/chromeos"]
+
+[dependencies]
+browser_tracing = { path = "../../tracing" }
+layerize_commit = { path = "../../layerize/layerize_commit" }
+compositor_tree = { path = "../compositor_tree" }
+compositor_tile = { path = "../compositor_tile" }
+compositor_raster = { path = "../compositor_raster" }
+compositor_draw = { path = "../compositor_draw" }
+compositor_resource = { path = "../compositor_resource" }
+compositor_scheduler = { path = "../compositor_scheduler" }
+compositor_input = { path = "../compositor_input" }
+compositor_animation = { path = "../compositor_animation" }
+compositor_values = { path = "../compositor_values" }
+viz_common = { path = "../../viz/viz_common" }
+cc_raster = { path = "../cc_raster" }
+paint_artifact = { path = "../../paint/paint_artifact" }

@@ -380,3 +380,29 @@ impl OcclusionLayerTree<i32> for OcclusionContext<'_> {
             .map(|surface| surface.EffectTreeIndex())
     }
 }
+
+// The draw-property walk lends these layer reads to RenderSurfaceImpl's
+// content-rect steps (render_surface_impl.cc:296-434).
+impl crate::cc::layers::render_surface_impl::SurfaceContentDraw for DrawContext<'_> {
+    fn LayerDrawsContent(&self, layer: i32) -> bool {
+        DrawContext::LayerDrawsContent(self, layer)
+    }
+    fn LayerRenderTarget(&self, layer: i32, queries: &SurfaceQueries<'_>) -> i32 {
+        DrawContext::LayerRenderTarget(self, layer, queries)
+    }
+    fn LayerVisibleDrawableContentRect(&self, layer: i32) -> crate::adapter::geometry::Rect {
+        DrawContext::LayerVisibleDrawableContentRect(self, layer)
+    }
+    fn LayerViewTransitionResourceId(
+        &self,
+        layer: i32,
+    ) -> crate::adapter::property_types::ViewTransitionElementResourceId {
+        DrawContext::LayerViewTransitionResourceId(self, layer)
+    }
+    fn enable_unbounded_element(&self) -> bool {
+        DrawContext::enable_unbounded_element(self)
+    }
+    fn LogMaxTextureExceeded(&self, maximum: i32, width: i32, height: i32) {
+        DrawContext::LogMaxTextureExceeded(self, maximum, width, height)
+    }
+}
