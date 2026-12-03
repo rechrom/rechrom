@@ -1564,19 +1564,6 @@ const LAYERIZE_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
     // Alias of CommitFamily the compositor still names (`SyncMain`,
     // `compositor::MainFamily`).
     "MainFamily", // TODO(compositor plan): name CommitFamily, drop the alias
-    // cc::AnimationHost callback structs over compositor_animation traits
-    // (commit/animation_host.rs; cc/animation/animation_host.cc).
-    "ElementAnimationsAdapter",    // TODO(compositor plan): remove
-    "TimelineTickAdapter",         // TODO(compositor plan): remove
-    "WorkletTickAdapter",          // TODO(compositor plan): remove
-    "TimelineActivationAdapter",   // TODO(compositor plan): remove
-    "AnimationStateUpdateAdapter", // TODO(compositor plan): remove
-    "AnimationActivationAdapter",  // TODO(compositor plan): remove
-    "TimelinePropertyPushAdapter", // TODO(compositor plan): remove
-    "TimeUpdatedEventAdapter",     // TODO(compositor plan): remove
-    // cc/trees/draw_property_utils.cc:858-885 clip-tree update over the
-    // generic impl family (commit/draw_property_utils.rs).
-    "ClipTreeUpdateAdapter", // TODO(compositor plan): remove
 ];
 
 /// Files of the Layerize family (path relative to `crates/layerize`,

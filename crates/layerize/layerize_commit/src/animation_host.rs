@@ -70,11 +70,13 @@ use std::{
 type Curve = CompositorAnimationCurve;
 type AnimationHandle = AnimationRef<Curve>;
 
+// Source: cc/animation/element_animations.h:39-261 (the element binding the
+// KeyframeEffect attaches to; only its ElementId is read here).
 #[derive(Debug)]
-struct ElementAnimationsAdapter {
+struct ElementAnimations {
     element: ElementId,
 }
-impl BoundElementAnimations for ElementAnimationsAdapter {
+impl BoundElementAnimations for ElementAnimations {
     fn element_id(&self) -> ElementId {
         self.element
     }
@@ -82,7 +84,7 @@ impl BoundElementAnimations for ElementAnimationsAdapter {
 
 #[derive(Default)]
 struct ElementState {
-    handle: Option<Arc<ElementAnimationsAdapter>>,
+    handle: Option<Arc<ElementAnimations>>,
     animations: BTreeSet<i32>,
 }
 
@@ -127,243 +129,6 @@ pub struct AnimationHostOwner {
     state: Arc<Mutex<AnimationState>>,
     config: Arc<ScrollCurveConfig>,
     trace: Arc<KeyframeTraceScope>,
-}
-
-struct TimelineTickAdapter<'borrow, 'target> {
-    timelines: &'borrow [ScrollTimelineRef],
-    ticking: &'borrow [AnimationHandle],
-    time: TimeTicks,
-    is_impl_only: bool,
-    call: &'borrow mut AnimationCall<'target>,
-}
-
-impl compositor_animation::host_iteration::TimelineTickContext for TimelineTickAdapter<'_, '_> {
-    fn timeline_count(&self) -> usize {
-        self.timelines.len()
-    }
-
-    fn tick_timeline(&mut self, index: usize) -> bool {
-        let timeline = self.timelines[index].clone();
-        let (id, is_scroll_timeline) = {
-            let timeline = timeline
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            (timeline.id(), timeline.IsScrollTimeline())
-        };
-        self.call.selected_timeline = Some((id, is_scroll_timeline));
-        let animated = timeline
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .TickTimeLinkedAnimations(self.ticking, self.time, self.is_impl_only, self.call);
-        self.call.selected_timeline = None;
-        animated
-    }
-}
-
-struct WorkletTickAdapter<'borrow, 'target> {
-    animations: &'borrow [AnimationHandle],
-    call: &'borrow mut AnimationCall<'target>,
-}
-
-impl compositor_animation::host_iteration::WorkletTickContext for WorkletTickAdapter<'_, '_> {
-    fn animation_count(&self) -> usize {
-        self.animations.len()
-    }
-
-    fn tick_if_worklet_animation(&mut self, index: usize) -> bool {
-        let mut animation = self.animations[index]
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !animation.IsWorkletAnimation() {
-            return false;
-        }
-        self.call.selected_element = Some(animation.element_id());
-        animation.Tick(TimeTicks::default(), self.call);
-        true
-    }
-}
-
-struct TimelineActivationAdapter<'a> {
-    timelines: &'a [ScrollTimelineRef],
-}
-
-impl compositor_animation::host_iteration::TimelineActivationContext
-    for TimelineActivationAdapter<'_>
-{
-    fn timeline_count(&self) -> usize {
-        self.timelines.len()
-    }
-
-    fn activate_timeline(&mut self, index: usize) {
-        self.timelines[index]
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .ActivateTimeline();
-    }
-}
-
-struct AnimationStateUpdateAdapter<'borrow, 'target> {
-    animations: &'borrow [AnimationHandle],
-    start_ready: bool,
-    events: &'borrow mut AnimationEvents<Curve>,
-    call: &'borrow mut AnimationCall<'target>,
-}
-
-impl compositor_animation::host_iteration::AnimationStateUpdateContext
-    for AnimationStateUpdateAdapter<'_, '_>
-{
-    fn animation_count(&self) -> usize {
-        self.animations.len()
-    }
-
-    fn update_animation_state(&mut self, index: usize) {
-        let element = self.animations[index]
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .element_id();
-        self.call.selected_element = Some(element);
-        self.animations[index]
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .UpdateState(self.start_ready, self.events, self.call);
-    }
-}
-
-struct AnimationActivationAdapter<'borrow, 'target> {
-    animations: &'borrow [AnimationHandle],
-    events: &'borrow mut AnimationEvents<Curve>,
-    call: &'borrow mut AnimationCall<'target>,
-}
-
-struct TimelinePropertyPushAdapter<'owner, 'trees> {
-    target_owner: &'owner AnimationHostOwner,
-    property_trees: &'trees AnimationPropertyTrees,
-}
-
-impl
-    compositor_animation::host_iteration::TimelinePropertyPushContext<
-        ScrollTimelineRef,
-        ScrollTimelineRef,
-    > for TimelinePropertyPushAdapter<'_, '_>
-{
-    fn source_timeline_id(&mut self, source: &ScrollTimelineRef) -> i32 {
-        source
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .id()
-    }
-
-    fn target_contains_timeline(&mut self, id: i32) -> bool {
-        self.target_owner.lock().timelines.contains_key(&id)
-    }
-
-    fn create_target_timeline(&mut self, source: &ScrollTimelineRef, id: i32) {
-        let impl_timeline = Arc::new(Mutex::new(
-            source
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .CreateImplInstance(),
-        ));
-        let mut call = AnimationCall::with_property_trees(self.target_owner, self.property_trees);
-        impl_timeline
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .SetAnimationHost(Some(self.target_owner.host), &mut call);
-        assert!(self
-            .target_owner
-            .lock()
-            .timelines
-            .insert(id, impl_timeline)
-            .is_none());
-    }
-
-    fn target_timelines(&mut self) -> Vec<(i32, ScrollTimelineRef)> {
-        self.target_owner
-            .lock()
-            .timelines
-            .iter()
-            .map(|(id, timeline)| (*id, timeline.clone()))
-            .collect()
-    }
-
-    fn target_timeline_is_impl_only(&mut self, target: &ScrollTimelineRef) -> bool {
-        target
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_impl_only()
-    }
-
-    fn remove_target_timeline(&mut self, id: i32, target: ScrollTimelineRef) {
-        let mut call = AnimationCall::with_property_trees(self.target_owner, self.property_trees);
-        let mut timeline = target
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        timeline.ClearAnimations(&mut call);
-        timeline.SetAnimationHost(None, &mut call);
-        drop(timeline);
-        self.target_owner.lock().timelines.remove(&id);
-    }
-
-    fn target_timeline(&mut self, id: i32) -> ScrollTimelineRef {
-        self.target_owner
-            .lock()
-            .timelines
-            .get(&id)
-            .cloned()
-            .expect("impl timeline created before property push")
-    }
-
-    fn push_timeline_properties(&mut self, source: ScrollTimelineRef, target: ScrollTimelineRef) {
-        let mut call = AnimationCall::with_property_trees(self.target_owner, self.property_trees);
-        source
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .PushPropertiesTo(
-                &mut target
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-                &mut call,
-            );
-    }
-
-    fn mark_target_needs_push_properties(&mut self) {
-        self.target_owner.lock().needs_push_properties = true;
-    }
-}
-
-struct TimeUpdatedEventAdapter<'a> {
-    animations: &'a [AnimationHandle],
-    events: &'a mut AnimationEvents<Curve>,
-}
-
-impl compositor_animation::host_iteration::TimeUpdatedEventContext for TimeUpdatedEventAdapter<'_> {
-    fn animation_count(&self) -> usize {
-        self.animations.len()
-    }
-
-    fn take_time_updated_event(&mut self, index: usize) {
-        self.animations[index]
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .TakeTimeUpdatedEvent(self.events);
-    }
-}
-
-impl compositor_animation::host_iteration::AnimationActivationContext
-    for AnimationActivationAdapter<'_, '_>
-{
-    fn animation_count(&self) -> usize {
-        self.animations.len()
-    }
-
-    fn activate_animation(&mut self, index: usize) {
-        let mut animation = self.animations[index]
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.call.selected_element = Some(animation.element_id());
-        animation.ActivateKeyframeModels(self.call);
-        animation.UpdateState(false, self.events, self.call);
-    }
 }
 
 impl AnimationHostOwner {
@@ -922,33 +687,65 @@ impl AnimationHostOwner {
             now: time,
             active: is_active,
         };
-        let tick = compositor_animation::host_iteration::TickAnimationTimelines(
-            &mut TimelineTickAdapter {
-                timelines: &timelines,
-                ticking: &ticking,
-                time,
-                is_impl_only: !is_active,
-                call: &mut call,
-            },
-        );
+        // Source: cc/animation/animation_host.cc:658-720 (the time-linked
+        // timeline loop; every timeline is visited, no short circuit).
+        let mut trace =
+            browser_tracing::span("compositor.animation", "Compositor.Animation.TickTimelines");
+        let mut timelines_animated = 0usize;
+        let mut animated = false;
+        for timeline in &timelines {
+            let (id, is_scroll_timeline) = {
+                let timeline = timeline
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                (timeline.id(), timeline.IsScrollTimeline())
+            };
+            call.selected_timeline = Some((id, is_scroll_timeline));
+            let timeline_animated = timeline
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .TickTimeLinkedAnimations(&ticking, time, !is_active, &mut call);
+            call.selected_timeline = None;
+            if timeline_animated {
+                timelines_animated += 1;
+                animated = true;
+            }
+        }
+        trace.set("timelines_visited", timelines.len() as f64);
+        trace.set("timelines_animated", timelines_animated as f64);
+        trace.set("animated", animated as u8 as f64);
         HostAnimationTickResult {
-            animated: tick.animated,
-            needs_next_frame: tick.animated,
+            animated,
+            needs_next_frame: animated,
         }
     }
 
-    // Source: cc/animation/animation_host.cc:795-801. Worklet animations are
+    // Source: cc/animation/animation_host.cc:729-735. Worklet animations are
     // ticked after mutation output has arrived so the result affects this draw.
     pub fn TickWorkletAnimations(&self) {
         let ticking = self.TickingAnimations();
         let mut call = AnimationCall::detached(self);
-        compositor_animation::host_iteration::TickWorkletAnimations(&mut WorkletTickAdapter {
-            animations: &ticking,
-            call: &mut call,
-        });
+        let mut trace = browser_tracing::span(
+            "compositor.animation",
+            "Compositor.Animation.TickWorkletAnimations",
+        );
+        let mut worklet_animations_ticked = 0usize;
+        for animation in &ticking {
+            let mut animation = animation
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !animation.IsWorkletAnimation() {
+                continue;
+            }
+            call.selected_element = Some(animation.element_id());
+            animation.Tick(TimeTicks::default(), &mut call);
+            worklet_animations_ticked += 1;
+        }
+        trace.set("animations_visited", ticking.len() as f64);
+        trace.set("worklet_animations_ticked", worklet_animations_ticked as f64);
     }
 
-    // Source: cc/animation/animation_host.cc:870-875.
+    // Source: cc/animation/animation_host.cc:784-789.
     pub fn PromoteScrollTimelinesPendingToActive(&self, mutator: &mut MutatorHost) {
         assert_eq!(
             mutator.identity(),
@@ -956,9 +753,17 @@ impl AnimationHostOwner {
             "resident impl mutator owner"
         );
         let timelines: Vec<_> = self.lock().timelines.values().cloned().collect();
-        compositor_animation::host_iteration::ActivateTimelines(&mut TimelineActivationAdapter {
-            timelines: &timelines,
-        });
+        let mut trace = browser_tracing::span(
+            "compositor.animation",
+            "Compositor.Animation.ActivateTimelines",
+        );
+        for timeline in &timelines {
+            timeline
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .ActivateTimeline();
+        }
+        trace.set("timelines_activated", timelines.len() as f64);
     }
 
     // Source: cc/animation/animation_host.cc:485-518,538-570,602-640.
@@ -1031,13 +836,27 @@ impl AnimationHostOwner {
             return;
         }
 
-        compositor_animation::host_iteration::PushTimelineProperties(
-            source_timelines,
-            &mut TimelinePropertyPushAdapter {
-                target_owner: &target_owner,
-                property_trees,
-            },
+        let mut trace = browser_tracing::span(
+            "compositor.animation",
+            "Compositor.Animation.PushTimelineProperties",
         );
+        let created_timelines = Self::PushTimelinesToImplThread(
+            &source_timelines,
+            &target_owner,
+            property_trees,
+        );
+        let (removed_timelines, impl_only_timelines_kept) =
+            Self::RemoveTimelinesFromImplThread(&source_timelines, &target_owner, property_trees);
+        let timelines_pushed =
+            Self::PushPropertiesToImplThread(source_timelines, &target_owner, property_trees);
+        // Source: cc/animation/animation_host.cc:427-430.
+        target_owner.lock().needs_push_properties = true;
+        trace.set("source_timelines", timelines_pushed as f64);
+        trace.set("created_timelines", created_timelines as f64);
+        trace.set("removed_timelines", removed_timelines as f64);
+        trace.set("impl_only_timelines_kept", impl_only_timelines_kept as f64);
+        trace.set("timelines_pushed", timelines_pushed as f64);
+        drop(trace);
         let updates = self.lock().scroll_updates.TakeUpdates();
         target_owner.WithScroll(None, None, |scroll, call| {
             for (_, update) in updates {
@@ -1048,6 +867,125 @@ impl AnimationHostOwner {
                 }
             }
         });
+    }
+
+    // Source: cc/animation/animation_host.cc:458-469. Returns the number of
+    // impl timelines created.
+    fn PushTimelinesToImplThread(
+        source_timelines: &[ScrollTimelineRef],
+        host_impl: &AnimationHostOwner,
+        property_trees: &AnimationPropertyTrees,
+    ) -> usize {
+        let mut created = 0;
+        for timeline in source_timelines {
+            let id = timeline
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .id();
+            if host_impl.lock().timelines.contains_key(&id) {
+                continue;
+            }
+            let to_add = Arc::new(Mutex::new(
+                timeline
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .CreateImplInstance(),
+            ));
+            // AnimationHost::AddAnimationTimeline (animation_host.cc:160-170).
+            let mut call = AnimationCall::with_property_trees(host_impl, property_trees);
+            to_add
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .SetAnimationHost(Some(host_impl.host), &mut call);
+            assert!(host_impl.lock().timelines.insert(id, to_add).is_none());
+            created += 1;
+        }
+        created
+    }
+
+    // Source: cc/animation/animation_host.cc:483-501. Erases every impl
+    // timeline the main host no longer has, except impl-only ones. Returns
+    // the removed and the kept impl-only counts.
+    fn RemoveTimelinesFromImplThread(
+        source_timelines: &[ScrollTimelineRef],
+        host_impl: &AnimationHostOwner,
+        property_trees: &AnimationPropertyTrees,
+    ) -> (usize, usize) {
+        let source_ids = source_timelines
+            .iter()
+            .map(|timeline| {
+                timeline
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .id()
+            })
+            .collect::<BTreeSet<_>>();
+        let timelines_impl: Vec<(i32, ScrollTimelineRef)> = host_impl
+            .lock()
+            .timelines
+            .iter()
+            .map(|(id, timeline)| (*id, timeline.clone()))
+            .collect();
+        let mut removed = 0;
+        let mut impl_only_kept = 0;
+        for (id, timeline_impl) in timelines_impl {
+            if source_ids.contains(&id) {
+                continue;
+            }
+            if timeline_impl
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_impl_only()
+            {
+                impl_only_kept += 1;
+                continue;
+            }
+            // AnimationHost::EraseTimeline (animation_host.cc:186-190).
+            let mut call = AnimationCall::with_property_trees(host_impl, property_trees);
+            let mut timeline = timeline_impl
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            timeline.ClearAnimations(&mut call);
+            timeline.SetAnimationHost(None, &mut call);
+            drop(timeline);
+            host_impl.lock().timelines.remove(&id);
+            removed += 1;
+        }
+        (removed, impl_only_kept)
+    }
+
+    // Source: cc/animation/animation_host.cc:516-527 (the timeline loop that
+    // syncs every animation before its ElementAnimations). Returns the
+    // number of timelines pushed.
+    fn PushPropertiesToImplThread(
+        source_timelines: Vec<ScrollTimelineRef>,
+        host_impl: &AnimationHostOwner,
+        property_trees: &AnimationPropertyTrees,
+    ) -> usize {
+        let count = source_timelines.len();
+        for timeline in source_timelines {
+            let id = timeline
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .id();
+            let timeline_impl = host_impl
+                .lock()
+                .timelines
+                .get(&id)
+                .cloned()
+                .expect("impl timeline created before property push");
+            let mut call = AnimationCall::with_property_trees(host_impl, property_trees);
+            timeline
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .PushPropertiesTo(
+                    &mut timeline_impl
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    &mut call,
+                );
+        }
+        count
     }
 
     pub fn UpdateAnimationState(
@@ -1062,15 +1000,24 @@ impl AnimationHostOwner {
             return false;
         }
         let mut update = |events: &mut AnimationEvents<Curve>| {
+            // Source: cc/animation/animation_host.cc:757-771.
             let mut call = AnimationCall::targeted(self, target);
-            compositor_animation::host_iteration::UpdateAnimationStates(
-                &mut AnimationStateUpdateAdapter {
-                    animations: &ticking,
-                    start_ready,
-                    events,
-                    call: &mut call,
-                },
+            let mut trace = browser_tracing::span(
+                "compositor.animation",
+                "Compositor.Animation.UpdateAnimationStates",
             );
+            for animation in &ticking {
+                let element = animation
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .element_id();
+                call.selected_element = Some(element);
+                animation
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .UpdateState(start_ready, events, &mut call);
+            }
+            trace.set("animations_updated", ticking.len() as f64);
         };
         if let Some(events) = events {
             events.WithScrollAnimationEvents(&mut update);
@@ -1096,14 +1043,23 @@ impl AnimationHostOwner {
             return false;
         }
         let mut activate = |events: &mut AnimationEvents<Curve>| {
+            // Source: cc/animation/animation_host.cc:641-656.
             let mut call = AnimationCall::targeted(self, target);
-            compositor_animation::host_iteration::ActivateAnimations(
-                &mut AnimationActivationAdapter {
-                    animations: &ticking,
-                    events,
-                    call: &mut call,
-                },
+            let mut trace = browser_tracing::span(
+                "compositor.animation",
+                "Compositor.Animation.ActivateAnimations",
             );
+            for animation in &ticking {
+                let mut animation = animation
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                call.selected_element = Some(animation.element_id());
+                animation.ActivateKeyframeModels(&mut call);
+                // Finish animations which no longer affect active or pending
+                // elements.
+                animation.UpdateState(false, events, &mut call);
+            }
+            trace.set("animations_activated", ticking.len() as f64);
         };
         if let Some(events) = events {
             events.WithScrollAnimationEvents(&mut activate);
@@ -1125,13 +1081,20 @@ impl AnimationHostOwner {
                 // source owner flag and clear it only after visiting the real
                 // ticking set.
                 if scroll_events.needs_time_updated_events() {
+                    // Source: cc/animation/animation_host.cc:773-782.
                     let ticking = self.TickingAnimations();
-                    compositor_animation::host_iteration::TakeTimeUpdatedEvents(
-                        &mut TimeUpdatedEventAdapter {
-                            animations: &ticking,
-                            events: scroll_events,
-                        },
+                    let mut trace = browser_tracing::span(
+                        "compositor.animation",
+                        "Compositor.Animation.TakeTimeUpdatedEvents",
                     );
+                    for animation in &ticking {
+                        animation
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .TakeTimeUpdatedEvent(scroll_events);
+                    }
+                    trace.set("animations_visited", ticking.len() as f64);
+                    drop(trace);
                     scroll_events.set_needs_time_updated_events(false);
                 }
             });
@@ -1524,7 +1487,7 @@ impl AnimationContext<Curve> for AnimationCall<'_> {
         entry.animations.insert(animation);
         entry
             .handle
-            .get_or_insert_with(|| Arc::new(ElementAnimationsAdapter { element }))
+            .get_or_insert_with(|| Arc::new(ElementAnimations { element }))
             .clone()
     }
     fn HostUnregisterAnimationForElement(

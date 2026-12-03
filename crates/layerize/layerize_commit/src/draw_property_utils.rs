@@ -23,7 +23,6 @@ use super::property_tree_services::{
 };
 use super::property_types::PropertyPath;
 use super::viewport_property_ids::ViewportPropertyIds;
-use compositor_tree::clip_tree_update::{ClipTreeUpdateContext, UpdateClipTree};
 
 // Rust borrow-boundary entry for the same source cc/trees/draw_property_utils.cc:620-628.
 // Both native Layer and LayerImpl forward scalar live getter results to this
@@ -236,84 +235,6 @@ pub fn ApplyClipNodeToAccumulatedClip<
 }
 
 // Source: cc/trees/draw_property_utils.cc:858-885.
-struct ClipTreeUpdateAdapter<
-    'a,
-    T: PropertyTreeTransform,
-    F: DrawFilters,
-    P: PropertyPath,
-    R: PropertyTreeRenderSurface,
-    C: PropertyTreeCopyOutputRequest,
-> {
-    p: &'a mut PropertyTrees<T, F, P, R, C>,
-}
-
-impl<
-        T: PropertyTreeTransform,
-        F: DrawFilters,
-        P: PropertyPath,
-        R: PropertyTreeRenderSurface,
-        C: PropertyTreeCopyOutputRequest,
-    > ClipTreeUpdateContext for ClipTreeUpdateAdapter<'_, T, F, P, R, C>
-{
-    fn needs_update(&self) -> bool {
-        self.p.clip_tree().needs_update()
-    }
-
-    fn first_node_id(&self) -> i32 {
-        kViewportPropertyNodeId
-    }
-
-    fn node_count(&self) -> i32 {
-        self.p.clip_tree().size() as i32
-    }
-
-    fn clear_node_cache(&mut self, id: i32) {
-        self.p
-            .clip_tree()
-            .Node(id)
-            .cached_clip_rects
-            .borrow_mut()
-            .clear();
-    }
-
-    fn initialize_viewport_clip(&mut self, id: i32) {
-        let clip = self.p.clip_tree().Node(id).clip;
-        self.p
-            .clip_tree_mutable()
-            .MutableNode(id)
-            .cached_accumulated_rect_in_screen_space = clip;
-    }
-
-    fn update_accumulated_clip(&mut self, id: i32) -> bool {
-        let node = self.p.clip_tree().Node(id);
-        let mut clip = self
-            .p
-            .clip_tree()
-            .parent(node)
-            .cached_accumulated_rect_in_screen_space;
-        let success = ApplyClipNodeToAccumulatedClip(
-            self.p,
-            true,
-            kContentsRootPropertyNodeId,
-            kRootPropertyNodeId,
-            node,
-            &mut clip,
-        );
-        if success {
-            self.p
-                .clip_tree_mutable()
-                .MutableNode(id)
-                .cached_accumulated_rect_in_screen_space = clip;
-        }
-        success
-    }
-
-    fn clear_needs_update(&mut self) {
-        self.p.clip_tree_mutable().set_needs_update(false);
-    }
-}
-
-// Source: cc/trees/draw_property_utils.cc:858-885.
 pub fn ComputeClips<
     T: PropertyTreeTransform,
     F: DrawFilters,
@@ -324,8 +245,52 @@ pub fn ComputeClips<
     p: &mut PropertyTrees<T, F, P, R, C>,
 ) {
     debug_assert!(!p.transform_tree().needs_update());
-    let mut adapter = ClipTreeUpdateAdapter { p };
-    UpdateClipTree(&mut adapter);
+    if !p.clip_tree().needs_update() {
+        return;
+    }
+    let mut trace = browser_tracing::span("compositor.tree", "Compositor.Tree.UpdateClips");
+    let target_effect_id = kContentsRootPropertyNodeId;
+    let target_transform_id = kRootPropertyNodeId;
+    let include_expanding_clips = true;
+    let end = p.clip_tree().size() as i32;
+    let mut mapped_nodes = 0usize;
+    let mut failed_mappings = 0usize;
+    for i in kViewportPropertyNodeId..end {
+        // Clear the clip rect cache.
+        p.clip_tree().Node(i).cached_clip_rects.borrow_mut().clear();
+        if i == kViewportPropertyNodeId {
+            let clip = p.clip_tree().Node(i).clip;
+            p.clip_tree_mutable()
+                .MutableNode(i)
+                .cached_accumulated_rect_in_screen_space = clip;
+            continue;
+        }
+        let clip_node = p.clip_tree().Node(i);
+        let mut accumulated_clip = p
+            .clip_tree()
+            .parent(clip_node)
+            .cached_accumulated_rect_in_screen_space;
+        let success = ApplyClipNodeToAccumulatedClip(
+            p,
+            include_expanding_clips,
+            target_effect_id,
+            target_transform_id,
+            clip_node,
+            &mut accumulated_clip,
+        );
+        if success {
+            p.clip_tree_mutable()
+                .MutableNode(i)
+                .cached_accumulated_rect_in_screen_space = accumulated_clip;
+            mapped_nodes += 1;
+        } else {
+            failed_mappings += 1;
+        }
+    }
+    p.clip_tree_mutable().set_needs_update(false);
+    trace.set("node_visits", (end - kViewportPropertyNodeId).max(0) as f64);
+    trace.set("mapped_nodes", mapped_nodes as f64);
+    trace.set("failed_mappings", failed_mappings as f64);
 }
 
 // Source: cc/trees/draw_property_utils.cc:1576-1579.
