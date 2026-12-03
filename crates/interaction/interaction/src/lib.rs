@@ -27,6 +27,8 @@ pub(crate) mod interaction_contract;
 pub(crate) mod native_interaction;
 pub(crate) mod page_interaction;
 pub(crate) mod scrolling_unit;
+#[cfg(test)]
+pub(crate) mod testing;
 
 // Page topics: the doors' values (`mutation`, `queries`, `output`), the host
 // input values (`input_events`) and the embedder services the Page
