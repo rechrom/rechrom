@@ -557,7 +557,20 @@ swap/present are host responsibilities.
   (`frame`) and one module per unit (`event_handling_unit`,
   `event_dispatch_unit`, `editing_unit`, `focus_unit`, `hit_testing_unit`,
   `scrolling_unit`, `default_actions_unit`), with no adapter layer;
-  Page keeps lifecycle and compositor-route decisions. These packages never
+  Page keeps lifecycle and compositor-route decisions. The frame's
+  `Interaction` has three doors: `Apply(InteractionMutation, TurnScope)` for
+  every outside input (host input, timers, popup and drag tasks, page
+  activity, user activation, focus removal, ...; each variant cites its
+  Blink call), `Bind(InteractionBinding)` for the services the Page's
+  LocalFrame, LocalFrameView and LocalDOMWindow hand it at creation, and
+  `Query()` (an `interaction::queries::InteractionQuery` view);
+  `InteractionEngine::Advance` runs `Apply` inside the frame's script realm.
+  Outputs leave synchronously through the frame's emitter as
+  `InteractionOutput`. Outside `crates/interaction` code names only
+  `Interaction`, `InteractionEngine`, the Page topics
+  `interaction::{mutation, queries, output, input_events, embedder}` and the
+  WebAPI topics (`events`, `script`, `editor`, `forms`, `navigation`, ...);
+  the unit modules are crate-private. These packages never
   invoke Style, Layout, Paint, Compositor or Renderer, never retain a copied
   interaction tree, never buffer synchronous DOM effects past listener
   reentry, and never depend back on the facade.
