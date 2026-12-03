@@ -84,26 +84,6 @@ impl paint::artifact::ForeignLayer for CpuForeignLayer {
         self
     }
 }
-pub trait CpuLoggingCanvasValue: CpuPaintCanvas<SkRegion> {
-    fn IntoLog(self: Box<Self>) -> serde_json::Value;
-}
-pub struct CpuLoggingCanvas(pub Box<dyn CpuLoggingCanvasValue>);
-impl crate::adapter::display_item_list::DisplayCanvas for CpuLoggingCanvas {
-    fn LocalClipBounds(&self) -> Option<Rect> {
-        self.0.LocalClipBounds()
-    }
-}
-impl CpuPaintCanvas<SkRegion> for CpuLoggingCanvas {
-    fn Playback(
-        &mut self,
-        b: &CpuPaintOpBuffer<SkRegion>,
-        p: &mut RasterPlaybackParams<'_, SkRegion>,
-        local: bool,
-        offsets: Option<&[usize]>,
-    ) {
-        self.0.Playback(b, p, local, offsets)
-    }
-}
 #[derive(Clone)]
 pub struct CpuCanvasChildPaintRecord {
     pub state: Arc<paint_property_tree::PaintCanvasChildState>,

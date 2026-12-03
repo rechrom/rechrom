@@ -38,8 +38,6 @@ mod pending_values;
 pub use pending_values::*;
 mod property_state;
 pub use property_state::PendingUpcastResult;
-mod layer_services;
-pub use layer_services::*;
 mod subset;
 mod validation;
 pub use paint_artifact::paint_property_tree::PaintPropertyChangeType as PaintPropertyChange;

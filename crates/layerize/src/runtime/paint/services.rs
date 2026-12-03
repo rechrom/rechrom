@@ -339,8 +339,10 @@ impl CpuPaintCanvas<SkRegion> for CpuPictureRecorder {
         self.record(b, p, offsets)
     }
 }
-impl CpuLoggingCanvasValue for CpuPictureRecorder {
-    fn IntoLog(self: Box<Self>) -> serde_json::Value {
+// Source: third_party/blink/renderer/platform/graphics/logging_canvas.h
+// LoggingCanvas::Log, the recorded ops as a JSON array.
+impl CpuPictureRecorder {
+    pub fn Log(self) -> serde_json::Value {
         serde_json::Value::Array(self.log)
     }
 }
@@ -465,8 +467,10 @@ impl SkiaPaintPlatform {
             )
         }
     }
-    pub fn CreateLoggingCanvas(&self) -> CpuLoggingCanvas {
-        CpuLoggingCanvas(Box::new(CpuPictureRecorder::new(self.values.clone())))
+    /// Blink's LoggingCanvas (platform/graphics/logging_canvas.h): the
+    /// picture recorder, whose op log is `Log`.
+    pub fn CreateLoggingCanvas(&self) -> CpuPictureRecorder {
+        CpuPictureRecorder::new(self.values.clone())
     }
     pub fn Diagnostic(&self, message: &str) {
         eprintln!("Paint: {message}");

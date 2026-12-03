@@ -28,7 +28,7 @@ use crate::{
     commit::{skia_region::SkRegion, MainFamily},
     runtime::{
         paint::{
-            ContentDisplayItemList, CpuCanvasChildPaintRecord, CpuLoggingCanvas, CpuPaintOp,
+            ContentDisplayItemList, CpuCanvasChildPaintRecord, CpuPaintOp,
             PaintArtifact, PaintChunkSubset, PropertyTreeState,
         },
         paint_services::CpuMainPaintServices,
@@ -183,7 +183,7 @@ impl ContentLayerClientImpl {
         }
         #[cfg(debug_assertions)]
         if flags.includes_paint_records() {
-            let mut canvas: CpuLoggingCanvas = services.Platform().CreateLoggingCanvas();
+            let mut canvas = services.Platform().CreateLoggingCanvas();
             let mut offsets = crate::adapter::prioritized_tile::ScrollOffsetMap::new();
             let list = self
                 .cc_display_item_list_
@@ -202,7 +202,7 @@ impl ContentLayerClientImpl {
                 );
             }
             list.Raster(&mut canvas, Some(&offsets));
-            json["paintRecord"] = canvas.0.IntoLog();
+            json["paintRecord"] = canvas.Log();
         }
         #[cfg(not(debug_assertions))]
         let _ = (layer, c);

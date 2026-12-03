@@ -20,7 +20,6 @@ use crate::commit::viz_metadata::RegionCaptureBounds;
 use crate::commit::viz_metadata::TrackedElementRects;
 use crate::commit::MainFamily;
 use crate::commit::paint::Picture;
-use crate::runtime::paint::MicroBenchmark;
 use crate::runtime::paint::Scrollbar;
 use crate::{
     adapter::{
@@ -489,9 +488,6 @@ pub trait LayerObject: Send + Sync {
     }
     fn GetPicture(&self, _c: &mut LayerContext<'_>) -> Option<Arc<Picture>> {
         self.base().GetPicture()
-    }
-    fn RunMicroBenchmark(&self, benchmark: &mut MicroBenchmark, _c: &mut LayerContext<'_>) {
-        self.base().RunMicroBenchmark(benchmark);
     }
     /// The most-derived Layer class, for the two virtuals whose argument is
     /// the impl push target: Layer::CreateLayerImpl (cc/layers/layer.h:
@@ -2947,8 +2943,6 @@ impl Layer {
     pub fn GetElementTypeForAnimation(&self) -> crate::adapter::layer_tree_impl::ElementListType {
         crate::adapter::layer_tree_impl::ElementListType::ACTIVE
     }
-    // Source: cc/layers/layer.cc:1753.
-    pub fn RunMicroBenchmark(&self, _benchmark: &mut MicroBenchmark) {}
     // Source: cc/layers/layer.cc:1779-1788.
     pub fn SetFilterQuality(&self, quality: CpuFilterQuality, c: &mut LayerContext<'_>) {
         let old = self
@@ -3608,13 +3602,6 @@ impl LayerRef {
         c: &mut LayerContext<'_>,
     ) {
         self.0.CaptureContent(rect, content, c);
-    }
-    pub fn RunMicroBenchmark(
-        &self,
-        benchmark: &mut MicroBenchmark,
-        c: &mut LayerContext<'_>,
-    ) {
-        self.0.RunMicroBenchmark(benchmark, c);
     }
 }
 impl LayerRef {

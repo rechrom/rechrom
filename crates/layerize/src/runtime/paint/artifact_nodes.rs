@@ -1,7 +1,6 @@
 //! PaintArtifactCompositor's reads of the live nodes and recorded items it
 //! borrows (paint_artifact_compositor.cc). Display items are Paint's own
 //! type, so their reads are free functions over the borrowed item.
-use crate::commit::skia_region::SkRegion;
 use super::*;
 use crate::commit::{paint::NodeId, skia_value_backend::PaintSkiaBackend};
 use crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache;
@@ -186,7 +185,4 @@ pub fn DisplayItemGetType(item: &DisplayItem) -> ArtifactDisplayItemType {
         T::kForeignLayerViewTransitionContent => D::ForeignLayerViewTransitionContent,
         _ => D::Other,
     }
-}
-pub trait CpuCanvasSnapshot {
-    fn Snapshot(&self, child: NodeId) -> Option<CpuPaintRecord<SkRegion>>;
 }
