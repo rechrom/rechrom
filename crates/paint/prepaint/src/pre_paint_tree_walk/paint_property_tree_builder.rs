@@ -16,6 +16,55 @@ fn NeedsScrollAndScrollTranslation(fragment: &FragmentPaintData) -> bool {
     fragment.paint.IsOverscrollContainer() || fragment.ViewHasScrollContainer()
 }
 
+// Source: paint_property_tree_builder.cc UpdateFilter, which stores
+// `PaintLayer::FilterOperationsIncludingReflection()` (the object's
+// `StyleRef().Filter()` plus its -webkit-box-reflect) in the Filter node.
+// Converted only while the node updates.
+fn StyleFilterOperations(
+    fragment: &FragmentPaintData,
+    style: &ComputedStyle,
+) -> Vec<PaintFilterOperation> {
+    if !style.HasFilter() && !style.HasBoxReflect() {
+        return Vec::new();
+    }
+    if style.HasReferenceFilter() || style.HasBoxReflect() {
+        // TODO(LC2): SVG reference filter graphs and the reflection mask
+        // image are still bound by Layout's projection.
+        return fragment.paint.style.filters();
+    }
+    layout_style_paint::paint_style_export::Filters(style, style.Filter())
+}
+
+// Source: paint_property_tree_builder.cc UpdateEffect, backdrop filter from
+// `StyleRef().BackdropFilter()`.
+fn StyleBackdropFilterOperations(
+    fragment: &FragmentPaintData,
+    style: &ComputedStyle,
+) -> Vec<PaintFilterOperation> {
+    if !style.HasBackdropFilter() {
+        return Vec::new();
+    }
+    if style.BackdropFilter().HasReferenceFilter() {
+        // TODO(LC2): SVG reference filter graphs are bound by the projection.
+        return fragment.paint.style.backdrop_filters();
+    }
+    layout_style_paint::paint_style_export::Filters(style, style.BackdropFilter())
+}
+
+// Source: paint_property_tree_builder.cc UpdateEffect / CSSMaskPainter over
+// `StyleRef().MaskLayers()`.
+fn StyleMaskLayers(fragment: &FragmentPaintData, style: &ComputedStyle) -> Vec<PaintMaskLayer> {
+    if !style.MaskLayers().AnyLayerHasImage() {
+        return Vec::new();
+    }
+    let layers = layout_style_paint::paint_style_export::Masks(style);
+    if layers.iter().any(|layer| layer.svg_reference.is_some()) {
+        // TODO(LC2): SVG mask resources are bound by Layout's projection.
+        return fragment.paint.style.mask_images();
+    }
+    layers
+}
+
 // Source: core/paint/paint_property_tree_builder.cc,
 // NeedsEffectIgnoringClipPathAnd2DScale(). Isolation establishes the boundary
 // for descendant blending, but does not by itself require an Effect/saveLayer.
@@ -241,6 +290,13 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         fragment
             .paint
             .UpdateSourcePaintLayerDescendantDependentFlags();
+        // Source: paint_property_tree_builder.cc:4172-4175. The property
+        // update positions the box's overflow controls (scrollbar and corner
+        // frame rects) before any overflow-control node of this object is
+        // built and before Paint reads them.
+        if let Some(cursor) = self.source_cursor {
+            cursor.PositionOverflowControlsForPrePaint();
+        }
         // Source: PaintPropertyTreeBuilder reads the box's PaintLayerScrollableArea
         // directly for every scroll and overflow-control update of this object.
         // Materialize the positioned control payload and the scroll container
@@ -286,11 +342,15 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             None => fragment.resources.as_ref(),
         };
         node.is_root = is_root;
+        // The object's live ComputedStyle (`object_.StyleRef()`): every
+        // style-derived node value below is converted here, once per
+        // property update, and stored in its node.
+        let style: Option<&ComputedStyle> = SourceStyle(fragment);
         let local_establishes_fixed_background_containing_block = !is_root
             && fragment.ViewEstablishesPaintState()
-            && fragment.paint.HasSource()
-            && (fragment.paint.style.has_transform_payload()
-                || fragment.paint.style.will_change_transform());
+            && style.is_some_and(|style| {
+                HasTransformPayload(fragment, style) || style.HasWillChangeAnyTransformProperty()
+            });
         node.fixed_background_acts_as_scroll = inherited_fixed_background_acts_as_scroll
             || local_establishes_fixed_background_containing_block;
         let inherited_transform_count = transforms.len();
@@ -308,9 +368,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             geometry_property_delta,
             inherited.directly_composited_container_paint_offset_subpixel_delta,
         );
-        if fragment.paint.HasSource()
-            && HasSupportedDirectCompositingReasons(fragment, &fragment.paint.style)
-        {
+        if style.is_some() && HasSupportedDirectCompositingReasons(fragment) {
             geometry.directly_composited_container_paint_offset_subpixel_delta =
                 if geometry.applies_paint_offset_translation && old_had_paint_offset_translation {
                     old_paint_offset.map_or_else(Offset::default, |old| Offset {
@@ -364,27 +422,27 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             node.root_clip = parent_clip;
         }
 
-        let style: Option<&PaintStyle> =
-            fragment.paint.HasSource().then_some(&fragment.paint.style);
         let establishes = fragment.ViewEstablishesPaintState();
         let authored_filters = style
             .filter(|_| establishes)
-            .map(PaintStyle::filters)
+            .map(|style| StyleFilterOperations(fragment, style))
             .unwrap_or_default();
         let authored_backdrop_filters = style
             .filter(|_| establishes)
-            .map(PaintStyle::backdrop_filters)
+            .map(|style| StyleBackdropFilterOperations(fragment, style))
             .unwrap_or_default();
         let backdrop_filter_has_reference = authored_backdrop_filters.iter().any(|filter| {
             filter.r#type == PaintFilterType::kReference && filter.reference_graph.is_none()
         });
         let authored_mask_images = style
             .filter(|_| establishes)
-            .map(PaintStyle::mask_images)
+            .map(|style| StyleMaskLayers(fragment, style))
             .unwrap_or_default();
         node.opacity = parent_opacity
             * if establishes {
-                style.map_or(1.0, MaskAdjustedOpacity)
+                style.map_or(1.0, |style| {
+                    MaskAdjustedOpacityForStyle(style, &authored_mask_images)
+                })
             } else {
                 1.0
             };
@@ -546,19 +604,19 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 let is_css_transform = *role == PaintPropertyRole::Transform;
                 let style_3d = style.filter(|_| is_css_transform);
                 let establishes_3d_context = style_3d
-                    .is_some_and(|style| style.preserves_3d() && current_rendering_context_id == 0);
+                    .is_some_and(|style| style.Preserves3D() && current_rendering_context_id == 0);
                 let rendering_context_id = if establishes_3d_context {
                     id
                 } else {
                     current_rendering_context_id
                 };
                 let backface_visibility =
-                    if style_3d.is_some_and(|style| style.backface_visibility_hidden()) {
+                    if style_3d.is_some_and(IsBackfaceHidden) {
                         PaintBackfaceVisibility::Hidden
                     } else if style_3d.is_some_and(|style| {
                         establishes_3d_context
                             || !inherited_can_inherit_backface
-                            || style.has_3d_transform_operation()
+                            || style.Has3DTransformOperation()
                     }) {
                         PaintBackfaceVisibility::Visible
                     } else {
@@ -624,14 +682,15 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 ValidateFilters(&authored_filters);
                 has_filter_that_moves_pixels = HasFilterThatMovesPixels(&authored_filters);
             }
-            if style.perspective().is_some()
+            if style.HasPerspective()
                 || node.transforms[inherited_transform_count..]
                     .iter()
                     .any(HasPerspective)
             {
                 has_perspective = true;
             }
-            node.applies_opacity = MaskAdjustedOpacity(style) != 1.0;
+            node.applies_opacity =
+                MaskAdjustedOpacityForStyle(style, &authored_mask_images) != 1.0;
             // Source: paint_property_tree_builder.cc
             // NeedsEffectIgnoringClipPathAnd2DScale(). A CSS isolated group
             // needs an Effect only when a non-isolated descendant actually
@@ -643,7 +702,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     .paint
                     .PaintLayerHasNonIsolatedDescendantWithBlendMode();
             node.applies_blend = NeedsCssBlendEffect(
-                style.blend_mode(),
+                layout_style_paint::paint_style_export::BlendValue(style.GetBlendMode()),
                 node.is_paint_layer,
                 node.is_stacking_context,
                 fragment
@@ -673,11 +732,20 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             } else {
                 node.mask_layers.clear();
             }
-            node.applies_mask = !node.mask_layers.is_empty() || style.has_mask_box_image();
+            node.applies_mask = !node.mask_layers.is_empty()
+                || !style.MaskBoxImage().GetImage().is_null();
         }
         if establishes {
             if let Some(style) = style {
-                if let Some(clip_path) = style.clip_path.as_ref() {
+                // TODO(LC2): the resolved clip-path (BasicShape geometry and
+                // SVG clipPath graphs) is still Layout's projection; read it
+                // only when the live style has a clip-path.
+                let clip_path = if style.ClipPath().is_some() {
+                    fragment.paint.style.clip_path.as_ref()
+                } else {
+                    None
+                };
+                if let Some(clip_path) = clip_path {
                     // Source: paint_property_tree_builder.cc:2835-2844.
                     // Ordinary SVG children already paint in local SVG
                     // coordinates and therefore do not add paint_offset to a
@@ -844,7 +912,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                             }),
                             property_space_delta,
                         )),
-                        radii: ResolveCornerRadii(
+                        radii: ResolveCornerRadiiForStyle(
                             style,
                             &fragment.BorderSides(),
                             fragment.ViewSize(),
@@ -953,8 +1021,10 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     filter_viewport,
                     filter_space_origin,
                     filter_reference_scale,
-                    opacity: MaskAdjustedOpacity(style),
-                    blend_mode: style.blend_mode(),
+                    opacity: MaskAdjustedOpacityForStyle(style, &authored_mask_images),
+                    blend_mode: layout_style_paint::paint_style_export::BlendValue(
+                        style.GetBlendMode(),
+                    ),
                     filters: Default::default(),
                     backdrop_filters,
                     backdrop_filter_has_reference: backdrop_filter_has_reference
@@ -1248,7 +1318,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         // clip is deliberately not installed into the descendant context.
         if fragment.paint.CanCompositeBackgroundAttachmentFixed() {
             let style = style.expect("composited fixed background requires style");
-            let background_images = style.background_images();
+            let background_images = layout_style_paint::paint_style_export::Backgrounds(style);
             let layer = background_images
                 .first()
                 .expect("composited fixed background requires one image layer");
@@ -1484,7 +1554,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     .filter(|_| !replaced_always_clips)
                 {
                     resolved_clip_radii = ExpandCornerRadiiEdges(
-                        ResolveCornerRadii(
+                        ResolveCornerRadiiForStyle(
                             style,
                             &fragment.BorderSides(),
                             fragment.ViewSize(),
@@ -1497,7 +1567,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                         },
                     );
                 } else {
-                    resolved_clip_radii = ResolveCornerRadii(
+                    resolved_clip_radii = ResolveCornerRadiiForStyle(
                         style,
                         &fragment.BorderSides(),
                         fragment.ViewSize(),
@@ -1857,7 +1927,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         );
         let mut child_properties = node.properties.clone();
         let mut child_transforms: Vec<TransformMatrix> = node.transforms.to_vec();
-        let preserves_3d = style.is_some_and(|style| style.preserves_3d());
+        let preserves_3d = style.is_some_and(ComputedStyle::Preserves3D);
         let mut child_rendering_context_id = if preserves_3d {
             paint_artifact::property_cell::with_access(|a| {
                 node.properties.nodes.transform.RenderingContextId(a)
@@ -1870,10 +1940,13 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         // for descendant geometry, but not backface inheritance.
         let child_can_inherit_backface = pre_perspective_should_flatten;
         let mut child_should_flatten = pre_perspective_should_flatten;
-        if let Some((depth, origin)) = style.and_then(|style| {
-            style
-                .perspective()
-                .map(|depth| (depth, style.perspective_origin()))
+        // UpdatePerspective: `style.UsedPerspective()` around
+        // `style.PerspectiveOrigin()`, converted only while the node updates.
+        if let Some((depth, origin)) = style.filter(|style| style.HasPerspective()).map(|style| {
+            (
+                f64::from(style.UsedPerspective()),
+                layout_style_paint::paint_style_export::PerspectiveOrigin(style),
+            )
         }) {
             if !depth.is_finite() || depth <= 0.0 {
                 panic!("used perspective depth must be finite and positive");

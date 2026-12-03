@@ -1404,6 +1404,31 @@ impl<'a> PaintFragmentCursor<'a> {
         unsafe { box_.GetScrollableArea().as_ref() }
     }
 
+    /// PaintPropertyTreeBuilder's positioning of the box's overflow controls
+    /// while the document lifecycle is kInPrePaint
+    /// (paint_property_tree_builder.cc:4172-4175,
+    /// `scrollable_area->PositionOverflowControls()`): the scrollbar and
+    /// scroll-corner frame rects are set once per property update of the
+    /// object, before its overflow-control clips and effects are built and
+    /// before Paint reads them. A no-op without a scrollable area or overflow
+    /// controls.
+    pub fn PositionOverflowControlsForPrePaint(self) {
+        let object = self.source.GetLayoutObject();
+        let Some(layout_box) = (unsafe {
+            foundation::DynamicTo::<crate::internal::layout_box::LayoutBox>(object).as_ref()
+        }) else {
+            return;
+        };
+        let area = layout_box.GetScrollableArea();
+        if area.is_null() {
+            return;
+        }
+        // SAFETY: PrePaint runs on the document sequence that owns the
+        // resident LayoutObject tree, and no other borrow of this
+        // PaintLayerScrollableArea is live during the property update.
+        unsafe { &mut *area }.PositionOverflowControlsForPrePaint();
+    }
+
     /// Hit-test fact: the LayoutBox border outsets for clipping when the
     /// cursor LayoutObject is a LayoutBox that applies overflow-clip-margin
     /// (BoxFragmentPainter::NodeAtPoint's descendant border-shape clip).
