@@ -9,11 +9,25 @@ use crate::compositing_reason_finder::CompositingReasonFinder;
 use crate::fragment_data::PrePaintFragmentData;
 use crate::object_paint_properties::{ObjectPaintPropertySlot, PaintPropertySlotNodeRef};
 
+// Source: core/paint/paint_property_tree_builder.cc ToCCOverscrollBehaviorType,
+// over the cc::OverscrollBehavior value the scroll node carries.
+fn ToCcOverscrollBehaviorType(
+    behavior: foundation::EOverscrollBehavior,
+) -> paint_artifact::paint_property_tree::LayoutOverscrollBehavior {
+    use paint_artifact::paint_property_tree::LayoutOverscrollBehavior;
+    match behavior {
+        foundation::EOverscrollBehavior::kAuto => LayoutOverscrollBehavior::kAuto,
+        foundation::EOverscrollBehavior::kContain => LayoutOverscrollBehavior::kContain,
+        foundation::EOverscrollBehavior::kNone => LayoutOverscrollBehavior::kNone,
+        foundation::EOverscrollBehavior::kChain => LayoutOverscrollBehavior::kChain,
+    }
+}
+
 // Source: core/paint/paint_property_tree_builder.cc:499-530. The Layout
 // boundary materializes ScrollContainerPaintData from the source predicate,
 // including root-scroller, non-zero-position and non-propagating cases.
 fn NeedsScrollAndScrollTranslation(fragment: &FragmentPaintData) -> bool {
-    fragment.paint.IsOverscrollContainer() || fragment.ViewHasScrollContainer()
+    fragment.GetLayoutObject().is_some_and(LayoutObject::IsOverscrollContainer) || fragment.ViewHasScrollContainer()
 }
 
 // Source: paint_property_tree_builder.cc UpdateFilter, which stores
@@ -446,10 +460,9 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             } else {
                 1.0
             };
-        let position = if fragment.paint.HasSource() {
-            fragment.paint.Position()
-        } else {
-            Position::kStatic
+        let position = match fragment.GetLayoutObject() {
+            Some(object) if fragment.paint.HasSource() => object.StyleRef().GetPosition(),
+            _ => EPosition::kStatic,
         };
         let layer = ClassifyFragmentPaintLayer(fragment, is_root, is_flex_or_grid_item);
         node.is_paint_layer = layer.is_paint_layer;
@@ -477,7 +490,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             if geometry.applies_paint_offset_translation {
                 source_roles.push(PaintPropertyRole::PaintOffsetTranslation);
             }
-            if position == Position::kSticky
+            if position == EPosition::kSticky
                 && (fragment.paint.StickyConstraint().is_some()
                     || fragment.paint.StickyOffset().x != 0.0
                     || fragment.paint.StickyOffset().y != 0.0)
@@ -502,7 +515,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 // it is not claimed to match LocalToSVGParentTransform fully.
                 source_roles.push(PaintPropertyRole::SvgLocalTransform);
             }
-            if fragment.paint.IsTextCombine() {
+            if fragment.GetLayoutObject().is_some_and(layout::object::DispatchIsLayoutTextCombine) {
                 source_roles.push(PaintPropertyRole::TextCombineTransform);
             }
             debug_assert_eq!(source_roles.len(), node.local_transforms.len());
@@ -624,7 +637,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     };
                 let scroll_parent_scroll_translation = if *role
                     == PaintPropertyRole::PaintOffsetTranslation
-                    && fragment.paint.FixedToView()
+                    && crate::compositing_reason_finder::IsFixedToView(fragment)
                 {
                     self.walk
                         .root_fixed_position
@@ -718,7 +731,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             // Source: paint_property_tree_builder.cc:4408-4414.
             // Printing does not establish a backdrop-filter effect even
             // though the computed style still retains the authored value.
-            node.applies_backdrop_filter = !fragment.paint.IsPrinting()
+            node.applies_backdrop_filter = !fragment.GetLayoutObject().is_some_and(LayoutObject::IsPrintingForLayout)
                 && (!authored_backdrop_filters.is_empty() || backdrop_filter_has_reference);
             if !authored_mask_images.is_empty() {
                 node.mask_layers = ResolveMaskLayers(
@@ -809,7 +822,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                             graph,
                             reference,
                             clip_path_paint_offset,
-                            f64::from(fragment.paint.EffectiveZoom()),
+                            f64::from(fragment.GetLayoutObject().map_or(1.0, |object| object.StyleRef().EffectiveZoom())),
                             svg_effect_child,
                             clip_path.reference_viewport,
                             document_resources
@@ -848,7 +861,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                                 height: reference.height,
                             },
                             if svg_effect_child {
-                                1.0 / f64::from(fragment.paint.EffectiveZoom())
+                                1.0 / f64::from(fragment.GetLayoutObject().map_or(1.0, |object| object.StyleRef().EffectiveZoom()))
                                     .max(f64::MIN_POSITIVE)
                             } else {
                                 1.0
@@ -948,7 +961,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             let filter_reference_scale = if IsSvgEffectChild(fragment.paint.SourceKind()) {
                 1.0
             } else {
-                f64::from(fragment.paint.EffectiveZoom())
+                f64::from(fragment.GetLayoutObject().map_or(1.0, |object| object.StyleRef().EffectiveZoom()))
             };
             let inverse_filter_scale = 1.0 / filter_reference_scale.max(f64::MIN_POSITIVE);
             // Sources: paint_layer.cc:2606-2611 and
@@ -989,8 +1002,8 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             // draw-element must not expose a backdrop whose filter depends on
             // currentColor/origin-tainted input. Keep the effect node and its
             // other properties, but publish no backdrop FilterInfo.
-            let backdrop_filter_disallowed = fragment.paint.CanvasDrawElementEnabled()
-                && fragment.paint.IsInCanvasSubtree()
+            let backdrop_filter_disallowed = fragment.GetLayoutObject().is_some_and(|object| object.CanvasDrawElementEnabledForLayout()
+                && object.IsInCanvasSubtree())
                 && backdrop_filters.origin_tainted();
             if backdrop_filter_disallowed {
                 backdrop_filters = Default::default();
@@ -1204,7 +1217,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             let filter_reference_scale = if IsSvgEffectChild(fragment.paint.SourceKind()) {
                 1.0
             } else {
-                f64::from(fragment.paint.EffectiveZoom())
+                f64::from(fragment.GetLayoutObject().map_or(1.0, |object| object.StyleRef().EffectiveZoom()))
             };
             let inverse_filter_scale = 1.0 / filter_reference_scale.max(f64::MIN_POSITIVE);
             // Sources: paint_layer.cc:2575-2589 and
@@ -1239,8 +1252,8 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             // filter is omitted inside a Canvas draw-element subtree. Outside
             // that restricted subtree its taint becomes inherited Effect
             // state for descendants.
-            let filter_disallowed = fragment.paint.CanvasDrawElementEnabled()
-                && fragment.paint.IsInCanvasSubtree()
+            let filter_disallowed = fragment.GetLayoutObject().is_some_and(|object| object.CanvasDrawElementEnabledForLayout()
+                && object.IsInCanvasSubtree())
                 && filters.origin_tainted();
             if filter_disallowed {
                 filters = Default::default();
@@ -1316,7 +1329,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         // viewport-sized background in the LayoutView transform, then clips
         // it with a node whose local transform space is this element.  The
         // clip is deliberately not installed into the descendant context.
-        if fragment.paint.CanCompositeBackgroundAttachmentFixed() {
+        if fragment.GetLayoutObject().is_some_and(LayoutObject::CanCompositeBackgroundAttachmentFixed) {
             let style = style.expect("composited fixed background requires style");
             let background_images = layout_style_paint::paint_style_export::Backgrounds(style);
             let layer = background_images
@@ -1699,7 +1712,10 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                                 paint_artifact::paint_property_tree::PaintCompositedScrollingPreference::Default
                             };
                         state.prevent_scroll_axis_locking =
-                            fragment.paint.PreventScrollAxisLocking();
+                            fragment.GetLayoutObject().is_some_and(|object| {
+                                object.StyleRef().ScrollAxisLock()
+                                    == foundation::EScrollAxisLock::kNone
+                            });
                         // Source: core/paint/paint_property_tree_builder.cc:3436-3439.
                         if self
                             .walk
@@ -1708,10 +1724,14 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                         {
                             state.main_thread_repaint_reasons |= 1;
                         }
-                        state.overscroll_behavior = [
-                            fragment.paint.OverscrollBehaviorX(),
-                            fragment.paint.OverscrollBehaviorY(),
-                        ];
+                        state.overscroll_behavior =
+                            fragment.GetLayoutObject().map_or_else(Default::default, |object| {
+                                let style = object.StyleRef();
+                                [
+                                    ToCcOverscrollBehaviorType(style.OverscrollBehaviorX()),
+                                    ToCcOverscrollBehaviorType(style.OverscrollBehaviorY()),
+                                ]
+                            });
                         if let Some(scroll) = scroll_container.as_ref() {
                             state.compositor_element_id = scroll.compositor_element_id;
                             if let Some(scroll_snap_type) = scroll.scroll_snap_type {
@@ -1788,19 +1808,17 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                         .as_ref()
                         .map_or_else(
                             || {
-                                matches!(
-                                    fragment.paint.OverflowX(),
-                                    Overflow::kScroll | Overflow::kAuto
-                                )
+                                fragment.GetLayoutObject().is_some_and(|object| {
+                                    object.StyleRef().ScrollsOverflowX()
+                                })
                             },
                             |scroll| scroll.user_scrollable_horizontal,
                         ),
                     user_scrollable_vertical: scroll_container.as_ref().map_or_else(
                         || {
-                            matches!(
-                                fragment.paint.OverflowY(),
-                                Overflow::kScroll | Overflow::kAuto
-                            )
+                            fragment.GetLayoutObject().is_some_and(|object| {
+                                object.StyleRef().ScrollsOverflowY()
+                            })
                         },
                         |scroll| scroll.user_scrollable_vertical,
                     ),
@@ -1911,14 +1929,19 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             child_scroll.y += local_scroll.y;
         }
         let children_are_flex_or_grid_items = fragment.paint.HasSource()
-            && matches!(
-                fragment.paint.Display(),
-                Display::kFlex
-                    | Display::kInlineFlex
-                    | Display::kGrid
-                    | Display::kInlineGrid
-                    | Display::kGridLanes
-            );
+            && fragment.GetLayoutObject().is_some_and(|object| {
+                matches!(
+                    object.StyleRef().Display(),
+                    foundation::EDisplay::kFlex
+                        | foundation::EDisplay::kWebkitBox
+                        | foundation::EDisplay::kInlineFlex
+                        | foundation::EDisplay::kWebkitInlineBox
+                        | foundation::EDisplay::kGrid
+                        | foundation::EDisplay::kInlineGrid
+                        | foundation::EDisplay::kGridLanes
+                        | foundation::EDisplay::kInlineGridLanes
+                )
+            });
         let svg_view_box = SvgTransformToPixelSnappedBorderBox(
             fragment,
             node.paint_offset,

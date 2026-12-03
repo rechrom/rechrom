@@ -1,6 +1,5 @@
 #![allow(non_snake_case)]
 
-use layout::values::Display;
 use paint_input_types::layout_input::{Offset, PaintImage, Size};
 use paint_input_types::paint_input::{
     NinePieceImagePaint, PaintImageTileRule, PaintReflectionMaskLayer,
@@ -108,7 +107,9 @@ impl NinePieceImageGeometry {
             width: fragment.ViewSize().width,
             height: fragment.ViewSize().height,
         };
-        if fragment.paint.Display() == Display::kInline
+        if fragment
+            .GetLayoutObject()
+            .is_some_and(|object| object.StyleRef().Display() == foundation::EDisplay::kInline)
             && fragment.Style().is_some_and(|style| {
                 style.BoxDecorationBreak() == foundation::EBoxDecorationBreak::kSlice
             })
@@ -210,7 +211,7 @@ impl NinePieceImageGeometry {
         {
             return Vec::new();
         }
-        let effective_zoom = f64::from(fragment.paint.EffectiveZoom());
+        let effective_zoom = f64::from(fragment.GetLayoutObject().map_or(1.0, |object| object.StyleRef().EffectiveZoom()));
         let document_image_container_key = fetched.and_then(|resource| {
             ResolveDocumentImageContainerKey(
                 resource,

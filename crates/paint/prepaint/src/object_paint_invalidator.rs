@@ -63,7 +63,11 @@ impl ObjectPaintInvalidator {
             return reason;
         }
 
-        if fragment.paint.InForcedColorsMode() && fragment.paint.IsLayoutBlockFlow() {
+        // object_paint_invalidator.cc: `object_.StyleRef().InForcedColorsMode()
+        // && object_.IsLayoutBlockFlow()`.
+        if fragment.GetLayoutObject().is_some_and(|object| {
+            object.StyleRef().InForcedColorsMode() && object.IsLayoutBlockFlow()
+        }) {
             return PaintInvalidationReason::kBackplate;
         }
 

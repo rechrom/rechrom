@@ -8,6 +8,7 @@ use foundation::{
     IsLayoutFullPaintInvalidationReason, PaintInvalidationReason,
 };
 use layout::result::PreviousBoxGeometry;
+use layout::object::LayoutObject;
 use layout::result::{FragmentPaintData, GapRulePaintData};
 use paint_input_types::FragmentPaintRect;
 use paint_input_types::layout_input::{Offset, Size};
@@ -121,7 +122,9 @@ impl BoxPaintInvalidator {
         } else if HasEffectiveBackground(fragment) {
             let old_size = previous_geometry.map(|old| old.size).unwrap_or_default();
             let new_size = StitchedSize(fragment);
-            if fragment.paint.BackgroundAnyDefaultAttachmentImage()
+            if fragment.GetLayoutObject().is_some_and(|object| {
+                object.StyleRef().BackgroundLayers().AnyLayerHasDefaultAttachmentImage()
+            })
                 && ShouldFullyInvalidateFillLayersOnSizeChange(fragment, old_size, new_size)
             {
                 result.kind = BackgroundInvalidationType::Full;
@@ -152,7 +155,7 @@ impl BoxPaintInvalidator {
             }
         }
 
-        if fragment.paint.IsLayoutView() {
+        if fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutView) {
             let rects =
                 view_background_rects.unwrap_or_else(|| ViewBackgroundRects::Read(fragment));
             let view_kind =
@@ -591,12 +594,15 @@ fn ViewRootGeometryMayInvalidate(
 }
 
 fn HasEffectiveBackground(fragment: &FragmentPaintData) -> bool {
-    fragment.paint.IsLayoutView()
-        || (fragment.paint.HasBackground() && !fragment.paint.BackgroundTransfersToView())
+    fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutView)
+        || (fragment.GetLayoutObject().is_some_and(|object| object.StyleRef().HasBackground())
+            && !fragment.paint.BackgroundTransfersToView())
 }
 
 fn BackgroundUsesContentBox(fragment: &FragmentPaintData) -> bool {
-    fragment.paint.BackgroundAnyLayerUsesContentBox()
+    fragment
+        .GetLayoutObject()
+        .is_some_and(|object| object.StyleRef().BackgroundLayers().AnyLayerUsesContentBox())
 }
 
 fn BackgroundPaintsInContentsSpace(fragment: &FragmentPaintData) -> bool {
@@ -608,7 +614,10 @@ fn BackgroundPaintsInBorderBoxSpace(fragment: &FragmentPaintData) -> bool {
 }
 
 fn BackgroundGeometryDependsOnScrollableOverflowRect(fragment: &FragmentPaintData) -> bool {
-    HasEffectiveBackground(fragment) && fragment.paint.BackgroundAnyLocalAttachmentImage()
+    HasEffectiveBackground(fragment)
+        && fragment.GetLayoutObject().is_some_and(|object| {
+            object.StyleRef().BackgroundLayers().AnyLayerHasLocalAttachmentImage()
+        })
 }
 
 /// Source: `box_paint_invalidator.cc:467-510,530-534`. The immutable Paint
@@ -721,12 +730,12 @@ fn ShouldFullyInvalidateFillLayersOnSizeChange(
     }
     // The object's `StyleRef().BackgroundLayers()`, converted only when the
     // size changed.
-    let layers = fragment
-        .Style()
+    let style = fragment.GetLayoutObject().map(LayoutObject::StyleRef);
+    let layers = style
         .map(layout_style_paint::paint_style_export::Backgrounds)
         .unwrap_or_default();
     ShouldFullyInvalidateBackgroundLayersOnSizeChange(
-        fragment.paint.BackgroundFillLayerCount(),
+        style.map_or(0, layout_style_paint::paint_style_export::BackgroundFillLayerCount),
         &layers,
         old_size,
         new_size,

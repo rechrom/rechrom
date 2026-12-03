@@ -10,7 +10,6 @@ use foundation::{IsFullPaintInvalidationReason, PaintInvalidationReason};
 use layout::result::{FragmentKind, PrePaintSourceObject};
 use layout::result::{FragmentPaintData, PaintFragmentCursor};
 use layout::queries::paint_layer::PaintLayer;
-use layout::values::Display;
 use paint_input_types::layout_input::Offset;
 
 /// Source: `paint_invalidator.h:20-72`.
@@ -156,12 +155,11 @@ impl PaintInvalidator {
         fragment: &FragmentPaintData,
         context: &mut PaintInvalidatorContext,
     ) -> bool {
-        if fragment.paint.IsSVGHiddenContainer()
-            || matches!(
-                fragment.paint.Display(),
-                Display::kTableColumn | Display::kTableColumnGroup
-            )
-        {
+        // paint_invalidator.cc:207-213: `object.IsSVGHiddenContainer() ||
+        // object.IsLayoutTableCol()`.
+        if fragment.GetLayoutObject().is_some_and(|object| {
+            object.IsSVGHiddenContainer() || object.IsLayoutTableCol()
+        }) {
             context.subtree_flags |= PaintInvalidatorContext::SUBTREE_NO_INVALIDATION;
         }
 
