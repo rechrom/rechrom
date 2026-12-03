@@ -345,11 +345,33 @@ impl PaintLayerScrollableArea {
             registered_view_: foundation::WeakMember::default(),
             last_cull_rect_update_scroll_position_: Cell::new(None),
         };
-        // Source: core/paint/paint_layer_scrollable_area.cc:170-176.
+        // Source: core/paint/paint_layer_scrollable_area.cc:170-176:
+        // `scroll_offset_ = element->SavedLayerScrollOffset();
+        // element->SetSavedLayerScrollOffset(ScrollOffset());`, on the real
+        // element's ElementRareData under the Document lease. Until LB-3 the
+        // mirror element also carries the DOM's input scroll offset (reseeded
+        // on every input update), so a non-zero mirror value still wins and
+        // the rare data fills in when the mirror holds none; both are
+        // cleared.
+        let saved = box_
+            .GetDOMNode()
+            .filter(|node| node.IsElementNode())
+            .and_then(|node| node.GetElementRareData())
+            .map(|data| {
+                let offset = data.SavedLayerScrollOffset();
+                data.SetSavedLayerScrollOffset(ScrollOffset::default());
+                offset
+            })
+            .filter(|offset| *offset != ScrollOffset::default());
         let element = DynamicTo::<Element>(box_.GetNode());
         if !element.is_null() {
             area.scroll_offset_ = unsafe { &*element }.SavedLayerScrollOffset();
             unsafe { &mut *element }.SetSavedLayerScrollOffset(ScrollOffset::default());
+        }
+        if let Some(saved) = saved {
+            if area.scroll_offset_ == ScrollOffset::default() {
+                area.scroll_offset_ = saved;
+            }
         }
         area
     }
@@ -533,9 +555,21 @@ impl PaintLayerScrollableArea {
         {
             return true;
         }
-        let node = box_.GetNode();
-        if !node.is_null() {
-            let node = unsafe { &*node };
+        // The same reads on the real node under the Document lease:
+        // IsA<HTMLSelectElement>(node), then EnclosingTextControl(node) being
+        // an HTMLInputElement (the UA shadow host of its inner editor).
+        if let Some(node) = box_.GetDOMNode() {
+            if node.IsHTMLElement("select") {
+                return true;
+            }
+            if node.IsInUserAgentShadowRoot()
+                && node
+                    .OwnerShadowHost()
+                    .is_some_and(|host| host.IsHTMLElement("input"))
+            {
+                return true;
+            }
+        } else if let Some(node) = unsafe { box_.GetNode().as_ref() } {
             if node.IsElementNode() {
                 let element = unsafe { &*(node as *const Node as *const Element) };
                 if element.GetElementType()
@@ -2587,7 +2621,20 @@ impl PaintLayerScrollableArea {
         }
         self.registered_view_ = foundation::WeakMember::default();
         self.scroll_anchor_.Dispose();
-        // Source: core/paint/paint_layer_scrollable_area.cc:218-220.
+        // Source: core/paint/paint_layer_scrollable_area.cc:218-220:
+        // `element->SetSavedLayerScrollOffset(scroll_offset_)` on the real
+        // element's ElementRareData under the Document lease, and on the
+        // mirror element until LB-3 (a Dispose outside a lease reaches only
+        // the mirror).
+        if let Some(node) = unsafe { &*self.GetLayoutBox() }
+            .GetDOMNode()
+            .filter(|node| node.IsElementNode())
+        {
+            if self.scroll_offset_ != ScrollOffset::default() || node.GetElementRareData().is_some() {
+                node.EnsureElementRareData()
+                    .SetSavedLayerScrollOffset(self.scroll_offset_);
+            }
+        }
         let element = DynamicTo::<Element>(unsafe { &*self.GetLayoutBox() }.GetNode());
         if !element.is_null() {
             unsafe { &mut *element }.SetSavedLayerScrollOffset(self.scroll_offset_);

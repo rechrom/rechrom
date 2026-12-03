@@ -20,7 +20,8 @@ use foundation::{gfx, Persistent, PhysicalOffset, PhysicalRect, PhysicalSize};
 use layout::{values::OverflowControlHit, object::Scrollbar};
 use ::layout::values::DocumentSelectionPosition;
 use ::layout::result::{FragmentPaintData, PaintFragmentCursor};
-use ::layout::values::{Display, FloatSide, NodeKind, Offset};
+use ::layout::object::{LayoutBox, LayoutObject};
+use ::layout::values::{NodeKind, Offset};
 use layout_geometry::geometry::physical_rect::PhysicalRectExt;
 use paint_shape::path_hit_test::PaintPathHitTestFactory;
 use std::cell::Cell;
@@ -117,7 +118,9 @@ fn LocalPoint(
     // borrow its style without establishing another transform node.
     if fragment.ViewEstablishesPaintState()
         && fragment.paint.HasSource()
-        && fragment.paint.Position() == ::layout::values::Position::kSticky
+        && fragment.GetLayoutObject().is_some_and(|object| {
+            object.StyleRef().GetPosition() == foundation::EPosition::kSticky
+        })
     {
         point.x -= fragment.paint.StickyOffset().x;
         point.y -= fragment.paint.StickyOffset().y;
@@ -333,7 +336,7 @@ fn HitGeometry(
     // repeated non-first monolithic fragment cannot contribute descendants or
     // become a hit target through this package's flattened traversal.
     if fragment.ViewHidden()
-        || fragment.paint.IsSVGHiddenContainer()
+        || fragment.GetLayoutObject().is_some_and(LayoutObject::IsSVGHiddenContainer)
         || !fragment.ViewCanPaintFragmentOccurrence()
     {
         return None;
@@ -382,7 +385,7 @@ fn HitGeometry(
     }
     // BoxFragmentPainter::NodeAtPoint: rectangular overflow, display lock and
     // the inner contoured border suppress descendants, not the box's own hit.
-    let children_clipped = fragment.paint.ChildPaintBlockedByDisplayLock()
+    let children_clipped = fragment.GetLayoutObject().is_some_and(LayoutObject::ChildPaintBlockedByDisplayLock)
         || outside_overflow_clip
         || (fragment.ViewHitTestOverflowClip().is_some()
             && !InnerBorderContains(query, fragment, point, absolute));
@@ -448,7 +451,7 @@ fn ScrollbarHitTarget<'f>(
             y: point.y - absolute.y,
         },
         overflow_controls: true,
-        frame_view_scrollbar: native_scrollbar.is_some() && fragment.paint.IsLayoutView(),
+        frame_view_scrollbar: native_scrollbar.is_some() && fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutView),
         native_scrollbar,
     })
 }
@@ -470,13 +473,15 @@ fn CanHitTestSelf(fragment: &FragmentPaintData) -> bool {
             style.UsedPointerEvents() == foundation::EPointerEvents::kBoundingBox
         });
     }
-    !matches!(
-        fragment.paint.Display(),
-        Display::kTableRow
-            | Display::kTableSection
-            | Display::kTableHeaderGroup
-            | Display::kTableFooterGroup
-    )
+    !fragment.GetLayoutObject().is_some_and(|object| {
+        matches!(
+            object.StyleRef().Display(),
+            foundation::EDisplay::kTableRow
+                | foundation::EDisplay::kTableRowGroup
+                | foundation::EDisplay::kTableHeaderGroup
+                | foundation::EDisplay::kTableFooterGroup
+        )
+    })
 }
 
 // Chromium: core/paint/box_fragment_painter.cc:2427-2444. LayoutView has no
@@ -486,7 +491,7 @@ fn ViewHitTarget<'f>(
     document: &dom::Document,
     fragment: ResidentFragmentSource<'f>,
 ) -> Option<ResidentFragmentSource<'f>> {
-    if !fragment.paint.IsLayoutView() {
+    if !fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutView) {
         return None;
     }
     let element_id = DocumentElementNodeId(document)?;
@@ -552,10 +557,26 @@ struct HitLayer<'a> {
 
 fn ChildrenAreFlexOrGridItems(fragment: &FragmentPaintData) -> bool {
     fragment.paint.HasSource()
-        && matches!(
-            fragment.paint.Display(),
-            Display::kFlex | Display::kGrid | Display::kGridLanes
-        )
+        && fragment.GetLayoutObject().is_some_and(|object| {
+            matches!(
+                object.StyleRef().Display(),
+                foundation::EDisplay::kFlex
+                    | foundation::EDisplay::kWebkitBox
+                    | foundation::EDisplay::kGrid
+                    | foundation::EDisplay::kGridLanes
+                    | foundation::EDisplay::kInlineGridLanes
+            )
+        })
+}
+
+/// `To<LayoutBox>(object).IsFixedToView()`, read from the live LayoutBox as
+/// PrePaint's fixed-position context switch reads it
+/// (paint_property_tree_builder.cc); hit testing follows the same context.
+fn IsFixedToView(fragment: &FragmentPaintData) -> bool {
+    fragment.GetLayoutObject().is_some_and(|object| {
+        unsafe { foundation::DynamicTo::<LayoutBox>(object).as_ref() }
+            .is_some_and(|layout_box| layout_box.IsFixedToView(std::ptr::null()))
+    })
 }
 
 // PaintLayerPainter flattens non-stacking layers into their nearest stacking
@@ -580,7 +601,7 @@ fn CollectHitLayers<'a>(
     }
     let children_are_flex_or_grid_items = ChildrenAreFlexOrGridItems(&fragment);
     for child in fragment.Children() {
-        let (child_point, child_parent) = if child.paint.FixedToView() {
+        let (child_point, child_parent) = if IsFixedToView(&child) {
             (root_point, Offset::default())
         } else {
             (point, ChildOrigin(&fragment, absolute))
@@ -640,7 +661,7 @@ fn SelfHitPhase(fragment: &FragmentPaintData) -> EventHitPhase {
         ::layout::result::FragmentKind::kText
             | ::layout::result::FragmentKind::kGeneratedText
             | ::layout::result::FragmentKind::kLine
-    ) || fragment.paint.IsLayoutInline()
+    ) || fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutInline)
         || fragment.ViewIsInlineBox()
         || fragment.ViewIsReplaced()
         || IsSvgHitObject(fragment.paint.SourceKind())
@@ -683,9 +704,10 @@ fn HitTestNormalFlowPhase<'f>(
             {
                 continue;
             }
-            let child_is_float = child.paint.Floating() != FloatSide::kNone;
+            let child_is_float =
+                child.GetLayoutObject().is_some_and(|object| object.StyleRef().IsFloating());
             let child_is_atomic = child.ViewPaintedAtomically();
-            let (child_point, child_parent) = if child.paint.FixedToView() {
+            let (child_point, child_parent) = if IsFixedToView(&child) {
                 (root_point, Offset::default())
             } else {
                 (point, ChildOrigin(&fragment, absolute))
@@ -849,7 +871,7 @@ fn HitTestStackingContext<'f>(
     // positive-stacked group first, then normal flow, then negative stacked.
     layers.sort_by_key(|layer| {
         let c = layer.classification;
-        if layer.fragment.paint.IsOverscrollAreaParent() {
+        if layer.fragment.GetLayoutObject().is_some_and(LayoutObject::IsOverscrollAreaParent) {
             (3, 0)
         } else if !c.is_stacked {
             (1, 0)
@@ -866,7 +888,7 @@ fn HitTestStackingContext<'f>(
         layers[negative_count..].partition_point(|layer| !layer.classification.is_stacked);
     let positive_start = negative_count + normal_count;
     let overscroll_start =
-        layers.partition_point(|layer| !layer.fragment.paint.IsOverscrollAreaParent());
+        layers.partition_point(|layer| !layer.fragment.GetLayoutObject().is_some_and(LayoutObject::IsOverscrollAreaParent));
     // Paint appends overscroll-area parents in reverse chaining order, so the
     // inverse hit-test walk consumes this stored group forward.
     for layer in &layers[overscroll_start..] {
@@ -990,7 +1012,7 @@ pub fn TextPositionAtPoint<'a>(
             return;
         }
         for child in fragment.Children().into_iter().rev() {
-            let (child_point, child_parent) = if child.paint.FixedToView() {
+            let (child_point, child_parent) = if IsFixedToView(&child) {
                 (root_point, Offset::default())
             } else {
                 (point, ChildOrigin(&fragment, absolute))

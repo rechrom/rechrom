@@ -11,10 +11,12 @@ pub type FlatTransforms = Arc<[TransformMatrix]>;
 use foundation::{PaintInvalidationReason, TrustedIdentityHashMap as HashMap};
 
 use layout::result::FragmentKind;
+use layout::object::LayoutObject;
 use layout::result::{FragmentPaintData, TextCombinePaintData};
 use paint_input_types::PaintResources;
 use layout::values::PaintStyle;
-use layout::values::{Display, FloatSide, NodeKind, Overflow, Position};
+use foundation::EPosition;
+use layout::values::NodeKind;
 use paint_input_types::layout_input::{
     BorderLineStyle, Edges, Offset, PaintClipPathChild, PaintImage, PaintPathCommand, PaintPathVerb,
     Size, TransformMatrix,
@@ -199,7 +201,7 @@ fn TransformCompositorState(
     value.is_for_svg_child = role == PaintPropertyRole::SvgLocalTransform
         && fragment.paint.SourceKind() != NodeKind::kSvgRoot;
     value.is_frame_paint_offset_translation =
-        role == PaintPropertyRole::PaintOffsetTranslation && fragment.paint.IsLayoutView();
+        role == PaintPropertyRole::PaintOffsetTranslation && fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutView);
     let ns = match role {
         PaintPropertyRole::StickyTranslation => Some(Ns::kStickyTranslation),
         PaintPropertyRole::ElementCanvasTransform => Some(Ns::kElementCanvasTransform),
@@ -1275,9 +1277,9 @@ pub struct FragmentGeometry {
 // an explicit Layout boundary fact.
 fn NeedsIsolationNodes(fragment: &FragmentPaintData) -> bool {
     fragment.paint.PaintLayerClientId() != 0
-        && (fragment.paint.ShouldApplyPaintContainment()
-            || (fragment.paint.ShouldApplyStyleContainment()
-                && fragment.paint.ShouldApplyLayoutContainment()))
+        && (fragment.GetLayoutObject().is_some_and(LayoutObject::ShouldApplyPaintContainment)
+            || (fragment.GetLayoutObject().is_some_and(|object| object.ShouldApplyStyleContainment()
+                && object.ShouldApplyLayoutContainment())))
 }
 
 fn IsSvgLayoutChild(kind: NodeKind) -> bool {
@@ -1326,19 +1328,50 @@ fn IsBackfaceHidden(style: &ComputedStyle) -> bool {
     style.BackfaceVisibility() == foundation::EBackfaceVisibility::kHidden
 }
 
-/// UpdateOffset's resolved motion-path matrix (paint_property_tree_builder.cc
-/// UpdateOffset, ComputedStyle::ApplyTransform against the LayoutBox). Only a
-/// style with an offset has one; the live style answers that test.
-/// TODO(LC2): the matrix itself is still Layout's resolved projection: the
-/// containing LayoutBox resolution has no borrowed accessor yet.
-fn OffsetTransform<'a>(
+/// The LayoutBox an Offset (motion-path) node resolves against: Chromium's
+/// UpdateOffset reads `To<LayoutBox>(object_)` (paint_property_tree_builder.cc
+/// NeedsOffset / UpdateOffset). Only a box whose style has an offset has one.
+fn OffsetLayoutBox<'a>(
     fragment: &'a FragmentPaintData,
     style: &ComputedStyle,
-) -> Option<&'a PaintTransform> {
+) -> Option<&'a layout::object::LayoutBox> {
     if !style.HasOffset() {
         return None;
     }
-    fragment.paint.style.offset_transform.as_ref()
+    let object = fragment.GetLayoutObject()?;
+    unsafe { foundation::DynamicTo::<layout::object::LayoutBox>(object).as_ref() }
+}
+
+fn HasOffsetTransform(fragment: &FragmentPaintData, style: &ComputedStyle) -> bool {
+    OffsetLayoutBox(fragment, style).is_some()
+}
+
+/// UpdateOffset's motion-path matrix: `style.ApplyTransform(matrix, &box,
+/// ComputeReferenceBox(box), kExcludeTransformOperations,
+/// kExcludeTransformOrigin, kIncludeMotionPath,
+/// kExcludeIndependentTransformProperties)` (paint_property_tree_builder.cc
+/// UpdateOffset; ComputedStyle::ApplyTransform). Resolved only while the
+/// node's transform updates; the node stores the matrix.
+fn OffsetTransform(fragment: &FragmentPaintData, style: &ComputedStyle) -> Option<PaintTransform> {
+    use layout_style::style::style_transform::{
+        ApplyIndependentTransformProperties, ApplyMotionPath, ApplyTransformOperations,
+        ApplyTransformOrigin,
+    };
+    let layout_box = OffsetLayoutBox(fragment, style)?;
+    let reference_box = layout::object::ComputeReferenceBoxForLayoutBox(layout_box);
+    let mut offset = foundation::gfx::Transform::default();
+    style.ApplyTransformPhysicalRect(
+        &mut offset,
+        Some(layout_box),
+        &reference_box,
+        ApplyTransformOperations::kExcludeTransformOperations,
+        ApplyTransformOrigin::kExcludeTransformOrigin,
+        ApplyMotionPath::kIncludeMotionPath,
+        ApplyIndependentTransformProperties::kExcludeIndependentTransformProperties,
+    );
+    let mut transform = PaintTransform::default();
+    layout_style_paint::paint_style_export::PushMatrix(&mut transform, offset);
+    Some(transform)
 }
 
 // Source: paint_property_tree_builder.cc NeedsTransform / NeedsTranslate /
@@ -1348,7 +1381,7 @@ fn HasTransformPayload(fragment: &FragmentPaintData, style: &ComputedStyle) -> b
         || !style.Rotate().is_null()
         || !style.Scale().is_null()
         || style.HasTransformOperations()
-        || OffsetTransform(fragment, style).is_some()
+        || HasOffsetTransform(fragment, style)
 }
 
 /// The transform operations of one transform role, converted from the live
@@ -1365,7 +1398,7 @@ fn TransformPayloadForRole(
         PaintPropertyRole::Translate => convert::Translate(style),
         PaintPropertyRole::Rotate => convert::Rotate(style),
         PaintPropertyRole::Scale => convert::Scale(style),
-        PaintPropertyRole::Offset => OffsetTransform(fragment, style).cloned(),
+        PaintPropertyRole::Offset => OffsetTransform(fragment, style),
         PaintPropertyRole::Transform => convert::Transform(style),
         _ => None,
     }
@@ -1432,7 +1465,7 @@ fn TransformPropertyRoles(
             roles.push(role);
         }
     }
-    if OffsetTransform(fragment, style).is_some() {
+    if HasOffsetTransform(fragment, style) {
         roles.push(PaintPropertyRole::Offset);
     }
     if style.HasTransformOperations()
@@ -1453,10 +1486,10 @@ fn TransformPropertyRoles(
 // reasons not represented by the typed boundary remain explicitly
 // unsupported; no style/display proxy is substituted for them.
 fn NeedsPaintOffsetTranslation(fragment: &FragmentPaintData, style: Option<&ComputedStyle>) -> bool {
-    if !fragment.paint.IsBoxModelObject() || IsSvgLayoutChild(fragment.paint.SourceKind()) {
+    if !fragment.GetLayoutObject().is_some_and(LayoutObject::IsBoxModelObject) || IsSvgLayoutChild(fragment.paint.SourceKind()) {
         return false;
     }
-    if fragment.paint.IsLayoutView() {
+    if fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutView) {
         return true;
     }
     let Some(style) = style else {
@@ -1468,17 +1501,17 @@ fn NeedsPaintOffsetTranslation(fragment: &FragmentPaintData, style: Option<&Comp
         || fragment.paint.StickyConstraint().is_some()
         || fragment.paint.StickyOffset().x != 0.0
         || fragment.paint.StickyOffset().y != 0.0
-        || fragment.paint.NeedsAnchorPositionScrollAdjustment()
+        || crate::compositing_reason_finder::NeedsAnchorPositionScrollAdjustment(fragment)
         || fragment.ViewScrollbarsPaintAsOverlay().is_some()
         || fragment.paint.SourceKind() == NodeKind::kSvgRoot
         || (fragment.paint.PaintLayerClientId() != 0
             && (HasReferenceFilterOrReflection(style) || style.HasBackdropFilter()))
-        || fragment.paint.FixedToView()
+        || crate::compositing_reason_finder::IsFixedToView(fragment)
     {
         return true;
     }
     if HasSupportedDirectCompositingReasons(fragment) || IsBackfaceHidden(style) {
-        return !fragment.paint.IsLayoutInline() || fragment.paint.PaintLayerIsSelfPainting();
+        return !fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutInline) || fragment.paint.PaintLayerIsSelfPainting();
     }
     false
 }
@@ -1548,11 +1581,12 @@ fn CanPropagateSubpixelAccumulation(
     let rotate = TransformPayloadForRole(fragment, style, PaintPropertyRole::Rotate);
     let scale = TransformPayloadForRole(fragment, style, PaintPropertyRole::Scale);
     let transform = TransformPayloadForRole(fragment, style, PaintPropertyRole::Transform);
+    let offset = OffsetTransform(fragment, style);
     let matrix = [
         translate.as_ref(),
         rotate.as_ref(),
         scale.as_ref(),
-        OffsetTransform(fragment, style),
+        offset.as_ref(),
         transform.as_ref(),
     ]
     .into_iter()
@@ -1597,15 +1631,14 @@ pub fn ResolveFragmentGeometry(
     };
     let style = SourceStyle(fragment);
     let establishes = fragment.ViewEstablishesPaintState();
-    let position = if fragment.paint.HasSource() {
-        fragment.paint.Position()
-    } else {
-        Position::kStatic
+    let position = match fragment.GetLayoutObject() {
+        Some(object) if fragment.paint.HasSource() => object.StyleRef().GetPosition(),
+        _ => EPosition::kStatic,
     };
     // NeedsStickyTranslation is driven by sticky constraints, not by the
     // current offset. At scroll origin the offset is commonly zero, but the
     // identity property node is still required for impl-side scrolling.
-    let has_sticky_translation = position == Position::kSticky
+    let has_sticky_translation = position == EPosition::kSticky
         && (fragment.paint.StickyConstraint().is_some()
             || fragment.paint.StickyOffset().x != 0.0
             || fragment.paint.StickyOffset().y != 0.0);
@@ -1998,13 +2031,13 @@ fn NeedsOverflowClip(node: &FragmentPaintData) -> bool {
     if node.paint.SourceKind() == NodeKind::kSvgViewportContainer {
         return node.paint.SvgViewport().is_some_and(|v| v.clip.is_some());
     }
-    if !node.paint.IsLayoutBox() {
+    if !node.GetLayoutObject().is_some_and(LayoutObject::IsBox) {
         return false;
     }
-    if node.paint.IsOverscrollContainer() {
+    if node.GetLayoutObject().is_some_and(LayoutObject::IsOverscrollContainer) {
         return true;
     }
-    node.paint.ShouldClipOverflowAlongEitherAxis()
+    node.GetLayoutObject().is_some_and(LayoutObject::ShouldClipOverflowAlongEitherAxis)
 }
 
 // Source: paint_property_tree_builder.cc:3015-3034. Border-shape has no
@@ -2015,9 +2048,9 @@ fn NeedsInnerBorderRadiusClip(node: &FragmentPaintData) -> bool {
         return false;
     }
     node.Style().is_some_and(ComputedStyle::HasBorderRadius)
-        && node.paint.IsLayoutBox()
+        && node.GetLayoutObject().is_some_and(LayoutObject::IsBox)
         && NeedsOverflowClip(node)
-        && node.paint.ShouldClipOverflowAlongBothAxes()
+        && node.GetLayoutObject().is_some_and(LayoutObject::ShouldClipOverflowAlongBothAxis)
 }
 
 fn ClipsOverflow(node: &FragmentPaintData) -> bool {
@@ -3444,6 +3477,26 @@ fn GeometryBoxClipPathRadii(
     Ok(radii)
 }
 
+/// A table's grid rect relative to its fragment: TablePainter paints the
+/// table's background and mask on `WritingModeConverter(fragment_.Style()
+/// .GetWritingDirection(), fragment_.Size()).ToPhysical(fragment_
+/// .TableGridRect())` (core/paint/table_painters.cc:421-429), read from the
+/// resident table fragment. None for anything but a table.
+fn TableGridPhysicalRect(fragment: &FragmentPaintData) -> Option<PaintRect> {
+    let table = fragment.ResidentBoxFragment().filter(|table| table.IsTable())?;
+    let grid = layout_geometry::geometry::writing_mode_converter::WritingModeConverter::new(
+        table.Style().GetWritingDirection(),
+        table.Size(),
+    )
+    .ToPhysicalRect(table.TableGridRect());
+    Some(PaintRect {
+        x: grid.offset.left.ToDouble(),
+        y: grid.offset.top.ToDouble(),
+        width: grid.size.width.ToDouble(),
+        height: grid.size.height.ToDouble(),
+    })
+}
+
 fn MaskBox(
     fragment: &FragmentPaintData,
     absolute_offset: Offset,
@@ -3456,12 +3509,12 @@ fn MaskBox(
         width: fragment.ViewSize().width,
         height: fragment.ViewSize().height,
     };
-    if let Some(table) = fragment.ViewTable() {
+    if let Some(grid) = TableGridPhysicalRect(fragment) {
         rect = PaintRect {
-            x: absolute_offset.x + table.grid_offset.x,
-            y: absolute_offset.y + table.grid_offset.y,
-            width: table.grid_size.width,
-            height: table.grid_size.height,
+            x: absolute_offset.x + grid.x,
+            y: absolute_offset.y + grid.y,
+            width: grid.width,
+            height: grid.height,
         };
     } else if let Some(fieldset) = fragment.ViewFieldset() {
         // FieldsetPainter::PaintMask contracts the paint rect by the same
@@ -3620,7 +3673,11 @@ fn MaskClipRadii(fragment: &FragmentPaintData, box_type: BackgroundBox) -> Paint
         inset.bottom += fragment.Padding().bottom;
         inset.left += fragment.Padding().left;
     }
-    let outer_size = fragment.ViewTable().map_or_else(
+    let outer_size = TableGridPhysicalRect(fragment).map(|grid| Size {
+        width: grid.width,
+        height: grid.height,
+    });
+    let outer_size = outer_size.map_or_else(
         || {
             fragment
                 .ViewFieldset()
@@ -3635,7 +3692,7 @@ fn MaskClipRadii(fragment: &FragmentPaintData, box_type: BackgroundBox) -> Paint
                         .max(0.0),
                 })
         },
-        |table| table.grid_size,
+        |grid_size| grid_size,
     );
     match fragment.Style() {
         Some(style) => {
@@ -3746,7 +3803,7 @@ fn ResolveMaskLayers(
                         let zoom = if IsSvgEffectChild(fragment.paint.SourceKind()) {
                             1.0
                         } else {
-                            f64::from(fragment.paint.EffectiveZoom())
+                            f64::from(fragment.GetLayoutObject().map_or(1.0, |object| object.StyleRef().EffectiveZoom()))
                         };
                         let (region, shader) = crate::paint_shader_resolver::ResolveLocalSvgMask(
                             graph,
@@ -3847,7 +3904,7 @@ fn ResolveMaskLayers(
             &positioning,
             image,
             image_orientation,
-            f64::from(fragment.paint.EffectiveZoom()),
+            f64::from(fragment.GetLayoutObject().map_or(1.0, |object| object.StyleRef().EffectiveZoom())),
         );
         let tile_geometry = ResolveBackgroundTile(&layer.image, &positioning, tile_size);
         let tile = if layer.image.shader.is_some()
@@ -3887,7 +3944,7 @@ fn ResolveMaskLayers(
                         width: tile.width,
                         height: tile.height,
                     },
-                    f64::from(fragment.paint.EffectiveZoom()),
+                    f64::from(fragment.GetLayoutObject().map_or(1.0, |object| object.StyleRef().EffectiveZoom())),
                     resources,
                     dark_color_scheme,
                 )
@@ -4131,7 +4188,8 @@ fn HasPaintedOutline(style: &ComputedStyle) -> bool {
 // layer visit empty phases, so only non-layer children are aggregated.
 fn OwnPhaseNeeds(fragment: &FragmentPaintData, is_paint_layer: bool) -> PhaseNeeds {
     PhaseNeeds {
-        float: fragment.paint.HasSource() && fragment.paint.Floating() != FloatSide::kNone,
+        float: fragment.paint.HasSource()
+            && fragment.GetLayoutObject().is_some_and(|object| object.StyleRef().IsFloating()),
         outline: !is_paint_layer
             && (fragment.paint.FocusedImageMapArea().is_some()
                 || fragment
@@ -4471,7 +4529,9 @@ fn InlineOutlineCandidate(fragment: &FragmentPaintData) -> bool {
         && fragment.ViewKind() == FragmentKind::kBox
         && fragment.paint.HasSource()
         && fragment.ViewEstablishesPaintState()
-        && fragment.paint.Display() == Display::kInline
+        && fragment
+            .GetLayoutObject()
+            .is_some_and(|object| object.StyleRef().Display() == foundation::EDisplay::kInline)
         && fragment.Style().is_some_and(|style| {
             style.Visibility() == foundation::EVisibility::kVisible && HasPaintedOutline(style)
         })
@@ -4970,7 +5030,7 @@ impl PrePaintTreeWalk {
         &self,
         root: &FragmentPaintData,
     ) -> Option<paint_artifact::PaintCompositorViewport> {
-        if !root.paint.IsLayoutView() {
+        if !root.GetLayoutObject().is_some_and(LayoutObject::IsLayoutView) {
             return None;
         }
         Some(paint_artifact::PaintCompositorViewport {
@@ -5015,7 +5075,7 @@ impl PrePaintTreeWalk {
                 self.active_blocking_wheel_targets
                     .binary_search(&fragment.ViewNodeId())
                     .is_ok()
-                    || (fragment.paint.IsLayoutView()
+                    || (fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutView)
                         && self.active_blocking_wheel_targets.binary_search(&0).is_ok())
             } else {
                 fragment.paint.InsideBlockingWheelEventHandler()
@@ -5063,8 +5123,8 @@ impl PrePaintTreeWalk {
         if base.blocking_wheel_event_handler_changed
             || base.canvas_contents.is_some()
             || parent_invalidation.NeedsSubtreeWalk()
-            || fragment.paint.IsSVGHiddenContainer()
-            || (fragment.paint.FixedToView() && fragment.ViewEstablishesPaintState())
+            || fragment.GetLayoutObject().is_some_and(LayoutObject::IsSVGHiddenContainer)
+            || (crate::compositing_reason_finder::IsFixedToView(fragment) && fragment.ViewEstablishesPaintState())
             || self.local_frame_views.contains_key(&client)
             || self.must_visit_clients.contains(&client)
         {
@@ -5335,7 +5395,7 @@ impl PrePaintTreeWalk {
         );
         // The invalidators read the previous box geometry from the source
         // LayoutBox (PreviousBoxGeometry); no previous fragment is retained.
-        let mut table_cell_geometry_changed = fragment.paint.Display() == Display::kTableCell
+        let mut table_cell_geometry_changed = fragment.GetLayoutObject().is_some_and(LayoutObject::IsTableCell)
             && should_run_invalidation
             && TableCellPaintInvalidator::CellGeometryChanged(
                 &fragment,
@@ -5556,7 +5616,7 @@ impl PrePaintTreeWalk {
                     view_background_rects,
                 );
             if self.view_background_geometry_changed
-                && fragment.paint.IsBackgroundAttachmentFixedObject()
+                && fragment.GetLayoutObject().is_some_and(LayoutObject::IsBackgroundAttachmentFixedObject)
             {
                 background = BackgroundInvalidation {
                     kind: BackgroundInvalidationType::Full,
@@ -5576,7 +5636,7 @@ impl PrePaintTreeWalk {
         // LayoutObject for the next walk.
         fragment.paint.UpdateSourcePreviousVisibilityVisible();
         let reason = if fragment.ViewKind() == FragmentKind::kBox {
-            if fragment.paint.Display() == Display::kTableCell {
+            if fragment.GetLayoutObject().is_some_and(LayoutObject::IsTableCell) {
                 TableCellPaintInvalidator::ComputePaintInvalidationReason(
                     &fragment,
                     None,
@@ -5585,7 +5645,7 @@ impl PrePaintTreeWalk {
                     invalidation_context,
                     reason,
                 )
-            } else if fragment.paint.IsLayoutBlock() {
+            } else if fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutBlock) {
                 BlockPaintInvalidator::ComputePaintInvalidationReason(
                     &fragment,
                     None,
@@ -5715,8 +5775,8 @@ impl PrePaintTreeWalk {
             || ctx.inherited.blocking_wheel_event_handler_changed
             || ctx.inherited.canvas_contents.is_some()
             || ctx.invalidation.NeedsSubtreeWalk()
-            || fragment.paint.IsSVGHiddenContainer()
-            || (fragment.paint.FixedToView() && fragment.ViewEstablishesPaintState())
+            || fragment.GetLayoutObject().is_some_and(LayoutObject::IsSVGHiddenContainer)
+            || (crate::compositing_reason_finder::IsFixedToView(fragment) && fragment.ViewEstablishesPaintState())
             || self.local_frame_views.contains_key(&client)
             || self.must_build_clients.contains(&client)
             || self.previous_display_lock_walks.contains_key(&client)
@@ -5788,7 +5848,7 @@ impl PrePaintTreeWalk {
         // the build path runs.
         let mut probe = ctx.invalidation;
         let invalidate = PaintInvalidator::UpdateContext(fragment, &mut probe);
-        if invalidate && fragment.paint.Display() == Display::kTableCell {
+        if invalidate && fragment.GetLayoutObject().is_some_and(LayoutObject::IsTableCell) {
             return Err(CLEAN_REJECT_WALK_STATE);
         }
         Ok((cached.map(|cached| cached.context.clone()), invalidate))
@@ -6321,7 +6381,7 @@ impl PrePaintTreeWalk {
         base: &ChildContext,
     ) -> InheritedContext {
         // cpp: paint_property_tree_builder.cc:4519-4532.
-        if child.paint.IsSVGHiddenContainer() {
+        if child.GetLayoutObject().is_some_and(LayoutObject::IsSVGHiddenContainer) {
             return InheritedContext {
                 inside_blocking_wheel_event_handler: base.inside_blocking_wheel_event_handler,
                 blocking_wheel_event_handler_changed: base.blocking_wheel_event_handler_changed,
@@ -6344,7 +6404,7 @@ impl PrePaintTreeWalk {
                 flex_or_grid_item: false,
             };
         }
-        if child.paint.FixedToView() && child.ViewEstablishesPaintState() {
+        if crate::compositing_reason_finder::IsFixedToView(child) && child.ViewEstablishesPaintState() {
             // Blink switches fixed-to-view descendants to the LayoutView's
             // fixed-position context. Its transform is above document scroll,
             // but its clip still excludes classic root scrollbar gutters.
@@ -6447,8 +6507,7 @@ impl PrePaintTreeWalk {
         &self,
         fragment: &FragmentPaintData,
     ) -> Option<LogicalEffectContext> {
-        let position = fragment.paint.Position();
-        if position != Position::kAbsolute && position != Position::kFixed {
+        if !fragment.GetLayoutObject().is_some_and(|object| object.StyleRef().HasOutOfFlowPosition()) {
             return None;
         }
         let logical_id = fragment.paint.LogicalParentNodeId()?;
@@ -7010,8 +7069,7 @@ impl PrePaintTreeWalk {
             return;
         };
         let fragment = cursor.PaintData();
-        let position = fragment.paint.Position();
-        if position == Position::kAbsolute || position == Position::kFixed {
+        if fragment.GetLayoutObject().is_some_and(|object| object.StyleRef().HasOutOfFlowPosition()) {
             if let Some(logical_id) = fragment.paint.LogicalParentNodeId().filter(|id| {
                 self.logical_effects_changed.contains(id) && !ancestors.contains(id)
             }) {
@@ -7122,21 +7180,21 @@ impl PrePaintTreeWalk {
         }
         // The cull rects below are mapped from the paint parent's context,
         // which a fixed-to-view object does not inherit.
-        if fragment.paint.FixedToView() || fragment.paint.IsSVGHiddenContainer() {
+        if crate::compositing_reason_finder::IsFixedToView(fragment) || fragment.GetLayoutObject().is_some_and(LayoutObject::IsSVGHiddenContainer) {
             return Err(2);
         }
         let style = SourceStyle(fragment).ok_or(2u8)?;
         // SVG children (4959-4962) and canvas-rendered subtrees (4993-5000).
         if IsSvgLayoutChild(fragment.paint.SourceKind())
             || fragment.paint.SvgLocalTransform().is_some()
-            || (fragment.paint.CanvasDrawElementEnabled() && fragment.paint.IsInCanvasSubtree())
+            || (fragment.GetLayoutObject().is_some_and(|object| object.CanvasDrawElementEnabledForLayout() && object.IsInCanvasSubtree()))
         {
             return Err(3);
         }
         // The object's own flat matrices end with Transform
         // (ResolveFragmentGeometry); a text-combine matrix follows it and an
         // element canvas transform is not in the list.
-        if fragment.paint.IsTextCombine() || fragment.paint.ElementCanvasTransformInput().is_some() {
+        if fragment.GetLayoutObject().is_some_and(layout::object::DispatchIsLayoutTextCombine) || fragment.paint.ElementCanvasTransformInput().is_some() {
             return Err(4);
         }
         let flat = data.FlatReplay();

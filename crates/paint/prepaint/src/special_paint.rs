@@ -6,7 +6,7 @@ use crate::cull_rect_updater::{CullRectUpdater, RetainedCullRect, ShouldUseInfin
 use crate::fragment_data::PrePaintFragmentData;
 use crate::pre_paint_tree_walk::PrePaintTreeWalk;
 use foundation::TrustedIdentityHashMap as HashMap;
-use layout::values::Position;
+use foundation::EPosition;
 use layout::result::PaintFragmentCursor;
 use paint_artifact::{
     paint_property_tree::{ClipPaintPropertyNode, PropertyTreeState},
@@ -83,7 +83,10 @@ impl OverriddenCullRectScope<'_> {
         starting: bool,
     ) {
         let fragment = cursor.PaintData();
-        if fragment.paint.IsFragmentLessBox() || fragment.paint.IsSVGHiddenContainer() {
+        if fragment
+            .GetLayoutObject()
+            .is_some_and(|object| object.IsFragmentLessBox() || object.IsSVGHiddenContainer())
+        {
             return;
         }
         // Only occurrences a PrePaint walk produced FragmentData for.
@@ -97,9 +100,9 @@ impl OverriddenCullRectScope<'_> {
         // remain distinct from the logical/stacking traversal parent.
         let mut context = context.clone();
         if !starting {
-            match fragment.paint.Position() {
-                Position::kAbsolute => context.current = context.absolute.clone(),
-                Position::kFixed => context.current = context.fixed.clone(),
+            match fragment.GetLayoutObject().map(|object| object.StyleRef().GetPosition()) {
+                Some(EPosition::kAbsolute) => context.current = context.absolute.clone(),
+                Some(EPosition::kFixed) => context.current = context.fixed.clone(),
                 _ => {}
             }
         }
@@ -155,7 +158,9 @@ impl OverriddenCullRectScope<'_> {
             let mut local_state = local_border_box.clone();
             // source.cc:454-486: a viewport-fixed paint-offset translation
             // uses the viewport clip, ignoring movable non-container clips.
-            if fragment.paint.Position() == Position::kFixed
+            if fragment
+                .GetLayoutObject()
+                .is_some_and(|object| object.StyleRef().GetPosition() == EPosition::kFixed)
                 && paint_artifact::property_cell::with_access(|access| {
                     paint_offset_translation
                         .as_ref()

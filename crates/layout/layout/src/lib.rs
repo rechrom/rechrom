@@ -291,8 +291,25 @@ pub mod object {
     // dom_to_layout/layout_object_tree_builder.cc) holds the parent
     // LayoutObject* it attaches under and checks its class
     // (LayoutSVGInline::IsChildAllowed). Read by dom's builder inside the
-    // boundary-3 `LayoutTreeUpdate` transaction.
+    // boundary-3 `LayoutTreeUpdate` transaction. PrePaint and hit testing
+    // read `object_`'s type and style facts directly
+    // (core/paint/paint_property_tree_builder.cc, pre_paint_tree_walk.cc,
+    // box_fragment_painter.cc NodeAtPoint), lent by
+    // `FragmentPaintData::GetLayoutObject`; read by prepaint and
+    // interaction_hit_testing.
     pub use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
+    // PrePaint reads `object_` and `To<LayoutBox>(object_)` directly
+    // (core/paint/paint_property_tree_builder.cc, e.g. :1180-1185
+    // IsFixedToView / NeedsAnchorPositionScrollAdjustment;
+    // pre_paint_tree_walk.cc; compositing_reason_finder.cc), lent by
+    // `FragmentPaintData::GetLayoutObject`. Read by prepaint and
+    // interaction_hit_testing.
+    pub use layout_base::internal::layout_box::LayoutBox;
+    // PaintPropertyTreeBuilder resolves the motion-path offset matrix with
+    // `style.ApplyTransform(matrix, &box, ComputeReferenceBox(box), ...)`
+    // (core/paint/paint_property_tree_builder.cc UpdateOffset,
+    // core/layout/transform_utils.h ComputeReferenceBox). Read by prepaint.
+    pub use layout_base::internal::transform_utils::ComputeReferenceBoxForLayoutBox;
     // EventHandler reads the hit layer's PaintLayerScrollableArea for the
     // resize control (core/input/event_handler.cc:540-542, 978-979). Read by
     // interaction_event_handling.

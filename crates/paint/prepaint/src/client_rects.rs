@@ -6,8 +6,8 @@ use crate::pre_paint_tree_walk::{
     ResolveFragmentGeometry, SvgViewBoxTransform,
 };
 use layout::result::FragmentKind;
+use layout::object::LayoutObject;
 use layout::result::FragmentPaintData;
-use layout::values::Position;
 use paint_input_types::layout_input::{Offset, TransformMatrix};
 use layout::result::PaintFragmentCursor;
 use paint_artifact::geometry_mapper::{MapRectToRoot, MultiplyTransforms, TranslationTransform};
@@ -117,7 +117,7 @@ fn Gather<'a>(
         absolute_offset: geometry.absolute_offset,
         // LayoutSVGHiddenContainer overrides QuadsInAncestorInternal with
         // no quads. Its descendants still expose their own SVG geometry.
-        rect: (fragment.ViewKind() == FragmentKind::kBox && !fragment.paint.IsSVGHiddenContainer())
+        rect: (fragment.ViewKind() == FragmentKind::kBox && !fragment.GetLayoutObject().is_some_and(LayoutObject::IsSVGHiddenContainer))
             .then(|| {
                 MapRectToRoot(
                     PaintRect {
@@ -163,7 +163,7 @@ fn Gather<'a>(
         }
     }
     for child in fragment.Children() {
-        let child_index = if child.paint.FixedToView() {
+        let child_index = if crate::compositing_reason_finder::IsFixedToView(&child) {
             // Match PrePaint's LayoutView fixed-position context. Client rects
             // are viewport-relative and therefore must not inherit document
             // scroll geometry either.
@@ -379,10 +379,9 @@ fn RestoreLogicalOutOfFlowParents(nodes: &mut [GeometryNode<'_>]) {
                 .and_then(|id| source_nodes.get(&id))
                 .and_then(|candidates| LogicalParentOccurrence(nodes, index, candidates))
         });
-        let is_out_of_flow = matches!(
-            fragment.paint.Position(),
-            Position::kAbsolute | Position::kFixed
-        );
+        let is_out_of_flow = fragment
+            .GetLayoutObject()
+            .is_some_and(|object| object.StyleRef().HasOutOfFlowPosition());
         if let Some(logical) = logical_parent.filter(|&logical| {
             is_out_of_flow
                 && logical_id.is_some()

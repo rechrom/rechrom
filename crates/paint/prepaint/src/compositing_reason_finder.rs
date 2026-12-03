@@ -5,6 +5,7 @@
 
 use foundation::{CompositingReason, CompositingReasonCombos, CompositingReasons};
 use layout::result::FragmentKind;
+use layout::object::{LayoutBox, LayoutObject};
 use layout::result::FragmentPaintData;
 use foundation::CSSPropertyID;
 use layout::values::NodeKind;
@@ -21,6 +22,39 @@ thread_local! {
     static DIRECT_REASONS: DirectReasonsMemo = const {
         DirectReasonsMemo { active: Cell::new(false), reasons: Cell::new(None) }
     };
+}
+
+/// Source: compositing_reason_finder.cc DirectReasonsForPaintProperties
+/// (`if (object.CanHaveAdditionalCompositingReasons()) reasons |=
+/// object.AdditionalCompositingReasons();`), read from the live LayoutObject.
+fn AdditionalCompositingReasons(object: Option<&LayoutObject>) -> CompositingReasons {
+    match object {
+        Some(object) if object.CanHaveAdditionalCompositingReasons() => {
+            object.AdditionalCompositingReasons()
+        }
+        _ => CompositingReasons::new(),
+    }
+}
+
+/// `To<LayoutBox>(object).NeedsAnchorPositionScrollAdjustment()`
+/// (compositing_reason_finder.cc DirectReasonsForPaintProperties;
+/// paint_property_tree_builder.cc NeedsPaintOffsetTranslation), read from the
+/// live LayoutBox.
+pub(crate) fn NeedsAnchorPositionScrollAdjustment(fragment: &FragmentPaintData) -> bool {
+    fragment.GetLayoutObject().is_some_and(|object| {
+        unsafe { foundation::DynamicTo::<LayoutBox>(object).as_ref() }
+            .is_some_and(LayoutBox::NeedsAnchorPositionScrollAdjustment)
+    })
+}
+
+/// `To<LayoutBox>(object).IsFixedToView()` (paint_property_tree_builder.cc
+/// NeedsPaintOffsetTranslation and the fixed-position context switch), read
+/// from the live LayoutBox. Non-box objects are never fixed to the view.
+pub(crate) fn IsFixedToView(fragment: &FragmentPaintData) -> bool {
+    fragment.GetLayoutObject().is_some_and(|object| {
+        unsafe { foundation::DynamicTo::<LayoutBox>(object).as_ref() }
+            .is_some_and(|layout_box| layout_box.IsFixedToView(std::ptr::null()))
+    })
 }
 
 /// Guard returned by `CompositingReasonFinder::DirectReasonsScope`; the
@@ -136,8 +170,8 @@ impl CompositingReasonFinder {
                 | NodeKind::kSvgShape
         );
         let supports_transform_animation = if is_svg_child {
-            !fragment.paint.IsSVGHiddenContainer()
-                && !fragment.paint.IsLayoutInline()
+            !fragment.GetLayoutObject().is_some_and(LayoutObject::IsSVGHiddenContainer)
+                && !fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutInline)
                 && fragment.ViewKind() == FragmentKind::kBox
         } else {
             fragment.ViewKind() == FragmentKind::kBox
@@ -243,26 +277,26 @@ impl CompositingReasonFinder {
     }
 
     fn ComputeDirectReasonsForPaintProperties(fragment: &FragmentPaintData) -> CompositingReasons {
-        if fragment.paint.IsPrinting() {
+        if fragment.GetLayoutObject().is_some_and(LayoutObject::IsPrintingForLayout) {
             return CompositingReasons::new();
         }
         // Source: compositing_reason_finder.cc:380-388 reads
         // `object.StyleRef()`. A slot without a live style (a hand-built
         // fixture) has no style-driven reasons.
         let Some(style) = fragment.paint.HasSource().then(|| fragment.Style()).flatten() else {
-            return fragment.paint.AdditionalCompositingReasons();
+            return AdditionalCompositingReasons(fragment.GetLayoutObject());
         };
         let mut reasons = Self::CompositingReasonsForAnimation(fragment, style);
         reasons.PutAll(Self::CompositingReasonsForWillChange(style));
         reasons.PutAll(Self::PotentialCompositingReasonsFor3DTransform(style));
-        reasons.PutAll(fragment.paint.AdditionalCompositingReasons());
-        if fragment.paint.IsGlobalRootScroller() {
+        reasons.PutAll(AdditionalCompositingReasons(fragment.GetLayoutObject()));
+        if fragment.GetLayoutObject().is_some_and(LayoutObject::IsGlobalRootScroller) {
             reasons.Put(CompositingReason::kRootScroller);
         }
         if fragment.paint.StickyConstraint().is_some() {
             reasons.Put(CompositingReason::kStickyPosition);
         }
-        if fragment.paint.NeedsAnchorPositionScrollAdjustment() {
+        if NeedsAnchorPositionScrollAdjustment(fragment) {
             reasons.Put(CompositingReason::kAnchorPosition);
         }
         if style.HasBackdropFilter() {
@@ -343,7 +377,7 @@ impl CompositingReasonFinder {
         fragment: &FragmentPaintData,
         reasons_except_scrolling: CompositingReasons,
     ) -> bool {
-        if fragment.paint.CanvasDrawElementEnabled() && fragment.paint.IsInCanvasSubtree() {
+        if fragment.GetLayoutObject().is_some_and(|object| object.CanvasDrawElementEnabledForLayout() && object.IsInCanvasSubtree()) {
             return false;
         }
         if !reasons_except_scrolling.IsEmpty() {
@@ -357,7 +391,7 @@ impl CompositingReasonFinder {
         }
         // Every Page is an independent local root in Rechrom. The source's
         // owner/document/body fallback is only needed for embedded frame trees.
-        fragment.paint.IsLayoutView()
+        fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutView)
     }
 
     /// Overlay scrollbar opacity is always compositor animated.

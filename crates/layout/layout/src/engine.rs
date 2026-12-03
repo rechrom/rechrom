@@ -12,8 +12,8 @@
 use foundation::LifecycleInvalidation;
 use layout_base::layout_registry::LayoutRegistry;
 use layout_base::layout_engine::{
-    FormControlMutation, LayoutEngine as CoreLayoutEngine, LayoutMutation, LayoutPaintOutput,
-    PrePaintInputUpdate, ScrollLayoutUpdate, ScrollMutation,
+    DocumentLease, FormControlMutation, LayoutDocument, LayoutEngine as CoreLayoutEngine,
+    LayoutMutation, LayoutPaintOutput, PrePaintInputUpdate, ScrollLayoutUpdate, ScrollMutation,
 };
 use layout_base::layout_selection::SelectionMutation;
 
@@ -128,8 +128,18 @@ impl LayoutEngine {
     /// the engine rejected the input (no resident owner, unchanged state, a
     /// cancelled timer), so a caller that offered an incremental update
     /// falls back to its complete one.
+    ///
+    /// `document` is the live Document the resident LayoutObjects stand
+    /// for, leased for this call only (including a `TreeUpdate`
+    /// transaction): LayoutObject::GetNode reads the real node through it,
+    /// as Blink's LayoutObject reads its `Member<Node>`.
     #[inline]
-    pub fn Apply(&mut self, mutation: LayoutMutation<'_>) -> LifecycleInvalidation {
+    pub fn Apply(
+        &mut self,
+        document: &LayoutDocument,
+        mutation: LayoutMutation<'_>,
+    ) -> LifecycleInvalidation {
+        let _lease = DocumentLease::new(document);
         let invalidation = MutationInvalidation(&mutation);
         if self.engine.ApplyMutation(mutation) {
             invalidation
@@ -247,8 +257,11 @@ fn MutationInvalidation(mutation: &LayoutMutation<'_>) -> LifecycleInvalidation 
 
 /// Lifecycle door: LocalFrameView::UpdateLayout up to the caller's target.
 impl LayoutEngine {
+    ///
+    /// `document` is leased for this call only, as for [`Self::Apply`].
     #[inline]
-    pub fn Update(&mut self, until: Until) -> LayoutUpdateResult {
+    pub fn Update(&mut self, document: &LayoutDocument, until: Until) -> LayoutUpdateResult {
+        let _lease = DocumentLease::new(document);
         match until {
             Until::LayoutClean => LayoutUpdateResult::Updated(self.engine.UpdateLayoutIfNeeded()),
             Until::PrePaint => LayoutUpdateResult::Updated(self.engine.LayoutIfNeeded()),

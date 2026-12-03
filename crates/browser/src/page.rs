@@ -2307,9 +2307,10 @@ impl PageState {
         let document_identity = self.document.borrow().GetDocument().RootHandle().Identity();
         let invalidated = {
             let mut layout = self.layout_engine.borrow_mut();
+            let owner = self.document.borrow();
             pending.into_iter().fold(false, |changed, pending| {
                 (pending.document_identity == document_identity
-                    && layout.Apply(layout::mutation::LayoutMutation::Selection(
+                    && layout.Apply(owner.GetDocument(), layout::mutation::LayoutMutation::Selection(
                         layout::queries::selection::SelectionMutation::InvalidateTextOverflowLayoutForNode {
                             node_id: pending.node_id,
                         },
@@ -3528,8 +3529,8 @@ impl PageState {
                 let mut layout = self.layout_engine.borrow_mut();
                 let mut document = self.document.borrow_mut();
                 for &(node_id, offset, scroll_type) in updates.iter() {
-                    if document.EmitScrollOffset(node_id, offset, scroll_type, |mutation| {
-                        !layout.Apply(mutation).is_empty()
+                    if document.EmitScrollOffset(node_id, offset, scroll_type, |document, mutation| {
+                        !layout.Apply(document, mutation).is_empty()
                     }) {
                         applied_scrolls += 1;
                     }
@@ -3819,6 +3820,7 @@ impl PageState {
                         break;
                     }
                     let _relayout = self.layout_engine.borrow_mut().Apply(
+                        self.document.borrow().GetDocument(),
                         layout::mutation::LayoutMutation::InvalidateLayoutForFontUpdates,
                     );
                 }
@@ -4986,6 +4988,7 @@ impl Page {
         // Page::GetAutoscrollController() for LayoutObject::WillBeDestroyed
         // (layout_object.cc:4086-4091) on this frame's LayoutObjects.
         self.state.layout_engine.borrow_mut().Apply(
+            self.state.document.borrow().GetDocument(),
             layout::mutation::LayoutMutation::Scroll(
                 layout::mutation::ScrollMutation::SetAutoscrollController(autoscroll.clone()),
             ),
@@ -6315,12 +6318,14 @@ impl Page {
         drop(drag);
         if drag_changed {
             let mut layout = self.state.layout_engine.borrow_mut();
+            let owner = self.state.document.borrow();
             for node_id in previous_drag
                 .into_iter()
                 .chain(current_drag)
                 .collect::<HashSet<_>>()
             {
                 layout.Apply(
+                    owner.GetDocument(),
                     layout::mutation::LayoutMutation::SelectionPaint { node_id },
                 );
             }
@@ -6388,7 +6393,7 @@ impl Page {
             self.state
                 .layout_engine
                 .borrow_mut()
-                .Apply(layout::mutation::LayoutMutation::Selection(
+                .Apply(self.state.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Selection(
                     layout::queries::selection::SelectionMutation::InvalidateBlockCaretText {
                         anchors: &block_text_invalidations,
                     },
@@ -6486,10 +6491,12 @@ impl Page {
                 }
             }
             let mut layout = self.state.layout_engine.borrow_mut();
+            let owner = self.state.document.borrow();
             affected_nodes.sort_unstable();
             affected_nodes.dedup();
             for node_id in affected_nodes {
                 layout.Apply(
+                    owner.GetDocument(),
                     layout::mutation::LayoutMutation::SelectionPaint { node_id },
                 );
             }
@@ -7883,11 +7890,11 @@ impl Page {
         }
         self.state.document.borrow().EmitEditingState(
             self.state.layout_editing.clone(),
-            |mutation| {
+            |document, mutation| {
                 self.state
                     .layout_engine
                     .borrow_mut()
-                    .Apply(mutation);
+                    .Apply(document, mutation);
             },
         );
         drop(editing_trace);

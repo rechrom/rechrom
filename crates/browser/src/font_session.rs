@@ -304,6 +304,7 @@ fn LayoutWithSystemFontsAtStageImpl(
         if tree_synchronized {
             super::persistent_layout::LayoutDocumentWithEngineWithoutPublicationAfterSynchronization(
                 layout,
+                document.GetDocument(),
             );
             tree_synchronized = false;
         } else {
@@ -329,10 +330,12 @@ fn LayoutWithSystemFontsAtStageImpl(
             let finished = if purpose
                 == layout::lifecycle::LayoutUpdateKind::Layout
             {
-                layout.Update(layout::lifecycle::Until::FinishProvisional).updated
+                layout.Update(document.GetDocument(), layout::lifecycle::Until::FinishProvisional).updated
             } else {
                 layout
-                    .Update(layout::lifecycle::Until::PaintInputs(
+                    .Update(
+                        document.GetDocument(),
+                        layout::lifecycle::Until::PaintInputs(
                         layout::lifecycle::PrePaintInputUpdate::Document,
                     ))
                     .updated
@@ -352,6 +355,7 @@ fn LayoutWithSystemFontsAtStageImpl(
         }
         if !completion.bindings_changed {
             layout.Apply(
+                document.GetDocument(),
                 layout::mutation::LayoutMutation::FontFallbackChanged,
             );
         }

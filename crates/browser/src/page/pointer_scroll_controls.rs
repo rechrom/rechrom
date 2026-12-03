@@ -194,7 +194,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
                 .expect("live overlay task")
         };
         let state = self.state();
-        state.Layout().borrow_mut().Apply(LayoutMutation::Pointer(
+        state.Layout().borrow_mut().Apply(state.Document().borrow().GetDocument(), LayoutMutation::Pointer(
             PointerMutation::ScrollbarFadeTimerFired(&timer.area),
         ));
         state.dirty.set(true);
@@ -363,7 +363,8 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
             .Pointer().PointerResizeAreaContainsTouchPoint(area, self.PointFromRoot(point))
     }
     fn SetInResizeMode(&self, area: &NativePointerResizeArea, value: bool) {
-        self.state().Layout().borrow_mut().Apply(LayoutMutation::Pointer(
+        let state = self.state();
+        state.Layout().borrow_mut().Apply(state.Document().borrow().GetDocument(), LayoutMutation::Pointer(
             PointerMutation::SetResizeAreaInResizeMode { area, value },
         ));
     }

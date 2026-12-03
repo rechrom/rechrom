@@ -2,7 +2,9 @@
 
 use layout::result::FragmentKind;
 use layout::result::FragmentPaintData;
-use layout::values::{NodeKind, Position};
+use foundation::EPosition;
+use layout::object::LayoutObject;
+use layout::values::NodeKind;
 use layout_style::style::computed_style::ComputedStyle;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -71,20 +73,19 @@ pub fn ClassifyFragmentPaintLayer(
     // ComputedStyle::IsStackingContextWithoutContainment read it.
     let style = if fragment.paint.HasSource() { fragment.Style() } else { None };
     let establishes = fragment.ViewEstablishesPaintState();
-    let position = if fragment.paint.HasSource() {
-        fragment.paint.Position()
-    } else {
-        Position::kStatic
+    let position = match fragment.GetLayoutObject() {
+        Some(object) if fragment.paint.HasSource() => object.StyleRef().GetPosition(),
+        _ => EPosition::kStatic,
     };
     let z_index = style.and_then(|style| (!style.HasAutoZIndex()).then(|| style.ZIndex()));
     let positioned_z_index =
-        z_index.is_some() && (position != Position::kStatic || is_flex_or_grid_item);
+        z_index.is_some() && (position != EPosition::kStatic || is_flex_or_grid_item);
     let mut stacking_level = if positioned_z_index { z_index.unwrap() } else { 0 };
     let mut is_paint_layer = is_root
         || fragment.paint.SourceKind() == NodeKind::kSvgRoot
         || (establishes
             && style.is_some_and(|style| {
-                position != Position::kStatic
+                position != EPosition::kStatic
                     || positioned_z_index
                     || HasLayerGroupingStyle(style)
             }));
@@ -99,8 +100,8 @@ pub fn ClassifyFragmentPaintLayer(
         || (establishes
             && style.is_some_and(|style| {
                 positioned_z_index
-                    || position == Position::kFixed
-                    || position == Position::kSticky
+                    || position == EPosition::kFixed
+                    || position == EPosition::kSticky
                     || HasLayerGroupingStyle(style)
             }));
     if fragment.paint.PaintLayerClientId() != 0 && is_paint_layer {

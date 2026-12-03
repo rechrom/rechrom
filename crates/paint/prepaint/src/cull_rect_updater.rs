@@ -12,6 +12,7 @@
 //! absent rather than being approximated here.
 
 use layout::result::{FragmentPaintData, PaintFragmentCursor};
+use layout::object::LayoutObject;
 use layout::queries::paint_layer::PaintLayer;
 use paint_input_types::PaintResources;
 use paint_input_types::layout_input::Offset;
@@ -92,7 +93,7 @@ pub fn HasScrolledEnough(
     let container = ContainerRect(fragment);
     let contents = ContentsRect(fragment);
     let ratio = ExpansionRatio(resources);
-    let small = IsSmallScroller(container, fragment.paint.IsLayoutView(), ratio);
+    let small = IsSmallScroller(container, fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutView), ratio);
     let can_expand = CanExpandForScroll(fragment);
     let old = if can_expand {
         ApplyScrollExpansion(container, contents, (origin.x, origin.y), small, ratio).0
@@ -154,25 +155,25 @@ pub(super) fn ShouldUseInfiniteCullRect(
             subtree_should_use_infinite: true,
         };
     }
-    if fragment.paint.IsInclusiveDescendantOfUnboundedElement() {
+    if fragment.GetLayoutObject().is_some_and(LayoutObject::IsInclusiveDescendantOfUnboundedElement) {
         return InfiniteCullRectDecision {
             use_infinite: true,
             subtree_should_use_infinite: false,
         };
     }
-    if fragment.paint.CanvasDrawElementEnabled() && fragment.paint.IsInCanvasSubtree() {
+    if fragment.GetLayoutObject().is_some_and(|object| object.CanvasDrawElementEnabledForLayout() && object.IsInCanvasSubtree()) {
         return InfiniteCullRectDecision {
             use_infinite: true,
             subtree_should_use_infinite: true,
         };
     }
-    if fragment.paint.IsOverscrollAreaParent() {
+    if fragment.GetLayoutObject().is_some_and(LayoutObject::IsOverscrollAreaParent) {
         return InfiniteCullRectDecision {
             use_infinite: true,
             subtree_should_use_infinite: false,
         };
     }
-    if has_filter_that_moves_pixels && !fragment.paint.IsPrinting() {
+    if has_filter_that_moves_pixels && !fragment.GetLayoutObject().is_some_and(LayoutObject::IsPrintingForLayout) {
         return InfiniteCullRectDecision {
             use_infinite: true,
             subtree_should_use_infinite: false,
