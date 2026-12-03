@@ -589,17 +589,18 @@ impl SVGDocumentAnimation {
                 self.engine.ApplyMutation(mutation)
             });
         self.engine.Layout();
-        let layout_output = self
-            .engine
-            .TakePaintOutput()
-            .ok_or_else(|| io::Error::other("animated SVG layout produced no fragments"))?;
-        let paint_output = {
+        let artifact = {
+            let layout_output = self
+                .engine
+                .GetLayoutResult()
+                .ok_or_else(|| io::Error::other("animated SVG layout produced no fragments"))?;
             let _svg_resources =
                 self.engine
                     .Pointer()
                     .SVGResourceQueryScope()
                     .expect("SVG image Paint retains native resources");
-            self.paint_engine
+            let artifact = self
+                .paint_engine
                 .Update(
                     paint::PaintUpdateInput {
                         layout: &layout_output,
@@ -612,8 +613,9 @@ impl SVGDocumentAnimation {
                 )
                 .output
                 .expect("Until::Paint commits")
+                .IntoArtifact();
+            artifact
         };
-        let (_fragments, artifact) = self.engine.CommitPaint(layout_output, paint_output, None);
         if std::env::var_os("BROWSER_PROFILE_INPUT").is_some() {
             eprintln!(
                 "svg-artifact-profile resource={} size={}x{} items={}",
