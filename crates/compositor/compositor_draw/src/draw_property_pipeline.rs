@@ -2,6 +2,7 @@
 
 use crate::draw_property_policy::DrawPropertyStats;
 
+// C2: moves with draw_property_utils (sole impl over runtime::draw::DrawContext).
 pub trait DrawPropertyPipelineContext {
     type Layer;
 

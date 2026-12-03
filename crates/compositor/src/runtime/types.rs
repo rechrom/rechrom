@@ -2,7 +2,6 @@
 //! cc owners are canonical types, never supplied by R or copied from old core.
 use crate::runtime::skia::SkRegion;
 use super::{frame, geometry::Transform, metadata};
-use crate::adapter::frame_data::FrameDataTypes;
 use std::{marker::PhantomData, sync::Arc};
 
 /// cc/paint's Skia value backend (region, rounded-rect and path values). The
@@ -47,39 +46,7 @@ pub type CpuFrameValues<R> = frame::FrameValues<
     CopyOutputRequest,
     super::paint::ContentDisplayItemList<R>,
 >;
-impl FrameDataTypes for CpuCompositorTypes<SkRegion> {
-    type SharedQuadStateHandle = frame::SharedQuadStateHandle;
-    type DrawQuadHandle = frame::DrawQuadHandle;
-    type RenderPassId = frame::RenderPassId;
-    type SurfaceId = SurfaceId;
-    type ResourceId = crate::adapter::layer_tree_impl::ResourceId;
-    type RenderPass = frame::CompositorRenderPass<CpuFrameValues<SkRegion>>;
-    type BeginFrameAck = frame::BeginFrameAck;
-    type TreesInVizTiming = metadata::TreesInVizTiming;
-}
 
-impl<R: CpuSkiaBackend> frame::ViewTransitionGeometry for CpuCompositorTypes<R> {
-    type ViewTransitionTransform = Transform<R>;
-    // Source dependency: components/viz/common/viz_utils.cc:116-135.
-    fn GetViewTransitionTransform(
-        shared: crate::adapter::geometry::Rect,
-        output: crate::adapter::geometry::Rect,
-    ) -> Transform<R> {
-        let mut transform = Transform::<R>::default();
-        transform
-            .transform_mut()
-            .Translate(shared.x as f32, shared.y as f32);
-        transform.transform_mut().Scale(
-            shared.width as f32 / output.width as f32,
-            shared.height as f32 / output.height as f32,
-        );
-        transform.transform_mut().Translate(
-            output.x.wrapping_neg() as f32,
-            output.y.wrapping_neg() as f32,
-        );
-        transform
-    }
-}
 
 pub use layerize_commit::paint::NodeId;
 impl crate::adapter::layer_impl::LayerImplNodeId for NodeId {

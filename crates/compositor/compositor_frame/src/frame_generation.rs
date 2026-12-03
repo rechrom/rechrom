@@ -6,6 +6,7 @@
 
 use crate::view_transition_requests::ViewTransitionRequestResult;
 
+// C2: moves with LayerTreeHostImpl (sole impl in the facade).
 pub trait FrameGenerationContext {
     type Metadata;
     type Frame;

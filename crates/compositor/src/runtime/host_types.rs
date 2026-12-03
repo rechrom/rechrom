@@ -343,9 +343,6 @@ impl crate::adapter::layer_tree_host_impl::HostImplGTypes
 impl metadata::MetadataTypes for CpuCompositorTypes<SkRegion> {
     type MetadataValues = viz_common::SoftwareMetadataValues;
 }
-impl frame::FrameTypes for CpuCompositorTypes<SkRegion> {
-    type FrameValues = super::types::CpuFrameValues<SkRegion>;
-}
 
 /// This is a real canonical constructor call, compiled for the same family as
 /// the output frame/input/layer owners; all external capabilities are injected.
@@ -361,9 +358,7 @@ const _: fn() = || {
     fn require<
         B: HostImplTypes
             + InputHandlerTypes
-            + crate::adapter::frame_data::FrameDataTypes
-            + metadata::MetadataTypes
-            + frame::FrameTypes,
+            + metadata::MetadataTypes,
     >() {
     }
     require::<Cpu>();

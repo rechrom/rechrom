@@ -1,5 +1,6 @@
 //! Draw-property layer selection and ordered visible-layer passes.
 
+// C2: moves with draw_property_utils (sole impl over runtime::draw::DrawContext).
 pub trait LayerUpdateListContext {
     type Layer: Copy;
 
@@ -55,6 +56,7 @@ pub fn FindLayersThatNeedUpdates<C: LayerUpdateListContext>(
     (result, stats)
 }
 
+// C2: moves with draw_property_utils (sole impl over runtime::draw::DrawContext).
 pub trait VisibleLayerDrawContext {
     type Layer: Copy;
 

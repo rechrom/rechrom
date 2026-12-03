@@ -5,6 +5,7 @@
 
 use std::collections::VecDeque;
 
+// Kept: embedder service (base::SequenceChecker supplied by the host owners).
 pub trait SequenceChecker {
     fn Check(&self);
 }

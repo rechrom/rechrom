@@ -9,6 +9,7 @@ pub enum QuadMaterial {
     Other,
 }
 
+// C2: moves with LayerTreeHostImpl (sole impl in the facade).
 pub trait RenderPassPruningContext {
     type PassId: Copy + Ord;
     type ResourceId: Copy + Ord;

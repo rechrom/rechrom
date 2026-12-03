@@ -6,7 +6,6 @@ use crate::{
         layer_tree_impl::draw_host::LayerTreeDrawServices, property_tree::PropertyTreeFeatures,
         render_surface_impl::RenderSurfaceServices,
     },
-    CompositorTypes,
 };
 use std::sync::{
     atomic::{AtomicI32, Ordering},
@@ -79,7 +78,7 @@ impl LayerTreeDrawServices for RenderServices {
         }
     }
 }
-impl RenderSurfaceServices<CompositorTypes> for RenderServices {
+impl RenderSurfaceServices for RenderServices {
     fn NextStableIdSequenceValue(&self) -> i32 {
         NextStableIdSequenceValue()
     }
@@ -94,7 +93,7 @@ impl RenderSurfaceServices<CompositorTypes> for RenderServices {
     fn CreateRenderPass(
         &mut self,
         num_contributors: i32,
-    ) -> Box<CompositorRenderPass<viz_common::SoftwareFrameValues>> {
+    ) -> Box<viz_common::CompositorRenderPass> {
         // Source: components/viz/common/quads/compositor_render_pass.cc:41-44,54-55.
         // Source: components/viz/common/quads/render_pass_internal.cc:21-37.
         // Create reserves output arrays; it does not decide content or paint.

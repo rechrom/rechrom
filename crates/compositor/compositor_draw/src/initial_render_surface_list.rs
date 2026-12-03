@@ -52,6 +52,7 @@ pub struct CaptureChainSurface {
     pub has_capture_contributions: bool,
 }
 
+// C2: moves with draw_property_utils and RenderSurfaceImpl.
 pub trait InitialRenderSurfaceContext {
     type Layer: Copy;
     type Resource: Copy + Ord;

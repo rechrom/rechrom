@@ -11,6 +11,7 @@ use compositor_tree::{
     transform::PropertyTreeTransform,
 };
 
+// C2: gfx::Transform facet (one impl on compositor_values::Transform); concrete once OcclusionTracker names cc_types::Transform.
 pub trait OcclusionTransform: BaseOcclusionTransform + Transform + PropertyTreeTransform {
     fn NonDegeneratePreserves2dAxisAlignment(&self) -> bool;
     fn Multiply(&self, other: &Self) -> Self;
@@ -36,10 +37,12 @@ impl<R: compositor_values::transform::RoundedRectTransformBackend> OcclusionTran
 
 pub use compositor_tree::property_types::BlendMode as SkBlendMode;
 
+// C2: moves with LayerTreeImpl (sole impl runtime::draw::OcclusionContext).
 pub trait OcclusionLayerTree<S: Copy + Eq> {
     fn RootRenderSurface(&self) -> Option<S>;
 }
 
+// C2: moves with LayerImpl (sole impl CompositorLayer in the facade).
 pub trait OcclusionLayer<T: OcclusionTransform, S: Copy + Eq> {
     type Trees;
     fn render_target(&self, trees: &Self::Trees) -> S;
@@ -54,6 +57,7 @@ pub trait OcclusionLayer<T: OcclusionTransform, S: Copy + Eq> {
     fn clip_rect(&self) -> Rect;
 }
 
+// C2: moves with RenderSurfaceImpl (sole impl in the facade).
 pub trait OcclusionRenderSurface<T: OcclusionTransform, S: Copy + Eq> {
     type Trees;
     fn screen_space_transform(&self) -> &T;
@@ -79,6 +83,7 @@ pub trait OcclusionRenderSurface<T: OcclusionTransform, S: Copy + Eq> {
     fn draw_transform(&self) -> &T;
 }
 
+// C2: moves with LayerTreeImpl (sole impl runtime::draw::OcclusionContext).
 pub trait OcclusionContext {
     type Trees;
     fn property_trees(&self) -> &Self::Trees;

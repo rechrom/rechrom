@@ -8,6 +8,7 @@ pub struct RenderPassContentResult {
     pub have_missing_animated_tiles: bool,
 }
 
+// C2: moves with LayerTreeHostImpl (sole impl in the facade).
 pub trait RenderPassPipelineContext {
     fn layer_list_empty(&self) -> bool;
     fn create_empty_root_pass(&mut self);

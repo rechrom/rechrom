@@ -5,7 +5,7 @@
 // Source: cc/layers/effect_tree_layer_list_iterator.h:1-131.
 // Source: cc/layers/effect_tree_layer_list_iterator.cc:1-125.
 use crate::{
-    adapter::layer_tree_impl::{LayerTreeId, LayerTreeLayer, LayerTreeTypes},
+    adapter::layer_tree_impl::{LayerTreeId, LayerTreeLayer, PropertyTreesFor},
     cc::trees::{
         layer_tree_impl::LayerTreeImpl,
         property_ids::{kContentsRootPropertyNodeId, kInvalidPropertyNodeId},
@@ -13,8 +13,9 @@ use crate::{
 };
 // Live borrow interface for the original raw LayerTreeImpl/EffectTree pointers.
 // The drawing split supplies the same resident layer list/property trees.
+// Kept: Rust borrow split of the one LayerTreeImpl (impls: LayerTreeImpl itself and
+// LayerTreeHostImpl's RenderPassState field split while its layers are lent).
 pub trait IteratorContext {
-    type Types: LayerTreeTypes;
     fn id(&self) -> LayerTreeId;
     fn num_layers(&self) -> usize;
     fn HasRenderSurface(&self, effect_id: i32) -> bool {
@@ -23,21 +24,20 @@ pub trait IteratorContext {
             .GetRenderSurface(effect_id)
             .is_some()
     }
-    fn LayerAtReverseIndex(&self, index: usize) -> Option<&<Self::Types as LayerTreeTypes>::Layer>;
-    fn property_trees(&self) -> &crate::adapter::layer_tree_impl::PropertyTreesFor<Self::Types>;
+    fn LayerAtReverseIndex(&self, index: usize) -> Option<&crate::runtime::owner_types::Layer>;
+    fn property_trees(&self) -> &PropertyTreesFor;
 }
-impl<B: LayerTreeTypes> IteratorContext for LayerTreeImpl<B> {
-    type Types = B;
+impl IteratorContext for LayerTreeImpl {
     fn id(&self) -> LayerTreeId {
         self.id
     }
     fn num_layers(&self) -> usize {
         LayerTreeImpl::num_layers(self)
     }
-    fn LayerAtReverseIndex(&self, index: usize) -> Option<&B::Layer> {
+    fn LayerAtReverseIndex(&self, index: usize) -> Option<&crate::runtime::owner_types::Layer> {
         LayerTreeImpl::LayerAtReverseIndex(self, index)
     }
-    fn property_trees(&self) -> &crate::adapter::layer_tree_impl::PropertyTreesFor<B> {
+    fn property_trees(&self) -> &PropertyTreesFor {
         LayerTreeImpl::property_trees(self)
     }
 }

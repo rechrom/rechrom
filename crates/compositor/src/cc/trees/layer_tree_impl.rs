@@ -2074,8 +2074,7 @@ struct DrawOcclusionWalkAdapter<'a> {
 
 impl<'a> DrawOcclusionWalkAdapter<'a> {
     fn new(tree: &'a mut LayerTreeImpl, minimum_tracking_size: Size) -> Self {
-        use crate::adapter::draw_property::DrawSurface;
-        let content_rect = DrawSurface::content_rect(tree.RootRenderSurface().unwrap());
+        let content_rect = tree.RootRenderSurface().unwrap().content_rect();
         let iterator =
             crate::cc::layers::effect_tree_layer_list_iterator::EffectTreeLayerListIterator::new(
                 &*tree,
@@ -2149,7 +2148,6 @@ impl compositor_draw::occlusion_walk::OcclusionWalkContext
     }
 
     fn assign_contributing_surface_occlusion(&mut self, surface_id: i32) {
-        use crate::adapter::draw_property::DrawSurface;
         let surface = self
             .tree
             .property_trees_
@@ -2165,19 +2163,19 @@ impl compositor_draw::occlusion_walk::OcclusionWalkContext
                 .GetRenderSurface(occlusion_id)
                 .unwrap();
             self.tree.property_trees_.GetToTarget(
-                DrawSurface::TransformTreeIndex(surface, &self.tree.property_trees_),
-                DrawSurface::EffectTreeIndex(target),
+                surface.TransformTreeIndexForPropertyTrees(&self.tree.property_trees_),
+                target.EffectTreeIndex(),
                 &mut transform,
             );
             let node = self
                 .tree
                 .property_trees_
                 .effect_tree()
-                .Node(DrawSurface::EffectTreeIndex(surface));
+                .Node(surface.EffectTreeIndex());
             crate::cc::trees::draw_property_utils::ConcatInverseSurfaceContentsScale(node, &mut transform);
             crate::adapter::property_tree::PropertyTreeTransform::PostTranslate(
                 &mut transform,
-                DrawSurface::pixel_alignment_offset(target),
+                *target.pixel_alignment_offset(),
             );
         }
         let occlusion = self
@@ -2892,7 +2890,7 @@ impl LayerTreeImpl {
             return;
         }
         let factor = self.current_page_scale_factor_for_tree(host.IsActiveTree(self.id));
-        crate::cc::trees::draw_property_utils::UpdatePageScaleFactor::<cc_types::DrawContext<'_>>(
+        crate::cc::trees::draw_property_utils::UpdatePageScaleFactor(
             &mut self.property_trees_,
             Some(self.viewport_property_ids_.page_scale_transform),
             factor,

@@ -288,8 +288,7 @@ impl CompositorLayer {
         }
     }
 }
-impl DrawLayer<cc_types::Transform> for CompositorLayer {
-    type Types = crate::CompositorTypes;
+impl DrawLayer for CompositorLayer {
     fn transform_tree_index(&self) -> i32 {
         self.impl_base().transform_tree_index()
     }
@@ -352,7 +351,7 @@ impl DrawLayer<cc_types::Transform> for CompositorLayer {
         self.layer_type() == LayerType::kViewTransitionContent
     }
 }
-impl DrawLayerMut<cc_types::Transform> for CompositorLayer {
+impl DrawLayerMut for CompositorLayer {
     fn SetScreenSpaceTransform(&mut self, value: cc_types::Transform) {
         self.impl_base_mut()
             .draw_properties_mut()

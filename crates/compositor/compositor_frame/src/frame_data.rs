@@ -5,6 +5,10 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 use crate::frame_data_boundary::*;
+use crate::surface_id::SurfaceId;
+use compositor_scheduler::scheduler_host::BeginFrameAck;
+use viz_common::compositor_frame_metadata::TreesInVizTiming;
+use viz_common::{CompositorRenderPass, ResourceId};
 use compositor_draw::damage_reason::DamageReasonSet;
 use compositor_scheduler::{begin_frame::BeginFrameArgs, TimeDelta};
 use compositor_tree::LayerTreeId;
@@ -22,30 +26,30 @@ pub enum TrackedElementStatus {
 // Source: cc/trees/frame_data.h:35-85
 // Source render-pass lists own unique_ptrs. A surface-list pointer is represented
 // by its canonical tree identity and resolved live; no list is copied or owned.
-pub struct FrameData<B: FrameDataTypes> {
+pub struct FrameData {
     pub frame_token: u32,
     pub checkerboarded_needs_raster: bool,
     pub checkerboarded_needs_record: bool,
-    pub activation_dependencies: Vec<B::SurfaceId>,
+    pub activation_dependencies: Vec<SurfaceId>,
     pub deadline_in_frames: Option<u32>,
     pub use_default_lower_bound_deadline: bool,
-    pub render_passes: Vec<Box<B::RenderPass>>,
-    pub unbounded_render_passes: Vec<Box<B::RenderPass>>,
+    pub render_passes: Vec<Box<CompositorRenderPass>>,
+    pub unbounded_render_passes: Vec<Box<CompositorRenderPass>>,
     pub render_surface_list: Option<LayerTreeId>,
     pub will_draw_layers: Vec<i32>,
     pub has_no_damage: bool,
-    pub begin_frame_ack: B::BeginFrameAck,
+    pub begin_frame_ack: BeginFrameAck,
     pub origin_begin_main_frame_args: BeginFrameArgs,
     pub damage_reasons: DamageReasonSet,
     pub video_layer_preferred_intervals: BTreeMap<TimeDelta, u32>,
     pub has_shared_element_resources: bool,
     pub has_view_transition_save_directive: bool,
     pub has_copy_requests: bool,
-    pub trees_in_viz_timing_details: Option<B::TreesInVizTiming>,
+    pub trees_in_viz_timing_details: Option<TreesInVizTiming>,
     pub tracked_element_status: TrackedElementStatus,
 }
 
-impl<B: FrameDataTypes> Default for FrameData<B> {
+impl Default for FrameData {
     // Source: cc/trees/frame_data.cc:18-19; cc/trees/frame_data.h:45-84
     // Rust move-only ownership preserves deleted copy operations and defaulted
     // destruction of all source members.
@@ -62,7 +66,7 @@ impl<B: FrameDataTypes> Default for FrameData<B> {
             render_surface_list: None,
             will_draw_layers: Vec::new(),
             has_no_damage: false,
-            begin_frame_ack: B::BeginFrameAck::default(),
+            begin_frame_ack: BeginFrameAck::default(),
             origin_begin_main_frame_args: BeginFrameArgs::default(),
             damage_reasons: DamageReasonSet::default(),
             video_layer_preferred_intervals: BTreeMap::new(),
@@ -75,7 +79,7 @@ impl<B: FrameDataTypes> Default for FrameData<B> {
     }
 }
 
-impl<B: FrameDataTypes> FrameData<B> {
+impl FrameData {
     // Source: cc/trees/frame_data.h:57-58
     // Safe dereference of the source's non-owning pointer. Only the current
     // active allocation may resolve it; recycled/other-tree IDs are rejected.
@@ -103,18 +107,18 @@ impl<B: FrameDataTypes> FrameData<B> {
         let is_renderer = client_name.is_some_and(|name| name == "Renderer");
         let quads_enabled = services.TraceCategoryEnabled("disabled-by-default-viz.quads");
         if is_renderer && quads_enabled {
-            let mut resource_id_to_index_map = HashMap::<B::ResourceId, usize>::new();
+            let mut resource_id_to_index_map = HashMap::<ResourceId, usize>::new();
             value.BeginArray("render_passes");
             for render_pass in &self.render_passes {
                 value.BeginDictionary();
-                render_pass.AsValueInto(value, &mut resource_id_to_index_map);
+                crate::viz_frame::RenderPassAsValueInto(render_pass, value, &mut resource_id_to_index_map);
                 value.EndDictionary();
             }
             value.EndArray();
             value.BeginArray("unbounded_render_passes");
             for render_pass in &self.unbounded_render_passes {
                 value.BeginDictionary();
-                render_pass.AsValueInto(value, &mut resource_id_to_index_map);
+                crate::viz_frame::RenderPassAsValueInto(render_pass, value, &mut resource_id_to_index_map);
                 value.EndDictionary();
             }
             value.EndArray();
@@ -129,7 +133,7 @@ impl<B: FrameDataTypes> FrameData<B> {
     }
 
     // Source: cc/trees/frame_data.cc:58-61
-    pub fn set_trees_in_viz_timestamps(&mut self, timing_details: &B::TreesInVizTiming) {
+    pub fn set_trees_in_viz_timestamps(&mut self, timing_details: &TreesInVizTiming) {
         self.trees_in_viz_timing_details = Some(timing_details.clone());
     }
 }

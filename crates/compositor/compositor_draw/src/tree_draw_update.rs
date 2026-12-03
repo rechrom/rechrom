@@ -1,5 +1,6 @@
 //! Active LayerTree draw-property update lifecycle.
 
+// C2: moves with LayerTreeImpl (sole impl in cc/trees/layer_tree_impl.rs).
 pub trait TreeDrawUpdateContext {
     fn needs_draw_property_update(&self) -> bool;
     fn begin_draw_property_update(&mut self);

@@ -1130,9 +1130,7 @@ impl LayerImpl {
     // Same source body, borrowing the caller's actual resident property trees.
     pub fn DrawTransformForPropertyTrees(&self, trees: &PropertyTreesFor) -> cc_types::Transform {
         if !self.contributes_to_drawn_render_surface() {
-            return crate::cc::trees::draw_property_utils::DrawTransformForLayer::<
-                cc_types::DrawContext<'_>,
-            >(
+            return crate::cc::trees::draw_property_utils::DrawTransformForLayer(
                 self.offset_to_transform_parent(),
                 self.transform_tree_index(),
                 self.render_target_effect_tree_index_for_property_trees(trees),
@@ -1168,15 +1166,11 @@ impl LayerImpl {
     pub fn VisibleLayerRectForPropertyTrees(&self, trees: &PropertyTreesFor) -> Rect {
         let view = LayerImplGeometry { layer: self };
         if !self.contributes_to_drawn_render_surface() {
-            return crate::cc::trees::draw_property_utils::LayerVisibleRect::<
-                cc_types::DrawContext<'_>,
-            >(&view, self.bounds_for_property_trees(trees), Some(trees));
+            return crate::cc::trees::draw_property_utils::LayerVisibleRect(&view, self.bounds_for_property_trees(trees), Some(trees));
         }
         #[cfg(debug_assertions)]
         {
-            let computed = crate::cc::trees::draw_property_utils::LayerVisibleRect::<
-                cc_types::DrawContext<'_>,
-            >(&view, self.bounds_for_property_trees(trees), Some(trees));
+            let computed = crate::cc::trees::draw_property_utils::LayerVisibleRect(&view, self.bounds_for_property_trees(trees), Some(trees));
             debug_assert_eq!(self.visible_layer_rect(), computed);
         }
         self.visible_layer_rect()
@@ -1269,10 +1263,7 @@ impl LayerImpl {
 struct LayerImplGeometry<'a> {
     layer: &'a LayerImpl,
 }
-impl crate::adapter::draw_property::LayerVisibleRectLayer<cc_types::Transform>
-    for LayerImplGeometry<'_>
-{
-    type Types = crate::CompositorTypes;
+impl crate::adapter::draw_property::LayerVisibleRectLayer for LayerImplGeometry<'_> {
     // Source: cc/layers/layer_impl.h:112-112.
     fn effect_tree_index(&self) -> i32 {
         self.layer.effect_tree_index()

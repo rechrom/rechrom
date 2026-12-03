@@ -316,7 +316,7 @@ pub struct CpuHostServices<B: HostImplTypes + PictureLayerImplTypes> {
     pub resource_returns: Box<dyn HostImplResourceReturnServices<B>>,
     pub frame_sink_callbacks: Box<dyn HostFrameSinkCallbackServices<B>>,
     pub draw: Box<dyn crate::adapter::layer_tree_impl::draw_host::LayerTreeDrawServices>,
-    pub surface: Box<dyn crate::adapter::render_surface_impl::RenderSurfaceServices<B>>,
+    pub surface: Box<dyn crate::adapter::render_surface_impl::RenderSurfaceServices>,
 }
 impl<B: HostImplTypes + PictureLayerImplTypes> HostImplServices<B> for CpuHostServices<B> {
     fn WithClientFacet(
@@ -1568,7 +1568,7 @@ impl<B: HostImplTypes + PictureLayerImplTypes> HostImplEServices<B> for CpuHostS
 
     fn TraceDidNotProduceFrame(
         &self,
-        ack: &<B as crate::adapter::frame_data::FrameDataTypes>::BeginFrameAck,
+        ack: &crate::runtime::frame::BeginFrameAck,
         reason_name: &str,
     ) {
         self.begin_frame.TraceDidNotProduceFrame(ack, reason_name)
@@ -1577,7 +1577,7 @@ impl<B: HostImplTypes + PictureLayerImplTypes> HostImplEServices<B> for CpuHostS
     fn FrameSinkDidNotProduceFrame(
         &mut self,
         sink: HostImplFrameSinkId,
-        ack: &<B as crate::adapter::frame_data::FrameDataTypes>::BeginFrameAck,
+        ack: &crate::runtime::frame::BeginFrameAck,
         reason: crate::cc::scheduler::scheduler::FrameSkippedReason,
     ) {
         self.begin_frame
@@ -1950,7 +1950,7 @@ impl<B: HostImplTypes + PictureLayerImplTypes> HostImplBServices<B> for CpuHostS
         self.frame_build.TracePrepareToDraw(source_frame_number)
     }
 
-    fn VerboseLogFrame(&self, frame: &FrameData<B>) {
+    fn VerboseLogFrame(&self, frame: &FrameData) {
         self.frame_build.VerboseLogFrame(frame)
     }
 
@@ -2867,7 +2867,7 @@ impl<B: HostImplTypes + PictureLayerImplTypes>
     }
 }
 impl<B: HostImplTypes + PictureLayerImplTypes>
-    crate::adapter::render_surface_impl::RenderSurfaceServices<B> for CpuHostServices<B>
+    crate::adapter::render_surface_impl::RenderSurfaceServices for CpuHostServices<B>
 {
     fn NextStableIdSequenceValue(&self) -> i32 {
         self.surface.NextStableIdSequenceValue()
@@ -2881,7 +2881,10 @@ impl<B: HostImplTypes + PictureLayerImplTypes>
         self.surface.LogMaxTextureExceeded(maximum, width, height)
     }
 
-    fn CreateRenderPass(&mut self, num_contributors: i32) -> Box<B::RenderPass> {
+    fn CreateRenderPass(
+        &mut self,
+        num_contributors: i32,
+    ) -> Box<crate::cc::layers::render_surface_impl::RenderPass> {
         self.surface.CreateRenderPass(num_contributors)
     }
 }

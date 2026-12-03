@@ -8,6 +8,7 @@ use compositor_tree::{
     transform::PropertyTreeTransform,
 };
 
+// C2: gfx::Transform facet (blanket impl); concrete with LayerTreeHostImpl frame throttling.
 pub trait ThrottleTransform {
     fn MapRect(&self, rect: RectF) -> RectF;
 }
@@ -18,11 +19,13 @@ impl<T: PropertyTreeTransform> ThrottleTransform for T {
     }
 }
 
+// C2: viz value facet; concrete with LayerTreeHostImpl frame throttling.
 pub trait SurfaceRange<F> {
     fn IsValid(&self) -> bool;
     fn end_frame_sink_id(&self) -> F;
 }
 
+// C2: viz value facet; concrete with LayerTreeHostImpl frame throttling.
 pub trait RenderPassQuad<P> {
     fn render_pass_id(&self) -> P;
 
@@ -31,10 +34,12 @@ pub trait RenderPassQuad<P> {
     fn has_mask_resource(&self) -> bool;
 }
 
+// C2: viz value facet; concrete with LayerTreeHostImpl frame throttling.
 pub trait SurfaceQuad<F> {
     fn surface_range(&self) -> &dyn SurfaceRange<F>;
 }
 
+// C2: viz value facet; concrete with LayerTreeHostImpl frame throttling.
 pub trait ThrottleQuad<T, P, F> {
     fn render_pass_quad(&self) -> Option<&dyn RenderPassQuad<P>>;
     fn surface_quad(&self) -> Option<&dyn SurfaceQuad<F>>;
@@ -43,6 +48,7 @@ pub trait ThrottleQuad<T, P, F> {
     fn visible_rect(&self) -> Rect;
 }
 
+// C2: viz value facet; concrete with LayerTreeHostImpl frame throttling.
 pub trait ThrottlePass<T, P, F> {
     /// A stack-only view can borrow a quad and its pass-owned shared state.
     /// Native DrawQuad's non-owning state link resolves through the actual
@@ -61,11 +67,13 @@ pub trait ThrottlePass<T, P, F> {
     fn quads(&self) -> Self::Quads<'_>;
 }
 
+// C2: moves with LayerImpl / LayerTreeHostImpl (ThrottleDecider input).
 pub trait ThrottleLayer<F> {
     /// Native SurfaceLayerImpl subtype projection; ordinary layers have none.
     fn surface_range(&self) -> Option<&dyn SurfaceRange<F>>;
 }
 
+// C2: moves with LayerTreeHostImpl (ThrottleDecider family).
 pub trait ThrottleTypes {
     type Transform: ThrottleTransform;
     type PassId: Ord + Copy;
@@ -74,6 +82,7 @@ pub trait ThrottleTypes {
     type Pass: ThrottlePass<Self::Transform, Self::PassId, Self::FrameSinkId>;
 }
 
+// C2: moves with LayerTreeHostImpl (sole impl BorrowedFrameThrottle).
 pub trait ThrottleContext: ThrottleTypes {
     fn pass(&self, id: Self::PassHandle) -> &Self::Pass;
 }
@@ -84,6 +93,7 @@ use viz_common::compositor_render_pass::{CompositorRenderPass, FrameValueTypes};
 use viz_common::draw_quad::{DrawQuad, QuadMaterial, RenderPassId, SharedQuadState};
 
 /// cc::FilterOperations::HasFilterOfType(kBlur) as the throttle reads it.
+// C2: cc::FilterOperations facet (one impl); concrete with ThrottleDecider.
 pub trait ThrottleFilters {
     fn HasBlurFilter(&self) -> bool;
 }

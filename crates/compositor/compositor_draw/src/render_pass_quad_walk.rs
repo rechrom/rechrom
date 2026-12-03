@@ -36,6 +36,7 @@ pub struct RenderPassQuadWalkOptions {
     pub ui_tree: bool,
 }
 
+// C2: moves with LayerTreeHostImpl (sole impl in the facade).
 pub trait RenderPassQuadWalkContext {
     type Surface: Copy + Eq;
     type Layer: Copy + Eq;

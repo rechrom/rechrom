@@ -158,7 +158,7 @@ pub trait HostImplTypes:
         LayerTraceValue = Self::HostTraceValue,
         Settings = crate::cc::trees::layer_tree_settings::LayerTreeSettings,
         BeginMainFrameReason = <Self as super::input_services::InputHostTypes>::BeginMainFrameReason,
-        Layer: super::render_surface_impl::RenderSurfaceLayer<Self> + HostMetadataLayer<Self> + HostImplLayer<Types=Self,Transform=<Self as layerize_commit::CommitTypes>::Transform,RegionBackend=<Self as layerize_commit::CommitTypes>::RegionBackend> + HostImplHitTestLayer<Self> + HostDrawLayer<Self> + HostTileLayer<Self>,
+        Layer: HostMetadataLayer<Self> + HostImplLayer<Types=Self,Transform=<Self as layerize_commit::CommitTypes>::Transform,RegionBackend=<Self as layerize_commit::CommitTypes>::RegionBackend> + HostImplHitTestLayer<Self> + HostDrawLayer<Self> + HostTileLayer<Self>,
         PictureLayer: HostTilePictureLayer,
         RenderSurface: HostDrawSurface<Self> + HostScrollRenderSurface<Self>,
         ClientResourceProvider: HostUIResourceProvider<Self>,
@@ -180,7 +180,7 @@ pub trait HostImplTypes:
         DisplayItemList: HostDisplayItemList,
         ContentColorUsage = ContentColorUsage,
         TargetColorParams = HostTargetColorParams<Self::ColorSpace>,
-    > + super::render_surface_impl::RenderSurfaceTypes
+    >
     + super::input_handler::InputHandlerTypes<
         Elasticity=Box<crate::cc::input::scroll_elasticity_helper::ScrollElasticityHelperImpl>,
         Transform=<Self as layerize_commit::CommitTypes>::Transform,
@@ -311,7 +311,7 @@ pub trait HostImplServices<B: HostImplTypes>:
     + HostImplTreeHostServices<B>
     + crate::adapter::layer_tree_impl::draw_host::LayerTreeDrawServices
     + HostImplDServices<B>
-    + super::render_surface_impl::RenderSurfaceServices<B>
+    + super::render_surface_impl::RenderSurfaceServices
 {
     /// Source AnimationHost callbacks synchronously mutate the current Host.
     /// Lend the one resident external H facet separately from the remaining
@@ -1345,13 +1345,13 @@ pub trait HostImplEServices<B: HostImplTypes> {
     );
     fn TraceDidNotProduceFrame(
         &self,
-        ack: &<B as crate::adapter::frame_data::FrameDataTypes>::BeginFrameAck,
+        ack: &crate::runtime::frame::BeginFrameAck,
         reason_name: &str,
     );
     fn FrameSinkDidNotProduceFrame(
         &mut self,
         sink: HostImplFrameSinkId,
-        ack: &<B as crate::adapter::frame_data::FrameDataTypes>::BeginFrameAck,
+        ack: &crate::runtime::frame::BeginFrameAck,
         reason: crate::cc::scheduler::scheduler::FrameSkippedReason,
     );
     fn DropSavedEventMetricsForNoFrameUpdate(&mut self, manager: &mut B::EventsMetricsManager);
@@ -1642,12 +1642,12 @@ pub mod host_impl_chunk_b {
         fn CreateViewTransitionCaptureRenderPass(
             &self,
             tokens: &BTreeSet<ViewTransitionToken>,
-            c: &mut dyn crate::adapter::render_surface_impl::RenderSurfaceContext<B>,
+            c: &mut crate::runtime::surface::RenderPassContext<'_, '_>,
         ) -> Box<B::RenderPass>;
         fn CreateRenderPass(
             &self,
             tokens: &BTreeSet<ViewTransitionToken>,
-            c: &mut dyn crate::adapter::render_surface_impl::RenderSurfaceContext<B>,
+            c: &mut crate::runtime::surface::RenderPassContext<'_, '_>,
         ) -> Box<B::RenderPass>;
         fn render_pass_id(&self) -> B::RenderPassId;
         fn view_transition_capture_render_pass_id(&self) -> B::RenderPassId;
@@ -1657,7 +1657,7 @@ pub mod host_impl_chunk_b {
             c: &AppendQuadsContext,
             target: &mut B::RenderPass,
             data: &mut AppendQuadsData<B::SurfaceId>,
-            surface_context: &dyn crate::adapter::render_surface_impl::RenderSurfaceContext<B>,
+            surface_context: &crate::runtime::surface::RenderPassContext<'_, '_>,
         );
         fn draw_transform(&self) -> &<B as layerize_commit::CommitTypes>::Transform;
     }
@@ -1714,7 +1714,7 @@ pub mod host_impl_chunk_b {
         fn AddApproximatedVisibleContentArea(&mut self, stats: HostImplRenderingStatsId, area: i64);
         fn TickWorkletAnimations(&mut self, host: &mut <B as LayerTreeTypes>::MutatorHost);
         fn TracePrepareToDraw(&self, source_frame_number: i32);
-        fn VerboseLogFrame(&self, frame: &FrameData<B>);
+        fn VerboseLogFrame(&self, frame: &FrameData);
         fn BeginMainFrameReasonScroll(&self) -> <B as LayerTreeTypes>::BeginMainFrameReason;
         // Geometry formatting operations, never cc culling/damage algorithms.
         fn RectOutset(&self, rect: &mut Rect, amount: i32);
@@ -1740,7 +1740,7 @@ pub mod host_impl_chunk_b {
         Unbounded(usize),
     }
     impl HostRenderPassLocation {
-        pub fn get<'a, B: HostImplTypes>(self, frame: &'a FrameData<B>) -> &'a B::RenderPass {
+        pub fn get<'a, B: HostImplTypes>(self, frame: &'a FrameData) -> &'a crate::runtime::owner_types::RenderPass {
             match self {
                 Self::Bounded(i) => &frame.render_passes[i],
                 Self::Unbounded(i) => &frame.unbounded_render_passes[i],
@@ -1748,8 +1748,8 @@ pub mod host_impl_chunk_b {
         }
         pub fn get_mut<'a, B: HostImplTypes>(
             self,
-            frame: &'a mut FrameData<B>,
-        ) -> &'a mut B::RenderPass {
+            frame: &'a mut FrameData,
+        ) -> &'a mut crate::runtime::owner_types::RenderPass {
             match self {
                 Self::Bounded(i) => &mut frame.render_passes[i],
                 Self::Unbounded(i) => &mut frame.unbounded_render_passes[i],
@@ -1757,11 +1757,15 @@ pub mod host_impl_chunk_b {
         }
     }
     pub struct BorrowedFrameThrottle<'a, B: HostImplTypes> {
-        frame: &'a FrameData<B>,
+        frame: &'a FrameData,
+        _family: std::marker::PhantomData<fn() -> B>,
     }
     impl<'a, B: HostImplTypes> BorrowedFrameThrottle<'a, B> {
-        pub fn new(frame: &'a FrameData<B>) -> Self {
-            Self { frame }
+        pub fn new(frame: &'a FrameData) -> Self {
+            Self {
+                frame,
+                _family: std::marker::PhantomData,
+            }
         }
     }
     impl<B: HostImplTypes> crate::adapter::throttle::ThrottleTypes for BorrowedFrameThrottle<'_, B> {

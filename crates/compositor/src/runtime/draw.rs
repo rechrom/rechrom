@@ -3,139 +3,95 @@
 //! stored in a layer or surface, and no resident graph/state is copied.
 use crate::{
     adapter::{
-        damage_context::{DamageContext as RuntimeDamageContext, DamageLayer, DamageSurface},
-        draw_property::{
-            DrawContext as RuntimeDrawContext, DrawLayer, DrawLayerMut, DrawPropertyTrees,
-            ViewTransitionToken,
-        },
+        damage_context::{DamageContext as DamageTrackerContext, DamageLayer, DamageSurface},
+        draw_property::{DrawLayer, DrawLayerMut, DrawPropertyTrees, MatchesToken, ViewTransitionToken},
         geometry::{Rect, RectF},
         input_types::ElementId,
         layer_impl::LayerImplOwner,
         layer_tree_impl::{
             draw_host::LayerTreeDrawHost, LayerTreeDrawState, LayerTreeHost, LayerTreeLayer,
-            LayerTreeLayerList, LayerTreeTypes, PropertyTreesFor,
+            LayerTreeLayerList,
         },
         occlusion::{
-            OcclusionContext as RuntimeOcclusionContext, OcclusionLayer, OcclusionLayerTree,
-            OcclusionRenderSurface,
+            OcclusionContext as OcclusionTrackerContext, OcclusionLayer, OcclusionLayerTree,
+            OcclusionRenderSurface, SkBlendMode,
         },
         property_tree::PropertyTreeFeatures,
         property_types::ViewTransitionElementResourceId,
-        render_surface_impl::{
-            RenderSurfaceContentClient, RenderSurfaceQueries, RenderSurfaceTypes,
-        },
     },
     cc::{
-        layers::{layer_impl::LayerImpl, render_surface_impl::RenderSurfaceImpl},
+        layers::{
+            layer_impl::LayerImpl,
+            render_surface_impl::{PropertyTrees, SurfaceQueries, Transform},
+        },
         trees::{
             damage_tracker::DamageTracker, layer_tree_impl::LayerTreeImpl,
-            layer_tree_settings::LayerTreeSettings, property_ids::kInvalidPropertyNodeId,
-            viewport_property_ids::ViewportPropertyIds,
+            property_ids::kInvalidPropertyNodeId, viewport_property_ids::ViewportPropertyIds,
         },
     },
 };
+use crate::runtime::owner_types as cc_types;
 use std::collections::BTreeSet;
-fn layer_id<B: LayerTreeTypes>(layer: &B::Layer) -> i32 {
+fn layer_id(layer: &cc_types::Layer) -> i32 {
     layer.id()
 }
-pub type LayerIds<'a, B> = std::iter::Map<
-    <<B as LayerTreeTypes>::LayerList as LayerTreeLayerList<B>>::Iter<'a>,
-    fn(&<B as LayerTreeTypes>::Layer) -> i32,
+pub type LayerIds<'a> = std::iter::Map<
+    <cc_types::LayerList as LayerTreeLayerList>::Iter<'a>,
+    fn(&cc_types::Layer) -> i32,
 >;
 
-pub struct DrawContext<'a, B: RenderSurfaceTypes> {
-    state: LayerTreeDrawState<'a, B>,
-    host: &'a mut dyn LayerTreeDrawHost<B>,
+/// The live LayerTreeImpl/LayerTreeHostImpl state draw_property_utils reads
+/// and writes during CalculateDrawProperties (cc/trees/layer_tree_impl.cc:1488-1559):
+/// the resident layer list and viewport/page-scale owners, plus the host's
+/// settings and draw services. A Rust borrow split of the source's
+/// `layer_tree_impl` and `layer_tree_impl->layer_tree_host_impl()` pointers.
+pub struct DrawContext<'a> {
+    state: LayerTreeDrawState<'a>,
+    host: &'a mut dyn LayerTreeDrawHost,
 }
-impl<'a, B: RenderSurfaceTypes> DrawContext<'a, B> {
-    pub fn new(state: LayerTreeDrawState<'a, B>, host: &'a mut dyn LayerTreeDrawHost<B>) -> Self {
+impl<'a> DrawContext<'a> {
+    pub fn new(
+        state: LayerTreeDrawState<'a>,
+        host: &'a mut dyn LayerTreeDrawHost,
+    ) -> Self {
         Self { state, host }
     }
 }
-impl<B: RenderSurfaceTypes> PropertyTreeFeatures for DrawContext<'_, B> {
+impl PropertyTreeFeatures for DrawContext<'_> {
     fn SizeOopifEffectSurfacesAtExternalScale(&self) -> bool {
         self.host
             .DrawServices()
             .SizeOopifEffectSurfacesAtExternalScale()
     }
 }
-impl<B> RenderSurfaceContentClient<B> for DrawContext<'_, B>
-where
-    B: RenderSurfaceTypes<Settings = LayerTreeSettings>,
-    B::Layer: DrawLayer<B::Transform, Types = B>,
-{
-    fn LayerDrawsContent(&self, id: i32) -> bool {
-        DrawLayer::draws_content(self.state.layers.LayerById(id).expect("source layer"))
+// The layer list, settings and services draw_property_utils reaches through
+// LayerTreeImpl / LayerTreeHostImpl. Layer ids resolve the resident layers.
+impl DrawContext<'_> {
+    pub fn layers(&self) -> LayerIds<'_> {
+        self.state.layers.iter().map(layer_id)
     }
-    fn LayerRenderTarget(&self, id: i32, queries: &dyn RenderSurfaceQueries<B>) -> i32 {
-        let base = self
-            .state
-            .layers
-            .LayerById(id)
-            .expect("source layer")
-            .impl_base();
-        let node = queries.EffectNode(base.effect_tree_index());
-        let has_surface = queries.HasRenderSurface(base.effect_tree_index());
-        LayerImpl::<B>::render_target_effect_tree_index_for_effect_node(node, has_surface)
-    }
-    fn LayerVisibleDrawableContentRect(&self, id: i32) -> Rect {
-        self.state
-            .layers
-            .LayerById(id)
-            .expect("source layer")
-            .impl_base()
-            .visible_drawable_content_rect()
-    }
-    fn LayerViewTransitionResourceId(&self, id: i32) -> ViewTransitionElementResourceId {
-        DrawLayer::ViewTransitionResourceId(self.state.layers.LayerById(id).expect("source layer"))
-    }
-    fn enable_unbounded_element(&self) -> bool {
-        self.host.settings().enable_unbounded_element
-    }
-    fn LogMaxTextureExceeded(&self, maximum: i32, width: i32, height: i32) {
-        self.host
-            .DrawServices()
-            .LogMaxTextureExceeded(maximum, width, height);
-    }
-}
-impl<B> RuntimeDrawContext for DrawContext<'_, B>
-where
-    B: RenderSurfaceTypes<RenderSurface = RenderSurfaceImpl<B>, Settings = LayerTreeSettings>,
-    B::Layer: DrawLayerMut<B::Transform, Types = B>,
-{
-    type Types = B;
-    type Transform = B::Transform;
-    type Filters = B::Filters;
-    type Path = B::Path;
-    type Surface = RenderSurfaceImpl<B>;
-    type CopyRequest = B::CopyOutputRequest;
-    type Layer = i32;
-    type Layers<'a>
-        = LayerIds<'a, B>
-    where
-        Self: 'a;
-    fn layers(&self) -> Self::Layers<'_> {
-        self.state.layers.iter().map(layer_id::<B>)
-    }
-    fn layer_count(&self) -> usize {
+    /// Indexed access to the same resident layer list lets mutating source
+    /// loops end each read borrow before borrowing the selected layer mutably.
+    pub fn layer_count(&self) -> usize {
         self.state.layers.len()
     }
-    fn layer_id_at(&self, index: usize) -> i32 {
+    pub fn layer_id_at(&self, index: usize) -> i32 {
         self.state.layers.LayerAt(index).id()
     }
-    fn layer(&self, id: i32) -> &dyn DrawLayer<B::Transform, Types = B> {
+    pub fn layer(&self, id: i32) -> &dyn DrawLayer {
         self.state
             .layers
             .LayerById(id)
             .expect("source live layer id")
     }
-    fn layer_mut(&mut self, id: i32) -> &mut dyn DrawLayerMut<B::Transform, Types = B> {
+    pub fn layer_mut(&mut self, id: i32) -> &mut dyn DrawLayerMut {
         self.state
             .layers
             .LayerByIdMut(id)
             .expect("source live layer id")
     }
-    fn IsRootLayer(&self, id: i32) -> bool {
+    // Source: cc/trees/draw_property_utils.cc:57-63 (layer == root_layer()).
+    pub fn IsRootLayer(&self, id: i32) -> bool {
         let layer = self
             .state
             .layers
@@ -147,47 +103,47 @@ where
             .next()
             .is_some_and(|root| std::ptr::eq(root, layer))
     }
-    fn enable_backface_visibility_interop(&self) -> bool {
+    pub fn enable_backface_visibility_interop(&self) -> bool {
         self.host.settings().enable_backface_visibility_interop
     }
-    fn viewport_property_ids(&self) -> &ViewportPropertyIds {
+    pub fn viewport_property_ids(&self) -> &ViewportPropertyIds {
         self.state.viewport
     }
-    fn GetCaptureViewTransitionTokens(&self) -> &BTreeSet<ViewTransitionToken> {
+    pub fn GetCaptureViewTransitionTokens(&self) -> &BTreeSet<ViewTransitionToken> {
         self.state.capture_tokens
     }
-    fn AllowUndamagedNonrootRenderPassToSkip(&self) -> bool {
+    pub fn MatchesCaptureViewTransitionToken(&self, id: ViewTransitionElementResourceId) -> bool {
+        MatchesToken(id, self.GetCaptureViewTransitionTokens())
+    }
+    pub fn AllowUndamagedNonrootRenderPassToSkip(&self) -> bool {
         self.host
             .DrawServices()
             .AllowUndamagedNonrootRenderPassToSkip()
     }
-    fn enable_unbounded_element(&self) -> bool {
+    pub fn enable_unbounded_element(&self) -> bool {
         self.host.settings().enable_unbounded_element
     }
-    fn ViewTransitionsNewRoundingChange(&self) -> bool {
+    pub fn ViewTransitionsNewRoundingChange(&self) -> bool {
         self.host.DrawServices().ViewTransitionsNewRoundingChange()
     }
-    fn AccumulateContentRectFromContributingLayer(
+    // These split the actual property-tree surfaces from the live layers and
+    // invoke canonical RenderSurfaceImpl; all bounds/filter/deferred-content
+    // decisions stay in that source stem.
+    pub fn AccumulateContentRectFromContributingLayer(
         &self,
-        trees: &mut DrawPropertyTrees<Self>,
+        trees: &mut DrawPropertyTrees,
         surface: i32,
         layer: i32,
     ) {
-        super::surface::AccumulateLayer::<B, _>(
-            trees,
-            surface,
-            layer,
-            self.state.capture_tokens,
-            self,
-        );
+        super::surface::AccumulateLayer(trees, surface, layer, self.state.capture_tokens, self);
     }
-    fn AccumulateContentRectFromContributingRenderSurface(
+    pub fn AccumulateContentRectFromContributingRenderSurface(
         &self,
-        trees: &mut DrawPropertyTrees<Self>,
+        trees: &mut DrawPropertyTrees,
         surface: i32,
         contributor: i32,
     ) {
-        super::surface::AccumulateSurface::<B, _>(
+        super::surface::AccumulateSurface(
             trees,
             surface,
             contributor,
@@ -195,93 +151,130 @@ where
             self,
         );
     }
-    fn CalculateContentRectFromAccumulatedContentRect(
+    pub fn CalculateContentRectFromAccumulatedContentRect(
         &self,
-        trees: &mut DrawPropertyTrees<Self>,
+        trees: &mut DrawPropertyTrees,
         surface: i32,
         maximum: i32,
     ) {
-        super::surface::CalculateContentRect::<B, _>(trees, surface, maximum, self);
+        super::surface::CalculateContentRect(trees, surface, maximum, self);
     }
-    fn SetViewTransitionContentRect(&mut self, id: ViewTransitionElementResourceId, rect: RectF) {
-        LayerTreeImpl::<B>::SetViewTransitionContentRectForRequests(
+    pub fn SetViewTransitionContentRect(&mut self, id: ViewTransitionElementResourceId, rect: RectF) {
+        LayerTreeImpl::SetViewTransitionContentRectForRequests(
             self.state.view_transition_requests,
             &id,
             &rect,
             self.host,
         );
     }
-    fn PageScaleTransformNodeId(&self) -> Option<i32> {
+    pub fn PageScaleTransformNodeId(&self) -> Option<i32> {
         let id = self.state.viewport.page_scale_transform;
         (id != kInvalidPropertyNodeId).then_some(id)
     }
-    fn current_page_scale_factor(&self) -> f32 {
+    pub fn current_page_scale_factor(&self) -> f32 {
         self.state
             .page_scale
             .borrow()
             .Current(self.host.IsActiveTree(self.state.tree_id))
     }
-    fn GetDeviceViewport(&self) -> Rect {
-        LayerTreeImpl::<B>::GetDeviceViewportForRects(
+    pub fn GetDeviceViewport(&self) -> Rect {
+        LayerTreeImpl::GetDeviceViewportForRects(
             *self.state.device_viewport,
             self.host.external_viewport(),
         )
     }
-    fn device_scale_factor(&self) -> f32 {
+    pub fn device_scale_factor(&self) -> f32 {
         *self.state.device_scale
     }
-    fn DrawTransform(&self) -> B::Transform {
+    pub fn DrawTransform(&self) -> Transform {
         self.host.DrawTransform().clone()
     }
-    fn external_page_scale_factor(&self) -> f32 {
+    pub fn external_page_scale_factor(&self) -> f32 {
         *self.state.external_scale
     }
-    fn max_texture_size(&self) -> i32 {
+    pub fn max_texture_size(&self) -> i32 {
         self.host.max_texture_size()
     }
     #[cfg(debug_assertions)]
-    fn log_on_ui_double_background_blur(&self) -> bool {
+    pub fn log_on_ui_double_background_blur(&self) -> bool {
         self.host.settings().log_on_ui_double_background_blur
     }
-    fn LayerByElementId(&self, id: ElementId) -> Option<i32> {
-        self.state.layers.LayerByElementId(id).map(layer_id::<B>)
+    pub fn LayerByElementId(&self, id: ElementId) -> Option<i32> {
+        self.state
+            .layers
+            .LayerByElementId(id)
+            .map(layer_id)
     }
-    fn LogDoubleBlur(&self, first: &str, second: &str) {
+    pub fn LogDoubleBlur(&self, first: &str, second: &str) {
         self.host.DrawServices().LogDoubleBlur(first, second);
     }
-    fn TraceCategoryEnabled(&self) -> bool {
+    pub fn TraceCategoryEnabled(&self) -> bool {
         self.host.DrawServices().TraceCategoryEnabled()
     }
-    fn TraceRenderSurfaceReasonCount(&self, name: &str, count: usize) {
+    pub fn TraceRenderSurfaceReasonCount(&self, name: &str, count: usize) {
         self.host
             .DrawServices()
             .TraceRenderSurfaceReasonCount(name, count);
     }
-    fn TraceScope(&self, name: &str, count: Option<usize>) {
+    pub fn TraceScope(&self, name: &str, count: Option<usize>) {
         self.host.DrawServices().TraceScope(name, count);
     }
 }
-
-pub struct DamageContext<'a, B: RenderSurfaceTypes> {
-    tree: &'a LayerTreeImpl<B>,
+// The live layer reads RenderSurfaceImpl's content-rect steps make through its
+// layer_tree_impl_ backpointer (cc/layers/render_surface_impl.cc:296-394).
+impl DrawContext<'_> {
+    pub fn LayerDrawsContent(&self, id: i32) -> bool {
+        DrawLayer::draws_content(self.state.layers.LayerById(id).expect("source layer"))
+    }
+    // Source: cc/layers/layer_impl.cc LayerImpl::render_target_effect_tree_index,
+    // read while the target surface itself is borrowed (split effect tree).
+    pub fn LayerRenderTarget(&self, id: i32, queries: &SurfaceQueries<'_>) -> i32 {
+        let base = self
+            .state
+            .layers
+            .LayerById(id)
+            .expect("source layer")
+            .impl_base();
+        let node = queries.EffectNode(base.effect_tree_index());
+        let has_surface = queries.HasRenderSurface(base.effect_tree_index());
+        LayerImpl::render_target_effect_tree_index_for_effect_node(node, has_surface)
+    }
+    pub fn LayerVisibleDrawableContentRect(&self, id: i32) -> Rect {
+        self.state
+            .layers
+            .LayerById(id)
+            .expect("source layer")
+            .impl_base()
+            .visible_drawable_content_rect()
+    }
+    pub fn LayerViewTransitionResourceId(&self, id: i32) -> ViewTransitionElementResourceId {
+        DrawLayer::ViewTransitionResourceId(self.state.layers.LayerById(id).expect("source layer"))
+    }
+    pub fn LogMaxTextureExceeded(&self, maximum: i32, width: i32, height: i32) {
+        self.host
+            .DrawServices()
+            .LogMaxTextureExceeded(maximum, width, height);
+    }
 }
-impl<'a, B: RenderSurfaceTypes> DamageContext<'a, B> {
-    pub fn new(tree: &'a LayerTreeImpl<B>, _host: &'a dyn LayerTreeHost<B>) -> Self {
+
+/// The live tree DamageTracker::UpdateDamageTracking walks
+/// (cc/trees/damage_tracker.cc). C2: the DamageContext trait it implements
+/// moves with RenderSurfaceImpl/LayerImpl into compositor_draw.
+pub struct DamageContext<'a> {
+    tree: &'a LayerTreeImpl,
+}
+impl<'a> DamageContext<'a> {
+    pub fn new(tree: &'a LayerTreeImpl, _host: &'a dyn LayerTreeHost) -> Self {
         Self { tree }
     }
 }
-impl<B> RuntimeDamageContext for DamageContext<'_, B>
-where
-    B: RenderSurfaceTypes<RenderSurface = RenderSurfaceImpl<B>>
-        + super::frame::ViewTransitionGeometry<ViewTransitionTransform = B::Transform>,
-    B::Layer: DamageLayer<B::Transform, i32, Trees = PropertyTreesFor<B>>,
-{
-    type Trees = PropertyTreesFor<B>;
-    type Transform = B::Transform;
+impl DamageTrackerContext for DamageContext<'_> {
+    type Trees = PropertyTrees;
+    type Transform = Transform;
     type Surface = i32;
     type Layer = i32;
     type LayerIterator<'a>
-        = LayerIds<'a, B>
+        = LayerIds<'a>
     where
         Self: 'a;
     type SurfaceIterator<'a>
@@ -289,13 +282,13 @@ where
     where
         Self: 'a;
     fn layers(&self) -> Self::LayerIterator<'_> {
-        self.tree.begin().map(layer_id::<B>)
+        self.tree.begin().map(layer_id)
     }
-    fn property_trees(&self) -> &PropertyTreesFor<B> {
+    fn property_trees(&self) -> &PropertyTrees {
         self.tree.property_trees()
     }
     fn hud_layer(&self) -> Option<i32> {
-        self.tree.hud_layer().map(layer_id::<B>)
+        self.tree.hud_layer().map(layer_id)
     }
     fn GetRenderSurfaceList(&self) -> Self::SurfaceIterator<'_> {
         self.tree.GetRenderSurfaceList().iter().copied()
@@ -323,13 +316,10 @@ where
             .Node(effect_id)
             .transform_id
     }
-    fn layer(&self, id: i32) -> &dyn DamageLayer<B::Transform, i32, Trees = PropertyTreesFor<B>> {
+    fn layer(&self, id: i32) -> &dyn DamageLayer<Transform, i32, Trees = PropertyTrees> {
         self.tree.LayerById(id).expect("source live layer id")
     }
-    fn surface(
-        &self,
-        id: i32,
-    ) -> &dyn DamageSurface<B::Transform, i32, Trees = PropertyTreesFor<B>> {
+    fn surface(&self, id: i32) -> &dyn DamageSurface<Transform, i32, Trees = PropertyTrees> {
         self.tree
             .GetRenderSurface(id)
             .expect("source live surface id")
@@ -340,64 +330,54 @@ where
             .expect("source live surface id")
             .damage_tracker()
     }
-    fn GetViewTransitionTransform(&self, shared: Rect, output: Rect) -> B::Transform {
-        B::GetViewTransitionTransform(shared, output)
+    fn GetViewTransitionTransform(&self, shared: Rect, output: Rect) -> Transform {
+        super::frame::GetViewTransitionTransform(shared, output)
     }
 }
 
-pub struct OcclusionContext<'a, B: RenderSurfaceTypes> {
-    layers: &'a B::LayerList,
-    trees: &'a PropertyTreesFor<B>,
+/// The live layer list and property trees the occlusion walk reads
+/// (cc/trees/occlusion_tracker.cc). C2: the OcclusionContext trait it
+/// implements moves with RenderSurfaceImpl/LayerImpl into compositor_draw.
+pub struct OcclusionContext<'a> {
+    layers: &'a cc_types::LayerList,
+    trees: &'a PropertyTrees,
 }
-impl<'a, B: RenderSurfaceTypes> OcclusionContext<'a, B> {
+impl<'a> OcclusionContext<'a> {
     pub fn new(
-        layers: &'a B::LayerList,
-        trees: &'a PropertyTreesFor<B>,
+        layers: &'a cc_types::LayerList,
+        trees: &'a PropertyTrees,
         _surfaces: &'a [i32],
     ) -> Self {
         Self { layers, trees }
     }
 }
-impl<B> RuntimeOcclusionContext for OcclusionContext<'_, B>
-where
-    B: RenderSurfaceTypes<RenderSurface = RenderSurfaceImpl<B>>,
-    B::Filters: crate::adapter::occlusion::OcclusionFilters,
-    B::Layer: OcclusionLayer<B::Transform, i32, Trees = PropertyTreesFor<B>>,
-{
-    type Trees = PropertyTreesFor<B>;
-    type Transform = B::Transform;
+impl OcclusionTrackerContext for OcclusionContext<'_> {
+    type Trees = PropertyTrees;
+    type Transform = Transform;
     type Surface = i32;
     type Layer = i32;
-    fn property_trees(&self) -> &PropertyTreesFor<B> {
+    fn property_trees(&self) -> &PropertyTrees {
         self.trees
     }
-    fn surface(
-        &self,
-        id: i32,
-    ) -> &dyn OcclusionRenderSurface<B::Transform, i32, Trees = PropertyTreesFor<B>> {
+    fn surface(&self, id: i32) -> &dyn OcclusionRenderSurface<Transform, i32, Trees = PropertyTrees> {
         self.trees
             .effect_tree()
             .GetRenderSurface(id)
             .expect("source live surface id")
     }
-    fn layer(
-        &self,
-        id: i32,
-    ) -> &dyn OcclusionLayer<B::Transform, i32, Trees = PropertyTreesFor<B>> {
+    fn layer(&self, id: i32) -> &dyn OcclusionLayer<Transform, i32, Trees = PropertyTrees> {
         self.layers.LayerById(id).expect("source live layer id")
     }
     fn EffectHasRenderSurface(&self, id: i32) -> bool {
         self.trees.effect_tree().Node(id).HasRenderSurface()
     }
-    fn EffectBlendMode(&self, id: i32) -> crate::adapter::occlusion::SkBlendMode {
+    fn EffectBlendMode(&self, id: i32) -> SkBlendMode {
         self.trees.effect_tree().Node(id).blend_mode
     }
 }
-impl<B: RenderSurfaceTypes<RenderSurface = RenderSurfaceImpl<B>>> OcclusionLayerTree<i32>
-    for OcclusionContext<'_, B>
-{
+impl OcclusionLayerTree<i32> for OcclusionContext<'_> {
     fn RootRenderSurface(&self) -> Option<i32> {
-        LayerTreeImpl::<B>::RootRenderSurfaceForPropertyTrees(self.trees)
+        LayerTreeImpl::RootRenderSurfaceForPropertyTrees(self.trees)
             .map(|surface| surface.EffectTreeIndex())
     }
 }

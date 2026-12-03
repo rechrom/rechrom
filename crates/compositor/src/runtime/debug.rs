@@ -9,7 +9,7 @@ use crate::{
         layer_tree_host_impl::HostDebugDrawState,
         layer_tree_impl::{LayerTreeLayer, LayerTreeLayerList, PropertyTreesFor},
         picture_layer_impl::PictureLayerImplTypes,
-        render_surface_impl::RenderSurfaceTypes,
+        solid_color_layer_impl::SolidColorLayerImplTypes,
         solid_color_scrollbar_layer_impl::SolidColorScrollbarLayerImplTypes,
     },
     cc::{
@@ -74,28 +74,28 @@ impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes> DebugRectHudP
         None
     }
 }
-pub struct DebugContext<'a, B: RenderSurfaceTypes> {
+pub struct DebugContext<'a, B: SolidColorLayerImplTypes> {
     state: HostDebugDrawState<'a, B>,
 }
-impl<'a, B: RenderSurfaceTypes> DebugContext<'a, B> {
+impl<'a, B: SolidColorLayerImplTypes> DebugContext<'a, B> {
     pub fn new(state: HostDebugDrawState<'a, B>) -> Self {
         Self { state }
     }
 }
 impl<B> DebugRectContext for DebugContext<'_, B>
 where
-    B: RenderSurfaceTypes<RenderSurface = RenderSurfaceImpl<B>>,
+    B: SolidColorLayerImplTypes<RenderSurface = RenderSurfaceImpl>,
     B::Layer: DebugRectLayer<B::Transform, B::RegionBackend, Types = B> + DebugRectHudProjection<B>,
 {
     type Types = B;
     type Transform = B::Transform;
     type Filters = B::Filters;
     type Path = B::Path;
-    type Surface = RenderSurfaceImpl<B>;
+    type Surface = RenderSurfaceImpl;
     type CopyRequest = B::CopyOutputRequest;
     type Layer = i32;
     type Layers<'a>
-        = LayerIds<'a, B>
+        = LayerIds<'a>
     where
         Self: 'a;
     type RegionBackend = B::RegionBackend;

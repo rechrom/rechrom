@@ -10,6 +10,7 @@ pub struct OcclusionWalkEntry<Surface: Copy + Eq, Layer: Copy + Eq> {
     pub current_render_surface: Option<Surface>,
 }
 
+// C2: moves with LayerTreeImpl (sole impl in cc/trees/layer_tree_impl.rs).
 pub trait OcclusionWalkContext {
     type Surface: Copy + Eq;
     type Layer: Copy + Eq;
