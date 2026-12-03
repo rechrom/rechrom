@@ -13,10 +13,10 @@ pub mod lifecycle {
 }
 
 pub mod mutation {
-    pub use layout_base::layout_engine::{LayoutMutation, LayoutTreeUpdate};
+    pub use layout_base::layout_engine::{LayoutMutation, LayoutTreeBuilder, LayoutTreeUpdate};
     // Chromium's LayoutTreeBuilder (dom_to_layout/layout_object_tree_builder.cc,
     // layout_tree_builder.h) holds the parent LayoutObject* it attaches under
-    // and checks its class (LayoutSVGInline::IsChildAllowed). LayoutTreeUpdate
+    // and checks its class (LayoutSVGInline::IsChildAllowed). LayoutTreeBuilder
     // lends and returns those parents, so DOM's builder names them here, as
     // part of the boundary-3 attach transaction.
     pub use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};

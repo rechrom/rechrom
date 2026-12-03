@@ -7,14 +7,44 @@ use crate::internal::{
 };
 use layout_style::style::computed_style::ComputedStyle as StyleComputedStyle;
 
-/// Synchronous DOM attachment capability for an engine-owned source tree.
+/// One `LayoutMutation::TreeUpdate` transaction: the layout-tree operations
+/// Blink's DOM calls directly during Document::UpdateStyleAndLayoutTree and
+/// Document::Shutdown, under their Blink names (`HasLayoutView`,
+/// `AttachLayoutTree`, `ReattachLayoutTree`, `DetachLayoutTree`,
+/// `DetachDocumentLayoutTree`; implemented beside the engine's mutation
+/// policy). It borrows the engine only for the synchronous callback; the
+/// attach operations lend a [`LayoutTreeBuilder`] for their walk.
+pub struct LayoutTreeUpdate<'a> {
+    pub(super) engine: &'a mut super::LayoutEngine,
+    pub(super) operations: usize,
+    pub(super) changed: bool,
+}
+
+impl<'a> LayoutTreeUpdate<'a> {
+    pub(super) fn new(engine: &'a mut super::LayoutEngine) -> Self {
+        Self {
+            engine,
+            operations: 0,
+            changed: false,
+        }
+    }
+
+    /// The number of operations run and whether any changed the tree.
+    pub(super) fn Finish(self) -> (usize, bool) {
+        (self.operations, self.changed)
+    }
+}
+
+/// Synchronous DOM attachment capability for an engine-owned source tree:
+/// Blink's LayoutTreeBuilderForElement / LayoutTreeBuilderForText
+/// (core/dom/layout_tree_builder.cc) inside AttachLayoutTree.
 ///
 /// This Rust boundary corresponds to Blink's AttachLayoutTree/LayoutTreeBuilder
 /// attachment work. Every operation delegates to the existing translated
 /// LayoutObjectTree builder; it introduces no reconciliation or layout algorithm.
 /// The engine owns Update, its cleanup and tree lifetime. Callers cannot obtain
 /// the underlying tree or start/end another transaction through this handle.
-pub struct LayoutTreeUpdate<'a> {
+pub struct LayoutTreeBuilder<'a> {
     tree: &'a mut LayoutObjectTree,
     device_scale_factor: f64,
     hit_test_owner: Option<u64>,
@@ -23,7 +53,7 @@ pub struct LayoutTreeUpdate<'a> {
     overscroll_area_parents: std::collections::HashMap<u64, *mut LayoutObject>,
 }
 
-impl<'a> LayoutTreeUpdate<'a> {
+impl<'a> LayoutTreeBuilder<'a> {
     pub fn SelectedBrokenImageResourceId(
         &self,
         variants: &image_resource::platform_resources::BrokenImageResourceVariants,

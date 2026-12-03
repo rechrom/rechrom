@@ -15,7 +15,7 @@ pub mod lifecycle {
 
 pub mod mutation {
     pub use layout_base::layout_engine::{
-        HTMLImageResourceUpdate, LayoutMutation, LayoutTreeUpdate,
+        HTMLImageResourceUpdate, LayoutMutation, LayoutTreeBuilder, LayoutTreeUpdate,
     };
     // Wave E: scroll
     pub use layout_base::layout_engine::ScrollMutation;
