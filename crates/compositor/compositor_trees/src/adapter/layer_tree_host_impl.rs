@@ -198,7 +198,7 @@ pub trait HostImplServices:
     fn NewSequenceChecker(&self) -> crate::runtime::host_owners::SequenceChecker;
     fn InvalidFrameSinkId(
         &self,
-    ) -> <crate::runtime::host_owners::ThrottleTypes as super::throttle::ThrottleTypes>::FrameSinkId;
+    ) -> crate::runtime::types::FrameSinkId;
     fn CreateImageAnimationTaskRunner(
         &mut self,
         runner: HostImplTaskRunnerId,
@@ -939,7 +939,7 @@ pub struct FirstScrollTrackingPayload {
 pub trait HostUnboundedLayerContext {
     fn SetUnboundedFrameSinkId(
         &mut self,
-        frame_sink: &<crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
+        frame_sink: &crate::runtime::types::FrameSinkId,
         local: &crate::runtime::owner_types::LocalSurfaceId,
     );
     fn DismissUnboundedFrameSink(&mut self);
@@ -1362,12 +1362,7 @@ pub mod host_impl_chunk_b {
         kCompositorRenderPass,
         Other,
     }
-    pub trait HostDrawPass:
-        crate::adapter::throttle::ThrottlePass<
-        crate::runtime::owner_types::Transform,
-        crate::runtime::owner_types::RenderPassId,
-        <crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
-    >
+    pub trait HostDrawPass
     {
         fn Create() -> Box<Self>;
         fn SetNew(
@@ -1447,10 +1442,7 @@ pub mod host_impl_chunk_b {
         );
         fn draw_transform(&self) -> &crate::runtime::owner_types::Transform;
     }
-    pub trait HostDrawLayer:
-        crate::adapter::throttle::ThrottleLayer<
-        <crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
-    >
+    pub trait HostDrawLayer
     {
         // Tracked-element lists stay native; caller iterates live borrowed flags.
         type TrackedRectLists<'a>: Iterator<Item = Self::TrackedRectList<'a>>
@@ -1540,27 +1532,6 @@ pub mod host_impl_chunk_b {
                 Self::Bounded(i) => &mut frame.render_passes[i],
                 Self::Unbounded(i) => &mut frame.unbounded_render_passes[i],
             }
-        }
-    }
-    pub struct BorrowedFrameThrottle<'a> {
-        frame: &'a FrameData,
-    }
-    impl<'a> BorrowedFrameThrottle<'a> {
-        pub fn new(frame: &'a FrameData) -> Self {
-            Self { frame }
-        }
-    }
-    impl crate::adapter::throttle::ThrottleTypes for BorrowedFrameThrottle<'_> {
-        type Transform = crate::runtime::owner_types::Transform;
-        type PassId = crate::runtime::owner_types::RenderPassId;
-        type FrameSinkId =
-            <crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId;
-        type PassHandle = HostRenderPassLocation;
-        type Pass = crate::runtime::owner_types::RenderPass;
-    }
-    impl crate::adapter::throttle::ThrottleContext for BorrowedFrameThrottle<'_> {
-        fn pass(&self, id: Self::PassHandle) -> &Self::Pass {
-            id.get(self.frame)
         }
     }
     // Exact LTI pure split accessor body proposal:
@@ -1943,7 +1914,7 @@ pub mod host_impl_chunk_g {
         ) -> Box<crate::runtime::host_owners::LayerContext>;
         fn FrameSinkIdIsValid(
             &self,
-            id: &<crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
+            id: &crate::runtime::types::FrameSinkId,
         ) -> bool;
         // Source: cc/resources/resource_pool.h:65 (expiration is 5 seconds).
         fn CreateResourcePool(
@@ -2312,7 +2283,7 @@ pub mod host_impl_chunk_d {
             &mut self,
             delegate: HostImplDelegateId,
             ids: &std::collections::BTreeSet<
-                <crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
+                crate::runtime::types::FrameSinkId,
             >,
         );
         fn NewContentForCheckerboardedScrollsMode(&self) -> HostCheckerboardMode;

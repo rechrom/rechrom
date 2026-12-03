@@ -18,8 +18,6 @@ pub mod draw_property_policy;
 pub mod render_surface_policy;
 pub mod render_surface_pruning;
 pub mod subnormal_float;
-pub mod throttle;
-pub mod throttle_decider;
 
 // Frame building (formerly the `compositor_frame` package).
 pub mod frame_data;

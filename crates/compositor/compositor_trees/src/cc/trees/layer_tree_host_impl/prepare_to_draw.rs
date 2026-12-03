@@ -21,7 +21,6 @@
             Color4f, LayerTreeLayerList, LayerTreeLayerStorage, },
         occlusion::SkBlendMode,
         property_types::{MaskFilterInfo, ViewTransitionElementResourceId},
-        throttle::{ThrottleContext, ThrottlePass},
     };
     use crate::cc::{
         base::region::Region,
@@ -318,10 +317,9 @@
         fn process_target_for_throttling(&mut self, target: i32) {
             let pass_id = self.target_render_pass_id(target);
             if let Some(location) = FindRenderPassById(self.frame, pass_id) {
-                let throttle = BorrowedFrameThrottle::new(self.frame);
                 self.host
                     .throttle_decider_
-                    .ProcessRenderPass(&throttle, location);
+                    .ProcessRenderPass(self.frame, location);
             }
         }
 

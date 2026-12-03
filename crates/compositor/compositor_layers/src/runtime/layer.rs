@@ -1025,15 +1025,6 @@ impl CompositorLayer {
     }
 }
 
-impl<F>
-    compositor_draw::throttle::ThrottleLayer<F> for CompositorLayer
-{
-    fn surface_range(&self) -> Option<&dyn compositor_draw::throttle::SurfaceRange<F>> {
-        // Source cc/trees/throttle_decider.cc:90-96 only enters this subtype.
-        None
-    }
-}
-
 impl crate::adapter::layer_tree_host_impl::PictureLayerDisplayRead
     for crate::cc::layers::picture_layer_impl::PictureLayerImpl
 {
