@@ -46,10 +46,10 @@ use crate::performance::{
 };
 use crate::storage::{DispatchStorage, StorageArea, WindowStorage};
 use crate::viewport::WindowViewport;
-use interaction::default::core::frame::history::History;
-use interaction::dispatch::bindings::script_invocation::{ScriptInvocation, ScriptNativeObject};
-use interaction::dispatch::core::dom::events::event::{EventClock, EventRef, EventTargetRef};
-use interaction::dispatch::core::dom::events::event_target::{EventTarget, ScopedEventListenerInvoker};
+use interaction::navigation::History;
+use interaction::script::{ScriptInvocation, ScriptNativeObject};
+use interaction::events::{EventClock, EventRef, EventTargetRef};
+use interaction::events::{EventTarget, ScopedEventListenerInvoker};
 use javascript::javascript_runtime::{
     HostCall, HostContinuation, HostNamedSetterConversion,
     HostObjectTraceChange as C, HostResult,

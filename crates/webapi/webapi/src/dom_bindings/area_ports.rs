@@ -297,11 +297,11 @@ impl DOMJavaScriptBindings {
             Ok(value) => Self::value(HostValue::Boolean(value)),
             Err(error) => {
                 let (name, message) = match error {
-                    interaction::PointerCaptureError::NoActivePointer => (
+                    interaction::pointer::PointerCaptureError::NoActivePointer => (
                         "NotFoundError",
                         "No active pointer with the given id is found.",
                     ),
-                    interaction::PointerCaptureError::InvalidState => {
+                    interaction::pointer::PointerCaptureError::InvalidState => {
                         ("InvalidStateError", "InvalidStateError")
                     }
                 };

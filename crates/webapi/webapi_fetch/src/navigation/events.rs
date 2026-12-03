@@ -21,19 +21,13 @@ use super::NavigationState;
 use crate::idl::{self, ErrorEventImpl, NavigationCurrentEntryChangeEventImpl, PopStateEventImpl};
 use crate::script_value::{host, value};
 use crate::wrapper_store::{FetchBindingsHost, NativeFromValue};
-use interaction::default::core::frame::history::History;
-use interaction::default::core::navigation_api::{
-    navigation_api::NavigationType,
-    navigation_current_entry_change_event::NavigationCurrentEntryChangeEvent,
-    navigation_history_entry::NavigationHistoryEntryOwner,
+use interaction::events::{
+    ErrorEvent, Event as NativeEvent, EventInit as NativeEventInit, EventRef, PopStateEvent,
 };
-use interaction::dispatch::bindings::script_invocation::{
-    ScriptInvocation, ScriptNativeObject, ScriptSourceLocation, Value,
+use interaction::navigation::{
+    History, NavigationCurrentEntryChangeEvent, NavigationHistoryEntryOwner, NavigationType,
 };
-use interaction::dispatch::core::dom::events::event::{
-    Event as NativeEvent, EventInit as NativeEventInit, EventRef,
-};
-use interaction::dispatch::core::events::{error_event::ErrorEvent, pop_state_event::PopStateEvent};
+use interaction::script::{ScriptInvocation, ScriptNativeObject, ScriptSourceLocation, Value};
 use javascript::javascript_runtime::{HostObjectRef, HostObjectTraceChange as C, HostValue};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -97,7 +91,7 @@ pub struct NavigationEventBinding<'a> {
 impl NavigationEventBinding<'_> {
     /// The receiver's translated Event as `T` (the generated receiver
     /// check selected the interface, so a miss is an illegal invocation).
-    fn Typed<T: interaction::dispatch::core::dom::events::event::EventInterface + 'static>(
+    fn Typed<T: interaction::events::EventInterface + 'static>(
         &self,
     ) -> IDLResult<Rc<RefCell<T>>> {
         self.store
@@ -111,7 +105,7 @@ impl NavigationEventBinding<'_> {
             exception: None,
         })
     }
-    fn Clock(&self) -> IDLResult<Rc<dyn interaction::dispatch::core::dom::events::event::EventClock>> {
+    fn Clock(&self) -> IDLResult<Rc<dyn interaction::events::EventClock>> {
         self.store.Clock().ok_or_else(Illegal)
     }
     /// Binds a script-constructed event, stores `native` (when it retains
@@ -318,7 +312,7 @@ impl NavigationState {
     /// The Window's Navigation owner, for a restore callback's receiver.
     pub(super) fn NavigationOwner(
         &self,
-    ) -> Option<Rc<interaction::default::core::navigation_api::navigation_api::NavigationApi>> {
+    ) -> Option<Rc<interaction::navigation::NavigationApi>> {
         self.navigation.borrow().clone()
     }
 }

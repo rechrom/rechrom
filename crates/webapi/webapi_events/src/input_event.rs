@@ -9,13 +9,9 @@
 //! core/frame/dom_window.cc:248-260, core/events/ui_event.idl:26,31-35.
 use std::rc::Rc;
 
-use interaction::dispatch::core::{
-    dom::events::event::EventRef,
-    events::{
-        input_event::{DataTransferRef, InputEvent, InputEventInit, RangeExceptionState},
-        ui_event::{AbstractViewRef, InputDeviceCapabilitiesRef},
-        ui_event_init::UIEventInit,
-    },
+use interaction::events::{
+    AbstractViewRef, DataTransferRef, EventRef, InputDeviceCapabilitiesRef, InputEvent,
+    InputEventInit, RangeExceptionState, UIEventInit,
 };
 use javascript::javascript_runtime::{
     HostObjectId, HostObjectRef, HostObjectTraceChange,
@@ -50,7 +46,7 @@ pub(crate) fn ConstructInputEvent<H: ScriptEventHost + ?Sized>(
 ) -> Result<HostObjectRef, String> {
     let mut target_ranges = Vec::with_capacity(init.target_ranges.len());
     for snapshot in init.target_ranges {
-        let range = interaction::event_dispatch_unit::event::StaticRangeForInputEvent(
+        let range = interaction::events::StaticRangeForInputEvent(
             host.Document().clone(),
             snapshot,
         )

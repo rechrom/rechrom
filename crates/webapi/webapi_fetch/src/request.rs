@@ -23,8 +23,8 @@ use crate::idl::{
 };
 use crate::promise::ScriptJSON;
 use crate::wrapper_store::{FetchBindingsHost, NativeFromValue};
-use interaction::default::core::dom::abort_signal::AbortSignal;
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
+use interaction::abort::AbortSignal;
+use interaction::script::ScriptNativeObject;
 use javascript::javascript_runtime::{HostObjectRef, HostValue, JavaScriptHostRuntime};
 use std::{any::Any, cell::RefCell, rc::Rc};
 use url::Url;

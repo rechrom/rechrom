@@ -22,8 +22,8 @@
 use crate::doors::{XMLHttpRequestEventDispatcher, XMLHttpRequestLoaderHost, XMLHttpRequestProgress};
 use crate::idl::{XMLHttpRequestImpl, XMLHttpRequestResponseType};
 use crate::wrapper_store::FetchBindingsHost;
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
-use interaction::dispatch::core::dom::events::event_target::EventTarget;
+use interaction::script::ScriptNativeObject;
+use interaction::events::EventTarget;
 use javascript::javascript_runtime::{HostObjectRef, HostValue};
 use std::{
     any::Any,
