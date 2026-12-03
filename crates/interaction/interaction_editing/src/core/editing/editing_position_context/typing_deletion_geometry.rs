@@ -7,7 +7,6 @@ use crate::core::editing::{
         typing_command::TypingSelection,
         typing_deletion::{
             self as source, BackwardDeletionGeometry, DeletionGeometryAction,
-            TypingDeletionGeometryContext,
         },
     },
     editing_behavior::EditingBehaviorType,
@@ -45,7 +44,7 @@ pub enum TypingDeletionGeometryResult {
     Action(DeletionGeometryAction<DOMSelection>),
 }
 #[derive(Clone, PartialEq)]
-struct Selection(DOMSelection);
+pub(crate) struct Selection(DOMSelection);
 impl TypingSelection for Selection {
     fn IsCaret(&self) -> bool {
         self.0.anchor == self.0.focus
@@ -56,7 +55,7 @@ impl SelectionValue for Selection {
         self.0.anchor.node_id.is_none()
     }
 }
-struct Geometry<'a> {
+pub(crate) struct Geometry<'a> {
     flat: EditingPositionContext<'a>,
     dom: EditingPositionContext<'a>,
 }
@@ -75,18 +74,17 @@ fn Raw(selection: DOMSelection) -> VisibleSelection<u64> {
         affinity: anchor.affinity,
     }
 }
-impl<'a> TypingDeletionGeometryContext<Selection> for Geometry<'a> {
-    type Geometry = EditingPositionContext<'a>;
-    fn Geometry(&self) -> &Self::Geometry {
+impl<'a> Geometry<'a> {
+    pub(crate) fn Geometry(&self) -> &EditingPositionContext<'a> {
         &self.flat
     }
-    fn DOMGeometry(&self) -> &Self::Geometry {
+    pub(crate) fn DOMGeometry(&self) -> &EditingPositionContext<'a> {
         &self.dom
     }
-    fn RawDOMSelection(&self, selection: &Selection) -> VisibleSelection<u64> {
+    pub(crate) fn RawDOMSelection(&self, selection: &Selection) -> VisibleSelection<u64> {
         Raw(selection.0)
     }
-    fn ConvertRawDOMSelectionToFlat(&self, selection: &Selection) -> VisibleSelection<u64> {
+    pub(crate) fn ConvertRawDOMSelectionToFlat(&self, selection: &Selection) -> VisibleSelection<u64> {
         let (anchor, focus, affinity) = selection_geometry::FlatSelection(&self.flat, selection.0);
         VisibleSelection {
             anchor,
@@ -94,7 +92,7 @@ impl<'a> TypingDeletionGeometryContext<Selection> for Geometry<'a> {
             affinity,
         }
     }
-    fn ComputeVisibleDOMSelection(&self, selection: &Selection) -> VisibleSelection<u64> {
+    pub(crate) fn ComputeVisibleDOMSelection(&self, selection: &Selection) -> VisibleSelection<u64> {
         CreateVisibleDOMSelectionForFocus(
             self.dom.document,
             self.dom.layout.expect("resident deletion geometry"),
@@ -103,21 +101,21 @@ impl<'a> TypingDeletionGeometryContext<Selection> for Geometry<'a> {
         .map(Raw)
         .unwrap_or_default()
     }
-    fn BuildDOMSelection(&self, selection: &VisibleSelection<u64>) -> Selection {
+    pub(crate) fn BuildDOMSelection(&self, selection: &VisibleSelection<u64>) -> Selection {
         Selection(
             NativeDOMSelection(&selection.anchor, &selection.focus, selection.affinity)
                 .expect("nonnull source deletion selection"),
         )
     }
-    fn EnclosingTableCell(&self, position: &Position<u64>) -> Option<u64> {
+    pub(crate) fn EnclosingTableCell(&self, position: &Position<u64>) -> Option<u64> {
         use crate::core::editing::selection_adjuster::WordGranularityContext;
         WordGranularityContext::EnclosingTableCell(&self.dom, position)
     }
-    fn TableElementJustBefore(&self, position: &VisiblePosition<u64>) -> Option<u64> {
+    pub(crate) fn TableElementJustBefore(&self, position: &VisiblePosition<u64>) -> Option<u64> {
         use crate::core::editing::selection_adjuster::WordGranularityContext;
         WordGranularityContext::TableElementJustBefore(&self.dom, position)
     }
-    fn TableElementJustAfter(&self, position: &VisiblePosition<u64>) -> Option<u64> {
+    pub(crate) fn TableElementJustAfter(&self, position: &VisiblePosition<u64>) -> Option<u64> {
         let downstream = visible_units::MostForwardCaretPosition(
             &self.dom,
             position.DeepEquivalent(),
@@ -129,21 +127,21 @@ impl<'a> TypingDeletionGeometryContext<Selection> for Geometry<'a> {
             && downstream.AtFirstEditingPositionForNode(&self.dom))
         .then_some(node)
     }
-    fn CaretMinOffset(&self, node: &u64) -> usize {
+    pub(crate) fn CaretMinOffset(&self, node: &u64) -> usize {
         self.dom
             .Layout(node)
             .and_then(|node| node.EditingTextFacts(0, false))
             .map_or(0, |facts| facts.caret_min_offset)
     }
-    fn AfterBlockIfBeforeAnonymousPlaceholder(
+    pub(crate) fn AfterBlockIfBeforeAnonymousPlaceholder(
         &self,
         position: &Position<u64>,
     ) -> Option<Position<u64>> {
         source::AfterBlockIfBeforeAnonymousPlaceholder(&self.dom, position)
     }
 }
-impl source::AnonymousPlaceholderContext for EditingPositionContext<'_> {
-    fn AnonymousPlaceholderFacts(
+impl EditingPositionContext<'_> {
+    pub(crate) fn AnonymousPlaceholderFacts(
         &self,
         node: &u64,
     ) -> Option<source::AnonymousPlaceholderFacts<u64>> {

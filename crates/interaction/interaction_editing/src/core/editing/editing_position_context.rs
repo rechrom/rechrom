@@ -1784,10 +1784,8 @@ pub fn AdjustResidentPointPosition(
     NativePosition(&adjusted.position, adjusted.affinity)
 }
 
-impl crate::core::editing::commands::editor_command_target_ranges::BackwardDeletionContext
-    for EditingPositionContext<'_>
-{
-    fn CharacterDataUTF16ForDeletion(&self, node: &u64) -> std::rc::Rc<[u16]> {
+impl EditingPositionContext<'_> {
+    pub(crate) fn CharacterDataUTF16ForDeletion(&self, node: &u64) -> std::rc::Rc<[u16]> {
         self.document.CharacterDataUTF16(self.Index(node).expect("live CharacterData deletion node"))
     }
 }

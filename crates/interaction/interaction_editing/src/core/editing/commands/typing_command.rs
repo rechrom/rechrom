@@ -27,6 +27,8 @@ pub enum TextCompositionType {
 pub const kSelectInsertedText: u32 = 1 << 0;
 pub const kKillRing: u32 = 1 << 1;
 pub const kSmartDelete: u32 = 1 << 2;
+// Kept: two impls, the IME typing selection (ImeTypingSelection) and the
+// deletion geometry's DOM selection (typing_deletion_geometry::Selection).
 pub trait TypingSelection: Clone + PartialEq {
     fn IsCaret(&self) -> bool;
 }
@@ -486,7 +488,7 @@ use super::{
     editing_commands_utilities::DeletionInputTypeFromTextGranularity,
     editor_command_input_type::SelectionModifyDirection as D,
     editor_command_target_ranges::{
-        BackwardDeletionContext, NarrowSelectionToBackwardDeletionUnit,
+        NarrowSelectionToBackwardDeletionUnit,
     },
     paragraph_editing_context::EditResult,
 };
@@ -507,40 +509,16 @@ use crate::core::editing::{
     visible_units_commands::{self, CommandPositionContext},
 };
 use interaction_event_dispatch::core::events::input_event::InputType as I;
-type GeoNode<C, S> = <<C as TypingDeletionGeometryContext<S>>::Geometry as PositionTree>::Node;
+use crate::core::editing::editing_position_context::{
+    typing_deletion_geometry::{
+        Geometry as TypingDeletionGeometry, Selection as TypingDeletionSelection,
+    },
+    EditingPositionContext,
+};
 
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-/// Read-only source geometry, borrowed only during one synchronous query.
-/// Effects and DOM mutation never execute while this geometry is borrowed.
-pub trait TypingDeletionGeometryContext<S: TypingSelection + SelectionValue> {
-    type Geometry: SelectionModifierContext;
-    fn Geometry(&self) -> &Self::Geometry;
-    fn DOMGeometry(&self) -> &Self::Geometry;
-    fn RawDOMSelection(&self, selection: &S) -> VisibleSelection<GeoNode<Self, S>>;
-    fn ConvertRawDOMSelectionToFlat(&self, selection: &S) -> VisibleSelection<GeoNode<Self, S>>;
-    fn ComputeVisibleDOMSelection(&self, selection: &S) -> VisibleSelection<GeoNode<Self, S>>;
-    fn BuildDOMSelection(&self, selection: &VisibleSelection<GeoNode<Self, S>>) -> S;
-    fn EnclosingTableCell(&self, position: &Position<GeoNode<Self, S>>)
-        -> Option<GeoNode<Self, S>>;
-    fn TableElementJustBefore(
-        &self,
-        position: &VisiblePosition<GeoNode<Self, S>>,
-    ) -> Option<GeoNode<Self, S>>;
-    fn TableElementJustAfter(
-        &self,
-        position: &VisiblePosition<GeoNode<Self, S>>,
-    ) -> Option<GeoNode<Self, S>>;
-    fn CaretMinOffset(&self, node: &GeoNode<Self, S>) -> usize;
-    fn AfterBlockIfBeforeAnonymousPlaceholder(
-        &self,
-        position: &Position<GeoNode<Self, S>>,
-    ) -> Option<Position<GeoNode<Self, S>>>;
-}
+// The read-only deletion geometry leaves (borrowed for one synchronous query)
+// are inherent methods of editing_position_context::typing_deletion_geometry's
+// Geometry; effects and DOM mutation never run while it is borrowed.
 
 /// The original SelectionModifier and native node/position values survive
 /// short geometry borrows. No Document, LayoutOutput or copied tree is stored.
@@ -907,24 +885,14 @@ pub struct AnonymousPlaceholderFacts<N> {
     pub parent_is_anonymous: bool,
     pub previous_parent_non_pseudo_node: Option<N>,
 }
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait AnonymousPlaceholderContext: PositionDOM {
-    fn AnonymousPlaceholderFacts(
-        &self,
-        node: &Self::Node,
-    ) -> Option<AnonymousPlaceholderFacts<Self::Node>>;
-}
+// AnonymousPlaceholderFacts is an inherent method of EditingPositionContext
+// (editing_position_context/typing_deletion_geometry.rs).
 /// Source typing_command.cc:179-193. Layout returns only actual resident facts;
 /// this source owner decides whether the special placeholder case applies.
-pub fn AfterBlockIfBeforeAnonymousPlaceholder<C: AnonymousPlaceholderContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
-) -> Option<Position<C::Node>> {
+pub fn AfterBlockIfBeforeAnonymousPlaceholder(
+    ctx: &EditingPositionContext<'_>,
+    position: &Position<u64>,
+) -> Option<Position<u64>> {
     if !position.IsBeforeAnchor() {
         return None;
     }
@@ -936,19 +904,14 @@ pub fn AfterBlockIfBeforeAnonymousPlaceholder<C: AnonymousPlaceholderContext>(
 }
 
 // The following source geometry stages execute under a short resident borrow.
-pub fn ModifierForDeletion<
-    S: TypingSelection + SelectionValue,
-    C: TypingDeletionGeometryContext<S>,
->(
-    ctx: &C,
-    ending: &S,
+pub fn ModifierForDeletion(
+    ctx: &TypingDeletionGeometry<'_>,
+    ending: &TypingDeletionSelection,
     directional: bool,
     granularity: G,
     kill_ring: bool,
     forward: bool,
-) -> SelectionModifier<GeoNode<C, S>>
-where
-    C::Geometry: BackwardDeletionContext + CommandPositionContext,
+) -> SelectionModifier<u64>
 {
     let mut modifier = SelectionModifier::new(
         ctx.ConvertRawDOMSelectionToFlat(ending),
@@ -973,18 +936,13 @@ where
     modifier
 }
 
-pub fn BeginBackwardDeletionGeometry<
-    S: TypingSelection + SelectionValue,
-    C: TypingDeletionGeometryContext<S>,
->(
-    ctx: &C,
-    ending_selection: &S,
+pub fn BeginBackwardDeletionGeometry(
+    ctx: &TypingDeletionGeometry<'_>,
+    ending_selection: &TypingDeletionSelection,
     directional: bool,
     granularity: G,
     kill_ring: bool,
-) -> BackwardDeletionGeometry<GeoNode<C, S>>
-where
-    C::Geometry: BackwardDeletionContext + CommandPositionContext,
+) -> BackwardDeletionGeometry<u64>
 {
     let modifier = ModifierForDeletion(
         ctx,
@@ -1012,15 +970,10 @@ where
         needs_list_breakout,
     }))))
 }
-pub fn BackwardDeletionNeedsEmptyRoot<
-    S: TypingSelection + SelectionValue,
-    C: TypingDeletionGeometryContext<S>,
->(
-    ctx: &C,
-    geometry: &BackwardDeletionGeometry<GeoNode<C, S>>,
+pub fn BackwardDeletionNeedsEmptyRoot(
+    ctx: &TypingDeletionGeometry<'_>,
+    geometry: &BackwardDeletionGeometry<u64>,
 ) -> bool
-where
-    C::Geometry: BackwardDeletionContext + CommandPositionContext,
 {
     let geometry = geometry.0.borrow();
     let geometry = geometry.as_ref().expect("live source deletion geometry");
@@ -1032,18 +985,13 @@ where
         )
         .IsNull()
 }
-pub fn FinishBackwardDeletionGeometry<
-    S: TypingSelection + SelectionValue,
-    C: TypingDeletionGeometryContext<S>,
->(
-    ctx: &C,
-    geometry: BackwardDeletionGeometry<GeoNode<C, S>>,
-    ending_selection: &S,
-    starting_selection: &S,
+pub fn FinishBackwardDeletionGeometry(
+    ctx: &TypingDeletionGeometry<'_>,
+    geometry: BackwardDeletionGeometry<u64>,
+    ending_selection: &TypingDeletionSelection,
+    starting_selection: &TypingDeletionSelection,
     granularity: G,
-) -> DeletionGeometryAction<S>
-where
-    C::Geometry: BackwardDeletionContext + CommandPositionContext,
+) -> DeletionGeometryAction<TypingDeletionSelection>
 {
     let BackwardDeletionGeometryState {
         mut modifier,
@@ -1121,19 +1069,14 @@ where
     }
 }
 
-pub fn ForwardDeletionGeometry<
-    S: TypingSelection + SelectionValue,
-    C: TypingDeletionGeometryContext<S>,
->(
-    ctx: &C,
-    ending_selection: &S,
-    starting_selection: &S,
+pub fn ForwardDeletionGeometry(
+    ctx: &TypingDeletionGeometry<'_>,
+    ending_selection: &TypingDeletionSelection,
+    starting_selection: &TypingDeletionSelection,
     directional: bool,
     granularity: G,
     kill_ring: bool,
-) -> DeletionGeometryAction<S>
-where
-    C::Geometry: BackwardDeletionContext + CommandPositionContext,
+) -> DeletionGeometryAction<TypingDeletionSelection>
 {
     let raw = ctx.RawDOMSelection(ending_selection);
     let mut modifier = ModifierForDeletion(
