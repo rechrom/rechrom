@@ -2489,6 +2489,7 @@ dependencies = [
  "compositor_values",
  "foundation",
  "getrandom 0.4.3",
+ "layout_base",
  "paint_artifact",
  "scroll_animation",
  "serde_json",
