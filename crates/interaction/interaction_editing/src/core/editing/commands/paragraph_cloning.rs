@@ -2,10 +2,13 @@
 //! CompositeEditCommand's markup-preserving paragraph move. The native DOM
 //! remains the owner; clones are actual DOM nodes, and deletion is the existing
 //! source command in the same composite/undo transaction.
+use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
     delete_selection_command::DeleteSelectionCommand,
     paragraph_editing_context::{EditResult, EditingAborted},
-    replace_selection_command::{self, ReplacementFacts},
+    replace_selection_command::{self},
     structural_editing_context::{StructuralBooleanQuery, StructuralPositionQuery as Q},
 };
 use crate::core::editing::{
@@ -13,18 +16,11 @@ use crate::core::editing::{
     text_offset_mapping::{IsDescendantOf, NextSkippingChildren},
 };
 
-// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
-// CompositeEditCommand subclasses are generic over these facets with
-// associated Node / Style types; fold them into StructuralCommand's inherent
-// methods in one compiler-checked pass.
-pub trait ParagraphCloningContext: ReplacementFacts {
-    fn CloneNode(&self, node: u64, deep: bool) -> EditResult<u64>;
-    fn SetEndingRange(&self, start: &Position<u64>, end: &Position<u64>);
-}
-pub(super) fn Contains<C: ParagraphCloningContext>(c: &C, parent: u64, node: u64) -> bool {
+// The paragraph-cloning leaves (CloneNode, SetEndingRange) are inherent methods of StructuralCommand (ime/local_input_method_controller/typing/structural/list_indent.rs).
+pub(super) fn Contains(c: &StructuralCommand, parent: u64, node: u64) -> bool {
     parent == node || IsDescendantOf(c, &node, &parent)
 }
-pub(super) fn InsertAfter<C: ParagraphCloningContext>(c: &C, node: u64, after: u64) -> EditResult {
+pub(super) fn InsertAfter(c: &StructuralCommand, node: u64, after: u64) -> EditResult {
     if let Some(next) = c.NextSibling(&after) {
         c.InsertBefore(node, next)
     } else {
@@ -32,8 +28,8 @@ pub(super) fn InsertAfter<C: ParagraphCloningContext>(c: &C, node: u64, after: u
     }
 }
 /// composite_edit_command.cc:1277-1373.
-pub fn CloneParagraphUnderNewElement<C: ParagraphCloningContext>(
-    c: &C,
+pub fn CloneParagraphUnderNewElement(
+    c: &StructuralCommand,
     start: &Position<u64>,
     end: &Position<u64>,
     mut outer: u64,
@@ -92,13 +88,13 @@ pub fn CloneParagraphUnderNewElement<C: ParagraphCloningContext>(
     }
     Ok(())
 }
-pub(super) fn AtEdge<C: ParagraphCloningContext>(c: &C, p: &Position<u64>, q: Q) -> bool {
+pub(super) fn AtEdge(c: &StructuralCommand, p: &Position<u64>, q: Q) -> bool {
     let visible = c.QueryPosition(p, Q::Visible);
     !visible.IsNull() && visible == c.QueryPosition(&c.QueryPosition(p, q), Q::Visible)
 }
 /// composite_edit_command.cc:1434-1490, DOM-position overload.
-pub(super) fn CleanupAfterDeletion<C: ParagraphCloningContext>(
-    c: &C,
+pub(super) fn CleanupAfterDeletion(
+    c: &StructuralCommand,
     caret: &Position<u64>,
     destination: Option<&Position<u64>>,
 ) -> EditResult {
@@ -147,8 +143,8 @@ pub(super) fn CleanupAfterDeletion<C: ParagraphCloningContext>(
 }
 /// composite_edit_command.cc:1498-1577. Cloning and source deletion are kept in
 /// this order: moving the original children is not an equivalent operation.
-pub fn MoveParagraphWithClones<C: ParagraphCloningContext>(
-    c: &C,
+pub fn MoveParagraphWithClones(
+    c: &StructuralCommand,
     start: &Position<u64>,
     end: &Position<u64>,
     block: u64,

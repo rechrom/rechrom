@@ -4,6 +4,8 @@
 //! elementary commands to CompositeEditCommand's undo owner; this module
 //! supplies only the frame's lifecycle and marker owner, and the style,
 //! visible-position and selection leaves that still read facade owners.
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::*;
 mod list_indent;
 mod replacement;
@@ -25,7 +27,7 @@ use crate::core::editing::{
             SimpleEditCommand,
         },
         structural_editing_context::{
-            StructuralBooleanQuery, StructuralEditingContext, StructuralNodeFacts,
+            StructuralBooleanQuery, StructuralNodeFacts,
             StructuralPositionQuery,
         },
     },
@@ -121,7 +123,7 @@ impl CommandDOM {
     }
 }
 
-struct StructuralCommand {
+pub(crate) struct StructuralCommand {
     dom: Rc<CommandDOM>,
     composite: Rc<CompositeEditCommand<ImeTypingSelection>>,
 }
@@ -174,16 +176,14 @@ impl PositionDOM for StructuralCommand {
         PositionDOM::LastDOMOffsetForEditing(&*self.dom.editing, n)
     }
 }
-impl StructuralEditingContext for StructuralCommand {
-    type Tracked = DOMRangeHandle;
-    type Style = NativeEditingStyle;
-    fn GetDocument(&self) -> &Rc<EditingDocument> {
+impl StructuralCommand {
+    pub(crate) fn GetDocument(&self) -> &Rc<EditingDocument> {
         &self.dom.editing
     }
-    fn ApplyCommandToComposite(&self, command: Rc<dyn SimpleEditCommand>) -> EditResult {
+    pub(crate) fn ApplyCommandToComposite(&self, command: Rc<dyn SimpleEditCommand>) -> EditResult {
         self.Apply(command)
     }
-    fn CaptureStyle(&self, position: &Position<u64>, in_effect: bool) -> EditResult<Self::Style> {
+    pub(crate) fn CaptureStyle(&self, position: &Position<u64>, in_effect: bool) -> EditResult<NativeEditingStyle> {
         use cssom::editing_style::EditingStyleOperation as Op;
         let frame = self.dom.frame.upgrade().ok_or(EditingAborted)?;
         let style = frame
@@ -217,7 +217,7 @@ impl StructuralEditingContext for StructuralCommand {
         }
         Ok(style)
     }
-    fn MergeTypingStyle(&self, mut style: Self::Style) -> EditResult<Self::Style> {
+    pub(crate) fn MergeTypingStyle(&self, mut style: NativeEditingStyle) -> EditResult<NativeEditingStyle> {
         use cssom::editing_style::EditingStyleOperation as Op;
         let frame = self.dom.frame.upgrade().ok_or(EditingAborted)?;
         let typing = self
@@ -238,11 +238,11 @@ impl StructuralEditingContext for StructuralCommand {
         }
         Ok(style)
     }
-    fn PrepareStyle(
+    pub(crate) fn PrepareStyle(
         &self,
-        style: &Self::Style,
+        style: &NativeEditingStyle,
         position: &Position<u64>,
-    ) -> EditResult<Option<Self::Style>> {
+    ) -> EditResult<Option<NativeEditingStyle>> {
         let mut result = style.clone();
         result.declaration = self
             .dom
@@ -256,11 +256,11 @@ impl StructuralEditingContext for StructuralCommand {
             .map_err(|_| EditingAborted)?;
         Ok((!result.declaration.SourceTextValue().empty()).then_some(result))
     }
-    fn RemoveStyleAddedByElement(
+    pub(crate) fn RemoveStyleAddedByElement(
         &self,
-        style: &Self::Style,
+        style: &NativeEditingStyle,
         element: u64,
-    ) -> EditResult<Self::Style> {
+    ) -> EditResult<NativeEditingStyle> {
         let mut result = style.clone();
         result.declaration = self
             .dom
@@ -276,14 +276,14 @@ impl StructuralEditingContext for StructuralCommand {
             .map_err(|_| EditingAborted)?;
         Ok(result)
     }
-    fn SetTypingStyle(&self, style: Option<Self::Style>) {
+    pub(crate) fn SetTypingStyle(&self, style: Option<NativeEditingStyle>) {
         self.dom
             .editor
             .SetTypingStyle(style.map(|s| Rc::new(RefCell::new(s))));
     }
-    fn ApplyStyle(
+    pub(crate) fn ApplyStyle(
         &self,
-        style: &Self::Style,
+        style: &NativeEditingStyle,
         position: &Position<u64>,
     ) -> EditResult<Position<u64>> {
         use cssom::editing_style::{ApplyStyleOperation, ApplyStyleResult};
@@ -349,7 +349,7 @@ impl StructuralEditingContext for StructuralCommand {
         self.SetTypingStyle(Some(style.clone()));
         Ok(insertion)
     }
-    fn PositionBoolean(
+    pub(crate) fn PositionBoolean(
         &self,
         position: &Position<u64>,
         other: Option<&Position<u64>>,
@@ -367,7 +367,7 @@ impl StructuralEditingContext for StructuralCommand {
             Some(ResultValue::StructuralBoolean(true))
         )
     }
-    fn OriginalPlainText(
+    pub(crate) fn OriginalPlainText(
         &self,
         start: &Position<u64>,
         end: &Position<u64>,
@@ -391,7 +391,7 @@ impl StructuralEditingContext for StructuralCommand {
             _ => Err(EditingAborted),
         }
     }
-    fn SetStartingSelection(&self, start: &Position<u64>, end: &Position<u64>) {
+    pub(crate) fn SetStartingSelection(&self, start: &Position<u64>, end: &Position<u64>) {
         let selection = self.composite.StartingSelection().0;
         let forward = self
             .Compare(
@@ -413,7 +413,7 @@ impl StructuralEditingContext for StructuralCommand {
                 .SetStartingSelection(ImeTypingSelection(selection));
         }
     }
-    fn QueryPosition(&self, p: &Position<u64>, query: StructuralPositionQuery) -> Position<u64> {
+    pub(crate) fn QueryPosition(&self, p: &Position<u64>, query: StructuralPositionQuery) -> Position<u64> {
         let Some(position) = CommandDOM::Native(p) else {
             return Position::default();
         };
@@ -428,13 +428,13 @@ impl StructuralEditingContext for StructuralCommand {
             _ => Position::default(),
         }
     }
-    fn NodeFacts(&self, node: u64) -> StructuralNodeFacts {
+    pub(crate) fn NodeFacts(&self, node: u64) -> StructuralNodeFacts {
         match self.dom.Query(Query::StructuralNode(node)) {
             Some(ResultValue::StructuralNode(facts)) => facts,
             _ => Default::default(),
         }
     }
-    fn EnclosingBlock(&self, p: &Position<u64>) -> Option<u64> {
+    pub(crate) fn EnclosingBlock(&self, p: &Position<u64>) -> Option<u64> {
         match self
             .dom
             .Query(Query::StructuralBlock(CommandDOM::Native(p)?))?
@@ -443,7 +443,7 @@ impl StructuralEditingContext for StructuralCommand {
             _ => None,
         }
     }
-    fn Track(&self, p: &Position<u64>) -> EditResult<Self::Tracked> {
+    pub(crate) fn Track(&self, p: &Position<u64>) -> EditResult<DOMRangeHandle> {
         let p = p.ToOffsetInAnchor(self);
         let point = DOMBoundaryPoint {
             node_id: *p.AnchorNode().ok_or(EditingAborted)?,
@@ -456,7 +456,7 @@ impl StructuralEditingContext for StructuralCommand {
             .CreateRange(point, point)
             .map_err(|_| EditingAborted)
     }
-    fn Tracked(&self, p: &Self::Tracked) -> Position<u64> {
+    pub(crate) fn Tracked(&self, p: &DOMRangeHandle) -> Position<u64> {
         self.dom
             .document
             .borrow()
@@ -466,14 +466,14 @@ impl StructuralEditingContext for StructuralCommand {
                 Position::new(range.start.node_id, range.start.offset)
             })
     }
-    fn CreateDefaultParagraphElement(&self) -> EditResult<u64> {
+    pub(crate) fn CreateDefaultParagraphElement(&self) -> EditResult<u64> {
         self.CreateElement(
             crate::core::editing::editor::DefaultParagraphElementTag(
                 self.dom.editor.DefaultParagraphSeparator(),
             ),
         )
     }
-    fn SetEndingPosition(&self, p: &Position<u64>) {
+    pub(crate) fn SetEndingPosition(&self, p: &Position<u64>) {
         if let Some(position) = CommandDOM::Native(p) {
             let selection = ImeTypingSelection(DOMSelection {
                 anchor: position,
@@ -569,7 +569,7 @@ pub(super) fn Replace(
             .map(|style| style.borrow().clone());
         if let Some(style) = typing {
             use crate::core::editing::commands::apply_style_command::{
-                ApplyStyleContext, ApplyStyleRange,
+                ApplyStyleRange,
             };
             ctx.SetApplyStyleSelection(&start, &end);
             ctx.UpdateStyleAndLayout();
@@ -680,8 +680,8 @@ pub(super) fn SelectionStartsInTableStructure(
     crate::core::editing::commands::break_blockquote_command::BreakBlockquoteCommand::SelectionStartsInTableStructure(&ctx,(CommandDOM::Source(selection.0.anchor),CommandDOM::Source(selection.0.focus)))
 }
 
-impl crate::core::editing::commands::typing_deletion_structural::TypingDeletionStructuralContext for StructuralCommand {
-    fn SetFrameSelectionBeforeRootRemoval(&self, position: &Position<u64>) {
+impl StructuralCommand {
+    pub(crate) fn SetFrameSelectionBeforeRootRemoval(&self, position: &Position<u64>) {
         if let Some(position) = CommandDOM::Native(position) {
             if let Some(frame) = self.dom.frame.upgrade() {
                 frame.SetSelection(Some(DOMSelection {anchor:position, focus:position, affinity:EditingTextAffinity::Downstream}), SetSelectionOptions {is_directional:self.composite.SelectionIsDirectional(), ..Default::default()});

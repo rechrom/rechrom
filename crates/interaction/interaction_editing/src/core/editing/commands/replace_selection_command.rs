@@ -3,10 +3,14 @@
 //! canonical native node, style, selection and CompositeEditCommand undo owners.
 //! Position and smart replacement helpers retain their Chromium source owners;
 //! markup and style helpers remain in replacement_{markup,style}.
+use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+use crate::core::editing::editing_owners::NativeEditingStyle;
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
     editing_document::EditingDocument,
     paragraph_editing_context::{EditResult, EditingAborted},
-    structural_editing_context::{StructuralEditingContext, StructuralPositionQuery},
+    structural_editing_context::StructuralPositionQuery,
 };
 use std::rc::Rc;
 use crate::core::editing::position::{Position, PositionDOM, PositionTree};
@@ -294,37 +298,11 @@ impl ReplacementFragment {
         result
     }
 }
-// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
-// CompositeEditCommand subclasses are generic over these facets with
-// associated Node / Style types; fold them into StructuralCommand's inherent
-// methods in one compiler-checked pass.
-pub trait TrivialReplacementContext: StructuralEditingContext {
-    fn Text(&self, node: u64) -> Vec<u16>;
-    fn ElementToSplitToAvoidPastingIntoInlineElementsWithStyle(
-        &self,
-        p: &Position<u64>,
-    ) -> EditResult<Option<u64>>;
-    fn IsTabSpanElementTextNode(&self, node: u64) -> bool;
-    fn ShouldRemoveEndBR(&self, node: u64) -> bool;
-    fn RemoveNodeAndPruneAncestors(&self, node: u64) -> EditResult;
-    fn NormalizeNbspInInsertedRange(&self, range: &ReplacementRange) -> EditResult;
-    fn NormalizeNbspForPasteEnabled(&self) -> bool;
-    fn SetEndingReplacementSelection(&self, start: &Position<u64>, end: &Position<u64>);
-}
-// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
-// CompositeEditCommand subclasses are generic over these facets with
-// associated Node / Style types; fold them into StructuralCommand's inherent
-// methods in one compiler-checked pass.
-pub trait ReplacementFacts: StructuralEditingContext {
-    fn IsStyledInlineHTMLElement(&self, node: u64) -> EditResult<bool>;
-    fn LayoutCanHaveChildren(&self, node: u64) -> bool;
-    fn InNoQuirksMode(&self) -> bool;
-    fn TextData(&self, node: u64) -> Vec<u16>;
-    fn CharacterAtVisibleBoundary(&self, position: &Position<u64>, before: bool) -> u16;
-}
+// ReplaceSelectionCommand's trivial-path leaves are inherent methods of StructuralCommand (ime/local_input_method_controller/typing/structural/replacement.rs).
+// ReplaceSelectionCommand's node facts are inherent methods of StructuralCommand (ime/local_input_method_controller/typing/structural/replacement.rs).
 /// editing_utilities.cc:1227-1244, used by replace_selection_command.cc:1314-1336.
-pub fn ElementToSplitToAvoidPastingIntoInlineElementsWithStyle<C: ReplacementFacts>(
-    ctx: &C,
+pub fn ElementToSplitToAvoidPastingIntoInlineElementsWithStyle(
+    ctx: &StructuralCommand,
     p: &Position<u64>,
 ) -> EditResult<Option<u64>> {
     let stop = ctx.EnclosingBlock(p);
@@ -344,8 +322,8 @@ pub fn ElementToSplitToAvoidPastingIntoInlineElementsWithStyle<C: ReplacementFac
     }
     Ok(highest)
 }
-pub(in crate::core::editing) fn AtEdge<C: StructuralEditingContext>(
-    ctx: &C,
+pub(in crate::core::editing) fn AtEdge(
+    ctx: &StructuralCommand,
     p: &Position<u64>,
     query: StructuralPositionQuery,
 ) -> bool {
@@ -358,8 +336,8 @@ pub(in crate::core::editing) fn AtEdge<C: StructuralEditingContext>(
             )
 }
 /// replace_selection_command.cc:2071-2094.
-pub fn ShouldRemoveEndBR<C: ReplacementFacts>(
-    ctx: &C,
+pub fn ShouldRemoveEndBR(
+    ctx: &StructuralCommand,
     node: u64,
     original: &Position<u64>,
 ) -> bool {
@@ -383,14 +361,14 @@ pub fn ShouldRemoveEndBR<C: ReplacementFacts>(
         && AtEdge(ctx, &visible, StructuralPositionQuery::ParagraphEnd)
 }
 /// editing_commands_utilities.cc:65-91 and composite_edit_command.cc:498-507.
-pub fn RemoveNodeAndPruneAncestors<C: ReplacementFacts>(ctx: &C, node: u64) -> EditResult {
+pub fn RemoveNodeAndPruneAncestors(ctx: &StructuralCommand, node: u64) -> EditResult {
     let parent = ctx.Parent(&node);
     ctx.Remove(node)?;
     PruneAncestors(ctx, parent)
 }
 /// Shared CompositeEditCommand::Prune after an existing child/text mutation.
 /// The source algorithm below is also used by RemoveNodeAndPruneAncestors.
-pub fn PruneAncestors<C: ReplacementFacts>(ctx: &C, parent: Option<u64>) -> EditResult {
+pub fn PruneAncestors(ctx: &StructuralCommand, parent: Option<u64>) -> EditResult {
     let root = parent.and_then(|n| ctx.RootEditable(n));
     let mut current = parent;
     let mut previous = None;
@@ -429,8 +407,8 @@ pub fn PruneAncestors<C: ReplacementFacts>(ctx: &C, parent: Option<u64>) -> Edit
 
 // Source replace_selection_command.cc:154-191.
 use super::structural_editing_context::StructuralPositionQuery as Q;
-pub fn PositionAvoidingPrecedingNodes<C: GeneralReplacementContext>(
-    c: &C,
+pub fn PositionAvoidingPrecedingNodes(
+    c: &StructuralCommand,
     p: &Position<u64>,
 ) -> Position<u64> {
     let mut p = p.clone();
@@ -459,16 +437,8 @@ pub fn PositionAvoidingPrecedingNodes<C: GeneralReplacementContext>(
 
 // Source replace_selection_command.cc:2097-2212.
 use super::{composite_edit_command::InsertNodeAt, smart_replace::IsCharacterSmartReplaceExempt};
-// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
-// CompositeEditCommand subclasses are generic over these facets with
-// associated Node / Style types; fold them into StructuralCommand's inherent
-// methods in one compiler-checked pass.
-pub trait SmartReplacementContext: ReplacementFacts {
-    fn CharacterCodePointAtBoundary(&self, position: &Position<u64>, before: bool) -> u32;
-    fn CreateReplacementText(&self, text: &[u16]) -> EditResult<u64>;
-    fn SmartReplaceUsesMacCharacterSets(&self) -> bool;
-}
-fn SmartReplaceAtEdge<C: SmartReplacementContext>(c: &C, p: &Position<u64>, start: bool) -> bool {
+// The smart-replace leaves are inherent methods of StructuralCommand (ime/local_input_method_controller/typing/structural/replacement.rs).
+fn SmartReplaceAtEdge(c: &StructuralCommand, p: &Position<u64>, start: bool) -> bool {
     let visible = c.QueryPosition(p, StructuralPositionQuery::Visible);
     !visible.IsNull()
         && visible
@@ -484,8 +454,8 @@ fn SmartReplaceAtEdge<C: SmartReplacementContext>(c: &C, p: &Position<u64>, star
                 StructuralPositionQuery::Visible,
             )
 }
-pub fn AddSpacesForSmartReplace<C: SmartReplacementContext>(
-    c: &C,
+pub fn AddSpacesForSmartReplace(
+    c: &StructuralCommand,
     range: &mut ReplacementRange,
 ) -> EditResult {
     c.UpdateStyleAndLayout();
@@ -563,8 +533,8 @@ pub fn AddSpacesForSmartReplace<C: SmartReplacementContext>(
 }
 /// replace_selection_command.cc:2411-2492. As in source, collect changed text
 /// identities and replacement strings before synchronous mutation reentry.
-pub fn NormalizeNbspInInsertedRange<C: ReplacementFacts>(
-    ctx: &C,
+pub fn NormalizeNbspInInsertedRange(
+    ctx: &StructuralCommand,
     range: &ReplacementRange,
 ) -> EditResult {
     let source = crate::core::editing::ephemeral_range::EphemeralRange::new(
@@ -650,9 +620,9 @@ impl ReplaceSelectionCommand {
     }
     /// `false` is Chromium's ordinary decline into DoApply's general fragment
     /// path. The caller must continue that source path, never report success.
-    pub fn PerformTrivialReplace<C: TrivialReplacementContext>(
+    pub fn PerformTrivialReplace(
         &mut self,
-        ctx: &C,
+        ctx: &StructuralCommand,
         fragment: &ReplacementFragment,
         start: &Position<u64>,
         end: &Position<u64>,
@@ -732,44 +702,7 @@ impl From<super::paragraph_editing_context::EditingAborted> for ReplacementApply
         Self::Aborted
     }
 }
-// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
-// CompositeEditCommand subclasses are generic over these facets with
-// associated Node / Style types; fold them into StructuralCommand's inherent
-// methods in one compiler-checked pass.
-pub trait GeneralReplacementContext:
-    TrivialReplacementContext
-    + ReplacementFacts
-    + super::replacement_markup::ReplacementMarkupContext
-    + super::replacement_style::ReplacementStyleContext
-    + super::replacement_smart::SmartReplacementContext
-    + super::simplify_markup_command::SimplifyMarkupContext
-    + super::break_blockquote_command::BreakBlockquoteContext
-{
-    fn IsTextControlPlaceholderBreak(&self, node: u64) -> bool;
-    fn IsInTextControl(&self, node: u64) -> bool;
-    fn IsPasswordField(&self, position: &Position<u64>) -> bool;
-    fn RebalanceReplacementWhitespace(&self, position: &Position<u64>) -> EditResult;
-    fn ApplyReplacementStyleRange(
-        &self,
-        style: &Self::Style,
-        start: &Position<u64>,
-        end: &Position<u64>,
-    ) -> EditResult;
-    fn ApplyReplacementStyledElement(
-        &self,
-        element: u64,
-        start: &Position<u64>,
-        end: &Position<u64>,
-    ) -> EditResult;
-    fn HasLinkHref(&self, node: u64) -> bool;
-    fn WrapReplacementContentsInDummySpan(&self, node: u64) -> EditResult<u64>;
-    fn TabSpanCheckSibling(&self) -> bool;
-    fn EditingUseDomPositionApi(&self) -> bool;
-    fn RawLineBreakExists(&self, p: &Position<u64>) -> bool;
-    fn RemoveCollapsedPlaceholderGate(&self) -> bool;
-    fn CreateTextControlPlaceholderBreak(&self, root: u64) -> EditResult<u64>;
-}
-use super::replacement_markup::ReplacementInsertedNodes;
+// ReplaceSelectionCommand's general-path leaves are inherent methods of StructuralCommand (ime/local_input_method_controller/typing/structural/replacement.rs).
 use super::{
     delete_selection_command::DeleteSelectionCommand,
     insert_paragraph_separator_command::InsertParagraphSeparatorCommand,
@@ -778,8 +711,8 @@ use super::{
     replacement_markup as markup, replacement_position as positions, replacement_style as styles,
 };
 use crate::core::editing::text_offset_mapping;
-fn Ancestor<C: StructuralEditingContext>(
-    c: &C,
+fn Ancestor(
+    c: &StructuralCommand,
     p: &Position<u64>,
     predicate: impl Fn(u64) -> bool,
 ) -> Option<u64> {
@@ -792,27 +725,27 @@ fn Ancestor<C: StructuralEditingContext>(
     }
     None
 }
-fn BlockAtAnchor<C: StructuralEditingContext>(c: &C, p: &Position<u64>) -> Option<u64> {
+fn BlockAtAnchor(c: &StructuralCommand, p: &Position<u64>) -> Option<u64> {
     p.AnchorNode()
         .and_then(|n| c.EnclosingBlock(&Position::FirstPositionInNode(*n)))
 }
-fn IsMailQuote<C: StructuralEditingContext>(c: &C, node: u64) -> bool {
+fn IsMailQuote(c: &StructuralCommand, node: u64) -> bool {
     c.Tag(node, "blockquote") && c.AttributeEquals(node, "type", "cite")
 }
-fn MailQuote<C: StructuralEditingContext>(c: &C, p: &Position<u64>) -> Option<u64> {
+fn MailQuote(c: &StructuralCommand, p: &Position<u64>) -> Option<u64> {
     Ancestor(c, p, |n| IsMailQuote(c, n))
 }
-fn EnclosingListChild<C: StructuralEditingContext>(c: &C, p: &Position<u64>) -> Option<u64> {
+fn EnclosingListChild(c: &StructuralCommand, p: &Position<u64>) -> Option<u64> {
     Ancestor(c, p, |n| {
         c.Tag(n, "li")
             || c.Parent(&n)
                 .is_some_and(|p| markup::IsHtmlListElement(c, p))
     })
 }
-fn EnclosingCell<C: StructuralEditingContext>(c: &C, p: &Position<u64>) -> Option<u64> {
+fn EnclosingCell(c: &StructuralCommand, p: &Position<u64>) -> Option<u64> {
     Ancestor(c, p, |n| c.NodeFacts(n).table_cell)
 }
-fn EnclosingList<C: StructuralEditingContext>(c: &C, p: &Position<u64>) -> Option<u64> {
+fn EnclosingList(c: &StructuralCommand, p: &Position<u64>) -> Option<u64> {
     let container = p.ComputeContainerNode(c)?;
     Ancestor(c, &Position::FirstPositionInNode(container), |n| {
         markup::IsHtmlListElement(c, n)
@@ -824,11 +757,11 @@ fn First<C: PositionDOM<Node = u64>>(c: &C, n: u64) -> Position<u64> {
 fn Last<C: PositionDOM<Node = u64>>(c: &C, n: u64) -> Position<u64> {
     Position::LastPositionInOrAfterNode(c, &n)
 }
-fn Visible<C: StructuralEditingContext>(c: &C, p: &Position<u64>) -> Position<u64> {
+fn Visible(c: &StructuralCommand, p: &Position<u64>) -> Position<u64> {
     c.UpdateStyleAndLayout();
     c.QueryPosition(p, StructuralPositionQuery::Visible)
 }
-fn EndVisible<C: StructuralEditingContext>(c: &C, p: &Position<u64>) -> Position<u64> {
+fn EndVisible(c: &StructuralCommand, p: &Position<u64>) -> Position<u64> {
     c.UpdateStyleAndLayout();
     if let Some(select) = Ancestor(c, p, |n| c.Tag(n, "select")) {
         c.QueryPosition(&Last(c, select), StructuralPositionQuery::Visible)
@@ -836,7 +769,7 @@ fn EndVisible<C: StructuralEditingContext>(c: &C, p: &Position<u64>) -> Position
         c.QueryPosition(p, StructuralPositionQuery::Visible)
     }
 }
-fn IsPlainTextMarkup<C: GeneralReplacementContext>(c: &C, node: u64) -> bool {
+fn IsPlainTextMarkup(c: &StructuralCommand, node: u64) -> bool {
     if !c.Tag(node, "div") || !c.HasAttributes(node) {
         return false;
     }
@@ -850,7 +783,7 @@ fn IsPlainTextMarkup<C: GeneralReplacementContext>(c: &C, node: u64) -> bool {
             .is_some_and(|n| c.IsTabSpanElementTextNode(n))
         && c.ChildAt(&node, 1).is_some_and(|n| c.IsText(&n))
 }
-fn EnclosingInline<C: StructuralEditingContext>(c: &C, mut node: u64) -> u64 {
+fn EnclosingInline(c: &StructuralCommand, mut node: u64) -> u64 {
     while let Some(parent) = c.Parent(&node) {
         if c.NodeFacts(parent).block_flow || c.Tag(parent, "body") {
             return node;
@@ -866,8 +799,8 @@ fn EnclosingInline<C: StructuralEditingContext>(c: &C, mut node: u64) -> u64 {
     }
     node
 }
-fn ShouldMerge<C: StructuralEditingContext>(
-    c: &C,
+fn ShouldMerge(
+    c: &StructuralCommand,
     source: &Position<u64>,
     destination: &Position<u64>,
 ) -> bool {
@@ -893,7 +826,7 @@ fn ShouldMerge<C: StructuralEditingContext>(
         && !c.NodeFacts(*source_node).block
         && !c.NodeFacts(*destination_node).block
 }
-fn QuoteLevel<C: StructuralEditingContext>(c: &C, p: &Position<u64>) -> usize {
+fn QuoteLevel(c: &StructuralCommand, p: &Position<u64>) -> usize {
     let mut count = 0;
     let mut n = p.AnchorNode().copied();
     while let Some(node) = n {
@@ -904,8 +837,8 @@ fn QuoteLevel<C: StructuralEditingContext>(c: &C, p: &Position<u64>) -> usize {
     }
     count
 }
-fn ShouldMergeStart<C: GeneralReplacementContext>(
-    c: &C,
+fn ShouldMergeStart(
+    c: &StructuralCommand,
     range: &ReplacementRange,
     started_at_start: bool,
     newline: bool,
@@ -933,8 +866,8 @@ fn ShouldMergeStart<C: GeneralReplacementContext>(
         && !start.AnchorNode().is_some_and(|n| c.NodeFacts(*n).br)
         && ShouldMerge(c, &start, &prev)
 }
-fn ShouldMergeEnd<C: GeneralReplacementContext>(
-    c: &C,
+fn ShouldMergeEnd(
+    c: &StructuralCommand,
     range: &ReplacementRange,
     ended_at_end: bool,
 ) -> bool {
@@ -949,9 +882,9 @@ fn ShouldMergeEnd<C: GeneralReplacementContext>(
 impl ReplaceSelectionCommand {
     /// replace_selection_command.cc:1372-1491. Selection deletion and the
     /// paragraph split remain source-owned and happen before fragment insertion.
-    fn InsertParagraphSeparatorIfNeeds<C: GeneralReplacementContext>(
+    fn InsertParagraphSeparatorIfNeeds(
         &mut self,
-        c: &C,
+        c: &StructuralCommand,
         fragment: &ReplacementFragment,
         start: &Position<u64>,
         end: &Position<u64>,
@@ -1017,9 +950,9 @@ impl ReplaceSelectionCommand {
     }
     /// Source :1493-2068. Helpers mutate one live DOM and one InsertedNodes
     /// owner; all source cleanup/paragraph/smart-replacement phases are reached.
-    pub fn DoApply<C: GeneralReplacementContext>(
+    pub fn DoApply(
         &mut self,
-        c: &C,
+        c: &StructuralCommand,
         fragment: &ReplacementFragment,
         start: &Position<u64>,
         end: &Position<u64>,
@@ -1398,9 +1331,9 @@ impl ReplaceSelectionCommand {
         }
         Ok(())
     }
-    fn MergeEndIfNeeded<C: GeneralReplacementContext>(
+    fn MergeEndIfNeeded(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         range: &mut ReplacementRange,
         merge: bool,
     ) -> EditResult {
@@ -1460,11 +1393,11 @@ impl ReplaceSelectionCommand {
     }
     /// Source :2214-2285. Range relocation is the DOM's registered live Range;
     /// ApplyStyle consumes the same captured compiled declaration owner.
-    fn CompleteHtmlReplacement<C: GeneralReplacementContext>(
+    fn CompleteHtmlReplacement(
         &mut self,
-        c: &C,
+        c: &StructuralCommand,
         range: ReplacementRange,
-        style: Option<&C::Style>,
+        style: Option<&NativeEditingStyle>,
         last: &Position<u64>,
     ) -> EditResult {
         let mut start = Visible(c, &range.start);
@@ -1509,22 +1442,24 @@ impl ReplaceSelectionCommand {
     }
 }
 #[derive(Default)]
-struct InsertedNodes {
+/// ReplaceSelectionCommand::InsertedNodes (replace_selection_command.h): typed
+/// mutations of the one owner; helpers never retain a second interval.
+pub(crate) struct InsertedNodes {
     first: Option<u64>,
     last: Option<u64>,
     ref_node: Option<u64>,
 }
-impl ReplacementInsertedNodes for InsertedNodes {
-    fn FirstNodeInserted(&self) -> Option<u64> {
+impl InsertedNodes {
+    pub(crate) fn FirstNodeInserted(&self) -> Option<u64> {
         self.first
     }
-    fn RespondToNodeInsertion(&mut self, node: u64) {
+    pub(crate) fn RespondToNodeInsertion(&mut self, node: u64) {
         if self.first.is_none() {
             self.first = Some(node);
         }
         self.last = Some(node);
     }
-    fn LastLeafInserted<C: PositionTree<Node = u64>>(&self, c: &C) -> Option<u64> {
+    pub(crate) fn LastLeafInserted<C: PositionTree<Node = u64>>(&self, c: &C) -> Option<u64> {
         let mut node = self.last?;
         while let Some(child) = c
             .ChildCount(&node)
@@ -1535,10 +1470,10 @@ impl ReplacementInsertedNodes for InsertedNodes {
         }
         Some(node)
     }
-    fn PastLastLeaf<C: PositionTree<Node = u64>>(&self, c: &C) -> Option<u64> {
+    pub(crate) fn PastLastLeaf<C: PositionTree<Node = u64>>(&self, c: &C) -> Option<u64> {
         text_offset_mapping::NextNode(c, &self.LastLeafInserted(c)?, None)
     }
-    fn WillRemoveNodePreservingChildren<C: PositionTree<Node = u64>>(&mut self, c: &C, node: u64) {
+    pub(crate) fn WillRemoveNodePreservingChildren<C: PositionTree<Node = u64>>(&mut self, c: &C, node: u64) {
         if self.first == Some(node) {
             self.first = text_offset_mapping::NextNode(c, &node, None);
         }
@@ -1553,7 +1488,7 @@ impl ReplacementInsertedNodes for InsertedNodes {
             self.ref_node = text_offset_mapping::NextNode(c, &node, None);
         }
     }
-    fn DidReplaceNode(&mut self, old: u64, new: u64) {
+    pub(crate) fn DidReplaceNode(&mut self, old: u64, new: u64) {
         if self.first == Some(old) {
             self.first = Some(new);
         }
@@ -1564,7 +1499,7 @@ impl ReplacementInsertedNodes for InsertedNodes {
             self.ref_node = Some(new);
         }
     }
-    fn WillRemoveNode<C: PositionTree<Node = u64>>(&mut self, c: &C, node: u64) {
+    pub(crate) fn WillRemoveNode<C: PositionTree<Node = u64>>(&mut self, c: &C, node: u64) {
         if self.first == Some(node) && self.last == Some(node) {
             self.first = None;
             self.last = None;
@@ -1591,8 +1526,8 @@ impl ReplacementInsertedNodes for InsertedNodes {
 }
 use crate::core::editing::editing_utilities::ComputePositionForNodeRemoval;
 /// Source :2287-2380, including the UTF-16 surrogate and 1024-unit guards.
-fn MergeTextNodesAroundPosition<C: GeneralReplacementContext>(
-    c: &C,
+fn MergeTextNodesAroundPosition(
+    c: &StructuralCommand,
     p: &mut Position<u64>,
     other: &mut Position<u64>,
 ) -> EditResult {

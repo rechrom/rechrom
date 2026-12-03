@@ -3,15 +3,17 @@
 //! Interfaces retain native node and position identity.
 use super::{
     edit_command::PasswordEchoBehavior,
-    editing_document::EditingDocument,
     paragraph_editing_context::{EditResult, EditingAborted},
     simple_edit_commands::{
         AppendNodeCommand, DeleteFromTextNodeCommand, InsertIntoTextNodeCommand,
         InsertNodeBeforeCommand, RemoveNodeCommand, SetCharacterDataCommand,
-        SetNodeAttributeCommand, SimpleEditCommand, SplitElementCommand, SplitTextNodeCommand,
+        SetNodeAttributeCommand, SplitElementCommand, SplitTextNodeCommand,
     },
 };
-use crate::core::editing::position::{Position, PositionDOM};
+use crate::core::editing::position::Position;
+/// The command context of every structural editing command (one per
+/// composite: its Document and CompositeEditCommand undo owner).
+pub(crate) use crate::core::editing::ime::local_input_method_controller::StructuralCommand;
 use foundation::{AtomicString, QualifiedName};
 use std::{cmp::Ordering, rc::Rc};
 
@@ -59,10 +61,6 @@ pub struct StructuralNodeFacts {
     pub caret_max: usize,
     pub visible: bool,
 }
-// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
-// CompositeEditCommand subclasses are generic over these facets with
-// associated Node / Style types; fold them into StructuralCommand's inherent
-// methods in one compiler-checked pass.
 /// The command context of one composite editing command: the Document it
 /// holds (EditCommand::GetDocument) and the composite's undo owner
 /// (CompositeEditCommand::ApplyCommandToComposite). Tree, attribute, text
@@ -72,50 +70,20 @@ pub struct StructuralNodeFacts {
 /// SplitTextNode / SplitElement / DeleteTextFromNode / InsertTextIntoNode /
 /// ReplaceTextInNode / RemoveElementAttribute); only style, visible-position,
 /// Layout and selection facts stay context methods.
-pub trait StructuralEditingContext: PositionDOM<Node = u64> {
-    type Tracked;
-    type Style: Clone;
-    /// EditCommand::GetDocument (edit_command.h:63).
-    fn GetDocument(&self) -> &Rc<EditingDocument>;
-    /// CompositeEditCommand::ApplyCommandToComposite.
-    fn ApplyCommandToComposite(&self, command: Rc<dyn SimpleEditCommand>) -> EditResult;
-    fn CaptureStyle(&self, position: &Position<u64>, in_effect: bool) -> EditResult<Self::Style>;
-    fn MergeTypingStyle(&self, style: Self::Style) -> EditResult<Self::Style>;
-    fn PrepareStyle(
-        &self,
-        style: &Self::Style,
-        position: &Position<u64>,
-    ) -> EditResult<Option<Self::Style>>;
-    fn RemoveStyleAddedByElement(
-        &self,
-        style: &Self::Style,
-        element: u64,
-    ) -> EditResult<Self::Style>;
-    fn SetTypingStyle(&self, style: Option<Self::Style>);
-    fn ApplyStyle(
-        &self,
-        style: &Self::Style,
-        position: &Position<u64>,
-    ) -> EditResult<Position<u64>>;
-    fn AttributeEquals(&self, node: u64, name: &str, value: &str) -> bool {
+/// StructuralCommand is that context (typing/structural.rs); these are its
+/// Document-backed members.
+impl StructuralCommand {
+    pub(crate) fn AttributeEquals(&self, node: u64, name: &str, value: &str) -> bool {
         self.GetDocument().AttributeEquals(node, name, value)
     }
-    fn IsElement(&self, node: u64) -> bool {
+    pub(crate) fn IsElement(&self, node: u64) -> bool {
         self.GetDocument().IsElement(node)
     }
-    fn PositionBoolean(
-        &self,
-        position: &Position<u64>,
-        other: Option<&Position<u64>>,
-        query: StructuralBooleanQuery,
-    ) -> bool;
-    fn TextCodeUnit(&self, node: u64, offset: usize) -> Option<u16> {
+    pub(crate) fn TextCodeUnit(&self, node: u64, offset: usize) -> Option<u16> {
         self.GetDocument().TextCodeUnit(node, offset)
     }
-    fn OriginalPlainText(&self, start: &Position<u64>, end: &Position<u64>)
-        -> EditResult<Vec<u16>>;
     /// CompositeEditCommand::ReplaceTextInNode.
-    fn ReplaceText(&self, node: u64, offset: usize, count: usize, text: &[u16]) -> EditResult {
+    pub(crate) fn ReplaceText(&self, node: u64, offset: usize, count: usize, text: &[u16]) -> EditResult {
         self.ApplyCommandToComposite(Rc::new(SetCharacterDataCommand::new(
             self.GetDocument().clone(),
             node,
@@ -125,47 +93,36 @@ pub trait StructuralEditingContext: PositionDOM<Node = u64> {
             PasswordEchoBehavior::kDoNotEcho,
         )))
     }
-    fn SetStartingSelection(&self, start: &Position<u64>, end: &Position<u64>);
     /// Document::UpdateStyleAndLayout(DocumentUpdateReason::kEditing).
-    fn UpdateStyleAndLayout(&self) {
+    pub(crate) fn UpdateStyleAndLayout(&self) {
         self.GetDocument().UpdateStyleAndLayout();
     }
-    fn QueryPosition(
-        &self,
-        position: &Position<u64>,
-        query: StructuralPositionQuery,
-    ) -> Position<u64>;
-    fn NodeFacts(&self, node: u64) -> StructuralNodeFacts;
-    fn EnclosingBlock(&self, position: &Position<u64>) -> Option<u64>;
-    fn RootEditable(&self, node: u64) -> Option<u64> {
+    pub(crate) fn RootEditable(&self, node: u64) -> Option<u64> {
         self.GetDocument().RootEditable(node)
     }
-    fn Editable(&self, node: u64) -> bool {
+    pub(crate) fn Editable(&self, node: u64) -> bool {
         self.GetDocument().IsEditable(&node)
     }
-    fn Tag(&self, node: u64, tag: &str) -> bool {
+    pub(crate) fn Tag(&self, node: u64, tag: &str) -> bool {
         self.GetDocument().HasHTMLTag(node, tag)
     }
-    fn HasAttributes(&self, node: u64) -> bool {
+    pub(crate) fn HasAttributes(&self, node: u64) -> bool {
         self.GetDocument().HasAttributes(node)
     }
     /// ComparePositions over the Document's boundary points.
-    fn Compare(&self, a: &Position<u64>, b: &Position<u64>) -> Option<Ordering> {
+    pub(crate) fn Compare(&self, a: &Position<u64>, b: &Position<u64>) -> Option<Ordering> {
         self.GetDocument().Compare(a, b)
     }
-    fn Track(&self, position: &Position<u64>) -> EditResult<Self::Tracked>;
-    fn Tracked(&self, position: &Self::Tracked) -> Position<u64>;
-    fn CreateElement(&self, tag: &str) -> EditResult<u64> {
+    pub(crate) fn CreateElement(&self, tag: &str) -> EditResult<u64> {
         let document = self.GetDocument();
         let node = document.CreateElement(tag);
         document.Exists(node).then_some(node).ok_or(EditingAborted)
     }
-    fn CreateDefaultParagraphElement(&self) -> EditResult<u64>;
-    fn CloneWithoutChildren(&self, node: u64) -> EditResult<u64> {
+    pub(crate) fn CloneWithoutChildren(&self, node: u64) -> EditResult<u64> {
         Ok(self.GetDocument().CloneWithoutChildren(node))
     }
     /// CompositeEditCommand::RemoveElementAttribute(element, kIdAttr).
-    fn RemoveId(&self, node: u64) {
+    pub(crate) fn RemoveId(&self, node: u64) {
         let name = QualifiedName::new(
             Default::default(),
             AtomicString::from_str("id"),
@@ -178,14 +135,14 @@ pub trait StructuralEditingContext: PositionDOM<Node = u64> {
             None,
         )));
     }
-    fn Append(&self, node: u64, parent: u64) -> EditResult {
+    pub(crate) fn Append(&self, node: u64, parent: u64) -> EditResult {
         self.ApplyCommandToComposite(Rc::new(AppendNodeCommand::new(
             self.GetDocument().clone(),
             parent,
             node,
         )))
     }
-    fn InsertBefore(&self, node: u64, reference: u64) -> EditResult {
+    pub(crate) fn InsertBefore(&self, node: u64, reference: u64) -> EditResult {
         self.ApplyCommandToComposite(Rc::new(InsertNodeBeforeCommand::new(
             self.GetDocument().clone(),
             node,
@@ -193,28 +150,28 @@ pub trait StructuralEditingContext: PositionDOM<Node = u64> {
             false,
         )))
     }
-    fn Remove(&self, node: u64) -> EditResult {
+    pub(crate) fn Remove(&self, node: u64) -> EditResult {
         self.ApplyCommandToComposite(Rc::new(RemoveNodeCommand::new(
             self.GetDocument().clone(),
             node,
             false,
         )))
     }
-    fn SplitText(&self, right: u64, offset: usize) -> EditResult {
+    pub(crate) fn SplitText(&self, right: u64, offset: usize) -> EditResult {
         self.ApplyCommandToComposite(Rc::new(SplitTextNodeCommand::new(
             self.GetDocument().clone(),
             right,
             offset,
         )))
     }
-    fn SplitElement(&self, right: u64, at: u64) -> EditResult {
+    pub(crate) fn SplitElement(&self, right: u64, at: u64) -> EditResult {
         self.ApplyCommandToComposite(Rc::new(SplitElementCommand::new(
             self.GetDocument().clone(),
             right,
             at,
         )))
     }
-    fn DeleteText(&self, node: u64, offset: usize, count: usize) -> EditResult {
+    pub(crate) fn DeleteText(&self, node: u64, offset: usize, count: usize) -> EditResult {
         if count == 0 {
             return Ok(());
         }
@@ -225,7 +182,7 @@ pub trait StructuralEditingContext: PositionDOM<Node = u64> {
             count,
         )))
     }
-    fn InsertText(&self, node: u64, offset: usize, text: &[u16]) -> EditResult {
+    pub(crate) fn InsertText(&self, node: u64, offset: usize, text: &[u16]) -> EditResult {
         if text.is_empty() {
             return Ok(());
         }
@@ -237,5 +194,4 @@ pub trait StructuralEditingContext: PositionDOM<Node = u64> {
             PasswordEchoBehavior::kDoNotEcho,
         )))
     }
-    fn SetEndingPosition(&self, position: &Position<u64>);
 }

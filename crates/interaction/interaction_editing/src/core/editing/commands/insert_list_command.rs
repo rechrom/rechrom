@@ -1,8 +1,12 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! insert_list_command.h:38-85; insert_list_command.cc:49-868.
+use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+use dom::DOMRangeHandle;
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
     composite_edit_command::{self, ParagraphMoveHost},
-    paragraph_cloning::{self, AtEdge, Contains, InsertAfter, ParagraphCloningContext},
+    paragraph_cloning::{self, AtEdge, Contains, InsertAfter},
     paragraph_editing_context::{EditResult, EditingAborted},
     structural_editing_context::StructuralPositionQuery as Q,
 };
@@ -22,31 +26,11 @@ impl ListType {
         }
     }
 }
-// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
-// CompositeEditCommand subclasses are generic over these facets with
-// associated Node / Style types; fold them into StructuralCommand's inherent
-// methods in one compiler-checked pass.
-/// Source position indexing uses the native TextIterator, including all visible
-/// positions. A DOM range alone cannot recover an anchor removed by cloning.
-pub trait ListEditingContext:
-    ParagraphCloningContext
-    + super::replace_selection_command::GeneralReplacementContext
-    + super::apply_style_command::ApplyStyleContext
-{
-    fn IsInlineElement(&self, node: u64) -> bool;
-    fn EndingRange(&self) -> (Position<u64>, Position<u64>);
-    fn EndingDomRange(&self) -> (Position<u64>, Position<u64>);
-    fn EditingUseDomPositionApiEnabled(&self) -> bool;
-    fn IndexForVisiblePosition(&self, position: &Position<u64>) -> Option<(u64, usize)>;
-    fn VisiblePositionForIndex(&self, scope: u64, index: usize) -> Position<u64>;
-    fn MergeIdenticalElements(&self, first: u64, second: u64) -> EditResult;
-    fn SetBlockquoteStyle(&self, node: u64) -> EditResult;
-    fn EnsureNodeVisibility(&self, node: u64) -> EditResult<bool>;
-}
-pub(super) fn IsList<C: ListEditingContext>(c: &C, node: u64) -> bool {
+// InsertListCommand's position-index and list leaves are inherent methods of StructuralCommand (ime/local_input_method_controller/typing/structural/list_indent.rs).
+pub(super) fn IsList(c: &StructuralCommand, node: u64) -> bool {
     c.Tag(node, "ol") || c.Tag(node, "ul")
 }
-pub(super) fn EnclosingList<C: ListEditingContext>(c: &C, node: u64) -> Option<u64> {
+pub(super) fn EnclosingList(c: &StructuralCommand, node: u64) -> Option<u64> {
     let root = c.RootEditable(node);
     let mut runner = c.Parent(&node);
     while let Some(n) = runner {
@@ -60,7 +44,7 @@ pub(super) fn EnclosingList<C: ListEditingContext>(c: &C, node: u64) -> Option<u
     }
     None
 }
-pub(super) fn EnclosingListChild<C: ListEditingContext>(c: &C, node: u64) -> Option<u64> {
+pub(super) fn EnclosingListChild(c: &StructuralCommand, node: u64) -> Option<u64> {
     let root = c.RootEditable(node);
     let mut runner = Some(node);
     while let Some(n) = runner {
@@ -75,7 +59,7 @@ pub(super) fn EnclosingListChild<C: ListEditingContext>(c: &C, node: u64) -> Opt
     }
     None
 }
-pub(super) fn EnclosingTableCell<C: ListEditingContext>(c: &C, p: &Position<u64>) -> Option<u64> {
+pub(super) fn EnclosingTableCell(c: &StructuralCommand, p: &Position<u64>) -> Option<u64> {
     let mut node = p.ComputeContainerNode(c);
     while let Some(n) = node {
         if c.NodeFacts(n).table_cell {
@@ -85,8 +69,8 @@ pub(super) fn EnclosingTableCell<C: ListEditingContext>(c: &C, p: &Position<u64>
     }
     None
 }
-pub(super) fn ElementSibling<C: ListEditingContext>(
-    c: &C,
+pub(super) fn ElementSibling(
+    c: &StructuralCommand,
     node: u64,
     forward: bool,
 ) -> Option<u64> {
@@ -108,7 +92,7 @@ pub(super) fn ElementSibling<C: ListEditingContext>(
     None
 }
 /// editing_commands_utilities.cc:463-481.
-pub(super) fn CanMergeLists<C: ListEditingContext>(c: &C, first: u64, second: u64) -> bool {
+pub(super) fn CanMergeLists(c: &StructuralCommand, first: u64, second: u64) -> bool {
     IsList(c, first)
         && ((c.Tag(first, "ol") && c.Tag(second, "ol"))
             || (c.Tag(first, "ul") && c.Tag(second, "ul")))
@@ -121,8 +105,8 @@ pub(super) fn CanMergeLists<C: ListEditingContext>(c: &C, first: u64, second: u6
                 Q::Visible,
             )
 }
-pub(super) fn MergeWithNeighboringLists<C: ListEditingContext>(
-    c: &C,
+pub(super) fn MergeWithNeighboringLists(
+    c: &StructuralCommand,
     mut list: u64,
 ) -> EditResult<u64> {
     c.UpdateStyleAndLayout();
@@ -136,15 +120,15 @@ pub(super) fn MergeWithNeighboringLists<C: ListEditingContext>(
     }
     Ok(list)
 }
-pub(super) fn NextParagraph<C: ListEditingContext>(c: &C, p: &Position<u64>) -> Position<u64> {
+pub(super) fn NextParagraph(c: &StructuralCommand, p: &Position<u64>) -> Position<u64> {
     c.QueryPosition(
         &c.QueryPosition(&c.QueryPosition(p, Q::ParagraphEnd), Q::NextWithinEditable),
         Q::ParagraphStart,
     )
 }
 /// editing_commands_utilities.cc:487-542; editing_utilities.cc:1049-1094.
-pub(super) fn SelectionForParagraphIteration<C: ListEditingContext>(
-    c: &C,
+pub(super) fn SelectionForParagraphIteration(
+    c: &StructuralCommand,
     mut start: Position<u64>,
     mut end: Position<u64>,
 ) -> (Position<u64>, Position<u64>) {
@@ -180,15 +164,15 @@ pub(super) fn SelectionForParagraphIteration<C: ListEditingContext>(
     }
     (start, end)
 }
-pub(super) fn Ordered<C: ListEditingContext>(c: &C, a: &Position<u64>, b: &Position<u64>) -> bool {
+pub(super) fn Ordered(c: &StructuralCommand, a: &Position<u64>, b: &Position<u64>) -> bool {
     c.Compare(a, b).is_some_and(|o| o != Ordering::Greater)
 }
 /// editing_utilities.cc:1227-1245, kCannotCrossEditingBoundary branch.
-pub(super) fn HighestEnclosingNodeOfType<C: ListEditingContext>(
-    c: &C,
+pub(super) fn HighestEnclosingNodeOfType(
+    c: &StructuralCommand,
     p: &Position<u64>,
     stay_within: Option<u64>,
-    predicate: impl Fn(&C, u64) -> bool,
+    predicate: impl Fn(&StructuralCommand, u64) -> bool,
 ) -> Option<u64> {
     let root = p.ComputeContainerNode(c).and_then(|n| c.RootEditable(n));
     let mut node = p.ComputeContainerNode(c);
@@ -205,8 +189,8 @@ pub(super) fn HighestEnclosingNodeOfType<C: ListEditingContext>(
     highest
 }
 /// composite_edit_command.cc:2429-2456.
-fn IsNodeVisiblyContainedWithin<C: ListEditingContext>(
-    c: &C,
+fn IsNodeVisiblyContainedWithin(
+    c: &StructuralCommand,
     node: u64,
     start: &Position<u64>,
     end: &Position<u64>,
@@ -249,9 +233,9 @@ impl InsertListCommand {
     }
     /// :149-368. Iterate live paragraphs, recovering disconnected source
     /// anchors through the same native visible-position indices as Blink.
-    pub fn Apply<C: ListEditingContext>(
+    pub fn Apply(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         host: &impl ParagraphMoveHost,
         start: Position<u64>,
         end: Position<u64>,
@@ -354,9 +338,9 @@ impl InsertListCommand {
         }
         Ok(())
     }
-    fn SelectionHasListOfType<C: ListEditingContext>(
+    fn SelectionHasListOfType(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         start: &Position<u64>,
         end: &Position<u64>,
     ) -> bool {
@@ -386,13 +370,13 @@ impl InsertListCommand {
         true
     }
     /// :375-521, including orphan repair and whole-list conversion.
-    fn ApplyForSingleParagraph<C: ListEditingContext>(
+    fn ApplyForSingleParagraph(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         host: &impl ParagraphMoveHost,
         position: &Position<u64>,
         force: bool,
-        selection: &mut CurrentSelection<C::Tracked>,
+        selection: &mut CurrentSelection<DOMRangeHandle>,
     ) -> EditResult<bool> {
         let selection_node = *position.AnchorNode().ok_or(EditingAborted)?;
         if let Some(child) = EnclosingListChild(c, selection_node) {
@@ -457,9 +441,9 @@ impl InsertListCommand {
     }
     /// :523-641. Split the list around the original child before moving its
     /// complete contents, including nested lists, to the insertion placeholder.
-    fn ToggleSelectedListItem<C: ListEditingContext>(
+    fn ToggleSelectedListItem(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         host: &impl ParagraphMoveHost,
         position: &Position<u64>,
         list: u64,
@@ -541,9 +525,9 @@ impl InsertListCommand {
     }
     /// :643-791. Adjacent lists must share both their table cell and enclosing
     /// list; merging uses visible adjacency, including unrendered siblings.
-    fn AdjacentList<C: ListEditingContext>(
+    fn AdjacentList(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         p: &Position<u64>,
         adjacent: &Position<u64>,
     ) -> Option<u64> {
@@ -560,9 +544,9 @@ impl InsertListCommand {
         }
         Some(list)
     }
-    fn ListifyParagraph<C: ListEditingContext>(
+    fn ListifyParagraph(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         original: &Position<u64>,
     ) -> EditResult<Option<u64>> {
         let start = c.QueryPosition(original, Q::ParagraphStart);
@@ -639,9 +623,9 @@ impl InsertListCommand {
         Ok(c.ChildAt(&item, 0))
     }
     /// :793-868.
-    fn MoveIntoEmptyListItem<C: ListEditingContext>(
+    fn MoveIntoEmptyListItem(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         position: &Position<u64>,
         item: u64,
     ) -> EditResult {

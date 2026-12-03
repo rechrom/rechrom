@@ -4,13 +4,13 @@ use cssom::editing_style::{
     ApplyStyleOperation as Op, ApplyStyleResult as Out, EditingStylePropertyValue,
 };
 use crate::core::editing::commands::style_commands::{
-    self, StyleCommandContext, StyleCommandOutcome, StylePropertyValue,
+    self, StyleCommandOutcome, StylePropertyValue,
 };
-impl StyleCommandContext for StructuralCommand {
-    fn CreateCommandStyle(
+impl StructuralCommand {
+    pub(crate) fn CreateCommandStyle(
         &self,
         properties: Vec<(foundation::CSSPropertyID, StylePropertyValue)>,
-    ) -> EditResult<Option<Self::Style>> {
+    ) -> EditResult<Option<NativeEditingStyle>> {
         let properties = properties
             .into_iter()
             .map(|(p, value)| {
@@ -34,7 +34,7 @@ impl StyleCommandContext for StructuralCommand {
             _ => Err(EditingAborted),
         }
     }
-    fn CommandStyleAtStart(&self, node: u64) -> EditResult<Self::Style> {
+    pub(crate) fn CommandStyleAtStart(&self, node: u64) -> EditResult<NativeEditingStyle> {
         match self.replacement_apply_style_query(Op::CommandStart {
             node_id: node,
             typing: self.CommandTypingStyle().map(|s| s.declaration),
@@ -43,10 +43,10 @@ impl StyleCommandContext for StructuralCommand {
             _ => Err(EditingAborted),
         }
     }
-    fn CommandStylePresent(
+    pub(crate) fn CommandStylePresent(
         &self,
         node: u64,
-        desired: &Self::Style,
+        desired: &NativeEditingStyle,
         include_typing: bool,
     ) -> EditResult<bool> {
         match self.replacement_apply_style_query(Op::CommandPresent {
@@ -61,12 +61,12 @@ impl StyleCommandContext for StructuralCommand {
             _ => Err(EditingAborted),
         }
     }
-    fn ToggleCommandList(
+    pub(crate) fn ToggleCommandList(
         &self,
-        selected: Self::Style,
+        selected: NativeEditingStyle,
         property: foundation::CSSPropertyID,
         value: foundation::CSSValueID,
-    ) -> EditResult<(Self::Style, bool)> {
+    ) -> EditResult<(NativeEditingStyle, bool)> {
         match self.replacement_apply_style_query(Op::ToggleList {
             declaration: selected.declaration,
             property,
@@ -79,13 +79,13 @@ impl StyleCommandContext for StructuralCommand {
             _ => Err(EditingAborted),
         }
     }
-    fn CommandTypingStyle(&self) -> Option<Self::Style> {
+    pub(crate) fn CommandTypingStyle(&self) -> Option<NativeEditingStyle> {
         self.dom
             .editor
             .TypingStyle()
             .map(|style| style.borrow().clone())
     }
-    fn ShouldToggleStyleBasedOnStartOfSelection(&self) -> bool {
+    pub(crate) fn ShouldToggleStyleBasedOnStartOfSelection(&self) -> bool {
         self.dom
             .frame
             .upgrade()
@@ -96,7 +96,7 @@ impl StyleCommandContext for StructuralCommand {
                     .ShouldToggleStyleBasedOnStartOfSelection()
             })
     }
-    fn SetShouldStyleWithCss(&self, value: bool) {
+    pub(crate) fn SetShouldStyleWithCss(&self, value: bool) {
         self.dom.editor.SetShouldStyleWithCss(value);
     }
 }

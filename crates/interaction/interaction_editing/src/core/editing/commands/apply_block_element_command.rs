@@ -1,37 +1,42 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! apply_block_element_command.cc:304-497. Shared native paragraph boundary
 //! preparation used by IndentOutdentCommand before markup-preserving cloning.
+use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{insert_list_command, paragraph_cloning::AtEdge};
 use super::{
-    insert_list_command::ListEditingContext,
     paragraph_editing_context::{EditResult, EditingAborted},
     structural_editing_context::StructuralPositionQuery as Q,
 };
 use crate::core::editing::position::Position;
+use dom::DOMRangeHandle;
 
 /// Source apply_block_element_command.cc. Derived commands choose only the
 /// block and range action; preparation, iteration and selection restoration
 /// retain one shared owner and lifecycle.
-pub trait BlockElementFormatter<C: ListEditingContext> {
-    fn CreateBlockElement(&self, c: &C) -> EditResult<u64>;
+// Kept: ApplyBlockElementCommand is a Blink virtual class (FormatBlockCommand
+// and IndentOutdentCommand override FormatSelection / FormatRange).
+pub trait BlockElementFormatter {
+    fn CreateBlockElement(&self, c: &StructuralCommand) -> EditResult<u64>;
     fn FormatRange(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         start: &Position<u64>,
         end: &Position<u64>,
         end_of_selection: &Position<u64>,
         block: &mut Option<u64>,
-        next: &mut Option<C::Tracked>,
+        next: &mut Option<DOMRangeHandle>,
     ) -> EditResult;
-    fn FormatSelection(&self, c: &C, start: &Position<u64>, end: &Position<u64>) -> EditResult
+    fn FormatSelection(&self, c: &StructuralCommand, start: &Position<u64>, end: &Position<u64>) -> EditResult
     where
         Self: Sized,
     {
         FormatSelection(c, self, start, end)
     }
 }
-pub fn ApplyBlockElement<C: ListEditingContext, F: BlockElementFormatter<C>>(
-    c: &C,
+pub fn ApplyBlockElement<F: BlockElementFormatter>(
+    c: &StructuralCommand,
     formatter: &F,
     start: Position<u64>,
     end: Position<u64>,
@@ -106,8 +111,8 @@ pub fn ApplyBlockElement<C: ListEditingContext, F: BlockElementFormatter<C>>(
 
 /// apply_block_element_command.cc:191-302. Keep relocatable next-paragraph
 /// positions through each derived range mutation and table-cell boundary.
-pub fn FormatSelection<C: ListEditingContext, F: BlockElementFormatter<C>>(
-    c: &C,
+pub fn FormatSelection<F: BlockElementFormatter>(
+    c: &StructuralCommand,
     formatter: &F,
     start: &Position<u64>,
     end: &Position<u64>,
@@ -173,22 +178,22 @@ pub fn FormatSelection<C: ListEditingContext, F: BlockElementFormatter<C>>(
     Ok(())
 }
 
-fn TextContainer<C: ListEditingContext>(c: &C, p: &Position<u64>) -> Option<u64> {
+fn TextContainer(c: &StructuralCommand, p: &Position<u64>) -> Option<u64> {
     if !p.IsOffsetInAnchor() {
         return None;
     }
     p.ComputeContainerNode(c)
         .filter(|n| c.IsText(n) && c.NodeFacts(*n).has_layout)
 }
-fn IsNewLine<C: ListEditingContext>(c: &C, p: &Position<u64>) -> bool {
+fn IsNewLine(c: &StructuralCommand, p: &Position<u64>) -> bool {
     p.ComputeContainerNode(c).is_some_and(|n| {
         c.IsText(&n) && c.TextCodeUnit(n, p.ComputeOffsetInContainerNode(c)) == Some(10)
     })
 }
 /// :330-426. SplitTextNode retains the original text as the right half. All
 /// source offsets are adjusted immediately before the next lifecycle query.
-pub fn RangeForParagraphSplittingTextNodesIfNeeded<C: ListEditingContext>(
-    c: &C,
+pub fn RangeForParagraphSplittingTextNodesIfNeeded(
+    c: &StructuralCommand,
     current_end: &Position<u64>,
     last_end: &mut Position<u64>,
 ) -> EditResult<(Position<u64>, Position<u64>)> {
@@ -267,8 +272,8 @@ pub fn RangeForParagraphSplittingTextNodesIfNeeded<C: ListEditingContext>(
 }
 /// :428-497. A leading preserved newline is isolated before cloning trims the
 /// moved range, so iteration keeps the same next paragraph owner.
-pub fn EndOfNextParagraphSplittingTextNodesIfNeeded<C: ListEditingContext>(
-    c: &C,
+pub fn EndOfNextParagraphSplittingTextNodesIfNeeded(
+    c: &StructuralCommand,
     current_end: &Position<u64>,
     last_end: &mut Position<u64>,
     start: &mut Position<u64>,

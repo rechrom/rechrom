@@ -1,13 +1,15 @@
 //! ReplaceSelectionCommand's native live-DOM ports reuse the same elementary
 //! commands, marker controller and CompositeEditCommand undo owner as editing.
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::*;
 use crate::core::editing::commands::replace_selection_command::{
-    self as source, GeneralReplacementContext, ReplaceSelectionCommand, ReplaceSelectionOptions,
-    ReplacementApplyError, ReplacementFacts, ReplacementFragment, ReplacementPreparationContext,
-    ReplacementRange, TrivialReplacementContext,
+    self as source, ReplaceSelectionCommand, ReplaceSelectionOptions,
+    ReplacementApplyError, ReplacementFragment, ReplacementPreparationContext,
+    ReplacementRange, 
 };
-impl ReplacementFacts for StructuralCommand {
-    fn IsStyledInlineHTMLElement(&self, node: u64) -> EditResult<bool> {
+impl StructuralCommand {
+    pub(crate) fn IsStyledInlineHTMLElement(&self, node: u64) -> EditResult<bool> {
         if self.NodeFacts(node).block {
             return Ok(false);
         }
@@ -18,13 +20,13 @@ impl ReplacementFacts for StructuralCommand {
             .ElementIsStyledSpanOrHtmlEquivalent(node)
             .map_err(|_| EditingAborted)
     }
-    fn LayoutCanHaveChildren(&self, node: u64) -> bool {
+    pub(crate) fn LayoutCanHaveChildren(&self, node: u64) -> bool {
         matches!(
             self.dom.Query(Query::ReplacementCanHaveChildren(node)),
             Some(ResultValue::ReplacementCanHaveChildren(true))
         )
     }
-    fn InNoQuirksMode(&self) -> bool {
+    pub(crate) fn InNoQuirksMode(&self) -> bool {
         self.dom
             .document
             .borrow()
@@ -32,10 +34,10 @@ impl ReplacementFacts for StructuralCommand {
             .GetCompatibilityMode()
             == dom::persistent_document::CompatibilityMode::kNoQuirks
     }
-    fn TextData(&self, node: u64) -> Vec<u16> {
+    pub(crate) fn TextData(&self, node: u64) -> Vec<u16> {
         self.dom.editing.Text(&node).to_vec()
     }
-    fn CharacterAtVisibleBoundary(&self, position: &Position<u64>, before: bool) -> u16 {
+    pub(crate) fn CharacterAtVisibleBoundary(&self, position: &Position<u64>, before: bool) -> u16 {
         let Some(position) = CommandDOM::Native(position) else {
             return 0;
         };
@@ -51,17 +53,17 @@ impl ReplacementFacts for StructuralCommand {
         }
     }
 }
-impl TrivialReplacementContext for StructuralCommand {
-    fn Text(&self, node: u64) -> Vec<u16> {
-        ReplacementFacts::TextData(self, node)
+impl StructuralCommand {
+    pub(crate) fn Text(&self, node: u64) -> Vec<u16> {
+        self.TextData(node)
     }
-    fn ElementToSplitToAvoidPastingIntoInlineElementsWithStyle(
+    pub(crate) fn ElementToSplitToAvoidPastingIntoInlineElementsWithStyle(
         &self,
         p: &Position<u64>,
     ) -> EditResult<Option<u64>> {
         source::ElementToSplitToAvoidPastingIntoInlineElementsWithStyle(self, p)
     }
-    fn IsTabSpanElementTextNode(&self, node: u64) -> bool {
+    pub(crate) fn IsTabSpanElementTextNode(&self, node: u64) -> bool {
         if !PositionTree::IsText(self, &node) {
             return false;
         }
@@ -92,20 +94,20 @@ impl TrivialReplacementContext for StructuralCommand {
             })
             .unwrap_or(false)
     }
-    fn ShouldRemoveEndBR(&self, node: u64) -> bool {
+    pub(crate) fn ShouldRemoveEndBR(&self, node: u64) -> bool {
         let original = self.QueryPosition(
             &Position::BeforeNode(node),
             StructuralPositionQuery::Visible,
         );
         source::ShouldRemoveEndBR(self, node, &original)
     }
-    fn RemoveNodeAndPruneAncestors(&self, node: u64) -> EditResult {
+    pub(crate) fn RemoveNodeAndPruneAncestors(&self, node: u64) -> EditResult {
         source::RemoveNodeAndPruneAncestors(self, node)
     }
-    fn NormalizeNbspInInsertedRange(&self, range: &ReplacementRange) -> EditResult {
+    pub(crate) fn NormalizeNbspInInsertedRange(&self, range: &ReplacementRange) -> EditResult {
         source::NormalizeNbspInInsertedRange(self, range)
     }
-    fn NormalizeNbspForPasteEnabled(&self) -> bool {
+    pub(crate) fn NormalizeNbspForPasteEnabled(&self) -> bool {
         foundation::RuntimeEnabledFeatures::NormalizeNbspForPasteAndDropEnabled()
             && self
                 .composite
@@ -121,7 +123,7 @@ impl TrivialReplacementContext for StructuralCommand {
                     }
                 })
     }
-    fn SetEndingReplacementSelection(&self, start: &Position<u64>, end: &Position<u64>) {
+    pub(crate) fn SetEndingReplacementSelection(&self, start: &Position<u64>, end: &Position<u64>) {
         let (Some(start), Some(end)) = (CommandDOM::Native(start), CommandDOM::Native(end)) else {
             return;
         };
@@ -311,13 +313,13 @@ impl ReplacementPreparationContext for FragmentPreparation<'_, '_, '_> {
     }
 }
 
-impl GeneralReplacementContext for StructuralCommand {
-    fn IsTextControlPlaceholderBreak(&self, node: u64) -> bool {
+impl StructuralCommand {
+    pub(crate) fn IsTextControlPlaceholderBreak(&self, node: u64) -> bool {
         self.dom
             .Read(node, |d, _, i| d.TextControlIsPlaceholderBreak(i))
             .unwrap_or(false)
     }
-    fn IsInTextControl(&self, node: u64) -> bool {
+    pub(crate) fn IsInTextControl(&self, node: u64) -> bool {
         self.dom
             .Read(node, |d, _, i| {
                 let mut node = Some(i);
@@ -335,14 +337,14 @@ impl GeneralReplacementContext for StructuralCommand {
             })
             .unwrap_or(false)
     }
-    fn RebalanceReplacementWhitespace(&self, position: &Position<u64>) -> EditResult {
+    pub(crate) fn RebalanceReplacementWhitespace(&self, position: &Position<u64>) -> EditResult {
         crate::core::editing::commands::replacement_position::RebalanceWhitespaceAt(
             self, position,
         )
     }
-    fn ApplyReplacementStyleRange(
+    pub(crate) fn ApplyReplacementStyleRange(
         &self,
-        style: &Self::Style,
+        style: &NativeEditingStyle,
         start: &Position<u64>,
         end: &Position<u64>,
     ) -> EditResult {
@@ -350,7 +352,7 @@ impl GeneralReplacementContext for StructuralCommand {
             self, style, start, end,
         )
     }
-    fn ApplyReplacementStyledElement(
+    pub(crate) fn ApplyReplacementStyledElement(
         &self,
         element: u64,
         start: &Position<u64>,
@@ -360,7 +362,7 @@ impl GeneralReplacementContext for StructuralCommand {
             self, element, start, end,
         )
     }
-    fn IsPasswordField(&self, position: &Position<u64>) -> bool {
+    pub(crate) fn IsPasswordField(&self, position: &Position<u64>) -> bool {
         position.AnchorNode().is_some_and(|node| {
             self.dom
                 .Read(*node, |d, _, i| {
@@ -377,19 +379,19 @@ impl GeneralReplacementContext for StructuralCommand {
                 .unwrap_or(false)
         })
     }
-    fn WrapReplacementContentsInDummySpan(&self, node: u64) -> EditResult<u64> {
+    pub(crate) fn WrapReplacementContentsInDummySpan(&self, node: u64) -> EditResult<u64> {
         self.Apply(Rc::new(crate::core::editing::commands::simple_edit_commands::WrapContentsInDummySpanCommand::new(self.dom.editing.clone(),node)))?;
         self.ChildAt(&node, 0).ok_or(EditingAborted)
     }
-    fn HasLinkHref(&self, node: u64) -> bool {
+    pub(crate) fn HasLinkHref(&self, node: u64) -> bool {
         self.dom
             .Read(node, |_, n, _| n.FindAttribute("href").is_some())
             .unwrap_or(false)
     }
-    fn EditingUseDomPositionApi(&self) -> bool {
+    pub(crate) fn EditingUseDomPositionApi(&self) -> bool {
         foundation::RuntimeEnabledFeatures::EditingUseDomPositionApiEnabled()
     }
-    fn RawLineBreakExists(&self, p: &Position<u64>) -> bool {
+    pub(crate) fn RawLineBreakExists(&self, p: &Position<u64>) -> bool {
         CommandDOM::Native(p).is_some_and(|p| {
             matches!(
                 self.dom.Query(Query::ReplacementRawLineBreak(p)),
@@ -397,13 +399,13 @@ impl GeneralReplacementContext for StructuralCommand {
             )
         })
     }
-    fn TabSpanCheckSibling(&self) -> bool {
+    pub(crate) fn TabSpanCheckSibling(&self) -> bool {
         true
     } // Pinned source runtime feature: stable.
-    fn RemoveCollapsedPlaceholderGate(&self) -> bool {
+    pub(crate) fn RemoveCollapsedPlaceholderGate(&self) -> bool {
         foundation::RuntimeEnabledFeatures::RemoveCollapsedPlaceholderForContentEditableEnabled()
     }
-    fn CreateTextControlPlaceholderBreak(&self, _root: u64) -> EditResult<u64> {
+    pub(crate) fn CreateTextControlPlaceholderBreak(&self, _root: u64) -> EditResult<u64> {
         let br = self.CreateElement("br")?;
         self.Apply(Rc::new(SetNodeAttributeCommand::new(
             self.dom.editing.clone(),
@@ -421,10 +423,8 @@ impl GeneralReplacementContext for StructuralCommand {
     }
 }
 
-impl crate::core::editing::commands::replacement_smart::SmartReplacementContext
-    for StructuralCommand
-{
-    fn CharacterCodePointAtBoundary(&self, p: &Position<u64>, before: bool) -> u32 {
+impl StructuralCommand {
+    pub(crate) fn CharacterCodePointAtBoundary(&self, p: &Position<u64>, before: bool) -> u32 {
         let Some(position) = CommandDOM::Native(p) else {
             return 0;
         };
@@ -439,55 +439,51 @@ impl crate::core::editing::commands::replacement_smart::SmartReplacementContext
             _ => 0,
         }
     }
-    fn CreateReplacementText(&self, text: &[u16]) -> EditResult<u64> {
+    pub(crate) fn CreateReplacementText(&self, text: &[u16]) -> EditResult<u64> {
         let node = self.dom.CreateText(text);
         self.dom.Read(node, |_, _, _| node).ok_or(EditingAborted)
     }
-    fn SmartReplaceUsesMacCharacterSets(&self) -> bool {
+    pub(crate) fn SmartReplaceUsesMacCharacterSets(&self) -> bool {
         cfg!(target_os = "macos")
     }
 }
-impl crate::core::editing::commands::replacement_markup::ReplacementMarkupContext
-    for StructuralCommand
-{
-    fn IsHTMLElement(&self, node: u64) -> bool {
+impl StructuralCommand {
+    pub(crate) fn IsHTMLElement(&self, node: u64) -> bool {
         self.dom
             .Read(node, |_, n, _| {
                 n.Type() == DOMNodeType::kElement && n.Namespace() == dom::DOMNamespace::kHTML
             })
             .unwrap_or(false)
     }
-    fn HasLocalName(&self, node: u64, name: &str) -> bool {
+    pub(crate) fn HasLocalName(&self, node: u64, name: &str) -> bool {
         self.dom
             .Read(node, |_, n, _| {
                 n.Type() == DOMNodeType::kElement && n.Name() == name
             })
             .unwrap_or(false)
     }
-    fn IsSVGStyleElement(&self, node: u64) -> bool {
+    pub(crate) fn IsSVGStyleElement(&self, node: u64) -> bool {
         self.dom
             .Read(node, |_, n, _| {
                 n.Namespace() == dom::DOMNamespace::kSVG && n.Name() == "style"
             })
             .unwrap_or(false)
     }
-    fn NodeHasVisibleLayoutText(&self, node: u64) -> bool {
+    pub(crate) fn NodeHasVisibleLayoutText(&self, node: u64) -> bool {
         matches!(
             self.dom.Query(Query::ReplacementVisibleText(node)),
             Some(ResultValue::ReplacementVisibleText(true))
         )
     }
 }
-impl crate::core::editing::commands::break_blockquote_command::BreakBlockquoteContext
-    for StructuralCommand
-{
-    fn ListItemNumber(&self, node: u64) -> Option<i32> {
+impl StructuralCommand {
+    pub(crate) fn ListItemNumber(&self, node: u64) -> Option<i32> {
         match self.dom.Query(Query::ReplacementListItemNumber(node)) {
             Some(ResultValue::ReplacementListItemNumber(n)) => n,
             _ => None,
         }
     }
-    fn SetListStart(&self, node: u64, number: i32) -> EditResult {
+    pub(crate) fn SetListStart(&self, node: u64, number: i32) -> EditResult {
         self.Apply(Rc::new(SetNodeAttributeCommand::new(
             self.dom.editing.clone(),
             node,
@@ -501,7 +497,7 @@ impl crate::core::editing::commands::break_blockquote_command::BreakBlockquoteCo
             ))),
         )))
     }
-    fn BlockPlaceholderFacts(
+    pub(crate) fn BlockPlaceholderFacts(
         &self,
         node: u64,
     ) -> crate::core::editing::commands::break_blockquote_command::BlockPlaceholderFacts
@@ -511,7 +507,7 @@ impl crate::core::editing::commands::break_blockquote_command::BreakBlockquoteCo
             _ => Default::default(),
         }
     }
-    fn MoveByGrapheme(&self, p: &Position<u64>, forward: bool) -> Position<u64> {
+    pub(crate) fn MoveByGrapheme(&self, p: &Position<u64>, forward: bool) -> Position<u64> {
         let Some(position) = CommandDOM::Native(p) else {
             return Position::default();
         };
@@ -523,7 +519,7 @@ impl crate::core::editing::commands::break_blockquote_command::BreakBlockquoteCo
             _ => Position::default(),
         }
     }
-    fn RebalanceBreakWhitespace(&self, p: &Position<u64>) -> EditResult {
+    pub(crate) fn RebalanceBreakWhitespace(&self, p: &Position<u64>) -> EditResult {
         crate::core::editing::commands::replacement_position::RebalanceWhitespaceAt(
             self, p,
         )

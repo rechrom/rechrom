@@ -1,5 +1,8 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Source insert_paragraph_separator_command.h:36-68; .cc:70-697.
+use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
     composite_edit_command::{
         AppendPlaceholder, BreakOutOfEmptyListItem, InsertAfter, InsertNodeAt,
@@ -9,7 +12,7 @@ use super::{
     editing_commands_utilities::EnclosingListChild,
     insert_line_break_command::InsertLineBreak,
     paragraph_editing_context::{EditResult, EditingAborted},
-    structural_editing_context::{StructuralEditingContext, StructuralPositionQuery},
+    structural_editing_context::StructuralPositionQuery,
 };
 use crate::core::editing::{
     commands::editing_commands_utilities::IsBlockEdge,
@@ -20,8 +23,8 @@ use crate::core::editing::{
     visible_units_paragraph::IsParagraphEdge,
 };
 
-fn CloneHierarchy<C: StructuralEditingContext>(
-    ctx: &C,
+fn CloneHierarchy(
+    ctx: &StructuralCommand,
     ancestors: &[u64],
     block: u64,
 ) -> EditResult<u64> {
@@ -35,7 +38,7 @@ fn CloneHierarchy<C: StructuralEditingContext>(
     }
     Ok(parent)
 }
-fn AncestorsInsideBlock<C: StructuralEditingContext>(ctx: &C, node: u64, block: u64) -> Vec<u64> {
+fn AncestorsInsideBlock(ctx: &StructuralCommand, node: u64, block: u64) -> Vec<u64> {
     let mut result = Vec::new();
     if node != block {
         let mut parent = ctx.Parent(&node);
@@ -47,7 +50,7 @@ fn AncestorsInsideBlock<C: StructuralEditingContext>(ctx: &C, node: u64, block: 
     result
 }
 
-fn IsPhrasingContent<C: StructuralEditingContext>(ctx: &C, node: u64) -> bool {
+fn IsPhrasingContent(ctx: &StructuralCommand, node: u64) -> bool {
     // insert_paragraph_separator_command.cc:70-111.
     [
         "a", "abbr", "area", "audio", "b", "bdi", "bdo", "br", "button", "canvas", "cite", "code",
@@ -61,21 +64,21 @@ fn IsPhrasingContent<C: StructuralEditingContext>(ctx: &C, node: u64) -> bool {
 }
 pub struct InsertParagraphSeparatorCommand;
 impl InsertParagraphSeparatorCommand {
-    pub fn Apply<C: StructuralEditingContext>(
-        ctx: &C,
+    pub fn Apply(
+        ctx: &StructuralCommand,
         selection: (Position<u64>, Position<u64>),
     ) -> EditResult<Position<u64>> {
         Self::ApplyWithDefaultParagraph(ctx, selection, false)
     }
-    pub(super) fn ApplyWithDefaultParagraph<C: StructuralEditingContext>(
-        ctx: &C,
+    pub(super) fn ApplyWithDefaultParagraph(
+        ctx: &StructuralCommand,
         selection: (Position<u64>, Position<u64>),
         force_default: bool,
     ) -> EditResult<Position<u64>> {
         Self::ApplyForPaste(ctx, selection, force_default, false)
     }
-    pub(super) fn ApplyForPaste<C: StructuralEditingContext>(
-        ctx: &C,
+    pub(super) fn ApplyForPaste(
+        ctx: &StructuralCommand,
         selection: (Position<u64>, Position<u64>),
         force_default: bool,
         paste_quote: bool,

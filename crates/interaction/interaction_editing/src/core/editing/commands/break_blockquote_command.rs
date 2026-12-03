@@ -1,10 +1,13 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Source break_blockquote_command.cc:63-349. ReplaceSelectionCommand invokes
 //! this source command after its own deletion, so its entry is a native caret.
+use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
     paragraph_editing_context::{EditResult, EditingAborted},
     structural_editing_context::{
-        StructuralBooleanQuery, StructuralEditingContext, StructuralPositionQuery,
+        StructuralBooleanQuery, StructuralPositionQuery,
     },
 };
 use crate::core::editing::{
@@ -18,21 +21,11 @@ pub struct BlockPlaceholderFacts {
     pub height_zero: bool,
     pub empty_list_item: bool,
 }
-// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
-// CompositeEditCommand subclasses are generic over these facets with
-// associated Node / Style types; fold them into StructuralCommand's inherent
-// methods in one compiler-checked pass.
-pub trait BreakBlockquoteContext: StructuralEditingContext {
-    fn ListItemNumber(&self, node: u64) -> Option<i32>;
-    fn SetListStart(&self, node: u64, number: i32) -> EditResult;
-    fn BlockPlaceholderFacts(&self, node: u64) -> BlockPlaceholderFacts;
-    fn MoveByGrapheme(&self, position: &Position<u64>, forward: bool) -> Position<u64>;
-    fn RebalanceBreakWhitespace(&self, position: &Position<u64>) -> EditResult;
-}
-fn IsMailQuote<C: StructuralEditingContext>(c: &C, node: u64) -> bool {
+// BreakBlockquoteCommand's list and placeholder leaves are inherent methods of StructuralCommand (ime/local_input_method_controller/typing/structural/replacement.rs).
+fn IsMailQuote(c: &StructuralCommand, node: u64) -> bool {
     c.Tag(node, "blockquote") && c.AttributeEquals(node, "type", "cite")
 }
-fn HighestEditableRoot<C: StructuralEditingContext>(c: &C, start: u64) -> Option<u64> {
+fn HighestEditableRoot(c: &StructuralCommand, start: u64) -> Option<u64> {
     let mut node = Some(start);
     let mut root = None;
     while let Some(current) = node {
@@ -43,8 +36,8 @@ fn HighestEditableRoot<C: StructuralEditingContext>(c: &C, start: u64) -> Option
     }
     root
 }
-pub(super) fn EnclosingQuote<C: StructuralEditingContext>(
-    c: &C,
+pub(super) fn EnclosingQuote(
+    c: &StructuralCommand,
     position: &Position<u64>,
     highest: bool,
 ) -> Option<u64> {
@@ -65,15 +58,15 @@ pub(super) fn EnclosingQuote<C: StructuralEditingContext>(
     }
     found
 }
-fn TopBlockquoteOf<C: StructuralEditingContext>(c: &C, start: &Position<u64>) -> Option<u64> {
+fn TopBlockquoteOf(c: &StructuralCommand, start: &Position<u64>) -> Option<u64> {
     EnclosingQuote(
         c,
         &c.QueryPosition(start, StructuralPositionQuery::Forward),
         true,
     )
 }
-fn IsVisibleEdge<C: StructuralEditingContext>(
-    c: &C,
+fn IsVisibleEdge(
+    c: &StructuralCommand,
     visible: &Position<u64>,
     node: u64,
     first: bool,
@@ -98,14 +91,14 @@ fn IsVisibleEdge<C: StructuralEditingContext>(
             .AnchorNode()
             .is_some_and(|anchor| IsDescendantOf(c, anchor, &node))
 }
-fn InsertAfter<C: StructuralEditingContext>(c: &C, node: u64, after: u64) -> EditResult {
+fn InsertAfter(c: &StructuralCommand, node: u64, after: u64) -> EditResult {
     if let Some(next) = c.NextSibling(&after) {
         c.InsertBefore(node, next)
     } else {
         c.Append(node, c.Parent(&after).ok_or(EditingAborted)?)
     }
 }
-fn ParentElement<C: StructuralEditingContext>(c: &C, node: u64) -> Option<u64> {
+fn ParentElement(c: &StructuralCommand, node: u64) -> Option<u64> {
     let mut parent = c.Parent(&node);
     while let Some(current) = parent {
         if c.IsElement(current) {
@@ -117,8 +110,8 @@ fn ParentElement<C: StructuralEditingContext>(c: &C, node: u64) -> Option<u64> {
 }
 pub struct BreakBlockquoteCommand;
 impl BreakBlockquoteCommand {
-    pub fn SelectionStartsInTableStructure<C: BreakBlockquoteContext>(
-        c: &C,
+    pub fn SelectionStartsInTableStructure(
+        c: &StructuralCommand,
         selection: (Position<u64>, Position<u64>),
     ) -> bool {
         let start = if c.Compare(&selection.0, &selection.1) == Some(std::cmp::Ordering::Greater) {
@@ -141,8 +134,8 @@ impl BreakBlockquoteCommand {
     }
     /// TypingCommand's quoted-newline entry, typing_command.cc:837-852;
     /// BreakBlockquoteCommand::DoApply at :106-139.
-    pub fn InsertParagraphSeparatorInQuotedContent<C: BreakBlockquoteContext>(
-        c: &C,
+    pub fn InsertParagraphSeparatorInQuotedContent(
+        c: &StructuralCommand,
         selection: (Position<u64>, Position<u64>),
     ) -> EditResult<Option<Position<u64>>> {
         let (start, end) =
@@ -169,8 +162,8 @@ impl BreakBlockquoteCommand {
     }
     /// Source :96-106,129-349. The calling CompositeEditCommand has already
     /// deleted its selection and routes this same ending caret into the owner.
-    pub fn ApplyAtCaret<C: BreakBlockquoteContext>(
-        c: &C,
+    pub fn ApplyAtCaret(
+        c: &StructuralCommand,
         start: &Position<u64>,
     ) -> EditResult<Position<u64>> {
         let Some(top) = TopBlockquoteOf(c, start).filter(|n| c.Parent(n).is_some()) else {
@@ -280,7 +273,7 @@ impl BreakBlockquoteCommand {
         }
         Self::Finish(c, br)
     }
-    fn Finish<C: BreakBlockquoteContext>(c: &C, br: u64) -> EditResult<Position<u64>> {
+    fn Finish(c: &StructuralCommand, br: u64) -> EditResult<Position<u64>> {
         let ending = Position::BeforeNode(br);
         c.SetEndingPosition(&ending);
         let visible = c.QueryPosition(&ending, StructuralPositionQuery::Visible);

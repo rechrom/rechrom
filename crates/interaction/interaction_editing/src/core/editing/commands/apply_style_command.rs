@@ -1,9 +1,13 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Source apply_style_command.{h,cc}. Native nodes and the captured opaque
 //! compiled declaration retain their original owners through all command phases.
+use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+use crate::core::editing::editing_owners::NativeEditingStyle;
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
     paragraph_editing_context::{EditResult, EditingAborted},
-    structural_editing_context::{StructuralEditingContext, StructuralPositionQuery as Q},
+    structural_editing_context::StructuralPositionQuery as Q,
 };
 use crate::core::editing::{
     position::{Position, PositionDOM, PositionTree},
@@ -72,60 +76,24 @@ pub enum ApplyStyleResult<S> {
     },
     Direction(Option<Option<TextDirection>>),
 }
-// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
-// CompositeEditCommand subclasses are generic over these facets with
-// associated Node / Style types; fold them into StructuralCommand's inherent
-// methods in one compiler-checked pass.
-/// Operations remain element-local and synchronous. The host routes declaration
-/// queries to Style; it never decides the command's split/pushdown/run order.
-pub trait ApplyStyleContext: StructuralEditingContext {
-    fn ApplyStyleQuery(
-        &self,
-        query: ApplyStyleQuery<Self::Style>,
-    ) -> EditResult<ApplyStyleResult<Self::Style>>;
-    fn InlineStyleForApply(&self, node: u64) -> EditResult<Self::Style>;
-    fn SetApplyInlineStyle(&self, node: u64, style: &Self::Style) -> EditResult;
-    fn SetApplyAttribute(
-        &self,
-        node: u64,
-        name: &QualifiedName,
-        value: Option<std::rc::Rc<[u16]>>,
-    ) -> EditResult;
-    fn RemoveApplyAttribute(&self, node: u64, name: &str) -> EditResult;
-    fn ApplyHasAttribute(&self, node: u64, name: &str) -> bool;
-    fn ApplyAttributeCount(&self, node: u64) -> usize;
-    fn ApplyIsHTMLElement(&self, node: u64) -> bool;
-    fn ApplySameTag(&self, a: u64, b: u64) -> bool;
-    fn ApplyIdenticalElements(&self, a: u64, b: u64) -> bool;
-    fn ReplaceApplyElementWithSpan(&self, node: u64) -> EditResult<u64>;
-    fn MergeApplyIdenticalElements(&self, left: u64, right: u64) -> EditResult;
-    fn CreateApplyQualifiedElement(&self, name: &QualifiedName) -> EditResult<u64>;
-    fn SetApplyStyleSelection(&self, start: &Position<u64>, end: &Position<u64>);
-    fn ApplyTextIndex(&self, root: u64, p: &Position<u64>) -> EditResult<usize>;
-    fn ApplyPositionAtIndex(&self, root: u64, index: usize) -> EditResult<Position<u64>>;
-    fn ApplyVisiblyContained(&self, node: u64, start: &Position<u64>, end: &Position<u64>) -> bool;
-    fn ApplyDistinctCandidate(&self, p: &Position<u64>, forward: bool) -> Position<u64>;
-    fn ApplyTextData(&self, node: u64) -> Vec<u16>;
-    fn ApplyHasRenderedDescendants(&self, node: u64) -> bool;
-    fn CreateApplyDefaultParagraph(&self) -> EditResult<u64>;
-}
-fn Style<C: ApplyStyleContext>(c: &C, q: ApplyStyleQuery<C::Style>) -> EditResult<C::Style> {
+// ApplyStyleCommand's element and declaration leaves are inherent methods of StructuralCommand (ime/local_input_method_controller/typing/structural/replacement_apply_style.rs).
+fn Style(c: &StructuralCommand, q: ApplyStyleQuery<NativeEditingStyle>) -> EditResult<NativeEditingStyle> {
     match c.ApplyStyleQuery(q)? {
         ApplyStyleResult::Style(s) => Ok(s),
         _ => Err(EditingAborted),
     }
 }
-fn Count<C: ApplyStyleContext>(c: &C, s: &C::Style) -> EditResult<usize> {
+fn Count(c: &StructuralCommand, s: &NativeEditingStyle) -> EditResult<usize> {
     match c.ApplyStyleQuery(ApplyStyleQuery::Count(s.clone()))? {
         ApplyStyleResult::Count(n) => Ok(n),
         _ => Err(EditingAborted),
     }
 }
-fn Extract<C: ApplyStyleContext>(
-    c: &C,
-    s: &C::Style,
+fn Extract(
+    c: &StructuralCommand,
+    s: &NativeEditingStyle,
     k: StyleExtraction,
-) -> EditResult<(C::Style, C::Style)> {
+) -> EditResult<(NativeEditingStyle, NativeEditingStyle)> {
     match c.ApplyStyleQuery(ApplyStyleQuery::Extract(s.clone(), k))? {
         ApplyStyleResult::Extract {
             extracted,
@@ -149,7 +117,7 @@ fn Before<C: PositionTree<Node = u64>>(c: &C, n: u64) -> Position<u64> {
 fn After<C: PositionTree<Node = u64>>(c: &C, n: u64) -> Position<u64> {
     Position::AfterNode(n).ToOffsetInAnchor(c)
 }
-fn Less<C: ApplyStyleContext>(c: &C, a: &Position<u64>, b: &Position<u64>) -> bool {
+fn Less(c: &StructuralCommand, a: &Position<u64>, b: &Position<u64>) -> bool {
     c.Compare(a, b) == Some(Ordering::Less)
 }
 fn AttrName(name: &str) -> QualifiedName {
@@ -164,28 +132,28 @@ fn Children<C: PositionTree<Node = u64>>(c: &C, n: u64) -> Vec<u64> {
         .filter_map(|i| c.ChildAt(&n, i))
         .collect()
 }
-fn RemovePreserving<C: ApplyStyleContext>(c: &C, n: u64) -> EditResult {
+fn RemovePreserving(c: &StructuralCommand, n: u64) -> EditResult {
     for child in Children(c, n) {
         c.Remove(child)?;
         c.InsertBefore(child, n)?;
     }
     c.Remove(n)
 }
-fn NoAttrsOrEmptyStyle<C: ApplyStyleContext>(c: &C, n: u64) -> EditResult<bool> {
+fn NoAttrsOrEmptyStyle(c: &StructuralCommand, n: u64) -> EditResult<bool> {
     Ok(c.ApplyAttributeCount(n) == 0
         || (c.ApplyAttributeCount(n) == 1
             && c.ApplyHasAttribute(n, "style")
             && Count(c, &c.InlineStyleForApply(n)?)? == 0))
 }
-fn StyleSpan<C: ApplyStyleContext>(c: &C, n: u64) -> bool {
+fn StyleSpan(c: &StructuralCommand, n: u64) -> bool {
     c.Tag(n, "span")
         && (c.ApplyAttributeCount(n) == 0
             || c.ApplyAttributeCount(n) == 1 && c.ApplyHasAttribute(n, "style"))
 }
-fn UnstyledSpan<C: ApplyStyleContext>(c: &C, n: u64) -> EditResult<bool> {
+fn UnstyledSpan(c: &StructuralCommand, n: u64) -> EditResult<bool> {
     Ok(c.Tag(n, "span") && NoAttrsOrEmptyStyle(c, n)?)
 }
-fn AllEditable<C: ApplyStyleContext>(c: &C, n: u64) -> bool {
+fn AllEditable(c: &StructuralCommand, n: u64) -> bool {
     let past = NextSkippingChildren(c, &n, None);
     let mut node = Some(n);
     while let Some(n) = node.filter(|n| Some(*n) != past) {
@@ -202,8 +170,8 @@ enum Removal {
     Always,
     None,
 }
-pub struct ApplyStyleCommand<S: Clone> {
-    style: S,
+pub struct ApplyStyleCommand {
+    style: NativeEditingStyle,
     start: Position<u64>,
     end: Position<u64>,
     styled: Option<u64>,
@@ -211,9 +179,9 @@ pub struct ApplyStyleCommand<S: Clone> {
     force_block: bool,
     remove_format: bool,
 }
-pub fn ApplyStyleRange<C: ApplyStyleContext>(
-    c: &C,
-    style: &C::Style,
+pub fn ApplyStyleRange(
+    c: &StructuralCommand,
+    style: &NativeEditingStyle,
     start: &Position<u64>,
     end: &Position<u64>,
 ) -> EditResult {
@@ -228,8 +196,8 @@ pub fn ApplyStyleRange<C: ApplyStyleContext>(
     }
     .DoApply(c)
 }
-pub fn ApplyStyledElement<C: ApplyStyleContext>(
-    c: &C,
+pub fn ApplyStyledElement(
+    c: &StructuralCommand,
     element: u64,
     start: &Position<u64>,
     end: &Position<u64>,
@@ -247,8 +215,8 @@ pub fn ApplyStyledElement<C: ApplyStyleContext>(
     .DoApply(c)
 }
 /// ApplyStyleCommand's remove-only styled-element constructor, used by Unlink.
-pub fn RemoveStyledElement<C: ApplyStyleContext>(
-    c: &C,
+pub fn RemoveStyledElement(
+    c: &StructuralCommand,
     element: u64,
     start: &Position<u64>,
     end: &Position<u64>,
@@ -265,9 +233,9 @@ pub fn RemoveStyledElement<C: ApplyStyleContext>(
     .DoApply(c)
 }
 /// remove_format_command.cc:83-101 passes a predicate to the same ApplyStyle.
-pub fn RemoveFormatRange<C: ApplyStyleContext>(
-    c: &C,
-    style: C::Style,
+pub fn RemoveFormatRange(
+    c: &StructuralCommand,
+    style: NativeEditingStyle,
     start: &Position<u64>,
     end: &Position<u64>,
 ) -> EditResult {
@@ -282,10 +250,10 @@ pub fn RemoveFormatRange<C: ApplyStyleContext>(
     }
     .DoApply(c)
 }
-impl<S: Clone> ApplyStyleCommand<S> {
-    fn Update<C: ApplyStyleContext<Style = S>>(
+impl ApplyStyleCommand {
+    fn Update(
         &mut self,
-        c: &C,
+        c: &StructuralCommand,
         start: Position<u64>,
         end: Position<u64>,
     ) {
@@ -294,7 +262,7 @@ impl<S: Clone> ApplyStyleCommand<S> {
         self.start = start;
         self.end = end;
     }
-    pub fn DoApply<C: ApplyStyleContext<Style = S>>(&mut self, c: &C) -> EditResult {
+    pub fn DoApply(&mut self, c: &StructuralCommand) -> EditResult {
         if self.start.IsNull() || self.end.IsNull() {
             return Err(EditingAborted);
         }
@@ -312,16 +280,16 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         Ok(())
     }
-    fn Sorted<C: ApplyStyleContext<Style = S>>(&self, c: &C) -> (Position<u64>, Position<u64>) {
+    fn Sorted(&self, c: &StructuralCommand) -> (Position<u64>, Position<u64>) {
         if Less(c, &self.end, &self.start) {
             (self.end.clone(), self.start.clone())
         } else {
             (self.start.clone(), self.end.clone())
         }
     }
-    fn Full<C: ApplyStyleContext<Style = S>>(
+    fn Full(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         n: u64,
         start: &Position<u64>,
         end: &Position<u64>,
@@ -329,18 +297,18 @@ impl<S: Clone> ApplyStyleCommand<S> {
         c.UpdateStyleAndLayout();
         !Less(c, &First(c, n), start) && !Less(c, end, &c.QueryPosition(&Last(c, n), Q::Backward))
     }
-    fn Change<C: ApplyStyleContext<Style = S>>(
+    fn Change(
         &self,
-        c: &C,
-        style: &S,
+        c: &StructuralCommand,
+        style: &NativeEditingStyle,
         node: u64,
-    ) -> EditResult<StyleChange<S>> {
+    ) -> EditResult<StyleChange<NativeEditingStyle>> {
         match c.ApplyStyleQuery(ApplyStyleQuery::Change(node, style.clone()))? {
             ApplyStyleResult::Change(change) => Ok(change),
             _ => Err(EditingAborted),
         }
     }
-    fn StyledToRemove<C: ApplyStyleContext<Style = S>>(&self, c: &C, node: u64) -> bool {
+    fn StyledToRemove(&self, c: &StructuralCommand, node: u64) -> bool {
         self.styled
             .is_some_and(|original| c.ApplySameTag(original, node))
             || self.remove_format
@@ -352,14 +320,14 @@ impl<S: Clone> ApplyStyleCommand<S> {
                 .iter()
                 .any(|tag| c.Tag(node, tag))
     }
-    fn Conflict<C: ApplyStyleContext<Style = S>>(
+    fn Conflict(
         &self,
-        c: &C,
-        style: &S,
+        c: &StructuralCommand,
+        style: &NativeEditingStyle,
         node: u64,
         mode: Removal,
         extract: bool,
-    ) -> EditResult<StyleConflict<S>> {
+    ) -> EditResult<StyleConflict<NativeEditingStyle>> {
         match c.ApplyStyleQuery(ApplyStyleQuery::Conflicts {
             node,
             style: style.clone(),
@@ -371,13 +339,13 @@ impl<S: Clone> ApplyStyleCommand<S> {
             _ => Err(EditingAborted),
         }
     }
-    fn RemoveFromElement<C: ApplyStyleContext<Style = S>>(
+    fn RemoveFromElement(
         &self,
-        c: &C,
-        style: &S,
+        c: &StructuralCommand,
+        style: &NativeEditingStyle,
         node: u64,
         mode: Removal,
-        extracted: Option<&mut S>,
+        extracted: Option<&mut NativeEditingStyle>,
     ) -> EditResult<bool> {
         c.UpdateStyleAndLayout();
         if c.Parent(&node).is_none_or(|n| !c.Editable(n)) {
@@ -438,9 +406,9 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         Ok(removed)
     }
-    fn Surround<C: ApplyStyleContext<Style = S>>(
+    fn Surround(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         start: u64,
         end: u64,
         wrapper: u64,
@@ -479,12 +447,12 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         Ok(())
     }
-    fn ApplyChange<C: ApplyStyleContext<Style = S>>(
+    fn ApplyChange(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         mut start: u64,
         mut end: u64,
-        change: StyleChange<S>,
+        change: StyleChange<NativeEditingStyle>,
         add_styled: bool,
     ) -> EditResult {
         if !c.IsConnected(&start) || !c.IsConnected(&end) {
@@ -549,9 +517,9 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         Ok(())
     }
-    fn PositionForChange<C: ApplyStyleContext<Style = S>>(
+    fn PositionForChange(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         start: u64,
     ) -> EditResult<(Position<u64>, Option<u64>)> {
         if c.IsElement(start) {
@@ -561,10 +529,10 @@ impl<S: Clone> ApplyStyleCommand<S> {
         super::composite_edit_command::InsertNodeAt(c, dummy, &Position::BeforeNode(start))?;
         Ok((Position::BeforeNode(dummy), Some(dummy)))
     }
-    fn AddInlineIfNeeded<C: ApplyStyleContext<Style = S>>(
+    fn AddInlineIfNeeded(
         &self,
-        c: &C,
-        style: &S,
+        c: &StructuralCommand,
+        style: &NativeEditingStyle,
         start: u64,
         end: u64,
     ) -> EditResult {
@@ -579,11 +547,11 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         self.ApplyChange(c, start, end, change, false)
     }
-    fn PushStyle<C: ApplyStyleContext<Style = S>>(
+    fn PushStyle(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         node: u64,
-        style: &S,
+        style: &NativeEditingStyle,
     ) -> EditResult {
         c.UpdateStyleAndLayout();
         let facts = c.NodeFacts(node);
@@ -606,10 +574,10 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         self.AddInlineIfNeeded(c, &style, node, node)
     }
-    fn HighestConflicting<C: ApplyStyleContext<Style = S>>(
+    fn HighestConflicting(
         &self,
-        c: &C,
-        style: &S,
+        c: &StructuralCommand,
+        style: &NativeEditingStyle,
         node: u64,
     ) -> EditResult<Option<u64>> {
         let mut root = c.RootEditable(node);
@@ -639,10 +607,10 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         Ok(highest)
     }
-    fn PushDown<C: ApplyStyleContext<Style = S>>(
+    fn PushDown(
         &self,
-        c: &C,
-        style: &S,
+        c: &StructuralCommand,
+        style: &NativeEditingStyle,
         target: u64,
     ) -> EditResult {
         let Some(highest) = self.HighestConflicting(c, style, target)? else {
@@ -701,10 +669,10 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         Ok(())
     }
-    fn RemoveInline<C: ApplyStyleContext<Style = S>>(
+    fn RemoveInline(
         &mut self,
-        c: &C,
-        style: &S,
+        c: &StructuralCommand,
+        style: &NativeEditingStyle,
         start: &Position<u64>,
         end: &Position<u64>,
     ) -> EditResult {
@@ -806,7 +774,7 @@ impl<S: Clone> ApplyStyleCommand<S> {
         self.Update(c, start, end);
         Ok(())
     }
-    fn ValidTextCaret<C: ApplyStyleContext<Style = S>>(&self, c: &C, p: &Position<u64>) -> bool {
+    fn ValidTextCaret(&self, c: &StructuralCommand, p: &Position<u64>) -> bool {
         p.IsOffsetInAnchor()
             && p.ComputeContainerNode(c).is_some_and(|n| {
                 let f = c.NodeFacts(n);
@@ -815,9 +783,9 @@ impl<S: Clone> ApplyStyleCommand<S> {
                     && p.ComputeOffsetInContainerNode(c) < f.caret_max
             })
     }
-    fn SplitContaining<C: ApplyStyleContext<Style = S>>(
+    fn SplitContaining(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         text: u64,
         offset: usize,
     ) -> EditResult {
@@ -842,7 +810,7 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         c.SplitElement(parent, text)
     }
-    fn SplitStart<C: ApplyStyleContext<Style = S>>(&mut self, c: &C, element: bool) -> EditResult {
+    fn SplitStart(&mut self, c: &StructuralCommand, element: bool) -> EditResult {
         let node = self.start.ComputeContainerNode(c).ok_or(EditingAborted)?;
         let offset = self.start.ComputeOffsetInContainerNode(c);
         let end = if self.end.IsOffsetInAnchor() && self.end.ComputeContainerNode(c) == Some(node) {
@@ -866,7 +834,7 @@ impl<S: Clone> ApplyStyleCommand<S> {
         );
         Ok(())
     }
-    fn SplitEnd<C: ApplyStyleContext<Style = S>>(&mut self, c: &C, element: bool) -> EditResult {
+    fn SplitEnd(&mut self, c: &StructuralCommand, element: bool) -> EditResult {
         let node = self.end.ComputeContainerNode(c).ok_or(EditingAborted)?;
         let offset = self.end.ComputeOffsetInContainerNode(c);
         let same = self.start.ComputeContainerNode(c) == Some(node);
@@ -902,9 +870,9 @@ impl<S: Clone> ApplyStyleCommand<S> {
         self.Update(c, start, end);
         Ok(())
     }
-    fn DummyAncestor<C: ApplyStyleContext<Style = S>>(
+    fn DummyAncestor(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         p: &Position<u64>,
     ) -> Option<u64> {
         let mut node = p.AnchorNode().copied();
@@ -916,7 +884,7 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         None
     }
-    fn Cleanup<C: ApplyStyleContext<Style = S>>(&self, c: &C, parent: Option<u64>) -> EditResult {
+    fn Cleanup(&self, c: &StructuralCommand, parent: Option<u64>) -> EditResult {
         if let Some(parent) = parent {
             for child in Children(c, parent) {
                 if UnstyledSpan(c, child)? {
@@ -926,7 +894,7 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         Ok(())
     }
-    fn MergeStart<C: ApplyStyleContext<Style = S>>(&mut self, c: &C) -> EditResult {
+    fn MergeStart(&mut self, c: &StructuralCommand) -> EditResult {
         let Some(mut node) = self.start.ComputeContainerNode(c) else {
             return Ok(());
         };
@@ -962,7 +930,7 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         Ok(())
     }
-    fn MergeEnd<C: ApplyStyleContext<Style = S>>(&mut self, c: &C) -> EditResult {
+    fn MergeEnd(&mut self, c: &StructuralCommand) -> EditResult {
         let Some(mut node) = self.end.ComputeContainerNode(c) else {
             return Ok(());
         };
@@ -1000,9 +968,9 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         Ok(())
     }
-    fn Bidi<C: ApplyStyleContext<Style = S>>(
+    fn Bidi(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         node: u64,
     ) -> EditResult<(V, Option<TextDirection>)> {
         match c.ApplyStyleQuery(ApplyStyleQuery::Bidi(node))? {
@@ -1013,9 +981,9 @@ impl<S: Clone> ApplyStyleCommand<S> {
             _ => Err(EditingAborted),
         }
     }
-    fn SplitBidi<C: ApplyStyleContext<Style = S>>(
+    fn SplitBidi(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         node: u64,
         before: bool,
         allowed: Option<TextDirection>,
@@ -1071,9 +1039,9 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         Ok(unsplit)
     }
-    fn RemoveEmbedding<C: ApplyStyleContext<Style = S>>(
+    fn RemoveEmbedding(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         node: u64,
         unsplit: Option<u64>,
     ) -> EditResult {
@@ -1100,9 +1068,9 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         Ok(())
     }
-    fn EmbeddingAncestor<C: ApplyStyleContext<Style = S>>(
+    fn EmbeddingAncestor(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         node: u64,
     ) -> EditResult<Option<u64>> {
         let block = c.EnclosingBlock(&First(c, node));
@@ -1115,10 +1083,10 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         Ok(None)
     }
-    fn ApplyInlineStyle<C: ApplyStyleContext<Style = S>>(
+    fn ApplyInlineStyle(
         &mut self,
-        c: &C,
-        style: &S,
+        c: &StructuralCommand,
+        style: &NativeEditingStyle,
     ) -> EditResult {
         c.UpdateStyleAndLayout();
         let (s, e) = self.Sorted(c);
@@ -1260,10 +1228,10 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         Ok(())
     }
-    fn FixRange<C: ApplyStyleContext<Style = S>>(
+    fn FixRange(
         &self,
-        c: &C,
-        style: &S,
+        c: &StructuralCommand,
+        style: &NativeEditingStyle,
         start: &Position<u64>,
         end: &Position<u64>,
     ) -> EditResult {
@@ -1296,10 +1264,10 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         self.ApplyToNodeRange(c, style, first, past)
     }
-    fn ShouldApply<C: ApplyStyleContext<Style = S>>(
+    fn ShouldApply(
         &self,
-        c: &C,
-        style: &S,
+        c: &StructuralCommand,
+        style: &NativeEditingStyle,
         first: u64,
         past: Option<u64>,
     ) -> EditResult<bool> {
@@ -1333,10 +1301,10 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         Ok(false)
     }
-    fn ApplyToNodeRange<C: ApplyStyleContext<Style = S>>(
+    fn ApplyToNodeRange(
         &self,
-        c: &C,
-        style: &S,
+        c: &StructuralCommand,
+        style: &NativeEditingStyle,
         first: u64,
         past: Option<u64>,
     ) -> EditResult {
@@ -1453,7 +1421,7 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         Ok(())
     }
-    fn JoinText<C: ApplyStyleContext<Style = S>>(&mut self, c: &C, parent: u64) -> EditResult {
+    fn JoinText(&mut self, c: &StructuralCommand, parent: u64) -> EditResult {
         let mut start = self.start.clone();
         let mut end = self.end.clone();
         let texts: Vec<_> = Children(c, parent)
@@ -1477,15 +1445,15 @@ impl<S: Clone> ApplyStyleCommand<S> {
         self.Update(c, start, end);
         Ok(())
     }
-    fn Number<C: ApplyStyleContext<Style = S>>(&self, c: &C, node: u64) -> EditResult<f32> {
+    fn Number(&self, c: &StructuralCommand, node: u64) -> EditResult<f32> {
         match c.ApplyStyleQuery(ApplyStyleQuery::FontSize(node))? {
             ApplyStyleResult::Number(n) => Ok(n),
             _ => Err(EditingAborted),
         }
     }
-    fn ApplyRelativeFontStyleChange<C: ApplyStyleContext<Style = S>>(
+    fn ApplyRelativeFontStyleChange(
         &mut self,
-        c: &C,
+        c: &StructuralCommand,
     ) -> EditResult {
         let delta = match c.ApplyStyleQuery(ApplyStyleQuery::FontDelta(self.style.clone()))? {
             ApplyStyleResult::FontDelta { delta, style } => {
@@ -1599,9 +1567,9 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         Ok(())
     }
-    fn NewParagraphIfNecessary<C: ApplyStyleContext<Style = S>>(
+    fn NewParagraphIfNecessary(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         p: &Position<u64>,
     ) -> EditResult<Option<u64>> {
         let visible = c.QueryPosition(p, Q::Visible);
@@ -1672,7 +1640,7 @@ impl<S: Clone> ApplyStyleCommand<S> {
         }
         Ok(Some(block))
     }
-    fn ApplyBlockStyle<C: ApplyStyleContext<Style = S>>(&mut self, c: &C, style: &S) -> EditResult {
+    fn ApplyBlockStyle(&mut self, c: &StructuralCommand, style: &NativeEditingStyle) -> EditResult {
         c.UpdateStyleAndLayout();
         let (start, end) = self.Sorted(c);
         let start = c.QueryPosition(&start, Q::Visible);

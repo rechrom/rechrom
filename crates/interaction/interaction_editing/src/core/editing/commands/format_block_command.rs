@@ -1,15 +1,17 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! format_block_command.{h,cc}. Derived range formatting uses the shared
 //! ApplyBlockElementCommand lifecycle and markup-preserving paragraph cloning.
+use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
     apply_block_element_command::{self, BlockElementFormatter},
-    apply_style_command::ApplyStyleContext,
-    insert_list_command::ListEditingContext,
     paragraph_cloning::{self, AtEdge, Contains},
     paragraph_editing_context::{EditResult, EditingAborted},
     structural_editing_context::StructuralPositionQuery as Q,
 };
 use crate::core::editing::position::Position;
+use dom::DOMRangeHandle;
 use std::cell::Cell;
 
 pub const FORMAT_BLOCK_TAGS: &[&str] = &[
@@ -36,13 +38,7 @@ pub const FORMAT_BLOCK_TAGS: &[&str] = &[
     "pre",
     "section",
 ];
-// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
-// CompositeEditCommand subclasses are generic over these facets with
-// associated Node / Style types; fold them into StructuralCommand's inherent
-// methods in one compiler-checked pass.
-pub trait FormatBlockContext: ListEditingContext + ApplyStyleContext {
-    fn CopyFormatBlockStyle(&self, from: u64, to: u64) -> EditResult;
-}
+// FormatBlockCommand's style copy leaf (CopyFormatBlockStyle) is an inherent method of StructuralCommand (ime/local_input_method_controller/typing/structural/link_format.rs).
 pub struct FormatBlockCommand {
     tag: String,
     did_apply: Cell<bool>,
@@ -65,19 +61,19 @@ impl FormatBlockCommand {
     pub fn DidApply(&self) -> bool {
         self.did_apply.get()
     }
-    pub fn Apply<C: FormatBlockContext>(
+    pub fn Apply(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         start: Position<u64>,
         end: Position<u64>,
     ) -> EditResult {
         apply_block_element_command::ApplyBlockElement(c, self, start, end)
     }
 }
-fn IsFormatBlock<C: ListEditingContext>(c: &C, node: u64) -> bool {
+fn IsFormatBlock(c: &StructuralCommand, node: u64) -> bool {
     FORMAT_BLOCK_TAGS.iter().any(|tag| c.Tag(node, tag))
 }
-fn EnclosingBlockToSplitTreeTo<C: ListEditingContext>(c: &C, start: u64) -> u64 {
+fn EnclosingBlockToSplitTreeTo(c: &StructuralCommand, start: u64) -> u64 {
     let mut last_block = start;
     let mut runner = Some(start);
     while let Some(node) = runner {
@@ -102,23 +98,23 @@ fn EnclosingBlockToSplitTreeTo<C: ListEditingContext>(c: &C, start: u64) -> u64 
     }
     last_block
 }
-impl<C: FormatBlockContext> BlockElementFormatter<C> for FormatBlockCommand {
-    fn CreateBlockElement(&self, c: &C) -> EditResult<u64> {
+impl BlockElementFormatter for FormatBlockCommand {
+    fn CreateBlockElement(&self, c: &StructuralCommand) -> EditResult<u64> {
         c.CreateElement(&self.tag)
     }
-    fn FormatSelection(&self, c: &C, start: &Position<u64>, end: &Position<u64>) -> EditResult {
+    fn FormatSelection(&self, c: &StructuralCommand, start: &Position<u64>, end: &Position<u64>) -> EditResult {
         let result = apply_block_element_command::FormatSelection(c, self, start, end);
         self.did_apply.set(true);
         result
     }
     fn FormatRange(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         start: &Position<u64>,
         end: &Position<u64>,
         end_of_selection: &Position<u64>,
         block: &mut Option<u64>,
-        _next: &mut Option<C::Tracked>,
+        _next: &mut Option<DOMRangeHandle>,
     ) -> EditResult {
         let visible_end = c.QueryPosition(end, Q::Visible);
         let mut reference = visible_end.AnchorNode().copied();

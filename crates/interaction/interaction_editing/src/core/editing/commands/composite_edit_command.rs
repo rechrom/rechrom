@@ -1,5 +1,9 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Chromium: composite_edit_command.cc:119-141,211-220,247-269,2365-2428.
+use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+use dom::DOMRangeHandle;
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
     paragraph_editing_context::EditResult, simple_edit_commands::SimpleEditCommand,
     undo_step::UndoStep,
@@ -218,15 +222,15 @@ impl<S: Clone> CompositeEditCommand<S> {
 
 // Source composite_edit_command.cc:757-866,954-1029.
 use super::structural_editing_context::{
-    StructuralBooleanQuery, StructuralEditingContext, StructuralPositionQuery,
+    StructuralBooleanQuery, StructuralPositionQuery,
 };
 use crate::core::editing::{
     position::{Position, PositionAnchorType},
     text_offset_mapping,
 };
 use std::cmp::Ordering;
-pub(super) fn DeleteInsignificant<C: StructuralEditingContext>(
-    ctx: &C,
+pub(super) fn DeleteInsignificant(
+    ctx: &StructuralCommand,
     start: &Position<u64>,
     end: &Position<u64>,
 ) -> EditResult {
@@ -279,20 +283,20 @@ pub(super) fn DeleteInsignificant<C: StructuralEditingContext>(
     }
     Ok(())
 }
-pub(super) fn DeleteInsignificantDownstream<C: StructuralEditingContext>(
-    ctx: &C,
+pub(super) fn DeleteInsignificantDownstream(
+    ctx: &StructuralCommand,
     position: &Position<u64>,
 ) -> EditResult {
     let next = ctx.QueryPosition(position, StructuralPositionQuery::Next);
     let end = ctx.QueryPosition(&next, StructuralPositionQuery::Forward);
     DeleteInsignificant(ctx, position, &end)
 }
-pub fn RebalanceWhitespaceAt<C: StructuralEditingContext>(
-    ctx: &C,
+pub fn RebalanceWhitespaceAt(
+    ctx: &StructuralCommand,
     position: &Position<u64>,
 ) -> EditResult {
-    struct Rebalance<'a, C>(&'a C);
-    impl<C: StructuralEditingContext> WhitespaceRebalanceContext for Rebalance<'_, C> {
+    struct Rebalance<'a>(&'a StructuralCommand);
+    impl WhitespaceRebalanceContext for Rebalance<'_> {
         type Node = u64;
         type Position = Position<u64>;
         type VisiblePosition = Position<u64>;
@@ -359,11 +363,10 @@ use super::{
     break_blockquote_command,
     paragraph_editing_context::EditingAborted,
     replace_selection_command,
-    typing_command::TypingDeletionStructuralContext,
 };
 use crate::core::editing::position::PositionTree;
-pub fn BreakOutOfEmptyMailBlockquotedParagraph<C: TypingDeletionStructuralContext>(
-    ctx: &C,
+pub fn BreakOutOfEmptyMailBlockquotedParagraph(
+    ctx: &StructuralCommand,
     ending: &Position<u64>,
 ) -> EditResult<bool> {
     ctx.UpdateStyleAndLayout();
@@ -407,11 +410,10 @@ pub fn BreakOutOfEmptyMailBlockquotedParagraph<C: TypingDeletionStructuralContex
 // Source composite_edit_command.cc:486-495,666-708,868-943,1102-1118,
 // 1238-1271,2220-2325. All positions use the live DOM owner.
 use super::{
-    replace_selection_command::GeneralReplacementContext,
     structural_editing_context::{StructuralBooleanQuery as B, StructuralPositionQuery as Q},
 };
-fn Ancestor<C: GeneralReplacementContext>(
-    c: &C,
+fn Ancestor(
+    c: &StructuralCommand,
     p: &Position<u64>,
     predicate: impl Fn(u64) -> bool,
 ) -> Option<u64> {
@@ -427,7 +429,7 @@ fn Ancestor<C: GeneralReplacementContext>(
 fn Contains<C: PositionTree<Node = u64>>(c: &C, parent: u64, node: u64) -> bool {
     node == parent || text_offset_mapping::IsDescendantOf(c, &node, &parent)
 }
-pub fn RemovePreservingChildren<C: StructuralEditingContext>(c: &C, node: u64) -> EditResult {
+pub fn RemovePreservingChildren(c: &StructuralCommand, node: u64) -> EditResult {
     let children: Vec<_> = (0..c.ChildCount(&node))
         .filter_map(|i| c.ChildAt(&node, i))
         .collect();
@@ -437,7 +439,7 @@ pub fn RemovePreservingChildren<C: StructuralEditingContext>(c: &C, node: u64) -
     }
     c.Remove(node)
 }
-fn PushAnchorElementDown<C: GeneralReplacementContext>(c: &C, anchor: u64) -> EditResult {
+fn PushAnchorElementDown(c: &StructuralCommand, anchor: u64) -> EditResult {
     let mut first = anchor;
     while let Some(node) = c.ChildAt(&first, 0) {
         first = node;
@@ -467,8 +469,8 @@ fn PushAnchorElementDown<C: GeneralReplacementContext>(c: &C, anchor: u64) -> Ed
     }
     Ok(())
 }
-pub fn PositionAvoidingSpecialElementBoundary<C: GeneralReplacementContext>(
-    c: &C,
+pub fn PositionAvoidingSpecialElementBoundary(
+    c: &StructuralCommand,
     original: &Position<u64>,
 ) -> EditResult<Position<u64>> {
     if original.IsNull() {
@@ -548,8 +550,8 @@ pub fn PositionAvoidingSpecialElementBoundary<C: GeneralReplacementContext>(
     }
     Ok(result)
 }
-pub fn PositionOutsideTabSpan<C: GeneralReplacementContext>(
-    c: &C,
+pub fn PositionOutsideTabSpan(
+    c: &StructuralCommand,
     p: &Position<u64>,
 ) -> EditResult<Position<u64>> {
     let Some(node) = p
@@ -598,8 +600,8 @@ pub fn PositionOutsideTabSpan<C: GeneralReplacementContext>(
     }
     Ok(Position::BeforeNode(span).ToOffsetInAnchor(c))
 }
-pub fn PrepareWhitespaceAtPositionForSplit<C: GeneralReplacementContext>(
-    c: &C,
+pub fn PrepareWhitespaceAtPositionForSplit(
+    c: &StructuralCommand,
     p: &mut Position<u64>,
 ) -> EditResult {
     let Some(text) = p
@@ -636,8 +638,8 @@ pub fn PrepareWhitespaceAtPositionForSplit<C: GeneralReplacementContext>(
     };
     ReplaceCollapsibleWhitespace(c, &position)
 }
-fn ReplaceCollapsibleWhitespace<C: GeneralReplacementContext>(
-    c: &C,
+fn ReplaceCollapsibleWhitespace(
+    c: &StructuralCommand,
     p: &Position<u64>,
 ) -> EditResult {
     if !crate::core::editing::editing_utilities::IsCollapsibleWhitespace(
@@ -651,7 +653,7 @@ fn ReplaceCollapsibleWhitespace<C: GeneralReplacementContext>(
     }
     Ok(())
 }
-pub fn RemovePlaceholderAt<C: GeneralReplacementContext>(c: &C, p: &Position<u64>) -> EditResult {
+pub fn RemovePlaceholderAt(c: &StructuralCommand, p: &Position<u64>) -> EditResult {
     if let Some(node) = p.AnchorNode() {
         if c.NodeFacts(*node).br {
             c.Remove(*node)
@@ -670,12 +672,12 @@ use crate::core::editing::{
     editing_utilities::IsList,
 };
 
-pub(super) fn AppendPlaceholder<C: StructuralEditingContext>(ctx: &C, parent: u64) -> EditResult {
+pub(super) fn AppendPlaceholder(ctx: &StructuralCommand, parent: u64) -> EditResult {
     let br = ctx.CreateElement("br")?;
     ctx.Append(br, parent)
 }
-pub(super) fn InsertAfter<C: StructuralEditingContext>(
-    ctx: &C,
+pub(super) fn InsertAfter(
+    ctx: &StructuralCommand,
     node: u64,
     reference: u64,
 ) -> EditResult {
@@ -685,8 +687,8 @@ pub(super) fn InsertAfter<C: StructuralEditingContext>(
         ctx.Append(node, ctx.Parent(&reference).ok_or(EditingAborted)?)
     }
 }
-pub(super) fn MoveRemainingSiblings<C: StructuralEditingContext>(
-    ctx: &C,
+pub(super) fn MoveRemainingSiblings(
+    ctx: &StructuralCommand,
     mut node: Option<u64>,
     past: Option<u64>,
     parent: u64,
@@ -704,8 +706,8 @@ pub(super) fn MoveRemainingSiblings<C: StructuralEditingContext>(
     }
     Ok(())
 }
-pub(super) fn SplitTreeToNode<C: StructuralEditingContext>(
-    ctx: &C,
+pub(super) fn SplitTreeToNode(
+    ctx: &StructuralCommand,
     mut node: u64,
     end: u64,
 ) -> EditResult<u64> {
@@ -728,8 +730,8 @@ pub(super) fn SplitTreeToNode<C: StructuralEditingContext>(
     }
     Ok(node)
 }
-pub fn InsertNodeAt<C: StructuralEditingContext>(
-    ctx: &C,
+pub fn InsertNodeAt(
+    ctx: &StructuralCommand,
     node: u64,
     position: &Position<u64>,
 ) -> EditResult {
@@ -752,8 +754,8 @@ pub fn InsertNodeAt<C: StructuralEditingContext>(
     }
 }
 
-pub fn BreakOutOfEmptyListItem<C: StructuralEditingContext>(
-    ctx: &C,
+pub fn BreakOutOfEmptyListItem(
+    ctx: &StructuralCommand,
     position: &Position<u64>,
 ) -> EditResult<Option<Position<u64>>> {
     // composite_edit_command.cc:1994-2120. Only an empty list paragraph may
@@ -816,8 +818,8 @@ pub fn BreakOutOfEmptyListItem<C: StructuralEditingContext>(
 }
 
 // Source composite_edit_command.cc:1580-1604,1840-1875.
-pub(super) fn MoveParagraph<C: StructuralEditingContext>(
-    ctx: &C,
+pub(super) fn MoveParagraph(
+    ctx: &StructuralCommand,
     start: &Position<u64>,
     end: &Position<u64>,
     destination: &Position<u64>,
@@ -825,8 +827,8 @@ pub(super) fn MoveParagraph<C: StructuralEditingContext>(
 ) -> EditResult {
     MoveParagraphWithResult(ctx, start, end, destination, source_block).map(|_| ())
 }
-pub(super) fn MoveParagraphWithResult<C: StructuralEditingContext>(
-    ctx: &C,
+pub(super) fn MoveParagraphWithResult(
+    ctx: &StructuralCommand,
     start: &Position<u64>,
     end: &Position<u64>,
     destination: &Position<u64>,
@@ -1059,7 +1061,7 @@ pub fn RebalanceWhitespaceOnTextSubstring<H: WhitespaceRebalanceContext>(
 use super::{
     apply_style_command::{ApplyStyleQuery, ApplyStyleResult, StyleExtraction},
     delete_selection_command::DeleteSelectionCommand,
-    insert_list_command::{ListEditingContext, Ordered},
+    insert_list_command::Ordered,
     paragraph_cloning::{self, AtEdge},
     replace_selection_command::{
         ReplaceSelectionCommand, ReplaceSelectionOptions, ReplacementFragment,
@@ -1085,21 +1087,21 @@ pub trait ParagraphMoveHost {
     fn PositionForIndex(&self, index: usize) -> Position<u64>;
     fn DocumentElement(&self) -> Option<u64>;
 }
-fn Track<C: ListEditingContext>(c: &C, p: Position<u64>) -> EditResult<Option<C::Tracked>> {
+fn Track(c: &StructuralCommand, p: Position<u64>) -> EditResult<Option<DOMRangeHandle>> {
     if p.IsNull() {
         Ok(None)
     } else {
         c.Track(&p).map(Some)
     }
 }
-fn VisibleTracked<C: ListEditingContext>(c: &C, tracked: &Option<C::Tracked>) -> Position<u64> {
+fn VisibleTracked(c: &StructuralCommand, tracked: &Option<DOMRangeHandle>) -> Position<u64> {
     tracked.as_ref().map_or_else(Position::default, |p| {
         c.QueryPosition(&c.Tracked(p), Q::Visible)
     })
 }
 /// :1840-1990, kPreserveSelection and caller-selected style policy.
-pub fn MoveParagraphs<C: ListEditingContext, H: ParagraphMoveHost>(
-    c: &C,
+pub fn MoveParagraphs<H: ParagraphMoveHost>(
+    c: &StructuralCommand,
     host: &H,
     start: &Position<u64>,
     end: &Position<u64>,

@@ -1,6 +1,9 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Chromium: typing_command.cc:153-174,199-246,329-350,402-537,662-834,
 // 1266-1279; typing_command.h:50-60,152-154.
+use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
     composite_edit_command::CompositeEditCommand, edit_command::PasswordEchoBehavior,
     undo_step::UndoStep,
@@ -525,14 +528,12 @@ fn CanAppendNewLineFeedToSelection<S: TypingSelection>(
 
 // Source typing_command.cc:179-193,246-320,617-650,853-1264.
 use super::{
-    break_blockquote_command::BreakBlockquoteContext,
     editing_commands_utilities::DeletionInputTypeFromTextGranularity,
     editor_command_input_type::SelectionModifyDirection as D,
     editor_command_target_ranges::{
         BackwardDeletionContext, NarrowSelectionToBackwardDeletionUnit,
     },
     paragraph_editing_context::EditResult,
-    replace_selection_command::ReplacementFacts,
 };
 use crate::core::editing::visible_position::DownstreamVisiblePositionContext;
 use crate::core::editing::{
@@ -1352,17 +1353,10 @@ where
 }
 
 // Source typing_command.cc:855-898.
-// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
-// CompositeEditCommand subclasses are generic over these facets with
-// associated Node / Style types; fold them into StructuralCommand's inherent
-// methods in one compiler-checked pass.
-pub trait TypingDeletionStructuralContext: BreakBlockquoteContext + ReplacementFacts {
-    /// Source sets the shared FrameSelection before removing root contents.
-    fn SetFrameSelectionBeforeRootRemoval(&self, position: &Position<u64>);
-}
+// TypingCommand's root-removal selection leaf is an inherent method of StructuralCommand (ime/local_input_method_controller/typing/structural.rs).
 
-pub fn MakeEditableRootEmpty<C: TypingDeletionStructuralContext>(
-    ctx: &C,
+pub fn MakeEditableRootEmpty(
+    ctx: &StructuralCommand,
     ending: &Position<u64>,
 ) -> EditResult<bool> {
     let Some(root) = ending.AnchorNode().and_then(|node| ctx.RootEditable(*node)) else {

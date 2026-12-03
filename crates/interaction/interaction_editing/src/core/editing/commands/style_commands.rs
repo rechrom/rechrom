@@ -2,10 +2,14 @@
 //! Source style_commands.{h,cc} and Editor::ComputeAndSetTypingStyle.
 //! Commands retain compiled declarations, and use the same ApplyStyleCommand
 //! and Editor typing-style owner as insertion and deletion.
+use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+use crate::core::editing::editing_owners::NativeEditingStyle;
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::editor_command_table::{EditingTriState as T, StateFunction as S, ValueFunction as L};
 use super::{
     apply_style_command::{
-        ApplyStyleContext, ApplyStyleQuery as Q, ApplyStyleRange, ApplyStyleResult as R,
+        ApplyStyleQuery as Q, ApplyStyleRange, ApplyStyleResult as R,
         StyleExtraction,
     },
     editor_command_table::ExecuteFunction as F,
@@ -306,32 +310,7 @@ pub enum StylePropertyValue {
     Text(String),
     LegacyFontSize(String),
 }
-// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
-// CompositeEditCommand subclasses are generic over these facets with
-// associated Node / Style types; fold them into StructuralCommand's inherent
-// methods in one compiler-checked pass.
-pub trait StyleCommandContext: ApplyStyleContext {
-    fn CreateCommandStyle(
-        &self,
-        properties: Vec<(P, StylePropertyValue)>,
-    ) -> EditResult<Option<Self::Style>>;
-    fn CommandStyleAtStart(&self, node: u64) -> EditResult<Self::Style>;
-    fn CommandStylePresent(
-        &self,
-        node: u64,
-        desired: &Self::Style,
-        include_typing: bool,
-    ) -> EditResult<bool>;
-    fn ToggleCommandList(
-        &self,
-        selected: Self::Style,
-        property: P,
-        value: V,
-    ) -> EditResult<(Self::Style, bool)>;
-    fn CommandTypingStyle(&self) -> Option<Self::Style>;
-    fn ShouldToggleStyleBasedOnStartOfSelection(&self) -> bool;
-    fn SetShouldStyleWithCss(&self, value: bool);
-}
+// The style commands' declaration leaves are inherent methods of StructuralCommand (ime/local_input_method_controller/typing/structural/style_commands.rs).
 #[derive(Clone, Copy)]
 pub struct StyleCommandOutcome {
     pub accepted: bool,
@@ -368,23 +347,23 @@ pub fn StyleWithCssValue(command: F, value: &str) -> Option<bool> {
         _ => None,
     }
 }
-fn Style<C: StyleCommandContext>(c: &C, query: Q<C::Style>) -> EditResult<C::Style> {
+fn Style(c: &StructuralCommand, query: Q<NativeEditingStyle>) -> EditResult<NativeEditingStyle> {
     match c.ApplyStyleQuery(query)? {
         R::Style(style) => Ok(style),
         _ => Err(EditingAborted),
     }
 }
-fn Count<C: StyleCommandContext>(c: &C, style: &C::Style) -> EditResult<usize> {
+fn Count(c: &StructuralCommand, style: &NativeEditingStyle) -> EditResult<usize> {
     match c.ApplyStyleQuery(Q::Count(style.clone()))? {
         R::Count(n) => Ok(n),
         _ => Err(EditingAborted),
     }
 }
-fn SelectionHasStyle<C: StyleCommandContext>(
-    c: &C,
+fn SelectionHasStyle(
+    c: &StructuralCommand,
     start: &Position<u64>,
     end: &Position<u64>,
-    desired: &C::Style,
+    desired: &NativeEditingStyle,
 ) -> EditResult<bool> {
     if start == end || c.ShouldToggleStyleBasedOnStartOfSelection() {
         let style_start = StyleStart(c, start, end);
@@ -415,8 +394,8 @@ fn SelectionHasStyle<C: StyleCommandContext>(
     }
     Ok(state.unwrap_or(false))
 }
-fn StyleStart<C: StyleCommandContext>(
-    c: &C,
+fn StyleStart(
+    c: &StructuralCommand,
     start: &Position<u64>,
     end: &Position<u64>,
 ) -> Position<u64> {
@@ -431,9 +410,9 @@ fn StyleStart<C: StyleCommandContext>(
         start.clone()
     }
 }
-fn Apply<C: StyleCommandContext>(
-    c: &C,
-    mut style: C::Style,
+fn Apply(
+    c: &StructuralCommand,
+    mut style: NativeEditingStyle,
     start: &Position<u64>,
     end: &Position<u64>,
 ) -> EditResult<bool> {
@@ -466,8 +445,8 @@ fn Apply<C: StyleCommandContext>(
     }
     Ok(true)
 }
-pub fn Execute<C: StyleCommandContext>(
-    c: &C,
+pub fn Execute(
+    c: &StructuralCommand,
     command: F,
     value: &str,
     start: &Position<u64>,

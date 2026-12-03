@@ -9,7 +9,7 @@ use crate::core::editing::commands::{
 };
 mod deletion;
 mod structural;
-pub(crate) use structural::FrameEditingLifecycle;
+pub(crate) use structural::{FrameEditingLifecycle, StructuralCommand};
 pub(super) use deletion::{Delete, DeleteRange};
 pub(crate) use crate::core::editing::editing_owners::{
     ImeTypingSelection, NativeEditingStyle, NativeEditorState,

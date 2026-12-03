@@ -1,10 +1,13 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! replace_selection_command.cc:665-910,1168-1220. Structural decisions stay in
 //! the editing command; opaque declarations are mutated by the Style owner.
+use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
     paragraph_editing_context::{EditResult, EditingAborted},
-    replacement_markup::{ReplacementInsertedNodes, ReplacementMarkupContext},
-    structural_editing_context::{StructuralEditingContext, StructuralPositionQuery},
+    replace_selection_command::InsertedNodes,
+    structural_editing_context::StructuralPositionQuery,
 };
 use crate::core::editing::{
     position::Position,
@@ -17,44 +20,7 @@ pub struct ReplacementWhiteSpaceFacts {
     pub has_author_white_space: bool,
     pub collapse_breaks_and_wrap: Option<(bool, bool)>,
 }
-// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
-// CompositeEditCommand subclasses are generic over these facets with
-// associated Node / Style types; fold them into StructuralCommand's inherent
-// methods in one compiler-checked pass.
-pub trait ReplacementStyleContext: ReplacementMarkupContext {
-    type Declaration: Clone;
-    fn IsStyledElement(&self, node: u64) -> bool;
-    fn IsStyleSpan(&self, node: u64) -> bool;
-    fn IsEmptyFontTag(&self, node: u64) -> bool;
-    fn AreIdenticalElements(&self, a: u64, b: u64) -> bool;
-    fn InlineStyle(&self, node: u64) -> EditResult<Option<Self::Declaration>>;
-    fn PropertyCount(&self, declaration: &Self::Declaration) -> EditResult<usize>;
-    fn ImplicitStyleConflicts(
-        &self,
-        node: u64,
-        declaration: &Self::Declaration,
-    ) -> EditResult<(bool, Vec<QualifiedName>)>;
-    fn RemoveStyleFromContext(
-        &self,
-        node: u64,
-        context: Option<u64>,
-        declaration: &Self::Declaration,
-        rules: bool,
-    ) -> EditResult<Self::Declaration>;
-    fn SetInlineStyle(&self, node: u64, declaration: &Self::Declaration) -> EditResult;
-    fn RemoveAttribute(&self, node: u64, name: &QualifiedName) -> EditResult;
-    fn ReplaceWithSpan(&self, node: u64) -> EditResult<u64>;
-    fn WhiteSpaceFacts(
-        &self,
-        node: u64,
-        include_author_rules: bool,
-    ) -> EditResult<ReplacementWhiteSpaceFacts>;
-    fn WhiteSpaceNormal(&self) -> EditResult<Self::Declaration>;
-    fn InsertionStyleMatchesAttribute(&self, node: u64, span: u64) -> EditResult<bool>;
-    fn MoveParagraphsPreserveInlineStructure(&self) -> bool;
-    fn DocumentElement(&self) -> Option<u64>;
-    fn FragmentInsertBefore(&self, node: u64, reference: u64) -> EditResult;
-}
+// The replacement style leaves (inline style is cssom::CSSInlineStyle) are inherent methods of StructuralCommand (ime/local_input_method_controller/typing/structural/replacement_style.rs).
 fn Attr(name: &str) -> QualifiedName {
     QualifiedName::new(
         Default::default(),
@@ -62,7 +28,7 @@ fn Attr(name: &str) -> QualifiedName {
         Default::default(),
     )
 }
-fn EnclosingQuote<C: StructuralEditingContext>(c: &C, node: u64) -> Option<u64> {
+fn EnclosingQuote(c: &StructuralCommand, node: u64) -> Option<u64> {
     let mut n = Some(node);
     while let Some(current) = n {
         if c.Tag(current, "blockquote") && c.AttributeEquals(current, "type", "cite") {
@@ -72,14 +38,14 @@ fn EnclosingQuote<C: StructuralEditingContext>(c: &C, node: u64) -> Option<u64> 
     }
     None
 }
-fn RemovePreservingChildren<C: ReplacementStyleContext>(c: &C, node: u64) -> EditResult {
+fn RemovePreservingChildren(c: &StructuralCommand, node: u64) -> EditResult {
     while let Some(child) = c.ChildAt(&node, 0) {
         c.Remove(child)?;
         c.InsertBefore(child, node)?;
     }
     c.Remove(node)
 }
-fn RemoveFragmentPreservingChildren<C: ReplacementStyleContext>(c: &C, node: u64) -> EditResult {
+fn RemoveFragmentPreservingChildren(c: &StructuralCommand, node: u64) -> EditResult {
     while let Some(child) = c.ChildAt(&node, 0) {
         c.GetDocument().RemoveFragmentNode(child)?;
         c.FragmentInsertBefore(child, node)?;
@@ -88,8 +54,8 @@ fn RemoveFragmentPreservingChildren<C: ReplacementStyleContext>(c: &C, node: u64
 }
 /// Source :677-753. Only the original source nodes move through elementary
 /// commands; the compiled white-space declaration remains a Style-owned value.
-pub fn PreserveWhiteSpaceForNode<C: ReplacementStyleContext>(
-    c: &C,
+pub fn PreserveWhiteSpaceForNode(
+    c: &StructuralCommand,
     node: u64,
     moving: bool,
 ) -> EditResult<Option<u64>> {
@@ -132,12 +98,9 @@ pub fn PreserveWhiteSpaceForNode<C: ReplacementStyleContext>(
 }
 /// Source :758-910. Retains the original inserted interval owner while native
 /// callbacks can synchronously remove/replace nodes during attribute mutation.
-pub fn RemoveRedundantStylesAndKeepStyleSpanInline<
-    C: ReplacementStyleContext,
-    N: ReplacementInsertedNodes,
->(
-    c: &C,
-    inserted: &mut N,
+pub fn RemoveRedundantStylesAndKeepStyleSpanInline(
+    c: &StructuralCommand,
+    inserted: &mut InsertedNodes,
     moving: bool,
 ) -> EditResult {
     let past = inserted.PastLastLeaf(c);
@@ -254,8 +217,8 @@ pub fn RemoveRedundantStylesAndKeepStyleSpanInline<
 }
 /// Source :1168-1220. The source's final CSS text equality is read inside Style;
 /// it never reparses CSS or reconstructs the incoming fragment in Interaction.
-pub fn HandleStyleSpansBeforeInsertion<C: ReplacementStyleContext>(
-    c: &C,
+pub fn HandleStyleSpansBeforeInsertion(
+    c: &StructuralCommand,
     insertion: &Position<u64>,
     fragment: u64,
     moving: bool,
