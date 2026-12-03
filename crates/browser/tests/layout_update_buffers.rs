@@ -1,3 +1,5 @@
+// These fixtures attach synthetic node ids with no DOM; each Layout door
+// call borrows an empty Document for its call-scoped lease.
 mod support;
 use support::test_thread;
 
@@ -10,7 +12,7 @@ use layout::{
 };
 
 fn project(engine: &mut LayoutEngine, ids: &[u64]) {
-    engine.Apply(LayoutMutation::TreeUpdate(&mut |update: &mut LayoutTreeUpdate<'_>| {
+    engine.Apply(dom::DOM::new().GetDocument(), LayoutMutation::TreeUpdate(&mut |update: &mut LayoutTreeUpdate<'_>| {
         update.AttachLayoutTree(|tree: &mut LayoutTreeBuilder<'_>| {
             let style = ComputedStyle {
                 width: Some(200.),
@@ -33,7 +35,7 @@ fn project(engine: &mut LayoutEngine, ids: &[u64]) {
 fn new_engine(space: &ConstraintSpace) -> LayoutEngine {
     let registry = browser::CreateLayoutRegistry();
     let mut engine = LayoutEngine::new(&registry);
-    engine.Apply(LayoutMutation::Constraints(space));
+    engine.Apply(dom::DOM::new().GetDocument(), LayoutMutation::Constraints(space));
     layout::testing::ReplaceLayoutTree(&mut engine, LayoutObjectTree::new_with_factories(space, &registry.objects));
     engine
 }
@@ -52,7 +54,7 @@ fn geometry(fragment: &FragmentPaintData, out: &mut Vec<(u64, f64, f64, f64, f64
 }
 
 fn layout_geometry(engine: &mut LayoutEngine) -> Vec<(u64, f64, f64, f64, f64)> {
-    engine.Update(layout::lifecycle::Until::PrePaint);
+    engine.Update(dom::DOM::new().GetDocument(), layout::lifecycle::Until::PrePaint);
     let fragment = engine
         .GetLayoutResult()
         .expect("successful layout has fragments");
@@ -93,7 +95,7 @@ fn complete_tree_updates_survive_reorder_removal_and_failed_build() {
             assert_eq!(actual, layout_geometry(&mut engine));
         }
         let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            engine.Apply(LayoutMutation::TreeUpdate(
+            engine.Apply(dom::DOM::new().GetDocument(), LayoutMutation::TreeUpdate(
                 &mut |update: &mut LayoutTreeUpdate<'_>| {
                     update.AttachLayoutTree(|tree: &mut LayoutTreeBuilder<'_>| {
                         tree.CreateRootDefault(1, &ComputedStyle::default());
@@ -398,7 +400,7 @@ fn dirty_subtree_updates_match_fresh_and_retain_clean_sibling_identity() {
             }
         }
         fn complete(engine: &mut LayoutEngine, ids: &[u64], width: f64) {
-            engine.Apply(LayoutMutation::TreeUpdate(&mut |update| {
+            engine.Apply(dom::DOM::new().GetDocument(), LayoutMutation::TreeUpdate(&mut |update| {
                 update.AttachLayoutTree(|tree| {
                     let parent = tree.CreateRootDefault(
                         1,
@@ -423,7 +425,7 @@ fn dirty_subtree_updates_match_fresh_and_retain_clean_sibling_identity() {
         }
         fn has_layout_view(engine: &mut LayoutEngine) -> bool {
             let mut resident = false;
-            engine.Apply(LayoutMutation::TreeUpdate(&mut |update| {
+            engine.Apply(dom::DOM::new().GetDocument(), LayoutMutation::TreeUpdate(&mut |update| {
                 resident = update.HasLayoutView();
             }));
             resident
@@ -434,7 +436,7 @@ fn dirty_subtree_updates_match_fresh_and_retain_clean_sibling_identity() {
             attach: &mut dyn FnMut(&mut LayoutTreeBuilder<'_>, &mut LayoutObject),
         ) -> bool {
             let mut applied = false;
-            engine.Apply(LayoutMutation::TreeUpdate(&mut |update| {
+            engine.Apply(dom::DOM::new().GetDocument(), LayoutMutation::TreeUpdate(&mut |update| {
                 applied = update.ReattachLayoutTree(2, parent_id, |tree, parent| {
                     attach(tree, parent)
                 });

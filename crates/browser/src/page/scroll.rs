@@ -491,7 +491,7 @@ impl Page {
                             .state
                             .layout_engine
                             .borrow_mut()
-                            .Apply(layout::mutation::LayoutMutation::Scroll(
+                            .Apply(self.state.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Scroll(
                                 layout::mutation::ScrollMutation::UpdateScrollbarsHiddenIfOverlay {
                                     node_id: target,
                                     hidden,

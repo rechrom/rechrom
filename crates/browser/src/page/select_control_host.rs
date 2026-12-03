@@ -168,8 +168,8 @@ impl SelectControlHost for ResidentSelectControlHost {
         style: foundation::Persistent<layout_style::style::computed_style::ComputedStyle>,
     ) {
         self.0
-            .WithLayout(|layout| {
-                layout.Apply(layout::mutation::LayoutMutation::FormControl(
+            .WithLayoutAndDocument(|layout, document| {
+                layout.Apply(document, layout::mutation::LayoutMutation::FormControl(
                     layout::queries::form_control::FormControlMutation::SetInputModifiedStyleOutsideStyleRecalc {
                         node_id: inner,
                         style,

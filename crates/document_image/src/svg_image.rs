@@ -582,14 +582,14 @@ impl SVGDocumentAnimation {
             .map_err(|error| io::Error::other(error.to_string()))?;
         self.document.UpdateSVGResources();
         self.document
-            .EmitConstraints(&self.constraints, |mutation| {
-                self.engine.Apply(mutation);
+            .EmitConstraints(&self.constraints, |document, mutation| {
+                self.engine.Apply(document, mutation);
             });
         self.document
-            .EmitLayoutMutations(&dom::UserInteractionState::default(), |mutation| {
-                !self.engine.Apply(mutation).is_empty()
+            .EmitLayoutMutations(&dom::UserInteractionState::default(), |document, mutation| {
+                !self.engine.Apply(document, mutation).is_empty()
             });
-        self.engine.Update(layout::lifecycle::Until::PrePaint);
+        self.engine.Update(self.document.GetDocument(), layout::lifecycle::Until::PrePaint);
         let artifact = {
             let layout_output = self
                 .engine
