@@ -235,13 +235,22 @@ fn nested_single_selector_scope_and_shadow_slot_keep_source_bucketing() {
     assert!(set.MustCheckUniversalBucketForShadowHost());
     // :scope buckets by the @scope start selector.
     assert_eq!(set.IdRules(&atom("scope-start")).len(), 1);
-    assert!(set.ScopeIntervals().last().unwrap().value.is_some());
+    // cpp: core/css/rule_set.cc:910-920 AddRuleToIntervals starts a new
+    // interval whenever the scope changes, so the @scope rule has a scoped
+    // interval and the rules after the block get a null-scope one.
+    let intervals = set.ScopeIntervals();
+    assert!(intervals.iter().any(|interval| interval.value.is_some()));
+    assert!(intervals.last().unwrap().value.is_none());
     // ::slotted(...)::placeholder goes to the slotted bucket, not UA shadow.
     assert_eq!(set.SlottedPseudoElementRules().len(), 1);
     assert!(!set.HasUAShadowPseudoElementRules());
-    // A pseudo-element rule is not placed in the :focus bucket.
-    assert_eq!(set.UniversalRules().len(), 2);
-    assert!(set.FocusPseudoClassRules().is_empty());
+    // :focus::before keeps its compound in source order
+    // (cpp: core/css/parser/css_selector_parser.cc:895-897), so bucketing sees
+    // :focus first and stops at ::before (cpp: core/css/rule_set.cc:372-378):
+    // the rule goes to the :focus bucket (cpp: core/css/rule_set.cc:633-641).
+    // Only the :is(:host, .alternative) rule stays universal.
+    assert_eq!(set.UniversalRules().len(), 1);
+    assert_eq!(set.FocusPseudoClassRules().len(), 1);
 }
 
 #[test]
