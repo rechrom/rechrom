@@ -600,7 +600,7 @@ impl<'a> EventDispatcher<'a> {
         };
         if is_mouse_up {
             self.context_
-                .document
+                .local_events
                 .ClearPopoverPickerPointerdown(&self.node_);
         }
         // TODO: cc:477-487 untrusted-select-mousedown UseCounter instrumentation.

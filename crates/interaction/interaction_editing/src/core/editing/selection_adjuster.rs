@@ -330,7 +330,7 @@ pub fn AdjustSelectionRespectingGranularity<C: GranularityContext>(
         expanded_end
     };
     if dom_tree
-        && context.ComparePositions(&expanded_start, &expanded_end) == Some(Ordering::Greater)
+        && GranularityContext::ComparePositions(context, &expanded_start, &expanded_end) == Some(Ordering::Greater)
     {
         (expanded_end, expanded_start)
     } else {
