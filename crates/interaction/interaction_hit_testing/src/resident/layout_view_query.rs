@@ -13,8 +13,8 @@ use crate::core::layout::{
     native_hit_test::NativeHitTestRequiredPort,
 };
 use foundation::{gfx, PhysicalOffset, PhysicalRect};
-use ::layout::views::hit_test::LayoutView;
-use ::layout::paint::PaintFragmentCursor;
+use ::layout::queries::hit_test::LayoutView;
+use ::layout::result::PaintFragmentCursor;
 
 /// Implemented by the same live LocalFrame/LocalFrameView owner. PreparedRevision
 /// changes for layout, PrePaint, viewport or scrolling invalidation, even if

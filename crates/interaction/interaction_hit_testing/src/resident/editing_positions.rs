@@ -7,7 +7,7 @@
 //! call borrows the frame's current LayoutOutput and returns only the DOM
 //! position value, so nodes retain no Layout loan.
 use crate::core::layout::hit_test_result::{CaretPositionQuery, HitTestPositionData};
-use ::layout::input::Node;
+use ::layout::values::Node;
 use foundation::{Persistent, PhysicalOffset};
 
 // Kept: embedder service; the Page (browser) owns the frame view geometry.

@@ -5,8 +5,8 @@
 //! directory or node tree is kept.
 use std::{rc::Rc, sync::Arc};
 
-use ::layout::input::Node as NativeNode;
-use ::layout::paint::PaintFragmentCursor;
+use ::layout::values::Node as NativeNode;
+use ::layout::result::PaintFragmentCursor;
 
 use super::child_frame_query::PreparedLocalChildFrameQueries;
 use super::editing_positions::ResidentEditingPositionQueries;

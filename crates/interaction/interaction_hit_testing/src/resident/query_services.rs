@@ -4,9 +4,9 @@
 use super::*;
 use crate::core::layout::native_hit_test::{NativeHitTestRequiredPort, NativeHitTestResult};
 use foundation::layout_hit_test::LayoutHitTestKind as Kind;
-use ::layout::input::Node;
-use ::layout::scroll::OverflowControlHit;
-use ::layout::output::NativeHitTestCursor;
+use ::layout::values::Node;
+use ::layout::values::OverflowControlHit;
+use ::layout::result::NativeHitTestCursor;
 use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

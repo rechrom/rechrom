@@ -24,8 +24,8 @@ use foundation::{
     native_path::{NativePath, ShapeFillGeometry, ShapeStrokeGeometry},
     EPointerEvents, EVisibility, PhysicalOffset, PhysicalRect, WindRule,
 };
-use ::layout::output::NativeHitTestCursor;
-use ::layout::paint::PaintFragmentCursor;
+use ::layout::result::NativeHitTestCursor;
+use ::layout::result::PaintFragmentCursor;
 
 pub struct ResidentSvgSource<'a> {
     pub source: NativeHitTestCursor<'a>,

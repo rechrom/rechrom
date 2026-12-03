@@ -559,7 +559,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
     ) -> Rc<dyn interaction::embedder::editing::MarkupSanitizationHost> {
         Rc::new(crate::markup_sanitization::BrowserMarkupSanitizationHost)
     }
-    fn SelectedHtmlForClipboard(&self,selection:layout::editing::DOMSelection)->Result<Vec<u16>,interaction::embedder::editing::SerializationError>{
+    fn SelectedHtmlForClipboard(&self,selection:layout::values::DOMSelection)->Result<Vec<u16>,interaction::embedder::editing::SerializationError>{
         use interaction::embedder::editing::{ResolveUrls, CreateMarkupOptions};
         self.SerializeEditingRange(
             selection,
