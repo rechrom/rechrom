@@ -5,7 +5,6 @@ pub mod frame;
 pub mod geometry;
 pub mod host;
 pub mod layer;
-pub mod picture;
 pub mod skia;
 pub mod surface;
 pub mod types;

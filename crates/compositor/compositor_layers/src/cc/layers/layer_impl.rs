@@ -1964,8 +1964,8 @@ impl LayerImpl {
         if let Some(info) = &self.debug_info_ {
             let info = info.read().unwrap();
             state.SetString("layer_name", &info.name);
-            if info.owner_node_id.IsNonzero() {
-                state.SetInteger("owner_node", info.owner_node_id.AsInteger());
+            if info.owner_node_id.0 != 0 {
+                state.SetInteger("owner_node", info.owner_node_id.0);
             }
             if !info.compositing_reasons.is_empty() {
                 state.BeginArray("compositing_reasons");

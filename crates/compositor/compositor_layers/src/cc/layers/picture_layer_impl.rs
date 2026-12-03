@@ -45,7 +45,6 @@ use crate::cc::layers::layer_impl::context::LayerImplContext;
 use crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeId;
 use crate::cc::layers::picture_layer_impl::context::LCDTextDisallowedReason;
 use crate::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap;
-use crate::cc::layers::picture_layer_impl::context::PictureRasterSource;
 use crate::cc::base::region::Region;
 use crate::cc::tiles::picture_layer_tiling::PictureLayerTiling;
 use crate::cc::tiles::picture_layer_tiling_set::PictureLayerTilingSet;
@@ -1136,7 +1135,6 @@ impl PictureLayerImpl {
         aligns: bool,
         c: &LayerImplContext<'_>,
     ) -> LCDTextDisallowedReason {
-        use crate::cc::layers::picture_layer_impl::context::PictureDisplayItemList;
         let Some(source) = self.state_.raster_source_.as_ref() else {
             return LCDTextDisallowedReason::kNoText;
         };
@@ -1292,7 +1290,6 @@ impl PictureLayerImpl {
         next: &layerize_commit::paint::WorkletPropertyValue,
     ) {
         use compositor_animation::paint_worklet::PaintWorkletInput;
-        use crate::cc::layers::picture_layer_impl::context::PicturePaintWorkletInput;
         for (input, entry) in self.state_.paint_worklet_records_.iter_mut() {
             if input.GetPropertyKeys().contains(key)
                 && input.ValueChangeShouldCauseRepaint(prev, next)
@@ -1333,7 +1330,6 @@ impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.cc:459-462.
     // Source: cc/layers/picture_layer_impl.h:111-111.
     pub fn HasAnimatedImages(&self) -> bool {
-        use crate::cc::layers::picture_layer_impl::context::PictureDiscardableImageMap;
         self.state_
             .discardable_image_map_
             .as_ref()
@@ -1354,7 +1350,6 @@ impl PictureLayerImpl {
         drivers: &mut crate::cc::trees::image_animation_controller::image_animation::AnimatedImageDriverMap,
         tree: &dyn crate::cc::layers::picture_layer_impl::context::PictureLayerReadContext,
     ) {
-        use crate::cc::layers::picture_layer_impl::context::PictureDiscardableImageMap;
         let Some(map) = &self.state_.discardable_image_map_ else {
             return;
         };
@@ -1384,7 +1379,6 @@ impl PictureLayerImpl {
         tree: &dyn crate::cc::layers::picture_layer_impl::context::PictureLayerReadContext,
     ) -> bool {
         use crate::cc::trees::image_animation_controller::image_animation::kAnimationPaused;
-        use crate::cc::layers::picture_layer_impl::context::PictureDiscardableImageMap;
         let map = self
             .state_
             .discardable_image_map_
@@ -1420,7 +1414,6 @@ impl PictureLayerImpl {
         &self,
         rect: &Rect,
     ) -> Vec<&layerize_commit::paint::CpuDrawImage> {
-        use crate::cc::layers::picture_layer_impl::context::PictureDiscardableImageMap;
         self.state_
             .discardable_image_map_
             .as_ref()
@@ -1439,7 +1432,6 @@ impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.h:68-68.
     pub fn GetContentColorUsage(&self) -> crate::cc::layers::layer_impl::layer_tree_host_impl::ContentColorUsage {
         use crate::cc::layers::layer_impl::layer_tree_host_impl::ContentColorUsage;
-        use crate::cc::layers::picture_layer_impl::context::PictureDisplayItemList;
         let Some(source) = &self.state_.raster_source_ else {
             return ContentColorUsage::kSRGB;
         };
@@ -1552,7 +1544,6 @@ fn RasterInducingScrollOffsetsForSource(
 ) -> compositor_tile::prioritized_tile_types::ScrollOffsetMap {
     use layerize_commit::geometry::PointF;
     use layerize_commit::geometry::Transform;
-    use crate::cc::layers::picture_layer_impl::context::PictureDisplayItemList;
     let mut map = compositor_tile::prioritized_tile_types::ScrollOffsetMap::new();
     if let Some(source) = source {
         let scrolls = tree.property_trees().scroll_tree();
@@ -1644,7 +1635,6 @@ impl
         &self,
         rect: Rect,
     ) -> Vec<&layerize_commit::paint::CpuDrawImage> {
-        use crate::cc::layers::picture_layer_impl::context::PictureDiscardableImageMap;
         self.state
             .discardable_image_map_
             .as_ref()
@@ -1855,7 +1845,6 @@ impl PictureLayerImpl {
         c: &mut crate::cc::layers::picture_layer_impl::context::PictureLayerImplContext<'_>,
     ) -> bool {
         use layerize_commit::geometry::Transform;
-        use crate::cc::layers::picture_layer_impl::context::PictureDisplayItemList;
         use layerize_commit::property_tree_services::PropertyTreeTransform;
         if c.tree.settings().layers_always_allowed_lcd_text {
             return true;
@@ -2270,7 +2259,6 @@ impl PictureLayerImpl {
     ) -> bool {
         use layerize_commit::geometry::RectF;
         use layerize_commit::geometry::ToEnclosedRect;
-        use crate::cc::layers::picture_layer_impl::context::PictureDisplayItemList;
         if self.base_.is_backdrop_filter_mask() {
             return false;
         }
@@ -2371,7 +2359,6 @@ impl PictureLayerImpl {
         images: &crate::cc::trees::image_animation_controller::image_animation::PaintImageIdFlatSet,
         c: &mut crate::cc::layers::picture_layer_impl::context::PictureLayerImplContext<'_>,
     ) -> ImageInvalidationResult {
-        use crate::cc::layers::picture_layer_impl::context::PictureDiscardableImageMap;
         let Some(map) = self
             .state_
             .discardable_image_map_
@@ -2422,8 +2409,6 @@ impl PictureLayerImpl {
         scrolls: &std::collections::BTreeSet<compositor_input::input_types::ElementId>,
         c: &mut crate::cc::layers::picture_layer_impl::context::PictureLayerImplContext<'_>,
     ) {
-        use crate::cc::layers::picture_layer_impl::context::PictureDisplayItemList;
-        use crate::cc::layers::picture_layer_impl::context::PictureDisplayItemListFor;
         let Some(list) = self
             .state_
             .raster_source_
@@ -2467,8 +2452,6 @@ impl PictureLayerImpl {
         &mut self,
         c: &mut crate::cc::layers::picture_layer_impl::context::PictureLayerImplContext<'_>,
     ) {
-        use crate::cc::layers::picture_layer_impl::context::PictureDiscardableImageMap;
-        use crate::cc::layers::picture_layer_impl::context::PictureDisplayItemListFor;
         use crate::cc::layers::picture_layer_impl::context::PictureImageDecodingModeMap;
         use crate::cc::layers::picture_layer_impl::context::PicturePaintWorkletInputs;
         assert!(c.tree.IsSyncTree());
@@ -2681,7 +2664,6 @@ impl PictureLayerImpl {
         mut update: RasterSourceUpdate<'_>,
         c: &mut crate::cc::layers::picture_layer_impl::context::PictureLayerImplContext<'_>,
     ) {
-        use crate::cc::layers::picture_layer_impl::context::PictureDisplayItemList;
         assert!(matches!(update, RasterSourceUpdate::Activation { .. }) || c.tree.IsSyncTree());
         debug_assert!(
             source.size().IsEmpty() || self.base_.base().bounds(&c.BaseContext()) == source.size()
@@ -3263,11 +3245,7 @@ fn AppendResourcelessForParts(
     occlusion: &crate::cc::trees::occlusion::Occlusion<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>>,
     c: &mut crate::cc::layers::picture_layer_impl::context::PictureLayerImplContext<'_>,
 ) {
-    use crate::cc::layers::picture_layer_impl::context::PictureDiscardableImageMap;
-    use crate::cc::layers::picture_layer_impl::context::PictureRenderPass;
     use crate::cc::layers::solid_color_layer_impl::render_pass::SolidColorRenderPass;
-    use crate::cc::layers::tile_based_layer_impl::render_pass::TileBasedRenderPass;
-    use crate::cc::layers::tile_based_layer_impl::render_pass::TileBasedSharedQuadState;
     use crate::cc::debug::debug_colors::DebugColors;
     debug_assert_eq!(pass.SharedQuadState(shared).quad_layer_rect().x, 0);
     debug_assert_eq!(pass.SharedQuadState(shared).quad_layer_rect().y, 0);
@@ -3779,7 +3757,6 @@ impl
         &self,
         rect: Rect,
     ) -> Vec<&layerize_commit::paint::CpuDrawImage> {
-        use crate::cc::layers::picture_layer_impl::context::PictureDiscardableImageMap;
         self.view
             .state
             .discardable_image_map_

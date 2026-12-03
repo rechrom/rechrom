@@ -93,7 +93,7 @@ impl<E> PictureLayerImplReadTree for LayerContextTree<'_, E> {
     }
     fn GetMSAASampleCountForRaster(
         &self,
-        list:&<crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as PictureRasterSource>::DisplayItemList,
+        list:&layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>,
     ) -> i32 {
         self.read_host.GetMSAASampleCountForRaster(
             list,
@@ -324,7 +324,7 @@ impl PictureLayerImplReadTree for SourceContext<'_> {
     }
     fn GetMSAASampleCountForRaster(
         &self,
-        list:&<crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as PictureRasterSource>::DisplayItemList,
+        list:&layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>,
     ) -> i32 {
         self.read_host.GetMSAASampleCountForRaster(
             list,

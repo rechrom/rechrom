@@ -108,6 +108,27 @@ pub trait CpuDiscardableImageMapValue: Send + Sync {
     fn GetDiscardableImagesInRect(&self, rect: &Rect) -> Vec<&CpuDrawImage>;
 }
 pub struct CpuDiscardableImageMap(pub Arc<dyn CpuDiscardableImageMapValue>);
+// Source: cc/paint/discardable_image_map.h:60-110 (the reads PictureLayerImpl
+// makes on its DiscardableImageMap).
+impl CpuDiscardableImageMap {
+    pub fn empty(&self) -> bool {
+        self.0.empty()
+    }
+    pub fn animated_images_metadata(
+        &self,
+    ) -> &BTreeMap<
+        super::image_metadata::PaintImageId,
+        super::image_metadata::AnimatedImageMetadata,
+    > {
+        self.0.animated_images_metadata()
+    }
+    pub fn GetRectsForImage(&self, id: super::image_metadata::PaintImageId) -> &[Rect] {
+        self.0.GetRectsForImage(id)
+    }
+    pub fn GetDiscardableImagesInRect(&self, rect: &Rect) -> Vec<&CpuDrawImage> {
+        self.0.GetDiscardableImagesInRect(rect)
+    }
+}
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CpuBufferMetadata {
     pub num_slow_paths_up_to_min_for_MSAA: i32,

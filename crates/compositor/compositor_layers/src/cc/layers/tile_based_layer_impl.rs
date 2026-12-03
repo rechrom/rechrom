@@ -20,7 +20,6 @@ use layerize_commit::geometry::SizeF;
 use layerize_commit::geometry::Transform;
 use layerize_commit::geometry::Vector2d;
 use crate::cc::layers::layer_impl::context::LayerImplContext;
-use crate::cc::layers::layer_impl::context::LayerImplSharedQuadState;
 use crate::cc::layers::layer_impl::layer_tree_impl::Color4f;
 use crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeId;
 use crate::cc::layers::layer_impl::layer_tree_impl::ResourceId;

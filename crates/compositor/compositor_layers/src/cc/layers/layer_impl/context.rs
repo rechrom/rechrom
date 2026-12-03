@@ -105,42 +105,6 @@ pub struct LayerImplContext<'a> {
     pub tree: &'a mut dyn LayerImplTree,
     pub services: &'a mut dyn LayerImplServices,
 }
-pub trait LayerImplSharedQuadState<T> {
-    fn opacity(&self) -> f32;
-    fn MultiplyOpacity(&mut self, value: f32);
-    fn SetAll(
-        &mut self,
-        transform: &T,
-        rect: Rect,
-        visible: Rect,
-        mask: &MaskFilterInfo,
-        clip: Option<Rect>,
-        opaque: bool,
-        opacity: f32,
-        blend: SkBlendMode,
-        sorting_context_id: i32,
-        layer_id: u32,
-        fast_rounded_corner: bool,
-    );
-}
-pub trait LayerImplDrawQuad {
-    fn resource_id(&self) -> ResourceId;
-}
-pub trait LayerImplRenderPass {
-    fn AppendDebugBorderQuad(
-        &mut self,
-        shared: crate::runtime::frame::SharedQuadStateHandle,
-        rect: Rect,
-        visible: Rect,
-        color: crate::cc::layers::layer_impl::layer_tree_impl::Color4f,
-        width: f32,
-    );
-}
-/// Native NodeId's integer trace operations (no layer lookup).
-pub trait LayerImplNodeId {
-    fn IsNonzero(&self) -> bool;
-    fn AsInteger(&self) -> i32;
-}
 pub trait LayerImplTraceValue: layerize_commit::property_types::PropertyTrace {
     fn MakeDictIntoImplicitSnapshotWithCategory(
         &mut self,
