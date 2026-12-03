@@ -11,7 +11,8 @@ use paint_input_types::layout_input_types::Color;
 use crate::paint_object::FragmentPaintOffset;
 use crate::display_item_id::DisplayItemIdType;
 use crate::drawing_recorder::DrawingRecorder;
-use crate::paint_auto_dark_mode::{ElementRole, InvertColorIfNeeded};
+use crate::paint_auto_dark_mode::{ElementRole, InvertColorIfNeededForStyle};
+use paint_painter_base::visited_dependent_color::{VisitedDependentColor, ColorLonghand};
 use crate::paint_context::PaintContext;
 use crate::paint_engine::{DisplayItem, DisplayItemType, PaintPhase};
 use crate::paint_info::PaintInfo;
@@ -79,7 +80,16 @@ impl<'n, 'f, 'c, 'o> FrameSetPainter<'n, 'f, 'c, 'o> {
             .node
             .Fragment()
             .expect("paint tree node has a fragment");
-        let color = InvertColorIfNeeded(&fragment.paint.style, color, ElementRole::kBackground);
+        // PaintAutoDarkMode(style, kBackground) over the frameset's
+        // ComputedStyle (frame_set_painter.cc:121,145). The pause bit is
+        // GraphicsContext auto-dark state PrePaint leaves on the sidecar
+        // (TODO(LC2): no borrowed accessor yet).
+        let color = InvertColorIfNeededForStyle(
+            self.node.Style(),
+            fragment.paint.style.auto_dark_mode_paused(),
+            color,
+            ElementRole::kBackground,
+        );
         self.context.borrow_mut().Append(
             DisplayItem {
                 r#type: DisplayItemType::kDrawRect,
@@ -157,10 +167,18 @@ impl<'n, 'f, 'c, 'o> FrameSetPainter<'n, 'f, 'c, 'o> {
             .node
             .Fragment()
             .expect("paint tree node has a fragment");
-        if info.phase != PaintPhase::kForeground
-            || fragment.ViewFrameSet().is_none()
-            || self.node.Children().is_empty()
-        {
+        if info.phase != PaintPhase::kForeground {
+            return;
+        }
+        // frame_set_painter.cc:67: `box_fragment.GetFrameSetLayoutData()`.
+        let Some(data) = self
+            .node
+            .SourceCursor()
+            .and_then(|cursor| cursor.GetFrameSetLayoutData())
+        else {
+            return;
+        };
+        if self.node.Children().is_empty() {
             return;
         }
         // Source: frame_set_painter.cc:60-66: the caller's paint offset,
@@ -179,12 +197,18 @@ impl<'n, 'f, 'c, 'o> FrameSetPainter<'n, 'f, 'c, 'o> {
                 height: fragment.ViewSize().height,
             },
         );
-        let data = fragment.ViewFrameSet().unwrap();
-        if data.border_thickness <= 0.0 {
+        let border_thickness = f64::from(data.border_thickness);
+        if border_thickness <= 0.0 {
             return;
         }
+        // frame_set_painter.cc:71-74: the frameset's
+        // `VisitedDependentColor(GetCSSPropertyBorderLeftColor())`.
         let fill = if data.has_border_color {
-            fragment.paint.style.border_colors()[3]
+            layout_style_paint::paint_style_export::ColorValue(VisitedDependentColor(
+                self.node.Style(),
+                ColorLonghand::kBorderLeftColor,
+                None,
+            ))
         } else {
             BORDER_FILL_COLOR
         };
@@ -195,33 +219,33 @@ impl<'n, 'f, 'c, 'o> FrameSetPainter<'n, 'f, 'c, 'o> {
         let mut y = paint_offset.y;
         for (row, row_size) in data.row_sizes.iter().enumerate() {
             let mut x = paint_offset.x;
-            for (column, column_size) in data.column_sizes.iter().enumerate() {
-                x += *column_size;
-                if ShouldPaintBorderAfter(&data.column_allows_border, column) {
+            for (column, column_size) in data.col_sizes.iter().enumerate() {
+                x += column_size.ToDouble();
+                if ShouldPaintBorderAfter(&data.col_allow_border, column) {
                     let rect = self.node.PixelSnappedRect(&PaintRect {
                         x,
                         y,
-                        width: data.border_thickness,
+                        width: border_thickness,
                         height: fragment.ViewSize().height - (y - paint_offset.y),
                     });
                     self.PaintColumnBorder(info, rect, fill);
-                    x += data.border_thickness;
+                    x += border_thickness;
                 }
                 children_remaining -= 1;
                 if children_remaining == 0 {
                     return;
                 }
             }
-            y += *row_size;
-            if ShouldPaintBorderAfter(&data.row_allows_border, row) {
+            y += row_size.ToDouble();
+            if ShouldPaintBorderAfter(&data.row_allow_border, row) {
                 let rect = self.node.PixelSnappedRect(&PaintRect {
                     x: paint_offset.x,
                     y,
                     width: fragment.ViewSize().width,
-                    height: data.border_thickness,
+                    height: border_thickness,
                 });
                 self.PaintRowBorder(info, rect, fill);
-                y += data.border_thickness;
+                y += border_thickness;
             }
         }
     }
