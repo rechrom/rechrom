@@ -1,15 +1,19 @@
 //! Borrowed live facets of the LayerTreeImpl/HostImpl owners. Tree algorithms
 //! operate directly on canonical ScrollTree/TransformTree values. Mutation
 //! contexts split sibling borrows; no projected node/tree storage is created.
-//! C0 seam: these are facets of LayerTreeHostImpl's per-call borrow split
-//! (cc/trees/layer_tree_host_impl.rs source_elasticity_runtime: ReadContext and
-//! Context, generic over its B). ScrollElasticityHelperImpl takes them until
-//! that split is concrete; delete them with HostImplTypes.
-use super::{
-    geometry::PointF, input_types::ElementId, property_tree::PropertyTreeTransform,
+//! Kept: ScrollElasticityHelperImpl's LayerTreeHostImpl* (cc/input/
+//! scroll_elasticity_helper.cc:67-95). Chromium's helper calls
+//! LayerTreeHostImpl directly, not through CompositorDelegateForInput; these
+//! are the facets of that call, implemented by LayerTreeHostImpl's per-call
+//! borrow split in compositor_trees (layer_tree_host_impl/elasticity.rs:
+//! ReadContext and Context).
+use crate::input_types::ElementId;
+use compositor_tree::geometry::PointF;
+use layerize_commit::{
+    property_tree::{ScrollTree, ScrollTreeMutationContext},
+    property_tree_services::PropertyTreeTransform,
     scroll_elasticity::LayerTreeHostImpl,
 };
-use crate::cc::trees::property_tree::{ScrollTree, ScrollTreeMutationContext};
 pub trait ElasticityTreeEffects {
     fn set_needs_update_draw_properties(&mut self);
 }
@@ -28,7 +32,7 @@ pub struct ElasticityTreeMutation<'a, T: PropertyTreeTransform> {
 }
 /// Non-owning source owner identity, validated at every helper invocation.
 pub trait ElasticityOwner {
-    fn identity(&self) -> super::layer_tree_impl::LayerTreeHostId;
+    fn identity(&self) -> compositor_tree::LayerTreeHostId;
 }
 pub trait ElasticityQueries: ElasticityOwner + LayerTreeHostImpl {
     fn GetScrollTree(&self) -> &ScrollTree;
@@ -52,6 +56,6 @@ pub trait ElasticityContext: ElasticityQueries {
         &mut self,
         visit: impl FnOnce(&ScrollTree, ElasticityTreeMutation<'_, Self::Transform>) -> R,
     ) -> R;
-    fn ScrollByNodeId(&mut self, node_id: i32, delta: &super::geometry::Vector2dF);
+    fn ScrollByNodeId(&mut self, node_id: i32, delta: &compositor_tree::geometry::Vector2dF);
     fn SetNeedsOneBeginImplFrame(&mut self);
 }

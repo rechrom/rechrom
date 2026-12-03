@@ -4,10 +4,20 @@
 // Copyright 2020 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
-use super::{
+use crate::{
     actively_scrolling_type::ActivelyScrollingType,
-    browser_controls_offset_tag_modifications::BrowserControlsOffsetTagModifications,
+    begin_frame::BeginFrameArgs,
     browser_controls_state::BrowserControlsState,
+    compositor_commit_data::CompositorCommitData,
+    compositor_input_interfaces::CompositorDelegateForInput,
+    elastic_overscroll_controller::{ElasticOverscrollContext, ElasticOverscrollController},
+    input_handler_types::{InputFeature, ScrollInputType, ScrollTrackingType, ScrollingThread},
+    input_types::{ElementId, InputLayerId, InputScrollNodeId},
+    offset_tag::BrowserControlsOffsetTagModifications,
+    scroll_elasticity_helper::ScrollElasticityHelperImpl,
+    scroll_source_type::ScrollSourceType,
+    snap_geometry::RangeF,
+    ScrollGranularity,
     event_listener_properties::{EventListenerClass, EventListenerProperties},
     main_thread_scrolling_reason::{
         MainThreadHitTestReason, MainThreadHitTestReasons, MainThreadRepaintReasons,
@@ -22,35 +32,17 @@ use super::{
     snap_selection_strategy::{SnapSelectionStrategy, SnapStopAlwaysFilter},
     touch_action::TouchAction,
 };
-use crate::adapter::{
-    begin_frame::BeginFrameArgs,
-    commit_types::*,
+use compositor_tree::{commit_types::*, math_util::MathUtil, property_ids::*};
+use layerize_commit::{
     geometry::{
         cpp_max, cpp_min, Point, PointF, QuadF, Rect, RectF, Size, SizeF, Transform, Vector2dF,
     },
-    input_handler::{
-        InputFeature, InputLayerId, InputScrollNodeId, ScrollInputType, ScrollTrackingType,
-        ScrollingThread,
-    },
-    input_types::{ElementId, ScrollGranularity},
-    time::{TimeDelta, TimeTicks},
+    layer_tree_settings::LayerTreeSettings,
 };
-use crate::cc::{
-    input::scroll_elasticity_helper::ScrollElasticityHelperImpl,
-    base::math_util::MathUtil,
-    trees::{
-        compositor_commit_data::CompositorCommitData, layer_tree_settings::LayerTreeSettings,
-        property_ids::*,
-        scroll_source_type::ScrollSourceType,
-    },
-};
+use scroll_animation::{TimeDelta, TimeTicks};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
-};
-use compositor_input::snap_geometry::RangeF;
-use compositor_input::elastic_overscroll_controller::{
-    ElasticOverscrollContext, ElasticOverscrollController,
 };
 // Evaluate source call arguments before borrowing the live receiver. This is
 // a Rust borrowing adaptation; evaluation order and values remain native.
@@ -170,23 +162,21 @@ pub enum InputTraceValue {
     Granularity(ScrollGranularity),
 }
 pub type InputTraceField = (&'static str, InputTraceValue);
-/// cc::CompositorDelegateForInput (cc/input/compositor_input_interfaces.h:
-/// 125-208) has one implementation, LayerTreeHostImpl; InputHandler calls the
-/// concrete per-call borrow split of LayerTreeHostImpl directly.
-pub type InputHost<'h> =
-    crate::cc::trees::layer_tree_host_impl::HostImplInputFacade<'h>;
+// InputHandler reaches LayerTreeHostImpl through compositor_delegate_, the
+// cc::CompositorDelegateForInput (cc/input/input_handler.h:786); each method
+// takes the live delegate for its call as `host: &mut D`.
 // Source: cc/input/input_handler.h:53-88
-pub use compositor_input::input_handler_types::{
+pub use crate::input_handler_types::{
     kScrollEpsilon, GetScrollEventDispatchMode, GetScrollInputTypeSuffix,
     InputHandlerScrollEndResult, InputHandlerScrollResult, ScrollBeginThreadState,
     ScrollEventDispatchMode, ScrollStatus, ScrollThread, ScrollVector, SnapAnimationData,
     SnapFlingState, SnapReason, TouchStartOrMoveEventListenerType,
 };
-pub use compositor_input::input_types::{InputHandlerPointerResult, PointerResultType};
+pub use crate::input_types::{InputHandlerPointerResult, PointerResultType};
 // Source: cc/input/input_handler.h:96-137. cc::InputHandlerClient is virtual in
 // Chromium (blink's InputHandlerProxy implements it); its one implementation
 // here is the embedding's compositor event queue, named concretely.
-pub use crate::runtime::input_client::QueuedInputHandlerClient as InputHandlerClient;
+pub use crate::input_client::QueuedInputHandlerClient as InputHandlerClient;
 
 #[derive(Clone, Debug)]
 pub struct QueuedScrollUpdate {
@@ -194,11 +184,11 @@ pub struct QueuedScrollUpdate {
     pub event_timestamp: TimeTicks,
 }
 // Source: cc/input/input_handler.h:260-291. Viewport policy owns the result.
-pub use compositor_input::viewport::ViewportScrollResult;
+pub use crate::viewport::ViewportScrollResult;
 // Source: cc/input/input_handler.cc:1616-1637; cc/input/input_handler.h:818,849,874.
 // Read-only output borrows the canonical input state. It owns no flags, state,
 // map or host/tree reference, so selected-tree callbacks can query this source
-// body with the actual receiver without aliasing their mutable InputHost.
+// body with the actual receiver without aliasing their mutable delegate.
 pub struct InputHandlerView<'a> {
     pinch_gesture_active_: &'a bool,
     external_pinch_gesture_active_: &'a bool,
@@ -223,22 +213,22 @@ impl InputHandlerView<'_> {
     // Source: cc/input/input_handler.cc:1597-1614.
     pub fn IsCurrentlyScrollingForTree(
         &self,
-        scroll_tree: &crate::cc::trees::property_tree::ScrollTree,
+        scroll_tree: &layerize_commit::property_tree::ScrollTree,
     ) -> bool {
         self.IsCurrentlyScrollingWithCurrentNode(scroll_tree.CurrentlyScrollingNode().is_some())
     }
     fn IsCurrentlyScrollingWithCurrentNode(&self, has_current: bool) -> bool {
-        compositor_input::interaction_state::IsCurrentlyScrolling(has_current, || {
-            compositor_input::interaction_state::HasAnimatingSnapTargets(
+        crate::interaction_state::IsCurrentlyScrolling(has_current, || {
+            crate::interaction_state::HasAnimatingSnapTargets(
                 self.snap_animation_data_map_.values(),
             )
         })
     }
 
     // Source: cc/input/input_handler.cc:2124-2146.
-    pub fn ScrollSingleNode(
+    pub fn ScrollSingleNode<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         node: &InputScrollNodeId,
         delta: Vector2dF,
         point: Point,
@@ -247,9 +237,9 @@ impl InputHandlerView<'_> {
         InputHandler::ScrollSingleNodeForNode(host, node, delta, point, direct)
     }
     // Source: cc/input/input_handler.cc:2423-2457.
-    pub fn CanConsumeDelta(
+    pub fn CanConsumeDelta<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         state: &ScrollState,
         node: &InputScrollNodeId,
     ) -> bool {
@@ -261,9 +251,9 @@ impl InputHandlerView<'_> {
         )
     }
     // Source: cc/input/input_handler.cc:1976-2001.
-    pub fn ComputeScrollDelta(
+    pub fn ComputeScrollDelta<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         node: &InputScrollNodeId,
         delta: Vector2dF,
         state: Option<&ScrollState>,
@@ -279,7 +269,7 @@ impl InputHandlerView<'_> {
     // Source: cc/input/input_handler.cc:1616-1637,1681-1683.
     pub fn GetActivelyScrollingTypeForTree(
         &self,
-        scroll_tree: &crate::cc::trees::property_tree::ScrollTree,
+        scroll_tree: &layerize_commit::property_tree::ScrollTree,
         settings: &LayerTreeSettings,
     ) -> ActivelyScrollingType {
         self.GetActivelyScrollingTypeWithCurrentNode(
@@ -294,7 +284,7 @@ impl InputHandlerView<'_> {
         currently_scrolling_node: bool,
         settings: impl FnOnce() -> &'s LayerTreeSettings,
     ) -> ActivelyScrollingType {
-        compositor_input::interaction_state::GetActivelyScrollingType(
+        crate::interaction_state::GetActivelyScrollingType(
             currently_scrolling_node,
             self.last_scroll_update_state_.is_some(),
             *self.delta_consumed_for_scroll_gesture_,
@@ -305,7 +295,7 @@ impl InputHandlerView<'_> {
                 )
             },
             || {
-                compositor_input::interaction_state::HasAnimatingSnapTargets(
+                crate::interaction_state::HasAnimatingSnapTargets(
                     self.snap_animation_data_map_.values(),
                 )
             },
@@ -317,7 +307,7 @@ fn ShouldAnimateScrollForState(
     settings: &LayerTreeSettings,
     state: &ScrollState,
 ) -> bool {
-    compositor_input::input_handler_types::ShouldAnimateScroll(
+    crate::input_handler_types::ShouldAnimateScroll(
         settings.enable_smooth_scroll,
         state.delta_granularity(),
     )
@@ -328,13 +318,13 @@ struct ScrollHitTestResult<N> {
     main_thread_hit_test_reasons: MainThreadHitTestReasons,
 }
 
-struct ElasticContext<'a, 'h> {
-    host: &'a mut InputHost<'h>,
+struct ElasticContext<'a, D: CompositorDelegateForInput> {
+    host: &'a mut D,
     helper: &'a mut Box<ScrollElasticityHelperImpl>,
 }
 
-impl ElasticOverscrollContext
-    for ElasticContext<'_, '_>
+impl<D: CompositorDelegateForInput> ElasticOverscrollContext
+    for ElasticContext<'_, D>
 {
     fn constrain_overscroll_delta(&mut self, id: ElementId, delta: Vector2dF) -> Vector2dF {
         self.host.ConstrainOverscrollDelta(self.helper, id, &delta)
@@ -414,14 +404,14 @@ enum SlowScrollMetricThread {
     CC_THREAD,
 }
 
-struct ScrollEndAdapter<'a, 'h> {
+struct ScrollEndAdapter<'a, D: CompositorDelegateForInput> {
     handler: &'a mut InputHandler,
-    host: &'a mut InputHost<'h>,
+    host: &'a mut D,
     compensated: Option<ScrollVector>,
 }
 
-impl compositor_input::scroll_end::ScrollEndContext
-    for ScrollEndAdapter<'_, '_>
+impl<D: CompositorDelegateForInput> crate::scroll_end::ScrollEndContext
+    for ScrollEndAdapter<'_, D>
 {
     type Node = InputScrollNodeId;
     type ElementId = ElementId;
@@ -504,15 +494,15 @@ impl compositor_input::scroll_end::ScrollEndContext
     }
 }
 
-struct OverscrollRoutingAdapter<'a, 'h> {
+struct OverscrollRoutingAdapter<'a, D: CompositorDelegateForInput> {
     handler: &'a mut InputHandler,
-    host: &'a mut InputHost<'h>,
+    host: &'a mut D,
     node: InputScrollNodeId,
 }
 
-impl
-    compositor_input::scroll_update::OverscrollRoutingContext
-    for OverscrollRoutingAdapter<'_, '_>
+impl<D: CompositorDelegateForInput>
+    crate::scroll_update::OverscrollRoutingContext
+    for OverscrollRoutingAdapter<'_, D>
 {
     fn inner_viewport_user_scrollable_delta(&mut self, delta: Vector2dF) -> Vector2dF {
         if let Some(inner) = self.handler.InnerViewportScrollNode(self.host) {
@@ -544,15 +534,15 @@ impl
     }
 }
 
-struct ScrollBeginAdapter<'a, 'h> {
+struct ScrollBeginAdapter<'a, D: CompositorDelegateForInput> {
     handler: &'a mut InputHandler,
-    host: &'a mut InputHost<'h>,
+    host: &'a mut D,
     state: &'a mut ScrollState,
     input: ScrollInputType,
 }
 
-impl
-    compositor_input::scroll_begin::ScrollBeginContext for ScrollBeginAdapter<'_, '_>
+impl<D: CompositorDelegateForInput>
+    crate::scroll_begin::ScrollBeginContext for ScrollBeginAdapter<'_, D>
 {
     type Node = InputScrollNodeId;
     type ElementId = ElementId;
@@ -643,7 +633,7 @@ impl
 
     fn hit_test_scroll_node(
         &mut self,
-    ) -> compositor_input::scroll_begin::ScrollBeginHitTest<InputScrollNodeId> {
+    ) -> crate::scroll_begin::ScrollBeginHitTest<InputScrollNodeId> {
         let device_scale_factor = self.host.ActiveTree_device_scale_factor();
         let point = point_scale(
             PointF::new(
@@ -663,7 +653,7 @@ impl
             );
         }
         let hit = self.handler.HitTestScrollNode(self.host, point);
-        compositor_input::scroll_begin::ScrollBeginHitTest {
+        crate::scroll_begin::ScrollBeginHitTest {
             scroll_node: hit.scroll_node,
             hit_test_successful: hit.hit_test_successful,
             main_thread_hit_test_reasons: hit.main_thread_hit_test_reasons,
@@ -736,17 +726,17 @@ impl
 
 impl InputHandler {
     // Source: cc/input/input_handler.cc:101-107. Rust borrow split: release
-    // the per-call InputHost facade before LayerTreeHostImpl::BindToInputHandler
+    // the per-call delegate (the LayerTreeHostImpl borrow split) before LayerTreeHostImpl::BindToInputHandler
     // binds the same Box into its owner.
-    pub fn CreateUnbound(
-        host: &mut InputHost<'_>,
+    pub fn CreateUnbound<D: CompositorDelegateForInput>(
+        host: &mut D,
     ) -> (Box<Self>, InputHandlerWeak) {
         let input = Box::new(Self::new(host));
         let weak = input.AsWeakPtr();
         (input, weak)
     }
     // Source: cc/input/input_handler.cc:109-112; cc/input/input_handler.h:786-937
-    pub fn new(host: &mut InputHost<'_>) -> Self {
+    pub fn new<D: CompositorDelegateForInput>(host: &mut D) -> Self {
         let owner_id = host.input_handler_id();
         let scrollbar_controller = ScrollbarController::new_for_owner(owner_id);
         Self {
@@ -803,9 +793,9 @@ impl InputHandler {
         }
     }
     // Source: cc/input/input_handler.cc:124-133
-    pub fn BindToClient(
+    pub fn BindToClient<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         client: Arc<InputHandlerClient>,
     ) {
         debug_assert!(self.input_handler_client_.is_none());
@@ -819,14 +809,14 @@ impl InputHandler {
         }
     }
     // Source: cc/input/input_handler.cc:135-316
-    pub fn ScrollBegin(
+    pub fn ScrollBegin<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         state: &mut ScrollState,
         input: ScrollInputType,
     ) -> ScrollStatus {
         let _trace = host.BeginTrace("InputHandler::ScrollBegin", &[]);
-        let (status, _) = compositor_input::scroll_begin::BeginScroll(&mut ScrollBeginAdapter {
+        let (status, _) = crate::scroll_begin::BeginScroll(&mut ScrollBeginAdapter {
             handler: self,
             host,
             state,
@@ -837,9 +827,9 @@ impl InputHandler {
 
     /// Rust ownership adaptation of Blink InputHandlerProxy's elastic
     /// overscroll callback immediately after cc::InputHandler::ScrollBegin.
-    pub fn ScrollBeginWithElasticOverscroll(
+    pub fn ScrollBeginWithElasticOverscroll<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         state: &mut ScrollState,
         input: ScrollInputType,
         synthetic: bool,
@@ -866,9 +856,9 @@ impl InputHandler {
         }
         status
     }
-    pub fn RootScrollBegin(
+    pub fn RootScrollBegin<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         state: &mut ScrollState,
         input: ScrollInputType,
     ) -> ScrollStatus {
@@ -887,14 +877,14 @@ impl InputHandler {
         status
     }
     // Source: cc/input/input_handler.cc:339-516
-    pub fn ScrollUpdate(
+    pub fn ScrollUpdate<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         mut state: ScrollState,
         delayed_by: TimeDelta,
     ) -> InputHandlerScrollResult {
         debug_assert!(!state.data().current_native_scrolling_element().IsValid());
-        let mut package_trace = compositor_input::performance::ScrollUpdateTrace::new(
+        let mut package_trace = crate::performance::ScrollUpdateTrace::new(
             state.delta_x(),
             state.delta_y(),
             state.delta_granularity() as u8,
@@ -958,7 +948,7 @@ impl InputHandler {
         let initial_controls = delegate!(host, GetBrowserControlsTopOffset());
         self.ScrollLatchedScroller(host, &mut state, delayed_by);
         self.delta_consumed_for_scroll_gesture_ |= state.delta_consumed_for_scroll_sequence();
-        let consumption = compositor_input::scroll_update::ClassifyScrollConsumption(
+        let consumption = crate::scroll_update::ClassifyScrollConsumption(
             Vector2dF::new(state.delta_x() as f32, state.delta_y() as f32),
             resolved,
             state.caused_scroll_x(),
@@ -985,7 +975,7 @@ impl InputHandler {
         }
         self.SetNeedsCommit(host);
         let root = host.Viewport_ShouldScroll(&node);
-        let routing_input = compositor_input::scroll_update::OverscrollRoutingInput {
+        let routing_input = crate::scroll_update::OverscrollRoutingInput {
             residual_delta: Vector2dF::new(state.delta_x() as f32, state.delta_y() as f32),
             accumulated_root_overscroll: self.accumulated_root_overscroll_,
             caused_scroll_x: did_x,
@@ -993,7 +983,7 @@ impl InputHandler {
             is_root_scroller: root,
             scroll_chain_cut: state.is_scroll_chain_cut(),
         };
-        let routing = compositor_input::scroll_update::ResolveOverscrollRouting(
+        let routing = crate::scroll_update::ResolveOverscrollRouting(
             &mut OverscrollRoutingAdapter {
                 handler: self,
                 host,
@@ -1039,9 +1029,9 @@ impl InputHandler {
 
     /// Rust ownership adaptation of Blink InputHandlerProxy's elastic
     /// overscroll callback immediately after cc::InputHandler::ScrollUpdate.
-    pub fn ScrollUpdateWithElasticOverscroll(
+    pub fn ScrollUpdateWithElasticOverscroll<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         state: ScrollState,
         delayed_by: TimeDelta,
         event_timestamp: TimeTicks,
@@ -1064,9 +1054,9 @@ impl InputHandler {
         result
     }
     // Source: cc/input/input_handler.cc:518-556
-    fn AdjustScrollDeltaForScrollbarSnap(
+    fn AdjustScrollDeltaForScrollbarSnap<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         state: &mut ScrollState,
     ) {
         let Some(node) = self.CurrentlyScrollingNode(host) else {
@@ -1111,9 +1101,9 @@ impl InputHandler {
         state.data().delta_granularity = ScrollGranularity::kScrollByPixel;
     }
     // Source: cc/input/input_handler.cc:558-584
-    fn InsertPendingScrollendContainer(
+    fn InsertPendingScrollendContainer<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         id: ElementId,
     ) {
         let outer = self.OuterViewportScrollNode(host);
@@ -1141,9 +1131,9 @@ impl InputHandler {
         }
     }
     // Source: cc/input/input_handler.cc:586-590
-    pub fn ScrollEnd(
+    pub fn ScrollEnd<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         snap: bool,
         compensated: Option<ScrollVector>,
     ) -> InputHandlerScrollEndResult {
@@ -1152,9 +1142,9 @@ impl InputHandler {
 
     /// Rust ownership adaptation of Blink InputHandlerProxy's elastic
     /// overscroll callback immediately after cc::InputHandler::ScrollEnd.
-    pub fn ScrollEndWithElasticOverscroll(
+    pub fn ScrollEndWithElasticOverscroll<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         snap: bool,
         compensated: Option<ScrollVector>,
         event_timestamp: TimeTicks,
@@ -1176,14 +1166,14 @@ impl InputHandler {
         result
     }
     // Source: cc/input/input_handler.cc:592-694
-    fn ScrollEndForNode(
+    fn ScrollEndForNode<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         node: Option<InputScrollNodeId>,
         snap: bool,
         compensated: Option<ScrollVector>,
     ) -> InputHandlerScrollEndResult {
-        let result = compositor_input::scroll_end::FinishScroll(
+        let result = crate::scroll_end::FinishScroll(
             &mut ScrollEndAdapter {
                 handler: self,
                 host,
@@ -1197,9 +1187,9 @@ impl InputHandler {
         }
     }
     // Source: cc/input/input_handler.cc:604-619 (source's local cleanup closure).
-    fn EndOfScrollCleanup(
+    fn EndOfScrollCleanup<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         node: &InputScrollNodeId,
         compensated: Option<ScrollVector>,
     ) {
@@ -1222,9 +1212,9 @@ impl InputHandler {
         self.has_received_scroll_update_for_sequence_ = false;
     }
     // Source: cc/input/input_handler.cc:696-726
-    pub fn RecordScrollBegin(
+    pub fn RecordScrollBegin<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         input: ScrollInputType,
         state: ScrollBeginThreadState,
     ) {
@@ -1243,9 +1233,9 @@ impl InputHandler {
         delegate!(host, StartScrollSequence(tracker, thread));
     }
     // Source: cc/input/input_handler.cc:728-733
-    pub fn RecordScrollEnd(
+    pub fn RecordScrollEnd<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         input: ScrollInputType,
     ) {
         let tracker = host.TrackerType(self.GetTrackerTypeForScroll(input));
@@ -1259,9 +1249,9 @@ impl InputHandler {
         );
     }
     // Source: cc/input/input_handler.cc:735-781
-    pub fn MouseMoveAt(
+    pub fn MouseMoveAt<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         point: Point,
     ) -> InputHandlerPointerResult {
         let view = InputHandlerView {
@@ -1311,12 +1301,12 @@ impl InputHandler {
         result
     }
     // Source: cc/input/input_handler.cc:783-787
-    pub fn HitTest(
+    pub fn HitTest<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         point: PointF,
     ) -> PointerResultType {
-        let _package_trace = compositor_input::performance::BeginHitTestTrace();
+        let _package_trace = crate::performance::BeginHitTestTrace();
         let view = InputHandlerView {
             pinch_gesture_active_: &self.pinch_gesture_active_,
             external_pinch_gesture_active_: &self.external_pinch_gesture_active_,
@@ -1338,9 +1328,9 @@ impl InputHandler {
         }
     }
     // Source: cc/input/input_handler.cc:789-799
-    pub fn MouseDown(
+    pub fn MouseDown<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         point: PointF,
         shift: bool,
     ) -> InputHandlerPointerResult {
@@ -1368,9 +1358,9 @@ impl InputHandler {
         )
     }
     // Source: cc/input/input_handler.cc:801-810
-    pub fn MouseUp(
+    pub fn MouseUp<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         point: PointF,
     ) -> InputHandlerPointerResult {
         let view = InputHandlerView {
@@ -1397,14 +1387,14 @@ impl InputHandler {
         )
     }
     // Source: cc/input/input_handler.cc:812-815
-    pub fn MouseLeave(&mut self, host: &mut InputHost<'_>) {
+    pub fn MouseLeave<D: CompositorDelegateForInput>(&mut self, host: &mut D) {
         delegate!(host, DidMouseLeave());
         self.scroll_element_id_mouse_currently_over_ = ElementId::default();
     }
     // Source: cc/input/input_handler.cc:817-822
-    pub fn FindFrameElementIdAtPoint(
+    pub fn FindFrameElementIdAtPoint<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         point: PointF,
     ) -> ElementId {
         delegate!(
@@ -1416,13 +1406,13 @@ impl InputHandler {
         )
     }
     // Source: cc/input/input_handler.cc:824-826
-    pub fn RequestUpdateForSynchronousInputHandler(&self, host: &mut InputHost<'_>) {
+    pub fn RequestUpdateForSynchronousInputHandler<D: CompositorDelegateForInput>(&self, host: &mut D) {
         self.UpdateRootLayerStateForSynchronousInputHandler(host);
     }
     // Source: cc/input/input_handler.cc:828-859
-    pub fn SetSynchronousInputHandlerRootScrollOffset(
+    pub fn SetSynchronousInputHandlerRootScrollOffset<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         offset: PointF,
     ) {
         let _trace = host.BeginTrace(
@@ -1464,9 +1454,9 @@ impl InputHandler {
         self.UpdateRootLayerStateForSynchronousInputHandler(host);
     }
     // Source: cc/input/input_handler.cc:861-893
-    pub fn PinchGestureBegin(
+    pub fn PinchGestureBegin<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         anchor: Point,
         source: ScrollInputType,
     ) {
@@ -1498,9 +1488,9 @@ impl InputHandler {
         delegate!(host, DidStartPinchZoom());
     }
     // Source: cc/input/input_handler.cc:895-907
-    pub fn PinchGestureUpdate(
+    pub fn PinchGestureUpdate<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         magnify: f32,
         anchor: Point,
     ) {
@@ -1515,7 +1505,7 @@ impl InputHandler {
         self.UpdateRootLayerStateForSynchronousInputHandler(host);
     }
     // Source: cc/input/input_handler.cc:909-924
-    pub fn PinchGestureEnd(&mut self, host: &mut InputHost<'_>, anchor: Point) {
+    pub fn PinchGestureEnd<D: CompositorDelegateForInput>(&mut self, host: &mut D, anchor: Point) {
         debug_assert!(
             self.latched_scroll_type_.is_some() || self.CurrentlyScrollingNode(host).is_none()
         );
@@ -1532,11 +1522,11 @@ impl InputHandler {
         delegate!(host, DidEndPinchZoom());
     }
     // Source: cc/input/input_handler.cc:926-928
-    pub fn SetNeedsAnimateInput(&self, host: &mut InputHost<'_>) {
+    pub fn SetNeedsAnimateInput<D: CompositorDelegateForInput>(&self, host: &mut D) {
         delegate!(host, SetNeedsAnimateInput());
     }
     // Source: cc/input/input_handler.cc:930-945
-    pub fn IsCurrentlyScrollingViewport(&self, host: &mut InputHost<'_>) -> bool {
+    pub fn IsCurrentlyScrollingViewport<D: CompositorDelegateForInput>(&self, host: &mut D) -> bool {
         if let Some(n) = self.CurrentlyScrollingNode(host) {
             if host.Viewport_ShouldScroll(&n) {
                 return true;
@@ -1548,17 +1538,17 @@ impl InputHandler {
         false
     }
     // Source: cc/input/input_handler.cc:947-950
-    pub fn GetEventListenerProperties(
+    pub fn GetEventListenerProperties<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         class: EventListenerClass,
     ) -> EventListenerProperties {
         host.ActiveTree_event_listener_properties(class)
     }
     // Source: cc/input/input_handler.cc:952-962
-    pub fn HasBlockingWheelEventHandlerAt(
+    pub fn HasBlockingWheelEventHandlerAt<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         point: Point,
     ) -> bool {
         delegate!(
@@ -1571,9 +1561,9 @@ impl InputHandler {
         .is_some()
     }
     // Source: cc/input/input_handler.cc:965-1049
-    pub fn EventListenerTypeForTouchStartOrMoveAt(
+    pub fn EventListenerTypeForTouchStartOrMoveAt<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         rect: Rect,
         action: Option<&mut TouchAction>,
     ) -> TouchStartOrMoveEventListenerType {
@@ -1632,25 +1622,25 @@ impl InputHandler {
         TouchStartOrMoveEventListenerType::kHandler
     }
     // Source: cc/input/input_handler.cc:1052-1054
-    pub fn CreateLatencyInfoSwapPromiseMonitor(
+    pub fn CreateLatencyInfoSwapPromiseMonitor<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
-        latency: Option<&mut crate::runtime::input::LatencyInfo>,
-    ) -> Option<Box<dyn crate::runtime::input::LatencyInfoSwapPromiseMonitor>> {
+        host: &mut D,
+        latency: Option<&mut crate::metrics::LatencyInfo>,
+    ) -> Option<Box<dyn crate::metrics::LatencyInfoSwapPromiseMonitor>> {
         delegate!(host, CreateLatencyInfoSwapPromiseMonitor(latency))
     }
     // Source: cc/input/input_handler.cc:1057-1061
-    pub fn GetScopedEventMetricsMonitor(
+    pub fn GetScopedEventMetricsMonitor<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
-        callback: crate::runtime::input::EventMetricsDoneCallback,
-    ) -> Option<Box<dyn crate::runtime::input::EventMetricsScopedMonitor>> {
+        host: &mut D,
+        callback: crate::metrics::EventMetricsDoneCallback,
+    ) -> Option<Box<dyn crate::metrics::EventMetricsScopedMonitor>> {
         delegate!(host, GetScopedEventMetricsMonitor(callback))
     }
     // Source: cc/input/input_handler.cc:1063-1073
-    pub fn CreateScrollElasticityHelper(
+    pub fn CreateScrollElasticityHelper<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
     ) -> Option<&mut Box<ScrollElasticityHelperImpl>> {
         debug_assert!(self.scroll_elasticity_helper_.is_none());
         if setting!(host, enable_elastic_overscroll_for_subscroll)
@@ -1661,14 +1651,14 @@ impl InputHandler {
         self.scroll_elasticity_helper_.as_mut()
     }
     // Source: cc/input/input_handler.cc:1075-1079
-    pub fn DestroyScrollElasticityHelper(&mut self, host: &mut InputHost<'_>) {
+    pub fn DestroyScrollElasticityHelper<D: CompositorDelegateForInput>(&mut self, host: &mut D) {
         host.ResetStretchAmounts(self.scroll_elasticity_helper_.as_mut().unwrap());
         self.scroll_elasticity_helper_ = None;
     }
     // Source: cc/input/input_handler.cc:1081-1090
-    pub fn GetScrollOffsetForLayer(
+    pub fn GetScrollOffsetForLayer<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         id: ElementId,
         offset: &mut PointF,
     ) -> bool {
@@ -1679,9 +1669,9 @@ impl InputHandler {
         true
     }
     // Source: cc/input/input_handler.cc:1092-1104
-    pub fn ScrollLayerTo(
+    pub fn ScrollLayerTo<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         id: ElementId,
         offset: PointF,
     ) -> bool {
@@ -1728,18 +1718,18 @@ impl InputHandler {
         }
     }
     // Source: cc/input/input_handler.cc:1143-1159
-    fn PredictViewportBoundsDelta(
+    fn PredictViewportBoundsDelta<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         distance: Vector2dF,
     ) -> f64 {
         let current = host.ScrollTree_outer_viewport_container_bounds_delta().y() as f64;
         delegate!(host, PredictViewportBoundsDelta(current, distance))
     }
     // Source: cc/input/input_handler.cc:1161-1270
-    pub fn GetSnapFlingInfoAndSetAnimatingSnapTarget(
+    pub fn GetSnapFlingInfoAndSetAnimatingSnapTarget<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         current_delta: Vector2dF,
         natural: Vector2dF,
         initial: &mut PointF,
@@ -1848,9 +1838,9 @@ impl InputHandler {
         true
     }
     // Source: cc/input/input_handler.cc:1272-1291
-    pub fn ScrollEndForSnapFling(
+    pub fn ScrollEndForSnapFling<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         finished: bool,
     ) {
         let node = self.CurrentlyScrollingNode(host);
@@ -1876,7 +1866,7 @@ impl InputHandler {
         self.ScrollEnd(host, true, None);
     }
     // Source: cc/input/input_handler.cc:1293-1295
-    pub fn NotifyInputEvent(&self, host: &mut InputHost<'_>, fling: bool) {
+    pub fn NotifyInputEvent<D: CompositorDelegateForInput>(&self, host: &mut D, fling: bool) {
         delegate!(host, NotifyInputEvent(fling));
     }
     // Source: cc/input/input_handler.cc:1297-1308
@@ -1893,11 +1883,11 @@ impl InputHandler {
         self.last_latched_scroll_source_type_ = ScrollSourceType::kNone;
     }
     // Source: cc/input/input_handler.cc:1314-1381
-    pub fn ProcessCommitDeltas(
+    pub fn ProcessCommitDeltas<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         data: &mut CompositorCommitData,
-        mutator: Option<&crate::runtime::input::MutatorHost>,
+        mutator: Option<&crate::metrics::MutatorHost>,
         next_bmf: bool,
     ) {
         if host.ActiveTree_LayerListIsEmpty() {
@@ -1959,7 +1949,7 @@ impl InputHandler {
         }
     }
     // Source: cc/input/input_handler.cc:1383-1390
-    pub fn TickAnimations(&mut self, host: &mut InputHost<'_>, time: TimeTicks) {
+    pub fn TickAnimations<D: CompositorDelegateForInput>(&mut self, host: &mut D, time: TimeTicks) {
         if let Some(helper) = self.scroll_elasticity_helper_.as_mut() {
             let mut context = ElasticContext { host, helper };
             let finished = self
@@ -1983,7 +1973,7 @@ impl InputHandler {
         }
     }
     // Source: cc/input/input_handler.cc:1401-1404
-    pub fn WillDraw(&mut self, host: &mut InputHost<'_>) {
+    pub fn WillDraw<D: CompositorDelegateForInput>(&mut self, host: &mut D) {
         if let Some(helper) = self.scroll_elasticity_helper_.as_mut() {
             let mut context = ElasticContext { host, helper };
             self.elastic_overscroll_controller_
@@ -1994,9 +1984,9 @@ impl InputHandler {
         }
     }
     // Source: cc/input/input_handler.cc:1406-1411
-    pub fn WillBeginImplFrame(
+    pub fn WillBeginImplFrame<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         args: &BeginFrameArgs,
     ) {
         if let Some(client) = self.input_handler_client_.clone() {
@@ -2026,7 +2016,7 @@ impl InputHandler {
         }
     }
     // Source: cc/input/input_handler.cc:1413-1423
-    pub fn DidCommit(&mut self, host: &mut InputHost<'_>) {
+    pub fn DidCommit<D: CompositorDelegateForInput>(&mut self, host: &mut D) {
         if let Some(client) = &self.input_handler_client_ {
             if delegate!(host, IsInHighLatencyMode()) {
                 client.DeliverInputForHighLatencyMode();
@@ -2037,13 +2027,13 @@ impl InputHandler {
         }
     }
     // Source: cc/input/input_handler.cc:1425-1430
-    pub fn DidImplSideInvalidate(&mut self, host: &mut InputHost<'_>) {
+    pub fn DidImplSideInvalidate<D: CompositorDelegateForInput>(&mut self, host: &mut D) {
         if let Some(elastic) = &mut self.scroll_elasticity_helper_ {
             host.ApplyStretchAmountsToPending(elastic);
         }
     }
     // Source: cc/input/input_handler.cc:1432-1446
-    pub fn DidActivatePendingTree(&mut self, host: &mut InputHost<'_>) {
+    pub fn DidActivatePendingTree<D: CompositorDelegateForInput>(&mut self, host: &mut D) {
         if self.CurrentlyScrollingNode(host).is_none() {
             self.ClearCurrentlyScrollingNode(host);
         }
@@ -2059,7 +2049,7 @@ impl InputHandler {
         }
     }
     // Source: cc/input/input_handler.cc:1454-1461
-    pub fn OnBeginImplFrameDeadline(&self, host: &mut InputHost<'_>) {
+    pub fn OnBeginImplFrameDeadline<D: CompositorDelegateForInput>(&self, host: &mut D) {
         if !self.IsCurrentlyScrolling(host) {
             return;
         }
@@ -2068,13 +2058,13 @@ impl InputHandler {
         }
     }
     // Source: cc/input/input_handler.cc:1463-1465
-    pub fn RootLayerStateMayHaveChanged(&self, host: &mut InputHost<'_>) {
+    pub fn RootLayerStateMayHaveChanged<D: CompositorDelegateForInput>(&self, host: &mut D) {
         self.UpdateRootLayerStateForSynchronousInputHandler(host);
     }
     // Source: cc/input/input_handler.cc:1467-1470
-    pub fn DidRegisterScrollbar(
+    pub fn DidRegisterScrollbar<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         id: ElementId,
         orientation: ScrollbarOrientation,
     ) {
@@ -2095,9 +2085,9 @@ impl InputHandler {
         );
     }
     // Source: cc/input/input_handler.cc:1472-1475
-    pub fn DidUnregisterScrollbar(
+    pub fn DidUnregisterScrollbar<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         id: ElementId,
         orientation: ScrollbarOrientation,
     ) {
@@ -2119,9 +2109,9 @@ impl InputHandler {
     }
     // Source: cc/input/input_handler.cc:1467-1470.
     // Narrow registration path invokes the same canonical controller body and
-    // never requires an unrelated viewport or a full InputHost facade.
+    // never requires an unrelated viewport or the full CompositorDelegateForInput.
     pub fn DidRegisterScrollbarWithHost<
-        C: crate::adapter::scrollbar::ScrollbarRegistrationHost + ?Sized,
+        C: crate::scrollbar_controller_boundary::ScrollbarRegistrationHost + ?Sized,
     >(
         &mut self,
         host: &mut C,
@@ -2133,7 +2123,7 @@ impl InputHandler {
     }
     // Source: cc/input/input_handler.cc:1472-1475.
     pub fn DidUnregisterScrollbarWithHost<
-        C: crate::adapter::scrollbar::ScrollbarRegistrationHost + ?Sized,
+        C: crate::scrollbar_controller_boundary::ScrollbarRegistrationHost + ?Sized,
     >(
         &mut self,
         host: &mut C,
@@ -2144,9 +2134,9 @@ impl InputHandler {
             .DidUnregisterScrollbar(host, id, orientation);
     }
     // Source: cc/input/input_handler.cc:1477-1540
-    pub fn ScrollOffsetAnimationFinished(
+    pub fn ScrollOffsetAnimationFinished<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         id: ElementId,
     ) {
         let _trace = host.BeginTrace("InputHandler::ScrollOffsetAnimationFinished", &[]);
@@ -2190,9 +2180,9 @@ impl InputHandler {
         }
     }
     // Source: cc/input/input_handler.cc:1542-1586
-    pub fn ElasticOverscrollAnimationFinished(
+    pub fn ElasticOverscrollAnimationFinished<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         finished_id: ElementId,
     ) {
         if let Some(current) = self.CurrentlyScrollingNode(host) {
@@ -2243,7 +2233,7 @@ impl InputHandler {
         }
     }
     // Source: cc/input/input_handler.cc:1597-1614
-    pub fn IsCurrentlyScrolling(&self, host: &mut InputHost<'_>) -> bool {
+    pub fn IsCurrentlyScrolling<D: CompositorDelegateForInput>(&self, host: &mut D) -> bool {
         let has_current = self.CurrentlyScrollingNode(host).is_some();
         self.View().IsCurrentlyScrollingWithCurrentNode(has_current)
     }
@@ -2274,9 +2264,9 @@ impl InputHandler {
         callback(&mut self.scrollbar_controller_, view)
     }
     // Source: cc/input/input_handler.cc:1616-1637
-    pub fn GetActivelyScrollingType(
+    pub fn GetActivelyScrollingType<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
     ) -> ActivelyScrollingType {
         let currently_scrolling_node = self.CurrentlyScrollingNode(host).is_some();
         self.View()
@@ -2289,7 +2279,7 @@ impl InputHandler {
         self.is_handling_touch_sequence_
     }
     // Source: cc/input/input_handler.cc:1643-1668
-    pub fn IsCurrentScrollMainRepainted(&self, host: &mut InputHost<'_>) -> bool {
+    pub fn IsCurrentScrollMainRepainted<D: CompositorDelegateForInput>(&self, host: &mut D) -> bool {
         if let Some(node) = self.CurrentlyScrollingNode(host) {
             if !node_read!(host, node, |n| n.main_thread_repaint_reasons.empty()) {
                 return true;
@@ -2315,50 +2305,50 @@ impl InputHandler {
         false
     }
     // Source: cc/input/input_handler.cc:1677-1683
-    fn CurrentlyScrollingNode(
+    fn CurrentlyScrollingNode<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
     ) -> Option<InputScrollNodeId> {
         host.ScrollTree_CurrentlyScrollingNode()
     }
     // Source: cc/input/input_handler.cc:1685-1691
-    fn GetScrollTree(
+    fn GetScrollTree<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
-    ) -> crate::adapter::layer_tree_impl::LayerTreeId {
+        host: &mut D,
+    ) -> compositor_tree::LayerTreeId {
         host.ActiveTreeId()
     }
     // Source: cc/input/input_handler.cc:1693-1695
-    fn InnerViewportScrollNode(
+    fn InnerViewportScrollNode<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
     ) -> Option<InputScrollNodeId> {
         host.ActiveTree_InnerViewportScrollNode()
     }
     // Source: cc/input/input_handler.cc:1697-1699
-    fn OuterViewportScrollNode(
+    fn OuterViewportScrollNode<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
     ) -> Option<InputScrollNodeId> {
         host.ActiveTree_OuterViewportScrollNode()
     }
     // Source: cc/input/input_handler.cc:1701-1703
-    fn GetViewport(
+    fn GetViewport<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
-    ) -> crate::adapter::layer_tree_impl::LayerTreeId {
+        host: &mut D,
+    ) -> compositor_tree::LayerTreeId {
         host.ActiveTreeId()
     }
     // Source: cc/input/input_handler.cc:1705-1707
-    fn SetNeedsCommit(&self, host: &mut InputHost<'_>) {
+    fn SetNeedsCommit<D: CompositorDelegateForInput>(&self, host: &mut D) {
         let reason = host.ScrollBeginMainFrameReason();
         delegate!(host, SetNeedsCommit(reason));
     }
     // Source: cc/input/input_handler.cc:1709-1717
-    fn ActiveTree(
+    fn ActiveTree<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
-    ) -> crate::adapter::layer_tree_impl::LayerTreeId {
+        host: &mut D,
+    ) -> compositor_tree::LayerTreeId {
         host.ActiveTreeId()
     }
     // Source: cc/input/input_handler.cc:1719-1731
@@ -2371,7 +2361,7 @@ impl InputHandler {
         }
     }
     // Source: cc/input/input_handler.cc:1733-1747
-    pub fn PageSize(&self, host: &mut InputHost<'_>, node: &InputScrollNodeId) -> Size {
+    pub fn PageSize<D: CompositorDelegateForInput>(&self, host: &mut D, node: &InputScrollNodeId) -> Size {
         let size = node_read!(host, node, |n| n.container_bounds);
         let viewport = delegate!(host, VisualDeviceViewportSize());
         let page_scale = delegate!(host, PageScaleFactor());
@@ -2388,18 +2378,18 @@ impl InputHandler {
         )
     }
     // Source: cc/input/input_handler.cc:1749-1751
-    pub fn LineStep(&self, host: &mut InputHost<'_>) -> f32 {
+    pub fn LineStep<D: CompositorDelegateForInput>(&self, host: &mut D) -> f32 {
         Self::LineStepForHost(host)
     }
     // Source: cc/input/input_handler.cc:1749-1751.
     // Rust split-borrow entry for this same single source algorithm.
-    pub fn LineStepForHost(host: &mut InputHost<'_>) -> f32 {
+    pub fn LineStepForHost<D: CompositorDelegateForInput>(host: &mut D) -> f32 {
         kPixelsPerLineStep as f32 * host.ActiveTree_painted_device_scale_factor()
     }
     // Source: cc/input/input_handler.cc:1753-1780
-    fn LimitDeltaToScrollerSize(
+    fn LimitDeltaToScrollerSize<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         state: &ScrollState,
         node: &InputScrollNodeId,
         delta: &mut Vector2dF,
@@ -2407,8 +2397,8 @@ impl InputHandler {
         Self::LimitDeltaToScrollerSizeForNode(host, state, node, delta);
     }
     // Source: cc/input/input_handler.cc:1753-1780
-    fn LimitDeltaToScrollerSizeForNode(
-        host: &mut InputHost<'_>,
+    fn LimitDeltaToScrollerSizeForNode<D: CompositorDelegateForInput>(
+        host: &mut D,
         state: &ScrollState,
         node: &InputScrollNodeId,
         delta: &mut Vector2dF,
@@ -2439,9 +2429,9 @@ impl InputHandler {
         delta.set_y(y.copysign(sy));
     }
     // Source: cc/input/input_handler.cc:1785-1813
-    pub fn ResolveScrollGranularityToPixels(
+    pub fn ResolveScrollGranularityToPixels<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         node: &InputScrollNodeId,
         delta: Vector2dF,
         granularity: ScrollGranularity,
@@ -2450,8 +2440,8 @@ impl InputHandler {
     }
     // Source: cc/input/input_handler.cc:1785-1813.
     // Rust split-borrow entry for this same single source algorithm.
-    pub fn ResolveScrollGranularityToPixelsForNode(
-        host: &mut InputHost<'_>,
+    pub fn ResolveScrollGranularityToPixelsForNode<D: CompositorDelegateForInput>(
+        host: &mut D,
         node: &InputScrollNodeId,
         delta: Vector2dF,
         granularity: ScrollGranularity,
@@ -2479,9 +2469,9 @@ impl InputHandler {
         pixels
     }
     // Source: cc/input/input_handler.cc:1815-1885
-    fn HitTestScrollNode(
+    fn HitTestScrollNode<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         point: PointF,
     ) -> ScrollHitTestResult<InputScrollNodeId> {
         let mut result = ScrollHitTestResult {
@@ -2549,9 +2539,9 @@ impl InputHandler {
         result
     }
     // Source: cc/input/input_handler.cc:1887-1923
-    fn GetNodeToScroll(
+    fn GetNodeToScroll<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         node: InputScrollNodeId,
     ) -> Option<InputScrollNodeId> {
         if node_read!(host, node, |n| n.id) <= kSecondaryRootPropertyNodeId {
@@ -2569,9 +2559,9 @@ impl InputHandler {
         Some(node)
     }
     // Source: cc/input/input_handler.cc:1925-1939
-    fn GetNodeToScrollForLayer(
+    fn GetNodeToScrollForLayer<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         layer: &InputLayerId,
     ) -> Option<InputScrollNodeId> {
         if host.LayerIsScrollbarLayer(&layer) {
@@ -2586,9 +2576,9 @@ impl InputHandler {
         self.GetNodeToScroll(host, node)
     }
     // Source: cc/input/input_handler.cc:1941-1974
-    fn IsInitialScrollHitTestReliable(
+    fn IsInitialScrollHitTestReliable<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         layer: &InputLayerId,
         first: Option<&InputLayerId>,
         out: &mut Option<InputScrollNodeId>,
@@ -2612,9 +2602,9 @@ impl InputHandler {
         false
     }
     // Source: cc/input/input_handler.cc:1976-2001
-    pub fn ComputeScrollDelta(
+    pub fn ComputeScrollDelta<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         node: &InputScrollNodeId,
         delta: Vector2dF,
         state: Option<&ScrollState>,
@@ -2628,8 +2618,8 @@ impl InputHandler {
         )
     }
     // Source: cc/input/input_handler.cc:1976-2001
-    pub fn ComputeScrollDeltaForState(
-        host: &mut InputHost<'_>,
+    pub fn ComputeScrollDeltaForState<D: CompositorDelegateForInput>(
+        host: &mut D,
         last_scroll_update_state: Option<&ScrollState>,
         node: &InputScrollNodeId,
         delta: Vector2dF,
@@ -2653,9 +2643,9 @@ impl InputHandler {
     }
 
     // Source: cc/input/input_handler.cc:2003-2048
-    fn CalculateLocalScrollDeltaAndStartPoint(
+    fn CalculateLocalScrollDeltaAndStartPoint<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         node: &InputScrollNodeId,
         point: PointF,
         delta: Vector2dF,
@@ -2666,8 +2656,8 @@ impl InputHandler {
     }
     // Source: cc/input/input_handler.cc:2003-2048.
     // Rust split-borrow entry for this same single source algorithm.
-    fn CalculateLocalScrollDeltaAndStartPointForNode(
-        host: &mut InputHost<'_>,
+    fn CalculateLocalScrollDeltaAndStartPointForNode<D: CompositorDelegateForInput>(
+        host: &mut D,
         node: &InputScrollNodeId,
         point: PointF,
         delta: Vector2dF,
@@ -2699,9 +2689,9 @@ impl InputHandler {
         true
     }
     // Source: cc/input/input_handler.cc:2050-2096
-    fn ScrollNodeWithViewportSpaceDelta(
+    fn ScrollNodeWithViewportSpaceDelta<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         node: &InputScrollNodeId,
         point: PointF,
         delta: Vector2dF,
@@ -2710,8 +2700,8 @@ impl InputHandler {
     }
     // Source: cc/input/input_handler.cc:2050-2096.
     // Rust split-borrow entry for this same single source algorithm.
-    fn ScrollNodeWithViewportSpaceDeltaForNode(
-        host: &mut InputHost<'_>,
+    fn ScrollNodeWithViewportSpaceDeltaForNode<D: CompositorDelegateForInput>(
+        host: &mut D,
         node: &InputScrollNodeId,
         point: PointF,
         delta: Vector2dF,
@@ -2765,9 +2755,9 @@ impl InputHandler {
         actual_viewport_end - point
     }
     // Source: cc/input/input_handler.cc:2098-2120
-    fn ScrollNodeWithLocalDelta(
+    fn ScrollNodeWithLocalDelta<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         node: &InputScrollNodeId,
         delta: Vector2dF,
     ) -> Vector2dF {
@@ -2775,8 +2765,8 @@ impl InputHandler {
     }
     // Source: cc/input/input_handler.cc:2098-2120.
     // Rust split-borrow entry for this same single source algorithm.
-    fn ScrollNodeWithLocalDeltaForNode(
-        host: &mut InputHost<'_>,
+    fn ScrollNodeWithLocalDeltaForNode<D: CompositorDelegateForInput>(
+        host: &mut D,
         node: &InputScrollNodeId,
         delta: Vector2dF,
     ) -> Vector2dF {
@@ -2806,9 +2796,9 @@ impl InputHandler {
         consumed
     }
     // Source: cc/input/input_handler.cc:2124-2146
-    pub fn ScrollSingleNode(
+    pub fn ScrollSingleNode<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         node: &InputScrollNodeId,
         delta: Vector2dF,
         point: Point,
@@ -2818,8 +2808,8 @@ impl InputHandler {
     }
     // Source: cc/input/input_handler.cc:2124-2146.
     // Rust split-borrow entry for this same single source algorithm.
-    pub fn ScrollSingleNodeForNode(
-        host: &mut InputHost<'_>,
+    pub fn ScrollSingleNodeForNode<D: CompositorDelegateForInput>(
+        host: &mut D,
         node: &InputScrollNodeId,
         delta: Vector2dF,
         point: Point,
@@ -2838,9 +2828,9 @@ impl InputHandler {
         Self::ScrollNodeWithLocalDeltaForNode(host, node, adjusted)
     }
     // Source: cc/input/input_handler.cc:2148-2173
-    fn GetAnimatingNodeForCurrentScrollingNode(
+    fn GetAnimatingNodeForCurrentScrollingNode<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
     ) -> Option<InputScrollNodeId> {
         let node = self.CurrentlyScrollingNode(host)?;
         if delegate!(
@@ -2862,9 +2852,9 @@ impl InputHandler {
         None
     }
     // Source: cc/input/input_handler.cc:2175-2314
-    fn ScrollLatchedScroller(
+    fn ScrollLatchedScroller<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         state: &mut ScrollState,
         delay: TimeDelta,
     ) {
@@ -2974,9 +2964,9 @@ impl InputHandler {
         }
     }
     // Source: cc/input/input_handler.cc:2316-2319
-    fn CanPropagate(
+    fn CanPropagate<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         node: &InputScrollNodeId,
         x: f32,
         y: f32,
@@ -2987,9 +2977,9 @@ impl InputHandler {
         })
     }
     // Source: cc/input/input_handler.cc:2321-2388
-    fn FindNodeToLatch(
+    fn FindNodeToLatch<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         state: &mut ScrollState,
         starting: Option<InputScrollNodeId>,
         input: ScrollInputType,
@@ -3056,9 +3046,9 @@ impl InputHandler {
         selected
     }
     // Source: cc/input/input_handler.cc:2390-2398
-    fn UpdateRootLayerStateForSynchronousInputHandler(
+    fn UpdateRootLayerStateForSynchronousInputHandler<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
     ) {
         if let Some(client) = &self.input_handler_client_ {
             client.UpdateRootLayerStateForSynchronousInputHandler(
@@ -3072,9 +3062,9 @@ impl InputHandler {
         }
     }
     // Source: cc/input/input_handler.cc:2400-2421
-    fn DidLatchToScroller(
+    fn DidLatchToScroller<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         state: &ScrollState,
         input: ScrollInputType,
     ) {
@@ -3105,9 +3095,9 @@ impl InputHandler {
         self.UpdateLastLatchedScrollSourceType();
     }
     // Source: cc/input/input_handler.cc:2423-2457
-    pub fn CanConsumeDelta(
+    pub fn CanConsumeDelta<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         state: &ScrollState,
         node: &InputScrollNodeId,
     ) -> bool {
@@ -3115,8 +3105,8 @@ impl InputHandler {
     }
     // Source: cc/input/input_handler.cc:2423-2457.
     // Rust split-borrow entry for this same single source algorithm.
-    pub fn CanConsumeDeltaForState(
-        host: &mut InputHost<'_>,
+    pub fn CanConsumeDeltaForState<D: CompositorDelegateForInput>(
+        host: &mut D,
         last_scroll_update_state: Option<&ScrollState>,
         state: &ScrollState,
         node: &InputScrollNodeId,
@@ -3162,17 +3152,17 @@ impl InputHandler {
         false
     }
     // Source: cc/input/input_handler.cc:2459-2467
-    fn ShouldAnimateScroll(
+    fn ShouldAnimateScroll<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         state: &ScrollState,
     ) -> bool {
         ShouldAnimateScrollForState(host.GetSettings(), state)
     }
     // Source: cc/input/input_handler.cc:2469-2561
-    fn SnapAtScrollEnd(
+    fn SnapAtScrollEnd<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         reason: SnapReason,
     ) -> bool {
         let Some(node) = self.CurrentlyScrollingNode(host) else {
@@ -3272,9 +3262,9 @@ impl InputHandler {
         self.GetAnimatingSnapTargetsForElement(id) != TargetSnapAreaElementIds::default()
     }
     // Source: cc/input/input_handler.cc:2568-2573
-    fn GetVisualScrollOffset(
+    fn GetVisualScrollOffset<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         node: &InputScrollNodeId,
     ) -> PointF {
         if node_read!(host, node, |n| n.scrolls_outer_viewport) {
@@ -3286,7 +3276,7 @@ impl InputHandler {
         )
     }
     // Source: cc/input/input_handler.cc:2575-2592
-    fn ClearCurrentlyScrollingNode(&mut self, host: &mut InputHost<'_>) {
+    fn ClearCurrentlyScrollingNode<D: CompositorDelegateForInput>(&mut self, host: &mut D) {
         let _trace = host.BeginTrace("InputHandler::ClearCurrentlyScrollingNode", &[]);
         self.ClearAnimatingSnapTargetsForElement(
             self.CurrentlyScrollingNode(host)
@@ -3305,9 +3295,9 @@ impl InputHandler {
         delegate!(host, DidEndScroll());
     }
     // Source: cc/input/input_handler.cc:2594-2621
-    fn ScrollAnimationUpdateTarget(
+    fn ScrollAnimationUpdateTarget<D: CompositorDelegateForInput>(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         node: &InputScrollNodeId,
         delta: Vector2dF,
         delay: TimeDelta,
@@ -3346,9 +3336,9 @@ impl InputHandler {
         }
     }
     // Source: cc/input/input_handler.cc:2640-2656
-    fn IsScrolledBy(
+    fn IsScrolledBy<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         child: Option<&InputLayerId>,
         ancestor: &InputScrollNodeId,
     ) -> bool {
@@ -3375,9 +3365,9 @@ impl InputHandler {
         false
     }
     // Source: cc/input/input_handler.cc:2658-2668
-    fn UserScrollableDelta(
+    fn UserScrollableDelta<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         node: &InputScrollNodeId,
         delta: Vector2dF,
     ) -> Vector2dF {
@@ -3385,8 +3375,8 @@ impl InputHandler {
     }
     // Source: cc/input/input_handler.cc:2658-2668
     // Split-borrow form of the same source body; it owns no InputHandler state.
-    fn UserScrollableDeltaForNode(
-        host: &mut InputHost<'_>,
+    fn UserScrollableDeltaForNode<D: CompositorDelegateForInput>(
+        host: &mut D,
         node: &InputScrollNodeId,
         delta: Vector2dF,
     ) -> Vector2dF {
@@ -3404,13 +3394,13 @@ impl InputHandler {
         self.scrollbar_controller_.ScrollbarScrollIsActive()
     }
     // Source: cc/input/input_handler.cc:2674-2676
-    pub fn SetDeferBeginMainFrame(&self, host: &mut InputHost<'_>, defer: bool) {
+    pub fn SetDeferBeginMainFrame<D: CompositorDelegateForInput>(&self, host: &mut D, defer: bool) {
         delegate!(host, SetDeferBeginMainFrame(defer));
     }
     // Source: cc/input/input_handler.cc:2678-2686
-    pub fn UpdateBrowserControlsState(
+    pub fn UpdateBrowserControlsState<D: CompositorDelegateForInput>(
         &self,
-        host: &mut InputHost<'_>,
+        host: &mut D,
         constraints: BrowserControlsState,
         current: BrowserControlsState,
         animate: bool,
@@ -3427,14 +3417,14 @@ impl InputHandler {
         self.is_handling_touch_sequence_ = handling;
     }
     // Source: cc/input/input_handler.cc:2694-2699
-    pub fn LatchedScrollerElementId(&self, host: &mut InputHost<'_>) -> ElementId {
+    pub fn LatchedScrollerElementId<D: CompositorDelegateForInput>(&self, host: &mut D) -> ElementId {
         if let Some(node) = self.CurrentlyScrollingNode(host) {
             return node_read!(host, node, |n| n.element_id);
         }
         ElementId::default()
     }
     // Source: cc/input/input_handler.cc:2701-2728
-    pub fn CurrentScrollNeedsFrameAlignment(&self, host: &mut InputHost<'_>) -> bool {
+    pub fn CurrentScrollNeedsFrameAlignment<D: CompositorDelegateForInput>(&self, host: &mut D) -> bool {
         if let Some(node) = self.CurrentlyScrollingNode(host) {
             if delegate!(
                 host,
@@ -3570,10 +3560,10 @@ impl Drop for InputHandler {
 impl InputHandler {
     /// Source: cc/input/scrollbar_controller.cc:151-156. The source weak once
     /// callback reaches the same resident controller with a live Host context.
-    pub fn RunAutoscrollTask(
+    pub fn RunAutoscrollTask<D: CompositorDelegateForInput>(
         &mut self,
-        token: crate::adapter::scrollbar::AutoscrollTask,
-        host: &mut InputHost<'_>,
+        token: crate::scrollbar_controller_boundary::AutoscrollTask,
+        host: &mut D,
     ) {
         self.WithRegistrationAndView(|controller, view| {
             host.WithScrollbarHost(

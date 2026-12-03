@@ -449,6 +449,12 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     // cc/layers/picture_layer.cc PushPropertiesTo, cc/layers/layer_impl.h),
     // and live in `compositor_layers` below `compositor_trees`.
     ("compositor_layers", "layerize_commit", "cc/layers/layer.cc, cc/layers/picture_layer.cc"),
+    // InputHandler reads the cc ScrollTree / ScrollNode and LayerTreeSettings
+    // of that vocabulary through CompositorDelegateForInput
+    // (cc/input/compositor_input_interfaces.h:134,194, cc/input/input_handler.cc
+    // GetScrollTree), and the elasticity helper mutates the scroll and
+    // transform trees (cc/input/scroll_elasticity_helper.cc:200-253).
+    ("compositor_input", "layerize_commit", "cc/input/compositor_input_interfaces.h, cc/input/scroll_elasticity_helper.cc"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

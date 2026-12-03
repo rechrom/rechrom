@@ -1,10 +1,9 @@
 //! Native input/metrics values and call-scoped external ownership capabilities.
 //! Metrics owners retain their actual allocations; compositor input only moves
 //! their event values and borrows native services at the source call sites.
-use crate::adapter::{
-    layer_tree_host_impl::{HostScrollLatency, HostScrollLatencyComponent},
-    time::TimeTicks,
-};
+//! The cc/metrics values InputHandler and its CompositorDelegateForInput
+//! name; they moved here with InputHandler (compositor_trees keeps the
+//! LayerTreeHostImpl facets over them, such as HostScrollLatency).
 
 // Source dependency: cc/metrics/begin_main_frame_metrics.h:17-39.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -67,18 +66,6 @@ impl SmoothEffectDrivingThread {
 
 // ui::LatencyInfo is a viz frame value (viz_common::latency_info).
 pub use viz_common::latency_info::{LatencyInfo, LatencyInfoBackend};
-impl HostScrollLatency for LatencyInfo {
-    fn FindLatency(
-        &self,
-        component: HostScrollLatencyComponent,
-        timestamp: &mut TimeTicks,
-    ) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .FindLatency(component, timestamp)
-    }
-}
 /// Source: cc/metrics/events_metrics_manager.h:38-39. Returning None has native
 /// nullptr semantics; ownership of a real metrics event is moved to the caller.
 /// cc/metrics/event_metrics.h is a shared cc value (the main LayerTreeHost
@@ -87,10 +74,10 @@ pub use compositor_values::event_metrics::{EventMetrics, EventMetricsBackend};
 pub type EventMetricsDoneCallback = Box<dyn FnOnce(bool) -> Option<EventMetrics>>;
 /// Native scope objects execute their external destruction behavior on Drop.
 /// No fabricated default monitor exists and neither can expose a tree/host.
-pub trait LatencyInfoSwapPromiseMonitor:
-    crate::adapter::layer_tree_host_impl::HostLatencyInfoSwapPromiseMonitor
-{
-}
+/// cc/trees/latency_info_swap_promise_monitor.h. LayerTreeHostImpl keys each
+/// live monitor by its own HostLatencyInfoSwapPromiseMonitor identity (the
+/// facade's monitor implements both); InputHandler only holds the scope.
+pub trait LatencyInfoSwapPromiseMonitor {}
 pub trait EventMetricsScopedMonitor {
     fn SetSaveMetrics(&mut self);
 }

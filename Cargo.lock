@@ -587,6 +587,7 @@ dependencies = [
  "compositor_animation",
  "compositor_tree",
  "compositor_values",
+ "layerize_commit",
  "layout_base",
  "scroll_animation",
  "scroll_snap",
