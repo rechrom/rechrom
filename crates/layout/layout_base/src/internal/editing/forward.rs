@@ -117,28 +117,9 @@ pub struct VisibleSelectionTemplate<S> {
 pub type VisibleSelection = VisibleSelectionTemplate<EditingStrategy>;
 pub type VisibleSelectionInFlatTree = VisibleSelectionTemplate<EditingInFlatTreeStrategy>;
 
-/// DOM-owned facts needed by Layout's source position providers. The embedding
-/// refreshes them with the same node mutation as text/style metadata.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct EditingNodeFacts {
-    /// Canonical DOM UserActionElements state used by snap-target selection.
-    pub has_focus_within: bool,
-    pub is_editable: bool,
-    pub ignores_content: bool,
-    /// IsDisplayInsideTable checks native HTMLTableElement identity, not CSS
-    /// display:table (editing_utilities.cc:1260-1262).
-    pub is_html_table: bool,
-    /// DOM UTF-16 length or DOM child count, never rendered text length.
-    pub last_offset: usize,
-    /// Source TextControlElement::IsTextControl and Node::GetShadowRoot.
-    pub is_text_control: bool,
-    pub has_user_agent_shadow_root: bool,
-    /// Present only when this node's canonical containing TreeScope is UA.
-    pub user_agent_shadow_host_id: Option<u64>,
-    /// Canonical DOM TreeScope identity; attachment parents may cross a shadow
-    /// boundary while DOM Node::IsDescendantOf never crosses that boundary.
-    pub tree_scope_id: u64,
-}
+/// DOM-owned facts needed by Layout's source position providers, declared
+/// with their producer in `dom_node`.
+pub use dom_node::node_layout_facts::EditingNodeFacts;
 /// Platform editing policy supplied by the embedding, not selected by Layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EditingPositionOptions {

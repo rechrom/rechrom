@@ -1,5 +1,5 @@
 #![allow(non_snake_case)]
-use dom::{UserInteractionState, DOM};
+use dom::{DOMLayoutMutations, UserInteractionState, DOM};
 use layout::result::LayoutResultHandle;
 #[cfg(test)]
 use layout::result::FragmentPaintData;

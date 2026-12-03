@@ -18,7 +18,8 @@ use crate::box_painter_base::IsVisible;
 use crate::object_painter::GetHitTestOpaqueness;
 use crate::display_item_id::{DisplayItemId, DisplayItemIdType};
 use crate::drawing_recorder::DrawingRecorder;
-use crate::paint_auto_dark_mode::{ElementRole, InvertColorIfNeeded};
+use crate::fragment_style::InvertColorIfNeededForFragment;
+use crate::paint_auto_dark_mode::ElementRole;
 use crate::paint_chunker::DisplayItemClientInfo;
 use crate::paint_context::PaintContext;
 use paint_artifact::ScopedPaintChunkProperties;
@@ -559,7 +560,7 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                 },
             ),
         ] {
-            let color = InvertColorIfNeeded(&fragment.paint.style, color, ElementRole::kBackground);
+            let color = InvertColorIfNeededForFragment(fragment, color, ElementRole::kBackground);
             self.context.borrow_mut().Append(
                 DisplayItem {
                     r#type: DisplayItemType::kStrokePath,

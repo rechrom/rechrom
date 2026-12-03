@@ -41,7 +41,7 @@ instead of preserving obsolete wording.
 ```text
 URL / input
   -> Loader      crates/loader/* (loader, document_loader, resource, url_loader, ...), html
-  -> DOM         dom, cssom
+  -> DOM         dom_node, dom, cssom
   -> Style       style_*
   -> Layout      layout (facade) over layout_base, layout_*
   -> Paint       prepaint, paint_*
@@ -132,7 +132,17 @@ and parser feeding, and live under `crates/loader/` (see its README for the
 ownership and data-flow diagram). They never mutate Layout, Paint, tiles, Renderer or native
 windows.
 
-**DOM** (`dom`, `cssom`): input is typed DOM/CSSOM mutation; output is
+**DOM** (`dom_node`, `dom`, `cssom`): `dom_node` is the node tree below
+Layout and Style (the Document arena, `dom::Node` / `dom::Element`, DOM
+mutation, event paths, ranges, the DOM-owned SVG resource graphs and the
+node facts a LayoutObject reads), so Style and `LayoutObject::GetNode` name
+the real node; it names no Layout package. `dom` sits above Layout,
+re-exports `dom_node` unchanged (every `dom::...` path still resolves) and
+hosts `LayoutTreeBuilder` (`dom::layout_mapping`, with the
+`DOMLayoutMutations` methods that hand `LayoutMutation`s to the
+`LayoutEngine`) and the image completions that write Layout's
+ConstraintSpace image catalog. Style packages depend on `dom_node` (named
+`dom` in their source). Input is typed DOM/CSSOM mutation; output is
 retained document state plus the minimal invalidation/mutation facts consumed
 by Page, Style, Layout and script bindings. DOM supplies event-path values
 from its tree/slot owner (per-scope retargeting, closed-root

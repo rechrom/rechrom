@@ -229,6 +229,15 @@ pub(crate) fn ExportFieldsetPaintData(
     if paint.SourceKind() != NodeKind::kFieldset {
         return None;
     }
+    Some(Arc::new(ComputeFieldsetPaintInfo(box_fragment)))
+}
+
+/// FieldsetPainter::CreateFieldsetPaintInfo (core/paint/fieldset_painter.cc:
+/// 25-71) with the FieldsetPaintInfo constructor
+/// (core/paint/fieldset_paint_info.cc): the border outsets and legend cutout
+/// of a fieldset container fragment, computed at paint time from the
+/// fragment, its rendered legend child and their styles.
+pub(crate) fn ComputeFieldsetPaintInfo(box_fragment: &PhysicalBoxFragment) -> FieldsetPaintData {
     let mut data = FieldsetPaintData::default();
     let mut legend_border_box = PhysicalRect::default();
     if let Some(legend) = box_fragment.Children().first() {
@@ -313,7 +322,7 @@ pub(crate) fn ExportFieldsetPaintData(
         width: Number(cutout.size.width),
         height: Number(cutout.size.height),
     };
-    Some(Arc::new(data))
+    data
 }
 
 #[inline(never)]

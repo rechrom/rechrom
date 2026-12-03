@@ -7,10 +7,11 @@
 use std::cell::RefCell;
 
 use paint_input_types::layout_input::{
-    BorderLineStyle, Offset, PaintPathCommand, PaintPathVerb, TextDirection, WritingMode,
+    BorderLineStyle, Offset, PaintPathCommand, PaintPathVerb,
 };
 use paint_input_types::layout_input_types::Color;
 use layout_style::style::appearance::AppearanceValue;
+use layout_style::style::computed_style::ComputedStyle;
 
 use crate::paint_object::FragmentPaintOffset;
 use crate::contoured_border_geometry::UniformCornerRadii;
@@ -246,10 +247,10 @@ impl Drop for ControlCanvas<'_, '_, '_, '_> {
 }
 
 // cpp: paint/theme_painter.cc:163-167
-fn IsVertical(appearance: AppearanceValue, writing_mode: WritingMode) -> bool {
+fn IsVertical(appearance: AppearanceValue, style: &ComputedStyle) -> bool {
     appearance == AppearanceValue::kSliderVertical
         || appearance == AppearanceValue::kSliderThumbVertical
-        || writing_mode != WritingMode::kHorizontalTb
+        || !style.IsHorizontalWritingMode()
 }
 
 // cpp: paint/theme_painter.cc:169-172
@@ -579,8 +580,8 @@ impl<'n, 'f, 'c, 'o> ThemePainter<'n, 'f, 'c, 'o> {
             | AppearanceValue::kBaseSelect => {
                 paint_focus();
                 paint_frame(face, (minimum * 0.18).min(4.0));
-                let vertical = fragment.paint.WritingMode() != WritingMode::kHorizontalTb;
-                let reverse = fragment.paint.Direction() == TextDirection::kRtl;
+                let vertical = !self.node.Style().IsHorizontalWritingMode();
+                let reverse = !self.node.Style().IsLeftToRightDirection();
                 let length = (minimum * 0.18).max(3.0);
                 let width = (minimum * 0.07).max(1.0);
                 if !vertical {
@@ -637,7 +638,7 @@ impl<'n, 'f, 'c, 'o> ThemePainter<'n, 'f, 'c, 'o> {
                 true
             }
             AppearanceValue::kSliderHorizontal | AppearanceValue::kSliderVertical => {
-                let vertical = IsVertical(control.appearance, fragment.paint.WritingMode());
+                let vertical = IsVertical(control.appearance, self.node.Style());
                 let thickness = (minimum * 0.24).max(3.0);
                 let track = if vertical {
                     PaintRect {
@@ -673,7 +674,7 @@ impl<'n, 'f, 'c, 'o> ThemePainter<'n, 'f, 'c, 'o> {
             }
             AppearanceValue::kInnerSpinButton => {
                 paint_frame(face, 2.0);
-                let vertical = fragment.paint.WritingMode() != WritingMode::kHorizontalTb;
+                let vertical = !self.node.Style().IsHorizontalWritingMode();
                 if !vertical {
                     let mid = box_rect.y + box_rect.height * 0.5;
                     canvas.Line(
@@ -755,9 +756,9 @@ impl<'n, 'f, 'c, 'o> ThemePainter<'n, 'f, 'c, 'o> {
                 paint_frame(disabled_fill, radius);
                 let ratio = control.value_ratio.unwrap_or(0.0).clamp(0.0, 1.0);
                 let mut value = Inset(box_rect, one * 2.0);
-                if fragment.paint.WritingMode() == WritingMode::kHorizontalTb {
+                if self.node.Style().IsHorizontalWritingMode() {
                     value.width *= ratio;
-                    if fragment.paint.Direction() == TextDirection::kRtl {
+                    if !self.node.Style().IsLeftToRightDirection() {
                         value.x = box_rect.x + box_rect.width - one * 2.0 - value.width;
                     }
                 } else {

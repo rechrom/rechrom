@@ -88,7 +88,7 @@ Done in R1: `dom::DocumentEffects` carries a `LifecycleInvalidation`
 (the `StyleMutation` / `LayoutMutation` effect enums are gone) and the DOM
 mutation, style sheet receiver and animation sample paths merge it through
 `ApplyInvalidation`; the interaction-state arm and its interaction_services.rs
-copy call `DOM::SetUserInteractionState` (dom/src/user_interaction_state.rs),
+copy call `DOM::SetUserInteractionState` (dom/dom_node/src/user_interaction_state.rs),
 which validates, replaces the state, records `paint_style_nodes` and returns
 the invalidation. Still open in this table: the resource requests the DOM
 path routes (image loader, connected subtree), the parser, drag, caret,

@@ -123,7 +123,13 @@ impl DisplayItemClient for PaintObject<'_, '_> {
     #[inline]
     fn HasSelfVisualOverflow(self) -> bool {
         let fragment = self.Fragment().expect("PrePaint node must own a fragment");
-        fragment.ViewSelfInkOverflow().is_some() || fragment.ViewBoxSelfVisualOverflow().is_some()
+        // SelfInkOverflowRect() of the painted fragment or item, read live
+        // from the cursor; a detached fixture keeps its stored rect.
+        let has_self_ink_overflow = match self.SourceCursor() {
+            Some(cursor) => cursor.SelfInkOverflowRect().is_some(),
+            None => fragment.ViewSelfInkOverflow().is_some(),
+        };
+        has_self_ink_overflow || fragment.ViewBoxSelfVisualOverflow().is_some()
     }
 
     #[inline]

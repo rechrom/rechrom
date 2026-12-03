@@ -800,7 +800,9 @@ fn RecordPaint(
     // RecordPaint's root cursor is the documentElement Layout result. Preserve
     // its exact computed opacity as the document-global Paint Timing fact used
     // by every nested PaintLayerPainter scope.
-    paint_context.SetDocumentElementIsInvisible(fragments.paint.style.opacity() == 0.0);
+    // Read from the root's live `ComputedStyle` (its LayoutObject's
+    // `StyleRef().Opacity()`).
+    paint_context.SetDocumentElementIsInvisible(fragments.Cursor().Style().Opacity() == 0.0);
     paint_context.BindPaintTimingRoot(paint_painter_base::paint_object::PaintObject::FromCursor(
         fragments.Cursor(),
         paint_painter_base::paint_object::PaintWalkContext::default(),

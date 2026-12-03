@@ -21,6 +21,9 @@ image_resource = { path = "../../image_resource" }
 # Skia path value service for motion-path sampling (paint_skia::motion_path;
 # Blink core/style/computed_style.cc CalculatePointAndTangentOnBasicShape).
 paint_skia = { path = "../../paint/paint_skia" }
+# The real DOM node tree (Blink LayoutObject::GetNode reads the Node it
+# stands for) and the node facts declared with it.
+dom_node = { path = "../../dom/dom_node" }
 
 [lib]
 path = "src/lib.rs"

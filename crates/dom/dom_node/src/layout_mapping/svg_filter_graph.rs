@@ -1,8 +1,8 @@
 //! Document-owned SVG filter resource snapshots.  CSS keeps only the IRI;
 //! this is the DOM -> Layout projection of the referenced SVG graph.
 use crate::persistent_document::{DOMNamespace, DOMNode, DOMNodeType};
-use layout::values::Color;
-use layout::values::{SvgBlendMode, SvgColorMatrixType, SvgCompositeOperator, SvgFilterChannel, SvgFilterEdgeMode, SvgFilterGraph, SvgFilterInput, SvgFilterLength, SvgFilterPrimitive, SvgFilterPrimitiveKind, SvgFilterRegion, SvgFilterUnits, SvgLightSource, SvgLightingType, SvgMeetOrSlice, SvgMorphologyOperator, SvgPreserveAspectRatio, SvgPreserveAspectRatioAlign, SvgTransferFunction, SvgTurbulenceType};
+use paint_input_types::layout_input_types::Color;
+use paint_input_types::paint_input::{SvgBlendMode, SvgColorMatrixType, SvgCompositeOperator, SvgFilterChannel, SvgFilterEdgeMode, SvgFilterGraph, SvgFilterInput, SvgFilterLength, SvgFilterPrimitive, SvgFilterPrimitiveKind, SvgFilterRegion, SvgFilterUnits, SvgLightSource, SvgLightingType, SvgMeetOrSlice, SvgMorphologyOperator, SvgPreserveAspectRatio, SvgPreserveAspectRatioAlign, SvgTransferFunction, SvgTurbulenceType};
 use layout_style::style::computed_style::ComputedStyle;
 use std::sync::Arc;
 
@@ -1041,7 +1041,7 @@ fn build_graphs(document: &FilterDocument<'_>) -> Arc<Vec<SvgFilterGraph>> {
 // cpp: FilterEffectBuilder::BuildReferenceFilter / SVGFilterBuilder::BuildGraph.
 // Read resource attributes and canonical computed styles directly from their
 // DOM owner. The output alone is owned by the immutable paint snapshot.
-pub(super) fn build_persistent(document: &crate::Document) -> Arc<Vec<SvgFilterGraph>> {
+pub fn build_persistent(document: &crate::Document) -> Arc<Vec<SvgFilterGraph>> {
     document
         .SVGFilterGraphs()
         .cloned()

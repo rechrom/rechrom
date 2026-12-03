@@ -119,7 +119,8 @@ pub mod result {
         ReplacedContentPaintData, ResidentPaintSourceScope, ScrollbarPaintAxis,
         ScrollbarPaintData, ScrollContainerPaintData, ScrollSnapAxisPaintData,
         ScrollSnapStrictnessPaintData, SelfOutlinePaintData, StickyPositionPaintData,
-        SvgTextPaintData, SvgViewportGeometry, TablePaintColumn, TextCombineEmphasisPaintData,
+        SvgTextDecorationSource, SvgTextPaintData, SvgViewportGeometry, TablePaintColumn,
+        TextCombineEmphasisPaintData,
         TextCombinePaintData,
     };
     // Read by prepaint (paint-resource invalidation).
@@ -295,6 +296,12 @@ pub mod object {
     // paint_painter_box, paint_painter_inline, paint_painter_replaced and
     // paint_painter_svg.
     pub use layout_base::internal::layout_text_combine::layout_text_combine_members::DispatchIsLayoutTextCombine;
+    // HTMLCanvasPainter and VideoPainter take the LayoutReplaced /
+    // LayoutVideo and read ReplacedContentRect, DrawsBackgroundOntoContentLayer
+    // and the video display mode (core/paint/html_canvas_painter.cc:34-79,
+    // video_painter.cc:20-99), lent by PaintFragmentCursor::GetLayoutReplaced
+    // / GetLayoutVideo. Read by paint_painter_replaced.
+    pub use layout_base::internal::layout_replaced::{LayoutReplaced, LayoutVideo, VideoDisplayMode};
     // Text decoration painting reads LayoutTheme's platform spelling/grammar
     // marker colours (core/paint/text_decoration_info.cc:637-656); this
     // stateless colour theme is the only LayoutTheme surface Paint names.

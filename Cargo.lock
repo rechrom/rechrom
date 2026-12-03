@@ -1057,6 +1057,23 @@ dependencies = [
 name = "dom"
 version = "0.0.1"
 dependencies = [
+ "browser_tracing",
+ "canvas",
+ "cssom",
+ "dom_node",
+ "font_engine",
+ "foundation",
+ "html",
+ "image_resource",
+ "layout",
+ "layout_style",
+ "style",
+]
+
+[[package]]
+name = "dom_node"
+version = "0.0.1"
+dependencies = [
  "base64 0.22.1",
  "browser_tracing",
  "canvas",
@@ -1066,16 +1083,15 @@ dependencies = [
  "font_engine",
  "foundation",
  "getrandom 0.4.3",
- "html",
  "image_resource",
  "intersection_observer",
  "layout",
  "layout_style",
  "navigation_history",
+ "paint_input_types",
  "resize_observer",
  "sfv",
  "sha2",
- "style",
  "style_parser",
  "url",
 ]
@@ -2339,8 +2355,10 @@ dependencies = [
  "layout",
  "layout_geometry",
  "layout_style",
+ "layout_style_paint",
  "paint",
  "paint_artifact",
+ "paint_input_types",
  "paint_shape",
 ]
 
@@ -2739,6 +2757,7 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "cssom",
+ "dom_node",
  "font_engine",
  "foundation",
  "icu_bidi",
@@ -3417,6 +3436,7 @@ dependencies = [
  "foundation",
  "image_resource",
  "layout",
+ "layout_style",
  "paint_artifact",
  "paint_input_types",
  "paint_painter_base",
@@ -3478,6 +3498,7 @@ dependencies = [
  "image_resource",
  "layout",
  "layout_style",
+ "layout_style_paint",
  "paint_artifact",
  "paint_input_types",
  "paint_painter_base",
@@ -3508,6 +3529,8 @@ version = "0.0.1"
 dependencies = [
  "foundation",
  "layout",
+ "layout_style",
+ "layout_style_paint",
  "paint_artifact",
  "paint_input_types",
  "paint_painter_base",
@@ -3533,6 +3556,7 @@ dependencies = [
  "foundation",
  "image_resource",
  "layout",
+ "layout_style_paint",
  "paint_artifact",
  "paint_input_types",
  "paint_painter_base",
@@ -3545,6 +3569,7 @@ version = "0.0.1"
 dependencies = [
  "foundation",
  "layout",
+ "layout_style",
  "paint_artifact",
  "paint_input_types",
  "paint_painter_base",
@@ -4711,7 +4736,7 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "cssom",
- "dom",
+ "dom_node",
  "font_engine",
  "foundation",
  "html",
@@ -4735,7 +4760,7 @@ name = "style_invalidation"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "dom",
+ "dom_node",
  "foundation",
  "layout_style",
  "style_model",
@@ -4747,7 +4772,7 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "cssom",
- "dom",
+ "dom_node",
  "foundation",
  "layout_style",
  "style_model",
@@ -4788,7 +4813,7 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "cssom",
- "dom",
+ "dom_node",
  "font_engine",
  "foundation",
  "html",
@@ -4808,7 +4833,7 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "cssom",
- "dom",
+ "dom_node",
  "foundation",
  "layout_style",
  "style_invalidation",
