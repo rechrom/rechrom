@@ -105,6 +105,3 @@ pub mod layers {
     pub use crate::cc::input::scrollbar;
     pub use crate::cc::layers::*;
 }
-pub mod layer_types {
-    pub use crate::adapter::*;
-}

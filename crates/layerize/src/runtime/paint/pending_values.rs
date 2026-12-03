@@ -6,13 +6,11 @@
 //! member accesses) are free functions over the borrowed value.
 use super::*;
 use crate::{
-    adapter::{
-        geometry::{Rect, RectF, Vector2dF},
-        layer_tree_impl::Color4f,
-    },
+    commit::geometry::{Rect, RectF, Vector2dF},
     commit::skia_region::SkRegion,
     commit::skia_value_backend::PaintSkiaBackend,
 };
+use compositor_values::color4f::Color4f;
 fn rect(r: paint_artifact::PaintRect) -> RectF {
     RectF::new(r.x as f32, r.y as f32, r.width as f32, r.height as f32)
 }
@@ -88,7 +86,7 @@ pub trait CpuLoggingCanvasValue: CpuPaintCanvas<SkRegion> {
     fn IntoLog(self: Box<Self>) -> serde_json::Value;
 }
 pub struct CpuLoggingCanvas(pub Box<dyn CpuLoggingCanvasValue>);
-impl crate::adapter::display_item_list::DisplayCanvas for CpuLoggingCanvas {
+impl crate::commit::paint::display_item_list_types::DisplayCanvas for CpuLoggingCanvas {
     fn LocalClipBounds(&self) -> Option<Rect> {
         self.0.LocalClipBounds()
     }
@@ -276,7 +274,7 @@ pub fn CreateOrReuseScrollbarLayer(
     c: &mut crate::cc::layers::layer::LayerContext<'_>,
 ) -> crate::cc::layers::layer::LayerRef {
     use crate::{
-        adapter::{geometry::Size, input_types::ElementId},
+        commit::{geometry::Size, input_types::ElementId},
         cc::layers::scrollbar_layer_base::ScrollbarLayerBase,
     };
     let data = item

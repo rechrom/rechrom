@@ -8,10 +8,7 @@ use super::{
     },
 };
 use crate::{
-    adapter::{
-        geometry::{Rect, Size},
-        layer_tree_impl::UIResourceId,
-    },
+    commit::{geometry::{Rect, Size}, values::UIResourceId},
     cc::{input::scrollbar::Scrollbar as _, trees::commit_state::CommitState},
     commit::{ui_resource::UIBitmap, MainFamily},
     runtime::paint::{Scrollbar, ScrollbarCanvas},
@@ -61,7 +58,7 @@ struct PaintedState {
     painted_opacity: f32,
     minimum_thumb_length: i32,
     thumb_thickness: i32,
-    track_rect: crate::adapter::geometry::Rect,
+    track_rect: crate::commit::geometry::Rect,
     is_overlay: bool,
 }
 

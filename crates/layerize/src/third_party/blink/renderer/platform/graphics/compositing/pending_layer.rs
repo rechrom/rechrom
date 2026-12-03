@@ -18,11 +18,7 @@ use super::paint_artifact_compositor::{
     PaintChunkSubset, PaintPropertyChange, PropertyTreeState, TransformPaintPropertyNode,
 };
 use crate::{
-    adapter::{
-        geometry::{Rect, RectF, Size, SizeF, ToEnclosingRect, Vector2dF},
-        layer_tree_impl::Color4f,
-        property_types::BlendMode,
-    },
+    commit::{geometry::{Rect, RectF, Size, SizeF, ToEnclosingRect, Vector2dF}, property_types::BlendMode},
     cc::{
         input::hit_test_opaqueness::{
             HitTestOpaqueness, HitTestOpaquenessToString, UnionHitTestOpaqueness,
@@ -43,6 +39,7 @@ use crate::{
         geometry_mapper_clip_cache::OverlayScrollbarClipBehavior,
     },
 };
+use compositor_values::color4f::Color4f;
 use ::paint::artifact::ArtifactAccess;
 use std::{
     collections::{HashMap, HashSet},
@@ -417,7 +414,7 @@ impl PendingLayer {
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/pending_layer.h:248.
     // Source: third_party/blink/renderer/platform/graphics/compositing/pending_layer.cc:763-767.
-    pub fn GetSolidColor(&self) -> crate::adapter::layer_tree_impl::Color4f {
+    pub fn GetSolidColor(&self) -> ::compositor_values::color4f::Color4f {
         assert_ne!(self.solid_color_chunk_index_, K_NOT_FOUND);
         let access = ::paint::artifact::artifact_access();
         let background =

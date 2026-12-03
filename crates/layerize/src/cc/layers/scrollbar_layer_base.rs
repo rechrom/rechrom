@@ -6,7 +6,7 @@
 use super::layer::{Layer, LayerBorrow, LayerObject, LayerRef};
 use super::layer::LayerContext;
 use crate::{
-    adapter::input_types::ElementId,
+    commit::input_types::ElementId,
     cc::{
         base::protected_sequence_synchronizer::ProtectedSequenceReadable,
         input::scrollbar::{Scrollbar as _, ScrollbarOrientation},

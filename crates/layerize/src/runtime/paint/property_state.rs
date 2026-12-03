@@ -9,11 +9,7 @@
 
 use super::{ClipNode, EffectNode, PaintPropertyChange, PropertyTreeState, TransformNode};
 use crate::{
-    adapter::{
-        geometry::{Rect, RectF, ToEnclosingRect},
-        input_types::ElementId,
-        property_types::BlendMode,
-    },
+    commit::{geometry::{Rect, RectF, ToEnclosingRect}, input_types::ElementId, property_types::BlendMode},
     cc::trees::sticky_position_constraint::CanMergeResult,
     commit::skia_region::SkRegion,
     third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache,

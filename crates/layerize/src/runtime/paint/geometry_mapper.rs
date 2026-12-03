@@ -1,11 +1,7 @@
 //! Actual Paint node projections into the canonical GeometryMapper algorithms.
 use super::{read, ClipNode, EffectNode, PropertyTreeState, TransformNode};
 use crate::{
-    adapter::{
-        geometry::{Rect, RectF, Vector2dF},
-        paint_geometry::{FloatClipRectTransform, GeometryMapperContext, VisualRectFlags},
-        property_tree::PropertyTreeTransform,
-    },
+    commit::{geometry::{Rect, RectF, Vector2dF}, property_tree_services::PropertyTreeTransform},
     commit::{skia_region::SkRegion, transform::Transform},
     third_party::blink::renderer::platform::graphics::paint::{
         float_clip_rect::{FloatClipRect, InfiniteLooseFloatClipRect},
@@ -13,6 +9,9 @@ use crate::{
         geometry_mapper_clip_cache::{OverlayScrollbarClipBehavior, WithClipCache},
     },
 };
+use paint_artifact::geometry_mapper_source::traits::FloatClipRectTransform;
+use paint_artifact::geometry_mapper_source::traits::GeometryMapperContext;
+use paint_artifact::geometry_mapper_source::traits::VisualRectFlags;
 use paint_artifact::paint_property_tree;
 use std::sync::Arc;
 pub struct CpuGeometryMapper {

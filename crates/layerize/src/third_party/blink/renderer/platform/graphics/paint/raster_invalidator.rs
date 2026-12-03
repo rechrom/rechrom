@@ -11,10 +11,7 @@ use super::{
     raster_invalidation_tracking::RasterInvalidationTracking,
 };
 use crate::{
-    adapter::{
-        geometry::{Rect, RectF, Size, ToEnclosingRect, Vector2dF},
-        region_backend::{SkIRect, SkRegionBackend, SkRegionOp},
-    },
+    commit::{geometry::{Rect, RectF, Size, ToEnclosingRect, Vector2dF}, region_backend::{SkIRect, SkRegionBackend, SkRegionOp}},
     commit::skia_region::SkRegion,
     runtime::{
         

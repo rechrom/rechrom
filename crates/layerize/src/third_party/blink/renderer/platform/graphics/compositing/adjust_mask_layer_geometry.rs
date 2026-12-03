@@ -8,7 +8,7 @@
 use super::paint_artifact_compositor::{
     GeometryMapperContext, RootTransformNode, TransformPaintPropertyNode,
 };
-use crate::adapter::geometry::{RectF, Size, SizeF, Vector2dF};
+use crate::commit::geometry::{RectF, Size, SizeF, Vector2dF};
 use crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper::GeometryMapper;
 
 // Source: third_party/blink/renderer/platform/graphics/compositing/adjust_mask_layer_geometry.h:13-22.

@@ -23,13 +23,7 @@ use crate::commit::paint::Picture;
 use crate::runtime::paint::MicroBenchmark;
 use crate::runtime::paint::Scrollbar;
 use crate::{
-    adapter::{
-        geometry::{LinearGradient, Point3F, PointF, Rect, Size, Vector2dF},
-        input_types::ElementId,
-        layer_tree_impl::Color4f,
-        occlusion::SkBlendMode,
-        property_types::SubtreeCaptureId,
-    },
+    commit::{geometry::{LinearGradient, Point3F, PointF, Rect, Size, Vector2dF}, input_types::ElementId, property_types::SubtreeCaptureId},
     commit::{layer_impl_factory::LayerImplFactory, push_properties::MainLayerImpl},
     runtime::{main_host::LayerTreeHost, paint_services::CpuMainPaintServices},
     cc::{
@@ -39,6 +33,8 @@ use crate::{
         trees::property_ids::kInvalidPropertyNodeId,
     },
 };
+use compositor_values::color4f::Color4f;
+use compositor_tree::property_types::BlendMode as SkBlendMode;
 use std::sync::{
     atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering},
     Arc, RwLock, RwLockReadGuard, Weak,
@@ -223,12 +219,12 @@ impl<G: std::ops::DerefMut, T: ?Sized> std::ops::DerefMut for LiveFieldWrite<G, 
 // External gfx::MaskFilterInfo value constructor (ui/gfx/geometry/mask_filter_info.h).
 // This constructs the requested owned value; source decisions remain above.
 pub fn MaskFilterInfoForLayer(
-    rect: crate::adapter::geometry::RectF,
+    rect: crate::commit::geometry::RectF,
     corners: RoundedCornersF,
     gradient: &LinearGradient,
-) -> crate::adapter::property_types::MaskFilterInfo {
-    crate::adapter::property_types::MaskFilterInfo {
-        rounded_corner_bounds: crate::adapter::geometry::RRectF {
+) -> crate::commit::property_types::MaskFilterInfo {
+    crate::commit::property_types::MaskFilterInfo {
+        rounded_corner_bounds: crate::commit::geometry::RRectF {
             rect,
             corner_radii: corners.radii().map(|r| Vector2dF::new(r, r)),
         },
@@ -516,7 +512,7 @@ pub trait LayerObject: Send + Sync {
     }
     fn ViewTransitionResourceId(
         &self,
-    ) -> crate::adapter::property_types::ViewTransitionElementResourceId {
+    ) -> crate::commit::property_types::ViewTransitionElementResourceId {
         self.base().ViewTransitionResourceId()
     }
 }
@@ -889,7 +885,7 @@ impl Layer {
     // Source: cc/layers/layer.cc:220-222.
     pub fn ViewTransitionResourceId(
         &self,
-    ) -> crate::adapter::property_types::ViewTransitionElementResourceId {
+    ) -> crate::commit::property_types::ViewTransitionElementResourceId {
         Default::default()
     }
     // Source: cc/layers/layer.cc:224-226.
@@ -1807,17 +1803,17 @@ impl Layer {
         self.SetNeedsCommit(c);
     }
     // Source: cc/layers/layer.cc:636-652.
-    pub fn EffectiveClipRect(&self, c: &LayerContext<'_>) -> crate::adapter::geometry::RectF {
-        use crate::adapter::draw_property::DrawFilters;
+    pub fn EffectiveClipRect(&self, c: &LayerContext<'_>) -> crate::commit::geometry::RectF {
+        use crate::commit::layer_value_backend::DrawFilters;
         let size = *self.bounds(c);
-        let bounds = crate::adapter::geometry::RectF::FromSize(
-            crate::adapter::geometry::SizeF::new(size.width() as f32, size.height() as f32),
+        let bounds = crate::commit::geometry::RectF::FromSize(
+            crate::commit::geometry::SizeF::new(size.width() as f32, size.height() as f32),
         );
         let clip = self.clip_rect(c);
         if clip.IsEmpty() {
             return bounds;
         }
-        let clip = crate::adapter::geometry::RectF::new(
+        let clip = crate::commit::geometry::RectF::new(
             clip.x as f32,
             clip.y as f32,
             clip.width as f32,
@@ -2340,11 +2336,11 @@ impl Layer {
     }
 }
 // Source: cc/layers/layer.cc:956-969.
-pub fn Are2dAxisAligned<T: crate::adapter::property_tree::PropertyTreeTransform>(
+pub fn Are2dAxisAligned<T: crate::commit::property_tree_services::PropertyTreeTransform>(
     a: &T,
     b: &T,
 ) -> bool {
-    use crate::adapter::property_tree::PropertyTreeTransform;
+    use crate::commit::property_tree_services::PropertyTreeTransform;
     if a.IsScaleOrTranslation() && b.IsScaleOrTranslation() {
         return true;
     }
@@ -2943,8 +2939,8 @@ impl Layer {
         self.SetNeedsPushProperties(Self::kChangedGeneralProperty, c);
     }
     // Source: cc/layers/layer.cc:1738-1740.
-    pub fn GetElementTypeForAnimation(&self) -> crate::adapter::layer_tree_impl::ElementListType {
-        crate::adapter::layer_tree_impl::ElementListType::ACTIVE
+    pub fn GetElementTypeForAnimation(&self) -> ::compositor_animation::ElementListType {
+        ::compositor_animation::ElementListType::ACTIVE
     }
     // Source: cc/layers/layer.cc:1753.
     pub fn RunMicroBenchmark(&self, _benchmark: &mut MicroBenchmark) {}
@@ -3597,7 +3593,7 @@ impl LayerRef {
     }
     pub fn ViewTransitionResourceId(
         &self,
-    ) -> crate::adapter::property_types::ViewTransitionElementResourceId {
+    ) -> crate::commit::property_types::ViewTransitionElementResourceId {
         self.0.ViewTransitionResourceId()
     }
     pub fn CaptureContent(
@@ -3666,7 +3662,7 @@ impl Layer {
     // Source: cc/layers/layer.h:384-386. Rust overload name preserves its gfx input.
     pub fn SetBackdropFilterBoundsRRect(
         &self,
-        bounds: &crate::adapter::geometry::RRectF,
+        bounds: &crate::commit::geometry::RRectF,
         c: &LayerContext<'_>,
     ) {
         self.SetBackdropFilterBounds(&crate::skia_path::SkPathFromRRect(bounds), c);

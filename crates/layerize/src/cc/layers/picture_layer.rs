@@ -13,12 +13,7 @@ use super::{
     recording_source::{DisplayItemList, RecordingSource},
 };
 use crate::{
-    adapter::{
-        geometry::{Rect, Size},
-        layer_tree_host_impl::ContentColorUsage,
-        layer_tree_impl::Color4f,
-        property_tree::PropertyTreeTransform,
-    },
+    commit::{geometry::{Rect, Size}, ContentColorUsage, property_tree_services::PropertyTreeTransform},
     commit::{
         paint::{node_info::NodeInfo, Picture, RasterSourceStorage},
         push_properties::{MainLayerImpl, MainLayerImplTree},
@@ -41,6 +36,7 @@ use crate::{
         },
     },
 };
+use compositor_values::color4f::Color4f;
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
 type RecordingRead<'a> = LiveFieldRead<RwLockReadGuard<'a, Option<RecordingSource>>, RecordingSource>;
 type RecordingWrite<'a> =
@@ -395,7 +391,7 @@ impl LayerObject for PictureLayer {
         let size = *self.base_.bounds(c);
         recorder.BeginRecording(size.width(), size.height());
         recorder.Clear(Color4f::default());
-        let mut scrolls = crate::adapter::prioritized_tile::ScrollOffsetMap::new();
+        let mut scrolls = crate::commit::ScrollOffsetMap::new();
         let trees = c.Host(self.base_.host_id().unwrap()).property_trees();
         for element in list
             .as_ref()

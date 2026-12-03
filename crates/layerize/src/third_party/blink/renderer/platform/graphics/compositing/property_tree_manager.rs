@@ -17,11 +17,7 @@ use super::paint_artifact_compositor::{
     LayerListBuilder, PaintPropertyChange, PropertyTreeManagerClientFacade,
     ScrollPaintPropertyNode, TransformPaintPropertyNode,
 };
-use crate::adapter::{
-    geometry::{PointF, RRectF, Rect, RectF, Transform as _},
-    input_types::ElementId,
-    property_types::{BlendMode, FilterOperations, MaskFilterInfo},
-};
+use crate::commit::{geometry::{PointF, RRectF, Rect, RectF, Transform as _}, input_types::ElementId, property_types::{BlendMode, FilterOperations, MaskFilterInfo}};
 use crate::cc::{
     input::main_thread_scrolling_reason::{MainThreadRepaintReason, MainThreadRepaintReasons},
     layers::layer::LayerRef,

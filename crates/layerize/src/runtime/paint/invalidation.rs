@@ -2,7 +2,7 @@
 //! (raster_invalidation_tracking.cc:29-37,156-248): feature switches and the
 //! PaintRecord rasterization its under-invalidation check compares.
 use super::{CpuGeometryMapper, CpuPaintRecord};
-use crate::{adapter::geometry::Rect, commit::skia_region::SkRegion};
+use crate::{commit::geometry::Rect, commit::skia_region::SkRegion};
 use std::sync::Arc;
 
 pub use crate::third_party::blink::renderer::platform::graphics::paint::raster_invalidation_tracking::CpuTrackingBitmap;
