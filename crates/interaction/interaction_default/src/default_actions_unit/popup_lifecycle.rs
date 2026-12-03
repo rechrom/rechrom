@@ -89,8 +89,9 @@ pub enum PopupTask {
         triangle: MenuTriangleId,
     },
 }
-// TODO(I2): upward facet implemented by the browser Page; merge into one upward facet per
-// direction.
+// Kept: documented upward facet, the one facet of the browser Page's popup task
+// runner and layout reads (PagePopupLifecycleServices): Blink's posted toggle /
+// close / interest tasks and the dialog rect / absolute quads.
 pub trait PopupLifecycleServices {
     fn PostTask(&self, delay_seconds: f64, task: PopupTask) -> PopupTaskId;
     fn CancelTask(&self, task: PopupTaskId);

@@ -7,7 +7,10 @@ pub use interaction_focus::core::dom::element::SelectionBehaviorOnFocus;
 /// retain canonical DOM positions; the Element algorithm owns neither a range
 /// cache nor a second selection owner. The subclass override for text controls
 /// is separate from this ordinary Element implementation.
-// TODO(I2): upward facet implemented by the interaction facade; merge into DefaultActionsHost.
+// Kept: documented upward facet, the one facet of the facade's FrameFocusClient
+// view (ElementSelectionOnFocusView): FrameSelection and LayoutObject live in
+// higher crates, and this runs from the Document's focus client outside any
+// dispatch turn, so it cannot ride DefaultActionsHost.
 pub trait ElementSelectionOnFocus {
     type Selection;
     fn IsRootEditableElement(&self) -> bool;

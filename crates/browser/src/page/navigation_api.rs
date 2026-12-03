@@ -7,8 +7,8 @@ use interaction::{
     embedder::{
         navigation::{
             ScriptInvocation, FrameLoadRequest, FrameLoadRequestEnvironment, NavigationInitiator,
-            ReferrerPolicy, RequestorOrigin, ResourceRequest, NavigateEventEnvironment,
-            NavigateEventTask, NavigationHistoryEntryWindow, navigate_event_dispatch_params::*,
+            ReferrerPolicy, RequestorOrigin, ResourceRequest,
+            NavigateEventTask, navigate_event_dispatch_params::*,
             navigation_api::*,
         },
         timing::NavigationEventTiming,
@@ -167,7 +167,7 @@ impl NavigationWindowEnvironment {
                     let params = Rc::new(params);
                     if environment.Api().Dispatch(invocation, params.clone()) == interaction::embedder::navigation::NavigateDispatchResult::Continue {
                         environment.CommitSameDocument(invocation, &params, FrameLoadType::BackForward, false, true);
-                        NavigateEventEnvironment::ProcessScrollForSameDocumentNavigation(environment.as_ref(), &params, FrameLoadType::BackForward, false);
+                        NavigationApiEnvironment::ProcessScrollForSameDocumentNavigation(environment.as_ref(), &params, FrameLoadType::BackForward, false);
                     }
                 });
             });
@@ -649,7 +649,7 @@ impl NavigationWindowEnvironment {
             SameDocumentNavigationFacts {
                 document_url: doc.DocumentURL().to_owned(),
                 is_on_initial_empty_document: !self.loaded.get(),
-                was_loading: NavigateEventEnvironment::FrameIsLoading(self),
+                was_loading: NavigationApiEnvironment::FrameIsLoading(self),
                 has_transient_user_activation: self.Active(),
                 document_origin: doc.SecurityContext().Origin().clone(),
             }
@@ -758,8 +758,8 @@ impl NavigationWindowEnvironment {
                         page.client.borrow_mut().DidCommit(&self.URL());
                     }
                 }
-                Stage::ProgressStarted => NavigateEventEnvironment::ProgressStarted(self),
-                Stage::ProgressCompleted => NavigateEventEnvironment::ProgressCompleted(self),
+                Stage::ProgressStarted => NavigationApiEnvironment::ProgressStarted(self),
+                Stage::ProgressCompleted => NavigationApiEnvironment::ProgressCompleted(self),
                 Stage::DidFinishSameDocumentNavigation(_) => {}
                 Stage::Done => break,
             }
@@ -903,57 +903,6 @@ impl NavigationWindowEnvironment {
         }
     }
 }
-impl interaction::navigation::HistoryEnvironment
-    for NavigationWindowEnvironment
-{
-    fn IsFullyActive(&self) -> bool {
-        self.Live()
-    }
-    fn CurrentHistoryItem(&self) -> Option<Rc<HistoryItem>> {
-        self.Loader().CurrentHistoryItem()
-    }
-    fn BackForwardLength(&self) -> usize {
-        self.history_length.get()
-    }
-    fn NotifyCurrentHistoryItemChanged(&self) {
-        NavigationHistoryEntryWindow::NotifyCurrentHistoryItemChanged(self);
-    }
-    fn Go(&self, invocation: &dyn ScriptInvocation, delta: i32) {
-        if delta == 0 {
-            let request =
-                NavigationApiEnvironment::CreateFrameLoadRequest(self, invocation, &self.URL());
-            NavigationApiEnvironment::Navigate(self, invocation, request, FrameLoadType::Reload);
-        } else {
-            if let Some(page) = self.page.borrow().upgrade() {
-                page.client.borrow_mut().DidRequestHistoryNavigation(delta);
-            }
-        }
-    }
-    fn URL(&self) -> String {
-        NavigationWindowEnvironment::URL(self)
-    }
-    fn CompleteURL(&self, url: &str) -> Option<String> {
-        self.Complete(url)
-    }
-    fn CanChangeToURLForHistoryApi(&self, url: &str) -> bool {
-        self.CanChange(url)
-    }
-    fn DispatchNavigateEvent(
-        &self,
-        invocation: &dyn ScriptInvocation,
-        params: Rc<NavigateEventDispatchParams>,
-    ) -> interaction::embedder::navigation::NavigateDispatchResult {
-        self.Api().Dispatch(invocation, params)
-    }
-    fn RunURLAndHistoryUpdateSteps(
-        &self,
-        invocation: &dyn ScriptInvocation,
-        params: &Rc<NavigateEventDispatchParams>,
-        load: FrameLoadType,
-    ) {
-        self.CommitSameDocument(invocation, params, load, false, false);
-    }
-}
 impl Page {
     pub fn TraverseToHistoryEntry(&self, key: &str) -> bool {
         self.scripts
@@ -975,47 +924,6 @@ impl dom::persistent_document::WindowNavigationApiOwner for NavigationWindowEnvi
     }
     fn WindowIdentity(&self) -> u64 {
         self.window.as_ptr() as usize as u64
-    }
-}
-impl NavigationHistoryEntryWindow for NavigationWindowEnvironment {
-    fn HasWindow(&self) -> bool {
-        self.Live()
-    }
-    fn NavigationApi(&self) -> Rc<NavigationApi> {
-        self.Api()
-    }
-    fn CurrentHistoryItem(&self) -> Rc<HistoryItem> {
-        self.Loader()
-            .CurrentHistoryItem()
-            .expect("committed DocumentLoader history item")
-    }
-    fn NotifyCurrentHistoryItemChanged(&self) {
-        if let Some(item) = self.Loader().CurrentHistoryItem() {
-            self.PublishHistory(&item, FrameLoadType::ReplaceCurrentItem);
-        }
-    }
-    fn EntryWindow(&self, identity: u64) -> Rc<dyn NavigationHistoryEntryWindow> {
-        if identity == NavigationApiEnvironment::WindowIdentity(self) {
-            return self.Retain();
-        }
-        let successor = self
-            .successor_window
-            .borrow()
-            .upgrade()
-            .expect("DocumentLoader supplied the destination Window for source entry cloning");
-        assert_eq!(
-            identity,
-            NavigationApiEnvironment::WindowIdentity(successor.as_ref())
-        );
-        successor
-    }
-    fn CreateEntryEventTarget(&self) -> Rc<EventTarget> {
-        self.bindings
-            .borrow()
-            .upgrade()
-            .expect("live entry bindings")
-            .borrow()
-            .CreateNavigationEventTarget()
     }
 }
 impl NavigationApiEnvironment for NavigationWindowEnvironment {
@@ -1087,8 +995,8 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
             interaction::embedder::navigation::NavigateDispatchResult::Abort => {},
             interaction::embedder::navigation::NavigateDispatchResult::Intercept => {},
             interaction::embedder::navigation::NavigateDispatchResult::Continue => {
-                if same_document { self.CommitSameDocument(invocation, &params, load, false, true); NavigateEventEnvironment::ProcessScrollForSameDocumentNavigation(self, &params, load, false); }
-                else { self.RequestCrossDocument(request, load, load.IsReload().then(|| NavigationHistoryEntryWindow::CurrentHistoryItem(self))); }
+                if same_document { self.CommitSameDocument(invocation, &params, load, false, true); NavigationApiEnvironment::ProcessScrollForSameDocumentNavigation(self, &params, load, false); }
+                else { self.RequestCrossDocument(request, load, load.IsReload().then(|| NavigationApiEnvironment::CurrentHistoryItem(self))); }
             }
         }
     }
@@ -1248,9 +1156,6 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
     fn EqualIgnoringFragment(&self, url: &str, current: &str) -> bool {
         EqualIgnoringFragment(url, current)
     }
-    fn CurrentHistoryItem(&self) -> Rc<HistoryItem> {
-        NavigationHistoryEntryWindow::CurrentHistoryItem(self)
-    }
     fn SameOriginWithWindow(&self, window: u64) -> bool {
         if window == NavigationApiEnvironment::WindowIdentity(self) {
             return true;
@@ -1320,7 +1225,7 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
             .unwrap_or_else(|error| panic!("native FormData construction admission: {error:?}"));
         result
     }
-    fn NavigateEventEnvironment(&self) -> Rc<dyn NavigateEventEnvironment> {
+    fn NavigateEventEnvironment(&self) -> Rc<dyn NavigationApiEnvironment> {
         self.Retain()
     }
     fn BeginNavigationEventTiming(
@@ -1452,27 +1357,79 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
     fn NavigateEventDeferCrossDocumentCommitEnabled(&self) -> bool {
         false
     }
-}
-fn EqualIgnoringFragment(url: &str, current: &str) -> bool {
-    let (Ok(mut url), Ok(mut current)) = (url::Url::parse(url), url::Url::parse(current)) else {
-        return false;
-    };
-    url.set_fragment(None);
-    current.set_fragment(None);
-    url == current
-}
-struct NavigationLoadTask {
-    task_runner: webapi::realm_global::WindowTaskQueue,
-    identity: u64,
-}
-impl NavigateEventTask for NavigationLoadTask {
-    fn Cancel(&self) {
-        self.task_runner.CancelNativeTask(self.identity);
-    }
-}
-impl NavigateEventEnvironment for NavigationWindowEnvironment {
-    fn HasWindow(&self) -> bool {
+    fn IsFullyActive(&self) -> bool {
         self.Live()
+    }
+    fn GetHistoryItem(&self) -> Option<Rc<HistoryItem>> {
+        self.Loader().CurrentHistoryItem()
+    }
+    fn BackForwardLength(&self) -> usize {
+        self.history_length.get()
+    }
+    fn Go(&self, invocation: &dyn ScriptInvocation, delta: i32) {
+        if delta == 0 {
+            let request =
+                NavigationApiEnvironment::CreateFrameLoadRequest(self, invocation, &self.URL());
+            NavigationApiEnvironment::Navigate(self, invocation, request, FrameLoadType::Reload);
+        } else {
+            if let Some(page) = self.page.borrow().upgrade() {
+                page.client.borrow_mut().DidRequestHistoryNavigation(delta);
+            }
+        }
+    }
+    fn URL(&self) -> String {
+        NavigationWindowEnvironment::URL(self)
+    }
+    fn DispatchNavigateEvent(
+        &self,
+        invocation: &dyn ScriptInvocation,
+        params: Rc<NavigateEventDispatchParams>,
+    ) -> interaction::embedder::navigation::NavigateDispatchResult {
+        self.Api().Dispatch(invocation, params)
+    }
+    fn RunURLAndHistoryUpdateStepsForHistoryApi(
+        &self,
+        invocation: &dyn ScriptInvocation,
+        params: &Rc<NavigateEventDispatchParams>,
+        load: FrameLoadType,
+    ) {
+        self.CommitSameDocument(invocation, params, load, false, false);
+    }
+    fn NavigationApi(&self) -> Rc<NavigationApi> {
+        self.Api()
+    }
+    fn CurrentHistoryItem(&self) -> Rc<HistoryItem> {
+        self.Loader()
+            .CurrentHistoryItem()
+            .expect("committed DocumentLoader history item")
+    }
+    fn NotifyCurrentHistoryItemChanged(&self) {
+        if let Some(item) = self.Loader().CurrentHistoryItem() {
+            self.PublishHistory(&item, FrameLoadType::ReplaceCurrentItem);
+        }
+    }
+    fn EntryWindow(&self, identity: u64) -> Rc<dyn NavigationApiEnvironment> {
+        if identity == NavigationApiEnvironment::WindowIdentity(self) {
+            return self.Retain();
+        }
+        let successor = self
+            .successor_window
+            .borrow()
+            .upgrade()
+            .expect("DocumentLoader supplied the destination Window for source entry cloning");
+        assert_eq!(
+            identity,
+            NavigationApiEnvironment::WindowIdentity(successor.as_ref())
+        );
+        successor
+    }
+    fn CreateEntryEventTarget(&self) -> Rc<EventTarget> {
+        self.bindings
+            .borrow()
+            .upgrade()
+            .expect("live entry bindings")
+            .borrow()
+            .CreateNavigationEventTarget()
     }
     fn Clock(&self) -> &dyn EventClock {
         self.clock.as_ref()
@@ -1485,9 +1442,6 @@ impl NavigateEventEnvironment for NavigationWindowEnvironment {
             .borrow()
             .NavigationAbortContext()
     }
-    fn CurrentURL(&self) -> String {
-        self.URL()
-    }
     fn OriginString(&self) -> String {
         self.Document()
             .borrow()
@@ -1495,15 +1449,6 @@ impl NavigateEventEnvironment for NavigationWindowEnvironment {
             .SecurityContext()
             .Origin()
             .ToString()
-    }
-    fn CompleteURL(&self, url: &str) -> Option<String> {
-        self.Complete(url)
-    }
-    fn CanChangeToURLForHistoryApi(&self, url: &str) -> bool {
-        self.CanChange(url)
-    }
-    fn ShouldMaintainTrivialSessionHistory(&self) -> bool {
-        false
     }
     fn CaptureCurrentTaskState(&self) -> Option<Rc<dyn Any>> {
         self.task_tracker
@@ -1617,9 +1562,6 @@ impl NavigateEventEnvironment for NavigationWindowEnvironment {
         self.CommitSameDocument(invocation, params, load, true, fire_popstate);
     }
     fn DidNavigationApiIntercept(&self) {}
-    fn FrameIsAttached(&self) -> bool {
-        self.Live()
-    }
     fn DidFinishNavigation(&self, _success: bool) {
         if let Some(page) = self.page.borrow().upgrade() {
             page.dirty.set(true);
@@ -1628,10 +1570,7 @@ impl NavigateEventEnvironment for NavigationWindowEnvironment {
     fn AXHandleLoadStart(&self) {}
     fn AXHandleLoadComplete(&self) {}
     fn StartLoadingForAsyncNavigationApiCommit(&self) {
-        NavigateEventEnvironment::ProgressStarted(self);
-    }
-    fn NavigateEventDeferCrossDocumentCommitEnabled(&self) -> bool {
-        false
+        NavigationApiEnvironment::ProgressStarted(self);
     }
     fn TryCreateFragmentAnchor(&self, url: &str) -> bool {
         self.ScrollToFragment(url)
@@ -1654,6 +1593,23 @@ impl NavigateEventEnvironment for NavigationWindowEnvironment {
         } else {
             self.ScrollToFragment(&params.URL());
         }
+    }
+}
+fn EqualIgnoringFragment(url: &str, current: &str) -> bool {
+    let (Ok(mut url), Ok(mut current)) = (url::Url::parse(url), url::Url::parse(current)) else {
+        return false;
+    };
+    url.set_fragment(None);
+    current.set_fragment(None);
+    url == current
+}
+struct NavigationLoadTask {
+    task_runner: webapi::realm_global::WindowTaskQueue,
+    identity: u64,
+}
+impl NavigateEventTask for NavigationLoadTask {
+    fn Cancel(&self) {
+        self.task_runner.CancelNativeTask(self.identity);
     }
 }
 impl NavigationWindowEnvironment {

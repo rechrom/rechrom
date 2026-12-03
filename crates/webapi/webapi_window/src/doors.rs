@@ -16,7 +16,7 @@
 //!   `DOMBindingsHost`. Its fallback, the Element scroll door
 //!   `DOMBindingsHost::write_scroll`, stays with the DOM side.
 //!
-//! - History: History's frame edge (`HistoryEnvironment`: fully active,
+//! - History: History's frame edge (`NavigationApiEnvironment`: fully active,
 //!   the current HistoryItem, back/forward length, traversal, the document
 //!   URL, CanChangeToUrlForHistoryApi, the navigate event and the URL and
 //!   history update steps) is implemented by the Page
@@ -34,7 +34,7 @@ use std::{cell::RefCell, rc::Rc};
 
 /// History's LocalFrame / DocumentLoader edge (core/frame/history.cc's
 /// DomWindow()->GetFrame() calls), implemented by the Page.
-pub use interaction::navigation::HistoryEnvironment;
+pub use interaction::navigation::NavigationApiEnvironment;
 
 /// Navigation is handed to the embedder; it must start after active script returns.
 #[derive(Clone, Debug)]

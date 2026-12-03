@@ -211,10 +211,9 @@ pub mod navigation {
     };
     pub use interaction_default::core::navigation_api::{navigate_event_dispatch_params, navigation_api};
     pub use interaction_default::core::navigation_api::navigate_event::{
-        NavigateEventEnvironment, NavigateEventTask,
+        NavigateEventTask,
     };
     pub use interaction_default::core::navigation_api::navigation_api::CancelNavigationReason;
-    pub use interaction_default::core::navigation_api::navigation_history_entry::NavigationHistoryEntryWindow;
 }
 
 /// Popover / dialog / CloseWatcher lifecycle services

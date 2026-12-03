@@ -6,7 +6,7 @@
 //! per-world state cache, SerializedScriptValue storage of pushState /
 //! replaceState, CanChangeToUrlForHistoryApi, the navigate event and the URL
 //! and history update steps), the current HistoryItem (its state object and
-//! scroll restoration) and the Page's `doors::HistoryEnvironment`
+//! scroll restoration) and the Page's `doors::NavigationApiEnvironment`
 //! (LocalFrame / DocumentLoader: back/forward length, traversal, the
 //! document URL update). This module converts IDL values only.
 //!
@@ -36,7 +36,7 @@ pub trait HistoryScriptValues {
 }
 
 /// The Window's History owner slot (LocalDOMWindow::history()). The Page
-/// creates the interaction History over its HistoryEnvironment and installs
+/// creates the interaction History over its NavigationApiEnvironment and installs
 /// it once per Window; the facade roots its wrapper and releases the root
 /// on ExecutionContext teardown (the Window wrapper store's `history`).
 #[derive(Default)]
@@ -46,7 +46,7 @@ pub struct HistoryOwner {
 
 impl HistoryOwner {
     /// Install the Window's History (navigation_api.rs builds it over the
-    /// frame's HistoryEnvironment). One per Window.
+    /// frame's NavigationApiEnvironment). One per Window.
     pub fn Install(&self, history: Rc<History>) {
         assert!(
             self.history.borrow_mut().replace(history).is_none(),

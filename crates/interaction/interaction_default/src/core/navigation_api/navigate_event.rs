@@ -4,7 +4,10 @@
 // interception state, abort controller, promises and deferred-commit listener.
 use super::{
     navigate_event_dispatch_params::*,
-    navigation_api::{NavigateEventInit, NavigationApi, NavigationRestoreCallback, NavigationType},
+    navigation_api::{
+        NavigateEventInit, NavigationApi, NavigationApiEnvironment, NavigationRestoreCallback,
+        NavigationType,
+    },
     navigation_destination::NavigationDestination,
 };
 use crate::{
@@ -116,67 +119,6 @@ pub struct NavigationNavigateOptions {
 pub trait NavigateEventTask {
     fn Cancel(&self);
 }
-/// Source-internal calls on the named Document, FrameLoader and Navigation
-/// owners. These are required mechanisms, never host URL callbacks. Assembly
-/// must construct their real owners before admitting the native event.
-// TODO(I2): upward facet implemented by the browser window; merge into one upward facet per
-// direction.
-pub trait NavigateEventEnvironment {
-    fn HasWindow(&self) -> bool;
-    fn Clock(&self) -> &dyn EventClock;
-    fn AbortContext(&self) -> Rc<dyn AbortSignalContext>;
-    fn CurrentURL(&self) -> String;
-    fn OriginString(&self) -> String;
-    fn CompleteURL(&self, url: &str) -> Option<String>;
-    fn CanChangeToURLForHistoryApi(&self, url: &str) -> bool;
-    fn ShouldMaintainTrivialSessionHistory(&self) -> bool;
-    fn CaptureCurrentTaskState(&self) -> Option<Rc<dyn std::any::Any>>;
-    fn EnterTaskAttributionScope(&self, override_current: bool) -> Box<dyn std::any::Any>;
-    fn ConsoleWarning(&self, message: String);
-    fn AddFocusedElementChangeObserver(&self, event: Weak<NavigateEventOwner>);
-    fn RemoveFocusedElementChangeObserver(&self, event: usize);
-    fn AutofocusDelegate(&self) -> Option<u64>;
-    fn FocusAutofocusDelegate(
-        &self,
-        invocation: &dyn ScriptInvocation,
-        element: u64,
-        user_gesture: bool,
-    );
-    fn ClearFocusedElement(&self, invocation: &dyn ScriptInvocation);
-    fn ClearSequentialFocusNavigationStartingPoint(&self);
-    fn PostDelayedLoadStart(
-        &self,
-        event: Weak<NavigateEventOwner>,
-        delay: Duration,
-    ) -> Rc<dyn NavigateEventTask>;
-    fn ProgressStarted(&self);
-    fn ProgressCompleted(&self);
-    fn FrameIsLoading(&self) -> bool;
-    fn DidFailAsyncSameDocumentCommit(&self);
-    fn WillNavigateEventCommitNow(&self, interaction: Option<PerformanceTimelineEntryIdInfo>);
-    fn RunURLAndHistoryUpdateSteps(
-        &self,
-        invocation: &dyn ScriptInvocation,
-        params: &Rc<NavigateEventDispatchParams>,
-        load: FrameLoadType,
-        fire_popstate: bool,
-    );
-    fn DidNavigationApiIntercept(&self);
-    fn FrameIsAttached(&self) -> bool;
-    fn DidFinishNavigation(&self, success: bool);
-    fn AXHandleLoadStart(&self);
-    fn AXHandleLoadComplete(&self);
-    fn StartLoadingForAsyncNavigationApiCommit(&self);
-    fn NavigateEventDeferCrossDocumentCommitEnabled(&self) -> bool;
-    fn TryCreateFragmentAnchor(&self, url: &str) -> bool;
-    fn SetProgrammaticScrollOffsetToOrigin(&self);
-    fn ProcessScrollForSameDocumentNavigation(
-        &self,
-        params: &Rc<NavigateEventDispatchParams>,
-        load: FrameLoadType,
-        instant: bool,
-    );
-}
 struct NavigateEventBase(Event);
 impl EventInterface for NavigateEventBase {
     fn BaseEvent(&self) -> &Event {
@@ -217,7 +159,7 @@ pub struct NavigateEventConstructorInit {
 }
 pub struct NavigateEventOwner {
     self_: Weak<Self>,
-    environment: Rc<dyn NavigateEventEnvironment>,
+    environment: Rc<dyn NavigationApiEnvironment>,
     navigation: Weak<NavigationApi>,
     event: EventRef,
     pub destination: Rc<NavigationDestination>,
@@ -260,7 +202,7 @@ impl NavigateEventOwner {
         }
     }
     pub fn new(
-        environment: Rc<dyn NavigateEventEnvironment>,
+        environment: Rc<dyn NavigationApiEnvironment>,
         navigation: Weak<NavigationApi>,
         invocation: &dyn ScriptInvocation,
         mut init: NavigateEventInit,
@@ -311,7 +253,7 @@ impl NavigateEventOwner {
         )
     }
     pub fn CreateUntrusted(
-        environment: Rc<dyn NavigateEventEnvironment>,
+        environment: Rc<dyn NavigationApiEnvironment>,
         navigation: Weak<NavigationApi>,
         invocation: &dyn ScriptInvocation,
         event_type: &str,
@@ -334,7 +276,7 @@ impl NavigateEventOwner {
     }
     #[allow(clippy::too_many_arguments)]
     fn Construct(
-        environment: Rc<dyn NavigateEventEnvironment>,
+        environment: Rc<dyn NavigationApiEnvironment>,
         navigation: Weak<NavigationApi>,
         event: Event,
         navigation_type: NavigationType,

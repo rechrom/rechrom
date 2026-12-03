@@ -1,7 +1,7 @@
 //! Chromium navigation_history_entry.cc:23-98. Entry identity and serialized
 //! state belong to this native EventTarget; the Window lends its current loader.
 use super::navigation_api::{
-    HistoryItem, NavigationApi, SerializedScriptValue,
+    HistoryItem, NavigationApiEnvironment, SerializedScriptValue,
 };
 use crate::bindings::core::v8::script_promise::ScriptNativeObject;
 use interaction_event_dispatch::core::dom::events::event_target::EventTarget;
@@ -9,19 +9,8 @@ use std::{
     cell::RefCell,
     rc::{Rc, Weak},
 };
-
-// TODO(I2): upward facet implemented by the browser window; merge into one upward facet per
-// direction.
-pub trait NavigationHistoryEntryWindow {
-    fn HasWindow(&self) -> bool;
-    fn NavigationApi(&self) -> Rc<NavigationApi>;
-    fn CurrentHistoryItem(&self) -> Rc<HistoryItem>;
-    fn NotifyCurrentHistoryItemChanged(&self);
-    fn EntryWindow(&self, identity: u64) -> Rc<dyn NavigationHistoryEntryWindow>;
-    fn CreateEntryEventTarget(&self) -> Rc<EventTarget>;
-}
 pub struct NavigationHistoryEntryOwner {
-    window: Weak<dyn NavigationHistoryEntryWindow>,
+    window: Weak<dyn NavigationApiEnvironment>,
     history_item: Rc<HistoryItem>,
     key: String,
     id: String,
@@ -31,7 +20,7 @@ pub struct NavigationHistoryEntryOwner {
     event_target: Rc<EventTarget>,
 }
 impl NavigationHistoryEntryOwner {
-    pub fn new(window: Rc<dyn NavigationHistoryEntryWindow>, item: &Rc<HistoryItem>) -> Rc<Self> {
+    pub fn new(window: Rc<dyn NavigationApiEnvironment>, item: &Rc<HistoryItem>) -> Rc<Self> {
         Rc::new(Self {
             event_target: window.CreateEntryEventTarget(),
             window: Rc::downgrade(&window),
@@ -46,7 +35,7 @@ impl NavigationHistoryEntryOwner {
     pub fn HistoryItem(&self) -> Rc<HistoryItem> {
         self.history_item.clone()
     }
-    fn Window(&self) -> Option<Rc<dyn NavigationHistoryEntryWindow>> {
+    fn Window(&self) -> Option<Rc<dyn NavigationApiEnvironment>> {
         self.window.upgrade().filter(|window| window.HasWindow())
     }
 }

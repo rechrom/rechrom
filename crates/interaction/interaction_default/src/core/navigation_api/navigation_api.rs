@@ -5,7 +5,7 @@
 // this Rc. Script/event/promise/history collaborators are REQUIRED source owners;
 // this slice never manufactures a successful dispatch when one is absent.
 use super::{
-    navigate_event::{NavigateEventEnvironment, NavigateEventOwner},
+    navigate_event::NavigateEventOwner,
     navigation_api_method_tracker::NavigationApiMethodTrackerOwner,
     navigation_history_entry::NavigationHistoryEntryOwner,
     navigate_event_dispatch_params::*,
@@ -82,8 +82,9 @@ pub enum TraverseCancelledReason {
 }
 /// Each operation belongs to the named native Script/Window/History/DOM owner.
 /// None runs the navigation selection or returns a synthesized dispatch result.
-// TODO(I2): upward facet implemented by the browser window; merge into one upward facet per
-// direction.
+/// History, NavigationHistoryEntry and NavigateEvent read the same Window.
+// Kept: documented upward facet, the one navigation facet of the browser's
+// LocalDOMWindow (NavigationWindowEnvironment).
 pub trait NavigationApiEnvironment {
     fn CompleteURL(&self, url: &str) -> Option<String>;
     fn PageDismissalEventBeingDispatched(&self) -> bool;
@@ -149,7 +150,7 @@ pub trait NavigationApiEnvironment {
     /// Native Document/Frame services used by NavigateEvent. Event construction,
     /// NavigationApi callbacks and dispatch stay in this package, so assembly
     /// cannot replace the event or synthesize a successful dispatch.
-    fn NavigateEventEnvironment(&self) -> Rc<dyn NavigateEventEnvironment>;
+    fn NavigateEventEnvironment(&self) -> Rc<dyn NavigationApiEnvironment>;
     fn BeginNavigationEventTiming(
         &self,
         event: &Rc<NavigateEventOwner>,
@@ -183,6 +184,89 @@ pub trait NavigationApiEnvironment {
     fn DispatchNavigateError(&self, invocation: &dyn ScriptInvocation, error: Rc<dyn ScriptValue>);
     fn DispatchNavigateSuccess(&self, invocation: &dyn ScriptInvocation);
     fn NavigateEventDeferCrossDocumentCommitEnabled(&self) -> bool;
+
+    // History's LocalFrame / DocumentLoader edge (history.cc:87-197,246-372;
+    // formerly `HistoryEnvironment`).
+    fn IsFullyActive(&self) -> bool;
+    /// DocumentLoader::GetHistoryItem(), null before the first commit.
+    fn GetHistoryItem(&self) -> Option<Rc<HistoryItem>>;
+    fn BackForwardLength(&self) -> usize;
+    fn Go(&self, invocation: &dyn ScriptInvocation, delta: i32);
+    fn URL(&self) -> String;
+    fn DispatchNavigateEvent(
+        &self,
+        invocation: &dyn ScriptInvocation,
+        params: Rc<NavigateEventDispatchParams>,
+    ) -> NavigateDispatchResult;
+    /// DocumentLoader::RunURLAndHistoryUpdateSteps for
+    /// SameDocumentNavigationType::kHistoryApi (pushState / replaceState).
+    fn RunURLAndHistoryUpdateStepsForHistoryApi(
+        &self,
+        invocation: &dyn ScriptInvocation,
+        params: &Rc<NavigateEventDispatchParams>,
+        load: FrameLoadType,
+    );
+
+    // NavigationHistoryEntry's Window (navigation_history_entry.cc:23-98;
+    // formerly `NavigationHistoryEntryWindow`).
+    fn NavigationApi(&self) -> Rc<NavigationApi>;
+    fn NotifyCurrentHistoryItemChanged(&self);
+    fn EntryWindow(&self, identity: u64) -> Rc<dyn NavigationApiEnvironment>;
+    fn CreateEntryEventTarget(
+        &self,
+    ) -> Rc<interaction_event_dispatch::core::dom::events::event_target::EventTarget>;
+
+    // NavigateEvent's Window, Document and Frame (navigate_event.cc:76-720;
+    // formerly `NavigateEventEnvironment`).
+    fn Clock(&self) -> &dyn interaction_event_dispatch::core::dom::events::event::EventClock;
+    fn AbortContext(&self) -> Rc<dyn crate::core::dom::abort_signal::AbortSignalContext>;
+    fn OriginString(&self) -> String;
+    fn CaptureCurrentTaskState(&self) -> Option<Rc<dyn std::any::Any>>;
+    fn EnterTaskAttributionScope(&self, override_current: bool) -> Box<dyn std::any::Any>;
+    fn ConsoleWarning(&self, message: String);
+    fn AddFocusedElementChangeObserver(&self, event: Weak<NavigateEventOwner>);
+    fn RemoveFocusedElementChangeObserver(&self, event: usize);
+    fn AutofocusDelegate(&self) -> Option<u64>;
+    fn FocusAutofocusDelegate(
+        &self,
+        invocation: &dyn ScriptInvocation,
+        element: u64,
+        user_gesture: bool,
+    );
+    fn ClearFocusedElement(&self, invocation: &dyn ScriptInvocation);
+    fn ClearSequentialFocusNavigationStartingPoint(&self);
+    fn PostDelayedLoadStart(
+        &self,
+        event: Weak<NavigateEventOwner>,
+        delay: std::time::Duration,
+    ) -> Rc<dyn super::navigate_event::NavigateEventTask>;
+    fn ProgressStarted(&self);
+    fn ProgressCompleted(&self);
+    fn FrameIsLoading(&self) -> bool;
+    fn DidFailAsyncSameDocumentCommit(&self);
+    fn WillNavigateEventCommitNow(&self, interaction: Option<PerformanceTimelineEntryIdInfo>);
+    /// DocumentLoader::RunURLAndHistoryUpdateSteps for
+    /// SameDocumentNavigationType::kNavigationApiIntercept.
+    fn RunURLAndHistoryUpdateSteps(
+        &self,
+        invocation: &dyn ScriptInvocation,
+        params: &Rc<NavigateEventDispatchParams>,
+        load: FrameLoadType,
+        fire_popstate: bool,
+    );
+    fn DidNavigationApiIntercept(&self);
+    fn DidFinishNavigation(&self, success: bool);
+    fn AXHandleLoadStart(&self);
+    fn AXHandleLoadComplete(&self);
+    fn StartLoadingForAsyncNavigationApiCommit(&self);
+    fn TryCreateFragmentAnchor(&self, url: &str) -> bool;
+    fn SetProgrammaticScrollOffsetToOrigin(&self);
+    fn ProcessScrollForSameDocumentNavigation(
+        &self,
+        params: &Rc<NavigateEventDispatchParams>,
+        load: FrameLoadType,
+        instant: bool,
+    );
 }
 struct State {
     entries: Vec<Rc<NavigationHistoryEntryOwner>>,

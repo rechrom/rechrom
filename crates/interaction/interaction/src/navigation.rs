@@ -2,7 +2,8 @@
 //! NavigationHistoryEntry, NavigationTransition, ...) and core/frame History
 //! (crate `interaction_default`).
 
-pub use interaction_default::core::frame::history::{History, HistoryEnvironment};
+pub use interaction_default::core::frame::history::History;
+pub use interaction_default::core::navigation_api::navigation_api::NavigationApiEnvironment;
 pub use interaction_default::core::navigation_api::navigate_event::{
     NavigateEventConstructorInit, NavigateEventData, NavigateEventOwner,
     NavigateEventSourceElement, NavigationController, NavigationFocusReset, NavigationHandler,
