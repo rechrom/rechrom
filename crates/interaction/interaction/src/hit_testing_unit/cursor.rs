@@ -622,7 +622,7 @@ fn HitTestPreparedResident(
     let mut result = HitTestResult::new(&request, &location);
     let area = PhysicalRect::new(PhysicalOffset::default(), query.fragments.Cursor().Size());
     paint_layer_hit_test::HitTest(&layer, &location, &mut result, &area);
-    if let Some(error) = interaction_hit_testing::resident::ResidentLayerServices::QueryError(&services) {
+    if let Some(error) = services.QueryError() {
         return Err(ResidentCursorError::HitTest(error));
     }
     nodes.CheckQuery().map_err(ResidentCursorError::Unsupported)?;

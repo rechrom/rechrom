@@ -6,7 +6,7 @@
 //! layout_inline.cc:597-697,834-844; layout_text_control_single_line.cc:39-75;
 //! layout_text_control_multi_line.cc:31-53; layout_text_control.cc:79-93;
 //! layout_embedded_content.cc:176-191,205-313.
-use super::{ResidentFragment, ResidentHitTestServices};
+use super::{ResidentFragment, ResidentQueryServices};
 use crate::{
     core::{
         layout::{
@@ -25,7 +25,7 @@ use crate::{
             },
         },
         paint::box_fragment_painter::{
-            BoxFragmentPainter, CulledInlineLayout, FragmentItemRef, InlineCursor, PhysicalFragment,
+            BoxFragmentPainter, InlineCursor, LayoutObject, ResidentFragmentItem,
         },
     },
     platform::geometry::{contoured_rect::ContouredRectHitTest, path::PathHitTest},
@@ -61,8 +61,8 @@ pub fn MayIntersect<L: ?Sized>(
 pub struct ResidentNativeHitTestSource<'a> {
     source: NativeHitTestCursor<'a>,
     root: PaintFragmentCursor<'a>,
-    services: &'a dyn ResidentHitTestServices<()>,
-    fragment: Option<ResidentFragment<'a, ()>>,
+    services: &'a ResidentQueryServices<'a>,
+    fragment: Option<ResidentFragment<'a>>,
     inline_parent: Option<&'a ResidentInlineParent>,
     text_control: Option<ResidentTextControlNodes>,
     embedded_owner: Option<HitTestNode>,
@@ -76,7 +76,7 @@ impl<'a> ResidentNativeHitTestSource<'a> {
     pub fn new(
         root: PaintFragmentCursor<'a>,
         source: NativeHitTestCursor<'a>,
-        services: &'a dyn ResidentHitTestServices<()>,
+        services: &'a ResidentQueryServices<'a>,
     ) -> Result<Self, NativeHitTestRequiredPort> {
         let fragment = match source.Target() {
             NativeHitTestTarget::Base(_) | NativeHitTestTarget::Hidden(_) => None,
@@ -182,7 +182,7 @@ impl ResidentInlineParent {
 struct ResidentInlineItem<'a> {
     item: NativeHitTestInlineItem<'a>,
     root: PaintFragmentCursor<'a>,
-    services: &'a dyn ResidentHitTestServices<()>,
+    services: &'a ResidentQueryServices<'a>,
 }
 impl<'r> InlineHitTestItem<'r, ()> for ResidentInlineItem<'_> {
     fn ContainerFragmentIndex(&self) -> usize {
@@ -220,7 +220,7 @@ impl<'r> InlineHitTestItem<'r, ()> for ResidentInlineItem<'_> {
             self.root.ForPhysicalFragment(self.item.Container()),
             self.services,
         );
-        let item = ResidentFragment::new(
+        let item = ResidentFragmentItem::new(
             self.root
                 .ForInlineItem(self.item.Container(), self.item.ItemIndex()),
             self.services,
@@ -303,19 +303,15 @@ impl<'r> LayoutInlineHitTestSource<'r, ()> for ResidentNativeHitTestSource<'_> {
 /// The translated LayoutInline body retains region/target/list semantics.
 pub fn HitTestCulledInline(
     root: PaintFragmentCursor<'_>,
-    services: &dyn ResidentHitTestServices<()>,
-    target: &dyn CulledInlineLayout,
+    services: &ResidentQueryServices<'_>,
+    object: &LayoutObject,
     result: &mut HitTestResult<'_, ()>,
     location: &HitTestLocation,
     offset: PhysicalOffset,
-    cursor: InlineCursor<'_, ()>,
+    cursor: InlineCursor<'_>,
 ) -> NativeHitTestResult {
-    let object = (target as &dyn std::any::Any)
-        .downcast_ref::<::layout::views::hit_test::LayoutObject>()
-        .ok_or(NativeHitTestRequiredPort::MissingLayoutObject)?;
-    let parent_item = match cursor.Current() {
-        Some(FragmentItemRef::Resident(item)) => item,
-        _ => return Err(NativeHitTestRequiredPort::Inline),
+    let Some(parent_item) = cursor.Current() else {
+        return Err(NativeHitTestRequiredPort::Inline);
     };
     let container = match parent_item.Cursor().Cursor() {
         FragmentCursor::Inline { container, .. } => container,
@@ -361,8 +357,8 @@ impl<'r> NativeLayoutHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
     fn Kind(&self) -> Kind {
         self.source.Kind()
     }
-    fn Fragment(&self) -> Option<&dyn PhysicalFragment<()>> {
-        self.fragment.as_ref().map(|fragment| fragment as _)
+    fn Fragment(&self) -> Option<&ResidentFragment<'_>> {
+        self.fragment.as_ref()
     }
     fn MayIntersect(
         &self,
@@ -586,7 +582,7 @@ impl<'r> ReplacedHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
 pub fn DispatchNativeNodeAtPoint(
     root: PaintFragmentCursor<'_>,
     cursor: NativeHitTestCursor<'_>,
-    services: &dyn ResidentHitTestServices<()>,
+    services: &ResidentQueryServices<'_>,
     result: &mut HitTestResult<'_, ()>,
     location: &HitTestLocation,
     offset: PhysicalOffset,
@@ -613,7 +609,7 @@ fn SourceCursor(
 /// never converted to a successful no-hit result.
 pub fn LegacyNodeAtPoint(
     cursor: PaintFragmentCursor<'_>,
-    services: &dyn ResidentHitTestServices<()>,
+    services: &ResidentQueryServices<'_>,
     result: &mut HitTestResult<'_, ()>,
     location: &HitTestLocation,
     offset: PhysicalOffset,
@@ -626,7 +622,7 @@ pub fn LegacyNodeAtPoint(
 /// LayoutObject::HitTestAllPhases, including LayoutBox's MayIntersect gate.
 pub fn LegacyHitTestAllPhases(
     cursor: PaintFragmentCursor<'_>,
-    services: &dyn ResidentHitTestServices<()>,
+    services: &ResidentQueryServices<'_>,
     result: &mut HitTestResult<'_, ()>,
     location: &HitTestLocation,
     offset: PhysicalOffset,

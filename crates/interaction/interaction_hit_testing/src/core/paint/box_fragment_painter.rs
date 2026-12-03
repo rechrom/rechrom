@@ -11,18 +11,16 @@
 // not retain geometry, source styles, LayoutObjects, or a second fragment tree.
 
 use foundation::{
-    gfx, EPointerEvents, EVisibility, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize,
+    gfx, EPointerEvents, EVisibility, PhysicalOffset, PhysicalRect,
 };
 
 use crate::core::layout::hit_test_location::HitTestLocation;
 use crate::core::layout::hit_test_phase::HitTestPhase;
 use crate::core::layout::hit_test_request::ListBasedHitTestBehavior;
 use crate::core::layout::hit_test_result::{
-    HitTestBoxFragment, HitTestResult, HitTestResultRequest, HitTestNode,
+    HitTestResult, HitTestResultRequest, HitTestNode,
 };
 use crate::core::layout::pointer_events_hit_rules::{EHitTesting, PointerEventsHitRules};
-use crate::platform::geometry::contoured_rect::ContouredRectHitTest;
-use crate::platform::geometry::path::PathHitTest;
 
 // Rust-only, call-scoped projections of source flags. An adapter reads these
 // directly from the same resident fragment; no flag/geometry cache is kept.
@@ -74,247 +72,79 @@ pub struct ItemFlags {
 }
 
 // Source: .cc:102-183,2298-2313,2338-2367,2539-2547,2655
-// Borrow the canonical ComputedStyle owner and read only the source properties.
-// TODO(I3): one impl, resident::ResidentFragment<'_, L> (LayoutObject for
-// CulledInlineLayout). Folding needs a compiler: ResidentFragment implements
-// PhysicalFragment and FragmentItem with same-named methods of different types
-// (Flags, Style, NodeForHitTest, ObjectBoundingBox), and PhysicalFragmentRef /
-// FragmentItemRef deref to these trait objects through the whole
-// BoxFragmentPainter walk, generic over L.
-pub trait HitTestStyle {
-    fn Visibility(&self) -> EVisibility;
-    fn UsedPointerEvents(&self) -> EPointerEvents;
-    fn IsTableBackgroundDisplay(&self) -> bool;
-    fn HasBorderShape(&self) -> bool;
-    fn HasBorderRadius(&self) -> bool;
-    fn HasStroke(&self) -> bool;
-    fn HasFill(&self) -> bool;
+// The painter reads the canonical ComputedStyle owner of the fragment/item.
+pub use layout_style::style::computed_style::ComputedStyle;
+// Source: .cc:110-114 (the table-part display exception of IsVisibleToPaint).
+fn IsTableBackgroundDisplay(style: &ComputedStyle) -> bool {
+    matches!(
+        style.Display(),
+        foundation::EDisplay::kTableRowGroup
+            | foundation::EDisplay::kTableRow
+            | foundation::EDisplay::kTableColumn
+            | foundation::EDisplay::kTableColumnGroup
+    )
 }
 
-// Source: .cc:188-258. These are borrowed LayoutObject identities for the
-// culled-inline ancestor walk; Layout retains all storage and sibling links.
-// TODO(I3): one impl, resident::ResidentFragment<'_, L> (LayoutObject for
-// CulledInlineLayout). Folding needs a compiler: ResidentFragment implements
-// PhysicalFragment and FragmentItem with same-named methods of different types
-// (Flags, Style, NodeForHitTest, ObjectBoundingBox), and PhysicalFragmentRef /
-// FragmentItemRef deref to these trait objects through the whole
-// BoxFragmentPainter walk, generic over L.
-pub trait CulledInlineLayout: std::any::Any {
-    fn Identity(&self) -> usize;
-    fn Parent(&self) -> Option<&dyn CulledInlineLayout>;
-    fn HasPreviousOrNextSibling(&self) -> bool;
-    fn IsDescendantOf(&self, ancestor: &dyn CulledInlineLayout) -> bool;
-    fn IsLayoutInline(&self) -> bool;
+// Source: .cc:188-258. The culled-inline ancestor walk reads the resident
+// LayoutObject identities and sibling links directly.
+pub use ::layout::views::hit_test::LayoutObject;
+fn LayoutObjectIdentity(object: &LayoutObject) -> usize {
+    object as *const LayoutObject as usize
 }
-
-// Source: .cc:323-393,598-607,2280-2313,2430-2443,2492-2503,3000-3018
-// These independent synchronous geometry operations project existing Layout
-// and Paint queries. They never mutate a sending engine or select traversal.
-// TODO(I3): one impl, resident::ResidentFragment<'_, L> (LayoutObject for
-// CulledInlineLayout). Folding needs a compiler: ResidentFragment implements
-// PhysicalFragment and FragmentItem with same-named methods of different types
-// (Flags, Style, NodeForHitTest, ObjectBoundingBox), and PhysicalFragmentRef /
-// FragmentItemRef deref to these trait objects through the whole
-// BoxFragmentPainter walk, generic over L.
-pub trait FragmentGeometryQueries<L: ?Sized> {
-    fn MayIntersect(
-        &self,
-        result: &HitTestResult<'_, L>,
-        location: &HitTestLocation,
-        offset: PhysicalOffset,
-    ) -> bool;
-    fn ChildPaintBlockedByDisplayLock(&self) -> bool;
-    fn AtomicInlineItemHiddenForPaint(&self) -> bool;
-    fn IsLayoutView(&self) -> bool;
-    fn DocumentElement(&self) -> Option<HitTestNode>;
-    fn ObjectBoundingBox(&self) -> gfx::RectF;
-    fn OverflowClipRect(&self) -> PhysicalRect;
-    fn OverflowClipMarginOutsets(&self) -> Option<[LayoutUnit; 4]>;
-    fn BorderShapeOuterPath(&self, rect: PhysicalRect) -> Box<dyn PathHitTest + '_>;
-    fn ContouredInnerBorder(&self, rect: PhysicalRect) -> Box<ContouredRectHitTest<'_>>;
-    fn ContouredBorder(
-        &self,
-        rect: PhysicalRect,
-        include_fragment_sides: bool,
-    ) -> Box<ContouredRectHitTest<'_>>;
-    fn ApplyFiltersToRect(&self, rect: PhysicalRect) -> PhysicalRect;
-    fn VisualOverflowRectIncludingFilters(&self) -> PhysicalRect;
-    fn TextCombineBounds(
-        &self,
-        item: &dyn FragmentItem<L>,
-        offset: PhysicalOffset,
-    ) -> Option<PhysicalRect>;
-    fn HasLayer(&self) -> bool;
-    fn ShouldPaintReplacedNormalFlowInline(&self) -> bool;
-    fn HitTestReplacedNormalFlowInline(
-        &self,
-        result: &mut HitTestResult<'_, L>,
-        location: &HitTestLocation,
-    ) -> bool;
-    fn LegacyHitTestAllPhases(
-        &self,
-        result: &mut HitTestResult<'_, L>,
-        location: &HitTestLocation,
-        offset: PhysicalOffset,
-    ) -> bool;
-    fn LegacyNodeAtPoint(
-        &self,
-        result: &mut HitTestResult<'_, L>,
-        location: &HitTestLocation,
-        offset: PhysicalOffset,
-        phase: HitTestPhase,
-    ) -> bool;
-    fn HitTestOverflowControl(
-        &self,
-        result: &mut HitTestResult<'_, L>,
-        location: &HitTestLocation,
-        offset: PhysicalOffset,
-    ) -> bool;
-    fn HitTestCulledInline(
-        &self,
-        parent: &dyn CulledInlineLayout,
-        result: &mut HitTestResult<'_, L>,
-        location: &HitTestLocation,
-        offset: PhysicalOffset,
-        cursor: InlineCursor<'_, L>,
-    ) -> bool;
+fn ParentLayoutObject(object: &LayoutObject) -> Option<&LayoutObject> {
+    unsafe { object.Parent().as_ref() }
 }
-
-// Source: .h:263-340; .cc:2715-2716,2890-2891. Borrow the resident child slice.
-// TODO(I3): one impl, resident::ResidentFragment<'_, L> (LayoutObject for
-// CulledInlineLayout). Folding needs a compiler: ResidentFragment implements
-// PhysicalFragment and FragmentItem with same-named methods of different types
-// (Flags, Style, NodeForHitTest, ObjectBoundingBox), and PhysicalFragmentRef /
-// FragmentItemRef deref to these trait objects through the whole
-// BoxFragmentPainter walk, generic over L.
-pub trait FragmentChildren<L: ?Sized> {
-    fn len(&self) -> usize;
-    fn at(&self, index: usize) -> FragmentLink<'_, L>;
+fn HasPreviousOrNextSibling(object: &LayoutObject) -> bool {
+    !object.PreviousSibling().is_null() || !object.NextSibling().is_null()
 }
-pub struct FragmentLink<'a, L: ?Sized> {
-    pub fragment: PhysicalFragmentRef<'a, L>,
-    pub offset: PhysicalOffset,
-}
-// Call-scoped adapter values preserve the native child/item owner without
-// requiring a copied tree, registry, or allocation per visited fragment.
-pub enum PhysicalFragmentRef<'a, L: ?Sized> {
-    Borrowed(&'a dyn PhysicalFragment<L>),
-    Resident(crate::resident::ResidentFragment<'a, L>),
-}
-impl<'a, L: ?Sized> std::ops::Deref for PhysicalFragmentRef<'a, L> {
-    type Target = dyn PhysicalFragment<L> + 'a;
-    fn deref(&self) -> &Self::Target {
-        match self {
-            Self::Borrowed(value) => *value,
-            Self::Resident(value) => value,
+// LayoutObject::IsDescendantOf (layout_object.cc).
+fn IsDescendantOf(object: &LayoutObject, ancestor: &LayoutObject) -> bool {
+    let mut parent = ParentLayoutObject(object);
+    while let Some(current) = parent {
+        if std::ptr::eq(current, ancestor) {
+            return true;
         }
+        parent = ParentLayoutObject(current);
     }
-}
-pub enum FragmentItemRef<'a, L: ?Sized> {
-    Borrowed(&'a dyn FragmentItem<L>),
-    Resident(crate::resident::ResidentFragment<'a, L>),
-}
-impl<'a, L: ?Sized> std::ops::Deref for FragmentItemRef<'a, L> {
-    type Target = dyn FragmentItem<L> + 'a;
-    fn deref(&self) -> &Self::Target {
-        match self {
-            Self::Borrowed(value) => *value,
-            Self::Resident(value) => value,
-        }
-    }
-}
-// TODO(I3): one impl, resident::ResidentFragment<'_, L> (LayoutObject for
-// CulledInlineLayout). Folding needs a compiler: ResidentFragment implements
-// PhysicalFragment and FragmentItem with same-named methods of different types
-// (Flags, Style, NodeForHitTest, ObjectBoundingBox), and PhysicalFragmentRef /
-// FragmentItemRef deref to these trait objects through the whole
-// BoxFragmentPainter walk, generic over L.
-pub trait PhysicalFragment<L: ?Sized> {
-    fn Flags(&self) -> FragmentFlags;
-    fn Size(&self) -> PhysicalSize;
-    fn Style(&self) -> &dyn HitTestStyle;
-    fn Geometry(&self) -> &dyn FragmentGeometryQueries<L>;
-    fn ResultFragment(&self) -> &dyn HitTestBoxFragment;
-    fn NodeForHitTest(&self) -> Option<HitTestNode>;
-    fn GetNode(&self) -> Option<HitTestNode>;
-    fn SelfOrContainerLayoutObject(&self) -> &dyn CulledInlineLayout;
-    fn Children(&self) -> &dyn FragmentChildren<L>;
-    fn Items(&self) -> Option<InlineCursor<'_, L>>;
-    fn ScrolledContentOffset(&self) -> PhysicalOffset;
-    fn OverscrollContentOffset(&self) -> PhysicalOffset;
-    fn IsInSelfHitTestingPhase(&self, phase: HitTestPhase) -> bool;
+    false
 }
 
-// TODO(I3): one impl, resident::ResidentFragment<'_, L> (LayoutObject for
-// CulledInlineLayout). Folding needs a compiler: ResidentFragment implements
-// PhysicalFragment and FragmentItem with same-named methods of different types
-// (Flags, Style, NodeForHitTest, ObjectBoundingBox), and PhysicalFragmentRef /
-// FragmentItemRef deref to these trait objects through the whole
-// BoxFragmentPainter walk, generic over L.
-pub trait FragmentItem<L: ?Sized> {
-    fn Flags(&self) -> ItemFlags;
-    fn Style(&self) -> &dyn HitTestStyle;
-    fn NodeForHitTest(&self) -> Option<HitTestNode>;
-    fn LayoutObject(&self) -> &dyn CulledInlineLayout;
-    fn BoxFragment(&self) -> Option<PhysicalFragmentRef<'_, L>>;
-    fn LineBoxFragment(&self) -> Option<PhysicalFragmentRef<'_, L>>;
-    fn OffsetInContainerFragment(&self) -> PhysicalOffset;
-    fn InkOverflowRect(&self) -> PhysicalRect;
-    fn SelfInkOverflowRect(&self) -> PhysicalRect;
-    fn SvgUnscaledQuad(&self) -> gfx::QuadF;
-    fn ObjectBoundingBox(&self) -> gfx::RectF;
-    fn ComputeTextBoundsRectForHitTest(
-        &self,
-        offset: PhysicalOffset,
-        visual_overflow: bool,
-    ) -> PhysicalRect;
-}
-
-// Source: .cc:2487-2489,2518-2525,2613-2616,2805-2807,2854,2945-2946
-// A cursor is a borrowed owner and an item position, never an item vector copy.
-// TODO(I3): one impl, resident::ResidentFragment<'_, L> (LayoutObject for
-// CulledInlineLayout). Folding needs a compiler: ResidentFragment implements
-// PhysicalFragment and FragmentItem with same-named methods of different types
-// (Flags, Style, NodeForHitTest, ObjectBoundingBox), and PhysicalFragmentRef /
-// FragmentItemRef deref to these trait objects through the whole
-// BoxFragmentPainter walk, generic over L.
-pub trait FragmentItems<L: ?Sized> {
-    fn ContainerFragment(&self) -> &dyn PhysicalFragment<L>;
-    fn At(&self, position: usize) -> FragmentItemRef<'_, L>;
-    fn SiblingItemIndices(&self, parent: Option<usize>) -> Vec<usize>;
-}
+// The resident PhysicalFragment / FragmentItem the painter walks
+// (physical_fragment.h, fragment_item.h); child and item links borrow the
+// native owner.
+pub use crate::resident::{FragmentChildren, FragmentLink, ResidentFragment, ResidentFragmentItem};
 // Keep the existing painter input path for the source InlineCursor owner.
 pub use crate::core::layout::inline::inline_cursor::InlineCursor;
 
 // Source: .cc:102-130
-fn IsVisibleToPaintFragment<L: ?Sized>(fragment: &dyn PhysicalFragment<L>) -> bool {
+fn IsVisibleToPaintFragment(fragment: &ResidentFragment<'_>) -> bool {
     let flags = fragment.Flags();
     if flags.hidden_for_paint {
         return false;
     }
     let style = fragment.Style();
-    if style.Visibility() != EVisibility::kVisible && !style.IsTableBackgroundDisplay() {
+    if style.Visibility() != EVisibility::kVisible && !IsTableBackgroundDisplay(style) {
         return false;
     }
     if flags.atomic_inline
         && flags.self_painting_layer
-        && fragment.Geometry().AtomicInlineItemHiddenForPaint()
+        && fragment.AtomicInlineItemHiddenForPaint()
     {
         return false;
     }
     true
 }
 // Source: .cc:132-142
-fn IsVisibleToHitTestStyle<L: ?Sized>(
-    style: &dyn HitTestStyle,
-    request: &HitTestResultRequest<'_, L>,
+fn IsVisibleToHitTestStyle(
+    style: &ComputedStyle,
+    request: &HitTestResultRequest<'_, ()>,
 ) -> bool {
     request.IgnorePointerEventsNone() || style.UsedPointerEvents() != EPointerEvents::kNone
 }
 // Source: .cc:144-165
-fn IsVisibleToHitTestItem<L: ?Sized>(
-    item: &dyn FragmentItem<L>,
-    request: &HitTestResultRequest<'_, L>,
+fn IsVisibleToHitTestItem(
+    item: &ResidentFragmentItem<'_>,
+    request: &HitTestResultRequest<'_, ()>,
 ) -> bool {
     let flags = item.Flags();
     let style = item.Style();
@@ -343,9 +173,9 @@ fn IsVisibleToHitTestItem<L: ?Sized>(
     false
 }
 // Source: .cc:167-183
-fn IsVisibleToHitTestFragment<L: ?Sized>(
-    fragment: &dyn PhysicalFragment<L>,
-    request: &HitTestResultRequest<'_, L>,
+fn IsVisibleToHitTestFragment(
+    fragment: &ResidentFragment<'_>,
+    request: &HitTestResultRequest<'_, ()>,
 ) -> bool {
     if !IsVisibleToHitTestStyle(fragment.Style(), request) {
         return false;
@@ -357,33 +187,40 @@ fn IsVisibleToHitTestFragment<L: ?Sized>(
 }
 
 // Source: .cc:185-234
-fn HitTestCulledInlineAncestors<L: ?Sized>(
-    result: &mut HitTestResult<'_, L>,
-    parent_cursor: InlineCursor<'_, L>,
-    mut current: &dyn CulledInlineLayout,
-    limit: &dyn CulledInlineLayout,
-    previous_sibling: Option<&dyn FragmentItem<L>>,
+fn HitTestCulledInlineAncestors(
+    result: &mut HitTestResult<'_, ()>,
+    parent_cursor: InlineCursor<'_>,
+    mut current: &LayoutObject,
+    limit: &LayoutObject,
+    previous_sibling: Option<&ResidentFragmentItem<'_>>,
     location: &HitTestLocation,
     offset: PhysicalOffset,
-    queries: &dyn FragmentGeometryQueries<L>,
+    queries: &ResidentFragment<'_>,
 ) -> bool {
     // Chromium's native InlineCursor guarantees a strict descendant here.
     // Resident item projections can also expose the container's own item; in
     // that case there are no culled ancestors between the two objects.
-    if current.Identity() == limit.Identity() || !current.IsDescendantOf(limit) {
+    if LayoutObjectIdentity(current) == LayoutObjectIdentity(limit)
+        || !IsDescendantOf(current, limit)
+    {
         return false;
     }
-    debug_assert!(current.Identity() != limit.Identity() && current.IsDescendantOf(limit));
-    if previous_sibling.is_some_and(|s| current.Identity() == s.LayoutObject().Identity()) {
+    debug_assert!(
+        LayoutObjectIdentity(current) != LayoutObjectIdentity(limit)
+            && IsDescendantOf(current, limit)
+    );
+    if previous_sibling
+        .is_some_and(|s| LayoutObjectIdentity(current) == LayoutObjectIdentity(s.LayoutObject()))
+    {
         return false;
     }
-    while let Some(parent) = current.Parent() {
-        if parent.Identity() == limit.Identity() {
+    while let Some(parent) = ParentLayoutObject(current) {
+        if LayoutObjectIdentity(parent) == LayoutObjectIdentity(limit) {
             break;
         }
-        if current.HasPreviousOrNextSibling()
+        if HasPreviousOrNextSibling(current)
             && previous_sibling
-                .is_some_and(|s| !s.Flags().floating && s.LayoutObject().IsDescendantOf(parent))
+                .is_some_and(|s| !s.Flags().floating && IsDescendantOf(s.LayoutObject(), parent))
         {
             break;
         }
@@ -397,12 +234,12 @@ fn HitTestCulledInlineAncestors<L: ?Sized>(
     false
 }
 // Source: .cc:236-258
-fn HitTestCulledInlineAncestorsForItem<L: ?Sized>(
-    result: &mut HitTestResult<'_, L>,
-    container: &dyn PhysicalFragment<L>,
-    parent_cursor: InlineCursor<'_, L>,
-    item: &dyn FragmentItem<L>,
-    previous_sibling: Option<&dyn FragmentItem<L>>,
+fn HitTestCulledInlineAncestorsForItem(
+    result: &mut HitTestResult<'_, ()>,
+    container: &ResidentFragment<'_>,
+    parent_cursor: InlineCursor<'_>,
+    item: &ResidentFragmentItem<'_>,
+    previous_sibling: Option<&ResidentFragmentItem<'_>>,
     location: &HitTestLocation,
     physical_offset: PhysicalOffset,
 ) -> bool {
@@ -418,16 +255,16 @@ fn HitTestCulledInlineAncestorsForItem<L: ?Sized>(
         previous_sibling,
         location,
         fallback,
-        container.Geometry(),
+        container,
     )
 }
 
 // Source: .cc:323-347
-pub fn HitTestAllPhasesInFragment<L: ?Sized>(
-    fragment: &dyn PhysicalFragment<L>,
+pub fn HitTestAllPhasesInFragment(
+    fragment: &ResidentFragment<'_>,
     location: &HitTestLocation,
     offset: PhysicalOffset,
-    result: &mut HitTestResult<'_, L>,
+    result: &mut HitTestResult<'_, ()>,
 ) -> bool {
     let flags = fragment.Flags();
     if !flags.can_traverse {
@@ -435,18 +272,17 @@ pub fn HitTestAllPhasesInFragment<L: ?Sized>(
             return false;
         }
         return fragment
-            .Geometry()
             .LegacyHitTestAllPhases(result, location, offset);
     }
-    if !fragment.Geometry().MayIntersect(result, location, offset) {
+    if !fragment.MayIntersect(result, location, offset) {
         return false;
     }
     BoxFragmentPainter::new(fragment).HitTestAllPhases(result, location, offset)
 }
 // Source: .cc:349-374
-pub fn HitTestReplacedNormalFlowInline<L: ?Sized>(
-    fragment: &dyn PhysicalFragment<L>,
-    result: &mut HitTestResult<'_, L>,
+pub fn HitTestReplacedNormalFlowInline(
+    fragment: &ResidentFragment<'_>,
+    result: &mut HitTestResult<'_, ()>,
     location: &HitTestLocation,
     offset: PhysicalOffset,
     phase: HitTestPhase,
@@ -454,7 +290,7 @@ pub fn HitTestReplacedNormalFlowInline<L: ?Sized>(
     if phase != HitTestPhase::kForeground {
         return false;
     }
-    let geometry = fragment.Geometry();
+    let geometry = fragment;
     if !geometry.HasLayer() || !geometry.ShouldPaintReplacedNormalFlowInline() {
         return false;
     }
@@ -464,12 +300,12 @@ pub fn HitTestReplacedNormalFlowInline<L: ?Sized>(
     geometry.HitTestReplacedNormalFlowInline(result, location)
 }
 // Source: .cc:376-393
-pub fn NodeAtPointInFragment<L: ?Sized>(
-    fragment: &dyn PhysicalFragment<L>,
+pub fn NodeAtPointInFragment(
+    fragment: &ResidentFragment<'_>,
     location: &HitTestLocation,
     offset: PhysicalOffset,
     phase: HitTestPhase,
-    result: &mut HitTestResult<'_, L>,
+    result: &mut HitTestResult<'_, ()>,
 ) -> bool {
     let flags = fragment.Flags();
     if !flags.can_traverse {
@@ -477,10 +313,9 @@ pub fn NodeAtPointInFragment<L: ?Sized>(
             return false;
         }
         return fragment
-            .Geometry()
             .LegacyNodeAtPoint(result, location, offset, phase);
     }
-    if !fragment.Geometry().MayIntersect(result, location, offset) {
+    if !fragment.MayIntersect(result, location, offset) {
         return false;
     }
     BoxFragmentPainter::new(fragment).NodeAtPoint(result, location, offset, phase)
@@ -488,26 +323,26 @@ pub fn NodeAtPointInFragment<L: ?Sized>(
 
 // Source: .h:226-256. The mutable result borrow stays at the same address for
 // the complete traversal; adjusted contexts only reborrow this same result.
-pub struct HitTestContext<'l, 'r, 'q, L: ?Sized> {
+pub struct HitTestContext<'l, 'r, 'q> {
     pub phase: HitTestPhase,
     pub location: &'l HitTestLocation,
     pub inline_root_offset: PhysicalOffset,
-    pub result: &'r mut HitTestResult<'q, L>,
+    pub result: &'r mut HitTestResult<'q, ()>,
 }
 // Kept: two impls (PhysicalRect, gfx::QuadF) for the source's overloaded
 // hit-test bounds.
 pub trait HitTestBounds {
-    fn Add<L: ?Sized>(
+    fn Add(
         &self,
-        result: &mut HitTestResult<'_, L>,
+        result: &mut HitTestResult<'_, ()>,
         node: Option<HitTestNode>,
         location: &HitTestLocation,
     ) -> ListBasedHitTestBehavior;
 }
 impl HitTestBounds for PhysicalRect {
-    fn Add<L: ?Sized>(
+    fn Add(
         &self,
-        result: &mut HitTestResult<'_, L>,
+        result: &mut HitTestResult<'_, ()>,
         node: Option<HitTestNode>,
         location: &HitTestLocation,
     ) -> ListBasedHitTestBehavior {
@@ -515,28 +350,28 @@ impl HitTestBounds for PhysicalRect {
     }
 }
 impl HitTestBounds for gfx::QuadF {
-    fn Add<L: ?Sized>(
+    fn Add(
         &self,
-        result: &mut HitTestResult<'_, L>,
+        result: &mut HitTestResult<'_, ()>,
         node: Option<HitTestNode>,
         location: &HitTestLocation,
     ) -> ListBasedHitTestBehavior {
         result.AddNodeToListBasedTestResultQuad(node, location, self)
     }
 }
-impl<L: ?Sized> HitTestContext<'_, '_, '_, L> {
+impl HitTestContext<'_, '_, '_> {
     // Source: .h:230-237; .cc:2220-2230
     pub fn AddNodeToResult<B: HitTestBounds>(
         &mut self,
         node: Option<HitTestNode>,
-        fragment: &dyn PhysicalFragment<L>,
+        fragment: &ResidentFragment<'_>,
         bounds: &B,
         offset: PhysicalOffset,
     ) -> bool {
         if node.is_some() && self.result.InnerNode().is_none() {
             self.result.SetNodeAndFragmentPosition(
                 node.clone(),
-                Some(fragment.ResultFragment()),
+                fragment.ResultFragment(),
                 *self.location.Point() - offset,
             );
         }
@@ -546,7 +381,7 @@ impl<L: ?Sized> HitTestContext<'_, '_, '_, L> {
     pub fn AddNodeToResultWithContentOffset<B: HitTestBounds>(
         &mut self,
         node: Option<HitTestNode>,
-        container: &dyn PhysicalFragment<L>,
+        container: &ResidentFragment<'_>,
         bounds: &B,
         mut offset: PhysicalOffset,
     ) -> bool {
@@ -558,13 +393,13 @@ impl<L: ?Sized> HitTestContext<'_, '_, '_, L> {
 }
 
 // Source: .h:337-340. These are references into the canonical native owners.
-pub struct BoxFragmentPainter<'a, L: ?Sized> {
-    box_fragment_: &'a dyn PhysicalFragment<L>,
-    inline_box_cursor_: Option<InlineCursor<'a, L>>,
-    box_item_: Option<&'a dyn FragmentItem<L>>,
+pub struct BoxFragmentPainter<'a> {
+    box_fragment_: &'a ResidentFragment<'a>,
+    inline_box_cursor_: Option<InlineCursor<'a>>,
+    box_item_: Option<&'a ResidentFragmentItem<'a>>,
 }
-impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
-    pub fn new(fragment: &'a dyn PhysicalFragment<L>) -> Self {
+impl<'a> BoxFragmentPainter<'a> {
+    pub fn new(fragment: &'a ResidentFragment<'a>) -> Self {
         Self {
             box_fragment_: fragment,
             inline_box_cursor_: None,
@@ -572,9 +407,9 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
         }
     }
     pub fn WithInlineItem(
-        fragment: &'a dyn PhysicalFragment<L>,
-        cursor: InlineCursor<'a, L>,
-        item: &'a dyn FragmentItem<L>,
+        fragment: &'a ResidentFragment<'a>,
+        cursor: InlineCursor<'a>,
+        item: &'a ResidentFragmentItem<'a>,
     ) -> Self {
         Self {
             box_fragment_: fragment,
@@ -588,19 +423,17 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
         if let Some(item) = self.box_item_ {
             return self
                 .box_fragment_
-                .Geometry()
                 .ApplyFiltersToRect(item.SelfInkOverflowRect());
         }
         debug_assert!(!self.box_fragment_.Flags().inline_box);
         self.box_fragment_
-            .Geometry()
             .VisualOverflowRectIncludingFilters()
     }
 
     // Source: .h:68-75; .cc:2243-2249
     pub fn NodeAtPoint(
         &self,
-        result: &mut HitTestResult<'_, L>,
+        result: &mut HitTestResult<'_, ()>,
         location: &HitTestLocation,
         offset: PhysicalOffset,
         phase: HitTestPhase,
@@ -610,7 +443,7 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
     // Source: .h:76-80; .cc:2251-2259
     pub fn NodeAtPointWithInlineRoot(
         &self,
-        result: &mut HitTestResult<'_, L>,
+        result: &mut HitTestResult<'_, ()>,
         location: &HitTestLocation,
         offset: PhysicalOffset,
         inline_root_offset: PhysicalOffset,
@@ -630,12 +463,12 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
     // Source: .h:263-264; .cc:2261-2425
     pub fn NodeAtPointWithContext(
         &self,
-        hit: &mut HitTestContext<'_, '_, '_, L>,
+        hit: &mut HitTestContext<'_, '_, '_>,
         offset: PhysicalOffset,
     ) -> bool {
         let fragment = self.box_fragment_;
         let flags = fragment.Flags();
-        let geometry = fragment.Geometry();
+        let geometry = fragment;
         debug_assert!(geometry.MayIntersect(hit.result, hit.location, offset));
         if !flags.first_for_node && !flags.can_paint_multiple_fragments {
             return false;
@@ -773,13 +606,13 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
     fn UpdateHitTestResultForView(
         &self,
         bounds: &PhysicalRect,
-        hit: &mut HitTestContext<'_, '_, '_, L>,
+        hit: &mut HitTestContext<'_, '_, '_>,
     ) -> bool {
         let fragment = self.box_fragment_;
-        if !fragment.Geometry().IsLayoutView() || hit.result.InnerNode().is_some() {
+        if !fragment.IsLayoutView() || hit.result.InnerNode().is_some() {
             return false;
         }
-        let Some(element) = fragment.Geometry().DocumentElement() else {
+        let Some(element) = fragment.DocumentElement() else {
             return false;
         };
         let children = fragment.Children();
@@ -793,7 +626,7 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
             {
                 return hit.AddNodeToResultWithContentOffset(
                     Some(element),
-                    &*child.fragment,
+                    &child.fragment,
                     bounds,
                     child.offset,
                 );
@@ -804,7 +637,7 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
     // Source: .h:82-84; .cc:2446-2468
     pub fn HitTestAllPhases(
         &self,
-        result: &mut HitTestResult<'_, L>,
+        result: &mut HitTestResult<'_, ()>,
         location: &HitTestLocation,
         offset: PhysicalOffset,
     ) -> bool {
@@ -823,9 +656,9 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
     // Source: .h:302-304; .cc:2470-2511
     fn HitTestTextItem(
         &self,
-        hit: &mut HitTestContext<'_, '_, '_, L>,
-        item: &dyn FragmentItem<L>,
-        cursor: &InlineCursor<'_, L>,
+        hit: &mut HitTestContext<'_, '_, '_>,
+        item: &ResidentFragmentItem<'_>,
+        cursor: &InlineCursor<'_>,
     ) -> bool {
         debug_assert!(item.Flags().kind == ItemKind::Text);
         if hit.phase != HitTestPhase::kForeground
@@ -847,7 +680,6 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
         }
         let rect = self
             .box_fragment_
-            .Geometry()
             .TextCombineBounds(item, hit.inline_root_offset)
             .unwrap_or_else(|| {
                 item.ComputeTextBoundsRectForHitTest(
@@ -868,13 +700,13 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
     // Source: .h:309-312; .cc:2513-2584
     fn HitTestLineBoxFragment(
         &self,
-        hit: &mut HitTestContext<'_, '_, '_, L>,
-        fragment: &dyn PhysicalFragment<L>,
-        cursor: &InlineCursor<'_, L>,
+        hit: &mut HitTestContext<'_, '_, '_>,
+        fragment: &ResidentFragment<'_>,
+        cursor: &InlineCursor<'_>,
         offset: PhysicalOffset,
     ) -> bool {
         let item_value = cursor.Current().expect("line box cursor is positioned");
-        let item = &*item_value;
+        let item = &item_value;
         let mut overflow = item.InkOverflowRect();
         overflow.Move(&offset);
         if !hit.location.Intersects(&overflow) {
@@ -901,7 +733,6 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
         if self.box_fragment_.Style().HasBorderRadius()
             && !hit.location.IntersectsContouredRect(
                 self.box_fragment_
-                    .Geometry()
                     .ContouredBorder(bounds, false)
                     .as_ref(),
             )
@@ -941,9 +772,9 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
     // Source: .h:285-291; .cc:2586-2629
     fn HitTestInlineChildBoxFragment(
         &self,
-        hit: &mut HitTestContext<'_, '_, '_, L>,
-        fragment: &dyn PhysicalFragment<L>,
-        cursor: &InlineCursor<'_, L>,
+        hit: &mut HitTestContext<'_, '_, '_>,
+        fragment: &ResidentFragment<'_>,
+        cursor: &InlineCursor<'_>,
         offset: PhysicalOffset,
     ) -> bool {
         let flags = fragment.Flags();
@@ -960,14 +791,13 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
                 && HitTestAllPhasesInFragment(fragment, hit.location, offset, hit.result);
         }
         if !fragment
-            .Geometry()
             .MayIntersect(hit.result, hit.location, offset)
         {
             return false;
         }
         if flags.inline_box {
             let item_value = cursor.Current().expect("inline fragment cursor has item");
-            let item = &*item_value;
+            let item = &item_value;
             return BoxFragmentPainter::WithInlineItem(fragment, cursor.clone(), item)
                 .NodeAtPointWithContext(hit, offset);
         }
@@ -977,16 +807,16 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
     // Source: .h:292-295; .cc:2631-2669
     fn HitTestChildBoxItem(
         &self,
-        hit: &mut HitTestContext<'_, '_, '_, L>,
-        container: &dyn PhysicalFragment<L>,
-        item: &dyn FragmentItem<L>,
-        cursor: &InlineCursor<'_, L>,
+        hit: &mut HitTestContext<'_, '_, '_>,
+        container: &ResidentFragment<'_>,
+        item: &ResidentFragmentItem<'_>,
+        cursor: &InlineCursor<'_>,
     ) -> bool {
         if !item.Flags().svg_inline {
             let fragment_value = item
                 .BoxFragment()
                 .expect("non-SVG box item has native box fragment");
-            let fragment = &*fragment_value;
+            let fragment = &fragment_value;
             return self.HitTestInlineChildBoxFragment(
                 hit,
                 fragment,
@@ -1018,7 +848,7 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
     // Source: .h:265-266; .cc:2671-2695
     fn HitTestChildren(
         &self,
-        hit: &mut HitTestContext<'_, '_, '_, L>,
+        hit: &mut HitTestContext<'_, '_, '_>,
         offset: PhysicalOffset,
     ) -> bool {
         if let Some(cursor) = self.inline_box_cursor_.as_ref() {
@@ -1041,9 +871,9 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
     // Source: .h:267-270; .cc:2697-2706
     fn HitTestChildrenInItems(
         &self,
-        hit: &mut HitTestContext<'_, '_, '_, L>,
-        container: &dyn PhysicalFragment<L>,
-        children: InlineCursor<'_, L>,
+        hit: &mut HitTestContext<'_, '_, '_>,
+        container: &ResidentFragment<'_>,
+        children: InlineCursor<'_>,
         _offset: PhysicalOffset,
     ) -> bool {
         children.Current().is_some() && self.HitTestItemsChildren(hit, container, children)
@@ -1051,7 +881,7 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
     // Source: .h:271-274; .cc:2708-2774
     fn HitTestBlockChildren(
         &self,
-        result: &mut HitTestResult<'_, L>,
+        result: &mut HitTestResult<'_, ()>,
         location: &HitTestLocation,
         offset: PhysicalOffset,
         mut phase: HitTestPhase,
@@ -1062,7 +892,7 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
         let children = self.box_fragment_.Children();
         for i in (0..children.len()).rev() {
             let child = children.at(i);
-            let fragment = &*child.fragment;
+            let fragment = &child.fragment;
             let flags = fragment.Flags();
             debug_assert!(flags.is_box);
             if flags.destroyed_or_moved {
@@ -1094,7 +924,7 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
             if let Some(node) = fragment.NodeForHitTest() {
                 result.SetNodeAndFragmentPosition(
                     Some(node),
-                    Some(fragment.ResultFragment()),
+                    fragment.ResultFragment(),
                     *location.Point() - offset,
                 );
                 return true;
@@ -1109,7 +939,7 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
             };
             result.SetNodeAndFragmentPosition(
                 Some(node),
-                Some(self.box_fragment_.ResultFragment()),
+                self.box_fragment_.ResultFragment(),
                 *location.Point() - offset - scrolled,
             );
             return true;
@@ -1118,8 +948,8 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
     }
     // Source: .h:334-335; .cc:2776-2799
     fn ShouldHitTestCulledInlineAncestors(
-        hit: &HitTestContext<'_, '_, '_, L>,
-        item: &dyn FragmentItem<L>,
+        hit: &HitTestContext<'_, '_, '_>,
+        item: &ResidentFragmentItem<'_>,
     ) -> bool {
         if hit.phase != HitTestPhase::kForeground || item.Flags().kind == ItemKind::Line {
             return false;
@@ -1132,13 +962,13 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
     // Source: .h:275-277; .cc:2801-2869
     fn HitTestItemsChildren(
         &self,
-        hit: &mut HitTestContext<'_, '_, '_, L>,
-        container: &dyn PhysicalFragment<L>,
-        children: InlineCursor<'_, L>,
+        hit: &mut HitTestContext<'_, '_, '_>,
+        container: &ResidentFragment<'_>,
+        children: InlineCursor<'_>,
     ) -> bool {
         let mut cursor = children.clone();
         while let Some(item_value) = cursor.Current() {
-            let item = &*item_value;
+            let item = &item_value;
             if item.Flags().destroyed_or_moved {
                 // The retained Layout result can outlive a moved source
                 // object until the next lifecycle commit. Chromium marks this
@@ -1149,7 +979,7 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
             }
             if item.Flags().self_painting_layer {
                 if let Some(fragment_value) = item.BoxFragment() {
-                    let fragment = &*fragment_value;
+                    let fragment = &fragment_value;
                     if HitTestReplacedNormalFlowInline(
                         fragment,
                         hit.result,
@@ -1171,7 +1001,7 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
                 }
                 ItemKind::Line => {
                     if let Some(fragment_value) = item.LineBoxFragment() {
-                        let fragment = &*fragment_value;
+                        let fragment = &fragment_value;
                         if self.HitTestLineBoxFragment(
                             hit,
                             fragment,
@@ -1202,7 +1032,7 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
                     container,
                     children.clone(),
                     item,
-                    cursor.Current().as_deref(),
+                    cursor.Current().as_ref(),
                     hit.location,
                     child_offset,
                 ) {
@@ -1215,8 +1045,8 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
     // Source: .h:278-280; .cc:2871-2940
     fn HitTestFloatingChildren(
         &self,
-        hit: &mut HitTestContext<'_, '_, '_, L>,
-        container: &dyn PhysicalFragment<L>,
+        hit: &mut HitTestContext<'_, '_, '_>,
+        container: &ResidentFragment<'_>,
         offset: PhysicalOffset,
     ) -> bool {
         debug_assert!(hit.phase == HitTestPhase::kFloat && container.Flags().floating_descendants);
@@ -1228,7 +1058,7 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
         let children = container.Children();
         for i in (0..children.len()).rev() {
             let child = children.at(i);
-            let fragment = &*child.fragment;
+            let fragment = &child.fragment;
             let flags = fragment.Flags();
             if flags.destroyed_or_moved || flags.self_painting_layer || !flags.is_box {
                 continue;
@@ -1264,13 +1094,13 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
     // Source: .h:281-283; .cc:2942-2998
     fn HitTestFloatingChildItems(
         &self,
-        hit: &mut HitTestContext<'_, '_, '_, L>,
-        children: InlineCursor<'_, L>,
+        hit: &mut HitTestContext<'_, '_, '_>,
+        children: InlineCursor<'_>,
         offset: PhysicalOffset,
     ) -> bool {
         let mut cursor = children.clone();
         while let Some(item_value) = cursor.Current() {
-            let item = &*item_value;
+            let item = &item_value;
             if item.Flags().destroyed_or_moved {
                 cursor.MoveToPreviousSibling();
                 continue;
@@ -1278,7 +1108,7 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
             match item.Flags().kind {
                 ItemKind::Box => {
                     if let Some(fragment_value) = item.BoxFragment() {
-                        let fragment = &*fragment_value;
+                        let fragment = &fragment_value;
                         let flags = fragment.Flags();
                         if flags.self_painting_layer {
                             cursor.MoveToPreviousSibling();
@@ -1344,7 +1174,6 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
         let rect = PhysicalRect::new(border_box_location, self.box_fragment_.Size());
         !location.IntersectsContouredRect(
             self.box_fragment_
-                .Geometry()
                 .ContouredBorder(rect, true)
                 .as_ref(),
         )
@@ -1352,11 +1181,10 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
     // Source: .h:320-321; .cc:3011-3019
     fn HitTestOverflowControl(
         &self,
-        hit: &mut HitTestContext<'_, '_, '_, L>,
+        hit: &mut HitTestContext<'_, '_, '_>,
         offset: PhysicalOffset,
     ) -> bool {
         self.box_fragment_
-            .Geometry()
             .HitTestOverflowControl(hit.result, hit.location, offset)
     }
 }

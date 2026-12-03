@@ -1,7 +1,7 @@
 //! Resident ports for Paint's source ClipPathClipper, without a clip graph.
 //! Chromium clip_path_clipper.cc:237-257,364-400,461-532;
 //! layout_svg_resource_clipper.cc:46-104,237-281; svg_use_element.cc:545-560.
-use super::{svg_dispatch, ResidentHitTestServices};
+use super::{svg_dispatch, ResidentQueryServices};
 use crate::{
     core::layout::{
         hit_test_location::HitTestLocation,
@@ -75,7 +75,7 @@ impl ClipPathLocation for HitTestLocation {
 pub struct ResidentClipGeometry<'a> {
     pub source: NativeHitTestCursor<'a>,
     pub root: PaintFragmentCursor<'a>,
-    pub services: &'a dyn ResidentHitTestServices<()>,
+    pub services: &'a ResidentQueryServices<'a>,
 }
 impl ClipPathGeometry<HitTestLocation> for ResidentClipGeometry<'_> {
     fn Operation(&self) -> Option<&dyn ClipPathOperation> {

@@ -7,7 +7,7 @@ use super::{
     hit_test_result::HitTestResult,
     layout_inline::{self, LayoutInlineHitTestSource},
 };
-use crate::core::paint::box_fragment_painter::PhysicalFragment;
+use crate::resident::ResidentFragment;
 use foundation::{layout_hit_test::LayoutHitTestKind as Kind, PhysicalOffset};
 
 pub use super::layout_block::NodeAtPoint as BlockNodeAtPoint;
@@ -42,7 +42,7 @@ pub type NativeHitTestResult = Result<bool, NativeHitTestRequiredPort>;
 // merge per Blink class with renames and the &dyn returns change lifetimes.
 pub trait NativeLayoutHitTestSource<'r> {
     fn Kind(&self) -> Kind;
-    fn Fragment(&self) -> Option<&dyn PhysicalFragment<()>>;
+    fn Fragment(&self) -> Option<&ResidentFragment<'_>>;
     fn MayIntersect(
         &self,
         result: &HitTestResult<'r, ()>,

@@ -3,7 +3,7 @@
 use super::{
     child_frame_query::LocalChildFrameIdentity,
     query_services::ResidentQueryServices,
-    ResidentHitTestServices, ResidentLayer, ResidentLayerServices,
+    ResidentLayer,
 };
 use crate::core::layout::{
     hit_test_location::HitTestLocation,

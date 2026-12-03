@@ -16,7 +16,7 @@ use interaction_hit_testing::{
     },
     resident::{
         query_services::{ResidentQueryError, ResidentQueryServices, ResidentQueryViewport},
-        ResidentLayer, ResidentLayerServices,
+        ResidentLayer,
     },
 };
 use layout::output::LayoutOutput;
