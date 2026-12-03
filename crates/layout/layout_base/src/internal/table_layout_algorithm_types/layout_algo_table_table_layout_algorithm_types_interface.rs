@@ -1,17 +1,18 @@
 #![allow(non_snake_case)]
 #![allow(non_upper_case_globals)]
 
-use foundation::{HeapVector, LayoutUnit, Vector, Visitor};
+use foundation::{EDisplay, HeapVector, LayoutUnit, Vector, Visitor};
 use layout_geometry::geometry::box_strut::BoxStrut;
 
 use super::super::block_node::BlockNode;
+use super::super::layout_input_node::LayoutInputNode;
 use super::super::min_max_sizes::MinMaxSizes;
 
-// Non-inline member bodies (TableTypes::Create*, CellInlineConstraint and
-// Column ::Encompass, TableGroupedChildren construction and iteration) are the
-// table algorithm of Chromium core/layout/table/table_layout_algorithm_types.cc.
-// Only the table package calls them, so they are extension traits in
-// `layout_algo_table::algorithms`.
+// The value members below (CellInlineConstraint and Column ::Encompass,
+// TableGroupedChildren construction and iteration) read only these records and
+// the BlockNode, so their table_layout_algorithm_types.cc bodies live with the
+// declarations. TableTypes::Create* need the table algorithm and stay in
+// `layout_algo_table::table_layout_algorithm_types`.
 
 // cpp: layoutng/internal/table_layout_algorithm_types.h:24-28
 pub struct TableTypes;
@@ -33,6 +34,27 @@ pub struct CellInlineConstraint {
     pub percent: Option<f32>,
     pub percent_border_padding: LayoutUnit,
     pub is_constrained: bool,
+}
+
+impl CellInlineConstraint {
+    // cpp: layoutng/internal/table_layout_algorithm_types.h:39
+    // cpp: layoutng_table/table_layout_algorithm_types.cc:238-262
+    pub fn Encompass(&mut self, other: &CellInlineConstraint) {
+        self.min_inline_size = self.min_inline_size.max(other.min_inline_size);
+        self.max_inline_size = if self.is_constrained == other.is_constrained {
+            self.max_inline_size.max(other.max_inline_size)
+        } else if self.is_constrained {
+            self.max_inline_size.max(other.min_inline_size)
+        } else {
+            debug_assert!(other.is_constrained);
+            self.min_inline_size.max(other.max_inline_size)
+        };
+        self.is_constrained |= other.is_constrained;
+        if other.percent > self.percent {
+            self.percent = other.percent;
+            self.percent_border_padding = other.percent_border_padding;
+        }
+    }
 }
 
 // cpp: layoutng/internal/table_layout_algorithm_types.h:44-56
@@ -111,6 +133,49 @@ impl Column {
     // cpp: layoutng/internal/table_layout_algorithm_types.h:111-113
     pub fn IsFixed(&self) -> bool {
         self.is_constrained && self.percent.is_none() && self.max_inline_size.is_some()
+    }
+
+    // cpp: layoutng/internal/table_layout_algorithm_types.h:103
+    // cpp: layoutng_table/table_layout_algorithm_types.cc:264-306
+    pub fn Encompass(&mut self, cell: &Option<CellInlineConstraint>) {
+        let Some(cell) = cell else {
+            return;
+        };
+        if self.is_constrained && self.is_table_fixed {
+            return;
+        }
+        if !self.is_table_fixed {
+            self.is_mergeable = false;
+        }
+        if let Some(min) = self.min_inline_size {
+            if min < cell.min_inline_size {
+                self.min_inline_size = Some(cell.min_inline_size);
+            }
+            self.max_inline_size = Some(if self.is_constrained {
+                self.max_inline_size
+                    .expect("constrained column maximum")
+                    .max(if cell.is_constrained {
+                        cell.max_inline_size
+                    } else {
+                        cell.min_inline_size
+                    })
+            } else {
+                self.max_inline_size
+                    .unwrap_or_default()
+                    .max(cell.max_inline_size)
+            });
+        } else {
+            self.min_inline_size = Some(cell.min_inline_size);
+            self.max_inline_size = Some(cell.max_inline_size);
+        }
+        if let (Some(min), Some(max)) = (self.min_inline_size, self.max_inline_size) {
+            self.max_inline_size = Some(min.max(max));
+        }
+        if cell.percent > self.percent {
+            self.percent = cell.percent;
+            self.percent_border_padding = cell.percent_border_padding;
+        }
+        self.is_constrained |= cell.is_constrained;
     }
 }
 
@@ -236,9 +301,61 @@ pub struct TableGroupedChildren {
 }
 
 impl TableGroupedChildren {
-    // Record member kept with the declaration (like TableBorders::Trace): the
-    // base GC trace bindings need it. The constructor and begin/end are table
-    // algorithms in `layout_algo_table::algorithms::TableGroupedChildrenAlgorithms`.
+    // cpp: layoutng/internal/table_layout_algorithm_types.h:241
+    // cpp: layoutng_table/table_layout_algorithm_types.cc:308-343
+    pub fn new(table: &BlockNode) -> Self {
+        let mut grouped = TableGroupedChildren {
+            captions: HeapVector::new(),
+            columns: HeapVector::new(),
+            header: BlockNode::null(),
+            bodies: HeapVector::new(),
+            footer: BlockNode::null(),
+        };
+        let mut child = table.FirstChild();
+        while child.is_non_null() {
+            let block_child = BlockNode::from(child.clone());
+            if block_child.IsTableCaption() {
+                grouped.captions.push(block_child);
+            } else {
+                match child.Style().Display() {
+                    EDisplay::kTableColumn | EDisplay::kTableColumnGroup => {
+                        grouped.columns.push(block_child)
+                    }
+                    EDisplay::kTableHeaderGroup => {
+                        if !grouped.header.is_non_null() {
+                            grouped.header = block_child;
+                        } else {
+                            grouped.bodies.push(block_child);
+                        }
+                    }
+                    EDisplay::kTableRowGroup => grouped.bodies.push(block_child),
+                    EDisplay::kTableFooterGroup => {
+                        if !grouped.footer.is_non_null() {
+                            grouped.footer = block_child;
+                        } else {
+                            grouped.bodies.push(block_child);
+                        }
+                    }
+                    _ => panic!("unexpected table child"),
+                }
+            }
+            child = Self::BlockChildNext(&child);
+        }
+        grouped
+    }
+
+    fn BlockChildNext(child: &LayoutInputNode) -> LayoutInputNode {
+        BlockNode::from(child.clone()).NextSibling()
+    }
+
+    // cpp: layoutng/internal/table_layout_algorithm_types.h:264-265
+    pub fn begin(&self) -> TableGroupedChildrenIterator {
+        TableGroupedChildrenIterator::new(self, false)
+    }
+    pub fn end(&self) -> TableGroupedChildrenIterator {
+        TableGroupedChildrenIterator::new(self, true)
+    }
+
     // cpp: layoutng_table/table_layout_algorithm_types.cc:345-351
     pub fn Trace(&self, visitor: &mut Visitor) {
         for node in &self.captions {
@@ -284,12 +401,147 @@ pub struct TableGroupedChildrenIterator {
     pub position_: u32,
 }
 
-// The constructor, ++/--, * and == are table algorithms
-// (`layout_algo_table::algorithms::TableGroupedChildrenIteratorAlgorithms`).
-// The private Advance*ToNonEmptySection helpers are plain functions there.
 impl TableGroupedChildrenIterator {
+    // cpp: layoutng/internal/table_layout_algorithm_types.h:276-277
+    // cpp: layoutng_table/table_layout_algorithm_types.cc:361-371
+    pub fn new(grouped_children: &TableGroupedChildren, is_end: bool) -> Self {
+        let mut result = TableGroupedChildrenIterator {
+            grouped_children_: grouped_children,
+            current_section_: if is_end {
+                CurrentSection::kEnd
+            } else {
+                CurrentSection::kNone
+            },
+            body_vector_: std::ptr::null(),
+            position_: 0,
+        };
+        if !is_end {
+            result.AdvanceForwardToNonEmptySection();
+        }
+        result
+    }
+
+    // cpp: layoutng/internal/table_layout_algorithm_types.h:279 (operator++)
+    // cpp: layoutng_table/table_layout_algorithm_types.cc:373-393
+    pub fn Increment(&mut self) -> &mut Self {
+        match self.current_section_ {
+            CurrentSection::kHead | CurrentSection::kFoot => {
+                self.AdvanceForwardToNonEmptySection()
+            }
+            CurrentSection::kBody => {
+                self.position_ += 1;
+                if self.position_ == unsafe { &*self.grouped_children_ }.bodies.size() {
+                    self.AdvanceForwardToNonEmptySection();
+                }
+            }
+            CurrentSection::kEnd => {}
+            CurrentSection::kNone => panic!("invalid table iterator increment"),
+        }
+        self
+    }
+
+    // cpp: layoutng/internal/table_layout_algorithm_types.h:280 (operator--)
+    // cpp: layoutng_table/table_layout_algorithm_types.cc:395-414
+    pub fn Decrement(&mut self) -> &mut Self {
+        match self.current_section_ {
+            CurrentSection::kHead | CurrentSection::kFoot | CurrentSection::kEnd => {
+                self.AdvanceBackwardToNonEmptySection()
+            }
+            CurrentSection::kBody => {
+                if self.position_ == 0 {
+                    self.AdvanceBackwardToNonEmptySection();
+                } else {
+                    self.position_ -= 1;
+                }
+            }
+            CurrentSection::kNone => panic!("invalid table iterator decrement"),
+        }
+        self
+    }
+
+    // cpp: layoutng/internal/table_layout_algorithm_types.h:281 (operator*)
+    // cpp: layoutng_table/table_layout_algorithm_types.cc:416-428
+    pub fn Dereference(&self) -> BlockNode {
+        let grouped = unsafe { &*self.grouped_children_ };
+        match self.current_section_ {
+            CurrentSection::kHead => grouped.header.clone(),
+            CurrentSection::kFoot => grouped.footer.clone(),
+            CurrentSection::kBody => unsafe { &*self.body_vector_ }
+                .at(self.position_)
+                .clone(),
+            _ => panic!("invalid table iterator dereference"),
+        }
+    }
+
+    // cpp: layoutng/internal/table_layout_algorithm_types.h:282 (operator==)
+    // cpp: layoutng_table/table_layout_algorithm_types.cc:430-437
+    pub fn Equals(&self, rhs: &Self) -> bool {
+        self.current_section_ == rhs.current_section_
+            && (self.current_section_ != CurrentSection::kBody
+                || (self.body_vector_ == rhs.body_vector_ && self.position_ == rhs.position_))
+    }
+
     // cpp: layoutng/internal/table_layout_algorithm_types.h:286-286
     pub fn TreatAsTBody(&self) -> bool {
         self.current_section_ == CurrentSection::kBody
+    }
+
+    // cpp: layoutng_table/table_layout_algorithm_types.cc:439-460
+    fn AdvanceForwardToNonEmptySection(&mut self) {
+        let grouped = unsafe { &*self.grouped_children_ };
+        match self.current_section_ {
+            CurrentSection::kNone => {
+                self.current_section_ = CurrentSection::kHead;
+                if !grouped.header.is_non_null() {
+                    self.AdvanceForwardToNonEmptySection();
+                }
+            }
+            CurrentSection::kHead => {
+                self.current_section_ = CurrentSection::kBody;
+                self.body_vector_ = &grouped.bodies;
+                self.position_ = 0;
+                if grouped.bodies.is_empty() {
+                    self.AdvanceForwardToNonEmptySection();
+                }
+            }
+            CurrentSection::kBody => {
+                self.current_section_ = CurrentSection::kFoot;
+                if !grouped.footer.is_non_null() {
+                    self.AdvanceForwardToNonEmptySection();
+                }
+            }
+            CurrentSection::kFoot => self.current_section_ = CurrentSection::kEnd,
+            CurrentSection::kEnd => panic!("invalid table iterator forward advance"),
+        }
+    }
+
+    // cpp: layoutng_table/table_layout_algorithm_types.cc:462-478
+    fn AdvanceBackwardToNonEmptySection(&mut self) {
+        let grouped = unsafe { &*self.grouped_children_ };
+        match self.current_section_ {
+            CurrentSection::kNone => panic!("invalid table iterator backward advance"),
+            CurrentSection::kHead => self.current_section_ = CurrentSection::kNone,
+            CurrentSection::kBody => {
+                self.current_section_ = CurrentSection::kHead;
+                if !grouped.header.is_non_null() {
+                    self.AdvanceBackwardToNonEmptySection();
+                }
+            }
+            CurrentSection::kFoot => {
+                self.current_section_ = CurrentSection::kBody;
+                self.body_vector_ = &grouped.bodies;
+                if grouped.bodies.is_empty() {
+                    self.AdvanceBackwardToNonEmptySection();
+                } else {
+                    self.position_ = grouped.bodies.size() - 1;
+                }
+            }
+            CurrentSection::kEnd => {
+                self.current_section_ = CurrentSection::kFoot;
+                if !grouped.footer.is_non_null() {
+                    self.AdvanceBackwardToNonEmptySection();
+                }
+            }
+        }
     }
 }

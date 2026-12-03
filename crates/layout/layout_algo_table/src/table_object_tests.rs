@@ -1,5 +1,3 @@
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use crate::{
     layout_table::LayoutTable, layout_table_cell::LayoutTableCell,
     layout_table_column::LayoutTableColumn, layout_table_row::LayoutTableRow,
@@ -174,7 +172,7 @@ fn objects_body() {
         }
         if o.IsTable() {
             let node = TableNode::new((o as *const LayoutObject).cast_mut().cast());
-            let borders = unsafe { &*node.GetTableBorders() };
+            let borders = unsafe { &*crate::table_node::TableNodeGetTableBordersFromTable(&node) };
             let s = borders.TableBorder();
             for v in [s.inline_start, s.inline_end, s.block_start, s.block_end] {
                 write!(out, "\t{}", v.RawValue()).unwrap();

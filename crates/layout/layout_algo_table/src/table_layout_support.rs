@@ -1,6 +1,4 @@
 #![allow(non_snake_case)]
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use crate::{
     layout_table_column::LayoutTableColumn,
     layout_table_column_visitor::ColumnVisitor,
@@ -493,9 +491,8 @@ pub fn ComputeTableInlineSize(
     let fixed = style.IsFixedTableLayout();
     let spacing = style.TableBorderSpacing();
     let grouped = TableGroupedChildren::new(table);
-    let borders = unsafe { &*table.GetTableBorders() };
-    let columns = table
-        .GetColumnConstraints(&grouped, border_padding)
+    let borders = unsafe { &*crate::table_node::TableNodeGetTableBordersFromTable(table) };
+    let columns = crate::table_node::TableNodeGetColumnConstraintsFromTable(table, &grouped, border_padding)
         .unwrap();
     let caption = ComputeCaptionConstraint(space, style, &grouped);
     let undistributable =

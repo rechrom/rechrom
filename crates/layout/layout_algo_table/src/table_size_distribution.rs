@@ -1,6 +1,4 @@
 #![allow(non_snake_case)]
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use foundation::{kIndefiniteSize, LayoutUnit, Vector};
 use layout_base::internal::table_layout_algorithm_types::{
     CellBlockConstraint, ColspanCell, ColspanCells, Column, Columns, Row, Rows, RowspanCell,
@@ -83,7 +81,7 @@ pub fn ComputeGridInlineMinMax(
     layout_pass: bool,
 ) -> layout_base::internal::min_max_sizes::MinMaxSizes {
     ComputeGridInlineMinMaxWithAllowance(columns, undistributable, fixed, || {
-        node.AllowColumnPercentages(layout_pass)
+        crate::table_node::TableNodeAllowColumnPercentagesFromTable(node, layout_pass)
     })
 }
 // A lazy closure retains the source's short-circuiting source ancestor query.

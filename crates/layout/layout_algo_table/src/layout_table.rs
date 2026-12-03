@@ -1,6 +1,4 @@
 #![allow(non_snake_case)]
-#[allow(unused_imports)]
-use crate::algorithms::*;
 // Source: text_iterator.cc:628-640,689-695. Keep table traversal and grouped
 // section ordering in their existing owning package, behind scalar results.
 // Registered as TableObjectVirtuals::text_iterator_table_facts.
@@ -121,7 +119,7 @@ impl LayoutTable {
         }
         let node = it.Dereference();
         let section = To::<LayoutTableSection>(node.GetLayoutBox());
-        if node.IsEmptyTableSection() {
+        if crate::layout_table_section::LayoutInputNodeIsEmptyTableSectionFromTable(&node) {
             self.NextSection(section)
         } else {
             section
@@ -137,7 +135,7 @@ impl LayoutTable {
         }
         let node = it.Dereference();
         let section = To::<LayoutTableSection>(node.GetLayoutBox());
-        if node.IsEmptyTableSection() {
+        if crate::layout_table_section::LayoutInputNodeIsEmptyTableSectionFromTable(&node) {
             self.PreviousSection(section)
         } else {
             section
@@ -152,7 +150,7 @@ impl LayoutTable {
         while !it.Equals(&grouped.end()) {
             let node = it.Dereference();
             let section = To::<LayoutTableSection>(node.GetLayoutBox());
-            if found && !node.IsEmptyTableSection() {
+            if found && !crate::layout_table_section::LayoutInputNodeIsEmptyTableSectionFromTable(&node) {
                 return section;
             }
             if section.cast_const() == current {
@@ -173,7 +171,7 @@ impl LayoutTable {
         while !it.Equals(&stop) {
             let node = it.Dereference();
             let section = To::<LayoutTableSection>(node.GetLayoutBox());
-            if found && !node.IsEmptyTableSection() {
+            if found && !crate::layout_table_section::LayoutInputNodeIsEmptyTableSectionFromTable(&node) {
                 return section;
             }
             if section.cast_const() == current {

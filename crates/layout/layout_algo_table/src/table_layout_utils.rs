@@ -1,6 +1,4 @@
 #![allow(non_snake_case)]
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use crate::layout_table_column_visitor::{ColumnVisitor, VisitLayoutTableColumn};
 pub use crate::table_size_distribution::*;
 use foundation::{HeapVector, Vector};
@@ -121,7 +119,7 @@ pub fn SetupTableCellConstraintSpaceBuilder(
     use layout_geometry::geometry::logical_size::LogicalSize;
     let style = cell.Style();
     let end = std::cmp::min(
-        start + cell.TableCellColspan() - 1,
+        start + crate::layout_table_cell::LayoutInputNodeTableCellColspanFromTable(&cell) - 1,
         locations.len() as u32 - 1,
     ) as usize;
     let inline_size =
@@ -189,8 +187,8 @@ impl ColspanCellTabulator {
     }
     // cpp: layoutng_table/table_layout_utils.cc:1672-1678
     pub fn ProcessCell(&mut self, cell: &BlockNode) {
-        let colspan = cell.TableCellColspan();
-        let rowspan = cell.TableCellRowspan();
+        let colspan = crate::layout_table_cell::LayoutInputNodeTableCellColspanFromTable(&cell);
+        let rowspan = crate::layout_table_cell::LayoutInputNodeTableCellRowspanFromTable(&cell);
         if rowspan > 1 {
             self.colspanned_cells.push(ColspanCell {
                 column_start: self.current_column,
@@ -229,14 +227,14 @@ impl ColumnVisitor for ColumnConstraintsBuilder<'_> {
         } else {
             None
         };
-        let constraint = TableTypes::CreateColumn(column.Style(), default, self.is_fixed_layout);
+        let constraint = crate::table_layout_algorithm_types::TableTypesCreateColumnFromTable(column.Style(), default, self.is_fixed_layout);
         for _ in 0..span {
             self.columns.data.push(constraint);
         }
         unsafe { &mut *column.GetLayoutBox() }.ClearNeedsLayout();
     }
     fn EnterColgroup(&mut self, colgroup: &BlockNode, _start: u32) {
-        self.colgroup_constraint = Some(TableTypes::CreateColumn(
+        self.colgroup_constraint = Some(crate::table_layout_algorithm_types::TableTypesCreateColumnFromTable(
             colgroup.Style(),
             None,
             self.is_fixed_layout,
@@ -323,22 +321,27 @@ pub fn ComputeSectionInlineConstraints(
         let mut cell = BlockNode::from(row.FirstChild());
         while cell.is_non_null() {
             tabulator.FindNextFreeColumn();
-            let span = cell.TableCellColspan();
+            let span = crate::layout_table_cell::LayoutInputNodeTableCellColspanFromTable(&cell);
             let ignore = fixed && (!first_section || !first_row);
             let max_column = ComputeMaxColumn(tabulator.CurrentColumn(), span, fixed) as usize;
             if max_column >= cells.len() {
                 cells.resize(max_column, None);
             }
             if !ignore {
-                let border = borders.CellBorder(
+                let border = crate::table_borders::TableBordersCellBorderFromTable(
+                    borders,
                     &cell,
                     *row_index,
                     tabulator.CurrentColumn(),
                     section_index,
                     direction,
                 );
-                let padding = borders.CellPaddingForMeasure(cell.Style(), direction);
-                let constraint = TableTypes::CreateCellInlineConstraint(
+                let padding = crate::table_borders::TableBordersCellPaddingForMeasureFromTable(
+                    borders,
+                    cell.Style(),
+                    direction,
+                );
+                let constraint = crate::table_layout_algorithm_types::TableTypesCreateCellInlineConstraintFromTable(
                     &cell, direction, fixed, &border, &padding,
                 );
                 if span == 1 {
@@ -387,7 +390,7 @@ pub fn ComputeColumnConstraints(
     let end = grouped.end();
     while !it.Equals(&end) {
         let section = it.Dereference();
-        if !section.IsEmptyTableSection() {
+        if !crate::layout_table_section::LayoutInputNodeIsEmptyTableSectionFromTable(&section) {
             ComputeSectionInlineConstraints(
                 &section,
                 fixed,

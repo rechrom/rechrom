@@ -1,6 +1,4 @@
 #![allow(non_snake_case)]
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use layout_base::internal::table_node::TableNode;
 
 // cpp: layoutng_table/table_node.cc:60-81
@@ -36,13 +34,16 @@ pub fn TableNodeGetTableBordersFromTable(
     let table = unsafe { &mut *To::<LayoutTable>(node.GetLayoutBox()) };
     let mut borders = table.GetCachedTableBorders();
     if borders.is_null() {
-        borders = TableBorders::ComputeTableBorders(node);
+        borders = crate::table_borders::TableBordersComputeFromTable(node);
         table.SetCachedTableBorders(borders);
     } else {
         #[cfg(debug_assertions)]
         {
-            let duplicate = TableBorders::ComputeTableBorders(node);
-            debug_assert!(unsafe { &*duplicate }.Equals(unsafe { &*borders }));
+            let duplicate = crate::table_borders::TableBordersComputeFromTable(node);
+            debug_assert!(crate::table_borders::TableBordersEqualFromTable(
+                unsafe { &*duplicate },
+                unsafe { &*borders },
+            ));
         }
     }
     borders
@@ -67,7 +68,7 @@ pub fn TableNodeGetColumnConstraintsFromTable(
         columns = Some(crate::table_layout_utils::ComputeColumnConstraints(
             node,
             grouped,
-            unsafe { &*node.GetTableBorders() },
+            unsafe { &*TableNodeGetTableBordersFromTable(node) },
             border_padding,
         ));
         table.SetCachedTableColumnConstraints(columns.clone());

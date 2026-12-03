@@ -1,10 +1,11 @@
 #![allow(non_snake_case)]
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use foundation::HeapVector;
 use layout_base::internal::block_node::BlockNode;
 
 // cpp: layoutng_table/layout_table_column_visitor.h:22-32
+// Kept: the Visitor template parameter of VisitLayoutTableColumn, with four
+// real visitors (ColumnConstraintsBuilder, ColumnGeometriesBuilder,
+// ColBordersMarker, ColgroupBordersMarker).
 pub trait ColumnVisitor {
     fn VisitCol(&mut self, column: &BlockNode, start_column_index: u32, span: u32);
     fn EnterColgroup(&mut self, colgroup: &BlockNode, start_column_index: u32);
@@ -29,7 +30,7 @@ pub fn VisitLayoutTableColumn(
         current: &mut u32,
         visitor: &mut impl ColumnVisitor,
     ) -> u32 {
-        let span = column.TableColumnSpan().min(count.wrapping_sub(*current));
+        let span = crate::layout_table_column::LayoutInputNodeTableColumnSpanFromTable(column).min(count.wrapping_sub(*current));
         visitor.VisitCol(column, *current, span);
         *current = current.wrapping_add(span);
         span
@@ -58,8 +59,7 @@ pub fn VisitLayoutTableColumn(
                 child = BlockNode::from(child.NextSibling());
             }
         } else {
-            span = column
-                .TableColumnSpan()
+            span = crate::layout_table_column::LayoutInputNodeTableColumnSpanFromTable(column)
                 .min(table_column_count.wrapping_sub(current));
             current = current.wrapping_add(span);
         }

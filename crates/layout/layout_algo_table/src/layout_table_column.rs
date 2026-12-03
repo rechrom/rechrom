@@ -1,6 +1,4 @@
 #![allow(non_snake_case)]
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use crate::{layout_table::LayoutTable, table_break_token_data::TableBreakTokenData};
 use foundation::paint_invalidation_reason::PaintInvalidationReason;
 use foundation::{
@@ -136,11 +134,11 @@ impl LayoutTableColumn {
                 if diff.NeedsFullLayout() {
                     table.SetIntrinsicLogicalWidthsDirty(layout_base::internal::layout_object::MarkingBehavior::kMarkContainerChain);
                     if let Some(old) = unsafe { old.as_ref() } {
-                        if TableTypes::CreateColumn(
+                        if crate::table_layout_algorithm_types::TableTypesCreateColumnFromTable(
                             old,
                             None,
                             table.StyleRef().IsFixedTableLayout(),
-                        ) != TableTypes::CreateColumn(
+                        ) != crate::table_layout_algorithm_types::TableTypesCreateColumnFromTable(
                             new,
                             None,
                             table.StyleRef().IsFixedTableLayout(),

@@ -1,6 +1,4 @@
 #![allow(non_snake_case)]
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use crate::table_layout_utils::{
     ColspanCellTabulator, DistributeRowspanCellToRows, DistributeSectionFixedBlockSizeToRows,
     RowBaselineTabulator, SetupTableCellConstraintSpaceBuilder,
@@ -57,14 +55,15 @@ fn ComputeMinimumRowBlockSize(
         tabulator.FindNextFreeColumn();
         let style = cell.Style();
         let cell_direction = style.GetWritingDirection();
-        let cell_borders = borders.CellBorder(
+        let cell_borders = crate::table_borders::TableBordersCellBorderFromTable(
+            borders,
             &cell,
             row_index,
             tabulator.CurrentColumn(),
             section_index,
             direction,
         );
-        let mut rowspan = cell.TableCellRowspan();
+        let mut rowspan = crate::layout_table_cell::LayoutInputNodeTableCellRowspanFromTable(&cell);
         if rowspan > 1 {
             rowspan = std::cmp::min(row_count() - (row_index - start_row), rowspan);
         }
@@ -280,7 +279,7 @@ pub fn ComputeSectionMinimumRowBlockSizes(
             size = fixed;
         }
     }
-    sections.push(TableTypes::CreateSection(
+    sections.push(crate::table_layout_algorithm_types::TableTypesCreateSectionFromTable(
         section,
         start,
         current - start,

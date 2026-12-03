@@ -10,8 +10,7 @@ use super::super::layout_input_node::LayoutInputNode;
 // ComputeCaptionBlockSize, GetColumnConstraints, ComputeTableInlineSize,
 // AllowColumnPercentages) are table algorithms owned by //src/layoutng_table
 // (Chromium core/layout/table/table_node.cc). Only the table package calls
-// them, so they are its `TableNodeAlgorithms` extension trait
-// (`layout_algo_table::algorithms`). Base reaches the three it needs during
+// them, as the `TableNode*FromTable` functions of `layout_algo_table::table_node`. Base reaches the three it needs during
 // layout through the `TableLayoutSupport` registry slots.
 
 // cpp: layoutng/internal/table_node.h:15-18

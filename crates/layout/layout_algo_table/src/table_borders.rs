@@ -1,6 +1,4 @@
 #![allow(non_snake_case)]
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use crate::{
     layout_table_column_visitor::{ColumnVisitor, VisitLayoutTableColumn},
     table_layout_utils::{
@@ -53,7 +51,8 @@ struct ColBordersMarker<'a> {
 impl ColumnVisitor for ColBordersMarker<'_> {
     fn VisitCol(&mut self, column: &BlockNode, start: u32, span: u32) {
         for i in 0..span {
-            self.borders.MergeBordersWithoutSection(
+            TableBordersMergeBordersWithoutSectionFromTable(
+                &mut *self.borders,
                 0,
                 start + i,
                 self.rows,
@@ -79,7 +78,8 @@ impl ColumnVisitor for ColgroupBordersMarker<'_> {
     fn VisitCol(&mut self, _: &BlockNode, _: u32, _: u32) {}
     fn EnterColgroup(&mut self, _: &BlockNode, _: u32) {}
     fn LeaveColgroup(&mut self, column: &BlockNode, start: u32, span: u32, _: bool) {
-        self.borders.MergeBordersWithoutSection(
+        TableBordersMergeBordersWithoutSectionFromTable(
+            &mut *self.borders,
             0,
             start,
             self.rows,
@@ -106,7 +106,7 @@ fn sections(grouped: &TableGroupedChildren) -> Vec<BlockNode> {
 pub fn TableBordersComputeFromTable(table: &BlockNode) -> *const TableBorders {
     let style = table.Style();
     let collapsed = style.BorderCollapse() == EBorderCollapse::kCollapse;
-    let pointer = MakeGarbageCollected(TableBorders::new(
+    let pointer = MakeGarbageCollected(TableBordersConstructFromTable(
         &ComputeNonCollapsedTableBorders(style),
         collapsed,
     ));
@@ -131,8 +131,8 @@ pub fn TableBordersComputeFromTable(table: &BlockNode) -> *const TableBorders {
             let mut cell = BlockNode::from(row.FirstChild());
             while cell.is_non_null() {
                 tabulator.FindNextFreeColumn();
-                let colspan = cell.TableCellColspan();
-                multispan |= cell.TableCellRowspan() > 1 || colspan > 1;
+                let colspan = crate::layout_table_cell::LayoutInputNodeTableCellColspanFromTable(&cell);
+                multispan |= crate::layout_table_cell::LayoutInputNodeTableCellRowspanFromTable(&cell) > 1 || colspan > 1;
                 column_count = column_count.max(ComputeMaxColumn(
                     tabulator.CurrentColumn(),
                     colspan,
@@ -140,10 +140,11 @@ pub fn TableBordersComputeFromTable(table: &BlockNode) -> *const TableBorders {
                 ));
                 if !multispan {
                     order = order.wrapping_add(1);
-                    borders.MergeBordersWithoutSection(
+                    TableBordersMergeBordersWithoutSectionFromTable(
+                        borders,
                         row_index,
                         tabulator.CurrentColumn(),
-                        cell.TableCellRowspan(),
+                        crate::layout_table_cell::LayoutInputNodeTableCellRowspanFromTable(&cell),
                         colspan,
                         cell.Style(),
                         EdgeSource::kCell,
@@ -173,11 +174,12 @@ pub fn TableBordersComputeFromTable(table: &BlockNode) -> *const TableBorders {
                 while cell.is_non_null() {
                     tabulator.FindNextFreeColumn();
                     order = order.wrapping_add(1);
-                    borders.MergeBorders(
+                    TableBordersMergeBordersFromTable(
+                        borders,
                         row_index,
                         tabulator.CurrentColumn(),
-                        cell.TableCellRowspan(),
-                        cell.TableCellColspan(),
+                        crate::layout_table_cell::LayoutInputNodeTableCellRowspanFromTable(&cell),
+                        crate::layout_table_cell::LayoutInputNodeTableCellColspanFromTable(&cell),
                         cell.Style(),
                         EdgeSource::kCell,
                         order,
@@ -198,7 +200,8 @@ pub fn TableBordersComputeFromTable(table: &BlockNode) -> *const TableBorders {
         let mut row = BlockNode::from(section.FirstChild());
         while row.is_non_null() {
             order = order.wrapping_add(1);
-            borders.MergeBordersWithoutSection(
+            TableBordersMergeBordersWithoutSectionFromTable(
+                borders,
                 row_index,
                 0,
                 1,
@@ -215,7 +218,8 @@ pub fn TableBordersComputeFromTable(table: &BlockNode) -> *const TableBorders {
     for (index, section) in sections.iter().enumerate() {
         let info = borders.GetSection(index as u32);
         order = order.wrapping_add(1);
-        borders.MergeBordersWithoutSection(
+        TableBordersMergeBordersWithoutSectionFromTable(
+            borders,
             info.start_row,
             0,
             info.row_count,
@@ -249,7 +253,8 @@ pub fn TableBordersComputeFromTable(table: &BlockNode) -> *const TableBorders {
         },
     );
     order = order.wrapping_add(1);
-    borders.MergeBordersWithoutSection(
+    TableBordersMergeBordersWithoutSectionFromTable(
+        borders,
         0,
         0,
         row_count,
@@ -259,7 +264,7 @@ pub fn TableBordersComputeFromTable(table: &BlockNode) -> *const TableBorders {
         order,
         direction,
     );
-    borders.UpdateTableBorder(row_count, column_count);
+    TableBordersUpdateTableBorderFromTable(borders, row_count, column_count);
     pointer
 }
 
@@ -397,7 +402,7 @@ pub fn TableBordersUpdateTableBorderFromTable(
         return;
     }
     debug_assert!((columns + 1) * 2 >= borders.edges_per_row_);
-    borders.table_border_ = borders.GetCellBorders(0, 0, rows, columns);
+    borders.table_border_ = TableBordersGetCellBordersFromTable(borders, 0, 0, rows, columns);
 }
 
 // cpp: layoutng_table/table_borders.cc:380-395
@@ -410,11 +415,12 @@ pub fn TableBordersCellBorderFromTable(
     direction: WritingDirectionMode,
 ) -> BoxStrut {
     if borders.is_collapsed_ {
-        return borders.GetCellBorders(
+        return TableBordersGetCellBordersFromTable(
+            borders,
             row,
             column,
-            borders.ClampRowspan(section, row, cell.TableCellRowspan()),
-            borders.ClampColspan(column, cell.TableCellColspan()),
+            borders.ClampRowspan(section, row, crate::layout_table_cell::LayoutInputNodeTableCellRowspanFromTable(&cell)),
+            borders.ClampColspan(column, crate::layout_table_cell::LayoutInputNodeTableCellColspanFromTable(&cell)),
         );
     }
     ComputeBorders(
@@ -476,8 +482,8 @@ pub fn TableBordersMergeBordersFromTable(
     };
     let inner = source == EdgeSource::kCell && (rowspan > 1 || colspan > 1);
     if inner {
-        borders.EnsureCellColumnFits(column + colspan - 1);
-        borders.EnsureCellRowFits(row + rowspan - 1);
+        TableBordersEnsureCellColumnFitsFromTable(borders, column + colspan - 1);
+        TableBordersEnsureCellRowFitsFromTable(borders, row + rowspan - 1);
     } else {
         let sides = PhysicalToLogical::new(
             direction,
@@ -493,7 +499,7 @@ pub fn TableBordersMergeBordersFromTable(
         {
             return;
         }
-        borders.EnsureCellColumnFits(
+        TableBordersEnsureCellColumnFitsFromTable(borders, 
             if sides.InlineEnd() == EBorderStyle::kNone
                 && sides.BlockStart() == EBorderStyle::kNone
                 && sides.BlockEnd() == EBorderStyle::kNone
@@ -503,7 +509,7 @@ pub fn TableBordersMergeBordersFromTable(
                 column + colspan - 1
             },
         );
-        borders.EnsureCellRowFits(
+        TableBordersEnsureCellRowFitsFromTable(borders, 
             if sides.InlineStart() == EBorderStyle::kNone
                 && sides.InlineEnd() == EBorderStyle::kNone
                 && sides.BlockEnd() == EBorderStyle::kNone
@@ -521,8 +527,8 @@ pub fn TableBordersMergeBordersFromTable(
         EdgeSide::kBottom,
         EdgeSide::kLeft,
     );
-    borders.MergeRowAxisBorder(row, column, colspan, style, order, sides.BlockStart());
-    borders.MergeRowAxisBorder(
+    TableBordersMergeRowAxisBorderFromTable(borders, row, column, colspan, style, order, sides.BlockStart());
+    TableBordersMergeRowAxisBorderFromTable(borders, 
         row + rowspan,
         column,
         colspan,
@@ -530,8 +536,8 @@ pub fn TableBordersMergeBordersFromTable(
         order,
         sides.BlockEnd(),
     );
-    borders.MergeColumnAxisBorder(row, column, rowspan, style, order, sides.InlineStart());
-    borders.MergeColumnAxisBorder(
+    TableBordersMergeColumnAxisBorderFromTable(borders, row, column, rowspan, style, order, sides.InlineStart());
+    TableBordersMergeColumnAxisBorderFromTable(borders, 
         row,
         column + colspan,
         rowspan,
@@ -540,8 +546,27 @@ pub fn TableBordersMergeBordersFromTable(
         sides.InlineEnd(),
     );
     if inner {
-        borders.MarkInnerBordersAsDoNotFill(row, column, rowspan, colspan);
+        TableBordersMarkInnerBordersAsDoNotFillFromTable(borders, row, column, rowspan, colspan);
     }
+}
+
+// cpp: layoutng/internal/table_borders.h:175-184
+// MergeBorders with the source's `section_index = kNotFound` default argument.
+#[allow(clippy::too_many_arguments)]
+pub fn TableBordersMergeBordersWithoutSectionFromTable(
+    borders: &mut TableBorders,
+    row: u32,
+    column: u32,
+    rowspan: u32,
+    colspan: u32,
+    style: &ComputedStyle,
+    source: EdgeSource,
+    order: u32,
+    direction: WritingDirectionMode,
+) {
+    TableBordersMergeBordersFromTable(
+        borders, row, column, rowspan, colspan, style, source, order, direction, u32::MAX,
+    );
 }
 
 // cpp: layoutng_table/table_borders.cc:484-508
@@ -756,7 +781,7 @@ mod tests {
                     TextDirection::kRtl
                 },
             );
-            let mut borders = TableBorders::new(&BoxStrut::default(), true);
+            let mut borders = TableBordersConstructFromTable(&BoxStrut::default(), true);
             borders.AddSection(0, rows);
             borders.SetLastColumnIndex(columns);
             let mut styles = Vec::new();
@@ -787,7 +812,8 @@ mod tests {
                     5 => EdgeSource::kTable,
                     _ => panic!("frozen source"),
                 };
-                borders.MergeBorders(
+                TableBordersMergeBordersFromTable(
+                    &mut borders,
                     p[0],
                     p[1],
                     p[2],
@@ -799,7 +825,7 @@ mod tests {
                     0,
                 );
             }
-            borders.UpdateTableBorder(rows, columns);
+            TableBordersUpdateTableBorderFromTable(&mut borders, rows, columns);
             let mut out = vec![borders.EdgesPerRow() as f64, borders.EdgeCount() as f64];
             dump_box(&mut out, borders.TableBorder());
             for (index, edge) in borders.edges_.iter().enumerate() {
@@ -817,7 +843,7 @@ mod tests {
             }
             for row in 0..rows {
                 for col in 0..columns {
-                    dump_box(&mut out, &borders.GetCellBorders(row, col, 1, 1));
+                    dump_box(&mut out, &TableBordersGetCellBordersFromTable(&borders, row, col, 1, 1));
                 }
             }
             let mut expected = expected.split('\t');

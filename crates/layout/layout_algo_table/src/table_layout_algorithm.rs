@@ -1,6 +1,4 @@
 #![allow(non_snake_case)]
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use crate::{
     layout_table_column_visitor::VisitLayoutTableColumn,
     table_break_token_data::TableBreakTokenData,
@@ -90,10 +88,9 @@ impl TableLayoutAlgorithm {
         let fixed = style.IsFixedTableLayout();
         let spacing = style.TableBorderSpacing();
         let grouped = TableGroupedChildren::new(&node);
-        let borders = unsafe { &*node.GetTableBorders() };
+        let borders = unsafe { &*crate::table_node::TableNodeGetTableBordersFromTable(&node) };
         let border_padding = *self.base.container_builder_.BorderPadding();
-        let columns = node
-            .GetColumnConstraints(&grouped, &border_padding)
+        let columns = crate::table_node::TableNodeGetColumnConstraintsFromTable(&node, &grouped, &border_padding)
             .unwrap();
         let caption = ComputeCaptionConstraint(space, style, &grouped);
         let undistributable = ComputeUndistributableTableSpace(
@@ -227,7 +224,7 @@ impl TableLayoutAlgorithm {
         let spacing = style.TableBorderSpacing();
         let border_padding = self.base.container_builder_.BorderPadding();
         let grouped = TableGroupedChildren::new(node);
-        let columns = node.GetColumnConstraints(&grouped, border_padding).unwrap();
+        let columns = crate::table_node::TableNodeGetColumnConstraintsFromTable(node, &grouped, border_padding).unwrap();
         let caption = ComputeCaptionConstraint(self.GetConstraintSpace(), style, &grouped);
         let undistributable = ComputeUndistributableTableSpace(
             &columns,

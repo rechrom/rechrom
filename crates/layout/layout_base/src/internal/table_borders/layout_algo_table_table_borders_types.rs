@@ -8,9 +8,8 @@ use layout_style::style::computed_style::ComputedStyle;
 // Equals, CellBorder, CellPaddingForMeasure, UpdateTableBorder, MergeBorders,
 // GetCellBorders, EnsureCell*Fits, Merge*AxisBorder,
 // MarkInnerBordersAsDoNotFill) are the table algorithm of Chromium
-// core/layout/table/table_borders.cc. Only the table package calls them, so
-// they are its `TableBordersAlgorithms` extension trait
-// (`layout_algo_table::algorithms`). The record, its inline readers and Trace
+// core/layout/table/table_borders.cc. Only the table package calls them, as
+// the `TableBorders*FromTable` functions of `layout_algo_table::table_borders`. The record, its inline readers and Trace
 // stay here: the fragment tree retains collapsed borders and paint reads them.
 
 // cpp: layoutng/internal/table_borders.h:73-77
