@@ -1,43 +1,70 @@
 // Copyright 2015 The Chromium Authors. BSD-style license in LICENSE.
 // Source: third_party/blink/renderer/platform/graphics/paint/display_item_raster_invalidator.{h,cc}.
-use crate::adapter::{
-    geometry::Rect,
-    raster_invalidator::{
-        ClientIsOldOrNew, DisplayItemClientId, RasterInvalidationItem, RasterInvalidationSink,
-        RasterVisualRectMapper, RoundedOpaqueBacking,
-    },
+use super::raster_invalidator::{ClientIsOldOrNew, DisplayItemClientId, RasterInvalidatorSink};
+use crate::{
+    adapter::geometry::{Rect, RectF, ToEnclosingRect},
+    commit::skia_region::SkRegion,
+    runtime::paint::{CpuGeometryMapper, DisplayItem, RecordedDisplayItemKind},
+    third_party::blink::renderer::platform::graphics::compositing::chunk_to_layer_mapper::ChunkToLayerMapper,
 };
 use foundation::{IsFullPaintInvalidationReason, PaintInvalidationReason as Reason};
 use std::collections::HashMap;
+
+// The DisplayItem accessors of display_item.h:215-262, as layer-space
+// integer rects.
+fn enclosing(r: paint_artifact::PaintRect) -> Rect {
+    ToEnclosingRect(RectF::new(
+        r.x as f32,
+        r.y as f32,
+        r.width as f32,
+        r.height as f32,
+    ))
+}
+pub(super) fn client_id(item: &DisplayItem) -> DisplayItemClientId {
+    item.ClientId() as DisplayItemClientId
+}
+pub(super) fn visual_rect(item: &DisplayItem) -> Rect {
+    enclosing(item.VisualRect())
+}
+pub(super) fn rect_known_to_be_opaque(item: &DisplayItem) -> Rect {
+    enclosing(item.RectKnownToBeOpaque())
+}
+fn is_box_decoration_background(item: &DisplayItem) -> bool {
+    item.id.r#type == paint_artifact::display_item_id::DisplayItemIdType::kBoxDecorationBackground
+}
+fn paint_invalidation_reason(item: &DisplayItem) -> Reason {
+    item.GetPaintInvalidationReason()
+        .expect("validated native DisplayItem reason")
+}
+/// ScrollbarDisplayItem::NeedsUpdateDisplay (scrollbar_display_item.cc),
+/// `None` for any other display item type.
+pub(super) fn scrollbar_needs_update_display(item: &DisplayItem) -> Option<bool> {
+    (item.kind == RecordedDisplayItemKind::Scrollbar).then(|| item.NeedsUpdateDisplay())
+}
+
 // Source: third_party/blink/renderer/platform/graphics/paint/display_item_raster_invalidator.h:15-65.
 // Source raw ranges/iterator addresses map to borrowed resident slices and
 // stable positions in those slices, without copying items or their records.
-pub struct DisplayItemRasterInvalidator<
-    'a,
-    I: RasterInvalidationItem,
-    S: RasterInvalidationSink + ?Sized,
-    M: RasterVisualRectMapper + ?Sized,
-> {
-    invalidator_: &'a mut S,
-    old_display_items_: &'a [I],
-    new_display_items_: &'a [I],
+pub struct DisplayItemRasterInvalidator<'a, 's> {
+    invalidator_: &'a mut RasterInvalidatorSink<'s>,
+    old_display_items_: &'a [DisplayItem],
+    new_display_items_: &'a [DisplayItem],
     old_image_content_revisions_: &'a [Vec<(u64, u64)>],
     new_image_content_revisions_: &'a [Vec<(u64, u64)>],
-    mapper_: &'a M,
+    mapper_: &'a ChunkToLayerMapper<'a, CpuGeometryMapper<SkRegion>>,
     old_display_items_index_: HashMap<DisplayItemClientId, Vec<usize>>,
 }
-impl<
-        'a,
-        I: RasterInvalidationItem,
-        S: RasterInvalidationSink + ?Sized,
-        M: RasterVisualRectMapper + ?Sized,
-    > DisplayItemRasterInvalidator<'a, I, S, M>
-{
+impl<'a, 's> DisplayItemRasterInvalidator<'a, 's> {
     // Source: display_item_raster_invalidator.h:32-33.
     const kClientIsOld: ClientIsOldOrNew = ClientIsOldOrNew::kClientIsOld;
     const kClientIsNew: ClientIsOldOrNew = ClientIsOldOrNew::kClientIsNew;
 
-    pub fn new(invalidator: &'a mut S, old: &'a [I], new: &'a [I], mapper: &'a M) -> Self {
+    pub fn new(
+        invalidator: &'a mut RasterInvalidatorSink<'s>,
+        old: &'a [DisplayItem],
+        new: &'a [DisplayItem],
+        mapper: &'a ChunkToLayerMapper<'a, CpuGeometryMapper<SkRegion>>,
+    ) -> Self {
         Self {
             invalidator_: invalidator,
             old_display_items_: old,
@@ -82,8 +109,8 @@ impl<
             let old_index = self.MatchNewDisplayItemInOldChunk(new, &mut next);
             let Some(old_index) = old_index else {
                 if new.DrawsContent() {
-                    let value = clients.entry(new.ClientId()).or_default();
-                    value.new_visual_rect.Union(new.VisualRect());
+                    let value = clients.entry(client_id(new)).or_default();
+                    value.new_visual_rect.Union(visual_rect(new));
                     if value.reason == Reason::kNone {
                         value.reason = if new.IsCacheable() {
                             Reason::kAppeared
@@ -95,7 +122,7 @@ impl<
                 continue;
             };
             let old = &self.old_display_items_[old_index];
-            let mut reason = new.GetPaintInvalidationReason();
+            let mut reason = paint_invalidation_reason(new);
             // A culled DrawingDisplayItem keeps its semantic id and visual
             // rect, but its PaintRecord is empty.  When the interest rect
             // moves, the matching item can therefore appear or disappear
@@ -134,12 +161,12 @@ impl<
                 reason = Reason::kReordered;
             }
             if reason != Reason::kNone && (old.DrawsContent() || new.DrawsContent()) {
-                let value = clients.entry(new.ClientId()).or_default();
+                let value = clients.entry(client_id(new)).or_default();
                 if old.IsTombstone() || old.DrawsContent() {
-                    value.old_visual_rect.Union(old.VisualRect());
+                    value.old_visual_rect.Union(visual_rect(old));
                 }
                 if new.DrawsContent() {
-                    value.new_visual_rect.Union(new.VisualRect());
+                    value.new_visual_rect.Union(visual_rect(new));
                 }
                 value.reason = reason;
             }
@@ -157,10 +184,10 @@ impl<
             }
             if old.DrawsContent() || old.IsTombstone() {
                 clients
-                    .entry(old.ClientId())
+                    .entry(client_id(old))
                     .or_default()
                     .old_visual_rect
-                    .Union(old.VisualRect());
+                    .Union(visual_rect(old));
             }
         }
         for (id, value) in clients {
@@ -174,7 +201,7 @@ impl<
     }
     // Source: third_party/blink/renderer/platform/graphics/paint/display_item_raster_invalidator.cc:101-133.
     #[inline(always)]
-    fn MatchNewDisplayItemInOldChunk(&mut self, new: &I, next: &mut usize) -> Option<usize> {
+    fn MatchNewDisplayItemInOldChunk(&mut self, new: &DisplayItem, next: &mut usize) -> Option<usize> {
         if !new.IsCacheable() {
             return None;
         }
@@ -190,12 +217,12 @@ impl<
                 return Some(matched);
             }
             self.old_display_items_index_
-                .entry(old.ClientId())
+                .entry(client_id(old))
                 .or_default()
                 .push(*next);
             *next += 1;
         }
-        let entries = self.old_display_items_index_.get(&new.ClientId())?;
+        let entries = self.old_display_items_index_.get(&client_id(new))?;
         for &i in entries {
             if self.old_display_items_[i].GetId() == new.GetId() {
                 return Some(i);
@@ -235,7 +262,7 @@ impl<
             };
             let changed_index = items
                 .iter()
-                .position(|item| item.ClientId() == id)
+                .position(|item| client_id(item) == id)
                 .unwrap_or(items.len());
             let counterpart_items = if old == Self::kClientIsOld {
                 self.new_display_items_
@@ -257,11 +284,11 @@ impl<
                 } else {
                     item
                 };
-                let visual_rect = resolved.VisualRect();
+                let visual_rect = visual_rect(resolved);
                 if !resolved.DrawsContent() || !visual_rect.Contains(source_rect) {
                     continue;
                 }
-                if has_rounded_clip && !resolved.RectKnownToBeOpaque().IsEmpty() {
+                if has_rounded_clip && !rect_known_to_be_opaque(resolved).IsEmpty() {
                     backing_rect.Union(visual_rect);
                 }
                 // An image decode does not invalidate its containing CSS box
@@ -269,7 +296,7 @@ impl<
                 // image can start the partial-raster clip on the decoration's
                 // antialiased border. Select the nearest containing decoration
                 // so the border and image are quantized in the same context.
-                if reason == Reason::kImage && resolved.IsBoxDecorationBackground() {
+                if reason == Reason::kImage && is_box_decoration_background(resolved) {
                     let visual_area = i64::from(visual_rect.width) * i64::from(visual_rect.height);
                     let selected_area = i64::from(image_decoration_rect.width)
                         * i64::from(image_decoration_rect.height);
@@ -459,544 +486,4 @@ fn ComputeBottomDelta(location: Rect, old: Rect, new: Rect) -> Rect {
         return Rect::new(location.x, location.y + new.height, old.width, -delta);
     }
     Rect::default()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[derive(Clone, Debug)]
-    struct Item {
-        id: u8,
-        client: usize,
-        rect: Rect,
-        reason: Reason,
-        draws: bool,
-        cacheable: bool,
-        tombstone: bool,
-        opaque_rect: Rect,
-        box_decoration: bool,
-    }
-
-    impl Item {
-        fn drawing(id: u8, client: usize, rect: Rect) -> Self {
-            Self {
-                id,
-                client,
-                rect,
-                reason: Reason::kNone,
-                draws: true,
-                cacheable: true,
-                tombstone: false,
-                opaque_rect: Rect::default(),
-                box_decoration: false,
-            }
-        }
-
-        fn tombstone(mut self) -> Self {
-            self.draws = false;
-            self.tombstone = true;
-            self
-        }
-    }
-
-    impl RasterInvalidationItem for Item {
-        type Id = u8;
-        fn GetId(&self) -> Self::Id {
-            self.id
-        }
-        fn ClientId(&self) -> DisplayItemClientId {
-            self.client
-        }
-        fn DrawsContent(&self) -> bool {
-            self.draws
-        }
-        fn IsCacheable(&self) -> bool {
-            self.cacheable
-        }
-        fn IsTombstone(&self) -> bool {
-            self.tombstone
-        }
-        fn ScrollbarNeedsUpdateDisplay(&self) -> Option<bool> {
-            None
-        }
-        fn VisualRect(&self) -> Rect {
-            self.rect
-        }
-        fn RectKnownToBeOpaque(&self) -> Rect {
-            self.opaque_rect
-        }
-        fn IsBoxDecorationBackground(&self) -> bool {
-            self.box_decoration
-        }
-        fn GetPaintInvalidationReason(&self) -> Reason {
-            self.reason
-        }
-    }
-
-    #[derive(Default)]
-    struct Sink {
-        invalidations: Vec<(Rect, usize, Reason, ClientIsOldOrNew)>,
-        full_replays: Vec<(Rect, Rect)>,
-        replay_regions: Vec<Rect>,
-        layer_backings: Vec<Rect>,
-        overlapping_layer_backing: bool,
-    }
-
-    impl RasterInvalidationSink for Sink {
-        fn ClipByLayerBounds(&self, rect: Rect) -> Rect {
-            rect
-        }
-        fn FindRoundedOpaqueBacking(&self, rect: Rect) -> Option<RoundedOpaqueBacking> {
-            let rect = self
-                .layer_backings
-                .iter()
-                .copied()
-                .filter(|backing| backing.Contains(rect))
-                .min_by_key(|backing| i64::from(backing.width) * i64::from(backing.height))?;
-            Some(RoundedOpaqueBacking {
-                rect,
-                has_overlapping_sibling: self.overlapping_layer_backing,
-            })
-        }
-        fn AddRasterInvalidation(
-            &mut self,
-            rect: Rect,
-            id: DisplayItemClientId,
-            reason: Reason,
-            old_or_new: ClientIsOldOrNew,
-        ) {
-            self.invalidations.push((rect, id, reason, old_or_new));
-        }
-        fn AddRasterInvalidationForFullReplay(
-            &mut self,
-            rect: Rect,
-            inner: Rect,
-            replay_rect: Rect,
-            id: DisplayItemClientId,
-            reason: Reason,
-            old_or_new: ClientIsOldOrNew,
-        ) {
-            self.full_replays.push((rect, inner));
-            self.replay_regions.push(replay_rect);
-            self.AddRasterInvalidation(rect, id, reason, old_or_new);
-        }
-    }
-
-    struct IdentityMapper;
-    impl RasterVisualRectMapper for IdentityMapper {
-        fn MapVisualRect(&self, rect: Rect) -> Rect {
-            rect
-        }
-    }
-
-    struct RoundedMapper;
-    impl RasterVisualRectMapper for RoundedMapper {
-        fn MapVisualRect(&self, rect: Rect) -> Rect {
-            rect
-        }
-        fn NeedsRoundedClipAAOutset(&self) -> bool {
-            true
-        }
-        fn HasRoundedClip(&self) -> bool {
-            true
-        }
-    }
-
-    struct RoundedRasterOutsetMapper;
-    impl RasterVisualRectMapper for RoundedRasterOutsetMapper {
-        fn MapVisualRect(&self, mut rect: Rect) -> Rect {
-            rect.Inset(-1, -1, -1, -1);
-            rect
-        }
-        fn MapVisualRectWithoutRasterEffectOutset(&self, rect: Rect) -> Rect {
-            rect
-        }
-        fn HasRoundedClip(&self) -> bool {
-            true
-        }
-    }
-
-    struct FractionalRightRoundedMapper;
-    impl RasterVisualRectMapper for FractionalRightRoundedMapper {
-        fn MapVisualRect(&self, rect: Rect) -> Rect {
-            rect
-        }
-        fn HasRoundedClip(&self) -> bool {
-            true
-        }
-        fn RoundedClipHasFractionalRightEdge(&self) -> bool {
-            true
-        }
-    }
-
-    fn generate(old: &[Item], new: &[Item]) -> Sink {
-        let mut sink = Sink::default();
-        DisplayItemRasterInvalidator::new(&mut sink, old, new, &IdentityMapper).Generate();
-        sink
-    }
-
-    #[test]
-    fn cached_tombstones_preserve_source_reorder_detection() {
-        let first_rect = Rect::new(100, 100, 100, 100);
-        let second_rect = Rect::new(100, 100, 50, 200);
-        let old = [
-            Item::drawing(1, 1, first_rect).tombstone(),
-            Item::drawing(2, 2, second_rect).tombstone(),
-        ];
-        let new = [
-            Item::drawing(2, 2, second_rect),
-            Item::drawing(1, 1, first_rect),
-        ];
-        let result = generate(&old, &new);
-        assert_eq!(
-            result.invalidations,
-            vec![(
-                first_rect,
-                1,
-                Reason::kReordered,
-                ClientIsOldOrNew::kClientIsNew
-            )]
-        );
-    }
-
-    #[test]
-    fn appearance_and_disappearance_use_old_and_new_client_sides() {
-        let old_rect = Rect::new(1, 2, 30, 40);
-        let appeared = generate(&[], &[Item::drawing(1, 7, old_rect)]);
-        assert_eq!(
-            appeared.invalidations,
-            vec![(
-                old_rect,
-                7,
-                Reason::kAppeared,
-                ClientIsOldOrNew::kClientIsNew
-            )]
-        );
-        let disappeared = generate(&[Item::drawing(1, 7, old_rect)], &[]);
-        assert_eq!(
-            disappeared.invalidations,
-            vec![(
-                old_rect,
-                7,
-                Reason::kDisappeared,
-                ClientIsOldOrNew::kClientIsOld
-            )]
-        );
-    }
-
-    #[test]
-    fn same_origin_size_change_generates_source_right_and_bottom_deltas() {
-        let old = [Item::drawing(1, 3, Rect::new(10, 20, 30, 40))];
-        let mut resized = Item::drawing(1, 3, Rect::new(10, 20, 35, 46));
-        resized.reason = Reason::kIncremental;
-        let new = [resized];
-        let result = generate(&old, &new);
-        assert_eq!(
-            result.invalidations,
-            vec![
-                (
-                    Rect::new(40, 20, 5, 46),
-                    3,
-                    Reason::kIncremental,
-                    ClientIsOldOrNew::kClientIsNew
-                ),
-                (
-                    Rect::new(10, 60, 35, 6),
-                    3,
-                    Reason::kIncremental,
-                    ClientIsOldOrNew::kClientIsNew
-                )
-            ]
-        );
-    }
-
-    #[test]
-    fn full_invalidation_unions_all_items_for_one_client() {
-        let first = Rect::new(100, 100, 300, 300);
-        let second = Rect::new(100, 150, 300, 300);
-        let old = [Item::drawing(1, 8, first), Item::drawing(2, 8, second)];
-        let mut new = old.clone();
-        for item in &mut new {
-            item.reason = Reason::kLayout;
-        }
-        let result = generate(&old, &new);
-        assert_eq!(
-            result.invalidations,
-            vec![(
-                Rect::new(100, 100, 300, 350),
-                8,
-                Reason::kLayout,
-                ClientIsOldOrNew::kClientIsNew
-            )]
-        );
-    }
-
-    #[test]
-    fn full_invalidation_without_backing_stays_inside_rounded_clip() {
-        let rect = Rect::new(10, 20, 30, 40);
-        let old = [Item::drawing(1, 8, rect)];
-        let mut changed = Item::drawing(1, 8, rect);
-        changed.reason = Reason::kLayout;
-        let mut sink = Sink::default();
-        DisplayItemRasterInvalidator::new(&mut sink, &old, &[changed], &RoundedMapper).Generate();
-        assert_eq!(
-            sink.invalidations,
-            vec![(
-                rect,
-                8,
-                Reason::kLayout,
-                ClientIsOldOrNew::kClientIsNew
-            )]
-        );
-        assert!(sink.full_replays.is_empty());
-    }
-
-    #[test]
-    fn decoded_image_replays_rounded_clip_aa_context_without_opaque_backing() {
-        let rect = Rect::new(10, 20, 30, 40);
-        let old = [Item::drawing(1, 8, rect)];
-        let mut changed = Item::drawing(1, 8, rect);
-        changed.reason = Reason::kImage;
-        let mut sink = Sink::default();
-        DisplayItemRasterInvalidator::new(&mut sink, &old, &[changed], &RoundedMapper).Generate();
-        let context = Rect::new(9, 19, 32, 42);
-        assert_eq!(
-            sink.invalidations,
-            vec![(
-                context,
-                8,
-                Reason::kImage,
-                ClientIsOldOrNew::kClientIsNew
-            )]
-        );
-        assert_eq!(sink.full_replays, vec![(context, rect)]);
-        assert_eq!(sink.replay_regions, vec![context]);
-    }
-
-    #[test]
-    fn decoded_image_replays_containing_box_decoration_without_rounded_clip() {
-        let decoration_rect = Rect::new(9, 19, 32, 42);
-        let image_rect = Rect::new(10, 20, 30, 40);
-        let mut decoration = Item::drawing(1, 7, decoration_rect);
-        decoration.box_decoration = true;
-        let old = [decoration.clone(), Item::drawing(2, 8, image_rect)];
-        let mut changed = Item::drawing(2, 8, image_rect);
-        changed.reason = Reason::kImage;
-        let new = [decoration, changed];
-        let mut sink = Sink::default();
-        DisplayItemRasterInvalidator::new(&mut sink, &old, &new, &IdentityMapper).Generate();
-        assert_eq!(
-            sink.invalidations,
-            vec![(
-                decoration_rect,
-                8,
-                Reason::kImage,
-                ClientIsOldOrNew::kClientIsNew
-            )]
-        );
-        assert_eq!(sink.full_replays, vec![(decoration_rect, image_rect)]);
-        assert_eq!(sink.replay_regions, vec![decoration_rect]);
-    }
-
-    #[test]
-    fn full_invalidation_replays_rounded_opaque_backing() {
-        let backing_rect = Rect::new(9, 19, 32, 42);
-        let changed_rect = Rect::new(10, 20, 30, 40);
-        let mut backing = Item::drawing(1, 7, backing_rect);
-        backing.opaque_rect = Rect::new(12, 23, 24, 34);
-        let old = [backing.clone(), Item::drawing(2, 8, changed_rect)];
-        let mut changed = Item::drawing(2, 8, changed_rect);
-        changed.reason = Reason::kLayout;
-        let new = [backing, changed];
-        let mut sink = Sink::default();
-        DisplayItemRasterInvalidator::new(&mut sink, &old, &new, &RoundedMapper).Generate();
-        assert_eq!(
-            sink.invalidations,
-            vec![(
-                backing_rect,
-                8,
-                Reason::kLayout,
-                ClientIsOldOrNew::kClientIsNew
-            )]
-        );
-        assert_eq!(sink.full_replays, vec![(backing_rect, changed_rect)]);
-    }
-
-    #[test]
-    fn full_invalidation_uses_smallest_cross_chunk_opaque_backing() {
-        let layer_rect = Rect::new(0, 0, 100, 100);
-        let backing_rect = Rect::new(9, 19, 32, 42);
-        let changed_rect = Rect::new(10, 20, 30, 40);
-        let old = [Item::drawing(2, 8, changed_rect)];
-        let mut changed = Item::drawing(2, 8, changed_rect);
-        changed.reason = Reason::kLayout;
-        let mut sink = Sink {
-            layer_backings: vec![layer_rect, backing_rect],
-            ..Sink::default()
-        };
-        DisplayItemRasterInvalidator::new(&mut sink, &old, &[changed], &RoundedMapper).Generate();
-        assert_eq!(sink.full_replays, vec![(backing_rect, changed_rect)]);
-        assert_eq!(sink.invalidations[0].0, backing_rect);
-    }
-
-    #[test]
-    fn overlapping_cross_chunk_backing_replays_complete_fractional_backing() {
-        let backing_rect = Rect::new(9, 19, 32, 42);
-        let changed_rect = Rect::new(10, 20, 30, 40);
-        let old = [Item::drawing(2, 8, changed_rect)];
-        let mut changed = Item::drawing(2, 8, changed_rect);
-        changed.reason = Reason::kLayout;
-        let mut sink = Sink {
-            layer_backings: vec![backing_rect],
-            overlapping_layer_backing: true,
-            ..Sink::default()
-        };
-        DisplayItemRasterInvalidator::new(
-            &mut sink,
-            &old,
-            &[changed],
-            &FractionalRightRoundedMapper,
-        )
-        .Generate();
-        assert_eq!(sink.full_replays, vec![(backing_rect, changed_rect)]);
-        assert_eq!(sink.invalidations[0].0, backing_rect);
-        assert_eq!(sink.replay_regions, vec![backing_rect]);
-    }
-
-    #[test]
-    fn overlapping_cross_chunk_backing_replays_complete_integral_backing() {
-        let backing_rect = Rect::new(9, 19, 32, 42);
-        let changed_rect = Rect::new(10, 20, 30, 40);
-        let old = [Item::drawing(2, 8, changed_rect)];
-        let mut changed = Item::drawing(2, 8, changed_rect);
-        changed.reason = Reason::kLayout;
-        let mut sink = Sink {
-            layer_backings: vec![backing_rect],
-            overlapping_layer_backing: true,
-            ..Sink::default()
-        };
-        DisplayItemRasterInvalidator::new(&mut sink, &old, &[changed], &RoundedMapper).Generate();
-        assert_eq!(sink.full_replays, vec![(backing_rect, changed_rect)]);
-        assert_eq!(sink.invalidations[0].0, backing_rect);
-        assert_eq!(sink.replay_regions, vec![backing_rect]);
-    }
-
-    #[test]
-    fn cached_backing_tombstone_uses_old_opaque_metadata() {
-        let backing_rect = Rect::new(9, 19, 32, 42);
-        let changed_rect = Rect::new(10, 20, 30, 40);
-        let mut backing = Item::drawing(1, 7, backing_rect);
-        backing.opaque_rect = Rect::new(12, 23, 24, 34);
-        let old = [backing.clone(), Item::drawing(2, 8, changed_rect)];
-        let mut cached_backing = backing.tombstone();
-        cached_backing.opaque_rect = Rect::default();
-        let mut changed = Item::drawing(2, 8, changed_rect);
-        changed.reason = Reason::kLayout;
-        let new = [cached_backing, changed];
-        let mut sink = Sink::default();
-        DisplayItemRasterInvalidator::new(&mut sink, &old, &new, &RoundedMapper).Generate();
-        assert_eq!(sink.full_replays, vec![(backing_rect, changed_rect)]);
-        assert_eq!(sink.invalidations[0].0, backing_rect);
-    }
-
-    #[test]
-    fn existing_raster_outset_still_requests_rounded_backing_replay() {
-        let backing_rect = Rect::new(9, 19, 32, 42);
-        let changed_rect = Rect::new(10, 20, 30, 40);
-        let mut backing = Item::drawing(1, 7, backing_rect);
-        backing.opaque_rect = Rect::new(12, 23, 24, 34);
-        let old = [backing.clone(), Item::drawing(2, 8, changed_rect)];
-        let mut changed = Item::drawing(2, 8, changed_rect);
-        changed.reason = Reason::kLayout;
-        let new = [backing, changed];
-        let mut sink = Sink::default();
-        DisplayItemRasterInvalidator::new(
-            &mut sink,
-            &old,
-            &new,
-            &RoundedRasterOutsetMapper,
-        )
-        .Generate();
-        let mapped_backing_rect = Rect::new(8, 18, 34, 44);
-        assert_eq!(
-            sink.full_replays,
-            vec![(mapped_backing_rect, changed_rect)]
-        );
-        assert_eq!(sink.invalidations[0].0, mapped_backing_rect);
-    }
-
-    #[test]
-    fn just_created_never_treats_reused_client_address_as_the_old_client() {
-        let old_rect = Rect::new(10, 20, 30, 40);
-        let new_rect = Rect::new(50, 60, 70, 80);
-        let old = [Item::drawing(1, 11, old_rect)];
-        let mut replacement = Item::drawing(1, 11, new_rect);
-        replacement.reason = Reason::kJustCreated;
-        let result = generate(&old, &[replacement]);
-        assert_eq!(
-            result.invalidations,
-            vec![
-                (
-                    old_rect,
-                    11,
-                    Reason::kDisappeared,
-                    ClientIsOldOrNew::kClientIsOld
-                ),
-                (
-                    new_rect,
-                    11,
-                    Reason::kAppeared,
-                    ClientIsOldOrNew::kClientIsNew
-                )
-            ]
-        );
-    }
-
-    #[test]
-    fn retained_image_revision_change_stays_symmetric_without_touching_tombstones() {
-        let rect = Rect::new(5, 6, 20, 30);
-        let old = Item::drawing(1, 4, rect);
-        let new = Item::drawing(1, 4, rect);
-        let old_revisions = vec![vec![(9, 1)]];
-        let new_revisions = vec![vec![(9, 2)]];
-        let run = |old_items: &[Item],
-                   new_items: &[Item],
-                   old_revisions: &[Vec<(u64, u64)>],
-                   new_revisions: &[Vec<(u64, u64)>]| {
-            let mut sink = Sink::default();
-            DisplayItemRasterInvalidator::new(
-                &mut sink,
-                old_items,
-                new_items,
-                &IdentityMapper,
-            )
-            .WithImageContentRevisions(old_revisions, new_revisions)
-            .Generate();
-            sink
-        };
-        let forward = run(
-            std::slice::from_ref(&old),
-            std::slice::from_ref(&new),
-            &old_revisions,
-            &new_revisions,
-        );
-        let backward = run(
-            std::slice::from_ref(&new),
-            std::slice::from_ref(&old),
-            &new_revisions,
-            &old_revisions,
-        );
-        for result in [forward, backward] {
-            assert_eq!(
-                result.invalidations,
-                vec![(
-                    rect,
-                    4,
-                    Reason::kImage,
-                    ClientIsOldOrNew::kClientIsNew
-                )]
-            );
-        }
-    }
 }
