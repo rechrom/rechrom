@@ -143,7 +143,7 @@ pub(crate) use interaction_input::public::common::input::{
     web_pointer_properties::PointF,
 };
 pub(crate) use interaction_scrolling::core::input::mouse_wheel_event_manager::{
-    MouseWheelEventManager, WheelDocument, WheelFrameView, WheelHitTestResult, WheelTargetQuery,
+    MouseWheelEventManager, WheelHitTestResult, WheelTargetQuery,
 };
 pub(crate) use layout::editing::SelectionState;
 pub(crate) use layout::input::Offset;
@@ -253,7 +253,9 @@ impl PageWheelDocumentQuery<'_, '_, '_, '_> {
     }
 }
 
-impl WheelDocument for PageWheelDocumentQuery<'_, '_, '_, '_> {
+// The Document half of the wheel transaction (mouse_wheel_event_manager.cc:
+// 44,98,102-103,140-143).
+impl PageWheelDocumentQuery<'_, '_, '_, '_> {
     fn HasLayoutView(&self) -> bool {
         self.FrameGeometry()
             .is_some_and(|geometry| geometry.HasFrameView())
@@ -326,7 +328,8 @@ struct PageWheelFrameView {
     frame: Option<MouseFrameGeometryRef>,
 }
 
-impl WheelFrameView for PageWheelFrameView {
+// LocalFrameView::ConvertFromRootFrame (mouse_wheel_event_manager.cc:137-138).
+impl PageWheelFrameView {
     fn ConvertFromRootFrame(&self, point: foundation::gfx::Point) -> foundation::PhysicalOffset {
         let point = PointF::new(point.x() as f32, point.y() as f32);
         let converted = self
@@ -348,12 +351,20 @@ struct PageWheelTargetQuery<'scope, 'listener, 'frame, 'fragment> {
 }
 
 impl WheelTargetQuery for PageWheelTargetQuery<'_, '_, '_, '_> {
-    fn Document(&self) -> &dyn WheelDocument {
-        &self.document
+    fn HasLayoutView(&self) -> bool {
+        self.document.HasLayoutView()
     }
 
-    fn View(&self) -> &dyn WheelFrameView {
-        &self.view
+    fn HitTest(
+        &self,
+        location: &interaction_hit_testing::core::layout::hit_test_location::HitTestLocation,
+        request: &interaction_hit_testing::core::layout::hit_test_request::HitTestRequest<'_, (), ()>,
+    ) -> WheelHitTestResult {
+        self.document.HitTest(location, request)
+    }
+
+    fn ConvertFromRootFrame(&self, point: foundation::gfx::Point) -> foundation::PhysicalOffset {
+        self.view.ConvertFromRootFrame(point)
     }
 
     fn DOM(&self) -> &InteractionDocument {

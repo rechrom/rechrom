@@ -43,7 +43,11 @@ pub struct ScrollOffsets {
 }
 /// Required leaves of the same native Scrollbar/ScrollableArea. This port
 /// owns no duplicate position, pressed state, geometry, target or gesture queue.
-pub trait ScrollbarPointerSource {
+// Kept: upward facet; the native Scrollbar (Layout) and its theme, timers and
+// gesture injection are reached through the interaction facade's
+// NativePointerScrollbar.
+pub trait ScrollbarSource {
+    // Pointer leaves (scrollbar.cc:655-737).
     fn InputState(&self) -> &ScrollbarInputState;
     fn Connected(&self) -> bool;
     fn Horizontal(&self) -> bool;
@@ -56,24 +60,19 @@ pub trait ScrollbarPointerSource {
     fn ScrollElementId(&self) -> CompositorElementId;
     fn InputEventsScaleFactor(&self) -> f32;
     fn InjectScrollbarGesture(&self, gesture: ScrollbarGesture);
-}
-/// Additional source theme/part leaves for taps and presses. The part is the
-/// native Scrollbar's same shared enum, with no adapter-side shadow state.
-pub trait ScrollbarGestureSource: ScrollbarPointerSource {
+    // Theme/part leaves for taps and presses. The part is the native
+    // Scrollbar's same shared enum, with no adapter-side shadow state.
     fn PressedPart(&self) -> ScrollbarPart;
     fn SetPressedPart(&self, part: ScrollbarPart, event_type: Type);
     fn HitTestRootFramePosition(&self, point: Point) -> ScrollbarPart;
-}
-/// Source timer services are injected; no clock or OS timer belongs to this
-/// engine. TargetThumbGeometry reads the animator's real DesiredTargetOffset.
-pub trait ScrollbarAutoscrollSource: ScrollbarGestureSource {
+    // Timer services are injected; no clock or OS timer belongs to this
+    // engine. TargetThumbGeometry reads the animator's real DesiredTargetOffset.
     fn TargetThumbGeometry(&self) -> (i32, i32);
     fn SetHoveredPart(&self, part: ScrollbarPart);
     fn StartAutoscrollTimer(&self, delay: Duration);
     fn StopAutoscrollTimer(&self);
     fn AutoscrollTimerDelay(&self) -> Duration;
-}
-pub trait ScrollbarMouseSource: ScrollbarAutoscrollSource {
+    // Mouse leaves (scrollbar.cc:488-638).
     fn HoveredPart(&self) -> ScrollbarPart;
     fn CurrentPosition(&self) -> f32;
     fn TrackPosition(&self) -> i32;
@@ -95,7 +94,7 @@ fn MousePosition(event: &WebMouseEvent) -> Point {
     Point::new(point.x().floor() as i32, point.y().floor() as i32)
 }
 // Source: scrollbar.cc:488-538.
-pub fn MouseMoved(source: &dyn ScrollbarMouseSource, event: &WebMouseEvent) {
+pub fn MouseMoved(source: &dyn ScrollbarSource, event: &WebMouseEvent) {
     use ScrollbarPart::*;
     let position = MousePosition(event);
     let part = source.HitTestRootFramePosition(position);
@@ -152,7 +151,7 @@ pub fn MouseMoved(source: &dyn ScrollbarMouseSource, event: &WebMouseEvent) {
     }
 }
 // Source: scrollbar.cc:540-564.
-pub fn MouseEntered(source: &dyn ScrollbarMouseSource) {
+pub fn MouseEntered(source: &dyn ScrollbarSource) {
     if source.Connected() {
         source.MouseEnteredScrollbar();
     }
@@ -160,7 +159,7 @@ pub fn MouseEntered(source: &dyn ScrollbarMouseSource) {
         source.SetPaintArtifactCompositorNeedsUpdate();
     }
 }
-pub fn MouseExited(source: &dyn ScrollbarMouseSource) {
+pub fn MouseExited(source: &dyn ScrollbarSource) {
     if source.Connected() {
         source.MouseExitedScrollbar();
     }
@@ -171,7 +170,7 @@ pub fn MouseExited(source: &dyn ScrollbarMouseSource) {
     }
 }
 // Source: scrollbar.cc:566-591. This is not HandlePointerEvent(PointerUp).
-pub fn MouseUp(source: &dyn ScrollbarMouseSource, event: &WebMouseEvent) {
+pub fn MouseUp(source: &dyn ScrollbarSource, event: &WebMouseEvent) {
     use ScrollbarPart::*;
     let captured = source.PressedPart() == kThumbPart;
     source.SetPressedPart(kNoPart, event.GetType());
@@ -194,7 +193,7 @@ pub fn MouseUp(source: &dyn ScrollbarMouseSource, event: &WebMouseEvent) {
     }
 }
 // Source: scrollbar.cc:53-65,593-641.
-pub fn MouseDown(source: &dyn ScrollbarMouseSource, event: &WebMouseEvent) {
+pub fn MouseDown(source: &dyn ScrollbarSource, event: &WebMouseEvent) {
     use interaction_input::public::common::input::web_pointer_properties::Button;
     use ScrollbarPart::*;
     let button = event.pointer_properties.button;
@@ -243,12 +242,12 @@ pub fn MouseDown(source: &dyn ScrollbarMouseSource, event: &WebMouseEvent) {
     AutoscrollPressedPart(source, source.InitialAutoscrollTimerDelay());
 }
 // Source scrollbar.cc:226-281.
-pub fn ThumbWillBeUnderMouse(source: &dyn ScrollbarAutoscrollSource) -> bool {
+pub fn ThumbWillBeUnderMouse(source: &dyn ScrollbarSource) -> bool {
     let (position, length) = source.TargetThumbGeometry();
     source.InputState().pressed_pos.get() >= position
         && source.InputState().pressed_pos.get() < position + length
 }
-pub fn AutoscrollPressedPart(source: &dyn ScrollbarAutoscrollSource, delay: Duration) {
+pub fn AutoscrollPressedPart(source: &dyn ScrollbarSource, delay: Duration) {
     use ScrollbarPart::*;
     if !source.Connected() {
         return;
@@ -274,7 +273,7 @@ pub fn AutoscrollPressedPart(source: &dyn ScrollbarAutoscrollSource, delay: Dura
         StartTimerIfNeeded(source, delay);
     }
 }
-pub fn StartTimerIfNeeded(source: &dyn ScrollbarAutoscrollSource, delay: Duration) {
+pub fn StartTimerIfNeeded(source: &dyn ScrollbarSource, delay: Duration) {
     use ScrollbarPart::*;
     if source.PressedPart() == kThumbPart {
         return;
@@ -287,15 +286,15 @@ pub fn StartTimerIfNeeded(source: &dyn ScrollbarAutoscrollSource, delay: Duratio
     }
     source.StartAutoscrollTimer(delay);
 }
-pub fn StopTimerIfNeeded(source: &dyn ScrollbarAutoscrollSource) {
+pub fn StopTimerIfNeeded(source: &dyn ScrollbarSource) {
     source.StopAutoscrollTimer();
 }
-pub fn AutoscrollTimerFired(source: &dyn ScrollbarAutoscrollSource) {
+pub fn AutoscrollTimerFired(source: &dyn ScrollbarSource) {
     AutoscrollPressedPart(source, source.AutoscrollTimerDelay());
 }
 // Source scrollbar.cc:283-304.
 pub fn PressedPartScrollDirectionPhysical(
-    source: &dyn ScrollbarGestureSource,
+    source: &dyn ScrollbarSource,
 ) -> ScrollDirectionPhysical {
     use ScrollDirectionPhysical::*;
     use ScrollbarPart::*;
@@ -310,7 +309,7 @@ pub fn PressedPartScrollDirectionPhysical(
         (false, false) => kScrollDown,
     }
 }
-pub fn PressedPartScrollGranularity(source: &dyn ScrollbarGestureSource) -> ScrollGranularity {
+pub fn PressedPartScrollGranularity(source: &dyn ScrollbarSource) -> ScrollGranularity {
     use ScrollbarPart::*;
     if matches!(
         source.PressedPart(),
@@ -324,7 +323,7 @@ pub fn PressedPartScrollGranularity(source: &dyn ScrollbarGestureSource) -> Scro
 // Source scrollbar.cc:433-487. A tap performs one begin/update/end sequence;
 // long press releases the pressed part and never starts the mouse repeat timer.
 pub fn HandleGestureTapOrPress(
-    source: &dyn ScrollbarGestureSource,
+    source: &dyn ScrollbarSource,
     event: &WebGestureEvent,
 ) -> bool {
     use ScrollbarPart::*;
@@ -360,7 +359,7 @@ pub fn HandleGestureTapOrPress(
         _ => true,
     }
 }
-pub fn HandleTapGesture(source: &dyn ScrollbarGestureSource) -> bool {
+pub fn HandleTapGesture(source: &dyn ScrollbarSource) -> bool {
     if !matches!(
         source.PressedPart(),
         ScrollbarPart::kThumbPart | ScrollbarPart::kNoPart
@@ -380,7 +379,7 @@ pub fn HandleTapGesture(source: &dyn ScrollbarGestureSource) -> bool {
     true
 }
 // Source scrollbar.cc:644-652,728-736.
-pub fn InjectScrollGestureForPressedPart(source: &dyn ScrollbarGestureSource, kind: Type) {
+pub fn InjectScrollGestureForPressedPart(source: &dyn ScrollbarSource, kind: Type) {
     InjectScrollGesture(
         source,
         kind,
@@ -388,7 +387,7 @@ pub fn InjectScrollGestureForPressedPart(source: &dyn ScrollbarGestureSource, ki
         PressedPartScrollGranularity(source),
     );
 }
-pub fn DeltaWillScroll(source: &dyn ScrollbarPointerSource, delta: Vector2dF) -> bool {
+pub fn DeltaWillScroll(source: &dyn ScrollbarSource, delta: Vector2dF) -> bool {
     let offsets = source.ScrollOffsets();
     let target = offsets.current + delta;
     Vector2dF::new(
@@ -396,7 +395,7 @@ pub fn DeltaWillScroll(source: &dyn ScrollbarPointerSource, delta: Vector2dF) ->
         target.y().clamp(offsets.minimum.y(), offsets.maximum.y()),
     ) != offsets.current
 }
-pub fn HandlePointerEvent(source: &dyn ScrollbarPointerSource, event: &WebPointerEvent) -> bool {
+pub fn HandlePointerEvent(source: &dyn ScrollbarSource, event: &WebPointerEvent) -> bool {
     let point = event.pointer_properties.PositionInWidget();
     let point = Point::new(point.x().floor() as i32, point.y().floor() as i32);
     let state = source.InputState();
@@ -441,7 +440,7 @@ pub fn HandlePointerEvent(source: &dyn ScrollbarPointerSource, event: &WebPointe
         _ => false,
     }
 }
-pub fn MoveThumb(source: &dyn ScrollbarPointerSource, pos: i32, dragging_document: bool) {
+pub fn MoveThumb(source: &dyn ScrollbarSource, pos: i32, dragging_document: bool) {
     if !source.Connected() {
         return;
     }
@@ -493,7 +492,7 @@ pub fn MoveThumb(source: &dyn ScrollbarPointerSource, pos: i32, dragging_documen
         InjectGestureScrollUpdateForThumbMove(source, target);
     }
 }
-pub fn InjectGestureScrollUpdateForThumbMove(source: &dyn ScrollbarPointerSource, target: f32) {
+pub fn InjectGestureScrollUpdateForThumbMove(source: &dyn ScrollbarSource, target: f32) {
     debug_assert!(source.ThumbPressed());
     let current = source.ScrollOffsets().current + source.InputState().pending_injected_delta.get();
     let desired = if source.Horizontal() {
@@ -509,7 +508,7 @@ pub fn InjectGestureScrollUpdateForThumbMove(source: &dyn ScrollbarPointerSource
     );
 }
 pub fn InjectScrollGesture(
-    source: &dyn ScrollbarPointerSource,
+    source: &dyn ScrollbarSource,
     kind: Type,
     delta: Vector2dF,
     granularity: ScrollGranularity,

@@ -26,33 +26,9 @@ use interaction_input::public::common::input::web_mouse_wheel_event::{
     EventAction, WebMouseWheelEvent,
 };
 
-// Source: mouse_wheel_event_manager.cc:60-62,180-185
-// The frame's PointerLockController element and its parent local frame's
-// wheel route; the document and view are lent per call (WheelTargetQuery).
-pub trait WheelFrame {
-    fn PointerLockedElement(&self) -> Option<EventTargetRef>;
-    fn ParentLocalWheelRoute(&self) -> Option<Rc<dyn WheelTargetRoute>>;
-}
-
-// Source: mouse_wheel_event_manager.cc:44,98,102-103,140-143
-// The Document's LayoutView, LocalDOMWindow and Layout hit test. HitTest
-// returns the two facts read by this source without publishing a second Layout
-// tree. The DOM itself is read directly (WheelTargetQuery::DOM).
-pub trait WheelDocument {
-    fn HasLayoutView(&self) -> bool;
-    fn Window(&self) -> WheelEventWindow;
-    fn IsVerticalScrollEnforced(&self) -> bool;
-    fn HitTest(
-        &self,
-        location: &HitTestLocation,
-        request: &HitTestRequest<'_, (), ()>,
-    ) -> WheelHitTestResult;
-}
-
-// Source: mouse_wheel_event_manager.cc:137-138
-pub trait WheelFrameView {
-    fn ConvertFromRootFrame(&self, point: gfx::Point) -> PhysicalOffset;
-}
+use crate::core::frame::local_frame_scroll::{
+    FrameWheelScrollableArea, FrameWheelScrollableTraversal, LocalRootWheelFrame,
+};
 
 // Source: mouse_wheel_event_manager.cc:145-157
 pub struct WheelHitTestResult {
@@ -64,10 +40,22 @@ pub struct WheelHitTestResult {
 // synchronous input transaction. Keep the source target-selection algorithm in
 // this manager while borrowing its Document/View/Node owners call-scoped; the
 // manager retains only the selected EventTarget identity across wheel phases.
+// Kept: upward facet to the interaction facade, which owns the frame's
+// Document, LocalFrameView and resident Layout for the wheel transaction.
 // Source: mouse_wheel_event_manager.cc:41-62,96-160
 pub trait WheelTargetQuery {
-    fn Document(&self) -> &dyn WheelDocument;
-    fn View(&self) -> &dyn WheelFrameView;
+    /// Document::GetLayoutView() != nullptr (mouse_wheel_event_manager.cc:44).
+    fn HasLayoutView(&self) -> bool;
+    /// Document's Layout hit test (mouse_wheel_event_manager.cc:140-143).
+    /// Returns the two facts read by this source without publishing a second
+    /// Layout tree.
+    fn HitTest(
+        &self,
+        location: &HitTestLocation,
+        request: &HitTestRequest<'_, (), ()>,
+    ) -> WheelHitTestResult;
+    /// LocalFrameView::ConvertFromRootFrame (mouse_wheel_event_manager.cc:137-138).
+    fn ConvertFromRootFrame(&self, point: gfx::Point) -> PhysicalOffset;
     /// The frame's live DOM owner and its one EventTarget registry: the
     /// manager reads node type, flat-tree parent and documentElement from them
     /// as Blink reads its Node members (mouse_wheel_event_manager.cc:145-157).
@@ -81,42 +69,6 @@ pub trait WheelTargetQuery {
     fn DispatchEvent(&self, target: &EventTargetRef, event: &EventRef) -> DispatchEventResult;
 }
 
-// Source: mouse_wheel_event_manager.cc:81-85,167-171,181-184
-pub trait WheelTargetRouting {
-    fn SubframeForTargetNode(
-        &self,
-        target: Option<&EventTargetRef>,
-    ) -> Option<Rc<dyn WheelTargetRoute>>;
-}
-
-pub trait WheelTargetRoute {
-    fn HandleWheelEvent(&self, event: &WebMouseWheelEvent) -> WebInputEventResult;
-    fn ClearWheelTarget(&self);
-}
-
-// Source: mouse_wheel_event_manager.cc:207-209,238-240,245-249
-pub trait WheelScrollableArea {
-    // Shared source ScrollableArea identity used by HitTestResult as well as
-    // wheel traversal; keep it on the same resident area owner.
-    fn GetScrollElementId(&self) -> foundation::CompositorElementId;
-    fn ScrollOffset(&self) -> (f64, f64);
-    fn MinimumScrollOffset(&self) -> (f64, f64);
-    fn MaximumScrollOffset(&self) -> (f64, f64);
-    fn FadeInScrollbarIfExists(&self, horizontal: bool, vertical: bool) -> bool;
-    fn FadeOutScrollbarIfNeeded(&self);
-}
-
-// Source: mouse_wheel_event_manager.cc:202
-// This is the existing ScrollableAreaTraversal owner/cursor, whose source
-// implementation lives in scrollable_area.cc:1526-1551. No layer/fragment or
-// scrollable list is materialized at the interaction boundary.
-pub trait WheelScrollableTraversal {
-    fn ScrollableAreas<'a>(
-        &'a self,
-        target: Option<&EventTargetRef>,
-    ) -> Box<dyn Iterator<Item = Rc<dyn WheelScrollableArea>> + 'a>;
-}
-
 // Source: mouse_wheel_event_manager.cc:190-193,238-240
 // Feature values are resolved by the embedding before this source owner runs.
 #[derive(Clone, Copy, Debug)]
@@ -126,19 +78,16 @@ pub struct MouseWheelFeatures {
 }
 
 pub struct MouseWheelEventManagerContext {
-    pub routing: Rc<dyn WheelTargetRouting>,
-    pub scrollables: Rc<dyn WheelScrollableTraversal>,
+    // Source: mouse_wheel_event_manager.cc:202. The frame's
+    // ScrollableAreaTraversal cursor (scrollable_area.cc:1526-1551); no
+    // layer/fragment or scrollable list is materialized here.
+    pub scrollables: Rc<FrameWheelScrollableTraversal>,
     pub features: MouseWheelFeatures,
 }
 
 impl MouseWheelEventManagerContext {
-    pub fn new(
-        routing: Rc<dyn WheelTargetRouting>,
-        scrollables: Rc<dyn WheelScrollableTraversal>,
-        features: MouseWheelFeatures,
-    ) -> Self {
+    pub fn new(scrollables: Rc<FrameWheelScrollableTraversal>, features: MouseWheelFeatures) -> Self {
         Self {
-            routing,
             scrollables,
             features,
         }
@@ -149,10 +98,10 @@ impl MouseWheelEventManagerContext {
 // M is the same ScrollManager owner supplied by the facade. This source only
 // retains/traces that member; it never calls an operation on it.
 pub struct MouseWheelEventManager<M: ?Sized> {
-    frame_: Rc<dyn WheelFrame>,
+    frame_: LocalRootWheelFrame,
     wheel_target_: RefCell<Option<EventTargetRef>>,
     _scroll_manager: Rc<M>,
-    fade_out_deferred_scrollables_: RefCell<HashMap<usize, Weak<dyn WheelScrollableArea>>>,
+    fade_out_deferred_scrollables_: RefCell<HashMap<usize, Weak<FrameWheelScrollableArea>>>,
     context_: MouseWheelEventManagerContext,
 }
 
@@ -162,7 +111,7 @@ impl<M: ?Sized> MouseWheelEventManager<M> {
     // Rc/Weak destruction supplies the traced Member/WeakMember ownership.
     // The absent Clone implementation preserves the deleted source copying.
     pub fn new(
-        frame: Rc<dyn WheelFrame>,
+        frame: LocalRootWheelFrame,
         scroll_manager: Rc<M>,
         context: MouseWheelEventManagerContext,
     ) -> Self {
@@ -192,7 +141,7 @@ impl<M: ?Sized> MouseWheelEventManager<M> {
         event: &WebMouseWheelEvent,
         target_query: &dyn WheelTargetQuery,
     ) -> WebInputEventResult {
-        if !target_query.Document().HasLayoutView() {
+        if !target_query.HasLayoutView() {
             return WebInputEventResult::kNotHandled;
         }
         let ended_mask = WebMouseWheelEvent::kPhaseEnded.0 | WebMouseWheelEvent::kPhaseCancelled.0;
@@ -216,10 +165,9 @@ impl<M: ?Sized> MouseWheelEventManager<M> {
             }
         }
 
-        let target = self.wheel_target_.borrow().clone();
-        if let Some(subframe) = self.context_.routing.SubframeForTargetNode(target.as_ref()) {
-            return subframe.HandleWheelEvent(event);
-        }
+        // Source: mouse_wheel_event_manager.cc:81-85. A target in a child
+        // LocalFrame routes to that frame's EventHandler; every Page here is
+        // one local root, so a wheel target never names a subframe.
         if event.phase == WebMouseWheelEvent::kPhaseMayBegin {
             self.FadeInChainedScrollbarsAndDeferFadeOut();
             return WebInputEventResult::kNotHandled;
@@ -270,16 +218,14 @@ impl<M: ?Sized> MouseWheelEventManager<M> {
         event: &WebMouseWheelEvent,
         target_query: &dyn WheelTargetQuery,
     ) -> Option<EventTargetRef> {
-        let document = target_query.Document();
-        let view = target_query.View();
-        debug_assert!(document.HasLayoutView());
+        debug_assert!(target_query.HasLayoutView());
         let root = event.PositionInRootFrame();
         let floored = gfx::Point::new(root.x().floor() as i32, root.y().floor() as i32);
-        let point = view.ConvertFromRootFrame(floored);
+        let point = target_query.ConvertFromRootFrame(floored);
         let request =
             HitTestRequest::<(), ()>::new(HitTestRequest::<(), ()>::kReadOnly, None, None);
         let location = HitTestLocation::FromPhysicalOffset(point);
-        let result = document.HitTest(&location, &request);
+        let result = target_query.HitTest(&location, &request);
         let mut node = result.inner_node;
         if node
             .as_ref()
@@ -312,21 +258,11 @@ impl<M: ?Sized> MouseWheelEventManager<M> {
         if unchanged {
             return;
         }
-        if let Some(subframe) = self
-            .context_
-            .routing
-            .SubframeForTargetNode(old_target.as_ref())
-        {
-            subframe.ClearWheelTarget();
-        } else {
-            self.FadeOutScrollbarsIfNeeded();
-        }
+        // Source: mouse_wheel_event_manager.cc:167-171,180-185. The subframe
+        // and parent-frame ClearWheelTarget branches need another LocalFrame;
+        // every Page here is one local root, so only the fade-out runs.
+        self.FadeOutScrollbarsIfNeeded();
         *self.wheel_target_.borrow_mut() = target;
-        if self.wheel_target_.borrow().is_none() {
-            if let Some(parent) = self.frame_.ParentLocalWheelRoute() {
-                parent.ClearWheelTarget();
-            }
-        }
     }
 
     // Source: mouse_wheel_event_manager.cc:189-243

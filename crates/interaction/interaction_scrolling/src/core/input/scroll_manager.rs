@@ -64,7 +64,7 @@ pub enum LogicalScrollResult {
 }
 
 pub type ScrollNodeRef = Rc<dyn ScrollNode>;
-pub type ScrollLayoutBoxRef = Rc<dyn ScrollLayoutBox>;
+pub type ScrollLayoutBoxRef = Rc<ScrollLayoutBox>;
 pub type ScrollableAreaRef = Rc<dyn ScrollableArea>;
 pub type ResizeScrollableAreaRef = Rc<dyn ResizeScrollableArea>;
 
@@ -91,14 +91,8 @@ pub struct ScrollLayoutBoxFacts {
     pub overscroll_behavior_x: EOverscrollBehavior,
     pub overscroll_behavior_y: EOverscrollBehavior,
 }
-pub trait ScrollLayoutBox {
-    fn Facts(&self) -> ScrollLayoutBoxFacts;
-    fn Node(&self) -> Option<ScrollNodeRef>;
-    fn ContainingBlock(&self) -> Option<ScrollLayoutBoxRef>;
-    fn ScrollableArea(&self) -> Option<ScrollableAreaRef>;
-    // Source: scroll_manager.cc:241 (ScrollableArea::GetForScrolling).
-    fn AreaForScrolling(&self) -> Option<ScrollableAreaRef>;
-}
+/// The LayoutBox member: the frame's live LayoutBox resolved per call.
+pub use crate::core::frame::local_frame_scroll::ScrollLayoutBox;
 
 // Source: scroll_manager.cc:70-76,163,188-198,285-305.
 #[derive(Clone, Copy, Debug)]
@@ -199,6 +193,8 @@ pub trait ScrollKeyboardEventManager {
     fn HasPendingScrollendOnKeyUp(&self) -> bool;
     fn SetScrollendEventTarget(&self, area: &ScrollableAreaRef);
 }
+// Kept: upward facet; Page's AutoscrollController (core/page) lives in
+// interaction_event_handling.
 pub trait ScrollAutoscrollController {
     fn StopAutoscroll(&self);
     /// The current synchronous transaction supplies Node::StopAutoscroll's
@@ -206,7 +202,7 @@ pub trait ScrollAutoscrollController {
     fn StopAutoscrollWithNodeRelease(&self, _release: &dyn Fn(u64)) {
         self.StopAutoscroll();
     }
-    fn StopMiddleClickAutoscroll(&self, frame: &Rc<dyn ScrollFrame>);
+    fn StopMiddleClickAutoscroll(&self, frame: &Rc<ScrollFrame>);
     fn MiddleClickAutoscrollInProgress(&self) -> bool;
 }
 pub struct ScrollFrameFacts {
@@ -215,35 +211,18 @@ pub struct ScrollFrameFacts {
     pub visual_viewport_is_active: bool,
     pub mouse_pressed: bool,
 }
-pub trait ScrollFrame {
-    fn Facts(&self) -> ScrollFrameFacts;
-    fn BubbleLogicalScrollInParentFrame(
-        &self,
-        direction: ScrollDirection,
-        granularity: ScrollGranularity,
-    ) -> bool;
-}
-pub trait ScrollFrameServices {
-    fn NodeForId(&self, id: u64) -> Option<ScrollNodeRef>;
-    fn AutoscrollController(&self) -> Option<Rc<dyn ScrollAutoscrollController>>;
-    fn KeyboardEventManager(&self) -> Option<Rc<dyn ScrollKeyboardEventManager>>;
-    fn RespectOverscrollBehaviorForScrollBubbling(&self) -> bool;
-    fn ScrollEffects(&self) -> ScrollEffectEmitter;
-    // Source: scroll_manager.cc:225,330-333. Page prepares the existing live
-    // layout before entering this transaction. This is a readiness assertion,
-    // not a callback that can trigger rendering lifecycle from this package.
-    fn AssertScrollLayoutPrepared(&self, node: Option<&ScrollNodeRef>);
-}
+/// ScrollManager's LocalFrame member and the frame services it reads
+/// (scroll_manager.cc:47-65,204-218,262-266,294-311,330-333).
+pub use crate::core::frame::local_frame_scroll::{FrameScrollServices, ScrollFrame};
 
 // Source: scroll_manager.cc:344-371. Resize remains on the original area.
+// Kept: upward facet; the resizing PaintLayerScrollableArea is reached
+// through interaction_event_handling's PointerResizeArea.
 pub trait ResizeScrollableArea {
     fn InResizeMode(&self) -> bool;
     fn SetInResizeMode(&self, value: bool);
     fn Resize(&self, position: Point, position_to_size: &Transform);
     fn InitializeResizeTransform(&self, position: Point) -> Transform;
-}
-pub trait ResizePaintLayer {
-    fn ScrollableArea(&self) -> Option<ResizeScrollableAreaRef>;
 }
 
 // Source: scroll_manager.h:102-105.
@@ -255,15 +234,15 @@ struct ScrollChainResult {
 // Source: scroll_manager.h:49-55,111-115.
 // The absent Clone/Copy implementations express source deleted copying.
 pub struct ScrollManager {
-    frame_: Rc<dyn ScrollFrame>,
-    services_: Rc<dyn ScrollFrameServices>,
+    frame_: Rc<ScrollFrame>,
+    services_: Rc<FrameScrollServices>,
     resize_scrollable_area_: RefCell<Option<ResizeScrollableAreaRef>>,
     resize_position_to_size_transform_: RefCell<Transform>,
 }
 
 impl ScrollManager {
     // Source: scroll_manager.cc:33-35.
-    pub fn new(frame: Rc<dyn ScrollFrame>, services: Rc<dyn ScrollFrameServices>) -> Self {
+    pub fn new(frame: Rc<ScrollFrame>, services: Rc<FrameScrollServices>) -> Self {
         let result = Self {
             frame_: frame,
             services_: services,
@@ -316,7 +295,7 @@ impl ScrollManager {
 
     // Source: scroll_manager.h:96-99; scroll_manager.cc:68-103.
     pub fn CanPropagate(
-        layout_box: &dyn ScrollLayoutBox,
+        layout_box: &ScrollLayoutBox,
         direction: ScrollPropagationDirection,
     ) -> bool {
         let Some(area) = layout_box.ScrollableArea() else {
@@ -613,10 +592,9 @@ impl ScrollManager {
         }
         *self.resize_scrollable_area_.borrow_mut() = None;
     }
-    pub fn SetResizeScrollableArea(&self, layer: &dyn ResizePaintLayer, position: Point) {
-        let area = layer
-            .ScrollableArea()
-            .expect("resize layer owns a scrollable area");
+    // Source: scroll_manager.cc:366-372. The caller passes the PaintLayer's
+    // ScrollableArea (layer->GetScrollableArea()).
+    pub fn SetResizeScrollableArea(&self, area: ResizeScrollableAreaRef, position: Point) {
         *self.resize_scrollable_area_.borrow_mut() = Some(area.clone());
         area.SetInResizeMode(true);
         let transform = area.InitializeResizeTransform(position);

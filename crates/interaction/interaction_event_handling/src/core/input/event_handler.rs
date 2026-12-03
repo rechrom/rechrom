@@ -66,7 +66,7 @@ use interaction_input::public::common::input::web_pointer_event::WebPointerEvent
 use interaction_input::public::common::input::web_pointer_properties::Button;
 use interaction_scrolling::core::input::event_handler::EventHandlerScrollRouting;
 use interaction_scrolling::core::input::scroll_manager::{
-    ResizePaintLayer, ResizeScrollableArea, ResizeScrollableAreaRef, ScrollManager,
+    ResizeScrollableArea, ResizeScrollableAreaRef, ScrollManager,
 };
 
 /// Blink's Node (Member<Node>, Member<Element>) as EventHandler holds it:
@@ -420,15 +420,9 @@ pub use super::event_handler_managers::{
 };
 
 pub trait EventHandlerRegistry {}
-// ScrollManager::SetResizeScrollableArea takes the PaintLayer and its
-// ScrollableArea (scroll_manager.h); the hit node's enclosing layer resizer
-// (PointerResizeArea, the LayoutBox's PaintLayerScrollableArea) stands for both.
-struct ResizeLayer(ResizeScrollableAreaRef);
-impl ResizePaintLayer for ResizeLayer {
-    fn ScrollableArea(&self) -> Option<ResizeScrollableAreaRef> {
-        Some(self.0.clone())
-    }
-}
+// ScrollManager::SetResizeScrollableArea takes the PaintLayer's
+// ScrollableArea (scroll_manager.cc:366-372); the hit node's enclosing layer
+// resizer (PointerResizeArea, the LayoutBox's PaintLayerScrollableArea).
 struct ResizeArea(Rc<dyn super::pointer_event_manager::PointerResizeArea>);
 struct ResizeTransform(foundation::gfx::Transform);
 impl super::pointer_event_manager::PointerResizeTransform for ResizeTransform {
@@ -1743,10 +1737,8 @@ impl<'scope> EventHandler {
         )) {
             return false;
         }
-        self.scroll_manager_.SetResizeScrollableArea(
-            &ResizeLayer(Rc::new(ResizeArea(area))),
-            position,
-        );
+        let area: ResizeScrollableAreaRef = Rc::new(ResizeArea(area));
+        self.scroll_manager_.SetResizeScrollableArea(area, position);
         true
     }
 

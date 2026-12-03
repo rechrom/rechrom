@@ -32,6 +32,9 @@
 // the remaining EventHandler state and calls the two clear stages at their
 // original positions among pointer/gesture/mouse clearing.
 
+// EventHandler::StartMiddleClickAutoscroll (event_handler.cc:353-369) runs in
+// interaction_event_handling's EventHandler, which owns the AutoscrollController.
+
 use std::rc::Rc;
 
 use foundation::gfx::PointF;
@@ -39,58 +42,19 @@ use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use interaction_input::public::common::input::web_mouse_wheel_event::WebMouseWheelEvent;
 
 use super::mouse_wheel_event_manager::{
-    MouseWheelEventManager, MouseWheelEventManagerContext, WebInputEventResult, WheelFrame,
-    WheelTargetQuery,
+    MouseWheelEventManager, MouseWheelEventManagerContext, WebInputEventResult, WheelTargetQuery,
 };
-use super::scroll_manager::{
-    ScrollAutoscrollController, ScrollDirection, ScrollGranularity, ScrollLayoutBoxRef,
-    ScrollManager, ScrollNodeRef,
-};
-
-// Source: event_handler.cc:365. This retains the layout object's own frame;
-// the frame owner is independent of the EventHandler's execution placement.
-pub trait AutoscrollFrame {}
-pub type AutoscrollFrameRef = Rc<dyn AutoscrollFrame>;
-
-// Source: event_handler.cc:355,365. The query borrows the resident LayoutObject
-// identity; it does not expose Layout storage or trigger its lifecycle.
-pub trait AutoscrollLayoutObject {
-    fn IsBox(&self) -> bool;
-    fn Frame(&self) -> AutoscrollFrameRef;
-}
-
-// Source: event_handler.cc:361-367. Finding an autoscrollable LayoutBox remains
-// the owning Layout algorithm. The operation below invokes the already-owned
-// controller with that same box and frame; it contains no target policy.
-pub trait MiddleClickAutoscrollOperations {
-    fn FindAutoscrollable(
-        &self,
-        layout_object: &dyn AutoscrollLayoutObject,
-        is_middle_click_autoscroll: bool,
-    ) -> Option<ScrollLayoutBoxRef>;
-    fn StartMiddleClickAutoscroll(
-        &self,
-        controller: &Rc<dyn ScrollAutoscrollController>,
-        frame: AutoscrollFrameRef,
-        scrollable: Option<ScrollLayoutBoxRef>,
-        position_in_root_frame: PointF,
-        position_in_screen: PointF,
-    );
-}
+use super::scroll_manager::{ScrollDirection, ScrollGranularity, ScrollManager, ScrollNodeRef};
+use crate::core::frame::local_frame_scroll::{LocalRootViewportCoordinates, LocalRootWheelFrame};
 
 // Source: event_handler.cc:366-368,465,468-475. These four values/operations
 // project the existing MouseEventManager owner; no mouse state is copied here.
+// Kept: upward facet; the MouseEventManager lives in the interaction facade.
 pub trait EventHandlerMouseScrollState {
     fn MousePressNode(&self) -> Option<ScrollNodeRef>;
     fn LastKnownMousePositionInViewport(&self) -> PointF;
     fn LastKnownMouseScreenPosition(&self) -> PointF;
     fn InvalidateClick(&self);
-}
-
-// Source: event_handler.cc:468-470. This pure conversion borrows the existing
-// VisualViewport's current transform. It performs no rendering lifecycle.
-pub trait EventHandlerViewportCoordinates {
-    fn ViewportToRootFrame(&self, point: PointF) -> PointF;
 }
 
 // Source: event_handler.h:456-458; event_handler.cc:284,287-289,317,319.
@@ -100,7 +64,7 @@ pub struct EventHandlerScrollRouting {
     scroll_manager_: Rc<ScrollManager>,
     mouse_wheel_event_manager_: MouseWheelEventManager<ScrollManager>,
     mouse_: Rc<dyn EventHandlerMouseScrollState>,
-    viewport_: Rc<dyn EventHandlerViewportCoordinates>,
+    viewport_: LocalRootViewportCoordinates,
 }
 
 impl EventHandlerScrollRouting {
@@ -109,10 +73,10 @@ impl EventHandlerScrollRouting {
     // retained owner here while assembling the remaining event managers.
     pub fn new(
         scroll_manager: Rc<ScrollManager>,
-        wheel_frame: Rc<dyn WheelFrame>,
+        wheel_frame: LocalRootWheelFrame,
         wheel_context: MouseWheelEventManagerContext,
         mouse: Rc<dyn EventHandlerMouseScrollState>,
-        viewport: Rc<dyn EventHandlerViewportCoordinates>,
+        viewport: LocalRootViewportCoordinates,
     ) -> Self {
         let mouse_wheel_event_manager =
             MouseWheelEventManager::new(wheel_frame, Rc::clone(&scroll_manager), wheel_context);
@@ -134,31 +98,6 @@ impl EventHandlerScrollRouting {
     // Called after GestureManager::Clear and MouseEventManager::Clear.
     pub fn ClearMouseWheelEventManager(&self) {
         self.mouse_wheel_event_manager_.Clear();
-    }
-
-    // Source: event_handler.h:102; event_handler.cc:353-369.
-    pub fn StartMiddleClickAutoscroll(
-        &self,
-        layout_object: &dyn AutoscrollLayoutObject,
-        middle_click_autoscroll_enabled: bool,
-        operations: &dyn MiddleClickAutoscrollOperations,
-    ) {
-        debug_assert!(middle_click_autoscroll_enabled);
-        if !layout_object.IsBox() {
-            return;
-        }
-        let Some(controller) = self.scroll_manager_.GetAutoscrollController() else {
-            return;
-        };
-        let scrollable = operations.FindAutoscrollable(layout_object, true);
-        operations.StartMiddleClickAutoscroll(
-            &controller,
-            layout_object.Frame(),
-            scrollable,
-            self.LastKnownMousePositionInRootFrame(),
-            self.mouse_.LastKnownMouseScreenPosition(),
-        );
-        self.mouse_.InvalidateClick();
     }
 
     // Source: event_handler.h:109; event_handler.cc:453-456.
