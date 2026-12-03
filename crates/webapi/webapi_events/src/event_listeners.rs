@@ -365,7 +365,7 @@ impl EventTargetHost for ListenerTargetHost {
     fn PostEventTask(&self, _: u32, _: Box<dyn FnOnce()>) {
         panic!("queued DOM events require the Document task-runner port")
     }
-    fn CaptureCurrentTaskState(&self) -> Option<Rc<dyn TaskAttributionState>> {
+    fn CaptureCurrentTaskState(&self) -> Option<Rc<TaskAttributionState>> {
         None
     }
 }

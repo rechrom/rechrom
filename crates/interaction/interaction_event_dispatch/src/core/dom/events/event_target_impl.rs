@@ -84,7 +84,7 @@ impl EventTargetHost for EventTargetImplHost {
     fn PostEventTask(&self, task_type: u32, task: Box<dyn FnOnce()>) {
         self.context_client_.PostEventTask(task_type, task);
     }
-    fn CaptureCurrentTaskState(&self) -> Option<Rc<dyn TaskAttributionState>> {
+    fn CaptureCurrentTaskState(&self) -> Option<Rc<TaskAttributionState>> {
         self.context_client_.CaptureCurrentTaskState()
     }
 }

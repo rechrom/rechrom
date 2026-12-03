@@ -105,7 +105,7 @@ fn NormalizeType(kind: &str) -> (String, bool) {
 // The public name remains at the existing native assembly boundary.
 pub use super::data_object::DragDataObject;
 use super::{
-    data_object::DataObjectObserver, data_object_item::ItemKind,
+    data_object_item::ItemKind,
     data_transfer_item_list::DataTransferItemList,
 };
 use crate::core::fileapi::{file::File, file_list::FileList};
@@ -351,8 +351,7 @@ impl DataTransfer {
     // Source: data_transfer.cc:672-684; data_object.cc:357-364. Weak observers
     // break the Rust ownership cycle while the transfer retains the store.
     fn ObserveDataObject(self: &Rc<Self>) {
-        let observer: Rc<dyn DataObjectObserver> = self.clone();
-        self.data_object.AddObserver(Rc::downgrade(&observer));
+        self.data_object.AddObserver(Rc::downgrade(self));
         self.OnItemListChanged();
     }
 
@@ -541,8 +540,9 @@ impl std::fmt::Debug for DataTransfer {
 
 // Source: data_transfer.cc:374-390. FileList retains only the source File
 // references; the DataObject's one item list owns the canonical mixed data.
-impl DataObjectObserver for DataTransfer {
-    fn OnItemListChanged(&self) {
+// DataObject::Observer::OnItemListChanged; DataTransfer is its one observer.
+impl DataTransfer {
+    pub fn OnItemListChanged(&self) {
         self.data_store_item_list_changed_.set(true);
         self.files_.clear();
         if !self.CanReadData() {
