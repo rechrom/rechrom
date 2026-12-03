@@ -50,8 +50,6 @@ impl ResultTaskRunner for NoMainTasks {
 /// paint_artifact_compositor_test.cc:77-247 PaintArtifactCompositorTest.
 struct Fixture {
     engine: LayerizeEngine,
-    // The static property-tree sequence of paint_artifact_compositor.cc:53-61.
-    sequence: i32,
 }
 
 impl Fixture {
@@ -96,7 +94,7 @@ impl Fixture {
         }
         Self {
             engine,
-            sequence: 1,
+
         }
     }
 
@@ -120,7 +118,6 @@ impl Fixture {
         let mut context = PaintArtifactCompositorContext {
             layer: &mut layer,
             services: &**paint,
-            property_tree_sequence_number: &mut self.sequence,
         };
         pac.Update(
             artifact.clone(),
@@ -145,7 +142,6 @@ impl Fixture {
         let mut context = PaintArtifactCompositorContext {
             layer: &mut layer,
             services: &**paint,
-            property_tree_sequence_number: &mut self.sequence,
         };
         pac.TryFastPathUpdate(artifact.clone(), &mut context)
     }
@@ -252,10 +248,12 @@ fn one_chunk_with_an_offset() {
     });
 }
 
-// Source: paint_artifact_compositor_test.cc:343-382 (OneTransform). The
-// composited transform is a 2D translation with a 3D-transform compositing
-// reason; the two chunks under it share one layer and the chunk between
-// them, which does not overlap the second, gets its own layer.
+// Source: paint_artifact_compositor_test.cc:343-382 (OneTransform). Blink
+// uses a rotation; here the composited transform is a 2D translation with
+// will-change: transform, because a 2D translation whose only reason is
+// k3DTransform is decomposited (pending_layer.cc DecompositeTransforms). The
+// two chunks under it share one layer and the chunk between them, which does
+// not overlap the second, gets its own layer.
 #[test]
 fn one_transform() {
     let mut f = Fixture::new();
@@ -263,7 +261,7 @@ fn one_transform() {
         &root().transform,
         100.,
         0.,
-        &[CompositingReason::k3DTransform],
+        &[CompositingReason::kWillChangeTransform],
     );
     let artifact = TestPaintArtifact::new()
         .chunk(&with_transform(&transform))

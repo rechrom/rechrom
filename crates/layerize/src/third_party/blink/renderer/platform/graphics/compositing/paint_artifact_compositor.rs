@@ -3231,10 +3231,10 @@ mod custom_data_tests {
     use super::{PaintRecord, ReplaceCustomDataInRecord};
     use crate::{
         commit::{
-            main_paint_config::{CpuPaintFeatures, SkiaPaintDiagnostics},
             paint::display_item_list_types::DisplayPaintOpBuffer as _,
         },
         runtime::{
+            main_paint_config::{CpuPaintFeatures, SkiaPaintDiagnostics},
             paint::{CpuPaintOp, CpuPaintOpRef, NewCpuMainPaintServices},
             paint_services::CpuMainPaintServices,
         },

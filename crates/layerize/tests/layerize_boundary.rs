@@ -175,7 +175,9 @@ const SHARED_ROOT_VALUE_DEPENDENCIES: &[&str] =
         "skia",
         "foundation",
         "image_resource",
-        "canvas",
+        // Canvas frame and child-record values (value roots since 22dd614a).
+        "canvas_resource",
+        "canvas_record",
         // components/viz/common values (cc_raster names the viz resources).
         "viz_common",
     ];
