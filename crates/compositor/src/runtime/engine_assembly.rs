@@ -1156,26 +1156,6 @@ impl EngineAssembly {
             .Base()
             .delegate_for_testing();
         match effect {
-            ResourceEffect::ReportTimeSwapped {
-                request,
-                frame_token,
-                swap_time,
-            } => self.core.proxy_impl.PostToMain(ImplToMain::EmbedderNotification(
-                CompositorEmbedderNotification::PresentationPromiseSwapped {
-                    request,
-                    frame_token,
-                    swap_time,
-                },
-            )),
-            ResourceEffect::ReportTimeDidNotSwap {
-                request,
-                failure_time,
-            } => self.core.proxy_impl.PostToMain(ImplToMain::EmbedderNotification(
-                CompositorEmbedderNotification::PresentationPromiseDidNotSwap {
-                    request,
-                    failure_time,
-                },
-            )),
             ResourceEffect::DidLoseLayerTreeFrameSink { delegate: target } => {
                 assert_eq!(target, delegate);
                 self.scheduler.DidLoseLayerTreeFrameSink(&mut self.core);
@@ -1185,10 +1165,7 @@ impl EngineAssembly {
                     .proxy_impl
                     .PostToMain(ImplToMain::DidLoseLayerTreeFrameSink);
             }
-            ResourceEffect::CanDrawStateChanged {
-                delegate: target,
-                can_draw: _,
-            } => {
+            ResourceEffect::CanDrawStateChanged { delegate: target } => {
                 assert_eq!(target, delegate);
                 // Source delivers this delegate callback synchronously. Our typed
                 // mailbox may consume it after activation, so the captured value
