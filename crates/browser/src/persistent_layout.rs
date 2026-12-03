@@ -37,8 +37,9 @@ fn RecordLayoutDetachEffects(engine: &mut LayoutEngine, owner: &DOM) {
 /// Document::Shutdown uses the same native destruction and identity effects
 /// as an ordinary tree-sync detach, before StyleEngine::DidDetach.
 pub(crate) fn DetachDocumentLayoutTreeWithEngine(engine: &mut LayoutEngine, owner: &DOM) {
-    engine
-        .ApplyMutation(layout::mutation::LayoutMutation::DetachDocumentLayoutTree);
+    owner.DetachLayoutTree(|mutation| {
+        engine.ApplyMutation(mutation);
+    });
     RecordLayoutDetachEffects(engine, owner);
 }
 

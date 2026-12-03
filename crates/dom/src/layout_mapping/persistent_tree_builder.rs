@@ -11,7 +11,7 @@ use layout::input::{
     FormControlType, ImageMapAreaShape, NodeKind, SvgTextPathData, SvgUseData, SvgViewBoxData,
     TextAreaSizing, TextFieldSizing,
 };
-use layout::mutation::{LayoutMutation, LayoutTreeUpdate};
+use layout::mutation::{LayoutMutation, LayoutTreeBuilder, LayoutTreeUpdate};
 use layout::mutation::LayoutObject;
 #[cfg(test)]
 use layout::LayoutEngine;
@@ -791,7 +791,7 @@ pub(super) fn AttachmentChildren(
 fn SuppressesCollapsibleWhitespaceChildren(
     document: &Document,
     index: usize,
-    tree: &LayoutTreeUpdate<'_>,
+    tree: &LayoutTreeBuilder<'_>,
     parent: &LayoutObject,
 ) -> bool {
     let mut node = Some(index);
@@ -1051,7 +1051,7 @@ struct FirstLetterInsertion<'a> {
 }
 // cpp: dom_to_layout/layout_object_tree_builder.cc:1139-1165
 fn AppendInitialLetter(
-    tree: &mut LayoutTreeUpdate<'_>,
+    tree: &mut LayoutTreeBuilder<'_>,
     document: &Document,
     parent: *mut LayoutObject,
     insertion: &mut FirstLetterInsertion<'_>,
@@ -1110,7 +1110,7 @@ fn AppendInitialLetter(
         generated,
     );
     if let Some(node) = insertion.candidate.text_node.filter(|_| !generated) {
-        LayoutTreeUpdate::SetEditingNodeFacts(remaining, document.EditingNodeFacts(node));
+        LayoutTreeBuilder::SetEditingNodeFacts(remaining, document.EditingNodeFacts(node));
     }
     insertion.consumed = true;
 }
@@ -1125,7 +1125,7 @@ struct MarkerObjectBits {
 // cpp: PseudoElement::AttachLayoutTree(kPseudoIdMarker)
 // cpp: ListMarker::UpdateMarkerContentIfNeeded
 fn AppendListMarker(
-    tree: &mut LayoutTreeUpdate<'_>,
+    tree: &mut LayoutTreeBuilder<'_>,
     document: &Document,
     originating_index: usize,
     id: u64,
@@ -1361,7 +1361,7 @@ fn AppendListMarker(
 // element.h:2488-2494; element.cc:6273-6291. The tracker is the sole membership
 // owner. The attachment context records aliases to these exact native boxes.
 fn AppendOverscrollAreaParents(
-    tree: &mut LayoutTreeUpdate<'_>,
+    tree: &mut LayoutTreeBuilder<'_>,
     document: &Document,
     interaction: &UserInteractionState,
     container: usize,
@@ -1439,7 +1439,7 @@ fn AppendOverscrollAreaParents(
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:1167-1206
 fn AppendPseudoElement(
-    tree: &mut LayoutTreeUpdate<'_>,
+    tree: &mut LayoutTreeBuilder<'_>,
     document: &Document,
     originating_index: usize,
     id: u64,
@@ -1691,7 +1691,7 @@ fn AppendPseudoElement(
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:1208-1485
 fn AppendChildren<'a>(
-    tree: &mut LayoutTreeUpdate<'_>,
+    tree: &mut LayoutTreeBuilder<'_>,
     document: &'a Document,
     interaction: &UserInteractionState,
     index: usize,
@@ -1721,7 +1721,7 @@ fn AppendChildren<'a>(
 }
 
 fn AppendSelectedChildren<'a>(
-    tree: &mut LayoutTreeUpdate<'_>,
+    tree: &mut LayoutTreeBuilder<'_>,
     document: &'a Document,
     interaction: &UserInteractionState,
     index: usize,
@@ -1817,7 +1817,7 @@ fn AppendSelectedChildren<'a>(
                         &resources,
                         false,
                     );
-                    LayoutTreeUpdate::SetEditingNodeFacts(object, document.EditingNodeFacts(child));
+                    LayoutTreeBuilder::SetEditingNodeFacts(object, document.EditingNodeFacts(child));
                 } else {
                     let object = tree.AddText(
                         unsafe { &mut *parent },
@@ -1828,7 +1828,7 @@ fn AppendSelectedChildren<'a>(
                         false,
                         std::ptr::null(),
                     );
-                    LayoutTreeUpdate::SetEditingNodeFacts(object, document.EditingNodeFacts(child));
+                    LayoutTreeBuilder::SetEditingNodeFacts(object, document.EditingNodeFacts(child));
                 }
             }
             continue;
@@ -2006,7 +2006,7 @@ fn AppendSelectedChildren<'a>(
                 false,
             )
         } as *mut LayoutObject;
-        LayoutTreeUpdate::BeginElementLayoutTreeAttachment(unsafe { &mut *object });
+        LayoutTreeBuilder::BeginElementLayoutTreeAttachment(unsafe { &mut *object });
         let newly_attached_media =
             tree.CreatedObjectCount() != created_before && document.IsMediaElement(child);
         let newly_attached_input = tree.CreatedObjectCount() != created_before
@@ -2022,9 +2022,9 @@ fn AppendSelectedChildren<'a>(
         if let Some(variants) = broken_image_resources {
             tree.UseBrokenImageResource(unsafe { &mut *object }, variants);
         } else if let Some(update) = image_resource_update {
-            LayoutTreeUpdate::UpdateHTMLImageResource(unsafe { &mut *object }, update);
+            LayoutTreeBuilder::UpdateHTMLImageResource(unsafe { &mut *object }, update);
         }
-        LayoutTreeUpdate::SetEditingNodeFacts(
+        LayoutTreeBuilder::SetEditingNodeFacts(
             unsafe { &mut *object },
             document.EditingNodeFacts(child),
         );
@@ -2537,7 +2537,7 @@ fn AppendSelectedChildren<'a>(
                 );
             }
         }
-        LayoutTreeUpdate::FinishElementLayoutTreeAttachment(unsafe { &mut *object });
+        LayoutTreeBuilder::FinishElementLayoutTreeAttachment(unsafe { &mut *object });
         if newly_attached_media {
             document.AttributeLifecycle().RecordMediaAttached(node.Id());
         }
@@ -2551,13 +2551,18 @@ fn AppendSelectedChildren<'a>(
 
 // cpp: dom_to_layout/layout_object_tree_builder.h:23-26
 // cpp: dom_to_layout/layout_object_tree_builder.cc:1487-1539
-pub fn EmitLayoutMutations(
-    owner: &mut DOM,
+/// Document::AttachLayoutTree (core/dom/document.cc:3306) /
+/// StyleEngine::RebuildLayoutTree from the document root, inside one
+/// `LayoutMutation::TreeUpdate` transaction: attach the whole document
+/// through Layout's LayoutTreeBuilder. Layout reconciles against its resident
+/// tree, so compatible objects keep their identity.
+pub fn AttachLayoutTree(
+    owner: &DOM,
     interaction: &UserInteractionState,
-    mut receive: impl FnMut(LayoutMutation<'_>),
+    update: &mut LayoutTreeUpdate<'_>,
 ) {
     let _heap_scope = foundation::LayoutHeapScope::new();
-    let mut projection = |mut tree: &mut LayoutTreeUpdate<'_>| {
+    let projection = |mut tree: &mut LayoutTreeBuilder<'_>| {
         let document = owner.GetDocument();
         tree.Reattach(
             &document
@@ -2586,7 +2591,7 @@ pub fn EmitLayoutMutations(
                 document.Node(document.Root()).Id(),
                 &ComputedStyle::default(),
             );
-            LayoutTreeUpdate::SetEditingNodeFacts(root, document.EditingNodeFacts(document.Root()));
+            LayoutTreeBuilder::SetEditingNodeFacts(root, document.EditingNodeFacts(document.Root()));
             return;
         };
         if document.DocumentType(document.Root())
@@ -2603,7 +2608,7 @@ pub fn EmitLayoutMutations(
             };
             let view = tree.CreateRootDefault(document.Node(document.Root()).Id(), &input)
                 as *mut LayoutObject;
-            LayoutTreeUpdate::SetEditingNodeFacts(
+            LayoutTreeBuilder::SetEditingNodeFacts(
                 unsafe { &mut *view },
                 document.EditingNodeFacts(document.Root()),
             );
@@ -2627,7 +2632,7 @@ pub fn EmitLayoutMutations(
                 document.Node(document.Root()).Id(),
                 &ComputedStyle::default(),
             );
-            LayoutTreeUpdate::SetEditingNodeFacts(root, document.EditingNodeFacts(document.Root()));
+            LayoutTreeBuilder::SetEditingNodeFacts(root, document.EditingNodeFacts(document.Root()));
             return;
         };
         if !resolved.generates_box {
@@ -2635,7 +2640,7 @@ pub fn EmitLayoutMutations(
                 document.Node(document.Root()).Id(),
                 &ComputedStyle::default(),
             );
-            LayoutTreeUpdate::SetEditingNodeFacts(root, document.EditingNodeFacts(document.Root()));
+            LayoutTreeBuilder::SetEditingNodeFacts(root, document.EditingNodeFacts(document.Root()));
             return;
         }
         let Some(source_style) = (unsafe { resolved.computed_style_owner.Get().as_ref() }) else {
@@ -2643,7 +2648,7 @@ pub fn EmitLayoutMutations(
                 document.Node(document.Root()).Id(),
                 &ComputedStyle::default(),
             );
-            LayoutTreeUpdate::SetEditingNodeFacts(root, document.EditingNodeFacts(document.Root()));
+            LayoutTreeBuilder::SetEditingNodeFacts(root, document.EditingNodeFacts(document.Root()));
             return;
         };
         let root_clip_resources = super::layout_object_tree_builder::svg_clip_resource_binding(
@@ -2677,11 +2682,11 @@ pub fn EmitLayoutMutations(
                     == foundation::RespectImageOrientationEnum::kRespectImageOrientation,
             )),
         ) as *mut LayoutObject;
-        LayoutTreeUpdate::SetEditingNodeFacts(
+        LayoutTreeBuilder::SetEditingNodeFacts(
             unsafe { &mut *root },
             document.EditingNodeFacts(index),
         );
-        LayoutTreeUpdate::BeginElementLayoutTreeAttachment(unsafe { &mut *root });
+        LayoutTreeBuilder::BeginElementLayoutTreeAttachment(unsafe { &mut *root });
         let mut first = resolved.first_letter.as_ref().and_then(|pseudo| {
             FindFirstLetterCandidate(document, index, source_style).map(|candidate| {
                 FirstLetterInsertion {
@@ -2738,11 +2743,11 @@ pub fn EmitLayoutMutations(
             &svg_filter_graphs,
             &svg_clip_path_graphs,
         );
-        LayoutTreeUpdate::FinishElementLayoutTreeAttachment(unsafe { &mut *root });
+        LayoutTreeBuilder::FinishElementLayoutTreeAttachment(unsafe { &mut *root });
     };
     // The projection borrows DOM style/metadata only during this callback.
-    // The receiver must synchronously apply it to its owned source tree.
-    receive(LayoutMutation::TreeUpdate(&mut projection));
+    // Layout applies it synchronously to its owned source tree.
+    update.AttachLayoutTree(projection);
 }
 
 // RebuildLayoutTree/WhitespaceAttacher roots retain complete attachment context.
@@ -2806,7 +2811,12 @@ fn IsWithinAttachmentRoots(document: &Document, roots: &HashSet<usize>, mut inde
     }
 }
 
-pub(super) fn EmitLayoutSubtrees(
+/// Element::RebuildLayoutTree for each dirty attachment root
+/// (StyleEngine::RebuildLayoutTree walking the layout-tree-rebuild roots):
+/// each root reattaches in its own `LayoutMutation::TreeUpdate` transaction,
+/// widening to an ancestor when Layout has no attachment context for it.
+/// Returns false when the work needs the whole-document attach instead.
+pub(super) fn RebuildLayoutTree(
     owner: &DOM,
     interaction: &UserInteractionState,
     receive: &mut impl FnMut(LayoutMutation<'_>) -> bool,
@@ -2890,26 +2900,32 @@ pub(super) fn EmitLayoutSubtrees(
             let Some(parent_index) = document.FlatTreeParentElement(root) else {
                 return false;
             };
-            let mut update = |tree: &mut LayoutTreeUpdate<'_>, parent: &mut LayoutObject| {
-                tree.Reattach(&reattach);
-                AppendSelectedChildren(
-                    tree,
-                    document,
-                    interaction,
-                    parent_index,
-                    parent,
-                    None,
-                    None,
-                    &filters,
-                    &clips,
-                    &[root],
+            // Element::ReattachLayoutTree: Layout detaches the root's
+            // resident subtree and attaches it again under the parent's
+            // LayoutObject through the lent LayoutTreeBuilder.
+            let mut reattached = false;
+            receive(LayoutMutation::TreeUpdate(&mut |update: &mut LayoutTreeUpdate<'_>| {
+                reattached = update.ReattachLayoutTree(
+                    document.Node(root).Id(),
+                    document.Node(parent_index).Id(),
+                    |tree: &mut LayoutTreeBuilder<'_>, parent: &mut LayoutObject| {
+                        tree.Reattach(&reattach);
+                        AppendSelectedChildren(
+                            tree,
+                            document,
+                            interaction,
+                            parent_index,
+                            parent,
+                            None,
+                            None,
+                            &filters,
+                            &clips,
+                            &[root],
+                        );
+                    },
                 );
-            };
-            if receive(LayoutMutation::SubtreeUpdate {
-                node_id: document.Node(root).Id(),
-                parent_id: document.Node(parent_index).Id(),
-                update: &mut update,
-            }) {
+            }));
+            if reattached {
                 // A rejected narrow update can expand to a common ancestor.
                 // That completed rebuild covers later roots and consumes its
                 // reattach requests even if another root must expand as well.
@@ -2940,9 +2956,10 @@ pub fn BuildLayoutObjectTree(
     interaction: &UserInteractionState,
     engine: &mut LayoutEngine,
 ) -> *mut LayoutObject {
-    EmitLayoutMutations(owner, interaction, |mutation| {
-        engine.ApplyMutation(mutation);
-    });
+    let owner: &DOM = owner;
+    engine.ApplyMutation(LayoutMutation::TreeUpdate(&mut |update: &mut LayoutTreeUpdate<'_>| {
+        AttachLayoutTree(owner, interaction, update)
+    }));
     engine
         .Pointer().ResidentLayoutTree()
         .expect("DOM projection installed a layout tree")
