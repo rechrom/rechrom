@@ -478,7 +478,12 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         let mut has_active_transform_animation = false;
         let mut has_non_composited_transform = false;
         let mut pre_transform = None;
-        let canvas_transform = fragment.paint.ElementCanvasTransformInput();
+        // The live source object (`object_`): NeedsElementCanvasTransform,
+        // StickyConstraints / StickyPositionOffset and the LayoutSVG
+        // transforms are read on it, as PaintPropertyTreeBuilder does.
+        let source_object = fragment.GetLayoutObject();
+        let canvas_transform =
+            source_object.and_then(LayoutObject::ElementCanvasTransformInput);
         if geometry.applies_transform || canvas_transform.is_some() {
             node.applies_transform = true;
             node.local_transforms
@@ -491,23 +496,28 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 source_roles.push(PaintPropertyRole::PaintOffsetTranslation);
             }
             if position == EPosition::kSticky
-                && (fragment.paint.StickyConstraint().is_some()
-                    || fragment.paint.StickyOffset().x != 0.0
-                    || fragment.paint.StickyOffset().y != 0.0)
+                && source_object.is_some_and(|object| {
+                    object.HasStickyPaintConstraint() || {
+                        let sticky_offset = object.StickyPaintOffset();
+                        sticky_offset.x != 0.0 || sticky_offset.y != 0.0
+                    }
+                })
             {
                 source_roles.push(PaintPropertyRole::StickyTranslation);
             }
-            if fragment.paint.SvgLocalTransform().is_none() {
+            let has_svg_local_transform = source_object
+                .and_then(LayoutObject::PaintSvgLocalTransform)
+                .is_some();
+            if !has_svg_local_transform {
                 if let Some(style) = style {
                     source_roles.extend(TransformPropertyRoles(fragment, style));
                 }
             }
-            if fragment.paint.SvgLocalTransform().is_some() {
+            if has_svg_local_transform {
                 source_roles.push(PaintPropertyRole::SvgLocalTransform);
             }
-            if fragment
-                .paint
-                .SvgShape()
+            if source_object
+                .and_then(LayoutObject::PaintSvgShape)
                 .is_some_and(|shape| shape.local_transform.is_some())
             {
                 // The source SVG affine matrix is a distinct existing replay
@@ -559,8 +569,10 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     *matrix
                 };
                 let id = self.walk.RegisterProperty(fragment, *role);
+                // The constraint conversion runs only while the
+                // StickyTranslation node itself is built.
                 let sticky_constraint = (*role == PaintPropertyRole::StickyTranslation)
-                    .then_some(fragment.paint.StickyConstraint())
+                    .then(|| source_object.and_then(LayoutObject::StickyPaintConstraint))
                     .flatten();
                 let mut parent_transform = node.properties.nodes.transform.clone();
                 if *role == PaintPropertyRole::ElementCanvasTransform {
@@ -1143,7 +1155,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         // Unlike overflow clipping, the legacy positioned-box clip applies to
         // the box's own background as well as all descendants.
         if establishes {
-            if let Some(css_clip) = fragment.paint.CssClip() {
+            if let Some(css_clip) = fragment.GetLayoutObject().and_then(LayoutObject::PaintCssClip) {
                 let local = node.PixelSnappedRect(&PaintRect {
                     x: node.paint_offset.x + css_clip.offset.x,
                     y: node.paint_offset.y + css_clip.offset.y,
@@ -1188,8 +1200,8 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 // be empty, so a box-decoration reference rect is not an
                 // equivalent fallback.
                 fragment
-                    .paint
-                    .SvgVisualRect()
+                    .GetLayoutObject()
+                    .and_then(LayoutObject::PaintSvgVisualRect)
                     .map_or_else(PaintRect::default, |rect| PaintRect {
                         x: node.paint_offset.x + rect.offset.x,
                         y: node.paint_offset.y + rect.offset.y,
@@ -1546,7 +1558,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 };
                 local = node.PixelSnappedRect(&precise_layout_clip);
             }
-            if let Some(viewport) = fragment.paint.SvgViewport() {
+            if let Some(viewport) = fragment.GetLayoutObject().and_then(LayoutObject::PaintSvgViewport) {
                 if let Some(clip) = viewport.clip {
                     local = PaintRect {
                         x: clip.offset.x,
@@ -1909,7 +1921,9 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         // scroller's local coordinate space; the ScrollTranslation property
         // alone moves them. Baking the offset into child geometry and also
         // publishing the property applies every committed scroll twice.
-        let geometry_scroll = fragment.paint.ScrollOffset();
+        let geometry_scroll = fragment
+            .GetLayoutObject()
+            .map_or(Offset::default(), LayoutObject::PaintScrollOffset);
         // Source: paint_property_tree_builder.cc:3516-3561,3769-3799.
         // ScrollTranslation uses ScrollPosition (ScrollOrigin + offset), then
         // the child paint offset gains ScrollOrigin. The two origin terms

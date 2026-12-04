@@ -734,7 +734,7 @@ pub fn ResolveFlatMaskClipRect(
 ) -> Option<PaintRect> {
     let is_svg_effect_child = IsSvgEffectChild(fragment.paint.SourceKind());
     if !is_svg_effect_child {
-        let bounds = fragment.paint.CssMaskBoundingBox()?;
+        let bounds = fragment.GetLayoutObject()?.PaintCssMaskBoundingBox()?;
         return Some(PaintRect {
             x: paint_offset.x + bounds.offset.x,
             y: paint_offset.y + bounds.offset.y,
@@ -1175,7 +1175,12 @@ fn Intersect(mut a: PaintRect, b: &PaintRect) -> PaintRect {
 
 pub fn SvgViewBoxTransform(fragment: &FragmentPaintData) -> Option<TransformMatrix> {
     (fragment.paint.SourceKind() == NodeKind::kSvgRoot)
-        .then(|| fragment.paint.SvgViewport().map(|v| v.content_transform))
+        .then(|| {
+            fragment
+                .GetLayoutObject()?
+                .PaintSvgViewport()
+                .map(|v| v.content_transform)
+        })
         .flatten()
 }
 
@@ -1193,7 +1198,7 @@ pub fn SvgTransformToPixelSnappedBorderBox(
     if fragment.paint.SourceKind() != NodeKind::kSvgRoot {
         return None;
     }
-    let viewport = fragment.paint.SvgViewport()?;
+    let viewport = fragment.GetLayoutObject()?.PaintSvgViewport()?;
     let pixel_snap_scale = if pixel_snap_scale.is_finite() && pixel_snap_scale > 0.0 {
         pixel_snap_scale
     } else {
@@ -1498,9 +1503,14 @@ fn NeedsPaintOffsetTranslation(fragment: &FragmentPaintData, style: Option<&Comp
     if NeedsIsolationNodes(fragment)
         || HasTransformPayload(fragment, style)
         || fragment.ViewHasScrollContainer()
-        || fragment.paint.StickyConstraint().is_some()
-        || fragment.paint.StickyOffset().x != 0.0
-        || fragment.paint.StickyOffset().y != 0.0
+        || fragment.GetLayoutObject().is_some_and(|object| {
+            // NeedsStickyTranslation: the live sticky box's constraints, or
+            // a non-zero StickyPositionOffset.
+            object.HasStickyPaintConstraint() || {
+                let sticky_offset = object.StickyPaintOffset();
+                sticky_offset.x != 0.0 || sticky_offset.y != 0.0
+            }
+        })
         || crate::compositing_reason_finder::NeedsAnchorPositionScrollAdjustment(fragment)
         || fragment.ViewScrollbarsPaintAsOverlay().is_some()
         || fragment.paint.SourceKind() == NodeKind::kSvgRoot
@@ -1638,22 +1648,32 @@ pub fn ResolveFragmentGeometry(
     // NeedsStickyTranslation is driven by sticky constraints, not by the
     // current offset. At scroll origin the offset is commonly zero, but the
     // identity property node is still required for impl-side scrolling.
+    // Read on the live source object (To<LayoutBoxModelObject>(object_)
+    // StickyPositionOffset / StickyConstraints, LayoutTextCombine, the
+    // LayoutSVG transforms), as PaintPropertyTreeBuilder does.
+    let source_object = fragment.GetLayoutObject();
+    let sticky_offset = if position == EPosition::kSticky {
+        source_object.map_or(Offset::default(), LayoutObject::StickyPaintOffset)
+    } else {
+        Offset::default()
+    };
     let has_sticky_translation = position == EPosition::kSticky
-        && (fragment.paint.StickyConstraint().is_some()
-            || fragment.paint.StickyOffset().x != 0.0
-            || fragment.paint.StickyOffset().y != 0.0);
+        && (source_object.is_some_and(LayoutObject::HasStickyPaintConstraint)
+            || sticky_offset.x != 0.0
+            || sticky_offset.y != 0.0);
     let has_paint_offset_translation = NeedsPaintOffsetTranslation(fragment, style);
-    let text_combine = fragment.paint.TextCombine();
+    let text_combine = source_object.and_then(LayoutObject::PaintTextCombine);
     if establishes
         && (has_paint_offset_translation
             || text_combine.is_some()
             || style.is_some_and(|style| {
                 has_sticky_translation
-                    || fragment.paint.SvgLocalTransform().is_some()
+                    || source_object
+                        .and_then(LayoutObject::PaintSvgLocalTransform)
+                        .is_some()
                     || !TransformPropertyRoles(fragment, style).is_empty()
-                    || fragment
-                        .paint
-                        .SvgShape()
+                    || source_object
+                        .and_then(LayoutObject::PaintSvgShape)
                         .is_some_and(|shape| shape.local_transform.is_some())
             }))
     {
@@ -1700,9 +1720,7 @@ pub fn ResolveFragmentGeometry(
             geometry.resets_paint_space = true;
         }
         if has_sticky_translation {
-            if !fragment.paint.StickyOffset().x.is_finite()
-                || !fragment.paint.StickyOffset().y.is_finite()
-            {
+            if !sticky_offset.x.is_finite() || !sticky_offset.y.is_finite() {
                 panic!("sticky offset must be finite");
             }
             // Source: paint_property_tree_builder.cc:917-940, 4143-4157.
@@ -1711,8 +1729,8 @@ pub fn ResolveFragmentGeometry(
             // rounding, including its negative half-integral behavior.
             geometry.sticky_pixel_snap_offset = geometry.paint_offset;
             let total = Offset {
-                x: geometry.paint_offset.x + fragment.paint.StickyOffset().x,
-                y: geometry.paint_offset.y + fragment.paint.StickyOffset().y,
+                x: geometry.paint_offset.x + sticky_offset.x,
+                y: geometry.paint_offset.y + sticky_offset.y,
             };
             let rounded = Offset {
                 x: SnapToPixel(total.x, 1.0),
@@ -1725,7 +1743,8 @@ pub fn ResolveFragmentGeometry(
                 y: total.y - rounded.y,
             };
         }
-        if let Some(style) = style.filter(|_| fragment.paint.SvgLocalTransform().is_none()) {
+        let svg_local_transform = source_object.and_then(LayoutObject::PaintSvgLocalTransform);
+        if let Some(style) = style.filter(|_| svg_local_transform.is_none()) {
             // Blink snaps the layout paint offset in the current property
             // parent, whose ScrollTranslation remains a separate ancestor.
             let reference_rect = ResolveTransformReferenceRect(
@@ -1757,15 +1776,14 @@ pub fn ResolveFragmentGeometry(
                 ));
             }
         }
-        if let Some(transform) = fragment.paint.SvgLocalTransform() {
+        if let Some(transform) = svg_local_transform {
             transforms.push(transform);
             paint_space_origin = geometry.absolute_offset;
             geometry.paint_offset = Offset::default();
             geometry.resets_paint_space = true;
         }
-        if let Some(local_transform) = fragment
-            .paint
-            .SvgShape()
+        if let Some(local_transform) = source_object
+            .and_then(LayoutObject::PaintSvgShape)
             .and_then(|shape| shape.local_transform)
         {
             transforms.push(local_transform);
@@ -1815,12 +1833,17 @@ fn TextCombineTransform(data: &TextCombinePaintData, paint_offset: Offset) -> Tr
 }
 
 pub fn ChildGeometryOrigin(fragment: &FragmentPaintData, absolute_offset: Offset) -> Offset {
-    if fragment.ViewEstablishesPaintState()
-        && (fragment.paint.ScrollOffset().x != 0.0 || fragment.paint.ScrollOffset().y != 0.0)
-    {
+    if !fragment.ViewEstablishesPaintState() {
+        return absolute_offset;
+    }
+    // PaintLayerScrollableArea's scroll offset of the live source object.
+    let scroll_offset = fragment
+        .GetLayoutObject()
+        .map_or(Offset::default(), LayoutObject::PaintScrollOffset);
+    if scroll_offset.x != 0.0 || scroll_offset.y != 0.0 {
         Offset {
-            x: absolute_offset.x - fragment.paint.ScrollOffset().x,
-            y: absolute_offset.y - fragment.paint.ScrollOffset().y,
+            x: absolute_offset.x - scroll_offset.x,
+            y: absolute_offset.y - scroll_offset.y,
         }
     } else {
         absolute_offset
@@ -2029,7 +2052,10 @@ fn NeedsOverflowClip(node: &FragmentPaintData) -> bool {
         }
     }
     if node.paint.SourceKind() == NodeKind::kSvgViewportContainer {
-        return node.paint.SvgViewport().is_some_and(|v| v.clip.is_some());
+        return node
+            .GetLayoutObject()
+            .and_then(LayoutObject::PaintSvgViewport)
+            .is_some_and(|v| v.clip.is_some());
     }
     if !node.GetLayoutObject().is_some_and(LayoutObject::IsBox) {
         return false;
@@ -3341,8 +3367,9 @@ fn ClipPathReferenceRect(
     reference_box: ClipPathReferenceBox,
 ) -> PaintRect {
     let paint = &fragment.paint;
+    let source_object = fragment.GetLayoutObject();
     if IsSvgEffectChild(paint.SourceKind()) {
-        let fill = paint.SvgShape().map_or(
+        let fill = source_object.and_then(LayoutObject::PaintSvgShape).map_or(
             PaintRect {
                 x: paint_offset.x,
                 y: paint_offset.y,
@@ -3361,7 +3388,7 @@ fn ClipPathReferenceRect(
             // reject stroke-box until that exact Layout result crosses the
             // package boundary; never reconstruct it from stroke width here.
             ClipPathReferenceBox::kStrokeBox => fill,
-            ClipPathReferenceBox::kViewBox => paint.SvgViewBox().map_or(
+            ClipPathReferenceBox::kViewBox => source_object.and_then(LayoutObject::PaintSvgViewBox).map_or(
                 PaintRect {
                     x: paint_offset.x,
                     y: paint_offset.y,
@@ -3402,7 +3429,8 @@ fn ClipPathReferenceRect(
             height: fragment.ViewContentSize().height,
         },
         ClipPathReferenceBox::kMarginBox => {
-            let margin = paint.Margin();
+            // LayoutBox::MarginOutsets() (clip_path_clipper.cc kMarginBox).
+            let margin = source_object.map_or(Edges::default(), LayoutObject::PaintMarginOutsets);
             PaintRect {
                 x: border_box.x - margin.left,
                 y: border_box.y - margin.top,
@@ -3470,7 +3498,9 @@ fn GeometryBoxClipPathRadii(
     if reference_box == ClipPathReferenceBox::kMarginBox {
         return Ok(OutsetCornerRadiiWithCorrection(
             radii,
-            fragment.paint.Margin(),
+            fragment
+                .GetLayoutObject()
+                .map_or(Edges::default(), LayoutObject::PaintMarginOutsets),
             fragment.ViewSize(),
         ));
     }
@@ -3604,7 +3634,7 @@ fn SvgMaskReferenceBox(
     if matches!(
         reference_box,
         ClipPathReferenceBox::kFillBox | ClipPathReferenceBox::kStrokeBox
-    ) && fragment.paint.SvgShape().is_none()
+    ) && fragment.GetLayoutObject().and_then(LayoutObject::PaintSvgShape).is_none()
     {
         return Err("SVG container mask reference-box geometry");
     }
@@ -3791,7 +3821,7 @@ fn ResolveMaskLayers(
             if let Some(graph) = reference.graph.as_deref() {
                 use paint_input_types::paint_input::SvgMaskUnits;
                 if IsSvgEffectChild(fragment.paint.SourceKind())
-                    && fragment.paint.SvgShape().is_none()
+                    && fragment.GetLayoutObject().and_then(LayoutObject::PaintSvgShape).is_none()
                     && (graph.mask_units == SvgMaskUnits::kObjectBoundingBox
                         || graph.content_units == SvgMaskUnits::kObjectBoundingBox)
                 {
@@ -3854,8 +3884,8 @@ fn ResolveMaskLayers(
             let positioning = MaskPositioningBox(fragment, absolute_offset, layer.image.origin);
             if layer.image.clip == BackgroundBox::kNoClip {
                 let bounds = fragment
-                    .paint
-                    .CssMaskBoundingBox()
+                    .GetLayoutObject()
+                    .and_then(LayoutObject::PaintCssMaskBoundingBox)
                     .expect("source CSS mask bounding box");
                 (
                     positioning,
@@ -5353,7 +5383,11 @@ impl PrePaintTreeWalk {
         if old_contents_cull_rect.is_none_or(|old| old != node.cull_rect) {
             fragment
                 .paint
-                .SetLastCullRectUpdateScrollPosition(fragment.paint.ScrollOffset());
+                .SetLastCullRectUpdateScrollPosition(
+                    fragment
+                        .GetLayoutObject()
+                        .map_or(Offset::default(), LayoutObject::PaintScrollOffset),
+                );
         }
         let t_built = checkpoint();
         self.stats.profile_build_ns += ProfileNs(t_admitted, t_built);
@@ -7186,7 +7220,7 @@ impl PrePaintTreeWalk {
         let style = SourceStyle(fragment).ok_or(2u8)?;
         // SVG children (4959-4962) and canvas-rendered subtrees (4993-5000).
         if IsSvgLayoutChild(fragment.paint.SourceKind())
-            || fragment.paint.SvgLocalTransform().is_some()
+            || fragment.GetLayoutObject().and_then(LayoutObject::PaintSvgLocalTransform).is_some()
             || (fragment.GetLayoutObject().is_some_and(|object| object.CanvasDrawElementEnabledForLayout() && object.IsInCanvasSubtree()))
         {
             return Err(3);
@@ -7194,7 +7228,10 @@ impl PrePaintTreeWalk {
         // The object's own flat matrices end with Transform
         // (ResolveFragmentGeometry); a text-combine matrix follows it and an
         // element canvas transform is not in the list.
-        if fragment.GetLayoutObject().is_some_and(layout::object::DispatchIsLayoutTextCombine) || fragment.paint.ElementCanvasTransformInput().is_some() {
+        if fragment.GetLayoutObject().is_some_and(|object| {
+            layout::object::DispatchIsLayoutTextCombine(object)
+                || object.ElementCanvasTransformInput().is_some()
+        }) {
             return Err(4);
         }
         let flat = data.FlatReplay();
