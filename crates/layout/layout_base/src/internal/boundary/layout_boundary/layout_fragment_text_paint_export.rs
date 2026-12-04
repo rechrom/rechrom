@@ -300,7 +300,7 @@ pub(super) fn ExportTextCombineEmphasis(
                 .ToDouble()
                 + emphasis_offset,
         },
-        color: crate::internal::boundary::paint_style_export::TextEmphasisColor(style),
+        color: layout_style_paint::style_paint_values::TextEmphasisColor(style),
     })
 }
 

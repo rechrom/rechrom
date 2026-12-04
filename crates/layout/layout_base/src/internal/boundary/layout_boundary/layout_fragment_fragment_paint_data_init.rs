@@ -62,10 +62,10 @@ pub(super) fn ReadyPrePaintInvalidation(object: *const LayoutObject) -> PrePaint
     ExportPrePaintInvalidation(object)
 }
 
-/// Whether a retained slot's projection is still current: the object still
-/// owns the ComputedStyle the projection was exported from (a tree-builder
-/// transaction can install a replacement style on a reused LayoutObject) and
-/// neither it nor a descendant carries PrePaint dirty bits.
+/// Whether a retained slot's binding is still current: the object still
+/// owns the ComputedStyle the slot recorded (a tree-builder transaction can
+/// install a replacement style on a reused LayoutObject) and neither it nor
+/// a descendant carries PrePaint dirty bits.
 fn RetainedProjectionIsCurrent(
     object: *const LayoutObject,
     effective_style: *const StyleComputedStyle,
@@ -80,86 +80,36 @@ fn RetainedProjectionIsCurrent(
     } else {
         effective_style
     };
-    let exported_from_expected = output.paint.style.IsExportedFrom(expected)
-        || (output.paint.style.IsExportedFrom(std::ptr::null())
+    let bound_to_expected = output.paint.IsSourceStyle(expected)
+        || (output.paint.IsSourceStyle(std::ptr::null())
             && !foundation::IsManagedLayoutAddress(expected));
-    exported_from_expected && !invalidation.own() && !invalidation.descendants()
+    bound_to_expected && !invalidation.own() && !invalidation.descendants()
 }
 
-/// Rewrite `output` from its source object unless the retained projection is
+/// Rewrite `output` from its source object unless the retained binding is
 /// still current. Returns whether the retained payload was kept.
 fn InitializeProperties(
     object: *const LayoutObject,
     fragment_data: *mut crate::fragment_data::FragmentData,
     effective_style: *const StyleComputedStyle,
     retained: bool,
-    exported_styles: Option<crate::internal::layout_input::ExportedStyleCacheKey>,
     output: &mut FragmentPaintData,
 ) -> bool {
-    // The single readiness step of this binding; exporting the projection
+    // The single readiness step of this binding; binding the properties
     // below reads no dirty bit.
     let invalidation = ReadyPrePaintInvalidation(object);
     if retained && RetainedProjectionIsCurrent(object, effective_style, invalidation, output) {
         output.pre_paint_invalidation = invalidation;
         return true;
     }
-    let mut properties = ExportProperties(
-        object,
-        fragment_data,
-        effective_style,
-        LayoutUpdateKind::Paint,
-        exported_styles,
-    );
-    // Chromium's PrePaint and painters read `object.StyleRef()` in place; a
-    // descendant-only dirty walk does not touch the object's style. The
-    // projection of an object whose own style and resources are unchanged
-    // (same ComputedStyle, LayoutObject and StyleResourceData identities,
-    // and no own dirty bit, as RetainedProjectionIsCurrent proves for the
-    // retained payload) is kept with that identity instead of re-resolved:
-    // the boundary's exported-style cache generation advances at every
-    // compatible style replacement, so without this every re-exported
-    // ancestor of a restyled element re-projected its unchanged style.
-    if retained && !invalidation.own() {
-        properties.style.AdoptResolvedProjection(&output.paint.style);
-    }
+    let properties =
+        ExportProperties(object, fragment_data, effective_style, LayoutUpdateKind::Paint);
     // The binding recorded this slot's resident owner; a fresh payload keeps it.
     let resident_owner = output.resident_owner;
     *output = FragmentPaintData::new(properties);
     output.resident_owner = resident_owner;
     output.pre_paint_invalidation = invalidation;
     false
-}
-
-/// Box fragments with a live style resolve nine-piece images in Paint
-/// (ResidentBoxGeometry::BorderImage); only detached projections store them.
-fn ExportDetachedNinePieceImages(
-    object: *const LayoutObject,
-    effective_style: *const StyleComputedStyle,
-    resources: Option<&Arc<PaintResources>>,
-    output: &mut FragmentPaintData,
-) {
-    let Some(resources) = resources else {
-        return;
-    };
-    if object.is_null() || output.paint.style.Source().is_some() {
-        return;
-    }
-    let style = if effective_style.is_null() {
-        unsafe { &*object }.StyleRef()
-    } else {
-        unsafe { &*effective_style }
-    };
-    let size = output.ViewSize();
-    let borders = output.Borders();
-    let stitched_size = output.ViewStitchedDecoration().map(|stitched| stitched.size);
-    ExportNinePieceImages(
-        style,
-        size,
-        stitched_size,
-        resources,
-        borders,
-        &mut output.paint,
-    );
 }
 
 /// A rebound scroll container's contents cull is recomputed by the PrePaint
@@ -261,8 +211,6 @@ pub(crate) fn InitializePhysicalFragmentPaintData(
     retained: bool,
     same_owner: bool,
     display_item_fragment: Option<u32>,
-    resources: Option<&Arc<PaintResources>>,
-    exported_styles: Option<crate::internal::layout_input::ExportedStyleCacheKey>,
 ) {
     let object = fragment.GetLayoutObject();
     let effective_style = if fragment.UsesFirstLineStyle() {
@@ -280,7 +228,6 @@ pub(crate) fn InitializePhysicalFragmentPaintData(
         fragment_data,
         effective_style,
         retained,
-        exported_styles,
         output,
     );
     // cpp: core/paint/box_fragment_painter.cc:398-403,1211-1212
@@ -295,7 +242,6 @@ pub(crate) fn InitializePhysicalFragmentPaintData(
     // Geometry projected solely from an unchanged immutable fragment (and
     // the unchanged style and resources proven above) is still current.
     if !(kept && same_owner) {
-        ExportDetachedNinePieceImages(object, effective_style, resources, output);
         RecordRebindScrollOrigin(box_fragment, output);
     }
     // ViewEstablishesPaintState reads this only for SVG foreignObject / text
@@ -321,8 +267,6 @@ pub(crate) fn InitializeInlineItemPaintData(
     output: &mut FragmentPaintData,
     retained: bool,
     same_owner: bool,
-    resources: Option<&Arc<PaintResources>>,
-    exported_styles: Option<crate::internal::layout_input::ExportedStyleCacheKey>,
 ) {
     let item = &items.Items()[index];
     let object = item.GetLayoutObject();
@@ -340,7 +284,6 @@ pub(crate) fn InitializeInlineItemPaintData(
         std::ptr::null_mut(),
         effective_style,
         retained,
-        exported_styles,
         output,
     );
     // Offsets, sizes, text ranges, kinds, node ids and display-item
@@ -352,6 +295,5 @@ pub(crate) fn InitializeInlineItemPaintData(
     let Some(box_fragment) = (unsafe { item.BoxFragment().as_ref() }) else {
         return;
     };
-    ExportDetachedNinePieceImages(object, effective_style, resources, output);
     RecordRebindScrollOrigin(box_fragment, output);
 }

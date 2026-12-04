@@ -36,59 +36,8 @@ pub struct PreviousBoxGeometry {
     pub replaced_content: Option<FragmentPaintRect>,
 }
 
-/// Paint-time table-column geometry. The concrete immutable style snapshot is
-/// supplied by the assembly boundary so this owner does not depend on the
-/// Layout engine's style implementation.
-// cpp: layoutng_fragment_tree/fragment_tree.h:216-223
-#[derive(Clone, PartialEq)]
-pub struct TablePaintColumn<Style> {
-    pub start_column: usize,
-    pub span: usize,
-    pub inline_offset: f64,
-    pub inline_size: f64,
-    pub node_id: u64,
-    pub style: Style,
-}
-
-impl<Style: Default> Default for TablePaintColumn<Style> {
-    fn default() -> Self {
-        Self {
-            start_column: 0,
-            span: 1,
-            inline_offset: 0.0,
-            inline_size: 0.0,
-            node_id: 0,
-            style: Style::default(),
-        }
-    }
-}
-
-/// Fragment-owned table paint topology parameterized by the assembly-owned
-/// immutable style representation.
-// cpp: layoutng_fragment_tree/fragment_tree.h:215-229
-#[derive(Clone, PartialEq)]
-pub struct TablePaintData<Style> {
-    pub grid_offset: LayoutOffset,
-    pub grid_size: LayoutSize,
-    pub columns_offset: LayoutOffset,
-    pub columns_size: LayoutSize,
-    pub columns: Vec<TablePaintColumn<Style>>,
-}
-
-impl<Style> Default for TablePaintData<Style> {
-    fn default() -> Self {
-        Self {
-            grid_offset: LayoutOffset::default(),
-            grid_size: LayoutSize::default(),
-            columns_offset: LayoutOffset::default(),
-            columns_size: LayoutSize::default(),
-            columns: Vec::new(),
-        }
-    }
-}
-
-/// Root-canvas background selection. Layout supplies its concrete immutable
-/// style snapshot without transferring style ownership into this package.
+/// Root-canvas background selection, generic over the selected style (the
+/// live `&ComputedStyle` of CanvasBackgroundPaintView).
 #[derive(Clone, PartialEq)]
 pub struct CanvasBackgroundPaintData<Style> {
     pub style: Style,
@@ -111,49 +60,6 @@ pub struct CanvasBackgroundPaintData<Style> {
     pub background_fill_layer_count: usize,
     pub background_any_local_attachment_image: bool,
     pub background_any_layer_uses_content_box: bool,
-}
-
-impl<Style> CanvasBackgroundPaintData<Style> {
-    /// Re-type the selected style, e.g. from a borrowed live view of the
-    /// source fragment's style to an owned copy retained for invalidation.
-    pub fn MapStyle<Other>(self, map: impl FnOnce(Style) -> Other) -> CanvasBackgroundPaintData<Other> {
-        CanvasBackgroundPaintData {
-            style: map(self.style),
-            effective_zoom: self.effective_zoom,
-            document_element_node_id: self.document_element_node_id,
-            previous_document_element_geometry: self.previous_document_element_geometry,
-            document_element_paint_offset: self.document_element_paint_offset,
-            document_element_size: self.document_element_size,
-            document_element_border: self.document_element_border,
-            document_element_padding: self.document_element_padding,
-            document_element_content_box: self.document_element_content_box,
-            document_element_scrollable_overflow: self.document_element_scrollable_overflow,
-            document_element_has_transform: self.document_element_has_transform,
-            background_fill_layer_count: self.background_fill_layer_count,
-            background_any_local_attachment_image: self.background_any_local_attachment_image,
-            background_any_layer_uses_content_box: self.background_any_layer_uses_content_box,
-        }
-    }
-
-    /// Borrow a stored selection as the same view the live path returns.
-    pub fn AsRef(&self) -> CanvasBackgroundPaintData<&Style> {
-        CanvasBackgroundPaintData {
-            style: &self.style,
-            effective_zoom: self.effective_zoom,
-            document_element_node_id: self.document_element_node_id,
-            previous_document_element_geometry: self.previous_document_element_geometry,
-            document_element_paint_offset: self.document_element_paint_offset,
-            document_element_size: self.document_element_size,
-            document_element_border: self.document_element_border,
-            document_element_padding: self.document_element_padding,
-            document_element_content_box: self.document_element_content_box,
-            document_element_scrollable_overflow: self.document_element_scrollable_overflow,
-            document_element_has_transform: self.document_element_has_transform,
-            background_fill_layer_count: self.background_fill_layer_count,
-            background_any_local_attachment_image: self.background_any_local_attachment_image,
-            background_any_layer_uses_content_box: self.background_any_layer_uses_content_box,
-        }
-    }
 }
 
 // cpp: layoutng_fragment_tree/fragment_tree.h:7
@@ -254,31 +160,6 @@ impl Default for ReplacedContentPaintData {
         }
     }
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[allow(non_camel_case_types)]
-pub enum MathMLPaintKind {
-    #[default]
-    kFraction,
-    kOperator,
-    kRadical,
-}
-
-// cpp: layoutng_fragment_tree/fragment_tree.h:154-167
-#[derive(Clone, Default, PartialEq)]
-pub struct MathMLPaintData {
-    pub kind: MathMLPaintKind,
-    pub axis_height: f64,
-    pub rule_thickness: f64,
-    pub vertical_gap: f64,
-    pub operator_inline_size: f64,
-    pub operator_ascent: f64,
-    pub operator_descent: f64,
-    pub radical_margin_inline_start: f64,
-    pub radical_margin_inline_end: f64,
-    pub radical_operator_inline_offset: f64,
-    pub operator_glyph_runs: Vec<PaintGlyphRun>,
-}
-
 /// Chromium LayoutTextCombine emphasis state carried across the Layout/Paint
 /// boundary. PrePaint owns the corresponding transform property node.
 #[derive(Clone, Default, PartialEq)]
@@ -296,16 +177,6 @@ pub struct TextCombinePaintData {
     pub synthetic_oblique: bool,
     pub font_size: f64,
     pub emphasis: Option<TextCombineEmphasisPaintData>,
-}
-
-#[derive(Clone, Default, PartialEq)]
-pub struct FrameSetPaintData {
-    pub column_sizes: Vec<f64>,
-    pub row_sizes: Vec<f64>,
-    pub column_allows_border: Vec<bool>,
-    pub row_allows_border: Vec<bool>,
-    pub border_thickness: f64,
-    pub has_border_color: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -647,19 +518,6 @@ impl<Paint: Default> Default for FragmentPaintData<Paint> {
 }
 
 
-/// Fragmentation metadata needed to paint one collapsed-border table section.
-/// It contains no table algorithm or source LayoutObject state.
-// cpp: layoutng_fragment_tree/fragment_tree.h:202-209
-#[derive(Clone, Default, PartialEq)]
-pub struct CollapsedTableSection {
-    pub offset: LayoutOffset,
-    pub size: LayoutSize,
-    pub start_row: usize,
-    pub row_offsets: Vec<f64>,
-    pub start_row_fragmented: bool,
-    pub end_row_fragmented: bool,
-}
-
 // cpp: layoutng_fragment_tree/fragment_tree.h:179-184
 #[derive(Clone, Default, PartialEq)]
 pub struct FieldsetPaintData {
@@ -735,41 +593,6 @@ impl Default for GapRule {
 #[derive(Clone, Default, PartialEq)]
 pub struct GapRulePaintData {
     pub rules: Vec<GapRule>,
-}
-
-// cpp: layoutng_fragment_tree/fragment_tree.h:193-201
-#[derive(Clone, PartialEq)]
-pub struct CollapsedTableEdge {
-    pub exists: bool,
-    pub can_paint: bool,
-    pub width: f64,
-    pub style: BorderLineStyle,
-    pub style_rank: u8,
-    pub color: PaintColor,
-    pub box_order: usize,
-}
-
-impl Default for CollapsedTableEdge {
-    fn default() -> Self {
-        Self {
-            exists: false,
-            can_paint: false,
-            width: 0.0,
-            style: BorderLineStyle::kNone,
-            style_rank: 0,
-            color: PaintColor::default(),
-            box_order: 0,
-        }
-    }
-}
-
-// cpp: layoutng_fragment_tree/fragment_tree.h:192-214
-#[derive(Clone, Default, PartialEq)]
-pub struct CollapsedTablePaintData {
-    pub edges_per_row: usize,
-    pub edges: Vec<CollapsedTableEdge>,
-    pub columns: Vec<f64>,
-    pub sections: Vec<CollapsedTableSection>,
 }
 
 /// Immutable geometry and DisplayItemClient identity for one scrollbar axis.
@@ -1010,17 +833,12 @@ mod tests {
         assert!(PaintResources::default().images.is_empty());
         assert_eq!(FragmentPaintData::<u8>::default().kind, FragmentKind::kBox);
         assert_eq!(*FragmentPaintData::<u8>::default().paint, 0);
-        assert_eq!(TablePaintColumn::<u8>::default().span, 1);
-        assert!(TablePaintData::<u8>::default().columns.is_empty());
         assert!(PaintGlyphRun::default().glyphs.is_empty());
         assert_eq!(
             PaintGlyphRun::default().writing_mode,
             LayoutPaintWritingMode::kHorizontalTb
         );
-        assert!(MathMLPaintData::default().operator_glyph_runs.is_empty());
         assert!(TextCombinePaintData::default().emphasis.is_none());
-        assert_eq!(CollapsedTableSection::default().start_row, 0);
-        assert!(CollapsedTablePaintData::default().edges.is_empty());
         assert_eq!(ColumnRule::default().line_style, BorderLineStyle::kNone);
         assert!(GapRulePaintData::default().rules.is_empty());
         assert_eq!(GapRule::default().side, GapRuleSide::Top);

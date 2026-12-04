@@ -1326,56 +1326,6 @@ impl Default for SvgViewportData {
     }
 }
 
-// cpp: layoutng/internal/layout_input.h:734-754
-// The concrete PaintStyleData is a plain value in paint_input_types.
-// Mutable dereference detaches shared storage, as the C++ accessors do.
-#[derive(Clone)]
-pub struct PaintStyle {
-    // Non-owning identity of the canonical Chromium ComputedStyle. The
-    // LayoutResult lease that owns the fragment keeps this managed object
-    // alive through PrePaint and Paint.
-    pub(super) source_address: usize,
-    // The projected values. Fragment-local Paint data population records only
-    // the (ComputedStyle, StyleResourceData) identity in `pending`; the
-    // projection is resolved through the Layout boundary's identity-keyed
-    // cache on the first read of a value that is not read live from Source().
-    pub(super) data: std::sync::OnceLock<std::sync::Arc<super::paint_input::PaintStyleData>>,
-    pub(super) pending: Option<PendingPaintStyle>,
-}
-
-/// The inputs of a not yet resolved fragment PaintStyle projection: the
-/// effective ComputedStyle, the document StyleResourceData paired with it,
-/// the LayoutObject owning the fragment (motion-path offset and SVG resource
-/// viewports) and the boundary cache generation that may memoize the result.
-/// The addresses are non-owning, kept alive by the same LayoutResult lease as
-/// `PaintStyle::source_address`.
-#[derive(Clone)]
-pub struct PendingPaintStyle {
-    pub(crate) style: usize,
-    pub(crate) object: usize,
-    pub(crate) resources: std::sync::Arc<StyleResourceData>,
-    pub(crate) cache: Option<ExportedStyleCacheKey>,
-}
-
-impl PendingPaintStyle {
-    /// Two pending projections of the same inputs resolve to the same values.
-    pub(crate) fn SameInputs(&self, other: &Self) -> bool {
-        self.style == other.style
-            && self.object == other.object
-            && std::sync::Arc::ptr_eq(&self.resources, &other.resources)
-    }
-}
-
-/// One generation of a Layout boundary's persistent exported-style cache.
-/// The generation advances at every clearing point (style replacement or
-/// topology change), so a projection resolved later never reads or writes
-/// entries keyed by addresses that may since have been reused.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ExportedStyleCacheKey {
-    pub(crate) owner: u64,
-    pub(crate) generation: u64,
-}
-
 // cpp: layoutng/internal/layout_input.h:756-767
 pub use foundation::{
     LayoutOverscrollType as OverscrollType, LayoutViewportGeometry as ViewportGeometry,
@@ -1851,7 +1801,12 @@ pub struct ComputedStyle {
     /// Published style data is immutable. Layout projections share this
     /// payload; anonymous/theme/zoom derivations use Arc::make_mut locally.
     pub extended: Option<std::sync::Arc<ExtendedStyle>>,
-    pub paint: PaintStyle,
+    /// The node mirror's legacy flat paint values and document resource
+    /// bindings, read only by the older direct Layout input API and the
+    /// mirror's resource envelope. Paint never reads it: fragments borrow
+    /// the canonical `style` and the Node's StyleResourceData. It goes with
+    /// this mirror ComputedStyle.
+    pub paint: super::paint_input::PaintStyleData,
 }
 
 mod layout_invalidation_computed_style_equivalence;
@@ -2047,7 +2002,7 @@ impl Default for ComputedStyle {
             column_count: 1,
             grid_template_columns: Vec::new(),
             extended: None,
-            paint: PaintStyle::default(),
+            paint: super::paint_input::PaintStyleData::default(),
         }
     }
 }

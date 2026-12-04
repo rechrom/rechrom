@@ -1007,7 +1007,7 @@ impl<'o> PaintContext<'o> {
                     r#type: DisplayItemType::kSaveLayerBlend,
                     phase: PaintPhase::kForeground,
                     node_id: fragment.ViewNodeId(),
-                    blend_mode: layout_style_paint::paint_style_export::BlendValue(
+                    blend_mode: layout_style_paint::style_paint_values::BlendValue(
                         style.GetBlendMode(),
                     ),
                     opacity: if scopes.opacity {

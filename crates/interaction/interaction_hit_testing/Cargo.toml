@@ -22,7 +22,7 @@ paint_artifact = { path = "../../paint/paint_artifact" }
 paint_shape = { path = "../../paint/paint_shape" }
 layout_style = { path = "../../layout/layout_style" }
 # ComputedStyle -> transform payload for the resident point-query transform
-# map (layout_style_paint::paint_style_export::Transform / TransformOrigin)
+# map (layout_style_paint::style_paint_values::Transform / TransformOrigin)
 # and its PaintTransformReferenceBox value.
 layout_style_paint = { path = "../../layout/layout_style_paint" }
 paint_input_types = { path = "../../layout/paint_input_types" }

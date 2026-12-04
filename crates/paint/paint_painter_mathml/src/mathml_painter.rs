@@ -18,7 +18,7 @@ use layout::result::{
     MathMLRadicalVerticalGapAndRuleThickness, PhysicalBoxFragment,
 };
 use layout_style::style::computed_style::ComputedStyle;
-use layout_style_paint::paint_style_export::ColorValue;
+use layout_style_paint::style_paint_values::ColorValue;
 use layout_style_paint::visited_dependent_color::{ColorLonghand, VisitedDependentColor};
 use paint_input_types::layout_input::Offset;
 use paint_input_types::layout_input_types::Color;

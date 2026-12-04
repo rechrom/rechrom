@@ -12,7 +12,7 @@ use paint_artifact::PaintHitTestOpaqueness;
 ///
 /// Reads the fragment's live `ComputedStyle` (`FragmentPaintData::Style()`;
 /// the LayoutObject's `StyleRef()` in core/paint/object_painter.cc). A
-/// detached fixture without a live style keeps its exported projection.
+/// detached fixture without a live style has no border radius.
 pub fn GetHitTestOpaqueness(fragment: &FragmentPaintData) -> PaintHitTestOpaqueness {
     if !fragment.paint.VisibleToHitTesting() {
         return PaintHitTestOpaqueness::Transparent;
@@ -26,13 +26,7 @@ pub fn GetHitTestOpaqueness(fragment: &FragmentPaintData) -> PaintHitTestOpaquen
             }
             style.HasBorderRadius()
         }
-        None => {
-            let style = &fragment.paint.style;
-            if !style.visible() || style.pointer_events_none() {
-                return PaintHitTestOpaqueness::Transparent;
-            }
-            style.border_radius > 0.0 || style.border_radii().is_some()
-        }
+        None => false,
     };
     if has_border_radius || fragment.paint.IsSVGChild() {
         PaintHitTestOpaqueness::Mixed

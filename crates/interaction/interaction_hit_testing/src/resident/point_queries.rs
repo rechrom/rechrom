@@ -132,7 +132,7 @@ fn LocalPoint(
         .then(|| fragment.Style())
         .flatten()
         .and_then(|style| {
-            layout_style_paint::paint_style_export::Transform(style)
+            layout_style_paint::style_paint_values::Transform(style)
                 .map(|transform| (style, transform))
         });
     if let Some((style, transform)) = transform_style {
@@ -144,7 +144,7 @@ fn LocalPoint(
         );
         // A style with transform operations always has a transform origin
         // (ComputedStyle::ApplyTransform, computed_style.cc).
-        let origin = layout_style_paint::paint_style_export::TransformOrigin(style);
+        let origin = layout_style_paint::style_paint_values::TransformOrigin(style);
         let matrix = paint_artifact::geometry_mapper::ResolveTransformAroundReferenceBox(
             &transform,
             absolute,

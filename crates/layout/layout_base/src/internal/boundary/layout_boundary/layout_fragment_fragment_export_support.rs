@@ -16,91 +16,6 @@ pub(super) fn Number(value: LayoutUnit) -> f64 {
     f64::from(value.RawValue()) / LayoutUnit::kFixedPointDenominator as f64
 }
 
-#[inline(never)]
-pub(super) fn ExportAppliedTextDecorations(style: &StyleComputedStyle) -> Vec<TextDecorationPaint> {
-    let skip_ink = style.TextDecorationSkipInk();
-    let decorations = style.AppliedTextDecorationData();
-    if decorations.is_null() {
-        return Vec::new();
-    }
-    unsafe { &*decorations }
-        .iter()
-        .map(|applied| ExportAppliedTextDecoration(applied, skip_ink))
-        .collect()
-}
-
-pub(crate) fn ExportAppliedTextDecoration(
-    applied: &AppliedTextDecoration,
-    skip_ink: ETextDecorationSkipInk,
-) -> TextDecorationPaint {
-    let lines = applied.Lines();
-    let color = applied.GetColor();
-    let (red, green, blue) = color.ToSRGB();
-    let thickness = applied.Thickness();
-    let underline_offset = applied.UnderlineOffset();
-    TextDecorationPaint {
-        underline: (lines & TextDecorationLine::kUnderline) != TextDecorationLine::kNone,
-        overline: (lines & TextDecorationLine::kOverline) != TextDecorationLine::kNone,
-        line_through: (lines & TextDecorationLine::kLineThrough) != TextDecorationLine::kNone,
-        spelling_error: (lines & TextDecorationLine::kSpellingError) != TextDecorationLine::kNone,
-        grammar_error: (lines & TextDecorationLine::kGrammarError) != TextDecorationLine::kNone,
-        color: Some(crate::internal::layout_input_types::Color {
-            red,
-            green,
-            blue,
-            alpha: color.Alpha(),
-        }),
-        style: match applied.Style() {
-            StyleTextDecorationStyle::kSolid => TextDecorationStyle::kSolid,
-            StyleTextDecorationStyle::kDouble => TextDecorationStyle::kDouble,
-            StyleTextDecorationStyle::kDotted => TextDecorationStyle::kDotted,
-            StyleTextDecorationStyle::kDashed => TextDecorationStyle::kDashed,
-            StyleTextDecorationStyle::kWavy => TextDecorationStyle::kWavy,
-        },
-        thickness,
-        underline_offset: if underline_offset.IsFixed() {
-            f64::from(underline_offset.Pixels())
-        } else {
-            0.0
-        },
-        underline_offset_auto: underline_offset.IsAuto(),
-        skip_ink,
-    }
-}
-
-fn SameDecorationLines(a: &TextDecorationPaint, b: &TextDecorationPaint) -> bool {
-    a.underline == b.underline
-        && a.overline == b.overline
-        && a.line_through == b.line_through
-        && a.spelling_error == b.spelling_error
-        && a.grammar_error == b.grammar_error
-}
-
-// Source: core/highlight/highlight_style_utils.cc:385-402. The selected
-// decoration retains the originating last decoration unless ::selection has a
-// last decoration with the same line set, in which case its resolved color is
-// used by TextDecorationInfo::LineColor.
-pub(crate) fn ExportSelectionTextDecoration(
-    style: &StyleComputedStyle,
-) -> Option<TextDecorationPaint> {
-    let selection_style = style.HighlightData().Selection();
-    if selection_style.is_null() {
-        return None;
-    }
-    let selection_style = unsafe { &*selection_style };
-    let mut decoration = ExportAppliedTextDecorations(style).pop()?;
-    if let Some(selection_decoration) = ExportAppliedTextDecorations(selection_style).pop() {
-        if SameDecorationLines(&decoration, &selection_decoration) {
-            decoration = selection_decoration;
-        }
-    }
-    decoration.color = Some(crate::internal::boundary::paint_style_export::StyleColor(
-        selection_style,
-        selection_style.TextDecorationColor(),
-    ));
-    Some(decoration)
-}
-
 pub(super) fn InputId(object: *const LayoutObject) -> u64 {
     unsafe { object.as_ref() }
         .and_then(LayoutObject::DOMNodeHandle)
@@ -112,6 +27,3 @@ pub(super) fn PublicWritingMode(mode: StyleWritingMode) -> WritingMode {
 }
 
 pub(super) type StyleSourceEntry = LayoutBoundaryStyleSourceEntry;
-/// The Layout boundary's persistent PaintStyle projection cache generation lent
-/// to one publication (None: projections resolve without memoization).
-pub(super) type ExportedStyleCache = Option<crate::internal::layout_input::ExportedStyleCacheKey>;

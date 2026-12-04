@@ -207,7 +207,7 @@ pub(crate) fn CanvasBackgroundForRoot<'a>(
         return None;
     }
     let style = CanvasBackgroundSource(root_object).StyleRef();
-    if !(crate::internal::boundary::paint_style_export::StyleColor(style, style.BackgroundColor())
+    if !(layout_style_paint::style_paint_values::StyleColor(style, style.BackgroundColor())
         .alpha
         > 0.0
         || style.HasBackgroundImage())

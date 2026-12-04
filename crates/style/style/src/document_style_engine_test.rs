@@ -2049,10 +2049,10 @@ fn url_images_cross_computed_style_style_resource_and_paint_boundaries() {
     let fetched = FetchedImage(unsafe { &*computed_style.BackgroundLayers().GetImage() }).unwrap();
     assert_eq!(fetched.SourceURL(), source);
     assert_eq!(fetched.ResourceId(), 0);
-    let paint = layout_style_paint::paint_style_export::Export(computed_style, None);
-    assert_eq!(paint.background_images.len(), 1);
-    assert_eq!(paint.background_images[0].source_url, source);
-    assert_eq!(paint.background_images[0].resource_id, 0);
+    let background_images = layout_style_paint::style_paint_values::Backgrounds(computed_style);
+    assert_eq!(background_images.len(), 1);
+    assert_eq!(background_images[0].source_url, source);
+    assert_eq!(background_images[0].resource_id, 0);
 
     owner.GetDocumentMut().SetImageResource(
         source.into(),
@@ -2071,9 +2071,9 @@ fn url_images_cross_computed_style_style_resource_and_paint_boundaries() {
     let computed_style = unsafe { &*resolved.computed_style_owner.Get() };
     let fetched = FetchedImage(unsafe { &*computed_style.BackgroundLayers().GetImage() }).unwrap();
     assert_eq!(fetched.ResourceId(), 41);
-    let paint = layout_style_paint::paint_style_export::Export(computed_style, None);
-    assert_eq!(paint.background_images[0].resource_id, 41);
-    assert_eq!(paint.background_images[0].source_url, source);
+    let background_images = layout_style_paint::style_paint_values::Backgrounds(computed_style);
+    assert_eq!(background_images[0].resource_id, 41);
+    assert_eq!(background_images[0].source_url, source);
 }
 
 #[test]
@@ -2152,8 +2152,8 @@ fn image_set_reselects_for_device_scale_and_exports_per_use_resolution() {
     let computed_style = unsafe { &*resolved.computed_style_owner.Get() };
     let fetched = FetchedImage(unsafe { &*computed_style.BackgroundLayers().GetImage() }).unwrap();
     assert_eq!((fetched.ResourceId(), fetched.ResolutionScale()), (52, 2.0));
-    let paint = layout_style_paint::paint_style_export::Export(computed_style, None);
-    assert_eq!(paint.background_images[0].image_resolution_scale, 2.0);
+    let background_images = layout_style_paint::style_paint_values::Backgrounds(computed_style);
+    assert_eq!(background_images[0].image_resolution_scale, 2.0);
 
     let mut low_density = media();
     low_density.device_pixel_ratio = 1.0;
@@ -3005,8 +3005,7 @@ fn svg_paint_server_alpha_is_quantized_without_quantizing_solid_fallback() {
         .ResolvedStyleFor(node(&owner, "gradient-client"))
         .and_then(|style| unsafe { style.computed_style_owner.Get().as_ref() })
         .expect("gradient client style");
-    let fallback = layout_style_paint::paint_style_export::Export(style, None)
-        .svg_fill
+    let fallback = layout_style_paint::style_paint_values::SvgFill(style)
         .expect("solid fallback");
     assert!((fallback.alpha - 0.7 * 0.503).abs() < 1e-6);
 

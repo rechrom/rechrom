@@ -78,22 +78,24 @@ fn text_fit_scales_shadows_and_glyphs_but_not_decorations() {
         let text =
             find_text(PaintFragmentCursor::FromHandle(&frame.fragments)).expect("text fragment");
         let text_data = text.PaintData();
+        let text_style = text_data.Style().expect("live text style");
         assert!(
-            text_data.paint.SelectionTextDecoration().is_none(),
+            text_style.HighlightData().Selection().is_null(),
             "documents without ::selection must not synthesize a selection decoration override"
         );
         assert!(
-            text_data
-                .paint
-                .style
-                .applied_text_decorations
+            unsafe { text_style.AppliedTextDecorationData().as_ref() }
+                .expect("applied text decorations")
                 .iter()
                 .any(|decoration| {
-                    decoration.underline
-                        && decoration.line_through
-                        && decoration.thickness.IsFromFont()
+                    let lines = decoration.Lines();
+                    (lines & foundation::TextDecorationLine::kUnderline)
+                        != foundation::TextDecorationLine::kNone
+                        && (lines & foundation::TextDecorationLine::kLineThrough)
+                            != foundation::TextDecorationLine::kNone
+                        && decoration.Thickness().IsFromFont()
                 }),
-            "combined decoration lines and from-font thickness must cross the Layout/Paint boundary"
+            "combined decoration lines and from-font thickness must reach Paint"
         );
         let scale = text_data.paint.text_fit_scale;
         assert!(scale > 1.0, "expected grow text-fit scale, got {scale}");

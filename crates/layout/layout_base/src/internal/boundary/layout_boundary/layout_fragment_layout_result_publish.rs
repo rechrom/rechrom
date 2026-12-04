@@ -197,7 +197,7 @@ pub(super) fn install_layout_result_paint_state(
         );
         let resources_compatible =
             PaintResourcesAreCompatible(paint_state.DocumentResources(), &resources);
-        paint_state.InstallPublication(resources, resources_compatible, Some(cache.styles.Key()));
+        paint_state.InstallPublication(resources, resources_compatible);
     }
     // The same LayoutResult republishes the same immutable fragments, so no
     // live identity can appear or disappear.

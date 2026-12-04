@@ -584,13 +584,4 @@ pub(crate) fn LiveScrollSize(layout_box: &LayoutBox) -> Size {
         height: Number(layout_box.ScrollHeight()),
     }
 }
-
-/// The box's computed box-decoration-break, as BoxPainterBase and
-/// NinePieceImageGrid read it from the fragment's ComputedStyle.
-pub(crate) fn LiveBoxDecorationBreak(box_fragment: &PhysicalBoxFragment) -> BoxDecorationBreak {
-    if box_fragment.Style().BoxDecorationBreak() == EBoxDecorationBreak::kClone {
-        BoxDecorationBreak::kClone
-    } else {
-        BoxDecorationBreak::kSlice
-    }
-}
+

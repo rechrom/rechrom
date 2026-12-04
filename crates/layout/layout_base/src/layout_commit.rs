@@ -107,6 +107,5 @@ pub fn PublishLayoutResult(
 ) -> LayoutResultHandle {
     let mut trace = trace_span(TracePhase::PublishLayoutResult);
     trace.set("cached_objects", cache.objects.len() as f64);
-    trace.set("cached_styles", cache.styles.len() as f64);
     LayoutCommitTransaction::Begin(root, space).Publish(root, result, space, cache)
 }

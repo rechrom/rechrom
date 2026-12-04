@@ -35,7 +35,6 @@ pub(super) fn refresh_compatible_paint_cache(cache: &mut LayoutBoundaryCache) {
     if cache.objects.is_empty() {
         return;
     }
-    cache.styles.clear();
     cache.style_indices_stale = true;
 }
 

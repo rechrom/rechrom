@@ -145,12 +145,6 @@ mod tests {
     fn container_outline_requires_a_child() {
         let mut node = container();
         let fragment = node.fragment.as_mut().unwrap();
-        fragment.paint.style.outline_width = 1.0;
-        fragment.paint.style.outline_style = BorderLineStyle::kSolid;
-        fragment.paint.style.outline_color = Color {
-            alpha: 1.0,
-            ..Color::default()
-        };
         node.outline_rects.push(PaintRect {
             width: 10.0,
             height: 10.0,

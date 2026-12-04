@@ -11,8 +11,7 @@
 //! accessors lend exactly those owners for the cursor's lifetime `'a`, which
 //! is the `LayoutPaintOutput<'_>` / `LayoutResultHandle` borrow the cursor was
 //! made from (`PaintFragmentCursor::FromHandle`). Nothing is projected,
-//! copied or allocated: they replace the `Export*` / `View*` projections
-//! listed at the top of `fragment_tree.rs`.
+//! copied or allocated.
 
 use super::{FragmentCursor, PaintFragmentCursor};
 use crate::physical_box_fragment::PhysicalBoxFragment;
@@ -90,7 +89,7 @@ impl<'a> PaintFragmentCursor<'a> {
     /// The collapsed-border model of a table fragment
     /// (`PhysicalBoxFragment::TableCollapsedBorders()`, read by
     /// TableCollapsedBordersPainter, table_painters.cc), when it collapses.
-    /// Replaces `ExportCollapsedTablePaintData` / `ViewCollapsedTable` with
+    /// Read with
     /// `TableCollapsedBordersGeometry` and the sections'
     /// `TableSectionStartRowIndex` / `TableSectionRowOffsets`.
     pub fn TableCollapsedBorders(self) -> Option<&'a TableBorders> {
@@ -107,8 +106,7 @@ impl<'a> PaintFragmentCursor<'a> {
 
     /// `PhysicalBoxFragment::TableColumnGeometries()` of a table (TablePainter
     /// column/colgroup backgrounds). Each geometry's `node` is the column's
-    /// LayoutBox; its style is that box's `StyleRef()`. Replaces the column
-    /// part of `ExportTablePaintData` / `ViewTable`.
+    /// LayoutBox; its style is that box's `StyleRef()`.
     pub fn TableColumnGeometries(self) -> Option<&'a GCedTableColumnGeometries> {
         let box_ = self.BoxFragment().filter(|box_| box_.IsTable())?;
         unsafe { box_.TableColumnGeometries().as_ref() }
@@ -117,8 +115,7 @@ impl<'a> PaintFragmentCursor<'a> {
     /// The table's stitched columns rect, computed at paint time over the
     /// table's fragments as TablePainter does (table_painters.cc
     /// ComputeColumnsRect). The grid rect is
-    /// `BoxFragment()?.TableGridRect()`. Replaces the geometry part of
-    /// `ExportTablePaintData` / `ViewTable`.
+    /// `BoxFragment()?.TableGridRect()`.
     pub fn TableColumnsRect(self) -> Option<PhysicalRect> {
         let box_ = self.BoxFragment().filter(|box_| box_.IsTable())?;
         Some(crate::internal::boundary::layout_boundary::ComputeTableColumnsRect(box_))
@@ -127,7 +124,7 @@ impl<'a> PaintFragmentCursor<'a> {
     /// `PhysicalBoxFragment::GetMathMLPaintInfo()` (mathml_painter.cc) of a
     /// MathML operator or radical. None for fractions, which carry no paint
     /// info and paint from `MathMLAxisHeight` / `MathMLFractionLineThickness`
-    /// over `Style()`. Replaces `ExportMathMLPaintData` / `ViewMathML`.
+    /// over `Style()`.
     pub fn GetMathMLPaintInfo(self) -> Option<&'a MathMLPaintInfo> {
         let box_ = self.BoxFragment()?;
         if !box_.HasExtraMathMLPainting() || box_.IsMathMLFraction() {
@@ -137,7 +134,6 @@ impl<'a> PaintFragmentCursor<'a> {
     }
 
     /// `PhysicalBoxFragment::GetFrameSetLayoutData()` (frame_set_painter.cc).
-    /// Replaces `ExportFrameSetPaintData` / `ViewFrameSet`.
     pub fn GetFrameSetLayoutData(self) -> Option<&'a FrameSetLayoutData> {
         unsafe { self.BoxFragment()?.GetFrameSetLayoutData().as_ref() }
     }

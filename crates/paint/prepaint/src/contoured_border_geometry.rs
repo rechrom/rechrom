@@ -6,7 +6,6 @@
 
 pub use paint_artifact::contoured_border_geometry::*;
 
-use layout::values::PaintStyle;
 use layout_style::style::computed_style::ComputedStyle;
 use layout::result::{FragmentBoxSides, FragmentPaintData};
 use paint_input_types::layout_input::{Edges, Size};
@@ -25,21 +24,6 @@ pub fn IncludedBorderEdges(fragment: &FragmentPaintData) -> Edges {
     }
 }
 
-// Source: ContouredBorderGeometry::CalcRadiiFor and ContouredRect::Inset.
-// TODO(LC2): the painter families still pass the PaintStyle projection; PrePaint
-// reads the live style through `ResolveCornerRadiiForStyle`.
-pub fn ResolveCornerRadii(
-    style: &PaintStyle,
-    sides: &FragmentBoxSides,
-    outer_size: Size,
-    inset: Edges,
-) -> PaintCornerRadii {
-    let radii = style
-        .border_radii()
-        .unwrap_or_else(|| UniformCornerRadii(style.border_radius));
-    ResolveCornerRadiiFromParts(radii, &style.border_radii_percentages(), sides, outer_size, inset)
-}
-
 /// `ContouredBorderGeometry::CalcRadiiFor` over the live `ComputedStyle`
 /// (contoured_border_geometry.cc reads `style.BorderTopLeftRadius()` and the
 /// other corner radii of the painted object's StyleRef()).
@@ -49,7 +33,7 @@ pub fn ResolveCornerRadiiForStyle(
     outer_size: Size,
     inset: Edges,
 ) -> PaintCornerRadii {
-    let (radii, percentages, _) = layout_style_paint::paint_style_export::BorderRadiiParts(style);
+    let (radii, percentages, _) = layout_style_paint::style_paint_values::BorderRadiiParts(style);
     ResolveCornerRadiiFromParts(radii.unwrap_or_default(), &percentages, sides, outer_size, inset)
 }
 

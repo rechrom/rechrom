@@ -18,7 +18,7 @@ fn dump_word_fragments(fragment: PaintFragmentCursor<'_>, word_ids: &[u64]) {
             data.offset,
             data.paint.PaintLayerClientId(),
             data.paint.PaintLayerIsSelfPainting(),
-            data.paint.style.has_transform_payload(),
+            data.Style().is_some_and(|style| style.HasTransform()),
             data.paint.establishes_paint_state,
         );
     }

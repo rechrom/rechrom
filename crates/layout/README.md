@@ -756,17 +756,19 @@ old `layoutng_*` source-package names at the repository boundary.
   `scroll_paint_property_index.rs`; rebuild and refresh remain
   out-of-line, and targeted refresh emits
   `layout_fragment.RefreshScrollPaintIndex` with dirty-id and fragment counts.
-  The pure Chromium `ComputedStyle` and clip-path projection is owned by
-  `crates/layout/layout_style_paint` (a Layout shared root that Style also names); the `PaintStyle` publication
-  wrappers stay in `layout_base/src/internal/boundary/paint_style_export/layout_fragment_paint_style_export.rs`, which
-  re-exports it. The old core module is a re-export-only facade, and the
-  high-level style projection entries stay out of line for sampling.
+  Fragments carry no style projection: a fragment records only its
+  effective `ComputedStyle` identity, and Paint borrows that owner. The pure
+  `ComputedStyle` -> paint-value conversions Paint applies when it reads the
+  style live in `crates/layout/layout_style_paint` (`style_paint_values`, a
+  Layout shared root that Style also names). The document resources paired
+  with the style (SVG clip, mask and filter graphs, paint servers, markers)
+  are bound when PrePaint reads them (`FragmentPaintData::ClipPath`,
+  `FilterOperations`, `MaskLayers`, `DocumentStyleResources`).
   Retained paint-input admission and mutation live in
   `paint_input_update.rs`; the `PaintInput` and `ValidatePaintInput`
   phases now contain fragment-owned sampling frames rather than builder logic.
-  The retained clip, shader, filter, transform, mask, and `PaintStyleData`
-  schema itself is physically owned by `paint_input.rs`; the old core
-  module is a re-export-only compatibility facade.
+  The retained clip, shader, filter, transform and mask value schema is
+  physically owned by `paint_input_types`; `paint_input.rs` re-exports it.
   Scroll-offset input fan-out and source node metadata synchronization are
   physically owned by `scroll_input_update.rs`; the out-of-line entry
   makes scroll-only retained-input cost resolve to `layout_fragment`.
@@ -779,7 +781,7 @@ old `layoutng_*` source-package names at the repository boundary.
   Gradient-stop admission and ordered mask-layer construction live in
   `mask_image_style_projection.rs` beneath one mask-chain sampling frame;
   fixed-cost enum and length conversions remain in the boundary facade.
-  The same module owns targeted `PaintStyle` mutation and resource-version
+  The same module owns the targeted paint-only style rebinding and resource-version
   admission. The following retained-fragment source scan, inline ink-overflow
   invalidation, recursive paint payload refresh, and global canvas/scroll
   refresh live in `retained_paint_refresh.rs` behind an out-of-line

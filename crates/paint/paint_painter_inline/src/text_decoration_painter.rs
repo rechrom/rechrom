@@ -16,7 +16,7 @@ use foundation::{
 use layout::result::SvgTextDecorationSource;
 use layout_style::style::applied_text_decoration::AppliedTextDecoration;
 use layout_style::style::computed_style::ComputedStyle;
-use layout_style_paint::paint_style_export as style_values;
+use layout_style_paint::style_paint_values as style_values;
 use paint_input_types::layout_input::{
     Offset, PaintShadow, Size, TextDecorationStyle, WritingMode,
 };

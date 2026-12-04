@@ -259,7 +259,6 @@ fn selection_splits_originating_and_selection_decoration_passes() {
             .expect("text fragment ink overflow")
             .size
             .height;
-        let exported_selection_decoration = data.paint.SelectionTextDecoration();
         let glyph_rect = frame_artifact
             .items
             .iter()
@@ -417,7 +416,7 @@ fn selection_splits_originating_and_selection_decoration_passes() {
                     && color.blue == 0.0
                     && color.alpha == 1.0
             }),
-            "selected colors: {selected_decoration_colors:?}; exported selection decoration: {exported_selection_decoration:?}"
+            "selected colors: {selected_decoration_colors:?}"
         );
         assert!(items.iter().any(|item| {
             item.node_id == node_id

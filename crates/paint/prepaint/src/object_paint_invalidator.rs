@@ -75,7 +75,7 @@ impl ObjectPaintInvalidator {
         // clip (text clips repaint with their text).
         if fragment.Style().is_some_and(|style| {
             matches!(
-                layout_style_paint::paint_style_export::BottomBackgroundClip(style),
+                layout_style_paint::style_paint_values::BottomBackgroundClip(style),
                 BackgroundBox::kText | BackgroundBox::kBorderAreaText
             )
         }) {

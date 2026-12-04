@@ -1,7 +1,7 @@
-//! Retained paint boundary schema: the plain values Layout publishes with
-//! fragments and Paint, Raster and Style consume. `PaintStyle`, the view over
-//! the canonical ComputedStyle whose accessors read Layout's projections,
-//! stays in Layout (`layout_base/src/internal/paint_input/layout_fragment_paint_input.rs`).
+//! Retained paint boundary schema: the plain values Paint, Raster and Style
+//! consume, converted from the live ComputedStyle at paint time
+//! (`layout_style_paint::style_paint_values`) or resolved from the
+//! document's resources. No per-fragment style projection exists.
 
 #![allow(non_camel_case_types)]
 
@@ -983,9 +983,6 @@ impl Default for PaintShader {
     }
 }
 
-pub type SvgPaintServerKind = PaintShaderKind;
-pub type SvgSpreadMethod = PaintSpreadMethod;
-pub type SvgGradientStop = PaintColorStop;
 pub type SvgPaintServer = PaintShader;
 
 #[repr(i32)]
@@ -1615,6 +1612,12 @@ pub enum PaintTransformReferenceBox {
     kBorderBox,
 }
 
+/// The legacy flat paint values of Layout's node-mirror ComputedStyle
+/// (`layout_base` `layout_input::ComputedStyle::paint`): the older direct
+/// Layout input API's paint fields and the mirror envelope's document
+/// resource bindings. No fragment carries it and Paint never reads it;
+/// Paint borrows the fragment's live ComputedStyle. It is deleted with the
+/// node mirror's ComputedStyle.
 #[derive(Clone, PartialEq)]
 pub struct PaintStyleData {
     pub color: Color,
@@ -1650,7 +1653,7 @@ pub struct PaintStyleData {
     pub accent_color: Option<Color>,
     pub clip_path: Option<ClipPathPaint>,
     /// Source-less fixture/detached fallback only. Managed production styles
-    /// read the canonical FilterOperations through PaintStyle.
+    /// read the canonical FilterOperations from the live style.
     pub filters: Vec<PaintFilterOperation>,
     /// Document-owned snapshots keyed by the local fragment identifier.
     pub svg_filter_graphs: Arc<Vec<SvgFilterGraph>>,

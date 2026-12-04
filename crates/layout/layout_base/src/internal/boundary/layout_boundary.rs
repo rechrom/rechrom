@@ -27,7 +27,7 @@ use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 use foundation::graphics_types::graphics::paint::display_item_client::DisplayItemClient;
 use foundation::{
     gfx, AtomicString, DynamicTo, EBorderStyle, EBoxDecorationBreak, EDisplay, EOverscrollBehavior,
-    ETextDecorationSkipInk, ETextDecorationStyle as StyleTextDecorationStyle, ETextTransform,
+    ETextTransform,
     LayoutUnit, Length, MakeGarbageCollected, Member, Persistent, PhysicalOffset, PhysicalRect,
     PhysicalSize, String as BlinkString, TextDecorationLine, TextEmphasisMark, TextOffsetMap, To,
     UnsupportedLayout, WritingMode as StyleWritingMode,
@@ -35,16 +35,15 @@ use foundation::{
 use crate::block_break_token::BlockBreakToken;
 use crate::fragment_item::{FragmentItem, ItemType};
 use crate::fragment_tree::{
-    CollapsedTableEdge,
-    CollapsedTablePaintData, CollapsedTableSection, ColumnRule, ColumnRulePaintData,
+    ColumnRule, ColumnRulePaintData,
     FieldsetPaintData, FormControlPaintData, FragmentPaintData,
-    FragmentPaintRect, FrameSetPaintData, GapRule, GapRulePaintData, GapRuleSide,
-    LayoutResultHandle, MathMLPaintData, MathMLPaintKind, PaintGlyph, PaintGlyphRun,
+    FragmentPaintRect, GapRule, GapRulePaintData, GapRuleSide,
+    LayoutResultHandle, PaintGlyph, PaintGlyphRun,
     PaintProperties, PaintResources, PrePaintInvalidation,
     ReplacedContentPaintData, ScrollContainerPaintData, ScrollSnapAxisPaintData,
     ScrollSnapStrictnessPaintData, ScrollSnapTypePaintData, ScrollbarPaintAxis, ScrollbarPaintData,
     SelfOutlinePaintData, StickyAxisPaintData, StickyPositionPaintData, StitchedDecorationData,
-    SvgTextPaintData, TablePaintColumn, TablePaintData, TextCombineEmphasisPaintData,
+    SvgTextPaintData, TextCombineEmphasisPaintData,
 };
 use crate::layout_result::LayoutResult;
 use crate::logical_fragment::LogicalFragment;
@@ -59,7 +58,6 @@ use layout_geometry::geometry::logical_size::ToPhysicalSize;
 use layout_geometry::geometry::physical_rect::PhysicalRectExt;
 use layout_geometry::geometry::writing_mode_converter::WritingModeConverter;
 use layout_style::style::appearance::AppearanceValue;
-use layout_style::style::applied_text_decoration::AppliedTextDecoration;
 use layout_style::style::computed_style::{
     ComputedStyle as StyleComputedStyle, ComputedStyleBuilder,
 };
@@ -81,10 +79,10 @@ use crate::internal::layout_box_model_object::LayoutBoxModelObject;
 use crate::internal::layout_font_resolver::{FontRequest, FontResolver};
 use crate::internal::layout_inline::LayoutInline;
 use crate::internal::layout_input::{
-    BorderLineStyle, BoxDecorationBreak, ComputedStyle, ConstraintSpace, Edges,
+    BorderLineStyle, ComputedStyle, ConstraintSpace, Edges,
     FontSmoothing, FontVariation, HyphenationProvider, NodeConstructionData,
-    NodeKind, Offset, PaintImage, PaintStyle, PhraseBreakProvider, Position, Size,
-    TextDecorationPaint, TextDecorationStyle, TextTransform, TextTransformProvider,
+    NodeKind, Offset, PaintImage, PhraseBreakProvider, Position, Size,
+    TextTransform, TextTransformProvider,
     TransformMatrix, WritingMode,
 };
 use crate::internal::layout_invalidation_reason::{kFontsChanged, kStyleChange};
@@ -123,11 +121,7 @@ use layout_reuse_font_resolver::EngineFontResolver;
 mod layout_invalidation_layout_object_factory;
 pub(crate) use layout_invalidation_layout_object_factory::CreateLayoutObject;
 mod layout_fragment_fragment_export_support;
-pub(crate) use layout_fragment_fragment_export_support::{
-    ExportAppliedTextDecoration, ExportSelectionTextDecoration,
-};
 use layout_fragment_fragment_export_support::{
-    ExportedStyleCache,
     InputId,
     Number, PublicWritingMode, StyleSourceEntry,
 };
@@ -143,15 +137,15 @@ pub(crate) use layout_fragment_fragment_property_export::{
     LivePreviousViewBackgroundRect, LiveRasterEffectOutset, LiveLogicalParentNodeId,
     LivePaintLayerOrder, LiveFormControl, LiveScrollOffset, LiveTextCombine, LiveSvgShape,
     LiveBoxInkOverflow, LiveBoxInkOverflowAt, LiveItemInkOverflow, LiveItemInkOverflowAt,
-    LiveTextGlyphInk, LiveBoxGeometryFacts, LiveBoxHitTestOverflowClip,
+    LiveTextGlyphInk, LiveBoxHitTestOverflowClip,
     LiveBoxScrolledContentOffset, LiveBoxSelfVisualOverflow,
     LiveStyleResources, LiveSvgPaintGeometry, LiveSvgTextDecorationSource,
-    LiveSvgTextDecorationStyle, LiveSvgViewBox,
+    LiveSvgViewBox, BindClipPathResource, BindFilterResources, BindMaskResources,
     LiveTextHitTestBounds,
-    PropertyFragmentUniqueId, ResolvePendingPaintStyle,
+    PropertyFragmentUniqueId,
 };
 use layout_fragment_fragment_property_export::{
-    ExportPrePaintInvalidation, ExportProperties, ExportRetainedPaintStyle,
+    ExportPrePaintInvalidation, ExportProperties, RetainedStyleBindingOf,
 };
 mod layout_fragment_fragment_paint_data_init;
 use layout_fragment_fragment_paint_data_init::ReadyPrePaintInvalidation;
@@ -169,7 +163,6 @@ mod layout_fragment_fragment_geometry_export;
 pub(crate) use layout_fragment_fragment_geometry_export::{
     ExportReplacedContentPaintData, ComputeSvgTextPaintData, LiveScrollContainer, LiveScrollContainerBox, LiveScrollOrigin,
     ExportInlineStitchedDecorationData, ExportSelfOutlineGeometry, ExportStitchedDecorationData,
-    LiveBoxDecorationBreak,
     LiveScrollGeometry, LiveScrollSize,
 };
 mod layout_fragment_scrollbar_paint_export;
@@ -179,20 +172,15 @@ pub(crate) use layout_fragment_scrollbar_paint_export::{
 };
 mod layout_fragment_specialized_paint_export;
 pub(crate) use layout_fragment_specialized_paint_export::{
-    ComputeTableColumnsRect, ExportTablePaintData, MathMLOperatorGlyphRuns,
+    ComputeTableColumnsRect, MathMLOperatorGlyphRuns,
 };
 pub(crate) use layout_fragment_specialized_paint_export::ExportOverflowClipMargin;
 pub(crate) use layout_fragment_specialized_paint_export::{
     ComputeFieldsetPaintInfo, ComputeColumnRulePaintData, ExportFieldsetPaintData,
-    ExportFrameSetPaintData,
-    ComputeGapRulePaintData, ExportMathMLPaintData, LiveFirstBaseline,
+    ComputeGapRulePaintData,
 };
-mod layout_fragment_collapsed_table_paint_export;
-pub(crate) use layout_fragment_collapsed_table_paint_export::ExportCollapsedTablePaintData;
 mod layout_fragment_ink_overflow_export;
 use layout_fragment_ink_overflow_export::ExportInkRect;
-mod layout_fragment_nine_piece_image_export;
-use layout_fragment_nine_piece_image_export::ExportNinePieceImages;
 mod layout_fragment_global_paint_export;
 pub(crate) use layout_fragment_global_paint_export::{
     CanvasBackgroundForRoot, DocumentElementBackgroundForObject, PageBackgroundViewFacts,

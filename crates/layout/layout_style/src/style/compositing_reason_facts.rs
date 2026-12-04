@@ -1,5 +1,5 @@
 //! CompositingReasonFinder.cc:542-568. The pure decision is shared by the
-//! retained ComputedStyle diff and PrePaint's source-backed PaintStyle view.
+//! retained ComputedStyle diff and PrePaint's reads of the live style.
 use super::computed_style::ComputedStyle;
 use foundation::{CompositingReason as R, CompositingReasons};
 pub struct Potential3DTransformFacts {

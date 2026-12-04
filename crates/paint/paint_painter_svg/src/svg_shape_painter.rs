@@ -1046,7 +1046,6 @@ mod tests {
     use paint_input_types::paint_input::SvgPatternCommand;
 
     use super::*;
-    use layout::values::PaintStyle;
 
     use crate::pre_paint_tree_walk::PaintTreeNode;
     use crate::display_item_id::{DisplayItemId, DisplayItemIdType};
@@ -1055,30 +1054,37 @@ mod tests {
     use crate::PaintRecording;
     use paint_artifact::PaintReuseMetrics;
 
-    // TODO(LC2): the hand-built fixtures carry their SVG paint on the
-    // detached projection, not a live ComputedStyle. This builds the shape
-    // paint input from that projection so the BuildShapeItems tests that
-    // never read `PaintObject::Style()` keep running; replace it with
-    // `MainStyle(node.Style(), ..)` once fixtures come from the DOM builder.
-    fn ProjectedMainStyle(style: &PaintStyle) -> ShapePaintStyle {
+    // The shape paint input of a hand-built fixture without a live
+    // ComputedStyle: the SVG initial values (black fill, no stroke) with the
+    // given fill paint and fill server. BuildShapeItems tests that never read
+    // `PaintObject::Style()` build it directly; fixtures from the DOM builder
+    // use `MainStyle(node.Style(), ..)`.
+    fn FixtureShapeStyle(fill: Option<Color>, fill_server: Option<SvgPaintServer>) -> ShapePaintStyle {
         ShapePaintStyle {
-            fill: style.svg_fill(),
-            stroke: style.svg_stroke(),
-            fill_server: style.svg_fill_server.clone(),
-            stroke_server: style.svg_stroke_server.clone(),
+            fill,
+            stroke: None,
+            fill_server,
+            stroke_server: None,
             fill_server_reference_box: None,
             fill_context_transform: None,
             stroke_server_reference_box: None,
             stroke_context_transform: None,
-            stroke_width: style.svg_stroke_width(),
-            stroke_dash_array: style.svg_stroke_dash_array(),
-            stroke_dash_offset: style.svg_stroke_dash_offset(),
-            stroke_line_cap: style.svg_stroke_line_cap(),
-            stroke_line_join: style.svg_stroke_line_join(),
-            stroke_miter_limit: style.svg_stroke_miter_limit(),
-            fill_even_odd: style.svg_fill_even_odd(),
-            non_scaling_stroke: style.svg_non_scaling_stroke(),
-            antialias: style.svg_shape_antialias(),
+            stroke_width: 1.0,
+            stroke_dash_array: Vec::new(),
+            stroke_dash_offset: 0.0,
+            stroke_line_cap: SvgStrokeLineCap::kButt,
+            stroke_line_join: SvgStrokeLineJoin::kMiter,
+            stroke_miter_limit: 4.0,
+            fill_even_odd: false,
+            non_scaling_stroke: false,
+            antialias: true,
+        }
+    }
+
+    fn Black() -> Color {
+        Color {
+            alpha: 1.0,
+            ..Color::default()
         }
     }
 
@@ -1123,11 +1129,6 @@ mod tests {
     #[ignore = "TODO(LC2): needs a fixture with a live ComputedStyle (DOM builder)"]
     fn forced_dark_solid_svg_fill_uses_the_svg_role() {
         let mut fragment = FragmentPaintData::default();
-        fragment.paint.style.force_dark = true;
-        fragment.paint.style.svg_fill = Some(Color {
-            alpha: 1.0,
-            ..Color::default()
-        });
         let mut node = PaintTreeNode::default();
         node.SetOwnedFragmentForTesting(&fragment);
         let shape = SvgShapeData {
@@ -1139,7 +1140,7 @@ mod tests {
         let items = BuildShapeItems(
             crate::paint_object::PaintObject::Fixture(&node),
             &shape,
-            &ProjectedMainStyle(&fragment.paint.style),
+            &FixtureShapeStyle(Some(Black()), None),
             Offset::default(),
             &[],
             0,
@@ -1159,9 +1160,7 @@ mod tests {
         server.apply_dark_mode = true;
         server.stops = vec![Default::default()];
         let mut fragment = FragmentPaintData::default();
-        fragment.paint.style.force_dark = true;
         fragment.SetAutoDarkModePaused(true);
-        fragment.paint.style.svg_fill_server = Some(server);
         let mut node = PaintTreeNode::default();
         node.SetOwnedFragmentForTesting(&fragment);
         let shape = SvgShapeData {
@@ -1174,7 +1173,7 @@ mod tests {
         let items = BuildShapeItems(
             crate::paint_object::PaintObject::Fixture(&node),
             &shape,
-            &ProjectedMainStyle(&fragment.paint.style),
+            &FixtureShapeStyle(Some(Black()), Some(server)),
             Offset::default(),
             &[],
             0,
@@ -1199,8 +1198,6 @@ mod tests {
             alpha: 1.0,
         };
         let mut fragment = FragmentPaintData::default();
-        fragment.paint.style.svg_fill_server = Some(server.clone());
-        fragment.paint.style.svg_fill = Some(fallback);
         let mut node = PaintTreeNode::default();
         node.SetOwnedFragmentForTesting(&fragment);
         let shape = SvgShapeData {
@@ -1213,7 +1210,7 @@ mod tests {
         let rejected = BuildShapeItems(
             crate::paint_object::PaintObject::Fixture(&node),
             &shape,
-            &ProjectedMainStyle(&fragment.paint.style),
+            &FixtureShapeStyle(Some(fallback), Some(server.clone())),
             Offset::default(),
             &[],
             0,
@@ -1226,12 +1223,11 @@ mod tests {
         assert_eq!(rejected[0].color, fallback);
 
         server.is_in_canvas_subtree = true;
-        fragment.paint.style.svg_fill_server = Some(server);
         node.SetOwnedFragmentForTesting(&fragment);
         let admitted = BuildShapeItems(
             crate::paint_object::PaintObject::Fixture(&node),
             &shape,
-            &ProjectedMainStyle(&fragment.paint.style),
+            &FixtureShapeStyle(Some(fallback), Some(server)),
             Offset::default(),
             &[],
             0,
@@ -1293,16 +1289,6 @@ mod tests {
             bounds_height: 8.0,
             ..SvgShapeData::default()
         }));
-        fragment.paint.style.svg_fill = None;
-        fragment.paint.style.svg_stroke = Some(Color {
-            red: 1.0,
-            green: 0.0,
-            blue: 0.0,
-            alpha: 1.0,
-        });
-        fragment.paint.style.svg_stroke_width = 3.0;
-        fragment.paint.style.svg_clip_even_odd = true;
-        fragment.paint.style.svg_shape_antialias = false;
         let mut node = PaintTreeNode::default();
         node.SetOwnedFragmentForTesting(&fragment);
 

@@ -32,7 +32,6 @@ pub mod internal {
         pub mod input;
         pub mod layout_boundary;
         pub mod node_metadata_input;
-        pub mod paint_style_export;
     }
     pub mod background_bleed_avoidance;
     pub mod baseline_utils;
@@ -318,7 +317,7 @@ pub mod internal {
 // fragment roots that sit beside them.
 //
 // Fragment-local Paint sidecar values and the paint-input schema re-exports
-// (`fragment_tree` specializes the generic ones with `PaintStyle` and
+// (`fragment_tree` specializes the generic ones with
 // `PaintProperties`).
 pub mod boundary_types;
 // Lifetime handle of the canonical source LayoutResult.

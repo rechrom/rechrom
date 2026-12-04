@@ -59,7 +59,7 @@ pub fn StyleMaskAdjustedOpacity(style: &ComputedStyle) -> f32 {
     if !style.MaskLayers().AnyLayerHasImage() {
         return MaskAdjustedOpacityForStyle(style, &[]);
     }
-    MaskAdjustedOpacityForStyle(style, &layout_style_paint::paint_style_export::Masks(style))
+    MaskAdjustedOpacityForStyle(style, &layout_style_paint::style_paint_values::Masks(style))
 }
 
 /// The first resident document-order position in a fragment subtree: the

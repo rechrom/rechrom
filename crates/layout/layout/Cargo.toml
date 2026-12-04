@@ -17,6 +17,7 @@ layout_base = { path = "../layout_base", features = ["translation_in_progress"] 
 paint_input_types = { path = "../paint_input_types" }
 layout_geometry = { path = "../layout_geometry" }
 layout_style = { path = "../layout_style" }
+layout_style_paint = { path = "../layout_style_paint" }
 layout_algo_block = { path = "../layout_algo_block", features = ["block_only_host"] }
 layout_algo_multicol = { path = "../layout_algo_multicol" }
 layout_algo_flex = { path = "../layout_algo_flex" }

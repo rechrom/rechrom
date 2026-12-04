@@ -7,51 +7,19 @@
 
 use super::*;
 
+/// Rebind the retained fragments of `node_id` to its new ComputedStyle
+/// after a paint-only restyle (LayoutObject::SetStyle,
+/// core/layout/layout_object.cc:2970-3120): the fragment records only the
+/// style's identity; PrePaint and the painters read the new owner in place.
 #[inline(never)]
 pub(super) fn UpdateFragmentPaintStyle(
     fragment: &mut FragmentPaintData,
     node_id: u64,
-    style: &crate::internal::layout_input::PaintStyle,
+    style: &layout_style::style::computed_style::ComputedStyle,
     found: &mut bool,
 ) {
     if fragment.ViewNodeId() == node_id {
-        let mut current = style.clone();
-        if let Some(clip) = current
-            .clip_path
-            .as_mut()
-            .filter(|clip| clip.reference_target_id.is_some())
-        {
-            let Some(previous) = fragment.paint.style.clip_path.as_ref().filter(|previous| {
-                previous.reference_target_id == clip.reference_target_id
-                    && previous.reference_scope == clip.reference_scope
-            }) else {
-                // A newly selected resource needs ordinary fragment-local
-                // Paint-data population to establish its own viewport.
-                return;
-            };
-            clip.reference_viewport = previous.reference_viewport;
-        }
-        for reference in &mut current.svg_mask_bindings {
-            if reference.target_id.is_none() {
-                continue;
-            }
-            let Some(previous) = fragment
-                .paint
-                .style
-                .svg_mask_bindings
-                .iter()
-                .filter(|p| {
-                    p.target_id == reference.target_id
-                        && p.scope == reference.scope
-                        && p.id == reference.id
-                })
-                .next()
-            else {
-                return;
-            };
-            reference.viewport = previous.viewport;
-        }
-        fragment.paint.style = current;
+        fragment.paint.BindSourceStyle(style);
         *found = true;
     }
 }

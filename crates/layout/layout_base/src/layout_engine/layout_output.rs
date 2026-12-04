@@ -392,9 +392,6 @@ pub(crate) struct LayoutPaintState {
     /// Serial advanced whenever a publication installs document resources
     /// that are incompatible with the ones the sidecars were exported with.
     resource_epoch: Cell<u64>,
-    /// The Layout boundary's PaintStyle projection cache generation lent to
-    /// the current publication.
-    exported_styles: Cell<Option<crate::internal::layout_input::ExportedStyleCacheKey>>,
     /// The document's paint resources (fonts, images, canvases, device scale,
     /// layout zoom, base background, viewport) for this result. Chromium
     /// reads these from the Document / LocalFrame / LocalFrameView / Settings
@@ -417,7 +414,6 @@ impl LayoutPaintState {
             publication: Cell::new(0),
             generation: Cell::new(1),
             resource_epoch: Cell::new(NextPaintSerial()),
-            exported_styles: Cell::new(None),
             document_resources: UnsafeCell::new(None),
         })
     }
@@ -578,20 +574,18 @@ impl LayoutPaintState {
         self.publication.set(NextPaintSerial());
     }
 
-    /// Install this publication's document resources and PaintStyle cache
-    /// generation. `compatible`: whether the sidecars exported with the
-    /// previously installed resources stay valid under these.
+    /// Install this publication's document resources. `compatible`: whether
+    /// the sidecars bound with the previously installed resources stay valid
+    /// under these.
     pub(crate) fn InstallPublication(
         &self,
         resources: Arc<crate::fragment_tree::PaintResources>,
         compatible: bool,
-        exported_styles: Option<crate::internal::layout_input::ExportedStyleCacheKey>,
     ) {
         if !compatible {
             self.resource_epoch.set(NextPaintSerial());
         }
         self.SetDocumentResources(resources);
-        self.exported_styles.set(exported_styles);
     }
 
     pub(crate) fn FinishPublication(&self, topology_retained: bool) {
@@ -813,8 +807,6 @@ impl LayoutPaintState {
         });
         let pointer = sidecar.Data();
         let output = unsafe { &mut *pointer };
-        let resources = self.DocumentResources().cloned();
-        let exported_styles = self.exported_styles.get();
         match owner {
             PaintFragmentOwner::Physical(fragment) => {
                 let fragment = unsafe { &*fragment };
@@ -827,8 +819,6 @@ impl LayoutPaintState {
                     retained,
                     same_owner,
                     PhysicalDisplayItemFragment(fragment, display_item_fragment),
-                    resources.as_ref(),
-                    exported_styles,
                 );
             }
             PaintFragmentOwner::Inline(items, index) => {
@@ -843,8 +833,6 @@ impl LayoutPaintState {
                     output,
                     retained,
                     same_owner,
-                    resources.as_ref(),
-                    exported_styles,
                 );
             }
         }
@@ -1314,7 +1302,7 @@ impl<'a> PaintFragmentCursor<'a> {
     /// layout_box_model_object.cc:1123-1151), read live from the resident
     /// root and body fragments. None for any other fragment, for documents
     /// without root background behavior, or when nothing would be painted.
-    /// The style is the selected fragment's PaintStyle projection.
+    /// The style is the selected element's live ComputedStyle, borrowed.
     pub fn CanvasBackground(
         self,
     ) -> Option<crate::fragment_tree::CanvasBackgroundPaintView<'a>> {
@@ -1357,7 +1345,7 @@ impl<'a> PaintFragmentCursor<'a> {
     /// The document element's own background facts, reached from any fragment
     /// through its LayoutObject's View(): document.GetLayoutView()->StyleRef()
     /// as BoxFragmentPainter paints it for a kPageBorderBox. The style is the
-    /// root fragment's PaintStyle projection, borrowed.
+    /// LayoutView's live ComputedStyle, borrowed.
     pub fn DocumentElementBackground(
         self,
     ) -> Option<crate::fragment_tree::CanvasBackgroundPaintView<'a>> {

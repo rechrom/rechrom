@@ -70,7 +70,7 @@ fn PaintCaretWithState(
     let mut color = caret.native.map_or_else(
         || {
             style.map_or_else(Default::default, |style| {
-                layout_style_paint::paint_style_export::ColorValue(style.ResolvedCaretColor())
+                layout_style_paint::style_paint_values::ColorValue(style.ResolvedCaretColor())
             })
         },
         |native| native.color,

@@ -1,13 +1,11 @@
 #![allow(non_snake_case)]
 
-pub mod clip_path_export;
+pub mod clip_path_values;
 
 use std::sync::Arc;
 
 use foundation::{
-    BlendMode, CSSPropertyID, EBackfaceVisibility, EBorderStyle, ECaretShape, EForcedColorAdjust,
-    EIsolation, EObjectFit, EPointerEvents, EPrintColorAdjust, EShapeRendering,
-    ETransformBox, EUserSelect, EVectorEffect, EVisibility, Length, LineCap, LineJoin,
+    BlendMode, EBorderStyle, EShapeRendering, EVectorEffect, Length, LineCap, LineJoin,
     TransformOperationType, TranslateTransformOperation, WindRule,
 };
 use layout_style::style::{
@@ -32,12 +30,10 @@ use layout_style::style::{
     nine_piece_image::NinePieceImage,
     shadow_data::ShadowStyle,
     style_fetched_image::FetchedImage,
-    style_transform::TransformBoxContext,
     svg_paint::{SVGPaint, SVGPaintType},
 };
 
 use paint_input_types::{
-    caret_shape::CaretShape,
     layout_input::{BorderLineStyle, Offset, PaintShadow, TransformMatrix},
     layout_input_types::Color,
     paint_input::{
@@ -48,9 +44,9 @@ use paint_input_types::{
         PaintConvolveEdgeMode, PaintCornerRadii, PaintCornerRadius, PaintFilterOperation,
         PaintFilterType, PaintHueInterpolationMethod, PaintImageTileRule, PaintMaskComposite,
         PaintMaskImageState, PaintMaskLayer, PaintMaskMode, PaintRadialExtent, PaintRadialShape,
-        PaintReflectionDirection, PaintShader, PaintShaderKind, PaintSpreadMethod, PaintStyleData,
+        PaintReflectionDirection, PaintShader, PaintShaderKind, PaintSpreadMethod,
         PaintTransform, PaintTransformOperation, PaintTransformOperationKind, PaintTransformOrigin,
-        PaintTransformReferenceBox, PaintTurbulenceType, SvgPaintComponent, SvgStrokeLineCap,
+        PaintTurbulenceType, SvgPaintComponent, SvgStrokeLineCap,
         SvgStrokeLineJoin,
     },
 };
@@ -127,15 +123,8 @@ fn Corner(value: &foundation::LengthSize) -> (PaintCornerRadius, PaintCornerRadi
     )
 }
 
-fn BorderRadii(style: &ComputedStyle, output: &mut PaintStyleData) {
-    let (radii, percentages, curvatures) = BorderRadiiParts(style);
-    output.border_radii_percentages = percentages;
-    output.border_radii = radii;
-    output.border_corner_curvatures = curvatures;
-}
-
 /// Fixed radii (None without any radius), percentage radii and corner
-/// curvatures of `style`. PaintStyle reads these live from its source.
+/// curvatures of `style`, read at paint time from the live ComputedStyle.
 pub fn BorderRadiiParts(
     style: &ComputedStyle,
 ) -> (
@@ -169,20 +158,6 @@ pub fn BorderRadiiParts(
         style.CornerBottomLeftShape().Exponent(),
     ]);
     (radii, percentages, curvatures)
-}
-
-fn Shadows(
-    style: &ComputedStyle,
-    list: *mut layout_style::style::shadow_list::ShadowList,
-) -> Vec<PaintShadow> {
-    if list.is_null() {
-        return Vec::new();
-    }
-    unsafe { &*list }
-        .Shadows()
-        .iter()
-        .map(|shadow| ShadowValue(style, shadow))
-        .collect()
 }
 
 pub fn ShadowValue(
@@ -423,27 +398,6 @@ pub fn AppendBoxReflection(style: &ComputedStyle, output: &mut Vec<PaintFilterOp
     });
 }
 
-fn HasUnprojectedFilter(filters: &FilterOperations) -> bool {
-    filters.Operations().iter().any(|member| {
-        let Some(operation) = (unsafe { member.Get().as_ref() }) else {
-            return true;
-        };
-        !matches!(
-            operation.GetType(),
-            FilterOperationType::kGrayscale
-                | FilterOperationType::kSepia
-                | FilterOperationType::kSaturate
-                | FilterOperationType::kHueRotate
-                | FilterOperationType::kInvert
-                | FilterOperationType::kOpacity
-                | FilterOperationType::kBrightness
-                | FilterOperationType::kContrast
-                | FilterOperationType::kBlur
-                | FilterOperationType::kDropShadow
-        )
-    })
-}
-
 fn BoxValue(value: EFillBox) -> BackgroundBox {
     match value {
         EFillBox::kBorder => BackgroundBox::kBorderBox,
@@ -508,7 +462,7 @@ pub fn BlendValue(value: BlendMode) -> PaintBlendMode {
 /// Freeze a generated StyleImage into the renderer-neutral shader payload.
 /// The same boundary is used by fill layers and generated `content`, so the
 /// source StyleImage remains the sole owner above Layout/Paint.
-pub fn ExportGeneratedImageShader(
+pub fn ComputeGeneratedImageShader(
     style: &ComputedStyle,
     image: &layout_style::style::style_image::StyleImage,
 ) -> Option<Arc<PaintShader>> {
@@ -696,7 +650,7 @@ fn BackgroundLayer(style: &ComputedStyle, layer: &FillLayer) -> Option<Backgroun
     output.can_render = image.CanRender();
     output.has_intrinsic_size = image.HasIntrinsicSize();
     output.image_occludes_next_layers = layer.ImageOccludesNextLayers(style);
-    if let Some(shader) = ExportGeneratedImageShader(style, image) {
+    if let Some(shader) = ComputeGeneratedImageShader(style, image) {
         output.shader = Some(shader);
     } else if let Some(fetched) = FetchedImage(image) {
         output.resource_id = fetched.ResourceId();
@@ -945,7 +899,7 @@ fn ResolveBorderImageSlice(value: &Length, scale: f64, maximum: f64) -> f64 {
     foundation::LayoutUnit::FromFloatRound(resolved.clamp(0.0, maximum) as f32).ToDouble()
 }
 
-fn ExportBorderImageWidth(value: &BorderImageLength) -> NinePieceImageWidth {
+fn BorderImageWidthValue(value: &BorderImageLength) -> NinePieceImageWidth {
     if value.IsNumber() {
         return NinePieceImageWidth::Number(value.Number());
     }
@@ -971,7 +925,7 @@ pub fn FetchedNinePieceImageResourceId(
 /// Width syntax remains typed so NinePieceImageGrid can resolve percentages
 /// against the final pixel-snapped area. Raster slices stay in image pixel
 /// space, exactly as the grid expects.
-pub fn ExportNinePieceImageForFragment(
+pub fn ComputeNinePieceImageForFragment(
     style: &ComputedStyle,
     source: &NinePieceImage,
     fragment_size: Size,
@@ -1007,13 +961,13 @@ pub fn ExportNinePieceImageForFragment(
     let area_height = fragment_size.height + outsets.top + outsets.bottom;
     let source_widths = source.BorderSlices();
     let widths = NinePieceImageWidths {
-        top: ExportBorderImageWidth(source_widths.Top()),
-        right: ExportBorderImageWidth(source_widths.Right()),
-        bottom: ExportBorderImageWidth(source_widths.Bottom()),
-        left: ExportBorderImageWidth(source_widths.Left()),
+        top: BorderImageWidthValue(source_widths.Top()),
+        right: BorderImageWidthValue(source_widths.Right()),
+        bottom: BorderImageWidthValue(source_widths.Bottom()),
+        left: BorderImageWidthValue(source_widths.Left()),
     };
     let effective_zoom = f64::from(style.EffectiveZoom()).max(f64::MIN_POSITIVE);
-    let shader = ExportGeneratedImageShader(style, style_image);
+    let shader = ComputeGeneratedImageShader(style, style_image);
     let (image_size, scale) = if shader.is_some() {
         // StyleGeneratedImage::ImageSize returns the default object size. Its
         // unzoomed size is smaller by EffectiveZoom, so fixed slice numbers
@@ -1225,17 +1179,6 @@ pub fn PerspectiveOrigin(style: &ComputedStyle) -> PaintTransformOrigin {
     }
 }
 
-fn ObjectFitValue(value: EObjectFit) -> paint_input_types::layout_input::ObjectFit {
-    use paint_input_types::layout_input::ObjectFit as P;
-    match value {
-        EObjectFit::kFill => P::kFill,
-        EObjectFit::kContain => P::kContain,
-        EObjectFit::kCover => P::kCover,
-        EObjectFit::kNone => P::kNone,
-        EObjectFit::kScaleDown => P::kScaleDown,
-    }
-}
-
 fn PaintOrder(value: EPaintOrder) -> [SvgPaintComponent; 3] {
     use SvgPaintComponent::{kFill as F, kMarkers as M, kStroke as S};
     match value {
@@ -1248,26 +1191,8 @@ fn PaintOrder(value: EPaintOrder) -> [SvgPaintComponent; 3] {
     }
 }
 
-fn SvgStrokeStyle(style: &ComputedStyle, output: &mut PaintStyleData) {
-    output.svg_stop_color = SvgStopColor(style);
-    output.svg_stop_current_color = SvgStopCurrentColor(style);
-    output.svg_stop_opacity = SvgStopOpacity(style);
-    output.svg_stroke_width = SvgStrokeWidth(style);
-    output.svg_stroke_dash_offset = SvgStrokeDashOffset(style);
-    output.svg_stroke_dash_array = SvgStrokeDashArray(style);
-    output.svg_stroke_line_cap = SvgStrokeLineCapValue(style);
-    output.svg_stroke_line_join = SvgStrokeLineJoinValue(style);
-    output.svg_stroke_miter_limit = SvgStrokeMiterLimit(style);
-    output.svg_fill_even_odd = SvgFillEvenOdd(style);
-    output.svg_clip_even_odd = SvgClipEvenOdd(style);
-    output.svg_non_scaling_stroke = SvgNonScalingStroke(style);
-    output.svg_shape_antialias = SvgShapeAntialias(style);
-    output.svg_paint_order = SvgPaintOrder(style);
-}
-
-// SVG paint projections of a ComputedStyle. PaintStyle reads these live from
-// its source style, as the SVG painters in Chromium read ComputedStyle;
-// detached projections store them in PaintStyleData.
+// SVG paint values of a ComputedStyle, read at paint time as the SVG
+// painters in Chromium read ComputedStyle.
 pub fn SvgFill(style: &ComputedStyle) -> Option<Color> {
     SvgColor(style, style.FillPaint(), style.InternalVisitedFillPaint(), style.FillOpacity())
 }
@@ -1279,21 +1204,6 @@ pub fn SvgFillReference(style: &ComputedStyle) -> Option<String> {
 }
 pub fn SvgStrokeReference(style: &ComputedStyle) -> Option<String> {
     style.StrokePaint().HasUrl().then(|| style.StrokePaint().GetUrl().Utf8())
-}
-pub fn SvgFillCurrentColor(style: &ComputedStyle) -> bool {
-    style.FillPaint().HasCurrentColor()
-}
-pub fn SvgStrokeCurrentColor(style: &ComputedStyle) -> bool {
-    style.StrokePaint().HasCurrentColor()
-}
-pub fn SvgStopColor(style: &ComputedStyle) -> Color {
-    StyleColor(style, style.StopColor())
-}
-pub fn SvgStopCurrentColor(style: &ComputedStyle) -> bool {
-    style.StopColor().IsCurrentColor()
-}
-pub fn SvgStopOpacity(style: &ComputedStyle) -> f32 {
-    style.StopOpacity()
 }
 pub fn SvgStrokeWidth(style: &ComputedStyle) -> f64 {
     LengthParts(style.StrokeWidth().length()).0
@@ -1331,9 +1241,6 @@ pub fn SvgStrokeMiterLimit(style: &ComputedStyle) -> f64 {
 pub fn SvgFillEvenOdd(style: &ComputedStyle) -> bool {
     style.FillRule() == WindRule::RULE_EVENODD
 }
-pub fn SvgClipEvenOdd(style: &ComputedStyle) -> bool {
-    style.ClipRule() == WindRule::RULE_EVENODD
-}
 pub fn SvgNonScalingStroke(style: &ComputedStyle) -> bool {
     style.VectorEffect() == EVectorEffect::kNonScalingStroke
 }
@@ -1363,278 +1270,6 @@ pub fn SvgColor(
     Some(color)
 }
 
-// Only values that Paint has already resolved into fragment or resource data
-// are retained here. Canonical style flags remain on ComputedStyle and are
-// read through PaintStyle's shared owner.
-pub fn ExportGeometryProperties(
-    style: &ComputedStyle,
-    output: &mut PaintStyleData,
-    copy_canonical_flags: bool,
-) {
-    if copy_canonical_flags {
-        output.translate = Translate(style);
-        output.rotate = Rotate(style);
-        output.scale = Scale(style);
-        output.transform = Transform(style);
-        output.transform_origin = (output.translate.is_some()
-            || output.rotate.is_some()
-            || output.scale.is_some()
-            || output.transform.is_some()
-            || style.HasOffset())
-        .then(|| TransformOrigin(style));
-        output.perspective_origin = PerspectiveOrigin(style);
-        output.perspective = style
-            .HasPerspective()
-            .then(|| f64::from(style.UsedPerspective()));
-        output.preserves_3d = style.Preserves3D();
-        output.has_3d_transform_operation = style.Has3DTransformOperation();
-        if style.Transform().HasNonPerspective3DOperation() {
-            if style.Transform().HasNonTrivial3DComponent() {
-                output.has_nontrivial_3d_transform = true;
-            } else {
-                output.has_trivial_3d_transform = true;
-            }
-        }
-        unsafe {
-            let translate = style.Translate();
-            output.has_3d_translate = !translate.is_null() && (*translate).Z() != 0.0;
-            let rotate = style.Rotate();
-            output.has_3d_rotate =
-                !rotate.is_null() && ((*rotate).X() != 0.0 || (*rotate).Y() != 0.0);
-            let scale = style.Scale();
-            output.has_3d_scale = !scale.is_null() && (*scale).Z() != 1.0;
-        }
-        output.backface_visibility_hidden =
-            style.BackfaceVisibility() == EBackfaceVisibility::kHidden;
-    }
-    if copy_canonical_flags {
-        output.transform_reference_box =
-            match style.UsedTransformBox(TransformBoxContext::kLayoutBox) {
-                ETransformBox::kContentBox => PaintTransformReferenceBox::kContentBox,
-                ETransformBox::kBorderBox => PaintTransformReferenceBox::kBorderBox,
-                ETransformBox::kFillBox | ETransformBox::kStrokeBox | ETransformBox::kViewBox => {
-                    panic!("layout transform-box must be normalized to content-box or border-box")
-                }
-            };
-        output.subtree_will_change_contents = style.SubtreeWillChangeContents();
-        output.will_change_transform = style.HasWillChangeAnyTransformProperty();
-        output.will_change_transform_property =
-            style.HasWillChangeProperty(CSSPropertyID::kTransform);
-        output.will_change_perspective = style.HasWillChangeProperty(CSSPropertyID::kPerspective);
-        output.will_change_transform_style =
-            style.HasWillChangeProperty(CSSPropertyID::kTransformStyle);
-        output.will_change_scale = style.HasWillChangeProperty(CSSPropertyID::kScale);
-        output.will_change_rotate = style.HasWillChangeProperty(CSSPropertyID::kRotate);
-        output.will_change_translate = style.HasWillChangeProperty(CSSPropertyID::kTranslate);
-        output.will_change_opacity = style.HasWillChangeProperty(CSSPropertyID::kOpacity);
-        output.will_change_filter = style.HasWillChangeProperty(CSSPropertyID::kFilter);
-        output.will_change_backdrop_filter =
-            style.HasWillChangeProperty(CSSPropertyID::kBackdropFilter);
-        output.will_change_clip_path = style.HasWillChangeProperty(CSSPropertyID::kClipPath);
-        output.will_change_mix_blend_mode =
-            style.HasWillChangeProperty(CSSPropertyID::kMixBlendMode);
-        output.will_change_mask = style.HasWillChangeProperty(CSSPropertyID::kMaskImage);
-        output.will_change_other = [
-            CSSPropertyID::kOffsetPath,
-            CSSPropertyID::kOffsetPosition,
-            CSSPropertyID::kTop,
-            CSSPropertyID::kLeft,
-            CSSPropertyID::kBottom,
-            CSSPropertyID::kRight,
-        ]
-        .into_iter()
-        .any(|id| style.HasWillChangeProperty(id));
-        output.will_change_scroll_position = style.HasWillChangeScrollPosition();
-        if { static ENV_SWITCH: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *ENV_SWITCH.get_or_init(|| std::env::var_os("RECHROM_DIAG_WILL_CHANGE").is_some()) }
-            && (output.will_change_transform
-                || output.will_change_opacity
-                || output.will_change_filter
-                || output.will_change_backdrop_filter
-                || output.will_change_clip_path
-                || output.will_change_mix_blend_mode
-                || output.will_change_mask
-                || output.will_change_other
-                || output.will_change_scroll_position)
-        {
-            eprintln!(
-                "will-change-export style={:p} transform={} transform-property={} translate={} rotate={} scale={} opacity={} filter={}",
-                style,
-                output.will_change_transform,
-                output.will_change_transform_property,
-                output.will_change_translate,
-                output.will_change_rotate,
-                output.will_change_scale,
-                output.will_change_opacity,
-                output.will_change_filter,
-            );
-        }
-
-        output.active_transform_animation = style.HasCurrentTransformAnimation();
-        output.active_scale_animation = style.HasCurrentScaleAnimation();
-        output.active_rotate_animation = style.HasCurrentRotateAnimation();
-        output.active_translate_animation = style.HasCurrentTranslateAnimation();
-        let base_data = style.BaseData();
-        let important = if base_data.is_null() {
-            std::ptr::null()
-        } else {
-            unsafe { &*base_data }.GetBaseImportantSet()
-        };
-        output.active_opacity_animation = style.HasCurrentOpacityAnimation()
-            && (important.is_null() || !unsafe { &*important }.Has(CSSPropertyID::kOpacity));
-        output.active_filter_animation = style.HasCurrentFilterAnimation();
-        output.active_backdrop_filter_animation = style.HasCurrentBackdropFilterAnimation();
-    }
-}
-
-pub fn ExportForPaint(
-    style: &ComputedStyle,
-    image_resource_id: Option<u64>,
-    copy_canonical_values: bool,
-) -> PaintStyleData {
-    let mut output = PaintStyleData::default();
-    if copy_canonical_values {
-        output.color = StyleColor(style, style.Color());
-    }
-    // cpp: core/layout/inline/caret_rect.cc:394-410
-    if copy_canonical_values {
-        output.caret_shape = match style.CaretShape() {
-            ECaretShape::kAuto | ECaretShape::kBar => CaretShape::kBar,
-            ECaretShape::kBlock => CaretShape::kBlock,
-            ECaretShape::kUnderscore => CaretShape::kUnderscore,
-        };
-        output.caret_color = ColorValue(style.ResolvedCaretColor());
-    }
-    // Use the translated ComputedStyle owner instead of reinterpreting the
-    // CSS enum at the Layout/Paint boundary. This preserves Chromium's runtime
-    // default-quality policy as well as the pixelated/crisp-edges cap.
-    if copy_canonical_values {
-        output.image_interpolation_quality = style.GetInterpolationQuality();
-        output.dynamic_range_limit = *style.GetDynamicRangeLimit();
-    }
-    if copy_canonical_values {
-        output.text_fill_color = StyleColor(style, style.TextFillColor());
-        output.text_stroke_color = StyleColor(style, style.TextStrokeColor());
-        output.text_stroke_width = f64::from(style.TextStrokeWidth());
-        output.print_color_adjust_economy = style.PrintColorAdjust() == EPrintColorAdjust::kEconomy;
-    }
-    if copy_canonical_values {
-        output.color_scheme_flags_is_normal = style.ColorSchemeFlagsIsNormal();
-        output.used_dark_color_scheme = matches!(
-            style.UsedColorScheme(),
-            layout_style::style::color_scheme::mojom::blink::ColorScheme::kDark
-        );
-        output.force_dark = style.ForceDark();
-    }
-    if copy_canonical_values {
-        output.accent_color = (!style.AccentColor().IsAutoColor())
-            .then(|| StyleColor(style, style.AccentColor().ToStyleColor()));
-    }
-    if copy_canonical_values {
-        output.background_color = StyleColor(style, style.BackgroundColor());
-    }
-    if copy_canonical_values {
-        output.background_images = Backgrounds(style);
-        output.mask_images = Masks(style);
-    }
-    if copy_canonical_values {
-        output.filters = Filters(style, style.Filter());
-        AppendBoxReflection(style, &mut output.filters);
-        output.backdrop_filters = Filters(style, style.BackdropFilter());
-        output.backdrop_filter_has_reference = HasUnprojectedFilter(style.BackdropFilter());
-    }
-    if copy_canonical_values {
-        output.background_clip = BottomBackgroundClip(style);
-    }
-    if copy_canonical_values {
-        output.box_shadows = Shadows(style, style.BoxShadow());
-        output.text_shadows = Shadows(style, style.TextShadow());
-    }
-    if copy_canonical_values {
-        BorderRadii(style, &mut output);
-    }
-    if copy_canonical_values {
-        output.border_shape_unsupported = style.HasBorderShape();
-        output.border_colors = [
-            StyleColor(style, style.BorderTopColor()),
-            StyleColor(style, style.BorderRightColor()),
-            StyleColor(style, style.BorderBottomColor()),
-            StyleColor(style, style.BorderLeftColor()),
-        ];
-    }
-    // The common single-value case is retained on PaintStyle for legacy
-    // callers. Layout expands list/repeat values per actual gap and stores the
-    // used values on each exported ColumnRule.
-    if copy_canonical_values {
-        if style.ColumnRuleWidth().HasSingleValue() {
-            output.column_rule_width = f64::from(style.ColumnRuleWidth().GetSingleValue());
-        }
-        if style.ColumnRuleStyle().HasSingleValue() {
-            output.column_rule_style = BorderStyle(style.ColumnRuleStyle().GetSingleValue());
-        }
-        if style.ColumnRuleColor().HasSingleValue() {
-            output.column_rule_color = StyleColor(style, &style.ColumnRuleColor().GetSingleValue());
-        }
-    }
-    if copy_canonical_values {
-        output.outline_color = StyleColor(style, style.OutlineColor());
-        output.outline_width = if style.OutlineStyle() == EBorderStyle::kNone {
-            0.0
-        } else {
-            *style.OutlineWidth() as f64
-        };
-        output.outline_offset = *style.OutlineOffset() as f64;
-        output.outline_style = BorderStyle(style.OutlineStyle());
-    }
-    if copy_canonical_values {
-        output.opacity = style.Opacity();
-        output.visible = style.Visibility() == EVisibility::kVisible;
-        output.forced_color_adjust_auto = style.ForcedColorAdjust() == EForcedColorAdjust::kAuto;
-        output.forced_background_color = StyleColor(style, style.InternalForcedBackgroundColor());
-        output.pointer_events_none = style.PointerEvents() == EPointerEvents::kNone;
-        output.pointer_events_bounding_box =
-            style.UsedPointerEvents() == EPointerEvents::kBoundingBox;
-        output.user_select_none = style.UsedUserSelect() == EUserSelect::kNone;
-    }
-    if copy_canonical_values {
-        output.cursor = style.Cursor();
-        output.z_index = (!style.HasAutoZIndex()).then(|| style.ZIndex());
-        output.blend_mode = BlendValue(style.GetBlendMode());
-        output.isolate_blending = style.Isolation() == EIsolation::kIsolate;
-    }
-    ExportGeometryProperties(style, &mut output, copy_canonical_values);
-    output.clip_path = clip_path_export::ExportClipPath(style);
-    if copy_canonical_values {
-        output.svg_fill = SvgFill(style);
-        output.svg_stroke = SvgStroke(style);
-        output.svg_fill_reference = SvgFillReference(style);
-        output.svg_stroke_reference = SvgStrokeReference(style);
-        output.svg_fill_current_color = SvgFillCurrentColor(style);
-        output.svg_stroke_current_color = SvgStrokeCurrentColor(style);
-        SvgStrokeStyle(style, &mut output);
-    }
-    if copy_canonical_values {
-        output.respect_image_orientation = style.ImageOrientation()
-            == foundation::RespectImageOrientationEnum::kRespectImageOrientation;
-    }
-    if copy_canonical_values {
-        output.object_fit = ObjectFitValue(style.GetObjectFit());
-        let object_position = style.ObjectPosition();
-        let x = LengthParts(object_position.X());
-        let y = LengthParts(object_position.Y());
-        output.object_position = Offset {
-            x: x.1 / 100.0,
-            y: y.1 / 100.0,
-        };
-        output.object_position_offset = Offset { x: x.0, y: y.0 };
-    }
-    output.image_resource_id = image_resource_id;
-    output
-}
-
-pub fn Export(style: &ComputedStyle, image_resource_id: Option<u64>) -> PaintStyleData {
-    ExportForPaint(style, image_resource_id, true)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1656,23 +1291,6 @@ mod tests {
             (actual - expected).abs() < 0.005,
             "expected {expected}, got {actual}"
         );
-    }
-
-    #[test]
-    fn caret_shape_crosses_the_style_paint_boundary_without_reinterpretation() {
-        let _heap = foundation::LayoutHeapScope::new();
-        let initial = unsafe { &*ComputedStyle::GetInitialStyleSingleton() };
-        for (source, expected) in [
-            (ECaretShape::kAuto, CaretShape::kBar),
-            (ECaretShape::kBar, CaretShape::kBar),
-            (ECaretShape::kBlock, CaretShape::kBlock),
-            (ECaretShape::kUnderscore, CaretShape::kUnderscore),
-        ] {
-            let mut builder = ComputedStyleBuilder::from_style(initial);
-            builder.SetCaretShape(source);
-            let style = unsafe { &*builder.TakeStyle() };
-            assert_eq!(Export(style, None).caret_shape, expected);
-        }
     }
 
     #[test]
@@ -1725,10 +1343,10 @@ mod tests {
         builder.SetBorderBottomRightRadius(&radius);
         builder.SetBorderBottomLeftRadius(&radius);
         let style = unsafe { &*builder.TakeStyle() };
-        let paint = Export(style, None);
-        assert_eq!(paint.border_radii_percentages.top_left.x, 50.0);
-        assert_eq!(paint.border_radii_percentages.bottom_right.y, 50.0);
-        assert!(paint.border_radii.is_some());
+        let (radii, percentages, _) = BorderRadiiParts(style);
+        assert_eq!(percentages.top_left.x, 50.0);
+        assert_eq!(percentages.bottom_right.y, 50.0);
+        assert!(radii.is_some());
     }
 
     #[test]
@@ -1755,21 +1373,18 @@ mod tests {
         builder.SetTransform(&legacy);
         let style = unsafe { &*builder.TakeStyle() };
 
-        let paint = Export(style, None);
-        assert_eq!(paint.translate.as_ref().unwrap().operations.len(), 1);
+        assert_eq!(Translate(style).unwrap().operations.len(), 1);
         assert_eq!(
-            paint.rotate.as_ref().unwrap().operations[0].kind,
+            Rotate(style).unwrap().operations[0].kind,
             PaintTransformOperationKind::kRotate
         );
         assert_eq!(
-            paint.scale.as_ref().unwrap().operations[0].kind,
+            Scale(style).unwrap().operations[0].kind,
             PaintTransformOperationKind::kScale
         );
-        assert_eq!(paint.transform.as_ref().unwrap().operations.len(), 1);
-        assert_eq!(
-            paint.transform.as_ref().unwrap().operations[0].pixels.x,
-            4.0
-        );
+        let transform = Transform(style).unwrap();
+        assert_eq!(transform.operations.len(), 1);
+        assert_eq!(transform.operations[0].pixels.x, 4.0);
     }
 
     #[test]
@@ -1820,18 +1435,18 @@ mod tests {
         builder.SetFilterOwned(filters);
         let style = unsafe { &*builder.TakeStyle() };
 
-        let paint = Export(style, None);
-        assert_eq!(paint.filters.len(), 4);
-        assert_eq!(paint.filters[0].r#type, PaintFilterType::kGrayscale);
-        assert_eq!(paint.filters[0].amount, 0.35);
-        assert_eq!(paint.filters[1].r#type, PaintFilterType::kBlur);
-        assert_eq!(paint.filters[1].amount, 4.5);
-        assert_eq!(paint.filters[2].r#type, PaintFilterType::kDropShadow);
-        assert_eq!(paint.filters[2].offset, Offset { x: 2.0, y: -3.0 });
-        assert_eq!(paint.filters[2].blur_radius, 8.0);
-        assert!((paint.filters[2].color.alpha - 128.0 / 255.0).abs() < 1e-6);
-        assert!(!paint.filters[2].uses_current_color);
-        assert!(paint.filters[3].uses_current_color);
+        let filters = Filters(style, style.Filter());
+        assert_eq!(filters.len(), 4);
+        assert_eq!(filters[0].r#type, PaintFilterType::kGrayscale);
+        assert_eq!(filters[0].amount, 0.35);
+        assert_eq!(filters[1].r#type, PaintFilterType::kBlur);
+        assert_eq!(filters[1].amount, 4.5);
+        assert_eq!(filters[2].r#type, PaintFilterType::kDropShadow);
+        assert_eq!(filters[2].offset, Offset { x: 2.0, y: -3.0 });
+        assert_eq!(filters[2].blur_radius, 8.0);
+        assert!((filters[2].color.alpha - 128.0 / 255.0).abs() < 1e-6);
+        assert!(!filters[2].uses_current_color);
+        assert!(filters[3].uses_current_color);
     }
 
     #[test]
@@ -1876,9 +1491,9 @@ mod tests {
         builder.AccessBackgroundLayers().SetImage(image);
         let style = unsafe { &*builder.TakeStyle() };
 
-        let paint = Export(style, None);
-        assert_eq!(paint.background_images.len(), 1);
-        let shader = paint.background_images[0]
+        let background_images = Backgrounds(style);
+        assert_eq!(background_images.len(), 1);
+        let shader = background_images[0]
             .shader
             .as_ref()
             .expect("source generated image must export a shader");
@@ -1931,14 +1546,11 @@ mod tests {
         mask.SetCompositingOperator(CompositingOperator::kIntersect);
         let style = unsafe { &*builder.TakeStyle() };
 
-        let paint = Export(style, None);
-        assert_eq!(paint.mask_images.len(), 1);
-        assert_eq!(paint.mask_images[0].mode, PaintMaskMode::kLuminance);
-        assert_eq!(
-            paint.mask_images[0].composite,
-            PaintMaskComposite::kIntersect
-        );
-        let shader = paint.mask_images[0]
+        let mask_images = Masks(style);
+        assert_eq!(mask_images.len(), 1);
+        assert_eq!(mask_images[0].mode, PaintMaskMode::kLuminance);
+        assert_eq!(mask_images[0].composite, PaintMaskComposite::kIntersect);
+        let shader = mask_images[0]
             .image
             .shader
             .as_ref()
@@ -1970,13 +1582,12 @@ mod tests {
         builder.SetStrokeOpacity(0.25);
         let style = unsafe { &*builder.TakeStyle() };
 
-        let paint = Export(style, None);
-        let fill = paint.svg_fill.expect("visited fill");
+        let fill = SvgFill(style).expect("visited fill");
         near(fill.red, 0.0);
         near(fill.green, 1.0);
         near(fill.blue, 0.0);
         near(fill.alpha, 64.0 / 255.0 * 0.5);
-        let stroke = paint.svg_stroke.expect("visited stroke");
+        let stroke = SvgStroke(style).expect("visited stroke");
         near(stroke.red, 1.0);
         near(stroke.green, 1.0);
         near(stroke.blue, 0.0);
@@ -2002,36 +1613,21 @@ mod tests {
         builder.SetPaintOrder(EPaintOrder::kPaintOrderStrokeMarkersFill);
         let style = unsafe { &*builder.TakeStyle() };
 
-        let paint = Export(style, None);
-        assert_eq!(paint.svg_stroke_width, 1.5);
-        assert_eq!(paint.svg_stroke_dash_offset, 2.0);
-        assert_eq!(paint.svg_stroke_miter_limit, 7.0);
-        assert_eq!(paint.svg_stroke_line_cap, SvgStrokeLineCap::kRound);
-        assert_eq!(paint.svg_stroke_line_join, SvgStrokeLineJoin::kBevel);
-        assert!(paint.svg_fill_even_odd);
-        assert!(paint.svg_clip_even_odd);
-        assert!(paint.svg_non_scaling_stroke);
-        assert!(!paint.svg_shape_antialias);
+        assert_eq!(SvgStrokeWidth(style), 1.5);
+        assert_eq!(SvgStrokeDashOffset(style), 2.0);
+        assert_eq!(SvgStrokeMiterLimit(style), 7.0);
+        assert_eq!(SvgStrokeLineCapValue(style), SvgStrokeLineCap::kRound);
+        assert_eq!(SvgStrokeLineJoinValue(style), SvgStrokeLineJoin::kBevel);
+        assert!(SvgFillEvenOdd(style));
+        assert!(SvgNonScalingStroke(style));
+        assert!(!SvgShapeAntialias(style));
         assert_eq!(
-            paint.svg_paint_order,
+            SvgPaintOrder(style),
             [
                 SvgPaintComponent::kStroke,
                 SvgPaintComponent::kMarkers,
                 SvgPaintComponent::kFill,
             ]
         );
-    }
-
-    #[test]
-    fn dynamic_range_limit_crosses_the_layout_paint_boundary() {
-        let _heap = foundation::LayoutHeapScope::new();
-        let initial = unsafe { &*ComputedStyle::GetInitialStyleSingleton() };
-        let mut builder = ComputedStyleBuilder::from_style(initial);
-        let limit = foundation::DynamicRangeLimit::from_mix(0.25, 0.5);
-        builder.SetDynamicRangeLimit(&limit);
-        let style = unsafe { &*builder.TakeStyle() };
-
-        let paint = Export(style, None);
-        assert_eq!(paint.dynamic_range_limit, limit);
     }
 }

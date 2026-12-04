@@ -72,7 +72,7 @@ pub(super) fn refresh_retained_paint_inputs(
         let client_id = unsafe { &*(object as *const DisplayItemClient) }.Id() as u64;
         // Only the style-derived slice changes on a paint-only restyle;
         // the rest of the sidecar is the retained FragmentData.
-        let current = ExportRetainedPaintStyle(object);
+        let current = RetainedStyleBindingOf(object);
         let live_style_facts = current.live_style_facts;
         let invalidation = ReadyPrePaintInvalidation(object);
         state.VisitBoundObjectPaintData(unsafe { &*object }, &mut |node| {
@@ -82,7 +82,7 @@ pub(super) fn refresh_retained_paint_inputs(
             node.paint.background_is_known_to_be_obscured = false;
             node.paint.BindSourceObject(object);
             node.pre_paint_invalidation = invalidation;
-            node.paint.style = current.style.clone();
+            node.paint.BindSourceStyle(current.style);
             // FragmentData identity is owned by this retained physical
             // fragment. ExportPaintProperties has no physical-fragment
             // context and therefore reports the LayoutObject's first
@@ -117,14 +117,14 @@ pub(super) fn refresh_deferred_transform_paint_style(
     object: &LayoutObject,
 ) {
     let client_id = unsafe { &*(object as *const LayoutObject as *const DisplayItemClient) }.Id() as u64;
-    let current = ExportRetainedPaintStyle(object);
+    let current = RetainedStyleBindingOf(object);
     let live_style_facts = current.live_style_facts;
     state.VisitObjectPaintData(object, &mut |node| {
         if node.paint.DisplayItemClientId() != client_id {
             return;
         }
         node.paint.BindSourceObject(object);
-        node.paint.style = current.style.clone();
+        node.paint.BindSourceStyle(current.style);
         node.paint.BindLiveStyleFacts(live_style_facts);
     });
 }

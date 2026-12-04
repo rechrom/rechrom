@@ -33,20 +33,21 @@ fn NeedsScrollAndScrollTranslation(fragment: &FragmentPaintData) -> bool {
 // Source: paint_property_tree_builder.cc UpdateFilter, which stores
 // `PaintLayer::FilterOperationsIncludingReflection()` (the object's
 // `StyleRef().Filter()` plus its -webkit-box-reflect) in the Filter node.
-// Converted only while the node updates.
+// Converted only while the node updates. SVG reference filter graphs and the
+// reflection mask image are the fragment's document resources
+// (FragmentPaintData::FilterOperations).
 fn StyleFilterOperations(
     fragment: &FragmentPaintData,
     style: &ComputedStyle,
+    resources: Option<&PaintResources>,
 ) -> Vec<PaintFilterOperation> {
     if !style.HasFilter() && !style.HasBoxReflect() {
         return Vec::new();
     }
     if style.HasReferenceFilter() || style.HasBoxReflect() {
-        // TODO(LC2): SVG reference filter graphs and the reflection mask
-        // image are still bound by Layout's projection.
-        return fragment.paint.style.filters();
+        return fragment.FilterOperations(resources);
     }
-    layout_style_paint::paint_style_export::Filters(style, style.Filter())
+    layout_style_paint::style_paint_values::Filters(style, style.Filter())
 }
 
 // Source: paint_property_tree_builder.cc UpdateEffect, backdrop filter from
@@ -59,22 +60,21 @@ fn StyleBackdropFilterOperations(
         return Vec::new();
     }
     if style.BackdropFilter().HasReferenceFilter() {
-        // TODO(LC2): SVG reference filter graphs are bound by the projection.
-        return fragment.paint.style.backdrop_filters();
+        return fragment.BackdropFilterOperations();
     }
-    layout_style_paint::paint_style_export::Filters(style, style.BackdropFilter())
+    layout_style_paint::style_paint_values::Filters(style, style.BackdropFilter())
 }
 
 // Source: paint_property_tree_builder.cc UpdateEffect / CSSMaskPainter over
-// `StyleRef().MaskLayers()`.
+// `StyleRef().MaskLayers()`; local SVG masks bind the document's
+// LayoutSVGResourceMasker (FragmentPaintData::MaskLayers).
 fn StyleMaskLayers(fragment: &FragmentPaintData, style: &ComputedStyle) -> Vec<PaintMaskLayer> {
     if !style.MaskLayers().AnyLayerHasImage() {
         return Vec::new();
     }
-    let layers = layout_style_paint::paint_style_export::Masks(style);
+    let layers = layout_style_paint::style_paint_values::Masks(style);
     if layers.iter().any(|layer| layer.svg_reference.is_some()) {
-        // TODO(LC2): SVG mask resources are bound by Layout's projection.
-        return fragment.paint.style.mask_images();
+        return fragment.MaskLayers();
     }
     layers
 }
@@ -439,7 +439,13 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         let establishes = fragment.ViewEstablishesPaintState();
         let authored_filters = style
             .filter(|_| establishes)
-            .map(|style| StyleFilterOperations(fragment, style))
+            .map(|style| {
+                StyleFilterOperations(
+                    fragment,
+                    style,
+                    document_resources.map(|resources| &**resources),
+                )
+            })
             .unwrap_or_default();
         let authored_backdrop_filters = style
             .filter(|_| establishes)
@@ -727,7 +733,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     .paint
                     .PaintLayerHasNonIsolatedDescendantWithBlendMode();
             node.applies_blend = NeedsCssBlendEffect(
-                layout_style_paint::paint_style_export::BlendValue(style.GetBlendMode()),
+                layout_style_paint::style_paint_values::BlendValue(style.GetBlendMode()),
                 node.is_paint_layer,
                 node.is_stacking_context,
                 fragment
@@ -762,15 +768,15 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         }
         if establishes {
             if let Some(style) = style {
-                // TODO(LC2): the resolved clip-path (BasicShape geometry and
-                // SVG clipPath graphs) is still Layout's projection; read it
-                // only when the live style has a clip-path.
+                // ClipPathClipper reads `StyleRef().ClipPath()` and, for a
+                // local `url()`, the document's LayoutSVGResourceClipper;
+                // converted only when the live style has a clip-path.
                 let clip_path = if style.ClipPath().is_some() {
-                    fragment.paint.style.clip_path.as_ref()
+                    fragment.ClipPath()
                 } else {
                     None
                 };
-                if let Some(clip_path) = clip_path {
+                if let Some(clip_path) = clip_path.as_ref() {
                     // Source: paint_property_tree_builder.cc:2835-2844.
                     // Ordinary SVG children already paint in local SVG
                     // coordinates and therefore do not add paint_offset to a
@@ -1047,7 +1053,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     filter_space_origin,
                     filter_reference_scale,
                     opacity: MaskAdjustedOpacityForStyle(style, &authored_mask_images),
-                    blend_mode: layout_style_paint::paint_style_export::BlendValue(
+                    blend_mode: layout_style_paint::style_paint_values::BlendValue(
                         style.GetBlendMode(),
                     ),
                     filters: Default::default(),
@@ -1343,7 +1349,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         // clip is deliberately not installed into the descendant context.
         if fragment.GetLayoutObject().is_some_and(LayoutObject::CanCompositeBackgroundAttachmentFixed) {
             let style = style.expect("composited fixed background requires style");
-            let background_images = layout_style_paint::paint_style_export::Backgrounds(style);
+            let background_images = layout_style_paint::style_paint_values::Backgrounds(style);
             let layer = background_images
                 .first()
                 .expect("composited fixed background requires one image layer");
@@ -1982,7 +1988,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         if let Some((depth, origin)) = style.filter(|style| style.HasPerspective()).map(|style| {
             (
                 f64::from(style.UsedPerspective()),
-                layout_style_paint::paint_style_export::PerspectiveOrigin(style),
+                layout_style_paint::style_paint_values::PerspectiveOrigin(style),
             )
         }) {
             if !depth.is_finite() || depth <= 0.0 {

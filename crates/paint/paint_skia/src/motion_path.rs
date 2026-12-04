@@ -33,7 +33,7 @@ use skia::{
 };
 
 use foundation::LayoutOffset as Offset;
-use layout_style_paint::paint_style_export::clip_path_export::NormalizePath;
+use layout_style_paint::style_paint_values::clip_path_values::NormalizePath;
 use paint_input_types::layout_input::{PaintPathCommand, PaintPathVerb};
 
 mod motion_path_geometry_helpers;

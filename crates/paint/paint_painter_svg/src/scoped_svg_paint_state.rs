@@ -193,12 +193,6 @@ mod tests {
         fragment.paint.establishes_paint_state = true;
         fragment.paint.source_kind = NodeKind::kSvgShape;
         fragment.paint.display_item_client_id = 19;
-        fragment.paint.style.outline_width = 1.0;
-        fragment.paint.style.outline_color = Color {
-            alpha: 1.0,
-            ..Color::default()
-        };
-        fragment.paint.style.outline_style = BorderLineStyle::kSolid;
         fragment.paint.ink_overflow = Some(FragmentPaintRect {
             size: Size {
                 width: 10.0,
@@ -286,11 +280,6 @@ mod tests {
         fragment.paint.has_source = true;
         fragment.paint.source_kind = NodeKind::kSvgShape;
         fragment.paint.svg_shape = Some(std::sync::Arc::new(SvgShapeData::default()));
-        fragment.paint.style.SetVisibleForTesting(false);
-        fragment.paint.style.filters.push(PaintFilterOperation {
-            r#type: PaintFilterType::kReference,
-            ..PaintFilterOperation::default()
-        });
         let mut node = PaintTreeNode::default();
         node.SetOwnedFragmentForTesting(&fragment);
         let mut output = PaintRecording::default();
@@ -329,7 +318,6 @@ mod tests {
             crate::paint_object::PaintObject::Fixture(&node), &clip_info
         ));
 
-        node.fragment.as_mut().unwrap().paint.style.filters.clear();
         assert!(!ScopedSVGPaintState::ShouldPaint(crate::paint_object::PaintObject::Fixture(&node), &paint_info));
     }
 }

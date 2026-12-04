@@ -204,7 +204,7 @@ impl<'n, 'f, 'c, 'o> FrameSetPainter<'n, 'f, 'c, 'o> {
         // frame_set_painter.cc:71-74: the frameset's
         // `VisitedDependentColor(GetCSSPropertyBorderLeftColor())`.
         let fill = if data.has_border_color {
-            layout_style_paint::paint_style_export::ColorValue(VisitedDependentColor(
+            layout_style_paint::style_paint_values::ColorValue(VisitedDependentColor(
                 self.node.Style(),
                 ColorLonghand::kBorderLeftColor,
                 None,

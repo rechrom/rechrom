@@ -84,7 +84,7 @@ impl NativeCaretGeometry {
         let color = object.StyleRef().ResolvedCaretTextColor()?;
         Some((
             block.text_content_offset,
-            crate::internal::boundary::paint_style_export::ColorValue(color),
+            layout_style_paint::style_paint_values::ColorValue(color),
         ))
     }
     #[allow(non_snake_case)]
@@ -150,7 +150,7 @@ impl CaretPaintState {
         let object = unsafe { cursor.Cursor().GetLayoutObject().as_ref() }?;
         Some((
             self.offset,
-            crate::internal::boundary::paint_style_export::ColorValue(
+            layout_style_paint::style_paint_values::ColorValue(
                 object.StyleRef().ResolvedCaretTextColor()?,
             ),
         ))

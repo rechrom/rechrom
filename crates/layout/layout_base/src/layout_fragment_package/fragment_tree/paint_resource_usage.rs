@@ -14,13 +14,33 @@ use super::{FragmentKind, FragmentPaintData, PaintResources};
 /// style or content, which the source dirty bits already report.
 pub fn PaintResourceUsage(fragment: &FragmentPaintData) -> u8 {
     let paint = &fragment.paint;
-    // Only box fragments with a source paint nine-piece images (the former
-    // ExportNinePieceImages admission).
+    // Only box fragments with a source paint nine-piece images.
     let nine_piece_images = fragment.kind == FragmentKind::kBox && paint.HasSource();
-    // One style-source resolution; the fixed-attachment check is
-    // ComputedStyle::HasFixedAttachmentBackgroundImage rather than a full
-    // projection of every background layer.
-    let (fixed_background, style_images) = paint.style.ResourceUsageFacts(nine_piece_images);
+    // The live style is read in place, as Chromium's PrePaint reads
+    // `object.StyleRef()` (paint_invalidator.cc, box_paint_invalidator.cc);
+    // the fixed-attachment check is
+    // ComputedStyle::HasFixedAttachmentBackgroundImage.
+    let (fixed_background, style_images) = match paint.SourceStyle() {
+        Some(style) => (
+            style.HasFixedAttachmentBackgroundImage(),
+            fragment.DocumentStyleResources().image_resource_id.is_some()
+                // Box fragments paint nine-piece images from the style
+                // (border-image, mask-box-image, reflection mask).
+                || (nine_piece_images
+                    && (!style.BorderImage().GetImage().is_null()
+                        || !style.MaskBoxImage().GetImage().is_null()
+                        || unsafe { style.BoxReflect().as_ref() }.is_some_and(|reflection| {
+                            reflection.Mask().HasImage()
+                                && !reflection.Mask().GetImage().is_null()
+                        })))
+                || style.HasBackgroundImage()
+                || style.MaskLayers().AnyLayerHasImage()
+                || style.HasFilter()
+                || style.HasBoxReflect()
+                || style.HasBackdropFilter(),
+        ),
+        None => (false, false),
+    };
     // Viewport-relative painters, which also read the base background facts.
     // The canvas background is painted by the LayoutView root fragment
     // (IsLayoutView), so it needs no separate admission here.

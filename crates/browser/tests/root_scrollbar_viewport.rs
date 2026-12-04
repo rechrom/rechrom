@@ -539,7 +539,7 @@ fn classic_root_canvas_background_reaches_compositor_with_matching_clip() {
                 .unwrap_or_else(|| {
                 panic!(
                     "missing canvas background for {background}; root style={:?}",
-                    root.paint.style.background_color()
+                    root.paint.SourceStyle().map(|style| style as *const _)
                 )
             });
             // The selected element's live BackgroundColor(), resolved.

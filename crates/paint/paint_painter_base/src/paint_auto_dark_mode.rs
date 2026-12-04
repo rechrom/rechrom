@@ -37,7 +37,7 @@ pub fn InvertColorIfNeededForStyle(
 ) -> Color {
     InvertColorIfEnabled(
         style.ForceDark() && !auto_dark_mode_paused,
-        layout_style_paint::paint_style_export::StyleColor(style, style.BackgroundColor()),
+        layout_style_paint::style_paint_values::StyleColor(style, style.BackgroundColor()),
         color,
         role,
     )

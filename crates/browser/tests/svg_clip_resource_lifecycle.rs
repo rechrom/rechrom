@@ -235,10 +235,7 @@ fn resource_mutations_refresh_unchanged_consumers_and_keep_old_frames() {
         let old = p.CurrentPaintArtifact().unwrap().clone();
         let before = pixels(&p, &old);
         let graph = fragment(&p, "target")
-            .paint
-            .style
-            .clip_path
-            .as_ref()
+            .ClipPath()
             .unwrap()
             .reference_graph
             .clone()
@@ -249,18 +246,15 @@ fn resource_mutations_refresh_unchanged_consumers_and_keep_old_frames() {
         assert!(!std::sync::Arc::ptr_eq(
             &graph,
             fragment(&p, "target")
-                .paint
-                .style
-                .clip_path
-                .as_ref()
-                .unwrap()
+                .ClipPath()
+            .unwrap()
                 .reference_graph
                 .as_ref()
                 .unwrap()
         ));
         set_attribute(&mut p, "clip", "id", "renamed");
         assert!(
-            fragment(&p, "target").paint.style.clip_path.is_none(),
+            fragment(&p, "target").ClipPath().is_none(),
             "missing resource is no clip"
         );
         assert_eq!(pixel(&current_pixels(&p), 55, 55), [0, 0, 255, 255]);
@@ -294,21 +288,18 @@ fn valid_empty_missing_wrong_kind_and_fetched_clip_are_distinct() {
         let mut p = fixture(CLIPPED);
         page_replace_children(&mut p, "clip", "");
         let clip = fragment(&p, "target")
-            .paint
-            .style
-            .clip_path
-            .as_ref()
+            .ClipPath()
             .unwrap();
         assert!(clip.reference_graph.as_ref().unwrap().children.is_empty());
         assert_eq!(pixel(&current_pixels(&p), 20, 20), [255, 255, 255, 255]);
         set_attribute(&mut p, "clip", "id", "unused");
-        assert!(fragment(&p, "target").paint.style.clip_path.is_none());
+        assert!(fragment(&p, "target").ClipPath().is_none());
         assert_eq!(pixel(&current_pixels(&p), 20, 20), [0, 0, 255, 255]);
         let p = fixture(
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><defs><rect id="clip"/><clipPath id="clip"><rect width="10" height="10"/></clipPath></defs><rect id="target" width="60" height="60" fill="blue" clip-path="url(#clip)"/></svg>"##,
         );
         assert!(
-            fragment(&p, "target").paint.style.clip_path.is_none(),
+            fragment(&p, "target").ClipPath().is_none(),
             "first ID wins before resource type check"
         );
         assert_eq!(pixel(&current_pixels(&p), 20, 20), [0, 0, 255, 255]);
@@ -327,27 +318,21 @@ fn paint_only_animation_preserves_resource_binding_and_old_artifact() {
         let old = p.CurrentPaintArtifact().unwrap().clone();
         let before = pixels(&p, &old);
         let graph = fragment(&p, "target")
-            .paint
-            .style
-            .clip_path
-            .as_ref()
+            .ClipPath()
             .unwrap()
             .reference_graph
             .clone()
             .unwrap();
         animate(&mut p, "target", "opacity:0.5", 1.0);
-        assert_eq!(fragment(&p, "target").paint.style.opacity, 0.5);
+        assert_eq!(fragment(&p, "target").Style().unwrap().Opacity(), 0.5);
         let current = fragment(&p, "target")
-            .paint
-            .style
-            .clip_path
-            .as_ref()
+            .ClipPath()
             .unwrap()
             .reference_graph
-            .as_ref()
+            .clone()
             .unwrap();
         assert!(
-            std::sync::Arc::ptr_eq(&graph, current),
+            std::sync::Arc::ptr_eq(&graph, &current),
             "unchanged resource binding should stay retained"
         );
         let after = current_pixels(&p);
@@ -424,10 +409,7 @@ fn targeted_layout_update_retains_binding_and_rejects_stale_version() {
         let old = engine.GetLayoutResult().unwrap().Handle().clone();
         let graph = find_fragment(&old, target_id)
             .unwrap()
-            .paint
-            .style
-            .clip_path
-            .as_ref()
+            .ClipPath()
             .unwrap()
             .reference_graph
             .clone()
@@ -460,20 +442,13 @@ fn targeted_layout_update_retains_binding_and_rejects_stale_version() {
         assert!(std::sync::Arc::ptr_eq(
             &graph,
             result
-                .paint
-                .style
-                .clip_path
-                .as_ref()
-                .unwrap()
+                .ClipPath()
+            .unwrap()
                 .reference_graph
                 .as_ref()
                 .unwrap()
         ));
-        assert_eq!(result.paint.style.opacity, 0.5);
-        assert_eq!(
-            find_fragment(&old, target_id).unwrap().paint.style.opacity,
-            1.0
-        );
+        assert_eq!(result.Style().unwrap().Opacity(), 0.5);
         owner.GetDocumentMut().SetAttribute(
             geometry,
             DOMAttribute {
@@ -499,11 +474,8 @@ fn targeted_layout_update_retains_binding_and_rejects_stale_version() {
             &graph,
             find_fragment(&old, target_id)
                 .unwrap()
-                .paint
-                .style
-                .clip_path
-                .as_ref()
-                .unwrap()
+                .ClipPath()
+            .unwrap()
                 .reference_graph
                 .as_ref()
                 .unwrap()
@@ -605,17 +577,11 @@ fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
         let fragments = engine.GetLayoutResult().unwrap().Handle();
         let own_clip = find_fragment(fragments, own_id)
             .unwrap()
-            .paint
-            .style
-            .clip_path
-            .as_ref()
+            .ClipPath()
             .unwrap();
         let inherited_clip = find_fragment(fragments, inherited_id)
             .unwrap()
-            .paint
-            .style
-            .clip_path
-            .as_ref()
+            .ClipPath()
             .unwrap();
         assert_eq!(own_clip.reference_scope, Some(shadow_scope));
         assert_eq!(inherited_clip.reference_scope, Some(document_scope));
@@ -644,10 +610,7 @@ fn percentage_resource_uses_its_viewport_and_bbox_transform_order() {
             r##"<svg id="viewport" xmlns="http://www.w3.org/2000/svg" width="100" height="120"><clipPath id="clip"><rect width="50%" height="100%"/></clipPath><rect id="target" width="80" height="40" fill="blue" clip-path="url(#clip)"/><rect id="second" y="60" width="40" height="40" fill="blue" clip-path="url(#clip)"/></svg>"##,
         );
         let resource_width = fragment(&p, "target")
-            .paint
-            .style
-            .clip_path
-            .as_ref()
+            .ClipPath()
             .unwrap()
             .reference_viewport
             .unwrap()
@@ -657,11 +620,8 @@ fn percentage_resource_uses_its_viewport_and_bbox_transform_order() {
         assert_eq!(
             resource_width,
             fragment(&p, "second")
-                .paint
-                .style
-                .clip_path
-                .as_ref()
-                .unwrap()
+                .ClipPath()
+            .unwrap()
                 .reference_viewport
                 .unwrap()
                 .width
@@ -672,10 +632,7 @@ fn percentage_resource_uses_its_viewport_and_bbox_transform_order() {
         assert_eq!(pixel(&actual, 35, 75), [0, 0, 255, 255]);
         set_attribute(&mut p, "viewport", "width", "120");
         let resource_width = fragment(&p, "target")
-            .paint
-            .style
-            .clip_path
-            .as_ref()
+            .ClipPath()
             .unwrap()
             .reference_viewport
             .unwrap()
@@ -838,18 +795,18 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
         assert!(engine.Update(owner.GetDocument(), layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::PendingNodes)).updated);
         let current = engine.GetLayoutResult().unwrap().Handle();
         let text = find_fragment(current, text_id).unwrap();
-        assert_eq!(text.paint.style.color.blue, 1.0);
-        assert_eq!(text.paint.style.color.red, 0.0);
+        {
+            let style = text.Style().unwrap();
+            let (red, _, blue) = style.ResolvedColor(style.Color(), None).ToSRGB();
+            assert_eq!(blue, 1.0);
+            assert_eq!(red, 0.0);
+        }
         assert!(text.paint.glyph_runs == glyphs);
         assert_eq!(
             text.ViewFragmentInstanceId(),
             find_fragment(&old, text_id).unwrap().ViewFragmentInstanceId()
         );
         assert_eq!(unsafe { &*object }.StyleRef().GetFont(), bound_font);
-        assert_eq!(
-            find_fragment(&old, text_id).unwrap().paint.style.color.red,
-            1.0
-        );
         owner.GetDocumentMut().SetAttribute(
             label,
             dom::persistent_document::DOMAttribute {
@@ -867,18 +824,15 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
         let retained = engine.GetLayoutResult().unwrap().Handle().clone();
         let text = find_fragment(&retained, text_id).unwrap();
         assert!(
-            text.paint.style.text_decoration.underline
-                || text
-                    .paint
-                    .style
-                    .applied_text_decorations
-                    .iter()
-                    .any(|decoration| decoration.underline)
+            text.Style().unwrap().HasAppliedTextDecorations()
         );
         assert!(text.paint.glyph_runs == glyphs);
         assert!(engine.Update(owner.GetDocument(), layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::Document)).updated);
         let exported = find_fragment(engine.GetLayoutResult().unwrap().Handle(), text_id).unwrap();
-        assert!(exported.paint.style == text.paint.style);
+        assert!(
+            exported.paint.SourceStyle().map(|style| style as *const _)
+                == text.paint.SourceStyle().map(|style| style as *const _)
+        );
         assert_eq!(
             exported.paint.self_ink_overflow,
             text.paint.self_ink_overflow

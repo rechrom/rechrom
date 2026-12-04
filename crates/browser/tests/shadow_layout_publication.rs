@@ -172,6 +172,22 @@ fn published<'a>(page: &'a Page, name: &str) -> &'a FragmentPaintData {
         .unwrap_or_else(|| panic!("native DOM node {name} has no published layout fragment"))
 }
 
+/// The fragment's live `color`, resolved (sRGB components and alpha).
+fn text_color(fragment: &FragmentPaintData) -> (f32, f32, f32, f32) {
+    let style = fragment.Style().expect("a published fragment has a live style");
+    let color = style.ResolvedColor(style.Color(), None);
+    let (red, green, blue) = color.ToSRGB();
+    (red, green, blue, color.Alpha())
+}
+
+/// The fragment's live `background-color`, resolved.
+fn background_color(fragment: &FragmentPaintData) -> (f32, f32, f32, f32) {
+    let style = fragment.Style().expect("a published fragment has a live style");
+    let color = style.ResolvedColor(style.BackgroundColor(), None);
+    let (red, green, blue) = color.ToSRGB();
+    (red, green, blue, color.Alpha())
+}
+
 #[test]
 fn open_and_closed_nested_shadow_buttons_publish_source_fragments() {
     test_thread::run(|| {
@@ -320,13 +336,13 @@ fn slots_publish_only_assigned_or_fallback_children_and_keep_slot_boxes() {
             );
         }
         assert!(
-            published(&page, "named").paint.style.color
-                == published(&page, "named-slot").paint.style.color,
+            text_color(published(&page, "named"))
+                == text_color(published(&page, "named-slot")),
             "assigned elements inherit from the active slot"
         );
         assert!(
-            published(&page, "named").paint.style.color
-                != published(&page, "host").paint.style.color
+            text_color(published(&page, "named"))
+                != text_color(published(&page, "host"))
         );
         let text_id = {
             let owner = page.Document();
@@ -537,6 +553,7 @@ fn shadow_style_width_and_text_mutations_preserve_older_published_frames() {
         let old_artifact = page.CurrentPaintArtifact().unwrap().clone();
         let old_items = old_artifact.items.as_ref().clone();
         let old_box_paint = published(&page, "box").paint.clone();
+        let old_box_background = background_color(published(&page, "box"));
         let old_box_size = published(&page, "box").size;
         let old_glyphs = glyph_ids(published(&page, "box"));
         assert!(!old_glyphs.is_empty());
@@ -544,7 +561,7 @@ fn shadow_style_width_and_text_mutations_preserve_older_published_frames() {
         let sibling_client = published(&page, "sibling").paint.DisplayItemClientId();
         assert_eq!(old_box_size.width, 80.0);
         assert!(
-            published(&page, "box").paint.style.color == published(&page, "host").paint.style.color,
+            text_color(published(&page, "box")) == text_color(published(&page, "host")),
             "host inheritance crosses its shadow root"
         );
         evaluate(
@@ -561,8 +578,8 @@ fn shadow_style_width_and_text_mutations_preserve_older_published_frames() {
             box_client
         );
         assert!(
-            published(&page, "box").paint.style.background_color
-                != old_box_paint.style.background_color
+            background_color(published(&page, "box"))
+                != old_box_background
         );
         assert!(
             page.CurrentPaintArtifact().unwrap().items.as_ref() != &old_items,

@@ -123,7 +123,7 @@ impl<'n, 'f, 'c, 'o> HTMLCanvasPainter<'n, 'f, 'c, 'o> {
             // resolved CSS color to SkColor before SkColor4f::FromColor.
             if layout_html_canvas.DrawsBackgroundOntoContentLayer() {
                 // `layout_html_canvas.ResolveColor(GetCSSPropertyBackgroundColor())`.
-                let mut color = layout_style_paint::paint_style_export::ColorValue(
+                let mut color = layout_style_paint::style_paint_values::ColorValue(
                     VisitedDependentColor(style, ColorLonghand::kBackgroundColor, None),
                 );
                 let quantize = |component: f32| (component.clamp(0.0, 1.0) * 255.0).round() / 255.0;
@@ -274,8 +274,6 @@ mod tests {
     fn fragment(origin_clean: bool) -> FragmentPaintData {
         let mut fragment = FragmentPaintData::default();
         fragment.node_id = 42;
-        fragment.paint.style.dynamic_range_limit =
-            foundation::DynamicRangeLimit::from_mix(0.25, 0.5);
         fragment.paint.replaced_content = Some(ReplacedContentPaintData {
             offset: Offset { x: 3.25, y: 5.5 },
             size: Size {
@@ -438,12 +436,6 @@ mod tests {
             .as_mut()
             .unwrap()
             .draws_background_onto_content_layer = true;
-        fragment.paint.style.background_color = foundation::PaintColor {
-            red: 0.1,
-            green: 0.5,
-            blue: 1.2,
-            alpha: 0.6,
-        };
         let mut node = PaintTreeNode::default();
         node.SetOwnedFragmentForTesting(&fragment);
         node.paint_offset = Offset { x: 7.25, y: 11.125 };

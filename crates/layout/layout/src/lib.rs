@@ -118,15 +118,15 @@ pub mod result {
     // Fragment views and fragment-local Paint sidecars. Read by browser,
     // paint, paint_walk, prepaint, the painter families and rechrom_app.
     pub use layout_base::fragment_tree::{
-        BackgroundPaintLocation, CanvasBackgroundPaintData, CanvasBackgroundPaintView,
-        CollapsedTablePaintData, CollapsedTableSection, FieldsetPaintData, FormControlPaintData,
+        BackgroundPaintLocation, CanvasBackgroundPaintView,
+        FieldsetPaintData, FormControlPaintData,
         FragmentBoxSides, FragmentKind, FragmentPaintData, GapRule, GapRulePaintData, GapRuleSide,
-        LayoutResultHandle, MathMLPaintData, MathMLPaintKind, PageBackgroundPaintData,
+        LayoutResultHandle, PageBackgroundPaintData,
         PageContainerBackgroundPaintData, PaintResources, PrePaintSourceObject, PreviousBoxGeometry,
         ReplacedContentPaintData, ResidentPaintSourceScope, ScrollbarPaintAxis,
         ScrollbarPaintData, ScrollContainerPaintData, ScrollSnapAxisPaintData,
         ScrollSnapStrictnessPaintData, SelfOutlinePaintData, StickyPositionPaintData,
-        DocumentStyleResources, SvgTextDecorationSource, SvgTextPaintData, SvgViewportGeometry, TablePaintColumn,
+        DocumentStyleResources, SvgTextDecorationSource, SvgTextPaintData, SvgViewportGeometry,
         TextCombineEmphasisPaintData,
         TextCombinePaintData,
     };
@@ -216,7 +216,7 @@ pub mod values {
         ExtendedStyle, FloatSide, FocusedImageMapArea, FontFace, FontFallbackRole, FontUnicodeRange,
         FontVariation, FrameDimension, FrameDimensionType, ImageMapAreaShape, ListStyleType,
         MathTokenKind, MediaChildKind, NodeKind, Offset, Overflow, OverscrollType, PaintImage,
-        PaintPathCommand, PaintPathVerb, PaintStyle, Position, Size, SvgLengthAdjust, SvgMarkerData,
+        PaintPathCommand, PaintPathVerb, Position, Size, SvgLengthAdjust, SvgMarkerData,
         SvgMarkerOrient, SvgShapeData, SvgShapeGeometry, SvgTextPathData, SvgUseData,
         SvgViewBoxData, SvgViewportData, SvgViewportLength, TextAreaSizing, TextFieldSizing,
         TextOffsetMapping, TextTransform, TextTransformProvider, TextTransformResult,
@@ -228,7 +228,7 @@ pub mod values {
         Color, ControlThemeMetrics, IntSize, ScrollbarThemeMetrics,
     };
     // Read by dom (LayoutTreeBuilder style and resource bindings).
-    pub use layout_base::internal::boundary::paint_style_export::StyleColor;
+    pub use layout_style_paint::style_paint_values::StyleColor;
     pub use layout_base::internal::form_control_types::FormControlType;
     pub use layout_base::style_projection::{ProjectListMarkerImage, StyleResourceBindings};
     // Read by browser (fragmentation in layout tests).

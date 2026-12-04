@@ -84,14 +84,21 @@ fn svg_decoration_uses_declaring_ancestor_and_paint_order() {
         let text = find_svg_text(PaintFragmentCursor::FromHandle(&frame.fragments))
             .expect("SVG inline text fragment");
         let text_data = text.PaintData();
-        let decoration_style = text_data
+        let decoration = text_data
             .paint
-            .SvgTextDecorationStyle()
+            .SvgTextDecorationSource(text_data.Style().expect("live text style"))
             .expect("declaring SVG decoration style");
-        let fill = decoration_style.svg_fill.expect("ancestor fill");
-        let stroke = decoration_style.svg_stroke.expect("ancestor stroke");
-        assert!(fill.red > 0.99 && fill.green < 0.01 && fill.blue < 0.01);
-        assert!(stroke.green > 0.49 && stroke.red < 0.01 && stroke.blue < 0.01);
+        let decoration_style = decoration.style;
+        assert!(decoration_style.FillPaint().HasColor(), "ancestor fill");
+        assert!(decoration_style.StrokePaint().HasColor(), "ancestor stroke");
+        let (red, green, blue) = decoration_style
+            .ResolvedColor(decoration_style.FillPaint().GetColor(), None)
+            .ToSRGB();
+        assert!(red > 0.99 && green < 0.01 && blue < 0.01);
+        let (red, green, blue) = decoration_style
+            .ResolvedColor(decoration_style.StrokePaint().GetColor(), None)
+            .ToSRGB();
+        assert!(green > 0.49 && red < 0.01 && blue < 0.01);
 
         let passes: Vec<_> = frame_artifact
             .items
@@ -101,8 +108,10 @@ fn svg_decoration_uses_declaring_ancestor_and_paint_order() {
             .collect();
         assert!(
             passes.len() >= 2,
-            "SVG decoration passes: {passes:?}; applied={:?}; ops={:?}",
-            text_data.paint.style.applied_text_decorations,
+            "SVG decoration passes: {passes:?}; applied={}; ops={:?}",
+            text_data
+                .Style()
+                .is_some_and(|style| style.HasAppliedTextDecorations()),
             frame_artifact
                 .items
                 .iter()

@@ -13,7 +13,7 @@
 
 use layout::result::FragmentPaintData;
 use layout_style::style::computed_style::ComputedStyle;
-use layout_style_paint::paint_style_export::{ColorValue, ShadowValue};
+use layout_style_paint::style_paint_values::{ColorValue, ShadowValue};
 use layout_style_paint::visited_dependent_color::{VisitedDependentColorFast, ColorLonghand};
 use paint_input_types::layout_input::{BorderLineStyle, PaintShadow};
 use paint_input_types::layout_input_types::Color;
@@ -81,7 +81,7 @@ pub(crate) fn StyleResolvedColor(
 /// `style.OutlineStyle()` as the paint line style.
 #[inline]
 pub(crate) fn StyleOutlineStyle(style: &ComputedStyle) -> BorderLineStyle {
-    layout_style_paint::paint_style_export::BorderStyle(style.OutlineStyle())
+    layout_style_paint::style_paint_values::BorderStyle(style.OutlineStyle())
 }
 
 /// `ComputedStyle::OutlineWidth()` as painters use it: zero when

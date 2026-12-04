@@ -853,10 +853,10 @@ mod tests {
                 ] {
                     let f = fragment(tree, id);
                     println!(
-                        "{name}: size={:?} offset={:?} background={:?} source={} establishes={}",
+                        "{name}: size={:?} offset={:?} style={:?} source={} establishes={}",
                         f.ViewSize(),
                         f.offset,
-                        f.paint.style.background_color,
+                        f.paint.SourceStyle().map(|style| style as *const _),
                         f.paint.HasSource(),
                         f.ViewEstablishesPaintState()
                     );
@@ -867,8 +867,8 @@ mod tests {
                 );
                 fn show(name: &str, tree: &FragmentPaintData) {
                     println!(
-                        "{name}: node={} kind={:?} color={:?} offset={:?} size={:?}",
-                        tree.ViewNodeId(), tree.ViewKind(), tree.paint.style.color, tree.offset, tree.ViewSize()
+                        "{name}: node={} kind={:?} style={:?} offset={:?} size={:?}",
+                        tree.ViewNodeId(), tree.ViewKind(), tree.paint.SourceStyle().map(|style| style as *const _), tree.offset, tree.ViewSize()
                     );
                     for child in &tree.children {
                         show(name, child);

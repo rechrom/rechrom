@@ -739,13 +739,31 @@ fn PatternComputedStyle(style: &ResolvedNodeStyle) -> Result<&ComputedStyle, Pat
         .ok_or(PatternContentError::UnsupportedElement)
 }
 
-fn PatternPaint(
-    style: &ResolvedNodeStyle,
-) -> Result<paint_input_types::paint_input::PaintStyleData, PatternContentError> {
-    Ok(layout_style_paint::paint_style_export::Export(
-        PatternComputedStyle(style)?,
-        None,
-    ))
+/// The pattern content element's live ComputedStyle. Pattern content paints
+/// with its element's own style (LayoutSVGResourcePattern records the content
+/// subtree's LayoutObjects, which read StyleRef()); each paint value is
+/// converted where the recorder reads it, nothing is projected up front.
+fn PatternPaint(style: &ResolvedNodeStyle) -> Result<&ComputedStyle, PatternContentError> {
+    PatternComputedStyle(style)
+}
+
+/// `filter` followed by -webkit-box-reflect, the operations PaintLayer's
+/// FilterOperationsIncludingReflection() applies.
+fn PatternStyleFilters(
+    style: &ComputedStyle,
+) -> Vec<paint_input_types::paint_input::PaintFilterOperation> {
+    let mut filters = layout_style_paint::style_paint_values::Filters(style, style.Filter());
+    layout_style_paint::style_paint_values::AppendBoxReflection(style, &mut filters);
+    filters
+}
+
+fn PatternBlendMode(style: &ComputedStyle) -> paint_input_types::paint_input::PaintBlendMode {
+    layout_style_paint::style_paint_values::BlendValue(style.GetBlendMode())
+}
+
+fn PatternHasBlend(style: &ComputedStyle) -> bool {
+    PatternBlendMode(style) != paint_input_types::paint_input::PaintBlendMode::kNormal
+        || style.Isolation() == foundation::EIsolation::kIsolate
 }
 
 fn PatternFilters(
@@ -795,16 +813,16 @@ fn PushPatternFilters(
     filters.len()
 }
 
-fn ValidatePatternEffects(
-    paint: &paint_input_types::paint_input::PaintStyleData,
-) -> Result<(), PatternContentError> {
-    PatternFilters(&paint.filters).map(|_| ())
+fn ValidatePatternEffects(paint: &ComputedStyle) -> Result<(), PatternContentError> {
+    PatternFilters(&PatternStyleFilters(paint)).map(|_| ())
 }
 
 fn PatternClip(
-    paint: &paint_input_types::paint_input::PaintStyleData,
+    paint: &ComputedStyle,
 ) -> Result<Option<Arc<paint_input_types::paint_input::SvgClipPathGraph>>, PatternContentError> {
-    let Some(clip) = paint.clip_path.as_ref() else {
+    let Some(clip) =
+        layout_style_paint::style_paint_values::clip_path_values::ComputeClipPath(paint)
+    else {
         return Ok(None);
     };
     if clip.reference_error.is_some() {
@@ -838,22 +856,21 @@ fn PatternMask(
     document: &Document,
     pending: &PendingStyles<'_>,
     node: usize,
-    paint: &paint_input_types::paint_input::PaintStyleData,
+    paint: &ComputedStyle,
     resolving: &mut HashSet<usize>,
 ) -> Result<Option<Arc<SvgMaskGraph>>, PatternContentError> {
-    // Consume the same computed style projection as ordinary Layout/Paint. The older
-    // layout-style projection intentionally omits effect/stroke/mask fields.
-    let canonical = Style(document, pending, node)
+    // Read the node's canonical computed style, as ordinary Layout/Paint do.
+    let paint = Style(document, pending, node)
         .and_then(|style| unsafe { style.computed_style_owner.Get().as_ref() })
-        .map(|style| layout_style_paint::paint_style_export::Export(style, None));
-    let paint = canonical.as_ref().unwrap_or(paint);
-    if paint.mask_images.is_empty() {
+        .unwrap_or(paint);
+    let mask_images = layout_style_paint::style_paint_values::Masks(paint);
+    if mask_images.is_empty() {
         return Ok(None);
     }
-    if paint.mask_images.len() != 1 {
+    if mask_images.len() != 1 {
         return Err(PatternContentError::MaskRequiresResourceGraph);
     }
-    let reference = paint.mask_images[0]
+    let reference = mask_images[0]
         .svg_reference
         .as_ref()
         .ok_or(PatternContentError::MaskRequiresResourceGraph)?;
@@ -978,7 +995,7 @@ fn PatternPrimitivesWithShapes(
             let mut resolved = TransformMatrix::default();
             let projected_transform = Style(document, pending, node)
                 .and_then(|style| PatternPaint(style).ok())
-                .and_then(|paint| paint.transform);
+                .and_then(layout_style_paint::style_paint_values::Transform);
             if let Some(transform) = projected_transform.as_ref() {
                 use paint_input_types::paint_input::PaintTransformOperationKind;
                 for operation in &transform.operations {
@@ -1100,49 +1117,46 @@ fn PatternPrimitivesWithShapes(
                 return Ok(());
             }
             let paint = PatternPaint(style)?;
-            let paint = &paint;
             ValidatePatternEffects(paint)?;
-            let filters = PatternFilters(&paint.filters)?;
+            let filters = PatternFilters(&PatternStyleFilters(paint))?;
             let clip = PatternClip(paint)?;
             let has_clip = clip.is_some();
             let mask = PatternMask(document, pending, node, paint, resolving)?;
             let has_mask = mask.is_some();
-            let has_blend = paint.blend_mode
-                != paint_input_types::paint_input::PaintBlendMode::kNormal
-                || paint.isolate_blending;
+            let has_blend = PatternHasBlend(paint);
             let fill_opacity = computed_style.FillOpacity();
             let stroke_opacity = computed_style.StrokeOpacity();
-            let mut fill_server = paint.svg_fill_reference.as_deref().and_then(|reference| {
+            let mut fill_server = layout_style_paint::style_paint_values::SvgFillReference(paint).as_deref().and_then(|reference| {
                 ResolveInner(
                     document,
                     node,
                     pending,
                     reference,
                     fill_opacity,
-                    paint.force_dark,
+                    paint.ForceDark(),
                     resolving,
                 )
             });
-            let mut stroke_server = paint.svg_stroke_reference.as_deref().and_then(|reference| {
+            let mut stroke_server = layout_style_paint::style_paint_values::SvgStrokeReference(paint).as_deref().and_then(|reference| {
                 ResolveInner(
                     document,
                     node,
                     pending,
                     reference,
                     stroke_opacity,
-                    paint.force_dark,
+                    paint.ForceDark(),
                     resolving,
                 )
             });
-            let mut fill = paint.svg_fill;
-            let mut stroke = paint.svg_stroke;
+            let mut fill = layout_style_paint::style_paint_values::SvgFill(paint);
+            let mut stroke = layout_style_paint::style_paint_values::SvgStroke(paint);
             let mut fill_is_context = false;
             let mut stroke_is_context = false;
             if let Some(context) = context_paint {
                 match computed_style.FillPaint().paint_type {
                     SVGPaintType::kContextFill => {
                         fill_is_context = true;
-                        fill = layout_style_paint::paint_style_export::SvgColor(
+                        fill = layout_style_paint::style_paint_values::SvgColor(
                             computed_style,
                             context.style.FillPaint(),
                             context.style.InternalVisitedFillPaint(),
@@ -1159,7 +1173,7 @@ fn PatternPrimitivesWithShapes(
                     }
                     SVGPaintType::kContextStroke => {
                         fill_is_context = true;
-                        fill = layout_style_paint::paint_style_export::SvgColor(
+                        fill = layout_style_paint::style_paint_values::SvgColor(
                             computed_style,
                             context.style.StrokePaint(),
                             context.style.InternalVisitedStrokePaint(),
@@ -1179,7 +1193,7 @@ fn PatternPrimitivesWithShapes(
                 match computed_style.StrokePaint().paint_type {
                     SVGPaintType::kContextFill => {
                         stroke_is_context = true;
-                        stroke = layout_style_paint::paint_style_export::SvgColor(
+                        stroke = layout_style_paint::style_paint_values::SvgColor(
                             computed_style,
                             context.style.FillPaint(),
                             context.style.InternalVisitedFillPaint(),
@@ -1196,7 +1210,7 @@ fn PatternPrimitivesWithShapes(
                     }
                     SVGPaintType::kContextStroke => {
                         stroke_is_context = true;
-                        stroke = layout_style_paint::paint_style_export::SvgColor(
+                        stroke = layout_style_paint::style_paint_values::SvgColor(
                             computed_style,
                             context.style.StrokePaint(),
                             context.style.InternalVisitedStrokePaint(),
@@ -1215,10 +1229,10 @@ fn PatternPrimitivesWithShapes(
                 }
             }
             if has_blend {
-                output.push(SvgPatternCommand::SaveLayerBlend(paint.blend_mode));
+                output.push(SvgPatternCommand::SaveLayerBlend(PatternBlendMode(paint)));
             }
-            if paint.opacity != 1.0 {
-                output.push(SvgPatternCommand::SaveLayerOpacity(paint.opacity));
+            if paint.Opacity() != 1.0 {
+                output.push(SvgPatternCommand::SaveLayerOpacity(paint.Opacity()));
             }
             let filter_layers = PushPatternFilters(output, &filters);
             if let Some(clip) = clip {
@@ -1239,15 +1253,15 @@ fn PatternPrimitivesWithShapes(
                 stroke_server_reference_box: stroke_is_context
                     .then(|| context_bounds.cloned())
                     .flatten(),
-                stroke_width: paint.svg_stroke_width,
-                stroke_dash_array: paint.svg_stroke_dash_array.clone(),
-                stroke_dash_offset: paint.svg_stroke_dash_offset,
-                stroke_line_cap: paint.svg_stroke_line_cap,
-                stroke_line_join: paint.svg_stroke_line_join,
-                stroke_miter_limit: paint.svg_stroke_miter_limit,
-                fill_even_odd: paint.svg_fill_even_odd,
-                non_scaling_stroke: paint.svg_non_scaling_stroke,
-                antialias: paint.svg_shape_antialias,
+                stroke_width: layout_style_paint::style_paint_values::SvgStrokeWidth(paint),
+                stroke_dash_array: layout_style_paint::style_paint_values::SvgStrokeDashArray(paint),
+                stroke_dash_offset: layout_style_paint::style_paint_values::SvgStrokeDashOffset(paint),
+                stroke_line_cap: layout_style_paint::style_paint_values::SvgStrokeLineCapValue(paint),
+                stroke_line_join: layout_style_paint::style_paint_values::SvgStrokeLineJoinValue(paint),
+                stroke_miter_limit: layout_style_paint::style_paint_values::SvgStrokeMiterLimit(paint),
+                fill_even_odd: layout_style_paint::style_paint_values::SvgFillEvenOdd(paint),
+                non_scaling_stroke: layout_style_paint::style_paint_values::SvgNonScalingStroke(paint),
+                antialias: layout_style_paint::style_paint_values::SvgShapeAntialias(paint),
                 apply_srgb_to_linear_color_filter: shapes.is_some()
                     && computed_style.ColorInterpolation()
                         == foundation::EColorInterpolation::kLinearrgb,
@@ -1262,7 +1276,7 @@ fn PatternPrimitivesWithShapes(
             for _ in 0..filter_layers {
                 output.push(SvgPatternCommand::Restore);
             }
-            if paint.opacity != 1.0 {
+            if paint.Opacity() != 1.0 {
                 output.push(SvgPatternCommand::Restore);
             }
             if has_blend {
@@ -1336,22 +1350,19 @@ fn PatternPrimitivesWithShapes(
                     return Err(PatternContentError::ImageResourceLifecycle);
                 }
                 let paint = PatternPaint(style)?;
-                let paint = &paint;
                 ValidatePatternEffects(paint)?;
-                let filters = PatternFilters(&paint.filters)?;
+                let filters = PatternFilters(&PatternStyleFilters(paint))?;
                 let filter_layers = filters.len();
                 let clip = PatternClip(paint)?;
                 let has_clip = clip.is_some();
                 let mask = PatternMask(document, pending, node, paint, resolving)?;
                 let has_mask = mask.is_some();
-                let has_blend = paint.blend_mode
-                    != paint_input_types::paint_input::PaintBlendMode::kNormal
-                    || paint.isolate_blending;
+                let has_blend = PatternHasBlend(paint);
                 if has_blend {
-                    output.push(SvgPatternCommand::SaveLayerBlend(paint.blend_mode));
+                    output.push(SvgPatternCommand::SaveLayerBlend(PatternBlendMode(paint)));
                 }
-                if paint.opacity != 1.0 {
-                    output.push(SvgPatternCommand::SaveLayerOpacity(paint.opacity));
+                if paint.Opacity() != 1.0 {
+                    output.push(SvgPatternCommand::SaveLayerOpacity(paint.Opacity()));
                 }
                 PushPatternFilters(output, &filters);
                 if let Some(clip) = clip {
@@ -1362,8 +1373,8 @@ fn PatternPrimitivesWithShapes(
                 }
                 output.push(SvgPatternCommand::DrawImage(SvgPatternImage {
                     resource_id: resource.id,
-                    image_interpolation_quality: paint.image_interpolation_quality,
-                    dynamic_range_limit: paint.dynamic_range_limit,
+                    image_interpolation_quality: paint.GetInterpolationQuality(),
+                    dynamic_range_limit: *paint.GetDynamicRangeLimit(),
                     destination_offset: Offset { x, y },
                     destination_width: width,
                     destination_height: height,
@@ -1372,8 +1383,11 @@ fn PatternPrimitivesWithShapes(
                     align_y: aspect.align_y,
                     slice: aspect.slice,
                     transform,
-                    color_scheme_flags_is_normal: paint.color_scheme_flags_is_normal,
-                    used_dark_color_scheme: paint.used_dark_color_scheme,
+                    color_scheme_flags_is_normal: paint.ColorSchemeFlagsIsNormal(),
+                    used_dark_color_scheme: matches!(
+                        paint.UsedColorScheme(),
+                        layout_style::style::color_scheme::mojom::blink::ColorScheme::kDark
+                    ),
                     ..SvgPatternImage::default()
                 }));
                 if has_mask {
@@ -1385,7 +1399,7 @@ fn PatternPrimitivesWithShapes(
                 for _ in 0..filter_layers {
                     output.push(SvgPatternCommand::Restore);
                 }
-                if paint.opacity != 1.0 {
+                if paint.Opacity() != 1.0 {
                     output.push(SvgPatternCommand::Restore);
                 }
                 if has_blend {
@@ -1409,14 +1423,13 @@ fn PatternPrimitivesWithShapes(
             ValidatePatternEffects(paint)?;
         }
         let pattern_paint = pattern_paint.as_ref();
-        let opacity = pattern_paint.map_or(1.0, |paint| paint.opacity);
+        let opacity = pattern_paint.map_or(1.0, |paint| paint.Opacity());
         let blend_mode = pattern_paint.map_or(
             paint_input_types::paint_input::PaintBlendMode::kNormal,
-            |paint| paint.blend_mode,
+            |paint| PatternBlendMode(paint),
         );
         let has_blend = pattern_paint.is_some_and(|paint| {
-            paint.blend_mode != paint_input_types::paint_input::PaintBlendMode::kNormal
-                || paint.isolate_blending
+            PatternHasBlend(paint)
         });
         if has_blend {
             output.push(SvgPatternCommand::SaveLayerBlend(blend_mode));
@@ -1425,7 +1438,7 @@ fn PatternPrimitivesWithShapes(
             output.push(SvgPatternCommand::SaveLayerOpacity(opacity));
         }
         let filters = pattern_paint
-            .map(|paint| PatternFilters(&paint.filters))
+            .map(|paint| PatternFilters(&PatternStyleFilters(paint)))
             .transpose()?
             .unwrap_or_default();
         let filter_layers = PushPatternFilters(output, &filters);
@@ -1470,25 +1483,25 @@ fn PatternPrimitivesWithShapes(
                 };
                 let fill_opacity = computed_style.FillOpacity();
                 let stroke_opacity = computed_style.StrokeOpacity();
-                let fill_server = paint.svg_fill_reference.as_deref().and_then(|reference| {
+                let fill_server = layout_style_paint::style_paint_values::SvgFillReference(paint).as_deref().and_then(|reference| {
                     ResolveInner(
                         document,
                         node,
                         pending,
                         reference,
                         fill_opacity,
-                        paint.force_dark,
+                        paint.ForceDark(),
                         resolving,
                     )
                 });
-                let stroke_server = paint.svg_stroke_reference.as_deref().and_then(|reference| {
+                let stroke_server = layout_style_paint::style_paint_values::SvgStrokeReference(paint).as_deref().and_then(|reference| {
                     ResolveInner(
                         document,
                         node,
                         pending,
                         reference,
                         stroke_opacity,
-                        paint.force_dark,
+                        paint.ForceDark(),
                         resolving,
                     )
                 });
@@ -1523,21 +1536,21 @@ fn PatternPrimitivesWithShapes(
                     },
                     paint: SvgMarkerPrimitive {
                         shape: SvgShapeData::default(),
-                        fill: paint.svg_fill,
-                        stroke: paint.svg_stroke,
+                        fill: layout_style_paint::style_paint_values::SvgFill(paint),
+                        stroke: layout_style_paint::style_paint_values::SvgStroke(paint),
                         fill_server,
                         stroke_server,
                         fill_server_reference_box: None,
                         stroke_server_reference_box: None,
-                        stroke_width: paint.svg_stroke_width,
-                        stroke_dash_array: paint.svg_stroke_dash_array.clone(),
-                        stroke_dash_offset: paint.svg_stroke_dash_offset,
-                        stroke_line_cap: paint.svg_stroke_line_cap,
-                        stroke_line_join: paint.svg_stroke_line_join,
-                        stroke_miter_limit: paint.svg_stroke_miter_limit,
+                        stroke_width: layout_style_paint::style_paint_values::SvgStrokeWidth(paint),
+                        stroke_dash_array: layout_style_paint::style_paint_values::SvgStrokeDashArray(paint),
+                        stroke_dash_offset: layout_style_paint::style_paint_values::SvgStrokeDashOffset(paint),
+                        stroke_line_cap: layout_style_paint::style_paint_values::SvgStrokeLineCapValue(paint),
+                        stroke_line_join: layout_style_paint::style_paint_values::SvgStrokeLineJoinValue(paint),
+                        stroke_miter_limit: layout_style_paint::style_paint_values::SvgStrokeMiterLimit(paint),
                         fill_even_odd: false,
-                        non_scaling_stroke: paint.svg_non_scaling_stroke,
-                        antialias: paint.svg_shape_antialias,
+                        non_scaling_stroke: layout_style_paint::style_paint_values::SvgNonScalingStroke(paint),
+                        antialias: layout_style_paint::style_paint_values::SvgShapeAntialias(paint),
                         apply_srgb_to_linear_color_filter: shapes.is_some()
                             && computed_style.ColorInterpolation()
                                 == foundation::EColorInterpolation::kLinearrgb,
@@ -2332,9 +2345,7 @@ pub(crate) fn ResolveMaskDefinition(
             if !style.own_generates_box {
                 return Err("mask content without its own layout box".into());
             }
-            let paint =
-                layout_style_paint::paint_style_export::Export(computed_style, None);
-            let paint = &paint;
+            let paint = computed_style;
             if matches!(
                 computed_style.FillPaint().paint_type,
                 SVGPaintType::kContextFill | SVGPaintType::kContextStroke
@@ -2344,7 +2355,7 @@ pub(crate) fn ResolveMaskDefinition(
             ) {
                 return Err("context mask paint".into());
             }
-            if paint.svg_non_scaling_stroke || computed_style.PaintOrder()!=layout_style::style::computed_style_constants::EPaintOrder::kPaintOrderNormal || element.FindAttribute("pathLength").is_some() {return Err("mask non-scaling stroke, paint order or pathLength".into());}
+            if layout_style_paint::style_paint_values::SvgNonScalingStroke(paint) || computed_style.PaintOrder()!=layout_style::style::computed_style_constants::EPaintOrder::kPaintOrderNormal || element.FindAttribute("pathLength").is_some() {return Err("mask non-scaling stroke, paint order or pathLength".into());}
             if !computed_style.StrokeWidth().length().IsFixed()
                 || !computed_style.StrokeDashOffset().IsFixed()
                 || unsafe { computed_style.StrokeDashArray().as_ref() }
@@ -2358,10 +2369,10 @@ pub(crate) fn ResolveMaskDefinition(
             if computed_style.HasOffset() {
                 return Err("offset mask content recording".into());
             }
-            if !paint.filters.is_empty()
-                || paint.clip_path.is_some()
-                || !paint.mask_images.is_empty()
-                || !paint.backdrop_filters.is_empty()
+            if !PatternStyleFilters(paint).is_empty()
+                || layout_style_paint::style_paint_values::clip_path_values::ComputeClipPath(paint).is_some()
+                || !layout_style_paint::style_paint_values::Masks(paint).is_empty()
+                || !layout_style_paint::style_paint_values::Filters(paint, paint.BackdropFilter()).is_empty()
                 || !computed_style.MarkerStartResource().is_null()
                 || !computed_style.MarkerMidResource().is_null()
                 || !computed_style.MarkerEndResource().is_null()
@@ -2372,7 +2383,7 @@ pub(crate) fn ResolveMaskDefinition(
                 return Err("non-SVG mask content".into());
             }
             if element.Name() == "g" {
-                if !paint.visible {
+                if (paint.Visibility() != foundation::EVisibility::kVisible) {
                     return Err("hidden mask group with descendant visibility overrides".into());
                 }
             } else {

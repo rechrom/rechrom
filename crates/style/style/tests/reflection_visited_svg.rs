@@ -117,8 +117,7 @@ fn visited_svg_paint_export_replaces_rgb_and_preserves_unvisited_alpha() {
     builder.SetFillOpacity(0.5);
     let style = unsafe { &*builder.TakeStyle() };
 
-    let fill = layout_style_paint::paint_style_export::Export(style, None)
-        .svg_fill
+    let fill = layout_style_paint::style_paint_values::SvgFill(style)
         .expect("visited fill");
     assert!((fill.red - 0.0).abs() < 0.005);
     assert!((fill.green - 1.0).abs() < 0.005);

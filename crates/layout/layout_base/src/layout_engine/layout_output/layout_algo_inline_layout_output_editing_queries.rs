@@ -661,7 +661,7 @@ impl LayoutNode<'_> {
         {
             color.SetAlpha(0.5);
         }
-        let color = crate::internal::boundary::paint_style_export::ColorValue(color);
+        let color = layout_style_paint::style_paint_values::ColorValue(color);
         let block_text = if shape == crate::internal::caret_rect::CaretShape::kBlock
             && !style.IsCaretTextColorAuto()
             && foundation::RuntimeEnabledFeatures::CSSCaretColorWithOptionalSecondValueEnabled()

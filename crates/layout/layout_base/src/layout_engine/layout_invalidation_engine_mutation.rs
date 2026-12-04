@@ -303,7 +303,7 @@ impl LayoutEngine {
             LayoutMutation::PaintStyle {
                 node_id,
                 style,
-                resources,
+                resources: _,
                 clip_resource_version,
             } => {
                 let mut trace = crate::layout_commit::fragment_trace::span(
@@ -317,22 +317,19 @@ impl LayoutEngine {
                     .tree_
                     .as_mut()
                     .and_then(|tree| tree.UpdatePaintStyle(node_id, style, clip_resource_version));
-                if let Some(binding) = binding.as_ref() {
+                if binding.is_some() {
                     RefreshCompatiblePaintCache(&mut self.boundary_cache_);
                     self.tree_facts_ = None;
                     if let Some(fragments) = &mut self.fragments {
                         let mut found = false;
                         let mut updated_opacity = 0.0f32;
-                        let paint_style = crate::internal::boundary::paint_style_export::ExportStyleWithResourceBindings(
-                                style,
-                                binding.image_resource_id,
-                                resources,
-                                &binding.svg_clip_resources,
-                            );
                         VisitMutablePaintInputs(fragments, &self.objects_, &mut |fragment| {
-                            UpdateFragmentPaintStyle(fragment, node_id, &paint_style, &mut found);
+                            UpdateFragmentPaintStyle(fragment, node_id, style, &mut found);
                             if fragment.node_id == node_id {
-                                updated_opacity = fragment.paint.style.opacity();
+                                updated_opacity = fragment
+                                    .paint
+                                    .SourceStyle()
+                                    .map_or(1.0, |style| style.Opacity());
                             }
                         });
                         trace.set("fragment_opacity", updated_opacity as f64);

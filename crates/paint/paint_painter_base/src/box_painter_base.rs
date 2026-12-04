@@ -96,7 +96,7 @@ pub fn BackgroundForPaintingForStyle(
     style: &ComputedStyle,
     auto_dark_mode_paused: bool,
 ) -> (Color, bool) {
-    let color = layout_style_paint::paint_style_export::StyleColor(style, style.BackgroundColor());
+    let color = layout_style_paint::style_paint_values::StyleColor(style, style.BackgroundColor());
     let (color, paints_background_images) =
         if ShouldForceWhiteBackgroundForPrintEconomyForStyle(fragment, style) {
             // BoxBackgroundPaintContext::ShouldSkipBackgroundIfWhite: page

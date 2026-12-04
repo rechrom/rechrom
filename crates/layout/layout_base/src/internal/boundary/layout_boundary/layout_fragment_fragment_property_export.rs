@@ -1,17 +1,13 @@
-//! Chromium LayoutObject-to-fragment paint-property projection.
+//! Chromium LayoutObject-to-fragment paint-property binding.
 //!
 //! This assembly-only owner keeps translated source types available while
-//! assigning per-object projection and retained refresh self time to
+//! assigning per-object binding and retained refresh self time to
 //! `layout_fragment` in sampling profiles.
 
 #![allow(non_snake_case)]
 
 use super::*;
 use crate::fragment_data::FragmentData;
-use layout_style::style::style_transform::{
-    ApplyIndependentTransformProperties, ApplyMotionPath, ApplyTransformOperations,
-    ApplyTransformOrigin,
-};
 
 /// The style-derived slice of a fragment's PaintProperties that a paint-only
 /// restyle replaces.
@@ -20,12 +16,11 @@ use layout_style::style::style_transform::{
 /// StyleDidChange). Chromium installs the new ComputedStyle on the
 /// LayoutObject; painters read it through StyleRef() and FragmentData keeps
 /// its identity, geometry and border/padding facts. The retained-paint
-/// refresh therefore rebinds only the PaintStyle projection identity (still
-/// resolved on its first read, exactly as ExportProperties records it) and
-/// the stored background facts, instead of building and discarding a
-/// complete PaintProperties projection for every restyled object.
-pub(super) struct RetainedPaintStyle {
-    pub(super) style: PaintStyle,
+/// refresh therefore rebinds only the effective style identity and the
+/// stored background facts of a non-live style, instead of building and
+/// discarding a complete PaintProperties binding for every restyled object.
+pub(super) struct RetainedStyleBinding {
+    pub(super) style: *const StyleComputedStyle,
     pub(super) live_style_facts: bool,
     pub(super) background_fill_layer_count: usize,
     pub(super) has_background: bool,
@@ -34,12 +29,12 @@ pub(super) struct RetainedPaintStyle {
     pub(super) background_any_layer_uses_content_box: bool,
 }
 
-/// The ExportProperties(object, null, null, kPaint, None) values of
-/// RetainedPaintStyle, computed without the rest of the projection.
+/// The ExportProperties(object, null, null, kPaint) values of
+/// RetainedStyleBinding, computed without the rest of the binding.
 #[inline(never)]
-pub(super) fn ExportRetainedPaintStyle(object: *const LayoutObject) -> RetainedPaintStyle {
-    let mut output = RetainedPaintStyle {
-        style: PaintStyle::default(),
+pub(super) fn RetainedStyleBindingOf(object: *const LayoutObject) -> RetainedStyleBinding {
+    let mut output = RetainedStyleBinding {
+        style: std::ptr::null(),
         live_style_facts: false,
         background_fill_layer_count: 0,
         has_background: false,
@@ -52,39 +47,20 @@ pub(super) fn ExportRetainedPaintStyle(object: *const LayoutObject) -> RetainedP
     }
     let text_combine = DynamicTo::<LayoutTextCombine>(object);
     if !text_combine.is_null() {
-        // Same parent-owned decoration state ExportProperties freezes
-        // (core/paint/text_combine_painter.cc:35-48).
+        // TextCombinePainter paints decorations and emphasis from the parent
+        // inline's style (core/paint/text_combine_painter.cc:35-48).
         let parent = unsafe { &*text_combine }.Parent();
-        let parent_style = unsafe { &*parent }.StyleRef();
-        let parent_image_resource_id = unsafe { (*parent).GetNode().as_ref() }
-            .and_then(|node| node.InputStyleResources().image_resource_id);
-        output.style = crate::internal::boundary::paint_style_export::ExportStyle(
-            parent_style,
-            parent_image_resource_id,
-        );
+        output.style = unsafe { &*parent }.StyleRef() as *const StyleComputedStyle;
     }
-    let Some(source) = (unsafe { (*object).GetNode().as_ref() }) else {
+    if unsafe { (*object).GetNode().is_null() } {
         return output;
-    };
-    let style_resources = EffectiveStyleResources(object, source, std::ptr::null());
+    }
     let layout_style = unsafe { &*object }.StyleRef();
-    output.style = if layout_style.HasOffset() {
-        ResolveFragmentPaintStyle(object, layout_style, style_resources, None)
-    } else {
-        PaintStyle::FromPending(crate::internal::layout_input::PendingPaintStyle {
-            style: layout_style as *const StyleComputedStyle as usize,
-            object: object as usize,
-            resources: RetainStyleResources(style_resources),
-            cache: None,
-        })
-    };
-    output.live_style_facts = output
-        .style
-        .Source()
-        .is_some_and(|style| std::ptr::eq(style, layout_style));
+    output.style = layout_style as *const StyleComputedStyle;
+    output.live_style_facts = foundation::IsManagedLayoutAddress(output.style);
     if !output.live_style_facts {
         output.background_fill_layer_count =
-            crate::internal::boundary::paint_style_export::BackgroundFillLayerCount(layout_style);
+            layout_style_paint::style_paint_values::BackgroundFillLayerCount(layout_style);
         output.has_background = layout_style.HasBackground();
         let background_layers = layout_style.BackgroundLayers();
         output.background_any_local_attachment_image =
@@ -196,26 +172,11 @@ pub(super) fn ExportPrePaintInvalidation(
     }
 }
 
-// Source: core/paint/text_painter.cc:743-764
-// (SvgTextPaintState::TextDecorationObject) and :766-787 (the decorating
-// object's style, or its ::first-line style, supplies fill and stroke).
-// Chromium walks the live LayoutObject ancestors while painting; Paint calls
-// this through PaintProperties::SvgTextDecorationStyle instead of reading a
-// copy frozen at Layout publication.
-pub(crate) fn LiveSvgTextDecorationStyle(
-    object: &LayoutObject,
-    effective_style: &StyleComputedStyle,
-) -> Option<PaintStyle> {
-    let (style, resources) = LiveSvgTextDecorationSource(object, effective_style)?;
-    Some(crate::internal::boundary::paint_style_export::ExportStyleWithInputResources(
-        style, resources,
-    ))
-}
-
 /// The decorating ancestor's live ComputedStyle and its document-resolved
-/// style resources, borrowed from the LayoutObject tree for the paint walk
-/// (text_painter.cc:743-787, as LiveSvgTextDecorationStyle above, without
-/// projecting a PaintStyle).
+/// style resources, borrowed from the LayoutObject tree for the paint walk.
+/// Source: core/paint/text_painter.cc:743-764
+/// (SvgTextPaintState::TextDecorationObject) and :766-787 (the decorating
+/// object's style, or its ::first-line style, supplies fill and stroke).
 pub(crate) fn LiveSvgTextDecorationSource<'a>(
     object: &'a LayoutObject,
     effective_style: &StyleComputedStyle,
@@ -265,7 +226,6 @@ pub(super) fn ExportProperties(
     fragment_data: *mut FragmentData,
     effective_style: *const StyleComputedStyle,
     purpose: LayoutUpdateKind,
-    exported_styles: ExportedStyleCache,
 ) -> PaintProperties {
     let mut output = PaintProperties::default();
     if object.is_null() {
@@ -283,30 +243,20 @@ pub(super) fn ExportProperties(
     if !text_combine.is_null() {
         let text_combine = unsafe { &*text_combine };
         // TextCombinePainter paints decorations and emphasis from the parent
-        // inline's style after restoring the compressed-text transform.  The
-        // anonymous LayoutTextCombine has no source Node, so freeze that
-        // parent-owned paint state into this wrapper's typed payload here.
+        // inline's style after restoring the compressed-text transform. The
+        // anonymous LayoutTextCombine has no source Node; its fragment reads
+        // the parent's live style.
         // cpp: core/paint/text_combine_painter.cc:35-48
         let parent = text_combine.Parent();
         let parent_style = unsafe { &*parent }.StyleRef();
-        let parent_image_resource_id = unsafe { (*parent).GetNode().as_ref() }
-            .and_then(|node| node.InputStyleResources().image_resource_id);
-        output.style = if purpose == LayoutUpdateKind::Paint {
-            crate::internal::boundary::paint_style_export::ExportStyle(
-                parent_style,
-                parent_image_resource_id,
-            )
-        } else {
-            crate::internal::boundary::paint_style_export::ExportGeometryStyle(parent_style)
-        };
+        output.BindSourceStyle(parent_style);
         output.writing_mode = PublicWritingMode(parent_style.GetWritingMode());
     }
     let layout_box = DynamicTo::<LayoutBox>(object);
     // Only objects with a Node carry source paint inputs.
-    let Some(source) = (unsafe { (*object).GetNode().as_ref() }) else {
+    if unsafe { (*object).GetNode().is_null() } {
         return output;
-    };
-    let style_resources = EffectiveStyleResources(object, source, effective_style);
+    }
     output.logical_tree_order = unsafe { &*object }.LogicalTreeOrder();
     let layout_style = if effective_style.is_null() {
         unsafe { &*object }.StyleRef()
@@ -314,49 +264,30 @@ pub(super) fn ExportProperties(
         unsafe { &*effective_style }
     };
     let style_facts = crate::style_projection::ReadFragmentStyleFacts(layout_style);
-    if purpose == LayoutUpdateKind::Layout {
-        output.style =
-            crate::internal::boundary::paint_style_export::ExportGeometryStyle(layout_style);
-        ApplyResolvedOffsetTransform(object, layout_style, &mut output.style);
-    } else if layout_style.HasOffset() {
-        // The motion-path offset is resolved against the LayoutBox geometry
-        // this publication certifies; it is never deferred past it.
-        output.style =
-            ResolveFragmentPaintStyle(object, layout_style, style_resources, exported_styles);
-    } else {
-        // The slot initialization records only the projection's identity: the effective
-        // ComputedStyle and its StyleResourceData. The values resolve through
-        // ResolveFragmentPaintStyle on their first read.
-        output.style = PaintStyle::FromPending(crate::internal::layout_input::PendingPaintStyle {
-            style: layout_style as *const StyleComputedStyle as usize,
-            object: object as usize,
-            resources: RetainStyleResources(style_resources),
-            cache: exported_styles,
-        });
-    }
-    // Chromium resolves the ::selection painting style and decoration
-    // (HighlightStyleUtils::HighlightPaintingStyle, SelectionTextDecoration)
-    // and the SVG decorating-ancestor style (text_painter.cc:743-787) while
-    // painting. Paint reads them live through PaintProperties::
-    // SelectionPaintStyle, SelectionTextDecoration and SvgTextDecorationStyle;
-    // nothing is frozen into the publication here.
+    // The fragment records only its effective ComputedStyle's identity
+    // (PhysicalFragment::Style()); painters, PrePaint and hit testing read
+    // that owner in place, and the document resources paired with it
+    // (FragmentPaintData::DocumentStyleResources, ClipPath, FilterOperations,
+    // MaskLayers) when they need them. Chromium likewise resolves the
+    // ::selection painting style and the SVG decorating-ancestor style
+    // (text_painter.cc:743-787) while painting.
+    output.BindSourceStyle(layout_style);
     output.border = style_facts.border;
     output.padding = style_facts.padding;
     // Chromium's PrePaint and painters read these from the LayoutObject's
     // ComputedStyle and LayoutBox (e.g. paint_property_tree_builder.cc
     // UpdateOverflowClip/UpdateScrollAndScrollTranslation, box_painter_base.cc
-    // PaintFillLayers). PaintProperties reads them through `style` when it is
-    // this live ComputedStyle and stores copies only otherwise.
+    // PaintFillLayers). PaintProperties reads them through the source style
+    // when it is this live ComputedStyle and stores copies only otherwise.
     let live_style_facts = output
-        .style
-        .Source()
+        .SourceStyle()
         .is_some_and(|style| std::ptr::eq(style, layout_style));
     output.BindLiveStyleFacts(live_style_facts);
     if !live_style_facts {
         output.effective_zoom = layout_style.EffectiveZoom();
         if purpose == LayoutUpdateKind::Paint {
             output.background_fill_layer_count =
-                crate::internal::boundary::paint_style_export::BackgroundFillLayerCount(
+                layout_style_paint::style_paint_values::BackgroundFillLayerCount(
                     layout_style,
                 );
             output.has_background = layout_style.HasBackground();
@@ -401,23 +332,6 @@ pub(super) fn ExportProperties(
     output
 }
 
-/// A counted handle on the StyleResourceData paired with a fragment's
-/// effective ComputedStyle, so a pending projection resolves against exactly
-/// the resources the slot initialization saw.
-fn RetainStyleResources(
-    resources: &crate::internal::layout_input::StyleResourceData,
-) -> Arc<crate::internal::layout_input::StyleResourceData> {
-    let pointer = resources as *const crate::internal::layout_input::StyleResourceData;
-    // SAFETY: StyleResourceData reaches the Layout boundary only through
-    // Node::InputStyleResources / InputFirstLineStyleResources (directly or
-    // via LayoutBoundaryCache::style_sources), both views into a live
-    // Arc<StyleResourceData> owned by the node's input data.
-    unsafe {
-        Arc::increment_strong_count(pointer);
-        Arc::from_raw(pointer)
-    }
-}
-
 /// The live LayoutObject of the SVG resource element `target` of `kind`, in
 /// the LayoutObject tree containing `object`. The resource can live under a
 /// different nested SVG from its client.
@@ -449,127 +363,169 @@ fn FindSvgResourceObject(
     std::ptr::null()
 }
 
-/// Motion-path is resolved against the actual containing LayoutBox, so its
-/// final matrix cannot be reconstructed from ComputedStyle alone
-/// (SetResolvedOffsetTransform).
-fn ApplyResolvedOffsetTransform(
-    object: *const LayoutObject,
-    layout_style: &StyleComputedStyle,
-    style: &mut PaintStyle,
+/// The resource viewport of the SVG resource element `target` of `kind`
+/// (LayoutSVGResourceContainer's viewport, SVGLengthContext), or None when
+/// the connected ID target has no attached source resource (for example
+/// under a display:none ancestor).
+fn SvgResourceViewport(object: &LayoutObject, target: u64, kind: NodeKind) -> Option<Size> {
+    let resolve = crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
+        .viewport_size?;
+    let resource = FindSvgResourceObject(object, target, kind);
+    let resource = unsafe { resource.as_ref() }?;
+    let size = resolve(resource);
+    Some(Size {
+        width: f64::from(size.width()),
+        height: f64::from(size.height()),
+    })
+}
+
+/// The local SVG resource entry `id` of `scope` in the document's clip/mask
+/// resource snapshot.
+fn LocalSvgResourceEntry<'a>(
+    clip_resources: &'a crate::internal::paint_input::SvgClipResourceBinding,
+    scope: layout_style::style::reference_clip_path_operation::SvgClipResourceScope,
+    id: &str,
+) -> Option<&'a crate::internal::paint_input::SvgClipResourceEntry> {
+    (scope.document_id == clip_resources.snapshot.version.document_id)
+        .then(|| {
+            clip_resources
+                .snapshot
+                .entries
+                .iter()
+                .find(|entry| entry.scope_id == scope.tree_scope_id && entry.id == id)
+        })
+        .flatten()
+}
+
+/// ClipPathClipper's resource lookup for `object`'s `clip-path` value
+/// (core/paint/clip_path_clipper.cc, ClipPathClipper::PathBasedClipInternal
+/// and LayoutSVGResourceClipper): a local `url()` binds the document's
+/// clipPath graph and its resource viewport. A missing or wrong-kind
+/// resource supplies no clip; a present, empty graph remains a real empty
+/// clip. External IRIs are not represented by the local resource snapshot
+/// and stay explicitly unsupported.
+pub(crate) fn BindClipPathResource(
+    object: &LayoutObject,
+    mut clip: crate::internal::paint_input::ClipPathPaint,
+    clip_resources: &crate::internal::paint_input::SvgClipResourceBinding,
+) -> Option<crate::internal::paint_input::ClipPathPaint> {
+    let Some(url) = clip.reference_url.as_deref() else {
+        return Some(clip);
+    };
+    let Some(id) = url.strip_prefix('#') else {
+        clip.reference_error = Some("external clip-path IRI".into());
+        return Some(clip);
+    };
+    let scope = clip.reference_scope.unwrap_or(clip_resources.scope);
+    let entry = LocalSvgResourceEntry(clip_resources, scope, id)?;
+    let graph = entry.graph.as_ref()?;
+    clip.reference_target_id = Some(entry.target_node_id);
+    clip.reference_graph = Some(Arc::clone(graph));
+    clip.reference_error = graph.unsupported.clone();
+    clip.reference_viewport = Some(SvgResourceViewport(
+        object,
+        entry.target_node_id,
+        NodeKind::kSvgResourceClipper,
+    )?);
+    Some(clip)
+}
+
+/// SVGMaskPainter's resource lookup for `style`'s local `url()` mask layers
+/// (core/paint/svg_mask_painter.cc, LayoutSVGResourceMasker): each binds the
+/// document's mask graph, its resource viewport and, for `match-source`, the
+/// mask's mask-type. A reference without a bound resource is an invalid
+/// mask image.
+pub(crate) fn BindMaskResources(
+    object: &LayoutObject,
+    style: &StyleComputedStyle,
+    layers: &mut [crate::internal::paint_input::PaintMaskLayer],
+    clip_resources: &crate::internal::paint_input::SvgClipResourceBinding,
 ) {
-    if !layout_style.HasOffset() {
-        return;
-    }
-    let layout_box = DynamicTo::<LayoutBox>(object);
-    if layout_box.is_null() || DynamicTo::<LayoutBoxModelObject>(object).is_null() {
-        return;
-    }
-    let layout_box = unsafe { &*layout_box };
-    let reference_box = crate::internal::transform_utils::ComputeReferenceBoxForLayoutBox(layout_box);
-    let mut offset = foundation::gfx::Transform::default();
-    layout_style.ApplyTransformPhysicalRect(
-        &mut offset,
-        Some(layout_box),
-        &reference_box,
-        ApplyTransformOperations::kExcludeTransformOperations,
-        ApplyTransformOrigin::kExcludeTransformOrigin,
-        ApplyMotionPath::kIncludeMotionPath,
-        ApplyIndependentTransformProperties::kExcludeIndependentTransformProperties,
-    );
-    crate::internal::boundary::paint_style_export::SetResolvedOffsetTransform(style, offset);
-}
-
-/// The Paint projection of a fragment's effective ComputedStyle and the
-/// StyleResourceData paired with it: the identity-keyed cache lookup, the
-/// export, the SVG clip-path / mask resource viewports and the motion-path
-/// offset transform. The slot initialization resolves through this directly only for an
-/// offset style; every other fragment PaintStyle resolves through it on its
-/// first projected-value read (ResolvePendingPaintStyle).
-#[inline(never)]
-pub(crate) fn ResolveFragmentPaintStyle(
-    object: *const LayoutObject,
-    layout_style: &StyleComputedStyle,
-    style_resources: &crate::internal::layout_input::StyleResourceData,
-    cache: ExportedStyleCache,
-) -> PaintStyle {
-    let key = (
-        layout_style as *const StyleComputedStyle as usize,
-        style_resources as *const crate::internal::layout_input::StyleResourceData as usize,
-    );
-    if let Some(data) =
-        cache.and_then(|cache| crate::layout_boundary_support::LookupExportedStyle(cache, key))
-    {
-        // Only offset-free projections are memoized.
-        return PaintStyle::FromSourceData(layout_style, data);
-    }
-    let mut style = crate::internal::boundary::paint_style_export::ExportStyleWithInputResources(
-        layout_style,
-        style_resources,
-    );
-    let viewport_size = crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
-        .viewport_size;
-    if let Some(target) = style
-        .clip_path
-        .as_ref()
-        .and_then(|clip| clip.reference_target_id)
-    {
-        let resource = FindSvgResourceObject(object, target, NodeKind::kSvgResourceClipper);
-        if let (false, Some(resolve)) = (resource.is_null(), viewport_size) {
-            let size = resolve(unsafe { &*resource });
-            style.clip_path.as_mut().unwrap().reference_viewport = Some(Size {
-                width: f64::from(size.width()),
-                height: f64::from(size.height()),
-            });
-        } else {
-            // Connected ID targets without an attached source resource are
-            // unavailable (for example a display:none ancestor).
-            style.clip_path = None;
-        }
-    }
-    if style
-        .svg_mask_bindings
-        .iter()
-        .any(|reference| reference.target_id.is_some())
-    {
-        for reference in &mut style.svg_mask_bindings {
-            let Some(target) = reference.target_id else {
-                continue;
-            };
-            let resource = FindSvgResourceObject(object, target, NodeKind::kSvgResourceMasker);
-            if let (false, Some(resolve)) = (resource.is_null(), viewport_size) {
-                let size = resolve(unsafe { &*resource });
-                reference.viewport = Some(Size {
-                    width: f64::from(size.width()),
-                    height: f64::from(size.height()),
-                });
-            } else {
-                reference.graph = None;
+    let mut bindings = layout_style_paint::style_paint_values::MaskReferences(style);
+    for reference in &mut bindings {
+        let Some(entry) = LocalSvgResourceEntry(clip_resources, reference.scope, &reference.id)
+        else {
+            continue;
+        };
+        let Some(graph) = entry.mask_graph.as_ref() else {
+            continue;
+        };
+        reference.target_id = Some(entry.target_node_id);
+        match SvgResourceViewport(object, entry.target_node_id, NodeKind::kSvgResourceMasker) {
+            Some(viewport) => {
+                reference.graph = Some(Arc::clone(graph));
+                reference.viewport = Some(viewport);
             }
+            None => reference.graph = None,
         }
     }
-    if layout_style.HasOffset() {
-        // Layout-dependent: resolved per object, never shared.
-        ApplyResolvedOffsetTransform(object, layout_style, &mut style);
-    } else if let Some(cache) = cache {
-        // Every other style payload is immutable and shared by all physical
-        // and inline fragments referencing the same source/resources pair.
-        crate::layout_boundary_support::StoreExportedStyle(cache, key, style.SharedData());
+    for layer in layers {
+        let Some(reference) = layer.svg_reference.as_mut() else {
+            continue;
+        };
+        let Some(binding) = bindings
+            .iter()
+            .find(|binding| binding.id == reference.id && binding.scope == reference.scope)
+        else {
+            layer.image_state = crate::internal::paint_input::PaintMaskImageState::kInvalid;
+            continue;
+        };
+        *reference = binding.clone();
+        if let Some(graph) = reference.graph.as_ref() {
+            layer.source_error = graph.unsupported.clone();
+            if layer.match_source {
+                layer.mode = graph.mode;
+            }
+        } else {
+            layer.image_state = crate::internal::paint_input::PaintMaskImageState::kInvalid;
+        }
     }
-    style
 }
 
-/// Resolve a fragment PaintStyle recorded by the slot initialization, on its first read.
-pub(crate) fn ResolvePendingPaintStyle(
-    pending: &crate::internal::layout_input::PendingPaintStyle,
-) -> Arc<crate::internal::paint_input::PaintStyleData> {
-    let layout_style = unsafe { &*(pending.style as *const StyleComputedStyle) };
-    ResolveFragmentPaintStyle(
-        pending.object as *const LayoutObject,
-        layout_style,
-        &pending.resources,
-        pending.cache,
-    )
-    .SharedData()
+/// SVGFilterBuilder's resource lookup for each local `url()` reference in
+/// `filters` (core/paint/filter_effect_builder.cc,
+/// LayoutSVGResourceFilter): binds the document's filter graph, whose
+/// FillPaint / StrokePaint inputs are the referencing style's fill and
+/// stroke.
+pub(crate) fn BindFilterResources(
+    style: &StyleComputedStyle,
+    filters: &mut [crate::internal::paint_input::PaintFilterOperation],
+    graphs: &Arc<Vec<crate::internal::paint_input::SvgFilterGraph>>,
+) {
+    let mut references = 0usize;
+    let mut bound = 0usize;
+    for filter in filters {
+        if filter.r#type != crate::internal::paint_input::PaintFilterType::kReference {
+            continue;
+        }
+        references += 1;
+        let Some(id) = filter
+            .reference_url
+            .as_deref()
+            .and_then(|url| url.strip_prefix('#'))
+        else {
+            continue;
+        };
+        if let Some(graph) = graphs.iter().find(|graph| graph.id == id) {
+            let mut graph = graph.clone();
+            graph.fill_paint = layout_style_paint::style_paint_values::SvgFill(style);
+            graph.stroke_paint = layout_style_paint::style_paint_values::SvgStroke(style);
+            filter.reference_error = graph.unsupported.clone();
+            filter.reference_graph = Some(Arc::new(graph));
+            bound += 1;
+        }
+    }
+    if browser_tracing::enabled() && references != 0 {
+        browser_tracing::instant(
+            "layout_fragment",
+            "BindFilterResources",
+            &[
+                ("references", references as f64),
+                ("graphs", graphs.len() as f64),
+                ("bound", bound as f64),
+            ],
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1018,7 +974,7 @@ pub(crate) fn LiveFormControl(
                 .or(element_data.range_value_ratio);
         }
         if !layout_style.AccentColor().IsAutoColor() {
-            control.accent_color = crate::internal::boundary::paint_style_export::StyleColor(
+            control.accent_color = layout_style_paint::style_paint_values::StyleColor(
                 layout_style,
                 layout_style.AccentColor().ToStyleColor(),
             );
@@ -1267,24 +1223,7 @@ pub(crate) fn LiveTextGlyphInk(
     Some(ExportInkRect(converter.ToPhysicalRect(logical)))
 }
 
-/// Box-fragment geometry facts Chromium's box painter and hit testing read
-/// from the PhysicalBoxFragment / LayoutBox: whether it is an inline box,
-/// the hit-test overflow clip rect (only when `clips` — the box clips
-/// overflow), the pixel-snapped scrolled content offset, and the
-/// LayoutBox's self visual overflow (box_painter.cc:124-129).
-pub(crate) fn LiveBoxGeometryFacts(
-    fragment: &PhysicalBoxFragment,
-    clips: bool,
-) -> (bool, Option<FragmentPaintRect>, Offset, Option<FragmentPaintRect>) {
-    (
-        fragment.IsInlineBox(),
-        LiveBoxHitTestOverflowClip(fragment, clips),
-        LiveBoxScrolledContentOffset(fragment),
-        LiveBoxSelfVisualOverflow(fragment),
-    )
-}
-
-/// `LiveBoxGeometryFacts().1` alone: the hit-test overflow clip rect when
+/// The hit-test overflow clip rect when
 /// the box clips overflow (box_fragment_painter.cc NodeAtPoint).
 pub(crate) fn LiveBoxHitTestOverflowClip(
     fragment: &PhysicalBoxFragment,
@@ -1297,7 +1236,7 @@ pub(crate) fn LiveBoxHitTestOverflowClip(
     })
 }
 
-/// `LiveBoxGeometryFacts().2` alone: PixelSnappedScrolledContentOffset.
+/// PhysicalBoxFragment::PixelSnappedScrolledContentOffset().
 pub(crate) fn LiveBoxScrolledContentOffset(fragment: &PhysicalBoxFragment) -> Offset {
     if fragment.GetLayoutObject().is_null() {
         return Offset::default();
@@ -1309,7 +1248,7 @@ pub(crate) fn LiveBoxScrolledContentOffset(fragment: &PhysicalBoxFragment) -> Of
     }
 }
 
-/// `LiveBoxGeometryFacts().3` alone: LayoutBox::SelfVisualOverflowRect()
+/// LayoutBox::SelfVisualOverflowRect()
 /// (box_painter.cc:124-129).
 pub(crate) fn LiveBoxSelfVisualOverflow(fragment: &PhysicalBoxFragment) -> Option<FragmentPaintRect> {
     unsafe { DynamicTo::<LayoutBox>(fragment.GetLayoutObject()).as_ref() }

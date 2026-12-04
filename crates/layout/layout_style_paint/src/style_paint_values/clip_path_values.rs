@@ -416,7 +416,7 @@ fn ReferenceBox(geometry_box: GeometryBox) -> ClipPathReferenceBox {
     }
 }
 
-pub(super) fn ExportClipPath(style: &ComputedStyle) -> Option<ClipPathPaint> {
+pub(super) fn ComputeClipPath(style: &ComputedStyle) -> Option<ClipPathPaint> {
     let raw = unsafe { style.ClipPath()?.as_ref()? };
     if raw.GetType() == OperationType::kReference {
         let reference = unsafe {

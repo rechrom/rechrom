@@ -4580,7 +4580,7 @@ impl Page {
             output: &mut BTreeMap<u64, Vec<image_resource::ContainerKey>>,
         ) {
             if let (Some(id), Some(replaced)) = (
-                node.paint.style.image_resource_id,
+                node.DocumentStyleResources().image_resource_id,
                 node.ViewReplacedContent().as_ref(),
             ) {
                 if let Some(image) = images
@@ -4593,10 +4593,16 @@ impl Page {
                     let height = (replaced.size.height / zoom).round().max(1.0) as u32;
                     let mut key =
                         image_resource::ContainerKey::new(width, height, zoom, device_pixel_ratio);
-                    key.preferred_color_scheme = if node.paint.style.color_scheme_flags_is_normal {
+                    // StyleEngine::ResolveColorSchemeForEmbedding reads the
+                    // embedding element's computed color-scheme.
+                    let style = node.Style();
+                    key.preferred_color_scheme = if style.ColorSchemeFlagsIsNormal() {
                         preferred_color_scheme
                     } else {
-                        u8::from(node.paint.style.used_dark_color_scheme)
+                        u8::from(matches!(
+                            style.UsedColorScheme(),
+                            layout_style::style::color_scheme::mojom::blink::ColorScheme::kDark
+                        ))
                     };
                     key.preferred_color_scheme_is_explicit = true;
                     if let Some(current) = &image.document_container_key {

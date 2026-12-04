@@ -49,128 +49,6 @@ pub(crate) fn ComputeTableColumnsRect(fragment: &PhysicalBoxFragment) -> Physica
     WritingModeConverter::new(writing_direction, fragment.Size()).ToPhysicalRect(columns_rect)
 }
 
-#[inline(never)]
-pub(crate) fn ExportTablePaintData(
-    box_fragment: &PhysicalBoxFragment,
-) -> Option<Arc<TablePaintData>> {
-    if !box_fragment.IsTable() {
-        return None;
-    }
-    let mut data = TablePaintData::default();
-    let converter = WritingModeConverter::new(
-        box_fragment.Style().GetWritingDirection(),
-        box_fragment.Size(),
-    );
-    let grid = converter.ToPhysicalRect(box_fragment.TableGridRect());
-    data.grid_offset = Offset {
-        x: Number(grid.offset.left),
-        y: Number(grid.offset.top),
-    };
-    data.grid_size = Size {
-        width: Number(grid.size.width),
-        height: Number(grid.size.height),
-    };
-    let columns = ComputeTableColumnsRect(box_fragment);
-    data.columns_offset = Offset {
-        x: Number(columns.offset.left),
-        y: Number(columns.offset.top),
-    };
-    data.columns_size = Size {
-        width: Number(columns.size.width),
-        height: Number(columns.size.height),
-    };
-    let geometries = box_fragment.TableColumnGeometries();
-    if !geometries.is_null() {
-        let geometries = unsafe { &*geometries };
-        data.columns.reserve(geometries.len());
-        for geometry in geometries.iter() {
-            let column_box = geometry.node.GetLayoutBox();
-            if column_box.is_null() {
-                continue;
-            }
-            // The column's DOM node (LayoutObject::GetNode); anonymous
-            // columns have none and are skipped.
-            let node = unsafe { &*column_box }.GetNode();
-            if node.is_null() {
-                continue;
-            }
-            let node = unsafe { &*node };
-            data.columns.push(TablePaintColumn {
-                start_column: geometry.start_column as usize,
-                span: geometry.span as usize,
-                inline_offset: Number(geometry.inline_offset),
-                inline_size: Number(geometry.inline_size),
-                node_id: node.InputId(),
-                style: crate::internal::boundary::paint_style_export::ExportStyleWithInputResources(
-                    unsafe { &*column_box }.StyleRef(),
-                    node.InputStyleResources(),
-                ),
-            });
-        }
-    }
-    Some(Arc::new(data))
-}
-
-pub(crate) fn ExportMathMLPaintData(
-    box_fragment: &PhysicalBoxFragment,
-    paint: &PaintProperties,
-) -> Option<Arc<MathMLPaintData>> {
-    if !box_fragment.HasExtraMathMLPainting() {
-        return None;
-    }
-
-    let mut data = MathMLPaintData::default();
-    // The MathML queries stay callable after the pass (ResidentMathMLSupport).
-    let support = LayoutPassScope::ResidentMathMLSupport();
-    let math = Some(&support);
-    if box_fragment.IsMathMLFraction() {
-        let Some((axis_height, fraction_rule_thickness)) =
-            math.and_then(|support| Some((support.axis_height?, support.fraction_rule_thickness?)))
-        else {
-            std::panic::panic_any(UnsupportedLayout::new(
-                "MathML fraction paint module is not installed",
-            ));
-        };
-        data.kind = MathMLPaintKind::kFraction;
-        data.axis_height = Number(axis_height(box_fragment.Style()));
-        data.rule_thickness = Number(fraction_rule_thickness(box_fragment.Style()));
-        return Some(Arc::new(data));
-    }
-
-    let source = box_fragment.GetMathMLPaintInfo();
-    data.kind = if source.IsRadicalOperator() {
-        MathMLPaintKind::kRadical
-    } else {
-        MathMLPaintKind::kOperator
-    };
-    data.operator_inline_size = Number(source.operator_inline_size);
-    data.operator_ascent = Number(source.operator_ascent);
-    data.operator_descent = Number(source.operator_descent);
-    data.radical_margin_inline_start = Number(source.radical_base_margins.inline_start);
-    data.radical_margin_inline_end = Number(source.radical_base_margins.inline_end);
-    data.radical_operator_inline_offset = source.radical_operator_inline_offset.map_or(0.0, Number);
-    if data.kind == MathMLPaintKind::kRadical {
-        let Some(radical_metrics) = math.and_then(|support| support.radical_metrics) else {
-            std::panic::panic_any(UnsupportedLayout::new(
-                "MathML radical paint module is not installed",
-            ));
-        };
-        let has_index = paint.SourceKind() == NodeKind::kMathRoot;
-        let mut vertical_gap = LayoutUnit::default();
-        let mut rule_thickness = LayoutUnit::default();
-        radical_metrics(
-            box_fragment.Style(),
-            has_index,
-            &mut vertical_gap,
-            &mut rule_thickness,
-        );
-        data.vertical_gap = Number(vertical_gap);
-        data.rule_thickness = Number(rule_thickness);
-    }
-    MathMLOperatorGlyphRuns(source, box_fragment.Style(), &mut data.operator_glyph_runs);
-    Some(Arc::new(data))
-}
-
 /// The operator text MathMLPainter::PaintStretchyOrLargeOperator draws
 /// (core/paint/mathml_painter.cc:34-49: `GraphicsContext::DrawText(
 /// *style.GetFont(), {operator_character, operator_shape_result_view})`), as
@@ -197,42 +75,6 @@ pub(crate) fn MathMLOperatorGlyphRuns(
         crate::style_projection::FragmentStyleWritingMode(style),
         runs,
     );
-}
-
-/// The box fragment's first baseline (PhysicalBoxFragment::FirstBaseline),
-/// which MathMLPainter aligns operators and scripts to.
-pub(crate) fn LiveFirstBaseline(box_fragment: &PhysicalBoxFragment) -> Option<f64> {
-    box_fragment.FirstBaseline().map(Number)
-}
-
-pub(crate) fn ExportFrameSetPaintData(
-    box_fragment: &PhysicalBoxFragment,
-    paint: &PaintProperties,
-) -> Option<Arc<FrameSetPaintData>> {
-    if paint.SourceKind() != NodeKind::kFrameSet {
-        return None;
-    }
-    let source = box_fragment.GetFrameSetLayoutData();
-    if source.is_null() {
-        return None;
-    }
-    let source = unsafe { &*source };
-    let mut data = FrameSetPaintData::default();
-    data.column_sizes.reserve(source.col_sizes.len());
-    for size in &source.col_sizes {
-        data.column_sizes.push(Number(*size));
-    }
-    data.row_sizes.reserve(source.row_sizes.len());
-    for size in &source.row_sizes {
-        data.row_sizes.push(Number(*size));
-    }
-    data.column_allows_border
-        .extend(source.col_allow_border.iter().copied());
-    data.row_allows_border
-        .extend(source.row_allow_border.iter().copied());
-    data.border_thickness = source.border_thickness as f64;
-    data.has_border_color = source.has_border_color;
-    Some(Arc::new(data))
 }
 
 pub(crate) fn ExportFieldsetPaintData(
@@ -383,10 +225,10 @@ pub(crate) fn ComputeColumnRulePaintData(
             continue;
         }
         let width = f64::from(width_iterator.Next());
-        let line_style = crate::internal::boundary::paint_style_export::BorderStyle(
+        let line_style = layout_style_paint::style_paint_values::BorderStyle(
             StyleComputedStyle::CollapsedBorderStyle(style_iterator.Next()),
         );
-        let color = crate::internal::boundary::paint_style_export::ColorValue(
+        let color = layout_style_paint::style_paint_values::ColorValue(
             style.VisitedDependentGapColor(&color_iterator.Next(), true),
         );
         if width <= 0.0 || line_style == BorderLineStyle::kNone || color.alpha <= 0.0 {
@@ -729,10 +571,10 @@ fn ExportGapRuleDirection(
             }
             color_iterator.as_mut().unwrap().Next()
         };
-        let line_style = crate::internal::boundary::paint_style_export::BorderStyle(
+        let line_style = layout_style_paint::style_paint_values::BorderStyle(
             StyleComputedStyle::CollapsedBorderStyle(style_value),
         );
-        let color = crate::internal::boundary::paint_style_export::ColorValue(
+        let color = layout_style_paint::style_paint_values::ColorValue(
             style.VisitedDependentGapColor(&color_value, is_column_gap),
         );
         if width_value <= 0

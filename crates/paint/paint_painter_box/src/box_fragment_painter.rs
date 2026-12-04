@@ -34,8 +34,8 @@ use crate::paint_auto_dark_mode::{
     ApplyMaskLayerImageAutoDarkModeForStyle, ElementRole,
     GetImageAutoDarkModeForStyle,
 };
-use layout_style_paint::paint_style_export::SvgPaintOrder;
-use layout_style_paint::paint_style_export as style_values;
+use layout_style_paint::style_paint_values::SvgPaintOrder;
+use layout_style_paint::style_paint_values as style_values;
 use layout_style_paint::visited_dependent_color::ColorLonghand;
 use crate::paint_context::PaintContext;
 use crate::paint_engine::{
@@ -7027,17 +7027,9 @@ fn CanvasBackgroundDisplayItemId(
 /// The LayoutView canvas background, read live from the resident root and
 /// body fragments (PaintFragmentCursor::CanvasBackground; ViewPainter,
 /// view_painter.cc:76-449). Its style is the selected element's live
-/// ComputedStyle. Hand-built fixtures without a source cursor keep the
-/// stored selection, viewed through its live style.
+/// ComputedStyle. A hand-built fixture without a source cursor has none.
 fn CanvasBackground<'n>(node: PaintObject<'n, '_>) -> Option<CanvasBackgroundPaintView<'n>> {
-    match node.SourceCursor() {
-        Some(cursor) => cursor.CanvasBackground(),
-        None => {
-            let canvas = node.Fragment()?.paint.canvas_background.as_ref()?;
-            let style = canvas.style.Source()?;
-            Some(canvas.AsRef().MapStyle(|_| style))
-        }
-    }
+    node.SourceCursor()?.CanvasBackground()
 }
 
 #[allow(dead_code)]
@@ -8400,9 +8392,9 @@ mod background_attachment_tests {
     use std::sync::Arc;
 
     use layout::result::FragmentKind;
-    use layout::result::{CanvasBackgroundPaintData, FragmentPaintData, GapRule, GapRulePaintData, GapRuleSide, MathMLPaintData, MathMLPaintKind, PageBackgroundPaintData, PageContainerBackgroundPaintData, ReplacedContentPaintData, ScrollContainerPaintData, TextCombineEmphasisPaintData, TextCombinePaintData};
+    use layout::result::{FragmentPaintData, GapRule, GapRulePaintData, GapRuleSide, PageBackgroundPaintData, PageContainerBackgroundPaintData, ReplacedContentPaintData, ScrollContainerPaintData, TextCombineEmphasisPaintData, TextCombinePaintData};
     use paint_input_types::{FragmentPaintRect, PaintGlyph, PaintResources};
-    use layout::values::{Display, NodeKind, PaintStyle, ViewportGeometry};
+    use layout::values::{Display, NodeKind, ViewportGeometry};
     use paint_input_types::layout_input::{
         BorderLineStyle, Edges, Offset, PaintImage, PaintShadow, Size,
     };
@@ -8482,7 +8474,6 @@ mod background_attachment_tests {
         fragment.paint.should_print_backgrounds = true;
         assert!(!ShouldForceWhiteBackgroundForPrintEconomy(&fragment));
         fragment.paint.should_print_backgrounds = false;
-        fragment.paint.style.print_color_adjust_economy = false;
         assert!(!ShouldForceWhiteBackgroundForPrintEconomy(&fragment));
     }
 
@@ -8575,12 +8566,6 @@ mod background_attachment_tests {
         fragment.paint.establishes_paint_state = true;
         fragment.paint.has_source = true;
         fragment.paint.has_background = true;
-        fragment.paint.style.background_color = Color {
-            red: 0.25,
-            green: 0.5,
-            blue: 0.75,
-            alpha: 1.0,
-        };
         fragment.paint.display_item_client_id = 23;
         fragment.paint.display_item_client_is_cacheable = true;
         fragment.paint.display_item_client_invalidation_reason =
@@ -8615,92 +8600,6 @@ mod background_attachment_tests {
             background.paint_invalidation_reason,
             Some(foundation::PaintInvalidationReason::kUncacheable)
         );
-    }
-
-    #[test]
-    #[ignore = "TODO(LC2): the operator check reads the live MathMLPaintInfo; this hand-built fixture has no source and needs the DOM builder"]
-    fn mathml_operator_suppresses_only_its_inline_fragment_children() {
-        let mut parent_fragment = FragmentPaintData::default();
-        parent_fragment.paint.mathml = Some(Arc::new(MathMLPaintData {
-            kind: MathMLPaintKind::kOperator,
-            ..MathMLPaintData::default()
-        }));
-        let mut parent = PaintTreeNode::default();
-        parent.SetOwnedFragmentForTesting(&parent_fragment);
-
-        let mut line_fragment = FragmentPaintData::default();
-        line_fragment.kind = layout::result::FragmentKind::kLine;
-        let mut line = PaintTreeNode::default();
-        line.SetOwnedFragmentForTesting(&line_fragment);
-        assert!(!BoxFragmentPainter::ShouldPaintChildFragment(
-            crate::paint_object::PaintObject::Fixture(&parent), crate::paint_object::PaintObject::Fixture(&line)
-        ));
-
-        let box_fragment = FragmentPaintData::default();
-        let mut box_child = PaintTreeNode::default();
-        box_child.SetOwnedFragmentForTesting(&box_fragment);
-        assert!(BoxFragmentPainter::ShouldPaintChildFragment(
-            crate::paint_object::PaintObject::Fixture(&parent), crate::paint_object::PaintObject::Fixture(&box_child)
-        ));
-
-        Arc::make_mut(parent_fragment.paint.mathml.as_mut().unwrap()).kind =
-            MathMLPaintKind::kRadical;
-        parent.SetOwnedFragmentForTesting(&parent_fragment);
-        assert!(BoxFragmentPainter::ShouldPaintChildFragment(crate::paint_object::PaintObject::Fixture(&parent), crate::paint_object::PaintObject::Fixture(&line)));
-    }
-
-    #[test]
-    #[ignore = "TODO(LC2): hand-built fixture has no live ComputedStyle"]
-    fn page_border_box_paints_the_exported_document_background() {
-        use crate::paint_context::PaintContext;
-        use crate::{DisplayItemType, PaintRecording};
-
-        let anonymous_page_color = Color {
-            red: 1.0,
-            green: 0.0,
-            blue: 0.0,
-            alpha: 1.0,
-        };
-        let document_color = Color {
-            red: 0.0,
-            green: 0.25,
-            blue: 0.75,
-            alpha: 1.0,
-        };
-        let mut fragment = FragmentPaintData::default();
-        fragment.node_id = 29;
-        fragment.size = Size {
-            width: 40.0,
-            height: 30.0,
-        };
-        fragment.paint.is_page_border_box = true;
-        fragment.paint.style.background_color = anonymous_page_color;
-        let mut document_style = PaintStyle::default();
-        document_style.background_color = document_color;
-        fragment.paint.page_document_background_style = Some(document_style);
-
-        let mut node = PaintTreeNode::default();
-        node.SetOwnedFragmentForTesting(&fragment);
-        let mut recording = PaintRecording::default();
-        {
-            let context = RefCell::new(PaintContext::new(&mut recording));
-            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
-            let paint_info = PaintInfo::new(&context, PaintPhase::kSelfBlockBackgroundOnly);
-            BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context)
-                .PaintBackground(&paint_info, BackgroundBleedAvoidance::kBackgroundBleedNone);
-            context.borrow_mut().Finish();
-        }
-
-        let background = recording
-            .items
-            .iter()
-            .find(|item| item.r#type == DisplayItemType::kDrawRect)
-            .expect("page document background");
-        assert_eq!(background.color, document_color);
-        assert_ne!(background.color, anonymous_page_color);
-
-        fragment.paint.page_document_background_style = None;
-        assert!(BackgroundStyleForPainting(crate::paint_object::PaintObject::Fixture(&PaintTreeNode::default()), &fragment).is_none());
     }
 
     #[test]
@@ -8802,7 +8701,6 @@ mod background_attachment_tests {
         fragment.paint.has_source = true;
         fragment.paint.establishes_paint_state = true;
         fragment.paint.is_page_container = true;
-        fragment.paint.style.background_color = page_color;
         fragment.resources = Some(Arc::new(PaintResources {
             paints_opaque_base_background: false,
             ..PaintResources::default()
@@ -9088,7 +8986,6 @@ mod background_attachment_tests {
             BorderLineStyle::kDouble,
             BorderLineStyle::kGroove,
         ];
-        fragment.paint.style.border_colors = [opaque; 4];
         let mut node = PaintTreeNode::default();
         node.SetOwnedFragmentForTesting(&fragment);
         node.pixel_snap_scale = 1.0;
@@ -9147,7 +9044,6 @@ mod background_attachment_tests {
             left: 5.0,
         };
         fragment.paint.border_styles = [BorderLineStyle::kSolid; 4];
-        fragment.paint.style.border_colors = [opaque; 4];
         let mut node = PaintTreeNode::default();
         node.SetOwnedFragmentForTesting(&fragment);
         let layer = BackgroundImageLayer {
@@ -9252,18 +9148,6 @@ mod background_attachment_tests {
             width: 40.0,
             height: 40.0,
         };
-        fragment.paint.style.force_dark = true;
-        fragment.paint.style.box_shadows = vec![PaintShadow {
-            color: Color {
-                red: 1.0,
-                green: 1.0,
-                blue: 1.0,
-                alpha: 0.5,
-            },
-            offset: Offset { x: 1.0, y: 1.0 },
-            blur_radius: 2.0,
-            ..Default::default()
-        }];
         let mut node = PaintTreeNode::default();
         node.SetOwnedFragmentForTesting(&fragment);
         let mut recording = PaintRecording::default();
@@ -9659,7 +9543,6 @@ mod background_attachment_tests {
     #[ignore = "TODO(LC2): hand-built fixture has no live ComputedStyle"]
     fn hidden_for_paint_and_css_visibility_are_distinct_for_table_parts() {
         let mut fragment = FragmentPaintData::default();
-        fragment.paint.style.SetVisibleForTesting(false);
         fragment.paint.display = Display::kBlock;
         assert!(!IsVisibleToPaint(&fragment));
 
@@ -9672,7 +9555,6 @@ mod background_attachment_tests {
 
         fragment.paint.hidden = true;
         assert!(!IsVisibleToPaint(&fragment));
-        fragment.paint.style.SetVisibleForTesting(true);
         assert!(!IsVisibleToPaint(&fragment));
     }
 
@@ -9923,8 +9805,6 @@ mod background_attachment_tests {
         root_fragment.paint.has_source = true;
         root_fragment.paint.is_inline_formatting_context = true;
         root_fragment.paint.in_forced_colors_mode = true;
-        root_fragment.paint.style.forced_color_adjust_auto = true;
-        root_fragment.paint.style.forced_background_color = color;
         let (text, text_x) = {
             let mut fragment = FragmentPaintData::default();
             fragment.kind = layout::result::FragmentKind::kText;
@@ -9983,7 +9863,6 @@ mod background_attachment_tests {
         fragment.paint.has_source = true;
         fragment.paint.establishes_paint_state = true;
         fragment.paint.is_layout_view = true;
-        fragment.paint.style.SetVisibleForTesting(true);
         fragment.paint.box_self_visual_overflow = Some(FragmentPaintRect {
             size: fragment.ViewSize(),
             ..FragmentPaintRect::default()
@@ -10079,7 +9958,6 @@ mod background_attachment_tests {
         fragment.paint.has_source = true;
         fragment.paint.establishes_paint_state = true;
         fragment.paint.is_layout_view = true;
-        fragment.paint.style.SetVisibleForTesting(true);
         fragment.paint.box_self_visual_overflow = Some(FragmentPaintRect {
             size: fragment.ViewSize(),
             ..FragmentPaintRect::default()
@@ -10364,8 +10242,6 @@ mod background_attachment_tests {
             is_image: true,
             ..Default::default()
         });
-        fragment.paint.style.image_resource_id = Some(7);
-        fragment.paint.style.force_dark = true;
         fragment.resources = Some(Arc::new(PaintResources {
             images: vec![PaintImage {
                 id: 7,
@@ -10405,9 +10281,7 @@ mod background_attachment_tests {
 
         let mut fragment = FragmentPaintData::default();
         fragment.paint.has_source = true;
-        fragment.paint.style.SetVisibleForTesting(true);
         fragment.paint.replaced_is_image = true;
-        fragment.paint.style.image_resource_id = Some(7);
         let mut node = PaintTreeNode::default();
         node.SetOwnedFragmentForTesting(&fragment);
         let mut recording = PaintRecording::default();
@@ -10441,13 +10315,11 @@ mod background_attachment_tests {
             height: 40.0,
         };
         fragment.paint.replaced_is_image = true;
-        fragment.paint.style.force_dark = true;
         fragment.paint.replaced_content = Some(ReplacedContentPaintData {
             size: fragment.ViewContentSize(),
             is_image: true,
             ..Default::default()
         });
-        fragment.paint.style.image_resource_id = Some(7);
         fragment.resources = Some(Arc::new(PaintResources {
             fonts: Default::default(),
             images: vec![PaintImage {
@@ -10545,7 +10417,6 @@ mod background_attachment_tests {
                 is_image: true,
                 ..Default::default()
             });
-            fragment.paint.style.image_resource_id = Some(7);
             fragment.resources = Some(Arc::new(PaintResources {
                 fonts: Default::default(),
                 images: vec![PaintImage {
@@ -10610,7 +10481,6 @@ mod background_attachment_tests {
             },
         });
         fragment.pre_paint_invalidation.can_be_selection_leaf = true;
-        fragment.paint.selection_style.background_color = selection_color;
         let mut node = PaintTreeNode::default();
         node.paint_offset = Offset { x: 5.0, y: 7.0 };
         node.SetOwnedFragmentForTesting(&fragment);
@@ -10659,7 +10529,6 @@ mod background_attachment_tests {
                 is_image: true,
                 ..Default::default()
             });
-            fragment.paint.style.image_resource_id = Some(7);
             fragment.resources = Some(Arc::new(PaintResources {
                 fonts: Default::default(),
                 images: vec![PaintImage {
@@ -10740,7 +10609,6 @@ mod background_attachment_tests {
                 is_image: true,
                 ..Default::default()
             });
-            fragment.paint.style.image_resource_id = Some(7);
             fragment.resources = Some(Arc::new(PaintResources {
                 fonts: Default::default(),
                 images: vec![PaintImage {
@@ -11057,16 +10925,6 @@ mod background_attachment_tests {
             size: fragment.ViewSize(),
             ..FragmentPaintRect::default()
         });
-        fragment.paint.style.outline_width = 2.0;
-        fragment.paint.style.outline_offset = 0.0;
-        fragment.paint.style.outline_style = BorderLineStyle::kSolid;
-        fragment.paint.style.outline_color = Color {
-            red: 1.0,
-            green: 1.0,
-            blue: 1.0,
-            alpha: 1.0,
-        };
-        fragment.paint.style.force_dark = true;
         fragment.paint.self_outline = Some(SelfOutlinePaintData {
             rects: vec![FragmentPaintRect {
                 offset: Offset { x: 10.0, y: 20.0 },
@@ -11132,15 +10990,6 @@ mod background_attachment_tests {
             },
             ..FieldsetPaintData::default()
         }));
-        fragment.paint.style.mask_box_image = Some(NinePieceImagePaint {
-            outsets: Edges {
-                top: 2.0,
-                right: 3.0,
-                bottom: 4.0,
-                left: 5.0,
-            },
-            ..NinePieceImagePaint::default()
-        });
 
         let mut node = PaintTreeNode::default();
         node.SetOwnedFragmentForTesting(&fragment);
@@ -11350,8 +11199,6 @@ mod background_attachment_tests {
             blue: 0.75,
             alpha: 1.0,
         };
-        let mut canvas_style = PaintStyle::default();
-        canvas_style.background_color = canvas_color;
         let mut fragment = FragmentPaintData::default();
         fragment.size = Size {
             width: 100.0,
@@ -11361,35 +11208,6 @@ mod background_attachment_tests {
             paints_opaque_base_background: true,
             ..PaintResources::default()
         }));
-        fragment.paint.canvas_background = Some(CanvasBackgroundPaintData {
-            style: canvas_style,
-            effective_zoom: 1.0,
-            document_element_node_id: 0,
-            previous_document_element_geometry: None,
-            document_element_paint_offset: Offset { x: 25.0, y: 30.0 },
-            document_element_size: Size {
-                width: 300.0,
-                height: 200.0,
-            },
-            document_element_border: Edges {
-                top: 2.0,
-                right: 3.0,
-                bottom: 4.0,
-                left: 5.0,
-            },
-            document_element_padding: Edges {
-                top: 6.0,
-                right: 7.0,
-                bottom: 8.0,
-                left: 9.0,
-            },
-            document_element_content_box: FragmentPaintRect::default(),
-            document_element_scrollable_overflow: None,
-            document_element_has_transform: false,
-            background_fill_layer_count: 0,
-            background_any_local_attachment_image: false,
-            background_any_layer_uses_content_box: false,
-        });
         let mut node = PaintTreeNode::default();
         node.paint_offset = Offset { x: 100.0, y: 200.0 };
         node.SetOwnedFragmentForTesting(&fragment);
@@ -11454,13 +11272,6 @@ mod background_attachment_tests {
     fn canvas_background_uses_document_element_pre_transform_state() {
         use crate::paint_property_tree::{PaintPropertyNodeLifecycle, TransformPaintPropertyNode};
 
-        let mut canvas_style = PaintStyle::default();
-        canvas_style.background_color = Color {
-            red: 0.2,
-            green: 0.4,
-            blue: 0.6,
-            alpha: 0.5,
-        };
         let mut root_fragment = FragmentPaintData::default();
         root_fragment.node_id = 1;
         root_fragment.size = Size {
@@ -11471,7 +11282,6 @@ mod background_attachment_tests {
         root_fragment.paint.establishes_paint_state = true;
         root_fragment.paint.is_layout_view = true;
         root_fragment.paint.background_transfers_to_view = true;
-        root_fragment.paint.style.SetVisibleForTesting(true);
         root_fragment.paint.box_self_visual_overflow = Some(FragmentPaintRect {
             size: root_fragment.size,
             ..FragmentPaintRect::default()
@@ -11480,22 +11290,6 @@ mod background_attachment_tests {
             paints_opaque_base_background: true,
             ..PaintResources::default()
         }));
-        root_fragment.paint.canvas_background = Some(CanvasBackgroundPaintData {
-            style: canvas_style,
-            effective_zoom: 1.0,
-            document_element_node_id: 2,
-            previous_document_element_geometry: None,
-            document_element_paint_offset: Offset::default(),
-            document_element_size: root_fragment.size,
-            document_element_border: Edges::default(),
-            document_element_padding: Edges::default(),
-            document_element_content_box: FragmentPaintRect::default(),
-            document_element_scrollable_overflow: None,
-            document_element_has_transform: true,
-            background_fill_layer_count: 0,
-            background_any_local_attachment_image: false,
-            background_any_layer_uses_content_box: false,
-        });
 
         let mut root = PaintTreeNode::default();
         root.SetOwnedFragmentForTesting(&root_fragment);

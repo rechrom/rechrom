@@ -230,7 +230,7 @@ fn svg_mask_is_owned_by_the_svg_paint_scope_without_a_css_layer() {
         assert!(native(&page, "masked").IsSVGChild());
         assert!(masked.paint.paint_layer_state_is_authoritative);
         assert_eq!(masked.paint.PaintLayerClientId(), 0);
-        assert!(!masked.paint.style.mask_images.is_empty());
+        assert!(!masked.MaskLayers().is_empty());
         let classification = paint::queries::ClassifyFragmentPaintLayer(masked, false, false);
         assert!(!classification.is_paint_layer);
         let artifact = &page.CurrentPaintArtifact().unwrap();

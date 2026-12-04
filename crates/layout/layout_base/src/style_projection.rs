@@ -8,7 +8,6 @@ use crate::internal::layout_input::{
     ComputedStyle as LayoutComputedStyle, ExtendedStyle, ShapeCoordinate, ShapeOutsideGeometry,
     ShapeOutsideKind, ShapePoint, ShapeRadius, ShapeRadiusKind, ShapeReferenceBox,
 };
-use crate::internal::paint_input::PaintStyleData;
 use foundation::{EDisplay, Length};
 use layout_style::style::{
     basic_shapes::{
@@ -112,10 +111,8 @@ impl<'a> StyleResourceBindings<'a> {
     }
 
     /// Whether `style` already carries exactly the values `ApplyTo` would
-    /// write. Reads the envelope's projection through `Deref` only: writing
-    /// through `PaintStyle`'s `DerefMut` copy-on-writes the whole shared
-    /// PaintStyleData, which a paint-only restyle that keeps every resource
-    /// edge (Chromium leaves its resource clients untouched) must not pay.
+    /// write, so a paint-only restyle that keeps every resource edge
+    /// (Chromium leaves its resource clients untouched) writes nothing.
     pub(crate) fn MatchesApplied(&self, style: &LayoutComputedStyle) -> bool {
         let paint: &crate::internal::paint_input::PaintStyleData = &style.paint;
         (std::sync::Arc::ptr_eq(self.svg_filter_graphs, &paint.svg_filter_graphs)
@@ -156,11 +153,8 @@ impl<'a> StyleResourceBindings<'a> {
 // cpp: core/layout/layout_object.h:3518-3522 (LayoutObject::SetStyleInternal)
 // Blink's LayoutObject retains the StyleEngine's ComputedStyle pointer as is.
 // This envelope only pairs that pointer with the document resource handles
-// Chromium keeps as resource-client edges. `PaintStyle`'s DerefMut
-// copy-on-writes the whole PaintStyleData, so writing values equal to the
-// defaults (an element with no SVG resource graph and no image) would deep
-// copy the shared default projection once per restyled node for no
-// observable change. Keep the shared default instead.
+// Chromium keeps as resource-client edges. Bindings without any resource
+// graph or image leave the default envelope unchanged.
 pub(crate) fn BorrowComputedStyle(
     computed_style: &ComputedStyle,
     resources: &StyleResourceBindings<'_>,
@@ -428,7 +422,7 @@ pub fn ProjectListMarkerImage(
         }
         (fetched.ResourceId(), None, fetched.ResolutionScale())
     } else {
-        let shader = crate::internal::boundary::paint_style_export::ExportGeneratedImageShader(
+        let shader = layout_style_paint::style_paint_values::ComputeGeneratedImageShader(
             computed_style,
             image,
         )?;
@@ -555,7 +549,7 @@ pub(crate) fn FragmentStyleBorderStyles(
     style: &ComputedStyle,
 ) -> [crate::internal::layout_input::BorderLineStyle; 4] {
     let border = |value: foundation::EBorderStyle| {
-        crate::internal::boundary::paint_style_export::BorderStyle(value)
+        layout_style_paint::style_paint_values::BorderStyle(value)
     };
     [
         border(style.BorderTopStyle()),
