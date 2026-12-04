@@ -466,10 +466,6 @@ pub(super) fn ResolveSVGPaintServers(
                 force_dark,
             )
         });
-        // Marker placement and resource contents remain on native Layout
-        // owners. Production Paint visits that same subtree; the old flattened
-        // primitive list remains only a detached fixture compatibility payload.
-        let markers = Vec::new();
         let mask_graph = mask_definition
             .then(|| crate::svg_paint_server::ResolveMaskDefinition(document, &snapshot, node));
         let current_resources = document.ResolvedStyleResourcesFor(node);
@@ -479,7 +475,6 @@ pub(super) fn ResolveSVGPaintServers(
             && current_resources.svg_mask_resource == mask_graph
             && current_resources.svg_fill_server == fill
             && current_resources.svg_stroke_server == stroke
-            && current_resources.svg_markers == markers
         {
             continue;
         }
@@ -493,7 +488,6 @@ pub(super) fn ResolveSVGPaintServers(
         impact.layout |= current_resources.svg_length_container_sizes != length_container_sizes;
         updated.svg_fill_server = fill;
         updated.svg_stroke_server = stroke;
-        updated.svg_markers = markers;
         // Paint-server resolution is document resource state, not a second
         // ComputedStyle difference. Its client keeps the same style owner and
         // only its retained paint binding changes.

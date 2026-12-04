@@ -253,7 +253,7 @@ pub mod values {
         SvgClipTransformStep, SvgColorMatrixType, SvgCompositeOperator, SvgFilterChannel,
         SvgFilterEdgeMode, SvgFilterGraph, SvgFilterInput, SvgFilterLength, SvgFilterPrimitive,
         SvgFilterPrimitiveKind, SvgFilterRegion, SvgFilterUnits, SvgLightingType, SvgLightSource,
-        SvgMarkerInstance, SvgMaskGraph, SvgMaskReference, SvgMeetOrSlice, SvgMorphologyOperator,
+        SvgMaskGraph, SvgMaskReference, SvgMeetOrSlice, SvgMorphologyOperator,
         SvgPaintServer, SvgPatternCommand, SvgPreserveAspectRatio, SvgPreserveAspectRatioAlign,
         SvgStrokeLineCap, SvgTransferFunction, SvgTurbulenceType,
     };

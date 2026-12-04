@@ -539,7 +539,6 @@ fn AppendInitialLetter(
         resolved_resources.svg_pattern_content_target,
         &resolved_resources.svg_fill_server,
         &resolved_resources.svg_stroke_server,
-        &resolved_resources.svg_markers,
         &replaced_image_shader,
     );
     let letter = tree.AddBoxFromStyle(
@@ -642,7 +641,6 @@ fn AppendListMarker(
         resolved_resources.svg_pattern_content_target,
         &resolved_resources.svg_fill_server,
         &resolved_resources.svg_stroke_server,
-        &resolved_resources.svg_markers,
         &replaced_image_shader,
     );
     tree.WithGeneratedPseudoElementOwner(
@@ -707,7 +705,6 @@ fn AppendListMarker(
                             resolved_resources.svg_pattern_content_target,
                             &resolved_resources.svg_fill_server,
                             &resolved_resources.svg_stroke_server,
-                            &resolved_resources.svg_markers,
                             shader,
                         );
                             tree.AddGeneratedReplacedFromStyle(
@@ -731,7 +728,6 @@ fn AppendListMarker(
                         resolved_resources.svg_pattern_content_target,
                         &resolved_resources.svg_fill_server,
                         &resolved_resources.svg_stroke_server,
-                        &resolved_resources.svg_markers,
                         &image.shader,
                     );
                 tree.AddGeneratedReplacedFromStyle(
@@ -837,7 +833,6 @@ fn AppendOverscrollAreaParents(
             resolved.svg_pattern_content_target,
             &resolved.svg_fill_server,
             &resolved.svg_stroke_server,
-            &resolved.svg_markers,
             &image,
         );
         let id = document.Node(pseudo).Id();
@@ -899,7 +894,6 @@ fn AppendPseudoElement(
         resolved_resources.svg_pattern_content_target,
         &resolved_resources.svg_fill_server,
         &resolved_resources.svg_stroke_server,
-        &resolved_resources.svg_markers,
         &replaced_image_shader,
     );
     let pseudo_node = document
@@ -1075,7 +1069,6 @@ fn AppendPseudoElement(
                             resolved_resources.svg_pattern_content_target,
                             &resolved_resources.svg_fill_server,
                             &resolved_resources.svg_stroke_server,
-                            &resolved_resources.svg_markers,
                             shader,
                         );
                     tree.AddGeneratedReplacedFromStyle(
@@ -1209,7 +1202,6 @@ fn AppendSelectedChildren<'a>(
                             resolved_resources.svg_pattern_content_target,
                             &resolved_resources.svg_fill_server,
                             &resolved_resources.svg_stroke_server,
-                            &resolved_resources.svg_markers,
                             &replaced_image_shader,
                         );
                     let object = tree.AddTextFromStyle(
@@ -1353,7 +1345,6 @@ fn AppendSelectedChildren<'a>(
             resolved_resources.svg_pattern_content_target,
             &resolved_resources.svg_fill_server,
             &resolved_resources.svg_stroke_server,
-            &resolved_resources.svg_markers,
             &replaced_image_shader,
         );
         let broken_image_resources = document.HTMLImageBrokenResources(child);
@@ -1477,7 +1468,6 @@ fn AppendSelectedChildren<'a>(
                         button_resolved_resources.svg_pattern_content_target,
                         &button_resolved_resources.svg_fill_server,
                         &button_resolved_resources.svg_stroke_server,
-                        &button_resolved_resources.svg_markers,
                         &replaced_image_shader,
                     );
                 let button = tree.AddBoxFromStyle(
@@ -1527,7 +1517,6 @@ fn AppendSelectedChildren<'a>(
                         status_resolved_resources.svg_pattern_content_target,
                         &status_resolved_resources.svg_fill_server,
                         &status_resolved_resources.svg_stroke_server,
-                        &status_resolved_resources.svg_markers,
                         &replaced_image_shader,
                     );
                 let status = tree.AddBoxFromStyle(
@@ -1637,7 +1626,6 @@ fn AppendSelectedChildren<'a>(
                             placeholder_resolved_resources.svg_pattern_content_target,
                             &placeholder_resolved_resources.svg_fill_server,
                             &placeholder_resolved_resources.svg_stroke_server,
-                            &placeholder_resolved_resources.svg_markers,
                             &replaced_image_shader,
                         );
                     let placeholder_object = tree.AddBoxFromStyle(
@@ -1698,7 +1686,6 @@ fn AppendSelectedChildren<'a>(
                     editor_resolved_resources.svg_pattern_content_target,
                     &editor_resolved_resources.svg_fill_server,
                     &editor_resolved_resources.svg_stroke_server,
-                    &editor_resolved_resources.svg_markers,
                     &replaced_image_shader,
                 );
             let editor = tree.AddBoxFromStyle(
@@ -2014,7 +2001,6 @@ pub fn AttachLayoutTree(
             resolved_resources.svg_pattern_content_target,
             &resolved_resources.svg_fill_server,
             &resolved_resources.svg_stroke_server,
-            &resolved_resources.svg_markers,
             &replaced_image_shader,
         );
         let root = tree.CreateRootFromStyle(

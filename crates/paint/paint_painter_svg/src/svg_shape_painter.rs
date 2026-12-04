@@ -14,7 +14,7 @@ use paint_input_types::layout_input::{
 };
 use paint_input_types::layout_input_types::Color;
 use paint_input_types::paint_input::{
-    SvgMarkerInstance, SvgMarkerPrimitive, SvgPaintComponent, SvgPaintServer,
+    SvgPaintComponent, SvgPaintServer,
     SvgPaintServerReferenceBox, SvgStrokeLineCap, SvgStrokeLineJoin,
 };
 
@@ -350,28 +350,6 @@ fn ApplyPaintServers(
     shape_style.stroke_server = server(true);
 }
 
-fn MarkerStyle(primitive: &SvgMarkerPrimitive) -> ShapePaintStyle {
-    ShapePaintStyle {
-        fill: primitive.fill,
-        stroke: primitive.stroke,
-        fill_server: primitive.fill_server.clone().map(Arc::new),
-        stroke_server: primitive.stroke_server.clone().map(Arc::new),
-        fill_server_reference_box: primitive.fill_server_reference_box.clone(),
-        fill_context_transform: None,
-        stroke_server_reference_box: primitive.stroke_server_reference_box.clone(),
-        stroke_context_transform: None,
-        stroke_width: primitive.stroke_width,
-        stroke_dash_array: primitive.stroke_dash_array.clone(),
-        stroke_dash_offset: primitive.stroke_dash_offset,
-        stroke_line_cap: primitive.stroke_line_cap,
-        stroke_line_join: primitive.stroke_line_join,
-        stroke_miter_limit: primitive.stroke_miter_limit,
-        fill_even_odd: primitive.fill_even_odd,
-        non_scaling_stroke: primitive.non_scaling_stroke,
-        antialias: primitive.antialias,
-    }
-}
-
 // SVGObjectPainter::ResolveContextTransform keeps a context-fill/context-stroke
 // paint server in the coordinate space of the context element. Marker and
 // descendant transforms are already active on the canvas, so pre-multiply the
@@ -639,13 +617,14 @@ fn AppendItems(
 
 // Source: svg_shape_painter.cc:256-323. Borrow original resource Paint nodes;
 // their independent property trees were prepared in the ordinary PrePaint pass.
-fn PaintNativeMarkers(node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) -> bool {
+fn PaintNativeMarkers(node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) {
+    // A hand-built fixture without a source LayoutObject has no markers.
     let Some(cursor) = node.SourceCursor() else {
-        return false;
+        return;
     };
     let markers = cursor.SvgMarkers().expect("native SVG marker provider");
     if markers.is_empty() {
-        return true;
+        return;
     }
     let paint = info
         .svg_resource_painter
@@ -734,163 +713,6 @@ fn PaintNativeMarkers(node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) -> bo
             node,
         );
     }
-    true
-}
-
-// Source: core/paint/svg_shape_painter.cc:256-323. Marker selection and
-// resource layout are resolved by Layout; Paint keeps the source transform,
-// overflow clip, context-paint snapshot and nested record boundaries.
-fn PaintMarkers(
-    node: PaintObject<'_, '_>,
-    context: &RefCell<PaintContext<'_>>,
-    markers: &[SvgMarkerInstance],
-    privacy_preserving: bool,
-) {
-    for marker in markers {
-        if marker.resource_id == 0 || marker.primitives.is_empty() {
-            panic!("SVG marker resource is invalid");
-        }
-        ValidateTransform(&marker.transform, "SVG marker transform must be finite");
-        let mut began_marker = false;
-        for primitive in &marker.primitives {
-            let mut transforms = vec![marker.transform];
-            if let Some(transform) = primitive.transform {
-                ValidateTransform(&transform, "SVG marker primitive transform must be finite");
-                transforms.push(transform);
-            }
-            if let Some(transform) = primitive.shape.local_transform {
-                transforms.push(transform);
-            }
-            let items = BuildShapeItems(
-                node,
-                &primitive.shape,
-                &MarkerStyle(primitive),
-                Offset::default(),
-                &transforms,
-                marker.resource_id,
-                true,
-                true,
-                privacy_preserving,
-            );
-            if items.is_empty() {
-                continue;
-            }
-            let node_id = node
-                .Fragment()
-                .expect("paint tree node has a fragment")
-                .ViewNodeId();
-            if !began_marker {
-                context.borrow_mut().Append(
-                    DisplayItem {
-                        r#type: DisplayItemType::kSave,
-                        phase: PaintPhase::kForeground,
-                        node_id,
-                        svg_marker_resource_id: marker.resource_id,
-                        ..Default::default()
-                    },
-                    node,
-                );
-                context.borrow_mut().Append(
-                    DisplayItem {
-                        r#type: DisplayItemType::kConcat,
-                        phase: PaintPhase::kForeground,
-                        node_id,
-                        svg_marker_resource_id: marker.resource_id,
-                        transform: marker.transform,
-                        ..Default::default()
-                    },
-                    node,
-                );
-                if let Some(offset) = marker.clip_offset {
-                    context.borrow_mut().Append(
-                        DisplayItem {
-                            r#type: DisplayItemType::kClipRect,
-                            phase: PaintPhase::kForeground,
-                            node_id,
-                            svg_marker_resource_id: marker.resource_id,
-                            rect: PaintRect {
-                                x: offset.x,
-                                y: offset.y,
-                                width: marker.clip_size.width,
-                                height: marker.clip_size.height,
-                            },
-                            ..Default::default()
-                        },
-                        node,
-                    );
-                }
-                began_marker = true;
-            }
-            let has_local =
-                primitive.transform.is_some() || primitive.shape.local_transform.is_some();
-            if has_local {
-                context.borrow_mut().Append(
-                    DisplayItem {
-                        r#type: DisplayItemType::kSave,
-                        phase: PaintPhase::kForeground,
-                        node_id,
-                        svg_marker_resource_id: marker.resource_id,
-                        ..Default::default()
-                    },
-                    node,
-                );
-                if let Some(transform) = primitive.transform {
-                    context.borrow_mut().Append(
-                        DisplayItem {
-                            r#type: DisplayItemType::kConcat,
-                            phase: PaintPhase::kForeground,
-                            node_id,
-                            svg_marker_resource_id: marker.resource_id,
-                            transform,
-                            ..Default::default()
-                        },
-                        node,
-                    );
-                }
-                if let Some(transform) = primitive.shape.local_transform {
-                    context.borrow_mut().Append(
-                        DisplayItem {
-                            r#type: DisplayItemType::kConcat,
-                            phase: PaintPhase::kForeground,
-                            node_id,
-                            svg_marker_resource_id: marker.resource_id,
-                            transform,
-                            ..Default::default()
-                        },
-                        node,
-                    );
-                }
-            }
-            AppendItems(context, node, items);
-            if has_local {
-                context.borrow_mut().Append(
-                    DisplayItem {
-                        r#type: DisplayItemType::kRestore,
-                        phase: PaintPhase::kForeground,
-                        node_id,
-                        svg_marker_resource_id: marker.resource_id,
-                        ..Default::default()
-                    },
-                    node,
-                );
-            }
-        }
-        if began_marker {
-            context.borrow_mut().Append(
-                DisplayItem {
-                    r#type: DisplayItemType::kRestore,
-                    phase: PaintPhase::kForeground,
-                    node_id: node
-                        .Fragment()
-                        .expect("paint tree node has a fragment")
-                        .ViewNodeId(),
-                    svg_marker_resource_id: marker.resource_id,
-                    ..Default::default()
-                },
-                node,
-            );
-        }
-    }
 }
 
 // Source: core/paint/svg_shape_painter.h:20-41.
@@ -927,9 +749,6 @@ impl<'n, 'f, 'c, 'o> SVGShapePainter<'n, 'f, 'c, 'o> {
         }
         // `const ComputedStyle& style = layout_svg_shape_.StyleRef();`
         let style = self.node.Style();
-        // The document-resolved SVGResources of this style, read only for
-        // the marker fallback below (slice D removes it).
-        let paint_servers = fragment.DocumentStyleResources();
         let mut shape_style = MainStyle(style);
         ApplyPaintServers(&mut shape_style, style, fragment, shape);
         for stroke in [false, true] {
@@ -1041,17 +860,7 @@ impl<'n, 'f, 'c, 'o> SVGShapePainter<'n, 'f, 'c, 'o> {
                             paint_info.IsPrivacyPreserving(),
                         ),
                     ),
-                    SvgPaintComponent::kMarkers => {
-                        if !PaintNativeMarkers(self.node, paint_info) {
-                            PaintMarkers(
-                                self.node,
-                                self.context,
-                                // Resolved marker resources (phase LD).
-                                paint_servers.markers,
-                                paint_info.IsPrivacyPreserving(),
-                            );
-                        }
-                    }
+                    SvgPaintComponent::kMarkers => PaintNativeMarkers(self.node, paint_info),
                 }
             }
         }
@@ -1065,7 +874,7 @@ mod tests {
     use layout::result::FragmentPaintData;
     use layout::values::NodeKind;
     use paint_input_types::layout_input::SvgShapeData;
-    use paint_input_types::paint_input::SvgPatternCommand;
+    use paint_input_types::paint_input::{SvgMarkerPrimitive, SvgPatternCommand};
 
     use super::*;
 
