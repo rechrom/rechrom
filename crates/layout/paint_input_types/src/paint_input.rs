@@ -1590,18 +1590,6 @@ pub struct SvgMarkerPaint {
     pub viewport_clip: Option<crate::FragmentPaintRect>,
 }
 
-#[derive(Clone, Default, PartialEq)]
-pub struct SvgMarkerInstance {
-    pub resource_id: u64,
-    pub transform: TransformMatrix,
-    /// Marker viewport in marker-local coordinates when overflow clips the
-    /// resource. It is applied after the instance transform and before child
-    /// graphics, matching LayoutSVGResourceMarker's viewport clip.
-    pub clip_offset: Option<Offset>,
-    pub clip_size: Size,
-    pub primitives: Vec<SvgMarkerPrimitive>,
-}
-
 /// The fragment-local box used to resolve percentage transforms and
 /// transform-origin. Blink normalizes the SVG spellings of transform-box to
 /// one of these two values before a layout box reaches Paint.

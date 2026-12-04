@@ -95,7 +95,6 @@ fn StyleResourceBindingsChangedForStyles(
         || old.svg_pattern_content_target != new.svg_pattern_content_target
         || old.svg_fill_server != new.svg_fill_server
         || old.svg_stroke_server != new.svg_stroke_server
-        || old.svg_markers != new.svg_markers
         || old.replaced_image_shader != new.replaced_image_shader
 }
 
