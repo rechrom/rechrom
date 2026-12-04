@@ -481,7 +481,7 @@ mod tests {
         let mut engine = crate::FontEngine::new(FontContextVersion(7), None);
         engine.SetQueryCollector(Some(collector.clone()));
         engine
-            .ApplyMutation(crate::FontMutation::EnvironmentChanged(FontContextVersion(
+            .Apply(crate::mutation::FontMutation::EnvironmentChanged(FontContextVersion(
                 8,
             )))
             .unwrap();

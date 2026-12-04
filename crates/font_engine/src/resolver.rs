@@ -1351,7 +1351,7 @@ mod tests {
     fn alternates_description(families: &[(&str, &[u8; 4])]) -> FontDescription {
         let mut description = FontDescription::default();
         description.SetSpecifiedSize(16.0);
-        let mut alternates = crate::FontVariantAlternates::Create();
+        let mut alternates = crate::description::FontVariantAlternates::Create();
         alternates.SetStyleset(vec![AtomicString::FromUtf8(b"readable")]);
         alternates.SetHistoricalForms();
         description.SetFontVariantAlternates(Some(Arc::new(alternates)));
@@ -1395,8 +1395,8 @@ mod tests {
         );
 
         let mut element_override = descriptor_only.clone();
-        let mut settings = crate::FontSettings::default();
-        settings.Append(crate::FontFeature::new(u32::from_be_bytes(*b"liga"), 1));
+        let mut settings = crate::description::FontSettings::default();
+        settings.Append(crate::description::FontFeature::new(u32::from_be_bytes(*b"liga"), 1));
         element_override.SetFeatureSettings(Some(Arc::new(settings)));
         let font = resolver
             .Resolve(&request(&families).WithBaseDescription(&element_override))
@@ -1675,15 +1675,15 @@ mod tests {
             .clone();
         let mut explicit_description = FontDescription::default();
         explicit_description.SetSpecifiedSize(16.0);
-        let mut settings = crate::FontSettings::default();
-        settings.Append(crate::FontFeature::new(u32::from_be_bytes(*b"ss02"), 1));
+        let mut settings = crate::description::FontSettings::default();
+        settings.Append(crate::description::FontFeature::new(u32::from_be_bytes(*b"ss02"), 1));
         explicit_description.SetFeatureSettings(Some(Arc::new(settings)));
         let explicit = resolver
             .Resolve(&request(&families).WithBaseDescription(&explicit_description))
             .clone();
         let mut disabled_description = named_description.clone();
-        let mut settings = crate::FontSettings::default();
-        settings.Append(crate::FontFeature::new(u32::from_be_bytes(*b"ss02"), 0));
+        let mut settings = crate::description::FontSettings::default();
+        settings.Append(crate::description::FontFeature::new(u32::from_be_bytes(*b"ss02"), 0));
         disabled_description.SetFeatureSettings(Some(Arc::new(settings)));
         let disabled = resolver
             .Resolve(&request(&families).WithBaseDescription(&disabled_description))
@@ -1821,9 +1821,9 @@ mod tests {
         let families = vec!["requested".to_owned()];
         let mut description = FontDescription::default();
         description.SetSpecifiedSize(16.0);
-        let mut settings = crate::FontSettings::default();
-        settings.Append(crate::FontVariationAxis::new(OPTICAL_SIZE_TAG, 27.0));
-        settings.Append(crate::FontVariationAxis::new(WEIGHT_TAG, 650.0));
+        let mut settings = crate::description::FontSettings::default();
+        settings.Append(crate::description::FontVariationAxis::new(OPTICAL_SIZE_TAG, 27.0));
+        settings.Append(crate::description::FontVariationAxis::new(WEIGHT_TAG, 650.0));
         description.SetVariationSettings(Some(Arc::new(settings)));
         description.SetFontSmoothing(FontSmoothingMode::kAntialiased);
         let first =
@@ -1846,8 +1846,8 @@ mod tests {
                 },
             ]
         );
-        let mut features = crate::FontSettings::default();
-        features.Append(crate::FontFeature::new(u32::from_be_bytes(*b"liga"), 0));
+        let mut features = crate::description::FontSettings::default();
+        features.Append(crate::description::FontFeature::new(u32::from_be_bytes(*b"liga"), 0));
         description.SetFeatureSettings(Some(Arc::new(features)));
         let second =
             resolver.Resolve(&request(&families).WithBaseDescription(&description)) as *mut Font;
@@ -1869,9 +1869,9 @@ mod tests {
     #[test]
     fn explicit_axes_override_css_and_catalog_defaults() {
         let mut description = FontDescription::default();
-        let mut settings = crate::FontSettings::default();
-        settings.Append(crate::FontVariationAxis::new(OPTICAL_SIZE_TAG, 31.0));
-        settings.Append(crate::FontVariationAxis::new(WEIGHT_TAG, 720.0));
+        let mut settings = crate::description::FontSettings::default();
+        settings.Append(crate::description::FontVariationAxis::new(OPTICAL_SIZE_TAG, 31.0));
+        settings.Append(crate::description::FontVariationAxis::new(WEIGHT_TAG, 720.0));
         description.SetVariationSettings(Some(Arc::new(settings)));
         let resolved = ResolveFontVariations(
             &[FontVariation {
@@ -1917,7 +1917,7 @@ mod tests {
         let families = vec!["requested".to_owned()];
         let mut description = FontDescription::default();
         description.SetSpecifiedSize(16.0);
-        description.SetSizeAdjust(&crate::FontSizeAdjust::new(0.75));
+        description.SetSizeAdjust(&crate::description::FontSizeAdjust::new(0.75));
         let font = resolver.Resolve(&request(&families).WithBaseDescription(&description));
         assert_eq!(font.GetFontDescription().AdjustedSize(), 24.0);
         assert_eq!(unsafe { &*font.PrimaryFont() }.PlatformData().size(), 24.0);
