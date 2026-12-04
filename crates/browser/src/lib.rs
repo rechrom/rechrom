@@ -2,7 +2,6 @@
 
 use layout::result::LayoutResultHandle;
 #[cfg(test)]
-use layout::result::FragmentPaintData;
 use layout::values::{ConstraintSpace, OverscrollType, Size, ViewportGeometry};
 use layout::values::{ControlThemeMetrics, IntSize, ScrollbarThemeMetrics};
 use layout::LayoutRegistry;
@@ -412,24 +411,47 @@ mod tests {
     use std::net::TcpListener;
 
     fn svg_profile_exports_shape_fragments() {
-        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../layout_base/src/pixel_testdata/algorithm_profiles/svg.html");
-        let url = format!("file://{}", fixture.display());
-        let root = LayoutUrl(&url, 400, 320).unwrap();
-        fn inspect(node: &FragmentPaintData, shapes: &mut usize) {
+        // The layout_base `pixel_testdata/algorithm_profiles/svg.html`
+        // profile no longer exists; this inline document keeps its two SVG
+        // shapes (a rect and an ellipse).
+        const SVG_PROFILE: &str = "<!doctype html><html><body style='margin:0'>\
+            <svg width='400' height='320'>\
+            <rect x='10' y='10' width='120' height='80' fill='#123456'/>\
+            <ellipse cx='240' cy='160' rx='80' ry='50' fill='#654321'/>\
+            </svg></body></html>";
+        let directory =
+            std::env::temp_dir().join(format!("rechrom-svg-profile-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let fixture = directory.join("svg.html");
+        std::fs::write(&fixture, SVG_PROFILE).unwrap();
+        let url = url::Url::from_file_path(&fixture).unwrap();
+        let mut page = page::OpenUrl(
+            url.as_str(),
+            400,
+            320,
+            std::rc::Rc::new(RefCell::new(page::NullPageClient::default())),
+        )
+        .unwrap();
+        page.RunTask().unwrap();
+        fn inspect(node: layout::result::PaintFragmentCursor<'_>, shapes: &mut usize) {
             if node.paint.SvgShape().is_some() {
                 *shapes += 1;
             }
-            for child in &node.children {
+            for child in node.Children() {
                 inspect(child, shapes);
             }
         }
         let mut shapes = 0;
-        inspect(&root, &mut shapes);
+        {
+            let _document_lease = page.LeaseLayoutDocument();
+            let root =
+                layout::result::PaintFragmentCursor::FromHandle(&page.CurrentFrame().unwrap().fragments);
+            inspect(root, &mut shapes);
+        }
         assert_eq!(shapes, 2);
         {
             use paint::artifact::DisplayItemType;
-            let list = paint::testing::Paint(&root);
+            let list = page.CurrentPaintArtifact().unwrap();
             assert!(list
                 .items
                 .iter()
@@ -439,6 +461,8 @@ mod tests {
                 .iter()
                 .any(|item| item.r#type == DisplayItemType::kDrawEllipse));
         }
+        drop(page);
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     fn generated_after_clears_nested_floats_like_cpp_reference() {
@@ -533,10 +557,8 @@ mod tests {
     const SIZE_LIMITS: &str = include_str!("../tests/fixtures/block-size-limits.html");
     const SIZE_LIMITS_REFERENCE: &[u8] =
         include_bytes!("../tests/fixtures/block-size-limits-reference.png");
-    const SOURCE_BLOCK_PROFILE: &str =
-        include_str!("../../../../layout_base/src/pixel_testdata/algorithm_profiles/block.html");
-    const SOURCE_BLOCK_PROFILE_REFERENCE: &[u8] =
-        include_bytes!("../tests/fixtures/block-profile-reference.png");
+    // The `block.html` algorithm profile that `block-profile-reference.png`
+    // was rendered from is no longer in the tree, so that comparison is gone.
 
     #[test]
     fn local_and_redirected_url_match_cpp_png_bytes() {
@@ -561,10 +583,6 @@ mod tests {
         assert_eq!(RenderHtml(INLINE_STYLE, 260, 180), INLINE_STYLE_REFERENCE);
         assert_eq!(RenderHtml(SIDE_BORDERS, 180, 170), SIDE_BORDERS_REFERENCE);
         assert_eq!(RenderHtml(SIZE_LIMITS, 240, 230), SIZE_LIMITS_REFERENCE);
-        assert_eq!(
-            RenderHtml(SOURCE_BLOCK_PROFILE, 400, 320),
-            SOURCE_BLOCK_PROFILE_REFERENCE
-        );
         let css = HTML
             .split_once("<style>")
             .unwrap()

@@ -496,20 +496,22 @@ mod tests {
                 .fonts
                 .iter()
                 .any(|f| f.family == "RequestedFont" && !f.bytes.is_empty()));
-            let final_result = layout
-                .GetLayoutResult()
-                .expect("only settled layout returned");
-            fn selected(node: &layout::result::FragmentPaintData) -> bool {
-                node.paint
-                    .glyph_runs
-                    .iter()
-                    .any(|run| run.font_face_index > 0)
-                    || node.children.iter().any(selected)
+            {
+                let _document_lease =
+                    layout::lifecycle::DocumentLease::new(document.GetDocument());
+                let final_result = layout
+                    .GetLayoutResult()
+                    .expect("only settled layout returned");
+                fn selected(node: layout::result::PaintFragmentCursor<'_>) -> bool {
+                    node.PaintGlyphRuns()
+                        .is_some_and(|runs| runs.iter().any(|run| run.font_face_index > 0))
+                        || node.Children().any(selected)
+                }
+                assert!(
+                    selected(final_result.PaintCursor()),
+                    "final glyphs select admitted exact face, not emergency .notdef"
+                );
             }
-            assert!(
-                selected(&final_result),
-                "final glyphs select admitted exact face, not emergency .notdef"
-            );
             let before = calls.borrow().len();
             LayoutWithSystemFonts(
                 &mut layout,

@@ -105,8 +105,8 @@ fn has_id(page: &Page, id: &str) -> bool {
     visit(owner.GetDocument(), owner.GetDocument().Root(), id)
 }
 fn fragment_has_id(page: &Page, id: &str) -> bool {
-    fn visit(fragment: &layout::result::FragmentPaintData, id: u64) -> bool {
-        fragment.ViewNodeId() == id || fragment.children.iter().any(|child| visit(child, id))
+    fn visit(fragment: layout::result::PaintFragmentCursor<'_>, id: u64) -> bool {
+        fragment.ViewNodeId() == id || fragment.Children().any(|child| visit(child, id))
     }
     fn find_node_id(document: &dom::Document, index: usize, id: &str) -> Option<u64> {
         let node = document.Node(index);
@@ -126,8 +126,11 @@ fn fragment_has_id(page: &Page, id: &str) -> bool {
         find_node_id(document, document.Root(), id)
     };
     node_id.is_some_and(|id| {
-        page.CurrentFrame()
-            .is_some_and(|frame| visit(&frame.fragments, id))
+        let _document_lease = page.LeaseLayoutDocument();
+        page.CurrentFrame().is_some_and(|frame| {
+            layout::result::PaintFragmentCursor::TryFromHandle(&frame.fragments)
+                .is_some_and(|root| visit(root, id))
+        })
     })
 }
 fn finish(page: &mut Page) {

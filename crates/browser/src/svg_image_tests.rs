@@ -41,8 +41,8 @@ fn document_image_svg_filter_uses_the_svg_visual_reference_box() {
             paint::artifact::DocumentPaintArtifactRecord,
         >(&created.initial_frame.record)
         .unwrap();
-        let filter = record
-            .artifact
+        let filter = paint::artifact::DocumentRecordArtifact(record)
+            .expect("a document image record keeps its producing recording")
             .items
             .iter()
             .find(|item| item.r#type == paint::artifact::DisplayItemType::kSaveLayerFilter)
@@ -101,14 +101,18 @@ fn document_image_timeline_publishes_immutable_changed_records_only() {
             paint::artifact::DocumentPaintArtifactRecord,
         >(&created.initial_frame.record)
         .unwrap();
-        let resources = old.artifact.resources.as_ref().unwrap();
+        let old_artifact = paint::artifact::DocumentRecordArtifact(old).unwrap();
+        let resources = old_artifact.resources.as_ref().unwrap();
         assert_eq!(resources.device_pixel_ratio, 2.0);
         assert_eq!(resources.layout_zoom_factor, 1.0);
         let new = paint::artifact::downcast_document_paint_record::<
             paint::artifact::DocumentPaintArtifactRecord,
         >(&next.record)
         .unwrap();
-        assert!(!Arc::ptr_eq(&old.artifact, &new.artifact));
+        assert!(!std::ptr::eq(
+            old_artifact,
+            paint::artifact::DocumentRecordArtifact(new).unwrap()
+        ));
         assert_eq!(
             created.initial_frame.revision, 1,
             "old snapshot stays immutable"
