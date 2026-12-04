@@ -1,21 +1,25 @@
-// C++: third_party/blink/renderer/platform/text/hyphenation.h/.cc
-// The pure virtual LastHyphenLocation is supplied by an algorithm object.
-// Source declarations Initialize, ShouldHyphenateWord, and
-// PlatformGetHyphenation have no definitions in this checkout and remain
-// unconnected.
+// C++: third_party/blink/renderer/platform/text/hyphenation.h/.cc (Chromium
+// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15). Chromium's platform subclasses
+// (HyphenationMinikin, HyphenationCF) answer the pure virtual
+// LastHyphenLocation from a platform dictionary; here the embedder supplies
+// that dictionary as a HyphenationProvider, and one Hyphenation serves one
+// locale. Initialize and ShouldHyphenateWord remain unconnected.
 use foundation::{String, WtfSizeT};
 use std::cell::Cell;
 use std::sync::Arc;
 
-// cpp: third_party/blink/renderer/platform/text/hyphenation.h:26-31
+// Kept: embedder service. The platform hyphenation dictionary
+// (hyphenation.h:26-31 LastHyphenLocation, implemented per platform in
+// Chromium) is supplied by the embedding through the layout input.
 #[allow(non_snake_case)]
-pub trait HyphenationBackend {
-    fn LastHyphenLocation(&self, word: &String, before_index: WtfSizeT) -> WtfSizeT;
+pub trait HyphenationProvider {
+    fn LastHyphenLocation(&self, locale: &str, word: &[u16], before_index: usize) -> usize;
 }
 
 // cpp: third_party/blink/renderer/platform/text/hyphenation.h:24-71
 pub struct Hyphenation {
-    backend_: Arc<dyn HyphenationBackend>,
+    provider_: Arc<dyn HyphenationProvider>,
+    locale_: std::string::String,
     // The source mutates limits on a ref-counted dictionary. Cell preserves
     // that shared ownership without fabricating a mutable reference to Arc data.
     min_word_length_: Cell<WtfSizeT>,
@@ -30,11 +34,12 @@ impl Hyphenation {
     pub const kDefaultMinSuffixLength: WtfSizeT = 2;
     pub const kDefaultMinWordLength: WtfSizeT = 5;
 
-    // Rust representation of the C++ abstract class: construction requires
-    // the implementation of its pure virtual lookup method.
-    pub fn new_with_backend(backend: Arc<dyn HyphenationBackend>) -> Self {
+    /// The platform dictionary for `locale`, as
+    /// Hyphenation::PlatformGetHyphenation creates it.
+    pub fn new(provider: Arc<dyn HyphenationProvider>, locale: std::string::String) -> Self {
         Self {
-            backend_: backend,
+            provider_: provider,
+            locale_: locale,
             min_word_length_: Cell::new(Self::kDefaultMinWordLength),
             min_prefix_length_: Cell::new(Self::kDefaultMinPrefixLength),
             min_suffix_length_: Cell::new(Self::kDefaultMinSuffixLength),
@@ -43,8 +48,18 @@ impl Hyphenation {
     }
 
     // cpp: third_party/blink/renderer/platform/text/hyphenation.h:28-29
+    // The provider's answer is a UTF-16 boundary strictly before
+    // `before_index` (or 0 for none); anything else is a host bug.
+    #[inline(never)]
     pub fn LastHyphenLocation(&self, word: &String, before_index: WtfSizeT) -> WtfSizeT {
-        self.backend_.LastHyphenLocation(word, before_index)
+        let characters: Vec<u16> = word.encode_utf16().collect();
+        let result =
+            self.provider_
+                .LastHyphenLocation(&self.locale_, &characters, before_index as usize);
+        if result > characters.len() || (result != 0 && result >= before_index as usize) {
+            panic!("HyphenationProvider returned an invalid UTF-16 boundary");
+        }
+        result as WtfSizeT
     }
 
     // cpp: third_party/blink/renderer/platform/text/hyphenation.cc:11-22
