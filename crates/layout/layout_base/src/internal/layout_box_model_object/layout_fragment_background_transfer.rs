@@ -20,7 +20,7 @@ pub(super) fn LayoutBoxModelObjectBackgroundTransfersToView(
 
     // `DynamicTo<HTMLHtmlElement>(GetDocument().documentElement())`, read on
     // the real Document under the lease.
-    let Some(body) = this.GetDOMNode() else {
+    let Some(body) = this.GetNode() else {
         return false;
     };
     let document = body.GetDocument();

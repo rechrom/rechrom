@@ -813,7 +813,12 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
                 .map(|resolved| unsafe { &*resolved.computed_style_owner.Get() })?;
             Some(webapi::dom_bindings::ViewportScrollState {
                 target_node_id: doc.Node(root).Id(),
-                offset: doc.ScrollOffsetFor(root),
+                // The LayoutView's PaintLayerScrollableArea, the offset's
+                // only owner.
+                offset: layout
+                    .Scroll()
+                    .ScrollOffset(doc.Node(root).Id())
+                    .unwrap_or_default(),
                 minimum: range.minimum,
                 maximum: range.maximum,
                 layout_zoom_factor: viewport_runtime.constraints.borrow().layout_zoom_factor,

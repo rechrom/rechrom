@@ -11,7 +11,6 @@ use layout_base::{
         layout_box::LayoutBox,
         layout_box_model_object::LayoutBoxModelObject,
         layout_invalidation_reason,
-        layout_node_metadata::Element,
         layout_object::{LayoutObject, LayoutObjectClass, StyleChangeContext},
         layout_object_child_list::LayoutObjectChildList,
         map_coordinates_flags::MapCoordinatesFlags,
@@ -222,7 +221,7 @@ impl LayoutTableColumn {
         self.CheckIsNotDestroyed();
         // HTMLTableColElement::span() of GetNode(), else 1.
         let old = self.span;
-        self.span = self.GetDOMNode().and_then(|node| node.span()).unwrap_or(1);
+        self.span = self.GetNode().and_then(|node| node.span()).unwrap_or(1);
         if self.span == old {
             return;
         }

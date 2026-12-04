@@ -57,8 +57,7 @@ pub(super) fn UpdateNodePaintInputData(node: &mut Node, input: &NodeConstruction
     }
     node.input_data_.input_style_resources = input.resources.clone();
     node.input_data_.input_first_line_style_resources = input.first_line_resources.clone();
-    // Compare against the node's own copy: a ScrollableArea may have
-    // reflected a newer scroll offset into it (ReflectInputScrollOffset).
+    // Compare against the node's own copy of the element input.
     if !crate::internal::layout_input::ElementInputUnchanged(
         &input.element,
         &node.input_data_.element_data,

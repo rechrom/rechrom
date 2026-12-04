@@ -1048,7 +1048,7 @@ impl BlockNode {
         // A range input's UA shadow content: `node->IsInUserAgentShadowRoot()`
         // with an HTMLInputElement host of FormControlType kInputRange, on the
         // real node under the Document lease.
-        if let Some(node) = block.GetDOMNode() {
+        if let Some(node) = block.GetNode() {
             if node.IsInUserAgentShadowRoot()
                 && node
                     .OwnerShadowHost()
@@ -1324,7 +1324,7 @@ fn ContentMinimumInlineSize(
     // direction attribute is neither "up" nor "down"), on the real element
     // under the Document lease.
     let horizontal_marquee = unsafe { &*block_node.GetLayoutBox() }
-        .GetDOMNode()
+        .GetNode()
         .filter(|node| node.IsHTMLElement("marquee"))
         .is_some_and(|marquee| {
             let direction = marquee
@@ -1347,9 +1347,9 @@ fn ContentMinimumInlineSize(
     } else {
         inline_size += border_padding.InlineSum();
     }
-    let node = unsafe { &*block_node.GetLayoutBox() }.GetDOMNode();
+    let node = unsafe { &*block_node.GetLayoutBox() }.GetNode();
     let apply_form_sizing =
-        super::super::form_control_sizing_service::ApplyControlFixedSizeForNode(style, node);
+        super::super::form_control_sizing_service::ApplyControlFixedSize(style, node);
     if block_node.IsTextControl() && apply_form_sizing {
         return Some(inline_size);
     }

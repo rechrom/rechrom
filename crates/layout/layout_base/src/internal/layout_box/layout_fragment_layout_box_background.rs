@@ -283,7 +283,7 @@ fn LayoutImageForegroundIsKnownToBeOpaqueInRect(
     }
     // `image_resource_->HasImage()` and the loaded CachedImage, read from the
     // real element's ImageLoader content under the Document lease.
-    let Some(element) = box_.GetDOMNode().filter(|node| node.IsElementNode()) else {
+    let Some(element) = box_.GetNode().filter(|node| node.IsElementNode()) else {
         return false;
     };
     let Some(image) = element

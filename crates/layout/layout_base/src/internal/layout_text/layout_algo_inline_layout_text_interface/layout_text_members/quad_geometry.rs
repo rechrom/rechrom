@@ -70,7 +70,7 @@ pub fn LayoutTextMapDOMOffsetToTextContentOffset(
     }
     .is_some();
     let Some(node) = this
-        .GetDOMNode()
+        .GetNode()
         .filter(|node| !is_fragment || node.IsTextNode())
     else {
         return false;

@@ -18,7 +18,7 @@ fn BodyLayoutObject(root_object: &LayoutObject) -> *const LayoutObject {
     if root_object.IsBody() {
         return root_object;
     }
-    let Some(node) = root_object.GetDOMNode() else {
+    let Some(node) = root_object.GetNode() else {
         return std::ptr::null();
     };
     if !node.IsContainerNode() {

@@ -74,7 +74,7 @@ pub(super) fn LayoutObjectInsertedIntoTreeBase(object: &mut LayoutObject) {
     // `element->MayBeImplicitAnchor()` on the real element under the
     // Document lease.
     if object
-        .GetDOMNode()
+        .GetNode()
         .is_some_and(|element| element.IsElementNode() && element.MayBeImplicitAnchor())
     {
         object.MarkMayContainAnchor();

@@ -335,7 +335,7 @@ impl<'n, 'f, 'c, 'o> MathMLPainter<'n, 'f, 'c, 'o> {
             .node
             .SourceCursor()
             .and_then(|cursor| cursor.ViewLayoutObject())
-            .and_then(|object| object.GetDOMNode())
+            .and_then(|object| object.GetNode())
             .is_some_and(|node| node.IsMathMLElement() && node.LocalName() == "mroot");
         let (vertical_gap, rule_thickness) =
             MathMLRadicalVerticalGapAndRuleThickness(style, has_index);

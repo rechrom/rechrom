@@ -61,7 +61,6 @@ use super::layout_box_layout::{ShouldClampToContentBox, ShouldIncludeScrollbarGu
 use super::layout_box_model_object::LayoutBoxModelObject;
 use super::layout_inline::LayoutInline;
 use super::layout_node_data::LayoutBoxRareData;
-use super::layout_node_metadata::{Element, Node};
 use super::anchor_map::DisplayLockElementSet;
 use super::layout_object::{
     BoxQuadType, HitTestLocation, HitTestResult, IncludeDescendants,
@@ -1289,7 +1288,7 @@ impl LayoutBox {
         // core/layout/layout_box.cc IsSemiReplaced over the real node:
         // IsA<HTMLImageElement>(element) || (IsFormControlElement() &&
         // !IsA<HTMLFieldSetElement>(element)).
-        self.GetDOMNode().is_some_and(|node| {
+        self.GetNode().is_some_and(|node| {
             node.IsElementNode()
                 && (node.IsHTMLImageElement()
                     || (node.IsFormControlElement() && !node.IsHTMLFieldSetElement()))
@@ -1558,12 +1557,6 @@ impl LayoutBox {
         if !info.is_null() {
             unsafe { *info = LayoutOutlineInfo::GetFromStyle(self.StyleRef()) };
         }
-    }
-
-    // cpp: layoutng/internal/layout_box_geometry.cc:642-645
-    pub fn OffsetPoint(&self, parent: *const Element) -> PhysicalOffset {
-        self.CheckIsNotDestroyed();
-        self.AdjustedPositionRelativeTo(&self.PhysicalLocation(), parent)
     }
 
     // cpp: layoutng/internal/layout_box_geometry.cc:603-623
@@ -1988,7 +1981,7 @@ impl LayoutBox {
         self.CheckIsNotDestroyed();
         // DynamicTo<Element>(GetNode())->GetAnchorPositionScrollData(): the
         // element's ElementRareData slot, read through the leased Document.
-        self.GetDOMNode()
+        self.GetNode()
             .filter(|node| node.IsElementNode())
             .map_or(
                 std::ptr::null_mut(),

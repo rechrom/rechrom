@@ -85,7 +85,7 @@ impl LayoutEngine {
                     valid = true;
                     let mut break_position = GetNextSoftBreak(mapping, &mut cursor);
                     let mut node = unsafe { flow_object.SlowFirstChild().as_ref() }
-                        .and_then(|first| first.GetDOMNode());
+                        .and_then(|first| first.GetNode());
                     while let Some(current) = node {
                         let Some(layout) = (unsafe { LayoutObjectFromNode(current).as_ref() })
                         else {

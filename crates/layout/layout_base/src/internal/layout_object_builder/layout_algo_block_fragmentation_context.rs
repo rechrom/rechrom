@@ -13,7 +13,7 @@ pub(super) fn fragmentation_context(mut ancestor: *mut LayoutObject) -> Fragment
         // The real node's ComputedStyle (Node::GetComputedStyle), the owner
         // the LayoutObject shares.
         let style = unsafe { &*ancestor }
-            .GetDOMNode()
+            .GetNode()
             .and_then(|node| node.GetComputedStyle());
         if style.is_some_and(|style| style.ColumnCount() > 1) {
             return FragmentationType::kFragmentColumn;

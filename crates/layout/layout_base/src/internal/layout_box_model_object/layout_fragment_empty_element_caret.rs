@@ -15,7 +15,7 @@ pub(super) fn LayoutBoxModelObjectLocalCaretRectForEmptyElement(
     let font = unsafe { owner.StyleRef().GetFont().as_ref() };
     let font_data = font.and_then(|font| unsafe { font.PrimaryFont().as_ref() });
     // `!IsEditable(*node)` on the real node under the Document lease.
-    let node = owner.GetDOMNode();
+    let node = owner.GetNode();
     if node.is_none_or(|node| !node.IsEditable())
         || font_data.is_none()
     {

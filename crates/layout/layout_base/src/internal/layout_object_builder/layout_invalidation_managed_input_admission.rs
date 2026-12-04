@@ -25,7 +25,6 @@ pub(super) fn GeometryMetadataEqual(new: &Option<ElementData>, old: &Option<Elem
             normalized.image_resource_known_to_be_opaque = old.image_resource_known_to_be_opaque;
             normalized.image_resource_maybe_animated = old.image_resource_maybe_animated;
             normalized.focused_image_map_area = old.focused_image_map_area.clone();
-            normalized.scroll_offset = old.scroll_offset;
             normalized.region_capture_crop_id = old.region_capture_crop_id;
             normalized == *old
         }

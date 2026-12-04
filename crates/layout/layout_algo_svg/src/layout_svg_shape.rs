@@ -262,7 +262,7 @@ impl LayoutSVGShape {
             return 1.;
         }
         // To<SVGGeometryElement>(GetNode())->pathLength() as authored.
-        let author = self.GetDOMNode().and_then(|node| node.SVGPathLength());
+        let author = self.GetNode().and_then(|node| node.SVGPathLength());
         let Some(author) = author else {
             return 1.;
         };
@@ -343,7 +343,7 @@ impl LayoutSVGShape {
         }
         // IsA<SVGPathElement>(GetNode()).
         let path_element = self
-            .GetDOMNode()
+            .GetNode()
             .is_some_and(|node| node.IsSVGElement() && node.LocalName() == "path");
         let stream = if path_element {
             unsafe { self.StyleRef().D().as_ref() }
@@ -460,7 +460,7 @@ impl LayoutSVGShape {
     }
     fn UpdateShapeFromElement(&mut self) {
         // The SVGGeometryElement's shape or path, read from GetNode().
-        let shape = self.GetDOMNode().and_then(|node| node.SVGShapeData());
+        let shape = self.GetNode().and_then(|node| node.SVGShapeData());
         if shape.as_ref() == self.shape.as_deref() {
             return;
         }

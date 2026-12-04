@@ -150,7 +150,7 @@ impl<'a> LayoutTreeBuilder<'a> {
     /// This deliberately takes the already returned owner instead of building
     /// an id index during every element's attachment.
     pub fn SetEditingNodeFacts(object: &mut LayoutObject, facts: crate::EditingNodeFacts) {
-        if let Some(node) = unsafe { object.GetNode().as_mut() } {
+        if let Some(node) = unsafe { object.GetNodeMetadata().as_mut() } {
             node.SetInputEditingFacts(facts);
         }
     }

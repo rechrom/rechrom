@@ -52,7 +52,7 @@ pub(super) fn RetainedStyleBindingOf(object: *const LayoutObject) -> RetainedSty
         let parent = unsafe { &*text_combine }.Parent();
         output.style = unsafe { &*parent }.StyleRef() as *const StyleComputedStyle;
     }
-    if unsafe { (*object).GetNode().is_null() } {
+    if unsafe { (*object).GetNodeMetadata().is_null() } {
         return output;
     }
     let layout_style = unsafe { &*object }.StyleRef();
@@ -89,7 +89,7 @@ fn EffectiveStyleResources<'a>(
     }
     let mut current = object;
     while let Some(candidate) = unsafe { current.as_ref() } {
-        if let Some(candidate_node) = unsafe { candidate.GetNode().as_ref() } {
+        if let Some(candidate_node) = unsafe { candidate.GetNodeMetadata().as_ref() } {
             if std::ptr::eq(candidate_node.InputFirstLineStyle(), effective_style) {
                 // SAFETY: the Node outlives this paint export like `node`.
                 let candidate_node = unsafe { &*(candidate_node as *const Node) };
@@ -115,7 +115,7 @@ pub(crate) fn LiveStyleResources(
     object: &LayoutObject,
     effective_style: *const StyleComputedStyle,
 ) -> Option<&crate::internal::layout_input::StyleResourceData> {
-    let node = unsafe { object.GetNode().as_ref() }?;
+    let node = unsafe { object.GetNodeMetadata().as_ref() }?;
     Some(EffectiveStyleResources(object, node, effective_style))
 }
 
@@ -197,7 +197,7 @@ pub(crate) fn LiveSvgTextDecorationSource<'a>(
             ancestor.StyleRef()
         };
         if style.GetTextDecorationLine() != TextDecorationLine::kNone {
-            let node = ancestor.GetNode();
+            let node = ancestor.GetNodeMetadata();
             if node.is_null() {
                 return None;
             }
@@ -254,7 +254,7 @@ pub(super) fn ExportProperties(
     }
     let layout_box = DynamicTo::<LayoutBox>(object);
     // Only objects with a Node carry source paint inputs.
-    if unsafe { (*object).GetNode().is_null() } {
+    if unsafe { (*object).GetNodeMetadata().is_null() } {
         return output;
     }
     output.logical_tree_order = unsafe { &*object }.LogicalTreeOrder();
@@ -351,7 +351,7 @@ fn FindSvgResourceObject(
     let mut current = root;
     while !current.is_null() {
         let candidate = unsafe { &*current };
-        let node = candidate.GetNode();
+        let node = candidate.GetNodeMetadata();
         if !node.is_null()
             && unsafe { &*node }.InputId() == target
             && unsafe { &*node }.InputKind() == kind
@@ -685,7 +685,7 @@ pub(crate) fn LiveReplacedLocalSelectionVisualRect(
 
 /// `DynamicTo<Element>(GetNode)` over the real DOM node.
 fn LiveElement(object: &LayoutObject) -> Option<dom_node::LiveNode<'_>> {
-    object.GetDOMNode().filter(|node| node.IsElementNode())
+    object.GetNode().filter(|node| node.IsElementNode())
 }
 
 /// Element::GetRegionCaptureCropId(), read as PaintController's
@@ -708,7 +708,7 @@ pub(crate) fn LiveTrackedElementSubRects(
 // source Node; ExportProperties exported no such facts for it either.
 
 fn LiveSourceNode(object: &LayoutObject) -> Option<&Node> {
-    unsafe { object.GetNode().as_ref() }
+    unsafe { object.GetNodeMetadata().as_ref() }
 }
 
 fn LiveElementInputData(
@@ -737,7 +737,7 @@ pub(crate) fn LiveSourceKind(object: &LayoutObject) -> Option<NodeKind> {
 pub(crate) fn LiveImageDecodingMode(
     object: &LayoutObject,
 ) -> Option<image_resource::ImageDecodingMode> {
-    let node = object.GetDOMNode()?;
+    let node = object.GetNode()?;
     let is_image_element = node.IsHTMLImageElement()
         || (node.IsHTMLElement("input")
             && node.InputType() == Some(dom_node::persistent_document::DOMInputType::kImage));
@@ -761,7 +761,7 @@ pub(crate) fn LiveImageDecodingMode(
 pub(crate) fn LiveVideoFrameResourceId(
     object: &LayoutObject,
 ) -> Option<Option<image_resource::ImageId>> {
-    let node = object.GetDOMNode()?;
+    let node = object.GetNode()?;
     Some(
         node.IsVideoElement()
             .then(|| node.GetDocument().VideoFrameMetadataFor(node.Id()))
@@ -789,7 +789,7 @@ pub(crate) fn LiveSvgViewBoxIsEmpty(object: &LayoutObject) -> Option<bool> {
 /// ancestor that is an <input>, <button>, <select> or <textarea>), walking
 /// out of UA shadow trees as EnclosingTextControl does.
 pub(crate) fn LiveTextControlHost(object: &LayoutObject) -> Option<Option<u64>> {
-    let mut ancestor = Some(object.GetDOMNode()?);
+    let mut ancestor = Some(object.GetNode()?);
     while let Some(node) = ancestor {
         if node.IsAnyHTMLElement()
             && matches!(node.LocalName(), "input" | "button" | "select" | "textarea")
@@ -985,26 +985,23 @@ pub(crate) fn LiveFormControl(
     }
 }
 
-/// The scroll offset PaintPropertyTreeBuilder applies: the source element's
-/// current, already-clamped offset; generated scroll owners without a source
-/// Node read their own PaintLayerScrollableArea.
+/// The scroll offset PaintPropertyTreeBuilder applies
+/// (PaintPropertyTreeBuilder::UpdateScrollAndScrollTranslation,
+/// core/paint/paint_property_tree_builder.cc): the box's own
+/// PaintLayerScrollableArea::GetScrollOffset. The LayoutView's area owns
+/// the page's main scroll offset (layout_view.cc, paint_layer_scrollable_
+/// area.cc); a box without an area has none.
 pub(crate) fn LiveScrollOffset(object: &LayoutObject) -> Offset {
-    match LiveElementInputData(object) {
-        Some(Some(data)) => data.scroll_offset,
-        Some(None) => Offset::default(),
-        None => {
-            let layout_box = DynamicTo::<LayoutBox>(object as *const LayoutObject);
-            let area = unsafe { layout_box.as_ref() }
-                .map_or(std::ptr::null_mut(), |box_| box_.GetScrollableArea());
-            unsafe { area.as_ref() }.map_or(Offset::default(), |area| {
-                let current = area.GetScrollOffset();
-                Offset {
-                    x: current.x() as f64,
-                    y: current.y() as f64,
-                }
-            })
+    let layout_box = DynamicTo::<LayoutBox>(object as *const LayoutObject);
+    let area = unsafe { layout_box.as_ref() }
+        .map_or(std::ptr::null_mut(), |box_| box_.GetScrollableArea());
+    unsafe { area.as_ref() }.map_or(Offset::default(), |area| {
+        let current = area.GetScrollOffset();
+        Offset {
+            x: current.x() as f64,
+            y: current.y() as f64,
         }
-    }
+    })
 }
 
 /// TextCombinePainter's inputs for an anonymous LayoutTextCombine: the

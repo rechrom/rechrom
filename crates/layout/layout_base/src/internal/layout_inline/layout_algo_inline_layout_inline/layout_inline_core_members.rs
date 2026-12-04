@@ -67,7 +67,7 @@ pub fn LayoutInlineComputeInitialShouldCreateBoxFragmentWithStyle(
     }
     // `element->MayBeImplicitAnchor()` or tracked sub-rects on the real
     // element under the Document lease.
-    this.GetDOMNode().is_some_and(|element| {
+    this.GetNode().is_some_and(|element| {
         element.IsElementNode()
             && (element.MayBeImplicitAnchor() || !element.TrackedElementSubRects().is_empty())
     })

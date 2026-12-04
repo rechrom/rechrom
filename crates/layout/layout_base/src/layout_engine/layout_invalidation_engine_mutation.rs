@@ -673,7 +673,7 @@ impl LayoutTreeUpdate<'_> {
         if let Some(mut tree) = engine.tree_.take() {
             if tree.HasRoot() {
                 let root = tree.RootMut();
-                if let Some(node) = unsafe { root.GetNode().as_mut() } {
+                if let Some(node) = unsafe { root.GetNodeMetadata().as_mut() } {
                     node.SetLayoutObject(std::ptr::null_mut());
                 }
                 root.Destroy();

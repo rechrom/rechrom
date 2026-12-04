@@ -1,7 +1,9 @@
 //! `DocumentEngine` changes the scroll, viewport and animation state it owns
 //! synchronously, in place, and reports only the `LifecycleInvalidation` the
 //! change made dirty (AGENTS.md 1.6, "Live objects change only through their
-//! owner").
+//! owner"). The scroll offset itself lives on Layout's resident
+//! PaintLayerScrollableArea; the Document records the scroll event and the
+//! pending paint-property update.
 
 use document::DocumentEngine;
 use dom::persistent_document::DOMNamespace;
@@ -17,12 +19,6 @@ fn connected_div(engine: &DocumentEngine) -> u64 {
     tree.Node(div).Id()
 }
 
-fn scroll_offset(engine: &DocumentEngine, node_id: u64) -> Offset {
-    let owner = engine.borrow();
-    let tree = owner.GetDocument();
-    tree.ScrollOffsetFor(tree.FindNodeById(node_id).unwrap())
-}
-
 // Source: ScrollableArea::SetScrollOffset (core/scroll/scrollable_area.cc):
 // an unchanged offset is a no-op.
 #[test]
@@ -31,14 +27,14 @@ fn set_scroll_offset_applies_in_place_and_invalidates_scroll_offset_only() {
     let node_id = connected_div(&engine);
     let offset = Offset { x: 0.0, y: 40.0 };
 
-    let invalidation = engine.SetScrollOffset(node_id, offset, ScrollType::kProgrammatic);
-    assert_eq!(scroll_offset(&engine, node_id), offset);
+    let invalidation =
+        engine.SetScrollOffset(node_id, Offset::default(), offset, ScrollType::kProgrammatic);
     assert_eq!(invalidation, LifecycleInvalidation::SCROLL_OFFSET);
     assert_eq!(engine.PendingScrollUpdateCount(), 1);
     assert!(engine.HasPendingScrollEvents());
 
     assert_eq!(
-        engine.SetScrollOffset(node_id, offset, ScrollType::kProgrammatic),
+        engine.SetScrollOffset(node_id, offset, offset, ScrollType::kProgrammatic),
         LifecycleInvalidation::NONE
     );
     let pending = engine.TakePendingScrollUpdates();
@@ -53,13 +49,12 @@ fn compositor_scroll_is_always_queued_as_compositor_owned() {
     let offset = Offset { x: 5.0, y: 0.0 };
 
     assert_eq!(
-        engine.DidCompositorScroll(node_id, offset),
+        engine.DidCompositorScroll(node_id, Offset::default(), offset),
         LifecycleInvalidation::SCROLL_OFFSET
     );
-    assert_eq!(scroll_offset(&engine, node_id), offset);
-    // The DOM already shows the offset; the acknowledgement is still queued.
+    // The area already shows the offset; the acknowledgement is still queued.
     assert_eq!(
-        engine.DidCompositorScroll(node_id, offset),
+        engine.DidCompositorScroll(node_id, offset, offset),
         LifecycleInvalidation::SCROLL_OFFSET
     );
     let pending = engine.TakePendingScrollUpdates();

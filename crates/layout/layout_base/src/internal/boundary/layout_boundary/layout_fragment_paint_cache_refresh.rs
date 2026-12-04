@@ -58,7 +58,7 @@ pub(super) fn ensure_style_indices(cache: &mut LayoutBoundaryCache) {
     cache.style_sources.clear();
     for &object in cache.source_objects.iter() {
         let current = unsafe { &*object };
-        let node = current.GetNode();
+        let node = current.GetNodeMetadata();
         if node.is_null() {
             continue;
         }

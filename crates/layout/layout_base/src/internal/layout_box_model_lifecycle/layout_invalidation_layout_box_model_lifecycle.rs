@@ -103,7 +103,7 @@ impl LayoutBoxModelObject {
         }
         // DynamicTo<Element>(GetNode()) is the real DOM element; its
         // AnchorPositionScrollData lives on its ElementRareData.
-        if let Some(element) = self.GetDOMNode().filter(|node| node.IsElementNode()) {
+        if let Some(element) = self.GetNode().filter(|node| node.IsElementNode()) {
             if NeedsAnchorPositionScrollData(element, new_style) {
                 // Element::EnsureAnchorPositionScrollData (element.cc).
                 if GetElementAnchorPositionScrollData(element).is_null() {

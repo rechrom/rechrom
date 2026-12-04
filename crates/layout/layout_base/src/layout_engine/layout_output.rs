@@ -1476,7 +1476,7 @@ impl<'a> PaintFragmentCursor<'a> {
         if !object.IsSVGContainer() && !object.IsSVGHiddenContainer() {
             return false;
         }
-        object.GetDOMNode().is_some_and(|node| {
+        object.GetNode().is_some_and(|node| {
             node.HasTagName(dom_node::persistent_document::DOMNamespace::kSVG, "use")
         })
     }
@@ -2190,6 +2190,10 @@ pub enum LayoutMetric {
     MaximumScrollLeft,
     MinimumScrollTop,
     MaximumScrollTop,
+    /// PaintLayerScrollableArea::GetScrollOffset, in the box's zoomed
+    /// pixels (Element::scrollLeft / scrollTop before unzooming).
+    ScrollOffsetLeft,
+    ScrollOffsetTop,
 }
 impl TryFrom<&str> for LayoutMetric {
     type Error = ();
@@ -2214,6 +2218,8 @@ impl TryFrom<&str> for LayoutMetric {
             "maximumScrollLeft" => MaximumScrollLeft,
             "minimumScrollTop" => MinimumScrollTop,
             "maximumScrollTop" => MaximumScrollTop,
+            "scrollOffsetLeft" => ScrollOffsetLeft,
+            "scrollOffsetTop" => ScrollOffsetTop,
             _ => return Err(()),
         })
     }
@@ -2349,9 +2355,6 @@ impl<'a> LayoutOutput<'a> {
             object,
         }
         .PositionForPoint(point, options)
-    }
-    pub fn ScrollOffsets(self) -> Vec<(u64, crate::internal::layout_input::Offset)> {
-        self.engine.tree_.as_ref().unwrap().OutputScrollOffsets()
     }
 }
 impl<'a> LayoutNode<'a> {

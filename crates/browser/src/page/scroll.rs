@@ -291,13 +291,15 @@ impl Page {
             return Ok(target);
         };
         self.state.EndAnimationPaintBatch();
-        // DidCompositorScroll has already committed the resident native area;
-        // the document's ScrollableArea owner takes the offset and queues the
-        // compositor acknowledgement for the retained fragment/property state.
-        let invalidation = self
-            .state
-            .document
-            .DidCompositorScroll(update.target_node_id, update.offset);
+        // DidCompositorScroll has already committed the resident native area,
+        // the offset's only owner; the Document enqueues the scroll event and
+        // queues the compositor acknowledgement for the retained
+        // fragment/property state.
+        let invalidation = self.state.document.DidCompositorScroll(
+            update.target_node_id,
+            update.before,
+            update.offset,
+        );
         self.state.ApplyInvalidation(invalidation);
         self.processed_compositor_scroll_sequence = sequence;
         Ok(Some(update.target_node_id))
@@ -586,9 +588,18 @@ impl Page {
                 .copied()
                 .find(|&index| document.Node(index).IsHTMLElement("html"))
                 .ok_or_else(|| io::Error::other("compositor scroll has no document root"))?;
-            let current = document.ScrollOffsetFor(root);
+            let root_id = document.Node(root).Id();
+            // The LayoutView's PaintLayerScrollableArea holds the page's
+            // current scroll offset.
+            let current = self
+                .state
+                .layout_engine
+                .borrow()
+                .Scroll()
+                .ScrollOffset(root_id)
+                .unwrap_or_default();
             (
-                document.Node(root).Id(),
+                root_id,
                 Offset {
                     x: current.x + delta.x,
                     y: current.y + delta.y,

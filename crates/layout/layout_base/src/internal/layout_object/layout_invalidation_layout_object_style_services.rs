@@ -38,7 +38,7 @@ impl LayoutObject {
         if self.IsAnonymous() {
             return;
         }
-        if let Some(element) = unsafe { DynamicTo::<Element>(self.GetNode()).as_mut() } {
+        if let Some(element) = unsafe { DynamicTo::<Element>(self.GetNodeMetadata()).as_mut() } {
             element.SetComputedStyle(style);
         }
     }

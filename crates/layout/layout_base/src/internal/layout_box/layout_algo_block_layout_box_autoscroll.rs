@@ -424,7 +424,7 @@ pub(super) fn LayoutBoxFindAutoscrollableInFrame(
         }
         object = current.Parent();
         let is_document_node = current
-            .GetDOMNode()
+            .GetNode()
             .is_some_and(|node| node.IsDocumentNode());
         if object.is_null() && is_document_node {
             return (std::ptr::null_mut(), true);

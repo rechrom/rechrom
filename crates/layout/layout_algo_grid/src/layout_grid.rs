@@ -12,7 +12,6 @@ use layout_base::{
         grid_track_collection::GridLayoutTrackCollection,
         layout_block::LayoutBlock,
         layout_box::LayoutBox,
-        layout_node_metadata::Element,
         layout_object::{LayoutObject, LayoutObjectClass, StyleChangeContext},
         min_max_sizes::MinMaxSizes,
     },

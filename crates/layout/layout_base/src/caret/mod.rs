@@ -71,14 +71,11 @@ impl NativeCaretGeometry {
             return None;
         }
         let object = unsafe { cursor.Cursor().GetLayoutObject().as_ref() }?;
-        let text_fragment =
-            foundation::DynamicTo::<crate::layout_text_fragment::LayoutTextFragment>(object);
-        let node = if let Some(fragment) = unsafe { text_fragment.as_ref() } {
-            unsafe { fragment.AssociatedTextNode().as_ref() }.map(|text| &**text)
-        } else {
-            unsafe { object.GetNode().as_ref() }
-        }?;
-        if node.InputId() != block.anchor_id {
+        // The real node's id (`GetNode()`, or a LayoutTextFragment's
+        // AssociatedTextNode, which is the same node when it is a Text
+        // node), read without a Document lease.
+        let node = object.DOMNodeHandle()?;
+        if node.Id() != block.anchor_id {
             return None;
         }
         let color = object.StyleRef().ResolvedCaretTextColor()?;

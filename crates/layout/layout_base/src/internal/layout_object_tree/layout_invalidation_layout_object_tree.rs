@@ -2,14 +2,8 @@
 
 use foundation::{DynamicTo, GCedHeapHashMap, HeapHashMap, MakeGarbageCollected, Member};
 
-use super::super::layout_node_metadata::Node;
 use super::super::layout_object::LayoutObject;
 use super::super::layout_view::LayoutView;
-
-unsafe extern "Rust" {
-    fn LayoutObjectGeneratingNodeProvider(object: *const LayoutObject) -> *mut Node;
-    fn LayoutObjectEnclosingNodeProvider(object: *const LayoutObject) -> *mut Node;
-}
 
 // C++ Member<const LayoutObject> retains traced identity; Rust's Member<T>
 // handle does not encode C++ constness, so access remains const below.
@@ -18,18 +12,6 @@ pub type LayoutObjectIndexMap = GCedHeapHashMap<Member<LayoutObject>, u32>;
 pub type IndexCache = HeapHashMap<Member<LayoutObject>, Member<LayoutObjectIndexMap>>;
 
 impl LayoutObject {
-    // cpp: layoutng/internal/layout_object.h:1698-1698
-    #[inline(never)]
-    pub fn GeneratingNode(&self) -> *mut Node {
-        unsafe { LayoutObjectGeneratingNodeProvider(self) }
-    }
-
-    // cpp: layoutng/internal/layout_object.h:1702-1702
-    #[inline(never)]
-    pub fn EnclosingNode(&self) -> *mut Node {
-        unsafe { LayoutObjectEnclosingNodeProvider(self) }
-    }
-
     // cpp: layoutng/internal/layout_object_hot.cc:191-197
     #[inline(never)]
     pub fn View(&self) -> *mut LayoutView {

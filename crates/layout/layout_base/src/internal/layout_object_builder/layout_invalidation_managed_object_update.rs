@@ -133,7 +133,7 @@ fn create_managed_object(
     let inherited_text_input =
         (kind == NodeKind::kText && explicit_text_style.is_null()).then(|| {
             assert!(!parent.is_null(), "LayoutText cannot be the layout root");
-            let parent_node = unsafe { &*parent }.GetNode();
+            let parent_node = unsafe { &*parent }.GetNodeMetadata();
             canonical_text_input(
                 unsafe { &*parent }.StyleRef(),
                 unsafe { &*parent_node }.InputStyleResources(),
@@ -466,7 +466,7 @@ fn create_managed_object(
     let parent_kind = if parent.is_null() {
         NodeKind::kBox
     } else {
-        let parent_node = unsafe { &*parent }.GetNode();
+        let parent_node = unsafe { &*parent }.GetNodeMetadata();
         if parent_node.is_null() {
             NodeKind::kBox
         } else {
@@ -575,7 +575,7 @@ fn create_managed_object(
         first_line_input.resources = first_line_resources;
         let mut parent_first_line_style = std::ptr::null();
         if !parent.is_null() {
-            let parent_node = unsafe { &*parent }.GetNode();
+            let parent_node = unsafe { &*parent }.GetNodeMetadata();
             parent_first_line_style = unsafe { &*parent_node }.InputFirstLineStyle();
             if parent_first_line_style.is_null() {
                 parent_first_line_style = unsafe { &*parent }.StyleRef();
@@ -653,7 +653,7 @@ fn create_managed_object(
     unsafe { &mut *metadata_node }.SetInputFirstLineStyle(layout_first_line_style);
     unsafe { &mut *metadata_node }.SetLayoutDetachSink(storage.detached_elements.clone());
     if previous.is_none() && !parent.is_null() {
-        let parent_node = unsafe { &*parent }.GetNode().cast::<ContainerNode>();
+        let parent_node = unsafe { &*parent }.GetNodeMetadata().cast::<ContainerNode>();
         unsafe { &mut *parent_node }
             .AppendChild(unsafe { &mut *metadata_node })
             .unwrap_or_else(|error| panic!("{error:?}"));
@@ -710,6 +710,7 @@ fn create_managed_object(
         unsafe { &mut *created }.SetNodeMetadataForTreeUpdate(metadata_node);
         // The factory's classification, fixed on the object at creation.
         unsafe { &mut *created }.SetSourceKind(kind);
+        unsafe { &mut *created }.SetIsStyleGenerated(style_generated);
         created
     };
     // Node::layout_object_ is established by Blink's layout-tree attachment
@@ -788,9 +789,6 @@ fn create_managed_object(
         unsafe { &mut *object }.SetShouldDoFullPaintInvalidationWithoutLayoutChange(
             foundation::PaintInvalidationReason::kStyle,
         );
-    }
-    if let Some(element) = input.element.as_ref() {
-        unsafe { &mut *metadata_node }.UpdateInputScrollOffset(element.scroll_offset);
     }
     if kind != NodeKind::kText {
         let establishes_fixed_container = unsafe { input.computed_style.as_ref() }.map_or_else(

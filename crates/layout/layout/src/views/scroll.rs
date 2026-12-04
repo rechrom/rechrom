@@ -65,6 +65,21 @@ impl<E: Deref<Target = LayoutEngine>> ScrollQueries<E> {
         self.engine.engine.LogicalScrollLayoutView()
     }
 
+    /// ScrollableArea::GetScrollOffset of `node_id`'s resident
+    /// PaintLayerScrollableArea (the LayoutView's for the document element).
+    #[inline]
+    pub fn ScrollOffset(&self, node_id: u64) -> Option<Offset> {
+        self.engine.engine.ScrollOffsetForNode(node_id)
+    }
+
+    /// LocalFrameView::EnqueueScrollEvents: the scrollers a clamping or
+    /// anchoring update moved since the last call (the LayoutView keeps the
+    /// queue, so taking it needs no exclusive engine borrow).
+    #[inline]
+    pub fn TakeScrollEventTargets(&self) -> Vec<u64> {
+        self.engine.engine.TakeScrollEventTargets()
+    }
+
     #[inline]
     pub fn SuppressScrollAnchoringForNode(
         &self,
@@ -117,6 +132,19 @@ impl<'a> ScrollQueries<&'a mut LayoutEngine> {
         engine
             .engine
             .DidCompositorScroll(expected, position, source_type)
+    }
+
+    /// ScrollableArea::SetScrollOffset on `node_id`'s resident area, now;
+    /// the previous offset, or None when the node has no scrollable area.
+    #[inline]
+    pub fn SetScrollOffset(
+        self,
+        node_id: u64,
+        offset: Offset,
+        scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType,
+    ) -> Option<Offset> {
+        let ScrollQueries { engine } = self;
+        engine.engine.SetScrollOffset(node_id, offset, scroll_type)
     }
 
     #[inline]

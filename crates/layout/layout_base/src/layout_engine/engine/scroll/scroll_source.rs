@@ -27,6 +27,8 @@ pub struct NativeCompositorScrollArea {
 #[derive(Clone, Copy, Debug)]
 pub struct NativeCompositorScrollUpdate {
     pub target_node_id: u64,
+    /// The area's offset before this update.
+    pub before: Offset,
     pub offset: Offset,
 }
 
@@ -139,16 +141,17 @@ impl LayoutEngine {
 
 
     /// ScrollingCoordinator::DidCompositorScroll and
-    /// ScrollableArea::DidCompositorScroll. The resident native area commits
-    /// first; the returned scalar mutation lets the embedding reflect the same
-    /// value into its DOM owner without exporting the area itself.
+    /// ScrollableArea::DidCompositorScroll. The resident native area, the
+    /// offset's only owner, commits it; the returned values (the node and its
+    /// offsets before and after) let the embedding enqueue the scroll event
+    /// and the paint update without exporting the area itself.
     pub fn DidCompositorScroll(
         &mut self,
         expected: foundation::CompositorElementId,
         position: Offset,
         _source_type: scroll_snap::scroll_source_type::ScrollSourceType,
     ) -> Option<NativeCompositorScrollUpdate> {
-        let (target_node_id, offset) = {
+        let (target_node_id, before, offset) = {
             let tree = self.GetLayoutTree()?;
             let _scope = self.NativeScrollPassScope();
             let view = unsafe {
@@ -169,20 +172,20 @@ impl LayoutEngine {
             let position = gfx::PointF::new(position.x as f32, position.y as f32);
             (
                 node.Id(),
+                area.GetScrollOffset(),
                 area.ClampScrollOffset(&area.ScrollPositionToOffset(&position)),
             )
+        };
+        let before = Offset {
+            x: f64::from(before.x()),
+            y: f64::from(before.y()),
         };
         let offset = Offset {
             x: f64::from(offset.x()),
             y: f64::from(offset.y()),
         };
         // ScrollableArea::DidCompositorScroll mutates the one resident
-        // PaintLayerScrollableArea in Chromium. Rechrom's retained attachment
-        // descriptor is not a second owner, but it is the input sampled by the
-        // next incremental lifecycle and by LayoutOutput::ScrollOffsets. Keep
-        // it on the same value in this transaction; otherwise a concurrent
-        // animation layout exports the pre-scroll value and Page reflects that
-        // stale value back into both DOM and the next compositor commit.
+        // PaintLayerScrollableArea (scrollable_area.cc).
         if !self.GetLayoutTreeMut()?.UpdateScrollOffset(
             target_node_id,
             offset,
@@ -192,8 +195,82 @@ impl LayoutEngine {
         }
         Some(NativeCompositorScrollUpdate {
             target_node_id,
+            before,
             offset,
         })
+    }
+
+    /// ScrollableArea::GetScrollOffset of the resident
+    /// PaintLayerScrollableArea of `node_id`'s box, the offset's only owner;
+    /// the document element's is the LayoutView's area (the page's main
+    /// scroll offset). None when the node has no box with an area.
+    pub fn ScrollOffsetForNode(&self, node_id: u64) -> Option<Offset> {
+        let tree = self.GetLayoutTree()?;
+        let _scope = self.NativeScrollPassScope();
+        let object = tree.GetLayoutObjectForNode(node_id)?;
+        let box_ = unsafe {
+            foundation::DynamicTo::<LayoutBox>(object as *const LayoutObject).as_ref()
+        }?;
+        let area = unsafe { box_.GetScrollableArea().as_ref() }?;
+        let offset = area.GetScrollOffset();
+        Some(Offset {
+            x: f64::from(offset.x()),
+            y: f64::from(offset.y()),
+        })
+    }
+
+    /// ScrollableArea::SetScrollOffset (core/scroll/scrollable_area.cc) ->
+    /// PaintLayerScrollableArea::UpdateScrollOffset
+    /// (core/paint/paint_layer_scrollable_area.cc:427-453): the resident area
+    /// of `node_id` takes the offset now, in place, so the caller's next
+    /// read sees it; the paint-property update waits for the next lifecycle.
+    /// Returns the area's offset before the update, or None when the node
+    /// has no resident scrollable area (Chromium has nothing to scroll then).
+    pub fn SetScrollOffset(
+        &mut self,
+        node_id: u64,
+        offset: Offset,
+        scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType,
+    ) -> Option<Offset> {
+        // ScrollableArea::SetScrollOffset never takes a non-finite offset
+        // (ScrollableArea::NormalizeNonFiniteScroll); the caller rejects it.
+        if !offset.x.is_finite() || !offset.y.is_finite() {
+            return None;
+        }
+        let before = self.ScrollOffsetForNode(node_id)?;
+        self.GetLayoutTreeMut()?
+            .UpdateScrollOffset(node_id, offset, scroll_type)
+            .then_some(before)
+    }
+
+    /// LocalFrameView::EnqueueScrollEvents (core/frame/local_frame_view.cc):
+    /// the scrollers whose offset a clamping or anchoring update changed
+    /// since the last call, as their node ids, keeping only those whose
+    /// offset still differs from its value before the first change.
+    pub fn TakeScrollEventTargets(&self) -> Vec<u64> {
+        let Some(tree) = self.GetLayoutTree() else {
+            return Vec::new();
+        };
+        let _scope = self.NativeScrollPassScope();
+        let Some(view) = (unsafe {
+            foundation::DynamicTo::<crate::internal::layout_view::LayoutView>(
+                tree.Root() as *const LayoutObject,
+            )
+            .as_ref()
+        }) else {
+            return Vec::new();
+        };
+        view.TakeScrollEventQueue()
+            .into_iter()
+            .filter_map(|(node_id, before)| {
+                let object = tree.GetLayoutObjectForNode(node_id)?;
+                let box_ = unsafe {
+                    foundation::DynamicTo::<LayoutBox>(object as *const LayoutObject).as_ref()
+                }?;
+                let area = unsafe { box_.GetScrollableArea().as_ref() }?;
+                (area.GetScrollOffset() != before).then_some(node_id)
+            })
+            .collect()
     }
 
     /// SelectionEditor::SetSelectionAndEndTyping keeps the actual anonymous
@@ -440,7 +517,7 @@ impl NativeScrollSource<'_> {
         // native text-field owner retains its actual InnerEditorElement.
         if object.IsTextField() {
             let host = object
-                .GetDOMNode()
+                .GetNode()
                 .expect("native text field retains its source TextControlElement");
             if let Some(editor) = host.TextControlInnerEditorElement() {
                 // Node::GetLayoutBox (node.h).
@@ -535,7 +612,7 @@ impl LayoutEngine {
         else {
             return false;
         };
-        let Some(node) = (unsafe { object.GetNode().as_mut() }) else {
+        let Some(node) = (unsafe { object.GetNodeMetadata().as_mut() }) else {
             return false;
         };
         node.SetInputEditingFacts(facts);

@@ -1256,7 +1256,7 @@ impl FragmentPaintData {
         if let Some(element) = self
             .paint
             .SourceObject()
-            .and_then(LayoutObject::GetDOMNode)
+            .and_then(LayoutObject::GetNode)
             .filter(|node| node.IsElementNode())
         {
             return element

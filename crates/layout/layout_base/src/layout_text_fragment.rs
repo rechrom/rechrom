@@ -6,10 +6,9 @@ use std::ops::{Deref, DerefMut};
 
 use foundation::graphics_types::graphics::dom_node_id::DOMNodeId;
 use foundation::{
-    DynamicTo, MakeGarbageCollected, Member, PhysicalOffset, String, Traceable, UChar, Visitor,
+    DynamicTo, MakeGarbageCollected, PhysicalOffset, String, Traceable, UChar, Visitor,
 };
 use crate::internal::editing::forward::Position;
-use crate::internal::layout_node_metadata::{Element, Node, Text};
 use crate::internal::layout_object::{HitTestResult, LayoutObject};
 use crate::internal::layout_text::LayoutText;
 
@@ -64,7 +63,9 @@ pub struct LayoutTextFragment {
     fragment_length_: u32,
     is_remaining_text_layout_object_: bool,
     content_string_: String,
-    first_letter_pseudo_element_: Member<Element>,
+    // Blink `Member<FirstLetterPseudoElement>`: the real pseudo-element
+    // node handle.
+    first_letter_pseudo_element_: Option<dom_node::Node>,
 }
 
 const _: () = assert!(std::mem::offset_of!(LayoutTextFragment, text_) == 0);
@@ -94,7 +95,7 @@ impl LayoutTextFragment {
             fragment_length_: length as u32,
             is_remaining_text_layout_object_: false,
             content_string_: text.clone(),
-            first_letter_pseudo_element_: Member::default(),
+            first_letter_pseudo_element_: None,
         }
     }
     // cpp: layoutng_inline/layout_text_fragment_layout.cc:35-41
@@ -134,9 +135,8 @@ impl LayoutTextFragment {
     // cpp: layoutng_inline/layout_text_fragment_layout.cc:54-59
     pub fn CompleteText(&self) -> String {
         self.CheckIsNotDestroyed();
-        let text = self.AssociatedTextNode();
-        if !text.is_null() {
-            return unsafe { &*text }.data().clone();
+        if let Some(text) = self.AssociatedTextNode() {
+            return String::from_utf16(text.DataUTF16());
         }
         self.ContentString().clone()
     }
@@ -170,13 +170,13 @@ impl LayoutTextFragment {
         self.CheckIsNotDestroyed();
         "LayoutTextFragment"
     }
-    pub fn SetFirstLetterPseudoElement(&mut self, element: *mut Element) {
+    pub fn SetFirstLetterPseudoElement(&mut self, element: Option<dom_node::Node>) {
         self.CheckIsNotDestroyed();
-        self.first_letter_pseudo_element_ = Member::from_ptr(element);
+        self.first_letter_pseudo_element_ = element;
     }
-    pub fn GetFirstLetterPseudoElement(&self) -> *mut Element {
+    pub fn GetFirstLetterPseudoElement(&self) -> Option<dom_node::Node> {
         self.CheckIsNotDestroyed();
-        self.first_letter_pseudo_element_.Get()
+        self.first_letter_pseudo_element_
     }
     pub fn SetIsRemainingTextLayoutObject(&mut self, remaining: bool) {
         self.CheckIsNotDestroyed();
@@ -187,19 +187,21 @@ impl LayoutTextFragment {
         self.is_remaining_text_layout_object_
     }
     // cpp: layoutng_inline/layout_text_fragment_layout.cc:111-114
-    pub fn AssociatedTextNode(&self) -> *mut Text {
+    // `DynamicTo<Text>(GetNode())` on the real node, under the Document lease.
+    pub fn AssociatedTextNode(&self) -> Option<dom_node::LiveNode<'_>> {
         self.CheckIsNotDestroyed();
-        DynamicTo::<Text>(self.GetNode())
+        self.GetNode().filter(|node| node.IsTextNode())
     }
     // cpp: layoutng_inline/layout_text_fragment_layout.cc:116-127
     pub fn GetFirstLetterPart(&self) -> *mut LayoutText {
         self.CheckIsNotDestroyed();
-        if !self.is_remaining_text_layout_object_
-            || self.first_letter_pseudo_element_.Get().is_null()
-        {
+        if !self.is_remaining_text_layout_object_ {
             return std::ptr::null_mut();
         }
-        let container = unsafe { &*self.first_letter_pseudo_element_.Get() }.GetLayoutObject();
+        let Some(pseudo) = self.first_letter_pseudo_element_ else {
+            return std::ptr::null_mut();
+        };
+        let container = crate::internal::layout_object::LayoutObjectForNode(pseudo);
         if container.is_null() {
             return std::ptr::null_mut();
         }
@@ -247,7 +249,7 @@ impl LayoutTextFragment {
     // cpp: layoutng_inline/layout_text_fragment_layout.cc:48-52
     pub fn WillBeDestroyed(&mut self) {
         self.CheckIsNotDestroyed();
-        self.first_letter_pseudo_element_ = Member::default();
+        self.first_letter_pseudo_element_ = None;
         self.text_.WillBeDestroyed();
     }
     // cpp: layoutng_inline/layout_text_fragment.h:137-146
@@ -262,14 +264,13 @@ impl LayoutTextFragment {
 impl Drop for LayoutTextFragment {
     // cpp: layoutng_inline/layout_text_fragment_layout.cc:31-33
     fn drop(&mut self) {
-        debug_assert!(self.first_letter_pseudo_element_.Get().is_null());
+        debug_assert!(self.first_letter_pseudo_element_.is_none());
     }
 }
 
 impl Traceable for LayoutTextFragment {
     // cpp: layoutng_inline/layout_text_fragment_layout.cc:43-46
     fn Trace(&self, visitor: &mut Visitor<'_>) {
-        visitor.Trace(&self.first_letter_pseudo_element_);
         self.text_.Trace(visitor);
     }
 }

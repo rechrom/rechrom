@@ -32,7 +32,7 @@ pub(crate) fn ensure_layout_boundary_object_index(
         // Topology mutations clear every cached pointer before rebuilding.
         cache.objects.push(object);
         let current = unsafe { &*object };
-        let node = current.GetNode();
+        let node = current.GetNodeMetadata();
         if !node.is_null() {
             source_objects.push(object);
             let input_node = unsafe { &*node };

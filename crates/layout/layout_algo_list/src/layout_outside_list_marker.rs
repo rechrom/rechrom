@@ -67,7 +67,7 @@ impl LayoutOutsideListMarker {
             if !next.IsInline()
                 && !next.IsFloatingOrOutOfFlowPositioned()
                 && next
-                    .GetDOMNode()
+                    .GetNode()
                     .is_some_and(|node| node.IsHTMLElement("ul") || node.IsHTMLElement("ol"))
             {
                 return true;

@@ -132,7 +132,7 @@ impl FontBinding {
     #[inline(never)]
     pub(super) fn new(root: &mut LayoutObject, space: &ConstraintSpace) -> Self {
         let mut trace = crate::layout_reuse::trace::font_environment_span();
-        let root_node = root.GetNode();
+        let root_node = root.GetNodeMetadata();
         if root_node.is_null() {
             panic!("Layout root requires standalone metadata");
         }
@@ -185,7 +185,7 @@ impl FontBinding {
 
     pub(super) fn Commit(&mut self, root: &mut LayoutObject) {
         if let Some(cache) = self.cache.take() {
-            let root_node = root.GetNode();
+            let root_node = root.GetNodeMetadata();
             unsafe { &mut *root_node }.SetReusableLayoutEnvironment(Some(cache));
         }
     }

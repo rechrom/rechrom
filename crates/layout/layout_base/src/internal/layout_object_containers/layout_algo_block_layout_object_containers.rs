@@ -5,19 +5,7 @@ use foundation::{DynamicTo, EPosition, To};
 use super::super::layout_block::LayoutBlock;
 use super::super::layout_block_flow::LayoutBlockFlow;
 use super::super::layout_box::LayoutBox;
-use super::super::layout_node_metadata::Element;
 use super::super::layout_object::{AncestorSkipInfo, LayoutObject};
-
-unsafe extern "Rust" {
-    fn LayoutObjectScrollParentProvider(
-        object: *const LayoutObject,
-        base: *const Element,
-    ) -> *mut Element;
-    fn LayoutObjectOffsetParentProvider(
-        object: *const LayoutObject,
-        base: *const Element,
-    ) -> *mut Element;
-}
 
 // cpp: layoutng/internal/layout_object_containers.cc:33-50
 fn FindColumnSpannerContainer(
@@ -64,26 +52,6 @@ fn FindAncestorByPredicate(
 }
 
 impl LayoutObject {
-    // cpp: layoutng/internal/layout_object.h:1853-1853
-    #[inline(never)]
-    pub fn ScrollParent(&self, base: *const Element) -> *mut Element {
-        unsafe { LayoutObjectScrollParentProvider(self, base) }
-    }
-
-    pub fn ScrollParentDefault(&self) -> *mut Element {
-        self.ScrollParent(std::ptr::null())
-    }
-
-    // cpp: layoutng/internal/layout_object.h:1857-1857
-    #[inline(never)]
-    pub fn OffsetParent(&self, base: *const Element) -> *mut Element {
-        unsafe { LayoutObjectOffsetParentProvider(self, base) }
-    }
-
-    pub fn OffsetParentDefault(&self) -> *mut Element {
-        self.OffsetParent(std::ptr::null())
-    }
-
     // cpp: layoutng/internal/layout_object_core_services.cc:302-313
     #[inline(never)]
     pub fn IsContainedBy(&self, object: *const LayoutObject) -> bool {
@@ -114,7 +82,7 @@ impl LayoutObject {
         }
         // `IsA<HTMLFieldSetElement>(parent->GetNode())` on the real node.
         if !unsafe { &*parent }
-            .GetDOMNode()
+            .GetNode()
             .is_some_and(|node| node.IsHTMLFieldSetElement())
         {
             return false;

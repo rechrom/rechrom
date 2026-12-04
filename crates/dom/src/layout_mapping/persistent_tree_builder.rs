@@ -243,9 +243,7 @@ pub(super) fn ElementMetadata(
         data.column_span = attribute_number(node, "span", 1.0).max(1.0) as u32;
     }
 
-    // cpp: dom_to_layout/layout_object_tree_builder.cc:506-513
     // cpp: dom_to_layout/layout_object_tree_builder.cc:514-543
-    data.scroll_offset = document.ScrollOffsetFor(index);
     if node.Namespace() == DOMNamespace::kSVG {
         element_metadata_svg(node, ResolveSVGTextPath(document, index), &mut data);
         if node.Name() == "filter" {

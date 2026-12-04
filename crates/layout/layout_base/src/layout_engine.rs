@@ -37,7 +37,7 @@ use layout_invalidation_tree_facts::{collect_layout_tree_facts, LayoutTreeFacts}
 mod layout_tree_update;
 pub use layout_tree_update::{LayoutTreeBuilder, LayoutTreeUpdate};
 // The sequence-scoped `&dom_node::Document` lease the Layout doors, Paint
-// and the synchronous readers open (LayoutObject::GetDOMNode reads through it).
+// and the synchronous readers open (LayoutObject::GetNode reads through it).
 pub mod document_lease;
 pub use document_lease::{DocumentLease, HasDocumentLease, HeldDocumentLease, LayoutDocument};
 // `impl LayoutEngine` families, grouped like the facade's `layout::views`.
@@ -1389,14 +1389,6 @@ impl LayoutEngine {
         // layout phase in Chromium. Do it before publishing fragments so the
         // one canonical scroll owner feeds PrePaint and the compositor.
         scroll_anchor_adjustments.Perform();
-        // Clamp/anchoring changed the resident ScrollableArea.  The extracted
-        // retained attachment descriptor must acknowledge that same scalar
-        // before a later style update can reconcile the node again; it is not
-        // a second scroll owner or a Page-originated mutation.
-        self.tree_
-            .as_mut()
-            .expect("layout transaction requires a resident tree")
-            .CommitResidentScrollOffsets();
         trace.set(
             "layout_result_reused",
             (result == previous_result) as u8 as f64,

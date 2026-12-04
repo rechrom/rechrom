@@ -588,11 +588,8 @@ impl LocalFrame {
         if !self.IsCurrentRuntime(runtime) {
             return;
         }
-        for update in result.offsets {
-            runtime
-                .document
-                .ApplyScrollOffset(update.node_id, update.offset);
-        }
+        // `result.offsets` already moved the child's resident
+        // PaintLayerScrollableAreas, the offsets' only owners.
         for request in result.programmatic_requests {
             self.SetProgrammaticScrollOffset(
                 runtime,
