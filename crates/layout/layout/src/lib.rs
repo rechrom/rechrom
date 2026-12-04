@@ -130,6 +130,14 @@ pub mod result {
         TextCombineEmphasisPaintData,
         TextCombinePaintData,
     };
+    // Borrowed painter views: HighlightStyleUtils::HighlightPaintingStyle for
+    // ::selection (core/highlight/highlight_style_utils.cc) and the
+    // overflow controls ScrollableAreaPainter reads off the box's
+    // PaintLayerScrollableArea (core/paint/scrollable_area_painter.cc). Read
+    // by paint_painter_box.
+    pub use layout_base::fragment_tree::{
+        OverflowControlsPaintView, SelectionPaintingStyle,
+    };
     // Read by prepaint (paint-resource invalidation).
     pub use layout_base::fragment_tree::paint_resource_usage::SamePaintResourcesFor;
     // Layout-computed paint data Chromium's painters read off the painted

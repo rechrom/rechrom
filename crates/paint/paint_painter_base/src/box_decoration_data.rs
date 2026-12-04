@@ -76,7 +76,7 @@ impl BoxDecorationData {
                 .is_some_and(|shadows| !shadows.Shadows().is_empty());
 
         let should_paint_gap_decorations =
-            fragment.ViewGapRules().is_some() && !paint_info.ShouldSkipGapDecorations();
+            fragment.GapRules().is_some() && !paint_info.ShouldSkipGapDecorations();
 
         // Chromium resolves the bleed avoidance lazily, at the first
         // GetBackgroundBleedAvoidance() (box_decoration_data.h:68-72,172), so

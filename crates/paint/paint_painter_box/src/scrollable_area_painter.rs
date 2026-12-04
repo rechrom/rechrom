@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use paint_artifact::paint_property_tree::{PropertyTreeState, TransformPaintPropertyNode};
 
-use layout::result::{ScrollbarPaintAxis, ScrollbarPaintData};
+use layout::result::{OverflowControlsPaintView, ScrollbarPaintAxis};
+use layout::values::ResizerHitTestType;
 use paint_input_types::layout_input::{Offset, PaintPathCommand, PaintPathVerb, Size};
 use paint_input_types::layout_input_types::Color;
 
@@ -18,7 +19,7 @@ use crate::box_painter_base::IsVisible;
 use crate::object_painter::GetHitTestOpaqueness;
 use crate::display_item_id::{DisplayItemId, DisplayItemIdType};
 use crate::drawing_recorder::DrawingRecorder;
-use crate::fragment_style::InvertColorIfNeededForFragment;
+use crate::fragment_style::{FragmentStyle, InvertColorIfNeededForFragment};
 use crate::paint_auto_dark_mode::ElementRole;
 use crate::paint_chunker::DisplayItemClientInfo;
 use crate::paint_context::PaintContext;
@@ -30,10 +31,19 @@ use crate::paint_info::PaintInfo;
 use crate::paint_object::PaintObject;
 use crate::{PaintPhase, PaintRect};
 
-/// One lazily exported overflow-control payload shared by the painters of a
-/// single box paint (see ScrollableAreaPainter::Scrollbars).
-pub type ScrollbarPaintDataCell =
-    std::cell::OnceCell<Option<std::sync::Arc<ScrollbarPaintData>>>;
+/// The DisplayItemClient facts of the scroll corner (ScrollCornerDisplayItem
+/// Client, read from the live PaintLayerScrollableArea; id 0 without one).
+fn ScrollCornerClient(controls: &OverflowControlsPaintView<'_>) -> (u64, DisplayItemClientInfo) {
+    let (id, state) = controls.ScrollCornerClient();
+    (
+        id,
+        DisplayItemClientInfo {
+            is_cacheable: state.is_cacheable,
+            invalidation_reason: state.invalidation_reason,
+            is_just_created: state.is_just_created,
+        },
+    )
+}
 
 // Source: core/paint/scrollable_area_painter.cc:233-250.
 fn ShouldPaintOverflowControls(
@@ -211,35 +221,11 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
         Self { node, context }
     }
 
-    /// The scrollable area's positioned overflow-control payload, exported
-    /// at most once per `cell`. Chromium's painters read the same
-    /// PaintLayerScrollableArea directly for every control
-    /// (scrollable_area_painter.cc:97-114,218-305); a box painter that both
-    /// paints the controls and records the resizer hit-test data in one
-    /// PaintObject shares one export instead of repositioning the controls
-    /// and rebuilding the payload for each.
-    fn Scrollbars<'d>(&self, cell: &'d ScrollbarPaintDataCell) -> Option<&'d ScrollbarPaintData> {
-        cell.get_or_init(|| {
-            self.node
-                .Fragment()
-                .expect("paint tree node has a fragment")
-                .ViewScrollbars()
-        })
-        .as_deref()
-    }
-
     // Source: core/paint/scrollable_area_painter.h:34-37.
-    // Source: core/paint/scrollable_area_painter.cc:218-446.
+    // Source: core/paint/scrollable_area_painter.cc:218-446. Every control
+    // is read from the box's live PaintLayerScrollableArea and its Scrollbar
+    // objects when it is recorded.
     pub fn PaintOverflowControls(&self, info: &PaintInfo<'c, 'o>) {
-        self.PaintOverflowControlsWithData(info, &ScrollbarPaintDataCell::new());
-    }
-
-    /// PaintOverflowControls reading the payload through `scrollbars`.
-    pub fn PaintOverflowControlsWithData(
-        &self,
-        info: &PaintInfo<'c, 'o>,
-        scrollbars: &ScrollbarPaintDataCell,
-    ) {
         let fragment = self
             .node
             .Fragment()
@@ -248,15 +234,18 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
         // (scrollable_area_painter.cc). The phase test reads
         // ShouldOverflowControlsPaintAsOverlay() from the scrollable area
         // before any control geometry is read or recorded.
-        let Some(paint_as_overlay) = fragment.ViewScrollbarsPaintAsOverlay() else {
+        let Some(controls) = fragment.OverflowControls() else {
             return;
         };
-        if !ShouldPaintOverflowControls(self.node, paint_as_overlay, info.phase) {
+        if !ShouldPaintOverflowControls(
+            self.node,
+            controls.ShouldOverflowControlsPaintAsOverlay(),
+            info.phase,
+        ) {
             return;
         }
-        let Some(data) = self.Scrollbars(scrollbars) else {
-            return;
-        };
+        let theme = controls.Theme();
+        let uses_overlay_scrollbars = controls.HasOverlayScrollbars();
         let _border_properties = OverflowControlsProperties(self.node)
             .map(|state| ScopedPaintChunkProperties::state(self.context, state))
             .or_else(|| {
@@ -274,7 +263,7 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
             // Source: scrollable_area_painter.cc:312-324. Overlay scrollbars
             // are suppressed while printing, and every control is culled in
             // its rounded paint-offset geometry before recording.
-            if data.uses_overlay_scrollbars && fragment.paint.IsPrinting() {
+            if uses_overlay_scrollbars && fragment.paint.IsPrinting() {
                 return;
             }
             let visual_rect = AbsoluteRoundedRect(self.node, axis.track_offset, axis.track_size);
@@ -293,18 +282,12 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                     },
                     fragment: self.node.DisplayItemFragment(),
                 },
-                {
-                    let state = fragment.paint.ScrollClientState(
-                        axis.display_item_client_id,
-                        axis.display_item_client_invalidation_reason,
-                        axis.display_item_client_is_cacheable,
-                        axis.display_item_client_is_just_created.get(),
-                    );
-                    DisplayItemClientInfo {
-                        is_cacheable: state.is_cacheable,
-                        invalidation_reason: state.invalidation_reason,
-                        is_just_created: state.is_just_created,
-                    }
+                // Scrollbar::DisplayItemClient, read from the live Scrollbar
+                // for this recording.
+                DisplayItemClientInfo {
+                    is_cacheable: axis.display_item_client_is_cacheable,
+                    invalidation_reason: axis.display_item_client_invalidation_reason,
+                    is_just_created: axis.display_item_client_is_just_created.get(),
                 },
                 visual_rect,
                 Some(scroll_translation.clone()),
@@ -322,15 +305,15 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                         width: axis.thumb_size.width,
                         height: axis.thumb_size.height,
                     },
-                    thumb_color: data.thumb_color,
+                    thumb_color: theme.thumb_color,
                     painted_opacity: axis.painted_opacity,
                     painted_thumb_width: axis.painted_thumb_width,
-                    is_solid_color: data.is_solid_color,
-                    uses_macos_painted_scrollbars: data.uses_macos_painted_scrollbars,
+                    is_solid_color: theme.is_solid_color,
+                    uses_macos_painted_scrollbars: theme.uses_macos_painted_scrollbars,
                     horizontal: axis.horizontal,
-                    overlay: data.uses_overlay_scrollbars,
+                    overlay: uses_overlay_scrollbars,
                     left_side_vertical: axis.left_side_vertical,
-                    minimum_thumb_length: data.minimum_thumb_length,
+                    minimum_thumb_length: theme.minimum_thumb_length,
                     // Consumed from the live Scrollbar when recorded; a
                     // detached payload conservatively needs an update.
                     needs_update_display: fragment
@@ -340,7 +323,7 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                         .unwrap_or(true),
                     hit_test_opaqueness: ScrollbarHitTestOpaqueness(
                         fragment,
-                        data.theme_disallows_hit_test,
+                        !theme.allows_hit_test,
                     ),
                 },
                 fragment.paint.DisplayItemRasterEffectOutset(),
@@ -355,7 +338,7 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                     phase: info.phase,
                     node_id: fragment.ViewNodeId(),
                     rect: visual_rect,
-                    color: data.track_color,
+                    color: theme.track_color,
                     horizontal: axis.horizontal,
                     ..Default::default()
                 },
@@ -368,7 +351,7 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                         phase: info.phase,
                         node_id: fragment.ViewNodeId(),
                         rect: AbsoluteRoundedRect(self.node, axis.thumb_offset, axis.thumb_size),
-                        color: data.thumb_color,
+                        color: theme.thumb_color,
                         horizontal: axis.horizontal,
                         ..Default::default()
                     },
@@ -404,7 +387,7 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                         phase: info.phase,
                         node_id: fragment.ViewNodeId(),
                         rect: AbsoluteRoundedRect(self.node, axis.track_offset, button_size),
-                        color: data.button_color,
+                        color: theme.button_color,
                         horizontal: axis.horizontal,
                         at_start: true,
                         ..Default::default()
@@ -417,7 +400,7 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                         phase: info.phase,
                         node_id: fragment.ViewNodeId(),
                         rect: AbsoluteRoundedRect(self.node, end_offset, button_size),
-                        color: data.button_color,
+                        color: theme.button_color,
                         horizontal: axis.horizontal,
                         ..Default::default()
                     },
@@ -426,37 +409,26 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
             }
             self.context.borrow_mut().EndDrawingRecorder();
         };
-        if let Some(horizontal) = data.horizontal.as_ref() {
-            paint_axis(horizontal);
+        if let Some(horizontal) = controls.Scrollbar(true) {
+            paint_axis(&horizontal);
         }
-        if let Some(vertical) = data.vertical.as_ref() {
-            paint_axis(vertical);
+        if let Some(vertical) = controls.Scrollbar(false) {
+            paint_axis(&vertical);
         }
-        let corner_rect = AbsoluteRoundedRect(self.node, data.corner_offset, data.corner_size);
-        if data.corner_size.width > 0.0
-            && data.corner_size.height > 0.0
+        let corner = controls.ScrollCornerRect();
+        let corner_rect = AbsoluteRoundedRect(self.node, corner.offset, corner.size);
+        if corner.size.width > 0.0
+            && corner.size.height > 0.0
             && IsVisible(self.node, &corner_rect)
             // Source: scrollable_area_painter.cc:429-432. The ordinary source
             // corner remains transparent behind overlay scrollbars.
-            && !data.uses_overlay_scrollbars
+            && !uses_overlay_scrollbars
         {
+            let (corner_client_id, corner_client) = ScrollCornerClient(&controls);
             let corner_id = DisplayItemId {
-                client_id: data.corner_client_id,
+                client_id: corner_client_id,
                 r#type: DisplayItemIdType::kScrollCorner,
                 fragment: self.node.DisplayItemFragment(),
-            };
-            let corner_client = {
-                let state = fragment.paint.ScrollClientState(
-                    data.corner_client_id,
-                    data.corner_client_invalidation_reason,
-                    data.corner_client_is_cacheable,
-                    data.corner_client_is_just_created.get(),
-                );
-                DisplayItemClientInfo {
-                    is_cacheable: state.is_cacheable,
-                    invalidation_reason: state.invalidation_reason,
-                    is_just_created: state.is_just_created,
-                }
             };
             // Source: scrollbar_theme.cc ScrollbarTheme::PaintScrollCorner
             // returns after DrawingRecorder::UseCachedDrawingIfPossible for
@@ -479,55 +451,39 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                     phase: info.phase,
                     node_id: fragment.ViewNodeId(),
                     rect: corner_rect,
-                    color: data.corner_color,
+                    color: theme.corner_color,
                     ..Default::default()
                 },
                 self.node,
             );
             }
         }
-        self.PaintResizer(info, data);
+        self.PaintResizer(info, &controls);
     }
 
     // Source: core/paint/scrollable_area_painter.cc:43-95,116-216. Custom
     // ::-webkit-resizer pseudo painting remains outside this source payload;
     // the ordinary platform resizer follows the source recorder and path.
-    // PaintOverflowControls passes the scrollable area's control geometry it
-    // already read: PaintOverflowControls (scrollable_area_painter.cc:218-446)
-    // paints the resizer from the same PaintLayerScrollableArea.
-    fn PaintResizer(&self, info: &PaintInfo<'c, 'o>, data: &ScrollbarPaintData) {
+    // PaintOverflowControls passes the PaintLayerScrollableArea it already
+    // holds (scrollable_area_painter.cc:218-446).
+    fn PaintResizer(&self, info: &PaintInfo<'c, 'o>, controls: &OverflowControlsPaintView<'_>) {
         let fragment = self
             .node
             .Fragment()
             .expect("paint tree node has a fragment");
-        if data.resizer_pointer_size.width <= 0.0 || data.resizer_pointer_size.height <= 0.0 {
+        let resizer = controls.ResizerCornerRect(ResizerHitTestType::kResizerForPointer);
+        if resizer.size.width <= 0.0 || resizer.size.height <= 0.0 {
             return;
         }
-        let visual_rect = AbsoluteRoundedRect(
-            self.node,
-            data.resizer_pointer_offset,
-            data.resizer_pointer_size,
-        );
+        let visual_rect = AbsoluteRoundedRect(self.node, resizer.offset, resizer.size);
         if !IsVisible(self.node, &visual_rect) {
             return;
         }
+        let (corner_client_id, client) = ScrollCornerClient(controls);
         let id = DisplayItemId {
-            client_id: data.corner_client_id,
+            client_id: corner_client_id,
             r#type: DisplayItemIdType::kResizer,
             fragment: self.node.DisplayItemFragment(),
-        };
-        let client = {
-            let state = fragment.paint.ScrollClientState(
-                data.corner_client_id,
-                data.corner_client_invalidation_reason,
-                data.corner_client_is_cacheable,
-                data.corner_client_is_just_created.get(),
-            );
-            DisplayItemClientInfo {
-                is_cacheable: state.is_cacheable,
-                invalidation_reason: state.invalidation_reason,
-                is_just_created: state.is_just_created,
-            }
         };
         if self
             .context
@@ -539,7 +495,11 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
         let _recorder =
             DrawingRecorder::with_client(self.context, self.node, id, client, visual_rect);
         let (dark_path, light_path, stroke_width) =
-            PlatformResizerPaths(visual_rect, data.resizer_paint_scale, data.resizer_on_left);
+            PlatformResizerPaths(
+                visual_rect,
+                controls.ScaleFromDIP(),
+                controls.ShouldPlaceVerticalScrollbarOnLeft(),
+            );
         for (path, color) in [
             (
                 dark_path,
@@ -576,7 +536,7 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
             );
         }
         if !foundation::RuntimeEnabledFeatures::TextAreaResizerFixedSizeEnabled()
-            && data.needs_scroll_corner
+            && controls.NeedsScrollCorner()
         {
             for item in [
                 DisplayItem {
@@ -627,11 +587,6 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
     // Source: core/paint/scrollable_area_painter.h:42-45.
     // Source: core/paint/scrollable_area_painter.cc:97-114.
     pub fn RecordResizerScrollHitTestData(&self) {
-        self.RecordResizerScrollHitTestDataWithData(&ScrollbarPaintDataCell::new());
-    }
-
-    /// RecordResizerScrollHitTestData reading the payload through `scrollbars`.
-    pub fn RecordResizerScrollHitTestDataWithData(&self, scrollbars: &ScrollbarPaintDataCell) {
         let fragment = self
             .node
             .Fragment()
@@ -639,43 +594,23 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
         // Source: scrollable_area_painter.cc RecordResizerScrollHitTestData
         // returns on !box->CanResize() before reading any control geometry;
         // CanResize requires a `resize` style (LayoutBox::CanResize), and
-        // without it ResizerCornerRect is empty. Do not materialize the
-        // positioned scrollbar payload just to find an empty resizer.
-        if fragment
-            .paint
-            .style
-            .Source()
-            .is_some_and(|style| !style.HasResize())
-        {
+        // without it ResizerCornerRect is empty.
+        if !FragmentStyle(fragment).HasResize() {
             return;
         }
-        let Some(data) = self.Scrollbars(scrollbars) else {
+        let Some(controls) = fragment.OverflowControls() else {
             return;
         };
-        if data.resizer_touch_size.width <= 0.0 || data.resizer_touch_size.height <= 0.0 {
+        let resizer = controls.ResizerCornerRect(ResizerHitTestType::kResizerForTouch);
+        if resizer.size.width <= 0.0 || resizer.size.height <= 0.0 {
             return;
         }
+        let (corner_client_id, corner_client) = ScrollCornerClient(&controls);
         self.context.borrow_mut().RecordResizerScrollHitTestData(
             self.node,
-            data.corner_client_id,
-            {
-                let state = fragment.paint.ScrollClientState(
-                    data.corner_client_id,
-                    data.corner_client_invalidation_reason,
-                    data.corner_client_is_cacheable,
-                    data.corner_client_is_just_created.get(),
-                );
-                DisplayItemClientInfo {
-                    is_cacheable: state.is_cacheable,
-                    invalidation_reason: state.invalidation_reason,
-                    is_just_created: state.is_just_created,
-                }
-            },
-            AbsoluteRoundedRect(
-                self.node,
-                data.resizer_touch_offset,
-                data.resizer_touch_size,
-            ),
+            corner_client_id,
+            corner_client,
+            AbsoluteRoundedRect(self.node, resizer.offset, resizer.size),
         );
     }
 }

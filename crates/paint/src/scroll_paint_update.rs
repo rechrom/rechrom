@@ -638,7 +638,8 @@ impl RetainedScrollPaintState {
                 // PaintLayerScrollableArea::ShouldOverflowControlsPaintAsOverlay
                 // of the box's live scrollable area, when it owns controls.
                 controls: f
-                    .ViewScrollbarsPaintAsOverlay()
+                    .OverflowControls()
+                    .map(|controls| controls.ShouldOverflowControlsPaintAsOverlay())
                     .map(|should_paint_as_overlay| {
                         let object = paint_object::PaintObject::FromCursor(
                             node.cursor,
@@ -1251,7 +1252,7 @@ pub fn TryUpdateScrollPropertiesWithPrePaint(
         let Some(f) = f else {
             continue;
         };
-        if f.ViewScrollbarsPaintAsOverlay().is_none() || f.ViewHidden() {
+        if f.OverflowControls().is_none() || f.ViewHidden() {
             continue;
         }
         let geometry = old.controls.as_ref().ok_or(ScrollbarChanged)?;

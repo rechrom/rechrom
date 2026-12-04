@@ -28,11 +28,14 @@ fn FragmentLocalAffineTransform(
     output
 }
 
+/// TextFragmentPainter's SVG text inputs (core/paint/
+/// text_fragment_painter.cc:404-444, SvgTextPaintState), computed from the
+/// item's live SvgFragmentData when Paint reads them; nothing is retained.
 #[inline(never)]
-pub(crate) fn ExportSvgTextPaintData(
+pub(crate) fn ComputeSvgTextPaintData(
     item: &FragmentItem,
     fragment_rect: PhysicalRect,
-) -> Option<Arc<SvgTextPaintData>> {
+) -> Option<SvgTextPaintData> {
     let svg = item.GetSvgFragmentData();
     if svg.is_null() {
         return None;
@@ -75,7 +78,7 @@ pub(crate) fn ExportSvgTextPaintData(
     output.has_transform = scaling_factor != 1.0 || !transform.IsIdentity();
     output.local_transform = FragmentLocalAffineTransform(&transform, fragment_rect.offset);
     output.hidden = item.IsHiddenForPaint();
-    Some(Arc::new(output))
+    Some(output)
 }
 
 pub(crate) fn ExportStitchedDecorationData(

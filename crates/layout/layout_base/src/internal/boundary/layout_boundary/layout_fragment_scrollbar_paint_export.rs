@@ -36,28 +36,91 @@ pub(crate) fn LiveScrollbarsPaintAsOverlay(box_fragment: &PhysicalBoxFragment) -
     Some(unsafe { &*area }.ShouldOverflowControlsPaintAsOverlay())
 }
 
+/// The LayoutBox and its PaintLayerScrollableArea when the box owns
+/// overflow controls (a scrollbar or a resizer): the condition under which
+/// ScrollableAreaPainter paints anything (scrollable_area_painter.cc:
+/// 218-250). Painters read the scrollable area itself, as Chromium does.
+pub(crate) fn LiveOverflowControlsBox(
+    box_fragment: &PhysicalBoxFragment,
+) -> Option<(&LayoutBox, &crate::internal::layout_scrollable_area::PaintLayerScrollableArea)> {
+    let layout_box = unsafe { DynamicTo::<LayoutBox>(box_fragment.GetLayoutObject()).as_ref() }?;
+    let area = unsafe { layout_box.GetScrollableArea().as_ref() }?;
+    if !area.HasHorizontalScrollbar() && !area.HasVerticalScrollbar() && !layout_box.CanResize() {
+        return None;
+    }
+    Some((layout_box, area))
+}
+
+/// The inputs ScrollableAreaPainter::PaintScrollbar reads from one live
+/// Scrollbar (scrollable_area_painter.cc:309-379; scrollbar.h FrameRect,
+/// DisplayItemClient; ScrollbarTheme thumb geometry), computed when Paint
+/// records that scrollbar. `None` when the area has no scrollbar on the axis.
+/// The controls were positioned by PrePaint's property update
+/// (PaintFragmentCursor::PositionOverflowControlsForPrePaint,
+/// paint_property_tree_builder.cc:4172-4175); this only reads them.
+pub(crate) fn LiveScrollbarPaintAxis(
+    layout_box: &LayoutBox,
+    area: &crate::internal::layout_scrollable_area::PaintLayerScrollableArea,
+    horizontal: bool,
+) -> Option<ScrollbarPaintAxis> {
+    let (scrollbar, namespace, orientation) = if horizontal {
+        if !area.HasHorizontalScrollbar() {
+            return None;
+        }
+        (
+            area.HorizontalScrollbar(),
+            foundation::CompositorElementIdNamespace::kHorizontalScrollbar,
+            ScrollbarOrientation::kHorizontalScrollbar,
+        )
+    } else {
+        if !area.HasVerticalScrollbar() {
+            return None;
+        }
+        (
+            area.VerticalScrollbar(),
+            foundation::CompositorElementIdNamespace::kVerticalScrollbar,
+            ScrollbarOrientation::kVerticalScrollbar,
+        )
+    };
+    let scrollbar = unsafe { scrollbar.as_ref() }?;
+    let frame = scrollbar.FrameRect();
+    let client = scrollbar.DisplayItemClient();
+    let mut axis = ScrollbarPaintAxis {
+        compositor_element_id: foundation::CompositorElementIdFromUniqueObjectId(
+            layout_box.UniqueId(),
+            namespace,
+        ),
+        display_item_client_id: client.Id() as u64,
+        display_item_client_invalidation_reason: Some(client.GetPaintInvalidationReason()),
+        // ScrollbarDisplayItem::NeedsUpdateDisplay is live Scrollbar state
+        // that its first paint consumes; Paint reads and clears it when it
+        // records the item (PaintProperties::TakeScrollbarNeedsUpdateDisplay).
+        needs_update_display: None,
+        display_item_client_is_cacheable: client.IsCacheable(),
+        display_item_client_is_just_created: client.IsJustCreated().into(),
+        horizontal,
+        left_side_vertical: !horizontal && area.ShouldPlaceVerticalScrollbarOnLeft(),
+        painted_opacity: area.ScrollbarPaintedOpacity(orientation),
+        painted_thumb_width: area.ScrollbarPaintedThumbWidth(scrollbar),
+        track_offset: Offset {
+            x: frame.x() as f64,
+            y: frame.y() as f64,
+        },
+        track_size: Size {
+            width: frame.width().max(0) as f64,
+            height: frame.height().max(0) as f64,
+        },
+        ..ScrollbarPaintAxis::default()
+    };
+    SetScrollbarThumb(&mut axis, scrollbar);
+    Some(axis)
+}
+
 #[inline(never)]
 pub(crate) fn ExportScrollbarPaintData(
     box_fragment: &PhysicalBoxFragment,
 ) -> Option<Arc<ScrollbarPaintData>> {
-    let layout_box = DynamicTo::<LayoutBox>(box_fragment.GetLayoutObject());
-    if layout_box.is_null() {
-        return None;
-    }
-    let layout_box = unsafe { &*layout_box };
-    let area = layout_box.GetScrollableArea();
-    if area.is_null()
-        || (!unsafe { &*area }.HasHorizontalScrollbar()
-            && !unsafe { &*area }.HasVerticalScrollbar()
-            && !layout_box.CanResize())
-    {
-        return None;
-    }
-    // The controls were positioned by PrePaint's property update
-    // (PaintFragmentCursor::PositionOverflowControlsForPrePaint,
-    // paint_property_tree_builder.cc:4172-4175); this projection only reads
-    // them.
-    let area = unsafe { &*area };
+    let (layout_box, area) = LiveOverflowControlsBox(box_fragment)?;
     let theme = layout_box.ScrollbarThemeForLayout();
     let uses_overlay_scrollbars = area.HasOverlayScrollbars();
     let should_paint_as_overlay = area.ShouldOverflowControlsPaintAsOverlay();
@@ -91,81 +154,8 @@ pub(crate) fn ExportScrollbarPaintData(
     let resizer_pointer_rect = area.ResizerCornerRect(ResizerHitTestType::kResizerForPointer);
     let resizer_touch_rect = area.ResizerCornerRect(ResizerHitTestType::kResizerForTouch);
 
-    if area.HasHorizontalScrollbar() {
-        let scrollbar = area.HorizontalScrollbar();
-        let frame = unsafe { &*scrollbar }.FrameRect();
-        let client = (!scrollbar.is_null()).then(|| unsafe { &*scrollbar }.DisplayItemClient());
-        let mut axis = ScrollbarPaintAxis {
-            compositor_element_id: foundation::CompositorElementIdFromUniqueObjectId(
-                layout_box.UniqueId(),
-                foundation::CompositorElementIdNamespace::kHorizontalScrollbar,
-            ),
-            display_item_client_id: client.map_or(0, |client| client.Id() as u64),
-            display_item_client_invalidation_reason: client
-                .map(|client| client.GetPaintInvalidationReason()),
-            // ScrollbarDisplayItem::NeedsUpdateDisplay is live Scrollbar state
-            // that its first paint consumes; Paint reads and clears it when it
-            // records the item (PaintProperties::
-            // TakeScrollbarNeedsUpdateDisplay), so the retained payload does
-            // not freeze it.
-            needs_update_display: None,
-            display_item_client_is_cacheable: client.is_some_and(|client| client.IsCacheable()),
-            display_item_client_is_just_created: client
-                .is_some_and(|client| client.IsJustCreated())
-                .into(),
-            horizontal: true,
-            left_side_vertical: false,
-            painted_opacity: area
-                .ScrollbarPaintedOpacity(ScrollbarOrientation::kHorizontalScrollbar),
-            painted_thumb_width: area.ScrollbarPaintedThumbWidth(unsafe { &*scrollbar }),
-            track_offset: Offset {
-                x: frame.x() as f64,
-                y: frame.y() as f64,
-            },
-            track_size: Size {
-                width: frame.width().max(0) as f64,
-                height: frame.height().max(0) as f64,
-            },
-            ..ScrollbarPaintAxis::default()
-        };
-        SetScrollbarThumb(&mut axis, unsafe { &*scrollbar });
-        data.horizontal = Some(axis);
-    }
-    if area.HasVerticalScrollbar() {
-        let scrollbar = area.VerticalScrollbar();
-        let frame = unsafe { &*scrollbar }.FrameRect();
-        let client = (!scrollbar.is_null()).then(|| unsafe { &*scrollbar }.DisplayItemClient());
-        let mut axis = ScrollbarPaintAxis {
-            compositor_element_id: foundation::CompositorElementIdFromUniqueObjectId(
-                layout_box.UniqueId(),
-                foundation::CompositorElementIdNamespace::kVerticalScrollbar,
-            ),
-            display_item_client_id: client.map_or(0, |client| client.Id() as u64),
-            display_item_client_invalidation_reason: client
-                .map(|client| client.GetPaintInvalidationReason()),
-            // See the horizontal branch above.
-            needs_update_display: None,
-            display_item_client_is_cacheable: client.is_some_and(|client| client.IsCacheable()),
-            display_item_client_is_just_created: client
-                .is_some_and(|client| client.IsJustCreated())
-                .into(),
-            horizontal: false,
-            left_side_vertical: vertical_on_left,
-            painted_opacity: area.ScrollbarPaintedOpacity(ScrollbarOrientation::kVerticalScrollbar),
-            painted_thumb_width: area.ScrollbarPaintedThumbWidth(unsafe { &*scrollbar }),
-            track_offset: Offset {
-                x: frame.x() as f64,
-                y: frame.y() as f64,
-            },
-            track_size: Size {
-                width: frame.width().max(0) as f64,
-                height: frame.height().max(0) as f64,
-            },
-            ..ScrollbarPaintAxis::default()
-        };
-        SetScrollbarThumb(&mut axis, unsafe { &*scrollbar });
-        data.vertical = Some(axis);
-    }
+    data.horizontal = LiveScrollbarPaintAxis(layout_box, area, true);
+    data.vertical = LiveScrollbarPaintAxis(layout_box, area, false);
     if !corner_rect.IsEmpty() {
         data.corner_offset = Offset {
             x: corner_rect.x() as f64,
@@ -201,7 +191,7 @@ pub(crate) fn ExportScrollbarPaintData(
 
 /// The DisplayItemClient facts of a live client, as PaintController reads
 /// them (display_item_client.h:60-80).
-fn LiveClientFacts(client: &DisplayItemClient) -> (u64, crate::fragment_tree::PaintClientState) {
+pub(crate) fn LiveClientFacts(client: &DisplayItemClient) -> (u64, crate::fragment_tree::PaintClientState) {
     (
         client.Id() as u64,
         crate::fragment_tree::PaintClientState {

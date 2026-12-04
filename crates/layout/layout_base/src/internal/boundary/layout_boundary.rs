@@ -124,7 +124,7 @@ mod layout_invalidation_layout_object_factory;
 pub(crate) use layout_invalidation_layout_object_factory::CreateLayoutObject;
 mod layout_fragment_fragment_export_support;
 pub(crate) use layout_fragment_fragment_export_support::{
-    ExportAppliedTextDecoration, ExportSelectionPaintStyle, ExportSelectionTextDecoration,
+    ExportAppliedTextDecoration, ExportSelectionTextDecoration,
 };
 use layout_fragment_fragment_export_support::{
     ExportedStyleCache,
@@ -167,15 +167,15 @@ pub(crate) use layout_fragment_text_paint_export::{
 use layout_fragment_text_paint_export::{ExportShapeResult, ExportTextCombineEmphasis};
 mod layout_fragment_fragment_geometry_export;
 pub(crate) use layout_fragment_fragment_geometry_export::{
-    ExportReplacedContentPaintData, ExportSvgTextPaintData, LiveScrollContainer, LiveScrollContainerBox, LiveScrollOrigin,
+    ExportReplacedContentPaintData, ComputeSvgTextPaintData, LiveScrollContainer, LiveScrollContainerBox, LiveScrollOrigin,
     ExportInlineStitchedDecorationData, ExportSelfOutlineGeometry, ExportStitchedDecorationData,
     LiveBoxDecorationBreak,
     LiveScrollGeometry, LiveScrollSize,
 };
 mod layout_fragment_scrollbar_paint_export;
 pub(crate) use layout_fragment_scrollbar_paint_export::{
-    ExportScrollbarPaintData, LiveScrollbarClients, LiveScrollbarsPaintAsOverlay,
-    LiveScrollingBackgroundClient,
+    ExportScrollbarPaintData, LiveClientFacts, LiveOverflowControlsBox, LiveScrollbarClients,
+    LiveScrollbarPaintAxis, LiveScrollbarsPaintAsOverlay, LiveScrollingBackgroundClient,
 };
 mod layout_fragment_specialized_paint_export;
 pub(crate) use layout_fragment_specialized_paint_export::{
@@ -183,9 +183,9 @@ pub(crate) use layout_fragment_specialized_paint_export::{
 };
 pub(crate) use layout_fragment_specialized_paint_export::ExportOverflowClipMargin;
 pub(crate) use layout_fragment_specialized_paint_export::{
-    ComputeFieldsetPaintInfo, ExportColumnRulePaintData, ExportFieldsetPaintData,
+    ComputeFieldsetPaintInfo, ComputeColumnRulePaintData, ExportFieldsetPaintData,
     ExportFrameSetPaintData,
-    ExportGapRulePaintData, ExportMathMLPaintData, LiveFirstBaseline,
+    ComputeGapRulePaintData, ExportMathMLPaintData, LiveFirstBaseline,
 };
 mod layout_fragment_collapsed_table_paint_export;
 pub(crate) use layout_fragment_collapsed_table_paint_export::ExportCollapsedTablePaintData;

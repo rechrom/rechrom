@@ -100,7 +100,7 @@ impl<'n, 'f, 'c, 'o> TextDecorationPainter<'n, 'f, 'c, 'o> {
             .Fragment()
             .expect("paint tree node has a fragment");
         self.clip_rect = self.selection_rect.map(|rect| {
-            if fragment.ViewSvgText().is_some() {
+            if fragment.IsSvgText() {
                 let relative = LineRelativeRect::EnclosingRect(&gfx::RectF::new(
                     gfx::PointF::new(rect.x as f32, rect.y as f32),
                     gfx::SizeF::new(rect.width as f32, rect.height as f32),

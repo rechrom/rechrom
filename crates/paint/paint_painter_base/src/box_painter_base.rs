@@ -15,7 +15,6 @@
 
 #[allow(unused_imports)]
 
-use layout::values::PaintStyle;
 use layout::result::FragmentPaintData;
 use paint_artifact::PaintRect;
 use paint_input_types::layout_input::{Edges, Offset, Size};
@@ -24,7 +23,7 @@ use paint_input_types::paint_input::{BackgroundBox, BackgroundImageLayer, PaintC
 use prepaint::contoured_border_geometry::{IncludedBorderEdges, ResolveCornerRadiiForStyle};
 use prepaint::fragment_data::PrePaintFragmentData;
 
-use crate::paint_auto_dark_mode::{ElementRole, InvertColorIfNeeded, InvertColorIfNeededForStyle};
+use crate::paint_auto_dark_mode::{ElementRole, InvertColorIfNeededForStyle};
 use layout_style::style::computed_style::ComputedStyle;
 use crate::paint_object::PaintObject;
 use crate::painter_registry::PainterRegistry;
@@ -71,64 +70,6 @@ pub fn FragmentSelfCullRect(
         }
     }
     node.self_cull_rect()
-}
-
-pub fn ShouldForceWhiteBackgroundForPrintEconomyWithStyle(
-    fragment: &FragmentPaintData,
-    style: &PaintStyle,
-) -> bool {
-    fragment.paint.IsPrinting()
-        && style.print_color_adjust_economy()
-        && !fragment.paint.ShouldPrintBackgrounds()
-}
-
-/// BoxPainterBase::FillLayerInfo rewrites every authored image to no image in
-/// print-economy mode. Only the bottom FillLayer may paint the replacement
-/// white color, so a non-bottom image over an otherwise transparent bottom
-/// layer must leave the page transparent.
-pub fn BackgroundForPainting(
-    fragment: &FragmentPaintData,
-    style: &PaintStyle,
-    background_images: &[BackgroundImageLayer],
-) -> (Color, bool) {
-    let color = style.background_color();
-    let (color, paints_background_images) =
-        if ShouldForceWhiteBackgroundForPrintEconomyWithStyle(fragment, style) {
-            // BoxBackgroundPaintContext::ShouldSkipBackgroundIfWhite: page
-            // border boxes deliberately stay transparent so the paper/PDF
-            // viewer white can still be customized by the embedding surface.
-            if fragment.IsPageBorderBox() {
-                return (Color::default(), false);
-            }
-            let paints_white = color.alpha > 0.0
-                || background_images
-                    .iter()
-                    .any(|layer| layer.paints_background_color);
-            (
-                if paints_white {
-                    Color {
-                        red: 1.0,
-                        green: 1.0,
-                        blue: 1.0,
-                        alpha: 1.0,
-                    }
-                } else {
-                    Color::default()
-                },
-                false,
-            )
-        } else if fragment.paint.InForcedColorsMode()
-            && fragment.ViewIsInlineBox()
-            && style.forced_color_adjust_auto()
-        {
-            (color, false)
-        } else {
-            (color, true)
-        };
-    (
-        InvertColorIfNeeded(style, color, ElementRole::kBackground),
-        paints_background_images,
-    )
 }
 
 /// ShouldForceWhiteBackgroundForPrintEconomy over the painted object's live
@@ -311,7 +252,7 @@ pub fn DecorationRect(
 }
 
 /// Resolve the geometry-box aliases only where a concrete CSS layout box is
-/// available.  The semantic value itself remains intact on PaintStyleData so
+/// available.  The semantic value itself remains intact on the ComputedStyle so
 /// special text/border-area behavior is not lost at the package boundary.
 pub fn UsedBackgroundGeometryBox(box_type: BackgroundBox) -> BackgroundBox {
     match box_type {
@@ -408,7 +349,7 @@ pub fn TextPaintOriginFor(
     let fragment = node
         .Fragment()
         .expect("paint tree node has a fragment");
-    if let Some(svg) = fragment.ViewSvgText() {
+    if let Some(svg) = fragment.SvgTextPaint() {
         origin.x += svg.glyph_origin.x;
         origin.y += svg.glyph_origin.y;
     }

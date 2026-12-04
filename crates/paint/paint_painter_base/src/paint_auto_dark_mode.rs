@@ -5,7 +5,6 @@
 #![allow(non_snake_case)]
 
 use crate::PaintRect;
-use layout::values::PaintStyle;
 use layout_style::style::computed_style::ComputedStyle;
 use paint_input_types::layout_input_types::Color;
 use paint_artifact::DisplayMaskLayer;
@@ -24,18 +23,9 @@ pub enum ImageType {
 
 pub use paint_artifact::dark_mode_filter::{ElementRole, InvertColorIfEnabled};
 
-/// DarkModeFilter::InvertColorIfNeeded with the thresholds returned by
-/// GetCurrentDarkModeSettings in this Chromium revision.
-pub fn InvertColorIfNeeded(style: &PaintStyle, color: Color, role: ElementRole) -> Color {
-    InvertColorIfEnabled(
-        style.force_dark() && !style.auto_dark_mode_paused(),
-        style.background_color(),
-        color,
-        role,
-    )
-}
-
-/// `InvertColorIfNeeded` over the painted fragment's live ComputedStyle
+/// DarkModeFilter::InvertColorIfNeeded (with the thresholds returned by
+/// GetCurrentDarkModeSettings in this Chromium revision) over the painted
+/// fragment's live ComputedStyle
 /// (PaintAutoDarkMode(style, role), paint_auto_dark_mode.h:20-24:
 /// `AutoDarkMode(role, style.ForceDark())`). `auto_dark_mode_paused` is the
 /// GraphicsContext's ScopedAutoDarkModeState, which is not a style value.
@@ -108,36 +98,13 @@ pub fn GetImageTypeWithZoom(
     GetImageType(destination, source)
 }
 
-pub fn GetImageAutoDarkMode(
-    style: &PaintStyle,
-    layout_zoom: f64,
-    destination: PaintRect,
-    source: PaintRect,
-) -> ImageAutoDarkMode {
-    GetImageAutoDarkModeWithRole(
-        style,
-        layout_zoom,
-        destination,
-        source,
-        ElementRole::kBackground,
-    )
-}
-
 /// Resolve the ImageAutoDarkMode passed by SVGMaskPainter/BoxPainterBase after
 /// mask geometry has produced Chromium's final destination and intrinsic tile
-/// rectangles. Bitmap layers carry the admission to image decoding; generated
-/// gradient layers carry it on their shader. SVG <mask> resource records have
-/// no FillLayer image source rectangle and are intentionally left unchanged.
-pub fn ApplyMaskLayerImageAutoDarkMode(
-    style: &PaintStyle,
-    layout_zoom: f64,
-    layers: &mut [DisplayMaskLayer],
-) {
-    ApplyMaskLayerImageAutoDarkModeIfForceDark(style.force_dark(), layout_zoom, layers);
-}
-
-/// `ApplyMaskLayerImageAutoDarkMode` over the painted fragment's live
-/// ComputedStyle (`style.ForceDark()`).
+/// rectangles, over the painted fragment's live ComputedStyle
+/// (`style.ForceDark()`). Bitmap layers carry the admission to image
+/// decoding; generated gradient layers carry it on their shader. SVG <mask>
+/// resource records have no FillLayer image source rectangle and are
+/// intentionally left unchanged.
 pub fn ApplyMaskLayerImageAutoDarkModeForStyle(
     style: &ComputedStyle,
     layout_zoom: f64,
@@ -170,16 +137,6 @@ fn ApplyMaskLayerImageAutoDarkModeIfForceDark(
             }
         }
     }
-}
-
-pub fn GetImageAutoDarkModeWithRole(
-    style: &PaintStyle,
-    layout_zoom: f64,
-    destination: PaintRect,
-    source: PaintRect,
-    role: ElementRole,
-) -> ImageAutoDarkMode {
-    ImageAutoDarkModeIfForceDark(style.force_dark(), layout_zoom, destination, source, role)
 }
 
 /// ImageClassifierHelper::GetImageAutoDarkMode over the painted fragment's
@@ -236,6 +193,56 @@ mod tests {
     use super::*;
     use paint_artifact::dark_mode_filter::ContrastRatio;
 
+    /// The two facts the dark-mode helpers read: `style.ForceDark()` and the
+    /// GraphicsContext's auto-dark pause, over a transparent background.
+    #[derive(Default)]
+    struct DarkModeState {
+        force_dark: bool,
+        auto_dark_mode_paused: bool,
+    }
+
+    fn GetImageAutoDarkMode(
+        state: &DarkModeState,
+        layout_zoom: f64,
+        destination: PaintRect,
+        source: PaintRect,
+    ) -> ImageAutoDarkMode {
+        GetImageAutoDarkModeWithRole(
+            state,
+            layout_zoom,
+            destination,
+            source,
+            ElementRole::kBackground,
+        )
+    }
+
+    fn GetImageAutoDarkModeWithRole(
+        state: &DarkModeState,
+        layout_zoom: f64,
+        destination: PaintRect,
+        source: PaintRect,
+        role: ElementRole,
+    ) -> ImageAutoDarkMode {
+        ImageAutoDarkModeIfForceDark(state.force_dark, layout_zoom, destination, source, role)
+    }
+
+    fn ApplyMaskLayerImageAutoDarkMode(
+        state: &DarkModeState,
+        layout_zoom: f64,
+        layers: &mut [DisplayMaskLayer],
+    ) {
+        ApplyMaskLayerImageAutoDarkModeIfForceDark(state.force_dark, layout_zoom, layers);
+    }
+
+    fn InvertColorIfNeeded(state: &DarkModeState, color: Color, role: ElementRole) -> Color {
+        InvertColorIfEnabled(
+            state.force_dark && !state.auto_dark_mode_paused,
+            Color::default(),
+            color,
+            role,
+        )
+    }
+
     fn rect(x: f64, y: f64, width: f64, height: f64) -> PaintRect {
         PaintRect {
             x,
@@ -288,7 +295,7 @@ mod tests {
 
     #[test]
     fn force_dark_and_svg_threshold_gate_the_result() {
-        let mut style = PaintStyle::default();
+        let mut style = DarkModeState::default();
         let destination = rect(0.0, 0.0, 32.0, 32.0);
         let source = rect(0.0, 0.0, 100.0, 100.0);
         assert_eq!(
@@ -322,7 +329,7 @@ mod tests {
         use paint_input_types::paint_input::PaintShader;
         use paint_artifact::DisplayMaskLayer;
 
-        let mut style = PaintStyle::default();
+        let mut style = DarkModeState::default();
         style.force_dark = true;
         let mut layers = vec![
             DisplayMaskLayer {
@@ -355,7 +362,7 @@ mod tests {
 
     #[test]
     fn background_colors_use_chromiums_lab_lightness_inversion() {
-        let mut style = PaintStyle::default();
+        let mut style = DarkModeState::default();
         style.force_dark = true;
         let white = Color {
             red: 1.0,

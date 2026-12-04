@@ -316,11 +316,11 @@ impl NinePieceImagePainter {
             width: fragment.ViewSize().width,
             height: fragment.ViewSize().height,
         };
-        if fragment.paint.Display() == Display::kInline
-            && FragmentStyle(fragment).BoxDecorationBreak() == EBoxDecorationBreak::kSlice
-            && fragment.ViewStitchedDecoration().is_some()
-        {
-            let stitched = fragment.ViewStitchedDecoration().unwrap();
+        let stitched = (fragment.paint.Display() == Display::kInline
+            && FragmentStyle(fragment).BoxDecorationBreak() == EBoxDecorationBreak::kSlice)
+            .then(|| fragment.StitchedDecoration())
+            .flatten();
+        if let Some(stitched) = stitched {
             decoration_area = PaintRect {
                 x: FragmentPaintOffset(node).x + stitched.fragment_origin.x - stitched.fragment_offset.x,
                 y: FragmentPaintOffset(node).y + stitched.fragment_origin.y - stitched.fragment_offset.y,
@@ -424,7 +424,7 @@ impl NinePieceImagePainter {
         let outsets = &border_image.outsets;
         let sliced_inline_strip = fragment.paint.Display() == Display::kInline
             && style.BoxDecorationBreak() == EBoxDecorationBreak::kSlice
-            && fragment.ViewStitchedDecoration().is_some();
+            && fragment.StitchedDecoration().is_some();
         let area = node.PixelSnappedRect(&reference_rect.map_or_else(
             || Self::Bounds(node, border_image),
             |rect| Self::BoundsWithin(rect, border_image),

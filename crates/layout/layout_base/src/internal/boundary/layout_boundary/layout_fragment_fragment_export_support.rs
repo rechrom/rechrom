@@ -76,52 +76,6 @@ fn SameDecorationLines(a: &TextDecorationPaint, b: &TextDecorationPaint) -> bool
         && a.grammar_error == b.grammar_error
 }
 
-// Source: core/highlight/highlight_style_utils.cc:38-43,126-167,169-187,
-// 240-251,405-535. Resolved at paint time from the live ComputedStyle and
-// LayoutTheme (PaintProperties::SelectionPaintStyle). In particular, the macOS
-// theme deliberately keeps the originating foreground for default selection.
-pub(crate) fn ExportSelectionPaintStyle(style: &StyleComputedStyle) -> PaintStyle {
-    let selection_style = style.HighlightData().Selection();
-    let selection_style_ref = unsafe { selection_style.as_ref() };
-    // HighlightPaintingStyle starts with the previous (originating) layer and
-    // replaces only the properties admitted by the highlight cascade. In
-    // particular, stroke color and paint order stay on the originating layer;
-    // only a pseudo style's stroke width is copied (lines 508-511).
-    let mut result =
-        crate::internal::boundary::paint_style_export::ExportDetachedStyle(style, None);
-    if let Some(selection_style) = selection_style_ref {
-        let selection = crate::internal::boundary::paint_style_export::ExportDetachedStyle(
-            selection_style,
-            None,
-        );
-        result.color = selection.color;
-        result.text_fill_color = selection.text_fill_color;
-        result.background_color = selection.background_color;
-        result.text_stroke_width = selection.text_stroke_width;
-        result.text_shadows = selection.text_shadows.clone();
-    } else {
-        // HighlightPaintingStyle resets shadows before applying the pseudo
-        // style; a missing ::selection rule therefore does not inherit them.
-        result.text_shadows.clear();
-    }
-
-    if selection_style_ref.is_none_or(|pseudo| !pseudo.HasAuthorHighlightColors()) {
-        result.background_color = crate::internal::boundary::paint_style_export::ColorValue(
-            crate::internal::layout_theme::LayoutTheme::GetTheme().ActiveSelectionBackgroundColor(),
-        );
-        #[cfg(target_vendor = "apple")]
-        let foreground =
-            crate::internal::boundary::paint_style_export::StyleColor(style, style.Color());
-        #[cfg(not(target_vendor = "apple"))]
-        let foreground = crate::internal::boundary::paint_style_export::ColorValue(
-            crate::internal::layout_theme::LayoutTheme::GetTheme().ActiveSelectionForegroundColor(),
-        );
-        result.color = foreground;
-        result.text_fill_color = foreground;
-    }
-    result
-}
-
 // Source: core/highlight/highlight_style_utils.cc:385-402. The selected
 // decoration retains the originating last decoration unless ::selection has a
 // last decoration with the same line set, in which case its resolved color is

@@ -67,10 +67,23 @@
 //   ViewSelfInkOverflow / ViewContentsInkOverflow / ViewInkOverflow
 //     -> InkOverflowRect() / SelfInkOverflowRect() / ContentsInkOverflowRect()
 //        (`PhysicalRect`, read from the fragment or item).
-// Not yet superseded (no borrowed accessor in LC-0): SelectionPaintStyle /
-// ExportSelectionPaintStyle (HighlightStyleUtils), SvgTextDecorationStyle,
-// ViewSelfOutline, ViewFieldset, ViewColumnRules, ViewGapRules, ViewSvgText,
-// ViewStitchedDecoration, ViewReplacedContent and ViewFilteredInkOverflow.
+// LC3-A painter accessors (the View* forms remain for PrePaint only):
+//   SelectionPaintStyle / LazySelectionPaintStyle / ExportSelectionPaintStyle
+//     -> SelectionPaintingStyle::new(fragment.Style()) (HighlightStyleUtils::
+//        HighlightPaintingStyle, resolved per getter at paint time).
+//   ViewScrollbars / ViewScrollbarsPaintAsOverlay
+//     -> FragmentPaintData::OverflowControls() (`OverflowControlsPaintView`
+//        over the live LayoutBox and PaintLayerScrollableArea).
+//   ViewSvgText -> SvgTextPaint() / IsSvgText().
+//   ViewSelfOutline -> SelfOutlineRects(&style) (paint time).
+//   ViewFieldset -> IsFieldsetContainer() and
+//     PaintFragmentCursor::CreateFieldsetPaintInfo().
+//   ViewColumnRules / ViewGapRules -> ColumnRules() / GapRules() (paint time).
+//   ViewStitchedDecoration -> StitchedDecoration().
+//   ViewReplacedContent -> ReplacedContent().
+//   ViewFilteredInkOverflow -> FilteredInkOverflowRect().
+// Not yet superseded: SvgTextDecorationStyle (SvgTextDecorationSource is
+// the borrowed form).
 
 use std::sync::{Arc, OnceLock};
 
@@ -469,8 +482,8 @@ pub struct PaintProperties {
     /// HighlightStyleUtils::HighlightPaintingStyle for ::selection. This is a
     /// distinct immutable text-paint input: selection backgrounds, glyphs,
     /// shadows and decorations must not be reconstructed from hard-coded
-    /// colors in Paint. Read through SelectionPaintStyle(), which resolves it
-    /// from the live source; stored only for detached fixtures.
+    /// colors in Paint. No reader: painters use SelectionPaintingStyle over
+    /// the live style. Left for fixtures until the delete round.
     pub selection_style: PaintStyle,
     /// LayoutReplaced::GetSelectionState and LocalSelectionVisualRect.  The
     /// latter may aggregate multiple inline fragment items, so Paint must not
@@ -1145,8 +1158,17 @@ impl FragmentPaintData {
 
     /// Stitched decoration geometry: computed from the resident block box
     /// across its LayoutBox fragments; an inline box computes its strip from
-    /// the live inline cursor (InlineBoxFragmentPainter).
+    /// the live inline cursor (InlineBoxFragmentPainter). Kept for PrePaint;
+    /// painters read `StitchedDecoration()`.
     pub fn ViewStitchedDecoration(&self) -> Option<StitchedDecorationData> {
+        self.StitchedDecoration()
+    }
+
+    /// The fragment's place in its box-decoration-break: slice strip
+    /// (BoxPainterBase / OffsetInStitchedFragments for block boxes and
+    /// tables, InlineBoxFragmentPainterBase::ComputeFragmentOffsetOnLine for
+    /// inline boxes), computed at paint time from the resident fragments.
+    pub fn StitchedDecoration(&self) -> Option<StitchedDecorationData> {
         use crate::boundary_types::ResidentFragmentOwner;
         match self.ResidentBoxFragment() {
             Some(box_fragment) if !box_fragment.IsInlineBox() => {
@@ -1582,18 +1604,7 @@ impl FragmentPaintData {
 
     /// SVG text paint data computed from the resident inline item.
     pub fn ViewSvgText(&self) -> Option<Arc<SvgTextPaintData>> {
-        match self.resident_owner {
-            crate::boundary_types::ResidentFragmentOwner::InlineItem { items, index } => {
-                let items = unsafe { &*(items as *const crate::fragment_items::FragmentItems) };
-                items.Items().get(index).and_then(|item| {
-                    crate::internal::boundary::layout_boundary::ExportSvgTextPaintData(
-                        item,
-                        *item.RectInContainerFragment(),
-                    )
-                })
-            }
-            _ => None,
-        }
+        self.SvgTextPaint().map(Arc::new)
     }
 
     /// MathML paint data and first baseline from the resident box fragment.
@@ -1617,21 +1628,12 @@ impl FragmentPaintData {
 
     /// Column rules / gap rules computed from the resident box's gap geometry.
     pub fn ViewColumnRules(&self) -> Option<Arc<ColumnRulePaintData>> {
-        match self.ResidentBoxFragment() {
-            Some(box_fragment) => crate::internal::boundary::layout_boundary::ExportColumnRulePaintData(
-                box_fragment,
-                &self.paint,
-            ),
-            None => None,
-        }
+        self.ColumnRules().map(Arc::new)
     }
 
     pub fn ViewGapRules(&self) -> Option<Arc<GapRulePaintData>> {
         match self.ResidentBoxFragment() {
-            Some(box_fragment) => crate::internal::boundary::layout_boundary::ExportGapRulePaintData(
-                box_fragment,
-                &self.paint,
-            ),
+            Some(_) => self.GapRules().map(Arc::new),
             None => self.paint.gap_rules.clone(),
         }
     }
@@ -2341,17 +2343,351 @@ impl FragmentPaintData {
     }
 }
 
-/// The ::selection painting style, resolved on first use. Text painting
-/// borrows it up front but reads it only while painting selected content.
-pub struct LazySelectionPaintStyle<'a> {
-    paint: &'a PaintProperties,
-    style: std::cell::OnceCell<std::borrow::Cow<'a, PaintStyle>>,
+// ---------------------------------------------------------------------------
+// LC3-A: borrowed painter accessors.
+//
+// Each reads the live owner (the resident fragment or item, its
+// LayoutObject, the PaintLayerScrollableArea or the ComputedStyle) when the
+// painter asks, as Chromium's painters do, and never falls back to a stored
+// projection: a slot without a resident owner (a hand-built fixture)
+// answers `None`. They replace ViewSvgText, ViewStitchedDecoration,
+// ViewSelfOutline, ViewFieldset, ViewColumnRules, ViewGapRules,
+// ViewReplacedContent, ViewFilteredInkOverflow, ViewScrollbars /
+// ViewScrollbarsPaintAsOverlay and the ::selection PaintStyle export for the
+// painters; the View* forms stay for PrePaint until the delete round.
+// ---------------------------------------------------------------------------
+
+type PaintColorValue = paint_input_types::layout_input_types::Color;
+
+/// HighlightStyleUtils::HighlightPaintingStyle for the ::selection layer
+/// over the originating layer (core/highlight/highlight_style_utils.cc:
+/// 38-43,126-187,240-251,405-535), read at paint time from the painted
+/// fragment's live `ComputedStyle` and its `HighlightData().Selection()`
+/// pseudo style, as HighlightPainter does. HighlightPaintingStyle starts from
+/// the originating layer and replaces only what the highlight cascade
+/// admits: the current/fill/background colors (the theme's selection colors
+/// unless the pseudo style has author highlight colors), the pseudo style's
+/// stroke width and its text shadows (none without a pseudo style); the
+/// stroke color and paint order stay on the originating layer. On macOS the
+/// theme keeps the originating foreground for the default selection. Each
+/// getter resolves its value when called; nothing is stored.
+#[derive(Clone, Copy)]
+pub struct SelectionPaintingStyle<'a> {
+    originating: &'a layout_style::style::computed_style::ComputedStyle,
+    selection: Option<&'a layout_style::style::computed_style::ComputedStyle>,
 }
 
-impl std::ops::Deref for LazySelectionPaintStyle<'_> {
-    type Target = PaintStyle;
-    fn deref(&self) -> &PaintStyle {
-        self.style.get_or_init(|| self.paint.SelectionPaintStyle())
+impl<'a> SelectionPaintingStyle<'a> {
+    /// The ::selection painting style of `originating` (the painted
+    /// fragment's `Style()`).
+    pub fn new(originating: &'a layout_style::style::computed_style::ComputedStyle) -> Self {
+        let selection: *const layout_style::style::computed_style::ComputedStyle =
+            originating.HighlightData().Selection();
+        Self {
+            originating,
+            selection: unsafe { selection.as_ref() },
+        }
+    }
+
+    /// The pseudo style when it carries author highlight colors
+    /// (highlight_style_utils.cc:126-167 UseDefaultHighlightColors).
+    fn AuthorColorStyle(&self) -> Option<&'a layout_style::style::computed_style::ComputedStyle> {
+        self.selection
+            .filter(|pseudo| pseudo.HasAuthorHighlightColors())
+    }
+
+    /// The theme's default selection foreground
+    /// (highlight_style_utils.cc:169-187; LayoutTheme::
+    /// ActiveSelectionForegroundColor, which the macOS theme leaves to the
+    /// originating color).
+    fn DefaultForeground(&self) -> PaintColorValue {
+        #[cfg(target_vendor = "apple")]
+        {
+            crate::internal::boundary::paint_style_export::StyleColor(
+                self.originating,
+                self.originating.Color(),
+            )
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        {
+            crate::internal::boundary::paint_style_export::ColorValue(
+                crate::internal::layout_theme::LayoutTheme::GetTheme()
+                    .ActiveSelectionForegroundColor(),
+            )
+        }
+    }
+
+    /// HighlightStyleUtils::HighlightBackgroundColor.
+    pub fn background_color(&self) -> PaintColorValue {
+        match self.AuthorColorStyle() {
+            Some(pseudo) => crate::internal::boundary::paint_style_export::StyleColor(
+                pseudo,
+                pseudo.BackgroundColor(),
+            ),
+            None => crate::internal::boundary::paint_style_export::ColorValue(
+                crate::internal::layout_theme::LayoutTheme::GetTheme()
+                    .ActiveSelectionBackgroundColor(),
+            ),
+        }
+    }
+
+    /// TextPaintStyle::current_color.
+    pub fn color(&self) -> PaintColorValue {
+        match self.AuthorColorStyle() {
+            Some(pseudo) => {
+                crate::internal::boundary::paint_style_export::StyleColor(pseudo, pseudo.Color())
+            }
+            None => self.DefaultForeground(),
+        }
+    }
+
+    /// TextPaintStyle::fill_color.
+    pub fn text_fill_color(&self) -> PaintColorValue {
+        match self.AuthorColorStyle() {
+            Some(pseudo) => crate::internal::boundary::paint_style_export::StyleColor(
+                pseudo,
+                pseudo.TextFillColor(),
+            ),
+            None => self.DefaultForeground(),
+        }
+    }
+
+    /// TextPaintStyle::stroke_color: the originating layer's.
+    pub fn text_stroke_color(&self) -> PaintColorValue {
+        crate::internal::boundary::paint_style_export::StyleColor(
+            self.originating,
+            self.originating.TextStrokeColor(),
+        )
+    }
+
+    /// TextPaintStyle::stroke_width: the pseudo style's when there is one
+    /// (highlight_style_utils.cc:508-511).
+    pub fn text_stroke_width(&self) -> f64 {
+        f64::from(self.selection.unwrap_or(self.originating).TextStrokeWidth())
+    }
+
+    /// TextPaintStyle::paint_order: the originating layer's.
+    pub fn svg_paint_order(&self) -> [paint_input_types::paint_input::SvgPaintComponent; 3] {
+        crate::internal::boundary::paint_style_export::SvgPaintOrder(self.originating)
+    }
+
+    fn TextShadowList(&self) -> Option<&'a layout_style::style::shadow_list::ShadowList> {
+        let pseudo = self.selection?;
+        unsafe { pseudo.TextShadow().as_ref() }
+    }
+
+    /// TextPaintStyle::shadow: the pseudo style's text-shadow list (reset,
+    /// not inherited, when there is no pseudo style).
+    pub fn text_shadow_count(&self) -> usize {
+        self.TextShadowList().map_or(0, |list| list.Shadows().len())
+    }
+
+    /// Shadow `index` of `text_shadow_count()`, resolved against the pseudo
+    /// style's current color.
+    pub fn text_shadow(&self, index: usize) -> paint_input_types::layout_input::PaintShadow {
+        let pseudo = self.selection.expect("selection text shadow without a ::selection style");
+        let list = self.TextShadowList().expect("selection text shadow without a shadow list");
+        crate::internal::boundary::paint_style_export::ShadowValue(pseudo, &list.Shadows()[index])
+    }
+}
+
+/// A box's overflow controls, borrowed from its live LayoutBox and
+/// PaintLayerScrollableArea: ScrollableAreaPainter reads
+/// `GetScrollableArea()` and its Scrollbar objects directly
+/// (core/paint/scrollable_area_painter.cc:43-446). Each getter reads the
+/// area when called.
+#[derive(Clone, Copy)]
+pub struct OverflowControlsPaintView<'a> {
+    layout_box: &'a crate::internal::layout_box::LayoutBox,
+    area: &'a crate::internal::layout_scrollable_area::PaintLayerScrollableArea,
+}
+
+impl<'a> OverflowControlsPaintView<'a> {
+    /// The ScrollbarTheme facts the painter reads (colors, solid-color and
+    /// macOS painting, hit testing, minimum thumb length).
+    pub fn Theme(&self) -> &'a crate::internal::layout_input_types::ScrollbarThemeMetrics {
+        let layout_box: &'a crate::internal::layout_box::LayoutBox = self.layout_box;
+        layout_box.ScrollbarThemeForLayout()
+    }
+
+    pub fn HasOverlayScrollbars(&self) -> bool {
+        self.area.HasOverlayScrollbars()
+    }
+
+    pub fn ShouldOverflowControlsPaintAsOverlay(&self) -> bool {
+        self.area.ShouldOverflowControlsPaintAsOverlay()
+    }
+
+    pub fn ShouldPlaceVerticalScrollbarOnLeft(&self) -> bool {
+        self.area.ShouldPlaceVerticalScrollbarOnLeft()
+    }
+
+    pub fn ScaleFromDIP(&self) -> f64 {
+        self.area.ScaleFromDIP()
+    }
+
+    pub fn NeedsScrollCorner(&self) -> bool {
+        self.area.NeedsScrollCorner()
+    }
+
+    /// PaintLayerScrollableArea::ScrollCornerRect, box-local; empty when the
+    /// box has no scroll corner.
+    pub fn ScrollCornerRect(&self) -> FragmentPaintRect {
+        Self::LocalRect(self.area.ScrollCornerRect())
+    }
+
+    /// PaintLayerScrollableArea::ResizerCornerRect(hit_test_type),
+    /// box-local; empty when the box cannot resize.
+    pub fn ResizerCornerRect(
+        &self,
+        hit_test_type: crate::internal::layout_scrollable_area::ResizerHitTestType,
+    ) -> FragmentPaintRect {
+        Self::LocalRect(self.area.ResizerCornerRect(hit_test_type))
+    }
+
+    fn LocalRect(rect: foundation::gfx::Rect) -> FragmentPaintRect {
+        if rect.IsEmpty() {
+            return FragmentPaintRect::default();
+        }
+        FragmentPaintRect {
+            offset: Offset {
+                x: rect.x() as f64,
+                y: rect.y() as f64,
+            },
+            size: Size {
+                width: rect.width() as f64,
+                height: rect.height() as f64,
+            },
+        }
+    }
+
+    /// The scroll corner's DisplayItemClient identity and state
+    /// (ScrollCornerDisplayItemClient; id 0 without one).
+    pub fn ScrollCornerClient(&self) -> (u64, PaintClientState) {
+        self.area
+            .ScrollCornerDisplayItemClient()
+            .map(crate::internal::boundary::layout_boundary::LiveClientFacts)
+            .unwrap_or((
+                0,
+                PaintClientState {
+                    invalidation_reason: None,
+                    is_cacheable: false,
+                    is_just_created: false,
+                },
+            ))
+    }
+
+    /// ScrollableAreaPainter::PaintScrollbar's inputs for the horizontal or
+    /// vertical Scrollbar, read from it now; `None` without one.
+    pub fn Scrollbar(&self, horizontal: bool) -> Option<ScrollbarPaintAxis> {
+        crate::internal::boundary::layout_boundary::LiveScrollbarPaintAxis(
+            self.layout_box,
+            self.area,
+            horizontal,
+        )
+    }
+}
+
+impl FragmentPaintData {
+    fn ResidentInlineItem(&self) -> Option<&crate::fragment_item::FragmentItem> {
+        match self.resident_owner {
+            crate::boundary_types::ResidentFragmentOwner::InlineItem { items, index } => {
+                let items = unsafe { &*(items as *const crate::fragment_items::FragmentItems) };
+                items.Items().get(index)
+            }
+            _ => None,
+        }
+    }
+
+    /// FragmentItem::IsSvgText (fragment_item.h:163-165) of the resident
+    /// item.
+    pub fn IsSvgText(&self) -> bool {
+        self.ResidentInlineItem().is_some_and(|item| item.IsSvgText())
+    }
+
+    /// TextFragmentPainter's SVG text inputs (text_fragment_painter.cc:
+    /// 404-444): visual rect, glyph origin, length-adjusted size and the
+    /// item's paint transform, computed from the resident item's
+    /// SvgFragmentData.
+    pub fn SvgTextPaint(&self) -> Option<SvgTextPaintData> {
+        let item = self.ResidentInlineItem()?;
+        crate::internal::boundary::layout_boundary::ComputeSvgTextPaintData(
+            item,
+            *item.RectInContainerFragment(),
+        )
+    }
+
+    /// FragmentPainter::PaintOutline's self outline rects, width and offset
+    /// for `style_to_use` (core/paint/fragment_painter.cc:34-62,
+    /// PhysicalBoxFragment::AddSelfOutlineRects), computed at paint time.
+    pub fn SelfOutlineRects(
+        &self,
+        style_to_use: &layout_style::style::computed_style::ComputedStyle,
+    ) -> Option<SelfOutlinePaintData> {
+        crate::internal::boundary::layout_boundary::ExportSelfOutlineGeometry(
+            self.ResidentBoxFragment()?,
+            style_to_use,
+        )
+    }
+
+    /// PhysicalFragment::IsFieldsetContainer (physical_fragment.h:256-274),
+    /// the test BoxFragmentPainter uses to hand the decoration to
+    /// FieldsetPainter (whose paint info is
+    /// PaintFragmentCursor::CreateFieldsetPaintInfo).
+    pub fn IsFieldsetContainer(&self) -> bool {
+        self.ResidentBoxFragment()
+            .is_some_and(|box_fragment| box_fragment.IsFieldsetContainer())
+    }
+
+    /// The multicol column rules BoxFragmentPainter::PaintColumnRules
+    /// records (box_fragment_painter.cc:1571-1641), from the resident box's
+    /// gap geometry and live style.
+    pub fn ColumnRules(&self) -> Option<ColumnRulePaintData> {
+        crate::internal::boundary::layout_boundary::ComputeColumnRulePaintData(
+            self.ResidentBoxFragment()?,
+        )
+    }
+
+    /// The gap decorations GapDecorationsPainter records
+    /// (gap_decorations_painter.cc:222-527), from the resident box's gap
+    /// geometry and live style.
+    pub fn GapRules(&self) -> Option<GapRulePaintData> {
+        crate::internal::boundary::layout_boundary::ComputeGapRulePaintData(
+            self.ResidentBoxFragment()?,
+        )
+    }
+
+    /// The resident LayoutReplaced's ReplacedContentRect and replaced-class
+    /// facts ReplacedPainter / ImagePainter read (replaced_painter.cc,
+    /// image_painter.cc:138-145), read now.
+    pub fn ReplacedContent(&self) -> Option<ReplacedContentPaintData> {
+        let box_fragment = self.ResidentBoxFragment()?;
+        let replaced = foundation::DynamicTo::<crate::internal::layout_replaced::LayoutReplaced>(
+            box_fragment.GetLayoutObject(),
+        );
+        (!replaced.is_null()).then(|| {
+            crate::internal::boundary::layout_boundary::ExportReplacedContentPaintData(replaced)
+        })
+    }
+
+    /// The resident box's ink overflow with its filters applied
+    /// (box_fragment_painter.cc:2122-2133, ApplyFiltersToRect over
+    /// InkOverflowRect()).
+    pub fn FilteredInkOverflowRect(&self) -> Option<FragmentPaintRect> {
+        match self.resident_owner {
+            crate::boundary_types::ResidentFragmentOwner::None => None,
+            _ => self.ViewInkOverflowAt(3),
+        }
+    }
+
+    /// The resident box's overflow controls, when it owns a scrollbar or a
+    /// resizer.
+    pub fn OverflowControls(&self) -> Option<OverflowControlsPaintView<'_>> {
+        let (layout_box, area) =
+            crate::internal::boundary::layout_boundary::LiveOverflowControlsBox(
+                self.ResidentBoxFragment()?,
+            )?;
+        Some(OverflowControlsPaintView { layout_box, area })
     }
 }
 
@@ -2374,34 +2710,8 @@ pub struct LivePaintLayerFacts {
 }
 
 impl PaintProperties {
-    /// Source: core/highlight/highlight_style_utils.cc HighlightPaintingStyle.
-    /// Chromium resolves the ::selection painting style from the live
-    /// ComputedStyle while painting selected text. Projections without a live
-    /// source (detached fixtures) keep the stored export.
-    pub fn SelectionPaintStyle(&self) -> std::borrow::Cow<'_, PaintStyle> {
-        let Some(source) = self.style.Source() else {
-            return std::borrow::Cow::Borrowed(&self.selection_style);
-        };
-        let mut style =
-            crate::internal::boundary::layout_boundary::ExportSelectionPaintStyle(source);
-        // PrePaint applies the inherited auto-dark pause to the originating
-        // style; the selection layer follows the same node state.
-        let paused = self.style.auto_dark_mode_paused();
-        if style.auto_dark_mode_paused != paused {
-            style.auto_dark_mode_paused = paused;
-        }
-        std::borrow::Cow::Owned(style)
-    }
-
-    pub fn LazySelectionPaintStyle(&self) -> LazySelectionPaintStyle<'_> {
-        LazySelectionPaintStyle {
-            paint: self,
-            style: std::cell::OnceCell::new(),
-        }
-    }
-
-    /// Source: highlight_style_utils.cc:385-402, resolved like
-    /// SelectionPaintStyle.
+    /// Source: highlight_style_utils.cc:385-402, resolved from the live
+    /// ComputedStyle like SelectionPaintingStyle.
     pub fn SelectionTextDecoration(&self) -> Option<TextDecorationPaint> {
         self.style
             .Source()

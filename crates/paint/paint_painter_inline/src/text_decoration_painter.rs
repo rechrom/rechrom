@@ -228,7 +228,7 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
         let metrics = glyph_runs
             .first()
             .map(|run| {
-                let text_fit_scale = if fragment.ViewSvgText().is_some() {
+                let text_fit_scale = if fragment.IsSvgText() {
                     1.0
                 } else {
                     fragment.ViewTextItemFacts().1
@@ -341,7 +341,7 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                         &decoration.Thickness(),
                         font_size,
                         from_font_thickness,
-                        fragment.ViewSvgText().is_some(),
+                        fragment.IsSvgText(),
                     )
                 };
                 let (resolved_style, marker_antialias, marker_wave) = if spelling_or_grammar {
@@ -416,7 +416,7 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                             skip_ink,
                             decoration_ink_baseline: y + baseline,
                             decoration_text_origin: origin,
-                            decoration_text_fit_scale: if fragment.ViewSvgText().is_some() {
+                            decoration_text_fit_scale: if fragment.IsSvgText() {
                                 1.0
                             } else {
                                 fragment.ViewTextItemFacts().1
@@ -962,7 +962,7 @@ fn TextPaintSize(node: PaintObject<'_, '_>) -> Size {
     let fragment = node
         .Fragment()
         .expect("paint tree node has a fragment");
-    if let Some(svg) = fragment.ViewSvgText() {
+    if let Some(svg) = fragment.SvgTextPaint() {
         return svg.untransformed_size;
     }
     fragment.ViewSize()

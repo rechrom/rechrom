@@ -1118,7 +1118,7 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
         // UpdateOverflowControlEffects). Keep the flat recording in that same
         // space; an extra fractional AA overflow clip is not redundant.
         let paint_controls = phase == PaintPhase::kOverlayOverflowControls
-            && fragment.ViewScrollbarsPaintAsOverlay().is_some();
+            && fragment.OverflowControls().is_some();
         if paint_controls {
             self.context.borrow_mut().EndEscapableGeometry(object);
         }

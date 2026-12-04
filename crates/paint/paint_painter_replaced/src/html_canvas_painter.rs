@@ -433,7 +433,8 @@ mod tests {
     fn ordinary_canvas_records_resident_foreign_layer() {
         let mut fragment = fragment(true);
         fragment
-            .ViewReplacedContent()
+            .paint
+            .replaced_content
             .as_mut()
             .unwrap()
             .draws_background_onto_content_layer = true;

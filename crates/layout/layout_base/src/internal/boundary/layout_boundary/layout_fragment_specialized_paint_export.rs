@@ -338,11 +338,13 @@ pub(crate) fn ComputeFieldsetPaintInfo(box_fragment: &PhysicalBoxFragment) -> Fi
     data
 }
 
+/// The column rules BoxFragmentPainter::PaintColumnRules records
+/// (core/paint/box_fragment_painter.cc:1571-1641), computed from the
+/// fragment's gap geometry and live style when Paint reads them.
 #[inline(never)]
-pub(crate) fn ExportColumnRulePaintData(
+pub(crate) fn ComputeColumnRulePaintData(
     box_fragment: &PhysicalBoxFragment,
-    _paint: &PaintProperties,
-) -> Option<Arc<ColumnRulePaintData>> {
+) -> Option<ColumnRulePaintData> {
     let geometry = box_fragment.GetGapGeometry();
     if geometry.is_null() || unsafe { &*geometry }.GetContainerType() != ContainerType::kMultiColumn
     {
@@ -410,7 +412,7 @@ pub(crate) fn ExportColumnRulePaintData(
         });
     }
     if !data.rules.is_empty() {
-        return Some(Arc::new(data));
+        return Some(data);
     }
     None
 }
@@ -889,11 +891,13 @@ fn ExportGapRuleDirection(
     true
 }
 
+/// The gap decorations GapDecorationsPainter records
+/// (core/paint/gap_decorations_painter.cc:222-527), computed from the
+/// fragment's gap geometry and live style when Paint reads them.
 #[inline(never)]
-pub(crate) fn ExportGapRulePaintData(
+pub(crate) fn ComputeGapRulePaintData(
     box_fragment: &PhysicalBoxFragment,
-    _paint: &PaintProperties,
-) -> Option<Arc<GapRulePaintData>> {
+) -> Option<GapRulePaintData> {
     let geometry = box_fragment.GetGapGeometry();
     if geometry.is_null() || !box_fragment.Style().HasGapRule() {
         return None;
@@ -917,7 +921,7 @@ pub(crate) fn ExportGapRulePaintData(
         has_supported_axis |= ExportGapRuleDirection(box_fragment, geometry, direction, &mut data);
     }
     if has_supported_axis {
-        return Some(Arc::new(data));
+        return Some(data);
     }
     None
 }
