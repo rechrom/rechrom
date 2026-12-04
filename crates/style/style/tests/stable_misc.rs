@@ -53,7 +53,7 @@ fn font_synthesis_expands_all_source_longhands_and_stages_computed_style_font() 
         assert_eq!(v.ShorthandID(), P::kFontSynthesis);
         assert!(!v.IsImplicit());
     }
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=p style='font-synthesis:weight small-caps'><div id=c style='font-synthesis:inherit'></div><div id=u style='font-synthesis:unset'></div><div id=i style='font-synthesis:initial'></div></div><div id=reset style='font-synthesis:weight style small-caps;font-synthesis:weight'></div><div id=n style='font-synthesis:none'></div><div id=parts style='font-synthesis-weight:none;font-synthesis-style:auto;font-synthesis-small-caps:none'></div>",
     );
     update(&mut owner);
@@ -102,7 +102,7 @@ fn math_depth_parent_auto_add_integer_math_and_computed_style_clamp() {
     assert!(
         matches!(v[0].Value().Payload(),style::css_value::CSSValuePayload::kFunctionClass(f) if f.function_id==foundation::CSSValueID::kAdd&&f.arguments.values.len()==1)
     );
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=p style='math-style:compact;math-depth:5'><div id=a style='math-depth:auto-add'></div><div id=b style='math-depth:add(2)'></div><div id=m style='math-depth:add(calc(-1.5))'></div><div id=c style='math-depth:inherit'></div><div id=u style='math-depth:unset'></div><div id=i style='math-depth:initial'></div><div id=hi style='math-depth:add(999999999999999999999)'></div><div id=lo style='math-depth:add(-999999999999999999999)'></div></div><div id=normal style='math-style:normal;math-depth:3'><div id=owncompact style='math-style:compact;math-depth:auto-add'></div></div><div id=calc style='math-depth:calc(2.5)'></div><div id=literalhi style='math-depth:999999999999999999999'></div><div id=literaIlo style='math-depth:-999999999999999999999'></div>",
     );
     update(&mut owner);
@@ -127,7 +127,7 @@ fn math_depth_parent_auto_add_integer_math_and_computed_style_clamp() {
 #[test]
 fn ordinal_group_positive_integer_math_css_wide_and_invalid_declarations() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=p style='-webkit-box-ordinal-group:9'><div id=c style='-webkit-box-ordinal-group:inherit'></div><div id=i style='-webkit-box-ordinal-group:initial'></div><div id=u style='-webkit-box-ordinal-group:unset'></div></div><div id=max style='-webkit-box-ordinal-group:999999999999999999999'></div><div id=calc style='-webkit-box-ordinal-group:calc(2.5)'></div><div id=clamped style='-webkit-box-ordinal-group:calc(-1.5)'></div>",
     );
     update(&mut owner);

@@ -19,6 +19,6 @@ paint_painter_base = { path = "../paint_painter_base" }
 # HTMLCanvasPainter tests paint a canvas frame resource.
 canvas = { path = "../../graphics/canvas" }
 # VideoPainter tests paint a poster image.
-image_resource = { path = "../../loader/image_resource" }
+image_resource = { path = "../../base/image_resource" }
 # The painter tests build PrePaint fixture nodes.
 prepaint = { path = "../prepaint" }

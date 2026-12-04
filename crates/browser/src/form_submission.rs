@@ -2,7 +2,7 @@
 //! browser does not reconstruct controls or formdata from DOM/string values.
 use crate::page::NavigationRequest;
 use std::io;
-use url_loader::URLRequest;
+use loader::network::URLRequest;
 
 pub(crate) fn BuildRequest(
     document_url: &str,

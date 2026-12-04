@@ -10,7 +10,7 @@ use dom::{
     dom_mutation::{DOMMutation, DOMMutationError},
     Document, DOM,
 };
-use html::markup_fragment::ParseInnerHTMLFragment;
+use html_parser::markup_fragment::ParseInnerHTMLFragment;
 use layout::values::{ConstraintSpace, Offset, Size};
 use layout_style::style::scroll_enums::mojom::blink::ScrollType;
 use std::{

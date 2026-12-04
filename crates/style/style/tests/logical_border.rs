@@ -46,7 +46,7 @@ fn styles(s: &ComputedStyle) -> [S; 4] {
 #[test]
 fn logical_side_shorthand_resolves_variable_width_style_and_color_atomically() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<style>@layer primer-brand{:root{--base-tone:#e4ebe6;--edge:max(1px,.0625rem);--tone:var(--base-tone)}}.card{border-block-end:var(--edge) solid var(--tone)}</style><div id=x class=card></div>",
     );
     update(&mut owner);
@@ -78,7 +78,7 @@ fn all_logical_side_shorthands_map_to_computed_style_for_every_writing_direction
     for (i, (mode, dir, _)) in cases.iter().enumerate() {
         markup.push_str(&format!("<div id=n{i} style='border-block-start:solid red 1px;border-block-end:2px blue dashed;border-inline-start:green dotted calc(1px + 2px);border-inline-end:double 4px black;writing-mode:{mode};direction:{dir}'></div>"));
     }
-    let mut owner = html::html_parser::ParseHTML(&markup);
+    let mut owner = html_parser::html_parser::ParseHTML(&markup);
     update(&mut owner);
     let colors = [
         Color::FromRGB(255, 0, 0),
@@ -112,7 +112,7 @@ fn all_logical_side_shorthands_map_to_computed_style_for_every_writing_direction
 #[test]
 fn axis_and_single_side_resets_share_existing_border_fields() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner=html::html_parser::ParseHTML("<div id=a style='border-block-width:1px 2px;border-block-style:solid dashed;border-block-color:red blue;border-inline-width:3px 4px;border-inline-style:dotted double;border-inline-color:green black;border-block:red'></div><div id=b style='border-block:9px double black;border-inline:8px dashed blue;border-block:dotted;border-inline:green'></div><div id=c style='border-block:9px solid blue;border-block-start:red'></div>");
+    let mut owner=html_parser::html_parser::ParseHTML("<div id=a style='border-block-width:1px 2px;border-block-style:solid dashed;border-block-color:red blue;border-inline-width:3px 4px;border-inline-style:dotted double;border-inline-color:green black;border-block:red'></div><div id=b style='border-block:9px double black;border-inline:8px dashed blue;border-block:dotted;border-inline:green'></div><div id=c style='border-block:9px solid blue;border-block-start:red'></div>");
     update(&mut owner);
     let a = computed_style(&owner, "a");
     assert_eq!(specified(a), [3, 4, 3, 3]);
@@ -137,7 +137,7 @@ fn axis_and_single_side_resets_share_existing_border_fields() {
 #[test]
 fn logical_border_css_wide_inherits_and_initializes_computed_style_physical_sides() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner=html::html_parser::ParseHTML("<div id=p style='direction:rtl;writing-mode:vertical-rl;border-block:2px solid red;border-inline:4px double blue'><i id=c style='border-block:inherit;border-inline:inherit'></i><i id=r style='border-block:initial;border-inline:initial'></i><i id=u style='border-block:unset;border-inline:unset'></i><i id=s style='border-block-start:inherit;border-block-end:inherit;border-inline-start:inherit;border-inline-end:inherit'></i></div>");
+    let mut owner=html_parser::html_parser::ParseHTML("<div id=p style='direction:rtl;writing-mode:vertical-rl;border-block:2px solid red;border-inline:4px double blue'><i id=c style='border-block:inherit;border-inline:inherit'></i><i id=r style='border-block:initial;border-inline:initial'></i><i id=u style='border-block:unset;border-inline:unset'></i><i id=s style='border-block-start:inherit;border-block-end:inherit;border-inline-start:inherit;border-inline-end:inherit'></i></div>");
     update(&mut owner);
     let p = computed_style(&owner, "p");
     for id in ["c", "s"] {
@@ -281,7 +281,7 @@ fn source_expansion_metadata_defaults_and_invalid_declarations_are_atomic() {
     )
     .is_err());
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner=html::html_parser::ParseHTML("<div id=x style='border-block:5px solid red;border-block:1px 2px dashed blue;border-inline:7px dotted blue;border-inline-start:solid dashed'></div>");
+    let mut owner=html_parser::html_parser::ParseHTML("<div id=x style='border-block:5px solid red;border-block:1px 2px dashed blue;border-inline:7px dotted blue;border-inline-start:solid dashed'></div>");
     update(&mut owner);
     let x = computed_style(&owner, "x");
     assert_eq!(specified(x), [5, 7, 5, 7]);

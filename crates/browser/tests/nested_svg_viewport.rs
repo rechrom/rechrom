@@ -15,7 +15,7 @@ use paint::{
     artifact::{DisplayItemType, PaintArtifact, PaintRect},
 };
 use std::{cell::RefCell, io, rc::Rc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
 struct Response(Option<URLResponse>);
 impl URLLoadOperation for Response {
@@ -68,7 +68,7 @@ fn page_fixture(markup: &str, image: Option<&str>) -> Page {
             image: image.map(|svg| svg.as_bytes().to_vec()),
         })),
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(decoder)),
         constraints,

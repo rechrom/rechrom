@@ -13,7 +13,7 @@
 
 use std::rc::Weak;
 use std::time::{Duration, Instant};
-use xhr_transport::{
+use loader::fetch::xhr_transport::{
     XMLHttpRequestData, XMLHttpRequestOperation, XMLHttpRequestTransport, XMLHttpResponseData,
 };
 

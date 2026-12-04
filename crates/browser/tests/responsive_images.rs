@@ -5,7 +5,7 @@ use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::testing::{LayoutObject, LayoutObjectFactoryScope, LayoutInputReplaced};
 use std::{cell::RefCell, io, rc::Rc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
 struct Response(Option<URLResponse>);
 impl URLLoadOperation for Response {
@@ -17,7 +17,7 @@ impl URLLoadOperation for Response {
 struct Loader;
 impl URLLoader for Loader {
     fn Load(&mut self, request: &URLRequest) -> io::Result<Box<dyn URLLoadOperation>> {
-        let is_document = request.destination == url_loader::RequestDestination::kDocument;
+        let is_document = request.destination == loader::network::RequestDestination::kDocument;
         let (mime_type, body) = if is_document {
             (
                 "text/html",
@@ -43,7 +43,7 @@ impl URLLoader for Loader {
 struct ContentDPRLoader;
 impl URLLoader for ContentDPRLoader {
     fn Load(&mut self, request: &URLRequest) -> io::Result<Box<dyn URLLoadOperation>> {
-        let is_document = request.destination == url_loader::RequestDestination::kDocument;
+        let is_document = request.destination == loader::network::RequestDestination::kDocument;
         Ok(Box::new(Response(Some(URLResponse {
             final_url: request.url.clone(),
             status_code: 200,
@@ -70,7 +70,7 @@ struct ScrollLazyLoader {
 impl URLLoader for ScrollLazyLoader {
     fn Load(&mut self, request: &URLRequest) -> io::Result<Box<dyn URLLoadOperation>> {
         self.requests.borrow_mut().push(request.url.to_string());
-        let is_document = request.destination == url_loader::RequestDestination::kDocument;
+        let is_document = request.destination == loader::network::RequestDestination::kDocument;
         Ok(Box::new(Response(Some(URLResponse {
             final_url: request.url.clone(),
             status_code: 200,
@@ -90,11 +90,11 @@ impl URLLoader for ScrollLazyLoader {
 }
 
 struct LazyXHR;
-impl xhr_transport::XMLHttpRequestTransport for LazyXHR {
+impl loader::fetch::xhr_transport::XMLHttpRequestTransport for LazyXHR {
     fn Start(
         &mut self,
-        _: &xhr_transport::XMLHttpRequestData,
-    ) -> io::Result<Box<dyn xhr_transport::XMLHttpRequestOperation>> {
+        _: &loader::fetch::xhr_transport::XMLHttpRequestData,
+    ) -> io::Result<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestOperation>> {
         Err(io::Error::other("unexpected fixture XHR"))
     }
 }
@@ -141,7 +141,7 @@ fn root_scroll_admits_a_deferred_image_in_document_coordinates() {
                 requests: requests.clone(),
             })),
             Rc::new(RefCell::new(
-                image_decoder::skia_image_decoder::SkiaImageDecoder,
+                image_decoders::skia_image_decoder::SkiaImageDecoder,
             )),
             Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
             browser::CreateBrowserConstraints(800, 600),
@@ -213,7 +213,7 @@ fn lazy_auto_sizes_reselects_from_the_rendered_content_width() {
         let mut page = Page::Create(
             Rc::new(RefCell::new(Loader)),
             Rc::new(RefCell::new(
-                image_decoder::skia_image_decoder::SkiaImageDecoder,
+                image_decoders::skia_image_decoder::SkiaImageDecoder,
             )),
             Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
             browser::CreateBrowserConstraints(800, 600),
@@ -264,7 +264,7 @@ fn content_dpr_header_overrides_html_image_density() {
         let mut page = Page::Create(
             Rc::new(RefCell::new(ContentDPRLoader)),
             Rc::new(RefCell::new(
-                image_decoder::skia_image_decoder::SkiaImageDecoder,
+                image_decoders::skia_image_decoder::SkiaImageDecoder,
             )),
             Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
             browser::CreateBrowserConstraints(800, 600),

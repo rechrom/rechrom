@@ -8,7 +8,7 @@ use dom::persistent_document::DOMNamespace;
 use layout::values::FontFace;
 use paint::artifact::PaintArtifact;
 use std::{cell::RefCell, io, rc::Rc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
 struct Response(Option<URLResponse>);
 impl URLLoadOperation for Response {
@@ -61,7 +61,7 @@ fn page_fixture(markup: &str, image: Option<&str>) -> Page {
             image: image.map(|svg| svg.as_bytes().to_vec()),
         })),
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(decoder)),
         constraints,
@@ -338,7 +338,7 @@ fn supported_image_and_unsupported_use_features_have_explicit_dom_status() {
     test_thread::run(|| {
         use dom::persistent_document::SVGUseInstanceStatus as Status;
         let _heap = foundation::LayoutHeapScope::new();
-        let mut owner = html::html_parser::ParseHTML(
+        let mut owner = html_parser::html_parser::ParseHTML(
             r##"<svg><symbol id="symbol"/><image id="image"/><switch id="switch"/><use id="external" href="asset.svg#target"/><use id="viewport" href="#symbol"/><use id="bitmap" href="#image"/><use id="conditional" href="#switch"/></svg>"##,
         );
         let doc = owner.GetDocumentMut();

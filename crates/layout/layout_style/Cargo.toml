@@ -7,7 +7,7 @@ edition = "2021"
 foundation = { path = "../../base" }
 font_engine = { path = "../../text/font_engine" }
 text_break = { path = "../../text/text_break" }
-image_resource = { path = "../../loader/image_resource" }
+image_resource = { path = "../../base/image_resource" }
 layout_geometry = { path = "../layout_geometry" }
 
 [lib]

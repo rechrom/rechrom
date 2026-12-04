@@ -279,7 +279,7 @@ fn translated_apply_reuses_typed_custom_env_and_attr_owners() {
         style_builder::ColorSchemeSettings::default(),
     );
     let environment = TestEnvironment(variable_data("41px"));
-    let owner = html::html_parser::ParseHTML("<!doctype html><div data-size=43></div>");
+    let owner = html_parser::html_parser::ParseHTML("<!doctype html><div data-size=43></div>");
     let element = (0..owner.GetDocument().NodeCount())
         .find(|&node| owner.GetDocument().Node(node).FindAttribute("data-size").is_some())
         .expect("fixture element");
@@ -581,7 +581,7 @@ fn translated_apply_matches_document_style_engine_for_ordinary_properties() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = media();
     let source = "#target { display:block; position:absolute; width:25px; opacity:.5 }";
-    let mut owner = html::html_parser::ParseHTML("<div id=target></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=target></div>");
     owner
         .GetDocumentMut()
         .AppendStyleSheet(crate::ParseCSS(source));

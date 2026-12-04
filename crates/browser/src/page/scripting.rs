@@ -2,7 +2,7 @@
 use super::*;
 use interaction::events::EventListenerInvocation;
 use javascript::script_engine::ScriptExecutor;
-use script_loading::{
+use script_runner::{
     dynamic_scripts::DynamicScriptTasks,
     script_scheduler::{LifecycleEventType, ScriptScheduler},
     LoaderScriptServices,
@@ -187,7 +187,7 @@ impl PageScripts {
     }
     pub(super) fn InitializeWindowNavigation(
         &self,
-        loader: Rc<document_loader::DocumentLoaderNavigationState>,
+        loader: Rc<loader::document_loader::DocumentLoaderNavigationState>,
     ) {
         self.owners
             .executor

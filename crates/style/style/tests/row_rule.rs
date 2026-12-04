@@ -39,7 +39,7 @@ fn parse(id: P, text: &str) -> Vec<values::PropertyValue> {
 #[test]
 fn row_and_bidirectional_rule_lists_write_only_source_computed_style_fields() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=p style='column-rule:7px double green;row-rule:red solid 0.5px,thin dashed rgb(0,0,255)'><div id=c style='row-rule:inherit'></div><div id=i style='row-rule:initial'></div><div id=u style='row-rule:unset'></div><div id=r style='row-rule:9px double red;row-rule:dotted'></div></div><div id=both style='rule:2px solid red,4px dashed blue'></div><div id=parts style='rule-color:red,blue;rule-width:2px,4px;rule-style:solid,double'></div><div id=reset style='rule:9px double red;rule:none'></div>",
     );
     update(&mut owner);
@@ -172,7 +172,7 @@ fn bidirectional_rule_expansion_and_css_wide_preserve_all_six_longhands() {
             );
         }
     }
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=p style='rule:5px ridge blue'><div id=c style='rule:inherit'></div><div id=i style='rule:initial'></div><div id=u style='rule:unset'></div><div id=parts style='rule-color:inherit;rule-width:inherit;rule-style:inherit'></div></div>",
     );
     update(&mut owner);

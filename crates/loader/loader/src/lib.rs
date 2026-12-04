@@ -12,6 +12,30 @@
 //! injects; the Loader owns it as an opaque `LoaderDocumentPipeline` and
 //! decides when it is pumped, polled and completed.
 
+pub mod document_loader;
+
+/// platform/loader/fetch as the embedding and its resource clients name it:
+/// ResourceFetcher, its resources, decode jobs and the XHR transport.
+pub mod fetch {
+    pub use loader_fetch::{
+        decode, xhr_transport, AwaitResource, DecodedImageResource, DecodedVideoFrame,
+        FetcherTaskRunner, RawResource, RawResourceObserver, RequireResponse, ResourceFetcher,
+        ResourceLoadEventPolicy, ResourceMemoryDiagnostics, TextTrackResource,
+        TextTrackResourceClient, XMLHttpRequestRegistry,
+    };
+}
+
+/// services/network and net as the embedding names them: URL requests and
+/// loaders, fetch security policy and content disposition.
+pub mod network {
+    pub use loader_network::{
+        fetch_policy, net_filename, DefaultURLLoader, DefaultURLLoaderOptions,
+        FetchCredentialsMode, FetchKeepaliveMetricsSnapshot, FetchMode, FetchOrigin,
+        FetchRedirectMode, NetworkFetchOptions, ReferrerPolicy, RequestDefer, RequestDestination,
+        ResourceLoadPriority, ScriptType, URLLoadEvent, URLLoadOperation, URLLoader, URLRequest,
+        URLResponse, URLResponseHead, URLStreamOperation, URLWakeCallback,
+    };
+}
 mod navigation_document;
 mod static_document_commit;
 pub use navigation_document::{CreateChildFrameDocument, NavigationDocument};
@@ -20,33 +44,33 @@ pub use static_document_commit::{
     StaticDocumentInstallation, StaticDocumentReplacementNotification,
 };
 
-use document_loader::{
+use crate::document_loader::{
     DocumentLoadBudget, DocumentLoadProgress, DocumentLoader, DocumentLoaderStatus,
 };
 use dom::DOM;
-use resource::ResourceFetcher;
+use loader_fetch::ResourceFetcher;
 use std::{
     cell::{Cell, RefCell},
     io,
     rc::Rc,
 };
-use url_loader::{URLRequest, URLResponseHead, URLWakeCallback};
+use loader_network::{URLRequest, URLResponseHead, URLWakeCallback};
 
 /// Stable services supplied by the embedding document. The Loader keeps the
 /// document owner (the parser builds into it, load completion reads it) and
 /// hands `parser` back to its `ScriptHost` when it creates the parser
 /// pipeline.
-pub struct LoaderDocumentServices<P: LoaderDocumentPipeline> {
+pub struct LoaderDocumentServices {
     pub document: Rc<RefCell<DOM>>,
     /// The host's per-document parser services (resource clients, script
     /// bindings, the render-blocking media evaluator). Opaque to the Loader.
-    pub parser: P::Services,
+    pub parser: ParserServices,
 }
 
 /// The embedding installed a replacement Document/Window. Its scheduler must
 /// retain the executor selected by that same Window transition.
-pub struct LoaderDocumentWindowInstallation<P: LoaderDocumentPipeline> {
-    pub script_executor: Option<P::ScriptExecutor>,
+pub struct LoaderDocumentWindowInstallation {
+    pub script_executor: Option<ScriptExecutor>,
 }
 
 /// The parsing pipeline for one opened document: HTMLDocumentParser's host
@@ -57,17 +81,28 @@ pub struct LoaderDocumentWindowInstallation<P: LoaderDocumentPipeline> {
 /// A script-disabled document has a pipeline without a script schedule: its
 /// task budget is always available, it has no dynamic scripts and dispatches
 /// no script-visible load event.
-pub trait LoaderDocumentPipeline {
-    /// The host's per-document parser services (`LoaderDocumentServices`).
-    type Services;
-    /// The script executor the committed Window selected.
-    type ScriptExecutor: Clone;
-
+/// The script executor the committed Window selected (opaque to the Loader).
+pub trait LoaderScriptExecutor {
     /// Route module compilation completions to the navigation's wake
     /// callback (the executor outlives any one pipeline).
-    fn SetModuleCompilationWake(executor: &Self::ScriptExecutor, wake: Option<URLWakeCallback>);
-    /// Whether `services` carry the script bindings an executor needs.
-    fn ServicesHaveScripts(services: &Self::Services) -> bool;
+    fn SetModuleCompilationWake(&self, wake: Option<URLWakeCallback>);
+    fn AsAny(&self) -> &dyn std::any::Any;
+}
+pub type ScriptExecutor = Rc<dyn LoaderScriptExecutor>;
+
+/// The host's per-document parser services (resource clients, script
+/// bindings, the render-blocking media evaluator). Opaque to the Loader,
+/// which hands them back to `ScriptHost::CreateDocumentPipeline`.
+pub trait LoaderParserServices {
+    /// Whether the services carry the script bindings an executor needs.
+    fn HasScripts(&self) -> bool;
+    fn IntoAny(self: Box<Self>) -> Box<dyn std::any::Any>;
+}
+pub type ParserServices = Box<dyn LoaderParserServices>;
+
+pub trait LoaderDocumentPipeline {
+    /// The host downcasts its own pipeline in `ScriptHost` calls.
+    fn AsAnyMut(&mut self) -> &mut dyn std::any::Any;
 
     /// True when this pipeline runs the document's script schedule.
     fn RunsScripts(&self) -> bool;
@@ -90,42 +125,40 @@ pub trait LoaderDocumentPipeline {
 /// the Loader needs from or tells its host crosses as `LoaderMutation` /
 /// `LoaderEffect` values.
 pub trait ScriptHost {
-    type Pipeline: LoaderDocumentPipeline;
-
     /// Create the committed document's parser pipeline and connect
     /// script-inserted `<script>` preparation to its Window. Runs while the
     /// parser state is installed, before parsing.
     fn CreateDocumentPipeline(
         &mut self,
         document: Rc<RefCell<DOM>>,
-        services: <Self::Pipeline as LoaderDocumentPipeline>::Services,
+        services: ParserServices,
         resources: Rc<ResourceFetcher>,
-        executor: Option<<Self::Pipeline as LoaderDocumentPipeline>::ScriptExecutor>,
+        executor: Option<ScriptExecutor>,
         url: &str,
-    ) -> io::Result<Self::Pipeline>;
+    ) -> io::Result<Box<dyn LoaderDocumentPipeline>>;
     /// HTMLDocumentParser::PumpTokenizer, running parser-blocking scripts.
     fn PumpDocument(
         &mut self,
-        pipeline: &mut Self::Pipeline,
+        pipeline: &mut dyn LoaderDocumentPipeline,
         loader: &mut DocumentLoader,
         budget: DocumentLoadBudget,
     ) -> io::Result<DocumentLoadProgress>;
     /// After the parser finished: deferred scripts, DOMContentLoaded and the
     /// remaining parser-inserted sheets. True once parsing is complete.
-    fn PollDocumentCompletion(&mut self, pipeline: &mut Self::Pipeline) -> io::Result<bool>;
+    fn PollDocumentCompletion(&mut self, pipeline: &mut dyn LoaderDocumentPipeline) -> io::Result<bool>;
     /// Parse an embedding-supplied body to completion in one blocking turn.
     fn ParseSuppliedDocument(
         &mut self,
-        pipeline: &mut Self::Pipeline,
+        pipeline: &mut dyn LoaderDocumentPipeline,
         loader: &mut DocumentLoader,
         source: &str,
         chunk_size: usize,
         token_budget: usize,
     ) -> io::Result<()>;
-    fn FinishSuppliedStyleSheets(&mut self, pipeline: &mut Self::Pipeline) -> io::Result<()>;
+    fn FinishSuppliedStyleSheets(&mut self, pipeline: &mut dyn LoaderDocumentPipeline) -> io::Result<()>;
     /// Script-visible part of Document::ImplicitClose / LocalDOMWindow load:
     /// readystatechange and load dispatch for a script-enabled document.
-    fn DispatchLoadEvent(&mut self, pipeline: &mut Self::Pipeline);
+    fn DispatchLoadEvent(&mut self, pipeline: &mut dyn LoaderDocumentPipeline);
 }
 
 /// The host's half of a document commit (document_loader.cc CommitNavigation
@@ -176,11 +209,11 @@ impl PartialEq for LoaderCommitRequest {
 impl Eq for LoaderCommitRequest {}
 
 /// The host's reply to `LoaderEffect::CommitNavigation`.
-pub struct LoaderCommittedDocument<P: LoaderDocumentPipeline> {
+pub struct LoaderCommittedDocument {
     /// Present when the host installed a new Window; it selects the script
     /// executor the parser schedules against.
-    pub installation: Option<LoaderDocumentWindowInstallation<P>>,
-    pub services: LoaderDocumentServices<P>,
+    pub installation: Option<LoaderDocumentWindowInstallation>,
+    pub services: LoaderDocumentServices,
 }
 
 /// The host's reply to `LoaderEffect::UpdateDocumentResources`: how many
@@ -192,37 +225,76 @@ pub struct LoaderResourceReport {
     pub pending_load_blocking_images: bool,
 }
 
-pub enum LoaderMutation<P: LoaderDocumentPipeline> {
+pub enum LoaderMutation {
+    /// FrameLoader::StartNavigation → DocumentLoader::StartLoading.
     Open {
         request: URLRequest,
         budget: DocumentLoadBudget,
     },
     CommitURL(String),
     /// Reply to `LoaderEffect::CommitNavigation`.
-    DocumentCommitted(LoaderCommittedDocument<P>),
+    DocumentCommitted(LoaderCommittedDocument),
     /// Reply to `LoaderEffect::UpdateDocumentResources`.
     DocumentResourcesUpdated(LoaderResourceReport),
     /// The frame's current Document owner. The Loader creates the next
     /// Document from it at commit (blob registry, Window reuse).
     BindDocument(Rc<RefCell<DOM>>),
     UpdateReadiness(LoaderReadiness),
+    /// FrameLoader::StopAllLoaders.
     Stop,
+    /// DocumentLoader::LoadFailed.
     Fail {
         kind: io::ErrorKind,
         message: String,
     },
+    /// The container policy the frame owner requires
+    /// (DocumentLoader::CalculateRequiredDocumentPolicy), applied before the
+    /// response commit.
+    BindRequiredDocumentPolicy(Rc<dom::document_policy::DocumentPolicyFeatureState>),
+    /// Diagnostic read-ahead of the body (Rechrom tracing only).
+    EnableDiagnosticReadAhead { scripting: bool },
+    /// The task-runner wake the URL loaders and module compilation post to.
+    SetWakeCallback(URLWakeCallback),
+    /// FrameLoader::DetachDocumentLoader before a new navigation reuses the
+    /// frame (keeps the previous history item).
+    PrepareForDocumentNavigation,
+    /// A document the embedding built without the network loader starts parsing.
+    AdoptDocument,
+    /// An embedding-supplied body: request the commit for the current URL.
+    PrepareSuppliedDocument,
+    /// Admit the request an embedding-supplied body answers.
+    AdmitSuppliedDocumentRequest(URLRequest),
+    /// A host task turn begins (`milliseconds` is its budget; 0 = one step).
+    BeginTaskTurn { milliseconds: f64 },
+    EndTaskTurn,
+    /// Document::BeginLifecycleUpdatesIfRenderingReady: the first rendering
+    /// opportunity was taken.
+    DidBeginRendering,
+}
+
+/// The host-driven lifecycle steps: each may run script (a parser-blocking
+/// `<script>` runs mid-parse), so the host lends its `ScriptHost`.
+pub enum LoaderUpdate<'a> {
+    /// One bounded navigation turn: body, parser, resources, completion.
+    Advance,
+    /// Parse an embedding-supplied body to completion in one blocking turn.
+    ParseSuppliedDocument { source: &'a str, chunk_size: usize, token_budget: usize },
+    FinishSuppliedStyleSheets,
+    FinishSuppliedLoad,
+    /// A committed static document starts its response.
+    StartStaticDocumentResponse,
 }
 
 /// Where a bounded navigation turn stopped. The Loader suspends at the two
 /// points where the host owns the work (document commit and resource
 /// delivery) and resumes on the next `Advance` after the host replies.
-enum AdvancePhase<P: LoaderDocumentPipeline> {
+enum AdvancePhase {
     Running,
     AwaitingCommit {
         url: String,
         created: Option<Rc<RefCell<DOM>>>,
     },
-    Committed { url: String, services: LoaderDocumentServices<P> },
+    Committed { url: String, services: LoaderDocumentServices },
     AwaitingResources { parser_finished: bool },
     ResourcesReady { parser_finished: bool, report: LoaderResourceReport },
 }
@@ -298,7 +370,7 @@ impl LoaderDocumentLifecycleState {
         self.loading.get()
     }
 }
-pub struct LoaderEngine<P: LoaderDocumentPipeline> {
+pub struct LoaderEngine {
     resources: Rc<ResourceFetcher>,
     loader: DocumentLoader,
     current_url: String,
@@ -310,13 +382,13 @@ pub struct LoaderEngine<P: LoaderDocumentPipeline> {
     budget: DocumentLoadBudget,
     /// The committed document's parser pipeline, created by the host's
     /// `ScriptHost::CreateDocumentPipeline`.
-    pipeline: Option<P>,
-    script_executor: Option<P::ScriptExecutor>,
+    pipeline: Option<Box<dyn LoaderDocumentPipeline>>,
+    script_executor: Option<ScriptExecutor>,
     resource_completion_budget: Option<usize>,
     wake_callback: Option<URLWakeCallback>,
     diagnostic_read_ahead: Option<bool>,
     required_document_policy: Option<Rc<dom::document_policy::DocumentPolicyFeatureState>>,
-    phase: AdvancePhase<P>,
+    phase: AdvancePhase,
     /// The committed document's owner. The parser builds into it; load
     /// completion reads and writes its load state (Document::CheckCompleted).
     document: Option<Rc<RefCell<DOM>>>,
@@ -329,19 +401,61 @@ pub struct LoaderEngine<P: LoaderDocumentPipeline> {
 /// may resolve styles, but it must not admit unrelated network completions.
 pub struct LoaderResourceCompletionScope(Option<usize>);
 
-impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
+/// The borrowed read view of one LoaderEngine (`LoaderEngine::Query`).
+pub struct LoaderQuery<'a>(&'a LoaderEngine);
+
+impl<'a> LoaderQuery<'a> {
+    pub fn IsLoading(&self) -> bool {
+        self.0.IsLoading()
+    }
+    pub fn Status(&self) -> LoaderStatus {
+        self.0.Status()
+    }
+    pub fn LoaderStatus(&self) -> DocumentLoaderStatus {
+        self.0.LoaderStatus()
+    }
+    pub fn HasCommittedDocument(&self) -> bool {
+        self.0.HasCommittedDocument()
+    }
+    pub fn LoadingFailure(&self) -> Option<&'a str> {
+        self.0.LoadingFailure()
+    }
+    pub fn CurrentURL(&self) -> &'a str {
+        self.0.CurrentURL()
+    }
+    pub fn Resources(&self) -> Rc<ResourceFetcher> {
+        self.0.Resources()
+    }
     pub fn LifecycleState(&self) -> Rc<LoaderDocumentLifecycleState> {
+        self.0.LifecycleState()
+    }
+    pub fn NavigationState(&self) -> Rc<crate::document_loader::DocumentLoaderNavigationState> {
+        self.0.NavigationState()
+    }
+    pub fn InitialScrollState(&self) -> Rc<crate::document_loader::InitialScrollState> {
+        self.0.InitialScrollState()
+    }
+    pub fn DocumentOwners(&self) -> LoaderDocumentOwners {
+        self.0.DocumentOwners()
+    }
+    pub fn HasPendingRenderBlockingStyleSheets(&self) -> bool {
+        self.0.HasPendingRenderBlockingStyleSheets()
+    }
+}
+
+impl LoaderEngine {
+    pub(crate) fn LifecycleState(&self) -> Rc<LoaderDocumentLifecycleState> {
         self.lifecycle.clone()
     }
-    pub fn NavigationState(&self) -> Rc<document_loader::DocumentLoaderNavigationState> {
+    pub(crate) fn NavigationState(&self) -> Rc<crate::document_loader::DocumentLoaderNavigationState> {
         self.loader.NavigationState()
     }
-    pub fn InitialScrollState(&self) -> Rc<document_loader::InitialScrollState> {
+    pub(crate) fn InitialScrollState(&self) -> Rc<crate::document_loader::InitialScrollState> {
         self.loader.InitialScrollState()
     }
     pub fn new(
         resources: Rc<ResourceFetcher>,
-        script_executor: Option<P::ScriptExecutor>,
+        script_executor: Option<ScriptExecutor>,
     ) -> Self {
         Self {
             loader: DocumentLoader::WithResourceEngine(resources.clone()),
@@ -367,7 +481,7 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
 
     /// Container policy belongs to the Frame's actual DocumentLoader and is
     /// applied before the response/parser commit, including child navigations.
-    pub fn BindRequiredDocumentPolicy(
+    pub(crate) fn BindRequiredDocumentPolicy(
         &mut self,
         policy: Rc<dom::document_policy::DocumentPolicyFeatureState>,
     ) {
@@ -375,11 +489,86 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
         self.loader.BindRequiredDocumentPolicy(policy);
     }
 
-    pub fn EnableDiagnosticReadAhead(&mut self, scripting: bool) {
+    pub(crate) fn EnableDiagnosticReadAhead(&mut self, scripting: bool) {
         self.diagnostic_read_ahead = Some(scripting);
         self.loader.EnableDiagnosticReadAhead(scripting);
     }
-    pub fn ApplyMutation(&mut self, mutation: LoaderMutation<P>) -> io::Result<LoaderEffect> {
+    /// Every outside input to the load lifecycle (the Page's and Frame's
+    /// navigation calls); each `LoaderMutation` names the Blink call it
+    /// stands for.
+    pub fn Apply(&mut self, mutation: LoaderMutation) -> io::Result<Vec<LoaderEffect>> {
+        match mutation {
+            LoaderMutation::Open { request, budget } => Ok(vec![self.Open(request, budget)?]),
+            LoaderMutation::CommitURL(url) => self.CommitURL(url),
+            LoaderMutation::Stop => Ok(vec![self.Stop()]),
+            LoaderMutation::Fail { kind, message } => {
+                Ok(vec![self.Fail(&io::Error::new(kind, message))])
+            }
+            LoaderMutation::BindRequiredDocumentPolicy(policy) => {
+                self.BindRequiredDocumentPolicy(policy);
+                Ok(Vec::new())
+            }
+            LoaderMutation::EnableDiagnosticReadAhead { scripting } => {
+                self.EnableDiagnosticReadAhead(scripting);
+                Ok(Vec::new())
+            }
+            LoaderMutation::SetWakeCallback(callback) => {
+                self.SetWakeCallback(callback);
+                Ok(Vec::new())
+            }
+            LoaderMutation::PrepareForDocumentNavigation => {
+                self.PrepareForDocumentNavigation();
+                Ok(Vec::new())
+            }
+            LoaderMutation::AdoptDocument => Ok(vec![self.AdoptDocument()?]),
+            LoaderMutation::PrepareSuppliedDocument => self.PrepareSuppliedDocument(),
+            LoaderMutation::AdmitSuppliedDocumentRequest(request) => {
+                self.AdmitSuppliedDocumentRequest(&request)?;
+                Ok(Vec::new())
+            }
+            LoaderMutation::BeginTaskTurn { milliseconds } => {
+                self.BeginTaskTurn(milliseconds);
+                Ok(Vec::new())
+            }
+            LoaderMutation::EndTaskTurn => {
+                self.EndTaskTurn();
+                Ok(Vec::new())
+            }
+            LoaderMutation::DidBeginRendering => {
+                self.DidBeginRendering();
+                Ok(Vec::new())
+            }
+            other => Ok(vec![self.ApplyOne(other)?]),
+        }
+    }
+
+    /// The load lifecycle steps that may run script, with the host's
+    /// `ScriptHost` lent for the call.
+    pub fn Update(
+        &mut self,
+        host: &mut dyn ScriptHost,
+        update: LoaderUpdate<'_>,
+    ) -> io::Result<Vec<LoaderEffect>> {
+        match update {
+            LoaderUpdate::Advance => self.Advance(host),
+            LoaderUpdate::ParseSuppliedDocument { source, chunk_size, token_budget } => {
+                Ok(vec![self.ParseSuppliedDocument(host, source, chunk_size, token_budget)?])
+            }
+            LoaderUpdate::FinishSuppliedStyleSheets => {
+                self.FinishSuppliedStyleSheets(host)?;
+                Ok(Vec::new())
+            }
+            LoaderUpdate::FinishSuppliedLoad => Ok(vec![self.FinishSuppliedLoad(host)]),
+            LoaderUpdate::StartStaticDocumentResponse => self.StartStaticDocumentResponse(host),
+        }
+    }
+
+    /// The borrowed read view of the load lifecycle.
+    pub fn Query(&self) -> LoaderQuery<'_> {
+        LoaderQuery(self)
+    }
+
+    fn ApplyOne(&mut self, mutation: LoaderMutation) -> io::Result<LoaderEffect> {
         match mutation {
             LoaderMutation::Open { request, budget } => {
                 if request.url.is_empty() {
@@ -432,7 +621,7 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
                     if let (Some(executor), Some(wake)) =
                         (&self.script_executor, &self.wake_callback)
                     {
-                        P::SetModuleCompilationWake(executor, Some(wake.clone()));
+                        executor.SetModuleCompilationWake(Some(wake.clone()));
                     }
                 }
                 self.document_initialized = true;
@@ -491,10 +680,11 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
                     io::Error::new(kind, message).to_string(),
                 ))
             }
+            _ => unreachable!("LoaderEngine::Apply routes this input to its step"),
         }
     }
 
-    pub fn Open(
+    pub(crate) fn Open(
         &mut self,
         request: URLRequest,
         budget: DocumentLoadBudget,
@@ -502,13 +692,13 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
         if self.document_started || self.loader.Status() != DocumentLoaderStatus::kIdle {
             self.PrepareForDocumentNavigation();
         }
-        self.ApplyMutation(LoaderMutation::Open { request, budget })
+        self.ApplyOne(LoaderMutation::Open { request, budget })
     }
 
     /// LocalFrame keeps its initial empty Document's FetchContext while the
     /// provisional loader gets a distinct context. Cancellation of the old
     /// context therefore cannot cancel the incoming response itself.
-    pub fn PrepareForDocumentNavigation(&mut self) {
+    pub(crate) fn PrepareForDocumentNavigation(&mut self) {
         let previous = self.loader.NavigationState().CurrentHistoryItem();
         self.DetachDocumentLoader();
         self.resources = self.resources.ForDocument(String::new());
@@ -535,11 +725,11 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
         }
     }
 
-    pub fn Stop(&mut self) -> LoaderEffect {
+    pub(crate) fn Stop(&mut self) -> LoaderEffect {
         if let Some(pipeline) = &self.pipeline {
             pipeline.StopModuleLoading();
         }
-        self.ApplyMutation(LoaderMutation::Stop)
+        self.ApplyOne(LoaderMutation::Stop)
             .expect("stopping a navigation cannot fail")
     }
 
@@ -551,9 +741,9 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
     /// same task, replies with the matching `LoaderMutation`, and calls
     /// `Advance` again; the turn resumes where it stopped. On error the host
     /// records it with `Fail`.
-    pub fn Advance(
+    pub(crate) fn Advance(
         &mut self,
-        host: &mut dyn ScriptHost<Pipeline = P>,
+        host: &mut dyn ScriptHost,
     ) -> io::Result<Vec<LoaderEffect>> {
         if !self.lifecycle.loading.get() {
             return Ok(Vec::new());
@@ -564,11 +754,11 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
 
     /// Record a navigation failure. The returned `LoadFailed` effect is the
     /// host's cue to notify its client (LocalFrameClient::DispatchDidFail).
-    pub fn Fail(&mut self, error: &io::Error) -> LoaderEffect {
+    pub(crate) fn Fail(&mut self, error: &io::Error) -> LoaderEffect {
         let message = error.to_string();
         self.phase = AdvancePhase::Running;
         let effect = self
-            .ApplyMutation(LoaderMutation::Fail {
+            .ApplyOne(LoaderMutation::Fail {
                 kind: error.kind(),
                 message,
             })
@@ -581,7 +771,7 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
 
     fn AdvanceInternal(
         &mut self,
-        host: &mut dyn ScriptHost<Pipeline = P>,
+        host: &mut dyn ScriptHost,
     ) -> io::Result<Vec<LoaderEffect>> {
         let mut effects = Vec::new();
         if matches!(
@@ -625,7 +815,7 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
         }
         while self.loader.Status() == DocumentLoaderStatus::kParsing {
             let pipeline = self.pipeline.as_mut().expect("document pipeline installed");
-            host.PumpDocument(pipeline, &mut self.loader, self.budget)?;
+            host.PumpDocument(&mut **pipeline, &mut self.loader, self.budget)?;
             if !self.loader.ForcesSynchronousParsing()
                 || self.loader.IsWaitingForParserBlockingScript()
             {
@@ -634,14 +824,14 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
         }
         let parser_finished = if self.loader.Status() == DocumentLoaderStatus::kFinished {
             let pipeline = self.pipeline.as_mut().expect("document pipeline installed");
-            host.PollDocumentCompletion(pipeline)?
+            host.PollDocumentCompletion(&mut **pipeline)?
         } else {
             false
         };
         let task_available = self
             .pipeline
             .as_ref()
-            .is_none_or(P::HasTaskBudget);
+            .is_none_or(|pipeline| pipeline.HasTaskBudget());
         let allowance = match self.resource_completion_budget {
             Some(remaining) if task_available => remaining,
             Some(_) => 0,
@@ -657,7 +847,7 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
             && self
                 .pipeline
                 .as_ref()
-                .is_some_and(P::HasPendingRenderBlockingStyleSheets);
+                .is_some_and(|pipeline| pipeline.HasPendingRenderBlockingStyleSheets());
         self.phase = AdvancePhase::AwaitingResources { parser_finished };
         effects.push(LoaderEffect::UpdateDocumentResources {
             allowance,
@@ -671,7 +861,7 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
     /// (Document::CheckCompleted / ShouldComplete).
     fn CompleteTurn(
         &mut self,
-        host: &mut dyn ScriptHost<Pipeline = P>,
+        host: &mut dyn ScriptHost,
         parser_finished: bool,
         report: LoaderResourceReport,
     ) -> io::Result<LoaderEffect> {
@@ -692,16 +882,16 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
             script_task_available: self
                 .pipeline
                 .as_ref()
-                .is_none_or(P::HasTaskBudget),
+                .is_none_or(|pipeline| pipeline.HasTaskBudget()),
             dynamic_scripts_finished: !self
                 .pipeline
                 .as_ref()
-                .is_some_and(P::HasPendingDynamicScripts),
+                .is_some_and(|pipeline| pipeline.HasPendingDynamicScripts()),
             image_events_finished: !report.pending_image_events,
             load_blocking_images_finished: !report.pending_load_blocking_images,
             load_event_delay_finished: self.LoadEventDelayCount() == 0,
         };
-        let completion = self.ApplyMutation(LoaderMutation::UpdateReadiness(readiness))?;
+        let completion = self.ApplyOne(LoaderMutation::UpdateReadiness(readiness))?;
         if completion == LoaderEffect::LoadFinished {
             let finished_navigation = self.loader.NavigationState();
             if let Some(pipeline) = self.pipeline.as_mut() {
@@ -723,10 +913,10 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
     /// Document::ImplicitClose: run the script-visible load event, then mark
     /// the document complete. The host is notified through
     /// `LoaderEffect::LoadFinished`.
-    fn FinishLoad(&mut self, host: &mut dyn ScriptHost<Pipeline = P>) {
+    fn FinishLoad(&mut self, host: &mut dyn ScriptHost) {
         if let Some(pipeline) = self.pipeline.as_mut() {
             if pipeline.RunsScripts() {
-                host.DispatchLoadEvent(pipeline);
+                host.DispatchLoadEvent(&mut **pipeline);
             }
         }
         if let Some(document) = &self.document {
@@ -742,7 +932,7 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
     /// Ask the host for the document when an embedding-supplied body has no
     /// navigation commit (it skips the URL/window-navigation publication).
     /// The host replies with `LoaderMutation::DocumentCommitted`.
-    pub fn PrepareSuppliedDocument(&mut self) -> io::Result<Vec<LoaderEffect>> {
+    pub(crate) fn PrepareSuppliedDocument(&mut self) -> io::Result<Vec<LoaderEffect>> {
         if self.pipeline.is_some() || !matches!(self.phase, AdvancePhase::Running) {
             return Ok(Vec::new());
         }
@@ -777,7 +967,7 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
 
     fn InstallCommittedParserState(
         &mut self,
-        host: &mut dyn ScriptHost<Pipeline = P>,
+        host: &mut dyn ScriptHost,
     ) -> io::Result<()> {
         let AdvancePhase::Committed { url, services } =
             std::mem::replace(&mut self.phase, AdvancePhase::Running)
@@ -796,8 +986,8 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
     /// HTMLParserScriptRunner, Document::GetScriptRunner).
     fn InstallParserState(
         &mut self,
-        host: &mut dyn ScriptHost<Pipeline = P>,
-        services: LoaderDocumentServices<P>,
+        host: &mut dyn ScriptHost,
+        services: LoaderDocumentServices,
         url: &str,
     ) -> io::Result<()> {
         assert!(self.pipeline.is_none(), "one pipeline per DocumentLoader");
@@ -814,7 +1004,7 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
 
     /// Admit navigation identity even when the embedding supplies the body.
     /// Call before CommitURL, which exposes the new Window's HistoryItem.
-    pub fn AdmitSuppliedDocumentRequest(&mut self, request: &URLRequest) -> io::Result<()> {
+    pub(crate) fn AdmitSuppliedDocumentRequest(&mut self, request: &URLRequest) -> io::Result<()> {
         if self.document_started || self.pipeline.is_some() {
             return Err(io::Error::other("document navigation is already committed"));
         }
@@ -825,9 +1015,9 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
     /// and script scheduler used by network navigation.
     /// The document must already be committed: through `CommitURL` for a
     /// navigation, or `PrepareSuppliedDocument` otherwise.
-    pub fn ParseSuppliedDocument(
+    pub(crate) fn ParseSuppliedDocument(
         &mut self,
-        host: &mut dyn ScriptHost<Pipeline = P>,
+        host: &mut dyn ScriptHost,
         source: &str,
         chunk_size: usize,
         token_budget: usize,
@@ -856,22 +1046,22 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
         // inside the loop: an about:srcdoc frame then spins forever.
         let pipeline = self.pipeline.as_mut().expect("document pipeline installed");
         pipeline.BeginTaskTurn(false);
-        host.ParseSuppliedDocument(pipeline, &mut self.loader, source, chunk_size, token_budget)?;
+        host.ParseSuppliedDocument(&mut **pipeline, &mut self.loader, source, chunk_size, token_budget)?;
         self.document_started = true;
         Ok(LoaderEffect::DocumentStarted)
     }
 
-    pub fn FinishSuppliedStyleSheets(
+    pub(crate) fn FinishSuppliedStyleSheets(
         &mut self,
-        host: &mut dyn ScriptHost<Pipeline = P>,
+        host: &mut dyn ScriptHost,
     ) -> io::Result<()> {
         let pipeline = self.pipeline.as_mut().expect("document pipeline installed");
-        host.FinishSuppliedStyleSheets(pipeline)
+        host.FinishSuppliedStyleSheets(&mut **pipeline)
     }
 
     /// Run the supplied document's load event. Returns `LoadFinished` for
     /// the host to notify its client.
-    pub fn FinishSuppliedLoad(&mut self, host: &mut dyn ScriptHost<Pipeline = P>) -> LoaderEffect {
+    pub(crate) fn FinishSuppliedLoad(&mut self, host: &mut dyn ScriptHost) -> LoaderEffect {
         let finished_navigation = self.loader.NavigationState();
         if let Some(pipeline) = self.pipeline.as_mut() {
             pipeline.ConsumeTaskBudget();
@@ -884,22 +1074,22 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
 
     /// Polling commits the final response URL into this navigation context. Page
     /// receives the response once and routes the commit to its external clients.
-    pub fn PollResponse(&mut self) -> io::Result<Option<URLResponseHead>> {
+    pub(crate) fn PollResponse(&mut self) -> io::Result<Option<URLResponseHead>> {
         self.loader.PollResponse()
     }
 
     /// Commit the navigation URL and ask the host to commit the document.
     /// Returns `[URLCommitted, CommitNavigation]`; the host replies with
     /// `LoaderMutation::DocumentCommitted`.
-    pub fn CommitURL(&mut self, url: String) -> io::Result<Vec<LoaderEffect>> {
-        let committed = self.ApplyMutation(LoaderMutation::CommitURL(url.clone()))?;
+    pub(crate) fn CommitURL(&mut self, url: String) -> io::Result<Vec<LoaderEffect>> {
+        let committed = self.ApplyOne(LoaderMutation::CommitURL(url.clone()))?;
         Ok(vec![committed, self.RequestCommit(url, true)])
     }
 
-    pub fn SetWakeCallback(&mut self, callback: URLWakeCallback) {
+    pub(crate) fn SetWakeCallback(&mut self, callback: URLWakeCallback) {
         self.wake_callback = Some(callback.clone());
         if let Some(executor) = &self.script_executor {
-            P::SetModuleCompilationWake(executor, Some(callback.clone()));
+            executor.SetModuleCompilationWake(Some(callback.clone()));
         }
         self.resources.SetWakeCallback(callback.clone());
         self.loader.SetWakeCallback(callback);
@@ -907,14 +1097,14 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
 
     /// Open owns the per-event-loop-turn admission budget used by script and
     /// resource completion scheduling.
-    pub fn BeginTaskTurn(&mut self, milliseconds: f64) {
+    pub(crate) fn BeginTaskTurn(&mut self, milliseconds: f64) {
         self.resource_completion_budget = (!(milliseconds > 0.0)).then_some(1);
         if let Some(pipeline) = self.pipeline.as_mut() {
             pipeline.BeginTaskTurn(!(milliseconds > 0.0));
         }
     }
 
-    pub fn EndTaskTurn(&mut self) {
+    pub(crate) fn EndTaskTurn(&mut self) {
         self.resource_completion_budget = None;
     }
 
@@ -926,16 +1116,16 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
         self.resource_completion_budget = scope.0;
     }
 
-    pub fn HasPendingRenderBlockingStyleSheets(&self) -> bool {
+    pub(crate) fn HasPendingRenderBlockingStyleSheets(&self) -> bool {
         self.pipeline
             .as_ref()
-            .is_some_and(P::HasPendingRenderBlockingStyleSheets)
+            .is_some_and(|pipeline| pipeline.HasPendingRenderBlockingStyleSheets())
     }
 
     /// Records the first committed render for this document. Parser-discovered
     /// stylesheets after this point may restyle a retained frame without
     /// suspending input or presentation of that frame.
-    pub fn DidBeginRendering(&self) {
+    pub(crate) fn DidBeginRendering(&self) {
         if let Some(pipeline) = &self.pipeline {
             pipeline.DidBeginRendering();
         }
@@ -948,7 +1138,7 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
     pub fn RunScriptTaskTurn(
         &mut self,
         milliseconds: f64,
-        pump: impl FnOnce(&mut P, usize) -> io::Result<usize>,
+        pump: impl FnOnce(&mut dyn LoaderDocumentPipeline, usize) -> io::Result<usize>,
     ) -> io::Result<bool> {
         let Some(pipeline) = self.pipeline.as_mut() else {
             return Ok(true);
@@ -959,7 +1149,7 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
         if !pipeline.HasTaskBudget() {
             return Ok(false);
         }
-        let progressed = pump(pipeline, if milliseconds > 0.0 { 16 } else { 1 })?;
+        let progressed = pump(pipeline.as_mut(), if milliseconds > 0.0 { 16 } else { 1 })?;
         if progressed != 0 && !(milliseconds > 0.0) {
             pipeline.ConsumeTaskBudget();
             return Ok(false);
@@ -969,7 +1159,7 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
 
     /// Adopt a document constructed by an embedding path instead of the
     /// network loader. Parser and scheduler internals remain encapsulated.
-    pub fn AdoptDocument(&mut self) -> io::Result<LoaderEffect> {
+    pub(crate) fn AdoptDocument(&mut self) -> io::Result<LoaderEffect> {
         if self.document_started {
             return Err(io::Error::other("document has already been built"));
         }
@@ -983,31 +1173,31 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
         Ok(LoaderEffect::DocumentStarted)
     }
 
-    pub fn LoaderStatus(&self) -> DocumentLoaderStatus {
+    pub(crate) fn LoaderStatus(&self) -> DocumentLoaderStatus {
         self.loader.Status()
     }
 
-    pub fn Resources(&self) -> Rc<ResourceFetcher> {
+    pub(crate) fn Resources(&self) -> Rc<ResourceFetcher> {
         self.resources.clone()
     }
 
-    pub fn CurrentURL(&self) -> &str {
+    pub(crate) fn CurrentURL(&self) -> &str {
         &self.current_url
     }
 
-    pub fn IsLoading(&self) -> bool {
+    pub(crate) fn IsLoading(&self) -> bool {
         self.lifecycle.loading.get()
     }
 
-    pub fn HasCommittedDocument(&self) -> bool {
+    pub(crate) fn HasCommittedDocument(&self) -> bool {
         self.document_started
     }
 
-    pub fn LoadingFailure(&self) -> Option<&str> {
+    pub(crate) fn LoadingFailure(&self) -> Option<&str> {
         self.failure.as_deref()
     }
 
-    pub fn Status(&self) -> LoaderStatus {
+    pub(crate) fn Status(&self) -> LoaderStatus {
         if let Some(message) = &self.failure {
             return LoaderStatus::Failed(message.clone());
         }
@@ -1039,7 +1229,7 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
 mod tests {
     use super::*;
     use std::{cell::RefCell, rc::Rc};
-    use url_loader::{URLLoadOperation, URLLoader, URLResponse};
+    use loader_network::{URLLoadOperation, URLLoader, URLResponse};
 
     struct Pending;
     impl URLLoadOperation for Pending {
@@ -1058,11 +1248,8 @@ mod tests {
     /// A script-disabled pipeline: this test never commits a document.
     struct NoPipeline;
     impl LoaderDocumentPipeline for NoPipeline {
-        type Services = ();
-        type ScriptExecutor = ();
-        fn SetModuleCompilationWake(_: &(), _: Option<URLWakeCallback>) {}
-        fn ServicesHaveScripts(_: &()) -> bool {
-            false
+        fn AsAnyMut(&mut self) -> &mut dyn std::any::Any {
+            self
         }
         fn RunsScripts(&self) -> bool {
             false
@@ -1091,10 +1278,10 @@ mod tests {
             Rc::new(RefCell::new(Loader)),
             String::new(),
         ));
-        let mut engine = LoaderEngine::<NoPipeline>::new(resources, None);
+        let mut engine = LoaderEngine::new(resources, None);
         assert_eq!(
             engine
-                .ApplyMutation(LoaderMutation::Open {
+                .ApplyOne(LoaderMutation::Open {
                     request: URLRequest {
                         url: "https://example.test/".into(),
                         ..Default::default()
@@ -1106,17 +1293,17 @@ mod tests {
         );
         assert!(engine.IsLoading());
         assert!(engine.AdoptDocument().is_err());
-        engine.ApplyMutation(LoaderMutation::Stop).unwrap();
+        engine.ApplyOne(LoaderMutation::Stop).unwrap();
 
         let resources = Rc::new(ResourceFetcher::new(
             Rc::new(RefCell::new(Loader)),
             String::new(),
         ));
-        let mut engine = LoaderEngine::<NoPipeline>::new(resources, None);
+        let mut engine = LoaderEngine::new(resources, None);
         assert_eq!(engine.AdoptDocument().unwrap(), LoaderEffect::DocumentStarted);
         assert!(engine.HasCommittedDocument());
         assert!(engine
-            .ApplyMutation(LoaderMutation::Open {
+            .ApplyOne(LoaderMutation::Open {
                 request: URLRequest {
                     url: "https://other.test/".into(),
                     ..Default::default()

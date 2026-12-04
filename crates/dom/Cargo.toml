@@ -15,9 +15,9 @@ layout = { path = "../layout/layout" }
 font_engine = { path = "../text/font_engine" }
 text_break = { path = "../text/text_break" }
 foundation = { path = "../base" }
-image_resource = { path = "../loader/image_resource" }
+image_resource = { path = "../base/image_resource" }
 layout_style = { path = "../layout/layout_style" }
 
 [dev-dependencies]
-html = { path = "../loader/html" }
+html_parser = { path = "../loader/html_parser" }
 style = { path = "../style/style" }

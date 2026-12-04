@@ -4,7 +4,7 @@ use dom::dom_mutation::DOMMutation;
 use dom::error::{DOMException, DOMExceptionKind};
 use dom::persistent_document::DOMNodeType;
 use dom::{Document, DOM};
-use html::html_parser::ParseHTMLFragment;
+use html_parser::html_parser::ParseHTMLFragment;
 
 /// Apply the DOM-tree portion of Page::ApplyMutation. The Page owner remains
 /// responsible for notification, connected-subtree resource preparation and

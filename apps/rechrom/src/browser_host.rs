@@ -131,7 +131,7 @@ struct AuxiliaryNavigationTarget {
 struct NavigationPreparation {
     document: Document,
     token: u64,
-    request: url_loader::URLRequest,
+    request: loader::network::URLRequest,
     record: bool,
     focus_address: bool,
 }
@@ -449,7 +449,7 @@ pub(crate) fn spawn(
             height: viewport.toolbar_pixels(),
             ..viewport
         },
-        request: url_loader::URLRequest {
+        request: loader::network::URLRequest {
             url: crate::engine::data_url(&toolbar_document),
             ..Default::default()
         },
@@ -516,7 +516,7 @@ pub(crate) fn spawn(
                 auxiliary_navigation_targets: BTreeMap::new(),
             };
             if let Err(error) = host.navigate(
-                url_loader::URLRequest {
+                loader::network::URLRequest {
                     url: address,
                     ..Default::default()
                 },
@@ -618,7 +618,7 @@ impl Host {
     fn make_page(
         &self,
         document: Document,
-        request: url_loader::URLRequest,
+        request: loader::network::URLRequest,
         url: String,
         controls: bool,
         transparent: bool,
@@ -919,7 +919,7 @@ impl Host {
     }
     fn navigate(
         &mut self,
-        request: url_loader::URLRequest,
+        request: loader::network::URLRequest,
         record: bool,
         focus_address: bool,
     ) -> io::Result<()> {
@@ -932,7 +932,7 @@ impl Host {
     fn prepare_navigation_state(
         &mut self,
         tab_id: u64,
-        request: &url_loader::URLRequest,
+        request: &loader::network::URLRequest,
         record: bool,
         focus_address: bool,
     ) -> bool {
@@ -989,7 +989,7 @@ impl Host {
     }
     fn navigate_prepared(
         &mut self,
-        mut request: url_loader::URLRequest,
+        mut request: loader::network::URLRequest,
         record: bool,
         focus_address: bool,
     ) -> io::Result<()> {
@@ -1102,14 +1102,14 @@ impl Host {
             self.show();
         }
     }
-    fn new_tab(&mut self, request: url_loader::URLRequest, focus: bool) -> io::Result<()> {
+    fn new_tab(&mut self, request: loader::network::URLRequest, focus: bool) -> io::Result<()> {
         let _trace = browser_tracing::span("browser", "Host.NewTab");
         crate::options::normalize_address(&request.url)?;
         self.hide();
         self.tabs.add();
         self.navigate(request, true, focus)
     }
-    fn new_background_tab(&mut self, request: url_loader::URLRequest) -> io::Result<()> {
+    fn new_background_tab(&mut self, request: loader::network::URLRequest) -> io::Result<()> {
         crate::options::normalize_address(&request.url)?;
         let id = self.tabs.add_background();
         self.navigate_background(id, request, true)
@@ -1155,7 +1155,7 @@ impl Host {
             // An auxiliary context has an actual initial empty document.
             // Its eventual destination is loaded only after the originating
             // Page resumes its source navigation continuation.
-            let blank = url_loader::URLRequest {
+            let blank = loader::network::URLRequest {
                 url: "about:blank".into(),
                 ..Default::default()
             };
@@ -1267,7 +1267,7 @@ impl Host {
                 }
                 return Ok(());
             }
-            let mut request = url_loader::URLRequest {
+            let mut request = loader::network::URLRequest {
                 url: tab.history_url(&item).to_owned(),
                 ..Default::default()
             };
@@ -1288,7 +1288,7 @@ impl Host {
         if !self.tabs.active.history.is_empty() {
             self.cancel_pending_navigation(self.tabs.active.id);
         }
-        let mut request = url_loader::URLRequest {
+        let mut request = loader::network::URLRequest {
             url: self.tabs.active.location.clone(),
             ..Default::default()
         };
@@ -1303,7 +1303,7 @@ impl Host {
     fn navigate_background(
         &mut self,
         tab_id: u64,
-        request: url_loader::URLRequest,
+        request: loader::network::URLRequest,
         record: bool,
     ) -> io::Result<()> {
         crate::options::normalize_address(&request.url)?;
@@ -1315,7 +1315,7 @@ impl Host {
     fn navigate_background_prepared(
         &mut self,
         tab_id: u64,
-        mut request: url_loader::URLRequest,
+        mut request: loader::network::URLRequest,
         record: bool,
     ) -> io::Result<()> {
         let location = crate::options::normalize_address(&request.url)?;
@@ -1480,7 +1480,7 @@ impl Host {
                     let html = crate::chrome::validation_bubble_document(&message);
                     let page = self.make_page(
                         (u64::MAX - 1, self.validation_generation),
-                        url_loader::URLRequest {
+                        loader::network::URLRequest {
                             url: crate::engine::data_url(&html),
                             ..Default::default()
                         },
@@ -1588,7 +1588,7 @@ impl Host {
         self.popup_generation += 1;
         let page = self.make_page(
             (u64::MAX, self.popup_generation),
-            url_loader::URLRequest {
+            loader::network::URLRequest {
                 url: crate::engine::data_url(&crate::chrome::popup_document(&rows, width, x)),
                 ..Default::default()
             },
@@ -1621,7 +1621,7 @@ impl Host {
             }
             "reload" => self.reload(),
             "home" => self.navigate(
-                url_loader::URLRequest {
+                loader::network::URLRequest {
                     url: "about:home".into(),
                     ..Default::default()
                 },
@@ -1629,7 +1629,7 @@ impl Host {
                 false,
             ),
             "newtab" => self.new_tab(
-                url_loader::URLRequest {
+                loader::network::URLRequest {
                     url: "about:home".into(),
                     ..Default::default()
                 },
@@ -1667,7 +1667,7 @@ impl Host {
     fn command(&mut self, command: Command) -> io::Result<()> {
         match command {
             Command::Navigate(url) => self.navigate(
-                url_loader::URLRequest {
+                loader::network::URLRequest {
                     url,
                     ..Default::default()
                 },
@@ -1678,7 +1678,7 @@ impl Host {
             Command::Back => self.history(-1),
             Command::Forward => self.history(1),
             Command::NewTab => self.new_tab(
-                url_loader::URLRequest {
+                loader::network::URLRequest {
                     url: "about:home".into(),
                     ..Default::default()
                 },
@@ -2870,7 +2870,7 @@ impl Host {
                 );
                 if toolbar && submit_address {
                     self.navigate(
-                        url_loader::URLRequest {
+                        loader::network::URLRequest {
                             url: value,
                             ..Default::default()
                         },

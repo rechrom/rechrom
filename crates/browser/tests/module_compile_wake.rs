@@ -10,7 +10,7 @@ use std::{
     },
     time::Duration,
 };
-use url_loader::{
+use loader::network::{
     URLLoadEvent, URLLoadOperation, URLLoader, URLRequest, URLResponse, URLResponseHead,
     URLStreamOperation,
 };
@@ -84,7 +84,7 @@ fn background_module_compile_completion_wakes_the_page_owner() {
     let registry = browser::CreateLayoutRegistry();
     let scripts = ScriptEnvironment {
         runtime: Box::new(javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::new()),
-        xhr: xhr_transport::CreateHTTPXMLHttpRequestTransport(&Default::default()).unwrap(),
+        xhr: loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&Default::default()).unwrap(),
         user_agent: "module-wake-test".into(),
     };
     let compile = Arc::new(QueuedScriptCompile::default());
@@ -97,7 +97,7 @@ fn background_module_compile_completion_wakes_the_page_owner() {
             modules: HashMap::new(),
         })),
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
         browser::CreateBrowserConstraints(320, 200),
@@ -196,7 +196,7 @@ fn eight_deferred_module_roots_with_dependencies_drain_only_from_owner_wakes() {
     let registry = browser::CreateLayoutRegistry();
     let scripts = ScriptEnvironment {
         runtime: Box::new(javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::new()),
-        xhr: xhr_transport::CreateHTTPXMLHttpRequestTransport(&Default::default()).unwrap(),
+        xhr: loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&Default::default()).unwrap(),
         user_agent: "module-wake-test".into(),
     };
     let compile = Arc::new(QueuedScriptCompile::default());
@@ -209,7 +209,7 @@ fn eight_deferred_module_roots_with_dependencies_drain_only_from_owner_wakes() {
             modules,
         })),
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
         browser::CreateBrowserConstraints(320, 200),

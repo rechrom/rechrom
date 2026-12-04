@@ -21,7 +21,7 @@ use crate::response::Response;
 use crate::wrapper_store::FetchBindingsHost;
 use std::{rc::Rc, sync::Arc};
 use webapi_bindings::idl::{IDLException, IDLResult};
-use xhr_transport::{XMLHttpRequestData, XMLHttpResponseData};
+use loader::fetch::xhr_transport::{XMLHttpRequestData, XMLHttpResponseData};
 
 /// How a fetch proceeds once its Request exists.
 pub enum FetchStart {

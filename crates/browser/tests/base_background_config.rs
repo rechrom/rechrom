@@ -5,7 +5,7 @@ use support::test_thread;
 use browser::page::Page;
 use layout::values::Color;
 use std::{cell::RefCell, io, rc::Rc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
 struct Operation(Option<URLResponse>);
 
@@ -34,7 +34,7 @@ fn page() -> Page {
     Page::Create(
         Rc::new(RefCell::new(FixtureLoader)),
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
         browser::CreateBrowserConstraints(160, 96),

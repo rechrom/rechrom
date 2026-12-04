@@ -84,7 +84,7 @@ fn attribute(owner: &mut DOM, id: &str, name: &str, value: &str) {
     ApplyDOMMutations(owner.GetDocumentMut(), &[mutation]);
 }
 fn fixture(css: &str) -> DOM {
-    let mut owner = html::html_parser::ParseHTML("<html><body><section id=left><div id=a class=box><span id=leaf>text</span></div><div id=b class=box></div></section><section id=right><div id=c class=box><span id=other>text</span></div></section></body></html>");
+    let mut owner = html_parser::html_parser::ParseHTML("<html><body><section id=left><div id=a class=box><span id=leaf>text</span></div><div id=b class=box></div></section><section id=right><div id=c class=box><span id=other>text</span></div></section></body></html>");
     owner
         .GetDocumentMut()
         .AppendStyleSheet(style::ParseCSS(css));
@@ -191,7 +191,7 @@ fn inline_style_control_source_geometry_computed_style_and_pixels_match_old_fall
         use std::{cell::RefCell, rc::Rc};
         use webapi::dom_bindings::DOMJavaScriptBindings;
         fn run(old_fallback: bool) -> (Vec<paint::artifact::PaintRect>, Vec<u8>, usize) {
-            let document=Rc::new(RefCell::new(html::html_parser::ParseHTML("<html><body style='margin:0'><textarea id=q style='box-sizing:border-box;border:0;padding:0;width:80px;height:20px'>abc</textarea><div id=other class=row>retained text</div><div class=row>other text</div></body></html>")));
+            let document=Rc::new(RefCell::new(html_parser::html_parser::ParseHTML("<html><body style='margin:0'><textarea id=q style='box-sizing:border-box;border:0;padding:0;width:80px;height:20px'>abc</textarea><div id=other class=row>retained text</div><div class=row>other text</div></body></html>")));
             document.borrow_mut().GetDocumentMut().AppendStyleSheet(style::ParseCSS("body:has(.missing){color:red}.row + .row{width:70px}::view-transition-old(sb){opacity:0}html:active-view-transition-type(aimc)::view-transition-new(sb){opacity:0}"));
             let constraints = Rc::new(RefCell::new(crate::CreateBrowserConstraints(320, 200)));
             crate::style_services::ResolveLayoutStyles(
@@ -621,7 +621,7 @@ fn profile_loading_resource_and_shared_heap() {
             ));
         }
         html.push_str("</body></html>");
-        let mut owner = html::html_parser::ParseHTML(&html);
+        let mut owner = html_parser::html_parser::ParseHTML(&html);
         let mut css = String::from("body{background-image:url(test:loading)}.box + .box{padding:1px}body:has(.missing){color:red}");
         for i in 0..30 {
             css.push_str(&format!(".c{i}{{height:20px;color:rgb({i},10,20)}}"));
@@ -655,7 +655,7 @@ fn profile_loading_resource_and_shared_heap() {
         let _large =
             crate::LayoutPersistentDocument(&mut layout_engine, &mut owner, &interaction, &cs);
         let mut toolbar =
-            html::html_parser::ParseHTML("<html><body><input value='address'></body></html>");
+            html_parser::html_parser::ParseHTML("<html><body><input value='address'></body></html>");
         update(&mut toolbar);
         let mut toolbar_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
         let _first =
@@ -712,7 +712,7 @@ fn image_notification_does_not_hide_simultaneous_dom_invalidation() {
 #[test]
 fn image_completion_updates_intrinsic_size_and_keeps_unrelated_styles() {
     crate::test_thread::run(|| {
-        let mut owner = html::html_parser::ParseHTML(
+        let mut owner = html_parser::html_parser::ParseHTML(
             "<html><body><img id=photo src='test:photo'><div id=other>text</div></body></html>",
         );
         update(&mut owner);
@@ -836,7 +836,7 @@ fn inherited_custom_properties_remain_isolated_after_local_override() {
 #[test]
 fn character_data_keeps_textarea_default_and_style_sheet_invalidation() {
     crate::test_thread::run(|| {
-        let mut owner = html::html_parser::ParseHTML("<html><head><style id=sheet>textarea{width:20px}</style></head><body><textarea id=control placeholder=hint>old</textarea></body></html>");
+        let mut owner = html_parser::html_parser::ParseHTML("<html><head><style id=sheet>textarea{width:20px}</style></head><body><textarea id=control placeholder=hint>old</textarea></body></html>");
         owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS(
             "textarea{width:20px}textarea:placeholder-shown{width:40px}",
         ));
@@ -960,7 +960,7 @@ fn content_on_originating_element_keeps_pseudo_generated_content() {
 fn bounded_has_class_membership_structure_moves_cascade_and_pseudo_match_full_recalc() {
     crate::test_thread::run(|| {
         fn owner() -> DOM {
-            let mut owner = html::html_parser::ParseHTML("<html><body><section id=unrelated><span id=retained>outside</span></section><section id=wrap><div id=host class=host><div id=bin><div id=x class=item></div><div id=y></div></div><div id=target class=target></div></div><div id=host2 class=host><div id=bin2></div><div id=target2 class=target></div></div></section></body></html>");
+            let mut owner = html_parser::html_parser::ParseHTML("<html><body><section id=unrelated><span id=retained>outside</span></section><section id=wrap><div id=host class=host><div id=bin><div id=x class=item></div><div id=y></div></div><div id=target class=target></div></div><div id=host2 class=host><div id=bin2></div><div id=target2 class=target></div></div></section></body></html>");
             owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS(".target{width:20px;height:10px}.host:has(.active) .target{height:42px;color:red}.host:has(.item:first-child) .target{width:11px}.host:has(.active,#x) .target{--custom:29px}.host:has(.active) .target::before{content:'active';width:var(--custom,7px)}.host + .host{padding:2px}"));
             update(&mut owner);
             owner
@@ -1084,7 +1084,7 @@ fn bounded_has_source_control_cssom_geometry_pixels_match_full_recalc() {
         use std::{cell::RefCell, rc::Rc};
         use webapi::dom_bindings::DOMJavaScriptBindings;
         fn run(full: bool) -> (Vec<paint::artifact::PaintRect>, Vec<u8>, usize) {
-            let document=Rc::new(RefCell::new(html::html_parser::ParseHTML("<html><body style='margin:0'><section class=host><div><span id=toggle></span></div><textarea id=q style='box-sizing:border-box;border:0;padding:0;width:80px'>abc</textarea></section><section><div>outside retained text</div></section></body></html>")));
+            let document=Rc::new(RefCell::new(html_parser::html_parser::ParseHTML("<html><body style='margin:0'><section class=host><div><span id=toggle></span></div><textarea id=q style='box-sizing:border-box;border:0;padding:0;width:80px'>abc</textarea></section><section><div>outside retained text</div></section></body></html>")));
             document.borrow_mut().GetDocumentMut().AppendStyleSheet(style::ParseCSS("textarea{height:20px}.host:has(.active) textarea{height:30px}section + section{padding:1px}"));
             let constraints = Rc::new(RefCell::new(crate::CreateBrowserConstraints(320, 200)));
             crate::style_services::ResolveLayoutStyles(
@@ -1163,7 +1163,7 @@ fn bounded_has_source_control_cssom_geometry_pixels_match_full_recalc() {
 fn parent_changed_stops_at_unchanged_children_and_matches_source_fresh_pixels() {
     crate::test_thread::run(|| {
         fn owner() -> DOM {
-            let mut owner=html::html_parser::ParseHTML("<html><body style='margin:0'><div id=a><div id=mid class=branch><div id=leaf><span id=text>nested text</span><textarea id=q>abc</textarea></div></div></div><div id=outside>outside text</div></body></html>");
+            let mut owner=html_parser::html_parser::ParseHTML("<html><body style='margin:0'><div id=a><div id=mid class=branch><div id=leaf><span id=text>nested text</span><textarea id=q>abc</textarea></div></div></div><div id=outside>outside text</div></body></html>");
             owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#a{width:80px;height:30px;--label:'before';--tone:black}#mid{width:50%;height:inherit}#leaf{height:inherit;color:var(--tone)}#a::before{content:var(--label);width:inherit;height:2px;background:red;opacity:inherit}textarea{width:40px;height:10px;border:0;padding:0}"));
             owner
         }
@@ -1258,7 +1258,7 @@ fn parent_changed_stops_at_unchanged_children_and_matches_source_fresh_pixels() 
 #[test]
 fn parent_changed_explicit_variable_inherit_and_custom_override_remain_exact() {
     crate::test_thread::run(|| {
-        let mut owner=html::html_parser::ParseHTML("<html><body><div id=a><div id=mid><div id=deep></div></div><div id=isolated><span id=isolatedleaf>text</span></div></div></body></html>");
+        let mut owner=html_parser::html_parser::ParseHTML("<html><body><div id=a><div id=mid><div id=deep></div></div><div id=isolated><span id=isolatedleaf>text</span></div></div></body></html>");
         owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#a{width:10px;--keyword:inherit;--tone:red}#mid{width:var(--keyword,inherit)}#deep{width:inherit}#isolated{--tone:black}#isolatedleaf{color:var(--tone)}"));
         update(&mut owner);
         attribute(&mut owner, "a", "style", "width:45px");
@@ -1286,7 +1286,7 @@ fn parent_changed_explicit_variable_inherit_and_custom_override_remain_exact() {
 #[test]
 fn parent_changed_does_not_shorten_node_or_children_selector_subtrees() {
     crate::test_thread::run(|| {
-        let mut owner=html::html_parser::ParseHTML("<html><body><div id=a><div id=mid><section id=branch class=branch><div><span id=deep>deep</span></div></section></div></div></body></html>");
+        let mut owner=html_parser::html_parser::ParseHTML("<html><body><div id=a><div id=mid><section id=branch class=branch><div><span id=deep>deep</span></div></section></div></div></body></html>");
         owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#deep{height:10px;width:10px}.active #deep{height:77px}#mid > .branch:first-child #deep{width:33px}"));
         update(&mut owner);
         attribute(&mut owner, "a", "class", "active");
@@ -1329,7 +1329,7 @@ fn parent_changed_does_not_shorten_node_or_children_selector_subtrees() {
 #[test]
 fn parent_changed_bypasses_resource_only_shortcut_when_inherited_inputs_change() {
     crate::test_thread::run(|| {
-        let mut owner = html::html_parser::ParseHTML(
+        let mut owner = html_parser::html_parser::ParseHTML(
             "<html><body><div id=a><div id=mid><span id=deep>deep</span></div></div></body></html>",
         );
         owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#a{height:20px}#mid{height:inherit;background-image:url(test:child)}#deep{color:inherit}"));

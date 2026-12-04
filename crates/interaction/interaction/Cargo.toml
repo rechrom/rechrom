@@ -29,13 +29,13 @@ interaction_scrolling = { path = "../interaction_scrolling" }
 interaction_output = { path = "../interaction_output" }
 interaction_event_handling = { path = "../interaction_event_handling" }
 layout_style = { path = "../../layout/layout_style" }
-image_resource = { path = "../../loader/image_resource" }
+image_resource = { path = "../../base/image_resource" }
 font_engine = { path = "../../text/font_engine" }
 text_break = { path = "../../text/text_break" }
 
-html = { path = "../../loader/html" }
+html_parser = { path = "../../loader/html_parser" }
 
-navigation_history = { path = "../../loader/navigation_history" }
+navigation_history = { path = "../../base/navigation_history" }
 fileapi = { path = "../../script/webapi/fileapi" }
 
 url = "2"

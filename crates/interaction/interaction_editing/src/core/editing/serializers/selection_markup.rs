@@ -145,7 +145,7 @@ pub fn CreateFragmentFromMarkup(
         start,
         end,
         base_url,
-        html::parser::parser_content_policy::ParserContentPolicy::DisallowScriptingAndPluginContent,
+        html_parser::parser::parser_content_policy::ParserContentPolicy::DisallowScriptingAndPluginContent,
     )
 }
 /// InsertHTML uses serialization.h's default AllowScriptingContent policy;
@@ -160,7 +160,7 @@ pub fn CreateFragmentForInsertHTML(
         0,
         markup.len(),
         "",
-        html::parser::parser_content_policy::ParserContentPolicy::AllowScriptingContent,
+        html_parser::parser::parser_content_policy::ParserContentPolicy::AllowScriptingContent,
     )
 }
 fn CreateFragmentFromMarkupPolicy(
@@ -169,7 +169,7 @@ fn CreateFragmentFromMarkupPolicy(
     start: usize,
     end: usize,
     base_url: &str,
-    policy: html::parser::parser_content_policy::ParserContentPolicy,
+    policy: html_parser::parser::parser_content_policy::ParserContentPolicy,
 ) -> Result<RetainedFragment, FragmentError> {
     let mut owner = document.borrow_mut();
     let native = owner.GetDocumentMut();
@@ -177,7 +177,7 @@ fn CreateFragmentFromMarkupPolicy(
         return Err(FragmentError::DocumentChanged);
     }
     let identity = native.RootHandle().Identity();
-    let root = html::markup_fragment::CreateFragmentFromMarkupWithContext(
+    let root = html_parser::markup_fragment::CreateFragmentFromMarkupWithContext(
         native, markup, start, end, base_url, policy, false,
     )
     .map_err(|_| FragmentError::InvalidOffsets)?

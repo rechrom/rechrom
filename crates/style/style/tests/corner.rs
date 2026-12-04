@@ -51,7 +51,7 @@ fn border_shape(style: &ComputedStyle) -> &StyleBorderShape {
 #[test]
 fn corner_shapes_reach_computed_style_fields_with_wide_keywords_and_unclamped_math() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=p style='corner-shape:bevel notch squircle scoop'><div id=c style='corner-shape:inherit'></div><div id=i style='corner-shape:initial'></div><div id=u style='corner-shape:unset'></div></div><div id=m style='corner-shape:superellipse(infinity) superellipse(-infinity) superellipse(calc(3 / 2)) superellipse(calc(infinity))'></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=p style='corner-shape:bevel notch squircle scoop'><div id=c style='corner-shape:inherit'></div><div id=i style='corner-shape:initial'></div><div id=u style='corner-shape:unset'></div></div><div id=m style='corner-shape:superellipse(infinity) superellipse(-infinity) superellipse(calc(3 / 2)) superellipse(calc(infinity))'></div>");
     update(&mut owner);
     for id in ["p", "c"] {
         let style = computed_style(&owner, id);
@@ -77,7 +77,7 @@ fn corner_shapes_reach_computed_style_fields_with_wide_keywords_and_unclamped_ma
 #[test]
 fn logical_corner_shapes_follow_writing_direction_and_cascade_order() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=x style='corner-shape:round;corner-block-start-shape:bevel squircle;corner-inline-end-shape:scoop square;writing-mode:vertical-rl;direction:rtl'></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=x style='corner-shape:round;corner-block-start-shape:bevel squircle;corner-inline-end-shape:scoop square;writing-mode:vertical-rl;direction:rtl'></div>");
     update(&mut owner);
     let style = computed_style(&owner, "x");
     assert_eq!(style.CornerBottomRightShape().Parameter(), 0.0);
@@ -129,7 +129,7 @@ fn logical_corner_shapes_follow_writing_direction_and_cascade_order() {
 #[test]
 fn border_shape_preserves_default_boxes_pair_equality_and_computed_style_ownership() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=p style='border-shape:polygon(0 0,10px 0,10px 20px)'><div id=c style='border-shape:inherit'></div><div id=i style='border-shape:initial'></div></div><div id=two style='border-shape:polygon(0 0,10px 0,10px 20px) polygon(0 0,10px 0,10px 20px)'></div><div id=equal style='border-shape:polygon(0 0,10px 0,10px 20px) content-box polygon(0 0,10px 0,10px 20px) content-box'></div><div id=boxes style='border-shape:polygon(0 0,10px 0,10px 20px) border-box polygon(0 0,10px 0,10px 20px) half-border-box'></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=p style='border-shape:polygon(0 0,10px 0,10px 20px)'><div id=c style='border-shape:inherit'></div><div id=i style='border-shape:initial'></div></div><div id=two style='border-shape:polygon(0 0,10px 0,10px 20px) polygon(0 0,10px 0,10px 20px)'></div><div id=equal style='border-shape:polygon(0 0,10px 0,10px 20px) content-box polygon(0 0,10px 0,10px 20px) content-box'></div><div id=boxes style='border-shape:polygon(0 0,10px 0,10px 20px) border-box polygon(0 0,10px 0,10px 20px) half-border-box'></div>");
     update(&mut owner);
     let single = border_shape(computed_style(&owner, "p"));
     assert_eq!(single.OuterBox(), GeometryBox::kHalfBorderBox);

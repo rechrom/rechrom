@@ -4,7 +4,7 @@ use support::test_thread;
 use dom::DOMLayoutMutations;
 use browser::page::Page;
 use std::{cell::RefCell, io, rc::Rc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 struct Response(Option<URLResponse>);
 impl URLLoadOperation for Response {
     fn Poll(&mut self) -> io::Result<Option<URLResponse>> {
@@ -45,7 +45,7 @@ fn fixture(markup: &str) -> (Page, Rc<RefCell<Vec<String>>>) {
     let registry = browser::CreateLayoutRegistry();
     let constraints = browser::CreateBrowserConstraints(140, 80);
     let decoder = browser::CreateSVGImageDecoderWithConstraints(&registry, &constraints);
-    let mut page=Page::Create(Rc::new(RefCell::new(Loader{html:format!("<!doctype html><style>body{{margin:0;background:white}}svg,img{{display:block}}</style>{markup}"),requests:requests.clone()})),Rc::new(RefCell::new(image_decoder::skia_image_decoder::SkiaImageDecoder)),Rc::new(RefCell::new(decoder)),constraints,None,None);
+    let mut page=Page::Create(Rc::new(RefCell::new(Loader{html:format!("<!doctype html><style>body{{margin:0;background:white}}svg,img{{display:block}}</style>{markup}"),requests:requests.clone()})),Rc::new(RefCell::new(image_decoders::skia_image_decoder::SkiaImageDecoder)),Rc::new(RefCell::new(decoder)),constraints,None,None);
     page.Open("https://local-mask.test/", 16384, 4096).unwrap();
     settle(&mut page);
     (page, requests)
@@ -376,7 +376,7 @@ fn inherited_mask_reference_keeps_originating_scope_across_shadow_root() {
 
         use layout::{LayoutEngine, mutation::LayoutMutation};
         let _heap = foundation::LayoutHeapScope::new();
-        let mut owner = html::html_parser::ParseHTML(
+        let mut owner = html_parser::html_parser::ParseHTML(
             r##"<!doctype html><body><svg width="1" height="1"><defs><mask id="clip"><rect width="40" height="40"/></mask></defs></svg><div id="host" style="width:80px;height:80px;mask-image:url(#clip)"></div>"##,
         );
         let document = owner.GetDocumentMut();

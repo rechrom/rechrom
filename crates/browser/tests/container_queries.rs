@@ -4,7 +4,7 @@ use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::result::{LayoutResultHandle, PaintFragmentCursor};
 use std::{cell::RefCell, io, rc::Rc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 struct Response(Option<URLResponse>);
 impl URLLoadOperation for Response {
     fn Poll(&mut self) -> io::Result<Option<URLResponse>> {
@@ -53,7 +53,7 @@ fn content_box_publication_recalculates_rules_before_page_paint() {
         let mut page = Page::Create(
             Rc::new(RefCell::new(Loader)),
             Rc::new(RefCell::new(
-                image_decoder::skia_image_decoder::SkiaImageDecoder,
+                image_decoders::skia_image_decoder::SkiaImageDecoder,
             )),
             Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
             browser::CreateBrowserConstraints(600, 300),

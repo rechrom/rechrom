@@ -25,7 +25,7 @@ use javascript::{
     script_engine::ScriptSource,
 };
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Instant};
-use xhr_transport::XMLHttpRequestTransport;
+use loader::fetch::xhr_transport::XMLHttpRequestTransport;
 
 /// State changes supplied by Page or its event-loop adapter.
 pub enum WebApiMutation {

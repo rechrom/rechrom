@@ -4,7 +4,7 @@ use support::test_thread;
 use browser::page::{Page, ScriptEnvironment};
 use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
 use std::{cell::RefCell, io, rc::Rc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 struct Response(Option<URLResponse>);
 impl URLLoadOperation for Response {
     fn Poll(&mut self) -> io::Result<Option<URLResponse>> {
@@ -36,11 +36,11 @@ impl URLLoader for Loader {
 }
 const GRAPHIC: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>"#;
 struct XHR;
-impl xhr_transport::XMLHttpRequestTransport for XHR {
+impl loader::fetch::xhr_transport::XMLHttpRequestTransport for XHR {
     fn Start(
         &mut self,
-        _: &xhr_transport::XMLHttpRequestData,
-    ) -> io::Result<Box<dyn xhr_transport::XMLHttpRequestOperation>> {
+        _: &loader::fetch::xhr_transport::XMLHttpRequestData,
+    ) -> io::Result<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestOperation>> {
         Err(io::Error::other("unexpected XHR"))
     }
 }
@@ -56,7 +56,7 @@ fn fixture_html(html: String, svg: &str) -> (Page, Rc<RefCell<Vec<String>>>) {
             requests: requests.clone(),
         })),
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(decoder)),
         c,

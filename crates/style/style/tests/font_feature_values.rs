@@ -75,7 +75,7 @@ fn ss(value: u8) -> Vec<(String, u32)> {
 #[test]
 fn symbolic_alternates_remain_canonical_with_distinct_family_resolution_and_inheritance() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         r#"<style>
       @font-feature-values Alpha { @styleset { Readable: 2 4 } @swash { flow: 3 } @stylistic { fancy: 5 } @ornaments { leaf: 6 } @annotation { note: 7 } @character-variant { variant: 8 9 } }
       @font-feature-values Beta { @styleset { Readable: 10 } }
@@ -138,7 +138,7 @@ fn symbolic_alternates_remain_canonical_with_distinct_family_resolution_and_inhe
 #[test]
 fn alias_only_sheet_edits_invalidate_fonts_and_preserve_old_computed_style_snapshot() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner=html::html_parser::ParseHTML("<!doctype html><style id=aliases>@font-feature-values Probe{@styleset{readable:2}}</style><style>#target{font-family:Probe;font-variant-alternates:styleset(readable)}</style><span id=target>letters</span>");
+    let mut owner=html_parser::html_parser::ParseHTML("<!doctype html><style id=aliases>@font-feature-values Probe{@styleset{readable:2}}</style><style>#target{font-family:Probe;font-variant-alternates:styleset(readable)}</style><span id=target>letters</span>");
     let mut engine = StyleEngine::new(&owner);
     update(&mut engine, &mut owner, 800.);
     let retained = computed_style(&owner, "target");
@@ -173,7 +173,7 @@ fn alias_only_sheet_edits_invalidate_fonts_and_preserve_old_computed_style_snaps
 #[test]
 fn layer_order_source_order_owner_media_and_nested_media_rebuild_aliases() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner=html::html_parser::ParseHTML("<!doctype html><style id=order>@layer early,late;</style><style>@layer late{@font-feature-values Probe{@styleset{readable:3}}}</style><style>@layer early{@font-feature-values Probe{@styleset{readable:2}}}</style><style id=conditional media='(min-width:700px)'>@media(max-width:900px){@font-feature-values Probe{@styleset{readable:4}}}</style><span id=target style='font-family:Probe;font-variant-alternates:styleset(readable)'>x</span>");
+    let mut owner=html_parser::html_parser::ParseHTML("<!doctype html><style id=order>@layer early,late;</style><style>@layer late{@font-feature-values Probe{@styleset{readable:3}}}</style><style>@layer early{@font-feature-values Probe{@styleset{readable:2}}}</style><style id=conditional media='(min-width:700px)'>@media(max-width:900px){@font-feature-values Probe{@styleset{readable:4}}}</style><span id=target style='font-family:Probe;font-variant-alternates:styleset(readable)'>x</span>");
     let mut engine = StyleEngine::new(&owner);
     update(&mut engine, &mut owner, 800.);
     assert_eq!(actual(&owner, "target", "Probe"), ss(4));
@@ -204,7 +204,7 @@ fn layer_order_source_order_owner_media_and_nested_media_rebuild_aliases() {
 #[test]
 fn insertion_reordering_and_removal_of_alias_only_sheets_recalculate_unchanged_declarations() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner=html::html_parser::ParseHTML("<!doctype html><style id=first>@font-feature-values Probe{@styleset{readable:2}}</style><style id=second>@font-feature-values Probe{@styleset{readable:3}}</style><span id=target style='font-family:Probe;font-variant-alternates:styleset(readable)'>x</span>");
+    let mut owner=html_parser::html_parser::ParseHTML("<!doctype html><style id=first>@font-feature-values Probe{@styleset{readable:2}}</style><style id=second>@font-feature-values Probe{@styleset{readable:3}}</style><span id=target style='font-family:Probe;font-variant-alternates:styleset(readable)'>x</span>");
     let mut engine = StyleEngine::new(&owner);
     update(&mut engine, &mut owner, 800.);
     assert_eq!(actual(&owner, "target", "Probe"), ss(3));
@@ -225,7 +225,7 @@ fn insertion_reordering_and_removal_of_alias_only_sheets_recalculate_unchanged_d
 #[test]
 fn document_author_scope_and_unicode_family_folding_keep_alias_names_case_sensitive() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner=html::html_parser::ParseHTML("<!doctype html><style>@font-feature-values STRASSE{@styleset{Readable:2;readable:3}}</style><div id=host></div><span id=outside style='font-family:Straße;font-variant-alternates:styleset(Readable)'>x</span>");
+    let mut owner=html_parser::html_parser::ParseHTML("<!doctype html><style>@font-feature-values STRASSE{@styleset{Readable:2;readable:3}}</style><div id=host></div><span id=outside style='font-family:Straße;font-variant-alternates:styleset(Readable)'>x</span>");
     let host = node(&owner, "host");
     let shadow = owner
         .GetDocumentMut()

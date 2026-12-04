@@ -54,7 +54,7 @@ fn update(engine: &mut DocumentStyleEngine, owner: &mut DOM) {
 #[test]
 fn shared_selector_owner_reuses_handles_after_growth_mutation_and_interaction() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><style>\
          .item{width:10px;height:2px;margin-left:0px}\
          .changed{width:20px} #marked{width:30px}\
@@ -173,7 +173,7 @@ fn shared_selector_owner_reuses_handles_after_growth_mutation_and_interaction() 
 #[test]
 fn shared_selector_sessions_refresh_scope_and_shadow_tree_state() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><style>.item{width:1px}\
          @scope (.active){.item{width:9px}}</style>\
          <section id=root class=active><span id=target class=item></span></section>\
@@ -290,7 +290,7 @@ fn canonical_candidate_signatures_preserve_cascade_and_diagnostic_fallbacks() {
     ] {
         assert!(!a.Equivalent(&RetainedRuleSignature::new(values, complete)));
     }
-    let mut owner = html::html_parser::ParseHTML("<!doctype html><style>#target{width:20px}.hit{width:10px}.never .hit{height:5px}</style><main id=root><div id=target class=hit></div></main>");
+    let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><style>#target{width:20px}.hit{width:10px}.never .hit{height:5px}</style><main id=root><div id=target class=hit></div></main>");
     let target = node(&owner, "target");
     let root = node(&owner, "root");
     let mut engine = DocumentStyleEngine::new(&owner);
@@ -329,7 +329,7 @@ fn canonical_candidate_signatures_preserve_cascade_and_diagnostic_fallbacks() {
         "@layer theme;",
         "@media print{.absent{width:1px}}",
     ] {
-        let mut changing = html::html_parser::ParseHTML(&format!(
+        let mut changing = html_parser::html_parser::ParseHTML(&format!(
             "<!doctype html><style id=rules>{global}</style><div id=empty></div>"
         ));
         let rules = node(&changing, "rules");

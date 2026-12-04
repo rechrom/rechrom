@@ -18,7 +18,7 @@ paint_input_types = { path = "../paint_input_types" }
 layout_style_paint = { path = "../layout_style_paint" }
 icu_bidi = { path = "../../base/icu_bidi" }
 cssom = { path = "../../dom/cssom" }
-image_resource = { path = "../../loader/image_resource" }
+image_resource = { path = "../../base/image_resource" }
 # Skia path value service for motion-path sampling (paint_skia::motion_path;
 # Blink core/style/computed_style.cc CalculatePointAndTangentOnBasicShape).
 paint_skia = { path = "../../paint/paint_skia" }

@@ -30,7 +30,7 @@ fn viewport_media_non_inherited_change_skips_unchanged_descendants() {
         ));
     }
     markup.push_str("</main></div>");
-    let mut owner = html::html_parser::ParseHTML(&markup);
+    let mut owner = html_parser::html_parser::ParseHTML(&markup);
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
         "body{margin:0;background:#eef2f7;font:14px/1.4 system-ui;color:#182230}\
          .shell{display:grid;grid-template-columns:220px 1fr;min-height:100vh}\
@@ -101,7 +101,7 @@ fn font_size(owner: &dom::DOM, index: usize) -> f32 {
 #[test]
 fn document_transition_samples_reach_translated_cascade_with_transition_priority() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><div id=target style='--size:11px;width:var(--size)'></div>",
     );
     let target = node(&owner, "target");
@@ -160,7 +160,7 @@ fn html_quirks_ua_owner_is_selected_only_in_quirks_mode() {
     );
     let sheets = [html, quirks];
 
-    let mut quirks_owner = html::html_parser::ParseHTML("<input id=target>");
+    let mut quirks_owner = html_parser::html_parser::ParseHTML("<input id=target>");
     assert_eq!(
         quirks_owner.GetDocument().GetCompatibilityMode(),
         dom::persistent_document::CompatibilityMode::kQuirks
@@ -186,7 +186,7 @@ fn html_quirks_ua_owner_is_selected_only_in_quirks_mode() {
         0
     );
 
-    let mut standards_owner = html::html_parser::ParseHTML("<!doctype html><input id=target>");
+    let mut standards_owner = html_parser::html_parser::ParseHTML("<!doctype html><input id=target>");
     let standards_target = node(&standards_owner, "target");
     let mut standards_engine = StyleEngine::new(&standards_owner);
     standards_engine
@@ -216,7 +216,7 @@ fn forced_colors_ua_owner_uses_dedicated_medium_and_active_environment() {
             cssom::CSSUserAgentStyleSheetRole::kForcedColors,
         ),
     ];
-    let mut owner = html::html_parser::ParseHTML("<!doctype html><input id=target>");
+    let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><input id=target>");
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
 
@@ -253,7 +253,7 @@ fn forced_colors_ua_owner_uses_dedicated_medium_and_active_environment() {
 #[test]
 fn unvisited_link_keeps_visited_color_in_its_private_slot() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><a id=target href='https://example.test/'>target</a>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
@@ -289,7 +289,7 @@ fn unvisited_link_keeps_visited_color_in_its_private_slot() {
 #[test]
 fn named_custom_highlight_metadata_survives_translated_update() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><section id=parent><p id=target>target<span id=leaf>leaf</span></p></section>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
@@ -341,7 +341,7 @@ fn named_custom_highlight_metadata_survives_translated_update() {
     // Highlight matches live in computed style metadata rather than ordinary match
     // signatures. Removing the rule and its ancestor condition together must
     // clear the old highlight even though the current selector no longer matches.
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><style id=sheet>.on p::highlight(mark){color:red}</style><section id=parent class=on><p id=target>target</p></section>",
     );
     let target = node(&owner, "target");
@@ -366,7 +366,7 @@ fn named_custom_highlight_metadata_survives_translated_update() {
 #[test]
 fn highlight_cache_survives_supported_defined_selector_resolution() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<!doctype html><p id=target>target</p>");
+    let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><p id=target>target</p>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
         "#target:defined { color: blue } \
          #target::highlight(mark) { color: red }",
@@ -400,7 +400,7 @@ fn highlight_cache_survives_supported_defined_selector_resolution() {
 #[test]
 fn webkit_any_selector_stays_on_the_authoritative_translated_path() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><p id=target class=hit>target</p><a id=link href=#>link</a>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
@@ -437,7 +437,7 @@ fn webkit_any_selector_stays_on_the_authoritative_translated_path() {
 #[test]
 fn internal_text_field_uses_typed_input_type_and_invalidates_on_type_change() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<!doctype html><input id=target type=EMAIL>");
+    let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><input id=target type=EMAIL>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
         "#target:-internal-text-field { opacity: .4 }",
     ));
@@ -475,7 +475,7 @@ fn internal_text_field_uses_typed_input_type_and_invalidates_on_type_change() {
 #[test]
 fn form_state_pseudos_consume_typed_capabilities_and_live_value_state() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><input id=hidden type=HIDDEN required>\
          <input id=date type=DATE><input id=placeholder placeholder=''>\
          <textarea id=plain></textarea><fieldset id=fieldset></fieldset>",
@@ -535,7 +535,7 @@ fn form_state_pseudos_consume_typed_capabilities_and_live_value_state() {
 #[test]
 fn disabled_form_owner_propagates_through_fieldset_legend_and_select_groups() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><fieldset id=fieldset disabled>\
            <legend><input id=legend-exempt></legend>\
            <legend><input id=second-legend></legend>\
@@ -601,7 +601,7 @@ fn disabled_form_owner_propagates_through_fieldset_legend_and_select_groups() {
 #[test]
 fn ua_list_box_and_datalist_pseudos_use_dom_owned_state_and_invalidation() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html>\
          <select id=list multiple><option>one</option></select>\
          <select id=menu multiple size=1><option>two</option></select>\
@@ -655,7 +655,7 @@ fn ua_list_box_and_datalist_pseudos_use_dom_owned_state_and_invalidation() {
 #[test]
 fn autofill_pseudos_use_live_form_control_state_and_suggested_value_producer() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<!doctype html><input id=field>");
+    let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><input id=field>");
     let ua = crate::ParseUserAgentCSS(
         "#field:autofill { opacity:.11 } \
          #field:-webkit-autofill { height:12px } \
@@ -710,7 +710,7 @@ fn autofill_pseudos_use_live_form_control_state_and_suggested_value_producer() {
 #[test]
 fn select_suggested_option_retains_identity_and_clears_on_option_lifecycle() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><select id=field><option id=one value=one>One</option>\
          <option id=two value=two>Two</option></select>",
     );
@@ -781,7 +781,7 @@ fn select_suggested_option_retains_identity_and_clears_on_option_lifecycle() {
 #[test]
 fn default_pseudo_uses_content_defaults_and_tree_order_default_button_owner() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><form id=form><input id=check type=checkbox checked>\
          <select><option id=option selected>one</option></select>\
          <input id=first type=submit><button id=second>submit</button></form>",
@@ -820,7 +820,7 @@ fn default_pseudo_uses_content_defaults_and_tree_order_default_button_owner() {
 #[test]
 fn checked_option_uses_live_selectedness_dirty_state_and_select_lifecycle() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><select id=select multiple>\
          <option id=one value=one selected>one</option>\
          <option id=two value=two selected>two</option>\
@@ -887,7 +887,7 @@ fn checked_option_uses_live_selectedness_dirty_state_and_select_lifecycle() {
 #[test]
 fn internal_multi_select_focus_uses_canonical_option_owner() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><select id=list multiple size=4>\
          <option id=first selected>one</option><option id=second>two</option></select>",
     );
@@ -947,7 +947,7 @@ fn internal_multi_select_focus_uses_canonical_option_owner() {
 #[test]
 fn internal_spatial_navigation_focus_is_disabled_for_ordinary_selects() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><select id=menu><option id=menu-option>one</option></select>\
          <select id=list size=4><option id=list-option>two</option></select>\
          <select id=multiple multiple><optgroup label=group>\
@@ -997,7 +997,7 @@ fn spatial_navigation_policy_rejects_unimplemented_enabled_mode() {
 #[test]
 fn hover_and_active_follow_flat_tree_chain_label_and_top_layer_boundary() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html>\
          <div id=outer><label id=label for=control><span id=hit>hit</span></label>\
          <input id=control></div>\
@@ -1069,7 +1069,7 @@ fn hover_and_active_follow_flat_tree_chain_label_and_top_layer_boundary() {
 #[test]
 fn indeterminate_uses_live_checkbox_radio_group_and_progress_dom_state() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html>\
          <input id=check type=checkbox>\
          <input id=radio-a type=radio name=group>\
@@ -1127,7 +1127,7 @@ fn indeterminate_uses_live_checkbox_radio_group_and_progress_dom_state() {
 #[test]
 fn top_layer_selectors_use_dialog_and_popover_lifecycle_state() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><dialog id=dialog open></dialog><div id=popover popover></div>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
@@ -1181,7 +1181,7 @@ fn top_layer_selectors_use_dialog_and_popover_lifecycle_state() {
 #[test]
 fn internal_is_html_uses_document_type_not_element_namespace() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><html><body><table id=table></table></body></html>",
     );
     let table = node(&owner, "table");
@@ -1225,7 +1225,7 @@ fn internal_is_html_uses_document_type_not_element_namespace() {
 fn internal_select_contains_input_tracks_associated_dom_descendants() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner =
-        html::html_parser::ParseHTML("<!doctype html><select id=select multiple></select>");
+        html_parser::html_parser::ParseHTML("<!doctype html><select id=select multiple></select>");
     let select = node(&owner, "select");
     let wrapper = owner
         .GetDocumentMut()
@@ -1270,7 +1270,7 @@ fn internal_select_contains_input_tracks_associated_dom_descendants() {
 #[test]
 fn internal_select_has_slotted_button_tracks_first_element_child() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<!doctype html><select id=select></select>");
+    let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><select id=select></select>");
     let select = node(&owner, "select");
     let button = owner.GetDocumentMut().CreateElementDefault(
         dom::persistent_document::DOMNamespace::kHTML,
@@ -1305,7 +1305,7 @@ fn internal_select_has_slotted_button_tracks_first_element_child() {
 #[test]
 fn style_engine_retains_each_typed_stylesheet_revision_without_reparsing() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><style id=sheet-owner></style><div class=item></div>",
     );
     let owner_node_id = owner.GetDocument().Node(node(&owner, "sheet-owner")).Id();
@@ -1345,7 +1345,7 @@ fn style_engine_retains_each_typed_stylesheet_revision_without_reparsing() {
 
     // Distinct inline owners share contents/RuleSet just as CreateSheet does,
     // while a subsequent CSSOM edit still replaces only that owner's revision.
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<style id=a>.item{color:red}</style><style id=b>.item{color:red}</style><div class=item></div>",
     );
     let mut engine = StyleEngine::new(&owner);
@@ -1372,7 +1372,7 @@ fn style_engine_retains_each_typed_stylesheet_revision_without_reparsing() {
     // Shared UA owners cross the package boundary without a CSSOM value copy.
     // Replacing one owner, and switching back to borrowed values, must still
     // invalidate the old rules; a raw address/length cache would miss the latter.
-    let mut owner = html::html_parser::ParseHTML("<!doctype html><div id=target></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target></div>");
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
     let mut shared = vec![std::rc::Rc::new(crate::ParseUserAgentCSS(
@@ -1454,7 +1454,7 @@ fn style_engine_retains_each_typed_stylesheet_revision_without_reparsing() {
 #[test]
 fn update_reaches_retained_translated_rule_set_and_selector_checker() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><main id=parent><span id=target class='item selected'></span></main>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
@@ -1519,7 +1519,7 @@ fn update_reaches_retained_translated_rule_set_and_selector_checker() {
     // Replace every owner repeatedly so the canonical owner can survive solely
     // in the retained typed cache while the new attachments are synchronized.
     for different_context in [false, true] {
-        let mut parsed_owner = html::html_parser::ParseHTML(
+        let mut parsed_owner = html_parser::html_parser::ParseHTML(
             "<!doctype html><head id=head><style id=one></style><style id=two></style></head><body><b id=target></b></body>",
         );
         let mut parsed_engine = StyleEngine::new(&parsed_owner);
@@ -1569,7 +1569,7 @@ fn update_reaches_retained_translated_rule_set_and_selector_checker() {
 #[test]
 fn update_publishes_translated_style_resolver_result_with_inline_owner() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><div id=target class=hit style='width:37px;opacity:.4'></div>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
@@ -1598,7 +1598,7 @@ fn update_publishes_translated_style_resolver_result_with_inline_owner() {
 #[test]
 fn update_publishes_translated_cascade_for_typed_numeric_math() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<!doctype html><div id=target></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
         "#target { width:calc(1in + 24px); opacity:calc(.25 + .25) }",
     ));
@@ -1625,7 +1625,7 @@ fn update_publishes_translated_cascade_for_typed_numeric_math() {
 #[test]
 fn update_resolves_pending_shorthand_from_typed_variable_data() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<!doctype html><div id=target></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
         ":root { --edge: 3px solid rgb(10, 20, 30) } #target { border: var(--edge) }",
     ));
@@ -1654,7 +1654,7 @@ fn update_resolves_pending_shorthand_from_typed_variable_data() {
 #[test]
 fn late_custom_property_sheet_recomputes_pending_logical_border_shorthand() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><html><body><div id=target></div></body></html>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
@@ -1692,7 +1692,7 @@ fn late_custom_property_sheet_recomputes_pending_logical_border_shorthand() {
 #[test]
 fn document_element_uses_translated_cascade_with_initial_parent_and_root_units() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><html id=root><body><div id=child></div></body></html>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
@@ -1744,7 +1744,7 @@ fn document_element_uses_translated_cascade_with_initial_parent_and_root_units()
 fn light_dark_color_uses_each_elements_computed_color_scheme() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner =
-        html::html_parser::ParseHTML("<!doctype html><div id=light></div><div id=dark></div>");
+        html_parser::html_parser::ParseHTML("<!doctype html><div id=light></div><div id=dark></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
         "#light { color-scheme: light; color: light-dark(rgb(17, 34, 51), rgb(221, 238, 255)); background:light-dark(#eee,#222) } \
          #dark { color-scheme: dark; color: light-dark(rgb(17, 34, 51), rgb(221, 238, 255)); background:light-dark(#eee,#222) }",
@@ -1799,7 +1799,7 @@ fn light_dark_url_images_use_computed_scheme_and_document_resource_owner() {
     let light_source = "https://example.test/light.svg";
     let dark_source = "https://example.test/dark.svg";
     let mut owner =
-        html::html_parser::ParseHTML("<!doctype html><div id=light></div><div id=dark></div>");
+        html_parser::html_parser::ParseHTML("<!doctype html><div id=light></div><div id=dark></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(&format!(
         "#light {{ color-scheme:light; background-image:light-dark(url(\"{light_source}\"),url(\"{dark_source}\")) }} \
          #dark {{ color-scheme:dark; background-image:light-dark(url(\"{light_source}\"),url(\"{dark_source}\")) }}"
@@ -1846,7 +1846,7 @@ fn light_dark_url_images_use_computed_scheme_and_document_resource_owner() {
 #[test]
 fn color_mix_retains_current_color_and_normalized_alpha_through_computed_style_style() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><main style='color:rgb(40, 80, 120)'>\
          <div id=surface></div><div id=text></div></main>",
     );
@@ -1889,7 +1889,7 @@ fn color_mix_retains_current_color_and_normalized_alpha_through_computed_style_s
 #[test]
 fn document_element_typed_inline_style_commits_in_the_same_resolver_cascade() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><html id=root style='height:23px'><body></body></html>",
     );
     owner
@@ -1923,7 +1923,7 @@ fn document_element_typed_inline_style_commits_in_the_same_resolver_cascade() {
 #[test]
 fn mixed_sheet_keeps_ordinary_collector_output_as_final_cascade_input() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><main class=outer><span id=target class=item></span></main>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
@@ -1959,7 +1959,7 @@ fn mixed_sheet_keeps_ordinary_collector_output_as_final_cascade_input() {
 #[test]
 fn mixed_typed_and_inline_declarations_share_one_translated_cascade() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><div id=target class=item style='height:23px;position:absolute'></div>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
@@ -1992,7 +1992,7 @@ fn mixed_typed_and_inline_declarations_share_one_translated_cascade() {
 #[test]
 fn translated_rule_path_evaluates_owner_media_outside_typed_rule_set() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<!doctype html><div class=item></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div class=item></div>");
     let mut sheet = crate::ParseCSS(".item{color:red}");
     sheet.SetLinkMetadata(0, false, false, String::new(), "print".into());
     owner.GetDocumentMut().AppendStyleSheet(sheet);
@@ -2010,7 +2010,7 @@ fn translated_rule_path_evaluates_owner_media_outside_typed_rule_set() {
 #[test]
 fn resolved_background_gradient_is_retained_by_computed_style_computed_style() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=target style='background:linear-gradient(to right,red,blue) left top/16px 16px no-repeat,linear-gradient(to bottom,red,blue) right bottom/20px 20px no-repeat'></div>",
     );
     let target = node(&owner, "target");
@@ -2036,7 +2036,7 @@ fn url_images_cross_computed_style_style_resource_and_paint_boundaries() {
 
     let _heap = foundation::LayoutHeapScope::new();
     let source = "https://example.test/assets/card.png";
-    let mut owner = html::html_parser::ParseHTML(&format!(
+    let mut owner = html_parser::html_parser::ParseHTML(&format!(
         "<div id=target style='background:center / auto 80% no-repeat url(\"{source}\") #005a9c'></div>"
     ));
     let target = node(&owner, "target");
@@ -2082,7 +2082,7 @@ fn inline_url_mask_is_retained_as_a_style_image_dependency() {
 
     let _heap = foundation::LayoutHeapScope::new();
     let source = "https://example.test/assets/logo-mask.png";
-    let mut owner = html::html_parser::ParseHTML(&format!(
+    let mut owner = html_parser::html_parser::ParseHTML(&format!(
         "<span id=target style='mask-image:url(\"{source}\")'></span>"
     ));
     let target = node(&owner, "target");
@@ -2124,7 +2124,7 @@ fn image_set_reselects_for_device_scale_and_exports_per_use_resolution() {
     let _heap = foundation::LayoutHeapScope::new();
     let one = "https://example.test/assets/card-1x.png";
     let two = "https://example.test/assets/card-2x.png";
-    let mut owner = html::html_parser::ParseHTML(&format!(
+    let mut owner = html_parser::html_parser::ParseHTML(&format!(
         "<div id=target style='background-image:image-set(url(\"{one}\") 1x, url(\"{two}\") 2x)'></div>"
     ));
     let target = node(&owner, "target");
@@ -2179,7 +2179,7 @@ fn list_marker_image_projects_selected_intrinsic_size_and_rebuilds_after_load() 
     let _heap = foundation::LayoutHeapScope::new();
     let one = "https://example.test/assets/marker-1x.png";
     let two = "https://example.test/assets/marker-2x.png";
-    let mut owner = html::html_parser::ParseHTML(&format!(
+    let mut owner = html_parser::html_parser::ParseHTML(&format!(
         "<ul><li id=target style='zoom:2;list-style-type:square;list-style-image:image-set(url(\"{one}\") 1x, url(\"{two}\") 2x)'>item</li></ul>"
     ));
     let target = node(&owner, "target");
@@ -2221,7 +2221,7 @@ fn completed_url_image_rejects_cached_pending_style_snapshot() {
 
     let _heap = foundation::LayoutHeapScope::new();
     let source = "https://example.test/assets/shared-card.png";
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><div id=first class=card></div><div id=second class=card></div>",
     );
     owner
@@ -2275,7 +2275,7 @@ fn translated_style_cascade_uses_document_substitution_and_image_owners() {
     let _heap = foundation::LayoutHeapScope::new();
     let source = "https://example.test/translated-card.png";
     let mut owner =
-        html::html_parser::ParseHTML("<!doctype html><div id=target data-size=43></div>");
+        html_parser::html_parser::ParseHTML("<!doctype html><div id=target data-size=43></div>");
     let css = format!(
         "#target{{--fixture-width:37px;width:var(--fixture-width);\
          height:env(missing-size,41px);min-width:attr(data-size px);\
@@ -2345,7 +2345,7 @@ fn pseudo_background_and_content_urls_retain_resource_dependencies() {
     let background = "https://example.test/w3c-white.svg";
     let content = "https://example.test/flags.png";
     let mut owner =
-        html::html_parser::ParseHTML("<div class=home><a id=target></a></div><p id=language></p>");
+        html_parser::html_parser::ParseHTML("<div class=home><a id=target></a></div><p id=language></p>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(&format!(
         ".home a:after{{content:\" \";display:block;background:center / auto 80% no-repeat url({background}) #005a9c}}#language:before{{content:url({content}) \"\\A\"}}"
     )));
@@ -2447,7 +2447,7 @@ fn generated_gradient_content_reaches_the_replaced_image_shader_boundary() {
     use paint_input_types::paint_input::PaintShaderKind;
 
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=target></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=target></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
         "#target::before{content:repeating-conic-gradient(from 45deg at 25% 75%,red 0deg 30deg,blue 75%);display:block;width:80px;height:40px}",
     ));
@@ -2483,7 +2483,7 @@ fn generated_gradient_content_reaches_the_replaced_image_shader_boundary() {
 #[test]
 fn html_type_selectors_from_ua_styles_reach_computed_style_computed_style() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<html><head><style id=sheet>body{color:red}</style><title id=title>x</title></head><body id=body>ok</body></html>",
     );
     let sheet = node(&owner, "sheet");
@@ -2532,7 +2532,7 @@ fn html_type_selectors_from_ua_styles_reach_computed_style_computed_style() {
 #[test]
 fn non_inherited_flex_direction_does_not_cross_element_boundary() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<style>.outer{display:flex;flex-direction:column}.inner{display:inline-flex}</style><div id=outer class=outer><a id=inner class=inner>link</a></div>",
     );
     let outer = node(&owner, "outer");
@@ -2564,7 +2564,7 @@ fn non_inherited_flex_direction_does_not_cross_element_boundary() {
 #[test]
 fn typed_length_division_in_zoom_reaches_computed_style_computed_style() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=target style='zoom:min(calc(100vw / 1536px),calc(1080px / 1536px))'>x</div>",
     );
     let target = node(&owner, "target");
@@ -2587,7 +2587,7 @@ fn typed_length_division_in_zoom_reaches_computed_style_computed_style() {
 #[test]
 fn document_computed_style_style_ua_author_inline_inheritance_and_media() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<html><body id=parent style='font-size:20px;color:red;white-space:pre'><span id=child style='width:30px;position:absolute;font-family:serif, sans-serif'></span><div id=hidden><b id=inside></b></div></body></html>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS("#child{width:50px !important;padding-inline-start:3px;opacity:.4;background-color:blue;border-top-style:solid;border-top-width:2.6px} #hidden{display:none} @media(min-width:700px){#child{font-weight:700}}"));
@@ -2637,7 +2637,7 @@ fn document_computed_style_style_ua_author_inline_inheritance_and_media() {
 #[test]
 fn css_module_visually_hidden_rule_retains_all_supported_declarations() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<h2 id=target class='MarketingHeader-module__visuallyHidden__sqKsl'>Navigation Menu</h2>",
     );
     let sheet = crate::ParseCSS(
@@ -2727,7 +2727,7 @@ fn css_module_visually_hidden_rule_retains_all_supported_declarations() {
 #[test]
 fn list_style_none_and_position_cross_the_layout_boundary() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<ul id=none style='list-style:none'><li>x</li></ul><ol id=inside style='list-style:decimal inside'><li>y</li></ol>",
     );
     let none = node(&owner, "none");
@@ -2766,7 +2766,7 @@ fn list_style_none_and_position_cross_the_layout_boundary() {
 #[test]
 fn supported_auto_repeat_does_not_drop_sibling_inline_declarations() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=target style='width:7px;grid-template-columns:repeat(auto-fill,20px);padding-left:9px'></div>",
     );
     let target = node(&owner, "target");
@@ -2788,7 +2788,7 @@ fn supported_auto_repeat_does_not_drop_sibling_inline_declarations() {
     assert_eq!(computed_style.Width().Pixels(), 7.0);
     assert_eq!(computed_style.PaddingLeft().Pixels(), 9.0);
     assert!(!owner.GetDocument().StyleState().all_dirty);
-    let mut other = html::html_parser::ParseHTML("<div></div>");
+    let mut other = html_parser::html_parser::ParseHTML("<div></div>");
     assert!(matches!(
         engine.UpdateWith(&mut other, &media(), &[]),
         Err(crate::DocumentStyleError::WrongDocument)
@@ -2798,7 +2798,7 @@ fn supported_auto_repeat_does_not_drop_sibling_inline_declarations() {
 #[test]
 fn svg_presentation_attributes_enter_the_author_cascade() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         r##"<svg xmlns="http://www.w3.org/2000/svg"><g id="group" transform="translate(-111.5 -66.5) scale(.35)"><path id="shape" fill="#15919d" d="M0 0L10 0L10 10Z"/></g></svg>"##,
     );
     let group = node(&owner, "group");
@@ -2823,7 +2823,7 @@ fn svg_presentation_attributes_enter_the_author_cascade() {
     );
     // SVGElement::HasSVGParent uses the flat tree. A <use> instance root is
     // parented by its shadow host, and display:none g keeps resource objects.
-    let mut instances = html::html_parser::ParseHTML(
+    let mut instances = html_parser::html_parser::ParseHTML(
         "<svg><defs><g id=template style='display:none'><rect width=24 height=32 /></g></defs><use href='#template' /></svg>",
     );
     instances.GetDocumentMut().UpdateSVGUseInstances();
@@ -2856,7 +2856,7 @@ fn svg_presentation_attributes_enter_the_author_cascade() {
 #[test]
 fn unnamed_white_space_combination_crosses_the_layout_boundary() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=target></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=target></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
         "#target{white-space:preserve-breaks nowrap}",
     ));
@@ -2912,7 +2912,7 @@ fn document_cascade_resolves_environment_values_and_records_style_state() {
     };
     let environment = Environment(value.data.clone());
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=target></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=target></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
         "#target{padding-top:env(safe-area-inset-top,7px);padding-bottom:env(safe-area-inset-bottom,9px)}",
     ));
@@ -2932,7 +2932,7 @@ fn document_cascade_resolves_environment_values_and_records_style_state() {
 #[test]
 fn production_declarations_preserve_comment_token_boundaries() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=target></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=target></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
         "#target{color:r/**/ed;width:1/**/0px;height:12px}",
     ));
@@ -2949,7 +2949,7 @@ fn production_declarations_preserve_comment_token_boundaries() {
 #[test]
 fn connected_style_element_text_is_collected_by_the_document_engine() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><html><head><style media='(min-width:700px)'>#target{width:23px;background-color:red}</style></head><body><div id=target></div></body></html>",
     );
     let target = node(&owner, "target");
@@ -2996,7 +2996,7 @@ fn connected_style_element_text_is_collected_by_the_document_engine() {
 fn compound_class_background_and_zoom_cross_the_layout_boundary_once() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner =
-        html::html_parser::ParseHTML("<button id=target class='button primary'>Text</button>");
+        html_parser::html_parser::ParseHTML("<button id=target class='button primary'>Text</button>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
         ":root{--design-vw:15.36px}.button{width:200px}.button.primary{zoom:.5;background:#04203b;font-size:40px;gap:calc(2.7 * var(--design-vw));border-radius:20px 50%;box-shadow:2px 4px 6px 8px}",
     ));
@@ -3025,7 +3025,7 @@ fn compound_class_background_and_zoom_cross_the_layout_boundary_once() {
 #[test]
 fn source_layer_priorities_revert_layer_and_live_dom_mutations() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=target class=x></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=target class=x></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS("@layer first,second;@layer first{.x{width:11px !important;height:13px}}@layer second{#target{width:22px !important;height:24px}}#target{width:33px !important;height:revert-layer}"));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
@@ -3090,7 +3090,7 @@ fn source_layer_priorities_revert_layer_and_live_dom_mutations() {
 #[test]
 fn dynamic_style_element_replaces_owner_sheet_and_recalculates_connected_nodes() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<style id=sheet>#target{width:10px}</style><div id=target></div>",
     );
     let target = node(&owner, "target");
@@ -3191,7 +3191,7 @@ fn pointer(
 #[test]
 fn incremental_inline_and_class_changes_retain_unrelated_computed_style_styles() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<html><body><div id=target class=small><b id=descendant></b></div><section id=unrelated><b></b><b></b><b></b></section><svg><defs><rect id=source width=10 height=10 /></defs><use href=\"#source\" /></svg></body></html>",
     );
     owner
@@ -3235,7 +3235,7 @@ fn incremental_inline_and_class_changes_retain_unrelated_computed_style_styles()
     assert_eq!(pointer(&owner, target), target_style);
 
     // CSSOM's computed style SetResult, not a text diff, grants MISU eligibility.
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><style>#target{height:5px;--w:41px}#target::before{content:'';width:inherit}.blocked{width:60px!important}</style><div id=target style='width:10px'></div>",
     );
     let target = node(&owner, "target");
@@ -3313,7 +3313,7 @@ fn incremental_inline_and_class_changes_retain_unrelated_computed_style_styles()
 #[test]
 fn incremental_inheritance_and_combinator_invalidation_resolve_only_changed_targets() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<html><body><section id=host><b id=target class=item></b><b id=plain></b></section><section id=unrelated><b></b><b></b></section></body></html>",
     );
     owner
@@ -3359,7 +3359,7 @@ fn incremental_inheritance_and_combinator_invalidation_resolve_only_changed_targ
 #[test]
 fn attribute_invalidation_uses_compiled_keys_and_link_pseudo_dependencies() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><html><body><script id=script></script><link id=preload><a id=anchor><b id=child></b></a><b id=target class=item></b><section id=unrelated><b class=item></b><b class=item></b></section></body></html>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
@@ -3422,7 +3422,7 @@ fn attribute_invalidation_uses_compiled_keys_and_link_pseudo_dependencies() {
 #[test]
 fn incremental_sheet_replacement_and_removal_invalidate_old_and_new_targets() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><html><head><style id=sheet>#first{width:10px}</style></head><body><div id=first></div><div id=second></div><div id=unrelated><b></b><b></b></div></body></html>",
     );
     let sheet = node(&owner, "sheet");
@@ -3450,7 +3450,7 @@ fn incremental_sheet_replacement_and_removal_invalidate_old_and_new_targets() {
 
     // Appending a sheet must preserve old matches in an unchanged sheet.
     // A later batch can remove it and change its ancestor selector together.
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><style id=sheet>.old #target{width:31px}</style><div id=parent class=old><b id=target></b></div><section id=other><b></b><b></b></section>",
     );
     let sheet = node(&owner, "sheet");
@@ -3492,7 +3492,7 @@ fn incremental_sheet_replacement_and_removal_invalidate_old_and_new_targets() {
 #[test]
 fn incremental_append_and_reverse_position_invalidation_preserve_other_branches() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<html><body><ul id=list><li id=first></li><li id=last></li></ul><section id=unrelated><b></b><b></b><b></b></section></body></html>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
@@ -3523,7 +3523,7 @@ fn incremental_append_and_reverse_position_invalidation_preserve_other_branches(
 #[test]
 fn incremental_explicit_inheritance_and_display_suppression_follow_parent_changes() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<html><body><div id=parent style='opacity:.1;display:none'><span id=child style='opacity:inherit'><b id=grandchild style='opacity:inherit'></b></span></div><section id=unrelated><b></b><b></b></section></body></html>",
     );
     let parent = node(&owner, "parent");
@@ -3612,7 +3612,7 @@ fn display_suppression_queues_one_attachment_root_for_cleared_descendants() {
         markup.push_str("</div>");
     }
     markup.push_str("</main><section id=unrelated></section>");
-    let mut owner = html::html_parser::ParseHTML(&markup);
+    let mut owner = html_parser::html_parser::ParseHTML(&markup);
     let parent = node(&owner, "parent");
     let deepest = node(&owner, "n999");
     let mut engine = StyleEngine::new(&owner);
@@ -3652,7 +3652,7 @@ fn display_suppression_queues_one_attachment_root_for_cleared_descendants() {
 #[test]
 fn incremental_child_state_and_sibling_selectors_invalidate_beyond_the_container() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<html><body><div id=container></div><div id=target></div><section id=unrelated><b></b><b></b></section></body></html>",
     );
     owner
@@ -3681,7 +3681,7 @@ fn incremental_child_state_and_sibling_selectors_invalidate_beyond_the_container
 #[test]
 fn incremental_has_and_filtered_nth_selectors_track_mutated_selector_dependencies() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<html><body><section id=host><b id=first class=selected></b><b id=second class=selected></b></section><section id=unrelated><b></b><b></b></section></body></html>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
@@ -3722,7 +3722,7 @@ fn incremental_has_and_filtered_nth_selectors_track_mutated_selector_dependencie
 #[test]
 fn incremental_appended_sheet_resolves_its_targets_without_revisiting_older_rules() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<html><body><div id=first></div><div id=second></div><section id=unrelated><b></b><b></b></section></body></html>",
     );
     owner
@@ -3753,7 +3753,7 @@ fn production_pseudo_styles_have_independent_cascade_and_computed_style_content(
         computed_style_constants::PseudoId, content_data::TextContentData,
     };
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><style>#target{display:block;color:red;font-size:20px} #target::before{content:'wrong';color:blue} .host::before{content:attr(data-label) ' \\41';color:green} #target::after{content:'';display:contents} #target::first-letter{font-size:40px} input::placeholder{color:blue;font-style:italic}</style><div id=target class=host data-label=hello style='color:red;content:none'>Alpha</div><input id=control placeholder=hint>",
     );
     // A normal selector in the same list applies only to its ordinary subject.
@@ -3922,7 +3922,7 @@ fn production_marker_pseudo_owns_cascade_cache_and_content() {
         "::marker, ::before::marker, ::after::marker { unicode-bidi:isolate; font-variant-numeric:tabular-nums; text-transform:none; text-indent:0 !important; text-align:start !important; text-align-last:auto !important; }",
         cssom::CSSUserAgentStyleSheetRole::kMarker,
     );
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><style>#item{display:list-item}#item::marker{content:'owned';color:rgb(0 128 0);font-size:24px;width:123px}</style><ul><li id=item>text</li></ul><div id=ordinary>plain</div>",
     );
     let item = node(&owner, "item");
@@ -3972,7 +3972,7 @@ fn nested_generated_marker_owns_originating_pseudo_cascade_and_invalidation() {
         "::marker, ::before::marker, ::after::marker { unicode-bidi:isolate; font-variant-numeric:tabular-nums; text-transform:none; text-indent:0 !important; text-align:start !important; text-align-last:auto !important; }",
         cssom::CSSUserAgentStyleSheetRole::kMarker,
     );
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><style>\
          #item::before{content:'body';display:list-item;color:rgb(255 0 0);--marker-size:23px}\
          #item::before::marker{content:'before-marker';color:rgb(0 0 255);font-size:var(--marker-size);width:123px}\
@@ -4042,7 +4042,7 @@ fn translated_style_cascade_publishes_pseudo_computed_style_style_with_exact_sta
 
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner =
-        html::html_parser::ParseHTML("<!doctype html><div id=target class=host>originating</div>");
+        html_parser::html_parser::ParseHTML("<!doctype html><div id=target class=host>originating</div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
         ".host{display:block;font-size:19px}.host::before{content:'translated';display:block;color:rgb(0 0 255)}",
     ));
@@ -4090,7 +4090,7 @@ fn translated_style_cascade_publishes_pseudo_computed_style_style_with_exact_sta
 #[test]
 fn registered_property_owner_is_dependency_scoped_and_reports_exact_apply() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><div id=plain class=plain></div>\
          <div id=parent class=registered-parent><div id=dependent class=dependent></div></div>\
          <div id=own class=own></div><div id=invalid class=invalid></div>",
@@ -4173,7 +4173,7 @@ fn production_pseudo_cache_retains_suppressed_attr_content_and_invalidates_it() 
         computed_style_constants::PseudoId, content_data::TextContentData,
     };
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<style>.host::before{content:attr(data-label);display:none} .host.show::before{display:block} .host::after{content:none}</style><div id=target class=host data-label=one></div>",
     );
     let target = node(&owner, "target");
@@ -4230,7 +4230,7 @@ fn production_pseudo_cache_retains_suppressed_attr_content_and_invalidates_it() 
 fn production_pseudo_generation_respects_contents_and_suppressed_ancestors() {
     use layout_style::style::computed_style_constants::PseudoId;
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<style>.host{display:contents}.host::before{content:'yes'}.host::first-letter{font-size:40px}</style><div id=contents class=host>Text</div><section style='display:none'><div id=suppressed class=host>Text</div></section>",
     );
     let contents = node(&owner, "contents");
@@ -4260,7 +4260,7 @@ fn production_pseudo_generation_respects_contents_and_suppressed_ancestors() {
 #[test]
 fn production_pseudo_local_invalidation_and_unchanged_frame_reuse() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<style>.host{display:block;color:red} .host::before{content:attr(data-label) ' \\41'} .hidden::before{display:none} .host::after{content:none} .ancestor.on .host::after{content:'tail'}</style><section id=ancestor class=ancestor><div id=target class=host data-label=one>Text</div></section><div id=unrelated class=host data-label=other>Other</div>",
     );
     let target = node(&owner, "target");
@@ -4349,7 +4349,7 @@ fn production_pseudo_local_invalidation_and_unchanged_frame_reuse() {
 #[test]
 fn production_custom_properties_feed_cascade_and_invalidate_inheriting_children() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=parent style='--size:31px;--tone:blue;--bottom:1px'><span id=child style='display:block;width:var(--size);height:var(--missing,9px);color:var(--tone);border:solid 1px;border-bottom-width:var(--bottom)'></span></div>",
     );
     let parent = node(&owner, "parent");
@@ -4400,7 +4400,7 @@ fn inherited_custom_property_change_skips_proven_passive_intermediaries() {
         markup.push_str("</div>");
     }
     markup.push_str("</main>");
-    let mut owner = html::html_parser::ParseHTML(&markup);
+    let mut owner = html_parser::html_parser::ParseHTML(&markup);
     let parent = node(&owner, "parent");
     let passive = node(&owner, "n500");
     let consumer = node(&owner, "consumer");
@@ -4437,7 +4437,7 @@ fn inherited_custom_property_change_skips_unrelated_variable_consumers() {
         markup.push_str("</div>");
     }
     markup.push_str("</main>");
-    let mut owner = html::html_parser::ParseHTML(&markup);
+    let mut owner = html_parser::html_parser::ParseHTML(&markup);
     let parent = node(&owner, "parent");
     let unrelated = node(&owner, "n500");
     let consumer = node(&owner, "consumer");
@@ -4476,7 +4476,7 @@ fn inherited_custom_property_change_skips_unrelated_pseudo_variable_consumers() 
         markup.push_str("</div>");
     }
     markup.push_str("</main>");
-    let mut owner = html::html_parser::ParseHTML(&markup);
+    let mut owner = html_parser::html_parser::ParseHTML(&markup);
     let parent = node(&owner, "parent");
     let unrelated = node(&owner, "n500");
     let consumer = node(&owner, "consumer");
@@ -4511,7 +4511,7 @@ fn inherited_custom_property_change_skips_proven_suppressed_elements() {
         ));
     }
     markup.push_str("<span id=consumer style='width:var(--size)'></span></main>");
-    let mut owner = html::html_parser::ParseHTML(&markup);
+    let mut owner = html_parser::html_parser::ParseHTML(&markup);
     let parent = node(&owner, "parent");
     let suppressed = node(&owner, "n500");
     let consumer = node(&owner, "consumer");
@@ -4544,7 +4544,7 @@ fn shadow_sheet_change_preserves_unrelated_document_dependency_proofs() {
     }
     markup
         .push_str("<i id=consumer style='width:var(--size)'></i></main><x-host id=host></x-host>");
-    let mut owner = html::html_parser::ParseHTML(&markup);
+    let mut owner = html_parser::html_parser::ParseHTML(&markup);
     let parent = node(&owner, "parent");
     let unrelated = node(&owner, "n500");
     let consumer = node(&owner, "consumer");
@@ -4582,7 +4582,7 @@ fn shadow_sheet_change_preserves_unrelated_document_dependency_proofs() {
 #[test]
 fn incremental_inline_update_preserves_custom_property_dependency_proof() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><style>.carrier::before{content:'';color:var(--tone)}</style>\
          <main id=parent style='--size:31px;--tone:blue'>\
          <div id=target class=carrier style='width:10px'></div>\
@@ -4640,7 +4640,7 @@ fn incremental_inline_update_preserves_custom_property_dependency_proof() {
 #[test]
 fn suppressed_element_recalculates_when_its_display_variable_changes() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><main id=parent style='--visibility:none'>\
          <div id=target style='display:var(--visibility)'></div></main>",
     );
@@ -4664,7 +4664,7 @@ fn suppressed_element_recalculates_when_its_display_variable_changes() {
 #[test]
 fn local_custom_property_declaration_stops_parent_change() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><main id=parent style='--size:31px'><div id=local style='--size:9px'><span id=consumer style='width:var(--size)'></span></div></main>",
     );
     let parent = node(&owner, "parent");
@@ -4694,7 +4694,7 @@ fn local_custom_property_declaration_stops_parent_change() {
 #[test]
 fn production_inherited_nested_custom_property_resolves_border_color() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<style>:root{--base:#d1d9e0;--alias:var(--base)}#target{border:1px solid transparent;border-color:var(--alias)}</style><button id=target>Text</button>",
     );
     let target = node(&owner, "target");
@@ -4722,7 +4722,7 @@ fn production_inherited_nested_custom_property_resolves_border_color() {
 #[test]
 fn production_pseudo_sheet_removal_and_unsupported_requests_do_not_fake_content() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<style id=sheet>#target::before{content:'ok'} #target::after{content:'fallback';content:counter(item, symbols('x'))} #target::marker{color:red}</style><div id=target></div>",
     );
     let target = node(&owner, "target");
@@ -4775,7 +4775,7 @@ fn production_animation_transition_cascade_writes_computed_style_timing_lists() 
         PlaybackDirection, TimingFunction, TransitionBehavior, TransitionProperty,
     };
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=parent style='animation-delay:250ms'><div id=target style='animation-delay:inherit;animation-duration:2s;transition-property:opacity,--progress;transition-behavior:allow-discrete'></div></div>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
@@ -4867,7 +4867,7 @@ fn production_animation_transition_cascade_writes_computed_style_timing_lists() 
 fn production_position_and_repeat_values_reach_computed_style_style() {
     use layout_style::style::computed_style_constants::{BackgroundEdgeOrigin, EFillRepeat};
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=target></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=target></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
         "#target{object-position:left 10px top 20px;perspective-origin:25% 75%;transform-origin:10% 20% -3px;background-position:right 7px bottom 9px;background-repeat:round space;mask-position:left 3px top 4px;mask-repeat:no-repeat round}",
     ));
@@ -4908,7 +4908,7 @@ fn production_position_and_repeat_values_reach_computed_style_style() {
 #[test]
 fn production_scope_root_limit_nested_and_self_limit() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<main class=outer id=root><p id=direct class=item></p><section class=inner><p id=nested class=item></p></section><aside class=stop><p id=limited class=item></p><section class=inner><p id=blocked class=item></p></section></aside></main><p id=outside class=item></p>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(".item{width:1px;height:2px} @scope (.outer) to (.stop){.item{width:10px} :scope{padding-left:3px} @scope (.inner){& > .item{height:20px}}} @scope (.outer) to (:scope){.item{width:99px}}"));
@@ -4956,7 +4956,7 @@ fn production_scope_root_limit_nested_and_self_limit() {
 #[test]
 fn production_scope_proximity_precedes_order_after_specificity_and_layer() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<main class=far><section class=near><p id=target class=item></p></section></main>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS("@layer first,second; @scope (.near){.item{width:11px;height:12px}} @scope (.far){.item{width:21px} #target{height:22px}} .item{width:31px} @layer first{@scope (.near){.item{padding-left:13px}}} @layer second{@scope (.far){.item{padding-left:23px}}}"));
@@ -4983,7 +4983,7 @@ fn production_scope_proximity_precedes_order_after_specificity_and_layer() {
 #[test]
 fn production_scope_implicit_owner_and_root_limit_mutation_invalidation() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><main id=root class=active><style>@scope{.item{width:7px}} @scope (.active) to (.stop){.item{height:9px}}</style><section id=limit><p id=target class=item></p></section></main><p id=outside class=item></p>",
     );
     // An ownerless implicit scope must never become a document-wide rule.
@@ -5070,7 +5070,7 @@ fn production_scope_implicit_owner_and_root_limit_mutation_invalidation() {
 #[test]
 fn production_container_query_reaches_translated_style_resolver_main_entry() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><main id=root><section id=container><p id=target class=item></p></section>         <p id=unrelated></p><p></p><p></p><p></p><p></p></main>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
@@ -5165,7 +5165,7 @@ fn production_container_query_reaches_translated_style_resolver_main_entry() {
 #[test]
 fn production_slotted_shadow_container_query_uses_flat_tree_ancestry_in_update() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><x-host id=host><p id=target class=item slot=named></p></x-host>",
     );
     let host = node(&owner, "host");
@@ -5254,7 +5254,7 @@ fn production_slotted_shadow_container_query_uses_flat_tree_ancestry_in_update()
 #[test]
 fn update_uses_flat_tree_style_parents_for_slot_assignment_and_fallback() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><x-host id=host style='font-size:31px'>\
          <span id=assigned slot=named></span>\
          <span id=unassigned slot=missing><i id=unassigned-child></i></span>\
@@ -5330,7 +5330,7 @@ fn update_uses_flat_tree_style_parents_for_slot_assignment_and_fallback() {
 #[test]
 fn update_consumes_ordered_manual_slot_owners_and_fallback_activation() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><x-host id=host style='font-size:31px'>\
          <span id=first></span><span id=second></span></x-host>",
     );
@@ -5409,7 +5409,7 @@ fn production_animation_shorthand_names_composition_and_inheritance_reach_comput
         CompositeOperation, PlaybackDirection, StyleTimeline, TimingFunction,
     };
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=parent style='animation:fade 2s steps(calc(3)) -250ms 2 alternate both paused,fade 1s linear;animation-composition:add,accumulate'><div id=target style='animation:inherit;animation-composition:inherit'></div></div>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
@@ -5491,7 +5491,7 @@ fn production_grid_template_areas_shorthand_and_inheritance_reach_computed_style
     use foundation::String;
     use layout_style::style::computed_style_constants::GridAutoFlow;
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=parent style='display:grid;grid: auto-flow dense 12px / 1fr 40px'><div id=target style='grid:inherit'></div></div>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
@@ -5569,7 +5569,7 @@ fn named_grid_lines_reach_computed_style_track_list_and_grid_positions() {
     use foundation::String;
 
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=target></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=target></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
         "#target { display:grid; grid-template-rows:1fr [line1] 2fr [line2] 1fr; \
          grid-row-start:line1; grid-row-end:line2 }",
@@ -5606,7 +5606,7 @@ fn translated_element_resolution_retains_dynamic_pseudo_markers() {
     use layout_style::style::computed_style_constants::PseudoId;
 
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<!doctype html><a id=target class=link></a>");
+    let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><a id=target class=link></a>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
         ".link{color:#123456}.link::before{content:'marker'}",
     ));
@@ -5629,7 +5629,7 @@ fn translated_element_resolution_retains_dynamic_pseudo_markers() {
 #[test]
 fn fetched_background_css_values_reach_computed_style_fill_layer_cache() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><div id=pending></div><div id=loaded></div><div id=local></div><div id=data></div><div id=gradient></div><div id=relative></div>",
     );
     owner
@@ -5704,7 +5704,7 @@ fn fetched_background_css_values_reach_computed_style_fill_layer_cache() {
 #[test]
 fn html_hidden_presentation_hint_uses_computed_style_display_and_author_hint_origin() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><style>#override { display:block } #contents {display:contents}</style>\
          <div id=empty hidden></div><span id=invalid hidden=false></span>\
          <slot id=slot hidden></slot><div id=override hidden></div>\
@@ -5768,7 +5768,7 @@ fn html_hidden_presentation_hint_uses_computed_style_display_and_author_hint_ori
 fn html_hidden_until_found_uses_content_visibility_and_attribute_mutations_recompute() {
     use foundation::EContentVisibility;
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><div id=target hidden=until-found></div>\
          <div id=upper hidden=UNTIL-FOUND></div><div id=space hidden=' until-found'></div>\
          <div id=override hidden=until-found style='content-visibility:visible'></div>",
@@ -5867,7 +5867,7 @@ fn html_hidden_until_found_uses_content_visibility_and_attribute_mutations_recom
 fn html_hidden_hint_does_not_apply_to_foreign_elements_or_namespaced_attributes() {
     use dom::persistent_document::{DOMAttribute, DOMNamespace};
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<!doctype html><div id=host></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=host></div>");
     let host = node(&owner, "host");
     let mut cases = Vec::new();
     for namespace in [
@@ -5976,7 +5976,7 @@ fn html_hidden_hint_does_not_apply_to_foreign_elements_or_namespaced_attributes(
 #[test]
 fn production_fit_content_tracks_preserve_typed_limits_and_inheritance() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><div id=parent style='font-size:10px;grid-template-columns:fit-content(2em) fit-content(25%);grid-template-rows:fit-content(calc(10px + 20%));grid-auto-columns:fit-content(32px)'><div id=target style='grid-template-columns:inherit;grid-template-rows:inherit;grid-auto-columns:inherit'></div></div>",
     );
     let target = node(&owner, "target");
@@ -6044,7 +6044,7 @@ fn production_fit_content_rejects_invalid_arguments_without_losing_prior_declara
         "fit-content(10px)",
         "minmax(0,10px)",
     ] {
-        let mut owner = html::html_parser::ParseHTML("<!doctype html><div id=target></div>");
+        let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target></div>");
         owner
             .GetDocumentMut()
             .AppendStyleSheet(crate::ParseCSS(&format!(
@@ -6087,7 +6087,7 @@ mod style_cascade_document_tests {
     fn document_update_consumes_sampled_animations_through_style_cascade() {
         let _heap = foundation::LayoutHeapScope::new();
         let media = media();
-        let mut owner = html::html_parser::ParseHTML("<!doctype html><div id=target></div>");
+        let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target></div>");
         owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
             "#target { width:10px; height:10px; opacity:.2!important }",
         ));
@@ -6139,7 +6139,7 @@ mod style_cascade_document_tests {
     fn document_update_uses_translated_if_media_and_supports_path() {
         let _heap = foundation::LayoutHeapScope::new();
         let media = media();
-        let mut owner = html::html_parser::ParseHTML("<!doctype html><div id=target></div>");
+        let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target></div>");
         let source = "#target { --theme:dark; \
              width:if(media(width > 500px):53px;else:13px); \
              height:if(supports(display:block):59px;else:17px); \
@@ -6204,7 +6204,7 @@ mod style_cascade_document_tests {
     fn document_update_resolves_registered_css_function_without_fallback() {
         let _heap = foundation::LayoutHeapScope::new();
         let media = media();
-        let mut owner = html::html_parser::ParseHTML("<!doctype html><div id=target></div>");
+        let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target></div>");
         owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
             "@function --size(--base type(<length>): 4px) returns type(<length>) {\
                  result: var(--base);\
@@ -6247,7 +6247,7 @@ mod style_cascade_document_tests {
     fn document_update_resolves_apply_mixin_through_translated_owners() {
         let _heap = foundation::LayoutHeapScope::new();
         let media = media();
-        let mut owner = html::html_parser::ParseHTML("<!doctype html><div id=target></div>");
+        let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target></div>");
         owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
             "@mixin --box(--edge type(<length>): 3px) {\
                  @result { width: var(--edge); }\

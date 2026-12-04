@@ -281,7 +281,7 @@ mod macos {
             if !file.is_image_accessible {
                 return Err(Failure::Unsupported);
             }
-            let name = net_filename::GetSafeFilenameForImageFileContents(
+            let name = loader::network::net_filename::GetSafeFilenameForImageFileContents(
                 &file.source_url,
                 &file.content_disposition,
                 &file.filename_extension,

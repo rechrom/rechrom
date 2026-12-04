@@ -327,7 +327,7 @@ mod tests {
     }
     #[test]
     fn listener_snapshot_reentry_once_passive_errors_and_event_lifetime() {
-        let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
             "<p id=target></p>",
         )));
         let changed = document.clone();
@@ -426,7 +426,7 @@ mod tests {
 
     #[test]
     fn listener_registration_liveness_preserves_readd_and_attribute_once() {
-        let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
             "<p id=target></p>",
         )));
         let bindings = Rc::new(RefCell::new(DOMJavaScriptBindings::new(
@@ -494,7 +494,7 @@ mod geometry_snapshot_tests {
     use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
     #[test]
     fn client_rects_keep_fresh_public_snapshots_and_overrides_without_permanent_host_records() {
-        let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
             "<div id=box></div>",
         )));
         let reads = Rc::new(Cell::new(0));

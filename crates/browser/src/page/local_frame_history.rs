@@ -116,7 +116,7 @@ impl LocalFrameDomain {
         })
     }
     fn CommitSameDocumentWithoutScript(&self, frame: u64, snapshot: &HistoryItemSnapshot) {
-        use document_loader::{
+        use loader::document_loader::{
             SameDocumentCommitStage, SameDocumentNavigationFacts, SameDocumentNavigationParams,
             SameDocumentNavigationType,
         };
@@ -325,7 +325,7 @@ impl LocalFrameDomain {
     pub(super) fn InstallHistoryRestore(
         &self,
         frame: u64,
-        loader: &document_loader::DocumentLoaderNavigationState,
+        loader: &loader::document_loader::DocumentLoaderNavigationState,
     ) {
         let snapshot = loader
             .CrossDocumentNavigationMetadata()

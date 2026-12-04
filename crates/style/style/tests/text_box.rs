@@ -40,7 +40,7 @@ fn parse(id: P, text: &str) -> Vec<values::PropertyValue> {
 #[test]
 fn text_box_edges_shorthand_default_reset_and_css_wide_are_computed_style() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=p style='text-box:cap alphabetic trim-start'><div id=c style='text-box:inherit'></div><div id=u style='text-box:unset'></div><div id=i style='text-box:initial'></div><div id=n style='text-box:trim-end text;text-box:normal'></div><div id=e style='text-box:text alphabetic'></div><div id=t style='text-box:trim-end'></div><div id=x style='text-box:ex text trim-both'></div></div>",
     );
     update(&mut owner);
@@ -93,7 +93,7 @@ fn text_box_edges_shorthand_default_reset_and_css_wide_are_computed_style() {
 #[test]
 fn text_fit_font_spacing_and_legacy_decoration_noop_preserve_computed_style_fields() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=p style='text-fit:grow per-line-all 150%;text-autospace:normal;text-spacing-trim:space-first;font-size:21px;text-decoration-line:underline;-webkit-text-decorations-in-effect:overline'><div id=c style='text-fit:inherit;text-autospace:inherit;text-spacing-trim:inherit;-webkit-text-decorations-in-effect:inherit'></div><div id=u style='text-fit:unset;text-autospace:unset;text-spacing-trim:unset'></div><div id=i style='text-fit:initial;text-autospace:initial;text-spacing-trim:initial;-webkit-text-decorations-in-effect:initial'></div><div id=s style='text-fit:shrink calc(40% + 35%);text-spacing-trim:trim-start'></div><div id=n style='text-fit:none consistent 200%;text-autospace:no-autospace;text-spacing-trim:space-all'></div></div>",
     );
     update(&mut owner);

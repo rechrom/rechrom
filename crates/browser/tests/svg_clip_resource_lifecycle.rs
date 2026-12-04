@@ -12,7 +12,7 @@ use layout::{
 };
 use paint::artifact::PaintArtifact;
 use std::{cell::RefCell, io, rc::Rc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
 struct Response(Option<URLResponse>);
 impl URLLoadOperation for Response {
@@ -65,7 +65,7 @@ fn page_fixture(markup: &str, image: Option<&str>) -> Page {
             image: image.map(|svg| svg.as_bytes().to_vec()),
         })),
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(decoder)),
         constraints,
@@ -361,7 +361,7 @@ fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
         use layout::values::SvgClipGeometry;
         use layout::{LayoutEngine, mutation::LayoutMutation};
         let _heap = foundation::LayoutHeapScope::new();
-        let mut owner = html::html_parser::ParseHTML(
+        let mut owner = html_parser::html_parser::ParseHTML(
             r##"<!doctype html><body><svg width="1" height="1"><defs><clipPath id="clip"><rect width="40" height="40"/></clipPath></defs></svg><div id="host" style="width:80px;height:80px;clip-path:url(#clip)"></div>"##,
         );
         let document = owner.GetDocumentMut();
@@ -563,7 +563,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_clip_resource() {
     test_thread::run(|| {
         use layout::{LayoutEngine, mutation::LayoutMutation};
         let _heap = foundation::LayoutHeapScope::new();
-        let mut owner = html::html_parser::ParseHTML(&format!(
+        let mut owner = html_parser::html_parser::ParseHTML(&format!(
             "<!doctype html><body style='margin:0'><div id='label' style='color:red'>label</div>{CLIPPED}"
         ));
         let registry = browser::CreateLayoutRegistry();

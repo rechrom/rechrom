@@ -2,7 +2,7 @@ mod support;
 use support::test_thread;
 
 use browser::page::Page;
-use image_decoder::skia_image_decoder::SkiaImageDecoder;
+use image_decoders::skia_image_decoder::SkiaImageDecoder;
 use interaction::input_events::Offset;
 use interaction::input_events::{
     InputEvent, MouseButton, MouseEvent, MouseEventType, WheelEvent, WheelPhase,
@@ -10,7 +10,7 @@ use interaction::input_events::{
 use paint::artifact::display_item_id::DisplayItemIdType;
 use paint::artifact::{DisplayItemType, PaintHitTestOpaqueness};
 use std::{cell::RefCell, io, rc::Rc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
 struct Operation(Option<URLResponse>);
 impl URLLoadOperation for Operation {

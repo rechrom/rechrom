@@ -56,7 +56,7 @@ fn computed_style<'a>(owner: &'a dom::DOM, id: &str) -> &'a ComputedStyle {
 #[test]
 fn media_query_diff_invalidates_repeated_selector_buckets_in_both_directions() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<style>.a,.b,.c{width:40px}@media(max-width:800px){
          .a{width:80px}.a{height:10px}
          .b{width:80px}.b{height:10px}
@@ -82,7 +82,7 @@ fn media_query_diff_invalidates_repeated_selector_buckets_in_both_directions() {
 #[test]
 fn clip_rect_and_page_locale_reach_computed_style_cascade_with_css_wide() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=p><i id=c></i><i id=r></i><i id=u></i><i id=bad></i></div>",
     );
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#p{clip:rect(-1px, auto, 3em, calc(2px + 4px));page:ChapterCase;-webkit-locale:'fr-CA';object-view-box:none;zoom:0%} #c{clip:inherit;page:inherit;-webkit-locale:inherit;object-view-box:inherit;zoom:inherit} #r{clip:initial;page:initial;-webkit-locale:initial;object-view-box:initial;zoom:initial} #u{clip:unset;page:unset;-webkit-locale:unset;object-view-box:unset;zoom:unset} #bad{clip:rect(1px 2px 3px 4px);clip:rect(1px,2px 3px,4px);page:SavedName;page:default;-webkit-locale:'ja-JP';-webkit-locale:ja;zoom:100%;zoom:-1}"));

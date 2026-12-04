@@ -26,7 +26,7 @@ use webapi_window::task_queue::{RuntimeTask, RuntimeTaskReady};
 use webapi_window::viewport::WindowViewport;
 use webapi_window::window_calls;
 use webapi_window::window_global::{self, WindowGlobalScope, WindowPreparation};
-use xhr_transport::XMLHttpRequestTransport;
+use loader::fetch::xhr_transport::XMLHttpRequestTransport;
 
 // The Window area's native members keep their facade paths for Page, the
 // loader and tests.

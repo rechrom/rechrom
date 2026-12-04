@@ -41,7 +41,7 @@ fn generated_properties_report_unsupported_without_losing_valid_declarations() {
         for value in ["unimplemented-web-value", "initial", "none", "0"] {
             let _heap = foundation::LayoutHeapScope::new();
             let markup = format!("<html><body><div style='{property}:{value};width:30px;color:red'></div></body></html>");
-            let mut owner = html::html_parser::ParseHTML(&markup);
+            let mut owner = html_parser::html_parser::ParseHTML(&markup);
             let mut engine = style::StyleEngine::new(&owner);
             update(&mut engine, &mut owner);
             let div = (0..owner.GetDocument().NodeCount())

@@ -472,7 +472,7 @@ mod tests {
             }));
             let mut constraints = crate::CreateBrowserConstraints(320, 120);
             constraints.fonts[0].fallback_role = FontFallbackRole::kLastResort;
-            let mut document = html::html_parser::ParseHTML(
+            let mut document = html_parser::html_parser::ParseHTML(
                 "<style>div{font:16px RequestedFont}</style><div>office</div>",
             );
             document.GetDocumentMut().AppendStyleSheet(style::ParseCSS(

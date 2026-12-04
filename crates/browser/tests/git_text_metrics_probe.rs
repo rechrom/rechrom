@@ -6,7 +6,7 @@ use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLStreamOperation};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLStreamOperation};
 
 fn dump_word_fragments(fragment: PaintFragmentCursor<'_>, word_ids: &[u64]) {
     let data = fragment.PaintData();
@@ -28,7 +28,7 @@ fn dump_word_fragments(fragment: PaintFragmentCursor<'_>, word_ids: &[u64]) {
 }
 
 struct RecordingLoader {
-    inner: url_loader::DefaultURLLoader,
+    inner: loader::network::DefaultURLLoader,
     requests: Rc<RefCell<Vec<String>>>,
 }
 
@@ -72,9 +72,9 @@ impl PageClient for Client {
 fn git_text_metrics_probe() {
     let _heap = foundation::LayoutHeapScope::new();
     let requests = Rc::new(RefCell::new(Vec::new()));
-    let options = url_loader::DefaultURLLoaderOptions::default();
+    let options = loader::network::DefaultURLLoaderOptions::default();
     let loader = Rc::new(RefCell::new(RecordingLoader {
-        inner: url_loader::DefaultURLLoader::new(options.clone()).unwrap(),
+        inner: loader::network::DefaultURLLoader::new(options.clone()).unwrap(),
         requests: requests.clone(),
     }));
     let registry = browser::CreateLayoutRegistry();
@@ -85,13 +85,13 @@ fn git_text_metrics_probe() {
     let mut page = Page::Create(
         loader,
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
         constraints,
         Some(ScriptEnvironment {
             runtime: Box::new(QuickJsJavaScriptRuntime::new()),
-            xhr: xhr_transport::CreateHTTPXMLHttpRequestTransport(&options).unwrap(),
+            xhr: loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&options).unwrap(),
             user_agent: options.user_agent,
         }),
         Some(Rc::new(RefCell::new(Client {

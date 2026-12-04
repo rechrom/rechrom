@@ -8,7 +8,7 @@ use browser::page::Page;
 use layout::{values::{FontFace, NodeKind}, result::PaintFragmentCursor};
 use paint::artifact::DisplayItemType;
 use std::{cell::RefCell, io, rc::Rc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
 struct Operation(Option<URLResponse>);
 
@@ -57,7 +57,7 @@ fn text_fit_scales_shadows_and_glyphs_but_not_decorations() {
         let mut page = Page::Create(
             Rc::new(RefCell::new(FixtureLoader(html.to_vec()))),
             Rc::new(RefCell::new(
-                image_decoder::skia_image_decoder::SkiaImageDecoder,
+                image_decoders::skia_image_decoder::SkiaImageDecoder,
             )),
             Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
             constraints,

@@ -9,7 +9,7 @@ edition = "2021"
 # name the real node. The `dom` crate above Layout re-exports it and hosts
 # LayoutTreeBuilder.
 [dependencies]
-navigation_history = { path = "../../loader/navigation_history" }
+navigation_history = { path = "../../base/navigation_history" }
 intersection_observer = { path = "../../script/webapi/intersection_observer" }
 resize_observer = { path = "../../script/webapi/resize_observer" }
 getrandom = "0.4"
@@ -26,7 +26,7 @@ css_parser = { path = "../css_parser", features = ["tokenizer", "color_parser"] 
 font_engine = { path = "../../text/font_engine" }
 text_break = { path = "../../text/text_break" }
 foundation = { path = "../../base" }
-image_resource = { path = "../../loader/image_resource" }
+image_resource = { path = "../../base/image_resource" }
 layout_style = { path = "../../layout/layout_style" }
 # Plain paint and SVG resource values (paths, shapes, clip/mask/filter graphs,
 # tracked-element rects) the DOM owners store; never layout_base.

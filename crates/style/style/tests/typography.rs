@@ -40,7 +40,7 @@ fn parse(id: P, text: &str) -> Vec<values::PropertyValue> {
 #[test]
 fn emphasis_custom_keyword_position_inheritance_and_shorthand_reset() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=p style='color:blue;text-emphasis-style:&quot;\\203b x&quot;;text-emphasis-position:left under;text-emphasis-color:red'><div id=c style='text-emphasis-style:inherit;text-emphasis-position:inherit;text-emphasis-color:inherit'></div><div id=i style='text-emphasis:initial;text-emphasis-position:initial'></div><div id=u style='text-emphasis:unset;text-emphasis-position:unset'></div><div id=s style='text-emphasis-color:red;text-emphasis:circle open'></div><div id=a style='text-emphasis-style:open'></div><div id=n style='text-emphasis-style:none'></div><div id=q style='text-emphasis:&quot;&quot;'></div></div>",
     );
     update(&mut owner);
@@ -91,7 +91,7 @@ fn emphasis_custom_keyword_position_inheritance_and_shorthand_reset() {
 #[test]
 fn hyphenation_ruby_and_text_size_adjust_computed_style_fields_css_wide() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=p style='hyphenate-character:&quot;\\2010 &quot;;hyphenate-limit-chars:999 auto 3;ruby-position:under;ruby-overhang:none;text-size-adjust:125%'><div id=c style='hyphenate-character:inherit;hyphenate-limit-chars:inherit;ruby-position:inherit;ruby-overhang:inherit;text-size-adjust:inherit'></div><div id=u style='hyphenate-character:unset;hyphenate-limit-chars:unset;ruby-position:unset;ruby-overhang:unset;text-size-adjust:unset'></div><div id=i style='hyphenate-character:initial;hyphenate-limit-chars:initial;ruby-position:initial;ruby-overhang:initial;text-size-adjust:initial'></div><div id=a style='hyphenate-character:auto;hyphenate-limit-chars:auto;text-size-adjust:auto'></div><div id=e style='hyphenate-character:&quot;&quot;;hyphenate-limit-chars:7;text-size-adjust:none'></div><div id=t style='hyphenate-limit-chars:calc(2.5) 4;text-size-adjust:calc(50% + 25%)'></div></div>",
     );
     update(&mut owner);

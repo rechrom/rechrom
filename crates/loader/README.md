@@ -8,20 +8,41 @@ Layout, Paint, tiles, Renderer or native windows.
 This README describes the target design of the Loader refactor. See
 [Status](#status) for the parts that are not done yet.
 
+## Packages
+
+One Chromium unit per package; a page load reads network → fetch →
+DocumentLoader → parser → DOM.
+
+| Package | Chromium | Holds |
+|---|---|---|
+| `loader` (facade) | core/loader | FrameLoader/DocumentLoader, navigation, commit, `LoaderEngine` (the one entry the Page calls for the load lifecycle), topics `loader::fetch` and `loader::network` |
+| `html_parser` | core/html/parser, core/xml | HTMLDocumentParser, tokenizer, tree builder, preload scanner, fragment and SVG-document parsing |
+| `loader_fetch` | platform/loader/fetch | ResourceFetcher, resources, decode jobs (bitmap, video, web font, SVG-image documents), XHR transport |
+| `loader_network` | services/network, net | URLLoader (http, file, data, memory), HTTP transport, fetch security policy (mixed content, Local Network Access), MIME and content disposition |
+| `image_decoders` | platform/image-decoders | codecs only |
+
+Outside `crates/loader`, code names `loader`, `html_parser` (fragment and
+SVG-document parsing) and `image_decoders`, never `loader_fetch` or
+`loader_network` (`tools/crate_ladder`, `loader_three_doors`). The script
+side of the parser is `script_runner` (core/script, in `crates/script/`);
+the `<link>`/`<img>`/preload resource clients are `document_resources`
+(in `crates/browser/`). The value roots `image_resource` and
+`navigation_history` live in `crates/base/`.
+
 ## Ownership
 
 ```text
  Page  (assembly root: owns engines, routes values, no algorithms)
   ├── LoaderEngine ×1 per frame        (main frame: Page · subframes: LocalFrame)
   │     ├── DocumentLoader             navigation, commit, holds the parser instance
-  │     │     └── HTMLDocumentParser   code lives in document/html (also used by innerHTML)
+  │     │     └── HTMLDocumentParser   code lives in html_parser (also used by innerHTML)
   │     ├── ResourceFetcher            identity, cache, policy, priorities
   │     │     └── ResourceLoader ×N    one per request
   │     └── doc handle ─ ─ ─ ─ ┐       shared Rc, kept until the load finishes
   ├── DocumentEngine ◄─ ─ ─ ─ ─┘       current document (its DOM owner created by Loader at commit)
   │     └── Rc<RefCell<DOM>> → PersistentDocument
   └── ScriptHost  ─ ─ ─ injected into LoaderEngine ─ ─ ─►  (parser pipeline, run script)
-        script_loading::LoaderScriptHost over the Page/Frame ScriptLoadingHost
+        script_runner::LoaderScriptHost over the Page/Frame ScriptLoadingHost
 ```
 
 ## Data flow
@@ -98,7 +119,7 @@ Why the pieces sit where they do:
      │     └─► decode/                                         platform/image-decoders/ dispatch
      └─► dom (parser target, boundary 1)
 
-   script_loading/    (assembly tier) implements loader::ScriptHost
+   script_runner/    (assembly tier) implements loader::ScriptHost
      │                document_pipeline: DocumentPipeline · LoaderScriptHost · ScriptLoadingHost
      │                script_scheduler · dynamic_scripts   core/script/script_runner.cc,
      │                                                     html/parser/html_parser_script_runner.cc
@@ -111,11 +132,11 @@ Why the pieces sit where they do:
                                       image_resource (shared values) · web_font
 ```
 
-`document_loader` is a Loader engine package in `tools/crate_ladder`: it
+`loader::document_loader` (DocumentLoader, a module of the `loader` facade)
 names only Loader packages, `dom` (the parser target, boundary 1) and value
 or platform roots (`navigation_history`, `fileapi`, `font_engine`). The
 document-side resource clients that used to live in it are the assembly
-crate `crates/loader/document_resources`:
+crate `crates/browser/document_resources`:
 
 | Client | Chromium | Why it is not in the Loader |
 |---|---|---|
@@ -128,7 +149,7 @@ crate `crates/loader/document_resources`:
 They drive the Loader's request side (`resource::ResourceFetcher`,
 `document_loader::ResourceLoader`, `document_loader::font_resource`) and
 hand finished resources to Page through `DocumentResourceFetcherClient`; no
-Loader package names them. `script_loading` holds them for the committed
+Loader package names them. `script_runner` holds them for the committed
 document inside its `ParserServices` and stays in the assembly tier.
 
 `loader` is a Loader engine package too: it names only Loader packages,
@@ -137,10 +158,10 @@ Everything it used to name from other engines moved behind `ScriptHost`:
 
 | Former dependency | Use in `loader` | Chromium | Where it is now |
 |---|---|---|---|
-| `script_loading` | owned `ScriptScheduler` / `ParserResourceDiscovery` directly, re-exported its modules | `HTMLDocumentParser` → `HTMLParserScriptRunner`, `Document::GetScriptRunner` | `script_loading::DocumentPipeline`, created by `ScriptHost::CreateDocumentPipeline`; Page names `script_loading` itself |
-| `javascript` | `ScriptExecutorHandle` (`WithRuntimeAndRealm` around each parser step, `SetModuleCompilationWake`), `JavaScriptException` | `ScriptController`, `ClassicScript::RunScript` | `LoaderDocumentPipeline::ScriptExecutor`; the runtime calls live in `script_loading::LoaderScriptHost` |
-| `webapi` | `DOMJavaScriptBindings` in `LoaderScriptServices` | `LocalDOMWindow` bindings | `script_loading::LoaderScriptServices` inside `ParserServices` |
-| `document_resources` | `DocumentResourceFetcher` in `LoaderDocumentServices` | `LinkStyle`, `ImageLoader`, `FontFace` | `script_loading::ParserServices::resources` |
+| `script_runner` | owned `ScriptScheduler` / `ParserResourceDiscovery` directly, re-exported its modules | `HTMLDocumentParser` → `HTMLParserScriptRunner`, `Document::GetScriptRunner` | `script_runner::DocumentPipeline`, created by `ScriptHost::CreateDocumentPipeline`; Page names `script_runner` itself |
+| `javascript` | `ScriptExecutorHandle` (`WithRuntimeAndRealm` around each parser step, `SetModuleCompilationWake`), `JavaScriptException` | `ScriptController`, `ClassicScript::RunScript` | `LoaderDocumentPipeline::ScriptExecutor`; the runtime calls live in `script_runner::LoaderScriptHost` |
+| `webapi` | `DOMJavaScriptBindings` in `LoaderScriptServices` | `LocalDOMWindow` bindings | `script_runner::LoaderScriptServices` inside `ParserServices` |
+| `document_resources` | `DocumentResourceFetcher` in `LoaderDocumentServices` | `LinkStyle`, `ImageLoader`, `FontFace` | `script_runner::ParserServices::resources` |
 | `document` | `DocumentEngine` for the bound and the created Document | `DocumentLoader::InstallNewDocument` creates a `Document` | the shared `Rc<RefCell<DOM>>` owner (`NavigationDocument::document`, `LoaderMutation::BindDocument`, `CreateChildFrameDocument`) |
 
 ## Status
@@ -152,17 +173,17 @@ Everything it used to name from other engines moved behind `ScriptHost`:
 | Callback adapter replaced by effects plus one injected `ScriptHost` | done |
 | `ResourceEngine` renamed to Chromium's `ResourceFetcher`; the document-side half is `DocumentResourceFetcher` | done |
 | Loader creates the `DocumentEngine` itself at commit (main frame; `navigation_document.rs`) | done |
-| `script_loading` package split out of `loader` | done |
-| `loader` facade no longer depends on `interaction`, `style`, `html` or `cssom` | done |
+| `script_runner` package split out of `loader` | done |
+| `loader` facade no longer depends on `interaction`, `style`, `html_parser` or `cssom` | done |
 | Subframe Documents are created by the Loader at commit (`CreateChildFrameDocument`) | done |
 | `document_loader` drops `layout`, `style`, `style_parser`, `javascript`, `cssom`, `page_mutation`; resource clients move to `document/document_resources`; `document_loader` joins the Loader tier | done |
 | `loader` leaves the assembly tier: script execution and the parser pipeline move behind `ScriptHost`, the Document crosses as its DOM owner; `loader` joins the Loader tier | done |
-| `script_loading` stays in the assembly tier as the `ScriptHost` implementation (it compiles and runs scripts and parses style sheets) | done |
+| `script_runner` stays in the assembly tier as the `ScriptHost` implementation (it compiles and runs scripts and parses style sheets) | done |
 
 ### How a turn runs today
 
-`LoaderEngine::Advance(&mut dyn ScriptHost<Pipeline = P>)` returns effects.
-Page and Frame hosts implement `script_loading::ScriptLoadingHost` (script
+`LoaderEngine::Advance(&mut dyn ScriptHost)` returns effects.
+Page and Frame hosts implement `script_runner::ScriptLoadingHost` (script
 client, dynamic-script hooks, load event) and pass it as
 `LoaderScriptHost(&mut host)`. The engine suspends at the two points where
 the host owns the work, and resumes on the next `Advance` after the host
@@ -212,7 +233,7 @@ document's first rendering opportunity.
 
 ### Dependencies kept on purpose
 
-`script_loading` depends on `style`, `cssom`, `javascript` and `webapi`, and
+`script_runner` depends on `style`, `cssom`, `javascript` and `webapi`, and
 that matches Chromium's data flow rather than reaching around a boundary:
 
 - `style::ParseCSSWithBase` turns a finished sheet response into its CSSOM
@@ -223,7 +244,7 @@ that matches Chromium's data flow rather than reaching around a boundary:
   `load` through the DOM bindings (`webapi::dom_bindings`), as
   `ScriptRunner`, `HTMLParserScriptRunner` and `Document` do in Chromium.
 
-That is why `script_loading` is the assembly-side `ScriptHost`
+That is why `script_runner` is the assembly-side `ScriptHost`
 implementation rather than a Loader package: moving it into the Loader would
 make the Loader name the script and style engines. `interaction` is only a
 dev-dependency (the focus listener test builds a Blink focus Event).

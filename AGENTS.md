@@ -40,7 +40,7 @@ instead of preserving obsolete wording.
 
 ```text
 URL / input
-  -> Loader      crates/loader/* (loader, document_loader, resource, url_loader, ...), html
+  -> Loader      loader (facade) over loader_network, loader_fetch, html_parser, image_decoders
   -> DOM         dom_node, dom, cssom
   -> Style       style_*
   -> Layout      layout (facade) over layout_base, layout_*
@@ -61,17 +61,17 @@ renames its crate. An engine folder holds only that engine's packages
 
 | Folder | Packages |
 |---|---|
-| `base/` | `foundation` (with `base`, `gfx`), `browser_tracing`, `executor`, `skia`, `icu_bidi` |
-| `loader/` | Loader packages, `html`, `document_resources`, `navigation_history`, `image_decoder`, `image_resource` |
+| `base/` | `foundation` (with `base`, `gfx`), `browser_tracing`, `executor`, `skia`, `icu_bidi`, `image_resource`, `navigation_history` |
+| `loader/` | `loader`, `html_parser`, `loader_fetch`, `loader_network`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `viz_common`, `renderer`, `renderer_skia` |
 | `interaction/` | Interaction packages |
 | `animation/` | core/animation |
 | `text/` | `font_engine`, `text_break`, `web_font` |
-| `script/` | `javascript`, `quickjs`, `quickjs_tools`, `webapi/*` |
+| `script/` | `javascript`, `script_runner`, `quickjs`, `quickjs_tools`, `webapi/*` |
 | `graphics/` | `raster`, `canvas/*`, `gpu/*` |
-| `browser/` | the assembly: `browser`, `url_formatter`, `document`, `document_image`, `event_loop`, `devtools` |
+| `browser/` | the assembly: `browser`, `url_formatter`, `document`, `document_resources`, `document_image`, `event_loop`, `devtools` |
 
 `browser::Page` is the assembly root. It owns the document-side engines,
 routes their mutations and effects in this order, and passes each engine's
@@ -94,7 +94,7 @@ document thread and pushes its artifact inside `ProxyMain::BeginMainFrame`; no
 
 | # | Boundary | Interface | How data crosses |
 |---|---|---|---|
-| 1 | Loader → DOM | `url_loader` request/response bytes feed `loader`'s `HTMLDocumentParser`; edits are `dom::DOMMutation`; navigation lifecycle is `loader::LoaderMutation` → `LoaderEffect`, with `loader::ScriptHost` as the only injected service (parser-blocking script runs mid-parse). | The parser builds into the Page's shared `Rc<RefCell<DOM>>` owner. |
+| 1 | Loader → DOM | `loader_network` request/response bytes feed `loader`'s `HTMLDocumentParser` (`html_parser`); edits are `dom::DOMMutation`; navigation lifecycle is `loader::LoaderMutation` → `LoaderEffect`, with `loader::ScriptHost` as the only injected service (parser-blocking script runs mid-parse). | The parser builds into the Page's shared `Rc<RefCell<DOM>>` owner. |
 | 2 | DOM → Style | Doors on `style::StyleEngine`: `Apply(&mut DOM, StyleMutation) -> LifecycleInvalidation` for every outside input (media values, font metrics, theme, interaction and page-focus state, ...; Blink `StyleEngine::MediaQueryAffectingValueChanged` and friends) and `Update(&mut DOM) -> Result<StyleUpdateResult, DocumentStyleError>` for the lifecycle (Blink `Document::UpdateStyleAndLayoutTree`); `UpdateForElement` resolves one script-queried element (`Element::EnsureComputedStyle`); `Query()` is the borrowed read view. | Style reads the live DOM, its sheets and the media values `Apply` stored, and stores each `ComputedStyle` owner on its element. |
 | 3 | Style → Layout | Doors on `layout::LayoutEngine`: `Apply(LayoutMutation<'_>) -> LifecycleInvalidation` for every outside input (each variant cites its Blink call), `Update(Until) -> LayoutUpdateResult` for the layout lifecycle (Blink `LocalFrameView::UpdateLayout`; `Until` names the provisional, layout-clean, pre-paint, paint-input and retained-scroll targets), `GetLayoutResult()`, which lends the resident root fragment as a borrowed `LayoutPaintOutput<'_>` (boundary 4), and `Query()`, the borrowed `layout::queries::LayoutQuery` read view; `LayoutEngine::new` takes the registry `CreateLayoutRegistry` builds; the `LayoutMutation::TreeUpdate(&mut dyn FnMut(&mut LayoutTreeUpdate))` variant lends Layout's tree builder for one synchronous attach transaction. Side commands (form controls, selection, scroll, pointer, event registry) are `LayoutMutation` family variants; engine queries are borrowed `layout::queries` views; the facade topics are `layout::{registry, mutation, lifecycle, result, queries, values, object}`. | DOM's `LayoutTreeBuilder` attaches layout objects in place, sharing the same `ComputedStyle` owner. |
 | 4 | Layout → Paint | Two doors on `PaintEngine`: `Apply(PaintMutation) -> LifecycleInvalidation` for every outside input (resources, viewport, cc layers, deferred property updates, scroll offsets) and `Update(PaintUpdateInput { layout, dom, frames, editing, lifecycle, document }, Until) -> PaintUpdateResult` for the lifecycle (Blink `LocalFrameView::UpdateLifecyclePhases(target)`); Paint chooses how PrePaint starts from its own state. `Update` leases `dom` (and each child frame's `dom`) as Layout's `DocumentLease` for the call, so LayoutObjects read their nodes (Blink `LayoutObject::GetNode`); synchronous readers over `Query()` / `GetLayoutResult()` hold a `layout::lifecycle::DocumentLease` / `HeldDocumentLease` over the Document they borrow. `layout` is the borrowed root fragment `LayoutEngine::GetLayoutResult()` lends (`LayoutPaintOutput<'_>`, Blink `LayoutView::GetPhysicalFragment(0)`), walked with `PaintFragmentCursor`; nothing is taken out of Layout and returned. Paint writes FragmentData through that shared borrow (sequence-confined sidecar cells) and validates the painted clients in its own commit. | Paint walks the resident fragments and their attached Paint sidecars in place. |
@@ -141,16 +141,41 @@ a trace category named after it, so profiles identify the stage before
 lower-level investigation. A facade may aggregate those values but must not
 collapse them into one opaque timer.
 
-**Loader**: `document_loader` (navigation, commit) → `fetch_policy`
-(CSP/CORS/mixed content) → `url_loader` / `http_transport` (bytes) →
-`resource` (identity, cache) → `decode` / `image_decoder` / `document_image`
-(subresource decode) → `loader` (`LoaderEngine`: parser feeding; scripts run through
-the injected `ScriptHost`, implemented on the assembly side by `script_loading`)
-→ `html` parser → DOM.
-These packages own fetching, resource identity, decode dispatch, cancellation
-and parser feeding, and live under `crates/loader/` (see its README for the
-ownership and data-flow diagram). They never mutate Layout, Paint, tiles, Renderer or native
-windows.
+**Loader** (`crates/loader/`, five packages, one Chromium unit each). A page
+load reads as one line: network → fetch → DocumentLoader → parser → DOM, with
+`<script>` going to `script_runner` and `<link>`/`<img>` to the resource
+clients.
+
+```text
+loader_network   services/network + net: URLLoader, HTTP, fetch security
+                 policy (mixed content, Local Network Access), MIME
+loader_fetch     platform/loader/fetch: ResourceFetcher and its resources,
+                 decode jobs (bitmap, video, web font, SVG-image documents), XHR
+loader           core/loader: FrameLoader/DocumentLoader, navigation, commit;
+                 LoaderEngine, the one entry the Page calls for the load
+                 lifecycle, and the only feeder of the parser
+html_parser      core/html/parser + core/xml: the real parser, building into
+                 the live DOM
+image_decoders   platform/image-decoders: codecs only
+```
+
+`LoaderEngine` is concrete. Its one injected service is `ScriptHost` (a
+parser-blocking `<script>` runs mid-parse); the document's parser pipeline,
+parser services and script executor cross as small trait objects, which the
+script side (`script_runner`, core/script) downcasts to its own types. The
+`<link>`/`<img>`/preload resource clients are the assembly crate
+`document_resources`. Outside `crates/loader` code names `loader` (its
+`fetch` and `network` topics), `html_parser` for fragment and SVG-document
+parsing, and the `image_decoders` codec root, never `loader_fetch` or
+`loader_network`; `tools/crate_ladder` (`loader_three_doors`) enforces it.
+The value roots `image_resource` and `navigation_history` live in `base/`.
+`LoaderEngine` has three doors: `Apply(LoaderMutation) -> Vec<LoaderEffect>`
+for every outside input (each variant cites its Blink call),
+`Update(&mut dyn ScriptHost, LoaderUpdate)` for the lifecycle steps that
+may run script, and `Query()`, the borrowed `LoaderQuery` read view; besides
+construction it keeps only the rendering-opportunity scope pair, the
+script task turn and the static-document commit pair. Loader packages never
+mutate Layout, Paint, tiles, Renderer or native windows.
 
 **DOM** (`dom_node`, `dom`, `cssom`): `dom_node` is the node tree below
 Layout and Style (the Document arena, `dom::Node` / `dom::Element`, DOM
@@ -706,7 +731,7 @@ swap/present are host responsibilities.
   hyphenation, LayoutLocale and their Unicode tables) is a Platform root
   naming only Base roots; font_engine, Layout, DOM and editing name it
   directly. `tools/crate_ladder` (`font_engine_three_doors`) enforces it.
-- **`image_decoder`**: encoded bitmap bytes → bitmap frames shared by `Arc`. Owns no
+- **`image_decoders`**: encoded bitmap bytes → bitmap frames shared by `Arc`. Owns no
   DOM, Style, Layout, Paint, timeline, tile or Renderer.
 - **`document_image`**: input is `DocumentImageMutation` (container state,
   BeginFrame time); output is `DocumentImageEffect` with document-paint

@@ -20,7 +20,7 @@ fn table_objects_match_unchanged_cpp_tree_and_mutations() {
     crate::test_thread::run(objects_body);
 }
 fn objects_body() {
-    let mut owner = html::html_parser::ParseHTML(include_str!(
+    let mut owner = html_parser::html_parser::ParseHTML(include_str!(
         "../../../../artifacts/cpp-reference/table-source-tree.html"
     ));
     owner

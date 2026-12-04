@@ -8,8 +8,8 @@ foundation = { path = "../../base" }
 style = { path = "../../style/style" }
 cssom = { path = "../../dom/cssom" }
 dom = { path = "../../dom" }
-html = { path = "../../loader/html" }
-image_resource = { path = "../../loader/image_resource" }
+html_parser = { path = "../../loader/html_parser" }
+image_resource = { path = "../../base/image_resource" }
 layout = { path = "../../layout/layout" }
 layout_style = { path = "../../layout/layout_style" }
 paint = { path = "../../paint" }

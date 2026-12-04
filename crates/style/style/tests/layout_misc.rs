@@ -46,7 +46,7 @@ fn update(owner: &mut dom::DOM) {
 #[test]
 fn br_clear_presentation_hint_uses_the_normal_cascade_and_updates_in_place() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<br id=all clear=all><br id=left clear=left><br id=author clear=right style='clear:left'>",
     );
     let all = (0..owner.GetDocument().NodeCount())
@@ -83,7 +83,7 @@ fn br_clear_presentation_hint_uses_the_normal_cascade_and_updates_in_place() {
 #[test]
 fn layout_initial_inherit_and_typed_math_values() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=p style='aspect-ratio:auto calc(12 / 2) / 4;column-count:calc(2 + 2.5);column-width:calc(10px + 2px);column-height:30px;contain:paint layout size;contain-intrinsic-size:auto calc(8px + 2px) auto none;orphans:calc(2 + 2);widows:99999'><div id=c style='aspect-ratio:inherit;column-count:inherit;column-width:inherit;column-height:inherit;contain:inherit;contain-intrinsic-size:inherit;orphans:inherit;widows:inherit'></div><div id=i style='aspect-ratio:initial;column-count:initial;column-width:initial;column-height:initial;contain:initial;contain-intrinsic-size:initial;orphans:initial;widows:initial'></div></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=p style='aspect-ratio:auto calc(12 / 2) / 4;column-count:calc(2 + 2.5);column-width:calc(10px + 2px);column-height:30px;contain:paint layout size;contain-intrinsic-size:auto calc(8px + 2px) auto none;orphans:calc(2 + 2);widows:99999'><div id=c style='aspect-ratio:inherit;column-count:inherit;column-width:inherit;column-height:inherit;contain:inherit;contain-intrinsic-size:inherit;orphans:inherit;widows:inherit'></div><div id=i style='aspect-ratio:initial;column-count:initial;column-width:initial;column-height:initial;contain:initial;contain-intrinsic-size:initial;orphans:initial;widows:initial'></div></div>");
     update(&mut owner);
     let (p, c, i) = (
         computed_style(&owner, "p"),
@@ -136,7 +136,7 @@ fn layout_initial_inherit_and_typed_math_values() {
 #[test]
 fn columns_expands_height_and_wrap_and_auto_restores_computed_style_flags() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=a style='column-wrap:wrap;columns:3 20px / calc(25px * 2)'></div><div id=b style='column-count:4;column-width:10px;column-height:15px;column-wrap:nowrap;columns:auto auto'></div><div id=c style='columns:0 2'></div><div id=d style='columns:calc(3 + 1) 12px'></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=a style='column-wrap:wrap;columns:3 20px / calc(25px * 2)'></div><div id=b style='column-count:4;column-width:10px;column-height:15px;column-wrap:nowrap;columns:auto auto'></div><div id=c style='columns:0 2'></div><div id=d style='columns:calc(3 + 1) 12px'></div>");
     update(&mut owner);
     let (a, b, c, d) = (
         computed_style(&owner, "a"),
@@ -185,7 +185,7 @@ fn intrinsic_logical_fields_follow_all_writing_modes_and_cascade_order() {
         );
     }
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=v style='writing-mode:vertical-rl;contain-intrinsic-size:1px 2px;contain-intrinsic-inline-size:auto 30px;contain-intrinsic-block-size:40px'></div><div id=h style='contain-intrinsic-size:auto 7px'></div><div id=s style='contain:strict'></div><div id=n style='contain:content'></div><div id=z style='aspect-ratio:0 / 2'></div><div id=o style='column-count:99999;column-width:1e100px;contain-intrinsic-width:1e100px'></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=v style='writing-mode:vertical-rl;contain-intrinsic-size:1px 2px;contain-intrinsic-inline-size:auto 30px;contain-intrinsic-block-size:40px'></div><div id=h style='contain-intrinsic-size:auto 7px'></div><div id=s style='contain:strict'></div><div id=n style='contain:content'></div><div id=z style='aspect-ratio:0 / 2'></div><div id=o style='column-count:99999;column-width:1e100px;contain-intrinsic-width:1e100px'></div>");
     update(&mut owner);
     let (v, h, s, n, z) = (
         computed_style(&owner, "v"),
@@ -291,7 +291,7 @@ fn invalid_layout_grammar_and_unavailable_math_are_typed() {
 #[test]
 fn invalid_declarations_preserve_valid_computed_style_values() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner=html::html_parser::ParseHTML("<div id=x style='aspect-ratio:4/3;aspect-ratio:2 / -1;column-count:3;column-count:0;column-width:8px;column-width:-1px;contain:paint;contain:paint paint;contain-intrinsic-width:auto 10px;contain-intrinsic-width:auto;orphans:3;orphans:0'></div>");
+    let mut owner=html_parser::html_parser::ParseHTML("<div id=x style='aspect-ratio:4/3;aspect-ratio:2 / -1;column-count:3;column-count:0;column-width:8px;column-width:-1px;contain:paint;contain:paint paint;contain-intrinsic-width:auto 10px;contain-intrinsic-width:auto;orphans:3;orphans:0'></div>");
     let mut engine = StyleEngine::new(&mut owner);
     engine
         .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])

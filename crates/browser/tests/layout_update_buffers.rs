@@ -200,7 +200,7 @@ fn complete_tree_updates_survive_reorder_removal_and_failed_build() {
 #[test]
 fn retained_style_inputs_survive_dom_replacement_and_collection() {
     test_thread::run(|| {
-        let mut owner = html::html_parser::ParseHTML(
+        let mut owner = html_parser::html_parser::ParseHTML(
             "<html><head><style>html:active {color:red}</style></head>\
              <body><p>Retained layout must own its previous style.</p></body></html>",
         );
@@ -282,7 +282,7 @@ fn complete_dom_projection_matches_fresh_after_input_changes() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();
         use dom::persistent_document::{DOMAttribute, DOMNamespace};
-        let mut owner = html::html_parser::ParseHTML(
+        let mut owner = html_parser::html_parser::ParseHTML(
             "<html><head><style>p::before{content:'prefix';color:red} \
                  p::first-letter{font-size:20px}</style></head><body style='margin:0'>\
                  <section id=container><p id=text>Hello</p><input id=control value=abc>\

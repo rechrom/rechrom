@@ -25,4 +25,4 @@ style_sheets = { path = "../style_sheets" }
 url = "2"
 
 [dev-dependencies]
-html = { path = "../../loader/html" }
+html_parser = { path = "../../loader/html_parser" }

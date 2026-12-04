@@ -56,7 +56,7 @@ fn computed_style<'a>(owner: &'a dom::DOM, id: &str) -> &'a ComputedStyle {
 #[test]
 fn svg_presentation_production_cascade_reaches_computed_style_fields_and_css_wide() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<svg id=p><g id=c></g><g id=r></g><g id=b></g><g id=s></g><g id=bad></g></svg>",
     );
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#p{baseline-shift:super;stroke-linecap:square;stroke-linejoin:bevel;stroke-miterlimit:calc(2 + 3);marker:none;d:none} #c{baseline-shift:inherit;marker:inherit;d:inherit} #r{baseline-shift:initial;stroke-linecap:initial;stroke-linejoin:initial;stroke-miterlimit:initial;marker:initial;d:initial} #b{baseline-shift:baseline;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:0} #s{baseline-shift:calc(2px + 3%);stroke-linecap:unset;stroke-linejoin:unset;stroke-miterlimit:unset;marker:unset;d:unset} #bad{stroke-linecap:round;stroke-linecap:bevel;stroke-linejoin:miter;stroke-linejoin:square;stroke-miterlimit:7;stroke-miterlimit:-1;baseline-shift:-4;baseline-shift:none}"));
@@ -118,7 +118,7 @@ fn svg_presentation_production_cascade_reaches_computed_style_fields_and_css_wid
 #[test]
 fn text_stroke_shorthand_resets_omitted_slots_and_uses_computed_style_font_length() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=p><i id=c></i><i id=red></i><i id=w></i><i id=r></i><i id=bad></i></div>",
     );
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#p{font-size:16px;-webkit-text-stroke:blue medium} #c{-webkit-text-stroke:inherit} #red{-webkit-text-stroke:red} #w{-webkit-text-stroke:calc(1px + 1px)} #r{-webkit-text-stroke:initial} #bad{-webkit-text-stroke:4px red;-webkit-text-stroke:1px 2px;-webkit-text-stroke:blue blue}"));

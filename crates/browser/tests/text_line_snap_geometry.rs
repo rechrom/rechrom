@@ -7,7 +7,7 @@ use support::test_thread;
 use browser::page::Page;
 use layout::values::FontFace;
 use std::{cell::RefCell, io, rc::Rc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
 struct Operation(Option<URLResponse>);
 
@@ -56,7 +56,7 @@ fn fixture(device_pixel_ratio: f64, padding_top: f64) -> Page {
     let mut page = Page::Create(
         Rc::new(RefCell::new(Loader { padding_top })),
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
         constraints,

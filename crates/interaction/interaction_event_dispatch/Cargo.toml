@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 base64 = "0.22"
-navigation_history = { path = "../../loader/navigation_history" }
+navigation_history = { path = "../../base/navigation_history" }
 fileapi = { path = "../../script/webapi/fileapi" }
 foundation = { path = "../../base" }
 # Node and Window EventTargets name nodes of the live DOM owner

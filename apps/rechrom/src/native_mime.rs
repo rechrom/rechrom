@@ -1,10 +1,10 @@
 //! One native MIME extension query shared by drag promises and lazy Files.
 //! The source helper owns PRIMARY -> actual OS -> SECONDARY precedence.
 pub(crate) fn from_file(filename: &str) -> Result<Option<String>, fileapi::NativeFileError> {
-    match net_filename::GetMimeTypeFromFile(filename, None) {
+    match loader::network::net_filename::GetMimeTypeFromFile(filename, None) {
         Ok(value) => Ok(value),
-        Err(net_filename::MimeQueryRequired) => {
-            let Some(extension) = net_filename::FileNameExtension(filename) else {
+        Err(loader::network::net_filename::MimeQueryRequired) => {
+            let Some(extension) = loader::network::net_filename::FileNameExtension(filename) else {
                 return Ok(None);
             };
             #[cfg(target_os = "macos")]
@@ -37,9 +37,9 @@ pub(crate) fn from_file(filename: &str) -> Result<Option<String>, fileapi::Nativ
             #[cfg(not(any(target_os = "macos", windows)))]
             return Err(fileapi::NativeFileError::Unavailable);
             #[cfg(any(target_os = "macos", windows))]
-            Ok(net_filename::GetMimeTypeFromFile(
+            Ok(loader::network::net_filename::GetMimeTypeFromFile(
                 filename,
-                Some(net_filename::PlatformExtensionMime {
+                Some(loader::network::net_filename::PlatformExtensionMime {
                     extension,
                     mime_type: native.as_deref(),
                 }),

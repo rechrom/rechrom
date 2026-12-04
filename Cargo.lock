@@ -261,10 +261,8 @@ dependencies = [
  "compositor_tree",
  "compositor_values",
  "cssom",
- "decode",
  "document",
  "document_image",
- "document_loader",
  "document_resources",
  "dom",
  "event_loop",
@@ -273,9 +271,9 @@ dependencies = [
  "font_engine",
  "foundation",
  "getrandom 0.4.3",
- "html",
+ "html_parser",
  "icu_bidi",
- "image_decoder",
+ "image_decoders",
  "image_resource",
  "interaction",
  "intersection_observer",
@@ -291,19 +289,16 @@ dependencies = [
  "renderer",
  "renderer_skia",
  "resize_observer",
- "resource",
- "script_loading",
+ "script_runner",
  "scroll_animation",
  "serde_json",
  "style",
  "url",
  "url_formatter",
- "url_loader",
  "viz",
  "viz_common",
  "web_font",
  "webapi",
- "xhr_transport",
 ]
 
 [[package]]
@@ -902,17 +897,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "decode"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "executor",
- "image_decoder",
- "image_resource",
- "web_font",
-]
-
-[[package]]
 name = "der"
 version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -990,7 +974,7 @@ dependencies = [
  "cssom",
  "dom",
  "foundation",
- "html",
+ "html_parser",
  "layout",
  "layout_style",
 ]
@@ -1002,7 +986,7 @@ dependencies = [
  "cssom",
  "dom",
  "foundation",
- "html",
+ "html_parser",
  "image_resource",
  "layout",
  "layout_style",
@@ -1011,46 +995,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "document_loader"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "decode",
- "dom",
- "fetch_policy",
- "fileapi",
- "font_engine",
- "foundation",
- "getrandom 0.4.3",
- "html",
- "navigation_history",
- "resource",
- "url",
- "url_loader",
-]
-
-[[package]]
 name = "document_resources"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "cssom",
- "decode",
- "document_loader",
  "dom",
- "fetch_policy",
  "font_engine",
  "foundation",
- "html",
- "image_decoder",
+ "html_parser",
+ "image_decoders",
  "image_resource",
  "javascript",
  "layout",
- "resource",
+ "loader",
  "style",
  "style_parser",
  "url",
- "url_loader",
 ]
 
 [[package]]
@@ -1063,7 +1024,7 @@ dependencies = [
  "dom_node",
  "font_engine",
  "foundation",
- "html",
+ "html_parser",
  "image_resource",
  "layout",
  "layout_style",
@@ -1292,14 +1253,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
 dependencies = [
  "simd-adler32",
-]
-
-[[package]]
-name = "fetch_policy"
-version = "0.0.1"
-dependencies = [
- "foundation",
- "url",
 ]
 
 [[package]]
@@ -1661,7 +1614,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "html"
+name = "html_parser"
 version = "0.0.1"
 dependencies = [
  "dom",
@@ -1701,32 +1654,6 @@ dependencies = [
  "http",
  "http-body",
  "pin-project-lite",
-]
-
-[[package]]
-name = "http_transport"
-version = "0.0.1"
-dependencies = [
- "base64 0.22.1",
- "brotli",
- "browser_tracing",
- "bytes",
- "fetch_policy",
- "flate2",
- "foundation",
- "h2",
- "http-body-util",
- "hyper",
- "hyper-rustls",
- "hyper-util",
- "percent-encoding",
- "rustls",
- "rustls-rustcrypto",
- "tokio",
- "tokio-rustls",
- "tower-service",
- "url",
- "webpki-roots",
 ]
 
 [[package]]
@@ -2199,9 +2126,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "image_decoder"
+name = "image_decoders"
 version = "0.0.1"
 dependencies = [
+ "browser_tracing",
  "cc",
  "crabby-avif",
  "image",
@@ -2243,7 +2171,7 @@ dependencies = [
  "fileapi",
  "font_engine",
  "foundation",
- "html",
+ "html_parser",
  "image_resource",
  "interaction_default",
  "interaction_editing",
@@ -2297,7 +2225,7 @@ dependencies = [
  "dom",
  "font_engine",
  "foundation",
- "html",
+ "html_parser",
  "interaction_event_dispatch",
  "interaction_focus",
  "interaction_hit_testing",
@@ -2752,7 +2680,7 @@ dependencies = [
  "cssom",
  "dom",
  "foundation",
- "html",
+ "html_parser",
  "layout_algo_block",
  "layout_algo_replaced",
  "layout_base",
@@ -2890,11 +2818,58 @@ name = "loader"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "document_loader",
  "dom",
+ "fileapi",
+ "font_engine",
+ "foundation",
+ "getrandom 0.4.3",
+ "html_parser",
+ "image_decoders",
+ "loader_fetch",
+ "loader_network",
  "navigation_history",
- "resource",
- "url_loader",
+ "url",
+]
+
+[[package]]
+name = "loader_fetch"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "executor",
+ "foundation",
+ "image_decoders",
+ "image_resource",
+ "loader_network",
+ "web_font",
+]
+
+[[package]]
+name = "loader_network"
+version = "0.0.1"
+dependencies = [
+ "base64 0.22.1",
+ "brotli",
+ "browser_tracing",
+ "bytes",
+ "fileapi",
+ "flate2",
+ "foundation",
+ "h2",
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "icu_bidi",
+ "navigation_history",
+ "percent-encoding",
+ "rustls",
+ "rustls-rustcrypto",
+ "tokio",
+ "tokio-rustls",
+ "tower-service",
+ "url",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -3021,15 +2996,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
-]
-
-[[package]]
-name = "net_filename"
-version = "0.0.1"
-dependencies = [
- "base64 0.22.1",
- "icu_bidi",
- "url",
 ]
 
 [[package]]
@@ -4093,14 +4059,14 @@ dependencies = [
  "fileapi",
  "foundation",
  "icu_bidi",
- "image_decoder",
+ "image_decoders",
  "image_resource",
  "interaction",
  "javascript",
  "layout",
  "libc",
+ "loader",
  "navigation_history",
- "net_filename",
  "paint",
  "png",
  "raw-window-handle",
@@ -4110,14 +4076,12 @@ dependencies = [
  "smithay-clipboard",
  "softbuffer",
  "url",
- "url_loader",
  "viz",
  "wayland-backend",
  "wayland-client",
  "winit",
  "x11-dl",
  "x11rb",
- "xhr_transport",
 ]
 
 [[package]]
@@ -4228,19 +4192,6 @@ dependencies = [
 [[package]]
 name = "resize_observer"
 version = "0.0.1"
-
-[[package]]
-name = "resource"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "decode",
- "fetch_policy",
- "foundation",
- "image_decoder",
- "image_resource",
- "url_loader",
-]
 
 [[package]]
 name = "rfc6979"
@@ -4430,25 +4381,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
-name = "script_loading"
+name = "script_runner"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "cssom",
- "document_loader",
  "document_resources",
  "dom",
  "foundation",
- "html",
+ "html_parser",
  "interaction",
  "javascript",
  "loader",
- "resource",
  "style",
  "url",
- "url_loader",
  "webapi",
- "xhr_transport",
 ]
 
 [[package]]
@@ -4758,7 +4705,7 @@ dependencies = [
  "dom_node",
  "font_engine",
  "foundation",
- "html",
+ "html_parser",
  "image_resource",
  "layout",
  "layout_style",
@@ -4835,7 +4782,7 @@ dependencies = [
  "dom_node",
  "font_engine",
  "foundation",
- "html",
+ "html_parser",
  "layout_style",
  "layout_style_paint",
  "paint_input_types",
@@ -5172,15 +5119,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "url_loader"
-version = "0.0.1"
-dependencies = [
- "fileapi",
- "http_transport",
- "navigation_history",
-]
-
-[[package]]
 name = "utf16_iter"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5467,12 +5405,12 @@ dependencies = [
  "fileapi",
  "foundation",
  "getrandom 0.4.3",
- "html",
- "http_transport",
+ "html_parser",
  "interaction",
  "javascript",
  "layout",
  "layout_style",
+ "loader",
  "navigation_history",
  "paint_skia",
  "skia",
@@ -5488,7 +5426,6 @@ dependencies = [
  "webapi_webgl",
  "webapi_webgpu",
  "webapi_window",
- "xhr_transport",
 ]
 
 [[package]]
@@ -5577,11 +5514,11 @@ dependencies = [
  "getrandom 0.4.3",
  "interaction",
  "javascript",
+ "loader",
  "navigation_history",
  "url",
  "webapi_bindings",
  "webidl_codegen",
- "xhr_transport",
 ]
 
 [[package]]
@@ -5912,14 +5849,6 @@ name = "xcursor"
 version = "0.3.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "163b33ed8786455e2fa5d72f554057ce3f3182425434f756cd39c99839d88e23"
-
-[[package]]
-name = "xhr_transport"
-version = "0.0.1"
-dependencies = [
- "http_transport",
- "resource",
-]
 
 [[package]]
 name = "xkbcommon-dl"

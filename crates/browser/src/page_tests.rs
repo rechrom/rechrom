@@ -1,10 +1,10 @@
 use crate::page::{Page, PageClient, PageFrame};
 use dom::Document;
-use image_decoder::skia_image_decoder::SkiaImageDecoder;
+use image_decoders::skia_image_decoder::SkiaImageDecoder;
 use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
 use layout::values::FontFace;
 use std::{cell::RefCell, io, path::PathBuf, rc::Rc};
-use url_loader::{RequestDestination, URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{RequestDestination, URLLoadOperation, URLLoader, URLRequest, URLResponse};
 struct Operation(usize, Option<URLResponse>);
 impl URLLoadOperation for Operation {
     fn Poll(&mut self) -> io::Result<Option<URLResponse>> {
@@ -106,11 +106,11 @@ impl URLLoader for Loader {
     }
 }
 struct XHR;
-impl xhr_transport::XMLHttpRequestTransport for XHR {
+impl loader::fetch::xhr_transport::XMLHttpRequestTransport for XHR {
     fn Start(
         &mut self,
-        _: &xhr_transport::XMLHttpRequestData,
-    ) -> io::Result<Box<dyn xhr_transport::XMLHttpRequestOperation>> {
+        _: &loader::fetch::xhr_transport::XMLHttpRequestData,
+    ) -> io::Result<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestOperation>> {
         Err(io::Error::other("unexpected fixture XHR"))
     }
 }
@@ -1310,9 +1310,9 @@ fn without_javascript(mode: &str) {
 
 struct FixtureImageDecoder;
 fn decode_image_fixture(
-    input: &image_decoder::image_decoder::ImageDecodeInput<'_>,
-) -> io::Result<image_decoder::image_decoder::DecodedImage> {
-    use image_decoder::image_decoder::DecodedImage;
+    input: &image_decoders::image_decoder::ImageDecodeInput<'_>,
+) -> io::Result<image_decoders::image_decoder::DecodedImage> {
+    use image_decoders::image_decoder::DecodedImage;
     match input.bytes {
         b"zero" => Ok(DecodedImage::default()),
         b"short" => Ok(DecodedImage {
@@ -1341,11 +1341,11 @@ fn decode_image_fixture(
         _ => Err(io::Error::other("unexpected image bytes")),
     }
 }
-impl image_decoder::image_decoder::ImageDecoder for FixtureImageDecoder {
+impl image_decoders::image_decoder::ImageDecoder for FixtureImageDecoder {
     fn Decode(
         &mut self,
-        input: &image_decoder::image_decoder::ImageDecodeInput<'_>,
-    ) -> io::Result<image_decoder::image_decoder::DecodedImage> {
+        input: &image_decoders::image_decoder::ImageDecodeInput<'_>,
+    ) -> io::Result<image_decoders::image_decoder::DecodedImage> {
         decode_image_fixture(input)
     }
 }
@@ -1372,7 +1372,7 @@ impl image_resource::DocumentImageDecoder for FixtureImageDecoder {
         mime_type: &str,
         container: &image_resource::ContainerKey,
     ) -> io::Result<image_resource::CreatedDocumentImage> {
-        let decoded = decode_image_fixture(&image_decoder::image_decoder::ImageDecodeInput {
+        let decoded = decode_image_fixture(&image_decoders::image_decoder::ImageDecodeInput {
             bytes: &bytes,
             mime_type,
         })?;
@@ -1835,10 +1835,10 @@ fn css_animation_definition_samples_at_animation_origin_and_is_removed_with_name
 #[ignore = "manual isolated real QQ loading trace; no network timing assertions"]
 fn profile_qq_loading_stall() {
     crate::test_thread::run(|| {
-        let options = url_loader::DefaultURLLoaderOptions::default();
+        let options = loader::network::DefaultURLLoaderOptions::default();
         let registry = crate::CreateLayoutRegistry();
         let loader = Rc::new(RefCell::new(
-            url_loader::DefaultURLLoader::new(options.clone()).unwrap(),
+            loader::network::DefaultURLLoader::new(options.clone()).unwrap(),
         ));
         let mut page = Page::Create(
             loader,
@@ -1849,7 +1849,7 @@ fn profile_qq_loading_stall() {
                 runtime: Box::new(QuickJsJavaScriptRuntime::with_max_stack_size(
                     8 * 1024 * 1024,
                 )),
-                xhr: xhr_transport::CreateHTTPXMLHttpRequestTransport(&options).unwrap(),
+                xhr: loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&options).unwrap(),
                 user_agent: options.user_agent,
             }),
             None,

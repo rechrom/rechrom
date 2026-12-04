@@ -27,7 +27,7 @@ text_break = { path = "../../text/text_break" }
 layout = { path = "../../layout/layout" }
 layout_style = { path = "../../layout/layout_style" }
 # serialization.cc's CreateFragmentFromMarkup runs the HTML fragment parser.
-html = { path = "../../loader/html" }
+html_parser = { path = "../../loader/html_parser" }
 # HitTestResult's editing positions (hit_test_result.cc:203-280).
 interaction_hit_testing = { path = "../interaction_hit_testing" }
 # Element::IsFocusable, which SelectionHasFocus and FrameCaret read

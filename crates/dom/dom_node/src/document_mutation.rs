@@ -126,7 +126,7 @@ pub fn ApplyDOMMutation(
 /// mutation: a removal's synchronous focus step (blur, focusout) runs
 /// with that turn's listeners (`crate::node_removal_observer::MutationFocusTurn`).
 /// `parse_fragment` is the innerHTML fragment parser the caller lends
-/// (`html::markup_fragment::ParseInnerHTMLFragment` in production).
+/// (`html_parser::markup_fragment::ParseInnerHTMLFragment` in production).
 pub fn ApplyDOMMutationInTurn(
     owner: &Rc<RefCell<DOM>>,
     mutation: &DOMMutation,

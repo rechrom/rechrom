@@ -22,6 +22,7 @@ webgl_vertical_slice = ["browser/webgl_vertical_slice"]
 foundation = { path = "../../crates/base" }
 
 [dependencies]
+loader = { path = "../../crates/loader/loader" }
 icu_bidi = { path = "../../crates/base/icu_bidi" }
 fileapi = { path = "../../crates/script/webapi/fileapi" }
 bytemuck = "1.24"
@@ -32,19 +33,16 @@ devtools = { path = "../../crates/browser/devtools" }
 foundation = { path = "../../crates/base" }
 paint = { path = "../../crates/paint" }
 browser = { path = "../../crates/browser" }
-net_filename = { path = "../../crates/loader/net_filename" }
-navigation_history = { path = "../../crates/loader/navigation_history" }
+navigation_history = { path = "../../crates/base/navigation_history" }
 compositor = { path = "../../crates/compositor" }
 renderer_skia = { path = "../../crates/viz/renderer_skia" }
 renderer = { path = "../../crates/viz/renderer" }
 viz = { path = "../../crates/viz" }
 interaction = { path = "../../crates/interaction/interaction" }
 dom = { path = "../../crates/dom" }
-image_decoder = { path = "../../crates/loader/image_decoder" }
+image_decoders = { path = "../../crates/loader/image_decoders" }
 document_image = { path = "../../crates/browser/document_image" }
-image_resource = { path = "../../crates/loader/image_resource" }
-url_loader = { path = "../../crates/loader/url_loader" }
-xhr_transport = { path = "../../crates/loader/xhr_transport" }
+image_resource = { path = "../../crates/base/image_resource" }
 javascript = { path = "../../crates/script/javascript" }
 layout = { path = "../../crates/layout/layout" }
 url = "2.5"

@@ -38,7 +38,7 @@ fn run_matrix(smoke: bool) {
         "{}</body></html>",
         &input[..input.find("</section>").unwrap() + "</section>".len()]
     );
-    let mut owner = html::html_parser::ParseHTML(if smoke { &smoke_input } else { input });
+    let mut owner = html_parser::html_parser::ParseHTML(if smoke { &smoke_input } else { input });
     owner
         .GetDocumentMut()
         .AppendStyleSheet(style::ParseCSS(&CppReference("grid-native-layout.css")));

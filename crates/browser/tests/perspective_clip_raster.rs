@@ -2,7 +2,7 @@
 
 use browser::page::Page;
 use std::{cell::RefCell, io, rc::Rc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 struct Response(Option<URLResponse>);
 impl URLLoadOperation for Response {
     fn Poll(&mut self) -> io::Result<Option<URLResponse>> {
@@ -44,7 +44,7 @@ fn render(perspective: &str, nested: bool) -> Vec<u32> {
     let mut page = Page::Create(
         Rc::new(RefCell::new(Loader(html.into_bytes()))),
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(decoder)),
         constraints,

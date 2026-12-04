@@ -64,7 +64,7 @@ memory cache and font catalog that Layout reads).
 
 `PageMutation` / `ResourceMutation` names outside `crates/page_mutation`:
 
-- Production (crates/browser, crates/loader/document_resources, apps):
+- Production (crates/browser, crates/browser/document_resources, apps):
   `DOMMutation` 8, `ScrollMutation` 6, `InteractionStateMutation` 2,
   `CSSOMMutation` 2, `ViewportMutation` 2, `AnimationTick` 2,
   `ResourceMutation::*` 33 (ImageResourceReady 3, PlatformImageResourceReady
@@ -96,7 +96,7 @@ selection, focus and layout-task rows.
 
 | Site | Writes today | Blink owner / method | Target engine and typed method | Invalidation |
 |---|---|---|---|---|
-| page.rs:3889 `ApplyMutation` DOMMutation arm -> `ApplyDOMMutation` (2522) / `TryApplyDOMMutationInTurn` (2398) | `DocumentEngine::ApplyDOMMutationInTurn`, then Page drains attribute lifecycle, popup lifecycle, image-loader updates (`UpdateHTMLImageLoader`, `LoadDeferredHTMLImage`), connected-subtree `PrepareNode/PrepareSubtree`, then `ApplyDocumentLifecycleEffectsWithResources` (2531) | Element::SetAttribute / ContainerNode::AppendChild etc.; ImageLoader::UpdateFromElement from Element::ParseAttribute; HTMLLinkElement / HTMLScriptElement insertion steps | `dom`/`document` DOM methods return `LifecycleInvalidation`; image-loader and connected-resource steps become the element's own insertion/attribute steps in `document_resources` / `script_loading` | `style` (+`active_style_sheets`,`image_sources` unless inline style: STYLE_ONLY), `layout` when `DocumentLayoutMutation::InvalidateGeometry` |
+| page.rs:3889 `ApplyMutation` DOMMutation arm -> `ApplyDOMMutation` (2522) / `TryApplyDOMMutationInTurn` (2398) | `DocumentEngine::ApplyDOMMutationInTurn`, then Page drains attribute lifecycle, popup lifecycle, image-loader updates (`UpdateHTMLImageLoader`, `LoadDeferredHTMLImage`), connected-subtree `PrepareNode/PrepareSubtree`, then `ApplyDocumentLifecycleEffectsWithResources` (2531) | Element::SetAttribute / ContainerNode::AppendChild etc.; ImageLoader::UpdateFromElement from Element::ParseAttribute; HTMLLinkElement / HTMLScriptElement insertion steps | `dom`/`document` DOM methods return `LifecycleInvalidation`; image-loader and connected-resource steps become the element's own insertion/attribute steps in `document_resources` / `script_runner` | `style` (+`active_style_sheets`,`image_sources` unless inline style: STYLE_ONLY), `layout` when `DocumentLayoutMutation::InvalidateGeometry` |
 | scripting.rs:727 `PageScripts::ApplyMutation` | DOM arm runs popup mutation + `TryApplyDOMMutationInTurn` in a script turn; other arms forward to `PageState::ApplyMutation` | same | same DOM methods; the turn stays the caller's | same |
 | scripting/owners.rs:132 WebApiEffect::DocumentMutation | `PageMutation::DOMMutation` (active doc) or `DocumentEngine::ApplyDOMMutation` (detached doc) | bindings call core DOM directly | `webapi` areas call DOM methods directly (already the detached-document path) | from DOM method |
 | page.rs:2669 `ApplyInteractionOutput` DocumentMutation / StateMutation | `PageMutation::DOMMutation`, `PageMutation::InteractionStateMutation` | EventHandler default actions write DOM; Document::SetFocusedElement / SetHoverElement / SetActiveElement | interaction default actions call DOM methods; state via the setters below | from DOM / setters |

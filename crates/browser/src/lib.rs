@@ -302,8 +302,8 @@ pub fn CreateBrowserConstraintsWithFontBackendFactory(
 /// navigation. A hierarchical in-memory document URL preserves the source
 /// URL semantics required by same-document SVG/CSS fragment references.
 pub fn RenderHtml(source: &str, width: u32, height: u32) -> Vec<u8> {
-    let options = url_loader::DefaultURLLoaderOptions::default();
-    let mut loader = url_loader::DefaultURLLoader::new(options.clone())
+    let options = loader::network::DefaultURLLoaderOptions::default();
+    let mut loader = loader::network::DefaultURLLoader::new(options.clone())
         .expect("HTML render URL loader creation failed");
     let url = "memory://render-html/document.html";
     loader
@@ -480,14 +480,14 @@ mod tests {
     #[ignore = "requires access to the public webtemplate site"]
     fn live_webtemplate_redirect_relative_css_and_css_resource() {
         let loader = std::rc::Rc::new(RefCell::new(
-            url_loader::DefaultURLLoader::new(url_loader::DefaultURLLoaderOptions::default())
+            loader::network::DefaultURLLoader::new(loader::network::DefaultURLLoaderOptions::default())
                 .unwrap(),
         ));
-        let resources = resource::ResourceFetcher::new(loader, String::new());
-        let document_response = resource::RequireResponse(resource::AwaitResource(
-            &mut resources.Start(url_loader::URLRequest {
+        let resources = loader::fetch::ResourceFetcher::new(loader, String::new());
+        let document_response = loader::fetch::RequireResponse(loader::fetch::AwaitResource(
+            &mut resources.Start(loader::network::URLRequest {
                 url: "http://www.cjpj.de/webtemplate.htm".into(),
-                destination: url_loader::RequestDestination::kDocument,
+                destination: loader::network::RequestDestination::kDocument,
                 ..Default::default()
             }),
         ))
@@ -497,36 +497,36 @@ mod tests {
             document_response.final_url,
             "https://www.cjpj.de/webtemplate.htm"
         );
-        let source = document_loader::DecodeText(&document_response).unwrap();
+        let source = loader::document_loader::DecodeText(&document_response).unwrap();
         let css_href = "./css/simpleweb.css?080526";
         assert!(source.contains(&format!("href=\"{css_href}\"")));
-        let document = html::html_parser::ParseHTML(&source);
+        let document = html_parser::html_parser::ParseHTML(&source);
         assert!((0..document.GetDocument().NodeCount())
             .any(|index| document.GetDocument().Node(index).IsHTMLElement("main")));
-        let css_url = document_loader::ResolveUrl(&document_response.final_url, css_href).unwrap();
+        let css_url = loader::document_loader::ResolveUrl(&document_response.final_url, css_href).unwrap();
         assert_eq!(css_url, "https://www.cjpj.de/css/simpleweb.css?080526");
         resources.SetDocumentURL(document_response.final_url.clone());
-        let css_response = resource::RequireResponse(resource::AwaitResource(
-            &mut resources.Start(url_loader::URLRequest {
+        let css_response = loader::fetch::RequireResponse(loader::fetch::AwaitResource(
+            &mut resources.Start(loader::network::URLRequest {
                 url: css_url,
                 referrer: document_response.final_url.clone(),
-                destination: url_loader::RequestDestination::kStyleSheet,
+                destination: loader::network::RequestDestination::kStyleSheet,
                 ..Default::default()
             }),
         ))
         .unwrap();
         assert_eq!(css_response.status_code, 200);
         assert_eq!(css_response.mime_type, "text/css");
-        let css = document_loader::DecodeText(&css_response).unwrap();
+        let css = loader::document_loader::DecodeText(&css_response).unwrap();
         assert!(css.contains("url(../images/extlink2.png)"));
         let image_url =
-            document_loader::ResolveUrl(&css_response.final_url, "../images/extlink2.png").unwrap();
+            loader::document_loader::ResolveUrl(&css_response.final_url, "../images/extlink2.png").unwrap();
         assert_eq!(image_url, "https://www.cjpj.de/images/extlink2.png");
-        let image_response = resource::RequireResponse(resource::AwaitResource(
-            &mut resources.Start(url_loader::URLRequest {
+        let image_response = loader::fetch::RequireResponse(loader::fetch::AwaitResource(
+            &mut resources.Start(loader::network::URLRequest {
                 url: image_url,
                 referrer: css_response.final_url.clone(),
-                destination: url_loader::RequestDestination::kImage,
+                destination: loader::network::RequestDestination::kImage,
                 ..Default::default()
             }),
         ))

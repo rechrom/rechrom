@@ -1,0 +1,25 @@
+[package]
+name = "script_runner"
+version = "0.0.1"
+edition = "2021"
+
+# Assembly tier (tools/crate_ladder): the `loader::ScriptHost`
+# implementation. It compiles and runs scripts and parses style sheets for
+# the Loader's parser pipeline, so it names `javascript`, `webapi`, `style`
+# and the document-side resource clients.
+[dependencies]
+foundation = { path = "../../base" }
+browser_tracing = { path = "../../base/tracing" }
+cssom = { path = "../../dom/cssom" }
+document_resources = { path = "../../browser/document_resources" }
+dom = { path = "../../dom" }
+html_parser = { path = "../../loader/html_parser" }
+javascript = { path = "../javascript" }
+loader = { path = "../../loader/loader" }
+style = { path = "../../style/style" }
+url = "2"
+webapi = { path = "../webapi/webapi" }
+
+[dev-dependencies]
+# The focus listener test builds a Blink focus Event directly.
+interaction = { path = "../../interaction/interaction" }

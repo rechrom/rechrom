@@ -2,10 +2,10 @@ mod support;
 use support::test_thread;
 use browser::page::Page;
 use dom::persistent_document::DOMNodeType;
-use image_decoder::skia_image_decoder::SkiaImageDecoder;
+use image_decoders::skia_image_decoder::SkiaImageDecoder;
 use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
 use std::{cell::RefCell, io, rc::Rc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 struct Operation(Option<URLResponse>);
 impl URLLoadOperation for Operation {
     fn Poll(&mut self) -> io::Result<Option<URLResponse>> {
@@ -32,11 +32,11 @@ impl URLLoader for FixtureLoader {
     }
 }
 struct XHR;
-impl xhr_transport::XMLHttpRequestTransport for XHR {
+impl loader::fetch::xhr_transport::XMLHttpRequestTransport for XHR {
     fn Start(
         &mut self,
-        _: &xhr_transport::XMLHttpRequestData,
-    ) -> io::Result<Box<dyn xhr_transport::XMLHttpRequestOperation>> {
+        _: &loader::fetch::xhr_transport::XMLHttpRequestData,
+    ) -> io::Result<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestOperation>> {
         Err(io::Error::other("unexpected fixture XHR"))
     }
 }

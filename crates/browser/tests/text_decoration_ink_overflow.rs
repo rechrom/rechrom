@@ -8,7 +8,7 @@ use support::test_thread;
 use browser::page::Page;
 use layout::{values::{FontFace, NodeKind}, result::PaintFragmentCursor};
 use std::{cell::RefCell, io, rc::Rc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
 struct Operation(Option<URLResponse>);
 
@@ -66,7 +66,7 @@ fn thick_offset_underline_expands_source_text_ink_overflow() {
         let mut page = Page::Create(
             Rc::new(RefCell::new(FixtureLoader(html.to_vec()))),
             Rc::new(RefCell::new(
-                image_decoder::skia_image_decoder::SkiaImageDecoder,
+                image_decoders::skia_image_decoder::SkiaImageDecoder,
             )),
             Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
             constraints,

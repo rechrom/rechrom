@@ -4,7 +4,7 @@
 use crate::core::editing::serializers::selection_markup::{FragmentError, RetainedFragment};
 use crate::core::editing::editing_owners::InteractionDocument;
 use dom::{persistent_document::DOMNamespace, Document, DOM};
-use html::{markup_fragment, parser::parser_content_policy::ParserContentPolicy};
+use html_parser::{markup_fragment, parser::parser_content_policy::ParserContentPolicy};
 use crate::core::editing::serializers::{
     markup_accumulator,
     markup_formatter::ResolveUrls,
@@ -37,7 +37,7 @@ pub trait MarkupSanitizationLifecycle {
 /// disabled execution setting, as the source nonordinary frame does.
 fn CreateStagingDocumentForMarkupSanitization() -> DOM {
     let mut document =
-        html::html_parser::ParseHTML("<!doctype html><html><head></head><body></body></html>");
+        html_parser::html_parser::ParseHTML("<!doctype html><html><head></head><body></body></html>");
     let native = document.GetDocumentMut();
     native.SetDocumentURL("about:blank".into());
     native.SetIsForMarkupSanitization();

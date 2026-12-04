@@ -425,7 +425,7 @@ pub(crate) fn create_document(
     client: Rc<RefCell<dyn PageClient>>,
     threads: browser::page::PageThreads,
 ) -> io::Result<Page> {
-    let mut options = url_loader::DefaultURLLoaderOptions::default();
+    let mut options = loader::network::DefaultURLLoaderOptions::default();
     // Keep the process-wide admission window bounded. Letting every discovered
     // subresource enter one HTTP/2 connection at once can exhaust the peer's
     // active stream window: late critical resources receive headers but never
@@ -433,11 +433,11 @@ pub(crate) fn create_document(
     // fonts and render-blocking CSS still bypass ordinary scripts and media.
     options.max_parallel_requests = 32;
     options.trace_requests = std::env::var_os("BROWSER_APP_TRACE_NETWORK").is_some();
-    let loader = Rc::new(RefCell::new(url_loader::DefaultURLLoader::new(
+    let loader = Rc::new(RefCell::new(loader::network::DefaultURLLoader::new(
         options.clone(),
     )?));
     let images = Rc::new(RefCell::new(
-        image_decoder::skia_image_decoder::SkiaImageDecoder,
+        image_decoders::skia_image_decoder::SkiaImageDecoder,
     ));
     let registry = browser::CreateLayoutRegistry();
     let mut constraints = browser::CreateBrowserConstraintsWithFontBackendFactory(
@@ -484,7 +484,7 @@ pub(crate) fn create_document(
             // This embedding owns a 16 MiB thread. The unoptimized translated
             // VM uses about 87 KiB per call; retain 8 MiB for host/layout frames.
             runtime: Box::new(javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::with_max_stack_size(8 * 1024 * 1024)),
-            xhr: xhr_transport::CreateHTTPXMLHttpRequestTransport(&options)?,
+            xhr: loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&options)?,
             user_agent: options.user_agent,
         })
     } else {

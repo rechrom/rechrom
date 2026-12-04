@@ -6,7 +6,7 @@ use std::rc::Rc;
 use webapi::dom_bindings::DOMJavaScriptBindings;
 #[test]
 fn mapped_selector_api_uses_real_dom_and_errors() {
-    let document=Rc::new(RefCell::new(html::html_parser::ParseHTML("<main id=root><p id=a class='one two'></p><!--gap--><p id=b class=two></p><section><span class=leaf></span></section></main>")));
+    let document=Rc::new(RefCell::new(html_parser::html_parser::ParseHTML("<main id=root><p id=a class='one two'></p><!--gap--><p id=b class=two></p><section><span class=leaf></span></section></main>")));
     let changed = document.clone();
     let bindings = Rc::new(RefCell::new(DOMJavaScriptBindings::new(
         document,

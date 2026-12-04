@@ -2,12 +2,12 @@ mod support;
 use support::test_thread;
 
 use browser::page::Page;
-use image_decoder::image_decoder::{DecodedImage, ImageDecodeInput, ImageDecoder};
+use image_decoders::image_decoder::{DecodedImage, ImageDecodeInput, ImageDecoder};
 use image_resource::{
     PaintImageAnimationInfo, PaintImageAnimationMetadata, PaintImageAnimationType,
 };
 use std::{cell::RefCell, io, rc::Rc, sync::Arc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
 struct Response(Option<URLResponse>);
 impl URLLoadOperation for Response {
@@ -19,7 +19,7 @@ impl URLLoadOperation for Response {
 struct RepeatedAnimatedImageLoader;
 impl URLLoader for RepeatedAnimatedImageLoader {
     fn Load(&mut self, request: &URLRequest) -> io::Result<Box<dyn URLLoadOperation>> {
-        let document = request.destination == url_loader::RequestDestination::kDocument;
+        let document = request.destination == loader::network::RequestDestination::kDocument;
         Ok(Box::new(Response(Some(URLResponse {
             final_url: request.url.clone(),
             status_code: 200,

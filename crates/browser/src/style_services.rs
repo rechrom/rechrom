@@ -366,12 +366,12 @@ pub(crate) fn SelectResponsiveImageFromAttributes(
     let image_sizes = input.sizes.as_deref();
     let auto_size = input.allows_auto_sizes.then_some(input.auto_size).flatten();
     let source_size = |sizes: Option<&str>| {
-        html::parser::sizes_attribute_parser::ParseSizesAttribute(
+        html_parser::parser::sizes_attribute_parser::ParseSizesAttribute(
             sizes,
             values.Width().unwrap_or(media.viewport_width),
             auto_size,
             |component| {
-                use html::parser::sizes_attribute_parser::SizesComponent;
+                use html_parser::parser::sizes_attribute_parser::SizesComponent;
                 match style::responsive_image::EvaluateSizesComponent(component, &values) {
                     style::responsive_image::SizesEvaluation::Auto => SizesComponent::Auto,
                     style::responsive_image::SizesEvaluation::Length(length) => {
@@ -401,7 +401,7 @@ pub(crate) fn SelectResponsiveImageFromAttributes(
             sizes
         };
         if let Some(candidate) =
-            html::parser::html_srcset_parser::BestFitSourceForImageAttributesWithCache(
+            html_parser::parser::html_srcset_parser::BestFitSourceForImageAttributesWithCache(
                 values.DevicePixelRatio() as f64,
                 source_size(sizes),
                 None,
@@ -423,7 +423,7 @@ pub(crate) fn SelectResponsiveImageFromAttributes(
             }
         });
     };
-    let candidate = html::parser::html_srcset_parser::BestFitSourceForImageAttributesWithCache(
+    let candidate = html_parser::parser::html_srcset_parser::BestFitSourceForImageAttributesWithCache(
         values.DevicePixelRatio() as f64,
         source_size(image_sizes),
         fallback,
@@ -713,7 +713,7 @@ mod tests {
 
     #[test]
     fn responsive_picture_uses_css_media_sizes_and_effective_dpr() {
-        let owner = html::html_parser::ParseHTML(
+        let owner = html_parser::html_parser::ParseHTML(
             "<picture><source media='(min-width:600px)' sizes='50vw' \
              srcset='bad.png 1.x, wide-1.png 400w, wide-2.png 800w'>\
              <img src='fallback.png' sizes='100vw' \
@@ -745,7 +745,7 @@ mod tests {
 
     #[test]
     fn preload_picture_selection_matches_dom_and_loaded_candidate_policy() {
-        let owner = html::html_parser::ParseHTML(
+        let owner = html_parser::html_parser::ParseHTML(
             "<picture><source type='image/unsupported' srcset='unsupported.png 2x'>\
              <source media='(max-width:600px)' srcset='small.png 2x'>\
              <source type='image/png; codecs=example' sizes='50vw' \
@@ -815,7 +815,7 @@ mod tests {
 
     #[test]
     fn javascript_computed_style_reads_real_cascade_and_live_mutations() {
-        let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
             "<html><body><style>.old{font-size:20px;padding-left:3px}.new{font-size:30px;padding-left:7px}input:placeholder-shown{font-weight:600}input:not(:placeholder-shown){font-weight:800}</style><div id=box class=old></div><input id=search placeholder=search></body></html>",
         )));
         let sheet = style::ParseCSS(
@@ -891,7 +891,7 @@ mod measurement_tests {
     }
     fn live_measurement_body() {
         let results = CppReference("persistent-measurement-results.tsv");
-        let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(&CppReference(
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(&CppReference(
             "persistent-measurement.html",
         ))));
         document

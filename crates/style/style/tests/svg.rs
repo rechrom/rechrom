@@ -57,7 +57,7 @@ fn media() -> MediaValuesCachedData {
 #[test]
 fn svg_presentation_attributes_enter_author_hint_cascade() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<svg><g id=group transform='translate(-11.5 -6.5) scale(.35)'>\
          <path id=path fill='#15919d' stroke='#062142' stroke-width='3' d='M0 0L10 0L10 10Z'/>\
          </g></svg>",
@@ -142,7 +142,7 @@ fn svg_typed_grammar_handles_user_units_dash_separators_and_canonical_order() {
 #[test]
 fn production_svg_values_inheritance_and_initial_reach_computed_style_fields() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<svg id=parent><g id=child></g><g id=reset></g><g id=invalid></g></svg>",
     );
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS(

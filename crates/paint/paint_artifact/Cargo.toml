@@ -11,7 +11,7 @@ edition = "2021"
 # CanvasDocumentIdentity of the canvas child records an artifact retains.
 canvas_record = { path = "../../graphics/canvas/canvas_record" }
 foundation = { path = "../../base" }
-image_resource = { path = "../../loader/image_resource" }
+image_resource = { path = "../../base/image_resource" }
 paint_input_types = { path = "../../layout/paint_input_types" }
 scroll_snap = { path = "../../compositor/scroll_snap" }
 # ui/gfx values (geometry, the gfx::Transform facets as `source_transform`).

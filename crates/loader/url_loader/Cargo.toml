@@ -1,9 +1,0 @@
-[package]
-name = "url_loader"
-version = "0.0.1"
-edition = "2021"
-
-[dependencies]
-http_transport = { path = "../http_transport" }
-navigation_history = { path = "../navigation_history" }
-fileapi = { path = "../../script/webapi/fileapi" }

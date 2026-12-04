@@ -139,7 +139,7 @@ use support::test_thread;
 fn page_settles_system_font_requests_before_publishing_glyphs() {
     test_thread::run(|| {
         use std::{cell::RefCell, io, rc::Rc};
-        use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+        use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
         struct Operation(Option<URLResponse>);
         impl URLLoadOperation for Operation {
             fn Poll(&mut self) -> io::Result<Option<URLResponse>> {
@@ -211,7 +211,7 @@ fn page_settles_system_font_requests_before_publishing_glyphs() {
         let mut page = browser::page::Page::Create(
             Rc::new(RefCell::new(Loader)),
             Rc::new(RefCell::new(
-                image_decoder::skia_image_decoder::SkiaImageDecoder,
+                image_decoders::skia_image_decoder::SkiaImageDecoder,
             )),
             Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
             constraints,

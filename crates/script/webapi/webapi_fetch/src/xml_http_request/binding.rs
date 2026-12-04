@@ -31,7 +31,7 @@ use std::{
     rc::{Rc, Weak},
 };
 use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
-use xhr_transport::{XMLHttpRequestData, XMLHttpResponseData};
+use loader::fetch::xhr_transport::{XMLHttpRequestData, XMLHttpResponseData};
 
 // XMLHttpRequest::State (xml_http_request.h).
 const UNSENT: u16 = 0;

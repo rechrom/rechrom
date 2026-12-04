@@ -33,7 +33,7 @@ fn apply(id: P, b: &mut ComputedStyleBuilder, parent: Option<&ComputedStyle>, v:
 #[test]
 fn palettes_retain_computed_style_owner_name_and_css_wide_inheritance() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut d = html::html_parser::ParseHTML(
+    let mut d = html_parser::html_parser::ParseHTML(
         "<div id=p style='font-palette:dark'><div id=c style='font-palette:inherit'></div><div id=u style='font-palette:unset'></div><div id=i style='font-palette:initial'></div><div id=n style='font-palette:normal'></div></div><div id=l style='font-palette:light'></div><div id=custom style='font-palette:--Case'></div>",
     );
     let mut e = StyleEngine::new(&d);

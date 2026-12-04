@@ -52,7 +52,7 @@ pub(crate) struct LocalFrameDomain {
     pub(super) intersection_deadline: Cell<Option<std::time::Instant>>,
     pub(super) effective_connection_type:
         Cell<foundation::network_connection_type::WebEffectiveConnectionType>,
-    pub(super) loading_wake: RefCell<Option<url_loader::URLWakeCallback>>,
+    pub(super) loading_wake: RefCell<Option<loader::network::URLWakeCallback>>,
 }
 /// The Frame tree survives a root Document swap. Its current assembly root
 /// changes atomically when DocumentLoader publishes the replacement owner.
@@ -101,8 +101,8 @@ pub(super) struct LocalFrame {
 pub(super) struct LocalFrameRuntime {
     pub document: Rc<DocumentEngine>,
     pub(super) window_credentialless: bool,
-    pub loader: Option<RefCell<document_loader::DocumentLoader>>,
-    pub(super) navigation_state: std::cell::OnceCell<Rc<document_loader::DocumentLoaderNavigationState>>,
+    pub loader: Option<RefCell<loader::document_loader::DocumentLoader>>,
+    pub(super) navigation_state: std::cell::OnceCell<Rc<loader::document_loader::DocumentLoaderNavigationState>>,
     pub resources: Rc<DocumentResourceFetcher>,
     pub style: RefCell<style::StyleEngine>,
     pub layout: RefCell<layout::LayoutEngine>,
@@ -1178,7 +1178,7 @@ impl LocalFrame {
             constraints.clone(),
             document.borrow().GetDocument().BaseURL().AsStr().into(),
         );
-        let mut loader = document_loader::DocumentLoader::ForInitialLocalFrame(resource_engine);
+        let mut loader = loader::document_loader::DocumentLoader::ForInitialLocalFrame(resource_engine);
         loader.BindRequiredDocumentPolicy(policy.required_document.clone());
         loader
             .InitializeLocalFrameDocument(document.borrow_mut().GetDocumentMut())
@@ -1188,7 +1188,7 @@ impl LocalFrame {
     pub(super) fn InstallDocument(
         &self,
         document: Rc<DocumentEngine>,
-        loader: Option<document_loader::DocumentLoader>,
+        loader: Option<loader::document_loader::DocumentLoader>,
         resources: Rc<DocumentResourceFetcher>,
         constraints: Rc<RefCell<ConstraintSpace>>,
     ) -> Result<(), FrameOwnerLoadError> {
@@ -1199,7 +1199,7 @@ impl LocalFrame {
     pub(super) fn PrepareDocument(
         &self,
         document: Rc<DocumentEngine>,
-        loader: Option<document_loader::DocumentLoader>,
+        loader: Option<loader::document_loader::DocumentLoader>,
         resources: Rc<DocumentResourceFetcher>,
         constraints: Rc<RefCell<ConstraintSpace>>,
     ) -> Result<Rc<LocalFrameRuntime>, FrameOwnerLoadError> {

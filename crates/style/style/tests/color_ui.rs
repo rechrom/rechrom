@@ -40,7 +40,7 @@ fn schemes(style: &ComputedStyle) -> Vec<std::string::String> {
 #[test]
 fn ordinary_auto_current_and_literal_colors_reach_computed_style_and_css_wide() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=p style='accent-color:currentColor;caret-color:rgba(10,20,30,.5)'><div id=c style='accent-color:inherit;caret-color:unset'></div><div id=i style='accent-color:initial;caret-color:initial'></div><div id=v style='accent-color:#1234;caret-color:currentColor'></div><div id=a style='accent-color:auto;caret-color:auto'></div></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=p style='accent-color:currentColor;caret-color:rgba(10,20,30,.5)'><div id=c style='accent-color:inherit;caret-color:unset'></div><div id=i style='accent-color:initial;caret-color:initial'></div><div id=v style='accent-color:#1234;caret-color:currentColor'></div><div id=a style='accent-color:auto;caret-color:auto'></div></div>");
     let mut engine = StyleEngine::new(&owner);
     engine
         .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])
@@ -76,7 +76,7 @@ fn ordinary_auto_current_and_literal_colors_reach_computed_style_and_css_wide() 
 #[test]
 fn visited_computed_style_slots_are_separate_and_inherit_parent_unvisited_colors() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=p><div id=c></div><div id=i></div><div id=v></div><div id=l></div></div>",
     );
     // Internal properties are UA-only in Chromium. This exercises the real UA
@@ -132,7 +132,7 @@ fn visited_computed_style_slots_are_separate_and_inherit_parent_unvisited_colors
 #[test]
 fn color_scheme_computed_style_flags_follow_preference_only_page_settings_and_force_dark() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=p style='color-scheme:only light'><div id=c style='color-scheme:inherit'></div></div><div id=d style='color-scheme:dark'></div><div id=b style='color-scheme:light dark'></div><div id=n style='color-scheme:normal'></div><div id=i style='color-scheme:initial'></div><div id=u style='color-scheme:MyTheme LIGHT dark light only'></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=p style='color-scheme:only light'><div id=c style='color-scheme:inherit'></div></div><div id=d style='color-scheme:dark'></div><div id=b style='color-scheme:light dark'></div><div id=n style='color-scheme:normal'></div><div id=i style='color-scheme:initial'></div><div id=u style='color-scheme:MyTheme LIGHT dark light only'></div>");
     let mut media = MediaValuesCachedData::default();
     media.preferred_color_scheme = PreferredColorScheme::kDark;
     let mut engine = StyleEngine::new(&owner);
@@ -284,7 +284,7 @@ fn document_element_initial_color_follows_final_scheme_and_author_overrides() {
         ("color-scheme:dark;color:revert", foundation::Color::kWhite),
         ("color-scheme:light", foundation::Color::kBlack),
     ] {
-        let mut owner = html::html_parser::ParseHTML(&format!(
+        let mut owner = html_parser::html_parser::ParseHTML(&format!(
             "<html id=root style='{declaration}'><body id=body><span id=child></span><span id=local style='color-scheme:light'></span></body></html>"
         ));
         let mut engine = StyleEngine::new(&owner);

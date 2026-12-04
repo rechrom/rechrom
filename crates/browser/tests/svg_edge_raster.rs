@@ -6,7 +6,7 @@ use browser::page::Page;
 use layout::values::FontFace;
 use paint::artifact::PaintArtifact;
 use std::{cell::RefCell, io, rc::Rc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
 struct Response(Option<URLResponse>);
 impl URLLoadOperation for Response {
@@ -64,7 +64,7 @@ fn page_fixture_at_scale(markup: &str, image: Option<&str>, scale: f64) -> Page 
             image: image.map(|svg| svg.as_bytes().to_vec()),
         })),
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(decoder)),
         constraints,

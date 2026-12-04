@@ -1,0 +1,15 @@
+[package]
+name = "loader_fetch"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+image_decoders = { path = "../image_decoders" }
+executor = { path = "../../base/executor" }
+web_font = { path = "../../text/web_font" }
+foundation = { path = "../../base" }
+browser_tracing = { path = "../../base/tracing" }
+loader_network = { path = "../loader_network" }
+image_resource = { path = "../../base/image_resource" }
+
+[dev-dependencies]

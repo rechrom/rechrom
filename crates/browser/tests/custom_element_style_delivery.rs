@@ -9,7 +9,7 @@ use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
 use layout::result::{FragmentPaintData, LayoutResultHandle, PaintFragmentCursor};
 use std::{cell::RefCell, io, rc::Rc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
 struct Response(Option<URLResponse>);
 impl URLLoadOperation for Response {
@@ -30,11 +30,11 @@ impl URLLoader for Loader {
     }
 }
 struct XHR;
-impl xhr_transport::XMLHttpRequestTransport for XHR {
+impl loader::fetch::xhr_transport::XMLHttpRequestTransport for XHR {
     fn Start(
         &mut self,
-        _: &xhr_transport::XMLHttpRequestData,
-    ) -> io::Result<Box<dyn xhr_transport::XMLHttpRequestOperation>> {
+        _: &loader::fetch::xhr_transport::XMLHttpRequestData,
+    ) -> io::Result<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestOperation>> {
         Err(io::Error::other("unexpected custom element fixture XHR"))
     }
 }
@@ -68,7 +68,7 @@ fn fixture() -> Page {
     let mut page = Page::Create(
         Rc::new(RefCell::new(Loader)),
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
         constraints,

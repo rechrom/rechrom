@@ -10,7 +10,7 @@ use crate::svg_view_spec::{ParsePreserveAspectRatio, ParseViewSpec};
 use cssom::{CSSDeclaration, CSSKeyframesRule};
 use dom::DOMLayoutMutations as _;
 use dom::persistent_document::{DOMNamespace, DOMNode, PersistentDocument, SVGImageViewSpec, DOM};
-use html::xml_document_parser::ParseSVGDocumentBytes;
+use html_parser::xml_document_parser::ParseSVGDocumentBytes;
 use image_resource::{
     ContainerKey, CreatedDocumentImage, DocumentImage, DocumentImageEffect, DocumentImageFrame,
     DocumentImageMutation, ImageId, IntrinsicSize, MutationCause,

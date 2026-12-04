@@ -43,7 +43,7 @@ fn update(owner: &mut dom::DOM) {
 #[test]
 fn hsl_border_shorthand_preserves_geometry_for_following_width_shorthand() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<style>#target{border:1px solid hsl(212,44%,33%);border-width:1px 0}</style>\
          <div id=target></div>",
     );
@@ -62,7 +62,7 @@ fn hsl_border_shorthand_preserves_geometry_for_following_width_shorthand() {
 #[test]
 fn border_computed_style_values_initial_inherit_and_math_pairs() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=p style='border-color:red green blue currentcolor;border-radius:2px 4px / 6px 8px;border-spacing:3.999px 5.2px'><div id=c style='border-color:inherit;border-radius:inherit;border-spacing:inherit'></div><div id=i style='border-color:initial;border-radius:initial;border-spacing:initial'></div><div id=m style='border-top-left-radius:calc(10% + 2px) max(3px, 4px);border-spacing:calc(1px + 3px)'></div></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=p style='border-color:red green blue currentcolor;border-radius:2px 4px / 6px 8px;border-spacing:3.999px 5.2px'><div id=c style='border-color:inherit;border-radius:inherit;border-spacing:inherit'></div><div id=i style='border-color:initial;border-radius:initial;border-spacing:initial'></div><div id=m style='border-top-left-radius:calc(10% + 2px) max(3px, 4px);border-spacing:calc(1px + 3px)'></div></div>");
     update(&mut owner);
     let (p, c, i, m) = (
         computed_style(&owner, "p"),
@@ -108,7 +108,7 @@ fn border_computed_style_values_initial_inherit_and_math_pairs() {
 #[test]
 fn logical_border_shorthands_and_corners_reach_computed_style_physical_fields() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=x style='writing-mode:vertical-rl;direction:rtl;border-block-color:red blue;border-inline-color:green currentcolor;border-block-style:solid dashed;border-inline-style:dotted double;border-block-width:2px 4px;border-inline-width:6px 8px;border-start-start-radius:10px 20%;border-end-end-radius:30px 40%'></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=x style='writing-mode:vertical-rl;direction:rtl;border-block-color:red blue;border-inline-color:green currentcolor;border-block-style:solid dashed;border-inline-style:dotted double;border-block-width:2px 4px;border-inline-width:6px 8px;border-start-start-radius:10px 20%;border-end-end-radius:30px 40%'></div>");
     update(&mut owner);
     let x = computed_style(&owner, "x");
     assert_eq!(x.BorderRightColor().GetColor(), Color::FromRGB(255, 0, 0));
@@ -179,7 +179,7 @@ fn logical_border_shorthands_and_corners_reach_computed_style_physical_fields() 
 #[test]
 fn invalid_border_declarations_preserve_previous_values_and_quirks_are_contextual() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=x style='border-top-color:red;border-top-color:#nope;border-radius:5px;border-radius:-2px;border-spacing:7px;border-spacing:10%;border-block-style:solid;border-block-style:solid bogus'></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=x style='border-top-color:red;border-top-color:#nope;border-radius:5px;border-radius:-2px;border-spacing:7px;border-spacing:10%;border-block-style:solid;border-block-style:solid bogus'></div>");
     update(&mut owner);
     let x = computed_style(&owner, "x");
     assert_eq!(x.BorderTopColor().GetColor(), Color::FromRGB(255, 0, 0));
@@ -226,7 +226,7 @@ fn invalid_border_declarations_preserve_previous_values_and_quirks_are_contextua
 #[test]
 fn logical_border_wide_keywords_and_writing_direction_inherit_computed_style_state() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=p style='direction:rtl;writing-mode:vertical-rl;border-block-width:2px 4px;border-inline-width:6px 8px;border-block-style:solid dashed;border-inline-style:dotted double;border-block-color:red blue'><div id=c style='direction:inherit;writing-mode:inherit;border-block-width:inherit;border-inline-width:inherit;border-block-style:inherit;border-inline-style:inherit;border-block-color:inherit'></div><div id=i style='direction:initial;writing-mode:initial;border-block-width:initial;border-inline-width:initial;border-block-style:initial;border-inline-style:initial;border-block-color:initial'></div><div id=o style='border-spacing:32768px 32766.999px'></div></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=p style='direction:rtl;writing-mode:vertical-rl;border-block-width:2px 4px;border-inline-width:6px 8px;border-block-style:solid dashed;border-inline-style:dotted double;border-block-color:red blue'><div id=c style='direction:inherit;writing-mode:inherit;border-block-width:inherit;border-inline-width:inherit;border-block-style:inherit;border-inline-style:inherit;border-block-color:inherit'></div><div id=i style='direction:initial;writing-mode:initial;border-block-width:initial;border-inline-width:initial;border-block-style:initial;border-inline-style:initial;border-block-color:initial'></div><div id=o style='border-spacing:32768px 32766.999px'></div></div>");
     update(&mut owner);
     let (p, c, i, o) = (
         computed_style(&owner, "p"),

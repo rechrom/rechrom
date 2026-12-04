@@ -6,7 +6,7 @@ use browser::page::Page;
 use layout::values::FontFace;
 use layout::result::PaintFragmentCursor;
 use std::{cell::RefCell, io, rc::Rc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
 struct Operation(Option<URLResponse>);
 impl URLLoadOperation for Operation {
@@ -27,11 +27,11 @@ impl URLLoader for FixtureLoader {
     }
 }
 struct XHR;
-impl xhr_transport::XMLHttpRequestTransport for XHR {
+impl loader::fetch::xhr_transport::XMLHttpRequestTransport for XHR {
     fn Start(
         &mut self,
-        _: &xhr_transport::XMLHttpRequestData,
-    ) -> io::Result<Box<dyn xhr_transport::XMLHttpRequestOperation>> {
+        _: &loader::fetch::xhr_transport::XMLHttpRequestData,
+    ) -> io::Result<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestOperation>> {
         Err(io::Error::other("unexpected fixture XHR"))
     }
 }
@@ -68,7 +68,7 @@ fn fixture_with_theme(
     let mut page = Page::Create(
         Rc::new(RefCell::new(FixtureLoader(html.into_bytes()))),
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
         space,

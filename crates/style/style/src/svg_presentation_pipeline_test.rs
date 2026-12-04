@@ -30,7 +30,7 @@ fn computed_style<'a>(owner: &'a dom::DOM, id: &str) -> &'a ComputedStyle {
 #[test]
 fn svg_hints_survive_production_inheritance_cascade_and_mutation() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         r##"<!doctype html><svg fill="none" color="#123456">
         <g id="group" stroke="currentColor" stroke-width="2">
             <path id="inherited" d="M0 0L10 10"/>
@@ -147,7 +147,7 @@ fn svg_hints_survive_production_inheritance_cascade_and_mutation() {
 #[test]
 fn svg_geometry_hints_reach_computed_style_cascade_without_overriding_css_auto_or_zero() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<svg id=root width=100 height=80>\
          <rect id=rect x=3 y=4 width=20 height=30 rx=5 ry=6 />\
          <rect id=auto width=20 height=30 rx=5 style='width:auto;height:0;rx:auto'/>\

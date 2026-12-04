@@ -123,7 +123,7 @@ pub(super) struct NavigationWindowEnvironment {
     task_runner: webapi::realm_global::WindowTaskQueue,
     interaction: RefCell<Weak<crate::interaction_services::PageInteraction>>,
     performance: RefCell<Weak<WindowPerformance>>,
-    loader: RefCell<Option<Rc<document_loader::DocumentLoaderNavigationState>>>,
+    loader: RefCell<Option<Rc<loader::document_loader::DocumentLoaderNavigationState>>>,
     navigation: OnceCell<Weak<NavigationApi>>,
     history_length: Cell<usize>,
     history_index: Cell<usize>,
@@ -351,7 +351,7 @@ impl NavigationWindowEnvironment {
     }
     pub(super) fn InitializeCommitted(
         &self,
-        loader: Rc<document_loader::DocumentLoaderNavigationState>,
+        loader: Rc<loader::document_loader::DocumentLoaderNavigationState>,
         runtime: &mut dyn javascript::javascript_runtime::JavaScriptHostRuntime,
     ) {
         *self.loader.borrow_mut() = Some(loader.clone());
@@ -540,7 +540,7 @@ impl NavigationWindowEnvironment {
             .upgrade()
             .expect("live Window Document")
     }
-    fn Loader(&self) -> Rc<document_loader::DocumentLoaderNavigationState> {
+    fn Loader(&self) -> Rc<loader::document_loader::DocumentLoaderNavigationState> {
         self.loader.borrow().clone().unwrap_or_else(|| {
             self.page
                 .borrow()
@@ -632,7 +632,7 @@ impl NavigationWindowEnvironment {
         intercepted: bool,
         fire_popstate: bool,
     ) {
-        use document_loader::{
+        use loader::document_loader::{
             SameDocumentCommitStage as Stage, SameDocumentNavigationFacts,
             SameDocumentNavigationParams, SameDocumentNavigationType,
         };
@@ -1834,19 +1834,19 @@ pub(super) fn RequestorOriginFor(
     }
 }
 
-fn LoaderReferrerPolicy(policy: ReferrerPolicy) -> url_loader::ReferrerPolicy {
+fn LoaderReferrerPolicy(policy: ReferrerPolicy) -> loader::network::ReferrerPolicy {
     match policy {
         ReferrerPolicy::Default | ReferrerPolicy::StrictOriginWhenCrossOrigin => {
-            url_loader::ReferrerPolicy::StrictOriginWhenCrossOrigin
+            loader::network::ReferrerPolicy::StrictOriginWhenCrossOrigin
         }
-        ReferrerPolicy::Never => url_loader::ReferrerPolicy::NoReferrer,
+        ReferrerPolicy::Never => loader::network::ReferrerPolicy::NoReferrer,
         ReferrerPolicy::NoReferrerWhenDowngrade => {
-            url_loader::ReferrerPolicy::NoReferrerWhenDowngrade
+            loader::network::ReferrerPolicy::NoReferrerWhenDowngrade
         }
-        ReferrerPolicy::Origin => url_loader::ReferrerPolicy::Origin,
-        ReferrerPolicy::OriginWhenCrossOrigin => url_loader::ReferrerPolicy::OriginWhenCrossOrigin,
-        ReferrerPolicy::SameOrigin => url_loader::ReferrerPolicy::SameOrigin,
-        ReferrerPolicy::StrictOrigin => url_loader::ReferrerPolicy::StrictOrigin,
-        ReferrerPolicy::Always => url_loader::ReferrerPolicy::UnsafeUrl,
+        ReferrerPolicy::Origin => loader::network::ReferrerPolicy::Origin,
+        ReferrerPolicy::OriginWhenCrossOrigin => loader::network::ReferrerPolicy::OriginWhenCrossOrigin,
+        ReferrerPolicy::SameOrigin => loader::network::ReferrerPolicy::SameOrigin,
+        ReferrerPolicy::StrictOrigin => loader::network::ReferrerPolicy::StrictOrigin,
+        ReferrerPolicy::Always => loader::network::ReferrerPolicy::UnsafeUrl,
     }
 }

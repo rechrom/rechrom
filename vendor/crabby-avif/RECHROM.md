@@ -31,7 +31,7 @@ original build configuration without executing it.
   patches it to a vendored source with two separately identified official
   upstream robustness backports; see `../rav1d/RECHROM.md`
 
-The AVIF candidate is private to `image_decoder`, opt-in with `avif-backend`.
+The AVIF candidate is private to `image_decoders`, opt-in with `avif-backend`.
 Production format dispatch remains unchanged. Crabby's Rust RGB fallback is
 source-aligned but not verified byte-equivalent to Chromium's enabled libyuv
 route. rav1d 1.1.0 is not the dav1d source revision pinned by Chromium. Neither

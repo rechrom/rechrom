@@ -13,7 +13,7 @@ use layout::{
 use dom::InteractionStateMutation;
 use paint::artifact::{DisplayItemType, PaintRect};
 use std::{cell::RefCell, io, rc::Rc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
 struct Response(Option<URLResponse>);
 impl URLLoadOperation for Response {
@@ -62,7 +62,7 @@ fn fixture() -> Page {
     let mut page = Page::Create(
         Rc::new(RefCell::new(Loader(html.to_vec()))),
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(svg)),
         constraints,

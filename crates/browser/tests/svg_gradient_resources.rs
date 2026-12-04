@@ -11,7 +11,7 @@ use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::result::{FragmentPaintData, LayoutResultHandle, PaintFragmentCursor};
 use layout::values::{Offset, PaintShaderKind, PaintSpreadMethod, SvgPaintServer};
 use std::{cell::RefCell, io, rc::Rc, sync::Arc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
 struct Response(Option<URLResponse>);
 impl URLLoadOperation for Response {
@@ -48,7 +48,7 @@ fn fixture() -> Page {
     let mut page = Page::Create(
         Rc::new(RefCell::new(Loader(html.into_bytes()))),
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(decoder)),
         constraints,

@@ -17,7 +17,7 @@ interaction_focus = { path = "../interaction_focus" }
 interaction_editing = { path = "../interaction_editing" }
 interaction_default = { path = "../interaction_default" }
 interaction_scrolling = { path = "../interaction_scrolling" }
-image_resource = { path = "../../loader/image_resource" }
+image_resource = { path = "../../base/image_resource" }
 # SelectCursor reads the hit LayoutObject's ComputedStyle cursor list and
 # each cursor's StyleImage (event_handler.cc:573-844; cursor_data.h).
 layout_style = { path = "../../layout/layout_style" }

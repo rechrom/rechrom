@@ -5,14 +5,14 @@ use document_resources::{
     DocumentResourceFetcher, DocumentResourceFetcherClient, DocumentResourceHost,
 };
 use dom::DOM;
-use image_decoder::skia_image_decoder::SkiaImageDecoder;
+use image_decoders::skia_image_decoder::SkiaImageDecoder;
 use javascript::{
     javascript_runtime::JavaScriptRuntime, quickjs_javascript_runtime::QuickJsJavaScriptRuntime,
 };
 use layout::values::FontFace;
-use script_loading::script_scheduler::{ScriptLoadClient, ScriptScheduler};
+use script_runner::script_scheduler::{ScriptLoadClient, ScriptScheduler};
 use std::{cell::RefCell, io, path::PathBuf, rc::Rc};
-use url_loader::{RequestDestination, URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{RequestDestination, URLLoadOperation, URLLoader, URLRequest, URLResponse};
 use webapi::dom_bindings::DOMJavaScriptBindings;
 
 struct Operation {
@@ -156,18 +156,18 @@ fn body() {
         root: root.clone(),
         trace: trace.clone(),
     }));
-    let decode = Rc::new(decode::DecodeEngine::WithDecoders(
+    let decode = Rc::new(loader::fetch::decode::DecodeEngine::WithDecoders(
         Rc::new(RefCell::new(SkiaImageDecoder)),
         Rc::new(RefCell::new(crate::CreateSVGImageDecoder(
             &crate::CreateLayoutRegistry(),
         ))),
     ));
-    let resource_engine = Rc::new(resource::ResourceFetcher::WithDecodeEngine(
+    let resource_engine = Rc::new(loader::fetch::ResourceFetcher::WithDecodeEngine(
         loader.clone(),
         decode,
         "https://page.test/entry".into(),
     ));
-    let response = resource::RequireResponse(resource::AwaitResource(&mut resource_engine.Start(
+    let response = loader::fetch::RequireResponse(loader::fetch::AwaitResource(&mut resource_engine.Start(
         URLRequest {
             url: "https://page.test/entry".into(),
             destination: RequestDestination::kDocument,
@@ -217,7 +217,7 @@ fn body() {
     };
     scheduler
         .ParseDocument(
-            &document_loader::DecodeText(&response).unwrap(),
+            &loader::document_loader::DecodeText(&response).unwrap(),
             13,
             3,
             &mut runtime,

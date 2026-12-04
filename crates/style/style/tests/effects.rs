@@ -33,7 +33,7 @@ fn computed_style<'a>(owner: &'a dom::DOM, id: &str) -> &'a ComputedStyle {
 #[test]
 fn circle_ellipse_and_path_reach_typed_shapes() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=c style=\"clip-path:circle(farthest-side at right 10px bottom 20%) padding-box\"></div><div id=e style=\"clip-path:ellipse(20% closest-corner at 25% 75%) content-box\"></div><div id=p style=\"clip-path:path(evenodd, 'M1 2h3v4s5 6 7 8t9 10a15 16 20 0 1 17 18z') view-box\"></div>",
     );
     update(&mut owner);
@@ -77,7 +77,7 @@ fn circle_ellipse_and_path_reach_typed_shapes() {
 #[test]
 fn local_clip_path_url_reaches_typed_computed_style_reference() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<svg><clipPath id=clip><rect width=10 height=10 /></clipPath></svg><div id=target style='clip-path:url(#clip)'></div>",
     );
     update(&mut owner);
@@ -103,7 +103,7 @@ fn update(owner: &mut dom::DOM) {
 #[test]
 fn all_css_filter_functions_reach_computed_style_operations_with_defaults_clamping_and_math() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner=html::html_parser::ParseHTML("<div id=p style='filter:grayscale(200%) sepia() saturate(2) hue-rotate(.5turn) invert(calc(2)) opacity(25%) brightness(250%) contrast(0.5) blur(calc(1px + 2px)) drop-shadow(2px 3px 4px red);backdrop-filter:blur() hue-rotate()'><div id=c style='filter:inherit;backdrop-filter:inherit'></div><div id=i style='filter:initial;backdrop-filter:unset'></div></div>");
+    let mut owner=html_parser::html_parser::ParseHTML("<div id=p style='filter:grayscale(200%) sepia() saturate(2) hue-rotate(.5turn) invert(calc(2)) opacity(25%) brightness(250%) contrast(0.5) blur(calc(1px + 2px)) drop-shadow(2px 3px 4px red);backdrop-filter:blur() hue-rotate()'><div id=c style='filter:inherit;backdrop-filter:inherit'></div><div id=i style='filter:initial;backdrop-filter:unset'></div></div>");
     update(&mut owner);
     let p = computed_style(&owner, "p");
     let filters = p.Filter();
@@ -169,7 +169,7 @@ fn all_css_filter_functions_reach_computed_style_operations_with_defaults_clampi
 #[test]
 fn polygon_and_box_clipping_and_shape_outside_preserve_computed_style_owners() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner=html::html_parser::ParseHTML("<div id=p style='clip-path:content-box polygon(evenodd round 2px,0 0,100% 0,calc(50% + 1px) 100%);shape-outside:polygon(0 0,10px 0,10px 20px) padding-box;shape-image-threshold:calc(3 / 4)'><div id=c style='clip-path:inherit;shape-outside:inherit;shape-image-threshold:inherit'></div><div id=i style='clip-path:initial;shape-outside:unset;shape-image-threshold:initial'></div></div><div id=b style='clip-path:fill-box;shape-outside:margin-box;shape-image-threshold:200%'></div><div id=n style='shape-image-threshold:-1'></div>");
+    let mut owner=html_parser::html_parser::ParseHTML("<div id=p style='clip-path:content-box polygon(evenodd round 2px,0 0,100% 0,calc(50% + 1px) 100%);shape-outside:polygon(0 0,10px 0,10px 20px) padding-box;shape-image-threshold:calc(3 / 4)'><div id=c style='clip-path:inherit;shape-outside:inherit;shape-image-threshold:inherit'></div><div id=i style='clip-path:initial;shape-outside:unset;shape-image-threshold:initial'></div></div><div id=b style='clip-path:fill-box;shape-outside:margin-box;shape-image-threshold:200%'></div><div id=n style='shape-image-threshold:-1'></div>");
     update(&mut owner);
     let p = computed_style(&owner, "p");
     let clip = unsafe { &*p.ClipPath().unwrap() };
@@ -221,7 +221,7 @@ fn polygon_and_box_clipping_and_shape_outside_preserve_computed_style_owners() {
 #[test]
 fn cursor_keywords_clear_images_and_follow_source_inheritance_flags() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner=html::html_parser::ParseHTML("<div id=p style='cursor:-webkit-grab'><div id=c style='cursor:inherit'></div><div id=i style='cursor:initial'></div><div id=v style='cursor:nwse-resize'></div><div id=u style='cursor:unset'></div></div>");
+    let mut owner=html_parser::html_parser::ParseHTML("<div id=p style='cursor:-webkit-grab'><div id=c style='cursor:inherit'></div><div id=i style='cursor:initial'></div><div id=v style='cursor:nwse-resize'></div><div id=u style='cursor:unset'></div></div>");
     update(&mut owner);
     assert_eq!(computed_style(&owner, "p").Cursor(), ECursor::kGrab);
     assert_eq!(computed_style(&owner, "c").Cursor(), ECursor::kGrab);

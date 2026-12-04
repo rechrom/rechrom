@@ -19,7 +19,7 @@ style = { path = "../../../style/style" }
 # WindowPerformance (core/timing) and AbortSignal's cancellable task handle.
 interaction = { path = "../../../interaction/interaction" }
 # History's ScrollRestorationType (HistoryItem, core/loader/history_item).
-navigation_history = { path = "../../../loader/navigation_history" }
+navigation_history = { path = "../../../base/navigation_history" }
 url = "2.5.8"
 getrandom = "0.4"
 

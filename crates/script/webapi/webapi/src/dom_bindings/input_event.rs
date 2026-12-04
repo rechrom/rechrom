@@ -31,7 +31,7 @@ mod tests {
 
     #[test]
     fn input_event_target_ranges_snapshot_live_dom_boundaries() {
-        let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
             "<p id=target>a😀b</p>",
         )));
         let changed = document.clone();

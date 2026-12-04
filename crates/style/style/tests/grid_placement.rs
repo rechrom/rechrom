@@ -77,7 +77,7 @@ fn grid_axis_omissions_copy_only_bare_names_and_preserve_explicit_ends() {
 fn omitted_grid_names_reach_canonical_computed_style_positions_after_substitution() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner =
-        html::html_parser::ParseHTML("<div id=g style='--area:zone;grid-area:var(--area)'></div>");
+        html_parser::html_parser::ParseHTML("<div id=g style='--area:zone;grid-area:var(--area)'></div>");
     let mut engine = StyleEngine::new(&owner);
     engine
         .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])

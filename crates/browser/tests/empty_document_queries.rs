@@ -7,7 +7,7 @@ use std::{
     io,
     rc::Rc,
 };
-use url_loader::{
+use loader::network::{
     URLLoadEvent, URLLoadOperation, URLLoader, URLRequest, URLResponse, URLResponseHead,
     URLStreamOperation,
 };
@@ -68,7 +68,7 @@ fn create(scripting: bool) -> (Page, Events, Responses, Rc<Cell<usize>>) {
     let registry = browser::CreateLayoutRegistry();
     let scripts = scripting.then(|| ScriptEnvironment {
         runtime: Box::new(javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::new()),
-        xhr: xhr_transport::CreateHTTPXMLHttpRequestTransport(&Default::default()).unwrap(),
+        xhr: loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&Default::default()).unwrap(),
         user_agent: "stream-test".into(),
     });
     let page = Page::Create(
@@ -77,7 +77,7 @@ fn create(scripting: bool) -> (Page, Events, Responses, Rc<Cell<usize>>) {
             resources: resources.clone(),
         })),
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
         browser::CreateBrowserConstraints(320, 200),

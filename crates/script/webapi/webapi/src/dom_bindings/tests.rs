@@ -7,7 +7,7 @@
 
     #[test]
     fn attach_shadow_publishes_tree_scope_and_slot_assignment_to_retained_dom() {
-        let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
             "<html><body><x-host id='host'><span id='light'></span></x-host>\
              <x-host id='manual-host'><span id='manual-light' slot='named'></span></x-host>\
              </body></html>",
@@ -103,7 +103,7 @@
 
     #[test]
     fn blocking_listener_targets_report_only_live_non_passive_registrations() {
-        let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
             "<html><body><div id='passive'></div><div id='blocking'></div></body></html>",
         )));
         let blocking_id = {
@@ -175,7 +175,7 @@
 
     #[test]
     fn sibling_getters_follow_live_tree_without_creating_collections() {
-        let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
             "<html><body><div id='box'>alpha<!-- comment --><span id='left'></span>omega<b id='right'></b></div></body></html>",
         )));
         let emit_document = document.clone();
@@ -220,7 +220,7 @@
 
     #[test]
     fn parsed_dom_properties_mutations_and_template_serialization_match_source() {
-        let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
             r#"<!doctype html><html><head></head><body><div id="box">one<!-- c -->two<span>three</span></div><input id="check" type="checkbox" checked value="seed"><textarea id="area">initial</textarea><select id="choice"><option>A</option><option selected value="b">B</option></select><img id="missing" src="x.png"><img id="blank"><template id="tpl"><span data-quote="&quot;&amp;&lt;&gt;">nested &amp;&lt;&gt;</span><!-- c --><br></template><svg id="vector"></svg></body></html>"#,
         )));
         let emit_document = document.clone();
@@ -295,7 +295,7 @@
 
     #[test]
     fn snapshot_collection_reads_borrow_fixed_ids_without_copying() {
-        let document = Rc::new(RefCell::new(html::html_parser::ParseHTML("<body></body>")));
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML("<body></body>")));
         let bindings = DOMJavaScriptBindings::new(document, Box::new(|_| {}));
         let snapshot = NodeCollection {
             root: 0,
@@ -329,7 +329,7 @@
     }
     #[test]
     fn snapshot_iterator_retains_detached_ids_and_sticky_done() {
-        let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
             "<main id=root><p id=a></p><p id=b></p></main>",
         )));
         let emit = document.clone();
@@ -371,7 +371,7 @@
 
     #[test]
     fn live_membership_cache_reuses_only_matching_arena_revision_and_reads_fresh_names() {
-        let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
             "<main><p class=one id=a></p><p id=b></p></main>",
         )));
         let bindings = DOMJavaScriptBindings::new(document.clone(), Box::new(|_| {}));
@@ -418,7 +418,7 @@
             tree.Remove(a);
         }
         assert_eq!(bindings.collection_nodes(&collection).len(), 1);
-        let mut other = html::html_parser::ParseHTML(
+        let mut other = html_parser::html_parser::ParseHTML(
             "<main><p class=one></p><p class=one></p><p class=one></p></main>",
         );
         document.borrow_mut().SwapDocument(other.GetDocumentMut());
@@ -436,7 +436,7 @@
     }
     #[test]
     fn live_membership_cache_preserves_mutation_between_reads_iterators_and_argument_coercion() {
-        let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
             "<main id=root><p id=a name=first class=one></p><p id=b></p></main>",
         )));
         let emit = document.clone();
@@ -490,7 +490,7 @@
     // Insert in existing DOM binding tests. All existing mutation assertions retained.
     #[test]
     fn collection_webidl_receiver_conversion_exceptions_and_prototype_semantics() {
-        let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
             "<main id=root><p id=a></p><p id=b></p></main>",
         )));
         let emit = document.clone();
@@ -550,7 +550,7 @@
 
     #[test]
     fn selectors_and_collections_keep_live_identity_and_snapshot_semantics() {
-        let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
             "<main id=root><p id=a name=first class='one two'>text</p><!--comment--><p id=b class=two></p><section><span class=leaf></span></section><input id=field placeholder=hint><svg viewBox='0 0 10 10'><linearGradient id='gradient'/></svg></main>",
         )));
         let emit_document = document.clone();

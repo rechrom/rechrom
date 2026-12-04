@@ -15,7 +15,7 @@ gfx = { path = "../../base/gfx" }
 viz_common = { path = "../../viz/viz_common" }
 foundation = { path = "../../base" }
 font_engine = { path = "../../text/font_engine" }
-image_resource = { path = "../../loader/image_resource" }
+image_resource = { path = "../../base/image_resource" }
 paint_input_types = { path = "../../layout/paint_input_types" }
 paint_artifact = { path = "../../paint/paint_artifact" }
 skia = { path = "../../base/skia" }

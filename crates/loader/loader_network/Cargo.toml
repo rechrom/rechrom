@@ -1,0 +1,30 @@
+[package]
+name = "loader_network"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+navigation_history = { path = "../../base/navigation_history" }
+fileapi = { path = "../../script/webapi/fileapi" }
+foundation = { path = "../../base" }
+browser_tracing = { path = "../../base/tracing" }
+base64 = "0.22"
+bytes = "1"
+brotli = "8"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+http-body-util = "0.1"
+hyper = { version = "1.11", features = ["client", "http1", "http2"] }
+hyper-util = { version = "0.1.21", features = ["client", "client-legacy", "client-proxy", "http1", "http2", "tokio"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "tls12"] }
+percent-encoding = "2"
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "custom-provider"] }
+rustls-rustcrypto = "=0.0.2-alpha"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
+tower-service = "0.3"
+url = "2.5.8"
+webpki-roots = "1"
+icu_bidi = { path = "../../base/icu_bidi" }
+
+[dev-dependencies]
+h2 = "0.4.19"

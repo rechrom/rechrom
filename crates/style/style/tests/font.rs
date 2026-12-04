@@ -45,7 +45,7 @@ fn update(owner: &mut dom::DOM) {
 #[test]
 fn font_metric_completion_invalidates_only_metric_dependent_styles() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<html><body><div id=ordinary>ordinary</div><div id=metric>metric</div><div id=pseudo></div><div id=retained>retained</div></body></html>",
     );
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS(
@@ -95,7 +95,7 @@ fn font_metric_completion_invalidates_only_metric_dependent_styles() {
 #[test]
 fn font_variants_and_adjustment_reach_computed_style_description_and_inherit() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         r#"<div id=p style="font-variant:small-caps no-common-ligatures discretionary-ligatures historical-ligatures no-contextual oldstyle-nums tabular-nums stacked-fractions ordinal slashed-zero ruby proportional-width jis04 stylistic(fancy) styleset(one,two) historical-forms swash(flow) super emoji;font-language-override:'TRK ';font-size-adjust:cap-height calc(0.3 + 0.2)"><div id=c style="font-variant:inherit;font-language-override:inherit;font-size-adjust:inherit"></div><div id=i style="font-variant:initial;font-language-override:initial;font-size-adjust:initial"></div></div>"#,
     );
     update(&mut owner);
@@ -159,7 +159,7 @@ fn font_variants_and_adjustment_reach_computed_style_description_and_inherit() {
 #[test]
 fn font_shorthand_resets_every_stable_font_longhand() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         r#"<div id=a style="font-variant:all-small-caps no-common-ligatures tabular-nums jis78 historical-forms sub emoji;font-size-adjust:from-font;font-language-override:'ENG';font-feature-settings:'liga' 0;font-variation-settings:'wght' 620;font-kerning:none;font-optical-sizing:none;font:italic small-caps bold condensed 20px/1.5 'Example',serif"></div><div id=p style="font:16px monospace"><div id=c style="font:inherit"></div><div id=i style="font:initial"></div></div>"#,
     );
     update(&mut owner);
@@ -293,7 +293,7 @@ fn core_font_and_text_longhands_reach_computed_style_and_inherit() {
     };
     use font_engine::description::FontOrientation;
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         r#"<div id=p style="font-family:'Example',serif,monospace;font-size:large;font-weight:550;font-style:oblique 0.125turn;text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased;writing-mode:vertical-rl;text-orientation:upright;word-break:auto-phrase;letter-spacing:10%;word-spacing:calc(2px + 20%)"><div id=c style="font-size:200%;font-weight:bolder"></div><div id=i style="font-family:initial;font-size:initial;font-style:initial;text-rendering:initial;-webkit-font-smoothing:initial;text-orientation:initial;word-break:initial;letter-spacing:initial;word-spacing:normal"></div></div>"#,
     );
     update(&mut owner);
@@ -348,7 +348,7 @@ fn core_font_and_text_longhands_reach_computed_style_and_inherit() {
 #[test]
 fn font_size_keywords_use_chromium_table_and_preserve_absolute_metadata() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         r#"<div id=xs style="font-size:x-small"></div><div id=xxl style="font-size:xx-large"></div><div id=xxxl style="font-size:-webkit-xxx-large"></div><div id=p style="font-size:20px;font-style:italic"><div id=c style="font-size:smaller;font-style:inherit;font-weight:lighter"></div><div id=r style="font-size:2em"></div></div>"#,
     );
     update(&mut owner);
@@ -413,7 +413,7 @@ fn oblique_angles_are_typed_and_invalid_ranges_are_rejected() {
         );
     }
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         r#"<div id=a style="font-style:oblique calc(10deg + 20deg)"></div><div id=b style="font-style:oblique"></div>"#,
     );
     update(&mut owner);

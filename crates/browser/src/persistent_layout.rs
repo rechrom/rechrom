@@ -516,7 +516,7 @@ mod tests {
             use layout::values::Offset;
 
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
-            let mut owner = html::html_parser::ParseHTML(
+            let mut owner = html_parser::html_parser::ParseHTML(
                 "<html><body><div id=s style='height:100px;overflow:scroll'><div style='height:3000px;background:red'></div></div></body></html>",
             );
             resolve(&mut owner);
@@ -551,7 +551,7 @@ mod tests {
     #[test]
     fn engine_owns_tree_after_document_release() {
         crate::test_thread::run(|| {
-            let mut owner = html::html_parser::ParseHTML(
+            let mut owner = html_parser::html_parser::ParseHTML(
                 "<html><body><div style='display:block;width:80px;height:30px'></div></body></html>",
             );
             resolve(&mut owner);
@@ -591,7 +591,7 @@ mod tests {
     #[test]
     fn identical_constraints_reuse_layout_clean_projection() {
         crate::test_thread::run(|| {
-            let mut owner = html::html_parser::ParseHTML(
+            let mut owner = html_parser::html_parser::ParseHTML(
                 "<html><body><div style='display:block;width:80px;height:30px'></div></body></html>",
             );
             resolve_for(&mut owner, 320, 200);
@@ -630,7 +630,7 @@ mod tests {
             use layout::values::Offset;
 
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
-            let mut owner=html::html_parser::ParseHTML("<html><body style='margin:0'><div id=s style='width:100px;height:40px;overflow:hidden;zoom:80%'><div style='width:200px;height:120px;background:red'>scrolling text</div></div></body></html>");
+            let mut owner=html_parser::html_parser::ParseHTML("<html><body style='margin:0'><div id=s style='width:100px;height:40px;overflow:hidden;zoom:80%'><div style='width:200px;height:120px;background:red'>scrolling text</div></div></body></html>");
             let cs = crate::CreateBrowserConstraints(320, 200);
             crate::style_services::ResolveLayoutStyles(&mut owner, &cs);
             let registry = crate::CreateLayoutRegistry();
@@ -708,7 +708,7 @@ mod tests {
             use layout::values::Offset;
             for position in ["sticky", "fixed", "absolute"] {
                 let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
-                let mut owner=html::html_parser::ParseHTML(&format!("<html><body><div id=s style='height:40px;overflow:scroll'><div style='position:{position};top:0;height:20px'></div><div style='height:200px'></div></div></body></html>"));
+                let mut owner=html_parser::html_parser::ParseHTML(&format!("<html><body><div id=s style='height:40px;overflow:scroll'><div style='position:{position};top:0;height:20px'></div><div style='height:200px'></div></div></body></html>"));
                 resolve(&mut owner);
                 let cs = crate::CreateBrowserConstraints(320, 200);
                 let mut fragments = LayoutPersistentDocument(
@@ -756,7 +756,7 @@ mod tests {
             ] {
                 for root_scroll in [false, true] {
                     let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
-                    let mut owner = html::html_parser::ParseHTML(&format!("<html><body style='margin:0'><div id=s style='position:relative;width:180px;height:80px;overflow:scroll;background:white'><div id=p style='{placement};width:40px;height:25px;background:blue'></div><svg width='10' height='10'><rect width='10' height='10' fill='blue'/></svg><div style='width:220px;height:350px;background:red'>text</div></div><div style='height:600px;background:green'></div></body></html>"));
+                    let mut owner = html_parser::html_parser::ParseHTML(&format!("<html><body style='margin:0'><div id=s style='position:relative;width:180px;height:80px;overflow:scroll;background:white'><div id=p style='{placement};width:40px;height:25px;background:blue'></div><svg width='10' height='10'><rect width='10' height='10' fill='blue'/></svg><div style='width:220px;height:350px;background:red'>text</div></div><div style='height:600px;background:green'></div></body></html>"));
                     resolve(&mut owner);
                     let cs = crate::CreateBrowserConstraints(320, 200);
                     let registry = crate::CreateLayoutRegistry();
@@ -853,7 +853,7 @@ mod tests {
             use dom::persistent_document::DOMAttribute;
 
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
-            let mut owner = html::html_parser::ParseHTML("<html><body><div id=a style='width:80px;height:30px;background-color:blue;color:black'>hello</div></body></html>");
+            let mut owner = html_parser::html_parser::ParseHTML("<html><body><div id=a style='width:80px;height:30px;background-color:blue;color:black'>hello</div></body></html>");
             resolve(&mut owner);
             let registry = crate::CreateLayoutRegistry();
             let _factories =
@@ -951,7 +951,7 @@ mod tests {
 
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
             let mut owner =
-                html::html_parser::ParseHTML("<html><body><span id=a>hello</span></body></html>");
+                html_parser::html_parser::ParseHTML("<html><body><span id=a>hello</span></body></html>");
             resolve(&mut owner);
             let registry = crate::CreateLayoutRegistry();
             let cs = crate::CreateBrowserConstraints(320, 200);
@@ -1000,7 +1000,7 @@ mod tests {
     fn persistent_tree_noop_reuses_objects_styles_and_cached_results() {
         crate::test_thread::run(|| {
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
-            let mut owner = html::html_parser::ParseHTML(
+            let mut owner = html_parser::html_parser::ParseHTML(
                 "<html><body><div id='a' style='width:80px;height:30px'>hello</div><div id='b' style='height:40px'></div></body></html>"
             );
             resolve(&mut owner);
@@ -1056,7 +1056,7 @@ mod tests {
         crate::test_thread::run(|| {
             use dom::persistent_document::{DOMAttribute, DOMNamespace};
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
-            let mut owner = html::html_parser::ParseHTML(
+            let mut owner = html_parser::html_parser::ParseHTML(
                 "<html><body><div id='a' style='width:80px;height:30px'>hello</div><div id='b' style='height:40px'></div></body></html>"
             );
             resolve(&mut owner);
@@ -1175,7 +1175,7 @@ mod tests {
             use dom::persistent_document::DOMAttribute;
 
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
-            let mut owner = html::html_parser::ParseHTML(
+            let mut owner = html_parser::html_parser::ParseHTML(
                 "<html><body><div id='parent' style='width:220px'><span id='a' style='background:red'>first</span><div id='block' style='height:20px;background:green'></div><span id='b' style='background:blue'>second</span><input id='input' value='hello'></div></body></html>"
             );
             resolve(&mut owner);
@@ -1226,7 +1226,7 @@ mod tests {
         crate::test_thread::run(|| {
             use dom::persistent_document::DOMAttribute;
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
-            let mut owner = html::html_parser::ParseHTML("<html><body>hello</body></html>");
+            let mut owner = html_parser::html_parser::ParseHTML("<html><body>hello</body></html>");
             resolve(&mut owner);
             let cs = crate::CreateBrowserConstraints(320, 200);
             LayoutPersistentDocument(
@@ -1276,7 +1276,7 @@ mod tests {
     fn line_clamp_relayout_finishes_for_nested_video_titles() {
         crate::test_thread::run(|| {
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
-            let mut owner = html::html_parser::ParseHTML(
+            let mut owner = html_parser::html_parser::ParseHTML(
                 "<html><body><section style='display:grid;grid-template-columns:100px 100px'>\
                  <article><h3 id='title' style='display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:14px;line-height:20px;margin:0'>\
                  这是一个很长的视频标题需要正确换行并且在两行之后显示省略号这是更多文字\
@@ -1338,7 +1338,7 @@ mod heap_lifecycle_tests {
             }
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
             let mut owner =
-                html::html_parser::ParseHTML("<html><body><input value=address></body></html>");
+                html_parser::html_parser::ParseHTML("<html><body><input value=address></body></html>");
             let cs = crate::CreateBrowserConstraints(320, 200);
             crate::style_services::ResolveLayoutStyles(&mut owner, &cs);
             let interaction = UserInteractionState::default();
@@ -1355,7 +1355,7 @@ mod heap_lifecycle_tests {
             );
             assert_eq!(foundation::LayoutHeapAllocationCountForTesting(), count);
             let mut second_engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
-            let mut second = html::html_parser::ParseHTML("<html><body>another Page</body></html>");
+            let mut second = html_parser::html_parser::ParseHTML("<html><body>another Page</body></html>");
             crate::style_services::ResolveLayoutStyles(&mut second, &cs);
             LayoutPersistentDocument(&mut second_engine, &mut second, &interaction, &cs);
             assert!(

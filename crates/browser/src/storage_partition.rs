@@ -40,7 +40,7 @@ pub(crate) struct BrowserNetworkPermissionSettings {
                 foundation::security::OriginKey,
                 u8,
             ),
-            document_loader::RawLocalNetworkPermissionStatus,
+            loader::document_loader::RawLocalNetworkPermissionStatus,
         >,
     >,
 }
@@ -49,21 +49,21 @@ impl BrowserNetworkPermissionSettings {
         &self,
         requesting: &foundation::security::OriginKey,
         embedding: &foundation::security::OriginKey,
-        permission: document_loader::RawLocalNetworkPermission,
-    ) -> document_loader::RawLocalNetworkPermissionStatus {
+        permission: loader::document_loader::RawLocalNetworkPermission,
+    ) -> loader::document_loader::RawLocalNetworkPermissionStatus {
         self.entries
             .read()
             .expect("Browser permission settings")
             .get(&(requesting.clone(), embedding.clone(), permission as u8))
             .copied()
-            .unwrap_or(document_loader::RawLocalNetworkPermissionStatus::Ask)
+            .unwrap_or(loader::document_loader::RawLocalNetworkPermissionStatus::Ask)
     }
     pub(crate) fn Set(
         &self,
         requesting: foundation::security::OriginKey,
         embedding: foundation::security::OriginKey,
-        permission: document_loader::RawLocalNetworkPermission,
-        status: document_loader::RawLocalNetworkPermissionStatus,
+        permission: loader::document_loader::RawLocalNetworkPermission,
+        status: loader::document_loader::RawLocalNetworkPermissionStatus,
     ) {
         self.entries
             .write()

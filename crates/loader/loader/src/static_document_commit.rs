@@ -3,7 +3,7 @@
 //! parsing pipeline. StartLoading/history precede the Window transition;
 //! InstallNewDocument/parser creation follow it. No URL transport is involved.
 use super::*;
-use document_loader::{DocumentLoaderNavigationState, InitialScrollState, StaticDocumentCommit};
+use crate::document_loader::{DocumentLoaderNavigationState, InitialScrollState, StaticDocumentCommit};
 
 /// Publish these aliases as one owner snapshot. Retained aliases to the old
 /// DocumentLoader continue to name the original navigation/lifetime.
@@ -30,8 +30,8 @@ impl PreparedStaticDocumentCommit {
     pub fn BeginWindowInitialization(
         &self,
         commit: &StaticDocumentCommit,
-        facts: Option<document_loader::StaticDocumentWindowReuseFacts>,
-    ) -> Option<document_loader::StaticDocumentWindowChoice> {
+        facts: Option<crate::document_loader::StaticDocumentWindowReuseFacts>,
+    ) -> Option<crate::document_loader::StaticDocumentWindowChoice> {
         assert!(Rc::ptr_eq(
             &self.owners.navigation,
             &commit.NavigationState()
@@ -45,15 +45,15 @@ impl PreparedStaticDocumentCommit {
         Some(choice)
     }
 }
-pub struct StaticDocumentInstallation<P: LoaderDocumentPipeline> {
-    pub window_choice: document_loader::StaticDocumentWindowChoice,
-    pub services: LoaderDocumentServices<P>,
-    pub script_executor: Option<P::ScriptExecutor>,
+pub struct StaticDocumentInstallation {
+    pub window_choice: crate::document_loader::StaticDocumentWindowChoice,
+    pub services: LoaderDocumentServices,
+    pub script_executor: Option<ScriptExecutor>,
 }
 pub struct StaticDocumentCommitResult {
     pub owners: LoaderDocumentOwners,
     pub document: dom::Node,
-    pub window_disposition: document_loader::StaticDocumentWindowDisposition,
+    pub window_disposition: crate::document_loader::StaticDocumentWindowDisposition,
     pub replacement_notification: StaticDocumentReplacementNotification,
 }
 /// LocalFrameClient::DidCommitDocumentReplacementNavigation, cc3401-3417.
@@ -64,8 +64,8 @@ pub struct StaticDocumentReplacementNotification {
     pub history_item: Rc<navigation_history::HistoryItemOwner>,
     pub load_type: navigation_history::FrameLoadType,
 }
-impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
-    pub fn DocumentOwners(&self) -> LoaderDocumentOwners {
+impl LoaderEngine {
+    pub(crate) fn DocumentOwners(&self) -> LoaderDocumentOwners {
         LoaderDocumentOwners {
             navigation: self.NavigationState(),
             initial_scroll: self.InitialScrollState(),
@@ -75,7 +75,7 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
     /// Called at DetachDocumentLoader, before Document::Shutdown. The caller
     /// separately delivers XHR abort/microtask dispatch, which may remove the
     /// frame; BeginStaticDocumentCommit is never called after such removal.
-    pub fn DetachDocumentLoader(&mut self) {
+    pub(crate) fn DetachDocumentLoader(&mut self) {
         if let Some(pipeline) = &self.pipeline {
             pipeline.StopModuleLoading();
         }
@@ -134,9 +134,9 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
     pub fn CommitStaticDocument(
         &mut self,
         prepared: PreparedStaticDocumentCommit,
-        host: &mut dyn ScriptHost<Pipeline = P>,
+        host: &mut dyn ScriptHost,
         commit: &StaticDocumentCommit,
-        installation: StaticDocumentInstallation<P>,
+        installation: StaticDocumentInstallation,
     ) -> io::Result<StaticDocumentCommitResult> {
         if !Rc::ptr_eq(&prepared.owners.navigation, &self.NavigationState())
             || !Rc::ptr_eq(&prepared.owners.navigation, &commit.NavigationState())
@@ -169,7 +169,7 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
                 ));
             }
         }
-        if script_executor.is_some() != P::ServicesHaveScripts(&services.parser) {
+        if script_executor.is_some() != services.parser.HasScripts() {
             return Err(io::Error::other(
                 "new Window script executor and bindings must belong to the same installation",
             ));
@@ -206,9 +206,9 @@ impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
     /// first, then feed the resident static response in this same source task.
     /// Inline scripts and tokenization run synchronously; an actual pending
     /// external parser-blocking script is the only parser wait boundary.
-    pub fn StartStaticDocumentResponse(
+    pub(crate) fn StartStaticDocumentResponse(
         &mut self,
-        host: &mut dyn ScriptHost<Pipeline = P>,
+        host: &mut dyn ScriptHost,
     ) -> io::Result<Vec<LoaderEffect>> {
         if self.document_started
             || !self.loader.ForcesSynchronousParsing()

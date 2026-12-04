@@ -597,7 +597,7 @@ pub(crate) struct Params {
     pub document: Document,
     pub url: String,
     pub viewport: Viewport,
-    pub request: url_loader::URLRequest,
+    pub request: loader::network::URLRequest,
     pub scripting: bool,
     pub prefers_reduced_motion: bool,
     pub system_cursor_size: crate::cursor_screen_info::SystemCursorSize,
@@ -2318,7 +2318,7 @@ struct Client {
     reporter: ErrorReporter,
 }
 
-fn loading_wake_callback(wake: mpsc::Sender<Command>) -> url_loader::URLWakeCallback {
+fn loading_wake_callback(wake: mpsc::Sender<Command>) -> loader::network::URLWakeCallback {
     Arc::new(move || {
         // Resource and compilation completions are distinct networking/
         // worker tasks in Chromium. Page intentionally admits one loading

@@ -301,7 +301,7 @@ mod tests {
 
     #[test]
     fn svg_geometry_hints_are_element_specific_and_outermost_aware() {
-        let owner = html::html_parser::ParseHTML(
+        let owner = html_parser::html_parser::ParseHTML(
             "<svg id=root x=1 y=2 width=100 height=80>\
              <svg id=inner x=3 y=4 width=50 height=40></svg>\
              <rect id=rect x=1 y=2 width=20 height=30 rx=4 ry=5 cx=99 />\

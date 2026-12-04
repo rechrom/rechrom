@@ -9,7 +9,7 @@ use style::{
 #[test]
 fn style_engine_grid_lanes_exposure_keeps_stable_grid_fields_and_computed_style_defaults() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<style>#g{display:block;grid-template-columns:10px 1fr;grid-template-rows:20px;grid-template-areas:'a a';grid-lanes:row 99px 'b';grid-lanes-direction:row fill-reverse;grid-lanes-pack:dense}</style><div id=g style='--lanes:row 30px;grid-lanes:var(--lanes);grid-lanes:initial;grid-lanes-direction:inherit;grid-lanes-pack:unset;flow-tolerance:1px;display:grid-lanes'><div id=c style='grid-lanes:inherit;display:inline grid-lanes'></div></div>",
     );
     let mut engine = StyleEngine::new(&owner);

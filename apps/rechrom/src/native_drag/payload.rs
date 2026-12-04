@@ -53,7 +53,7 @@ pub(super) fn build(request: &SystemDragRequest) -> Result<Payload, Failure> {
         if !file.is_image_accessible {
             return Err(Failure::Unsupported);
         }
-        let safe = net_filename::GetSafeFilenameForImageFileContents(
+        let safe = loader::network::net_filename::GetSafeFilenameForImageFileContents(
             &file.source_url,
             &file.content_disposition,
             &file.filename_extension,

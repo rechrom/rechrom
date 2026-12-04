@@ -47,7 +47,7 @@ fn display(owner: &dom::DOM, index: usize) -> EDisplay {
 #[test]
 fn stylesheet_will_change_transform_reaches_retained_computed_style() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><style>.layer{will-change:transform}</style><div id=target class=layer></div>",
     );
     let target = node(&owner, "target");
@@ -65,7 +65,7 @@ fn stylesheet_will_change_transform_reaches_retained_computed_style() {
 #[test]
 fn viewport_resize_retains_unaffected_styles_until_media_result_changes() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><style media=screen>\
          #sized{width:10vw}\
          #retained{height:17px}\
@@ -132,7 +132,7 @@ fn shadow_media_breakpoint_does_not_recalc_unrelated_document_scope() {
     for _ in 0..1_000 {
         source.push_str("<p>Unrelated document node</p>");
     }
-    let mut owner = html::html_parser::ParseHTML(&source);
+    let mut owner = html_parser::html_parser::ParseHTML(&source);
     let host = node(&owner, "host");
     let inner = {
         let document = owner.GetDocumentMut();
@@ -207,7 +207,7 @@ fn media_breakpoint_does_not_recalc_unrelated_matches_from_the_same_sheet() {
     for _ in 0..1_000 {
         source.push_str("<div class=unrelated></div>");
     }
-    let mut owner = html::html_parser::ParseHTML(&source);
+    let mut owner = html_parser::html_parser::ParseHTML(&source);
     let breakpoint = node(&owner, "breakpoint");
     let mut engine = StyleEngine::new(&owner);
 
@@ -240,7 +240,7 @@ fn direction(owner: &dom::DOM, index: usize) -> TextDirection {
 #[test]
 fn retained_directionality_drives_presentational_hints_and_flat_tree_auto() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html>\
          <div id=rtl dir=rtl><span id=inherited></span><span id=ltr dir=ltr></span></div>\
          <div id=auto dir=auto>123 אבג</div>\
@@ -370,7 +370,7 @@ fn retained_directionality_drives_presentational_hints_and_flat_tree_auto() {
 #[test]
 fn update_discovers_shadow_scope_and_cascades_host_slotted_and_part_rules() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><style>x-host::part(label){padding-left:104px}</style>\
          <p id=unrelated>Unchanged document scope</p>\
          <x-host id=host><span id=light class=light slot=named></span>\
@@ -518,7 +518,7 @@ fn update_discovers_shadow_scope_and_cascades_host_slotted_and_part_rules() {
 #[test]
 fn update_forwards_part_names_through_nested_exportparts_maps() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><style>x-outer::part(public){width:303px}</style>\
          <x-outer id=outer></x-outer>",
     );
@@ -604,7 +604,7 @@ fn update_forwards_part_names_through_nested_exportparts_maps() {
 #[test]
 fn ua_placeholder_tree_scope_order_prefers_outer_normal_and_inner_important() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><style>\
          input::placeholder{font-size:51px!important;margin-left:61px}\
          </style><x-host id=host><input id=control slot=named placeholder=hint></x-host>",
@@ -658,7 +658,7 @@ fn ua_placeholder_tree_scope_order_prefers_outer_normal_and_inner_important() {
 #[test]
 fn text_control_placeholder_owner_tracks_visibility_and_suggested_value() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><style>input::placeholder{font-size:43px}</style>\
          <input id=control placeholder=hint maxlength=1>",
     );
@@ -795,7 +795,7 @@ fn text_control_placeholder_owner_tracks_visibility_and_suggested_value() {
 fn internal_input_suggested_rules_use_the_retained_ua_shadow_owner() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner =
-        html::html_parser::ParseHTML("<!doctype html><input id=control placeholder=hint>");
+        html_parser::html_parser::ParseHTML("<!doctype html><input id=control placeholder=hint>");
     let control = node(&owner, "control");
     owner
         .GetDocumentMut()
@@ -853,7 +853,7 @@ fn meter_ua_shadow_tree_routes_custom_pseudo_rules_to_retained_nodes() {
     use foundation::String;
 
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><meter id=meter min=0 max=10 low=3 high=7 optimum=1 value=9></meter>",
     );
     let meter = node(&owner, "meter");
@@ -966,7 +966,7 @@ fn meter_ua_shadow_tree_routes_custom_pseudo_rules_to_retained_nodes() {
 fn progress_ua_shadow_tree_tracks_indeterminate_value_and_max() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner =
-        html::html_parser::ParseHTML("<!doctype html><progress id=progress></progress>");
+        html_parser::html_parser::ParseHTML("<!doctype html><progress id=progress></progress>");
     let progress = node(&owner, "progress");
     let root = owner
         .GetDocument()
@@ -1095,7 +1095,7 @@ fn progress_ua_shadow_tree_tracks_indeterminate_value_and_max() {
 fn search_cancel_button_is_a_retained_typed_ua_shadow_owner() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner =
-        html::html_parser::ParseHTML("<!doctype html><input id=search type=search value=needle>");
+        html_parser::html_parser::ParseHTML("<!doctype html><input id=search type=search value=needle>");
     let search = node(&owner, "search");
     let root = owner
         .GetDocument()
@@ -1199,7 +1199,7 @@ fn search_cancel_button_is_a_retained_typed_ua_shadow_owner() {
 #[test]
 fn color_input_swatch_is_a_retained_value_owned_ua_shadow_tree() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><input id=color type=color value='rgba(12,34,56,.2)'>",
     );
     let color = node(&owner, "color");
@@ -1273,7 +1273,7 @@ fn color_input_swatch_is_a_retained_value_owned_ua_shadow_tree() {
 #[test]
 fn file_input_button_and_status_are_retained_ua_shadow_owners() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><input id=file type=file value='must-not-be-a-file-name'>",
     );
     let file = node(&owner, "file");
@@ -1403,7 +1403,7 @@ fn file_input_button_and_status_are_retained_ua_shadow_owners() {
 #[test]
 fn update_discovers_constructed_sheet_adopted_by_shadow_scope() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<!doctype html><x-host id=host></x-host>");
+    let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><x-host id=host></x-host>");
     let host = node(&owner, "host");
     let (shadow, inner) = {
         let document = owner.GetDocumentMut();
@@ -1512,7 +1512,7 @@ fn update_discovers_constructed_sheet_adopted_by_shadow_scope() {
 #[test]
 fn translated_resolver_retains_unvisited_link_state_for_link_and_descendants() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><style>\
          a:link{width:31px}a:visited{width:97px}\
          a:link span{height:32px}a:visited span{height:98px}\
@@ -1540,7 +1540,7 @@ fn translated_resolver_retains_unvisited_link_state_for_link_and_descendants() {
 #[test]
 fn pseudo_container_query_starts_at_its_originating_element() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><style>\
          @container (width > 100px){\
            #target{width:99px}\
@@ -1586,7 +1586,7 @@ fn pseudo_container_query_starts_at_its_originating_element() {
 fn retained_pipeline_covers_selector_lists_media_and_layers() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner =
-        html::html_parser::ParseHTML("<!doctype html><div id=target class='item selected'></div>");
+        html_parser::html_parser::ParseHTML("<!doctype html><div id=target class='item selected'></div>");
     owner.GetDocumentMut().AppendStyleSheet(ParseCSS(
         "@layer base, override; \
          @layer base { #target, .absent { width:11px; height:12px } } \
@@ -1620,7 +1620,7 @@ fn retained_pipeline_covers_selector_lists_media_and_layers() {
 fn translated_cascade_expands_all_through_cascade_expansion() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner =
-        html::html_parser::ParseHTML("<!doctype html><x-control id=target class=item></x-control>");
+        html_parser::html_parser::ParseHTML("<!doctype html><x-control id=target class=item></x-control>");
     owner.GetDocumentMut().AppendStyleSheet(ParseCSS(
         ".item { display:block; width:41px } \
          .item { all:initial; height:13px }",
@@ -1639,7 +1639,7 @@ fn translated_cascade_expands_all_through_cascade_expansion() {
 #[test]
 fn owner_replacement_transfers_a_new_typed_revision_without_reparse() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><style id=sheet-owner></style><div id=target class=item></div>",
     );
     let owner_node_id = owner.GetDocument().Node(node(&owner, "sheet-owner")).Id();
@@ -1674,7 +1674,7 @@ fn owner_replacement_transfers_a_new_typed_revision_without_reparse() {
 #[test]
 fn typed_repeat_declaration_stays_on_the_production_rule_boundary() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<!doctype html><div id=target class=item></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target class=item></div>");
     // The translated grid parser now admits repeat(); the whole block must
     // retain its typed declaration owner rather than force a legacy reparse.
     owner.GetDocumentMut().AppendStyleSheet(ParseCSS(
@@ -1696,7 +1696,7 @@ fn typed_repeat_declaration_stays_on_the_production_rule_boundary() {
 fn user_agent_mode_typed_owner_feeds_the_ua_cascade() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner =
-        html::html_parser::ParseHTML("<!doctype html><x-control id=target></x-control>");
+        html_parser::html_parser::ParseHTML("<!doctype html><x-control id=target></x-control>");
     let target = node(&owner, "target");
     let ua = ParseUserAgentCSS("x-control { display:block; width:17px }");
     let mut engine = StyleEngine::new(&owner);
@@ -1716,7 +1716,7 @@ fn user_agent_mode_typed_owner_feeds_the_ua_cascade() {
 fn author_mode_owner_passed_as_ua_is_reparsed_at_the_origin_boundary() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner =
-        html::html_parser::ParseHTML("<!doctype html><x-control id=target></x-control>");
+        html_parser::html_parser::ParseHTML("<!doctype html><x-control id=target></x-control>");
     let target = node(&owner, "target");
     let ua_with_author_mode = ParseCSS("x-control { display:block; width:19px }");
     let mut engine = StyleEngine::new(&owner);
@@ -1737,7 +1737,7 @@ fn author_mode_owner_passed_as_ua_is_reparsed_at_the_origin_boundary() {
 fn user_agent_pseudo_rules_use_translated_context_aware_collector() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner =
-        html::html_parser::ParseHTML("<!doctype html><x-control id=target></x-control>");
+        html_parser::html_parser::ParseHTML("<!doctype html><x-control id=target></x-control>");
     let target = node(&owner, "target");
     let ua = ParseUserAgentCSS(
         "x-control { display:block } x-control::before { content:'ua'; display:block }",
@@ -1771,7 +1771,7 @@ fn user_agent_pseudo_rules_use_translated_context_aware_collector() {
 #[test]
 fn retained_nested_declarations_keep_ua_and_author_cascade_owners() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><button id=target style='color:white'>Search</button>",
     );
     let ua = ParseUserAgentCSS(
@@ -1799,7 +1799,7 @@ fn retained_nested_declarations_keep_ua_and_author_cascade_owners() {
 #[test]
 fn detached_preparation_does_not_queue_document_invalidation_and_attaches_current_style() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><main id=host></main><style>.prepared { width:61px }</style>",
     );
     let host = node(&owner, "host");

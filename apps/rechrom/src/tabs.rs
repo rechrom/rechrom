@@ -58,7 +58,7 @@ impl<P> Tab<P> {
             .filter(|index| *index < self.history.len())
     }
 
-    pub fn begin_navigation(&mut self, generation: u64, request: &url_loader::URLRequest) {
+    pub fn begin_navigation(&mut self, generation: u64, request: &loader::network::URLRequest) {
         let history_index = request.navigation.as_ref().and_then(|metadata| {
             (metadata.load_type.IsTraversal() || metadata.load_type.IsReload())
                 .then_some(metadata.history_item.as_ref())
@@ -255,7 +255,7 @@ impl<P> Tab<P> {
     /// immutable snapshots, retaining identities without a source-realm owner.
     pub fn prepare_navigation(
         &self,
-        request: &mut url_loader::URLRequest,
+        request: &mut loader::network::URLRequest,
         fallback_load: FrameLoadType,
     ) {
         let metadata = request
@@ -438,7 +438,7 @@ mod tests {
         assert_ne!(first.session_entry_id, second.session_entry_id);
         assert_eq!((tab.history_index, tab.history.len()), (1, 2));
 
-        let mut request = url_loader::URLRequest::default();
+        let mut request = loader::network::URLRequest::default();
         tab.prepare_navigation(&mut request, FrameLoadType::BackForward);
         request.navigation.as_mut().unwrap().history_item = Some(first.clone());
         tab.prepare_navigation(&mut request, FrameLoadType::BackForward);
@@ -492,14 +492,14 @@ mod tests {
         tab.commit_history(second.clone(), FrameLoadType::Standard);
         let second = tab.history[1].clone();
 
-        let mut request = url_loader::URLRequest::default();
+        let mut request = loader::network::URLRequest::default();
         tab.prepare_navigation(&mut request, FrameLoadType::Standard);
         let metadata = request.navigation.as_ref().unwrap();
         assert!(Arc::ptr_eq(&metadata.back_entries[0], &first));
         assert!(Arc::ptr_eq(&metadata.back_entries[1], &second));
         assert!(metadata.forward_entries.is_empty());
 
-        let mut traversal = url_loader::URLRequest::default();
+        let mut traversal = loader::network::URLRequest::default();
         tab.prepare_navigation(&mut traversal, FrameLoadType::BackForward);
         traversal.navigation.as_mut().unwrap().history_item = Some(first.clone());
         tab.prepare_navigation(&mut traversal, FrameLoadType::BackForward);
@@ -523,7 +523,7 @@ mod tests {
         let third = tab.history[1].clone();
         assert_eq!(tab.history.len(), 2);
         assert!(Arc::ptr_eq(&tab.history[1], &third));
-        let mut reload = url_loader::URLRequest::default();
+        let mut reload = loader::network::URLRequest::default();
         tab.prepare_navigation(&mut reload, FrameLoadType::Reload);
         let metadata = reload.navigation.as_ref().unwrap();
         assert!(Arc::ptr_eq(metadata.history_item.as_ref().unwrap(), &third));
@@ -553,7 +553,7 @@ mod tests {
         let committed_identity = tab.page.as_deref().unwrap() as *const String;
         tab.location = third.url.clone();
         tab.title = "Third document".into();
-        let mut new_navigation = url_loader::URLRequest {
+        let mut new_navigation = loader::network::URLRequest {
             url: "https://slow.test".into(),
             ..Default::default()
         };

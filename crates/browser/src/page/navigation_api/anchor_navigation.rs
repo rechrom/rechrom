@@ -145,7 +145,7 @@ impl NativeAnchorNavigationHost {
         );
         origin.IsSameOriginWith(&destination)
     }
-    fn Loader(&self) -> Rc<document_loader::DocumentLoaderNavigationState> {
+    fn Loader(&self) -> Rc<loader::document_loader::DocumentLoaderNavigationState> {
         let domain = self.FrameDomain().expect("live FrameTree");
         if self.token == domain.root {
             return self.Page().expect("live Page").DocumentLoaderNavigation();
@@ -801,12 +801,12 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
         let document = document.GetDocument();
         let origin = document.SecurityContext().Origin();
         let requestor_origin = match origin.Tuple() {
-            Some(tuple) => url_loader::FetchOrigin::Tuple {
+            Some(tuple) => loader::network::FetchOrigin::Tuple {
                 scheme: tuple.scheme.clone(),
                 host: tuple.host.clone(),
                 port: tuple.port,
             },
-            None => url_loader::FetchOrigin::Opaque(
+            None => loader::network::FetchOrigin::Opaque(
                 origin
                     .OpaqueNonce()
                     .expect("original opaque request origin"),
@@ -832,9 +832,9 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
                         foundation::content_security_policy::CSPWorld::Isolated(i.WorldIdentity())
                     }),
                 requestor_origin,
-                mode: url_loader::FetchMode::NoCors,
-                credentials: url_loader::FetchCredentialsMode::Include,
-                redirect: url_loader::FetchRedirectMode::Follow,
+                mode: loader::network::FetchMode::NoCors,
+                credentials: loader::network::FetchCredentialsMode::Include,
+                redirect: loader::network::FetchRedirectMode::Follow,
             },
         );
     }

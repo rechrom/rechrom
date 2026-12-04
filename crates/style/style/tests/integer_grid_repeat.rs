@@ -127,7 +127,7 @@ fn repeat_count_clamps_to_the_computed_style_track_limit_without_expanding_sizes
 #[test]
 fn repeat_computed_style_named_lines_and_ordered_flags_use_expanded_indices() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner=html::html_parser::ParseHTML("<div id=g style='grid-template-columns:[outer] 5px repeat(2,[a] minmax(0,1fr) [b] 10px [end]) [tail] 7px'></div>");
+    let mut owner=html_parser::html_parser::ParseHTML("<div id=g style='grid-template-columns:[outer] 5px repeat(2,[a] minmax(0,1fr) [b] 10px [end]) [tail] 7px'></div>");
     let mut engine = StyleEngine::new(&owner);
     engine
         .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])

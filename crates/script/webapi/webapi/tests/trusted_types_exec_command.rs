@@ -10,7 +10,7 @@ use std::{cell::RefCell, rc::Rc};
 use webapi::dom_bindings::{DOMBindingsHost, DOMJavaScriptBindings};
 
 fn run(enforce: bool, source: &str) -> Vec<String> {
-    let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(
+    let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
         "<html><body></body></html>",
     )));
     let header = "require-trusted-types-for 'script'; trusted-types safe default".to_owned();

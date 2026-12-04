@@ -524,7 +524,7 @@ mod tests {
 
         // Invalidation asks about originating elements, not whether this
         // request can publish a computed style for the pseudo itself.
-        let mut owner = html::html_parser::ParseHTML(
+        let mut owner = html_parser::html_parser::ParseHTML(
             "<!doctype html><div class=hit></div><div class=miss></div>",
         );
         let document = owner.GetDocumentMut();
@@ -1273,7 +1273,7 @@ mod tests {
             parse(".shape{fill:blue} #source-parent .shape{fill:red} use .shape{fill:green}");
         let rule_set =
             Rc::new(sheet.BuildRuleSet(&CachedMediaQueryEvaluator::Screen(800.0, 600.0)));
-        let mut owner = html::html_parser::ParseHTML(
+        let mut owner = html_parser::html_parser::ParseHTML(
             r##"<svg><defs id="source-parent"><rect id="box" class="shape" width="10" height="10"/></defs><use href="#box"/></svg>"##,
         );
         let document = owner.GetDocumentMut();

@@ -10,9 +10,9 @@ impl PageClient for Client {
 }
 
 fn open(url: &str, width: u32, height: u32, scale: f64) -> Page {
-    let options = url_loader::DefaultURLLoaderOptions::default();
+    let options = loader::network::DefaultURLLoaderOptions::default();
     let loader = Rc::new(RefCell::new(
-        url_loader::DefaultURLLoader::new(options).unwrap(),
+        loader::network::DefaultURLLoader::new(options).unwrap(),
     ));
     let registry = browser::CreateLayoutRegistry();
     let mut constraints = browser::CreateBrowserConstraints(width, height);
@@ -20,7 +20,7 @@ fn open(url: &str, width: u32, height: u32, scale: f64) -> Page {
     let mut page = Page::Create(
         loader,
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
         constraints,

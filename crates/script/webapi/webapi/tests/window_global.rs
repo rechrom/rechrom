@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 use webapi::{dom_bindings::DOMJavaScriptBindings, realm_global::WindowJavaScriptBindings};
-use xhr_transport::{
+use loader::fetch::xhr_transport::{
     XMLHttpRequestData, XMLHttpRequestOperation, XMLHttpRequestTransport, XMLHttpResponseData,
 };
 
@@ -133,7 +133,7 @@ fn bound_window_does_not_own_the_runtime_realm() {
 
 #[test]
 fn composed_window_bootstrap_url_globals_and_tasks() {
-    let owner = Rc::new(RefCell::new(html::html_parser::ParseHTML(
+    let owner = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
         "<!doctype html><div></div>",
     )));
     // The loader's canonical origin admission precedes Window bindings;

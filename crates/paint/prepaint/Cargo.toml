@@ -7,7 +7,7 @@ edition = "2021"
 browser_tracing = { path = "../../base/tracing" }
 font_engine = { path = "../../text/font_engine" }
 foundation = { path = "../../base" }
-image_resource = { path = "../../loader/image_resource" }
+image_resource = { path = "../../base/image_resource" }
 layout_style = { path = "../../layout/layout_style" }
 # ComputedStyle -> paint-value conversions PrePaint runs when a property node
 # updates (transform operations, filter operations, border radii).

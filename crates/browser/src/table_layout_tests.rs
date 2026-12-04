@@ -26,7 +26,7 @@ fn body() {
             210
         );
     }
-    let mut owner = html::html_parser::ParseHTML(&CppReference("table-native-layout.html"));
+    let mut owner = html_parser::html_parser::ParseHTML(&CppReference("table-native-layout.html"));
     owner
         .GetDocumentMut()
         .AppendStyleSheet(style::ParseCSS(&CppReference("table-native-layout.css")));

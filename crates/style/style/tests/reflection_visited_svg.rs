@@ -128,7 +128,7 @@ fn visited_svg_paint_export_replaces_rgb_and_preserves_unvisited_alpha() {
 #[test]
 fn reflection_direction_offset_mask_and_css_wide_reach_computed_style_reflection() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=p style='-webkit-box-reflect:below 8px linear-gradient(to bottom,red,blue) 20 fill / 2 / 3px round space'><div id=c style='-webkit-box-reflect:inherit'></div><div id=i style='-webkit-box-reflect:initial'></div><div id=u style='-webkit-box-reflect:unset'></div></div><div id=a style='-webkit-box-reflect:above'></div><div id=l style='-webkit-box-reflect:left -2px'></div><div id=r style='-webkit-box-reflect:right 15%'></div><div id=m style='border-top:7px solid;-webkit-box-reflect:above 0 none 20 fill / 40px'></div>",
     );
     update(&mut owner);

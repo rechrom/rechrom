@@ -3,7 +3,7 @@ use javascript::javascript_runtime::*;
 use javascript::quickjs_javascript_runtime::{JsValue, QuickJsJavaScriptRuntime};
 use std::{cell::RefCell, io, rc::Rc};
 use webapi::{dom_bindings::DOMJavaScriptBindings, realm_global::WindowJavaScriptBindings};
-use xhr_transport::*;
+use loader::fetch::xhr_transport::*;
 struct MockTransport(Rc<RefCell<Vec<XMLHttpRequestData>>>);
 impl XMLHttpRequestTransport for MockTransport {
     fn Start(
@@ -20,11 +20,11 @@ impl XMLHttpRequestTransport for MockTransport {
 fn profile_full_page_creation_and_bootstrap_isolation() {
     crate::test_thread::run(|| {
         struct NoNetwork;
-        impl url_loader::URLLoader for NoNetwork {
+        impl loader::network::URLLoader for NoNetwork {
             fn Load(
                 &mut self,
-                _: &url_loader::URLRequest,
-            ) -> io::Result<Box<dyn url_loader::URLLoadOperation>> {
+                _: &loader::network::URLRequest,
+            ) -> io::Result<Box<dyn loader::network::URLLoadOperation>> {
                 Err(io::Error::other("creation profile does not navigate"))
             }
         }
@@ -35,7 +35,7 @@ fn profile_full_page_creation_and_bootstrap_isolation() {
             let mut page = crate::page::Page::Create(
                 Rc::new(RefCell::new(NoNetwork)),
                 Rc::new(RefCell::new(
-                    image_decoder::skia_image_decoder::SkiaImageDecoder,
+                    image_decoders::skia_image_decoder::SkiaImageDecoder,
                 )),
                 Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
                 crate::CreateBrowserConstraints(1280, 720),
@@ -101,19 +101,19 @@ fn native_history_retains_window_state_and_restores_host_entry_owners() {
             FrameLoadType, HistoryItemSnapshot, NavigationRequestMetadata, WebNavigationType,
         };
         use std::sync::Arc;
-        struct Response(Option<url_loader::URLResponse>);
-        impl url_loader::URLLoadOperation for Response {
-            fn Poll(&mut self) -> io::Result<Option<url_loader::URLResponse>> {
+        struct Response(Option<loader::network::URLResponse>);
+        impl loader::network::URLLoadOperation for Response {
+            fn Poll(&mut self) -> io::Result<Option<loader::network::URLResponse>> {
                 Ok(self.0.take())
             }
         }
         struct Loader;
-        impl url_loader::URLLoader for Loader {
+        impl loader::network::URLLoader for Loader {
             fn Load(
                 &mut self,
-                request: &url_loader::URLRequest,
-            ) -> io::Result<Box<dyn url_loader::URLLoadOperation>> {
-                Ok(Box::new(Response(Some(url_loader::URLResponse {
+                request: &loader::network::URLRequest,
+            ) -> io::Result<Box<dyn loader::network::URLLoadOperation>> {
+                Ok(Box::new(Response(Some(loader::network::URLResponse {
                     final_url: request.url.clone(),
                     body:
                         b"<!doctype html><title>native history fixture</title><body>history</body>"
@@ -144,7 +144,7 @@ fn native_history_retains_window_state_and_restores_host_entry_owners() {
             crate::page::Page::Create(
                 Rc::new(RefCell::new(Loader)),
                 Rc::new(RefCell::new(
-                    image_decoder::skia_image_decoder::SkiaImageDecoder,
+                    image_decoders::skia_image_decoder::SkiaImageDecoder,
                 )),
                 Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
                 crate::CreateBrowserConstraints(160, 96),
@@ -241,7 +241,7 @@ fn native_history_retains_window_state_and_restores_host_entry_owners() {
         let mut restored = create(Default::default());
         restored
             .OpenRequest(
-                &url_loader::URLRequest {
+                &loader::network::URLRequest {
                     url: one.url.clone(),
                     navigation: Some(metadata.clone()),
                     ..Default::default()
@@ -296,7 +296,7 @@ fn native_history_retains_window_state_and_restores_host_entry_owners() {
         let mut filtered = create(Default::default());
         filtered
             .OpenRequest(
-                &url_loader::URLRequest {
+                &loader::network::URLRequest {
                     url: one.url.clone(),
                     navigation: Some(NavigationRequestMetadata {
                         back_entries: Arc::from([initial, Arc::new(foreign)]),

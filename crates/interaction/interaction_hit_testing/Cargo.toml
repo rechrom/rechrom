@@ -11,7 +11,7 @@ interaction_input = { path = "../interaction_input" }
 # DOM owner (core/dom/node.rs); dom depends on no interaction crate.
 dom = { path = "../../dom" }
 # HitTestResult::GetImage names the ImageResourceContent a LayoutImage holds.
-image_resource = { path = "../../loader/image_resource" }
+image_resource = { path = "../../base/image_resource" }
 layout = { path = "../../layout/layout" }
 # PrePaint's committed FragmentData through paint::queries::PaintQuery, ClipPathClipper
 # and the PaintLayer classification (core/paint code that reads Layout).

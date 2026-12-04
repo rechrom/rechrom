@@ -2,12 +2,12 @@ use super::*;
 use document_resources::DocumentResourceFetcher;
 use javascript::script_engine::ScriptExecutor;
 use loader::{LoaderCommitRequest, LoaderEffect, LoaderResourceReport};
-use script_loading::{
+use script_runner::{
     dynamic_scripts::DynamicScriptTasks,
     script_scheduler::{ScriptLoadClient, ScriptScheduler},
-    LoaderCommittedDocument, LoaderDocumentServices, LoaderEngine, LoaderMutation,
     LoaderScriptHost, ParserServices, ScriptLoadingHost,
 };
+use loader::{LoaderCommittedDocument, LoaderDocumentServices, LoaderEngine, LoaderMutation};
 use std::{cell::RefCell, io, rc::Rc};
 
 pub(super) fn ResetRootDocumentInputForCommit(state: &Rc<PageState>) {
@@ -387,7 +387,7 @@ pub(super) fn RouteLoaderEffects<H: LoaderHost>(
             match effect {
                 LoaderEffect::CommitNavigation(request) => {
                     let committed = host.CommitNavigation(request)?;
-                    engine.ApplyMutation(LoaderMutation::DocumentCommitted(committed))?;
+                    engine.Apply(LoaderMutation::DocumentCommitted(committed))?;
                     resume = true;
                 }
                 LoaderEffect::UpdateDocumentResources {
@@ -396,7 +396,7 @@ pub(super) fn RouteLoaderEffects<H: LoaderHost>(
                 } => {
                     let report =
                         host.UpdateDocumentResources(allowance, drain_render_blocking_styles)?;
-                    engine.ApplyMutation(LoaderMutation::DocumentResourcesUpdated(report))?;
+                    engine.Apply(LoaderMutation::DocumentResourcesUpdated(report))?;
                     resume = true;
                 }
                 LoaderEffect::LoadFinished => host.DidFinishLoad(),
@@ -406,7 +406,7 @@ pub(super) fn RouteLoaderEffects<H: LoaderHost>(
         if !resume {
             return Ok(());
         }
-        effects = engine.Advance(&mut LoaderScriptHost(&mut *host))?;
+        effects = engine.Update(&mut LoaderScriptHost(&mut *host), loader::LoaderUpdate::Advance)?;
     }
 }
 
@@ -534,7 +534,7 @@ impl PageLoaderHost<'_> {
         created: &loader::NavigationDocument,
         resource_engine: Rc<ResourceFetcher>,
         owners: loader::LoaderDocumentOwners,
-    ) -> io::Result<Option<script_loading::LoaderDocumentWindowInstallation>> {
+    ) -> io::Result<Option<loader::LoaderDocumentWindowInstallation>> {
         let previous = self.state.clone();
         let document = Rc::new(DocumentEngine::FromHandle(created.document.clone()));
         let choice = &created.window_choice;
@@ -566,7 +566,7 @@ impl PageLoaderHost<'_> {
         // domain survives navigation, but these document engines do not.
         previous.ShutdownDocumentEngines();
         if choice.Disposition()
-            == document_loader::StaticDocumentWindowDisposition::ReuseInitialWindow
+            == loader::document_loader::StaticDocumentWindowDisposition::ReuseInitialWindow
         {
             previous
                 .document
@@ -588,7 +588,7 @@ impl PageLoaderHost<'_> {
         )));
         if let Some(scripts) = self.scripts.as_deref_mut() {
             let installed = if choice.Disposition()
-                == document_loader::StaticDocumentWindowDisposition::ReuseInitialWindow
+                == loader::document_loader::StaticDocumentWindowDisposition::ReuseInitialWindow
             {
                 scripts.ReuseInitialWindow(state.clone(), choice)
             } else {
@@ -629,13 +629,16 @@ impl PageLoaderHost<'_> {
         *self.script_client = script_client;
         *self.interaction = interaction;
         *self.form_controller = form_controller;
-        Ok(Some(script_loading::LoaderDocumentWindowInstallation {
-            script_executor: self.scripts.as_ref().map(|scripts| scripts.Executor()),
+        Ok(Some(loader::LoaderDocumentWindowInstallation {
+            script_executor: self
+                .scripts
+                .as_ref()
+                .map(|scripts| script_runner::LoaderScriptExecutor(scripts.Executor())),
         }))
     }
     fn InitializeWindowNavigation(
         &mut self,
-        loader: Rc<document_loader::DocumentLoaderNavigationState>,
+        loader: Rc<loader::document_loader::DocumentLoaderNavigationState>,
     ) {
         loader.EnsureHistoryItemForWindow(self.state.document.borrow().GetDocument());
         if let Some(domain) = self.state.local_frames.get() {
@@ -700,7 +703,7 @@ impl PageLoaderHost<'_> {
         let media_state = self.state.clone();
         LoaderDocumentServices {
             document: self.state.document.Handle(),
-            parser: ParserServices {
+            parser: Box::new(ParserServices {
                 resources: self.resources.clone(),
                 scripts: self.scripts.as_deref().map(PageScripts::LoaderServices),
                 render_blocking_media_matches: Rc::new(move |condition| {
@@ -718,7 +721,7 @@ impl PageLoaderHost<'_> {
                         style::parser::media_query_parser::ParseMediaQuerySet(condition);
                     evaluator.EvalSet(&queries)
                 }),
-            },
+            }),
         }
     }
 

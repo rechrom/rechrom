@@ -53,7 +53,7 @@ fn production_inherited_variable_maps_share_backing_until_override() {
     let declarations = (0..256)
         .map(|i| format!("--v{i}:{}px;", i + 1))
         .collect::<std::string::String>();
-    let mut owner = html::html_parser::ParseHTML(&format!("<!doctype html><main id=root style='{declarations}'><div id=a style='width:var(--v0)'><span id=b style='width:var(--v0)'></span></div><div id=override style='--v0:9px;width:var(--v0)'><span id=c style='width:var(--v0)'></span></div><div id=sibling style='width:var(--v0)'></div></main>"));
+    let mut owner = html_parser::html_parser::ParseHTML(&format!("<!doctype html><main id=root style='{declarations}'><div id=a style='width:var(--v0)'><span id=b style='width:var(--v0)'></span></div><div id=override style='--v0:9px;width:var(--v0)'><span id=c style='width:var(--v0)'></span></div><div id=sibling style='width:var(--v0)'></div></main>"));
     let mut engine = DocumentStyleEngine::new(&owner);
     update(&mut engine, &mut owner);
     assert!(
@@ -152,7 +152,7 @@ fn production_inherited_variable_maps_share_backing_until_override() {
 #[test]
 fn production_registered_noninherited_reset_preserves_cow_and_values() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<!doctype html><main id=root style='--v0:1px;--local:23px'><div id=a style='width:var(--local)'><span id=b style='width:var(--local)'></span></div><div id=inherit style='--local:inherit;width:var(--local)'></div></main>");
+    let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><main id=root style='--v0:1px;--local:23px'><div id=a style='width:var(--local)'><span id=b style='width:var(--local)'></span></div><div id=inherit style='--local:inherit;width:var(--local)'></div></main>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
         "@property --local{syntax:'<length>';inherits:false;initial-value:7px}",
     ));

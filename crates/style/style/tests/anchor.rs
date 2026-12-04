@@ -39,7 +39,7 @@ fn parse(id: P, text: &str) -> Vec<style::css_values::PropertyValue> {
 #[test]
 fn anchor_names_scope_and_position_anchor_preserve_document_root_computed_style_identity() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner=html::html_parser::ParseHTML("<div id=p style='anchor-name:--Foo,--foo;anchor-scope:--Foo,--other;position-anchor:--Foo'><div id=c style='anchor-name:inherit;anchor-scope:inherit;position-anchor:inherit'></div><div id=i style='anchor-name:initial;anchor-scope:initial;position-anchor:initial'></div><div id=u style='anchor-name:unset;anchor-scope:unset;position-anchor:unset'></div><div id=a style='anchor-name:none;anchor-scope:all;position-anchor:auto'></div><div id=n style='anchor-scope:none;position-anchor:none'></div></div>");
+    let mut owner=html_parser::html_parser::ParseHTML("<div id=p style='anchor-name:--Foo,--foo;anchor-scope:--Foo,--other;position-anchor:--Foo'><div id=c style='anchor-name:inherit;anchor-scope:inherit;position-anchor:inherit'></div><div id=i style='anchor-name:initial;anchor-scope:initial;position-anchor:initial'></div><div id=u style='anchor-name:unset;anchor-scope:unset;position-anchor:unset'></div><div id=a style='anchor-name:none;anchor-scope:all;position-anchor:auto'></div><div id=n style='anchor-scope:none;position-anchor:none'></div></div>");
     update(&mut owner);
     let (p, c, i, u, a, n) = (
         computed_style(&owner, "p"),
@@ -138,7 +138,7 @@ fn position_area_visibility_and_try_options_reach_computed_style_fields_and_rese
         parsed[1].Value().CssText().Utf8(),
         "--preferred flip-y flip-x, span-right top, --other"
     );
-    let mut owner=html::html_parser::ParseHTML("<div id=p style='position-area:top left;position-visibility:no-overflow anchors-visible;position-try:most-width flip-y flip-x --preferred,top span-right,--other'><div id=c style='position-area:inherit;position-visibility:inherit;position-try:inherit'></div><div id=i style='position-area:initial;position-visibility:initial;position-try:initial'></div><div id=u style='position-area:unset;position-visibility:unset;position-try:unset'></div><div id=r style='position-try-order:most-height;position-try-fallbacks:--old;position-try:none;position-area:none;position-visibility:always'></div><div id=l style='position-area:self-inline-end self-block-start;position-try-fallbacks:flip-block flip-inline flip-start'></div><div id=s style='position-area:span-start;position-try:bottom'></div></div>");
+    let mut owner=html_parser::html_parser::ParseHTML("<div id=p style='position-area:top left;position-visibility:no-overflow anchors-visible;position-try:most-width flip-y flip-x --preferred,top span-right,--other'><div id=c style='position-area:inherit;position-visibility:inherit;position-try:inherit'></div><div id=i style='position-area:initial;position-visibility:initial;position-try:initial'></div><div id=u style='position-area:unset;position-visibility:unset;position-try:unset'></div><div id=r style='position-try-order:most-height;position-try-fallbacks:--old;position-try:none;position-area:none;position-visibility:always'></div><div id=l style='position-area:self-inline-end self-block-start;position-try-fallbacks:flip-block flip-inline flip-start'></div><div id=s style='position-area:span-start;position-try:bottom'></div></div>");
     update(&mut owner);
     let (p, c, i, u, r, l, s) = (
         computed_style(&owner, "p"),

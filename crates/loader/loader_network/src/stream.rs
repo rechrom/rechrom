@@ -1,0 +1,156 @@
+//! Response headers, bounded body chunks, and a single terminal notification.
+#![allow(non_snake_case)]
+use crate::{URLLoadOperation, URLResponse};
+use std::{io, sync::Arc};
+
+pub type URLWakeCallback = Arc<dyn Fn() + Send + Sync>;
+#[derive(Clone, Debug, Default)]
+pub struct URLResponseHead {
+    pub final_url: String,
+    pub status_code: i64,
+    pub mime_type: String,
+    pub content_dpr: Option<f64>,
+    pub content_disposition: String,
+    pub content_language: String,
+    pub text_encoding: String,
+    pub request_referrer: Option<String>,
+    pub referrer_policy: Option<crate::ReferrerPolicy>,
+    pub content_security_policy: Vec<String>,
+    pub content_security_policy_report_only: Vec<String>,
+    pub response_address_space: crate::http_transport::IPAddressSpace,
+    pub permissions_policy: String,
+    pub feature_policy: String,
+    pub document_policy: String,
+    pub document_policy_report_only: String,
+    pub require_document_policy: String,
+}
+#[derive(Debug)]
+pub enum URLLoadEvent {
+    Response(URLResponseHead),
+    Data(Vec<u8>),
+    Finished,
+}
+pub trait URLStreamOperation {
+    /// Never waits. Data events contain at most max_bytes bytes. Dropping the
+    /// operation cancels delivery, including a producer blocked by backpressure.
+    fn Poll(&mut self, max_bytes: usize) -> io::Result<Option<URLLoadEvent>>;
+    fn SetWakeCallback(&mut self, _callback: URLWakeCallback) {}
+}
+impl URLResponse {
+    pub fn Head(&self) -> URLResponseHead {
+        URLResponseHead {
+            final_url: self.final_url.clone(),
+            status_code: self.status_code,
+            mime_type: self.mime_type.clone(),
+            content_dpr: self.content_dpr,
+            content_disposition: self.content_disposition.clone(),
+            content_language: self.content_language.clone(),
+            text_encoding: self.text_encoding.clone(),
+            request_referrer: self.request_referrer.clone(),
+            referrer_policy: self.referrer_policy,
+            content_security_policy: self.content_security_policy.clone(),
+            content_security_policy_report_only: self.content_security_policy_report_only.clone(),
+            response_address_space: self.response_address_space,
+            permissions_policy: self.permissions_policy.clone(),
+            feature_policy: self.feature_policy.clone(),
+            document_policy: self.document_policy.clone(),
+            document_policy_report_only: self.document_policy_report_only.clone(),
+            require_document_policy: self.require_document_policy.clone(),
+        }
+    }
+}
+
+/// Compatibility for application-defined complete-response loaders and
+/// already resident data:/memory: input. HTTP and file: override this adapter.
+pub(crate) struct BufferedURLStream {
+    operation: Option<Box<dyn URLLoadOperation>>,
+    response: Option<URLResponse>,
+    offset: usize,
+    finished: bool,
+}
+impl BufferedURLStream {
+    pub(crate) fn new(operation: Box<dyn URLLoadOperation>) -> Self {
+        Self {
+            operation: Some(operation),
+            response: None,
+            offset: 0,
+            finished: false,
+        }
+    }
+}
+impl URLStreamOperation for BufferedURLStream {
+    fn Poll(&mut self, max_bytes: usize) -> io::Result<Option<URLLoadEvent>> {
+        if max_bytes == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "body budget must be positive",
+            ));
+        }
+        if self.finished {
+            return Ok(None);
+        }
+        if let Some(operation) = &mut self.operation {
+            let Some(response) = operation.Poll()? else {
+                return Ok(None);
+            };
+            let head = response.Head();
+            self.response = Some(response);
+            self.operation.take();
+            return Ok(Some(URLLoadEvent::Response(head)));
+        }
+        let response = self.response.as_ref().expect("response precedes body");
+        if self.offset < response.body.len() {
+            let end = response
+                .body
+                .len()
+                .min(self.offset.saturating_add(max_bytes));
+            let data = response.body[self.offset..end].to_vec();
+            self.offset = end;
+            return Ok(Some(URLLoadEvent::Data(data)));
+        }
+        self.response.take();
+        self.finished = true;
+        Ok(Some(URLLoadEvent::Finished))
+    }
+
+    fn SetWakeCallback(&mut self, callback: URLWakeCallback) {
+        if let Some(operation) = &mut self.operation {
+            operation.SetWakeCallback(callback);
+        } else {
+            callback();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Ready(Option<URLResponse>);
+    impl URLLoadOperation for Ready {
+        fn Poll(&mut self) -> io::Result<Option<URLResponse>> {
+            Ok(self.0.take())
+        }
+    }
+
+    #[test]
+    fn buffered_adapter_delivers_policy_metadata_before_body() {
+        let policies = vec!["img-src 'self'".into(), "default-src https:".into()];
+        let response = URLResponse {
+            referrer_policy: Some(crate::ReferrerPolicy::NoReferrer),
+            content_security_policy: policies.clone(),
+            body: vec![42],
+            ..Default::default()
+        };
+        let mut stream = BufferedURLStream::new(Box::new(Ready(Some(response))));
+        let Some(URLLoadEvent::Response(head)) = stream.Poll(1).unwrap() else {
+            panic!("response headers must precede body");
+        };
+        assert_eq!(
+            head.referrer_policy,
+            Some(crate::ReferrerPolicy::NoReferrer)
+        );
+        assert_eq!(head.content_security_policy, policies);
+        assert!(matches!(stream.Poll(1).unwrap(), Some(URLLoadEvent::Data(data)) if data == [42]));
+    }
+}

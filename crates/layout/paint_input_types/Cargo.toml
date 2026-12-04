@@ -10,7 +10,7 @@ edition = "2021"
 canvas_resource = { path = "../../graphics/canvas/canvas_resource" }
 foundation = { path = "../../base" }
 font_engine = { path = "../../text/font_engine" }
-image_resource = { path = "../../loader/image_resource" }
+image_resource = { path = "../../base/image_resource" }
 layout_style = { path = "../layout_style" }
 
 [lib]

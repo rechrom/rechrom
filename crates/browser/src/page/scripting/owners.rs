@@ -63,24 +63,24 @@ impl ScriptExecutor for PageDocumentScriptExecutor {
     }
 }
 
-struct SharedXHRTransport(Rc<RefCell<Box<dyn xhr_transport::XMLHttpRequestTransport>>>);
-impl xhr_transport::XMLHttpRequestTransport for SharedXHRTransport {
+struct SharedXHRTransport(Rc<RefCell<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestTransport>>>);
+impl loader::fetch::xhr_transport::XMLHttpRequestTransport for SharedXHRTransport {
     fn Start(
         &mut self,
-        request: &xhr_transport::XMLHttpRequestData,
-    ) -> io::Result<Box<dyn xhr_transport::XMLHttpRequestOperation>> {
+        request: &loader::fetch::xhr_transport::XMLHttpRequestData,
+    ) -> io::Result<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestOperation>> {
         self.0.borrow_mut().Start(request)
     }
 }
 /// Transport service identity is Page scoped; requests/tasks remain owned by
 /// their original Window. A new Window never steals the old Window's jobs.
 pub(super) struct PageWindowScriptFactory {
-    pub(in crate::page) xhr: Rc<RefCell<Box<dyn xhr_transport::XMLHttpRequestTransport>>>,
+    pub(in crate::page) xhr: Rc<RefCell<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestTransport>>>,
     pub(in crate::page) user_agent: String,
 }
 impl PageWindowScriptFactory {
     pub(super) fn new(
-        xhr: Box<dyn xhr_transport::XMLHttpRequestTransport>,
+        xhr: Box<dyn loader::fetch::xhr_transport::XMLHttpRequestTransport>,
         user_agent: String,
     ) -> Self {
         Self {
@@ -432,7 +432,7 @@ pub(in crate::page) struct InstalledPageWindow {
     pub(super) prepared: PreparedPageWindow,
     pub(super) old_realm: javascript::javascript_runtime::JavaScriptRealm,
     pub(super) bootstrap_errors: Vec<JavaScriptException>,
-    disposition: document_loader::StaticDocumentWindowDisposition,
+    disposition: loader::document_loader::StaticDocumentWindowDisposition,
 }
 impl InstalledPageWindow {
     pub(in crate::page) fn Engine(&self) -> ::interaction::Interaction<'static> {
@@ -531,7 +531,7 @@ impl PageScripts {
     pub(in crate::page) fn CreateNewWindowRealm(
         &self,
         prepared: PreparedPageWindow,
-        choice: &document_loader::StaticDocumentWindowChoice,
+        choice: &loader::document_loader::StaticDocumentWindowChoice,
     ) -> Result<InstalledPageWindow, PageWindowPublishError> {
         if !Rc::ptr_eq(&self.owners, &prepared.expected) {
             return Err(PageWindowPublishError::StaleWindow);
@@ -546,7 +546,7 @@ impl PageScripts {
         {
             return Err(PageWindowPublishError::StaleWindow);
         }
-        if choice.Disposition() != document_loader::StaticDocumentWindowDisposition::NewWindow {
+        if choice.Disposition() != loader::document_loader::StaticDocumentWindowDisposition::NewWindow {
             return Err(PageWindowPublishError::RequiresNewWindow);
         }
         // LocalDOMWindow::Reset -> FrameDestroyed (1119-1168). Document
@@ -582,10 +582,10 @@ impl PageScripts {
     pub(in crate::page) fn ReuseInitialWindow(
         &self,
         state: Rc<PageState>,
-        choice: &document_loader::StaticDocumentWindowChoice,
+        choice: &loader::document_loader::StaticDocumentWindowChoice,
     ) -> Result<InstalledPageWindow, PageWindowPublishError> {
         if choice.Disposition()
-            != document_loader::StaticDocumentWindowDisposition::ReuseInitialWindow
+            != loader::document_loader::StaticDocumentWindowDisposition::ReuseInitialWindow
             || choice.SourceDocument() != self.owners.document.borrow().GetDocument().RootHandle()
         {
             return Err(PageWindowPublishError::StaleWindow);
@@ -671,7 +671,7 @@ impl PageScripts {
             .borrow_mut()
             .DisassociateWindowDocument();
         if installed.disposition
-            == document_loader::StaticDocumentWindowDisposition::ReuseInitialWindow
+            == loader::document_loader::StaticDocumentWindowDisposition::ReuseInitialWindow
         {
             let mut script = self.script.borrow_mut();
             let realm = script.Realm().clone();

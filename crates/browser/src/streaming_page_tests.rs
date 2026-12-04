@@ -5,7 +5,7 @@ use std::{
     io,
     rc::Rc,
 };
-use url_loader::{
+use loader::network::{
     URLLoadEvent, URLLoadOperation, URLLoader, URLRequest, URLResponse, URLResponseHead,
     URLStreamOperation,
 };
@@ -66,7 +66,7 @@ fn create(scripting: bool) -> (Page, Events, Responses, Rc<Cell<usize>>) {
     let registry = crate::CreateLayoutRegistry();
     let scripts = scripting.then(|| ScriptEnvironment {
         runtime: Box::new(javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::new()),
-        xhr: xhr_transport::CreateHTTPXMLHttpRequestTransport(&Default::default()).unwrap(),
+        xhr: loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&Default::default()).unwrap(),
         user_agent: "stream-test".into(),
     });
     let page = Page::Create(
@@ -75,7 +75,7 @@ fn create(scripting: bool) -> (Page, Events, Responses, Rc<Cell<usize>>) {
             resources: resources.clone(),
         })),
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
         crate::CreateBrowserConstraints(320, 200),
@@ -815,17 +815,17 @@ fn real_http() {
         gate.recv_timeout(Duration::from_secs(5)).unwrap();
         socket.write_all(last.as_bytes()).unwrap();
     });
-    let options = url_loader::DefaultURLLoaderOptions {
+    let options = loader::network::DefaultURLLoaderOptions {
         max_retries: 0,
         ..Default::default()
     };
     let registry = crate::CreateLayoutRegistry();
     let mut page = Page::Create(
         Rc::new(RefCell::new(
-            url_loader::DefaultURLLoader::new(options).unwrap(),
+            loader::network::DefaultURLLoader::new(options).unwrap(),
         )),
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
         crate::CreateBrowserConstraints(320, 200),
@@ -912,14 +912,14 @@ fn real_http_module_dependency_wait_keeps_page_frames_and_tasks_running() {
         let registry = crate::CreateLayoutRegistry();
         let mut page = Page::Create(
             Rc::new(RefCell::new(
-                url_loader::DefaultURLLoader::new(url_loader::DefaultURLLoaderOptions {
+                loader::network::DefaultURLLoader::new(loader::network::DefaultURLLoaderOptions {
                     max_retries: 0,
                     ..Default::default()
                 })
                 .unwrap(),
             )),
             Rc::new(RefCell::new(
-                image_decoder::skia_image_decoder::SkiaImageDecoder,
+                image_decoders::skia_image_decoder::SkiaImageDecoder,
             )),
             Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
             crate::CreateBrowserConstraints(320, 200),
@@ -927,7 +927,7 @@ fn real_http_module_dependency_wait_keeps_page_frames_and_tasks_running() {
                 runtime: Box::new(
                     javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::new(),
                 ),
-                xhr: xhr_transport::CreateHTTPXMLHttpRequestTransport(&Default::default()).unwrap(),
+                xhr: loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&Default::default()).unwrap(),
                 user_agent: "module-stream-test".into(),
             }),
             None,

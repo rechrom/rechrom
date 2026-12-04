@@ -8,7 +8,7 @@ publish = false
 intersection_observer = { path = "../../script/webapi/intersection_observer" }
 resize_observer = { path = "../../script/webapi/resize_observer" }
 url = "2"
-navigation_history = { path = "../../loader/navigation_history" }
+navigation_history = { path = "../../base/navigation_history" }
 interaction_event_dispatch = { path = "../interaction_event_dispatch" }
 interaction_focus = { path = "../interaction_focus" }
 interaction_input = { path = "../interaction_input" }
@@ -26,7 +26,7 @@ foundation = { path = "../../base" }
 font_engine = { path = "../../text/font_engine" }
 layout_style = { path = "../../layout/layout_style" }
 layout_geometry = { path = "../../layout/layout_geometry" }
-image_resource = { path = "../../loader/image_resource" }
+image_resource = { path = "../../base/image_resource" }
 
 [dev-dependencies]
 icu_bidi = { path = "../../base/icu_bidi" }

@@ -230,7 +230,7 @@ fn node(owner: &dom::DOM, id: &str) -> usize {
 #[test]
 fn variables_and_container_numeric_ranges_compute_through_production_style() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner=html::html_parser::ParseHTML("<div id=outer style='font-size:20px;--base:10px;--gap:calc(var(--base) + 1em);--angle:calc(.25turn + 90deg);--time:calc(100ms + .2s)'><span id=target></span></div>");
+    let mut owner=html_parser::html_parser::ParseHTML("<div id=outer style='font-size:20px;--base:10px;--gap:calc(var(--base) + 1em);--angle:calc(.25turn + 90deg);--time:calc(100ms + .2s)'><span id=target></span></div>");
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#target{width:calc(var(--gap) * 2);height:clamp(10px,calc(50% - 2px),100px);opacity:max(25%,50%);z-index:calc(-1.5);transition-duration:max(100ms,.2s)}@container style(calc(1em + 5px) < --gap < max(35px, 2em)){#target{margin-left:calc(5px + 1em)}}@container style(170deg < --angle < 200deg){#target{padding-top:5px}}@container style(200ms < --time < .4s){#target{padding-bottom:7px}}"));
     let target = node(&owner, "target");
     let outer = node(&owner, "outer");

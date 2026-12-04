@@ -18,16 +18,16 @@ pub(super) struct LocalFrameWindow {
     credentialless: bool,
     pub(super) interaction: Rc<crate::interaction_services::PageInteraction>,
     pub(super) navigation: Rc<super::navigation_api::NavigationWindowEnvironment>,
-    pub(super) connected: Rc<script_loading::ConnectedResourceDiscovery>,
+    pub(super) connected: Rc<document_resources::ConnectedResourceDiscovery>,
     pending_events: Rc<Cell<usize>>,
     page: Weak<PageState>,
 }
-struct SharedXHR(Rc<RefCell<Box<dyn xhr_transport::XMLHttpRequestTransport>>>);
-impl xhr_transport::XMLHttpRequestTransport for SharedXHR {
+struct SharedXHR(Rc<RefCell<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestTransport>>>);
+impl loader::fetch::xhr_transport::XMLHttpRequestTransport for SharedXHR {
     fn Start(
         &mut self,
-        request: &xhr_transport::XMLHttpRequestData,
-    ) -> io::Result<Box<dyn xhr_transport::XMLHttpRequestOperation>> {
+        request: &loader::fetch::xhr_transport::XMLHttpRequestData,
+    ) -> io::Result<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestOperation>> {
         self.0.borrow_mut().Start(request)
     }
 }
@@ -273,7 +273,7 @@ impl LocalFrameScriptFactory {
         {
             interaction.SetFormStateFileReader(reader);
         }
-        let connected = Rc::new(script_loading::ConnectedResourceDiscovery::new(
+        let connected = Rc::new(document_resources::ConnectedResourceDiscovery::new(
             runtime.document.Handle(),
         ));
         connected.SetResources(runtime.resources.clone());

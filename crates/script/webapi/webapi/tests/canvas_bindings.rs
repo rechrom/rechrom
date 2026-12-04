@@ -6,17 +6,17 @@ use std::{cell::RefCell, rc::Rc};
 use webapi::{dom_bindings::DOMJavaScriptBindings, realm_global::WindowJavaScriptBindings};
 
 struct NoNetwork;
-impl xhr_transport::XMLHttpRequestTransport for NoNetwork {
+impl loader::fetch::xhr_transport::XMLHttpRequestTransport for NoNetwork {
     fn Start(
         &mut self,
-        _: &xhr_transport::XMLHttpRequestData,
-    ) -> std::io::Result<Box<dyn xhr_transport::XMLHttpRequestOperation>> {
+        _: &loader::fetch::xhr_transport::XMLHttpRequestData,
+    ) -> std::io::Result<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestOperation>> {
         Err(std::io::Error::other("fixture has no network"))
     }
 }
 
 fn run(script: &str) {
-    let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(
+    let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
         "<!doctype html><canvas id=canvas></canvas>",
     )));
     let changed = document.clone();

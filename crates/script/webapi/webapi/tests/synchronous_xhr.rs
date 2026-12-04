@@ -4,7 +4,7 @@ use javascript::{
 };
 use std::{cell::RefCell, io, rc::Rc};
 use webapi::{dom_bindings::DOMJavaScriptBindings, realm_global::WindowJavaScriptBindings};
-use xhr_transport::{
+use loader::fetch::xhr_transport::{
     XMLHttpRequestData, XMLHttpRequestOperation, XMLHttpRequestTransport, XMLHttpResponseData,
 };
 
@@ -36,7 +36,7 @@ impl XMLHttpRequestTransport for RecordingTransport {
 
 #[test]
 fn synchronous_xhr_blocks_on_the_existing_transport_and_returns_response() {
-    let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(
+    let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
         "<!doctype html><html><body></body></html>",
     )));
     let changed = document.clone();

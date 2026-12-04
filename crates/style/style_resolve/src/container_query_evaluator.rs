@@ -557,7 +557,7 @@ mod tests {
 
     fn evaluate_width(width: Option<f64>) -> KleeneValue {
         let owner =
-            html::html_parser::ParseHTML("<div id=container><span id=subject></span></div>");
+            html_parser::html_parser::ParseHTML("<div id=container><span id=subject></span></div>");
         let document = owner.GetDocument();
         let container = node_with_id(document, "container");
         let subject = node_with_id(document, "subject");
@@ -640,7 +640,7 @@ mod tests {
     #[test]
     fn nearest_size_container_walks_slots_and_shadow_hosts_in_the_flat_tree() {
         let _heap = foundation::LayoutHeapScope::new();
-        let mut owner = html::html_parser::ParseHTML(
+        let mut owner = html_parser::html_parser::ParseHTML(
             "<!doctype html><x-host id=host><span id=light slot=named></span><span id=unslotted slot=missing></span></x-host>",
         );
         let document = owner.GetDocumentMut();

@@ -14,7 +14,7 @@ layout = { path = "../layout/layout" }
 # The live ComputedStyle values the facade reads (FillLayer attachments).
 layout_style = { path = "../layout/layout_style" }
 paint_input_types = { path = "../layout/paint_input_types" }
-image_resource = { path = "../loader/image_resource" }
+image_resource = { path = "../base/image_resource" }
 paint_artifact = { path = "paint_artifact" }
 paint_painter_base = { path = "paint_painter_base" }
 paint_painter_box = { path = "paint_painter_box" }

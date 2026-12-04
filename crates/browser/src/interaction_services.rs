@@ -930,17 +930,17 @@ mod tests {
     #[test]
     fn parser_reports_focus_listener_error_before_enclosing_script_error() {
         struct Offline;
-        impl url_loader::URLLoader for Offline {
+        impl loader::network::URLLoader for Offline {
             fn Load(
                 &mut self,
-                _: &url_loader::URLRequest,
-            ) -> std::io::Result<Box<dyn url_loader::URLLoadOperation>> {
+                _: &loader::network::URLRequest,
+            ) -> std::io::Result<Box<dyn loader::network::URLLoadOperation>> {
                 Err(std::io::Error::other("unexpected external resource"))
             }
         }
         #[derive(Default)]
         struct Client(Vec<String>);
-        impl script_loading::script_scheduler::ScriptLoadClient for Client {
+        impl script_runner::script_scheduler::ScriptLoadClient for Client {
             fn DidReportScriptError(&mut self, e: &JavaScriptException) {
                 self.0.push(e.message.clone());
             }
@@ -953,7 +953,7 @@ mod tests {
                 crate::dom_mutation::ApplyDOMTreeMutation(&mut mutated.borrow_mut(), m)
             }),
         )));
-        let mut scheduler = script_loading::script_scheduler::ScriptScheduler::new(
+        let mut scheduler = script_runner::script_scheduler::ScriptScheduler::new(
             document,
             bindings.clone(),
             Rc::new(RefCell::new(Offline)),
@@ -973,7 +973,7 @@ mod tests {
 
     #[test]
     fn source_state_consumer_validates_all_ids_and_invalidates_only_on_change() {
-        let document = Rc::new(RefCell::new(html::html_parser::ParseHTML("<input id=a>")));
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML("<input id=a>")));
         let bindings = Rc::new(RefCell::new(DOMJavaScriptBindings::new(
             document.clone(),
             Box::new(|_| {}),
@@ -1038,7 +1038,7 @@ mod tests {
 
     #[test]
     fn source_window_document_order_and_listener_exception_reporting_survive_reentry() {
-        let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
             "<input id=a><input id=b>",
         )));
         let mutated = document.clone();

@@ -1822,7 +1822,7 @@ tree went from about 7,730 to 7,440 lines.
   `RegisterBindingFunction`; Blink's V8PerContextData keeps the same
   per-context objects). `idl_runtime.js`'s `install` / `wrap` use them;
   `__domInstall` / `__domWrap`, their router arms and global names are
-  gone. The Window (and script_loading's test host) forward the two
+  gone. The Window (and script_runner's test host) forward the two
   methods to the DOM bindings. `__domInvoke` stays the generated members'
   one host-call entry.
 - Named property interceptors from IDL specials:

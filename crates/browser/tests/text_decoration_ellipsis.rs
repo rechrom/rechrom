@@ -8,7 +8,7 @@ use browser::page::Page;
 use layout::{values::FontFace, result::PaintFragmentCursor};
 use paint::artifact::DisplayItemType;
 use std::{cell::RefCell, io, rc::Rc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
 struct Operation(Option<URLResponse>);
 
@@ -57,7 +57,7 @@ fn generated_ellipsis_paints_glyphs_without_text_decoration() {
         let mut page = Page::Create(
             Rc::new(RefCell::new(FixtureLoader(html.to_vec()))),
             Rc::new(RefCell::new(
-                image_decoder::skia_image_decoder::SkiaImageDecoder,
+                image_decoders::skia_image_decoder::SkiaImageDecoder,
             )),
             Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
             constraints,

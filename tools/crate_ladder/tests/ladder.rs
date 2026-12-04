@@ -50,7 +50,7 @@ const ROOTS: &[(&str, Root)] = &[
     // depends on it, so it is a platform root (a Platform root may not
     // name a Value root).
     ("text_break", Root::Platform),
-    ("image_decoder", Root::Platform),
+    ("image_decoders", Root::Platform),
     ("image_resource", Root::Platform),
     ("web_font", Root::Platform),
     // Canvas values Paint, cc and Viz name (crates/graphics/canvas/README.md): the
@@ -236,24 +236,21 @@ const ENGINES: &[Engine] = &[
         name: "Loader",
         pipeline: false,
         facades: &[
-            "html",
-            // core/loader/document_loader.cc: navigation lifecycle, commit
-            // decisions and parser feeding. Its document-side resource
-            // clients are the assembly crate `document_resources`.
-            "document_loader",
-            // LoaderEngine: parser feeding and navigation completion. The
-            // parser's script runner and resource host are injected through
-            // `loader::ScriptHost` (html_parser_script_runner.cc runs a
-            // parser-blocking script mid-parse); the assembly crate
-            // `script_loading` implements it.
+            // core/html/parser and core/xml: the parser `loader` feeds;
+            // fragment and SVG-document parsing are its outside entry points.
+            "html_parser",
+            // core/loader (FrameLoader, DocumentLoader): navigation, commit
+            // and parser feeding. Its document-side resource clients are the
+            // assembly crate `document_resources`. The parser's script runner
+            // is injected through `loader::ScriptHost`
+            // (html_parser_script_runner.cc runs a parser-blocking script
+            // mid-parse); `script_runner` implements it.
             "loader",
-            "resource",
-            "url_loader",
-            "http_transport",
-            "xhr_transport",
-            "fetch_policy",
-            "decode",
-            "net_filename",
+            // platform/loader/fetch: ResourceFetcher, resources, XHR transport.
+            "loader_fetch",
+            // services/network + net: URLLoader, HTTP, fetch security policy,
+            // MIME and content disposition.
+            "loader_network",
         ],
         internals: &[],
         // The HTML parser builds into the DOM owner (boundary 1).
@@ -280,7 +277,7 @@ const ENGINES: &[Engine] = &[
         // PaintLayer classification: core/paint/paint_layer.cc HitTestLayer,
         // core/paint/clip_path_clipper.cc. Paint values come from paint_artifact
         // and paint_shape.
-        uses: &["dom", "cssom", "html", "layout", "paint"],
+        uses: &["dom", "cssom", "html_parser", "layout", "paint"],
     },
     Engine {
         name: "javascript",
@@ -333,7 +330,9 @@ const ENGINES: &[Engine] = &[
             "style",
             "interaction",
             "javascript",
-            "xhr_transport",
+            // XMLHttpRequest transport and fetch values through the Loader facade
+            // (`loader::fetch`, `loader::network`).
+            "loader",
             // WebGL context state and validation (crates/graphics/gpu/README.md):
             // Blink modules/webgl, below the `webapi_webgl` bindings.
             "webgl",
@@ -365,7 +364,7 @@ const ENGINES: &[Engine] = &[
         facades: &["document_image"],
         internals: &[],
         // The isolated SVG Style/Layout/Paint lifecycle.
-        uses: &["dom", "cssom", "html", "style", "layout", "paint"],
+        uses: &["dom", "cssom", "html_parser", "style", "layout", "paint"],
     },
     Engine {
         name: "raster",
@@ -411,7 +410,7 @@ const ASSEMBLY: &[&str] = &[
     // ScriptRunner and the parser's resource host compile and run scripts
     // (`javascript`, `webapi`) and parse style sheets (`style`) for the
     // Loader's parser pipeline.
-    "script_loading",
+    "script_runner",
     "open",
     "crate_ladder",
 ];
@@ -2860,4 +2859,49 @@ fn font_engine_three_doors() {
     }
 
     assert!(violations.is_empty(), "font_engine doors (AGENTS.md 1.4 font_engine):\n{}", violations.join("\n"));
+}
+
+/// Loader (AGENTS.md 1.3): `crates/loader` holds exactly the Loader's five
+/// packages, one Chromium unit each: `loader` (core/loader, the facade and
+/// LoaderEngine), `html_parser` (core/html/parser + core/xml), `loader_fetch`
+/// (platform/loader/fetch), `loader_network` (services/network + net) and
+/// `image_decoders` (platform/image-decoders). Outside code names the facade
+/// (its `fetch` and `network` topics), the parser it feeds and the codec root;
+/// `loader_fetch` and `loader_network` stay inside the engine.
+#[test]
+fn loader_three_doors() {
+    let loader_root = normalize(&root().join("crates/loader"));
+    let mut on_disk: Vec<String> = std::fs::read_dir(&loader_root)
+        .expect("read crates/loader")
+        .flatten()
+        .filter(|entry| entry.path().join("Cargo.toml").exists())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    on_disk.sort();
+    assert_eq!(
+        on_disk,
+        ["html_parser", "image_decoders", "loader", "loader_fetch", "loader_network"],
+        "crates/loader holds the five Loader packages; a new one needs its Chromium unit here"
+    );
+
+    const INTERNAL: &[&str] = &["loader_fetch", "loader_network"];
+    let mut manifests = Vec::new();
+    for top in ["crates", "apps", "tools"] {
+        manifests_under(&root().join(top), &mut manifests);
+    }
+    let mut violations = Vec::new();
+    for manifest in manifests {
+        let dir = normalize(manifest.parent().unwrap());
+        if dir.starts_with(&loader_root) {
+            continue;
+        }
+        let (from, deps) = manifest_path_deps(&manifest);
+        for dep in deps.iter().filter(|dep| dep.parent() == Some(loader_root.as_path())) {
+            let to = dep.file_name().unwrap().to_string_lossy().into_owned();
+            if INTERNAL.contains(&to.as_str()) {
+                violations.push(format!("{from} -> {to}: name it through loader::fetch or loader::network"));
+            }
+        }
+    }
+    assert!(violations.is_empty(), "Loader doors (AGENTS.md 1.3 Loader):\n{}", violations.join("\n"));
 }

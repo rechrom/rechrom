@@ -43,7 +43,7 @@ fn update(owner: &mut dom::DOM) {
 #[test]
 fn counters_merge_duplicate_names_preserve_lists_and_inherit_each_directive() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=p style='counter-increment:n 2 n 3 extra;counter-reset:n 7 n 9;counter-set:n 4 n calc(5 + 1)'><div id=c style='counter-increment:inherit;counter-reset:inherit;counter-set:inherit'></div><div id=i style='counter-increment:initial;counter-reset:initial;counter-set:initial'></div><div id=clear style='counter-increment:none;counter-reset:none;counter-set:none'></div><div id=keep style='counter-increment:inherit;counter-reset:none;counter-set:inherit'></div><div id=sat style='counter-increment:n 2147483647 n 1 negative -9999999999;counter-reset:n 9999999999;counter-set:n -9999999999'></div></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=p style='counter-increment:n 2 n 3 extra;counter-reset:n 7 n 9;counter-set:n 4 n calc(5 + 1)'><div id=c style='counter-increment:inherit;counter-reset:inherit;counter-set:inherit'></div><div id=i style='counter-increment:initial;counter-reset:initial;counter-set:initial'></div><div id=clear style='counter-increment:none;counter-reset:none;counter-set:none'></div><div id=keep style='counter-increment:inherit;counter-reset:none;counter-set:inherit'></div><div id=sat style='counter-increment:n 2147483647 n 1 negative -9999999999;counter-reset:n 9999999999;counter-set:n -9999999999'></div></div>");
     update(&mut owner);
     let p = computed_style(&owner, "p");
     let c = computed_style(&owner, "c");
@@ -102,7 +102,7 @@ fn counters_merge_duplicate_names_preserve_lists_and_inherit_each_directive() {
 #[test]
 fn quotes_computed_style_pairs_none_auto_initial_and_inheritance() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=p style='quotes:&quot;\\ab &quot; &quot;\\bb &quot; &quot;\\2039 &quot; &quot;\\203a &quot;'><div id=c style='quotes:inherit'></div><div id=n style='quotes:none'></div><div id=a style='quotes:auto'></div><div id=i style='quotes:initial'></div></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=p style='quotes:&quot;\\ab &quot; &quot;\\bb &quot; &quot;\\2039 &quot; &quot;\\203a &quot;'><div id=c style='quotes:inherit'></div><div id=n style='quotes:none'></div><div id=a style='quotes:auto'></div><div id=i style='quotes:initial'></div></div>");
     update(&mut owner);
     let p = computed_style(&owner, "p");
     let c = computed_style(&owner, "c");
@@ -127,7 +127,7 @@ fn quotes_computed_style_pairs_none_auto_initial_and_inheritance() {
 #[test]
 fn list_shorthand_resets_omitted_fields_and_inherits_computed_style_values() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=p style='list-style:inside &quot;\\2192 &quot;'><div id=c style='list-style:inherit'></div><div id=i style='list-style:initial'></div><div id=reset style='list-style-position:inside;list-style-type:&quot;old&quot;;list-style-image:linear-gradient(red,blue);list-style:decimal'></div><div id=n style='list-style:none none inside'></div><div id=g style='list-style-image:linear-gradient(red,blue)'></div></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=p style='list-style:inside &quot;\\2192 &quot;'><div id=c style='list-style:inherit'></div><div id=i style='list-style:initial'></div><div id=reset style='list-style-position:inside;list-style-type:&quot;old&quot;;list-style-image:linear-gradient(red,blue);list-style:decimal'></div><div id=n style='list-style:none none inside'></div><div id=g style='list-style-image:linear-gradient(red,blue)'></div></div>");
     update(&mut owner);
     let p = computed_style(&owner, "p");
     let c = computed_style(&owner, "c");

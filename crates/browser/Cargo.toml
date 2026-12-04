@@ -6,7 +6,7 @@ edition = "2021"
 [dependencies]
 serde_json = "1"
 intersection_observer = { path = "../script/webapi/intersection_observer" }
-navigation_history = { path = "../loader/navigation_history" }
+navigation_history = { path = "../base/navigation_history" }
 scroll_animation = { path = "../compositor/scroll_animation" }
 # cc value roots the document side names (element ids, scroll sources,
 # geometry, the input-queue messages).
@@ -26,28 +26,23 @@ animation = { path = "../animation" }
 style = { path = "../style/style" }
 browser_tracing = { path = "../base/tracing" }
 url = "2"
-document_loader = { path = "../loader/document_loader" }
-document_resources = { path = "../loader/document_resources" }
+document_resources = { path = "document_resources" }
 document = { path = "document" }
 loader = { path = "../loader/loader" }
-script_loading = { path = "../loader/script_loading" }
-resource = { path = "../loader/resource" }
-decode = { path = "../loader/decode" }
+script_runner = { path = "../script/script_runner" }
 interaction = { path = "../interaction/interaction" }
 cssom = { path = "../dom/cssom" }
 dom = { path = "../dom" }
-html = { path = "../loader/html" }
+html_parser = { path = "../loader/html_parser" }
 javascript = { path = "../script/javascript" }
 webapi = { path = "../script/webapi/webapi" }
-xhr_transport = { path = "../loader/xhr_transport" }
-image_decoder = { path = "../loader/image_decoder" }
+image_decoders = { path = "../loader/image_decoders" }
 document_image = { path = "document_image" }
-image_resource = { path = "../loader/image_resource" }
+image_resource = { path = "../base/image_resource" }
 layout = { path = "../layout/layout", default-features = false }
 layout_style = { path = "../layout/layout_style" }
 paint = { path = "../paint" }
 paint_skia = { path = "../paint/paint_skia" }
-url_loader = { path = "../loader/url_loader" }
 renderer = { path = "../viz/renderer" }
 renderer_skia = { path = "../viz/renderer_skia" }
 raster = { path = "../graphics/raster" }

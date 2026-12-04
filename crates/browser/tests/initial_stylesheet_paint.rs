@@ -8,7 +8,7 @@ use std::{
     io,
     rc::Rc,
 };
-use url_loader::{
+use loader::network::{
     URLLoadEvent, URLLoadOperation, URLLoader, URLRequest, URLResponse, URLResponseHead,
     URLStreamOperation,
 };
@@ -69,7 +69,7 @@ fn page() -> (Page, Events, Responses) {
             resources: resources.clone(),
         })),
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
         browser::CreateBrowserConstraints(320, 200),

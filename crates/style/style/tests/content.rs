@@ -35,7 +35,7 @@ fn content(style: &layout_style::style::computed_style::ComputedStyle) -> String
 #[test]
 fn content_string_attr_important_and_mutation_use_computed_style_data() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=target data-label=one></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=target data-label=one></div>");
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS(
         "#target{content:'origin'} #target::before{content:'wrong'} #target::before{content:attr(DATA-LABEL) ' \\41' !important} #target::before{content:'later'} #target::after{content:none}"));
     let target = node(&owner, "target");
@@ -81,7 +81,7 @@ fn content_string_attr_important_and_mutation_use_computed_style_data() {
 #[test]
 fn content_inherit_is_chromium_noop_and_revert_layer_uses_normal_cascade() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=target></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=target></div>");
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS(
         "@layer base, override; #target{content:'origin'} #target::after{content:'earlier';content:inherit !important} @layer base{#target::before{content:'base'}} @layer override{#target::before{content:'override';content:revert-layer}}"));
     let target = node(&owner, "target");

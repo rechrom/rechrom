@@ -47,7 +47,7 @@ fn ua_rule_set(css: &str, media: &MediaValuesCachedData) -> ActiveStyleSheetRule
 fn production_element_and_pseudo_hosts_share_selector_state_but_not_sessions() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData::default();
-    let owner = html::html_parser::ParseHTML(
+    let owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><div id=first></div><div id=second></div>",
     );
     let document = owner.GetDocument();
@@ -127,7 +127,7 @@ fn translated_quirks_color_uses_document_text_color_owner() {
     // than ordinary inheritance or a keyword approximation.
     let media = MediaValuesCachedData::default();
     let owner =
-        html::html_parser::ParseHTML("<body><table id=target><tr><td>x</td></tr></table>");
+        html_parser::html_parser::ParseHTML("<body><table id=target><tr><td>x</td></tr></table>");
     let initial = InitialStyleForDocument(&media, ColorSchemeSettings::default());
     let mut parent_builder =
         ComputedStyleBuilder::from_style(StyleRef(&initial));
@@ -176,7 +176,7 @@ fn translated_html_ua_quirky_em_and_auto_base_use_element_owner() {
         qem.GetType(),
         crate::css_primitive_value::UnitType::kQuirkyEms
     );
-    let owner = html::html_parser::ParseHTML(
+    let owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><p id=paragraph>x</p>\
          <select id=popup><option>x</option></select>\
          <select id=multiple-popup multiple size=1><option>x</option></select>",
@@ -227,7 +227,7 @@ fn translated_html_ua_quirky_em_and_auto_base_use_element_owner() {
 fn translated_html_ua_lh_math_uses_current_computed_line_height() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData::default();
-    let owner = html::html_parser::ParseHTML("<!doctype html><button id=target>x</button>");
+    let owner = html_parser::html_parser::ParseHTML("<!doctype html><button id=target>x</button>");
     let ua = ua_rule_set(
         "button { line-height:32px; min-block-size:max(24px, 1lh) }",
         &media,
@@ -257,7 +257,7 @@ fn translated_html_ua_lh_math_uses_current_computed_line_height() {
 fn translated_rlh_uses_document_root_computed_line_height() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData::default();
-    let owner = html::html_parser::ParseHTML(
+    let owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><html id=root><body><div id=target>x</div></body></html>",
     );
     let author = rule_set(
@@ -331,7 +331,7 @@ fn translated_html_ua_textarea_resize_uses_document_setting_owner() {
 
     let resolve = |text_areas_are_resizable| {
         let mut owner =
-            html::html_parser::ParseHTML("<!doctype html><textarea id=target></textarea>");
+            html_parser::html_parser::ParseHTML("<!doctype html><textarea id=target></textarea>");
         owner
             .GetDocumentMut()
             .SetTextAreasAreResizable(text_areas_are_resizable);
@@ -377,7 +377,7 @@ fn translated_html_ua_small_control_system_font_uses_document_setting_owner() {
     )));
 
     let mut owner =
-        html::html_parser::ParseHTML("<!doctype html><button id=target>control</button>");
+        html_parser::html_parser::ParseHTML("<!doctype html><button id=target>control</button>");
     owner.GetDocumentMut().SetDefaultFontSize(18.0);
     let ua = ua_rule_set("button { font:-webkit-small-control }", &media);
     let initial = InitialStyleForDocument(&media, ColorSchemeSettings::default());
@@ -405,7 +405,7 @@ fn translated_html_ua_small_control_system_font_uses_document_setting_owner() {
 fn translated_html_ua_auto_appearance_uses_form_control_and_theme_owner() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData::default();
-    let owner = html::html_parser::ParseHTML(
+    let owner = html_parser::html_parser::ParseHTML(
         "<!doctype html>\
          <button id=button>x</button>\
          <input id=submit type=submit>\
@@ -477,7 +477,7 @@ fn translated_html_ua_auto_appearance_uses_form_control_and_theme_owner() {
 fn translated_html_ua_textfield_decoration_container_uses_retained_shadow_owner() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData::default();
-    let owner = html::html_parser::ParseHTML(
+    let owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><input id=target type=search value=fixture>",
     );
     let document = owner.GetDocument();
@@ -538,7 +538,7 @@ fn translated_html_ua_textfield_decoration_container_uses_retained_shadow_owner(
 fn translated_mathml_custom_length_properties_reach_computed_style() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData::default();
-    let owner = html::html_parser::ParseHTML(
+    let owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><math>\
          <mspace id=space width=4px height=2em depth=3px></mspace>\
          <mspace id=invalid width=50% height=calc(2px) depth=-1px></mspace>\
@@ -602,7 +602,7 @@ fn translated_mathml_custom_length_properties_reach_computed_style() {
 fn translated_nested_ua_declarations_preserve_button_alignment() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData::default();
-    let owner = html::html_parser::ParseHTML("<!doctype html><button id=target>x</button>");
+    let owner = html_parser::html_parser::ParseHTML("<!doctype html><button id=target>x</button>");
     let initial = InitialStyleForDocument(&media, ColorSchemeSettings::default());
     for css in [
         "button {text-align:center;color:red}",
@@ -635,7 +635,7 @@ fn translated_nested_ua_declarations_preserve_button_alignment() {
 fn translated_svg_presentation_attributes_reach_computed_style_style() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData::default();
-    let owner = html::html_parser::ParseHTML(
+    let owner = html_parser::html_parser::ParseHTML(
         r##"<!doctype html><svg><path id="shape" fill="none" stroke="#123456"
             stroke-width="2" stroke-linecap="round" fill-rule="evenodd"
             transform="translate(3 4)" d="M0 0L10 10"/></svg>"##,
@@ -675,7 +675,7 @@ fn translated_svg_presentation_attributes_reach_computed_style_style() {
 fn translated_mathml_presentation_attributes_reach_cascade_and_computed_style() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData::default();
-    let owner = html::html_parser::ParseHTML(
+    let owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><math>\
          <mstyle id=attributes mathsize=20px mathcolor=#123456 \
            mathbackground=#abcdef scriptlevel=3 displaystyle=false dir=rtl></mstyle>\
@@ -790,7 +790,7 @@ fn translated_initial_style_keeps_device_scale_out_of_layout_zoom() {
 fn translated_state_records_author_flags() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData::default();
-    let owner = html::html_parser::ParseHTML("<!doctype html><div id=target></div>");
+    let owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target></div>");
     let target = element_with_id(owner.GetDocument(), "target");
     let resolver = StyleResolver::new(
         matching_inputs(owner.GetDocument(), target, &media, rule_set("", &media), Vec::new()),
@@ -817,7 +817,7 @@ fn translated_state_records_author_flags() {
 fn translated_matched_properties_cache_hits_and_rejects_stateful_results() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData::default();
-    let owner = html::html_parser::ParseHTML(
+    let owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><main><div id=first class=hit></div><div id=second class=hit></div></main>",
     );
     let first = element_with_id(owner.GetDocument(), "first");
@@ -950,7 +950,7 @@ fn translated_match_all_rules_applies_ordinary_author_rules() {
     };
     let css = "#target.hit { display:block; position:absolute; width:25px; opacity:.5 } \
                #target.miss { width:99px }";
-    let owner = html::html_parser::ParseHTML("<!doctype html><div id=target class=hit></div>");
+    let owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target class=hit></div>");
     let target = element_with_id(owner.GetDocument(), "target");
     let expected_values = (
         EDisplay::kBlock,
@@ -1014,7 +1014,7 @@ fn translated_match_all_rules_retains_parser_owned_inline_style() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData::default();
     let mut owner =
-        html::html_parser::ParseHTML("<!doctype html><div id=target style='width:17px'></div>");
+        html_parser::html_parser::ParseHTML("<!doctype html><div id=target style='width:17px'></div>");
     let target = element_with_id(owner.GetDocument(), "target");
     let result = StyleResolver::MatchAllRulesForElement(RuleMatchingInputs {
         document: owner.GetDocument(),
@@ -1119,7 +1119,7 @@ fn translated_match_all_rules_retains_parser_owned_inline_style() {
             CSSParserMode::kHTMLStandardMode,
         )
     ));
-    let other = html::html_parser::ParseHTML("<!doctype html><div style='width:23px'></div>");
+    let other = html_parser::html_parser::ParseHTML("<!doctype html><div style='width:23px'></div>");
     let replacement = declarations.Resolve(
         other.GetDocument(),
         target,
@@ -1133,7 +1133,7 @@ fn translated_match_all_rules_uses_document_old_style_for_starting_style() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData::default();
     let mut owner =
-        html::html_parser::ParseHTML("<!doctype html><div id=target class=hit></div>");
+        html_parser::html_parser::ParseHTML("<!doctype html><div id=target class=hit></div>");
     let target = element_with_id(owner.GetDocument(), "target");
     let css = "@starting-style{.hit{font-size:31px}}.hit{width:7px}";
 
@@ -1178,7 +1178,7 @@ fn translated_apply_base_style_no_cache_applies_author_and_inline_declarations()
         ..Default::default()
     };
     let css = "#target.hit { display:block; position:absolute; width:25px; opacity:.5 }";
-    let owner = html::html_parser::ParseHTML(
+    let owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><div id=target class=hit style='width:33px'></div>",
     );
     let target = element_with_id(owner.GetDocument(), "target");
@@ -1225,7 +1225,7 @@ fn translated_apply_base_style_routes_supported_pseudo_requests_through_collecto
         (PseudoId::kPseudoIdAfter, 22.0),
         (PseudoId::kPseudoIdFirstLetter, 23.0),
     ] {
-        let owner = html::html_parser::ParseHTML(
+        let owner = html_parser::html_parser::ParseHTML(
             "<!doctype html><div id=target class=host>fixture</div>",
         );
         let target = element_with_id(owner.GetDocument(), "target");
@@ -1266,7 +1266,7 @@ fn translated_pseudo_starting_style_uses_the_pseudo_old_style_owner() {
     let css = "@starting-style{.host::first-letter{font-size:31px}}\
                .host::first-letter{opacity:.5}";
     let mut owner =
-        html::html_parser::ParseHTML("<!doctype html><div id=target class=host>fixture</div>");
+        html_parser::html_parser::ParseHTML("<!doctype html><div id=target class=host>fixture</div>");
     let target = element_with_id(owner.GetDocument(), "target");
     // The originating element already has an old style, but its newly
     // generated ::first-letter does not. Chromium keys the starting-style
@@ -1312,7 +1312,7 @@ fn translated_pseudo_starting_style_uses_the_pseudo_old_style_owner() {
 fn translated_apply_base_style_matches_retained_ua_shadow_placeholder() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData::default();
-    let owner = html::html_parser::ParseHTML(
+    let owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><input id=target class=host placeholder=fixture>",
     );
     let target = element_with_id(owner.GetDocument(), "target");
@@ -1353,7 +1353,7 @@ fn retained_ua_shadow_names_and_media_host_reach_source_callbacks() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData::default();
     let owner =
-        html::html_parser::ParseHTML("<!doctype html><input id=target placeholder=fixture>");
+        html_parser::html_parser::ParseHTML("<!doctype html><input id=target placeholder=fixture>");
     let target = element_with_id(owner.GetDocument(), "target");
     let placeholder = owner
         .GetDocument()
@@ -1385,7 +1385,7 @@ fn retained_ua_shadow_names_and_media_host_reach_source_callbacks() {
     );
 
     let mut media_owner =
-        html::html_parser::ParseHTML("<!doctype html><video id=media></video>");
+        html_parser::html_parser::ParseHTML("<!doctype html><video id=media></video>");
     let media_host = element_with_id(media_owner.GetDocument(), "media");
     let control = {
         let document = media_owner.GetDocumentMut();
@@ -1419,7 +1419,7 @@ fn retained_ua_shadow_names_and_media_host_reach_source_callbacks() {
 fn non_html_base_style_accepts_absent_optional_ua_resources() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData::default();
-    let owner = html::html_parser::ParseHTML(
+    let owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><svg id=svg></svg><math id=math><mi>x</mi></math>",
     );
     let parent = InitialStyleForDocument(&media, ColorSchemeSettings::default());
@@ -1456,7 +1456,7 @@ fn translated_apply_base_style_reuses_custom_env_and_attr_collaborators() {
     let css = "#target { --fixture-width:37px; width:var(--fixture-width); \
                height:env(fixture-size); min-width:attr(data-size px) }";
     let owner =
-        html::html_parser::ParseHTML("<!doctype html><div id=target data-size=43></div>");
+        html_parser::html_parser::ParseHTML("<!doctype html><div id=target data-size=43></div>");
     let target = element_with_id(owner.GetDocument(), "target");
     let environment = TestEnvironment(variable_data("41px"));
     let attribute_source =
@@ -1517,7 +1517,7 @@ fn translated_apply_base_style_reuses_animation_interpolation_owner() {
         ..Default::default()
     };
     let css = "#target { width:10px; opacity:.2!important }";
-    let mut owner = html::html_parser::ParseHTML("<!doctype html><div id=target></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target></div>");
     let target = element_with_id(owner.GetDocument(), "target");
     let target_id = owner.GetDocument().Node(target).Id();
     owner.GetDocumentMut().SetAnimationStyle(
@@ -1578,7 +1578,7 @@ fn animated_z_index_auto_recomputes_context_and_retains_unanimated_base() {
         ..Default::default()
     };
     let css = "#target { position:relative; z-index:1 }";
-    let mut owner = html::html_parser::ParseHTML("<!doctype html><div id=target></div>");
+    let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target></div>");
     let target = element_with_id(owner.GetDocument(), "target");
     let target_id = owner.GetDocument().Node(target).Id();
     owner.GetDocumentMut().SetAnimationStyle(
@@ -1631,7 +1631,7 @@ fn translated_resolve_base_style_uses_typed_parent_overrides() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData::default();
     let owner =
-        html::html_parser::ParseHTML("<!doctype html><main><div id=target></div></main>");
+        html_parser::html_parser::ParseHTML("<!doctype html><main><div id=target></div></main>");
     let target = element_with_id(owner.GetDocument(), "target");
     let initial = InitialStyleForDocument(&media, ColorSchemeSettings::default());
 
@@ -1681,7 +1681,7 @@ fn production_resolver_applies_chromium_forced_colors_adjustment() {
         em_size: 16.0,
         ..Default::default()
     };
-    let owner = html::html_parser::ParseHTML("<!doctype html><div id=target></div>");
+    let owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target></div>");
     let target = element_with_id(owner.GetDocument(), "target");
     let parent = InitialStyleForDocument(&media, ColorSchemeSettings::default());
     let mut collaborators = StyleResolverInputs::ordinary(media.em_size);
@@ -1746,7 +1746,7 @@ fn translated_apply_base_style_accepts_document_element_collaborators() {
         em_size: 16.0,
         ..Default::default()
     };
-    let owner = html::html_parser::ParseHTML("<!doctype html><body></body>");
+    let owner = html_parser::html_parser::ParseHTML("<!doctype html><body></body>");
     let root = owner
         .GetDocument()
         .Node(owner.GetDocument().Root())

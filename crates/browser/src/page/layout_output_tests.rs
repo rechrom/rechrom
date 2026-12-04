@@ -21,7 +21,7 @@ fn constraints() -> ConstraintSpace {
 }
 fn state(html: &str) -> Rc<PageState> {
     let state = PageState::new(constraints(), Rc::new(RefCell::new(Client::default())));
-    *state.document.borrow_mut() = html::html_parser::ParseHTML(html);
+    *state.document.borrow_mut() = html_parser::html_parser::ParseHTML(html);
     state
 }
 fn id(state: &PageState, name: &str) -> u64 {
@@ -268,11 +268,11 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
     });
 }
 struct NoNetwork;
-impl url_loader::URLLoader for NoNetwork {
+impl loader::network::URLLoader for NoNetwork {
     fn Load(
         &mut self,
-        _: &url_loader::URLRequest,
-    ) -> std::io::Result<Box<dyn url_loader::URLLoadOperation>> {
+        _: &loader::network::URLRequest,
+    ) -> std::io::Result<Box<dyn loader::network::URLLoadOperation>> {
         Err(std::io::Error::other("unexpected fixture network request"))
     }
 }
@@ -283,17 +283,17 @@ fn completed_frame_retains_layout_output_without_a_second_measurement_layout() {
         let mut page = Page::Create(
             Rc::new(RefCell::new(NoNetwork)),
             Rc::new(RefCell::new(
-                image_decoder::skia_image_decoder::SkiaImageDecoder,
+                image_decoders::skia_image_decoder::SkiaImageDecoder,
             )),
             Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
             constraints(),
             None,
             None,
         );
-        *page.state.document.borrow_mut() = html::html_parser::ParseHTML(
+        *page.state.document.borrow_mut() = html_parser::html_parser::ParseHTML(
             "<html><body><div id=b style='width:40px;height:20px'></div></body></html>",
         );
-        page.loader_engine.AdoptDocument().unwrap();
+        page.loader_engine.Apply(loader::LoaderMutation::AdoptDocument).unwrap();
         page.UpdateFrameIfNeeded().unwrap();
         let frame = page
             .frame
@@ -321,17 +321,17 @@ fn style_write_geometry_and_frame_share_source_layout_and_match_fresh_pixels() {
         let mut page = Page::Create(
             Rc::new(RefCell::new(NoNetwork)),
             Rc::new(RefCell::new(
-                image_decoder::skia_image_decoder::SkiaImageDecoder,
+                image_decoders::skia_image_decoder::SkiaImageDecoder,
             )),
             Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
             constraints(),
             None,
             None,
         );
-        *page.state.document.borrow_mut() = html::html_parser::ParseHTML(
+        *page.state.document.borrow_mut() = html_parser::html_parser::ParseHTML(
             "<html><body style='margin:0'><div id=b style='width:40px;height:20px;background:red'></div></body></html>",
         );
-        page.loader_engine.AdoptDocument().unwrap();
+        page.loader_engine.Apply(loader::LoaderMutation::AdoptDocument).unwrap();
         page.UpdateFrameIfNeeded().unwrap();
         assert_eq!(page.state.full_layout_lifecycles.get(), 1);
         let node = id(&page.state, "b");
@@ -362,7 +362,7 @@ fn style_write_geometry_and_frame_share_source_layout_and_match_fresh_pixels() {
         );
         // Obtain the comparison from a fresh resident native tree, not a second
         // paint of the reused fragment snapshot.
-        let mut owner = html::html_parser::ParseHTML(
+        let mut owner = html_parser::html_parser::ParseHTML(
             "<html><body style='margin:0'><div id=b style='width:80px;height:20px;background:blue'></div></body></html>",
         );
         crate::style_services::ResolveLayoutStyles(&mut owner, &page.state.constraints.borrow());
@@ -393,17 +393,17 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
         let mut page = Page::Create(
             Rc::new(RefCell::new(NoNetwork)),
             Rc::new(RefCell::new(
-                image_decoder::skia_image_decoder::SkiaImageDecoder,
+                image_decoders::skia_image_decoder::SkiaImageDecoder,
             )),
             Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
             constraints(),
             None,
             None,
         );
-        *page.state.document.borrow_mut() = html::html_parser::ParseHTML(
+        *page.state.document.borrow_mut() = html_parser::html_parser::ParseHTML(
             "<html><body style='margin:0'><div id=b style='width:40px;height:20px;background:red;opacity:.3'></div></body></html>",
         );
-        page.loader_engine.AdoptDocument().unwrap();
+        page.loader_engine.Apply(loader::LoaderMutation::AdoptDocument).unwrap();
         page.UpdateFrameIfNeeded().unwrap();
         let node = id(&page.state, "b");
         let before = geometry(&page.state, node);
@@ -438,7 +438,7 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
             320,
             200,
         );
-        let mut owner = html::html_parser::ParseHTML(
+        let mut owner = html_parser::html_parser::ParseHTML(
             "<html><body style='margin:0'><div id=b style='width:40px;height:20px;background:blue;opacity:.6'></div></body></html>",
         );
         crate::style_services::ResolveLayoutStyles(&mut owner, &page.state.constraints.borrow());

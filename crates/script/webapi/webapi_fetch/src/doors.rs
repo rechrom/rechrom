@@ -6,7 +6,7 @@ use interaction::abort::CancellableAbortTask;
 use interaction::events::EventTarget;
 use javascript::javascript_runtime::JavaScriptHostRuntime;
 use std::rc::{Rc, Weak};
-use xhr_transport::{XMLHttpRequestData, XMLHttpResponseData};
+use loader::fetch::xhr_transport::{XMLHttpRequestData, XMLHttpResponseData};
 
 /// Posts an AbortSignal.timeout() task through the Window's task runner
 /// (Blink abort_signal.cc AbortSignal::Timeout posts a delayed task on its
@@ -23,7 +23,7 @@ pub type AbortTaskScheduler = Rc<
 
 /// The loader transport XMLHttpRequest and fetch() start requests on
 /// (core/loader/threadable_loader.cc); the embedding supplies it.
-pub use xhr_transport::XMLHttpRequestTransport;
+pub use loader::fetch::xhr_transport::XMLHttpRequestTransport;
 
 /// A native XMLHttpRequest's ThreadableLoader (core/loader/
 /// threadable_loader.cc) on the Window: the facade implements it over the

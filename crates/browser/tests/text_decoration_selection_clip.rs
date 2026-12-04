@@ -9,7 +9,7 @@ use interaction::input_events::{InputEvent, MouseButton, MouseEvent, MouseEventT
 use layout::{values::{FontFace, NodeKind}, result::PaintFragmentCursor};
 use paint::artifact::DisplayItemType;
 use std::{cell::RefCell, io, rc::Rc};
-use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
 struct Operation(Option<URLResponse>);
 
@@ -67,7 +67,7 @@ fn load_page(html: &[u8]) -> Page {
     let mut page = Page::Create(
         Rc::new(RefCell::new(FixtureLoader(html.to_vec()))),
         Rc::new(RefCell::new(
-            image_decoder::skia_image_decoder::SkiaImageDecoder,
+            image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
         constraints,
@@ -229,7 +229,7 @@ fn selection_splits_originating_and_selection_decoration_passes() {
         let mut page = Page::Create(
             Rc::new(RefCell::new(FixtureLoader(html.to_vec()))),
             Rc::new(RefCell::new(
-                image_decoder::skia_image_decoder::SkiaImageDecoder,
+                image_decoders::skia_image_decoder::SkiaImageDecoder,
             )),
             Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
             constraints,

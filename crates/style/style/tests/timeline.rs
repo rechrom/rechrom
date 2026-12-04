@@ -47,7 +47,7 @@ fn names(values: &[foundation::AtomicString]) -> Vec<std::string::String> {
 #[test]
 fn timeline_shorthands_align_defaults_and_reset_computed_style_lists() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML("<div id=p></div><i id=r></i>");
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=p></div><i id=r></i>");
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#p{scroll-timeline:--A x,none,--C inline;view-timeline:--V 10% 20px inline,none y,--W auto -2em}#r{scroll-timeline:--Old y,--Other x;scroll-timeline:--New;view-timeline:--Old 1px 2px x;view-timeline:--New}"));
     let mut engine = StyleEngine::new(&owner);
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
@@ -88,7 +88,7 @@ fn timeline_shorthands_align_defaults_and_reset_computed_style_lists() {
 #[test]
 fn independent_lists_css_wide_and_scope_use_real_computed_style_fields() {
     let _heap = foundation::LayoutHeapScope::new();
-    let mut owner = html::html_parser::ParseHTML(
+    let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=p><i id=c></i><i id=r></i><i id=u></i><i id=bad></i></div>",
     );
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#p{scroll-timeline-name:--First,none,--Last;scroll-timeline-axis:y;view-timeline-name:--One,--Two;view-timeline-axis:x,inline,y;view-timeline-inset:auto,calc(10% + 2px) -5%,3px;timeline-scope:--First,--One}#c{scroll-timeline:inherit;view-timeline:inherit;timeline-scope:inherit}#r{scroll-timeline:initial;view-timeline:initial;timeline-scope:initial}#u{scroll-timeline:unset;view-timeline:unset;timeline-scope:unset}#bad{scroll-timeline:--Saved y;scroll-timeline:x --Bad;view-timeline:--Saved 4px;view-timeline:--Bad inline x;timeline-scope:--Saved;timeline-scope:all}"));
