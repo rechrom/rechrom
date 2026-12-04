@@ -9,19 +9,19 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::sync::Arc;
 
-use font_engine::fonts::canvas_rotation_in_vertical::IsCanvasRotationInVerticalUpright;
-use font_engine::fonts::opentype::open_type_math_support::{MathConstants, OpenTypeMathSupport};
+use font_engine::shaping::IsCanvasRotationInVerticalUpright;
+use font_engine::description::{MathConstants, OpenTypeMathSupport};
 use text_break::hyphenation::HyphenationBackend;
 use text_break::hyphenation_services::{
     HyphenationResolver, HyphenationResolverScope,
 };
-use font_engine::text::implementation::opentype_font::FontMetric;
+use font_engine::embedder::FontMetric;
 use text_break::phrase_break_services::{
     PhraseBreakResolver, PhraseBreakResolverScope,
 };
 use font_engine::{
-    CanvasRotationInVertical, Font, FontBaseline,
-    FontSmoothingMode, HarfBuzzShaper, ShapeResultView, SimpleFontData,
+    description::{Font, FontBaseline, FontSmoothingMode, SimpleFontData},
+    shaping::{CanvasRotationInVertical, HarfBuzzShaper, ShapeResultView},
 };
 use text_break::hyphenation::Hyphenation;
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;

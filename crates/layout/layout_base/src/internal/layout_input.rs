@@ -325,7 +325,7 @@ pub enum TextOrientation {
     kUpright,
     kSideways,
 }
-pub use font_engine::resolver::FontSmoothing;
+pub use font_engine::description::FontSmoothing;
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextCombine {
@@ -946,8 +946,8 @@ impl Default for NodeKind {
 }
 
 // Catalog types are owned by the platform-neutral font engine.
-pub use font_engine::resolver::{FontFace, FontUnicodeRange};
-pub use font_engine::{FontFallbackRole, FontVariation};
+pub use font_engine::description::{FontFace, FontUnicodeRange};
+pub use font_engine::description::{FontFallbackRole, FontVariation};
 
 // cpp: layoutng/internal/layout_input.h:1054-1064
 pub use image_resource::PaintImage;
@@ -1051,15 +1051,15 @@ pub struct ConstraintSpace {
     pub phrase_break: Option<std::sync::Arc<dyn PhraseBreakProvider>>,
     pub text_transform: Option<std::sync::Arc<dyn TextTransformProvider>>,
     pub font_backend_factory:
-        Option<std::sync::Arc<dyn font_engine::fonts::font_backend::FontBackendFactory>>,
+        Option<std::sync::Arc<dyn font_engine::embedder::FontBackendFactory>>,
     /// Pure font-discovery outbox; the embedding drains it between passes.
-    pub font_queries: Option<font_engine::FontQueryCollector>,
+    pub font_queries: Option<font_engine::system::FontQueryCollector>,
     /// Retained document-agnostic font computation service assembled by Page.
     /// Standalone callers may omit it and use the catalog compatibility path.
     pub font_engine: Option<font_engine::FontEngineHandle>,
     /// Shared immutable font resources. Clones retain the same snapshot;
     /// mutation creates a new catalog generation through copy-on-write.
-    pub fonts: font_engine::FontFaceCatalog,
+    pub fonts: font_engine::description::FontFaceCatalog,
     /// Shared with each published PaintResources by reference count.
     pub images: std::sync::Arc<[PaintImage]>,
     /// Immutable front-buffer snapshots supplied by the Canvas package for
@@ -1095,7 +1095,7 @@ impl Default for ConstraintSpace {
             font_backend_factory: None,
             font_engine: None,
             font_queries: None,
-            fonts: font_engine::FontFaceCatalog::default(),
+            fonts: font_engine::description::FontFaceCatalog::default(),
             images: Default::default(),
             canvases: Default::default(),
         }

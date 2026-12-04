@@ -1079,8 +1079,8 @@ mod font_identity_tests {
         assert_ne!(old_face.bytes.as_ptr(), new_face.bytes.as_ptr());
     }
 
-    fn render_selected_source(bytes: font_engine::SharedFontBytes, face_index: u32) -> Vec<u8> {
-        use font_engine::{OpenTypeFont, TextDirection};
+    fn render_selected_source(bytes: font_engine::embedder::SharedFontBytes, face_index: u32) -> Vec<u8> {
+        use font_engine::embedder::{OpenTypeFont, TextDirection};
         let font = OpenTypeFont::new_shared(bytes.clone(), face_index, 24.0, &[]);
         let shaped = font.ShapeRun("Exact face", TextDirection::kLtr, "en", "Latn");
         assert!(!shaped.glyphs.is_empty());

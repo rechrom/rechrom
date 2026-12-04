@@ -9,9 +9,9 @@ pub use foundation::{
     BorderLineStyle, LayoutEdges as Edges, LayoutOffset as Offset, LayoutSize as Size,
     TransformMatrix,
 };
-pub use font_engine::resolver::FontSmoothing;
-pub use font_engine::resolver::{FontFace, FontUnicodeRange};
-pub use font_engine::{FontFallbackRole, FontVariation};
+pub use font_engine::description::FontSmoothing;
+pub use font_engine::description::{FontFace, FontUnicodeRange};
+pub use font_engine::description::{FontFallbackRole, FontVariation};
 pub use image_resource::PaintImage;
 
 use crate::layout_input_types::Color;

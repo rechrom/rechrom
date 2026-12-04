@@ -2,7 +2,7 @@
 
 #![allow(non_snake_case)]
 
-use font_engine::{fonts::font_vertical_position_type::IsLineOverSide, FontVerticalPositionType};
+use font_engine::description::{FontVerticalPositionType, IsLineOverSide};
 use foundation::{FloatValueForLength, LayoutUnit, Length, ResolvedUnderlinePosition};
 use layout_style::style::computed_style::ComputedStyle;
 
@@ -163,7 +163,7 @@ impl<'a> TextDecorationOffset<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use font_engine::Font;
+    use font_engine::description::Font;
     use foundation::{LayoutHeapScope, MakeGarbageCollected};
 
     #[test]

@@ -162,7 +162,7 @@ pub fn CreateSVGImageDecoderWithConstraints(
 /// FontPlatformData cache survives Document replacement on the renderer main
 /// thread; the embedding retains this bounded service while each Document
 /// keeps its own FontEngine, selection and layout state.
-pub type BrowserFontBackendFactory = Option<std::sync::Arc<dyn font_engine::FontBackendFactory>>;
+pub type BrowserFontBackendFactory = Option<std::sync::Arc<dyn font_engine::embedder::FontBackendFactory>>;
 
 pub fn CreateBrowserFontBackendFactory() -> BrowserFontBackendFactory {
     #[cfg(any(target_vendor = "apple", windows))]
@@ -278,16 +278,16 @@ pub fn CreateBrowserConstraintsWithFontBackendFactory(
     // A small immutable emergency face permits speculative layout while the
     // host resolves actual CSS/platform matches. No installed font catalog is
     // opened or parsed here; query completion happens before publication.
-    space.fonts = vec![font_engine::FontFace {
+    space.fonts = vec![font_engine::description::FontFace {
         family: "Rechrom Emergency".into(),
-        bytes: font_engine::SharedFontBytes::from_static(include_bytes!(
+        bytes: font_engine::embedder::SharedFontBytes::from_static(include_bytes!(
             "../../../assets/fonts/Roboto-Regular.ttf"
         )),
-        fallback_role: font_engine::FontFallbackRole::kLastResort,
+        fallback_role: font_engine::description::FontFallbackRole::kLastResort,
         ..Default::default()
     }]
     .into();
-    space.font_queries = Some(font_engine::FontQueryCollector::default());
+    space.font_queries = Some(font_engine::system::FontQueryCollector::default());
     space.text_transform = Some(std::sync::Arc::new(
         text_transform::BrowserTextTransformProvider,
     ));

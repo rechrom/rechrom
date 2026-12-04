@@ -696,8 +696,8 @@ impl ResourceReferenceDirty {
 /// font aliases; preparing a replacement cannot mutate the old selector.
 pub(super) struct PageDocumentFontInputs {
     engine: font_engine::FontEngineHandle,
-    queries: Option<font_engine::FontQueryCollector>,
-    faces: font_engine::FontFaceCatalog,
+    queries: Option<font_engine::system::FontQueryCollector>,
+    faces: font_engine::description::FontFaceCatalog,
     pending: Cell<bool>,
 }
 impl PageDocumentFontInputs {
@@ -819,7 +819,7 @@ struct PageDomainServices {
     outbound_child_frames: RefCell<std::collections::VecDeque<PageChildCompositorFrame>>,
     synchronous_presenter: RefCell<Option<synchronous_presenter::SynchronousPresenter>>,
     constraints: Rc<RefCell<ConstraintSpace>>,
-    platform_fonts: font_engine::FontFaceCatalog,
+    platform_fonts: font_engine::description::FontFaceCatalog,
     visual_viewport_identity: u64,
     client: Rc<RefCell<dyn PageClient>>,
     should_paint_base_background_color: Rc<Cell<bool>>,
@@ -1969,7 +1969,7 @@ impl PageState {
     ) -> Rc<Self> {
         let mut constraints = previous.constraints.borrow().clone();
         constraints.fonts = previous.platform_fonts.clone();
-        constraints.font_queries = Some(font_engine::FontQueryCollector::default());
+        constraints.font_queries = Some(font_engine::system::FontQueryCollector::default());
         Self::WithDocumentEngines(
             document,
             layout::LayoutEngine::new(&crate::CreateLayoutRegistry()),
@@ -2004,7 +2004,7 @@ impl PageState {
         let style_engine = style::StyleEngine::new(&document.borrow());
         let platform_fonts = constraints.fonts.clone();
         let mut font_engine = font_engine::FontEngine::new(
-            previous.map_or_else(font_engine::FontContextVersion::default, |previous| {
+            previous.map_or_else(font_engine::mutation::FontContextVersion::default, |previous| {
                 previous.system_fonts.borrow().ContextVersion()
             }),
             constraints.font_backend_factory.clone(),
@@ -2014,7 +2014,7 @@ impl PageState {
                 as f32,
         );
         font_engine
-            .ApplyMutation(font_engine::FontMutation::SetFaces(
+            .Apply(font_engine::mutation::FontMutation::SetFaces(
                 constraints.fonts.iter().cloned().collect(),
             ))
             .expect("initial font catalog mutation");
@@ -5151,7 +5151,7 @@ impl Page {
     }
     /// Inject an embedding-owned platform font service. Discovery/opening run
     /// at the host boundary, never inside FontEngine or Layout computation.
-    pub fn SetSystemFontProvider(&mut self, provider: Box<dyn font_engine::SystemFontProvider>) {
+    pub fn SetSystemFontProvider(&mut self, provider: Box<dyn font_engine::system::SystemFontProvider>) {
         self.state
             .system_fonts
             .borrow_mut()

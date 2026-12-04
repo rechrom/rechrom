@@ -6,7 +6,7 @@ use crate::{
     decorating_box::DecoratingBox, inline_paint_context::InlinePaintContext,
     line_relative_rect::LineRelativeOffset,
 };
-use font_engine::{FontBaseline, FontVerticalPositionType};
+use font_engine::description::{FontBaseline, FontVerticalPositionType};
 pub use foundation::ResolvedUnderlinePosition;
 use foundation::{
     gfx, Color, DecorationGeometry, EBoxDecorationBreak, ETextDecorationStyle, FloatValueForLength,
@@ -870,7 +870,7 @@ struct DecoratedRunMetrics {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use font_engine::Font;
+    use font_engine::description::Font;
     use foundation::{
         EBoxDecorationBreak, LayoutHeapScope, Length, MakeGarbageCollected, TextDecorationThickness,
     };

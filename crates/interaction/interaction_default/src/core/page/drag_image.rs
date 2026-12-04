@@ -1,8 +1,8 @@
 //! DragImage's reusable image/font policy, core/page/drag_image.cc:78-98,129-269.
 //! Raster remains an injected Paint/Raster leaf.
 use font_engine::{
-    plain_text_painter::{PlainTextPaint, PlainTextPainter},
-    FontDescription, FontFamily, FontFamilyType, FontMetrics, FontSelectionValue,
+    description::{FontDescription, FontFamily, FontFamilyType, FontMetrics, FontSelectionValue},
+    embedder::{PlainTextPaint, PlainTextPainter},
 };
 use foundation::TextDirection;
 
@@ -57,7 +57,7 @@ pub fn CreateLinkDragImage<C: DragLabelFontContext>(
         let mut d = FontDescription::default();
         d.SetFamily(&FontFamily::new(
             foundation::AtomicString::from_utf16(
-                &font_engine::plain_text_painter::DragLabelSystemFontFamily()
+                &font_engine::embedder::DragLabelSystemFontFamily()
                     .encode_utf16()
                     .collect::<Vec<_>>(),
             ),
@@ -110,10 +110,10 @@ pub fn CreateLinkDragImage<C: DragLabelFontContext>(
             label_width.max(width) + 8
         };
         if clip {
-            url = font_engine::string_truncator::TruncateString(
+            url = font_engine::embedder::TruncateString(
                 &url,
                 size.0 as f32 - 8.,
-                font_engine::string_truncator::Truncation::Center,
+                font_engine::embedder::Truncation::Center,
                 |t| {
                     context
                         .Shape(t, &url_font, TextDirection::kLtr, true)
@@ -127,10 +127,10 @@ pub fn CreateLinkDragImage<C: DragLabelFontContext>(
         ));
     }
     if clip_label {
-        label = font_engine::string_truncator::TruncateString(
+        label = font_engine::embedder::TruncateString(
             &label,
             size.0 as f32 - 8.,
-            font_engine::string_truncator::Truncation::Right,
+            font_engine::embedder::Truncation::Right,
             |t| {
                 context
                     .Shape(t, &label_font, TextDirection::kLtr, true)

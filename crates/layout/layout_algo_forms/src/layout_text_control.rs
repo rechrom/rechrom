@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-use font_engine::fonts::font::Font;
-use font_engine::fonts::shaping::text_width::ComputeTextWidth;
+use font_engine::description::Font;
+use font_engine::shaping::ComputeTextWidth;
 use foundation::{AtomicString, StringView};
 use layout_base::internal::layout_box::LayoutBox;
 use layout_base::internal::scrollbar_theme_metrics::ScrollbarThemeThickness;

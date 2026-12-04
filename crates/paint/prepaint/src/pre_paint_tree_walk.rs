@@ -2994,7 +2994,7 @@ pub fn ResolveSvgClipText(
     geometry_size: (f64, f64),
     cursor: &mut Offset,
 ) -> Result<Vec<Vec<PaintPathCommand>>, String> {
-    use font_engine::{ClipTextFace, ClipTextRequest, OutlineVerb, TextDirection};
+    use font_engine::embedder::{ClipTextFace, ClipTextRequest, OutlineVerb, TextDirection};
     use paint_input_types::paint_input::SvgClipTextAnchor;
     let variation_storage = fonts
         .iter()
@@ -3027,7 +3027,7 @@ pub fn ResolveSvgClipText(
             unicode_ranges: &range_storage[index],
         })
         .collect::<Vec<_>>();
-    let glyphs = font_engine::ShapeClipText(
+    let glyphs = font_engine::embedder::ShapeClipText(
         &ClipTextRequest {
             text: &text.text,
             families: &text.font_families,

@@ -487,7 +487,7 @@ impl dom::persistent_document::DateTimeCustomStyleTextMetrics for DateTimeTextMe
             return Ok(0.);
         }
         let resolver = self.0.ok_or(E::FontUnavailable)?;
-        let direction = font_engine::plain_text_painter::PlainTextPainter::BaseDirection(text);
+        let direction = font_engine::embedder::PlainTextPainter::BaseDirection(text);
         match resolver.TextWidth(
             original.GetFontDescription(),
             text,

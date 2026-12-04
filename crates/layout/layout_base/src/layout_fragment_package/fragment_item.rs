@@ -2,7 +2,10 @@ use foundation::graphics_types;
 use std::cell::{Cell, UnsafeCell};
 use std::mem::ManuallyDrop;
 
-use font_engine::{AdjustMidCluster, Font, FontHeight, ShapeResultView, TextFragmentPaintInfo};
+use font_engine::{
+    description::{Font, FontHeight},
+    shaping::{AdjustMidCluster, ShapeResultView, TextFragmentPaintInfo},
+};
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 use foundation::{
     gfx, DynamicTo, IsHorizontalWritingMode, LayoutUnit, MakeGarbageCollected, Member,
@@ -1681,7 +1684,7 @@ impl FragmentItem {
         } else {
             unsafe { &*font_data }
                 .GetFontMetrics()
-                .FixedAscent(font_engine::FontBaseline::kAlphabeticBaseline)
+                .FixedAscent(font_engine::description::FontBaseline::kAlphabeticBaseline)
                 .ToFloat()
         };
         let y = data.rect.y() + ascent;

@@ -1,6 +1,6 @@
 use std::cell::{Cell, OnceCell};
 
-use font_engine::FontOrientation;
+use font_engine::description::FontOrientation;
 use foundation::{
     ETextOrientation, EUserSelect, IsHorizontalTypographicMode, MakeGarbageCollected, Member,
     Persistent,

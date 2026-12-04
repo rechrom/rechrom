@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use font_engine::{Font, RunSegmenterRange, ShapeResult};
+use font_engine::{description::Font, shaping::{RunSegmenterRange, ShapeResult}};
 use foundation::{
     DirectionFromLevel, HeapVector, Member, String, TextDirection, To,
     Visitor,

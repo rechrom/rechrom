@@ -11,7 +11,7 @@
 #![allow(non_snake_case)]
 
 use super::HostFace;
-use font_engine::{FontPresentation, FontVariation, SystemFontQuery};
+use font_engine::{description::FontVariation, system::{FontPresentation, SystemFontQuery}};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::ptr;

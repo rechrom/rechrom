@@ -6,7 +6,7 @@ use std::ffi::c_char;
 use std::ops::{Deref, DerefMut};
 
 use super::super::algorithm_forward::{OffsetMapping, TextDiffRange};
-use font_engine::Font;
+use font_engine::description::Font;
 use foundation::{
     gfx, ETextSecurity, ETextTransform, LayoutUnit, PhysicalOffset, PhysicalRect, String, Vector,
     Visitor,

@@ -6,14 +6,19 @@
 //! before retrying its pure computation.
 #![allow(non_snake_case)]
 
-use font_engine::resolver::FontFace;
+use font_engine::description::FontFace;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use font_engine::{
-    FontContextVersion, FontEngine, FontError, FontFallbackRole, FontMutation, FontPending,
-    FontVariation, SharedFontBytes, SystemFontAnswer, SystemFontFace, SystemFontFaceId,
-    SystemFontProvider, SystemFontQuery, SystemFontRequest, SystemFontResponse,
+    FontEngine, FontError, FontPending,
+    description::{FontFallbackRole, FontVariation},
+    embedder::SharedFontBytes,
+    mutation::{FontContextVersion, FontMutation},
+    system::{
+        SystemFontAnswer, SystemFontFace, SystemFontFaceId, SystemFontProvider, SystemFontQuery,
+        SystemFontRequest, SystemFontResponse,
+    },
 };
 
 #[cfg(target_os = "linux")]
@@ -154,7 +159,7 @@ impl BrowserSystemFontProvider {
         pending: FontPending,
     ) -> Result<Vec<u64>, FontError> {
         for response in self.ResolveRequests(&pending.system_queries) {
-            engine.ApplyMutation(FontMutation::SystemFontResponse(response))?;
+            engine.Apply(FontMutation::SystemFontResponse(response))?;
         }
         Ok(pending.resource_ids)
     }
@@ -497,7 +502,7 @@ mod tests {
             weight: 400.,
             italic: false,
             locale: "zh-Hant".into(),
-            presentation: font_engine::FontPresentation::Text,
+            presentation: font_engine::system::FontPresentation::Text,
             base_face: Some(SystemFontFaceId("foreign-provider".into())),
         };
         assert_eq!(

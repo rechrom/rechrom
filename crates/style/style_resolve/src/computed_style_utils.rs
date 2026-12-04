@@ -5,9 +5,8 @@
 // core/css/zoom_adjusted_pixel_value.h:16-21.
 //! Typed computed-value construction over the canonical style owner.
 use crate::css_values::{self as values, Value};
-use font_engine::fonts::{
-    font_description::{FontVariantCaps, LigaturesState, StyleSyntax},
-    font_selection_types::{kItalicSlopeValue, kNormalSlopeValue},
+use font_engine::description::{
+    FontVariantCaps, LigaturesState, StyleSyntax, kItalicSlopeValue, kNormalSlopeValue,
 };
 use foundation::{CSSValueID, Length, TextDecorationLine};
 use layout_style::{

@@ -5,7 +5,7 @@
 // The record members (copy, trace, index, checks) are base code (R5).
 #![allow(non_snake_case)]
 
-use font_engine::RunSegmenterRange;
+use font_engine::shaping::RunSegmenterRange;
 use foundation::{MakeGarbageCollected, Member};
 use layout_base::internal::inline_item::{InlineItem, InlineItemType, InlineItems};
 use layout_base::internal::inline_item_segment::InlineItemSegment;

@@ -1,4 +1,4 @@
-use font_engine::fonts::shaping::text_spacing_trim::TextSpacingTrim as S;
+use font_engine::shaping::TextSpacingTrim as S;
 use foundation::{
     CSSPropertyID as P, CSSValueID as V, ETextAutospace, ETextBoxTrim, String, TextDecorationLine,
 };

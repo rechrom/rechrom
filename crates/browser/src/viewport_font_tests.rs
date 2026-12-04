@@ -41,7 +41,7 @@ fn page(html: &str, width: u32, height: u32, scale: f64) -> Page {
     }
     page
 }
-fn shape(page: &Page) -> *const font_engine::fonts::shaping::shape_result::ShapeResult {
+fn shape(page: &Page) -> *const font_engine::shaping::ShapeResult {
     let owner = page.Document();
     let document = owner.GetDocument();
     let id = (0..document.NodeCount())
@@ -93,7 +93,7 @@ fn viewport_geometry_reuses_shape_and_real_font_inputs_match_fresh_layout() {
         ] {
             let mut live=page(html,800,240,1.0);
             let original=shape(&live);
-            let _original_root=foundation::Persistent::from_ptr(original as *mut font_engine::fonts::shaping::shape_result::ShapeResult);
+            let _original_root=foundation::Persistent::from_ptr(original as *mut font_engine::shaping::ShapeResult);
             live.ResizeViewport(720.0,280.0,1.0).unwrap();
             if !html.contains("4vw") {assert_eq!(shape(&live),original,"pure width change must retain prepared glyphs");}
             let fresh=page(html,720,280,1.0);

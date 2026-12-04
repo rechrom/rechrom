@@ -1,6 +1,4 @@
-use font_engine::fonts::font_palette::{
-    BasePaletteValueType, FontPalette, KeywordPaletteName as K,
-};
+use font_engine::description::{BasePaletteValueType, FontPalette, KeywordPaletteName as K};
 use foundation::{CSSPropertyID as P, CSSValueID as V, String};
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use style::{

@@ -6,10 +6,13 @@
 // clone) are base code (R5).
 #![allow(non_snake_case)]
 
-use font_engine::fonts::orientation_iterator::OrientationIterator;
+use font_engine::shaping::OrientationIterator;
 use font_engine::{
-    Font, FontOrientation, HarfBuzzShaper, RenderOrientation, RunSegmenter, RunSegmenterRange,
-    ShapeOptions, ShapeResult,
+    description::{Font, FontOrientation},
+    shaping::{
+        HarfBuzzShaper, RenderOrientation, RunSegmenter, RunSegmenterRange, ShapeOptions,
+        ShapeResult,
+    },
 };
 use foundation::{HeapVector, Member, String, TextDirection, TextOffsetMap};
 use layout_base::internal::inline_item::InlineItem;

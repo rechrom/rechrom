@@ -2,7 +2,7 @@
 // this package's hyphen_result_interface boundary source.
 #![allow(non_snake_case)]
 
-use font_engine::HarfBuzzShaper;
+use font_engine::shaping::HarfBuzzShaper;
 use foundation::{Member, String};
 use layout_base::internal::hyphen_result::HyphenResult;
 use layout_style::style::computed_style::ComputedStyle;

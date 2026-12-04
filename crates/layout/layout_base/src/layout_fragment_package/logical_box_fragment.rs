@@ -1,6 +1,6 @@
 use std::ops::Deref;
 
-use font_engine::{FontBaseline, FontHeight};
+use font_engine::description::{FontBaseline, FontHeight};
 use foundation::{EBaselineSource, EInlineBlockBaselineEdge, LayoutUnit, WritingDirectionMode};
 use layout_geometry::geometry::box_strut::{BoxStrut, LineBoxStrut};
 use layout_geometry::geometry::writing_mode_converter::WritingModeConverter;

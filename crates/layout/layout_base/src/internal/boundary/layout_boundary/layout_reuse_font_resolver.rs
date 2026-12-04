@@ -53,7 +53,7 @@ impl FontResolver for SharedEngineFontResolver {
         let engine = unsafe { self.0.get_mut_for_exclusive_scope() };
         font_engine::FontEngine::ResolveFont(
             engine,
-            &font_engine::resolver::FontRequest {
+            &font_engine::description::FontRequest {
                 base_description: request.base_description,
                 size: request.size,
                 specified_size: request.specified_size,

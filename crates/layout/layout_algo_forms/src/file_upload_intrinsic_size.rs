@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use font_engine::fonts::shaping::text_width::ComputeTextWidth;
+use font_engine::shaping::ComputeTextWidth;
 use foundation::{LayoutUnit, String as BlinkString, StringView};
 use layout_base::internal::block_node::BlockNode;
 use layout_base::internal::constraint_space_builder::ConstraintSpaceBuilder;

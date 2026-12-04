@@ -160,7 +160,7 @@ pub(super) fn invalidate_document_image_clients(
 /// PaintResources carry the same catalog; `base_background` is present only
 /// where the source owns LocalFrameView's base background facts.
 pub(crate) struct PaintResourceFacts<'a> {
-    pub fonts: &'a font_engine::FontFaceCatalog,
+    pub fonts: &'a font_engine::description::FontFaceCatalog,
     pub images: &'a [crate::internal::layout_input::PaintImage],
     pub canvases: &'a [paint_input_types::paint_resources::CanvasPaintResource],
     pub device_pixel_ratio: f64,
@@ -274,13 +274,13 @@ fn changed_canvas_nodes(
 /// The face identity proof PrePaint's resource comparison uses: shared font
 /// bytes plus the face descriptor.
 fn font_catalog_changed(
-    before: &font_engine::FontFaceCatalog,
-    after: &font_engine::FontFaceCatalog,
+    before: &font_engine::description::FontFaceCatalog,
+    after: &font_engine::description::FontFaceCatalog,
 ) -> bool {
     !(before.len() == after.len()
         && (before.ptr_eq(after)
             || before.iter().zip(after.iter()).all(|(a, b)| {
-                font_engine::SharedFontBytes::ptr_eq(&a.bytes, &b.bytes) && a == b
+                font_engine::embedder::SharedFontBytes::ptr_eq(&a.bytes, &b.bytes) && a == b
             })))
 }
 

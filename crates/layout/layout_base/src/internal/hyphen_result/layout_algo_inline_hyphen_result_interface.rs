@@ -2,7 +2,7 @@
 
 #![allow(non_snake_case)]
 
-use font_engine::ShapeResult;
+use font_engine::shaping::ShapeResult;
 use foundation::{LayoutUnit, Member, String, Visitor};
 
 // cpp: layoutng/internal/hyphen_result.h:17-39

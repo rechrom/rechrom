@@ -2,9 +2,9 @@
 // integration awaits completion of the layoutng_inline package.
 #![allow(non_snake_case)]
 
-use font_engine::fonts::shaping::shape_result_view::ShapeResultView;
+use font_engine::shaping::ShapeResultView;
 use text_break::bidi_paragraph::BidiParagraph;
-use font_engine::FontBaseline;
+use font_engine::description::FontBaseline;
 use foundation::{
     EPosition, ETextAlign, HeapVector, IsA, IsLtr, LayoutUnit, MakeGarbageCollectedDefault, Member,
     RubyPosition, RuntimeEnabledFeatures, String, TextDirection, To, WritingDirectionMode,

@@ -1,4 +1,4 @@
-use font_engine::ShapeResultView;
+use font_engine::shaping::ShapeResultView;
 use foundation::graphics_types;
 use foundation::{
     gfx, DynamicTo, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize, RuntimeEnabledFeatures,

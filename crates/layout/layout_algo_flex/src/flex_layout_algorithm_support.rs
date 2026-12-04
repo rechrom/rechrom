@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use font_engine::FontBaseline;
+use font_engine::description::FontBaseline;
 use foundation::{
     EBoxAlignment, EBoxPack, LayoutUnit, LogicalToLogical, LogicalToPhysical, PhysicalToLogical,
     WritingDirectionMode,

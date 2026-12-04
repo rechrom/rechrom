@@ -1,4 +1,4 @@
-use font_engine::FontBaseline;
+use font_engine::description::FontBaseline;
 use foundation::LayoutUnit;
 use layout_base::internal::grid_item::GridItemData;
 use layout_base::internal::grid_track_collection::{

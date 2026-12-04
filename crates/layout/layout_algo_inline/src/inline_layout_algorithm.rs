@@ -2,10 +2,10 @@
 // mapped; same-package callees and the shared inline assembly remain pending.
 #![allow(non_snake_case)]
 
-use font_engine::fonts::shaping::harfbuzz_shaper::HarfBuzzShaper;
-use font_engine::fonts::shaping::shape_result_view::ShapeResultView;
+use font_engine::shaping::HarfBuzzShaper;
+use font_engine::shaping::ShapeResultView;
 use text_break::character::Character;
-use font_engine::{FontBaseline, FontHeight, ShapeResult};
+use font_engine::{description::{FontBaseline, FontHeight}, shaping::ShapeResult};
 use foundation::style_constants::{EBlockEllipsis, EFloat, ETextAlign, TextWrapStyle};
 use foundation::{
     kIndefiniteSize, ClearCollectionScope, IsFlippedLinesWritingMode, IsLtr, LayoutUnit,

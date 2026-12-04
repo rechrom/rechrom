@@ -2,8 +2,11 @@
 //! browser unit-test fixtures that are absent from source-only checkouts.
 use browser::system_font_provider::BrowserSystemFontProvider;
 use font_engine::{
-    FontContextVersion, FontPresentation, SharedFontBytes, SystemFontAnswer, SystemFontProvider,
-    SystemFontQuery, SystemFontRequest,
+    embedder::SharedFontBytes,
+    mutation::FontContextVersion,
+    system::{
+        FontPresentation, SystemFontAnswer, SystemFontProvider, SystemFontQuery, SystemFontRequest,
+    },
 };
 
 fn Request(query: SystemFontQuery) -> SystemFontRequest {
@@ -43,7 +46,7 @@ fn metadata_queries_and_explicit_opens_keep_source_face_identity() {
     };
     assert!(SharedFontBytes::ptr_eq(&first.bytes, &second.bytes));
     let font =
-        font_engine::OpenTypeFont::new_shared(first.bytes.clone(), first.face_index, 16., &[]);
+        font_engine::embedder::OpenTypeFont::new_shared(first.bytes.clone(), first.face_index, 16., &[]);
     assert!(font.GlyphForCharacter('A' as u32).is_some());
     println!(
         "opened {} collection-index={} bytes={}",
@@ -109,7 +112,7 @@ fn contextual_fallback_roundtrips_exact_ttc_faces() {
             else {
                 continue;
             };
-            let font = font_engine::OpenTypeFont::new_shared(face.bytes, face.face_index, 16., &[]);
+            let font = font_engine::embedder::OpenTypeFont::new_shared(face.bytes, face.face_index, 16., &[]);
             if font
                 .GlyphForCharacter(text.chars().next().unwrap() as u32)
                 .is_some()

@@ -5,7 +5,7 @@
 
 #![allow(non_snake_case)]
 
-use font_engine::{Font, FontDescription, FontFamily, FontSelector};
+use font_engine::description::{Font, FontDescription, FontFamily, FontSelector};
 
 use crate::internal::layout_font_resolver::FontRequest;
 use crate::internal::layout_input::WritingMode;

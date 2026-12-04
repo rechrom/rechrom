@@ -6,7 +6,7 @@ use crate::custom_properties::{
     AttributeResolutionState, AttributeResolver, EnvironmentVariableResolver,
 };
 use crate::style_cascade::{ApplyMatchResult, ParseAnimationInterpolations};
-use font_engine::FontSelectionValue;
+use font_engine::description::FontSelectionValue;
 use foundation::{EForcedColorAdjust, EInlineBlockBaselineEdge};
 use layout_style::css::style_color::StyleColor;
 use style_parser::css_values::CSSVariableData;

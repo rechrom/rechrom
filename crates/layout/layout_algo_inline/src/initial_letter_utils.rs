@@ -1,8 +1,8 @@
 // C++: layoutng_inline/initial_letter_utils.h/.cc.
 #![allow(non_snake_case)]
 
-use font_engine::fonts::shaping::shape_result_view::ShapeResultView;
-use font_engine::FontHeight;
+use font_engine::shaping::ShapeResultView;
+use font_engine::description::FontHeight;
 use foundation::{EFloat, ETextOrientation, LayoutUnit, To};
 use crate::logical_fragment::LogicalFragment;
 use crate::logical_line_item::LogicalLineItems;
@@ -79,7 +79,7 @@ fn ComputeTextInkBounds(
     let primary_font = unsafe { &*font.PrimaryFont() };
     let ascent = primary_font
         .GetFontMetrics()
-        .FixedAscent(font_engine::FontBaseline::kAlphabeticBaseline);
+        .FixedAscent(font_engine::description::FontBaseline::kAlphabeticBaseline);
     if let Some(baseline) = out_baseline {
         *baseline = ascent;
     }

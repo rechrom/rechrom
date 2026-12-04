@@ -14,9 +14,9 @@ use webapi::dom_bindings::DOMBindingsHost;
 
 struct StyleFontMetricsState {
     engine: font_engine::FontEngineHandle,
-    fonts: font_engine::FontFaceCatalog,
-    backend: Option<std::sync::Arc<dyn font_engine::FontBackendFactory>>,
-    queries: Option<font_engine::FontQueryCollector>,
+    fonts: font_engine::description::FontFaceCatalog,
+    backend: Option<std::sync::Arc<dyn font_engine::embedder::FontBackendFactory>>,
+    queries: Option<font_engine::system::FontQueryCollector>,
     metrics_pending: bool,
 }
 
@@ -47,8 +47,8 @@ impl StyleFontMetricsResolver {
     pub(crate) fn WithFontInputs(
         constraints: &ConstraintSpace,
         engine: font_engine::FontEngineHandle,
-        fonts: font_engine::FontFaceCatalog,
-        queries: Option<font_engine::FontQueryCollector>,
+        fonts: font_engine::description::FontFaceCatalog,
+        queries: Option<font_engine::system::FontQueryCollector>,
     ) -> Self {
         Self {
             state: RefCell::new(StyleFontMetricsState {
@@ -123,7 +123,7 @@ impl StyleFontMetricsResolver {
 impl style::resolver::style_builder::FontMetricsResolver for StyleFontMetricsResolver {
     fn TextWidth(
         &self,
-        description: &font_engine::FontDescription,
+        description: &font_engine::description::FontDescription,
         text: &[u16],
         direction: foundation::TextDirection,
         directional_override: bool,
@@ -155,7 +155,7 @@ impl style::resolver::style_builder::FontMetricsResolver for StyleFontMetricsRes
         Some(engine.with_mut(|engine| engine.SystemFontSettings().clone()))
     }
 
-    fn WillUseFont(&self, description: &font_engine::FontDescription) {
+    fn WillUseFont(&self, description: &font_engine::description::FontDescription) {
         let engine = self.state.borrow().engine.clone();
         let result = engine.with_mut(|engine| {
             let version = engine.ContextVersion();
@@ -168,8 +168,8 @@ impl style::resolver::style_builder::FontMetricsResolver for StyleFontMetricsRes
 
     fn Metrics(
         &self,
-        description: &font_engine::FontDescription,
-    ) -> Option<font_engine::FontMetrics> {
+        description: &font_engine::description::FontDescription,
+    ) -> Option<font_engine::description::FontMetrics> {
         let state = self.state.borrow();
         let engine = state.engine.clone();
         drop(state);

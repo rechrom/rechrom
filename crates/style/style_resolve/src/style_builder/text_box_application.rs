@@ -2,7 +2,7 @@
 //! Chromium text box, fitting, spacing and intentionally empty legacy Apply*.
 #![allow(non_snake_case)]
 use super::*;
-use font_engine::fonts::shaping::text_spacing_trim::TextSpacingTrim;
+use font_engine::shaping::TextSpacingTrim;
 use foundation::{ETextAutospace, ETextBoxTrim};
 use layout_style::style::{
     text_box_edge::{TextBoxEdge, TextBoxEdgeType as Edge},

@@ -2,7 +2,7 @@
 //! Font palette ownership and two computed style internal booleans.
 #![allow(non_snake_case)]
 use super::*;
-use font_engine::fonts::font_palette::{FontPalette, KeywordPaletteName as K};
+use font_engine::description::{FontPalette, KeywordPaletteName as K};
 // cpp: generated longhands.cc:480-488,9425-9433,9457-9465;
 // style_builder_converter.cc:818-841,3745-3759.
 pub(super) fn Apply(

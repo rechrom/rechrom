@@ -62,7 +62,7 @@ fn rebind_font(
         }
     }
     let mut families = Vec::new();
-    let mut family: *const font_engine::FontFamily = description.Family();
+    let mut family: *const font_engine::description::FontFamily = description.Family();
     while !family.is_null() && !unsafe { &*family }.FamilyName().IsNull() {
         let current = unsafe { &*family };
         families.push(current.FamilyName().Utf8());
@@ -91,14 +91,14 @@ fn rebind_font(
 // cpp: layoutng/internal/boundary/layout_boundary.cc:2710-2752
 /// The font binding the builder recorded for an attached object: the Font
 /// last resolved for it and whether its style kept that binding since.
-fn bound_font(object: &LayoutObject) -> (*mut font_engine::fonts::font::Font, bool) {
+fn bound_font(object: &LayoutObject) -> (*mut font_engine::description::Font, bool) {
     object.Attachment().map_or((std::ptr::null_mut(), false), |attachment| {
         (attachment.bound_font.Get(), attachment.font_binding_clean)
     })
 }
 
-fn record_bound_font(object: &mut LayoutObject) -> *mut font_engine::fonts::font::Font {
-    let resolved_font = object.StyleRef().GetFont() as *mut font_engine::fonts::font::Font;
+fn record_bound_font(object: &mut LayoutObject) -> *mut font_engine::description::Font {
+    let resolved_font = object.StyleRef().GetFont() as *mut font_engine::description::Font;
     let attachment = object.AttachmentMut();
     attachment.bound_font = Member::from_ptr(resolved_font);
     attachment.font_binding_clean = true;
@@ -132,7 +132,7 @@ fn rebind_targeted_font(object: *mut LayoutObject) -> bool {
         && binding_clean
         && current.AttachedFirstLineStyle().is_null()
         && !previous_font.is_null()
-        && current.StyleRef().GetFont() as *mut font_engine::fonts::font::Font == previous_font
+        && current.StyleRef().GetFont() as *mut font_engine::description::Font == previous_font
     {
         return false;
     }

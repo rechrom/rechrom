@@ -393,19 +393,19 @@ impl DragLabelFontContext for DragFontContext<'_> {
     type Error = io::Error;
     fn Metrics(
         &self,
-        description: &font_engine::FontDescription,
-    ) -> io::Result<font_engine::FontMetrics> {
+        description: &font_engine::description::FontDescription,
+    ) -> io::Result<font_engine::description::FontMetrics> {
         self.Compute(|engine| engine.GetMetrics(description, engine.ContextVersion()))
     }
     fn Shape(
         &self,
         text: &[u16],
-        description: &font_engine::FontDescription,
+        description: &font_engine::description::FontDescription,
         direction: foundation::TextDirection,
         bidi: bool,
-    ) -> io::Result<font_engine::plain_text_painter::PlainTextPaint> {
+    ) -> io::Result<font_engine::embedder::PlainTextPaint> {
         self.Compute(|engine| {
-            font_engine::plain_text_painter::PlainTextPainter::Shape(
+            font_engine::embedder::PlainTextPainter::Shape(
                 engine,
                 text,
                 description,

@@ -3,16 +3,16 @@
 // here. Shared inline assembly and external owner interfaces remain pending.
 #![allow(non_snake_case)]
 
-use font_engine::fonts::canvas_rotation_in_vertical::CanvasRotationInVertical;
-use font_engine::fonts::shaping::harfbuzz_shaper::HarfBuzzShaper;
-use font_engine::fonts::shaping::shape_options::ShapeOptions;
-use font_engine::fonts::shaping::shape_result::ShapeResult;
-use font_engine::fonts::shaping::shape_result_spacing::ShapeResultSpacing;
-use font_engine::fonts::shaping::shape_result_view::{Segment, ShapeResultView};
-use font_engine::fonts::shaping::shaping_line_breaker::{
-    Result as ShapingBreakResult, ShapeLineBackend, ShapingLineBreaker,
+use font_engine::shaping::CanvasRotationInVertical;
+use font_engine::shaping::HarfBuzzShaper;
+use font_engine::shaping::ShapeOptions;
+use font_engine::shaping::ShapeResult;
+use font_engine::shaping::ShapeResultSpacing;
+use font_engine::shaping::{Segment, ShapeResultView};
+use font_engine::shaping::{
+    ShapeLineBackend, ShapingLineBreaker, ShapingLineBreakerResult as ShapingBreakResult,
 };
-use font_engine::fonts::simple_font_data::SimpleFontData;
+use font_engine::description::SimpleFontData;
 use text_break::bidi_paragraph::BidiParagraph;
 use text_break::character::Character;
 use text_break::hyphenation::Hyphenation;

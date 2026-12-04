@@ -1,4 +1,4 @@
-use font_engine::Font;
+use font_engine::description::Font;
 use foundation::MakeGarbageCollected;
 
 use super::computed_style_initial_values::ComputedStyleInitialValues;

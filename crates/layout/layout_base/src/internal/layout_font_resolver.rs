@@ -1,4 +1,4 @@
-use font_engine::{Font, FontDescription, FontOrientation, SimpleFontData};
+use font_engine::description::{Font, FontDescription, FontOrientation, SimpleFontData};
 
 use super::layout_input::{FontSmoothing, FontVariation, WritingMode};
 
@@ -54,12 +54,12 @@ impl<'a> FontRequest<'a> {
         self.base_description = Some(description);
         self.specified_size = description.SpecifiedSize() as f64;
         self.smoothing = match description.FontSmoothing() {
-            font_engine::FontSmoothingMode::kNoSmoothing => FontSmoothing::kNone,
-            font_engine::FontSmoothingMode::kAntialiased => FontSmoothing::kAntialiased,
-            font_engine::FontSmoothingMode::kSubpixelAntialiased => {
+            font_engine::description::FontSmoothingMode::kNoSmoothing => FontSmoothing::kNone,
+            font_engine::description::FontSmoothingMode::kAntialiased => FontSmoothing::kAntialiased,
+            font_engine::description::FontSmoothingMode::kSubpixelAntialiased => {
                 FontSmoothing::kSubpixelAntialiased
             }
-            font_engine::FontSmoothingMode::kAutoSmoothing => FontSmoothing::kAuto,
+            font_engine::description::FontSmoothingMode::kAutoSmoothing => FontSmoothing::kAuto,
         };
         self
     }
@@ -92,7 +92,7 @@ impl FontResolver for font_engine::FontEngine {
     fn Resolve(&mut self, request: &FontRequest<'_>) -> &mut Font {
         font_engine::FontEngine::ResolveFont(
             self,
-            &font_engine::resolver::FontRequest {
+            &font_engine::description::FontRequest {
                 base_description: request.base_description,
                 size: request.size,
                 specified_size: request.specified_size,

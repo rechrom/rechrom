@@ -935,10 +935,10 @@ impl SkiaFontBackendFactory {
 struct SkiaFontBackend {
     #[cfg_attr(not(windows), allow(dead_code))]
     render_settings: FontRenderSettings,
-    bytes: font_engine::SharedFontBytes,
+    bytes: font_engine::embedder::SharedFontBytes,
     face_index: u32,
     resolved_family: Arc<str>,
-    variations: Vec<font_engine::FontVariation>,
+    variations: Vec<font_engine::description::FontVariation>,
     typeface: Option<skia::src::core::SkTypeface::SkTypefaceRef>,
     size_dependent_typefaces:
         Arc<std::sync::Mutex<Vec<(u32, skia::src::core::SkTypeface::SkTypefaceRef)>>>,
@@ -950,7 +950,7 @@ impl SkiaFontBackend {
         bytes: &[u8],
         face_index: u32,
         resolved_family: &str,
-        variations: &[font_engine::FontVariation],
+        variations: &[font_engine::description::FontVariation],
         size: f32,
     ) -> skia::src::core::SkTypeface::SkTypefaceRef {
         let mut item = DrawCommand::default();
@@ -978,10 +978,10 @@ impl SkiaFontBackend {
 
     fn New(
         render_settings: FontRenderSettings,
-        bytes: font_engine::SharedFontBytes,
+        bytes: font_engine::embedder::SharedFontBytes,
         face_index: u32,
         resolved_family: Arc<str>,
-        variations: Vec<font_engine::FontVariation>,
+        variations: Vec<font_engine::description::FontVariation>,
     ) -> Self {
         // Apple's private hvgl faces cannot be reconstructed from their SFNT
         // bytes and are selected through CTFont at the requested size.
@@ -1038,21 +1038,21 @@ impl SkiaFontBackend {
 }
 
 #[cfg(any(target_vendor = "apple", windows))]
-impl font_engine::FontBackendFactory for SkiaFontBackendFactory {
+impl font_engine::embedder::FontBackendFactory for SkiaFontBackendFactory {
     fn Create(
         &self,
-        bytes: &font_engine::SharedFontBytes,
+        bytes: &font_engine::embedder::SharedFontBytes,
         face_index: u32,
-        variations: &[font_engine::FontVariation],
+        variations: &[font_engine::description::FontVariation],
         _resolved_family: &str,
         _metrics_family: &str,
         _weight: f64,
         _italic: bool,
-    ) -> Arc<dyn font_engine::FontBackend> {
+    ) -> Arc<dyn font_engine::embedder::FontBackend> {
         const CAPACITY: usize = 128;
         let mut backends = self.backends.lock().expect("font backend cache poisoned");
         if let Some(index) = backends.iter().position(|backend| {
-            font_engine::SharedFontBytes::ptr_eq(&backend.bytes, bytes)
+            font_engine::embedder::SharedFontBytes::ptr_eq(&backend.bytes, bytes)
                 && backend.face_index == face_index
                 && backend.resolved_family.as_ref() == _resolved_family
                 && backend.variations == variations
@@ -1077,13 +1077,13 @@ impl font_engine::FontBackendFactory for SkiaFontBackendFactory {
 }
 
 #[cfg(any(target_vendor = "apple", windows))]
-impl font_engine::FontBackend for SkiaFontBackend {
+impl font_engine::embedder::FontBackend for SkiaFontBackend {
     fn Metrics(
         &self,
         size: f32,
         synthetic_bold: bool,
         synthetic_italic: bool,
-    ) -> font_engine::FontBackendMetrics {
+    ) -> font_engine::embedder::FontBackendMetrics {
         let font = self.Font(size, synthetic_bold, synthetic_italic);
         let mut metrics =
             unsafe { std::mem::zeroed::<skia::include::core::SkFontMetrics::SkFontMetrics>() };
@@ -1091,7 +1091,7 @@ impl font_engine::FontBackend for SkiaFontBackend {
             .expect("Skia font strike metrics must be available");
         let mut underline_position = 0.0;
         let mut underline_thickness = 0.0;
-        font_engine::FontBackendMetrics {
+        font_engine::embedder::FontBackendMetrics {
             ascent: -metrics.fAscent,
             descent: metrics.fDescent,
             leading: metrics.fLeading,
@@ -1110,7 +1110,7 @@ impl font_engine::FontBackend for SkiaFontBackend {
         size: f32,
         synthetic_bold: bool,
         synthetic_italic: bool,
-    ) -> font_engine::FontBackendGlyphMetrics {
+    ) -> font_engine::embedder::FontBackendGlyphMetrics {
         // Source: skia/ext/skia_text_metrics.cc SkFontGetBoundsForGlyph.
         // Chromium measures ink bounds from the glyph outline only on Apple
         // platforms (and caches them there, SimpleFontData::BoundsForGlyph);
@@ -1151,7 +1151,7 @@ impl font_engine::FontBackend for SkiaFontBackend {
             }
             (advance, bounds)
         };
-        font_engine::FontBackendGlyphMetrics {
+        font_engine::embedder::FontBackendGlyphMetrics {
             x: bounds.fLeft,
             y: bounds.fTop,
             width: bounds.width(),
@@ -1213,8 +1213,8 @@ impl font_engine::FontBackend for SkiaFontBackend {
 
     fn WithVariations(
         &self,
-        variations: &[font_engine::FontVariation],
-    ) -> Arc<dyn font_engine::FontBackend> {
+        variations: &[font_engine::description::FontVariation],
+    ) -> Arc<dyn font_engine::embedder::FontBackend> {
         // FontPlatformData retains the selected SkTypeface when the resolved
         // axis coordinates are unchanged. In particular, system font catalog
         // defaults pass through ResolveFontVariations unchanged; rebuilding
@@ -7287,7 +7287,7 @@ impl RasterBackend for TranslatedSkiaBackend {
         &self,
         size: (i32, i32),
         scale: f32,
-        text: &[((f32, f32), font_engine::plain_text_painter::PlainTextPaint)],
+        text: &[((f32, f32), font_engine::embedder::PlainTextPaint)],
     ) -> io::Result<Option<image_resource::ImmutableImageBitmap>> {
         drag_image::RasterLinkDragImage(&self.typeface_cache, size, scale, text)
     }
@@ -7450,12 +7450,12 @@ mod tests {
 
     #[test]
     fn font_backend_factory_reuses_a_shared_face_across_documents() {
-        let bytes = font_engine::SharedFontBytes::from(
+        let bytes = font_engine::embedder::SharedFontBytes::from(
             include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf").as_slice(),
         );
         let factory = SkiaFontBackendFactory::new(FontRenderSettings::default());
         let create = || {
-            font_engine::FontBackendFactory::Create(
+            font_engine::embedder::FontBackendFactory::Create(
                 &factory,
                 &bytes,
                 0,

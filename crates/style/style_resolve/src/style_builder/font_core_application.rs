@@ -2,12 +2,10 @@
 //! FontBuilder's scalar font inputs and text longhands, on computed style storage.
 #![allow(non_snake_case)]
 use super::*;
-use font_engine::fonts::{
-    font_description::{GenericFamilyType, StyleSyntax},
-    font_smoothing_mode::FontSmoothingMode,
-    text_rendering_mode::TextRenderingMode,
+use font_engine::description::{
+    FontSmoothingMode, GenericFamilyType, StyleSyntax, TextRenderingMode,
 };
-use font_engine::{FontFamily, FontFamilyType, FontSelectionValue};
+use font_engine::description::{FontFamily, FontFamilyType, FontSelectionValue};
 use foundation::{ETextOrientation, EWordBreak};
 use CSSPropertyID::*;
 use CSSValueID::*;
@@ -378,7 +376,7 @@ pub(super) fn Apply(
 }
 // cpp: font_builder.cc:328-376; font_size_functions.cc:49-94,232-253.
 fn DefaultMediumSize(
-    description: &font_engine::FontDescription,
+    description: &font_engine::description::FontDescription,
     media: &MediaValuesCachedData,
     default_font_sizes: Option<(f32, f32)>,
 ) -> f32 {
@@ -390,8 +388,8 @@ fn DefaultMediumSize(
 }
 
 fn CheckForGenericFamilyChange(
-    parent: &font_engine::FontDescription,
-    description: &mut font_engine::FontDescription,
+    parent: &font_engine::description::FontDescription,
+    description: &mut font_engine::description::FontDescription,
     effective_zoom: f32,
     media: &MediaValuesCachedData,
     default_font_sizes: Option<(f32, f32)>,
@@ -548,7 +546,7 @@ fn Family(
             } else {
                 FontFamilyType::kFamilyName
             };
-            font_engine::SharedFontFamily::Create(name, kind, f.ReleaseNext())
+            font_engine::description::SharedFontFamily::Create(name, kind, f.ReleaseNext())
         });
         result = Some(FontFamily::new(name, kind, next));
     }

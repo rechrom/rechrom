@@ -356,7 +356,7 @@ mod tests {
             } else {
                 bytes
             };
-            let installed = font_engine::OpenTypeFont::new_shared(
+            let installed = font_engine::embedder::OpenTypeFont::new_shared(
                 SharedFontBytes::from(bytes),
                 candidate.index,
                 16.0,
@@ -371,7 +371,7 @@ mod tests {
                     face.resolved_family == candidate.family && face.face_index == candidate.index
                 })
                 .expect("an installed character-bearing Fontconfig face must enter the catalog");
-            let font = font_engine::OpenTypeFont::new_shared(
+            let font = font_engine::embedder::OpenTypeFont::new_shared(
                 face.bytes.clone(),
                 face.face_index,
                 16.0,

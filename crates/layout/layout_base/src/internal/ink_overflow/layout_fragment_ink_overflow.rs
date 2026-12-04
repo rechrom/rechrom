@@ -1,6 +1,6 @@
 #![allow(non_snake_case, non_camel_case_types)]
 
-use font_engine::TextFragmentPaintInfo;
+use font_engine::shaping::TextFragmentPaintInfo;
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 use foundation::{
     gfx, Color, DecorationLineBounds, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize,
@@ -826,7 +826,7 @@ fn ComputeEmphasisMarkOverflow(
 ) -> LogicalRect {
     let font = style.GetFont();
     debug_assert!(!font.is_null());
-    let emphasis_mark_height = font_engine::fonts::font_services::FontEmphasisMarkHeight(
+    let emphasis_mark_height = font_engine::description::FontEmphasisMarkHeight(
         unsafe { &*font },
         style.TextEmphasisMarkString(),
     );

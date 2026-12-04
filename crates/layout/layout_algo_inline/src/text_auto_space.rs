@@ -2,9 +2,9 @@
 #![allow(non_snake_case)]
 
 
-use font_engine::fonts::shaping::shape_result::OffsetWithSpacing;
+use font_engine::shaping::OffsetWithSpacing;
 use text_break::character::Character;
-use font_engine::FontOrientation;
+use font_engine::description::FontOrientation;
 use foundation::{
     ETextAutospace, EastAsianSpacingType, IsLtr, Member, RuntimeEnabledFeatures, String,
 };

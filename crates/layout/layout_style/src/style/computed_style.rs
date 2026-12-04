@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 
-use font_engine::{
+use font_engine::description::{
     Font, FontDescription, FontHeight, FontPalette, FontSelectionValue, FontSizeAdjust,
     FontVariantEmoji,
 };

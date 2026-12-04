@@ -491,7 +491,7 @@ impl RasterEngine {
         &self,
         size: (i32, i32),
         scale: f32,
-        text: &[((f32, f32), font_engine::plain_text_painter::PlainTextPaint)],
+        text: &[((f32, f32), font_engine::embedder::PlainTextPaint)],
     ) -> io::Result<Option<image_resource::ImmutableImageBitmap>> {
         self.0.backend.RasterLinkDragImage(size, scale, text)
     }

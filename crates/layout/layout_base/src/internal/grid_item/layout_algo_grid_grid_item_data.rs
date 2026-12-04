@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use font_engine::FontBaseline;
+use font_engine::description::FontBaseline;
 use foundation::{
     HeapVector, LayoutUnit, MakeGarbageCollected, Member, TextDirection, Visitor,
     WritingDirectionMode, WritingMode,

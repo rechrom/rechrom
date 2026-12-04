@@ -64,7 +64,7 @@ struct PendingFontFace {
     next_url: usize,
     selected: bool,
     resource: Option<Rc<document_loader::font_resource::FontResource>>,
-    decoded: Option<font_engine::SharedFontBytes>,
+    decoded: Option<font_engine::embedder::SharedFontBytes>,
     published: bool,
     dirty: bool,
     local_face: Option<FontFace>,
@@ -1137,7 +1137,7 @@ impl DocumentResourceFetcher {
             .iter()
             .enumerate()
             .filter(|(_, face)| set.Has(&face.owner))
-            .map(|(index, face)| font_engine::WebFontFace {
+            .map(|(index, face)| font_engine::mutation::WebFontFace {
                 rule_id: index as u64,
                 family: face.metadata.family.clone(),
                 weight: face.metadata.weight,

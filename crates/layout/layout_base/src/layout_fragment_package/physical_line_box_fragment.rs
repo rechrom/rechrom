@@ -1,6 +1,6 @@
 use std::ops::Deref;
 
-use font_engine::FontHeight;
+use font_engine::description::FontHeight;
 use foundation::{MakeGarbageCollected, TextDirection, Visitor};
 use crate::internal::layout_object::LayoutObject;
 

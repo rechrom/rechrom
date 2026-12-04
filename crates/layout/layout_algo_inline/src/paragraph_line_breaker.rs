@@ -1,7 +1,7 @@
 // C++: layoutng_inline/paragraph_line_breaker.h/.cc.
 #![allow(non_snake_case)]
 
-use font_engine::fonts::simple_font_data::SimpleFontData;
+use font_engine::description::SimpleFontData;
 use foundation::{LayoutUnit, RuntimeEnabledFeatures, String, WtfSizeT};
 use crate::inline_break_token::InlineBreakToken;
 use layout_base::internal::constraint_space::ConstraintSpace;

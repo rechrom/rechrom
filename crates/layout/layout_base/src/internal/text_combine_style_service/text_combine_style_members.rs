@@ -1,8 +1,8 @@
 // C++: layoutng_inline/text_combine_style_service.cc.
 #![allow(non_snake_case)]
 
-use font_engine::fonts::font_orientation::IsVerticalBaseline;
-use font_engine::FontOrientation;
+use font_engine::description::IsVerticalBaseline;
+use font_engine::description::FontOrientation;
 use foundation::{
     EDisplay, ETextAlign, EWordBreak, LayoutUnit, Length, LengthSize, Member, TextDecorationLine,
     TextEmphasisMark, WritingMode,

@@ -23,8 +23,8 @@ pub(super) struct FontFaceTransportMetadata {
     pub urls: Vec<String>,
     pub weight: f64,
     pub italic: bool,
-    pub font_feature_settings: Vec<font_engine::FontFeatureValue>,
-    pub unicode_ranges: Vec<font_engine::FontUnicodeRange>,
+    pub font_feature_settings: Vec<font_engine::description::FontFeatureValue>,
+    pub unicode_ranges: Vec<font_engine::description::FontUnicodeRange>,
 }
 #[derive(Clone)]
 pub(super) enum FaceSource {
@@ -85,7 +85,7 @@ fn Metadata(face: &Rc<DOMFontFace>, sources: &[FaceSource]) -> FontFaceTransport
         if let V::kValueListClass(list) = value.Payload() {
             for value in &list.values {
                 if let V::kUnicodeRangeClass(range) = value.Payload() {
-                    ranges.push(font_engine::FontUnicodeRange {
+                    ranges.push(font_engine::description::FontUnicodeRange {
                         start: range.from,
                         end: range.to,
                     });
@@ -101,7 +101,7 @@ fn Metadata(face: &Rc<DOMFontFace>, sources: &[FaceSource]) -> FontFaceTransport
                     if let Some(value) = FirstNumber(&feature.value) {
                         let bytes = feature.tag.Ascii().into_bytes();
                         if bytes.len() == 4 {
-                            features.push(font_engine::FontFeatureValue {
+                            features.push(font_engine::description::FontFeatureValue {
                                 tag: u32::from_be_bytes(bytes.try_into().unwrap()),
                                 value: value as u32,
                             });
@@ -200,7 +200,7 @@ impl DocumentResourceFetcher {
                     .GetDecodeEngine()
                     .GetWebFontDecoder()
                     .Decode(bytes)
-                    .and_then(font_engine::AcceptDecodedWebFont);
+                    .and_then(font_engine::mutation::AcceptDecodedWebFont);
                 let mut pending = self.MakePendingFontFace(face.clone(), Vec::new());
                 match result {
                     Ok(bytes) => {
@@ -527,7 +527,7 @@ impl DocumentResourceFetcher {
     pub(super) fn FinishFontAt(
         &self,
         index: usize,
-        result: Result<font_engine::SharedFontBytes, String>,
+        result: Result<font_engine::embedder::SharedFontBytes, String>,
     ) {
         let owner = {
             let mut pending = self.pending_fonts.borrow_mut();

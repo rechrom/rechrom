@@ -2,7 +2,9 @@
 #[cfg(test)]
 use font_engine::FontEngine;
 use font_engine::{
-    FontContextVersion, FontEngineHandle, FontMutation, SystemFontProvider, SystemFontResponse,
+    FontEngineHandle,
+    mutation::{FontContextVersion, FontMutation},
+    system::{SystemFontProvider, SystemFontResponse},
 };
 use layout::values::ConstraintSpace;
 use std::{cell::RefCell, rc::Rc};
@@ -51,8 +53,8 @@ impl SystemFontSession {
         &mut self,
         name: &str,
         constraints: &mut ConstraintSpace,
-    ) -> Option<font_engine::FontFace> {
-        let query = font_engine::SystemFontQuery::MatchUniqueName {
+    ) -> Option<font_engine::description::FontFace> {
+        let query = font_engine::system::SystemFontQuery::MatchUniqueName {
             name: name.to_owned(),
         };
         loop {
@@ -66,7 +68,7 @@ impl SystemFontSession {
                 let answer = self.provider.borrow_mut().Resolve(&request);
                 self.engine
                     .with_mut(|engine| {
-                        engine.ApplyMutation(FontMutation::SystemFontResponse(SystemFontResponse {
+                        engine.Apply(FontMutation::SystemFontResponse(SystemFontResponse {
                             request,
                             answer,
                         }))
@@ -97,7 +99,7 @@ impl SystemFontSession {
         for request in pending.system_queries {
             let answer = self.provider.borrow_mut().Resolve(&request);
             self.engine.with_mut(|engine| {
-                engine.ApplyMutation(FontMutation::SystemFontResponse(SystemFontResponse {
+                engine.Apply(FontMutation::SystemFontResponse(SystemFontResponse {
                     request,
                     answer,
                 }))
@@ -125,7 +127,7 @@ impl SystemFontSession {
         );
         self.provider.borrow_mut().SetContextVersion(version);
         self.engine
-            .with_mut(|engine| engine.ApplyMutation(FontMutation::EnvironmentChanged(version)))
+            .with_mut(|engine| engine.Apply(FontMutation::EnvironmentChanged(version)))
             .expect("font environment mutation");
         constraints.fonts = self.engine.with_mut(|engine| engine.ResolvedFaces());
         if let Some(collector) = &constraints.font_queries {
@@ -171,35 +173,35 @@ impl SystemFontSession {
                 let opened = pending
                     .system_queries
                     .iter()
-                    .any(|r| matches!(r.query, font_engine::SystemFontQuery::OpenFace { .. }));
+                    .any(|r| matches!(r.query, font_engine::system::SystemFontQuery::OpenFace { .. }));
                 let mut admitted = false;
                 for request in pending.system_queries {
                     let name = match &request.query {
-                        font_engine::SystemFontQuery::MatchFamily { .. } => {
+                        font_engine::system::SystemFontQuery::MatchFamily { .. } => {
                             "SystemFonts.Resolve.MatchFamily"
                         }
-                        font_engine::SystemFontQuery::MatchUniqueName { .. } => {
+                        font_engine::system::SystemFontQuery::MatchUniqueName { .. } => {
                             "SystemFonts.Resolve.MatchUniqueName"
                         }
-                        font_engine::SystemFontQuery::MatchGeneric { .. } => {
+                        font_engine::system::SystemFontQuery::MatchGeneric { .. } => {
                             "SystemFonts.Resolve.MatchGeneric"
                         }
-                        font_engine::SystemFontQuery::Fallback { .. } => {
+                        font_engine::system::SystemFontQuery::Fallback { .. } => {
                             "SystemFonts.Resolve.Fallback"
                         }
-                        font_engine::SystemFontQuery::OpenFace { .. } => {
+                        font_engine::system::SystemFontQuery::OpenFace { .. } => {
                             "SystemFonts.Resolve.OpenFace"
                         }
                     };
                     let _resolve = browser_tracing::span("font", name);
                     let answer = self.provider.borrow_mut().Resolve(&request);
-                    admitted |= matches!(&answer, font_engine::SystemFontAnswer::Face(face) if !face.bytes.is_empty());
+                    admitted |= matches!(&answer, font_engine::system::SystemFontAnswer::Face(face) if !face.bytes.is_empty());
                     requests += 1;
-                    opened_faces += matches!(&answer, font_engine::SystemFontAnswer::Face(face) if !face.bytes.is_empty())
+                    opened_faces += matches!(&answer, font_engine::system::SystemFontAnswer::Face(face) if !face.bytes.is_empty())
                         as usize;
                     self.engine
                         .with_mut(|engine| {
-                            engine.ApplyMutation(FontMutation::SystemFontResponse(
+                            engine.Apply(FontMutation::SystemFontResponse(
                                 SystemFontResponse { request, answer },
                             ))
                         })
@@ -377,8 +379,11 @@ fn LayoutWithSystemFontsAtStageImpl(
 mod tests {
     use super::*;
     use font_engine::{
-        FontFace, FontFallbackRole, FontQueryCollector, SystemFontAnswer, SystemFontFace,
-        SystemFontFaceId, SystemFontQuery, SystemFontRequest,
+        description::{FontFace, FontFallbackRole},
+        system::{
+            FontQueryCollector, SystemFontAnswer, SystemFontFace, SystemFontFaceId, SystemFontQuery,
+            SystemFontRequest,
+        },
     };
     use std::{cell::RefCell, rc::Rc};
     struct Provider {
