@@ -141,6 +141,17 @@ fn fragment<'a>(page: &'a Page, name: &str) -> &'a FragmentPaintData {
         .unwrap_or_else(|| panic!("missing published fragment {name}"))
 }
 
+/// The `clip-path` of `name`'s published fragment with its
+/// LayoutSVGResourceClipper content bound (ClipPathClipper's resource
+/// lookup), read under the Page's Document lease.
+fn clip(page: &Page, name: &str) -> Option<layout::values::ClipPathPaint> {
+    let wanted = id(page, name);
+    let _lease = page.LeaseLayoutDocument();
+    find_fragment(&page.CurrentFrame().unwrap().fragments, wanted)
+        .unwrap_or_else(|| panic!("missing published fragment {name}"))
+        .ClipPath()
+}
+
 fn set_attribute(page: &mut Page, name: &str, attribute: &str, value: &str) {
     page.ApplyDOMMutation(DOMMutation {
         mutation_type: DOMMutationType::kSetAttribute,
@@ -174,12 +185,7 @@ fn canonical_clip_reference_retains_document_resource() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();
         let p = fixture(CLIPPED);
-        let clip = fragment(&p, "target")
-            .paint
-            .style
-            .clip_path
-            .as_ref()
-            .expect("canonical clip");
+        let clip = clip(&p, "target").expect("canonical clip");
         assert!(
             clip.reference_graph.is_some(),
             "canonical reference lost document resource"
@@ -234,27 +240,17 @@ fn resource_mutations_refresh_unchanged_consumers_and_keep_old_frames() {
         let mut p = fixture(CLIPPED);
         let old = p.CurrentPaintArtifact().unwrap().clone();
         let before = pixels(&p, &old);
-        let graph = fragment(&p, "target")
-            .ClipPath()
-            .unwrap()
-            .reference_graph
-            .clone()
-            .unwrap();
+        let graph = clip(&p, "target").unwrap().reference_graph.unwrap();
         set_attribute(&mut p, "geometry", "width", "50");
         assert_eq!(pixel(&current_pixels(&p), 40, 20), [0, 0, 255, 255]);
         assert_eq!(pixels(&p, &old), before);
         assert!(!std::sync::Arc::ptr_eq(
             &graph,
-            fragment(&p, "target")
-                .ClipPath()
-            .unwrap()
-                .reference_graph
-                .as_ref()
-                .unwrap()
+            &clip(&p, "target").unwrap().reference_graph.unwrap()
         ));
         set_attribute(&mut p, "clip", "id", "renamed");
         assert!(
-            fragment(&p, "target").ClipPath().is_none(),
+            clip(&p, "target").is_none(),
             "missing resource is no clip"
         );
         assert_eq!(pixel(&current_pixels(&p), 55, 55), [0, 0, 255, 255]);
@@ -287,19 +283,17 @@ fn valid_empty_missing_wrong_kind_and_fetched_clip_are_distinct() {
         let _heap = foundation::LayoutHeapScope::new();
         let mut p = fixture(CLIPPED);
         page_replace_children(&mut p, "clip", "");
-        let clip = fragment(&p, "target")
-            .ClipPath()
-            .unwrap();
-        assert!(clip.reference_graph.as_ref().unwrap().children.is_empty());
+        let bound = clip(&p, "target").unwrap();
+        assert!(bound.reference_graph.as_ref().unwrap().children.is_empty());
         assert_eq!(pixel(&current_pixels(&p), 20, 20), [255, 255, 255, 255]);
         set_attribute(&mut p, "clip", "id", "unused");
-        assert!(fragment(&p, "target").ClipPath().is_none());
+        assert!(clip(&p, "target").is_none());
         assert_eq!(pixel(&current_pixels(&p), 20, 20), [0, 0, 255, 255]);
         let p = fixture(
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><defs><rect id="clip"/><clipPath id="clip"><rect width="10" height="10"/></clipPath></defs><rect id="target" width="60" height="60" fill="blue" clip-path="url(#clip)"/></svg>"##,
         );
         assert!(
-            fragment(&p, "target").ClipPath().is_none(),
+            clip(&p, "target").is_none(),
             "first ID wins before resource type check"
         );
         assert_eq!(pixel(&current_pixels(&p), 20, 20), [0, 0, 255, 255]);
@@ -317,20 +311,10 @@ fn paint_only_animation_preserves_resource_binding_and_old_artifact() {
         let mut p = fixture(CLIPPED);
         let old = p.CurrentPaintArtifact().unwrap().clone();
         let before = pixels(&p, &old);
-        let graph = fragment(&p, "target")
-            .ClipPath()
-            .unwrap()
-            .reference_graph
-            .clone()
-            .unwrap();
+        let graph = clip(&p, "target").unwrap().reference_graph.unwrap();
         animate(&mut p, "target", "opacity:0.5", 1.0);
         assert_eq!(fragment(&p, "target").Style().unwrap().Opacity(), 0.5);
-        let current = fragment(&p, "target")
-            .ClipPath()
-            .unwrap()
-            .reference_graph
-            .clone()
-            .unwrap();
+        let current = clip(&p, "target").unwrap().reference_graph.unwrap();
         assert!(
             std::sync::Arc::ptr_eq(&graph, &current),
             "unchanged resource binding should stay retained"
@@ -367,119 +351,6 @@ fn resource_units_transforms_visibility_and_use_target_refresh() {
         );
         assert_eq!(pixel(&current_pixels(&p), 20, 20), [0, 0, 255, 255]);
         assert_eq!(pixel(&current_pixels(&p), 50, 20), [255, 255, 255, 255]);
-    });
-}
-
-#[test]
-fn targeted_layout_update_retains_binding_and_rejects_stale_version() {
-    test_thread::run(|| {
-        use dom::persistent_document::DOMAttribute;
-        use layout::{LayoutEngine, mutation::LayoutMutation};
-        let _heap = foundation::LayoutHeapScope::new();
-        let mut owner = html::html_parser::ParseHTML(&format!(
-            "<!doctype html><body style='margin:0'>{CLIPPED}"
-        ));
-        let registry = browser::CreateLayoutRegistry();
-        let mut engine = LayoutEngine::new(&registry);
-        let constraints = browser::CreateBrowserConstraints(320, 240);
-        let mut style_engine = style::StyleEngine::new(&owner);
-        let index = |owner: &dom::DOM, name: &str| {
-            (0..owner.GetDocument().NodeCount())
-                .find(|&i| {
-                    owner
-                        .GetDocument()
-                        .Node(i)
-                        .FindAttribute("id")
-                        .is_some_and(|attr| attr.value == name)
-                })
-                .unwrap()
-        };
-        let target = index(&owner, "target");
-        let geometry = index(&owner, "geometry");
-        let target_id = owner.GetDocument().Node(target).Id();
-        style_engine
-            .Update(&mut owner)
-            .unwrap();
-        assert!(owner.UpdateSVGResources());
-        engine.Apply(owner.GetDocument(), LayoutMutation::Constraints(&constraints));
-        owner.EmitLayoutMutations(&Default::default(), |document, mutation| {
-            !engine.Apply(document, mutation).is_empty()
-        });
-        engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
-        let old = engine.GetLayoutResult().unwrap().Handle().clone();
-        let graph = find_fragment(&old, target_id)
-            .unwrap()
-            .ClipPath()
-            .unwrap()
-            .reference_graph
-            .clone()
-            .unwrap();
-        owner.SetAnimationStyle(target_id, 8, style::ParseCSSDeclarationList("opacity:0.5"));
-        style_engine
-            .Update(&mut owner)
-            .unwrap();
-        assert!(!owner.UpdateSVGResources());
-        assert_eq!(
-            unsafe {
-                &*owner
-                    .GetDocument()
-                    .ResolvedStyleFor(target)
-                    .unwrap()
-                    .style
-                    .Get()
-            }
-            .Opacity(),
-            0.5,
-            "canonical sampled opacity"
-        );
-        let mut applied = false;
-        assert!(owner.EmitPaintStyle(target_id, |document, mutation| {
-            applied = !engine.Apply(document, mutation).is_empty();
-        }));
-        assert!(applied);
-        assert!(engine.Update(owner.GetDocument(), layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::AnimatedNodes)).updated);
-        let result = find_fragment(engine.GetLayoutResult().unwrap().Handle(), target_id).unwrap();
-        assert!(std::sync::Arc::ptr_eq(
-            &graph,
-            result
-                .ClipPath()
-            .unwrap()
-                .reference_graph
-                .as_ref()
-                .unwrap()
-        ));
-        assert_eq!(result.Style().unwrap().Opacity(), 0.5);
-        owner.GetDocumentMut().SetAttribute(
-            geometry,
-            DOMAttribute {
-                local_name: "width".into(),
-                value: "50".into(),
-                ..Default::default()
-            },
-        );
-        assert!(!owner.EmitPaintStyle(target_id, |_, _| panic!("stale catalog must not emit")));
-        style_engine
-            .Update(&mut owner)
-            .unwrap();
-        assert!(owner.UpdateSVGResources());
-        applied = true;
-        assert!(owner.EmitPaintStyle(target_id, |document, mutation| {
-            applied = !engine.Apply(document, mutation).is_empty();
-        }));
-        assert!(
-            !applied,
-            "new resource version must use ordinary tree update"
-        );
-        assert!(std::sync::Arc::ptr_eq(
-            &graph,
-            find_fragment(&old, target_id)
-                .unwrap()
-                .ClipPath()
-            .unwrap()
-                .reference_graph
-                .as_ref()
-                .unwrap()
-        ));
     });
 }
 
@@ -564,7 +435,6 @@ fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
         style_engine
             .Update(&mut owner)
             .unwrap();
-        owner.UpdateSVGResources();
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
         engine.Apply(owner.GetDocument(), LayoutMutation::Constraints(
@@ -574,6 +444,9 @@ fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
             !engine.Apply(document, mutation).is_empty()
         });
         engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
+        // The live LayoutSVGResourceClippers resolve each reference against
+        // the client's TreeScope through the leased Document.
+        let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         let fragments = engine.GetLayoutResult().unwrap().Handle();
         let own_clip = find_fragment(fragments, own_id)
             .unwrap()
@@ -609,34 +482,19 @@ fn percentage_resource_uses_its_viewport_and_bbox_transform_order() {
         let mut p = fixture(
             r##"<svg id="viewport" xmlns="http://www.w3.org/2000/svg" width="100" height="120"><clipPath id="clip"><rect width="50%" height="100%"/></clipPath><rect id="target" width="80" height="40" fill="blue" clip-path="url(#clip)"/><rect id="second" y="60" width="40" height="40" fill="blue" clip-path="url(#clip)"/></svg>"##,
         );
-        let resource_width = fragment(&p, "target")
-            .ClipPath()
-            .unwrap()
-            .reference_viewport
-            .unwrap()
-            .width;
+        let resource_width = clip(&p, "target").unwrap().reference_viewport.unwrap().width;
         // Native SVG viewport dimensions are quantized to LayoutUnit (1/64px).
         assert!((resource_width - 100.0).abs() <= 1.0 / 64.0);
         assert_eq!(
             resource_width,
-            fragment(&p, "second")
-                .ClipPath()
-            .unwrap()
-                .reference_viewport
-                .unwrap()
-                .width
+            clip(&p, "second").unwrap().reference_viewport.unwrap().width
         );
         let actual = current_pixels(&p);
         assert_eq!(pixel(&actual, 45, 20), [0, 0, 255, 255]);
         assert_eq!(pixel(&actual, 55, 20), [255, 255, 255, 255]);
         assert_eq!(pixel(&actual, 35, 75), [0, 0, 255, 255]);
         set_attribute(&mut p, "viewport", "width", "120");
-        let resource_width = fragment(&p, "target")
-            .ClipPath()
-            .unwrap()
-            .reference_viewport
-            .unwrap()
-            .width;
+        let resource_width = clip(&p, "target").unwrap().reference_viewport.unwrap().width;
         assert!((resource_width - 120.0).abs() <= 1.0 / 64.0);
         assert_eq!(pixel(&current_pixels(&p), 55, 20), [0, 0, 255, 255]);
         let p = fixture(
@@ -701,12 +559,12 @@ fn foundation_asset_inline_and_fetched_retains_real_clip_content() {
 }
 
 #[test]
-fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
+fn html_paint_input_updates_retain_text_geometry_fonts_and_clip_resource() {
     test_thread::run(|| {
         use layout::{LayoutEngine, mutation::LayoutMutation};
         let _heap = foundation::LayoutHeapScope::new();
         let mut owner = html::html_parser::ParseHTML(&format!(
-            "<!doctype html><style>.wide #geometry{{width:50px}}</style><body style='margin:0'><div id='label' style='color:red'>label</div>{CLIPPED}"
+            "<!doctype html><body style='margin:0'><div id='label' style='color:red'>label</div>{CLIPPED}"
         ));
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
@@ -723,22 +581,33 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
         styles
             .Update(&mut owner)
             .unwrap();
-        owner.UpdateSVGResources();
         engine.Apply(owner.GetDocument(), LayoutMutation::Constraints(&constraints));
         owner.EmitLayoutMutations(&Default::default(), |document, m| !engine.Apply(document, m).is_empty());
         engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
         owner.DidCommitPaint();
         let old = engine.GetLayoutResult().unwrap().Handle().clone();
-        let catalog = owner.GetDocument().SVGResources().unwrap().clone();
-        let label = (0..owner.GetDocument().NodeCount())
-            .find(|&i| {
-                owner
-                    .GetDocument()
-                    .Node(i)
-                    .FindAttribute("id")
-                    .is_some_and(|a| a.value == "label")
-            })
-            .unwrap();
+        let index = |owner: &dom::DOM, name: &str| {
+            (0..owner.GetDocument().NodeCount())
+                .find(|&i| {
+                    owner
+                        .GetDocument()
+                        .Node(i)
+                        .FindAttribute("id")
+                        .is_some_and(|a| a.value == name)
+                })
+                .unwrap()
+        };
+        let label = index(&owner, "label");
+        let target_id = owner.GetDocument().Node(index(&owner, "target")).Id();
+        let clip_graph = {
+            let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+            find_fragment(&old, target_id)
+                .unwrap()
+                .ClipPath()
+                .unwrap()
+                .reference_graph
+                .unwrap()
+        };
         let label_id = owner.GetDocument().Node(label).Id();
         let text_id = owner
             .GetDocument()
@@ -749,10 +618,10 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
             .paint
             .glyph_runs
             .clone();
-        let label = engine.Pointer().ResidentLayoutTree().unwrap().Root();
-        let mut object = label as *const LayoutObject;
+        let label_root = engine.Pointer().ResidentLayoutTree().unwrap().Root();
+        let mut object = label_root as *const LayoutObject;
         while unsafe { &*object }.OwnerNodeIdDefault() as u64 != label_id {
-            object = unsafe { &*object }.NextInPreOrder(label);
+            object = unsafe { &*object }.NextInPreOrder(label_root);
             assert!(!object.is_null());
         }
         let bound_font = unsafe { &*object }.StyleRef().GetFont();
@@ -764,33 +633,9 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
                 ..Default::default()
             },
         );
-        // Unrelated HTML mutations must preserve validity before UpdateSVGResources;
-        // equal rebuilt contents would hide unnecessary whole-catalog work.
-        assert!(std::sync::Arc::ptr_eq(
-            &catalog,
-            owner.GetDocument().SVGResources().unwrap()
-        ));
-        owner.GetDocumentMut().SetAttribute(
-            label,
-            dom::persistent_document::DOMAttribute {
-                local_name: "class".into(),
-                value: "label".into(),
-                ..Default::default()
-            },
-        );
-        owner.GetDocumentMut().RemoveAttribute(label, "class", "");
-        assert!(std::sync::Arc::ptr_eq(
-            &catalog,
-            owner.GetDocument().SVGResources().unwrap()
-        ));
         styles
             .Update(&mut owner)
             .unwrap();
-        assert!(!owner.UpdateSVGResources());
-        assert!(std::sync::Arc::ptr_eq(
-            &catalog,
-            owner.GetDocument().SVGResources().unwrap()
-        ));
         assert!(owner.EmitPaintInputs(label_id, &Default::default(), |document, m| !engine.Apply(document, m).is_empty()));
         assert!(engine.Update(owner.GetDocument(), layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::PendingNodes)).updated);
         let current = engine.GetLayoutResult().unwrap().Handle();
@@ -818,7 +663,6 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
         styles
             .Update(&mut owner)
             .unwrap();
-        owner.UpdateSVGResources();
         assert!(owner.EmitPaintInputs(label_id, &Default::default(), |document, m| !engine.Apply(document, m).is_empty()));
         assert!(engine.Update(owner.GetDocument(), layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::PendingNodes)).updated);
         let retained = engine.GetLayoutResult().unwrap().Handle().clone();
@@ -839,84 +683,27 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
         );
         assert_eq!(exported.paint.ink_overflow, text.paint.ink_overflow);
         assert!(exported.paint.glyph_runs == text.paint.glyph_runs);
-        // ID changes in HTML still affect first-target resolution in this scope.
-        owner.GetDocumentMut().SetAttribute(
-            label,
-            dom::persistent_document::DOMAttribute {
-                local_name: "id".into(),
-                value: "renamed-label".into(),
-                ..Default::default()
-            },
-        );
-        assert!(owner.GetDocument().SVGResources().is_none());
-        assert!(owner.UpdateSVGResources());
-        let resources = owner.GetDocument().SVGResources().unwrap();
-        assert!(!resources.entries.iter().any(|entry| entry.id == "label"));
-        assert_eq!(
-            resources
-                .entries
-                .iter()
-                .find(|entry| entry.id == "renamed-label")
-                .unwrap()
-                .target_node_id,
-            label_id
-        );
-        let resources = resources.clone();
-        // Allocating or editing detached nodes cannot change the active catalog.
-        let detached = owner.GetDocumentMut().CreateElementDefault(
-            dom::persistent_document::DOMNamespace::kSVG,
-            "clipPath".into(),
-        );
-        owner.GetDocumentMut().SetAttribute(
-            detached,
-            dom::persistent_document::DOMAttribute {
-                local_name: "id".into(),
-                value: "detached-resource".into(),
-                ..Default::default()
-            },
-        );
-        assert!(std::sync::Arc::ptr_eq(
-            &resources,
-            owner.GetDocument().SVGResources().unwrap()
-        ));
-        // HTML ancestor selectors may still change native SVG resource style.
-        let body = owner.GetDocument().Node(label).Parent().unwrap();
-        owner.GetDocumentMut().SetAttribute(
-            body,
-            dom::persistent_document::DOMAttribute {
-                local_name: "class".into(),
-                value: "wide".into(),
-                ..Default::default()
-            },
-        );
-        assert!(owner.GetDocument().SVGResources().is_some());
-        styles
-            .Update(&mut owner)
-            .unwrap();
-        assert!(owner.GetDocument().SVGResources().is_none());
-        assert!(owner.UpdateSVGResources());
-        let resources = owner.GetDocument().SVGResources().unwrap();
-        let graph = resources
-            .entries
-            .iter()
-            .find(|entry| entry.id == "clip")
+        // Unrelated HTML paint-input updates leave the LayoutSVGResourceClipper
+        // cache alone: its clients keep sharing the same content.
+        let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+        let current_graph = find_fragment(engine.GetLayoutResult().unwrap().Handle(), target_id)
             .unwrap()
-            .graph
-            .as_ref()
+            .ClipPath()
+            .unwrap()
+            .reference_graph
             .unwrap();
-        match graph.children[0].geometry.as_ref().unwrap() {
-            layout::values::SvgClipGeometry::kRect { width, .. } => {
-                assert_eq!(width.value, 50.)
-            }
-            _ => panic!("expected rectangle resource"),
-        }
+        assert!(std::sync::Arc::ptr_eq(&clip_graph, &current_graph));
     });
 }
 
-mod active_filter_inventory {
+/// LayoutSVGResourceFilter data, read through a filter client
+/// (SVGElementResourceClient::UpdateFilterData) instead of a document-wide
+/// filter inventory.
+mod resource_filter_data {
     use super::*;
     use dom::persistent_document::{DOMAttribute, DOMNamespace, DOMShadowRootMode};
     use layout::values::{SvgFilterGraph, SvgFilterInput, SvgFilterPrimitiveKind, SvgLightSource, SvgTransferFunction};
+    use std::sync::Arc;
 
     fn element(
         owner: &mut dom::DOM,
@@ -945,7 +732,28 @@ mod active_filter_inventory {
         }
         node
     }
-    fn graphs(owner: &mut dom::DOM) -> std::sync::Arc<Vec<SvgFilterGraph>> {
+    fn set_dom_attribute(owner: &mut dom::DOM, node: usize, name: &str, value: &str) {
+        owner.GetDocumentMut().SetAttribute(
+            node,
+            DOMAttribute {
+                local_name: name.into(),
+                value: value.into(),
+                ..Default::default()
+            },
+        );
+    }
+    /// A rect in `parent` whose `filter: url(#filter)` makes it a client of
+    /// that LayoutSVGResourceFilter.
+    fn client(owner: &mut dom::DOM, parent: usize, filter: &str) -> u64 {
+        let node = element(owner, Some(parent), "rect", "", None, None);
+        set_dom_attribute(owner, node, "width", "10");
+        set_dom_attribute(owner, node, "height", "10");
+        set_dom_attribute(owner, node, "filter", &format!("url(#{filter})"));
+        owner.GetDocument().Node(node).Id()
+    }
+    /// The filter data bound to `client`'s `filter: url()` after a full style
+    /// and layout update; None when the reference names no filter.
+    fn filter_data(owner: &mut dom::DOM, client: u64) -> Option<Arc<SvgFilterGraph>> {
         use layout::{LayoutEngine, mutation::LayoutMutation};
         let mut style = style::StyleEngine::new(owner);
         let _ = style.Apply(
@@ -959,7 +767,6 @@ mod active_filter_inventory {
             ),
         );
         style.Update(owner).unwrap();
-        owner.UpdateSVGResources();
         let registry = browser::CreateLayoutRegistry();
         let mut layout = LayoutEngine::new(&registry);
         layout.Apply(owner.GetDocument(), LayoutMutation::Constraints(
@@ -969,26 +776,15 @@ mod active_filter_inventory {
             !layout.Apply(document, mutation).is_empty()
         });
         layout.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
-        PaintFragmentCursor::FromHandle(layout.GetLayoutResult().unwrap().Handle())
-            .PaintData()
-            .paint
-            .style
-            .svg_filter_graphs
-            .clone()
+        let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+        find_fragment(layout.GetLayoutResult().unwrap().Handle(), client)
+            .expect("filter client fragment")
+            .FilterOperations(None)
+            .into_iter()
+            .find_map(|filter| filter.reference_graph)
     }
-    fn set_dom_attribute(owner: &mut dom::DOM, node: usize, name: &str, value: &str) {
-        owner.GetDocumentMut().SetAttribute(
-            node,
-            DOMAttribute {
-                local_name: name.into(),
-                value: value.into(),
-                ..Default::default()
-            },
-        );
-    }
-    fn first_offset(owner: &mut dom::DOM, id: &str) -> f64 {
-        let graphs = graphs(owner);
-        let graph = graphs.iter().find(|graph| graph.id == id).unwrap();
+    fn first_offset(owner: &mut dom::DOM, client: u64) -> f64 {
+        let graph = filter_data(owner, client).expect("bound filter data");
         assert!(graph.unsupported.is_none(), "{:?}", graph.unsupported);
         match graph.primitives[0].kind {
             SvgFilterPrimitiveKind::kOffset { dx, .. } => dx,
@@ -1018,24 +814,10 @@ mod active_filter_inventory {
                 (primitive, "width", "invalid"),
                 (primitive, "in", " SourceAlpha "),
             ] {
-                owner.GetDocumentMut().SetAttribute(
-                    node,
-                    DOMAttribute {
-                        local_name: name.into(),
-                        value: value.into(),
-                        ..Default::default()
-                    },
-                );
+                set_dom_attribute(&mut owner, node, name, value);
             }
             let relative = element(&mut owner, Some(svg), "filter", "relative", None, None);
-            owner.GetDocumentMut().SetAttribute(
-                relative,
-                DOMAttribute {
-                    local_name: "x".into(),
-                    value: "1em".into(),
-                    ..Default::default()
-                },
-            );
+            set_dom_attribute(&mut owner, relative, "x", "1em");
             let drop_filter = element(&mut owner, Some(svg), "filter", "drop", None, None);
             let drop_shadow = element(
                 &mut owner,
@@ -1050,17 +832,12 @@ mod active_filter_inventory {
                 ("flood-color", "#204060"),
                 ("flood-opacity", ".5"),
             ] {
-                owner.GetDocumentMut().SetAttribute(
-                    drop_shadow,
-                    DOMAttribute {
-                        local_name: name.into(),
-                        value: value.into(),
-                        ..Default::default()
-                    },
-                );
+                set_dom_attribute(&mut owner, drop_shadow, name, value);
             }
-            let graphs = graphs(&mut owner);
-            let graph = graphs.iter().find(|graph| graph.id == "lengths").unwrap();
+            let lengths_client = client(&mut owner, svg, "lengths");
+            let relative_client = client(&mut owner, svg, "relative");
+            let drop_client = client(&mut owner, svg, "drop");
+            let graph = filter_data(&mut owner, lengths_client).unwrap();
             assert!(graph.unsupported.is_none(), "{:?}", graph.unsupported);
             assert_eq!(graph.region.x.unwrap().value, -10.0);
             assert!(graph.region.x.unwrap().percentage);
@@ -1076,16 +853,14 @@ mod active_filter_inventory {
             assert!(graph.primitives[0].region.width.unwrap().percentage);
             assert_eq!(
                 graph.primitives[0].input,
-                layout::values::SvgFilterInput::kNamed(
-                    " SourceAlpha ".into()
-                )
+                SvgFilterInput::kNamed(" SourceAlpha ".into())
             );
-            let relative = graphs.iter().find(|graph| graph.id == "relative").unwrap();
+            let relative = filter_data(&mut owner, relative_client).unwrap();
             assert!(relative
                 .unsupported
                 .as_deref()
                 .is_some_and(|error| error.contains("relative SVG filter length")));
-            let drop = graphs.iter().find(|graph| graph.id == "drop").unwrap();
+            let drop = filter_data(&mut owner, drop_client).unwrap();
             assert!(drop.unsupported.is_none(), "{:?}", drop.unsupported);
             match drop.primitives[0].kind {
                 SvgFilterPrimitiveKind::kDropShadow {
@@ -1183,12 +958,9 @@ mod active_filter_inventory {
                 "color-interpolation-filters",
                 "linearRGB",
             );
+            let typed_client = client(&mut owner, svg, "typed-children");
 
-            let inventory = graphs(&mut owner);
-            let graph = inventory
-                .iter()
-                .find(|graph| graph.id == "typed-children")
-                .unwrap();
+            let graph = filter_data(&mut owner, typed_client).unwrap();
             assert!(graph.unsupported.is_none(), "{:?}", graph.unsupported);
             assert_eq!(graph.primitives.len(), 5);
             match &graph.primitives[0].kind {
@@ -1227,7 +999,7 @@ mod active_filter_inventory {
         });
     }
     #[test]
-    fn attached_filter_inventory_uses_tree_order_and_filter_href_does_not_inherit() {
+    fn filter_target_uses_tree_order_scope_and_href_does_not_inherit() {
         test_thread::run(|| {
             let _heap = foundation::LayoutHeapScope::new();
             let mut owner = dom::DOM::new();
@@ -1245,39 +1017,33 @@ mod active_filter_inventory {
                 None,
                 Some("#base"),
             );
-            assert_eq!(
-                graphs(&mut owner).len(),
-                2,
-                "detached filters are not resources"
-            );
-            assert_eq!(first_offset(&mut owner, "base"), 3.);
-            let inventory = graphs(&mut owner);
-            let derived = inventory
-                .iter()
-                .find(|graph| graph.id == "derived")
-                .unwrap();
+            let base_client = client(&mut owner, svg, "base");
+            let derived_client = client(&mut owner, svg, "derived");
+            // A detached filter with the same id is not a resource.
+            assert_eq!(first_offset(&mut owner, base_client), 3.);
+            let derived = filter_data(&mut owner, derived_client).unwrap();
             assert!(derived.primitives.is_empty());
             assert!(derived.unsupported.is_none());
             let first = element(&mut owner, None, "filter", "base", None, None);
             element(&mut owner, Some(first), "feOffset", "", Some("5"), None);
             owner.GetDocumentMut().InsertBefore(svg, first, base);
             assert_eq!(
-                first_offset(&mut owner, "base"),
+                first_offset(&mut owner, base_client),
                 5.,
                 "tree order, not arena order"
             );
             owner.GetDocumentMut().Remove(first);
-            assert_eq!(first_offset(&mut owner, "base"), 3.);
+            assert_eq!(first_offset(&mut owner, base_client), 3.);
             owner.GetDocumentMut().Remove(base);
-            let inventory = graphs(&mut owner);
-            let derived = inventory
-                .iter()
-                .find(|graph| graph.id == "derived")
-                .unwrap();
+            assert!(
+                filter_data(&mut owner, base_client).is_none(),
+                "a missing target binds no filter"
+            );
+            let derived = filter_data(&mut owner, derived_client).unwrap();
             assert!(derived.primitives.is_empty());
             assert!(derived.unsupported.is_none());
             owner.GetDocumentMut().AppendChild(svg, detached);
-            assert_eq!(first_offset(&mut owner, "base"), 9.);
+            assert_eq!(first_offset(&mut owner, base_client), 9.);
             let host = owner
                 .GetDocumentMut()
                 .CreateElementDefault(DOMNamespace::kHTML, "x-host".into());
@@ -1303,16 +1069,16 @@ mod active_filter_inventory {
                 None,
                 Some("#base"),
             );
-            assert_eq!(first_offset(&mut owner, "base"), 9.);
-            let inventory = graphs(&mut owner);
-            let shadow_derived = inventory
-                .iter()
-                .find(|graph| graph.id == "shadow-derived")
-                .unwrap();
+            let shadow_base_client = client(&mut owner, shadow_svg, "base");
+            let shadow_derived_client = client(&mut owner, shadow_svg, "shadow-derived");
+            // Each reference resolves in its client's TreeScope.
+            assert_eq!(first_offset(&mut owner, base_client), 9.);
+            assert_eq!(first_offset(&mut owner, shadow_base_client), 7.);
+            let shadow_derived = filter_data(&mut owner, shadow_derived_client).unwrap();
             assert!(shadow_derived.primitives.is_empty());
             assert!(shadow_derived.unsupported.is_none());
             // Default primitive regions must not crop an offset SVG shape
-            // to its original object bounds; retained frames keep old graphs.
+            // to its original object bounds; retained frames keep old data.
             let mut page = fixture(
                 r##"<svg width="180" height="100"><defs><filter id="shift" filterUnits="userSpaceOnUse" x="0" y="0" width="180" height="100"><feOffset id="offset" dx="12"/></filter></defs><rect id="filtered" x="16" y="16" width="20" height="20" fill="red" filter="url(#shift)"/></svg>"##,
             );

@@ -272,12 +272,41 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
         let inline_size = decoration_rect.InlineSize().ToDouble();
         let block_size = decoration_rect.BlockSize().ToDouble();
         // The SVG decorating object (text_painter.cc:743-787): its live style
-        // supplies the decorations, fill, stroke and paint order. Its `url()`
-        // paint servers are still the document-resolved copies: the source
-        // does not yet expose the decorating LayoutObject's SVGResources
-        // (`SvgResourceAccess`), so LD round 2 moves them with that access.
+        // supplies the decorations, fill, stroke and paint order.
         let svg_decoration: Option<SvgTextDecorationSource<'_>> =
             fragment.paint.SvgTextDecorationSource(style);
+        // Its `url()` paint servers (text_painter.cc:766-787 →
+        // SVGObjectPainter(*decoration_object).PreparePaint →
+        // LayoutSVGResourcePaintServer::ApplyShader), read through the
+        // decorating object's SVGResources and shared by `Arc`; none when
+        // the reference names no paint server. The decoration rect is the
+        // reference box; the shader is placed on each line below.
+        let svg_decoration_server =
+            |stroke: bool| -> Option<std::sync::Arc<paint_input_types::paint_input::SvgPaintServer>> {
+                let decorating_style = svg_decoration?.style;
+                let paint = if stroke {
+                    decorating_style.StrokePaint()
+                } else {
+                    decorating_style.FillPaint()
+                };
+                if !paint.HasUrl() {
+                    return None;
+                }
+                let resources = fragment.paint.SvgTextDecorationResources(style)?;
+                let reference_box = crate::svg_context_paints::SvgReferenceRect(PaintRect {
+                    x: origin.x,
+                    y: origin.y,
+                    width: paint_size.width,
+                    height: paint_size.height,
+                });
+                if stroke {
+                    resources.StrokeShader(reference_box, decorating_style.StrokeOpacity())
+                } else {
+                    resources.FillShader(reference_box, decorating_style.FillOpacity())
+                }
+            };
+        let svg_decoration_fill_server = svg_decoration_server(false);
+        let svg_decoration_stroke_server = svg_decoration_server(true);
         let decoration_style: &ComputedStyle = svg_decoration.map_or(style, |source| source.style);
         // text_decoration_info.cc: the skip-ink of the style that owns the
         // applied decorations.
@@ -454,9 +483,11 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                                 paint_pass == DecorationPaintPass::SvgStroke,
                             );
                             let server = match paint_pass {
-                                DecorationPaintPass::SvgFill => svg_style.fill_server,
+                                DecorationPaintPass::SvgFill => {
+                                    svg_decoration_fill_server.as_deref()
+                                }
                                 DecorationPaintPass::SvgStroke => {
-                                    svg_style.stroke_server
+                                    svg_decoration_stroke_server.as_deref()
                                 }
                                 DecorationPaintPass::Html => None,
                             };
@@ -599,10 +630,14 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                         );
                         let fill_server = fill_context
                             .as_ref()
-                            .map_or(svg_style.fill_server, |paint| paint.server.as_ref());
+                            .map_or(svg_decoration_fill_server.as_deref(), |paint| {
+                                paint.server.as_ref()
+                            });
                         let stroke_server = stroke_context
                             .as_ref()
-                            .map_or(svg_style.stroke_server, |paint| paint.server.as_ref());
+                            .map_or(svg_decoration_stroke_server.as_deref(), |paint| {
+                                paint.server.as_ref()
+                            });
                         for component in style_values::SvgPaintOrder(svg_style.style) {
                             if component == SvgPaintComponent::kFill
                                 && (fill_server.is_some()

@@ -119,3 +119,51 @@ impl<'a> SvgResourceAccess<'a> {
         (self.hooks.filter_data)(self.client, reference, reference_box)
     }
 }
+
+impl super::PaintProperties {
+    /// SVGResources of an SVG inline text's decorating object
+    /// (SvgTextPaintState::TextDecorationObject, text_painter.cc:743-764):
+    /// the nearest ancestor whose style (its ::first-line style when
+    /// `fragment_style` is the text's first-line variant) declares a
+    /// decoration. Its LayoutSVGResourcePaintServers supply the decoration's
+    /// `url()` fill and stroke (text_painter.cc:766-787 →
+    /// SVGObjectPainter::PreparePaint). None for non-SVG text, when no
+    /// ancestor declares a decoration, or when SVG is not assembled.
+    pub fn SvgTextDecorationResources(
+        &self,
+        fragment_style: &layout_style::style::computed_style::ComputedStyle,
+    ) -> Option<SvgResourceAccess<'_>> {
+        let client = SvgTextDecorationObject(self.SourceObject()?, fragment_style)?;
+        Some(SvgResourceAccess {
+            client,
+            hooks: SvgResourceHooksFor(client)?,
+        })
+    }
+}
+
+/// SvgTextPaintState::TextDecorationObject (text_painter.cc:743-764): the
+/// decorating ancestor of an SVG inline text, borrowed from the resident
+/// LayoutObject tree.
+fn SvgTextDecorationObject<'a>(
+    object: &'a LayoutObject,
+    effective_style: &layout_style::style::computed_style::ComputedStyle,
+) -> Option<&'a LayoutObject> {
+    if !object.IsSVGInlineText() {
+        return None;
+    }
+    let use_first_line = !std::ptr::eq(effective_style, object.StyleRef());
+    let mut result = object.Parent();
+    while !result.is_null() {
+        let ancestor: &'a LayoutObject = unsafe { &*result };
+        let style = if use_first_line {
+            ancestor.FirstLineStyleRef()
+        } else {
+            ancestor.StyleRef()
+        };
+        if style.GetTextDecorationLine() != foundation::TextDecorationLine::kNone {
+            return Some(ancestor);
+        }
+        result = ancestor.Parent();
+    }
+    None
+}

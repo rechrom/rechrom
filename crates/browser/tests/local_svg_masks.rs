@@ -156,18 +156,22 @@ fn inner(page: &mut Page, name: &str, value: &str) {
     )
     .unwrap();
 }
+/// The first mask layer's local `url()` reference of `name`'s published
+/// fragment, bound to its LayoutSVGResourceMasker content (SVGMaskPainter's
+/// resource lookup), read under the Page's Document lease.
+fn mask_reference(page: &Page, name: &str) -> Option<layout::values::SvgMaskReference> {
+    let wanted = id(page, name);
+    let _lease = page.LeaseLayoutDocument();
+    find_fragment(&page.CurrentFrame().unwrap().fragments, wanted)
+        .unwrap_or_else(|| panic!("missing published fragment {name}"))
+        .MaskLayers()
+        .into_iter()
+        .next()?
+        .svg_reference
+}
+/// The `#left` masker content `target` paints with.
 fn graph(page: &Page) -> std::sync::Arc<layout::values::SvgMaskGraph> {
-    page.Document()
-        .GetDocument()
-        .SVGResources()
-        .unwrap()
-        .entries
-        .iter()
-        .find(|e| e.id == "left")
-        .unwrap()
-        .mask_graph
-        .clone()
-        .unwrap()
+    mask_reference(page, "target").unwrap().graph.unwrap()
 }
 #[test]
 fn canonical_css_overrides_presentation_and_child_geometry() {
@@ -210,21 +214,16 @@ fn mutation_retargets_resource_and_preserves_old_frames() {
         let old_fragment = p.CurrentFrame().unwrap().fragments.clone();
         let old_graph = graph(&p);
         let before = artifact_pixels(&p, &old);
-        let revision = p.Document().GetDocument().SVGResources().unwrap().version;
         set(&mut p, "shape", "width", "35");
         assert_eq!(px(&pixels(&p), 40, 20), [255, 0, 0, 255]);
         assert_eq!(artifact_pixels(&p, &old), before);
+        // The masker dropped its cached content for the child change.
         assert!(!std::sync::Arc::ptr_eq(&old_graph, &graph(&p)));
-        assert!(
-            p.Document()
-                .GetDocument()
-                .SVGResources()
-                .unwrap()
-                .version
-                .revision
-                > revision.revision
-        );
         set(&mut p, "left", "id", "renamed");
+        assert!(
+            mask_reference(&p, "target").unwrap().graph.is_none(),
+            "a missing masker binds no content"
+        );
         assert_eq!(px(&pixels(&p), 20, 20), [255, 255, 255, 255]);
         set(&mut p, "renamed", "id", "left");
         inner(
@@ -356,14 +355,20 @@ fn real_icon_mask_resource_preserves_interior_ink() {
 }
 
 fn find_fragment(
-    node: &layout::result::FragmentPaintData,
+    handle: &layout::result::LayoutResultHandle,
     wanted: u64,
 ) -> Option<&layout::result::FragmentPaintData> {
-    if node.node_id == wanted {
-        Some(node)
-    } else {
-        node.children.iter().find_map(|c| find_fragment(c, wanted))
+    use layout::result::PaintFragmentCursor;
+    fn find(node: PaintFragmentCursor<'_>, wanted: u64) -> Option<PaintFragmentCursor<'_>> {
+        if node.PaintData().node_id == wanted {
+            Some(node)
+        } else {
+            node.Children()
+                .into_iter()
+                .find_map(|child| find(child, wanted))
+        }
     }
+    find(PaintFragmentCursor::FromHandle(handle), wanted).map(PaintFragmentCursor::PaintData)
 }
 #[test]
 fn inherited_mask_reference_keeps_originating_scope_across_shadow_root() {
@@ -442,7 +447,6 @@ fn inherited_mask_reference_keeps_originating_scope_across_shadow_root() {
         style_engine
             .Update(&mut owner)
             .unwrap();
-        owner.UpdateSVGResources();
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
         engine.Apply(owner.GetDocument(), LayoutMutation::Constraints(
@@ -452,23 +456,22 @@ fn inherited_mask_reference_keeps_originating_scope_across_shadow_root() {
             !engine.Apply(document, mutation).is_empty()
         });
         engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
+        // The live LayoutSVGResourceMaskers resolve each reference against
+        // the client's TreeScope through the leased Document.
+        let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         let fragments = engine.GetLayoutResult().unwrap().Handle();
-        let own_clip = find_fragment(fragments, own_id)
-            .unwrap()
-            .paint
-            .style
-            .mask_images[0]
-            .svg_reference
-            .as_ref()
-            .unwrap();
-        let inherited_clip = find_fragment(fragments, inherited_id)
-            .unwrap()
-            .paint
-            .style
-            .mask_images[0]
-            .svg_reference
-            .as_ref()
-            .unwrap();
+        let mask = |node_id: u64| {
+            find_fragment(fragments, node_id)
+                .unwrap()
+                .MaskLayers()
+                .into_iter()
+                .next()
+                .unwrap()
+                .svg_reference
+                .unwrap()
+        };
+        let own_clip = &mask(own_id);
+        let inherited_clip = &mask(inherited_id);
         assert_eq!(own_clip.scope, shadow_scope);
         assert_eq!(inherited_clip.scope, document_scope);
         let width = |clip: &layout::values::SvgMaskReference| match &clip
@@ -549,12 +552,9 @@ fn paint_only_mask_update_retains_viewport_and_old_artifact() {
         .unwrap();
         let c = px(&pixels(&p), 20, 20);
         assert!((127..=128).contains(&c[1]));
-        let mask = &find_fragment(&p.CurrentFrame().unwrap().fragments, target)
-            .unwrap()
-            .paint
-            .style
-            .mask_images[0];
-        assert!(mask.svg_reference.as_ref().unwrap().viewport.is_some());
+        let mask = mask_reference(&p, "target").unwrap();
+        assert!(mask.graph.is_some());
+        assert!(mask.viewport.is_some());
         assert_eq!(artifact_pixels(&p, &old), before);
     });
 }
@@ -608,16 +608,24 @@ fn existing_pattern_mask_reads_canonical_override() {
         let source = r##"<svg width="140" height="80"><defs><mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="40" height="40" mask-type="alpha"><rect width="20" height="40" fill="white"/></mask><pattern id="p" patternUnits="userSpaceOnUse" width="40" height="40"><g id="group" mask="url(#m)"><rect width="40" height="40" fill="red"/></g></pattern></defs><rect id="painted" width="40" height="40" fill="url(#p)"/></svg>"##;
         let (mut p, r) = fixture(source);
         assert_eq!(r.borrow().len(), 1);
+        // The LayoutSVGResourcePattern's shader for the painted rect
+        // (LayoutSVGResourcePaintServer::ApplyShader through its
+        // SVGResources).
         let has_mask = |page: &Page| {
+            let wanted = id(page, "painted");
+            let _lease = page.LeaseLayoutDocument();
             let fragment =
-                find_fragment(&page.CurrentFrame().unwrap().fragments, id(page, "painted"))
-                    .unwrap();
-            fragment
-                .paint
-                .style
-                .svg_fill_server
-                .as_ref()
+                find_fragment(&page.CurrentFrame().unwrap().fragments, wanted).unwrap();
+            let reference_box = foundation::gfx::RectF::new(
+                foundation::gfx::PointF::new(0.0, 0.0),
+                foundation::gfx::SizeF::new(40.0, 40.0),
+            );
+            let shader = fragment
+                .SvgResources()
                 .unwrap()
+                .FillShader(reference_box, 1.0)
+                .unwrap();
+            let masked = shader
                 .pattern
                 .as_ref()
                 .unwrap()
@@ -630,7 +638,8 @@ fn existing_pattern_mask_reads_canonical_override() {
                             _
                         )
                     )
-                })
+                });
+            masked
         };
         assert!(has_mask(&p));
         // Existing LayerTile admission rejects pattern-shaded SVG paths. This
