@@ -328,8 +328,8 @@ fn MainStyle(style: &ComputedStyle) -> ShapePaintStyle {
 // The shape's `url()` paint servers: its SVGResources paint servers
 // (SVGObjectPainter::PreparePaint → LayoutSVGResourcePaintServer::
 // ApplyShader over `layout_svg_shape_.ObjectBoundingBox()`), read through
-// `FragmentPaintData::SvgResources()` and shared by `Arc`; until a resource
-// class builds its shader, the document-resolved copy (phase LD round 1).
+// `FragmentPaintData::SvgResources()` and shared by `Arc`; none when the
+// reference names no paint server.
 fn ApplyPaintServers(
     shape_style: &mut ShapePaintStyle,
     style: &ComputedStyle,
@@ -344,7 +344,6 @@ fn ApplyPaintServers(
     };
     let server = |stroke| {
         crate::svg_context_paints::SvgPaintServerFor(fragment, style, stroke, object_bounding_box)
-            .map(crate::svg_context_paints::SvgPaintServerRef::IntoShared)
     };
     shape_style.fill_server = server(false);
     shape_style.stroke_server = server(true);

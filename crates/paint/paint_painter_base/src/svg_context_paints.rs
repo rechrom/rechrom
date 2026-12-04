@@ -3,7 +3,6 @@
 //! Context paints borrow the original object's live ComputedStyle and its
 //! painted fragment, whose SVG resources supply the paint servers
 //! (SVGContextPaints::ContextPaint holds the LayoutObject).
-use std::ops::Deref;
 use std::sync::Arc;
 
 use crate::{paint_info::PaintInfo, PaintRect};
@@ -15,53 +14,21 @@ use layout_style::style::{
     svg_paint::{SVGPaint, SVGPaintType},
 };
 
-/// One `fill: url()` / `stroke: url()` paint server a painted object uses.
-///
-/// `Live` is the LayoutSVGResourcePaintServer's own shader for this client
-/// (LayoutSVGResourcePaintServer::ApplyShader, reached through
-/// `FragmentPaintData::SvgResources()`), shared by `Arc`. `Resolved` borrows
-/// the document-resolved copy (`DocumentStyleResources()`), the fallback
-/// while a resource class does not build its shader yet; LD round 2 removes
-/// it.
-#[derive(Clone)]
-pub enum SvgPaintServerRef<'a> {
-    Live(Arc<SvgPaintServer>),
-    Resolved(&'a SvgPaintServer),
-}
-impl Deref for SvgPaintServerRef<'_> {
-    type Target = SvgPaintServer;
-    fn deref(&self) -> &SvgPaintServer {
-        match self {
-            Self::Live(server) => server,
-            Self::Resolved(server) => server,
-        }
-    }
-}
-impl SvgPaintServerRef<'_> {
-    /// The server as a shared owner: the live `Arc` itself, or one copy of
-    /// the resolved fallback (the copy the fallback path always made).
-    pub fn IntoShared(self) -> Arc<SvgPaintServer> {
-        match self {
-            Self::Live(server) => server,
-            Self::Resolved(server) => Arc::new(server.clone()),
-        }
-    }
-}
-
 /// SVGObjectPainter::PreparePaint's paint-server lookup
 /// (svg_object_painter.cc:141-202): `GetSVGResourceAsType<
 /// LayoutSVGResourcePaintServer>(client, paint.Resource())` and its
 /// `ApplyShader(client, object_bounding_box, ..., opacity)`. `fragment` is
 /// the painted occurrence of the resource client, `style` its live style and
-/// `reference_box` its object bounding box in local SVG coordinates. Falls
-/// back to the document-resolved server while the resource class returns
-/// None (phase LD round 1).
-pub fn SvgPaintServerFor<'a>(
-    fragment: &'a FragmentPaintData,
+/// `reference_box` its object bounding box in local SVG coordinates. Returns
+/// the resource's own shader for this client, shared by `Arc`; None when the
+/// reference names no paint server (GetSVGResourceAsType returns none for a
+/// missing target), so the painter takes the fallback color.
+pub fn SvgPaintServerFor(
+    fragment: &FragmentPaintData,
     style: &ComputedStyle,
     stroke: bool,
     reference_box: PaintRect,
-) -> Option<SvgPaintServerRef<'a>> {
+) -> Option<Arc<SvgPaintServer>> {
     let paint = if stroke {
         style.StrokePaint()
     } else {
@@ -71,27 +38,22 @@ pub fn SvgPaintServerFor<'a>(
     if !paint.HasUrl() {
         return None;
     }
-    if let Some(resources) = fragment.SvgResources() {
-        let rect = foundation::gfx::RectF::new(
-            foundation::gfx::PointF::new(reference_box.x as f32, reference_box.y as f32),
-            foundation::gfx::SizeF::new(reference_box.width as f32, reference_box.height as f32),
-        );
-        let live = if stroke {
-            resources.StrokeShader(rect, style.StrokeOpacity())
-        } else {
-            resources.FillShader(rect, style.FillOpacity())
-        };
-        if let Some(live) = live {
-            return Some(SvgPaintServerRef::Live(live));
-        }
-    }
-    let servers = fragment.DocumentStyleResources();
+    let resources = fragment.SvgResources()?;
+    let rect = SvgReferenceRect(reference_box);
     if stroke {
-        servers.stroke_server
+        resources.StrokeShader(rect, style.StrokeOpacity())
     } else {
-        servers.fill_server
+        resources.FillShader(rect, style.FillOpacity())
     }
-    .map(SvgPaintServerRef::Resolved)
+}
+
+/// A paint-space reference box as the `gfx::RectF` that
+/// LayoutSVGResourcePaintServer::ApplyShader takes.
+pub fn SvgReferenceRect(reference_box: PaintRect) -> foundation::gfx::RectF {
+    foundation::gfx::RectF::new(
+        foundation::gfx::PointF::new(reference_box.x as f32, reference_box.y as f32),
+        foundation::gfx::SizeF::new(reference_box.width as f32, reference_box.height as f32),
+    )
 }
 
 /// SVGContextPaints::ContextPaint (paint_info.h:45-74): the context object
@@ -116,7 +78,7 @@ impl<'a> ContextPaint<'a> {
         self.style
     }
     /// The context object's `url()` paint server for this paint.
-    pub fn server(self) -> Option<SvgPaintServerRef<'a>> {
+    pub fn server(self) -> Option<Arc<SvgPaintServer>> {
         SvgPaintServerFor(self.fragment, self.style, self.stroke, self.reference_box)
     }
 }
