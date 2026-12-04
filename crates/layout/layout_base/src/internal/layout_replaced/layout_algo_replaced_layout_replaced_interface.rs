@@ -387,35 +387,21 @@ impl LayoutInputReplaced {
         })
     }
     // cpp: core/layout/layout_image.cc:208-221
+    // LayoutImage::UpdateNaturalSizeIfNeeded: the natural dimensions come
+    // from the LayoutImageResource; an error retains the last successful
+    // natural_dimensions_ (layout_image.cc:218-220), and no image yet means
+    // no natural size.
     pub fn UpdateNaturalDimensionsFromElementInput(&self) {
         self.CheckIsNotDestroyed();
-        // The element's image natural size is carried only by the node
-        // mirror's ElementData (no live DOM reader yet), so this reads the
-        // mirror until the image facts move onto the real element.
-        let element = DynamicTo::<Element>(self.GetNodeMetadata());
-        assert!(!element.is_null());
-        let mut sizing_info = PhysicalNaturalSizingInfo::None();
-        if let Some(data) = unsafe { &*element }.InputElementData().as_ref() {
-            // core/layout/layout_image.cc:218-220. Error completion invalidates
-            // against an empty candidate size but retains the last successful
-            // natural_dimensions_ value.
-            if data.image_resource_error {
-                return;
-            }
-            let zoom = self.StyleRef().EffectiveZoom();
-            sizing_info.has_width = data.natural_width.is_some();
-            sizing_info.has_height = data.natural_height.is_some();
-            sizing_info.size = PhysicalSize::new(
-                LayoutUnit::from_f64(data.natural_width.unwrap_or(0.0) * zoom as f64),
-                LayoutUnit::from_f64(data.natural_height.unwrap_or(0.0) * zoom as f64),
-            );
-            if let Some(ratio) = data.natural_aspect_ratio {
-                sizing_info.aspect_ratio = LayoutRatioFromSizeF(gfx::SizeF::new(ratio as f32, 1.0));
-            } else if !sizing_info.size.IsEmpty() {
-                sizing_info.aspect_ratio = sizing_info.size;
-            }
+        let resource = self.ImageResource();
+        if resource.ErrorOccurred() {
+            return;
         }
-        *self.natural_dimensions_.borrow_mut() = sizing_info;
+        if resource.Metadata().is_some() {
+            self.UpdateNaturalDimensionsFromImageResource();
+        } else {
+            *self.natural_dimensions_.borrow_mut() = PhysicalNaturalSizingInfo::None();
+        }
     }
     // Source: core/layout/layout_image.cc:208-221 and
     // LayoutImageResource::ImageSize. The resource owner, not DOM projection,

@@ -153,55 +153,19 @@ pub(crate) fn LayoutDocumentWithEngineWithoutPublicationAfterSynchronization(
     heap_scope.DeferCollection();
 }
 
-/// Prove query geometry against current typed attribute inputs. This does not
-/// synchronize paint: the ordinary frame still consumes the document impact.
+/// Whether query geometry is current for the pending element-state inputs.
+/// This does not synchronize paint: the ordinary frame still consumes the
+/// document impact. Element state a LayoutObject reads from its node
+/// (Element::AttributeChanged -> LayoutObject::UpdateFromElement) invalidates
+/// layout, so pending element-state or editing inputs need the ordinary
+/// synchronization transaction.
 pub(crate) fn MeasurementInputsMatch(
-    engine: &LayoutEngine,
+    _engine: &LayoutEngine,
     owner: &mut DOM,
-    interaction: &UserInteractionState,
+    _interaction: &UserInteractionState,
 ) -> bool {
-    use layout::mutation::LayoutMutation;
-    // Clean geometry alone does not certify DOM-owned editing metadata.
-    // The ordinary synchronization transaction applies these local deltas.
-    if !owner
-        .GetDocument()
-        .StyleState()
-        .editing_input_nodes
-        .is_empty()
-    {
-        return false;
-    }
-    let nodes = owner
-        .GetDocument()
-        .StyleState()
-        .geometry_input_nodes
-        .iter()
-        .copied()
-        .collect::<Vec<_>>();
-    let matches = nodes.into_iter().all(|id| {
-        owner.EmitGeometryInput(id, interaction, |document, mutation| match mutation {
-            LayoutMutation::PaintInput {
-                node_id,
-                style,
-                resources,
-                element,
-            } => {
-                let _document_lease = layout::lifecycle::DocumentLease::new(document);
-                engine
-                    .Query()
-                    .GeometryInputMatches(node_id, style, resources, &element)
-            }
-            _ => unreachable!("EmitGeometryInput emits a typed input"),
-        })
-    });
-    if matches {
-        owner
-            .GetDocumentMut()
-            .StyleStateMut()
-            .geometry_input_nodes
-            .clear();
-    }
-    matches
+    let state = owner.GetDocument().StyleState();
+    state.editing_input_nodes.is_empty() && state.geometry_input_nodes.is_empty()
 }
 
 /// Synchronize paint-only style inputs on the current native fragment owners
@@ -220,20 +184,21 @@ pub(crate) fn PublishPaintDataWithEngine(
     heap_scope.DeferCollection();
     let state = owner.GetDocument().StyleState();
     let mut nodes = Vec::new();
+    let mut area_images = Vec::new();
     // ImagePainter reads the focused HTMLAreaElement through its LayoutImage.
-    // A style/focus change on the display:none area therefore refreshes the
-    // associated image's typed ElementData input, not an invented area box.
+    // A style/focus change on the display:none area therefore notifies the
+    // associated image's LayoutImage (LayoutImage::AreaElementFocusChanged),
+    // not an invented area box.
     for id in state.paint_style_nodes.iter().copied() {
-        let paint_owner = if let Some(image) = owner.GetDocument().ImageMapImageForAreaId(id) {
-            if !owner.GetDocument().ImageMapAreaHasPotentialPath(id) {
-                continue;
+        if let Some(image) = owner.GetDocument().ImageMapImageForAreaId(id) {
+            if owner.GetDocument().ImageMapAreaHasPotentialPath(id) && !area_images.contains(&image)
+            {
+                area_images.push(image);
             }
-            image
-        } else {
-            id
-        };
-        if !nodes.contains(&paint_owner) {
-            nodes.push(paint_owner);
+            continue;
+        }
+        if !nodes.contains(&id) {
+            nodes.push(id);
         }
     }
     trace.set(
@@ -242,6 +207,7 @@ pub(crate) fn PublishPaintDataWithEngine(
     );
     trace.set("input_nodes", nodes.len() as f64);
     let targeted = !state.paint_style_requires_export
+        && area_images.is_empty()
         && !nodes.is_empty()
         && nodes.iter().all(|&id| {
             owner.EmitPaintInputs(id, interaction, |document, mutation| !engine.Apply(document, mutation).is_empty())
@@ -249,6 +215,11 @@ pub(crate) fn PublishPaintDataWithEngine(
         && engine.Update(owner.GetDocument(), Until::PaintInputs(PrePaintInputUpdate::PendingNodes)).updated;
     if targeted {
         return true;
+    }
+    for image in area_images {
+        owner.EmitGeometryInput(image, interaction, |document, mutation| {
+            !engine.Apply(document, mutation).is_empty()
+        });
     }
     owner.EmitLayoutMutations(interaction, |document, mutation| !engine.Apply(document, mutation).is_empty());
     RecordLayoutDetachEffects(engine, owner);

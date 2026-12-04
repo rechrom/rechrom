@@ -89,38 +89,62 @@ fn rebind_font(
 
 // cpp: layoutng/internal/boundary/layout_boundary.cc:2607-2647
 // cpp: layoutng/internal/boundary/layout_boundary.cc:2710-2752
+/// The font binding the builder recorded for an attached object: the Font
+/// last resolved for it and whether its style kept that binding since.
+fn bound_font(object: &LayoutObject) -> (*mut font_engine::fonts::font::Font, bool) {
+    object.Attachment().map_or((std::ptr::null_mut(), false), |attachment| {
+        (attachment.bound_font.Get(), attachment.font_binding_clean)
+    })
+}
+
+fn record_bound_font(object: &mut LayoutObject) -> *mut font_engine::fonts::font::Font {
+    let resolved_font = object.StyleRef().GetFont() as *mut font_engine::fonts::font::Font;
+    let attachment = object.AttachmentMut();
+    attachment.bound_font = Member::from_ptr(resolved_font);
+    attachment.font_binding_clean = true;
+    resolved_font
+}
+
+/// The LayoutObject of a LayoutText's Text::parentNode (the LayoutTreeBuilder
+/// parent): the nearest ancestor that is not an anonymous wrapper.
+fn text_layout_parent(text: &LayoutObject) -> *mut LayoutObject {
+    let mut parent = text.Parent();
+    while let Some(current) = unsafe { parent.as_ref() } {
+        if !current.IsAnonymous() {
+            return parent;
+        }
+        parent = current.Parent();
+    }
+    std::ptr::null_mut()
+}
+
 #[inline(never)]
 fn rebind_targeted_font(object: *mut LayoutObject) -> bool {
     let current = unsafe { &mut *object };
-    let node = current.GetNodeMetadata();
-    debug_assert!(!node.is_null());
-    let previous_font = unsafe { &*node }.InputBoundFont();
+    debug_assert!(current.Attachment().is_some());
+    let (previous_font, binding_clean) = bound_font(current);
     // The style update already carried the element's bound platform Font
     // over (an unchanged font request; see FontRequestInputsEqual and
     // PreservePaintOnlyFontBinding): the binding is current, so neither a
     // re-resolution nor a kFontsChanged layout is due. Any layout the style
     // change itself needs was marked by LayoutObject::SetStyle.
-    if !unsafe { &*node }.IsTextNode()
-        && !unsafe { &*node }.NeedsInputFontBinding()
-        && unsafe { &*node }.InputFirstLineStyle().is_null()
+    if !current.IsText()
+        && binding_clean
+        && current.AttachedFirstLineStyle().is_null()
         && !previous_font.is_null()
         && current.StyleRef().GetFont() as *mut font_engine::fonts::font::Font == previous_font
     {
         return false;
     }
-    if unsafe { &*node }.IsTextNode() {
-        let mut logical_parent = unsafe { &*node }.parentNode() as *mut Node;
-        while !logical_parent.is_null() && unsafe { &*logical_parent }.GetLayoutObject().is_null() {
-            logical_parent = unsafe { &*logical_parent }.parentNode() as *mut Node;
-        }
+    if current.IsText() {
+        let logical_parent = text_layout_parent(current);
         if !logical_parent.is_null() {
-            let layout_parent = unsafe { &mut *unsafe { &*logical_parent }.GetLayoutObject() };
+            let layout_parent = unsafe { &mut *logical_parent };
             let style = if layout_parent.IsInitialLetterBox() {
                 InitialLetterTextStyle(layout_parent)
             } else {
                 layout_parent.StyleRef() as *const StyleComputedStyle
             };
-            unsafe { &mut *node }.SetComputedStyle(style);
             let actual_parent = current.Parent();
             let object_style =
                 if !actual_parent.is_null() && unsafe { &*actual_parent }.IsLayoutTextCombine() {
@@ -137,20 +161,22 @@ fn rebind_targeted_font(object: *mut LayoutObject) -> bool {
             );
         }
     } else {
-        let style = rebind_font(current.StyleRef(), current.Parent());
-        unsafe { &mut *node }.SetComputedStyle(style);
-        current.SetStyleWithChanges(style, ApplyStyleChanges::kNo);
-        let first_line_style = unsafe { &*node }.InputFirstLineStyle();
-        if !first_line_style.is_null() {
-            let rebound = rebind_font(unsafe { &*first_line_style }, current.Parent());
-            unsafe { &mut *node }.SetInputFirstLineStyle(rebound);
-        }
-        current.SetNeedsLayoutAndIntrinsicWidthsRecalc(&raw const kFontsChanged);
+        rebind_element_fonts(current);
     }
-    let resolved_font = current.StyleRef().GetFont() as *mut font_engine::fonts::font::Font;
-    unsafe { &mut *node }.SetInputBoundFont(resolved_font);
-    unsafe { &mut *node }.ClearInputFontBinding();
-    resolved_font != previous_font
+    record_bound_font(current) != previous_font
+}
+
+/// Rebind an attached element's style, and its ::first-line style, to the
+/// resolved platform Font.
+fn rebind_element_fonts(current: &mut LayoutObject) {
+    let style = rebind_font(current.StyleRef(), current.Parent());
+    current.SetStyleWithChanges(style, ApplyStyleChanges::kNo);
+    let first_line_style = current.AttachedFirstLineStyle();
+    if !first_line_style.is_null() {
+        let rebound = rebind_font(unsafe { &*first_line_style }, current.Parent());
+        current.AttachmentMut().first_line_style = Member::from_ptr(rebound.cast_mut());
+    }
+    current.SetNeedsLayoutAndIntrinsicWidthsRecalc(&raw const kFontsChanged);
 }
 
 #[inline(never)]
@@ -171,24 +197,18 @@ fn rebind_fonts_from_constraint_space(root: &mut LayoutObject, only_dirty: bool)
                 unsafe { &mut *flow }.ClearInlineNodeData();
             }
         }
-        let node = current.GetNodeMetadata();
+        // Attached objects carry the builder's font binding; anonymous
+        // objects take their parent's Font.
+        let attached = current.Attachment().is_some();
+        let (previous_font, binding_clean) = bound_font(current);
         // A parent's resolved font can change even when the child's source
         // style is unchanged (for example relative MathML font sizes).
         let inherited_font_changed = rebound.contains(&current.Parent());
-        if only_dirty
-            && !node.is_null()
-            && !unsafe { &*node }.NeedsInputFontBinding()
-            && !inherited_font_changed
-        {
+        if only_dirty && attached && binding_clean && !inherited_font_changed {
             object = current.NextInPreOrder(root_ptr);
             continue;
         }
-        let previous_font = if node.is_null() {
-            std::ptr::null_mut()
-        } else {
-            unsafe { &*node }.InputBoundFont()
-        };
-        if node.is_null() {
+        if !attached {
             let parent = current.Parent();
             if !parent.is_null() {
                 let style = if current.IsLayoutTextCombine() {
@@ -209,21 +229,15 @@ fn rebind_fonts_from_constraint_space(root: &mut LayoutObject, only_dirty: bool)
                     rebound.insert(object);
                 }
             }
-        } else if unsafe { &*node }.IsTextNode() {
-            let mut logical_parent = unsafe { &*node }.parentNode() as *mut Node;
-            while !logical_parent.is_null()
-                && unsafe { &*logical_parent }.GetLayoutObject().is_null()
-            {
-                logical_parent = unsafe { &*logical_parent }.parentNode() as *mut Node;
-            }
+        } else if current.IsText() {
+            let logical_parent = text_layout_parent(current);
             if !logical_parent.is_null() {
-                let layout_parent = unsafe { &mut *unsafe { &*logical_parent }.GetLayoutObject() };
+                let layout_parent = unsafe { &mut *logical_parent };
                 let style = if layout_parent.IsInitialLetterBox() {
                     InitialLetterTextStyle(layout_parent)
                 } else {
                     layout_parent.StyleRef() as *const StyleComputedStyle
                 };
-                unsafe { &mut *node }.SetComputedStyle(style);
                 let actual_parent = current.Parent();
                 let object_style = if !actual_parent.is_null()
                     && unsafe { &*actual_parent }.IsLayoutTextCombine()
@@ -244,36 +258,31 @@ fn rebind_fonts_from_constraint_space(root: &mut LayoutObject, only_dirty: bool)
                 );
             }
         } else {
-            let style = rebind_font(current.StyleRef(), current.Parent());
-            unsafe { &mut *node }.SetComputedStyle(style);
-            current.SetStyleWithChanges(style, ApplyStyleChanges::kNo);
-            let first_line_style = unsafe { &*node }.InputFirstLineStyle();
-            if !first_line_style.is_null() {
-                let rebound = rebind_font(unsafe { &*first_line_style }, current.Parent());
-                unsafe { &mut *node }.SetInputFirstLineStyle(rebound);
-            }
-            current.SetNeedsLayoutAndIntrinsicWidthsRecalc(&raw const kFontsChanged);
+            rebind_element_fonts(current);
         }
-        if !node.is_null() {
-            let resolved_font = current.StyleRef().GetFont() as *mut font_engine::fonts::font::Font;
+        if attached {
             // A dirty source node can change width/height while retaining its
             // exact resolved font request. Propagate typography only when the
             // actual binding changes; the node's own layout/style dirtiness
             // and text invalidation remain intact.
-            if resolved_font != previous_font {
+            if record_bound_font(current) != previous_font {
                 rebound.insert(object);
             }
-            unsafe { &mut *node }.SetInputBoundFont(resolved_font);
-            unsafe { &mut *node }.ClearInputFontBinding();
         }
         object = current.NextInPreOrder(root_ptr);
     }
     object = root_ptr;
     while !object.is_null() {
         let current = unsafe { &mut *object };
-        if current.GetNodeMetadata().is_null() {
-            let owner = current.InputOwnerForLayout();
-            let owner_object = owner.GetLayoutObject();
+        if current.Attachment().is_none() {
+            // The attached object this anonymous object was created for.
+            let mut owner_object = current.Parent();
+            while let Some(owner) = unsafe { owner_object.as_ref() } {
+                if owner.Attachment().is_some() {
+                    break;
+                }
+                owner_object = owner.Parent();
+            }
             if !owner_object.is_null() {
                 let font = unsafe { &*owner_object }.StyleRef().GetFont();
                 if !font.is_null() && (!only_dirty || current.StyleRef().GetFont() != font) {
@@ -297,6 +306,131 @@ fn rebind_fonts_from_constraint_space(root: &mut LayoutObject, only_dirty: bool)
     }
 }
 
+/// The Document / Settings / LocalFrameView facts the frame's objects read
+/// (LayoutObject::DocumentLayoutFacts), installed on the root from the
+/// ConstraintSpace before layout.
+// cpp: layoutng/internal/layout_node_metadata.cc:149-177
+fn install_document_layout_facts(
+    root: &mut LayoutObject,
+    input: &ConstraintSpace,
+    has_first_line_styles: bool,
+) {
+    // Host viewport inputs are CSS pixels. Chromium constraints and layout
+    // objects use layout-zoom coordinates; convert once at this boundary,
+    // independently of device scale, just like PrepareConstraints.
+    let viewport = input.viewport.map(|mut viewport| {
+        let scaled = |size: crate::internal::layout_input_types::IntSize| {
+            crate::internal::layout_input_types::IntSize {
+                width: (size.width as f64 * input.layout_zoom_factor).round() as i32,
+                height: (size.height as f64 * input.layout_zoom_factor).round() as i32,
+            }
+        };
+        viewport.size = scaled(viewport.size);
+        viewport.root_scroller_visible_size = viewport.root_scroller_visible_size.map(scaled);
+        viewport.transition_snapshot_size = viewport.transition_snapshot_size.map(scaled);
+        viewport
+    });
+    let previous_viewport_defining_element = root
+        .Attachment()
+        .and_then(|attachment| attachment.document_facts.as_deref())
+        .and_then(|facts| facts.viewport_defining_element);
+    let viewport_defining_element = ViewportDefiningElement();
+    if previous_viewport_defining_element != viewport_defining_element {
+        // The former and new propagated owners change clipping and
+        // scrollable-area ownership even if their styles are unchanged.
+        let document_element = DocumentElement().map(|element| element.Handle());
+        for node in [
+            document_element,
+            previous_viewport_defining_element,
+            viewport_defining_element,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let box_ = DynamicTo::<LayoutBox>(crate::internal::layout_object::LayoutObjectForNode(
+                node,
+            ));
+            if let Some(box_) = unsafe { box_.as_mut() } {
+                box_.UpdateFromStyle();
+                let axes = box_.ComputeOverflowClipAxes();
+                box_.SetOverflowClipAxes(axes);
+                box_.SetNeedsLayoutAndIntrinsicWidthsRecalc(&raw const kStyleChange);
+            }
+        }
+    }
+    root.AttachmentMut().document_facts = Some(Box::new(
+        crate::internal::layout_object::DocumentLayoutFacts {
+            compatibility_mode: input.compatibility_mode,
+            printing: input.printing,
+            should_print_backgrounds: input.should_print_backgrounds,
+            should_apply_root_background_behavior: input.should_apply_root_background_behavior,
+            paginated: input.fragmentainer_block_size.is_some(),
+            fragmentainer_block_size: input.fragmentainer_block_size,
+            vertical_scroll_enforced: input.vertical_scroll_enforced,
+            fullscreen_element_blocks_layout_view_scroll: input
+                .fullscreen_element_blocks_layout_view_scroll,
+            device_pixel_ratio: input.device_pixel_ratio,
+            canvas_draw_element_enabled: input.canvas_draw_element_enabled,
+            prefer_non_composited_scrolling_enabled: input
+                .prefer_non_composited_scrolling_enabled,
+            viewport,
+            media_panel_page: input.media_panel_page,
+            minimum_font_physical_size: input.minimum_font_physical_size,
+            scrollbar_theme: input.scrollbar_theme,
+            control_theme: input.control_theme,
+            has_first_line_styles,
+            viewport_defining_element,
+            prepared: true,
+        },
+    ));
+}
+
+/// Document::documentElement under the Document lease (an HTML document's
+/// <html>; the viewport-defining candidate).
+fn DocumentElement() -> Option<dom_node::LiveNode<'static>> {
+    let document = crate::layout_engine::document_lease::LeasedDocument()?;
+    let mut child = document.LiveNodeAt(document.Root()).firstChild();
+    while let Some(node) = child {
+        if node.IsElementNode() {
+            return node.IsHTMLElement("html").then_some(node);
+        }
+        child = node.nextSibling();
+    }
+    None
+}
+
+/// Document::ViewportDefiningElement (core/dom/document.cc): the document
+/// element, or its <body> when the root's overflow is visible along both
+/// axes and neither applies containment, so the body's overflow propagates
+/// to the viewport.
+fn ViewportDefiningElement() -> Option<dom_node::Node> {
+    let root_element = DocumentElement()?;
+    let mut child = root_element.firstChild();
+    let mut body = None;
+    while let Some(node) = child {
+        if node.IsHTMLElement("body") {
+            body = Some(node);
+            break;
+        }
+        child = node.nextSibling();
+    }
+    if let Some(body) = body {
+        let root_object = crate::internal::layout_object::LayoutObjectFromNode(root_element);
+        let body_object = crate::internal::layout_object::LayoutObjectFromNode(body);
+        if let (Some(root_object), Some(body_object)) =
+            (unsafe { root_object.as_ref() }, unsafe { body_object.as_ref() })
+        {
+            if root_object.StyleRef().IsOverflowVisibleAlongBothAxes()
+                && !root_object.ShouldApplyAnyContainment()
+                && !body_object.ShouldApplyAnyContainment()
+            {
+                return Some(body.Handle());
+            }
+        }
+    }
+    Some(root_element.Handle())
+}
+
 #[inline(never)]
 pub(super) fn prepare_layout_object_tree(
     root: &mut LayoutObject,
@@ -311,16 +445,8 @@ pub(super) fn prepare_layout_object_tree(
     if !root.Parent().is_null() {
         panic!("Layout input must reference the tree root");
     }
-    let root_node = root.GetNodeMetadata();
-    if root_node.is_null() {
-        panic!("Layout root requires standalone metadata");
-    }
-
-    if relations_dirty {
-        let _phase =
-            crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::FinalizeRelations);
-        NodeMetadataRelations::FinalizeTreeRelations(unsafe { &mut *root_node })
-            .unwrap_or_else(|error| panic!("{error:?}"));
+    if root.Attachment().is_none() {
+        panic!("Layout root must be attached by the LayoutTreeBuilder");
     }
 
     if space.printing {
@@ -354,21 +480,17 @@ pub(super) fn prepare_layout_object_tree(
     }
 
     let root_ptr: *mut LayoutObject = root;
-    let viewport_defining_element = unsafe { &*root_node }.InputViewportDefiningElement();
     let has_first_line_styles = if relations_dirty {
         let mut has_first_line_styles = false;
         let mut object = root_ptr;
         while !object.is_null() {
             let current = unsafe { &*object };
-            let node = current.GetNodeMetadata();
-            if !node.is_null() {
-                has_first_line_styles |= !unsafe { &*node }.InputFirstLineStyle().is_null();
-            }
+            has_first_line_styles |= !current.AttachedFirstLineStyle().is_null();
             object = current.NextInPreOrder(root_ptr);
         }
         has_first_line_styles
     } else {
-        unsafe { &*root_node }.InputHasFirstLineStyles()
+        root.DocumentLayoutFacts().has_first_line_styles
     };
     if relations_dirty || shape_image_inputs_dirty || document_image_container_dirty {
         let _phase =
@@ -425,11 +547,7 @@ pub(super) fn prepare_layout_object_tree(
             object = next;
         }
     }
-    unsafe { &mut *root_node }.PrepareStandaloneLayout(
-        space,
-        viewport_defining_element,
-        has_first_line_styles,
-    );
+    install_document_layout_facts(unsafe { &mut *root_ptr }, space, has_first_line_styles);
     // PaintLayer::StyleDidChange normally sees live Document/Frame settings.
     // This extracted boundary installs their immutable equivalents only above,
     // so replay any scrollable-area style lifecycle deferred during object

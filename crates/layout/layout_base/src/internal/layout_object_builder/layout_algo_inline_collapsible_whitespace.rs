@@ -13,9 +13,8 @@ pub(super) fn needs_collapsible_whitespace(tree: &LayoutObjectTree, parent: &Lay
         storage
             .last_child
             .get(&(parent as *const _ as *mut _))
-            .map_or(std::ptr::null_mut(), |node| {
-                unsafe { &**node }.GetLayoutObject()
-            })
+            .copied()
+            .unwrap_or(std::ptr::null_mut())
     } else {
         parent.SlowLastChild()
     };

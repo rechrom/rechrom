@@ -232,9 +232,9 @@ impl LayoutInputNode {
 
     // cpp: layoutng/internal/layout_input_node.cc:169-174
     pub fn InitialContainingBlockSize(&self) -> PhysicalSize {
-        let owner = unsafe { &*self.GetLayoutBox() }.InputOwnerForLayout();
-        let viewport = owner
-            .InputViewport()
+        let facts = unsafe { &*self.GetLayoutBox() }.DocumentLayoutFacts();
+        let viewport = facts
+            .viewport
             .as_ref()
             .expect("initial containing block requires viewport input");
         PhysicalSize::new(

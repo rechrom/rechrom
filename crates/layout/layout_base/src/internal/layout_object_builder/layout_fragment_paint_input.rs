@@ -5,7 +5,6 @@
 //! admission and mutation paths receive fragment-qualified sampling symbols.
 
 use super::*;
-use crate::internal::layout_object::MarkingBehavior;
 
 /// Resource completion does not change a CSS image's URL, so
 /// FieldInvalidationDiff can legitimately report no computed-style field
@@ -157,8 +156,6 @@ pub(super) fn update_paint_style(
             record.input.first_line_computed_style,
         ];
         RefreshInputStyleRoots(&mut record.input_style_roots, styles);
-        let node = unsafe { &mut *record.node };
-        node.SetComputedStyle(style);
         unsafe { &mut *record.object }.SetStyle(style);
     }
     binding
@@ -181,7 +178,6 @@ pub(super) fn paint_input_plan(
     id: u64,
     style: &StyleComputedStyle,
     resources: &crate::style_projection::StyleResourceBindings<'_>,
-    element: &Option<ElementData>,
 ) -> Option<PaintInputAdmission> {
     use layout_style::style::computed_style_base::{ComputedStyleBase, FieldDifference as F};
     let mut trace = crate::layout_commit::fragment_trace::span(
@@ -228,6 +224,8 @@ pub(super) fn paint_input_plan(
         .collect::<Vec<(&InputKey, &ManagedObject)>>();
     let mut inline_ink_changes = Vec::new();
     let mut admitted: Vec<(InputKey, u64)> = Vec::with_capacity(records.len());
+    let node_has_first_line = unsafe { storage.root.Get().as_ref() }
+        .is_some_and(|root| root.DocumentLayoutFacts().has_first_line_styles);
     for &(key, record) in &records {
         let object = unsafe { &*record.object };
         let old = unsafe { record.effective_computed_style.as_ref() };
@@ -279,10 +277,7 @@ pub(super) fn paint_input_plan(
             };
         trace.set("field_difference", fields as f64);
         trace.set("needs_layout", object.NeedsLayout() as u8 as f64);
-        trace.set(
-            "first_line",
-            unsafe { &*record.node }.InputHasFirstLineStyles() as u8 as f64,
-        );
+        trace.set("first_line", node_has_first_line as u8 as f64);
         let layout_equivalent = fields & geometry == 0;
         trace.set("layout_equivalent", layout_equivalent as u8 as f64);
         let text_ink = old.DiffNeedsRecomputeVisualOverflow(new, fields)
@@ -292,7 +287,6 @@ pub(super) fn paint_input_plan(
         let style_generated_rejects = record.input.style_generated
             && !(record.input.kind == NodeKind::kText && record.input.id != id);
         let input_has_first_line = record.input.first_line_style.is_some();
-        let node_has_first_line = unsafe { &*record.node }.InputHasFirstLineStyles();
         let resource_version_changed = SvgClipResourceBindingChangedForStyles(
             old,
             new,
@@ -313,27 +307,6 @@ pub(super) fn paint_input_plan(
             | (u16::from(resource_version_changed) << 8);
         trace.set("rejection_bits", rejection_bits as f64);
         if rejection_bits != 0 {
-            return None;
-        }
-        let candidate = if record.input.kind == NodeKind::kText {
-            &None
-        } else {
-            element
-        };
-        let metadata_equal = GeometryMetadataEqual(candidate, &record.input.element);
-        let natural_size_change_is_paint_only = LayoutImageNaturalSizeChangeIsPaintOnly(
-                record.object,
-                candidate,
-                &record.input.element,
-                style,
-            );
-        trace.set("metadata_equal", metadata_equal as u8 as f64);
-        trace.set(
-            "natural_size_paint_only",
-            natural_size_change_is_paint_only as u8 as f64,
-        );
-        if !metadata_equal && !natural_size_change_is_paint_only {
-            trace.set("metadata_requires_export", 1.0);
             return None;
         }
         if text_ink {
@@ -365,13 +338,12 @@ pub(super) fn update_paint_input(
     id: u64,
     style: &StyleComputedStyle,
     resources: &crate::style_projection::StyleResourceBindings<'_>,
-    element: Option<ElementData>,
 ) -> Option<PaintInputUpdate> {
     let PaintInputAdmission {
         ids,
         inline_ink_changes,
         records,
-    } = paint_input_plan(tree, id, style, resources, &element)?;
+    } = paint_input_plan(tree, id, style, resources)?;
     let storage = unsafe { &mut *tree.storage_ };
     let _factory_scope = LayoutObjectFactoryScope::new(&storage.factories);
     // Retained envelopes shared by several records (an element and the
@@ -386,16 +358,6 @@ pub(super) fn update_paint_input(
     for (key, field_diff) in records {
         let record = storage.managed.get_mut(&key).unwrap();
         let previous = unsafe { &*record.object }.StyleRef();
-        let control_paint_state_changed = ControlPaintStateChanged(&element, &record.input.element);
-        let image_paint_state_changed = ImagePaintStateChanged(&element, &record.input.element);
-        let element_capture_state_changed =
-            ElementCaptureStateChanged(&element, &record.input.element);
-        let natural_size_change_is_paint_only = LayoutImageNaturalSizeChangeIsPaintOnly(
-            record.object,
-            &element,
-            &record.input.element,
-            style,
-        );
         let layout_style = {
             let mut trace = crate::layout_commit::fragment_trace::span(
                 crate::layout_commit::fragment_trace::TracePhase::PaintInputFontBinding,
@@ -418,22 +380,9 @@ pub(super) fn update_paint_input(
         // The style difference itself is classified by the SetStyle call
         // below (ComputedStyle::VisualInvalidationDiff, layout_object.cc:3020);
         // a property-only change such as transform keeps the cached drawing.
-        if natural_size_change_is_paint_only {
-            let object = unsafe { &mut *record.object };
-            object.SetIntrinsicLogicalWidthsDirty(MarkingBehavior::kMarkContainerChain);
-            object.SetNeedsPaintPropertyUpdate();
-            object.SetShouldDoFullPaintInvalidationWithoutLayoutChange(
-                foundation::PaintInvalidationReason::kImage,
-            );
-        } else if image_paint_state_changed || image_resource_binding_changed {
+        if image_resource_binding_changed {
             unsafe { &mut *record.object }.SetShouldDoFullPaintInvalidationWithoutLayoutChange(
                 foundation::PaintInvalidationReason::kImage,
-            );
-        } else if element_capture_state_changed {
-            // Region-capture and tracked-element metadata both require a full
-            // paint invalidation so their new chunk payload is republished.
-            unsafe { &mut *record.object }.SetShouldDoFullPaintInvalidationWithoutLayoutChange(
-                foundation::PaintInvalidationReason::kStyle,
             );
         } else if new_resources.as_ref().is_some_and(|new_resources| {
             StyleResourceBindingsChangedForStyles(
@@ -442,8 +391,7 @@ pub(super) fn update_paint_input(
                 record.input.resources.as_ref(),
                 new_resources,
             )
-        }) || control_paint_state_changed
-        {
+        }) {
             unsafe { &mut *record.object }.SetShouldDoFullPaintInvalidationWithoutLayoutChange(
                 foundation::PaintInvalidationReason::kStyle,
             );
@@ -505,18 +453,6 @@ pub(super) fn update_paint_input(
         let node_data_trace = crate::layout_commit::fragment_trace::span(
             crate::layout_commit::fragment_trace::TracePhase::PaintInputNodeData,
         );
-        let element_changed = if record.input.kind == NodeKind::kText {
-            record.input.element.is_some()
-        } else {
-            !crate::internal::layout_input::ElementInputUnchanged(&element, &record.input.element)
-        };
-        if element_changed {
-            record.input.element = if record.input.kind == NodeKind::kText {
-                None
-            } else {
-                element.clone()
-            };
-        }
         record.effective_computed_style = style;
         let styles = [
             record.input.computed_style,
@@ -524,12 +460,14 @@ pub(super) fn update_paint_input(
             record.input.first_line_computed_style,
         ];
         RefreshInputStyleRoots(&mut record.input_style_roots, styles);
-        let node = unsafe { &mut *record.node };
-        // Identity, debug name and tree seal are unchanged by a paint-only
-        // restyle; only resource edges and changed metadata are replaced.
-        node.UpdatePaintInputData(&record.input);
-        node.ClearInputFontBinding();
-        node.SetComputedStyle(layout_style);
+        {
+            // Identity is unchanged by a paint-only restyle; only the
+            // resource edges are replaced and the retained Font stays bound.
+            let attachment = unsafe { &mut *record.object }.AttachmentMut();
+            attachment.style_resources = Arc::clone(&record.input.resources);
+            attachment.first_line_style_resources = record.input.first_line_resources.clone();
+            attachment.font_binding_clean = true;
+        }
         drop(node_data_trace);
         // `layout_style` retains the previous resident Font binding
         // (PreservePaintOnlyFontBinding), so the resident pair differs from

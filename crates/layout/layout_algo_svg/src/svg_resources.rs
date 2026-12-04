@@ -220,8 +220,7 @@ fn LookupResource<'a>(
     url: &str,
     scope: Option<layout_style::style::reference_clip_path_operation::SvgClipResourceScope>,
 ) -> Option<&'a crate::layout_svg_resource_clipper::LayoutSVGResourceContainer> {
-    let node = unsafe { client.GetNodeMetadata().as_ref() }?;
-    let binding = &node.InputStyleResources().svg_clip_resources;
+    let binding = &client.AttachedStyleResources()?.svg_clip_resources;
     let scope = scope.unwrap_or(binding.scope);
     if scope.document_id != binding.snapshot.version.document_id {
         return None;
@@ -281,8 +280,9 @@ fn ClientCycleStateWithIdentity(
     let client_id = ClientNodeId(client);
     // All clients observe the target's resource generation. Borrowing a
     // client's older style binding here could reset a live DFS mid-check.
-    let version = unsafe { &*resource.GetNodeMetadata() }
-        .InputStyleResources()
+    let version = resource
+        .AttachedStyleResources()
+        .expect("an SVG resource container is attached by the LayoutTreeBuilder")
         .svg_clip_resources
         .snapshot
         .version;
@@ -310,8 +310,9 @@ fn SetClientCycleStateWithIdentity(
     let client_id = ClientNodeId(client);
     // All clients observe the target's resource generation. Borrowing a
     // client's older style binding here could reset a live DFS mid-check.
-    let version = unsafe { &*resource.GetNodeMetadata() }
-        .InputStyleResources()
+    let version = resource
+        .AttachedStyleResources()
+        .expect("an SVG resource container is attached by the LayoutTreeBuilder")
         .svg_clip_resources
         .snapshot
         .version;

@@ -110,10 +110,10 @@ fn ResolveScrollbarModes(box_: &LayoutBox) -> (ScrollbarMode, ScrollbarMode) {
 
 // Source: core/paint/paint_layer_scrollable_area.cc:1417-1421.
 // LayoutView is the viewport scrollbar owner. Rechrom's extracted LayoutView
-// shares the document element's node storage, so retain the source type
+// can stand for the document element's node, so retain the source type
 // distinction before applying the viewport-defining-element identity test.
 fn CanHaveOverflowScrollbars(box_: &LayoutBox) -> bool {
-    box_.IsLayoutView() || box_.ViewportDefiningElementForLayout() as *mut Node != box_.GetNodeMetadata()
+    box_.IsLayoutView() || !box_.IsViewportDefiningElementForLayout()
 }
 
 // Source: core/paint/paint_layer_scrollable_area.cc:1149-1169, reading the
@@ -541,8 +541,8 @@ impl PaintLayerScrollableArea {
     pub fn PrefersNonCompositedScrolling(&self) -> bool {
         let box_ = unsafe { &*self.GetLayoutBox() };
         if box_
-            .InputOwnerForLayout()
-            .InputPreferNonCompositedScrollingEnabled()
+            .DocumentLayoutFacts()
+            .prefer_non_composited_scrolling_enabled
         {
             return true;
         }
@@ -834,14 +834,14 @@ impl PaintLayerScrollableArea {
     pub fn UserInputScrollable(&self, orientation: ScrollbarOrientation) -> bool {
         let box_ = unsafe { &*self.GetLayoutBox() };
         if orientation == ScrollbarOrientation::kVerticalScrollbar
-            && box_.InputOwnerForLayout().InputVerticalScrollEnforced()
+            && box_.DocumentLayoutFacts().vertical_scroll_enforced
         {
             return false;
         }
         if box_.IsLayoutView() {
             if box_
-                .InputOwnerForLayout()
-                .InputFullscreenElementBlocksLayoutViewScroll()
+                .DocumentLayoutFacts()
+                .fullscreen_element_blocks_layout_view_scroll
             {
                 return false;
             }
@@ -1575,8 +1575,8 @@ impl PaintLayerScrollableArea {
     // invalidation run at the same post-style-change lifecycle point.
     pub fn UpdateAfterStyleChange(&mut self, old_style: *const ComputedStyle) {
         if unsafe { &*self.GetLayoutBox() }
-            .InputOwnerForLayout()
-            .InputViewport()
+            .DocumentLayoutFacts()
+            .viewport
             .is_none()
         {
             if !self.pending_after_style_change_ {
@@ -1633,6 +1633,9 @@ impl PaintLayerScrollableArea {
     }
 
     pub fn RunPendingUpdateAfterStyleChange(&mut self) {
+        if self.registered_view_.Get().is_null() {
+            self.RegisterWithFrameView();
+        }
         if !self.pending_after_style_change_ {
             return;
         }
@@ -2279,7 +2282,7 @@ impl PaintLayerScrollableArea {
         if !state.is_null() && unsafe { &*state }.IsVerticalScrollbarFrozen() {
             return;
         }
-        if box_.InputOwnerForLayout().InputVerticalScrollEnforced() {
+        if box_.DocumentLayoutFacts().vertical_scroll_enforced {
             return;
         }
         if has_scrollbar == self.has_vertical_scrollbar_ {
@@ -2872,10 +2875,16 @@ pub use native_snap::{
 impl PaintLayerScrollableArea {
     // paint_layer_scrollable_area.cc:179-181, after allocation gives `this` its
     // original stable address (Rust's source constructor returns by value).
+    // The LocalFrameView is the tree's LayoutView. A box restyled before the
+    // LayoutTreeBuilder inserts it (LayoutTreeBuilder::CreateLayoutObject
+    // runs SetStyle before AddChild) registers on the next
+    // RunPendingUpdateAfterStyleChange, which PrepareTree runs for every area
+    // before layout.
     pub(crate) fn RegisterWithFrameView(&mut self) {
-        let view = unsafe { &*self.GetLayoutBox() }
-            .InputOwnerForLayout()
-            .InputLayoutView();
+        if !self.registered_view_.Get().is_null() {
+            return;
+        }
+        let view = unsafe { &*self.GetLayoutBox() }.View();
         if let Some(view) = unsafe { view.as_ref() } {
             view.RegisterScrollableArea(self);
             self.registered_view_ = foundation::WeakMember::from_ptr(view as *const _ as *mut _);
@@ -2997,11 +3006,9 @@ impl PaintLayerScrollableArea {
                         || self.ShouldSupplyScrollbarsForVisualViewport(bar.Orientation()))
                         && !bar.IsCustomScrollbar()
                         && !(unsafe { &*self.GetLayoutBox() }
-                            .InputOwnerForLayout()
-                            .InputCanvasDrawElementEnabled()
-                            && unsafe { &*self.GetLayoutBox() }
-                                .InputOwnerForLayout()
-                                .InputCanvasLayoutSubtree())
+                            .DocumentLayoutFacts()
+                            .canvas_draw_element_enabled
+                            && unsafe { &*self.GetLayoutBox() }.InputCanvasLayoutSubtree())
                 })
             })
     }

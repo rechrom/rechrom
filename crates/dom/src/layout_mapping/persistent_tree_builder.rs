@@ -3,10 +3,8 @@ use crate::layout_mapping::layout_object_tree_builder::*;
 use crate::persistent_document::{
     DOMInputType, DOMNamespace, DOMNodeType, DOMShadowRootMode, PseudoContent, PseudoElement,
 };
-use crate::svg_path_parser::ParseSVGPathDefault;
 use crate::{Document, UserInteractionState, DOM};
-use foundation::TransformMatrix;
-use layout::values::{ComputedStyle, DocumentRole, ElementData, EmbeddedContentKind, FocusedImageMapArea, FormControlType, ImageMapAreaShape, NodeKind, SvgTextPathData, SvgUseData, SvgViewBoxData, TextAreaSizing, TextFieldSizing};
+use layout::values::{ComputedStyle, NodeKind};
 use layout::mutation::{LayoutMutation, LayoutTreeBuilder, LayoutTreeUpdate};
 use layout::object::LayoutObject;
 #[cfg(test)]
@@ -31,526 +29,11 @@ fn CanonicalIsBlockContainer(display: foundation::EDisplay) -> bool {
     )
 }
 
-fn ResolveImageMapAreaGeometry(
-    document: &crate::Document,
-    area: usize,
-) -> Option<(ImageMapAreaShape, Vec<f64>)> {
-    let (shape, coordinates) = document.ImageMapAreaGeometry(area)?;
-    Some((shape, coordinates.to_vec()))
-}
-
-fn ResolveFocusedImageMapArea(
-    document: &crate::Document,
-    image: usize,
-    interaction_state: &UserInteractionState,
-) -> Option<FocusedImageMapArea> {
-    let focused = interaction_state.focused_element?;
-    let area_id = focused.Id();
-    if !document.ImageMapAreaHasPotentialPath(area_id) {
-        return None;
-    }
-    if document.ImageMapImageForAreaId(area_id) != Some(document.Node(image).Id()) {
-        return None;
-    }
-    let area = document.FindNodeById(area_id)?;
-    let resolved = document.ResolvedStyleFor(area)?;
-    let source = unsafe { resolved.computed_style_owner.Get().as_ref() }?;
-    let (shape, coordinates) = ResolveImageMapAreaGeometry(document, area)?;
-    Some(
-        layout::values::FocusedImageMapArea {
-            shape,
-            coordinates,
-            has_outline: source.HasOutline(),
-            outline_style_is_auto: source.OutlineStyleIsAuto(),
-            outline_color: layout::values::StyleColor(
-                source,
-                source.OutlineColor(),
-            ),
-            effective_zoom: source.EffectiveZoom(),
-        },
-    )
-}
-
-// cpp: dom_to_layout/layout_object_tree_builder.cc:376-631
-pub(super) fn ElementMetadata(
-    document: &crate::Document,
-    index: usize,
-    interaction_state: &UserInteractionState,
-    respect_image_orientation: bool,
-) -> ElementData {
-    let node = document.Node(index);
-    let mut data = ElementData::default();
-    data.ultimate_originating_element_id = document
-        .PseudoElementFacts(index)
-        .map(|facts| document.Node(facts.originating_element).Id());
-
-    data.generated_scroll_marker_group_id = document.GeneratedPseudoElement(index,
-        layout_style::style::computed_style_constants::PseudoId::kPseudoIdScrollMarkerGroupBefore)
-        .or_else(|| document.GeneratedPseudoElement(index,
-            layout_style::style::computed_style_constants::PseudoId::kPseudoIdScrollMarkerGroupAfter))
-        .map(|group| document.Node(group).Id());
-
-    data.element_canvas_transform_enabled = document.CanvasRuntimeFeatures().1;
-    data.used_canvas_transform =
-        document
-            .UsedCanvasTransformForLayout(index)
-            .map(|matrix| TransformMatrix {
-                values: matrix.GetColMajor(),
-            });
-    data.content_lock = document.DisplayLockContentState(index);
-    data.region_capture_crop_id = node.RegionCaptureCropId();
-    data.tracked_element_sub_rects = node.TrackedElementSubRects().to_vec();
-    // cpp: dom_to_layout/layout_object_tree_builder.cc:411-426
-    data.nowrap_attribute = attribute(node, "nowrap").is_some();
-    data.html_anchor = node.Name() == "a";
-    data.html_canvas = node.IsHTMLElement("canvas");
-    data.html_hr = node.IsHTMLElement("hr");
-    data.html_html = node.IsHTMLElement("html");
-    data.html_media = document.IsMediaElement(index);
-    data.html_video = document.IsVideoElement(index);
-    data.video = document.VideoLayoutStateForElement(index);
-    data.media_child_kind = document.MediaChildKindForLayout(index);
-    data.vtt_cue_box_block_flow = document.VTTCueBoxForcesBlockFlowLayout(index);
-    data.media_is_fullscreen = data.html_media && document.FullscreenFlag(index);
-    if data.html_video {
-        if let Some(frame) = document.VideoFrameMetadataFor(node.Id()) {
-            data.video_frame_resource_id = Some(frame.resource_id);
-        }
-    }
-    data.canvas_layout_subtree = data.html_canvas && attribute(node, "layoutsubtree").is_some();
-    if data.html_canvas {
-        let dimension = |name: &str, fallback: u32| {
-            attribute(node, name)
-                .and_then(canvas::ParseCanvasDimension)
-                .filter(|value| *value <= i32::MAX as u32)
-                .unwrap_or(fallback)
-        };
-        let width = dimension("width", 300);
-        let height = dimension("height", 150);
-        data.natural_width = Some(f64::from(width));
-        data.natural_height = Some(f64::from(height));
-        data.natural_aspect_ratio = (height != 0).then_some(f64::from(width) / f64::from(height));
-    }
-    data.drawable_attribute = attribute(node, "drawable").is_some();
-    data.html_image = node.Name() == "img";
-    data.html_image_uses_fallback = data.html_image && document.HTMLImageUsesFallbackContent(index);
-    data.embedded_content_kind = (node.Namespace() == DOMNamespace::kHTML)
-        .then(|| match node.Name() {
-            "frame" | "iframe" | "fencedframe" => Some(EmbeddedContentKind::Frame),
-            "embed" | "object" => Some(EmbeddedContentKind::Object),
-            _ => None,
-        })
-        .flatten();
-    data.image_map_area = node.Name() == "area";
-    data.html_ordered_or_unordered_list = node.Name() == "ol" || node.Name() == "ul";
-    data.html_list_owner = node.IsHTMLElement("ol")
-        || node.IsHTMLElement("ul")
-        || node.IsHTMLElement("menu");
-    if node.IsHTMLElement("ol") {
-        data.ordered_list_reversed = attribute(node, "reversed").is_some();
-        data.ordered_list_start = attribute_integer(node, "start");
-    }
-    if node.IsHTMLElement("li") {
-        data.list_item_explicit_value = attribute_integer(node, "value");
-    }
-    // cpp: core/dom/element.cc:13896-13910
-    data.replaced_respects_css_overflow = (node.Namespace() == DOMNamespace::kHTML
-        && match node.Name() {
-            "img" => !data.html_image_uses_fallback,
-            "canvas" | "video" | "frame" | "iframe" | "fencedframe" | "embed" | "object" => true,
-            _ => false,
-        })
-        || (node.Namespace() == DOMNamespace::kSVG
-            && node.Name() == "svg"
-            && document.CorrespondingSVGElement(index).is_none()
-            && node.Parent().is_some_and(|parent| {
-                let parent = document.Node(parent);
-                parent.Type() != DOMNodeType::kDocument
-                    && svg_has_outermost_parent(Some((parent.Namespace(), parent.Name())))
-            }));
-    if node.Name() == "html" {
-        data.viewport_defining = true;
-        data.document_role = DocumentRole::kDocumentElement;
-    } else if node.Name() == "body" {
-        data.document_role = DocumentRole::kBody;
-    }
-    let primary_image_layout = (node.Name() == "img" && !data.html_image_uses_fallback)
-        || (document.InputType(index) == Some(DOMInputType::kImage)
-            && !document.ImageInputHasFallbackContent(index));
-    if primary_image_layout {
-        // ImageElementBase::setDecodingMode: invalid/missing values retain the
-        // unspecified preference.
-        data.image_decoding_mode = match attribute(node, "decoding").map(lower_ascii).as_deref() {
-            Some("sync") => image_resource::ImageDecodingMode::kSync,
-            Some("async") => image_resource::ImageDecodingMode::kAsync,
-            _ => image_resource::ImageDecodingMode::kUnspecified,
-        };
-        data.focused_image_map_area =
-            ResolveFocusedImageMapArea(document, index, interaction_state);
-        let width = attribute_number(node, "width", -1.0);
-        let height = attribute_number(node, "height", -1.0);
-        if width >= 0.0 {
-            data.natural_width = Some(width);
-        }
-        if height >= 0.0 {
-            data.natural_height = Some(height);
-        }
-        if width > 0.0 && height > 0.0 {
-            data.natural_aspect_ratio = Some(width / height);
-        }
-        // cpp: dom_to_layout/layout_object_tree_builder.cc:427-435
-        if let Some(content) = document
-            .ImageLoaderLayoutUpdate(index)
-            .and_then(|update| update.content)
-        {
-            data.image_resource_error = content.ErrorOccurred();
-            if let Some(image) = content.Metadata() {
-                data.image_resource_is_loaded = true;
-                data.image_resource_known_to_be_opaque = image.known_to_be_opaque;
-                data.image_resource_maybe_animated = document.ImageResourceMaybeAnimated(image.id);
-                let candidate_density = document
-                    .ResponsiveImageSelectionFor(index)
-                    .and_then(|selection| selection.density);
-                let (image_width, image_height) =
-                    image.NaturalSizeForCandidate(respect_image_orientation, candidate_density);
-                // LayoutImage::UpdateNaturalSizeIfNeeded takes natural sizing
-                // exclusively from ImageResource once decoded.  HTML width /
-                // height attributes are presentational sizing inputs, not a
-                // replacement for the resource's intrinsic aspect ratio.
-                // Retaining their square ratio here makes object-fit:contain
-                // incorrectly behave like fill for a non-square image.
-                data.natural_width = Some(image_width);
-                data.natural_height = Some(image_height);
-                data.natural_aspect_ratio =
-                    (image_height > 0.0).then_some(image_width / image_height);
-                // cpp: core/layout/layout_image.cc:177-185. Match
-                // HTMLImageElement::image_device_pixel_ratio_: this is
-                // inverse selected density unless the response's Content-DPR
-                // header overrides srcset and every other DPR source.
-                data.image_device_pixel_ratio = 1.0
-                    / document
-                        .ImageResourceContentDPR(image.id)
-                        .or(candidate_density)
-                        .unwrap_or(image.resolution_scale);
-            }
-        }
-    }
-    // cpp: dom_to_layout/layout_object_tree_builder.cc:438-443
-    if node.Name() == "td" || node.Name() == "th" {
-        data.row_span = attribute_number(node, "rowspan", 1.0).max(1.0) as u32;
-        data.column_span = attribute_number(node, "colspan", 1.0).max(1.0) as u32;
-    } else if node.Name() == "col" || node.Name() == "colgroup" {
-        data.column_span = attribute_number(node, "span", 1.0).max(1.0) as u32;
-    }
-
-    // cpp: dom_to_layout/layout_object_tree_builder.cc:514-543
-    if node.Namespace() == DOMNamespace::kSVG {
-        element_metadata_svg(node, ResolveSVGTextPath(document, index), &mut data);
-        if node.Name() == "filter" {
-            // LayoutSVGResourceFilter::FindCycleFromSelf (cc:68-82) visits
-            // direct feImage href targets, not a flattened Filter graph.
-            for child in node.Children().iter().copied() {
-                let image = document.Node(child);
-                if !image.IsElement("feImage", DOMNamespace::kSVG) {
-                    continue;
-                }
-                let target = attribute(image, "href")
-                    .or_else(|| attribute(image, "xlink:href"))
-                    .and_then(|url| url.strip_prefix('#'))
-                    .filter(|id| !id.contains('%'))
-                    .and_then(|id| document.FindSVGResourceById(child, id));
-                if let Some(target) =
-                    target.filter(|target| document.Node(*target).Namespace() == DOMNamespace::kSVG)
-                {
-                    data.svg_filter_image_targets
-                        .push(document.Node(target).Id());
-                }
-            }
-        }
-
-        if node.Name() == "use" {
-            use crate::persistent_document::SVGUseInstanceStatus as Status;
-            data.svg_use = Some(match document.SVGUseInstanceStatus(index) {
-                Some(Status::UnsupportedReference) => SvgUseData::UnsupportedReference,
-                Some(Status::UnsupportedViewport) => SvgUseData::UnsupportedViewport,
-                Some(Status::UnsupportedSwitch) => SvgUseData::UnsupportedSwitch,
-                Some(_) => SvgUseData::Local,
-                None => SvgUseData::UnbuiltInstance,
-            });
-        }
-
-        // cpp: SVGSVGElement::{CurrentViewBox,CurrentPreserveAspectRatio,
-        // ViewBoxToViewTransform}. SVGImageViewInfo is document-owned and
-        // overrides the root's authored values only for the active recording.
-        if node.IsElement("svg", DOMNamespace::kSVG) {
-            data.svg_current_translate = document.SVGCurrentTranslate(index);
-            if let Some(view) = document.SVGImageViewSpecFor(index) {
-                if let Some([x, y, width, height]) = view.view_box {
-                    let has_intrinsic_dimensions =
-                        data.natural_width.is_some() && data.natural_height.is_some();
-                    let inherited_preserve = data.svg_view_box.map(|view_box| {
-                        (
-                            view_box.preserve_none,
-                            view_box.slice,
-                            view_box.align_x,
-                            view_box.align_y,
-                        )
-                    });
-                    data.svg_view_box = Some(SvgViewBoxData {
-                        x,
-                        y,
-                        width,
-                        height,
-                        preserve_none: inherited_preserve.is_some_and(|preserve| preserve.0),
-                        slice: inherited_preserve.is_some_and(|preserve| preserve.1),
-                        align_x: inherited_preserve.map_or(0, |preserve| preserve.2),
-                        align_y: inherited_preserve.map_or(0, |preserve| preserve.3),
-                        ..Default::default()
-                    });
-                    if data.natural_width.is_none() {
-                        data.natural_width = Some(width);
-                    }
-                    if data.natural_height.is_none() {
-                        data.natural_height = Some(height);
-                    }
-                    if !has_intrinsic_dimensions {
-                        data.natural_aspect_ratio = (height > 0.0).then_some(width / height);
-                    }
-                }
-                if data.svg_view_box.is_none() && view.transform.is_some() {
-                    if let (Some(width), Some(height)) = (data.natural_width, data.natural_height) {
-                        if width > 0.0 && height > 0.0 {
-                            data.svg_view_box = Some(SvgViewBoxData {
-                                width,
-                                height,
-                                preserve_none: true,
-                                ..Default::default()
-                            });
-                        }
-                    }
-                }
-                if let (Some(view_box), Some(preserve)) =
-                    (data.svg_view_box.as_mut(), view.preserve_aspect_ratio)
-                {
-                    view_box.preserve_none = preserve.preserve_none;
-                    view_box.slice = preserve.slice;
-                    view_box.align_x = preserve.align_x;
-                    view_box.align_y = preserve.align_y;
-                }
-                if let (Some(view_box), Some([a, b, c, d, e, f])) =
-                    (data.svg_view_box.as_mut(), view.transform)
-                {
-                    let mut matrix = TransformMatrix::default();
-                    matrix.values[0] = a;
-                    matrix.values[1] = b;
-                    matrix.values[4] = c;
-                    matrix.values[5] = d;
-                    matrix.values[12] = e;
-                    matrix.values[13] = f;
-                    view_box.view_transform = Some(matrix);
-                }
-            }
-            if document.CorrespondingSVGElement(index).is_some()
-                || !svg_has_outermost_parent(node.Parent().map(|parent| {
-                    let parent = document.Node(parent);
-                    (parent.Namespace(), parent.Name())
-                }))
-            {
-                element_metadata_svg_viewport(node, &mut data);
-            }
-        }
-    }
-    if node.Namespace() == DOMNamespace::kMathML {
-        element_metadata_mathml(node, &mut data);
-    }
-    if node.Namespace() != DOMNamespace::kHTML {
-        return data;
-    }
-    data.control_checked = document.ControlChecked(index);
-    data.control_indeterminate = document.ShouldAppearIndeterminate(index);
-    data.control_is_progress = node.IsHTMLElement("progress");
-    data.control_disabled = attribute(node, "disabled").is_some();
-    data.control_hovered = document.IsElementHovered(index);
-    data.control_active = document.IsElementActive(index);
-    data.control_focused = interaction_state
-        .focus_visible_element
-        .is_some_and(|element| element.Index(document) == Some(index));
-    let mut fieldset = node.Parent();
-    while let Some(fieldset_index) = fieldset {
-        let ancestor = document.Node(fieldset_index);
-        if ancestor.IsHTMLElement("fieldset") && attribute(ancestor, "disabled").is_some() {
-            let first_legend = ancestor
-                .Children()
-                .iter()
-                .copied()
-                .find(|&child| document.Node(child).IsHTMLElement("legend"));
-            let mut inside_first_legend = false;
-            let mut current = Some(index);
-            while let Some(current_index) = current {
-                if Some(current_index) == first_legend {
-                    inside_first_legend = true;
-                    break;
-                }
-                if current_index == fieldset_index {
-                    break;
-                }
-                current = document.Node(current_index).Parent();
-            }
-            if !inside_first_legend {
-                data.control_disabled = true;
-                break;
-            }
-        }
-        fieldset = ancestor.Parent();
-    }
-    data.control_read_only = attribute(node, "readonly").is_some();
-    // cpp: dom_to_layout/layout_object_tree_builder.cc:544-567
-    if node.Name() == "marquee" {
-        let direction = lower_ascii(attribute(node, "direction").unwrap_or("left"));
-        data.marquee_horizontal = direction != "up" && direction != "down";
-    }
-    if node.Name() == "frameset" {
-        data.frame_rows = frame_dimensions(node, "rows");
-        data.frame_columns = frame_dimensions(node, "cols");
-        data.frame_border = frame_border(node);
-        data.frame_no_resize = attribute(node, "noresize").is_some();
-        data.frame_has_border_color = attribute(node, "bordercolor").is_some();
-        if let Some(border) = attribute(node, "border") {
-            let bytes = c_string_bytes(border);
-            let begin = bytes.as_ptr().cast::<std::ffi::c_char>();
-            let mut end = std::ptr::null_mut();
-            let value = unsafe { strtol(begin, &mut end, 10) };
-            let consumed = unsafe { end.offset_from(begin) } as usize;
-            data.frame_border_thickness = Some(if consumed == 0 {
-                0
-            } else {
-                value.clamp(0, i32::MAX as std::ffi::c_long) as i32
-            });
-        }
-    } else if node.Name() == "frame" {
-        data.frame_border = frame_border(node);
-        data.frame_no_resize = attribute(node, "noresize").is_some();
-    }
-
-    // cpp: dom_to_layout/layout_object_tree_builder.cc:568-625
-    if node.Name() == "textarea" {
-        data.form_control_type = Some(FormControlType::kTextArea);
-        data.text_area_sizing = Some(TextAreaSizing {
-            columns: positive_attribute_integer(node, "cols", 20),
-            rows: positive_attribute_integer(node, "rows", 2),
-        });
-    } else if node.Name() == "select" {
-        let multiple = attribute(node, "multiple").is_some();
-        data.form_control_type = Some(if multiple {
-            FormControlType::kSelectMultiple
-        } else {
-            FormControlType::kSelectOne
-        });
-        data.select_uses_menu_list = Some(document.SelectUsesMenuList(index));
-    } else if node.Name() == "button" {
-        let button_type = lower_ascii(attribute(node, "type").unwrap_or("submit"));
-        data.form_control_type = Some(match button_type.as_str() {
-            "reset" => FormControlType::kButtonReset,
-            "button" => FormControlType::kButtonButton,
-            _ => FormControlType::kButtonSubmit,
-        });
-    } else if node.Name() == "input" {
-        let input_type = lower_ascii(attribute(node, "type").unwrap_or("text"));
-        let control_type = match input_type.as_str() {
-            "checkbox" => FormControlType::kInputCheckbox,
-            "color" => FormControlType::kInputColor,
-            "date" => FormControlType::kInputDate,
-            "datetime-local" => FormControlType::kInputDatetimeLocal,
-            "file" => FormControlType::kInputFile,
-            "hidden" => FormControlType::kInputHidden,
-            "image" => FormControlType::kInputImage,
-            "month" => FormControlType::kInputMonth,
-            "radio" => FormControlType::kInputRadio,
-            "range" => FormControlType::kInputRange,
-            "number" => FormControlType::kInputNumber,
-            "password" => FormControlType::kInputPassword,
-            "email" => FormControlType::kInputEmail,
-            "search" => FormControlType::kInputSearch,
-            "tel" => FormControlType::kInputTelephone,
-            "url" => FormControlType::kInputUrl,
-            "button" => FormControlType::kInputButton,
-            "submit" => FormControlType::kInputSubmit,
-            "reset" => FormControlType::kInputReset,
-            "time" => FormControlType::kInputTime,
-            "week" => FormControlType::kInputWeek,
-            _ => FormControlType::kInputText,
-        };
-        data.form_control_type = Some(control_type);
-        data.input_image_use_fallback = control_type == FormControlType::kInputImage
-            && document.ImageInputHasFallbackContent(index);
-        if is_single_line_text_control(control_type) {
-            data.text_field_sizing = Some(TextFieldSizing {
-                preferred_size: positive_attribute_integer(node, "size", 20) as i32,
-                includes_decoration: false,
-            });
-        }
-        if control_type == FormControlType::kInputFile {
-            data.selected_file_count = document
-                .InputFiles(index)
-                .expect("file input owns canonical FileList")
-                .length();
-            data.file_no_file_label = Some(
-                document
-                    .InputFileNoFileLabel(index)
-                    .unwrap_or("No file selected")
-                    .to_owned(),
-            );
-        }
-    }
-    if data.form_control_type == Some(FormControlType::kInputRange) {
-        let ratio = range_value_ratio_from_control_value(node, &document.ControlValue(index));
-        data.range_value_ratio = Some(ratio);
-        data.control_value_ratio = Some(ratio);
-    }
-    data
-}
-
-// cpp: dom_to_layout/layout_object_tree_builder.cc:260-300
-fn ResolveSVGTextPath(document: &Document, index: usize) -> Option<SvgTextPathData> {
-    let node = document.Node(index);
-    let href = attribute(node, "href")?;
-    let id = href.strip_prefix('#').filter(|id| !id.is_empty())?;
-    let path = document.Node(document.FindSVGResourceById(index, id)?);
-    if path.Namespace() != DOMNamespace::kSVG || path.Name() != "path" {
-        return None;
-    }
-    let parsed = ParseSVGPathDefault(attribute(path, "d")?)?;
-    if !parsed.single_subpath || parsed.flattened_points.len() < 2 {
-        return None;
-    }
-    let points = parsed.flattened_points;
-    let mut start_offset = 0.0;
-    if let Some(start) = attribute(node, "startOffset") {
-        if start.ends_with('%') {
-            if let Some((percentage, consumed)) = parse_c_double_prefix(start) {
-                if start.as_bytes().get(consumed) == Some(&b'%') {
-                    let length: f64 = points
-                        .windows(2)
-                        .map(|p| (p[1].x - p[0].x).hypot(p[1].y - p[0].y))
-                        .sum();
-                    start_offset = length * percentage / 100.0;
-                }
-            }
-        } else {
-            start_offset = attribute_number(node, "startOffset", 0.0);
-        }
-    }
-    Some(SvgTextPathData {
-        points,
-        start_offset,
-        reverse_direction: attribute(node, "side").is_some_and(|side| lower_ascii(side) == "right"),
-    })
-}
 // cpp: dom_to_layout/layout_object_tree_builder.cc:633-703
+// Element::CreateLayoutObject's class choice, read on the element.
 fn ElementKind(
     document: &Document,
     index: usize,
-    element: &ElementData,
     style: &ComputedStyle,
     source: Option<&StyleComputedStyle>,
 ) -> NodeKind {
@@ -604,10 +87,13 @@ fn ElementKind(
             {
                 NodeKind::kSvgInline
             }
-            _ if element.svg_shape.is_some() => NodeKind::kSvgShape,
+            // SVGGeometryElement::CreateLayoutObject -> LayoutSVGShape.
+            _ if super::layout_object_tree_builder::SVGShapeDataForResourceNode(node).is_some() => {
+                NodeKind::kSvgShape
+            }
             _ => NodeKind::kSvgGroup,
         },
-        DOMNamespace::kHTML => element_kind_html(node, element, style, source),
+        DOMNamespace::kHTML => element_kind_html(document, index, style, source),
         DOMNamespace::kMathML => element_kind_mathml(node),
         DOMNamespace::kNone => NodeKind::kBox,
     }
@@ -921,21 +407,8 @@ fn IsAtomicFirstLetterBoundary(
     index: usize,
     source: &StyleComputedStyle,
 ) -> bool {
-    let element = ElementMetadata(
-        document,
-        index,
-        &UserInteractionState::default(),
-        source.ImageOrientation()
-            == foundation::RespectImageOrientationEnum::kRespectImageOrientation,
-    );
     matches!(
-        ElementKind(
-            document,
-            index,
-            &element,
-            &ComputedStyle::default(),
-            Some(source),
-        ),
+        ElementKind(document, index, &ComputedStyle::default(), Some(source)),
         NodeKind::kLineBreak
             | NodeKind::kWordBreak
             | NodeKind::kReplaced
@@ -1056,10 +529,6 @@ fn AppendInitialLetter(
         Vec<layout::values::SvgFilterGraph>,
     >,
 ) {
-    let data = ElementData {
-        first_letter_pseudo: true,
-        ..Default::default()
-    };
     let letter_style = unsafe { insertion.pseudo.computed_style_owner.Get().as_ref() }
         .expect("first-letter pseudo style must be owned");
     let resolved_resources = document.ResolvedStyleResourcesFor(insertion.originating_index);
@@ -1081,7 +550,6 @@ fn AppendInitialLetter(
         &resources,
         None,
         "::first-letter".into(),
-        Some(data),
         NodeKind::kBox,
         true,
     ) as *mut LayoutObject;
@@ -1108,7 +576,6 @@ fn AppendInitialLetter(
         // (first_letter_pseudo_element.cc, FirstLetterPseudoElement::
         // AttachLayoutTree -> LayoutTextFragment::Create(text_node, ...)).
         LayoutTreeBuilder::SetNode(remaining, document.NodeHandle(node));
-        LayoutTreeBuilder::SetEditingNodeFacts(remaining, document.EditingNodeFacts(node));
     }
     insertion.consumed = true;
 }
@@ -1195,7 +662,6 @@ fn AppendListMarker(
                 &resources,
                 None,
                 name.into(),
-                None,
                 NodeKind::kListMarker,
                 false,
             ) as *mut LayoutObject;
@@ -1235,29 +701,11 @@ fn AppendListMarker(
                         PseudoContent::Image {
                             resource_id,
                             shader,
-                            natural_width,
-                            natural_height,
-                            resolution_scale: _,
-                            known_to_be_opaque,
+                            ..
                         } if *resource_id != 0 || shader.is_some() => {
-                            let mut element = ElementData {
-                                natural_width: *natural_width,
-                                natural_height: *natural_height,
-                                image_resource_is_loaded: *resource_id != 0,
-                                image_resource_known_to_be_opaque: *resource_id != 0
-                                    && *known_to_be_opaque,
-                                image_resource_maybe_animated: *resource_id != 0
-                                    && document.ImageResourceMaybeAnimated(*resource_id),
-                                // NaturalSize is already divided by the selected
-                                // image-set resolution at the Style boundary.
-                                image_device_pixel_ratio: 1.0,
-                                ..Default::default()
-                            };
-                            if let (Some(width), Some(height)) = (*natural_width, *natural_height) {
-                                if width > 0.0 && height > 0.0 {
-                                    element.natural_aspect_ratio = Some(width / height);
-                                }
-                            }
+                            // ImageContentData::CreateLayoutObject: the
+                            // generated LayoutImage reads its natural size
+                            // from the content's StyleImage.
                             let image_resources =
                         layout::values::StyleResourceBindings::FromParts(
                             svg_filter_graphs,
@@ -1275,7 +723,6 @@ fn AppendListMarker(
                                 marker_style,
                                 &image_resources,
                                 (*resource_id != 0).then_some(*resource_id),
-                                element,
                                 format!("{name}-image-{ordinal}"),
                             );
                         }
@@ -1300,17 +747,6 @@ fn AppendListMarker(
                     marker_style,
                     &image_resources,
                     (image.resource_id != 0).then_some(image.resource_id),
-                    ElementData {
-                        natural_width: Some(image.natural_width),
-                        natural_height: Some(image.natural_height),
-                        natural_aspect_ratio: Some(image.natural_width / image.natural_height),
-                        image_resource_is_loaded: image.resource_id != 0,
-                        image_resource_known_to_be_opaque: image.resource_id != 0
-                            && image.known_to_be_opaque,
-                        image_resource_maybe_animated: image.resource_id != 0
-                            && document.ImageResourceMaybeAnimated(image.resource_id),
-                        ..Default::default()
-                    },
                     format!("{name}-image"),
                 );
             } else {
@@ -1341,7 +777,6 @@ fn AppendListMarker(
                         &resources,
                         None,
                         format!("{name}-suffix"),
-                        None,
                         NodeKind::kBox,
                         true,
                     );
@@ -1417,13 +852,6 @@ fn AppendOverscrollAreaParents(
             &image,
         );
         let id = document.Node(pseudo).Id();
-        let data = ElementMetadata(
-            document,
-            pseudo,
-            interaction,
-            style.ImageOrientation()
-                == foundation::RespectImageOrientationEnum::kRespectImageOrientation,
-        );
         let object = tree.WithGeneratedPseudoElementOwner(id, |tree| {
             tree.AddBoxFromStyle(
                 unsafe { &mut *parent },
@@ -1432,7 +860,6 @@ fn AppendOverscrollAreaParents(
                 &resources,
                 None,
                 "::-internal-overscroll-area-parent".into(),
-                Some(data),
                 NodeKind::kBox,
                 false,
             ) as *mut LayoutObject
@@ -1507,7 +934,6 @@ fn AppendPseudoElement(
                 &resources,
                 None,
                 name.into(),
-                None,
                 NodeKind::kBox,
                 false,
             ) as *mut LayoutObject;
@@ -1650,28 +1076,11 @@ fn AppendPseudoElement(
                 PseudoContent::Image {
                     resource_id,
                     shader,
-                    natural_width,
-                    natural_height,
-                    resolution_scale: _,
-                    known_to_be_opaque,
+                    ..
                 } if *resource_id != 0 || shader.is_some() => {
-                    let mut element = ElementData {
-                        natural_width: *natural_width,
-                        natural_height: *natural_height,
-                        image_resource_is_loaded: *resource_id != 0,
-                        image_resource_known_to_be_opaque: *resource_id != 0 && *known_to_be_opaque,
-                        image_resource_maybe_animated: *resource_id != 0
-                            && document.ImageResourceMaybeAnimated(*resource_id),
-                        // NaturalSize is already divided by the selected
-                        // image-set resolution at the Style boundary.
-                        image_device_pixel_ratio: 1.0,
-                        ..Default::default()
-                    };
-                    if let (Some(width), Some(height)) = (*natural_width, *natural_height) {
-                        if width > 0.0 && height > 0.0 {
-                            element.natural_aspect_ratio = Some(width / height);
-                        }
-                    }
+                    // ImageContentData::CreateLayoutObject: the generated
+                    // LayoutImage reads its natural size from the content's
+                    // StyleImage.
                     let image_bit = 1u64 << if before { 44 } else { 43 };
                     let image_resources =
                         layout::values::StyleResourceBindings::FromParts(
@@ -1690,7 +1099,6 @@ fn AppendPseudoElement(
                         source,
                         &image_resources,
                         (*resource_id != 0).then_some(*resource_id),
-                        element,
                         format!("{name}-image-{ordinal}"),
                     );
                 }
@@ -1831,7 +1239,6 @@ fn AppendSelectedChildren<'a>(
                     // LayoutText(Node*): node_ is the Text node
                     // (layout_text.cc LayoutText::LayoutText).
                     LayoutTreeBuilder::SetNode(object, document.NodeHandle(child));
-                    LayoutTreeBuilder::SetEditingNodeFacts(object, document.EditingNodeFacts(child));
                 } else {
                     let object = tree.AddText(
                         unsafe { &mut *parent },
@@ -1845,7 +1252,6 @@ fn AppendSelectedChildren<'a>(
                     // LayoutText(Node*): node_ is the Text node
                     // (layout_text.cc LayoutText::LayoutText).
                     LayoutTreeBuilder::SetNode(object, document.NodeHandle(child));
-                    LayoutTreeBuilder::SetEditingNodeFacts(object, document.EditingNodeFacts(child));
                 }
             }
             continue;
@@ -1929,33 +1335,17 @@ fn AppendSelectedChildren<'a>(
             }
             continue;
         }
-        let element = ElementMetadata(
-            document,
-            child,
-            interaction,
-            source_style.ImageOrientation()
-                == foundation::RespectImageOrientationEnum::kRespectImageOrientation,
-        );
         let clip_resources = super::layout_object_tree_builder::svg_clip_resource_binding(
             source_style,
             svg_clip_path_graphs,
             document.SVGResourceScope(child),
         );
-        let kind = ElementKind(
-            document,
-            child,
-            &element,
-            &ComputedStyle::default(),
-            Some(source_style),
-        );
-        let control = element.form_control_type;
-        let range = control == Some(FormControlType::kInputRange);
-        let file = control == Some(FormControlType::kInputFile);
-        let menu = element.select_uses_menu_list.unwrap_or(false);
-        let select_list = matches!(
-            control,
-            Some(FormControlType::kSelectOne | FormControlType::kSelectMultiple)
-        ) && !menu;
+        let kind = ElementKind(document, child, &ComputedStyle::default(), Some(source_style));
+        let range = document.InputType(child) == Some(DOMInputType::kRange);
+        let file = document.InputType(child) == Some(DOMInputType::kFile);
+        let select = node.IsHTMLElement("select");
+        let menu = select && document.SelectUsesMenuList(child);
+        let select_list = select && !menu;
         let adjusted_style = if (range || select_list) && source_style.Height().IsAuto() {
             let mut builder = ComputedStyleBuilder::from_style(source_style);
             let height = if range {
@@ -2006,7 +1396,6 @@ fn AppendSelectedChildren<'a>(
                 attached_style,
                 &resources,
                 image_resource_id,
-                Some(element),
                 node.Name().into(),
                 kind,
             )
@@ -2018,7 +1407,6 @@ fn AppendSelectedChildren<'a>(
                 &resources,
                 image_resource_id,
                 node.Name().into(),
-                Some(element),
                 kind,
                 false,
             )
@@ -2045,10 +1433,6 @@ fn AppendSelectedChildren<'a>(
         } else if let Some(update) = image_resource_update {
             LayoutTreeBuilder::UpdateHTMLImageResource(unsafe { &mut *object }, update);
         }
-        LayoutTreeBuilder::SetEditingNodeFacts(
-            unsafe { &mut *object },
-            document.EditingNodeFacts(child),
-        );
         if range {
             let mut track_builder = ComputedStyleBuilder::from_style(attached_style);
             track_builder.SetDisplay(foundation::EDisplay::kFlex);
@@ -2062,10 +1446,6 @@ fn AppendSelectedChildren<'a>(
                 &resources,
                 None,
                 "::-webkit-slider-container".into(),
-                Some(ElementData {
-                    control_host_ancestor: Some(1),
-                    ..Default::default()
-                }),
                 NodeKind::kBox,
                 false,
             ) as *mut LayoutObject;
@@ -2081,7 +1461,6 @@ fn AppendSelectedChildren<'a>(
                 &resources,
                 None,
                 "::-webkit-slider-thumb".into(),
-                None,
                 NodeKind::kSliderThumb,
                 false,
             );
@@ -2100,15 +1479,6 @@ fn AppendSelectedChildren<'a>(
             {
                 let button_source = unsafe { button_resolved.computed_style_owner.Get().as_ref() }
                     .expect("resolved file button style must be owned");
-                let mut button_data = ElementMetadata(
-                    document,
-                    button_index,
-                    interaction,
-                    button_source.ImageOrientation()
-                        == foundation::RespectImageOrientationEnum::kRespectImageOrientation,
-                );
-                button_data.control_host_ancestor = Some(1);
-                button_data.file_upload_button = true;
                 let button_clip = super::layout_object_tree_builder::svg_clip_resource_binding(
                     button_source,
                     svg_clip_path_graphs,
@@ -2134,7 +1504,6 @@ fn AppendSelectedChildren<'a>(
                     &button_resources,
                     None,
                     "::-webkit-file-upload-button".into(),
-                    Some(button_data),
                     NodeKind::kFormControl,
                     false,
                 ) as *mut LayoutObject;
@@ -2187,13 +1556,6 @@ fn AppendSelectedChildren<'a>(
                     &status_resources,
                     None,
                     "::file-status".into(),
-                    Some(ElementMetadata(
-                        document,
-                        status_index,
-                        interaction,
-                        status_source.ImageOrientation()
-                            == foundation::RespectImageOrientationEnum::kRespectImageOrientation,
-                    )),
                     NodeKind::kBox,
                     false,
                 ) as *mut LayoutObject;
@@ -2213,18 +1575,15 @@ fn AppendSelectedChildren<'a>(
                 }
             }
         }
+        let input_type = document.InputType(child);
         if matches!(
-            control,
-            Some(
-                FormControlType::kInputButton
-                    | FormControlType::kInputSubmit
-                    | FormControlType::kInputReset
-            )
+            input_type,
+            Some(DOMInputType::kButton | DOMInputType::kSubmit | DOMInputType::kReset)
         ) {
             let label = attribute(node, "value").unwrap_or(
-                if control == Some(FormControlType::kInputSubmit) {
+                if input_type == Some(DOMInputType::kSubmit) {
                     "Submit"
-                } else if control == Some(FormControlType::kInputReset) {
+                } else if input_type == Some(DOMInputType::kReset) {
                     "Reset"
                 } else {
                     ""
@@ -2258,10 +1617,6 @@ fn AppendSelectedChildren<'a>(
                 &resources,
                 None,
                 "::-internal-select-inner-element".into(),
-                Some(ElementData {
-                    control_host_ancestor: Some(1),
-                    ..Default::default()
-                }),
                 NodeKind::kBox,
                 false,
             ) as *mut LayoutObject;
@@ -2275,8 +1630,8 @@ fn AppendSelectedChildren<'a>(
                 std::ptr::null(),
             );
         }
-        let textarea = control == Some(FormControlType::kTextArea);
-        if control.is_some_and(is_single_line_text_control) || textarea {
+        let textarea = node.IsHTMLElement("textarea");
+        if input_type.is_some_and(DOMInputType::IsTextFieldInputType) || textarea {
             let suggested = document.SuggestedValue(child);
             if let Some(placeholder) = document.TextControlPlaceholderElement(child) {
                 if let Some(placeholder_resolved) = document
@@ -2310,15 +1665,6 @@ fn AppendSelectedChildren<'a>(
                             &placeholder_resolved_resources.svg_markers,
                             &replaced_image_shader,
                         );
-                    let mut placeholder_data = ElementMetadata(
-                        document,
-                        placeholder,
-                        interaction,
-                        placeholder_style.ImageOrientation()
-                            == foundation::RespectImageOrientationEnum::kRespectImageOrientation,
-                    );
-                    placeholder_data.control_host_ancestor = Some(1);
-                    placeholder_data.text_control_placeholder = true;
                     let placeholder_object = tree.AddBoxFromStyle(
                         unsafe { &mut *object },
                         document.Node(placeholder).Id(),
@@ -2326,7 +1672,6 @@ fn AppendSelectedChildren<'a>(
                         &placeholder_resources,
                         None,
                         "::placeholder".into(),
-                        Some(placeholder_data),
                         NodeKind::kBox,
                         false,
                     ) as *mut LayoutObject;
@@ -2390,11 +1735,6 @@ fn AppendSelectedChildren<'a>(
                 &editor_resources,
                 None,
                 "::-webkit-textfield-editor".into(),
-                Some(ElementData {
-                    control_host_ancestor: Some(1),
-                    text_control_inner_editor: true,
-                    ..Default::default()
-                }),
                 NodeKind::kBox,
                 false,
             ) as *mut LayoutObject;
@@ -2432,7 +1772,6 @@ fn AppendSelectedChildren<'a>(
                             "::text-control-line-break"
                         }
                         .into(),
-                        None,
                         NodeKind::kLineBreak,
                         false,
                     );
@@ -2615,7 +1954,6 @@ pub fn AttachLayoutTree(
             // LayoutView(ContainerNode* document): node_ is the Document
             // (layout_view.cc LayoutView::LayoutView).
             LayoutTreeBuilder::SetNode(root, document.RootHandle());
-            LayoutTreeBuilder::SetEditingNodeFacts(root, document.EditingNodeFacts(document.Root()));
             return;
         };
         if document.DocumentType(document.Root())
@@ -2633,10 +1971,6 @@ pub fn AttachLayoutTree(
             let view = tree.CreateRootDefault(document.Node(document.Root()).Id(), &input)
                 as *mut LayoutObject;
             LayoutTreeBuilder::SetNode(unsafe { &mut *view }, document.RootHandle());
-            LayoutTreeBuilder::SetEditingNodeFacts(
-                unsafe { &mut *view },
-                document.EditingNodeFacts(document.Root()),
-            );
             AppendSelectedChildren(
                 &mut tree,
                 document,
@@ -2660,7 +1994,6 @@ pub fn AttachLayoutTree(
             // LayoutView(ContainerNode* document): node_ is the Document
             // (layout_view.cc LayoutView::LayoutView).
             LayoutTreeBuilder::SetNode(root, document.RootHandle());
-            LayoutTreeBuilder::SetEditingNodeFacts(root, document.EditingNodeFacts(document.Root()));
             return;
         };
         if !resolved.generates_box {
@@ -2671,7 +2004,6 @@ pub fn AttachLayoutTree(
             // LayoutView(ContainerNode* document): node_ is the Document
             // (layout_view.cc LayoutView::LayoutView).
             LayoutTreeBuilder::SetNode(root, document.RootHandle());
-            LayoutTreeBuilder::SetEditingNodeFacts(root, document.EditingNodeFacts(document.Root()));
             return;
         }
         let Some(source_style) = (unsafe { resolved.computed_style_owner.Get().as_ref() }) else {
@@ -2682,7 +2014,6 @@ pub fn AttachLayoutTree(
             // LayoutView(ContainerNode* document): node_ is the Document
             // (layout_view.cc LayoutView::LayoutView).
             LayoutTreeBuilder::SetNode(root, document.RootHandle());
-            LayoutTreeBuilder::SetEditingNodeFacts(root, document.EditingNodeFacts(document.Root()));
             return;
         };
         let root_clip_resources = super::layout_object_tree_builder::svg_clip_resource_binding(
@@ -2708,19 +2039,8 @@ pub fn AttachLayoutTree(
             &root_resources,
             None,
             node.Name().into(),
-            Some(ElementMetadata(
-                document,
-                index,
-                interaction,
-                source_style.ImageOrientation()
-                    == foundation::RespectImageOrientationEnum::kRespectImageOrientation,
-            )),
         ) as *mut LayoutObject;
         LayoutTreeBuilder::SetNode(unsafe { &mut *root }, document.NodeHandle(index));
-        LayoutTreeBuilder::SetEditingNodeFacts(
-            unsafe { &mut *root },
-            document.EditingNodeFacts(index),
-        );
         LayoutTreeBuilder::BeginElementLayoutTreeAttachment(unsafe { &mut *root });
         let mut first = resolved.first_letter.as_ref().and_then(|pseudo| {
             FindFirstLetterCandidate(document, index, source_style).map(|candidate| {

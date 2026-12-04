@@ -94,10 +94,6 @@ pub enum SelectionMutation<'a> {
     InvalidateTextOverflowLayoutForNode {
         node_id: u64,
     },
-    UpdateEditingNodeFactsForFocus {
-        node_id: u64,
-        facts: crate::EditingNodeFacts,
-    },
     InvalidateDocumentMarkerPaint {
         id: u64,
     },

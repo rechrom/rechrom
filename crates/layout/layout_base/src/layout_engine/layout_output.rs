@@ -2312,7 +2312,7 @@ impl<'a> LayoutOutput<'a> {
     /// substitute PaintLayerScrollableArea::VisibleContentRect's scroll offset.
     pub fn CursorVisibleContentRectExcludingScrollbars(self) -> Option<gfx::RectF> {
         let root = self.engine.tree_.as_ref()?.Root();
-        let viewport = root.InputOwnerForLayout().InputViewport().as_ref()?;
+        let viewport = root.DocumentLayoutFacts().viewport.as_ref()?;
         assert!(
             !viewport.visual_viewport_is_active,
             "active VisualViewport must provide its native visible rect owner"

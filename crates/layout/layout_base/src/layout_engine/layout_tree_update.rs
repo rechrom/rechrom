@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
 use crate::internal::{
-    layout_input::{ComputedStyle, ElementData, NodeKind},
+    layout_input::{ComputedStyle, NodeKind},
     layout_object::LayoutObject,
     layout_object_builder::LayoutObjectTree,
 };
@@ -146,15 +146,6 @@ impl<'a> LayoutTreeBuilder<'a> {
         )
     }
 
-    /// Route DOM-owned editing facts onto the same native node being attached.
-    /// This deliberately takes the already returned owner instead of building
-    /// an id index during every element's attachment.
-    pub fn SetEditingNodeFacts(object: &mut LayoutObject, facts: crate::EditingNodeFacts) {
-        if let Some(node) = unsafe { object.GetNodeMetadata().as_mut() } {
-            node.SetInputEditingFacts(facts);
-        }
-    }
-
     /// Node::SetLayoutObject / LayoutObject `node_` for an attached object
     /// (core/dom/layout_tree_builder.cc CreateLayoutObject). Attachment
     /// already binds the node from the id it was created under, inside the
@@ -222,11 +213,10 @@ impl<'a> LayoutTreeBuilder<'a> {
         resources: &crate::style_projection::StyleResourceBindings<'_>,
         image_resource_id: Option<u64>,
         debug_name: String,
-        element: Option<ElementData>,
     ) -> &mut LayoutObject {
         let input = Self::StyleInput(style, resources, image_resource_id);
         self.tree
-            .CreateRoot(id, &input, debug_name, element, std::ptr::null())
+            .CreateRoot(id, &input, debug_name, std::ptr::null())
     }
 
     pub fn AddBoxFromStyle(
@@ -237,7 +227,6 @@ impl<'a> LayoutTreeBuilder<'a> {
         resources: &crate::style_projection::StyleResourceBindings<'_>,
         image_resource_id: Option<u64>,
         debug_name: String,
-        element: Option<ElementData>,
         kind: NodeKind,
         style_generated: bool,
     ) -> &mut LayoutObject {
@@ -248,7 +237,6 @@ impl<'a> LayoutTreeBuilder<'a> {
                 id,
                 &input,
                 debug_name,
-                element,
                 kind,
                 style_generated,
                 std::ptr::null(),
@@ -263,13 +251,12 @@ impl<'a> LayoutTreeBuilder<'a> {
         style: &StyleComputedStyle,
         resources: &crate::style_projection::StyleResourceBindings<'_>,
         image_resource_id: Option<u64>,
-        element: Option<ElementData>,
         debug_name: String,
         kind: NodeKind,
     ) -> &mut LayoutObject {
         let input = Self::StyleInput(style, resources, image_resource_id);
         self.tree
-            .AddReplaced(parent, id, &input, element, debug_name, kind)
+            .AddReplaced(parent, id, &input, debug_name, kind)
             .WithHitTestNodeOwner(self.hit_test_owner)
     }
 
@@ -280,12 +267,11 @@ impl<'a> LayoutTreeBuilder<'a> {
         style: &StyleComputedStyle,
         resources: &crate::style_projection::StyleResourceBindings<'_>,
         image_resource_id: Option<u64>,
-        element: ElementData,
         debug_name: String,
     ) -> &mut LayoutObject {
         let input = Self::StyleInput(style, resources, image_resource_id);
         self.tree
-            .AddGeneratedReplaced(parent, id, &input, element, debug_name)
+            .AddGeneratedReplaced(parent, id, &input, debug_name)
             .WithHitTestNodeOwner(self.hit_test_owner)
     }
 
@@ -345,11 +331,10 @@ impl<'a> LayoutTreeBuilder<'a> {
         id: u64,
         style: &ComputedStyle,
         debug_name: String,
-        element: Option<ElementData>,
         first_line_style: *const ComputedStyle,
     ) -> &mut LayoutObject {
         self.tree
-            .CreateRoot(id, style, debug_name, element, first_line_style)
+            .CreateRoot(id, style, debug_name, first_line_style)
     }
 
     pub fn CreateRootDefault(&mut self, id: u64, style: &ComputedStyle) -> &mut LayoutObject {
@@ -362,7 +347,6 @@ impl<'a> LayoutTreeBuilder<'a> {
         id: u64,
         style: &ComputedStyle,
         debug_name: String,
-        element: Option<ElementData>,
         kind: NodeKind,
         style_generated: bool,
         first_line_style: *const ComputedStyle,
@@ -373,7 +357,6 @@ impl<'a> LayoutTreeBuilder<'a> {
                 id,
                 style,
                 debug_name,
-                element,
                 kind,
                 style_generated,
                 first_line_style,
@@ -397,12 +380,11 @@ impl<'a> LayoutTreeBuilder<'a> {
         parent: &mut LayoutObject,
         id: u64,
         style: &ComputedStyle,
-        element: Option<ElementData>,
         debug_name: String,
         kind: NodeKind,
     ) -> &mut LayoutObject {
         self.tree
-            .AddReplaced(parent, id, style, element, debug_name, kind)
+            .AddReplaced(parent, id, style, debug_name, kind)
             .WithHitTestNodeOwner(self.hit_test_owner)
     }
 
@@ -411,11 +393,10 @@ impl<'a> LayoutTreeBuilder<'a> {
         parent: &mut LayoutObject,
         id: u64,
         style: &ComputedStyle,
-        element: ElementData,
         debug_name: String,
     ) -> &mut LayoutObject {
         self.tree
-            .AddGeneratedReplaced(parent, id, style, element, debug_name)
+            .AddGeneratedReplaced(parent, id, style, debug_name)
             .WithHitTestNodeOwner(self.hit_test_owner)
     }
 

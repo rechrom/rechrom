@@ -237,38 +237,11 @@ impl LocalFrameFocus {
     /// UpdateFocusDataForSnapAreas (element.cc SetFocused,
     /// snap_coordinator.cc), on the frame's resident Layout.
     pub fn UpdateFocusDataForSnapAreas(&self, update: FocusWithinSnapUpdate) {
-        // Layout reads the live Document through its call-scoped lease, so
-        // the shared borrow spans the Apply calls below.
-        let owner = self.document.borrow();
-        let document = owner.GetDocument();
-        let editing_facts = {
-            update
-                .editing_fact_nodes
-                .into_iter()
-                .filter_map(|node_id| {
-                    document
-                        .FindNodeById(node_id)
-                        .map(|node| (node_id, document.EditingNodeFacts(node)))
-                })
-                .collect::<Vec<_>>()
-        };
+        // Layout reads the focused element's editing facts on the live node
+        // (Node::IsEditable / CanStartSelection), so only the snap containers
+        // are updated here.
         let snap_container_candidates = update.snap_container_candidates;
-        // Layout's Apply door leases the live Document for the call; the
-        // host's layout borrow does not touch the DOM owner.
-        let owner = self.document.borrow();
-        let document = owner.GetDocument();
         self.Write(|layout| {
-            for (node_id, facts) in editing_facts {
-                layout.Apply(
-                    document,
-                    layout::mutation::LayoutMutation::Selection(
-                        layout::queries::selection::SelectionMutation::UpdateEditingNodeFactsForFocus {
-                            node_id,
-                            facts,
-                        },
-                    ),
-                );
-            }
             for node_id in snap_container_candidates {
                 if let Some(mut source) = layout.ScrollMut().NativeScrollSource(node_id) {
                     source.UpdateFocusDataForSnapAreas();

@@ -49,33 +49,6 @@ fn invalidate_contextual_font_fallbacks(tree: &mut LayoutObjectTree) -> (usize, 
 
 impl LayoutEngine {
     #[inline(never)]
-    pub(super) fn geometry_input_matches(
-        &self,
-        id: u64,
-        style: &StyleComputedStyle,
-        resources: &crate::style_projection::StyleResourceBindings<'_>,
-        element: &Option<crate::internal::layout_input::ElementData>,
-    ) -> bool {
-        let mut trace =
-            crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::GeometryInputMatches);
-        trace.set("node_id", id as f64);
-        let Some(tree) = self.tree_.as_ref() else {
-            trace.set("tree_present", 0.0);
-            return false;
-        };
-        trace.set("tree_present", 1.0);
-        let root_needs_layout = tree.Root().NeedsLayout();
-        trace.set("root_needs_layout", root_needs_layout as u8 as f64);
-        if root_needs_layout {
-            trace.set("matched", 0.0);
-            return false;
-        }
-        let matched = tree.GeometryInputMatches(id, style, resources, element);
-        trace.set("matched", matched as u8 as f64);
-        matched
-    }
-
-    #[inline(never)]
     pub(super) fn apply_mutation(&mut self, mutation: LayoutMutation<'_>) -> bool {
         // Wave E command families. These are the former direct engine
         // routes; they run before any retained bookkeeping is cleared so their
@@ -174,16 +147,22 @@ impl LayoutEngine {
         // Invalidation follows the mutation result below. Compatible SetStyle
         // updates keep source object identities, and rejected/no-op attachment
         // transactions must not discard their retained source state.
-        if !matches!(&mutation, LayoutMutation::PaintInput { .. }) {
+        let paint_only_set_style = matches!(
+            &mutation,
+            LayoutMutation::SetStyle {
+                retain_layout_result: true,
+                ..
+            }
+        );
+        if !paint_only_set_style {
             self.pending_paint_ids_.clear();
             self.pending_inline_ink_ids_.clear();
         }
         if !matches!(
             &mutation,
-            LayoutMutation::ScrollOffset { .. }
-                | LayoutMutation::PaintStyle { .. }
-                | LayoutMutation::PaintInput { .. }
-        ) {
+            LayoutMutation::ScrollOffset { .. } | LayoutMutation::PaintStyle { .. }
+        ) && !paint_only_set_style
+        {
             if let Some(index) = self.scroll_paint_index_.take() {
                 self.scroll_paint_index_spare_ = Some(index);
             }
@@ -265,11 +244,46 @@ impl LayoutEngine {
                 }
                 changed
             }
-            LayoutMutation::NodeInput {
+            LayoutMutation::SetStyle {
                 node_id,
                 style,
                 resources,
-                element,
+                retain_layout_result: true,
+            } => {
+                let mut trace = crate::layout_commit::fragment_trace::span(
+                    crate::layout_commit::fragment_trace::TracePhase::PaintInput,
+                );
+                trace.set(
+                    "cached_objects_before",
+                    self.boundary_cache_.objects.len() as f64,
+                );
+                if self.fragments.is_none() {
+                    return false;
+                }
+                let update = self
+                    .tree_
+                    .as_mut()
+                    .and_then(|tree| tree.SetPaintOnlyStyleForNode(node_id, style, resources));
+                if let Some(update) = update {
+                    RefreshCompatiblePaintCache(&mut self.boundary_cache_);
+                    self.tree_facts_ = None;
+                    self.pending_paint_ids_.extend(update.sources);
+                    self.pending_inline_ink_ids_
+                        .extend(update.inline_ink_changes);
+                    trace.set(
+                        "cached_objects_after",
+                        self.boundary_cache_.objects.len() as f64,
+                    );
+                    true
+                } else {
+                    false
+                }
+            }
+            LayoutMutation::SetStyle {
+                node_id,
+                style,
+                resources,
+                retain_layout_result: false,
             } => {
                 let mut trace =
                     crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::NodeInput);
@@ -278,7 +292,7 @@ impl LayoutEngine {
                 let update = self
                     .tree_
                     .as_mut()
-                    .and_then(|tree| tree.UpdateNodeInput(node_id, input, element));
+                    .and_then(|tree| tree.SetStyleForNode(node_id, input));
                 if let Some(update) = update.as_ref() {
                     RefreshCompatibleNodeInputCache(&mut self.boundary_cache_, update);
                     self.tree_facts_ = None;
@@ -299,6 +313,24 @@ impl LayoutEngine {
                 let applied = update.is_some();
                 trace.set("applied", applied as u8 as f64);
                 applied
+            }
+            LayoutMutation::UpdateFromElement { node_id } => {
+                let _scope = crate::internal::layout_pass_scope::LayoutPassScope::new(
+                    &self.algorithms_,
+                    &self.objects_,
+                );
+                let objects = self
+                    .tree_
+                    .as_mut()
+                    .map(|tree| tree.UpdateFromElement(node_id))
+                    .unwrap_or_default();
+                if objects.is_empty() {
+                    return false;
+                }
+                RefreshCompatiblePaintCache(&mut self.boundary_cache_);
+                self.tree_facts_ = None;
+                retain_invalidated_layout_result(self);
+                true
             }
             LayoutMutation::PaintStyle {
                 node_id,
@@ -345,41 +377,6 @@ impl LayoutEngine {
                 );
                 binding.is_some()
             }
-            LayoutMutation::PaintInput {
-                node_id,
-                style,
-                resources,
-                element,
-            } => {
-                let mut trace = crate::layout_commit::fragment_trace::span(
-                    crate::layout_commit::fragment_trace::TracePhase::PaintInput,
-                );
-                trace.set(
-                    "cached_objects_before",
-                    self.boundary_cache_.objects.len() as f64,
-                );
-                if self.fragments.is_none() {
-                    return false;
-                }
-                let update = self
-                    .tree_
-                    .as_mut()
-                    .and_then(|tree| tree.UpdatePaintInput(node_id, style, resources, element));
-                if let Some(update) = update {
-                    RefreshCompatiblePaintCache(&mut self.boundary_cache_);
-                    self.tree_facts_ = None;
-                    self.pending_paint_ids_.extend(update.sources);
-                    self.pending_inline_ink_ids_
-                        .extend(update.inline_ink_changes);
-                    trace.set(
-                        "cached_objects_after",
-                        self.boundary_cache_.objects.len() as f64,
-                    );
-                    true
-                } else {
-                    false
-                }
-            }
             LayoutMutation::ScrollOffset {
                 node_id,
                 offset,
@@ -394,18 +391,6 @@ impl LayoutEngine {
                     self.pending_scroll_ids_.insert(node_id);
                 }
                 applied
-            }
-            LayoutMutation::EditingNodeFacts { node_id, facts } => {
-                if let Some(object) = self
-                    .tree_
-                    .as_mut()
-                    .and_then(|tree| tree.OutputNodeMut(node_id))
-                {
-                    crate::layout_engine::LayoutTreeBuilder::SetEditingNodeFacts(object, facts);
-                    true
-                } else {
-                    false
-                }
             }
             LayoutMutation::PasswordEchoTimerFired(token) => {
                 let _scope = self.NativeScrollPassScope();
@@ -483,9 +468,6 @@ fn apply_selection_mutation(
         }
         SelectionMutation::InvalidateTextOverflowLayoutForNode { node_id } => {
             engine.InvalidateTextOverflowLayoutForNode(node_id)
-        }
-        SelectionMutation::UpdateEditingNodeFactsForFocus { node_id, facts } => {
-            engine.UpdateEditingNodeFactsForFocus(node_id, facts)
         }
         SelectionMutation::InvalidateDocumentMarkerPaint { id } => {
             engine.InvalidateDocumentMarkerPaint(id)
@@ -672,11 +654,9 @@ impl LayoutTreeUpdate<'_> {
         engine.invalidated_fragments_ = None;
         if let Some(mut tree) = engine.tree_.take() {
             if tree.HasRoot() {
-                let root = tree.RootMut();
-                if let Some(node) = unsafe { root.GetNodeMetadata().as_mut() } {
-                    node.SetLayoutObject(std::ptr::null_mut());
-                }
-                root.Destroy();
+                // LayoutObject::Destroy clears Node::layout_object_ of the
+                // real node it stands for.
+                tree.RootMut().Destroy();
             }
             engine
                 .detached_document_elements_

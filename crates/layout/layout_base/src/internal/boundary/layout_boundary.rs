@@ -80,13 +80,13 @@ use crate::internal::layout_font_resolver::{FontRequest, FontResolver};
 use crate::internal::layout_inline::LayoutInline;
 use crate::internal::layout_input::{
     BorderLineStyle, ComputedStyle, ConstraintSpace, Edges,
-    FontSmoothing, FontVariation, HyphenationProvider, NodeConstructionData,
+    FontSmoothing, FontVariation, HyphenationProvider,
     NodeKind, Offset, PaintImage, PhraseBreakProvider, Position, Size,
     TextTransform, TextTransformProvider,
     TransformMatrix, WritingMode,
 };
 use crate::internal::layout_invalidation_reason::{kFontsChanged, kStyleChange};
-use crate::internal::layout_node_metadata::{Element, Node, NodeMetadataRelations};
+use crate::internal::layout_node_metadata::{Element, Node};
 use crate::internal::layout_object::ApplyStyleChanges;
 use crate::internal::layout_object::LayoutObject;
 use crate::internal::layout_object_builder::NodeInputUpdate;

@@ -112,8 +112,8 @@ impl NativeAutoscrollSource<'_> {
     }
     pub fn HasViewport(&self) -> bool {
         self.Object()
-            .InputOwnerForLayout()
-            .InputViewport()
+            .DocumentLayoutFacts()
+            .viewport
             .is_some()
     }
     pub fn IsBox(&self) -> bool {

@@ -58,27 +58,24 @@ pub(super) fn ensure_style_indices(cache: &mut LayoutBoundaryCache) {
     cache.style_sources.clear();
     for &object in cache.source_objects.iter() {
         let current = unsafe { &*object };
-        let node = current.GetNodeMetadata();
-        if node.is_null() {
+        let Some(own_resources) = current.AttachedStyleResources() else {
             continue;
-        }
-        let input_node = unsafe { &*node };
+        };
         cache
             .style_sources
             .entry(current.StyleRef())
             .or_insert(StyleSourceEntry {
-                resources: input_node.InputStyleResources(),
+                resources: own_resources,
             });
-        let first_line_style = input_node.InputFirstLineStyle();
+        let first_line_style = current.AttachedFirstLineStyle();
         if !first_line_style.is_null() {
             cache
                 .style_sources
                 .entry(first_line_style)
                 .or_insert(StyleSourceEntry {
-                    resources: input_node
-                        .InputFirstLineStyleResources()
-                        .as_deref()
-                        .unwrap_or_else(|| input_node.InputStyleResources()),
+                    resources: current
+                        .AttachedFirstLineStyleResources()
+                        .map_or(own_resources, |resources| resources.as_ref()),
                 });
         }
     }

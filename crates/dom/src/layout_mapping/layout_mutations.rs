@@ -77,24 +77,8 @@ impl DOMLayoutMutations for DOM {
         interaction: &UserInteractionState,
         mut receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
     ) {
-        // Metadata follows the same local DOM mutation/recalc notification.
-        // Absent objects need no cache entry: their next attachment receives
-        // current facts directly from the canonical node owner.
-        let editing_nodes = self
-            .GetDocument()
-            .StyleState()
-            .editing_input_nodes
-            .iter()
-            .copied()
-            .collect::<Vec<_>>();
-        for id in editing_nodes {
-            if let Some(node) = self.GetDocument().FindNodeById(id) {
-                receive(self.GetDocument(), LayoutMutation::EditingNodeFacts {
-                    node_id: id,
-                    facts: self.GetDocument().EditingNodeFacts(node),
-                });
-            }
-        }
+        // LayoutObjects read editing facts (Node::IsEditable,
+        // CanStartSelection) on their live node; nothing is copied to Layout.
         self.GetDocumentMut()
             .StyleStateMut()
             .editing_input_nodes
@@ -203,35 +187,9 @@ impl DOMLayoutMutations for DOM {
                     && !state.layout_style_nodes.contains(&id);
                 let applied = geometry_has_no_layout_consumer
                     || if geometry_only {
-                        self.EmitGeometryInput(id, interaction, |document, mutation| match mutation {
-                            LayoutMutation::PaintInput {
-                                node_id,
-                                style,
-                                resources,
-                                element,
-                            } => receive(document, LayoutMutation::NodeInput {
-                                node_id,
-                                style,
-                                resources,
-                                element,
-                            }),
-                            _ => unreachable!("EmitGeometryInput emits a typed node input"),
-                        })
+                        self.EmitGeometryInput(id, interaction, &mut receive)
                     } else {
-                        self.EmitPaintInputs(id, interaction, |document, mutation| match mutation {
-                            LayoutMutation::PaintInput {
-                                node_id,
-                                style,
-                                resources,
-                                element,
-                            } => receive(document, LayoutMutation::NodeInput {
-                                node_id,
-                                style,
-                                resources,
-                                element,
-                            }),
-                            _ => unreachable!("EmitPaintInputs emits typed node inputs"),
-                        })
+                        EmitSetStyleWithTextChildren(self, id, false, &mut receive)
                     };
                 if applied {
                     unrepresented_geometry += geometry_has_no_layout_consumer as usize;
@@ -330,30 +288,36 @@ impl DOMLayoutMutations for DOM {
         true
     }
 
-    /// Deliver an element's geometry metadata without projecting inherited
-    /// style onto its text children. Blink's local geometry notifications
-    /// (including scroll offset and replaced-resource facts) target the
-    /// element's existing LayoutObject. A whitespace text child may
+    /// Element state a LayoutObject reads from its node changed without a
+    /// ComputedStyle change (an attribute, a resource completion, a scroll
+    /// offset, a display lock): Element::AttributeChanged and the resource
+    /// observers notify the element's existing LayoutObject
+    /// (LayoutObject::UpdateFromElement). A whitespace text child may
     /// legitimately have no LayoutObject and cannot reject that update.
     fn EmitGeometryInput(
         &self,
         node_id: u64,
-        interaction: &UserInteractionState,
-        receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
+        _interaction: &UserInteractionState,
+        mut receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
     ) -> bool {
-        EmitPaintInputsWithTextChildren(self, node_id, interaction, false, receive)
+        let document = self.GetDocument();
+        if document.FindNodeById(node_id).is_none() {
+            return false;
+        }
+        receive(document, LayoutMutation::UpdateFromElement { node_id })
     }
 
-    /// Deliver ordinary paint/style input and inherited text-child style to
-    /// resident objects. Unlike a geometry-only notification, a parent style
-    /// update must refresh the existing text LayoutObjects which inherit it.
+    /// Element::RecalcOwnStyle in the paint-only lifecycle: the element's
+    /// ComputedStyle, and its text children's inherited style, delivered to
+    /// the resident objects through LayoutObject::SetStyle against the
+    /// resident layout result.
     fn EmitPaintInputs(
         &self,
         node_id: u64,
-        interaction: &UserInteractionState,
+        _interaction: &UserInteractionState,
         receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
     ) -> bool {
-        EmitPaintInputsWithTextChildren(self, node_id, interaction, true, receive)
+        EmitSetStyleWithTextChildren(self, node_id, true, receive)
     }
 
     /// Return whether a live DOM node was found and its resident
@@ -418,15 +382,16 @@ impl DOMLayoutMutations for DOM {
     }
 }
 
-/// Deliver ordinary paint-only style and source theme state to resident
-/// objects. Text uses its resolved flat-tree parent's style, exactly as
-/// AppendChildren does during attachment. Generated/flattened sources keep
-/// the ordinary export path until their separate source can be retained.
-fn EmitPaintInputsWithTextChildren(
+/// Element::RecalcOwnStyle / Text::RecalcTextStyle -> LayoutObject::SetStyle
+/// for one element and its text children: the element's ComputedStyle,
+/// borrowed from its DOM owner, with the document resource bindings. Text
+/// uses its resolved flat-tree parent's style, exactly as AppendChildren
+/// does during attachment. Generated/flattened sources take the attachment
+/// transaction instead.
+fn EmitSetStyleWithTextChildren(
     owner: &DOM,
     node_id: u64,
-    interaction: &UserInteractionState,
-    include_text_children: bool,
+    retain_layout_result: bool,
     mut receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
 ) -> bool {
     use crate::persistent_document::{DOMNamespace, DOMNodeType};
@@ -470,33 +435,23 @@ fn EmitPaintInputsWithTextChildren(
         &resolved_resources.svg_markers,
         &replaced_image_shader,
     );
-    let element = super::persistent_tree_builder::ElementMetadata(
-        document,
-        index,
-        interaction,
-        style.ImageOrientation()
-            == foundation::RespectImageOrientationEnum::kRespectImageOrientation,
-    );
-    if !receive(document, LayoutMutation::PaintInput {
+    if !receive(document, LayoutMutation::SetStyle {
         node_id,
         style,
         resources: &style_resources,
-        element: Some(element),
+        retain_layout_result,
     }) {
         return false;
-    }
-    if !include_text_children {
-        return true;
     }
     for &child in super::persistent_tree_builder::AttachmentChildren(document, index).iter() {
         let node = document.Node(child);
         if node.Type() == DOMNodeType::kText
             && !node.Data().is_empty()
-            && !receive(document, LayoutMutation::PaintInput {
+            && !receive(document, LayoutMutation::SetStyle {
                 node_id: node.Id(),
                 style,
                 resources: &style_resources,
-                element: None,
+                retain_layout_result,
             })
         {
             return false;

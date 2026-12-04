@@ -119,12 +119,12 @@ fn objects_body() {
         ] {
             write!(out, "\t{}", b as u8).unwrap();
         }
-        let n = unsafe { o.GetNodeMetadata().as_ref() };
+        let n = o.SourceId().map(|id| (id, o.AttachedDebugName().unwrap_or("")));
         write!(
             out,
             "\t{}\t{}",
-            n.map_or("-", |n| n.InputDebugName()),
-            n.map_or("-", |n| ids.get(&n.InputId()).map_or("", String::as_str))
+            n.map_or("-", |(_, name)| name),
+            n.map_or("-", |(id, _)| ids.get(&id).map_or("", String::as_str))
         )
         .unwrap();
         if o.IsBox() {
@@ -195,13 +195,15 @@ fn objects_body() {
             let mut it = grouped.begin();
             while !it.Equals(&grouped.end()) {
                 let section = it.Dereference();
-                let n = unsafe { &*section.GetLayoutBox() }.GetNodeMetadata();
-                let n = unsafe { n.as_ref() };
+                let section_box = unsafe { &*section.GetLayoutBox() };
+                let n = section_box
+                    .SourceId()
+                    .map(|id| (id, section_box.AttachedDebugName().unwrap_or("")));
                 write!(
                     out,
                     "\t{}\t{}",
-                    n.map_or("-", |n| n.InputDebugName()),
-                    n.map_or("-", |n| ids.get(&n.InputId()).map_or("", String::as_str))
+                    n.map_or("-", |(_, name)| name),
+                    n.map_or("-", |(id, _)| ids.get(&id).map_or("", String::as_str))
                 )
                 .unwrap();
                 it.Increment();

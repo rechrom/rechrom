@@ -212,7 +212,7 @@ pub mod values {
     // the painter families, rechrom_app and tests.
     pub use layout_base::internal::layout_input::{
         BoxDecorationBreak, CompatibilityMode, ComputedStyle, ConstraintSpace, ContentLockState,
-        Display, DocumentImageContainer, DocumentRole, ElementData, EmbeddedContentKind,
+        Display, DocumentImageContainer, DocumentRole, EmbeddedContentKind,
         ExtendedStyle, FloatSide, FocusedImageMapArea, FontFace, FontFallbackRole, FontUnicodeRange,
         FontVariation, FrameDimension, FrameDimensionType, ImageMapAreaShape, ListStyleType,
         MathTokenKind, MediaChildKind, NodeKind, Offset, Overflow, OverscrollType, PaintImage,

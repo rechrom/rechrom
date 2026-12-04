@@ -16,7 +16,7 @@ pub fn LayoutMediaComputePanelWidth(
     this.CheckIsNotDestroyed();
     // The page facts (main-frame topology, VisualViewport width) are
     // document-environment input, read through the layout input owner.
-    let page = this.InputOwnerForLayout().InputMediaPanelPageFacts().expect(
+    let page = this.DocumentLayoutFacts().media_panel_page.expect(
         "media panel layout requires main-frame topology and the canonical VisualViewport width",
     );
     if page.main_frame == MediaPanelMainFrame::Remote {

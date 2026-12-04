@@ -82,7 +82,7 @@ impl LayoutView {
     #[inline(never)]
     pub fn GetLayoutSize(&self, inclusion: IncludeScrollbarsInRect) -> gfx::Size {
         self.CheckIsNotDestroyed();
-        if self.InputOwnerForLayout().InputPrinting() {
+        if self.DocumentLayoutFacts().printing {
             return ToFlooredSize(&self.initial_containing_block_size_for_printing_);
         }
         self.GetNonPrintingLayoutSize(inclusion)
@@ -91,8 +91,8 @@ impl LayoutView {
     pub fn GetNonPrintingLayoutSize(&self, inclusion: IncludeScrollbarsInRect) -> gfx::Size {
         self.CheckIsNotDestroyed();
         let viewport = self
-            .InputOwnerForLayout()
-            .InputViewport()
+            .DocumentLayoutFacts()
+            .viewport
             .as_ref()
             .expect("layout viewport required");
         let mut rect = PhysicalRect::new(
@@ -114,7 +114,7 @@ impl LayoutView {
 
     pub fn ViewLogicalHeightForPercentages(&self) -> LayoutUnit {
         self.CheckIsNotDestroyed();
-        let size = if self.InputOwnerForLayout().InputPrinting() {
+        let size = if self.DocumentLayoutFacts().printing {
             self.initial_containing_block_size_for_printing_
         } else {
             let size = self.GetLayoutSize(IncludeScrollbarsInRect::kExcludeScrollbars);
@@ -132,12 +132,12 @@ impl LayoutView {
 
     pub fn ViewRect(&self) -> PhysicalRect {
         self.CheckIsNotDestroyed();
-        if self.InputOwnerForLayout().InputPrinting() {
+        if self.DocumentLayoutFacts().printing {
             return PhysicalRect::new(PhysicalOffset::default(), self.StitchedSize());
         }
         let viewport = self
-            .InputOwnerForLayout()
-            .InputViewport()
+            .DocumentLayoutFacts()
+            .viewport
             .as_ref()
             .expect("layout viewport required");
         let size = viewport
@@ -199,12 +199,10 @@ impl LayoutView {
     ) {
         self.CheckIsNotDestroyed();
         assert_eq!(overflow_x.is_some(), overflow_y.is_some());
-        let viewport = self.ViewportDefiningElementForLayout();
-        let viewport_object = if viewport.is_null() {
-            std::ptr::null_mut()
-        } else {
-            unsafe { &*viewport }.GetLayoutObject()
-        };
+        let viewport_object = self.ViewportDefiningElementForLayout().map_or(
+            std::ptr::null_mut(),
+            crate::internal::layout_object::LayoutObjectForNode,
+        );
         let style = if viewport_object.is_null() {
             self.StyleRef()
         } else {
@@ -239,8 +237,8 @@ impl LayoutView {
 
     pub fn SmallViewportSizeForViewportUnits(&self) -> gfx::SizeF {
         let viewport = self
-            .InputOwnerForLayout()
-            .InputViewport()
+            .DocumentLayoutFacts()
+            .viewport
             .as_ref()
             .expect("layout viewport required");
         self.SubtractUnconditionalScrollbarsFromViewportUnits(&gfx::SizeF::new(

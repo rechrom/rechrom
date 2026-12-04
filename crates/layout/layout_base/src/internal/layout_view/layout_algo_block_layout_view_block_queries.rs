@@ -21,13 +21,13 @@ impl LayoutView {
     // cpp: layoutng/internal/layout_view_layout.cc:223-226
     pub fn IsFragmentationContextRoot(&self) -> bool {
         self.CheckIsNotDestroyed();
-        self.InputOwnerForLayout().InputPaginated()
+        self.DocumentLayoutFacts().paginated
     }
 
     // cpp: layoutng/internal/layout_view_layout.cc:228-231
     pub fn ShouldUsePaginatedLayout(&self) -> bool {
         self.CheckIsNotDestroyed();
-        self.InputOwnerForLayout().InputPaginated()
+        self.DocumentLayoutFacts().paginated
     }
 
     // cpp: layoutng/internal/layout_view.h:77-88

@@ -12,13 +12,26 @@ impl LayoutObject {
     pub fn FirstLineStyleRef(&self) -> &ComputedStyle {
         self.CheckIsNotDestroyed();
         if self.HasFirstLineStylesForLayout() {
-            let owner = self.InputOwnerForLayout();
-            let style = owner.InputFirstLineStyle();
+            let style = self.AttachedFirstLineStyle();
             if !style.is_null() {
                 return unsafe { &*style };
             }
             let parent = self.Parent();
-            if owner.IsTextNode() && !parent.is_null() {
+            if self.IsAnonymous() {
+                // An anonymous wrapper reads the first-line style of the
+                // element it was created for.
+                let mut owner = parent;
+                while let Some(current) = unsafe { owner.as_ref() } {
+                    if !current.IsAnonymous() {
+                        let style = current.AttachedFirstLineStyle();
+                        if !style.is_null() {
+                            return unsafe { &*style };
+                        }
+                        break;
+                    }
+                    owner = current.Parent();
+                }
+            } else if self.IsText() && !parent.is_null() {
                 return unsafe { &*parent }.FirstLineStyleRef();
             }
         }

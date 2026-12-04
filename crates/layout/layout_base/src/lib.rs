@@ -31,7 +31,6 @@ pub mod internal {
         pub mod font_from_selector;
         pub mod input;
         pub mod layout_boundary;
-        pub mod node_metadata_input;
     }
     pub mod background_bleed_avoidance;
     pub mod baseline_utils;

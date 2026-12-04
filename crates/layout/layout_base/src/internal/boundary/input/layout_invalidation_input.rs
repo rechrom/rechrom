@@ -94,7 +94,7 @@ use crate::internal::layout_input::{
     GridLineKind, GridRepeatKind, GridTemplateAreasInput, GridTrack, GridTrackBreadth,
     GridTrackBreadthKind, GridTrackListInput, Hyphens, InitialLetterSink, IntrinsicSizing,
     JustifyContent, LineBreak, ListStylePosition, ListStyleType, MarginTrim, MathShift, MathStyle,
-    NodeConstructionData, NodeKind, ObjectFit, Overflow, OverflowAlignment,
+    NodeKind, ObjectFit, Overflow, OverflowAlignment,
     OverflowClipReferenceBox, OverflowWrap, Position, RubyAlign, RubyOverhang, RubyPosition,
     ScrollbarGutter, ScrollbarWidth, SelfAlignment, ShapeCoordinate, ShapeOutsideKind, ShapePoint,
     ShapeRadiusKind, ShapeReferenceBox, TextAlign, TextAlignLast, TextCombine, TextDecorationStyle,
@@ -1723,26 +1723,16 @@ fn ApplyStyleContainmentAndAspect(builder: &mut ComputedStyleBuilder, extra: &Ex
 // cpp: layoutng/internal/boundary/input.cc:1535-1589
 fn FinishStyle(
     builder: &mut ComputedStyleBuilder,
-    node: &NodeConstructionData,
+    kind: NodeKind,
     extra: &ExtendedStyle,
     fonts: &mut dyn FontResolver,
     layout_parent_style: *const StyleComputedStyle,
     layout_parent_kind: NodeKind,
 ) -> *const StyleComputedStyle {
-    if let Some(element) = &node.element {
-        if !element.custom_layout_name.is_empty() {
-            builder.SetDisplayLayoutCustomNameOwned(AtomicString::from_utf16(
-                &element
-                    .custom_layout_name
-                    .encode_utf16()
-                    .collect::<Vec<_>>(),
-            ));
-        }
-    }
     let mut display_context = DisplayAdjustmentContext::default();
     display_context.is_root = layout_parent_style.is_null();
     display_context.should_be_inlinified = layout_parent_kind != NodeKind::kFieldset;
-    if node.kind != NodeKind::kText {
+    if kind != NodeKind::kText {
         let parent = if layout_parent_style.is_null() {
             unsafe { &*StyleComputedStyle::GetInitialStyleSingleton() }
         } else {
@@ -1772,21 +1762,6 @@ fn FinishStyle(
         AutoMargin(builder, effective_direction.InlineEnd());
     }
     ResolveStyleFont(builder, extra, fonts);
-    if let Some(element) = &node.element {
-        if element.first_letter_pseudo {
-            if node.kind != NodeKind::kBox || layout_parent_style.is_null() {
-                Invalid("first_letter_pseudo requires a box with a parent");
-            }
-            builder.SetStyleType(PseudoId::kPseudoIdFirstLetter);
-            let floating = builder.IsFloating();
-            builder.SetDisplay(if floating {
-                EDisplay::kBlock
-            } else {
-                EDisplay::kInline
-            });
-            builder.SetContainerFont(Member::from_ptr(unsafe { &*layout_parent_style }.GetFont()));
-        }
-    }
     builder.TakeStyle()
 }
 
@@ -1814,10 +1789,13 @@ mod style_engine_style_reuse_tests {
     fn prepare_style_reuses_style_engine_object_identity() {
         let _heap = foundation::LayoutHeapScope::new();
         let source = StyleComputedStyle::GetInitialStyleSingleton();
-        let mut input = NodeConstructionData::default();
-        input.computed_style = source;
+        let input = ComputedStyle {
+            style: source,
+            ..Default::default()
+        };
         let actual = PrepareStyle(
             &input,
+            NodeKind::kBox,
             &mut UnusedFontResolver,
             FragmentationType::kFragmentPage,
             std::ptr::null(),

@@ -6,7 +6,6 @@ use std::sync::Arc;
 use foundation::{TrustedIdentityHashMap, TrustedIdentityHashSet};
 pub use crate::layout_commit::LayoutUpdateKind;
 
-use crate::internal::layout_node_metadata::Node;
 use crate::internal::layout_object::LayoutObject;
 
 pub(crate) type LayoutBoundaryHashMap<K, V> = TrustedIdentityHashMap<K, V>;
@@ -17,7 +16,6 @@ pub(crate) type LayoutBoundaryHashSet<K> = TrustedIdentityHashSet<K>;
 /// viewport constraint, but their source/source ComputedStyle pair is not.
 #[derive(Clone, Copy)]
 pub(crate) struct LayoutBoundarySourceEntry {
-    pub(crate) node: *const Node,
     pub(crate) logical_tree_order: u64,
 }
 

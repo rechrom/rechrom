@@ -4,8 +4,7 @@ use layout_style::style::style_difference::StyleDifference;
 use super::layout_block::LayoutBlock;
 use super::layout_block_flow::LayoutBlockFlow;
 use super::layout_box::LayoutBox;
-use super::layout_input::{LiveNode, NodeConstructionData, NodeKind};
-use super::layout_node_metadata::Element;
+use super::layout_input::{LiveNode, NodeKind};
 use super::layout_object::LayoutObject;
 use super::layout_replaced::LayoutReplaced;
 
@@ -58,7 +57,6 @@ pub fn ConstructionLiveNode<'a>(node: Option<DOMNode>) -> Option<LiveNode<'a>> {
 // cpp: layoutng/internal/layout_object_factory_set.h:19-43
 pub type LayoutObjectFactory =
     fn(&LayoutObjectCreation<'_>, &ComputedStyle) -> *mut LayoutObject;
-pub type ElementMetadataFactory = fn(&NodeConstructionData, *const ComputedStyle) -> *mut Element;
 pub type AnonymousLayoutBlockFactory = fn() -> *mut LayoutBlock;
 pub type TableChildInserter = fn(&mut LayoutObject, &mut LayoutObject, *mut LayoutObject);
 pub type InlineTextChildInserter =
@@ -324,9 +322,6 @@ pub struct LayoutObjectFactorySet {
     pub svg_root_children: Option<SvgRootChildren>,
     pub invalidate_column_spanners: Option<ColumnSpannerInvalidator>,
 
-    pub forms_metadata: Option<ElementMetadataFactory>,
-    pub frameset_metadata: Option<ElementMetadataFactory>,
-    pub mathml_metadata: Option<ElementMetadataFactory>,
 }
 
 impl LayoutObjectFactorySet {

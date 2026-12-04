@@ -21,13 +21,11 @@ use layout_base::engine::scroll::autoscroll_source::NativeLogicalScrollArea;
 use layout_base::engine::scroll::page_scale_geometry::NativePageScaleGeometry;
 use layout_base::engine::scroll::scroll_source::NativeCompositorScrollArea;
 use layout_base::engine::scroll::wheel_scrollable_traversal::NativeWheelScrollableAreaTraversal;
-use layout_base::internal::layout_input::{ConstraintSpace, ElementData};
+use layout_base::internal::layout_input::ConstraintSpace;
 use layout_base::layout_engine::{
     ContainerQuerySizeSnapshot, LayoutEngine as CoreLayoutEngine, LayoutNode, LayoutOutput,
     NativeIntersectionRoot,
 };
-use layout_base::style_projection::StyleResourceBindings;
-use layout_style::style::computed_style::ComputedStyle;
 
 use crate::LayoutEngine;
 
@@ -176,20 +174,5 @@ impl<'a> LayoutQuery<'a> {
     #[inline]
     pub fn CompositorScrollbarOwner(self, expected: CompositorElementId) -> Option<u64> {
         self.engine.CompositorScrollbarOwner(expected)
-    }
-
-    /// Whether a `LayoutMutation::NodeInput` for this node would leave its
-    /// geometry input unchanged: LayoutObject::SetStyle's StyleDifference
-    /// read on the live object (layout_object.cc) without applying it.
-    #[inline]
-    pub fn GeometryInputMatches(
-        self,
-        id: u64,
-        style: &ComputedStyle,
-        resources: &StyleResourceBindings<'_>,
-        element: &Option<ElementData>,
-    ) -> bool {
-        self.engine
-            .GeometryInputMatches(id, style, resources, element)
     }
 }

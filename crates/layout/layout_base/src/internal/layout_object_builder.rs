@@ -4,15 +4,12 @@ use super::boundary::input::{FontResolverScope, InvalidLayoutInput, PrepareStyle
 use super::boundary::layout_boundary::{
     ConstructionFontResolver, CreateLayoutObject, RequiresPaintBackedInlineFragment,
 };
-use super::boundary::node_metadata_input::CreateElementMetadata;
 use super::constraint_space::FragmentationType;
 use super::layout_font_resolver::FontResolver;
 use super::layout_inline::LayoutInline;
 use super::layout_input::{
-    ComputedStyle, ConstraintSpace, DocumentRole, ElementData, NodeConstructionData, NodeKind,
-    StyleReferencesSvgResource,
+    ComputedStyle, ConstraintSpace, NodeKind, StyleReferencesSvgResource, StyleResourceData,
 };
-use super::layout_node_metadata::{ContainerNode, Node, NodeMetadataRelations, Text as TextNode};
 use super::layout_object::{AllowDestroyingLayoutObjectInFinalizerScope, LayoutObject};
 use super::layout_object_factory_set::LayoutObjectFactorySet;
 use super::layout_pass_scope::LayoutObjectFactoryScope;
@@ -39,8 +36,6 @@ mod layout_reuse_managed_input_index;
 mod layout_reuse_managed_object_compatibility;
 mod layout_reuse_paint_only_font_binding;
 use layout_invalidation_managed_input_admission::{
-    ControlPaintStateChanged, ElementCaptureStateChanged, GeometryMetadataEqual,
-    ImagePaintStateChanged, LayoutImageNaturalSizeChangeIsPaintOnly, LayoutImageNaturalSizeChanged,
     NonStyleInputsEqual, RefreshInputStyleRoots, RetainInputStyles,
 };
 use layout_reuse_managed_input_index::BuildManagedInputIndex;
@@ -62,11 +57,78 @@ pub use crate::layout_reuse::LayoutTreeUpdateStats;
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct InputKey(u64, i32, bool, Arc<str>, usize);
 
+/// What LayoutTreeBuilderForElement / LayoutTreeBuilderForText handed one
+/// LayoutObject at its last attachment (core/dom/layout_tree_builder.cc): the
+/// node's identity and classification, the text, and the ComputedStyle with
+/// its document resource bindings. The builder retains it only to recognise
+/// an unchanged reattachment (Blink's DOM skips those through its own dirty
+/// bits); layout itself reads the LayoutObject and its real node.
+#[derive(Clone)]
+struct AttachmentInput {
+    id: u64,
+    kind: NodeKind,
+    style_generated: bool,
+    /// The canonical Chromium style shared by Element and LayoutObject.
+    computed_style: *const StyleComputedStyle,
+    /// The style envelope: the canonical pointer plus its resource bindings.
+    style: Arc<ComputedStyle>,
+    resources: Arc<StyleResourceData>,
+    text: String,
+    first_line_computed_style: *const StyleComputedStyle,
+    first_line_style: Option<Arc<ComputedStyle>>,
+    first_line_resources: Option<Arc<StyleResourceData>>,
+    /// The element facts that select its LayoutObject class beyond `kind`
+    /// (see [`ElementLayoutIdentity`]).
+    identity: ElementLayoutIdentity,
+}
+
+/// The element state whose change makes Blink reattach the element so
+/// Element::CreateLayoutObject picks a new class: the input type
+/// (HTMLInputElement::UpdateType -> LazyReattachIfAttached,
+/// core/html/forms/html_input_element.cc) and a select's menu-list/list-box
+/// rendering (HTMLSelectElement::ChangeRendering,
+/// core/html/forms/html_select_element.cc). Read from the live node.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+struct ElementLayoutIdentity {
+    input_type: Option<dom_node::DOMInputType>,
+    select_multiple: bool,
+    select_size: Option<u32>,
+}
+
+impl ElementLayoutIdentity {
+    fn Of(node: Option<dom_node::LiveNode<'_>>) -> Self {
+        let Some(node) = node.filter(|node| node.IsElementNode()) else {
+            return Self::default();
+        };
+        if !node.IsHTMLElement("select") {
+            return Self {
+                input_type: node.InputType(),
+                ..Self::default()
+            };
+        }
+        Self {
+            input_type: None,
+            select_multiple: node.FastHasAttribute("multiple"),
+            select_size: node
+                .FastGetAttribute("size")
+                .and_then(|size| size.trim().parse::<u32>().ok()),
+        }
+    }
+
+    /// The identity of node `id` under the current Document lease.
+    fn OfId(id: u64) -> Self {
+        Self::Of(crate::layout_engine::document_lease::LeasedDocument().and_then(|document| {
+            document
+                .FindNodeById(id)
+                .map(|index| document.LiveNodeAt(index))
+        }))
+    }
+}
+
 struct ManagedObject {
     object: *mut LayoutObject,
-    node: *mut Node,
     parent: *mut LayoutObject,
-    input: NodeConstructionData,
+    input: AttachmentInput,
     effective_style: Arc<ComputedStyle>,
     // Canonical Blink style installed on Node/LayoutObject. Keep its identity
     // independent from the small resource envelope assembled at the boundary.
@@ -112,6 +174,23 @@ struct ManagedInputIndex {
     children: HashMap<*mut LayoutObject, Vec<InputKey>>,
 }
 
+/// One attached object's position among the objects attached under the same
+/// LayoutTreeBuilder parent, in DOM attachment order (Blink derives it from
+/// the flat tree, LayoutTreeBuilderTraversal). Anonymous wrappers the
+/// LayoutObject tree inserts between them do not appear here.
+#[derive(Clone, Copy)]
+struct AttachmentLinks {
+    parent: *mut LayoutObject,
+    previous: *mut LayoutObject,
+    next: *mut LayoutObject,
+}
+
+#[derive(Clone, Copy)]
+struct AttachmentChildren {
+    first: *mut LayoutObject,
+    last: *mut LayoutObject,
+}
+
 pub struct LayoutObjectTreeStorage {
     detached_elements: std::rc::Rc<std::cell::RefCell<Vec<u64>>>,
     detached_parent: Option<foundation::layout_detach::LayoutDetachedParent>,
@@ -119,9 +198,8 @@ pub struct LayoutObjectTreeStorage {
     factories: LayoutObjectFactorySet,
     // Canonical allocation roots, indexed for removal by the exact retired
     // object. Subtree updates must not census every live allocation to unpin one.
-    metadata: HashMap<*mut Node, Persistent<Node>>,
     objects: HashMap<*mut LayoutObject, Persistent<LayoutObject>>,
-    retired: Vec<(*mut LayoutObject, *mut Node)>,
+    retired: Vec<*mut LayoutObject>,
     root: Persistent<LayoutObject>,
     // The source objects and their input owners have stable storage. Hash
     // bucket updates move handles, never the large style/metadata descriptors.
@@ -131,7 +209,10 @@ pub struct LayoutObjectTreeStorage {
     attached_keys: Vec<InputKey>,
     pending: HashMap<InputKey, Box<ManagedObject>>,
     occurrences: HashMap<(u64, i32, bool, Arc<str>), usize>,
-    last_child: HashMap<*mut LayoutObject, *mut Node>,
+    // The object placed last under each parent in this transaction.
+    last_child: HashMap<*mut LayoutObject, *mut LayoutObject>,
+    attachment_links: HashMap<*mut LayoutObject, AttachmentLinks>,
+    attachment_children: HashMap<*mut LayoutObject, AttachmentChildren>,
     updating: bool,
     reattach: std::collections::HashSet<u64>,
     stats: LayoutTreeUpdateStats,
@@ -152,7 +233,6 @@ impl LayoutObjectTreeStorage {
             detached_parent: None,
             fonts,
             factories: *factories,
-            metadata: HashMap::new(),
             objects: HashMap::new(),
             retired: Vec::new(),
             root: Persistent::from_ptr(std::ptr::null_mut()),
@@ -163,6 +243,8 @@ impl LayoutObjectTreeStorage {
             pending: HashMap::new(),
             occurrences: HashMap::new(),
             last_child: HashMap::new(),
+            attachment_links: HashMap::new(),
+            attachment_children: HashMap::new(),
             updating: false,
             reattach: Default::default(),
             stats: LayoutTreeUpdateStats::default(),
@@ -193,8 +275,8 @@ impl LayoutObjectTreeStorage {
             .unwrap_or(&[])
     }
 
-    fn Place(&mut self, parent: *mut LayoutObject, object: *mut LayoutObject, node: *mut Node) {
-        layout_invalidation_package::place(self, parent, object, node)
+    fn Place(&mut self, parent: *mut LayoutObject, object: *mut LayoutObject) {
+        layout_invalidation_package::place(self, parent, object)
     }
 }
 
@@ -340,7 +422,6 @@ impl LayoutObjectTree {
         id: u64,
         style: &ComputedStyle,
         debug_name: String,
-        element: Option<ElementData>,
         first_line_style: *const ComputedStyle,
     ) -> &mut LayoutObject {
         let object = unsafe { &mut *self.storage_ }.Create(
@@ -348,7 +429,6 @@ impl LayoutObjectTree {
             id,
             NodeKind::kBox,
             style,
-            element,
             debug_name,
             String::new(),
             std::ptr::null(),
@@ -361,7 +441,7 @@ impl LayoutObjectTree {
     }
 
     pub fn CreateRootDefault(&mut self, id: u64, style: &ComputedStyle) -> &mut LayoutObject {
-        self.CreateRoot(id, style, String::new(), None, std::ptr::null())
+        self.CreateRoot(id, style, String::new(), std::ptr::null())
     }
 
     // cpp: layoutng/internal/layout_object_builder.h:39-47
@@ -372,7 +452,6 @@ impl LayoutObjectTree {
         id: u64,
         style: &ComputedStyle,
         debug_name: String,
-        element: Option<ElementData>,
         kind: NodeKind,
         style_generated: bool,
         first_line_style: *const ComputedStyle,
@@ -385,7 +464,6 @@ impl LayoutObjectTree {
             id,
             kind,
             style,
-            element,
             debug_name,
             String::new(),
             std::ptr::null(),
@@ -408,7 +486,6 @@ impl LayoutObjectTree {
             id,
             style,
             String::new(),
-            None,
             NodeKind::kBox,
             false,
             std::ptr::null(),
@@ -422,7 +499,6 @@ impl LayoutObjectTree {
         parent: &mut LayoutObject,
         id: u64,
         style: &ComputedStyle,
-        element: Option<ElementData>,
         debug_name: String,
         kind: NodeKind,
     ) -> &mut LayoutObject {
@@ -434,7 +510,6 @@ impl LayoutObjectTree {
             id,
             kind,
             style,
-            element,
             debug_name,
             String::new(),
             std::ptr::null(),
@@ -457,7 +532,6 @@ impl LayoutObjectTree {
         parent: &mut LayoutObject,
         id: u64,
         style: &ComputedStyle,
-        element: ElementData,
         debug_name: String,
     ) -> &mut LayoutObject {
         let object = unsafe { &mut *self.storage_ }.Create(
@@ -465,7 +539,6 @@ impl LayoutObjectTree {
             id,
             NodeKind::kReplaced,
             style,
-            Some(element),
             debug_name,
             String::new(),
             std::ptr::null(),
@@ -483,7 +556,7 @@ impl LayoutObjectTree {
         id: u64,
         style: &ComputedStyle,
     ) -> &mut LayoutObject {
-        self.AddReplaced(parent, id, style, None, String::new(), NodeKind::kReplaced)
+        self.AddReplaced(parent, id, style, String::new(), NodeKind::kReplaced)
     }
 
     // cpp: layoutng/internal/layout_object_builder.h:61-67
@@ -503,7 +576,6 @@ impl LayoutObjectTree {
             id,
             NodeKind::kText,
             &ComputedStyle::default(),
-            None,
             debug_name,
             text,
             style,
@@ -655,63 +727,47 @@ impl LayoutObjectTree {
         layout_fragment_paint_input::update_paint_style(self, id, style, clip_resource_version)
     }
 
-    /// Element::RecalcOwnStyle updates an attached LayoutObject through
-    /// SetStyle; ordinary geometry changes do not reattach every sibling.
-    /// A retained object with unchanged element metadata is restyled in place
-    /// (one style diff, dirty bits from it); changed metadata reuses Create's
-    /// style/metadata implementation after proving the source object kind and
-    /// attachment are unchanged. Complex generated sources retain the
-    /// ordinary attachment transaction. `style` becomes the restyle's shared
-    /// envelope owner.
-    pub fn UpdateNodeInput(
-        &mut self,
-        id: u64,
-        style: ComputedStyle,
-        element: Option<ElementData>,
-    ) -> Option<NodeInputUpdate> {
-        layout_invalidation_node_input::update_node_input(self, id, style, element)
+    /// Element::RecalcOwnStyle / Text::RecalcTextStyle -> LayoutObject::SetStyle
+    /// (core/dom/element.cc, core/dom/text.cc, core/layout/layout_object.cc:
+    /// 2991-3030) on every resident LayoutObject of node `id` and the
+    /// LayoutTexts that take its style; ordinary style changes do not
+    /// reattach siblings. A retained object is restyled in place (one style
+    /// diff, dirty bits from it); a change of attachment inputs reuses
+    /// Create's implementation after proving the object class and attachment
+    /// are unchanged. Complex generated sources keep the ordinary attachment
+    /// transaction (None). `style` becomes the restyle's shared envelope owner.
+    pub fn SetStyleForNode(&mut self, id: u64, style: ComputedStyle) -> Option<NodeInputUpdate> {
+        layout_invalidation_node_input::update_node_input(self, id, style)
     }
 
     pub(crate) fn UpdateVideoLayoutState(
         &mut self,
         id: u64,
-        state: super::layout_input::VideoLayoutState,
     ) -> Option<*mut LayoutObject> {
-        layout_invalidation_node_input::update_video_layout_state(self, id, state)
+        layout_invalidation_node_input::update_video_layout_state(self, id)
     }
 
-    /// Element::RecalcOwnStyle installs local style/theme inputs on existing
-    /// LayoutObjects. Admission retains source geometry and rejects changes
-    /// requiring the fragment/overflow lifecycle (ComputedStyle::VisualInvalidationDiff).
-    fn PaintInputPlan(
-        &self,
-        id: u64,
-        style: &StyleComputedStyle,
-        resources: &crate::style_projection::StyleResourceBindings<'_>,
-        element: &Option<ElementData>,
-    ) -> Option<layout_fragment_paint_input::PaintInputAdmission> {
-        layout_fragment_paint_input::paint_input_plan(self, id, style, resources, element)
+    /// LayoutObject::UpdateFromElement (core/layout/layout_object.h, the
+    /// virtual LayoutImage / LayoutVideo / form-control objects override)
+    /// together with the SetNeedsLayoutAndIntrinsicWidthsRecalcAndFullPaint-
+    /// Invalidation(kAttributeChanged) Element::AttributeChanged and the
+    /// resource observers issue when element state the LayoutObject reads
+    /// changed without a style change. Returns the updated objects.
+    pub fn UpdateFromElement(&mut self, id: u64) -> Vec<*mut LayoutObject> {
+        layout_invalidation_node_input::update_from_element(self, id)
     }
 
-    /// Query geometry validation must not install paint/resource bindings.
-    pub(crate) fn GeometryInputMatches(
-        &self,
-        id: u64,
-        style: &StyleComputedStyle,
-        resources: &crate::style_projection::StyleResourceBindings<'_>,
-        element: &Option<ElementData>,
-    ) -> bool {
-        self.PaintInputPlan(id, style, resources, element).is_some()
-    }
-
-    pub fn UpdatePaintInput(
+    /// The SetStyle of a paint-only lifecycle: Element::RecalcOwnStyle whose
+    /// StyleDifference keeps geometry (ComputedStyle::VisualInvalidationDiff),
+    /// applied on the resident objects without invalidating the layout
+    /// result. None when the change needs layout.
+    pub fn SetPaintOnlyStyleForNode(
         &mut self,
         id: u64,
         style: &StyleComputedStyle,
         resources: &crate::style_projection::StyleResourceBindings<'_>,
-        element: Option<ElementData>,
     ) -> Option<PaintInputUpdate> {
-        layout_fragment_paint_input::update_paint_input(self, id, style, resources, element)
+        layout_fragment_paint_input::update_paint_input(self, id, style, resources)
     }
 
     /// The resident LayoutObjects attached for input node `id`.

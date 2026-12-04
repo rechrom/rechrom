@@ -15,12 +15,130 @@ pub(super) fn reattach(tree: &mut LayoutObjectTree, node_ids: &[u64]) {
     storage.reattach.extend(node_ids.iter().copied());
 }
 
+/// An attachment transaction leaves the tree's layout input unprepared until
+/// the next PrepareTree installs the frame facts again
+/// (LayoutObject::HasPreparedLayoutInput).
+fn invalidate_prepared_input(storage: &mut LayoutObjectTreeStorage) {
+    let root = storage.root.Get();
+    if let Some(facts) = unsafe { root.as_mut() }
+        .and_then(|root| root.AttachmentMut().document_facts.as_deref_mut())
+    {
+        facts.prepared = false;
+    }
+}
+
+/// Remove `object` from its LayoutTreeBuilder parent's attachment order
+/// (Node::DetachLayoutTree leaves the flat-tree position to the next
+/// attachment). Its own attached children keep their order.
+pub(super) fn unlink_attachment(storage: &mut LayoutObjectTreeStorage, object: *mut LayoutObject) {
+    let Some(links) = storage.attachment_links.remove(&object) else {
+        return;
+    };
+    if links.previous.is_null() {
+        if let Some(children) = storage.attachment_children.get_mut(&links.parent) {
+            children.first = links.next;
+        }
+    } else if let Some(previous) = storage.attachment_links.get_mut(&links.previous) {
+        previous.next = links.next;
+    }
+    if links.next.is_null() {
+        if let Some(children) = storage.attachment_children.get_mut(&links.parent) {
+            children.last = links.previous;
+        }
+    } else if let Some(next) = storage.attachment_links.get_mut(&links.next) {
+        next.previous = links.previous;
+    }
+    if storage
+        .attachment_children
+        .get(&links.parent)
+        .is_some_and(|children| children.first.is_null())
+    {
+        storage.attachment_children.remove(&links.parent);
+    }
+}
+
+/// Insert `object` before `before` (or last) in `parent`'s attachment order.
+fn insert_attachment(
+    storage: &mut LayoutObjectTreeStorage,
+    parent: *mut LayoutObject,
+    object: *mut LayoutObject,
+    before: *mut LayoutObject,
+) {
+    unlink_attachment(storage, object);
+    let children = storage
+        .attachment_children
+        .get(&parent)
+        .copied()
+        .unwrap_or(AttachmentChildren {
+            first: std::ptr::null_mut(),
+            last: std::ptr::null_mut(),
+        });
+    let previous = if before.is_null() {
+        children.last
+    } else {
+        storage.attachment_links[&before].previous
+    };
+    storage.attachment_links.insert(
+        object,
+        AttachmentLinks {
+            parent,
+            previous,
+            next: before,
+        },
+    );
+    let mut children = children;
+    if previous.is_null() {
+        children.first = object;
+    } else {
+        storage.attachment_links.get_mut(&previous).unwrap().next = object;
+    }
+    if before.is_null() {
+        children.last = object;
+    } else {
+        storage.attachment_links.get_mut(&before).unwrap().previous = object;
+    }
+    storage.attachment_children.insert(parent, children);
+}
+
+fn first_attached_child(
+    storage: &LayoutObjectTreeStorage,
+    parent: *mut LayoutObject,
+) -> *mut LayoutObject {
+    storage
+        .attachment_children
+        .get(&parent)
+        .map_or(std::ptr::null_mut(), |children| children.first)
+}
+
+fn next_attached_sibling(
+    storage: &LayoutObjectTreeStorage,
+    object: *mut LayoutObject,
+) -> *mut LayoutObject {
+    storage
+        .attachment_links
+        .get(&object)
+        .map_or(std::ptr::null_mut(), |links| links.next)
+}
+
+fn previous_attached_sibling(
+    storage: &LayoutObjectTreeStorage,
+    object: *mut LayoutObject,
+) -> *mut LayoutObject {
+    storage
+        .attachment_links
+        .get(&object)
+        .map_or(std::ptr::null_mut(), |links| links.previous)
+}
+
+// LayoutTreeBuilder::CreateLayoutObject's
+// `parent_layout_object->AddChild(new_layout_object, next_layout_object)`
+// (core/dom/layout_tree_builder.cc): the next LayoutObject in attachment
+// order is the insertion point.
 #[inline(never)]
 pub(super) fn place(
     storage: &mut LayoutObjectTreeStorage,
     parent: *mut LayoutObject,
     object: *mut LayoutObject,
-    node: *mut Node,
 ) {
     if parent.is_null() {
         assert!(
@@ -36,46 +154,41 @@ pub(super) fn place(
         }
         return;
     }
-    let parent_node = unsafe { &*parent }.GetNodeMetadata().cast::<ContainerNode>();
     let previous = storage
         .last_child
         .get(&parent)
         .copied()
         .unwrap_or(std::ptr::null_mut());
-    let linked = unsafe { &*node };
-    if linked.parentNode() != parent_node
-        || linked.previousSibling() != previous
+    let linked = storage.attachment_links.get(&object).copied();
+    if linked.is_none_or(|links| links.parent != parent || links.previous != previous)
         || unsafe { &*object }.Parent().is_null()
     {
         storage.stats.moved += 1;
         let _factory_scope = LayoutObjectFactoryScope::new(&storage.factories);
         let mut before = if previous.is_null() {
-            unsafe { &*parent_node }.firstChild()
+            first_attached_child(storage, parent)
         } else {
-            unsafe { &*previous }.nextSibling()
+            next_attached_sibling(storage, previous)
         };
-        if before == node {
-            before = unsafe { &*node }.nextSibling();
+        if before == object {
+            before = next_attached_sibling(storage, object);
         }
         let mut before_object = std::ptr::null_mut();
         let mut candidate = before;
         while !candidate.is_null() {
-            let next = unsafe { &*candidate }.GetLayoutObject();
-            if !next.is_null() && !unsafe { &*next }.WasDestroyedForTreeUpdate() {
-                before_object = next;
+            if !unsafe { &*candidate }.WasDestroyedForTreeUpdate() {
+                before_object = candidate;
                 break;
             }
-            candidate = unsafe { &*candidate }.nextSibling();
+            candidate = next_attached_sibling(storage, candidate);
         }
         if !unsafe { &*object }.Parent().is_null() {
             unsafe { &mut *object }.Remove();
         }
-        unsafe { &mut *parent_node }.InsertForTreeUpdate(unsafe { &mut *node }, before);
+        insert_attachment(storage, parent, object, before);
         unsafe { &mut *parent }.AddChild(object, before_object);
     }
-    NodeMetadataRelations::AttachIncrementalRelations(unsafe { &mut *node })
-        .unwrap_or_else(|error| panic!("{error:?}"));
-    storage.last_child.insert(parent, node);
+    storage.last_child.insert(parent, object);
 }
 
 #[inline(never)]
@@ -101,16 +214,24 @@ pub(super) fn update_subtree(
         return false;
     };
     let parent = record.parent;
+    let object = record.object;
     if parent.is_null()
         || record.input.style_generated
-        || unsafe { &*record.object }.WasDestroyedForTreeUpdate()
-        || unsafe { &*record.object }.Parent() != parent
+        || unsafe { &*object }.WasDestroyedForTreeUpdate()
+        || unsafe { &*object }.Parent() != parent
         || unsafe { &*parent }.IsAnonymous()
-        || unsafe { &*(*parent).GetNodeMetadata() }.InputId() != parent_id
     {
         return false;
     }
-    let previous = unsafe { &*record.node }.previousSibling();
+    // The LayoutTreeBuilder parent must be the parent node's own object.
+    let parent_is_parent_node = storage
+        .InputKeys(parent_id)
+        .iter()
+        .any(|key| storage.managed.get(key).is_some_and(|record| record.object == parent));
+    if !parent_is_parent_node {
+        return false;
+    }
+    let previous = previous_attached_sibling(storage, object);
     let mut collect_trace =
         crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::CollectSubtree);
     let mut affected = keys;
@@ -132,18 +253,13 @@ pub(super) fn update_subtree(
     }
     collect_trace.set("objects", affected.len() as f64);
     drop(collect_trace);
-    let stable_nodes = affected
-        .iter()
-        .map(|key| storage.managed[key].node)
-        .collect::<Vec<_>>();
-    let parent_node = unsafe { &*parent }.GetNodeMetadata();
     let mut index = storage.input_index.take().unwrap();
     assert!(storage.pending.is_empty());
+    invalidate_prepared_input(storage);
     storage.updating = true;
     storage.occurrences.clear();
     storage.last_child.clear();
     storage.last_child.insert(parent, previous);
-    unsafe { &mut *(*parent).GetNodeMetadata() }.UnsealForTreeUpdate();
     storage.attached_keys.clear();
     storage.stats = LayoutTreeUpdateStats::default();
     let prepare_trace =
@@ -151,26 +267,11 @@ pub(super) fn update_subtree(
     for key in affected {
         let record = storage.managed.remove(&key).unwrap();
         index.Remove(&key, &record);
-        let node = unsafe { &mut *record.node };
-        node.UnsealForTreeUpdate();
-        NodeMetadataRelations::ResetForTreeUpdate(node);
         storage.pending.insert(key, record);
     }
     drop(prepare_trace);
     storage.partial_index = Some(index);
     complete_update(tree, |tree| build(tree, unsafe { &mut *parent }));
-    let stats = tree.UpdateStats();
-    if stats.created == 0 && stats.updated == 0 && stats.removed == 0 && stats.moved == 0 {
-        // Reused descendants reattach their local control relations during the
-        // partial transaction. When every input is unchanged, those relations
-        // are complete and the document relations can be resealed locally.
-        if !parent_node.is_null() {
-            unsafe { &mut *parent_node }.seal_input_tree();
-        }
-        for node in stable_nodes {
-            unsafe { &mut *node }.seal_input_tree();
-        }
-    }
     true
 }
 
@@ -216,7 +317,6 @@ pub(super) fn detach_element_layout_tree(
         };
         let object = unsafe { &mut *record.object };
         if !object.WasDestroyedForTreeUpdate() {
-            unsafe { &mut *record.node }.SetLayoutObject(std::ptr::null_mut());
             if let Some(parent) = object.DestroyAndCleanupAnonymousWrappers(performing_reattach) {
                 storage.detached_parent = Some(parent);
             }
@@ -232,9 +332,8 @@ pub(super) fn detach_element_layout_tree(
             continue;
         };
         index.Remove(&key, &record);
-        let node = unsafe { &mut *record.node };
-        if storage.last_child.get(&record.parent) == Some(&record.node) {
-            let previous = node.previousSibling();
+        if storage.last_child.get(&record.parent) == Some(&record.object) {
+            let previous = previous_attached_sibling(storage, record.object);
             if previous.is_null() {
                 storage.last_child.remove(&record.parent);
             } else {
@@ -242,16 +341,16 @@ pub(super) fn detach_element_layout_tree(
             }
         }
         storage.last_child.remove(&record.object);
-        node.DetachForTreeUpdate();
+        unlink_attachment(storage, record.object);
+        storage.attachment_children.remove(&record.object);
         if storage.root.Get() == record.object {
             storage.root.Assign(std::ptr::null_mut());
         }
-        retired.push((record.object, record.node));
+        retired.push(record.object);
         storage.stats.removed += 1;
     }
-    for (object, node) in retired {
+    for object in retired {
         storage.objects.remove(&object);
-        storage.metadata.remove(&node);
     }
     assert!(storage.input_index.set(index).is_ok());
     true
@@ -287,14 +386,8 @@ pub(super) fn complete_update<T>(
                     object.Destroy();
                 }
             }
-            for node in storage.metadata.values() {
-                let node = unsafe { &mut *node.Get() };
-                node.SetLayoutObject(std::ptr::null_mut());
-                node.DetachForTreeUpdate();
-            }
             storage.root = Persistent::from_ptr(std::ptr::null_mut());
             storage.objects.clear();
-            storage.metadata.clear();
             storage.retired.clear();
             storage.managed.clear();
             storage.pending.clear();
@@ -303,6 +396,8 @@ pub(super) fn complete_update<T>(
             storage.input_index.take();
             storage.reattach.clear();
             storage.last_child.clear();
+            storage.attachment_links.clear();
+            storage.attachment_children.clear();
             storage.updating = false;
             std::panic::resume_unwind(error);
         }
@@ -321,15 +416,11 @@ pub(super) fn begin_update(tree: &mut LayoutObjectTree) {
     // Reuse both maps' buckets across complete projections.
     debug_assert!(storage.pending.is_empty());
     std::mem::swap(&mut storage.pending, &mut storage.managed);
+    invalidate_prepared_input(storage);
     storage.root = Persistent::from_ptr(std::ptr::null_mut());
     storage.occurrences.clear();
     storage.last_child.clear();
     storage.stats = LayoutTreeUpdateStats::default();
-    for node in storage.metadata.values() {
-        let node = unsafe { &mut *node.Get() };
-        node.UnsealForTreeUpdate();
-        NodeMetadataRelations::ResetForTreeUpdate(node);
-    }
 }
 
 #[inline(never)]
@@ -341,22 +432,24 @@ pub(super) fn finish_update(tree: &mut LayoutObjectTree) {
     let mut retire_trace =
         crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::RetireObjects);
     retire_trace.set("objects", storage.pending.len() as f64);
-    for old in storage.pending.values() {
+    let pending = std::mem::take(&mut storage.pending);
+    for old in pending.values() {
         if !unsafe { &*old.object }.WasDestroyedForTreeUpdate() {
             unsafe { &mut *old.object }.Destroy();
         }
-        let node = unsafe { &mut *old.node };
-        node.SetLayoutObject(std::ptr::null_mut());
-        node.DetachForTreeUpdate();
         storage.stats.removed += 1;
-        storage.retired.push((old.object, old.node));
+        storage.retired.push(old.object);
     }
-    storage.pending.clear();
+    for old in pending.values() {
+        unlink_attachment(storage, old.object);
+        storage.attachment_children.remove(&old.object);
+    }
     // Destroy every removed object before releasing any roots, preserving
     // transaction lifetime and parent dependencies.
-    for (object, node) in storage.retired.drain(..) {
+    for object in std::mem::take(&mut storage.retired) {
         storage.objects.remove(&object);
-        storage.metadata.remove(&node);
+        storage.attachment_links.remove(&object);
+        storage.attachment_children.remove(&object);
     }
     drop(retire_trace);
     if let Some(mut index) = storage.partial_index.take() {
