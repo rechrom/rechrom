@@ -6,7 +6,7 @@ use cssom::{CSSDeclaration, CSSOMAdoptionError, CSSOMEvent, CSSOMMutation, CSSSt
 use font_engine::text::implementation::bidi_paragraph::BidiParagraph;
 use foundation::Persistent;
 use foundation::{StringView, TextDirection};
-use paint_input_types::layout_input::{Offset, TrackedElementSubRect};
+use paint_input_types::layout_input::TrackedElementSubRect;
 use layout_style::style::computed_style::ComputedStyle as StyleComputedStyle;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1573,7 +1573,6 @@ pub struct PersistentDocument {
     // publish a rendered auto-sizes width after layout; an empty set means no
     // per-frame observation work at all.
     lazy_loaded_auto_sized_images: BTreeSet<usize>,
-    scroll_offsets: HashMap<u64, Offset>,
     // StyleFetchedImage::AddClient/RemoveClient: only resolved CSS consumers
     // need their background/mask resource IDs refreshed on image completion.
     style_image_consumers: HashMap<String, BTreeSet<usize>>,
@@ -1802,7 +1801,6 @@ impl PersistentDocument {
             replaced_image_consumers: HashMap::new(),
             responsive_image_auto_sizes: HashMap::new(),
             lazy_loaded_auto_sized_images: BTreeSet::new(),
-            scroll_offsets: HashMap::new(),
             style_image_consumers: HashMap::new(),
             style_image_reference_revision: 0,
             style_state: Default::default(),
@@ -11578,24 +11576,6 @@ impl PersistentDocument {
         }
     }
 
-    // cpp: dom/document.h:166-167
-    // cpp: dom/document.cc:380-388
-    pub fn SetScrollOffset(&mut self, node: usize, offset: Offset) {
-        if self.ScrollOffsetFor(node) == offset {
-            return;
-        }
-        let id = self.arena[node].id;
-        self.scroll_offsets.insert(id, offset);
-        // Geometry queries consume the scroll translation even when no CSS
-        // style changed. Do not depend on a full tree projection to carry it.
-        self.style_state.geometry_input_nodes.insert(id);
-    }
-    pub fn ScrollOffsetFor(&self, node: usize) -> Offset {
-        self.scroll_offsets
-            .get(&self.arena[node].id)
-            .copied()
-            .unwrap_or_default()
-    }
 
     // cpp: dom/document.h:132-132
     /// Existing DOM connectivity semantics, sampled only by opt-in diagnostics.

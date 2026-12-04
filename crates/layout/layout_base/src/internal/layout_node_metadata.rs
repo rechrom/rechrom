@@ -461,44 +461,21 @@ impl Node {
         layout_invalidation_node_input_state::UpdateNodePaintInputData(self, input)
     }
 
-    // Scroll translation is paint state, not a font or geometry invalidation.
-    pub(crate) fn ReflectInputScrollOffset(&mut self, offset: super::layout_input::Offset) {
-        if let Some(data) = self.input_data_.element_data.as_mut() {
-            data.scroll_offset = offset;
-        }
-    }
-
-    pub(crate) fn UpdateInputScrollOffset(&mut self, offset: super::layout_input::Offset) {
-        self.UpdateInputScrollOffsetWithType(
-            offset,
-            layout_style::style::scroll_enums::mojom::blink::ScrollType::kClamping,
-        );
-    }
-
-    pub(crate) fn UpdateInputScrollOffsetWithType(
+    // ScrollableArea::SetScrollOffset -> PaintLayerScrollableArea::
+    // UpdateScrollOffset (core/paint/paint_layer_scrollable_area.cc:427-453)
+    // on the node's resident area, the offset's only owner; the area marks
+    // its box for the paint-property update when the offset changes.
+    pub(crate) fn UpdateScrollableAreaOffset(
         &mut self,
         offset: super::layout_input::Offset,
         scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType,
     ) {
-        let changed = self
-            .input_data_
-            .element_data
-            .as_ref()
-            .is_some_and(|data| data.scroll_offset != offset);
-        self.ReflectInputScrollOffset(offset);
         let area = super::layout_scrollable_area::PaintLayerScrollableArea::FromNode(self);
         if !area.is_null() {
-            // The resident area, not SavedLayerScrollOffset, owns live offsets.
             unsafe { &mut *area }.UpdateScrollOffset(
                 ScrollOffset::new(offset.x as f32, offset.y as f32),
                 scroll_type,
             );
-        }
-        if changed {
-            let object = self.GetLayoutObject();
-            if !object.is_null() {
-                unsafe { &mut *object }.SetNeedsPaintPropertyUpdate();
-            }
         }
     }
 
@@ -898,7 +875,6 @@ pub struct Element {
     remembered_inline_size_: Option<LayoutUnit>,
     remembered_block_size_: Option<LayoutUnit>,
     used_canvas_transform_: Option<gfx::Transform>,
-    saved_layer_scroll_offset_: ScrollOffset,
     timeline_trigger_names_: Vec<Member<ScopedCSSName>>,
     active_transform_animations_: u8,
     may_be_implicit_anchor_: bool,
@@ -1074,12 +1050,6 @@ impl Element {
     }
 
     // cpp: layoutng/internal/layout_node_metadata.h:200-220
-    pub fn SavedLayerScrollOffset(&self) -> ScrollOffset {
-        self.saved_layer_scroll_offset_
-    }
-    pub fn SetSavedLayerScrollOffset(&mut self, offset: ScrollOffset) {
-        self.saved_layer_scroll_offset_ = offset;
-    }
     pub fn LastRememberedInlineSize(&self) -> Option<LayoutUnit> {
         self.remembered_inline_size_.clone()
     }

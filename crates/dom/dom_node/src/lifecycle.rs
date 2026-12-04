@@ -2,7 +2,7 @@
 
 use crate::{style_state::StyleUpdateImpact, DOM};
 use cssom::CSSDeclaration;
-use paint_input_types::layout_input::{Offset, TrackedElementSubRect};
+use paint_input_types::layout_input::TrackedElementSubRect;
 
 /// Lifecycle admission uses the document's existing accumulated impact and
 /// geometry revision; these methods do not resolve or copy a separate tree.
@@ -109,16 +109,6 @@ impl DOM {
         state.layout_style_nodes.clear();
         state.paint_style_nodes.clear();
         state.paint_style_requires_export = false;
-    }
-
-    /// Return whether the DOM node exists. Updating an offset does not change
-    /// style impact; the Page batches its source scroll synchronization.
-    pub fn SetScrollOffset(&mut self, node_id: u64, offset: Offset) -> bool {
-        let Some(index) = self.GetDocument().FindNodeById(node_id) else {
-            return false;
-        };
-        self.GetDocumentMut().SetScrollOffset(index, offset);
-        true
     }
 
     pub fn SetAnimationStyle(

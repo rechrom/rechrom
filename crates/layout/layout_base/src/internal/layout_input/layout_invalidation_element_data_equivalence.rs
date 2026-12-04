@@ -51,7 +51,6 @@ fn element_data_eq(element: &ElementData, other: &ElementData) -> bool {
         && (element.implicit_anchor_id == other.implicit_anchor_id)
         && (element.ultimate_originating_element_id == other.ultimate_originating_element_id)
         && (element.generated_scroll_marker_group_id == other.generated_scroll_marker_group_id)
-        && (element.scroll_offset == other.scroll_offset)
         && (element.root_scroller_visible_size == other.root_scroller_visible_size)
         && (element.natural_width == other.natural_width)
         && (element.natural_height == other.natural_height)

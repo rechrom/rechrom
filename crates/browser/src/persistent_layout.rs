@@ -471,7 +471,7 @@ mod tests {
             let id = owner.GetDocument().Node(index).Id();
             let origin = fragment(&fragments, id).paint.LastCullRectUpdateScrollPosition();
             let offset = Offset { x: 0.0, y: 700.0 };
-            owner.GetDocumentMut().SetScrollOffset(index, offset);
+            engine.ScrollMut().SetScrollOffset(id, offset, layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic);
 
             assert!(matches!(
                 LayoutPersistentScrollDocumentWithMode(
@@ -602,7 +602,7 @@ mod tests {
                 Offset { x: 100.0, y: 80.0 },
                 Offset::default(),
             ] {
-                owner.GetDocumentMut().SetScrollOffset(index, offset);
+                engine.ScrollMut().SetScrollOffset(id, offset, layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic);
                 assert!(LayoutPersistentScrollDocument(
                     &mut engine,
                     &mut owner,
@@ -622,6 +622,19 @@ mod tests {
                 );
                 assert_eq!(fragment(&fragments, id).paint.ScrollOffset(), offset);
                 let mut fresh_engine = LayoutEngine::new(&registry);
+                LayoutPersistentDocument(
+                    &mut fresh_engine,
+                    &mut owner,
+                    &UserInteractionState::default(),
+                    &cs,
+                );
+                // The fresh tree's area owns its offset; scroll it, then lay
+                // out again as the Page's lifecycle would.
+                fresh_engine.ScrollMut().SetScrollOffset(
+                    id,
+                    offset,
+                    layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
+                );
                 let fresh = LayoutPersistentDocument(
                     &mut fresh_engine,
                     &mut owner,
@@ -655,7 +668,7 @@ mod tests {
                 let index = dom_id(&owner, "s");
                 let id = owner.GetDocument().Node(index).Id();
                 let offset = Offset { x: 0.0, y: 10.0 };
-                owner.GetDocumentMut().SetScrollOffset(index, offset);
+                engine.ScrollMut().SetScrollOffset(id, offset, layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic);
                 assert!(
                     LayoutPersistentScrollDocument(
                         &mut engine,
@@ -723,7 +736,7 @@ mod tests {
                     .into_iter()
                     .enumerate()
                     {
-                        owner.GetDocumentMut().SetScrollOffset(index, offset);
+                        engine.ScrollMut().SetScrollOffset(scroller_id, offset, layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic);
                         // The full normal lifecycle still synchronizes the tree and calls Layout.
                         if step == 0 {
                             persistent = LayoutPersistentDocument(
@@ -752,6 +765,19 @@ mod tests {
                             offset
                         );
                         let mut fresh_engine = LayoutEngine::new(&registry);
+                        LayoutPersistentDocument(
+                            &mut fresh_engine,
+                            &mut owner,
+                            &UserInteractionState::default(),
+                            &cs,
+                        );
+                        // The fresh tree's area owns its offset; scroll it,
+                        // then lay out again as the Page's lifecycle would.
+                        fresh_engine.ScrollMut().SetScrollOffset(
+                            scroller_id,
+                            offset,
+                            layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
+                        );
                         let fresh = LayoutPersistentDocument(
                             &mut fresh_engine,
                             &mut owner,

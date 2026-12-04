@@ -352,12 +352,6 @@ impl<'a> LiveNode<'a> {
             .contains(&self.Id())
     }
 
-    /// The element's scroll offset as the Document records it
-    /// (Element::scrollLeft / scrollTop state).
-    pub fn ScrollOffset(self) -> paint_input_types::layout_input::Offset {
-        self.document.ScrollOffsetFor(self.index)
-    }
-
     /// The text control's inner container element
     /// (LayoutTextControlSingleLine::ContainerElement, the
     /// kIdTextFieldContainer UA part), when this is a text control host.

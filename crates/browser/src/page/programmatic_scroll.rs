@@ -35,14 +35,16 @@ impl PageState {
         let Some(element) = element else {
             return;
         };
-        let current = {
-            let document = self.document.borrow();
-            let doc = document.GetDocument();
-            let Some(node) = doc.FindNodeById(node) else {
-                return;
-            };
-            doc.ScrollOffsetFor(node)
-        };
+        if self.document.borrow().GetDocument().FindNodeById(node).is_none() {
+            return;
+        }
+        // The resident PaintLayerScrollableArea, the offset's only owner.
+        let current = self
+            .layout_engine
+            .borrow()
+            .Scroll()
+            .ScrollOffset(node)
+            .unwrap_or_default();
         let request = ProgrammaticScrollRequest {
             node_id: node,
             element,
@@ -120,14 +122,16 @@ impl local_frame::LocalFrame {
         let Some(element) = element else {
             return;
         };
-        let current = {
-            let document = runtime.document.borrow();
-            let doc = document.GetDocument();
-            let Some(node) = doc.FindNodeById(node) else {
-                return;
-            };
-            doc.ScrollOffsetFor(node)
-        };
+        if runtime.document.borrow().GetDocument().FindNodeById(node).is_none() {
+            return;
+        }
+        // The resident PaintLayerScrollableArea, the offset's only owner.
+        let current = runtime
+            .layout
+            .borrow()
+            .Scroll()
+            .ScrollOffset(node)
+            .unwrap_or_default();
         let request = ProgrammaticScrollRequest {
             node_id: node,
             element,

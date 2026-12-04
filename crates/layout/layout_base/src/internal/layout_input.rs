@@ -1570,7 +1570,6 @@ pub struct ElementData {
     /// Element::GetPseudoElement(group-before), otherwise group-after.
     /// None is canonical pseudo absence, not a CSS property projection.
     pub generated_scroll_marker_group_id: Option<u64>,
-    pub scroll_offset: Offset,
     pub root_scroller_visible_size: Option<IntSize>,
     pub natural_width: Option<f64>,
     pub natural_height: Option<f64>,
@@ -1719,7 +1718,6 @@ impl Default for ElementData {
             implicit_anchor_id: 0,
             ultimate_originating_element_id: None,
             generated_scroll_marker_group_id: None,
-            scroll_offset: Offset::default(),
             root_scroller_visible_size: None,
             natural_width: None,
             natural_height: None,

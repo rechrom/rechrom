@@ -140,10 +140,14 @@ pub(super) fn transform_to_root(
             ));
         }
         if let Some(object) = object {
-            // The element's scroll offset, as the Document records it.
-            if let Some(element) = object.GetDOMNode().filter(|node| node.IsElementNode()) {
-                let scroll_offset = element.ScrollOffset();
-                world.Translate3d(-scroll_offset.x as f32, -scroll_offset.y as f32, 0.);
+            // The box's scrolled content offset, read from its
+            // PaintLayerScrollableArea, the offset's only owner
+            // (LayoutBox::ScrolledContentOffset, layout_box.cc).
+            let area = unsafe { DynamicTo::<LayoutBox>(object as *const _).as_ref() }
+                .map_or(std::ptr::null_mut(), |box_| box_.GetScrollableArea());
+            if let Some(area) = unsafe { area.as_ref() } {
+                let scroll_offset = area.GetScrollOffset();
+                world.Translate3d(-scroll_offset.x(), -scroll_offset.y(), 0.);
             }
         }
     }

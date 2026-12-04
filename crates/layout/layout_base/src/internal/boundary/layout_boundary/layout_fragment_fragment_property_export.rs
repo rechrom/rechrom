@@ -1029,26 +1029,23 @@ pub(crate) fn LiveFormControl(
     }
 }
 
-/// The scroll offset PaintPropertyTreeBuilder applies: the source element's
-/// current, already-clamped offset; generated scroll owners without a source
-/// Node read their own PaintLayerScrollableArea.
+/// The scroll offset PaintPropertyTreeBuilder applies
+/// (PaintPropertyTreeBuilder::UpdateScrollAndScrollTranslation,
+/// core/paint/paint_property_tree_builder.cc): the box's own
+/// PaintLayerScrollableArea::GetScrollOffset. The LayoutView's area owns
+/// the page's main scroll offset (layout_view.cc, paint_layer_scrollable_
+/// area.cc); a box without an area has none.
 pub(crate) fn LiveScrollOffset(object: &LayoutObject) -> Offset {
-    match LiveElementInputData(object) {
-        Some(Some(data)) => data.scroll_offset,
-        Some(None) => Offset::default(),
-        None => {
-            let layout_box = DynamicTo::<LayoutBox>(object as *const LayoutObject);
-            let area = unsafe { layout_box.as_ref() }
-                .map_or(std::ptr::null_mut(), |box_| box_.GetScrollableArea());
-            unsafe { area.as_ref() }.map_or(Offset::default(), |area| {
-                let current = area.GetScrollOffset();
-                Offset {
-                    x: current.x() as f64,
-                    y: current.y() as f64,
-                }
-            })
+    let layout_box = DynamicTo::<LayoutBox>(object as *const LayoutObject);
+    let area = unsafe { layout_box.as_ref() }
+        .map_or(std::ptr::null_mut(), |box_| box_.GetScrollableArea());
+    unsafe { area.as_ref() }.map_or(Offset::default(), |area| {
+        let current = area.GetScrollOffset();
+        Offset {
+            x: current.x() as f64,
+            y: current.y() as f64,
         }
-    }
+    })
 }
 
 /// TextCombinePainter's inputs for an anonymous LayoutTextCombine: the

@@ -200,6 +200,14 @@ pub struct LayoutView {
     // identity; maintained by LayoutObject::SetIsBackgroundAttachmentFixedObject.
     background_attachment_fixed_objects_:
         std::cell::RefCell<std::collections::HashMap<usize, Member<LayoutObject>>>,
+    // LocalFrameView::scroll_event_queue_ (core/frame/local_frame_view.h):
+    // the scrollers whose offset a clamping or anchoring update changed
+    // (LocalFrameView::SetNeedsEnqueueScrollEvent), named by their node id,
+    // each with its offset before the first queued change. The Page takes
+    // them after layout and enqueues the scroll events of those whose offset
+    // still differs (LocalFrameView::EnqueueScrollEvents ->
+    // ScrollableArea::EnqueueScrollEventIfNeeded).
+    scroll_event_queue_: std::cell::RefCell<Vec<(u64, ScrollOffset)>>,
 }
 
 // cpp: layoutng/internal/layout_view.h:437-442
@@ -269,6 +277,7 @@ impl LayoutView {
             pending_sticky_updates_: Default::default(),
             pending_snap_target_notifications_: Default::default(),
             background_attachment_fixed_objects_: Default::default(),
+            scroll_event_queue_: Default::default(),
         };
         view.SetRuntimeClass(super::layout_object::LayoutObjectClass::View);
         view.SetInline(false);
@@ -593,6 +602,22 @@ impl LayoutView {
 }
 
 impl LayoutView {
+    /// LocalFrameView::SetNeedsEnqueueScrollEvent
+    /// (core/frame/local_frame_view.cc): a clamping or anchoring offset
+    /// change of the scroller over `node_id` fires its scroll event at the
+    /// next lifecycle, not now. `before` is the offset the change replaced;
+    /// the first one queued is kept.
+    pub(crate) fn SetNeedsEnqueueScrollEvent(&self, node_id: u64, before: ScrollOffset) {
+        let mut queue = self.scroll_event_queue_.borrow_mut();
+        if !queue.iter().any(|(id, _)| *id == node_id) {
+            queue.push((node_id, before));
+        }
+    }
+    /// LocalFrameView::EnqueueScrollEvents: the queued scrollers with their
+    /// offsets before the queued changes, handed to the Page once.
+    pub(crate) fn TakeScrollEventQueue(&self) -> Vec<(u64, ScrollOffset)> {
+        std::mem::take(&mut *self.scroll_event_queue_.borrow_mut())
+    }
     pub(crate) fn ScrollbarActivityQueue(
         &self,
     ) -> std::rc::Rc<std::cell::RefCell<Vec<super::layout_scrollable_area::NativeScrollbarActivity>>>

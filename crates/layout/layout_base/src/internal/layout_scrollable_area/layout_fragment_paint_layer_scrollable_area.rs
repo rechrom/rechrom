@@ -361,28 +361,15 @@ impl PaintLayerScrollableArea {
         // Source: core/paint/paint_layer_scrollable_area.cc:170-176:
         // `scroll_offset_ = element->SavedLayerScrollOffset();
         // element->SetSavedLayerScrollOffset(ScrollOffset());`, on the real
-        // element's ElementRareData under the Document lease. When the rare
-        // data holds no saved offset, the Document's own scroll offset record
-        // for the element (PersistentDocument::ScrollOffsetFor, the offset
-        // script and restoration set before the box existed) seeds it.
-        let element = box_.GetDOMNode().filter(|node| node.IsElementNode());
-        let saved = element
+        // element's ElementRareData under the Document lease. This area is
+        // the offset's only owner from here on; the Document keeps no copy.
+        if let Some(data) = box_
+            .GetDOMNode()
+            .filter(|node| node.IsElementNode())
             .and_then(|node| node.GetElementRareData())
-            .map(|data| {
-                let offset = data.SavedLayerScrollOffset();
-                data.SetSavedLayerScrollOffset(ScrollOffset::default());
-                offset
-            })
-            .filter(|offset| *offset != ScrollOffset::default());
-        if let Some(element) = element {
-            let offset = element.GetDocument().ScrollOffsetFor(element.Index());
-            let valid = |value: f64| value.is_finite() && value.abs() <= f32::MAX as f64;
-            if valid(offset.x) && valid(offset.y) {
-                area.scroll_offset_ = ScrollOffset::new(offset.x as f32, offset.y as f32);
-            }
-        }
-        if let Some(saved) = saved {
-            area.scroll_offset_ = saved;
+        {
+            area.scroll_offset_ = data.SavedLayerScrollOffset();
+            data.SetSavedLayerScrollOffset(ScrollOffset::default());
         }
         area
     }
@@ -658,6 +645,22 @@ impl PaintLayerScrollableArea {
         let old_offset = self.scroll_offset_;
         unsafe { &mut *self.GetLayoutBox() }.SetNeedsPaintPropertyUpdate();
         self.scroll_offset_ = offset;
+        // Source: core/paint/paint_layer_scrollable_area.cc:502-509. A
+        // clamping or anchoring change schedules its scroll event for the
+        // next lifecycle (LocalFrameView::SetNeedsEnqueueScrollEvent); an
+        // explicit scroll's event is enqueued by the Page's Document where the
+        // scroll enters (EnqueueScrollEventIfNeeded).
+        if scroll_type == layout_style::style::scroll_enums::mojom::blink::ScrollType::kClamping
+            || scroll_type
+                == layout_style::style::scroll_enums::mojom::blink::ScrollType::kAnchoring
+        {
+            if let (Some(node), Some(view)) = (
+                unsafe { &*self.GetLayoutBox() }.DOMNodeHandle(),
+                unsafe { self.registered_view_.Get().as_ref() },
+            ) {
+                view.SetNeedsEnqueueScrollEvent(node.Id(), old_offset);
+            }
+        }
         let minimum = self.MinimumScrollOffset();
         let horizontal = self.HorizontalScrollbar();
         if !horizontal.is_null() {
@@ -787,26 +790,13 @@ impl PaintLayerScrollableArea {
 
     // Source: core/layout/scroll_anchor.cc:735-738 and
     // core/scroll/scrollable_area.cc:450-453. An anchoring adjustment is a
-    // real ScrollableArea offset change. Keep the resident area and its
-    // existing layout input owner on the same value so the ensuing paint
-    // property commit and Page's post-layout reflection acknowledge one
-    // offset instead of restoring the pre-adjustment compositor value.
+    // real ScrollableArea offset change on this, its only owner; the
+    // kAnchoring update queues the scroll event for the next lifecycle.
     pub(crate) fn SetScrollOffsetFromAnchoring(&mut self, offset: ScrollOffset) {
-        let before = self.GetScrollOffset();
         self.UpdateScrollOffset(
             offset,
             layout_style::style::scroll_enums::mojom::blink::ScrollType::kAnchoring,
         );
-        if self.GetScrollOffset() == before {
-            return;
-        }
-        let node = unsafe { &*self.GetLayoutBox() }.GetNode();
-        if !node.is_null() {
-            unsafe { &mut *node }.ReflectInputScrollOffset(super::super::layout_input::Offset {
-                x: f64::from(offset.x()),
-                y: f64::from(offset.y()),
-            });
-        }
     }
 
     pub fn GetScrollElementId(&self) -> CompositorElementId {
@@ -2108,28 +2098,16 @@ impl PaintLayerScrollableArea {
         let offset = self.ClampScrollOffset(&before);
         let geometry_changed = offset != before || self.ScrollOriginChanged();
         // Chromium always enters one of its SetScrollOffset paths here, even
-        // when clamping leaves the numeric offset unchanged. Keep the source
-        // owner synchronized on every clamp; only the immutable Paint input
-        // and property invalidation need the stronger geometry-change gate.
+        // when clamping leaves the numeric offset unchanged; a changed offset
+        // queues its scroll event (kClamping). Property invalidation needs the
+        // stronger geometry-change gate (an origin change alone).
         // cpp: paint_layer_scrollable_area.cc:1238-1250
         self.UpdateScrollOffset(
             offset,
             layout_style::style::scroll_enums::mojom::blink::ScrollType::kClamping,
         );
         if geometry_changed {
-            let box_ = unsafe { &mut *self.GetLayoutBox() };
-            box_.SetNeedsPaintPropertyUpdate();
-            let node = box_.GetNode();
-            if !node.is_null() {
-                // Keep the immutable export coherent without re-entering this
-                // mutable scrollable-area owner through UpdateInputScrollOffset.
-                unsafe { &mut *node }.ReflectInputScrollOffset(
-                    super::super::layout_input::Offset {
-                        x: f64::from(offset.x()),
-                        y: f64::from(offset.y()),
-                    },
-                );
-            }
+            unsafe { &mut *self.GetLayoutBox() }.SetNeedsPaintPropertyUpdate();
         }
         self.SetNeedsScrollOffsetClamp(false);
         self.ResetScrollOriginChanged();

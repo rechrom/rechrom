@@ -23,7 +23,6 @@ impl Element {
             remembered_inline_size_: None,
             remembered_block_size_: None,
             used_canvas_transform_: None,
-            saved_layer_scroll_offset_: ScrollOffset::default(),
             timeline_trigger_names_: Vec::new(),
             active_transform_animations_: 0,
             may_be_implicit_anchor_: false,
@@ -246,11 +245,5 @@ fn prepare_element_dimensions(
     if data.image_device_pixel_ratio != 1.0 && !data.html_image {
         return Err("Image density correction requires HTML image identity");
     }
-    let offset = data.scroll_offset;
-    let valid_offset = |value: f64| value.is_finite() && value.abs() <= f32::MAX as f64;
-    if !valid_offset(offset.x) || !valid_offset(offset.y) {
-        return Err("Scroll offset must be finite and representable as a source float");
-    }
-    element.saved_layer_scroll_offset_ = ScrollOffset::new(offset.x as f32, offset.y as f32);
     Ok(())
 }

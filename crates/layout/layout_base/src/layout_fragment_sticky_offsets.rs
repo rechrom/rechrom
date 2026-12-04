@@ -21,7 +21,7 @@ use layout_geometry::geometry::axis::{
 
 use crate::internal::{
     layout_box::LayoutBox, layout_box_model_object::LayoutBoxModelObject,
-    layout_node_metadata::Element, layout_object::LayoutObject,
+    layout_object::LayoutObject,
     layout_scrollable_area::PaintLayerScrollableArea,
 };
 
@@ -148,20 +148,13 @@ pub(crate) fn update_sticky_offsets(
             } else {
                 box_model.SetNeedsPaintPropertyUpdate();
             }
+            // The scroll container's PaintLayerScrollableArea owns its offset
+            // (the LayoutView's area for the viewport); without one there is
+            // no scroll position.
             let mut scroll_position = gfx::PointF::default();
             let area = unsafe { &*scroll_container }.GetScrollableArea();
             if !area.is_null() {
                 scroll_position = unsafe { &*area }.ScrollPosition();
-            } else if unsafe { &*scroll_container }.IsLayoutView() {
-                let source = unsafe { &*scroll_container }.GetNode();
-                if !source.is_null() && unsafe { &*source }.IsElementNode() {
-                    if let Some(data) = unsafe { &*(source as *const Element) }.InputElementData() {
-                        scroll_position = gfx::PointF::new(
-                            data.scroll_offset.x as f32,
-                            data.scroll_offset.y as f32,
-                        );
-                    }
-                }
             }
             box_model
                 .StickyConstraints()

@@ -789,9 +789,6 @@ fn create_managed_object(
             foundation::PaintInvalidationReason::kStyle,
         );
     }
-    if let Some(element) = input.element.as_ref() {
-        unsafe { &mut *metadata_node }.UpdateInputScrollOffset(element.scroll_offset);
-    }
     if kind != NodeKind::kText {
         let establishes_fixed_container = unsafe { input.computed_style.as_ref() }.map_or_else(
             || {

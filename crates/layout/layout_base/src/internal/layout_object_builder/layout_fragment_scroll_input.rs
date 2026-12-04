@@ -18,7 +18,7 @@ pub(super) fn update_scroll_offset(
     let mut found = false;
     for key in storage.InputKeys(id).to_vec() {
         let record = storage.managed.get_mut(&key).unwrap();
-        if let Some(element) = record.input.element.as_mut() {
+        if record.input.element.is_some() {
             let mut area =
                 crate::internal::layout_scrollable_area::PaintLayerScrollableArea::FromNode(
                     unsafe { &*record.node },
@@ -43,8 +43,7 @@ pub(super) fn update_scroll_offset(
                 // compare geometry against that obsolete user-scroll basis.
                 unsafe { &mut *area }.ClearScrollAnchorForExplicitScroll();
             }
-            element.scroll_offset = offset;
-            unsafe { &mut *record.node }.UpdateInputScrollOffsetWithType(offset, scroll_type);
+            unsafe { &mut *record.node }.UpdateScrollableAreaOffset(offset, scroll_type);
             found = true;
         }
     }

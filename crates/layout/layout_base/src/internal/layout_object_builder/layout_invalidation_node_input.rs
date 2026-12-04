@@ -397,11 +397,10 @@ fn restyle_in_place(
     let metadata_trace =
         browser_tracing::span("layout", "layout_invalidation.NodeInput.Metadata");
     let node_ref = unsafe { &mut *node };
-    let scroll_offset = if font_retained {
+    if font_retained {
         // Identity, element metadata, relations and the font binding are
         // unchanged; only the resource edges are replaced.
         node_ref.UpdatePaintInputData(&record.input);
-        None
     } else {
         // A new font request: refresh the node input as the general update
         // does, which marks the font binding dirty for RebindFonts.
@@ -413,12 +412,7 @@ fn restyle_in_place(
         }
         NodeMetadataRelations::AttachIncrementalRelations(node_ref)
             .unwrap_or_else(|error| panic!("{error:?}"));
-        record
-            .input
-            .element
-            .as_ref()
-            .map(|element| element.scroll_offset)
-    };
+    }
     node_ref.SetComputedStyle(layout_style);
     drop(metadata_trace);
     let paint_backed_inline = !DynamicTo::<LayoutInline>(object).is_null()
@@ -440,9 +434,6 @@ fn restyle_in_place(
         unsafe { &mut *object }.SetStyle(layout_style);
     }
     drop(set_style_trace);
-    if let Some(offset) = scroll_offset {
-        unsafe { &mut *node }.UpdateInputScrollOffset(offset);
-    }
     if kind != NodeKind::kText {
         let computed = unsafe { &*new_style };
         if computed.HasFilter()

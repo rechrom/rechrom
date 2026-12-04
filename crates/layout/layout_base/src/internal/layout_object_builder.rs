@@ -27,7 +27,6 @@ use std::{collections::HashMap, sync::Arc};
 mod layout_algo_block_fragmentation_context;
 mod layout_algo_inline_collapsible_whitespace;
 mod layout_commit_output_node_lookup;
-mod layout_commit_scroll_offset_snapshot;
 mod layout_fragment_paint_input;
 mod layout_fragment_scroll_input;
 mod layout_invalidation_input_updates;
@@ -231,12 +230,6 @@ impl LayoutObjectTree {
     #[inline(always)]
     pub(crate) fn OutputNodeMut(&mut self, id: u64) -> Option<&mut LayoutObject> {
         layout_commit_output_node_lookup::output_node_mut(self, id)
-    }
-    pub(crate) fn OutputScrollOffsets(&self) -> Vec<(u64, super::layout_input::Offset)> {
-        layout_commit_scroll_offset_snapshot::output_scroll_offsets(self)
-    }
-    pub(crate) fn CommitResidentScrollOffsets(&mut self) {
-        layout_commit_scroll_offset_snapshot::commit_resident_scroll_offsets(self)
     }
     // cpp: layoutng/internal/layout_object_builder.h:22-23
     pub fn new(space: &ConstraintSpace) -> Self {
