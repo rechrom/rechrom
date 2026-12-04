@@ -90,6 +90,13 @@ pub struct PrePaintFragmentData {
     /// Not Chromium: the context this occurrence's last build handed its
     /// children (see `CachedChildContext`).
     child_context: Option<Box<CachedChildContext>>,
+    /// The mask-image load state the last property update stored in this
+    /// occurrence's Effect node (paint_property_tree_builder.cc UpdateEffect:
+    /// a loading mask, or an all-invalid mask under backdrop-filter, paints
+    /// nothing). Resolved with the object's SVG mask resources only under
+    /// NeedsPaintPropertyUpdate; the context-only and direct opacity paths
+    /// read it instead of rebinding the mask layers.
+    mask_suppresses_opacity: bool,
 }
 
 impl std::fmt::Debug for PrePaintFragmentData {
@@ -347,6 +354,16 @@ impl PrePaintFragmentData {
 
     pub fn SetPreviousGapRules(&mut self, rules: Option<Arc<layout::result::GapRulePaintData>>) {
         self.previous_gap_rules = rules;
+    }
+
+    /// See `mask_suppresses_opacity`.
+    pub(crate) fn MaskSuppressesOpacity(&self) -> bool {
+        self.mask_suppresses_opacity
+    }
+
+    /// Written by the property update that resolved the mask layers.
+    pub(crate) fn SetMaskSuppressesOpacity(&mut self, suppresses: bool) {
+        self.mask_suppresses_opacity = suppresses;
     }
 
     /// Not Chromium: see `carried_clients`.

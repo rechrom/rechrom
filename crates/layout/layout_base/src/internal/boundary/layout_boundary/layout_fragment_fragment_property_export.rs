@@ -372,14 +372,71 @@ fn FindSvgResourceObject(
 /// the connected ID target has no attached source resource (for example
 /// under a display:none ancestor).
 fn SvgResourceViewport(object: &LayoutObject, target: u64, kind: NodeKind) -> Option<Size> {
+    let resource = FindSvgResourceObject(object, target, kind);
+    ResourceContainerViewport(unsafe { resource.as_ref() }?)
+}
+
+/// The viewport of a live LayoutSVGResourceContainer (SVGLengthContext of
+/// its element), read from the container itself.
+fn ResourceContainerViewport(resource: &LayoutObject) -> Option<Size> {
     let resolve = crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
         .viewport_size?;
-    let resource = FindSvgResourceObject(object, target, kind);
-    let resource = unsafe { resource.as_ref() }?;
     let size = resolve(resource);
     Some(Size {
         width: f64::from(size.width()),
         height: f64::from(size.height()),
+    })
+}
+
+/// The client's `clip-path: url()` operation (ComputedStyle::ClipPath() as
+/// a ReferenceClipPathOperation), borrowed from the live style.
+fn ReferenceClipPathOf(
+    style: &StyleComputedStyle,
+) -> Option<&layout_style::style::reference_clip_path_operation::ReferenceClipPathOperation> {
+    use layout_style::style::clip_path_operation::{ClipPathOperation, OperationType};
+    let operation = unsafe { style.ClipPath()?.as_ref() }?;
+    (operation.GetType() == OperationType::kReference).then(|| unsafe {
+        &*(operation as *const dyn ClipPathOperation
+            as *const layout_style::style::reference_clip_path_operation::ReferenceClipPathOperation)
+    })
+}
+
+/// The local mask source image of `style`'s mask FillLayers whose fragment
+/// and TreeScope are `id` / `scope` (the ImageResourceObserver client of
+/// one mask layer, StyleMaskSourceImage::GetSVGResource).
+fn LocalMaskSourceOf<'a>(
+    style: &'a StyleComputedStyle,
+    id: &str,
+    scope: layout_style::style::reference_clip_path_operation::SvgClipResourceScope,
+) -> Option<&'a layout_style::style::style_mask_source_image::StyleMaskSourceImage> {
+    let mut layer = style.MaskLayers() as *const layout_style::style::fill_layer::FillLayer;
+    while let Some(current) = unsafe { layer.as_ref() } {
+        let local = unsafe { current.GetImage().as_ref() }
+            .and_then(layout_style::style::style_mask_source_image::MaskSourceImage)
+            .filter(|mask| mask.IsLocal());
+        if let Some(mask) = local {
+            if mask.ResourceScope() == Some(scope) && mask.NormalizedFragment() == id {
+                return Some(mask);
+            }
+        }
+        layer = current.Next();
+    }
+    None
+}
+
+/// The `filter: url()` operation of `operations` whose URL is `url`.
+fn ReferenceFilterOf<'a>(
+    operations: &'a layout_style::style::filter_operations::FilterOperations,
+    url: &str,
+) -> Option<&'a layout_style::style::filter_operation::ReferenceFilterOperation> {
+    use layout_style::style::filter_operation::{OperationType, ReferenceFilterOperation};
+    operations.Operations().iter().find_map(|member| {
+        let operation = unsafe { member.Get().as_ref() }?;
+        if operation.GetType() != OperationType::kReference {
+            return None;
+        }
+        let reference = unsafe { &*(operation as *const _ as *const ReferenceFilterOperation) };
+        (reference.Url().Utf8() == url).then_some(reference)
     })
 }
 
@@ -403,24 +460,38 @@ fn LocalSvgResourceEntry<'a>(
 
 /// ClipPathClipper's resource lookup for `object`'s `clip-path` value
 /// (core/paint/clip_path_clipper.cc, ClipPathClipper::PathBasedClipInternal
-/// and LayoutSVGResourceClipper): a local `url()` binds the document's
-/// clipPath graph and its resource viewport. A missing or wrong-kind
-/// resource supplies no clip; a present, empty graph remains a real empty
-/// clip. External IRIs are not represented by the local resource snapshot
-/// and stay explicitly unsupported.
+/// and LayoutSVGResourceClipper): a local `url()` binds the clipPath content
+/// and its resource viewport. A missing or wrong-kind resource supplies no
+/// clip; a present, empty graph remains a real empty clip. External IRIs
+/// stay explicitly unsupported.
+///
+/// The live LayoutSVGResourceClipper (GetSVGResourceAsType through the
+/// installed SvgResourceHooks) is read first and its content shared by
+/// `Arc`. Phase LD round 1: while the clipper has not built its content the
+/// document's clip resource snapshot (`clip_resources`) still binds it;
+/// round 2 removes that fallback.
 pub(crate) fn BindClipPathResource(
     object: &LayoutObject,
+    style: &StyleComputedStyle,
     mut clip: crate::internal::paint_input::ClipPathPaint,
-    clip_resources: &crate::internal::paint_input::SvgClipResourceBinding,
+    reference_box: foundation::gfx::RectF,
+    clip_resources: Option<&crate::internal::paint_input::SvgClipResourceBinding>,
 ) -> Option<crate::internal::paint_input::ClipPathPaint> {
     let Some(url) = clip.reference_url.as_deref() else {
         return Some(clip);
     };
-    let Some(id) = url.strip_prefix('#') else {
+    if !url.starts_with('#') {
         clip.reference_error = Some("external clip-path IRI".into());
+        return Some(clip);
+    }
+    if let Some(bound) = BindLiveClipPathResource(object, style, &mut clip, reference_box) {
+        return bound.then_some(clip);
+    }
+    let Some(clip_resources) = clip_resources else {
         return Some(clip);
     };
     let scope = clip.reference_scope.unwrap_or(clip_resources.scope);
+    let id = clip.reference_url.as_deref()?.strip_prefix('#')?;
     let entry = LocalSvgResourceEntry(clip_resources, scope, id)?;
     let graph = entry.graph.as_ref()?;
     clip.reference_target_id = Some(entry.target_node_id);
@@ -434,19 +505,56 @@ pub(crate) fn BindClipPathResource(
     Some(clip)
 }
 
+/// The live half of BindClipPathResource: None when the clipper is absent or
+/// has no content yet (the caller falls back); Some(false) when the bound
+/// resource has no viewport (no clip, as on the snapshot path).
+fn BindLiveClipPathResource(
+    object: &LayoutObject,
+    style: &StyleComputedStyle,
+    clip: &mut crate::internal::paint_input::ClipPathPaint,
+    reference_box: foundation::gfx::RectF,
+) -> Option<bool> {
+    let hooks = crate::internal::svg_resource_hooks::SvgResourceHooksFor(object)?;
+    let reference = ReferenceClipPathOf(style)?;
+    let graph = (hooks.clip_path_content)(object, reference, reference_box)?;
+    let resource = unsafe { (hooks.clip_path_resource)(object, reference).as_ref() }?;
+    clip.reference_target_id = resource.SourceId();
+    clip.reference_error = graph.unsupported.clone();
+    clip.reference_graph = Some(graph);
+    let Some(viewport) = ResourceContainerViewport(resource) else {
+        return Some(false);
+    };
+    clip.reference_viewport = Some(viewport);
+    Some(true)
+}
+
 /// SVGMaskPainter's resource lookup for `style`'s local `url()` mask layers
 /// (core/paint/svg_mask_painter.cc, LayoutSVGResourceMasker): each binds the
-/// document's mask graph, its resource viewport and, for `match-source`, the
-/// mask's mask-type. A reference without a bound resource is an invalid
-/// mask image.
+/// mask content, its resource viewport and, for `match-source`, the mask's
+/// mask-type. A reference without a bound resource is an invalid mask image.
+///
+/// Each reference reads the live LayoutSVGResourceMasker first (the layer's
+/// ImageResourceObserver client, StyleMaskSourceImage::GetSVGResource);
+/// phase LD round 1 falls back to the document's resource snapshot while
+/// the masker has not built its content.
 pub(crate) fn BindMaskResources(
     object: &LayoutObject,
     style: &StyleComputedStyle,
     layers: &mut [crate::internal::paint_input::PaintMaskLayer],
-    clip_resources: &crate::internal::paint_input::SvgClipResourceBinding,
+    reference_box: foundation::gfx::RectF,
+    clip_resources: Option<&crate::internal::paint_input::SvgClipResourceBinding>,
 ) {
+    let hooks = crate::internal::svg_resource_hooks::SvgResourceHooksFor(object);
     let mut bindings = layout_style_paint::style_paint_values::MaskReferences(style);
     for reference in &mut bindings {
+        if let Some(hooks) = hooks.as_ref() {
+            if BindLiveMaskReference(object, style, hooks, reference, reference_box) {
+                continue;
+            }
+        }
+        let Some(clip_resources) = clip_resources else {
+            continue;
+        };
         let Some(entry) = LocalSvgResourceEntry(clip_resources, reference.scope, &reference.id)
         else {
             continue;
@@ -486,31 +594,101 @@ pub(crate) fn BindMaskResources(
     }
 }
 
+/// The live half of BindMaskResources for one reference; false when the
+/// masker is absent or has no content yet (the caller falls back).
+fn BindLiveMaskReference(
+    object: &LayoutObject,
+    style: &StyleComputedStyle,
+    hooks: &crate::internal::svg_resource_hooks::SvgResourceHooks,
+    reference: &mut crate::internal::paint_input::SvgMaskReference,
+    reference_box: foundation::gfx::RectF,
+) -> bool {
+    let Some(mask) = LocalMaskSourceOf(style, &reference.id, reference.scope) else {
+        return false;
+    };
+    let Some(graph) = (hooks.mask_content)(object, mask, reference_box) else {
+        return false;
+    };
+    let Some(resource) = (unsafe { (hooks.mask_resource)(object, mask).as_ref() }) else {
+        return false;
+    };
+    reference.target_id = resource.SourceId();
+    match ResourceContainerViewport(resource) {
+        Some(viewport) => {
+            reference.graph = Some(graph);
+            reference.viewport = Some(viewport);
+        }
+        None => reference.graph = None,
+    }
+    true
+}
+
 /// SVGFilterBuilder's resource lookup for each local `url()` reference in
 /// `filters` (core/paint/filter_effect_builder.cc,
-/// LayoutSVGResourceFilter): binds the document's filter graph, whose
-/// FillPaint / StrokePaint inputs are the referencing style's fill and
-/// stroke.
+/// LayoutSVGResourceFilter): binds the filter data, whose FillPaint /
+/// StrokePaint inputs are the referencing style's fill and stroke.
+/// `operations` is the style's FilterOperations the values were converted
+/// from (`Filter()` or `BackdropFilter()`).
+///
+/// The live LayoutSVGResourceFilter's per-client data
+/// (SVGElementResourceClient::UpdateFilterData) is shared by `Arc`; phase LD
+/// round 1 falls back to the document's filter graph snapshot (one copy per
+/// bind) while the filter has not built the client's data.
 pub(crate) fn BindFilterResources(
+    object: Option<&LayoutObject>,
     style: &StyleComputedStyle,
+    operations: &layout_style::style::filter_operations::FilterOperations,
     filters: &mut [crate::internal::paint_input::PaintFilterOperation],
-    graphs: &Arc<Vec<crate::internal::paint_input::SvgFilterGraph>>,
+    reference_box: foundation::gfx::RectF,
+    graphs: Option<&Arc<Vec<crate::internal::paint_input::SvgFilterGraph>>>,
 ) {
+    let hooks = object.and_then(crate::internal::svg_resource_hooks::SvgResourceHooksFor);
+    let mut client_paints = None;
     let mut references = 0usize;
     let mut bound = 0usize;
+    let mut live = 0usize;
     for filter in filters {
         if filter.r#type != crate::internal::paint_input::PaintFilterType::kReference {
             continue;
         }
         references += 1;
-        let Some(id) = filter
-            .reference_url
-            .as_deref()
-            .and_then(|url| url.strip_prefix('#'))
-        else {
+        let Some(url) = filter.reference_url.as_deref() else {
             continue;
         };
-        if let Some(graph) = graphs.iter().find(|graph| graph.id == id) {
+        let live_data = match (object, hooks.as_ref()) {
+            (Some(object), Some(hooks)) => ReferenceFilterOf(operations, url)
+                .and_then(|reference| (hooks.filter_data)(object, reference, reference_box)),
+            _ => None,
+        };
+        if let Some(graph) = live_data {
+            let (fill, stroke) = client_paints
+                .get_or_insert_with(|| {
+                    (
+                        layout_style_paint::style_paint_values::SvgFill(style),
+                        layout_style_paint::style_paint_values::SvgStroke(style),
+                    )
+                })
+                .clone();
+            // The client's data carries the client's FillPaint /
+            // StrokePaint; data that does not yet gets them applied here.
+            let graph = if graph.fill_paint == fill && graph.stroke_paint == stroke {
+                graph
+            } else {
+                let mut graph = (*graph).clone();
+                graph.fill_paint = fill;
+                graph.stroke_paint = stroke;
+                Arc::new(graph)
+            };
+            filter.reference_error = graph.unsupported.clone();
+            filter.reference_graph = Some(graph);
+            bound += 1;
+            live += 1;
+            continue;
+        }
+        let Some(id) = url.strip_prefix('#') else {
+            continue;
+        };
+        if let Some(graph) = graphs.and_then(|graphs| graphs.iter().find(|graph| graph.id == id)) {
             let mut graph = graph.clone();
             graph.fill_paint = layout_style_paint::style_paint_values::SvgFill(style);
             graph.stroke_paint = layout_style_paint::style_paint_values::SvgStroke(style);
@@ -525,8 +703,9 @@ pub(crate) fn BindFilterResources(
             "BindFilterResources",
             &[
                 ("references", references as f64),
-                ("graphs", graphs.len() as f64),
+                ("graphs", graphs.map_or(0, |graphs| graphs.len()) as f64),
                 ("bound", bound as f64),
+                ("live", live as f64),
             ],
         );
     }

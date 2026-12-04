@@ -67,6 +67,15 @@ pub struct SvgResourceHooks {
     /// (StyleMaskSourceImage::GetSVGResource, ImageObserver client identity).
     pub mask_content:
         fn(&LayoutObject, &StyleMaskSourceImage, foundation::gfx::RectF) -> Option<Arc<SvgMaskGraph>>,
+    /// The LayoutSVGResourceClipper itself for the client's `clip-path:
+    /// url()` (GetSVGResourceAsType<LayoutSVGResourceClipper>); null when
+    /// absent. PrePaint reads the container's own identity and viewport
+    /// (ClipPathClipper resolves the clipPath content in the resource
+    /// element's SVGLengthContext).
+    pub clip_path_resource: fn(&LayoutObject, &ReferenceClipPathOperation) -> *const LayoutObject,
+    /// The LayoutSVGResourceMasker itself for one local mask-image layer;
+    /// null when absent (SVGMaskPainter reads the resource's viewport).
+    pub mask_resource: fn(&LayoutObject, &StyleMaskSourceImage) -> *const LayoutObject,
     /// LayoutSVGResourceFilter data for one `filter: url()` operation
     /// (SVGElementResourceClient::UpdateFilterData).
     pub filter_data:
