@@ -6,8 +6,8 @@ use font_engine::shaping::ShapeResult;
 use font_engine::shaping::AdjustMidCluster;
 use font_engine::shaping::ShapeResultView;
 use font_engine::description::SimpleFontData;
-use font_engine::text::implementation::bidi_paragraph::BidiParagraph;
-use font_engine::text::implementation::character::Character;
+use text_break::bidi_paragraph::BidiParagraph;
+use text_break::character::Character;
 use font_engine::{description::FontHeight, shaping::HarfBuzzShaper};
 use foundation::{
     DirectionFromLevel, IsLtr, IsRtl, LayoutUnit, Member, RuntimeEnabledFeatures, String,

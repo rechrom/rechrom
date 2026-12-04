@@ -11,7 +11,7 @@ pub enum OffsetMapping {}
 mod translated {
     use std::cell::Cell;
 
-    use font_engine::text::implementation::character::Character;
+    use text_break::character::Character;
     use foundation::{DynamicTo, HashMap, HeapVector, Member, String, Traceable, UChar, Visitor};
     use crate::internal::editing::forward::{EphemeralRange, Position, PositionAnchorType};
     use crate::internal::inline_node::InlineNode;

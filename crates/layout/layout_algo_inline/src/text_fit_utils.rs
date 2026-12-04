@@ -7,7 +7,7 @@ use font_engine::shaping::ShapeOptions;
 use font_engine::shaping::{OffsetWithSpacing, ShapeResult};
 use font_engine::shaping::ShapeResultView;
 use font_engine::shaping::ShouldTrimStartOfParagraph;
-use font_engine::text::implementation::character::Character;
+use text_break::character::Character;
 use font_engine::{description::Font, shaping::{HarfBuzzShaper, ShapeResultSpacing}};
 use foundation::{
     DynamicTo, LayoutUnit, Length, MakeGarbageCollected, Member, RuntimeEnabledFeatures,

@@ -4,7 +4,7 @@
 
 use font_engine::shaping::HarfBuzzShaper;
 use font_engine::shaping::ShapeResultView;
-use font_engine::text::implementation::character::Character;
+use text_break::character::Character;
 use font_engine::{description::{FontBaseline, FontHeight}, shaping::ShapeResult};
 use foundation::style_constants::{EBlockEllipsis, EFloat, ETextAlign, TextWrapStyle};
 use foundation::{

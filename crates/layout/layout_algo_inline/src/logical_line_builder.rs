@@ -3,7 +3,7 @@
 #![allow(non_snake_case)]
 
 use font_engine::shaping::ShapeResultView;
-use font_engine::text::implementation::bidi_paragraph::BidiParagraph;
+use text_break::bidi_paragraph::BidiParagraph;
 use font_engine::description::FontBaseline;
 use foundation::{
     EPosition, ETextAlign, HeapVector, IsA, IsLtr, LayoutUnit, MakeGarbageCollectedDefault, Member,

@@ -11,12 +11,12 @@ use std::sync::Arc;
 
 use font_engine::shaping::IsCanvasRotationInVerticalUpright;
 use font_engine::description::{MathConstants, OpenTypeMathSupport};
-use font_engine::text::implementation::hyphenation::HyphenationBackend;
-use font_engine::text::implementation::hyphenation_services::{
+use text_break::hyphenation::HyphenationBackend;
+use text_break::hyphenation_services::{
     HyphenationResolver, HyphenationResolverScope,
 };
-use font_engine::text::implementation::opentype_font::FontMetric;
-use font_engine::text::implementation::phrase_break_services::{
+use font_engine::embedder::FontMetric;
+use text_break::phrase_break_services::{
     PhraseBreakResolver, PhraseBreakResolverScope,
 };
 use font_engine::{

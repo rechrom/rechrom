@@ -2,7 +2,7 @@
 #![allow(non_snake_case)]
 
 use font_engine::shaping::AdjustMidCluster;
-use font_engine::text::implementation::character::Character;
+use text_break::character::Character;
 use foundation::{
     ERubyAlign, ETextAlign, ETextAlignLast, HeapVector, LayoutUnit, Member, String, TextDirection,
     Traceable, Visitor, WtfSizeT,

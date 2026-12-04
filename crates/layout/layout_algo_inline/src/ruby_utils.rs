@@ -10,8 +10,8 @@ use font_engine::shaping::ShapeResult;
 use font_engine::shaping::AdjustMidCluster;
 use font_engine::shaping::ShapeResultView;
 use font_engine::shaping::TextSpacingTrim;
-use font_engine::text::implementation::character::Character;
-use font_engine::text::implementation::unicode_category::Category;
+use text_break::character::Character;
+use text_break::unicode_category::Category;
 use foundation::{
     kNotFound, unicode, ERubyAlign, ERubyOverhang, ETextAlign, HeapVector, IsLtr, LayoutUnit,
     MakeGarbageCollected, RubyPosition, RuntimeEnabledFeatures, String, StringView,

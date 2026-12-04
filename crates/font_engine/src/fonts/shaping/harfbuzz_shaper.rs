@@ -26,10 +26,10 @@ use crate::fonts::glyph::Glyph;
 use crate::fonts::orientation_iterator_types::RenderOrientation;
 use crate::fonts::script_run_iterator::ScriptShortName;
 use crate::fonts::simple_font_data::SimpleFontData;
-use crate::text::implementation::character::Character;
-use crate::text::implementation::character_break_iterator::CharacterBreakIterator;
+use text_break::character::Character;
+use text_break::character_break_iterator::CharacterBreakIterator;
 use crate::text::implementation::harfrust_shaper::{shape_utf16, Utf16Run};
-use crate::text::implementation::layout_locale::LayoutLocale;
+use text_break::layout_locale::LayoutLocale;
 use crate::text_shaper::TextDirection as ShapingDirection;
 
 const HB_DIRECTION_LTR: i32 = 4;

@@ -2,7 +2,7 @@
 // instantiations share this Rust generic and retain their mapping modes.
 #![allow(non_snake_case)]
 
-use font_engine::text::implementation::character::Character;
+use text_break::character::Character;
 use font_engine::description::FontHeight;
 use foundation::{
     kNotFound, EOrder, ETextTransform, HeapVector, IsA, MakeGarbageCollected, Member, String,

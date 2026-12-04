@@ -1,8 +1,8 @@
 //! Native visible-position leaves for SelectionController. A query borrows
 //! the current DOM and resident Layout result only until it returns.
 use super::*;
-use font_engine::text::implementation::word_break_iterator::SentenceBreakIterator;
-use font_engine::text::implementation::word_break_iterator::{kTextBreakDone, WordBreakIterator};
+use text_break::word_break_iterator::SentenceBreakIterator;
+use text_break::word_break_iterator::{kTextBreakDone, WordBreakIterator};
 use crate::core::editing::{
     editing_strategy,
     position_units_word,

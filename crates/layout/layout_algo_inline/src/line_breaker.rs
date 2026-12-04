@@ -13,11 +13,11 @@ use font_engine::shaping::{
     ShapeLineBackend, ShapingLineBreaker, ShapingLineBreakerResult as ShapingBreakResult,
 };
 use font_engine::description::SimpleFontData;
-use font_engine::text::implementation::bidi_paragraph::BidiParagraph;
-use font_engine::text::implementation::character::Character;
-use font_engine::text::implementation::hyphenation::Hyphenation;
-use font_engine::text::implementation::layout_locale::LineBreakStrictness;
-use font_engine::text::implementation::text_break_iterator::{
+use text_break::bidi_paragraph::BidiParagraph;
+use text_break::character::Character;
+use text_break::hyphenation::Hyphenation;
+use text_break::layout_locale::LineBreakStrictness;
+use text_break::text_break_iterator::{
     BreakSpaceType, LazyLineBreakIterator, LineBreakType,
 };
 use foundation::{

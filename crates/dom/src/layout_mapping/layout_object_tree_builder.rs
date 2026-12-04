@@ -1,6 +1,6 @@
 use crate::persistent_document::{DOMInputType, DOMNamespace, DOMNode};
-use font_engine::text::implementation::character_break_iterator::LengthOfGraphemeCluster;
-use font_engine::text::implementation::unicode_category::Category;
+use text_break::character_break_iterator::LengthOfGraphemeCluster;
+use text_break::unicode_category::Category;
 use foundation::{unicode, StringView};
 use layout::values::{FrameDimension, FrameDimensionType, NodeKind};
 use layout::object::LayoutObject;

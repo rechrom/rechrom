@@ -3,7 +3,7 @@
 
 
 use font_engine::shaping::OffsetWithSpacing;
-use font_engine::text::implementation::character::Character;
+use text_break::character::Character;
 use font_engine::description::FontOrientation;
 use foundation::{
     ETextAutospace, EastAsianSpacingType, IsLtr, Member, RuntimeEnabledFeatures, String,

@@ -9,8 +9,8 @@ use font_engine::shaping::{ShapeCacheKey, ShaperResult};
 use font_engine::shaping::ShapeOptions;
 use font_engine::shaping::ShapeRange;
 use font_engine::shaping::ShouldTrimStartOfParagraph;
-use font_engine::text::implementation::bidi_paragraph::BidiParagraph;
-use font_engine::text::implementation::character::Character;
+use text_break::bidi_paragraph::BidiParagraph;
+use text_break::character::Character;
 use font_engine::{
     description::{Font, FontOrientation},
     shaping::{
