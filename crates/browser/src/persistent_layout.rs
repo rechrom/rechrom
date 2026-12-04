@@ -301,8 +301,12 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
     // Read the resident result (LayoutView::GetPhysicalFragment) only for
     // the admission below; the scroll update then runs on the same owner.
     let admission = {
+        // Scroll-investigation trace: the cost of this cull admission. The
+        // lookups are per scroller, so no fragment is walked.
+        let mut admission_trace = browser_tracing::span("layout", "Page.CullRectAdmission");
+        let admission_start = admission_trace.is_recording().then(std::time::Instant::now);
         let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
-        engine.GetLayoutResult().map(|result| {
+        let admission = engine.GetLayoutResult().map(|result| {
             // Source: core/paint/cull_rect_updater.cc and
             // platform/graphics/paint/cull_rect.cc (HasScrolledEnough).
             // Chromium keeps the old expanded cull rect until the scroll delta
@@ -329,7 +333,17 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
             });
             let all_resident = scrollers.iter().all(|&id| result.HasLayoutObjectForNode(id));
             (refresh_cull_rect, all_resident)
-        })
+        });
+        if let Some(start) = admission_start {
+            admission_trace.set("scrollers", scrollers.len() as f64);
+            admission_trace.set("fragments_walked", 0.0);
+            if let Some((refresh_cull_rect, all_resident)) = admission {
+                admission_trace.set("changed_enough", refresh_cull_rect as u8 as f64);
+                admission_trace.set("all_resident", all_resident as u8 as f64);
+            }
+            admission_trace.set("elapsed_us", start.elapsed().as_secs_f64() * 1e6);
+        }
+        admission
     };
     let Some((refresh_cull_rect, all_resident)) = admission else {
         return ScrollLayoutResult::Refused(ScrollLayoutFallback::NoResidentResult);

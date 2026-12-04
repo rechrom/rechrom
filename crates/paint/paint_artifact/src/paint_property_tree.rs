@@ -2575,6 +2575,10 @@ pub struct PaintPropertyNodeStore {
     /// update (see `NoteCompositorChange`); carried with each published
     /// artifact as `PaintArtifact::property_tree_update_generation`.
     compositor_update_generation: u64,
+    /// Trace attribution of the latest `compositor_update_generation` bump;
+    /// carried with each published artifact as
+    /// `PaintArtifact::property_tree_update_cause`.
+    compositor_update_cause: CompositorUpdateCause,
     /// Source PaintPropertyTreeBuilder.cc:4754-4763, effective local changes.
     pub intersection_observation_state:
         foundation::intersection_observation_state::IntersectionObservationState,
@@ -2605,10 +2609,32 @@ impl Default for PaintPropertyNodeStore {
             change_markers_cleared: true,
             changed: Default::default(),
             compositor_update_generation: NextCompositorUpdateGeneration(),
+            compositor_update_cause: CompositorUpdateCause::default(),
             intersection_observation_state: Default::default(),
             viewport_nodes: None,
         }
     }
+}
+/// Diagnostic attribution of a `CompositorUpdateGeneration` bump (a property
+/// change beyond composited values, LocalFrameView::
+/// SetPaintArtifactCompositorNeedsUpdate): the last node change that bumped
+/// it and the number of bumps so far. Trace input only; no decision reads it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CompositorUpdateCause {
+    /// Bumps of this store since its creation; the difference between two
+    /// pushed artifacts is the number of bumps between them.
+    pub bumps: u64,
+    /// The store operation that made the change (`slot_update`,
+    /// `slot_added`, `unowned_node`, `effect_node`, `slots_removed`,
+    /// `direct_transform`, `direct_opacity`, `retained_scroll`).
+    pub path: &'static str,
+    /// The slot role, when the operation names one.
+    pub role: Option<PaintPropertyRole>,
+    pub change: PaintPropertyChangeType,
+    /// The changed node's id (0 when several slots were removed).
+    pub node_id: u64,
+    /// The DisplayItemClient owning the slot (0 for the viewport or none).
+    pub owner_client: u64,
 }
 /// Generations are unique in the process, so artifacts of a replaced store
 /// (a new document) never compare equal to an older store's.
@@ -2636,7 +2662,7 @@ macro_rules! update_slot {
             let Some(key) = key else {
                 self.changed = added;
                 self.change_markers_cleared = false;
-                self.NoteCompositorChange(added, false);
+                self.NoteCompositorChange(added, false, ("unowned_node", None, node.id));
                 return (Arc::new(node), added);
             };
             if let Some(slot) = self.$map.get(&key).filter(|slot| slot.id == node.id).cloned() {
@@ -2646,13 +2672,17 @@ macro_rules! update_slot {
                     $direct_scroll;
                 let change = update(&slot, writer, node);
                 self.record_change(change, desired_above(key));
-                self.NoteCompositorChange(change, direct_scroll(key, &slot, writer));
+                self.NoteCompositorChange(
+                    change,
+                    direct_scroll(key, &slot, writer),
+                    ("slot_update", Some(key), slot.id),
+                );
                 return (slot, change);
             }
             let node = Arc::new(node);
             self.$map.insert(key, node.clone());
             self.record_change(added, desired_above(key));
-            self.NoteCompositorChange(added, false);
+            self.NoteCompositorChange(added, false, ("slot_added", Some(key), node.id));
             (node, added)
         }
     };
@@ -2728,11 +2758,31 @@ impl PaintPropertyNodeStore {
     /// Layerize requests the full update itself when that direct update fails.
     /// The flag of Chromium's frame view crosses the Paint -> Layerize boundary
     /// as this generation on each published artifact.
-    fn NoteCompositorChange(&mut self, change: PaintPropertyChangeType, scroll_offset: bool) {
+    ///
+    /// `cause` (the store operation, the slot key and the node id) is kept
+    /// only as trace attribution of the bump (`CompositorUpdateCause`).
+    fn NoteCompositorChange(
+        &mut self,
+        change: PaintPropertyChangeType,
+        scroll_offset: bool,
+        cause: (&'static str, Option<PaintPropertyKey>, u64),
+    ) {
         let direct_scroll =
             scroll_offset && change == PaintPropertyChangeType::ChangedOnlySimpleValues;
         if change > PaintPropertyChangeType::ChangedOnlyCompositedValues && !direct_scroll {
             self.compositor_update_generation = NextCompositorUpdateGeneration();
+            let (path, key, node_id) = cause;
+            self.compositor_update_cause = CompositorUpdateCause {
+                bumps: self.compositor_update_cause.bumps + 1,
+                path,
+                role: key.map(|key| key.role),
+                change,
+                node_id,
+                owner_client: match key.map(|key| key.owner) {
+                    Some(PaintPropertyOwner::Fragment { client, .. }) => client,
+                    _ => 0,
+                },
+            };
         }
     }
 
@@ -2740,6 +2790,11 @@ impl PaintPropertyNodeStore {
     /// update; a published artifact carries the value of its publication.
     pub fn CompositorUpdateGeneration(&self) -> u64 {
         self.compositor_update_generation
+    }
+
+    /// Trace attribution of the latest generation bump.
+    pub fn CompositorUpdateCause(&self) -> CompositorUpdateCause {
+        self.compositor_update_cause
     }
 
     update_slot!(
@@ -2815,7 +2870,7 @@ impl PaintPropertyNodeStore {
     ) -> PaintPropertyChangeType {
         let change = node.Update(writer, state, EffectAnimationState::default());
         self.record_change(change, None);
-        self.NoteCompositorChange(change, false);
+        self.NoteCompositorChange(change, false, ("effect_node", None, node.id));
         change
     }
 
@@ -2839,7 +2894,11 @@ impl PaintPropertyNodeStore {
         let geometry_after = self.transforms.len() + self.clips.len() + self.scrolls.len();
         if before != geometry_after + self.effects.len() {
             self.changed = PaintPropertyChangeType::NodeAddedOrRemoved;
-            self.NoteCompositorChange(PaintPropertyChangeType::NodeAddedOrRemoved, false);
+            self.NoteCompositorChange(
+                PaintPropertyChangeType::NodeAddedOrRemoved,
+                false,
+                ("slots_removed", None, 0),
+            );
             crate::property_cell::ClearTransformCache();
             crate::property_cell::ClearClipCache();
             let update = if geometry_before != geometry_after {
@@ -2935,7 +2994,7 @@ impl PaintPropertyNodeStore {
     ) -> PaintPropertyChangeType {
         let change = node.DirectlyUpdateTransformAndOrigin(writer, matrix, origin, animation_state);
         self.record_direct_change(change);
-        self.NoteCompositorChange(change, false);
+        self.NoteCompositorChange(change, false, ("direct_transform", None, node.id));
         change
     }
 
@@ -2948,7 +3007,7 @@ impl PaintPropertyNodeStore {
     ) -> PaintPropertyChangeType {
         let change = node.DirectlyUpdateOpacity(writer, opacity, animation_state);
         self.record_direct_change(change);
-        self.NoteCompositorChange(change, false);
+        self.NoteCompositorChange(change, false, ("direct_opacity", None, node.id));
         change
     }
 
@@ -3431,7 +3490,15 @@ impl PaintPropertyNodeStore {
             crate::property_cell::ClearClipCache();
             self.record_direct_change(change);
             let scroll_offset = update.node.ScrollNode(writer).is_some();
-            self.NoteCompositorChange(change, scroll_offset);
+            self.NoteCompositorChange(
+                change,
+                scroll_offset,
+                (
+                    if scroll_offset { "retained_scroll" } else { "retained_sticky" },
+                    None,
+                    update.node.id,
+                ),
+            );
         }
     }
 

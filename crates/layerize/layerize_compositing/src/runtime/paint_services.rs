@@ -84,6 +84,44 @@ use crate::third_party::blink::renderer::platform::graphics::paint::{
     geometry_mapper_clip_cache::OverlayScrollbarClipBehavior,
 };
 
+/// Scroll-investigation diagnostic: what bumped the artifact's
+/// `property_tree_update_generation` (LocalFrameView::
+/// SetPaintArtifactCompositorNeedsUpdate), which forces the full
+/// PaintArtifactCompositor update. Fields: the bumping node's `role`
+/// (PaintPropertyRole discriminant, -1 unnamed), `change`
+/// (PaintPropertyChangeType discriminant), `node`, `owner_client`, `bumps`
+/// (generation bumps since the previous pushed artifact) and both
+/// generations; the text names the role, change and store operation.
+/// Callers test `browser_tracing::enabled()` first.
+#[cold]
+#[inline(never)]
+fn TracePropertyTreeUpdateCause(previous: &paint::PaintArtifact, current: &paint::PaintArtifact) {
+    let cause = current.property_tree_update_cause;
+    let text = format!(
+        "role={:?} change={:?} path={}",
+        cause.role, cause.change, cause.path
+    );
+    browser_tracing::instant_with_text(
+        "compositor.layerize",
+        "Layerize.PropertyTreeUpdateCause",
+        &text,
+        &[
+            ("role", cause.role.map_or(-1.0, |role| role as u32 as f64)),
+            ("change", cause.change as u8 as f64),
+            ("node", cause.node_id as f64),
+            ("owner_client", cause.owner_client as f64),
+            (
+                "bumps",
+                cause
+                    .bumps
+                    .saturating_sub(previous.property_tree_update_cause.bumps) as f64,
+            ),
+            ("previous_generation", previous.property_tree_update_generation as f64),
+            ("generation", current.property_tree_update_generation as f64),
+        ],
+    );
+}
+
 /// Whether two artifact objects carry the one recording Paint kept without
 /// a PaintController cycle: every recording backing, resource catalog and
 /// resource-revision sidecar is the same allocation. Paint republishes a
@@ -360,6 +398,9 @@ impl MainPaintServices {
             // reach the full update.
             let generation_changed = previous.property_tree_update_generation
                 != input.artifact().property_tree_update_generation;
+            if generation_changed && browser_tracing::enabled() {
+                TracePropertyTreeUpdateCause(previous, input.artifact());
+            }
             let property_trees_changed = generation_changed || unabsorbed_scroll_offset_change;
             // Attribution of the update request (Performance report input).
             classify_trace.set("property_generation_changed", generation_changed as u8 as f64);
