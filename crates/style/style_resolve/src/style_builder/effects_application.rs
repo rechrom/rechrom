@@ -120,6 +120,8 @@ fn Filter(
     b: &ComputedStyleBuilder,
     root: f32,
     media: &MediaValuesCachedData,
+    // ElementStyleResources::GetSVGResourceFromValue's TreeScope.
+    resource_scope: Option<layout_style::style::reference_clip_path_operation::SvgClipResourceScope>,
 ) -> std::result::Result<FilterOperations, LonghandApplicationError> {
     let mut operations = FilterOperations::new();
     if matches!(v.Payload(),CSSValuePayload::kIdentifierClass(i) if i.0==CSSValueID::kNone) {
@@ -133,8 +135,9 @@ fn Filter(
             // CSSURIValue may also retain an absolute fetch URL.  Computed
             // style needs the serialized fragment identity so same-document
             // `url(#filter)` remains distinguishable from an external IRI.
-            let pointer = MakeGarbageCollected(ReferenceFilterOperation::new(
+            let pointer = MakeGarbageCollected(ReferenceFilterOperation::with_scope(
                 uri.url_data.ValueForSerialization().clone(),
+                resource_scope,
             ))
             .cast::<FilterOperation>();
             operations.OperationsMut().push(Member::from_ptr(pointer));
@@ -553,7 +556,14 @@ pub(super) fn Apply(
             } else if initial {
                 FilterOperations::new()
             } else {
-                Filter(id, v, b, root, media)?
+                Filter(
+                    id,
+                    v,
+                    b,
+                    root,
+                    media,
+                    images.and_then(ElementStyleResources::SVGResourceScope),
+                )?
             };
             if id == CSSPropertyID::kFilter {
                 b.SetFilterOwned(operations);

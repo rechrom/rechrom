@@ -106,8 +106,11 @@ impl PartialEq for FilterOperation {
         unsafe {
             match self.type_ {
                 OperationType::kReference => {
-                    (*(self as *const Self as *const ReferenceFilterOperation)).url_
-                        == (*(other as *const Self as *const ReferenceFilterOperation)).url_
+                    // filter_operation.cc ReferenceFilterOperation::IsEqualAssumingSameType:
+                    // the same SVGResource, i.e. the same IRI in the same TreeScope.
+                    let this = &*(self as *const Self as *const ReferenceFilterOperation);
+                    let that = &*(other as *const Self as *const ReferenceFilterOperation);
+                    this.url_ == that.url_ && this.scope_ == that.scope_
                 }
                 OperationType::kGrayscale
                 | OperationType::kSepia
@@ -159,22 +162,39 @@ impl PartialEq for FilterOperation {
     }
 }
 
-// cpp: core/style/filter_operation.h:151-198. Resource ownership remains in
-// the document projection; computed style retains the immutable IRI identity.
+// cpp: core/style/filter_operation.h:151-198. Computed style retains the
+// immutable IRI identity and, as Blink's ReferenceFilterOperation retains its
+// SVGResource (the TreeScope's LocalSVGResource), the TreeScope the
+// reference resolves in. Inheritance keeps both with the operation.
 #[repr(C)]
 pub struct ReferenceFilterOperation {
     base_: FilterOperation,
     url_: String,
+    scope_: Option<super::reference_clip_path_operation::SvgClipResourceScope>,
 }
 impl ReferenceFilterOperation {
     pub fn new(url: String) -> Self {
+        Self::with_scope(url, None)
+    }
+    pub fn with_scope(
+        url: String,
+        scope: Option<super::reference_clip_path_operation::SvgClipResourceScope>,
+    ) -> Self {
         Self {
             base_: FilterOperation::new(OperationType::kReference),
             url_: url,
+            scope_: scope,
         }
     }
     pub fn Url(&self) -> &String {
         &self.url_
+    }
+    /// The TreeScope of the operation's SVGResource; None for an operation
+    /// built without a resolving element (the client's own scope applies).
+    pub fn ResourceScope(
+        &self,
+    ) -> Option<super::reference_clip_path_operation::SvgClipResourceScope> {
+        self.scope_
     }
 }
 impl Traceable for FilterOperation {

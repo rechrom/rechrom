@@ -41,6 +41,8 @@ mod svg_clip_content;
 
 pub mod svg_effect_bounds;
 
+mod svg_filter_builder;
+
 mod svg_marker_data;
 
 mod svg_length_context;
