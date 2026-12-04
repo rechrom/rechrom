@@ -1,32 +1,12 @@
 //! Paint-backed inline-fragment admission policy.
 //!
-//! The policy determines fragment materialization from typed or source style
+//! The policy determines fragment materialization from the ComputedStyle
 //! and therefore belongs to the fragment area, even when called during
 //! object construction or invalidation preparation.
 
 #![allow(non_snake_case)]
 
 use super::*;
-
-fn ProjectedStyleRequiresPaintBackedInlineFragment(style: &ComputedStyle) -> bool {
-    let paint = &style.paint;
-    paint.background_color.alpha > 0.0
-        || !paint.background_images.is_empty()
-        || paint.border_image.is_some()
-        || paint.mask_box_image.is_some()
-        || !paint.box_shadows.is_empty()
-        || (paint.outline_width > 0.0 && paint.outline_style != BorderLineStyle::kNone)
-        || paint.opacity != 1.0
-        || !paint.visible
-        || paint.transform.is_some()
-        || paint.clip_path.is_some()
-        || !paint.filters.is_empty()
-        || !paint.backdrop_filters.is_empty()
-        || paint.backdrop_filter_has_reference
-        || !paint.mask_images.is_empty()
-        || paint.blend_mode != PaintBlendMode::kNormal
-        || paint.isolate_blending
-}
 
 // cpp: core/layout/layout_inline.cc:183-230
 #[inline(never)]
@@ -38,16 +18,3 @@ pub(crate) fn ComputedStyleRequiresPaintBackedInlineFragment(style: &StyleComput
         || style.HasMask()
 }
 
-#[inline(never)]
-pub(crate) fn RequiresPaintBackedInlineFragment(
-    style: &ComputedStyle,
-    first_line_style: Option<&ComputedStyle>,
-) -> bool {
-    let requires = |style: &ComputedStyle| {
-        unsafe { style.style.as_ref() }.map_or_else(
-            || ProjectedStyleRequiresPaintBackedInlineFragment(style),
-            ComputedStyleRequiresPaintBackedInlineFragment,
-        )
-    };
-    requires(style) || first_line_style.is_some_and(requires)
-}

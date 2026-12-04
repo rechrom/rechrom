@@ -88,16 +88,17 @@ impl DocumentStyleEngine {
         // are observable even when the DOM and declaration text are unchanged.
         let (active_sheets, active_sheet_scopes, ua_unchanged) =
             self.ActiveStyleSheetsForRequest(document_owner, ua);
-        if document_owner.DocumentType(document_owner.Root())
-            == dom::persistent_document::DOMDocumentType::kSVG
-        {
-            document_owner.SetViewportStyle(
-                crate::resolver::style_resolver::ViewportStyleForDocument(
-                    media,
-                    self.color_scheme_settings,
-                ),
-            );
-        }
+        // cpp: StyleEngine::UpdateViewportStyle (core/css/style_engine.cc,
+        // Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15) keeps
+        // StyleResolver::StyleForViewport on the Document for every document
+        // type; LayoutView takes it (Document::Initialize, document.cc:3298).
+        // SetViewportStyle keeps an equal style's identity.
+        document_owner.SetViewportStyle(
+            crate::resolver::style_resolver::ViewportStyleForDocument(
+                media,
+                self.color_scheme_settings,
+            ),
+        );
         let document = &*document_owner;
         let revision = document.StyleState().sheet_revision;
         // Preserve old RuleSet identities across synchronization/pruning for

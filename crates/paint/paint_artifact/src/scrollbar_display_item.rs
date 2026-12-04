@@ -32,6 +32,12 @@ pub struct ScrollbarDisplayItemData {
     pub left_side_vertical: bool,
     pub minimum_thumb_length: i32,
     pub needs_update_display: bool,
+    // cc::Scrollbar::ThumbNeedsRepaint / TrackAndButtonsNeedRepaint
+    // (scrollbar_layer_delegate.cc), consumed from the live Scrollbar when
+    // the item is recorded. A thumb move alone sets neither
+    // (ScrollbarTheme::PartsToInvalidateOnThumbPositionChange).
+    pub thumb_needs_repaint: bool,
+    pub track_and_buttons_need_repaint: bool,
     pub hit_test_opaqueness: PaintHitTestOpaqueness,
 }
 
@@ -141,6 +147,8 @@ mod tests {
             left_side_vertical: false,
             minimum_thumb_length: 4,
             needs_update_display: true,
+            thumb_needs_repaint: true,
+            track_and_buttons_need_repaint: true,
             hit_test_opaqueness: PaintHitTestOpaqueness::Opaque,
         };
         RecordedDisplayItem {

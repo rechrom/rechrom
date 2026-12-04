@@ -21,7 +21,7 @@
 //! | crate root | [`LayoutEngine`], [`LayoutRegistry`], [`CreateLayoutRegistry`], [`LayoutPlatformServices`] |
 //! | [`registry`] | the [`LayoutRegistry`] that Layout packages register their algorithms and factories into |
 //! | [`mutation`] | the `Apply` inputs: `LayoutMutation`, the tree builder's `LayoutTreeUpdate`, family commands |
-//! | [`lifecycle`] | lifecycle results and errors (`LayoutEngineError`, `ScrollLayoutUpdate`, `LayoutUpdateKind`) |
+//! | [`lifecycle`] | lifecycle results and errors (`LayoutEngineError`, `ScrollLayoutUpdate`, `ScrollLayoutResult`, `ScrollLayoutFallback`, `LayoutUpdateKind`) |
 //! | [`result`] | what Layout produces for Paint and Interaction: the retained `LayoutResultHandle`, the resident fragment tree, its cursors and borrowed `LayoutOutput`, and the fragment-local Paint sidecars |
 //! | [`queries`] | the borrowed query views (`event_registry`, `form_control`, `hit_test`, `paint_layer`, `pointer`, `resource`, `scroll`, `selection`) and the handles and sources they lend |
 //! | [`values`] | plain values crossing in either direction: DOM/Style-projected inputs, paint-input schema, editing positions and selection state, scroll values |
@@ -74,7 +74,10 @@ pub mod lifecycle {
     // Read by browser.
     pub use layout_base::layout_boundary_support::LayoutUpdateKind;
     // Read by browser and document_image.
-    pub use layout_base::layout_engine::{LayoutEngineError, PrePaintInputUpdate, ScrollLayoutUpdate};
+    pub use layout_base::layout_engine::{
+        LayoutEngineError, PrePaintInputUpdate, ScrollLayoutFallback, ScrollLayoutResult,
+        ScrollLayoutUpdate,
+    };
     // The Document the doors take, and the lease Paint's Update and the
     // synchronous readers over `Query` / `GetLayoutResult` open so
     // LayoutObject::GetNode reads the live node (Blink's GetNode on the
@@ -211,9 +214,9 @@ pub mod values {
     // document_image, document_resources, dom, interaction, paint, prepaint,
     // the painter families, rechrom_app and tests.
     pub use layout_base::internal::layout_input::{
-        BoxDecorationBreak, CompatibilityMode, ComputedStyle, ConstraintSpace, ContentLockState,
+        BoxDecorationBreak, CompatibilityMode, ConstraintSpace, ContentLockState,
         Display, DocumentImageContainer, DocumentRole, EmbeddedContentKind,
-        ExtendedStyle, FloatSide, FocusedImageMapArea, FontFace, FontFallbackRole, FontUnicodeRange,
+        FloatSide, FocusedImageMapArea, FontFace, FontFallbackRole, FontUnicodeRange,
         FontVariation, FrameDimension, FrameDimensionType, ImageMapAreaShape, ListStyleType,
         MathTokenKind, MediaChildKind, NodeKind, Offset, Overflow, OverscrollType, PaintImage,
         PaintPathCommand, PaintPathVerb, Position, Size, SvgLengthAdjust, SvgMarkerData,
@@ -361,6 +364,7 @@ pub mod testing {
     // The base boundary steps of one layout pass, for fixtures that lay out
     // a subtree by hand.
     pub use layout_base::internal::boundary::input::PrepareConstraints;
+    pub use layout_base::internal::layout_input::StyleResourceData;
     pub use layout_base::internal::boundary::layout_boundary::{
         LayoutEnvironment, PrepareLayoutObjectTree, PublishLayoutResult,
     };
@@ -378,7 +382,6 @@ pub mod testing {
     pub use layout_base::internal::layout_replaced::{LayoutInputReplaced, LayoutReplaced};
     pub use layout_base::internal::layout_view::LayoutView;
     pub use layout_base::internal::layout_block_flow::text_overflow_members::LayoutBlockFlowShouldTruncateOverflowingTextFromInline;
-    pub use layout_base::internal::css_zoom::ZoomedStyle;
     pub use layout_base::style_projection::ProjectListMarkerImage;
 
     /// Install a LayoutObjectTree a fixture built directly, without a DOM

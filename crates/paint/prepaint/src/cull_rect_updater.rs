@@ -391,6 +391,124 @@ impl CullRectUpdater {
     }
 }
 
+/// Scroll-investigation diagnostic: one `PrePaint.CullChangeRepaint` instant
+/// per object whose cull-rect change forces a repaint
+/// (`cull_rect_updater.cc:44-49` SetLayerNeedsRepaintOnCullRectChange).
+/// The caller tests `browser_tracing::enabled()` first, so nothing here runs
+/// or formats while tracing is off.
+///
+/// Numeric fields: `client`, `node`, `kind` (1 LayoutView, 2 scroll
+/// container with a PaintLayer, 3 self-painting layer, 4 non-self-painting
+/// layer, 5 object without a PaintLayer), `expanded` (bit 0 self cull, bit 1
+/// contents cull), `can_expand` (CullRect::CanExpandForScroll of the
+/// containing scroller, -1 without one), `position` (1 sticky, 2 fixed, 0
+/// otherwise), `scroller_composited` (the containing ScrollTranslation has
+/// direct compositing reasons, -1 without one) and `scroller` (its node id).
+/// The text carries the old and new self and contents cull rects, the paint
+/// results, the scroller's preference and the object name.
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn TraceCullChangeRepaint(
+    cursor: PaintFragmentCursor<'_>,
+    fragment: &FragmentPaintData,
+    local_state: &PropertyTreeState,
+    previous_result: PaintResult,
+    repaint_result: PaintResult,
+    old_self: Option<Option<PaintRect>>,
+    old_contents: Option<Option<PaintRect>>,
+    new_self: Option<PaintRect>,
+    new_contents: Option<PaintRect>,
+    expanded: (bool, bool),
+) {
+    if !browser_tracing::enabled() {
+        return;
+    }
+    fn RectText(rect: Option<PaintRect>) -> String {
+        rect.map_or_else(
+            || "infinite".to_owned(),
+            |rect| format!("{},{} {}x{}", rect.x, rect.y, rect.width, rect.height),
+        )
+    }
+    fn OldRectText(rect: Option<Option<PaintRect>>) -> String {
+        rect.map_or_else(|| "none".to_owned(), RectText)
+    }
+    let object = fragment.GetLayoutObject();
+    let layer = cursor.OwnPaintLayer();
+    let kind = if object.is_some_and(LayoutObject::IsLayoutView) {
+        1.0
+    } else if layer.is_some() && fragment.ViewHasScrollContainer() {
+        2.0
+    } else if layer.is_some_and(PaintLayer::IsSelfPaintingLayer) {
+        3.0
+    } else if layer.is_some() {
+        4.0
+    } else {
+        5.0
+    };
+    let position = if object.is_some_and(LayoutObject::IsStickyPositioned) {
+        1.0
+    } else if object.is_some_and(LayoutObject::IsFixedPositioned) {
+        2.0
+    } else {
+        0.0
+    };
+    // The nearest ScrollTranslation at or above the local border box
+    // transform: the scroller this object scrolls with.
+    let (scroller, can_expand, composited, preference, user_scrollable) =
+        paint_artifact::property_cell::with_access(|access| {
+            let mut current = Some(&local_state.transform);
+            while let Some(node) = current {
+                if let Some(scroll) = node.ScrollNode(access) {
+                    return (
+                        node.id as f64,
+                        if CullRect::CanExpandForScroll(access, scroll) { 1.0 } else { 0.0 },
+                        if node.state(access).HasDirectCompositingReasons() { 1.0 } else { 0.0 },
+                        format!("{:?}", scroll.GetCompositedScrollingPreference(access)),
+                        scroll.UserScrollable(access),
+                    );
+                }
+                current = node.Parent(access);
+            }
+            (-1.0, -1.0, -1.0, "none".to_owned(), false)
+        });
+    let text = format!(
+        "name={} kind={} own_can_expand={} previous_result={:?} repaint_result={:?} \
+         old_self={} new_self={} old_contents={} new_contents={} \
+         expanded_self={} expanded_contents={} scroller={} preference={} user_scrollable={}",
+        object.map_or("-", LayoutObject::GetName),
+        kind,
+        CanExpandForScroll(fragment),
+        previous_result,
+        repaint_result,
+        OldRectText(old_self),
+        RectText(new_self),
+        OldRectText(old_contents),
+        RectText(new_contents),
+        expanded.0,
+        expanded.1,
+        scroller,
+        preference,
+        user_scrollable,
+    );
+    let expanded_bits = (expanded.0 as u32) | ((expanded.1 as u32) << 1);
+    browser_tracing::instant_with_text(
+        "prepaint",
+        "PrePaint.CullChangeRepaint",
+        &text,
+        &[
+            ("client", fragment.paint.DisplayItemClientId() as f64),
+            ("node", fragment.ViewNodeId() as f64),
+            ("kind", kind),
+            ("expanded", expanded_bits as f64),
+            ("can_expand", can_expand),
+            ("position", position),
+            ("scroller_composited", composited),
+            ("scroller", scroller),
+        ],
+    );
+}
+
 /// Rechrom's retained cull value (`None` is infinite) as FragmentData's
 /// CullRect.
 #[inline]

@@ -123,7 +123,7 @@ pub(super) fn update_paint_style(
         .iter()
         .map(|key| &storage.managed[key])
         .any(|record| {
-            record.input.style.svg_clip_resources.snapshot.version != clip_resource_version
+            record.input.resources.svg_clip_resources.snapshot.version != clip_resource_version
                 && unsafe { record.effective_computed_style.as_ref() }
                     .is_none_or(StyleReferencesSvgResource)
         })
@@ -138,23 +138,17 @@ pub(super) fn update_paint_style(
             continue;
         }
         let current = PaintStyleBinding {
-            image_resource_id: record.input.style.paint.image_resource_id,
-            svg_clip_resources: record.input.style.svg_clip_resources.clone(),
+            image_resource_id: record.input.resources.image_resource_id,
+            svg_clip_resources: record.input.resources.svg_clip_resources.clone(),
         };
         if let Some(previous) = binding.as_ref() {
             debug_assert_eq!(previous, &current);
         } else {
             binding = Some(current);
         }
-        Arc::make_mut(&mut record.input.style).style = style;
-        Arc::make_mut(&mut record.effective_style).style = style;
         record.input.computed_style = style;
         record.effective_computed_style = style;
-        let styles = [
-            record.input.computed_style,
-            style,
-            record.input.first_line_computed_style,
-        ];
+        let styles = [record.input.computed_style, style];
         RefreshInputStyleRoots(&mut record.input_style_roots, styles);
         unsafe { &mut *record.object }.SetStyle(style);
     }
@@ -286,7 +280,6 @@ pub(super) fn paint_input_plan(
             old.DiffNeedsRecomputeVisualOverflow(new, fields & !F::kTextDecoration.bits());
         let style_generated_rejects = record.input.style_generated
             && !(record.input.kind == NodeKind::kText && record.input.id != id);
-        let input_has_first_line = record.input.first_line_style.is_some();
         let resource_version_changed = SvgClipResourceBindingChangedForStyles(
             old,
             new,
@@ -301,7 +294,6 @@ pub(super) fn paint_input_plan(
             | (u16::from(object.NeedsLayout()) << 2)
             | (u16::from(object.IsSVG()) << 3)
             | (u16::from(style_generated_rejects) << 4)
-            | (u16::from(input_has_first_line) << 5)
             | (u16::from(node_has_first_line) << 6)
             | (u16::from(!layout_equivalent) << 7)
             | (u16::from(resource_version_changed) << 8);
@@ -323,15 +315,6 @@ pub(super) fn paint_input_plan(
     })
 }
 
-/// A shared placeholder owner for a record's second envelope handle while its
-/// first handle is replaced, so releasing it never allocates.
-fn DetachedEnvelope() -> Arc<ComputedStyle> {
-    thread_local! {
-        static DETACHED: Arc<ComputedStyle> = Arc::new(ComputedStyle::default());
-    }
-    DETACHED.with(Arc::clone)
-}
-
 #[inline(never)]
 pub(super) fn update_paint_input(
     tree: &mut LayoutObjectTree,
@@ -346,15 +329,6 @@ pub(super) fn update_paint_input(
     } = paint_input_plan(tree, id, style, resources)?;
     let storage = unsafe { &mut *tree.storage_ };
     let _factory_scope = LayoutObjectFactoryScope::new(&storage.factories);
-    // Retained envelopes shared by several records (an element and the
-    // LayoutTexts restyled from it) take one replacement envelope, keyed by
-    // the old owner and its resident image identity, rather than one
-    // Arc::make_mut copy per record and per input/effective handle.
-    // An old owner's address is only reused once it is freed, and every owner
-    // freed here was replaced on an already-visited record, so a key never
-    // names a different live envelope.
-    let mut replaced_envelopes: Vec<(*const ComputedStyle, Option<u64>, Arc<ComputedStyle>)> =
-        Vec::new();
     for (key, field_diff) in records {
         let record = storage.managed.get_mut(&key).unwrap();
         let previous = unsafe { &*record.object }.StyleRef();
@@ -404,68 +378,24 @@ pub(super) fn update_paint_input(
         if let Some(new_resources) = new_resources {
             record.input.resources = Arc::new(new_resources);
         }
-        record.input.computed_style = style;
         // Source: core/layout/layout_object.cc:2991-3030 (LayoutObject::SetStyle).
-        // Chromium installs the new ComputedStyle pointer and nothing else;
-        // the envelope only pairs that pointer with the resource handles, so
-        // a restyle that keeps every resource edge rewrites the pointer in
-        // place and leaves the shared paint projection untouched.
-        let mut envelopes_copied = 0u32;
-        let mut replace_envelope = |owner: &mut Arc<ComputedStyle>| {
-            let old = Arc::as_ptr(owner);
-            if let Some((_, _, replacement)) = replaced_envelopes
-                .iter()
-                .find(|(retained, id, _)| *retained == old && *id == image_resource_id)
-            {
-                *owner = Arc::clone(replacement);
-                return;
-            }
-            if Arc::get_mut(owner).is_none() {
-                envelopes_copied += 1;
-            }
-            let compatibility = Arc::make_mut(owner);
-            compatibility.style = style;
-            if !resources.MatchesApplied(compatibility) {
-                resources.ApplyTo(compatibility);
-            }
-            if compatibility.paint.image_resource_id != image_resource_id {
-                compatibility.paint.image_resource_id = image_resource_id;
-            }
-            replaced_envelopes.push((old, image_resource_id, Arc::clone(owner)));
-        };
-        // The input and effective handles normally name one envelope owner
-        // (create_managed_object shares them); replace it once and keep them
-        // shared. Release the effective handle first so a record-private
-        // envelope is updated in place instead of copied by make_mut.
-        let shared_owner = Arc::ptr_eq(&record.input.style, &record.effective_style);
-        if shared_owner {
-            record.effective_style = DetachedEnvelope();
-        }
-        replace_envelope(&mut record.input.style);
-        if shared_owner {
-            record.effective_style = Arc::clone(&record.input.style);
-        } else {
-            replace_envelope(&mut record.effective_style);
-        }
+        // Chromium installs the new ComputedStyle pointer and nothing else; a
+        // restyle that keeps every resource edge leaves the retained resource
+        // projection untouched.
+        record.input.computed_style = style;
         envelope_trace.set("resources_changed", resources_changed as u8 as f64);
-        envelope_trace.set("envelopes_copied", envelopes_copied as f64);
         drop(envelope_trace);
         let node_data_trace = crate::layout_commit::fragment_trace::span(
             crate::layout_commit::fragment_trace::TracePhase::PaintInputNodeData,
         );
         record.effective_computed_style = style;
-        let styles = [
-            record.input.computed_style,
-            record.effective_computed_style,
-            record.input.first_line_computed_style,
-        ];
+        let styles = [record.input.computed_style, record.effective_computed_style];
         RefreshInputStyleRoots(&mut record.input_style_roots, styles);
         {
             // Identity is unchanged by a paint-only restyle; only the
             // resource edges are replaced and the retained Font stays bound.
             let attachment = unsafe { &mut *record.object }.AttachmentMut();
             attachment.style_resources = Arc::clone(&record.input.resources);
-            attachment.first_line_style_resources = record.input.first_line_resources.clone();
             attachment.font_binding_clean = true;
         }
         drop(node_data_trace);

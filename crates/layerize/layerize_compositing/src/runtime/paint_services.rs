@@ -84,6 +84,44 @@ use crate::third_party::blink::renderer::platform::graphics::paint::{
     geometry_mapper_clip_cache::OverlayScrollbarClipBehavior,
 };
 
+/// Scroll-investigation diagnostic: what bumped the artifact's
+/// `property_tree_update_generation` (LocalFrameView::
+/// SetPaintArtifactCompositorNeedsUpdate), which forces the full
+/// PaintArtifactCompositor update. Fields: the bumping node's `role`
+/// (PaintPropertyRole discriminant, -1 unnamed), `change`
+/// (PaintPropertyChangeType discriminant), `node`, `owner_client`, `bumps`
+/// (generation bumps since the previous pushed artifact) and both
+/// generations; the text names the role, change and store operation.
+/// Callers test `browser_tracing::enabled()` first.
+#[cold]
+#[inline(never)]
+fn TracePropertyTreeUpdateCause(previous: &paint::PaintArtifact, current: &paint::PaintArtifact) {
+    let cause = current.property_tree_update_cause;
+    let text = format!(
+        "role={:?} change={:?} path={}",
+        cause.role, cause.change, cause.path
+    );
+    browser_tracing::instant_with_text(
+        "compositor.layerize",
+        "Layerize.PropertyTreeUpdateCause",
+        &text,
+        &[
+            ("role", cause.role.map_or(-1.0, |role| role as u32 as f64)),
+            ("change", cause.change as u8 as f64),
+            ("node", cause.node_id as f64),
+            ("owner_client", cause.owner_client as f64),
+            (
+                "bumps",
+                cause
+                    .bumps
+                    .saturating_sub(previous.property_tree_update_cause.bumps) as f64,
+            ),
+            ("previous_generation", previous.property_tree_update_generation as f64),
+            ("generation", current.property_tree_update_generation as f64),
+        ],
+    );
+}
+
 /// Whether two artifact objects carry the one recording Paint kept without
 /// a PaintController cycle: every recording backing, resource catalog and
 /// resource-revision sidecar is the same allocation. Paint republishes a
@@ -290,10 +328,16 @@ impl MainPaintServices {
             // opacity through that adapter (scrollbar_display_item.h:93-106,
             // painted_scrollbar_layer.cc:185-283). The paint_record package
             // boundary retains the same inputs as an immutable payload
-            // instead. Reusing layerization when that payload changed would
-            // leave PaintedScrollbarLayer attached to the old snapshot.
-            // Promote only those repaints to the canonical full layer update;
-            // all other repaint and resize fast paths remain unchanged.
+            // instead. Reusing layerization when an input the resident
+            // scrollbar layer reads changed would leave it attached to the
+            // old snapshot, so only those repaints are promoted to the
+            // canonical full layer update (ScrollbarLayerInputChange). The
+            // thumb position is not such an input: the impl scrollbar layer
+            // computes it from the scroll tree (painted_scrollbar_layer.cc:
+            // 167-168, scrollbar_layer_impl_base.cc ComputeThumbQuadRect), so
+            // a thumb move stays on the repaint fast path as in Chromium,
+            // whose PaintArtifactCompositor picks the update type from chunk
+            // and layer structure only.
             // A shared display-item list carries the same payloads. Items the
             // PaintController moved into the repainted artifact left
             // tombstones in `previous` (paint_controller.cc:283-286,737-820)
@@ -302,11 +346,13 @@ impl MainPaintServices {
             // re-recorded scrollbar items are compared: each live old one
             // with the new item of the same id, and any new one that neither
             // replaces a live old item nor was moved from the cache.
-            let scrollbar_inputs_changed = repainted
-                && !previous
+            let scrollbar_input_change = if !repainted
+                || previous
                     .display_items
                     .PtrEq(&input.artifact().display_items)
-                && {
+            {
+                None
+            } else {
                     let access = ::paint::artifact::artifact_access();
                     let old_items = previous.display_items.get(&access);
                     let mut old_live: std::collections::HashMap<_, _> = old_items
@@ -320,29 +366,27 @@ impl MainPaintServices {
                         .map(|item| item.id)
                         .collect();
                     let new_items = input.artifact().display_items.get(&access);
-                    let mut changed = false;
+                    let mut change = None;
                     'chunks: for chunk in input.artifact().chunks.get(&access).iter() {
                         let range = chunk.begin_index as usize..chunk.end_index as usize;
                         for item in &new_items[range] {
                             let Some(data) = item.scrollbar.as_ref() else {
                                 continue;
                             };
-                            let differs = match old_live.remove(&item.id) {
-                                Some(old) => old != data,
-                                None => {
-                                    !chunk.is_moved_from_cached_subsequence
-                                        && !moved_items.contains(&item.id)
-                                }
+                            change = match old_live.remove(&item.id) {
+                                Some(old) => ScrollbarLayerInputChange(old, data),
+                                None => (!chunk.is_moved_from_cached_subsequence
+                                    && !moved_items.contains(&item.id))
+                                .then_some(ScrollbarInputChange::Added),
                             };
-                            if differs {
-                                changed = true;
+                            if change.is_some() {
                                 break 'chunks;
                             }
                         }
                     }
-                    let changed = changed || !old_live.is_empty();
-                    changed
+                    change.or_else(|| (!old_live.is_empty()).then_some(ScrollbarInputChange::Removed))
                 };
+            let scrollbar_inputs_changed = scrollbar_input_change.is_some();
             // Blink's PrePaint calls LocalFrameView::
             // SetPaintArtifactCompositorNeedsUpdate when a property node
             // changed beyond composited values, before LocalFrameView calls
@@ -354,6 +398,9 @@ impl MainPaintServices {
             // reach the full update.
             let generation_changed = previous.property_tree_update_generation
                 != input.artifact().property_tree_update_generation;
+            if generation_changed && browser_tracing::enabled() {
+                TracePropertyTreeUpdateCause(previous, input.artifact());
+            }
             let property_trees_changed = generation_changed || unabsorbed_scroll_offset_change;
             // Attribution of the update request (Performance report input).
             classify_trace.set("property_generation_changed", generation_changed as u8 as f64);
@@ -362,6 +409,24 @@ impl MainPaintServices {
                 unabsorbed_scroll_offset_change as u8 as f64,
             );
             classify_trace.set("scrollbar_inputs_changed", scrollbar_inputs_changed as u8 as f64);
+            // Which scrollbar input forced the full update (0 when none);
+            // see ScrollbarInputChange.
+            classify_trace.set(
+                "scrollbar_input_change",
+                scrollbar_input_change.map_or(0.0, |change| change as u8 as f64),
+            );
+            // The reason the update is a full PaintArtifactCompositor update
+            // (FullUpdateReason; 0 when the repaint or no-update path holds).
+            let full_update_reason = if generation_changed {
+                FullUpdateReason::PropertyGeneration
+            } else if unabsorbed_scroll_offset_change {
+                FullUpdateReason::UnabsorbedScrollOffset
+            } else if scrollbar_inputs_changed {
+                FullUpdateReason::ScrollbarInput
+            } else {
+                FullUpdateReason::None
+            };
+            classify_trace.set("full_update_reason", full_update_reason as u8 as f64);
             if property_trees_changed || scrollbar_inputs_changed {
                 pac.SetNeedsUpdate();
             } else if repainted {
@@ -430,5 +495,90 @@ impl MainPaintServices {
         }
         Ok(())
     }
+}
+
+/// Why a repaint was promoted to a full PaintArtifactCompositor update
+/// (`full_update_reason` on `Layerize.UpdateCompositor.Classify`).
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum FullUpdateReason {
+    None = 0,
+    /// PrePaint asked for a full update through the artifact's
+    /// `property_tree_update_generation` (local_frame_view.cc:3545-3563).
+    PropertyGeneration = 1,
+    /// A scroll translation changed only its offset, but the direct scroll
+    /// update could not absorb it (paint_artifact_compositor.cc:1500-1521).
+    UnabsorbedScrollOffset = 2,
+    /// A re-recorded ScrollbarDisplayItem changed an input its resident
+    /// scrollbar layer reads (ScrollbarInputChange).
+    ScrollbarInput = 3,
+}
+
+/// The ScrollbarDisplayItem input that changed between two recordings
+/// (`scrollbar_input_change` on `Layerize.UpdateCompositor.Classify`).
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum ScrollbarInputChange {
+    /// A scrollbar item was recorded that replaces no live old item.
+    Added = 1,
+    /// A live old scrollbar item has no recorded successor.
+    Removed = 2,
+    /// Element id, orientation, side, overlay or hit-test opaqueness: the
+    /// layer identity CreateOrReuseLayer sets (scrollbar_display_item.cc:
+    /// 77-108; ScrollbarLayerBase::CreateOrReuse).
+    Layer = 3,
+    /// Track rect, thumb size or minimum thumb length
+    /// (PaintedScrollbarLayer::UpdateGeometry, painted_scrollbar_layer.cc:
+    /// 140-185; SolidColorScrollbarLayer thickness and track start).
+    Geometry = 4,
+    /// Thumb color, painted opacity or thumb width, or the theme's solid
+    /// color / painted choice (painted_scrollbar_layer.cc:185-283).
+    Appearance = 5,
+    /// The live Scrollbar asked for a thumb or track repaint
+    /// (ThumbNeedsRepaint / TrackAndButtonsNeedRepaint), which the resident
+    /// layer would read through Chromium's live adapter.
+    Repaint = 6,
+}
+
+/// Compares the inputs a resident scrollbar layer reads from its
+/// cc::Scrollbar. Excluded are the thumb location, which the impl layer
+/// derives from the scroll tree ("Ignore ThumbRect's location because the
+/// PaintedScrollbarLayerImpl will compute it from scroll offset",
+/// painted_scrollbar_layer.cc:167-168), and NeedsUpdateDisplay, which a
+/// thumb move sets on every theme (scrollbar.cc:858-859) and which
+/// Chromium's repaint fast path does not read for a composited scrollbar
+/// (PendingLayer::UpdateCompositedLayerForRepaint leaves layers that
+/// require their own chunk alone).
+fn ScrollbarLayerInputChange(
+    old: &paint_artifact::ScrollbarDisplayItemData,
+    new: &paint_artifact::ScrollbarDisplayItemData,
+) -> Option<ScrollbarInputChange> {
+    if new.thumb_needs_repaint || new.track_and_buttons_need_repaint {
+        return Some(ScrollbarInputChange::Repaint);
+    }
+    if old.element_id != new.element_id
+        || old.horizontal != new.horizontal
+        || old.left_side_vertical != new.left_side_vertical
+        || old.overlay != new.overlay
+        || old.hit_test_opaqueness != new.hit_test_opaqueness
+    {
+        return Some(ScrollbarInputChange::Layer);
+    }
+    if old.track_rect != new.track_rect
+        || old.thumb_rect.width != new.thumb_rect.width
+        || old.thumb_rect.height != new.thumb_rect.height
+        || old.minimum_thumb_length != new.minimum_thumb_length
+    {
+        return Some(ScrollbarInputChange::Geometry);
+    }
+    if old.thumb_color != new.thumb_color
+        || old.painted_opacity != new.painted_opacity
+        || old.painted_thumb_width != new.painted_thumb_width
+        || old.is_solid_color != new.is_solid_color
+        || old.uses_macos_painted_scrollbars != new.uses_macos_painted_scrollbars
+    {
+        return Some(ScrollbarInputChange::Appearance);
+    }
+    None
 }
 

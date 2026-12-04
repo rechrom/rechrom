@@ -218,10 +218,88 @@ pub enum ScrollMutation {
     ),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ScrollLayoutUpdate {
     RetainedGeometry,
     RefreshedLayout,
+}
+
+/// Why a scroll lifecycle did not take the retained-geometry direct path
+/// (PaintLayerScrollableArea::UpdateScrollOffset ->
+/// SetNeedsPaintPropertyUpdate, core/paint/paint_layer_scrollable_area.cc
+/// at Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15). A scroll offset
+/// alone never invalidates layout in Chromium; every value here names the
+/// other input that forced the slower path. The discriminant is the
+/// `scroll_layout_fallback` trace value.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum ScrollLayoutFallback {
+    /// Admission: a pending style change affects layout or attachment.
+    LayoutStyleImpact = 1,
+    /// Admission: a scrolled node has no resident LayoutObject.
+    ScrollerNotResident = 2,
+    /// No resident root fragment (LayoutView::GetPhysicalFragment(0)).
+    NoResidentResult = 3,
+    /// No LayoutObject tree, or its root is not a LayoutBox.
+    NoLayoutTree = 4,
+    /// The root LayoutBox has no LayoutResult to retain.
+    NoRootResult = 5,
+    /// The root NeedsLayout (a non-scroll input, or a text-overflow
+    /// post-layout snapshot changed): LocalFrameView::UpdateLayout runs.
+    NeedsLayout = 6,
+    /// The caller's batch carries more than scroll offsets.
+    MixedInput = 7,
+    /// CullRectUpdater hysteresis was crossed (cull_rect_updater.cc): the
+    /// cull baseline is refreshed without layout and Paint re-records.
+    CullRectRefresh = 8,
+    /// The cull baseline refresh was rejected.
+    CullRectRefreshRejected = 9,
+}
+
+impl ScrollLayoutFallback {
+    /// The `scroll_layout_fallback` trace value (0 means no fallback).
+    #[inline]
+    pub fn TraceValue(self) -> f64 {
+        self as u8 as f64
+    }
+}
+
+/// The outcome of a retained scroll update: `update` is None when the engine
+/// refused it; `fallback` names why the retained-geometry direct path was
+/// not taken (None exactly when `update` is `RetainedGeometry`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ScrollLayoutResult {
+    pub update: Option<ScrollLayoutUpdate>,
+    pub fallback: Option<ScrollLayoutFallback>,
+}
+
+impl ScrollLayoutResult {
+    #[inline]
+    pub fn Retained() -> Self {
+        Self {
+            update: Some(ScrollLayoutUpdate::RetainedGeometry),
+            fallback: None,
+        }
+    }
+    #[inline]
+    pub fn Refreshed(reason: ScrollLayoutFallback) -> Self {
+        Self {
+            update: Some(ScrollLayoutUpdate::RefreshedLayout),
+            fallback: Some(reason),
+        }
+    }
+    #[inline]
+    pub fn Refused(reason: ScrollLayoutFallback) -> Self {
+        Self {
+            update: None,
+            fallback: Some(reason),
+        }
+    }
+    /// The `scroll_layout_fallback` trace value (0 when retained).
+    #[inline]
+    pub fn FallbackTraceValue(&self) -> f64 {
+        self.fallback.map_or(0.0, ScrollLayoutFallback::TraceValue)
+    }
 }
 
 /// Immutable source content-box geometry. This layout output does not depend
@@ -287,6 +365,28 @@ impl<'a> LayoutPaintOutput<'a> {
 
     pub fn PaintLease(&self) -> PaintFragmentLease {
         layout_output::PaintLeaseForHandle(self.fragments)
+    }
+
+    /// PaintLayerScrollableArea::FromNode (paint_layer_scrollable_area.cc:
+    /// 188-191) -> its box's FragmentData, in O(1): the node's resident
+    /// LayoutObject (Node::GetLayoutObject) when it owns a scrollable area,
+    /// else the LayoutView when the node is the document element whose
+    /// viewport scroller the LayoutView owns. None when `node_id` names no
+    /// resident scroller in this result. This is what CullRectUpdater's
+    /// HasScrolledEnough reads; no fragment walk is involved.
+    pub fn ScrollerPaintCursor(&self, node_id: u64) -> Option<PaintFragmentCursor<'a>> {
+        let object = self.tree.GetLayoutObjectForNode(node_id)?;
+        let layout_box = DynamicTo::<LayoutBox>(object as *const LayoutObject);
+        if unsafe { layout_box.as_ref() }.is_some_and(|box_| !box_.GetScrollableArea().is_null()) {
+            return self.PaintCursor().ForLayoutObject(object);
+        }
+        let root = self.PaintCursor();
+        (root.ViewNodeId() == node_id).then_some(root)
+    }
+
+    /// Node::GetLayoutObject: whether `node_id` has a resident LayoutObject.
+    pub fn HasLayoutObjectForNode(&self, node_id: u64) -> bool {
+        self.tree.GetLayoutObjectForNode(node_id).is_some()
     }
 
     pub fn PaintCullRectHasScrolledEnough(&self, id: u64, offset: Offset) -> bool {
@@ -388,6 +488,14 @@ pub struct LayoutEngine {
     // can seed the replacement built after the next successful layout.
     scroll_paint_index_spare_: Option<ScrollPaintPropertyIndex>,
     pending_scroll_ids_: HashSet<u64>,
+    // PaintLayerScrollableArea::UpdateScrollOffset's SetNeedsPaintProperty-
+    // Update marks (paint_layer_scrollable_area.cc:427-453): scrollers whose
+    // resident area took a new offset since the last publication. A scroll
+    // offset is not a layout input, so these marks never invalidate layout
+    // or drop the resident result; the next scroll lifecycle refreshes only
+    // their paint properties, and a Paint-purpose layout that runs first
+    // republishes them.
+    pub(crate) scrolled_ids_: HashSet<u64>,
     pending_paint_ids_: HashSet<u64>,
     pending_inline_ink_ids_: HashSet<u64>,
     // A single Element::RebuildLayoutTree root can retain the rest of the
@@ -448,6 +556,7 @@ impl LayoutEngine {
             scroll_paint_index_replay_pending_: false,
             scroll_paint_index_spare_: None,
             pending_scroll_ids_: HashSet::new(),
+            scrolled_ids_: HashSet::new(),
             pending_paint_ids_: HashSet::new(),
             pending_inline_ink_ids_: HashSet::new(),
             pending_subtree_layout_id_: None,
@@ -492,6 +601,7 @@ impl LayoutEngine {
             self.scroll_paint_index_spare_ = Some(index);
         }
         self.pending_scroll_ids_.clear();
+        self.scrolled_ids_.clear();
         self.scroll_paint_index_replay_pending_ = false;
         self.pending_subtree_layout_id_ = None;
     }
@@ -906,7 +1016,20 @@ impl LayoutEngine {
         // reverse still requires Paint-data population.
         let has_current_output =
             layout_reuse_engine_output_reuse::has_current_output(self, purpose);
-        if has_current_output {
+        if has_current_output && purpose == LayoutUpdateKind::Paint && !self.scrolled_ids_.is_empty()
+        {
+            // A layout-clean tree whose scrollers carry only
+            // SetNeedsPaintPropertyUpdate (PaintLayerScrollableArea::
+            // UpdateScrollOffset, paint_layer_scrollable_area.cc:427-453):
+            // LocalFrameView::UpdateLayout has nothing to do, and the paint
+            // property update runs on the resident result in place.
+            let scroll = self.UpdateScrollLayout(true, false);
+            trace.set("scroll_properties_refreshed", 1.0);
+            trace.set("scroll_layout_fallback", scroll.FallbackTraceValue());
+            if scroll.update.is_some() {
+                return true;
+            }
+        } else if has_current_output {
             trace.set("clean_output_reused", 1.0);
             return false;
         }
@@ -1152,20 +1275,49 @@ impl LayoutEngine {
     /// The update runs on the resident result, which stays published
     /// (PaintLayerScrollableArea::UpdateScrollOffset on the live LayoutBox);
     /// no result leaves the engine.
+    ///
+    /// A scroll offset is not a layout input: the scrollers' areas already
+    /// hold their offsets and carry SetNeedsPaintPropertyUpdate
+    /// (`scrolled_ids_`); this refreshes only their paint properties unless
+    /// another input forced layout. The result names the reason whenever
+    /// the retained-geometry path was not taken.
     #[doc(hidden)]
     pub fn UpdateScrollLayout(
         &mut self,
         scroll_only: bool,
         refresh_cull_rect: bool,
-    ) -> Option<ScrollLayoutUpdate> {
-        let mut fragments = self.fragments.take()?;
-        let update = self.UpdateScrollLayoutOn(&mut fragments, scroll_only, refresh_cull_rect);
-        // The scroll update keeps (or replaces) the resident Paint result.
-        self.output_kind = LayoutUpdateKind::Paint;
-        self.invalidated_fragments_ = None;
-        self.published_result_stale_ = false;
-        self.fragments = Some(fragments);
-        update
+    ) -> ScrollLayoutResult {
+        let mut trace = browser_tracing::span("layout", "LayoutEngine.UpdateScrollLayout");
+        trace.set("offset_only", scroll_only as u8 as f64);
+        trace.set("refresh_cull_rect", refresh_cull_rect as u8 as f64);
+        trace.set("scrolled_scrollers", self.scrolled_ids_.len() as f64);
+        // The PaintLayerScrollableArea marks become this update's targeted
+        // scroll-property refresh set.
+        let scrolled = std::mem::take(&mut self.scrolled_ids_);
+        self.pending_scroll_ids_.extend(scrolled);
+        trace.set("pending_scrolls", self.pending_scroll_ids_.len() as f64);
+        // The resident result is lent to the update for this call only (a
+        // relayout below replaces `self.fragments` while it runs) and always
+        // returned; a scroll never discards it.
+        let result = match self.fragments.take() {
+            None => ScrollLayoutResult::Refused(ScrollLayoutFallback::NoResidentResult),
+            Some(mut fragments) => {
+                let result = self.UpdateScrollLayoutOn(
+                    &mut fragments,
+                    scroll_only,
+                    refresh_cull_rect,
+                    &mut trace,
+                );
+                // The scroll update keeps (or replaces) the resident Paint result.
+                self.output_kind = LayoutUpdateKind::Paint;
+                self.invalidated_fragments_ = None;
+                self.published_result_stale_ = false;
+                self.fragments = Some(fragments);
+                result
+            }
+        };
+        trace.set("scroll_layout_fallback", result.FallbackTraceValue());
+        result
     }
 
     fn UpdateScrollLayoutOn(
@@ -1173,18 +1325,15 @@ impl LayoutEngine {
         fragments: &mut LayoutResultHandle,
         scroll_only: bool,
         refresh_cull_rect: bool,
-    ) -> Option<ScrollLayoutUpdate> {
-        let mut trace = browser_tracing::span("layout", "LayoutEngine.UpdateScrollLayout");
-        trace.set("offset_only", scroll_only as u8 as f64);
-        trace.set("refresh_cull_rect", refresh_cull_rect as u8 as f64);
-        trace.set("pending_scrolls", self.pending_scroll_ids_.len() as f64);
+        trace: &mut browser_tracing::Span,
+    ) -> ScrollLayoutResult {
         if self.tree_.is_none() {
-            return None;
+            return ScrollLayoutResult::Refused(ScrollLayoutFallback::NoLayoutTree);
         }
         let root = self.RootPointer();
         let box_ptr = DynamicTo::<LayoutBox>(root);
         if box_ptr.is_null() {
-            return None;
+            return ScrollLayoutResult::Refused(ScrollLayoutFallback::NoLayoutTree);
         }
         let before = unsafe { &*box_ptr }.GetLayoutResult(0);
         trace.set("needs_layout", unsafe { &*root }.NeedsLayout() as u8 as f64);
@@ -1203,21 +1352,36 @@ impl LayoutEngine {
             trace.set("text_overflow_snapshot_invalid", invalid as u8 as f64);
         }
         if scroll_only && !unsafe { &*root }.NeedsLayout() && !before.is_null() {
-            let refreshed =
+            let Some(refreshed) =
                 layout_fragment_retained_scroll_refresh::refresh_retained_scroll_geometry(
                     self,
                     root,
                     fragments,
                     refresh_cull_rect,
-                )?;
+                )
+            else {
+                return ScrollLayoutResult::Refused(ScrollLayoutFallback::CullRectRefreshRejected);
+            };
             if let Some(indexed) = refreshed.indexed_refresh {
                 trace.set("indexed_refresh", indexed as u8 as f64);
             } else {
                 trace.set("scroll_cull_data_refreshed", 1.0);
             }
             trace.set("retained_geometry", 1.0);
-            return Some(refreshed.update);
+            return match refreshed.update {
+                ScrollLayoutUpdate::RetainedGeometry => ScrollLayoutResult::Retained(),
+                ScrollLayoutUpdate::RefreshedLayout => {
+                    ScrollLayoutResult::Refreshed(ScrollLayoutFallback::CullRectRefresh)
+                }
+            };
         }
+        let reason = if !scroll_only {
+            ScrollLayoutFallback::MixedInput
+        } else if unsafe { &*root }.NeedsLayout() {
+            ScrollLayoutFallback::NeedsLayout
+        } else {
+            ScrollLayoutFallback::NoRootResult
+        };
         self.RunLayoutWithoutPublication();
         let after = unsafe { &*box_ptr }.GetLayoutResult(0);
         trace.set("layout_result_changed", (before != after) as u8 as f64);
@@ -1230,7 +1394,7 @@ impl LayoutEngine {
         } else {
             registry.RefreshScrollPaintProperties(unsafe { &mut *root }, fragments, false);
         }
-        Some(ScrollLayoutUpdate::RefreshedLayout)
+        ScrollLayoutResult::Refreshed(reason)
     }
 
     /// Commit Blink's main-thread CullRectUpdater scroll baseline without

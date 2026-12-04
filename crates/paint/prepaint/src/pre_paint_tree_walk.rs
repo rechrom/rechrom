@@ -474,6 +474,9 @@ pub struct PaintTreeNode<'a> {
     pub cull_rect: Option<PaintRect>,
     pub self_cull_rect: Option<PaintRect>,
     pub(crate) cull_decision_inputs: crate::cull_rect_updater::CullRectDecisionInputs,
+    /// Whether ApplyPaintProperties expanded the self and the contents cull
+    /// rect (CullRect::ApplyPaintProperties' return value); trace input only.
+    pub(crate) cull_rect_expanded: (bool, bool),
     pub transforms: FlatTransforms,
     pub local_transforms: Vec<TransformMatrix>,
     /// ObjectPaintProperties::PaintOffsetTranslation. Keeping the source slot
@@ -616,6 +619,7 @@ impl<'a> PaintTreeNode<'a> {
             cull_rect: None,
             self_cull_rect: None,
             cull_decision_inputs: Default::default(),
+            cull_rect_expanded: (false, false),
             transforms: FlatTransforms::default(),
             local_transforms: Vec::new(),
             paint_offset_translation: None,
@@ -5332,8 +5336,25 @@ impl PrePaintTreeWalk {
             node.local_transforms.insert(0, svg);
             node.applies_transform = true;
         }
+        // Chromium keeps cull rects only on PaintLayers (cull_rect_updater.cc:
+        // 393-435) and gates the repaint on that layer's own
+        // PreviousPaintResult (cc:44-49). An object without a PaintLayer has
+        // no Chromium cull rect; Rechrom keeps flat-replay rects for it, whose
+        // recording can be incomplete only when its painting layer's was
+        // (PaintLayerPainter::Paint folds every painted descendant into that
+        // result, paint_layer_painter.cc:589-596). Defaulting such an object
+        // to kMayBeClippedByCullRect repainted its layer on every cull move.
+        let cull_repaint_result = if cursor.OwnPaintLayer().is_some() {
+            old_previous_paint_result
+        } else {
+            cursor
+                .PaintingLayer()
+                .map_or(paint_artifact::PaintResult::kMayBeClippedByCullRect, |layer| {
+                    layer.PreviousPaintResult()
+                })
+        };
         let cull_change_needs_repaint = CullRectChangeNeedsRepaint(
-            old_previous_paint_result,
+            cull_repaint_result,
             old_self_cull_rect,
             old_contents_cull_rect,
             node.self_cull_rect,
@@ -5341,6 +5362,20 @@ impl PrePaintTreeWalk {
         );
         if cull_change_needs_repaint {
             self.stats.cull_change_repaints += 1;
+            if browser_tracing::enabled() {
+                crate::cull_rect_updater::TraceCullChangeRepaint(
+                    cursor,
+                    &fragment,
+                    &node.properties.nodes,
+                    old_previous_paint_result,
+                    cull_repaint_result,
+                    old_self_cull_rect,
+                    old_contents_cull_rect,
+                    node.self_cull_rect,
+                    node.cull_rect,
+                    node.cull_rect_expanded,
+                );
+            }
             InvalidateClientsForCullRectChange(
                 node.fragment
                     .as_mut()

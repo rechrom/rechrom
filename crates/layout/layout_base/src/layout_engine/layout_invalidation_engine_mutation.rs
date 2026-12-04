@@ -154,7 +154,11 @@ impl LayoutEngine {
                 ..
             }
         );
-        if !paint_only_set_style {
+        // A scroll offset is not a layout input and keeps the resident result
+        // (see the ScrollOffset arm), so it keeps the result's pending
+        // targeted paint refreshes too.
+        let scroll_offset = matches!(&mutation, LayoutMutation::ScrollOffset { .. });
+        if !paint_only_set_style && !scroll_offset {
             self.pending_paint_ids_.clear();
             self.pending_inline_ink_ids_.clear();
         }
@@ -177,6 +181,7 @@ impl LayoutEngine {
             LayoutMutation::TreeUpdate(_)
                 | LayoutMutation::SelectionPaint { .. }
                 | LayoutMutation::EditingState(_)
+                | LayoutMutation::ScrollOffset { .. }
         ) {
             self.pending_subtree_layout_id_ = None;
         }
@@ -288,11 +293,10 @@ impl LayoutEngine {
                 let mut trace =
                     crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::NodeInput);
                 trace.set("node_id", node_id as f64);
-                let input = crate::style_projection::BorrowComputedStyle(style, resources, None);
                 let update = self
                     .tree_
                     .as_mut()
-                    .and_then(|tree| tree.SetStyleForNode(node_id, input));
+                    .and_then(|tree| tree.SetStyleForNode(node_id, style, resources));
                 if let Some(update) = update.as_ref() {
                     RefreshCompatibleNodeInputCache(&mut self.boundary_cache_, update);
                     self.tree_facts_ = None;
@@ -382,13 +386,18 @@ impl LayoutEngine {
                 offset,
                 scroll_type,
             } => {
-                self.fragments = None;
+                // PaintLayerScrollableArea::UpdateScrollOffset
+                // (core/paint/paint_layer_scrollable_area.cc:427-453 at
+                // Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15) marks
+                // the box SetNeedsPaintPropertyUpdate and never invalidates
+                // layout: the resident result stays published and only the
+                // scroller's paint properties are refreshed later.
                 let applied = self
                     .tree_
                     .as_mut()
                     .is_some_and(|tree| tree.UpdateScrollOffset(node_id, offset, scroll_type));
                 if applied {
-                    self.pending_scroll_ids_.insert(node_id);
+                    self.scrolled_ids_.insert(node_id);
                 }
                 applied
             }

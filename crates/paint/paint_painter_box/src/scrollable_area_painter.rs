@@ -270,6 +270,19 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
             if !IsVisible(self.node, &visual_rect) {
                 return;
             }
+            // Consumed from the live Scrollbar when recorded; a detached
+            // payload conservatively needs an update of every part.
+            let display_update = fragment
+                .paint
+                .TakeScrollbarNeedsUpdateDisplay(axis.display_item_client_id);
+            let needs_update_display = display_update
+                .map(|update| update.needs_update_display)
+                .or(axis.needs_update_display)
+                .unwrap_or(true);
+            let thumb_needs_repaint = display_update
+                .map_or(needs_update_display, |update| update.thumb_needs_repaint);
+            let track_and_buttons_need_repaint = display_update
+                .map_or(needs_update_display, |update| update.track_and_buttons_need_repaint);
             let _scrollbar_effect = ScrollbarProperties(self.node, axis.horizontal)
                 .map(|state| ScopedPaintChunkProperties::state(self.context, state));
             self.context.borrow_mut().BeginScrollbarDisplayItem(
@@ -314,13 +327,9 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                     overlay: uses_overlay_scrollbars,
                     left_side_vertical: axis.left_side_vertical,
                     minimum_thumb_length: theme.minimum_thumb_length,
-                    // Consumed from the live Scrollbar when recorded; a
-                    // detached payload conservatively needs an update.
-                    needs_update_display: fragment
-                        .paint
-                        .TakeScrollbarNeedsUpdateDisplay(axis.display_item_client_id)
-                        .or(axis.needs_update_display)
-                        .unwrap_or(true),
+                    needs_update_display,
+                    thumb_needs_repaint,
+                    track_and_buttons_need_repaint,
                     hit_test_opaqueness: ScrollbarHitTestOpaqueness(
                         fragment,
                         !theme.allows_hit_test,

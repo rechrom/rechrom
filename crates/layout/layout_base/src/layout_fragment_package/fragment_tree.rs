@@ -73,6 +73,17 @@ pub struct ScrollbarClients {
     pub horizontal: Option<(u64, PaintClientState)>,
     pub vertical: Option<(u64, PaintClientState)>,
 }
+
+/// The live Scrollbar's display-update flags a ScrollbarDisplayItem consumes
+/// when it is recorded: NeedsUpdateDisplay (scrollbar_display_item.cc:
+/// 46-68,103-106) and the per-part repaint flags PaintedScrollbarLayer reads
+/// through ScrollbarLayerDelegate (scrollbar.h:174-181).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScrollbarDisplayUpdate {
+    pub needs_update_display: bool,
+    pub thumb_needs_repaint: bool,
+    pub track_and_buttons_need_repaint: bool,
+}
 use crate::internal::selection_state::SelectionState;
 
 /// Opaque reference to a resident source LayoutObject that PrePaint retains
@@ -3061,10 +3072,13 @@ impl PaintProperties {
 
     /// ScrollbarDisplayItem consumes the live Scrollbar's NeedsUpdateDisplay
     /// once and clears it (scrollbar_display_item.cc:46-68,103-106;
-    /// scrollbar_layer_delegate.cc:149-155): read and clear the flag of the
-    /// scrollbar whose DisplayItemClient is `id`. None for a payload with no
-    /// live scrollbar.
-    pub fn TakeScrollbarNeedsUpdateDisplay(&self, id: u64) -> Option<bool> {
+    /// scrollbar_layer_delegate.cc:149-155): read and clear the flags of the
+    /// scrollbar whose DisplayItemClient is `id`. The part repaint flags are
+    /// consumed with it, as the recorded payload is the cc::Scrollbar the
+    /// PaintedScrollbarLayer paints through (its PaintThumb /
+    /// PaintTrackAndButtons clear them, scrollbar_layer_delegate.cc:184-216).
+    /// None for a payload with no live scrollbar.
+    pub fn TakeScrollbarNeedsUpdateDisplay(&self, id: u64) -> Option<ScrollbarDisplayUpdate> {
         if id == 0 {
             return None;
         }
@@ -3077,9 +3091,15 @@ impl PaintProperties {
         for scrollbar in [area.HorizontalScrollbar(), area.VerticalScrollbar()] {
             if let Some(scrollbar) = unsafe { scrollbar.as_ref() } {
                 if scrollbar.DisplayItemClient().Id() as u64 == id {
-                    let needs_update_display = scrollbar.NeedsUpdateDisplay();
+                    let update = ScrollbarDisplayUpdate {
+                        needs_update_display: scrollbar.NeedsUpdateDisplay(),
+                        thumb_needs_repaint: scrollbar.ThumbNeedsRepaint(),
+                        track_and_buttons_need_repaint: scrollbar.TrackAndButtonsNeedRepaint(),
+                    };
                     scrollbar.ClearNeedsUpdateDisplay();
-                    return Some(needs_update_display);
+                    scrollbar.ClearThumbNeedsRepaint();
+                    scrollbar.ClearTrackAndButtonsNeedRepaint();
+                    return Some(update);
                 }
             }
         }

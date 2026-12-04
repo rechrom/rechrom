@@ -4,7 +4,7 @@ use crate::persistent_document::{
     DOMInputType, DOMNamespace, DOMNodeType, DOMShadowRootMode, PseudoContent, PseudoElement,
 };
 use crate::{Document, UserInteractionState, DOM};
-use layout::values::{ComputedStyle, NodeKind};
+use layout::values::NodeKind;
 use layout::mutation::{LayoutMutation, LayoutTreeBuilder, LayoutTreeUpdate};
 use layout::object::LayoutObject;
 #[cfg(test)]
@@ -34,8 +34,7 @@ fn CanonicalIsBlockContainer(display: foundation::EDisplay) -> bool {
 fn ElementKind(
     document: &Document,
     index: usize,
-    style: &ComputedStyle,
-    source: Option<&StyleComputedStyle>,
+    source: &StyleComputedStyle,
 ) -> NodeKind {
     let node = document.Node(index);
     match node.Namespace() {
@@ -55,7 +54,7 @@ fn ElementKind(
             "foreignObject" => NodeKind::kSvgForeignObject,
             // SVGGElement::CreateLayoutObject preserves resources below a
             // display:none group through LayoutSVGHiddenContainer.
-            "g" if source.is_some_and(|style| style.Display() == foundation::EDisplay::kNone) => {
+            "g" if source.Display() == foundation::EDisplay::kNone => {
                 NodeKind::kSvgHiddenContainer
             }
             "defs" => NodeKind::kSvgHiddenContainer,
@@ -93,7 +92,7 @@ fn ElementKind(
             }
             _ => NodeKind::kSvgGroup,
         },
-        DOMNamespace::kHTML => element_kind_html(document, index, style, source),
+        DOMNamespace::kHTML => element_kind_html(document, index, source),
         DOMNamespace::kMathML => element_kind_mathml(node),
         DOMNamespace::kNone => NodeKind::kBox,
     }
@@ -408,7 +407,7 @@ fn IsAtomicFirstLetterBoundary(
     source: &StyleComputedStyle,
 ) -> bool {
     matches!(
-        ElementKind(document, index, &ComputedStyle::default(), Some(source)),
+        ElementKind(document, index, source),
         NodeKind::kLineBreak
             | NodeKind::kWordBreak
             | NodeKind::kReplaced
@@ -558,9 +557,7 @@ fn AppendInitialLetter(
         insertion.originating_id | (1 << 45),
         insertion.candidate.prefix.clone(),
         "::first-letter-text".into(),
-        std::ptr::null(),
         true,
-        std::ptr::null(),
     );
     let remaining = tree.AddTextFromStyle(
         unsafe { &mut *parent },
@@ -679,9 +676,7 @@ fn AppendListMarker(
                         id | bits.text_bit,
                         marker_text,
                         format!("{name}-text"),
-                        std::ptr::null(),
                         true,
-                        std::ptr::null(),
                     );
                 }
                 for (ordinal, content) in pseudo.content.iter().enumerate() {
@@ -693,9 +688,7 @@ fn AppendListMarker(
                                 id | bits.text_bit | sequence,
                                 value.clone(),
                                 format!("{name}-text-{ordinal}"),
-                                std::ptr::null(),
                                 true,
-                                std::ptr::null(),
                             );
                         }
                         PseudoContent::Image {
@@ -762,9 +755,7 @@ fn AppendListMarker(
                         id | bits.text_bit,
                         marker_text[..marker_text.len() - 1].into(),
                         format!("{name}-symbol"),
-                        std::ptr::null(),
                         true,
-                        std::ptr::null(),
                     );
                     let mut suffix_builder = ComputedStyleBuilder::from_style(marker_style);
                     suffix_builder.SetWidth(&foundation::Length::Fixed(12.0));
@@ -786,9 +777,7 @@ fn AppendListMarker(
                         id | bits.text_bit,
                         marker_text,
                         format!("{name}-text"),
-                        std::ptr::null(),
                         true,
-                        std::ptr::null(),
                     );
                 }
             }
@@ -1012,9 +1001,7 @@ fn AppendPseudoElement(
                         id | text_bit,
                         p.text.clone(),
                         format!("{name}-text"),
-                        std::ptr::null(),
                         true,
-                        std::ptr::null(),
                     );
                 }
             }
@@ -1066,9 +1053,7 @@ fn AppendPseudoElement(
                                 id | text_bit | sequence,
                                 value.clone(),
                                 format!("{name}-text-{ordinal}"),
-                                std::ptr::null(),
                                 true,
-                                std::ptr::null(),
                             );
                         }
                     }
@@ -1245,9 +1230,7 @@ fn AppendSelectedChildren<'a>(
                         node.Id(),
                         node.Data().into(),
                         "#text".into(),
-                        std::ptr::null(),
                         false,
-                        std::ptr::null(),
                     );
                     // LayoutText(Node*): node_ is the Text node
                     // (layout_text.cc LayoutText::LayoutText).
@@ -1340,7 +1323,7 @@ fn AppendSelectedChildren<'a>(
             svg_clip_path_graphs,
             document.SVGResourceScope(child),
         );
-        let kind = ElementKind(document, child, &ComputedStyle::default(), Some(source_style));
+        let kind = ElementKind(document, child, source_style);
         let range = document.InputType(child) == Some(DOMInputType::kRange);
         let file = document.InputType(child) == Some(DOMInputType::kFile);
         let select = node.IsHTMLElement("select");
@@ -1514,9 +1497,7 @@ fn AppendSelectedChildren<'a>(
                         button_node.Id() | (1 << 58),
                         label.into(),
                         "::file-upload-label".into(),
-                        std::ptr::null(),
                         false,
-                        std::ptr::null(),
                     );
                 }
             }
@@ -1567,9 +1548,7 @@ fn AppendSelectedChildren<'a>(
                             text.Id(),
                             text.Data().into(),
                             "::file-status-label".into(),
-                            std::ptr::null(),
                             false,
-                            std::ptr::null(),
                         );
                     }
                 }
@@ -1595,9 +1574,7 @@ fn AppendSelectedChildren<'a>(
                     node.Id() | (1 << 55),
                     label.into(),
                     "::button-label".into(),
-                    std::ptr::null(),
                     false,
-                    std::ptr::null(),
                 );
             }
         }
@@ -1625,9 +1602,7 @@ fn AppendSelectedChildren<'a>(
                 node.Id() | (1 << 51),
                 SelectDisplayedText(document, child),
                 "::select-value".into(),
-                std::ptr::null(),
                 false,
-                std::ptr::null(),
             );
         }
         let textarea = node.IsHTMLElement("textarea");
@@ -1688,9 +1663,7 @@ fn AppendSelectedChildren<'a>(
                                     "::placeholder"
                                 }
                                 .into(),
-                                std::ptr::null(),
                                 false,
-                                std::ptr::null(),
                             );
                         }
                     }
@@ -1750,9 +1723,7 @@ fn AppendSelectedChildren<'a>(
                             editor_node.Id(),
                             editor_node.Data().into(),
                             "::text-control-value".into(),
-                            std::ptr::null(),
                             false,
-                            std::ptr::null(),
                         );
                     }
                 } else if editor_node.IsHTMLElement("br") {
@@ -1909,6 +1880,52 @@ fn AppendSelectedChildren<'a>(
     }
 }
 
+/// The Document's LayoutView: Document::Initialize creates it over the
+/// Document with StyleResolver::StyleForViewport
+/// (third_party/blink/renderer/core/dom/document.cc:3298-3306,
+/// core/css/resolver/style_resolver.cc:1315-1332, Chromium
+/// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15). StyleEngine keeps that
+/// viewport style on the Document (StyleEngine::UpdateViewportStyle); before
+/// the first style update the view takes the initial style
+/// (ComputedStyle::GetInitialStyleSingleton) it is derived from. The view
+/// binds no document resources.
+fn CreateLayoutView(
+    tree: &mut LayoutTreeBuilder<'_>,
+    document: &Document,
+    svg_filter_graphs: &std::sync::Arc<Vec<layout::values::SvgFilterGraph>>,
+) -> *mut LayoutObject {
+    let style = document.ViewportStyle().map_or_else(
+        StyleComputedStyle::GetInitialStyleSingleton,
+        |style| style.Get().cast_const(),
+    );
+    let svg_clip_resources = layout::values::SvgClipResourceBinding::default();
+    let svg_mask_resource = None;
+    let svg_fill_server = None;
+    let svg_stroke_server = None;
+    let replaced_image_shader = None;
+    let resources = layout::values::StyleResourceBindings::FromParts(
+        svg_filter_graphs,
+        &svg_clip_resources,
+        &svg_mask_resource,
+        None,
+        &svg_fill_server,
+        &svg_stroke_server,
+        &[],
+        &replaced_image_shader,
+    );
+    let view = tree.CreateRootFromStyle(
+        document.Node(document.Root()).Id(),
+        unsafe { &*style },
+        &resources,
+        None,
+        String::new(),
+    ) as *mut LayoutObject;
+    // LayoutView(ContainerNode* document): node_ is the Document
+    // (layout_view.cc LayoutView::LayoutView).
+    LayoutTreeBuilder::SetNode(unsafe { &mut *view }, document.RootHandle());
+    view
+}
+
 // cpp: dom_to_layout/layout_object_tree_builder.h:23-26
 // cpp: dom_to_layout/layout_object_tree_builder.cc:1487-1539
 /// Document::AttachLayoutTree (core/dom/document.cc:3306) /
@@ -1947,13 +1964,7 @@ pub fn AttachLayoutTree(
         // exists. Synchronous geometry/scroll getters can enter this lifecycle
         // while response bytes have not yet produced any HTML nodes.
         let Some(index) = index else {
-            let root = tree.CreateRootDefault(
-                document.Node(document.Root()).Id(),
-                &ComputedStyle::default(),
-            );
-            // LayoutView(ContainerNode* document): node_ is the Document
-            // (layout_view.cc LayoutView::LayoutView).
-            LayoutTreeBuilder::SetNode(root, document.RootHandle());
+            CreateLayoutView(tree, document, &svg_filter_graphs);
             return;
         };
         if document.DocumentType(document.Root())
@@ -1961,16 +1972,7 @@ pub fn AttachLayoutTree(
         {
             // Document::Initialize cc:3298-3306 creates the view separately;
             // SVGSVGElement creates its own LayoutSVGRoot below that view.
-            let style = document
-                .ViewportStyle()
-                .expect("SVG Document viewport style owner");
-            let input = ComputedStyle {
-                style: style.Get(),
-                ..Default::default()
-            };
-            let view = tree.CreateRootDefault(document.Node(document.Root()).Id(), &input)
-                as *mut LayoutObject;
-            LayoutTreeBuilder::SetNode(unsafe { &mut *view }, document.RootHandle());
+            let view = CreateLayoutView(tree, document, &svg_filter_graphs);
             AppendSelectedChildren(
                 &mut tree,
                 document,
@@ -1987,33 +1989,15 @@ pub fn AttachLayoutTree(
         }
         let node = document.Node(index);
         let Some(resolved) = document.ResolvedStyleFor(index) else {
-            let root = tree.CreateRootDefault(
-                document.Node(document.Root()).Id(),
-                &ComputedStyle::default(),
-            );
-            // LayoutView(ContainerNode* document): node_ is the Document
-            // (layout_view.cc LayoutView::LayoutView).
-            LayoutTreeBuilder::SetNode(root, document.RootHandle());
+            CreateLayoutView(tree, document, &svg_filter_graphs);
             return;
         };
         if !resolved.generates_box {
-            let root = tree.CreateRootDefault(
-                document.Node(document.Root()).Id(),
-                &ComputedStyle::default(),
-            );
-            // LayoutView(ContainerNode* document): node_ is the Document
-            // (layout_view.cc LayoutView::LayoutView).
-            LayoutTreeBuilder::SetNode(root, document.RootHandle());
+            CreateLayoutView(tree, document, &svg_filter_graphs);
             return;
         }
         let Some(source_style) = (unsafe { resolved.computed_style_owner.Get().as_ref() }) else {
-            let root = tree.CreateRootDefault(
-                document.Node(document.Root()).Id(),
-                &ComputedStyle::default(),
-            );
-            // LayoutView(ContainerNode* document): node_ is the Document
-            // (layout_view.cc LayoutView::LayoutView).
-            LayoutTreeBuilder::SetNode(root, document.RootHandle());
+            CreateLayoutView(tree, document, &svg_filter_graphs);
             return;
         };
         let root_clip_resources = super::layout_object_tree_builder::svg_clip_resource_binding(

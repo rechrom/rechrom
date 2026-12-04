@@ -3318,12 +3318,21 @@ impl PageState {
         if !self.document.HasPendingScrollUpdates() {
             return false;
         }
-        // The queued offsets reach Layout's resident ScrollableAreas below,
-        // on every path; the document's queue ends here.
+        // SetScrollOffset / DidCompositorScroll already moved each scroller's
+        // resident PaintLayerScrollableArea (the offset's only owner), which
+        // marked it SetNeedsPaintPropertyUpdate. The queue only names the
+        // dirty scrollers; no offset is replayed into Layout, so the resident
+        // result is never discarded for a scroll
+        // (PaintLayerScrollableArea::UpdateScrollOffset never invalidates
+        // layout, paint_layer_scrollable_area.cc:427-453 at Chromium
+        // 6c1d401fcca5e1b0030563a90c2f2bba168e0c15). The queue ends here.
         let document::PendingScrollUpdates {
             updates,
             compositor_owned,
         } = self.document.TakePendingScrollUpdates();
+        let scrollers: Vec<u64> = updates.iter().map(|update| update.node_id).collect();
+        // 0 means the retained-geometry direct path was taken (or not tried).
+        trace.set("scroll_layout_fallback", 0.0);
         let mut reused_recordings = false;
         let reused = frame.is_some_and(|frame| {
             // A pending tree/layout change must replace the resident geometry,
@@ -3385,14 +3394,18 @@ impl PageState {
                     &mut engine,
                     &mut self.document.borrow_mut(),
                     &self.constraints.borrow(),
-                    &updates,
+                    &scrollers,
                     offset_only,
                 )
             };
+            // Why the retained-geometry direct path was not taken
+            // (layout::lifecycle::ScrollLayoutFallback discriminant).
+            trace.set("scroll_layout_fallback", scroll_layout.FallbackTraceValue());
+            let scroll_fallback = scroll_layout.fallback;
 
             lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::AfterPerformLayout);
             lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::LayoutClean);
-            let Some(scroll_layout) = scroll_layout else {
+            let Some(scroll_layout) = scroll_layout.update else {
                 lifecycle.ScheduleLayout();
                 if let Some(result) = self.layout_engine.borrow().GetLayoutResult() {
                     frame.fragments = result.Handle().clone();
@@ -3435,7 +3448,7 @@ impl PageState {
                         != crate::persistent_layout::ScrollLayoutUpdate::RetainedGeometry)
             {
                 eprintln!(
-                    "scroll-layout-admission input_offset_only={} resolved_noop={} mode={}",
+                    "scroll-layout-admission input_offset_only={} resolved_noop={} mode={} fallback={:?}",
                     self.scroll_only.get(),
                     offset_only && !self.scroll_only.get(),
                     if scroll_layout
@@ -3443,12 +3456,13 @@ impl PageState {
                     {
                         "retained-geometry"
                     } else if offset_only {
-                        // These are the two remaining native fast-path gates;
-                        // do not attribute this fallback to the input flag.
-                        "native-needs-layout-or-missing-result"
+                        // These are the remaining native fast-path gates; the
+                        // fallback reason names which one rejected it.
+                        "native-fallback"
                     } else {
                         "unresolved-mixed-input"
-                    }
+                    },
+                    scroll_fallback,
                 );
             }
             // The impl tree has already applied a compositor-owned offset.
@@ -3543,29 +3557,16 @@ impl PageState {
         });
         if !reused {
             // A resource/style mutation may reject the retained scroll-only
-            // path, but Chromium still applies the explicit scroll to its
-            // resident ScrollableArea before the ensuing full layout. Deliver
-            // the same typed mutation now so ScrollAnchor drops the obsolete
-            // pre-user-scroll baseline; the full layout remains responsible
-            // for publishing the replacement result.
-            let mut applied_scrolls = 0usize;
-            {
-                let mut layout = self.layout_engine.borrow_mut();
-                let mut document = self.document.borrow_mut();
-                for &(node_id, offset, scroll_type) in updates.iter() {
-                    if document.EmitScrollOffset(node_id, offset, scroll_type, |document, mutation| {
-                        !layout.Apply(document, mutation).is_empty()
-                    }) {
-                        applied_scrolls += 1;
-                    }
-                }
-            }
-            trace.set("mixed_scrolls_applied", applied_scrolls as f64);
-            // The scroll offsets above reached their resident ScrollableAreas
-            // (a node without one has no scroll offset to keep),
-            // and the mutation that rejected the retained path carries its
-            // own invalidation. Chromium runs layout over the same
-            // LayoutObject tree here; it does not rebuild the tree.
+            // path. The explicit scroll already reached its resident
+            // ScrollableArea when it was taken (SetScrollOffset /
+            // DidCompositorScroll, which also cleared the obsolete
+            // ScrollAnchor baseline), and the area's SetNeedsPaintPropertyUpdate
+            // mark stays on Layout until the next Paint-purpose layout
+            // refreshes it; nothing is replayed here. The mutation that
+            // rejected the retained path carries its own invalidation.
+            // Chromium runs layout over the same LayoutObject tree here; it
+            // does not rebuild the tree.
+            trace.set("mixed_scrollers", scrollers.len() as f64);
             self.document.borrow_mut().InvalidateLayoutGeometry();
         }
         trace.set("records_reused", reused_recordings as u8 as f64);

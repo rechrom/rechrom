@@ -3,14 +3,15 @@
 use super::*;
 
 impl LayoutObjectTreeStorage {
+    /// `new_style` is the ComputedStyle the object would take.
     #[inline(always)]
     pub(super) fn Compatible(
         old: &ManagedObject,
         parent: *mut LayoutObject,
         input: &AttachmentInput,
-        effective: &ComputedStyle,
+        new_style: *const StyleComputedStyle,
     ) -> bool {
-        managed_object_compatible(old, parent, input, effective)
+        managed_object_compatible(old, parent, input, new_style)
     }
 
     #[inline(always)]
@@ -18,9 +19,9 @@ impl LayoutObjectTreeStorage {
         old: &ManagedObject,
         parent: *mut LayoutObject,
         input: &AttachmentInput,
-        effective: &ComputedStyle,
+        new_style: *const StyleComputedStyle,
     ) -> bool {
-        managed_style_update_compatible(old, parent, input, effective)
+        managed_style_update_compatible(old, parent, input, new_style)
     }
 }
 
@@ -34,12 +35,10 @@ fn object_kind_compatible(
     old: &ManagedObject,
     parent: *mut LayoutObject,
     input: &AttachmentInput,
-    effective: &ComputedStyle,
+    new_style: *const StyleComputedStyle,
 ) -> bool {
     let canonical_kind_compatible =
-        match (unsafe { old.effective_computed_style.as_ref() }, unsafe {
-            effective.style.as_ref()
-        }) {
+        match (unsafe { old.effective_computed_style.as_ref() }, unsafe { new_style.as_ref() }) {
             (Some(old_style), Some(new_style)) => {
                 let old_animations = unsafe { old_style.Animations().Get().as_ref() };
                 let new_animations = unsafe { new_style.Animations().Get().as_ref() };
@@ -54,27 +53,7 @@ fn object_kind_compatible(
                             .all(|name| name.Get().is_null()),
                     }
             }
-            _ => {
-                old.effective_style.display == effective.display
-                    && old
-                        .effective_style
-                        .extended
-                        .as_ref()
-                        .map(|extended| extended.initial_letter)
-                        == effective
-                            .extended
-                            .as_ref()
-                            .map(|extended| extended.initial_letter)
-                    && old
-                        .effective_style
-                        .extended
-                        .as_ref()
-                        .map(|extended| &extended.timeline_trigger_names)
-                        == effective
-                            .extended
-                            .as_ref()
-                            .map(|extended| &extended.timeline_trigger_names)
-            }
+            _ => false,
         };
     old.parent == parent
         && old.input.kind == input.kind
@@ -87,21 +66,16 @@ fn managed_object_compatible(
     old: &ManagedObject,
     parent: *mut LayoutObject,
     input: &AttachmentInput,
-    effective: &ComputedStyle,
+    new_style: *const StyleComputedStyle,
 ) -> bool {
-    if !object_kind_compatible(old, parent, input, effective) {
+    if !object_kind_compatible(old, parent, input, new_style) {
         return false;
     }
-    match (unsafe { old.effective_computed_style.as_ref() }, unsafe {
-        effective.style.as_ref()
-    }) {
+    match (unsafe { old.effective_computed_style.as_ref() }, unsafe { new_style.as_ref() }) {
         (Some(old), Some(new)) => {
             old.GetPosition() == new.GetPosition() && old.Floating() == new.Floating()
         }
-        _ => {
-            old.effective_style.position == effective.position
-                && old.effective_style.floating == effective.floating
-        }
+        _ => false,
     }
 }
 
@@ -114,20 +88,15 @@ fn managed_style_update_compatible(
     old: &ManagedObject,
     parent: *mut LayoutObject,
     input: &AttachmentInput,
-    effective: &ComputedStyle,
+    new_style: *const StyleComputedStyle,
 ) -> bool {
-    if !object_kind_compatible(old, parent, input, effective) {
+    if !object_kind_compatible(old, parent, input, new_style) {
         return false;
     }
-    let old_style = unsafe { old.effective_computed_style.as_ref() };
-    let new_style = unsafe { effective.style.as_ref() };
-    match (old_style, new_style) {
+    match (unsafe { old.effective_computed_style.as_ref() }, unsafe { new_style.as_ref() }) {
         (Some(old_style), Some(new_style)) => {
             !StyleComputedStyle::NeedsReinsertLayoutTree(old_style, new_style)
         }
-        _ => {
-            old.effective_style.position == effective.position
-                && old.effective_style.floating == effective.floating
-        }
+        _ => false,
     }
 }

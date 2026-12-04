@@ -4,7 +4,7 @@ use layout::result::LayoutResultHandle;
 #[cfg(test)]
 use layout::result::FragmentPaintData;
 use layout::lifecycle::{PrePaintInputUpdate, Until};
-use layout::{LayoutEngine, values::ConstraintSpace, result::PaintFragmentCursor};
+use layout::{LayoutEngine, values::ConstraintSpace};
 /// Document::UpdateStyleAndLayoutTree's attachment stage. The document emits
 /// its existing incremental mutations into the same resident LayoutObject tree;
 /// this stage does not calculate or publish fragment geometry.
@@ -262,82 +262,98 @@ pub(crate) fn RefreshTargetedPaintDataWithEngine(
 /// refreshing paint-only scroll, sticky and scrollbar properties.
 pub(crate) use layout::lifecycle::ScrollLayoutUpdate;
 
+pub(crate) use layout::lifecycle::{ScrollLayoutFallback, ScrollLayoutResult};
+
 #[cfg(test)]
 pub(crate) fn LayoutPersistentScrollDocument(
     engine: &mut LayoutEngine,
     owner: &mut DOM,
     constraints: &ConstraintSpace,
-    changes: &[(
-        u64,
-        layout::values::Offset,
-        layout_style::style::scroll_enums::mojom::blink::ScrollType,
-    )],
+    scrollers: &[u64],
     scroll_only: bool,
 ) -> bool {
     LayoutPersistentScrollDocumentWithMode(
         engine,
         owner,
         constraints,
-        changes,
+        scrollers,
         scroll_only,
     )
+    .update
     .is_some()
 }
 
+/// The scroll lifecycle for `scrollers`, whose resident
+/// PaintLayerScrollableAreas already took their offsets
+/// (ScrollableArea::SetScrollOffset / DidCompositorScroll ->
+/// PaintLayerScrollableArea::UpdateScrollOffset, core/paint/
+/// paint_layer_scrollable_area.cc:427-453 at Chromium
+/// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15). Nothing replays an offset:
+/// the areas carry SetNeedsPaintPropertyUpdate, and Layout refreshes their
+/// paint properties on the resident result.
 pub(crate) fn LayoutPersistentScrollDocumentWithMode(
     engine: &mut LayoutEngine,
     owner: &mut DOM,
     constraints: &ConstraintSpace,
-    changes: &[(
-        u64,
-        layout::values::Offset,
-        layout_style::style::scroll_enums::mojom::blink::ScrollType,
-    )],
+    scrollers: &[u64],
     scroll_only: bool,
-) -> Option<ScrollLayoutUpdate> {
-    // Source: platform/graphics/paint/cull_rect.cc. Chromium keeps the old
-    // expanded cull rect until the scroll delta reaches 512 CSS pixels, then
-    // CullRectUpdater refreshes it and forces repaint if the painted extent
-    // changes. Rechrom culls while projecting native fragments, so request a
-    // fresh projection from the unchanged LayoutResult at the same boundary.
-    fn changed_enough(
-        node: PaintFragmentCursor<'_>,
-        id: u64,
-        offset: layout::values::Offset,
-    ) -> bool {
-        node.ViewNodeId() == id && paint::testing::CullRectUpdater::HasScrolledEnough(
-                &node,
-                node.DocumentResources().map(|resources| &**resources),
-                offset,
-            )
-            || node
-                .Children()
-                .into_iter()
-                .any(|child| changed_enough(child, id, offset))
-    }
-    fn contains(node: PaintFragmentCursor<'_>, id: u64) -> bool {
-        node.ViewNodeId() == id || node.Children().into_iter().any(|child| contains(child, id))
-    }
+) -> ScrollLayoutResult {
     // Read the resident result (LayoutView::GetPhysicalFragment) only for
     // the admission below; the scroll update then runs on the same owner.
-    let (refresh_cull_rect, all_resident) = {
+    let admission = {
+        // Scroll-investigation trace: the cost of this cull admission. The
+        // lookups are per scroller, so no fragment is walked.
+        let mut admission_trace = browser_tracing::span("layout", "Page.CullRectAdmission");
+        let admission_start = admission_trace.is_recording().then(std::time::Instant::now);
         let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
-        let result = engine.GetLayoutResult()?;
-        let root = result.PaintCursor();
-        // CullRectUpdater runs during each PrePaint lifecycle. Its hysteresis
-        // decides whether the changed offset requires a fresh projection; a
-        // wheel phase does not defer that decision until the gesture ends.
-        let cull_rect_changed_enough = changes
-            .iter()
-            .any(|&(id, offset, _)| changed_enough(root, id, offset));
-        (
-            cull_rect_changed_enough,
-            changes.iter().all(|&(id, _, _)| contains(root, id)),
-        )
+        let admission = engine.GetLayoutResult().map(|result| {
+            // Source: core/paint/cull_rect_updater.cc and
+            // platform/graphics/paint/cull_rect.cc (HasScrolledEnough).
+            // Chromium keeps the old expanded cull rect until the scroll delta
+            // reaches the changed-enough distance, then CullRectUpdater
+            // refreshes it and forces repaint if the painted extent changes.
+            // Rechrom culls while projecting native fragments, so request a
+            // fresh projection from the unchanged LayoutResult at the same
+            // boundary. CullRectUpdater runs during each PrePaint lifecycle;
+            // a wheel phase does not defer that decision until the gesture
+            // ends. Each scroller is reached in O(1) through its own
+            // PaintLayerScrollableArea's box (PaintLayerScrollableArea::
+            // FromNode), and the current offset is the area's own.
+            let refresh_cull_rect = scrollers.iter().any(|&id| {
+                let (Some(scroller), Some(offset)) =
+                    (result.ScrollerPaintCursor(id), engine.Scroll().ScrollOffset(id))
+                else {
+                    return false;
+                };
+                paint::testing::CullRectUpdater::HasScrolledEnough(
+                    &scroller,
+                    scroller.DocumentResources().map(|resources| &**resources),
+                    offset,
+                )
+            });
+            let all_resident = scrollers.iter().all(|&id| result.HasLayoutObjectForNode(id));
+            (refresh_cull_rect, all_resident)
+        });
+        if let Some(start) = admission_start {
+            admission_trace.set("scrollers", scrollers.len() as f64);
+            admission_trace.set("fragments_walked", 0.0);
+            if let Some((refresh_cull_rect, all_resident)) = admission {
+                admission_trace.set("changed_enough", refresh_cull_rect as u8 as f64);
+                admission_trace.set("all_resident", all_resident as u8 as f64);
+            }
+            admission_trace.set("elapsed_us", start.elapsed().as_secs_f64() * 1e6);
+        }
+        admission
+    };
+    let Some((refresh_cull_rect, all_resident)) = admission else {
+        return ScrollLayoutResult::Refused(ScrollLayoutFallback::NoResidentResult);
     };
     let style_impact = owner.GetDocument().StyleState().impact;
-    if style_impact.layout || style_impact.reattach || !all_resident {
-        return None;
+    if style_impact.layout || style_impact.reattach {
+        return ScrollLayoutResult::Refused(ScrollLayoutFallback::LayoutStyleImpact);
+    }
+    if !all_resident {
+        return ScrollLayoutResult::Refused(ScrollLayoutFallback::ScrollerNotResident);
     }
     // Chromium's CullRectUpdater may rebuild paint properties while scrolling,
     // but cppgc does not synchronously collect when that API call returns.
@@ -346,13 +362,6 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
     // quiet instead of pausing the gesture at each cull-rect refresh.
     let mut heap_scope = foundation::LayoutHeapScope::new();
     heap_scope.DeferCollection();
-    for &(id, offset, scroll_type) in changes {
-        if !owner.EmitScrollOffset(id, offset, scroll_type, |document, mutation| {
-            !engine.Apply(document, mutation).is_empty()
-        }) {
-            return None;
-        }
-    }
     if !scroll_only {
         owner.EmitConstraints(constraints, |document, mutation| {
             engine.Apply(document, mutation);
@@ -364,6 +373,7 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
             refresh_cull_rect,
         })
         .scroll
+        .expect("Until::Scroll reports its scroll outcome")
 }
 
 #[cfg(test)]
@@ -444,16 +454,10 @@ mod tests {
             let offset = Offset { x: 0.0, y: 700.0 };
             engine.ScrollMut().SetScrollOffset(id, offset, layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic);
 
-            assert!(matches!(
-                LayoutPersistentScrollDocumentWithMode(
-                    &mut engine,
-                    &mut owner,
-                    &cs,
-                    &[((id), offset, layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic)],
-                    true,
-                ),
-                Some(ScrollLayoutUpdate::RefreshedLayout)
-            ));
+            assert_eq!(
+                LayoutPersistentScrollDocumentWithMode(&mut engine, &mut owner, &cs, &[id], true),
+                ScrollLayoutResult::Refreshed(ScrollLayoutFallback::CullRectRefresh)
+            );
             assert_eq!(fragment(&fragments, id).paint.ScrollOffset(), offset);
             assert_eq!(
                 fragment(&fragments, id).paint.LastCullRectUpdateScrollPosition(),
@@ -578,7 +582,7 @@ mod tests {
                     &mut engine,
                     &mut owner,
                     &cs,
-                    &[((id), offset, layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic)],
+                    &[id],
                     false,
                 ));
                 assert_eq!(
@@ -645,7 +649,7 @@ mod tests {
                         &mut engine,
                         &mut owner,
                         &cs,
-                        &[((id), offset, layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic)],
+                        &[id],
                         false,
                     ),
                     "{position} refreshes paint properties through the layout entry"
@@ -722,7 +726,7 @@ mod tests {
                                 &mut engine,
                                 &mut owner,
                                 &cs,
-                                &[(scroller_id, offset, layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic)],
+                                &[scroller_id],
                                 true,
                             ));
                         }

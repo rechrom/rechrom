@@ -5,8 +5,8 @@
 #![allow(non_snake_case)]
 
 use crate::internal::layout_input::{
-    ComputedStyle as LayoutComputedStyle, ExtendedStyle, ShapeCoordinate, ShapeOutsideGeometry,
-    ShapeOutsideKind, ShapePoint, ShapeRadius, ShapeRadiusKind, ShapeReferenceBox,
+    ShapeCoordinate, ShapeOutsideGeometry, ShapeOutsideKind, ShapePoint, ShapeRadius,
+    ShapeRadiusKind, ShapeReferenceBox,
 };
 use foundation::{EDisplay, Length};
 use layout_style::style::{
@@ -39,7 +39,7 @@ pub struct StyleResourceBindings<'a> {
 }
 
 impl<'a> StyleResourceBindings<'a> {
-    pub(crate) fn FromData(
+    pub fn FromData(
         resources: &'a crate::internal::layout_input::StyleResourceData,
     ) -> Self {
         Self {
@@ -109,70 +109,6 @@ impl<'a> StyleResourceBindings<'a> {
             && self.svg_markers == &*data.svg_markers
             && *self.replaced_image_shader == data.replaced_image_shader
     }
-
-    /// Whether `style` already carries exactly the values `ApplyTo` would
-    /// write, so a paint-only restyle that keeps every resource edge
-    /// (Chromium leaves its resource clients untouched) writes nothing.
-    pub(crate) fn MatchesApplied(&self, style: &LayoutComputedStyle) -> bool {
-        let paint: &crate::internal::paint_input::PaintStyleData = &style.paint;
-        (std::sync::Arc::ptr_eq(self.svg_filter_graphs, &paint.svg_filter_graphs)
-            || **self.svg_filter_graphs == *paint.svg_filter_graphs)
-            && *self.svg_clip_resources == style.svg_clip_resources
-            && *self.svg_mask_resource == paint.svg_mask_resource
-            && *self.svg_fill_server == paint.svg_fill_server
-            && *self.svg_stroke_server == paint.svg_stroke_server
-            && self.svg_markers == paint.svg_markers.as_slice()
-            && *self.replaced_image_shader == paint.replaced_image_shader
-    }
-
-    pub(crate) fn ApplyTo(&self, style: &mut LayoutComputedStyle) {
-        style.paint.svg_filter_graphs = std::sync::Arc::clone(self.svg_filter_graphs);
-        style.svg_clip_resources = self.svg_clip_resources.clone();
-        style.paint.svg_mask_resource = self.svg_mask_resource.clone();
-        style.paint.svg_fill_server = self.svg_fill_server.clone();
-        style.paint.svg_stroke_server = self.svg_stroke_server.clone();
-        style.paint.svg_markers = self.svg_markers.to_vec();
-        style.paint.replaced_image_shader = self.replaced_image_shader.clone();
-    }
-
-    /// Whether ApplyTo writes a projected paint value that differs from
-    /// `PaintStyleData::default()`. Every resource graph field defaults to
-    /// empty, so bindings without any graph leave a default projection
-    /// unchanged.
-    fn HasPaintBindings(&self) -> bool {
-        !self.svg_filter_graphs.is_empty()
-            || self.svg_mask_resource.is_some()
-            || self.svg_fill_server.is_some()
-            || self.svg_stroke_server.is_some()
-            || !self.svg_markers.is_empty()
-            || self.replaced_image_shader.is_some()
-    }
-}
-
-// cpp: core/layout/layout_object.cc:2991-2995 (LayoutObject::SetStyle)
-// cpp: core/layout/layout_object.h:3518-3522 (LayoutObject::SetStyleInternal)
-// Blink's LayoutObject retains the StyleEngine's ComputedStyle pointer as is.
-// This envelope only pairs that pointer with the document resource handles
-// Chromium keeps as resource-client edges. Bindings without any resource
-// graph or image leave the default envelope unchanged.
-pub(crate) fn BorrowComputedStyle(
-    computed_style: &ComputedStyle,
-    resources: &StyleResourceBindings<'_>,
-    image_resource_id: Option<u64>,
-) -> LayoutComputedStyle {
-    let mut input = LayoutComputedStyle {
-        style: computed_style,
-        ..Default::default()
-    };
-    if resources.HasPaintBindings() {
-        resources.ApplyTo(&mut input);
-    } else {
-        input.svg_clip_resources = resources.svg_clip_resources.clone();
-    }
-    if image_resource_id.is_some() {
-        input.paint.image_resource_id = image_resource_id;
-    }
-    input
 }
 
 #[derive(Default)]
@@ -226,10 +162,9 @@ fn ProjectLength(value: &Length) -> ProjectedLength {
     ProjectedLength::default()
 }
 
-// Blink stores ordinary computed lengths in zoomed CSS pixels. Rechrom's
-// renderer-neutral layout snapshot stores author-space CSS pixels and applies
-// `effective_zoom` once at the Layout boundary (see `css_zoom::ZoomedStyle`).
-// Undo the computed style storage zoom while projecting; percentages stay dimensionless.
+// Blink stores ordinary computed lengths in zoomed CSS pixels. The fragment
+// style facts below are author-space CSS pixels: undo the computed style
+// storage zoom while reading them; percentages stay dimensionless.
 fn ProjectUnzoomedLength(value: &Length, effective_zoom: f32) -> ProjectedLength {
     let mut projected = ProjectLength(value);
     if effective_zoom > 0.0 && effective_zoom != 1.0 {
@@ -288,22 +223,8 @@ fn ProjectShapeReferenceBox(value: ShapeBox) -> ShapeReferenceBox {
 /// exclusion input. The computed style value remains canonical; this is the minimal
 /// package boundary needed by the translated float-shape algorithm.
 // cpp: core/layout/shapes/shape_outside_info.cc:194-236
-pub(crate) fn ProjectShapeOutside(computed_style: &ComputedStyle, ext: &mut ExtendedStyle) {
-    // shape-margin is stored zoomed in ComputedStyle while ExtendedStyle is
-    // author-space and css_zoom applies EffectiveZoom exactly once.
-    let margin =
-        ProjectUnzoomedLength(computed_style.ShapeMargin(), computed_style.EffectiveZoom());
-    ext.shape_margin = ShapeCoordinate {
-        pixels: margin.pixels.unwrap_or(0.0),
-        percentage: margin.percent.unwrap_or(0.0),
-        calculation: margin.calculation,
-    };
-    ext.shape_image_threshold = computed_style.ShapeImageThreshold() as f64;
-
-    let Some(value) = (unsafe { computed_style.ShapeOutside().as_ref() }) else {
-        ext.shape_outside = None;
-        return;
-    };
+pub fn ReadShapeOutside(computed_style: &ComputedStyle) -> Option<ShapeOutsideGeometry> {
+    let value = unsafe { computed_style.ShapeOutside().as_ref() }?;
     let mut output = ShapeOutsideGeometry {
         reference_box: ProjectShapeReferenceBox(value.CssBox()),
         ..ShapeOutsideGeometry::default()
@@ -314,13 +235,9 @@ pub(crate) fn ProjectShapeOutside(computed_style: &ComputedStyle, ext: &mut Exte
             // Pending/failed and generated images are not usable shape images
             // in Chromium's ShapeOutsideInfo::IsEnabledFor. Do not publish an
             // invalid resource id into Layout's immutable image lookup.
-            let Some(image) = (unsafe { value.GetImage().as_ref() }).and_then(FetchedImage) else {
-                ext.shape_outside = None;
-                return;
-            };
+            let image = (unsafe { value.GetImage().as_ref() }).and_then(FetchedImage)?;
             if image.ResourceId() == 0 {
-                ext.shape_outside = None;
-                return;
+                return None;
             }
             output.kind = ShapeOutsideKind::kImage;
             output.resource_id = image.ResourceId();
@@ -398,13 +315,7 @@ pub(crate) fn ProjectShapeOutside(computed_style: &ComputedStyle, ext: &mut Exte
             }
         }
     }
-    ext.shape_outside = Some(output);
-}
-
-pub fn ReadShapeOutside(computed_style: &ComputedStyle) -> Option<ShapeOutsideGeometry> {
-    let mut derived = ExtendedStyle::default();
-    ProjectShapeOutside(computed_style, &mut derived);
-    derived.shape_outside
+    Some(output)
 }
 
 pub fn ProjectListMarkerImage(

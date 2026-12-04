@@ -16,19 +16,14 @@ pub(super) fn NonStyleInputsEqual(new: &AttachmentInput, old: &AttachmentInput) 
         kind,
         style_generated,
         computed_style: _,
-        style: _,
         resources: _,
         text,
-        first_line_computed_style: _,
-        first_line_style,
-        first_line_resources: _,
         identity,
     } = new;
     *id == old.id
         && *kind == old.kind
         && *style_generated == old.style_generated
         && *text == old.text
-        && *first_line_style == old.first_line_style
         && *identity == old.identity
 }
 
@@ -38,11 +33,7 @@ pub(super) fn RetainInputStyles(
     effective_computed_style: *const StyleComputedStyle,
 ) -> Vec<Persistent<StyleComputedStyle>> {
     let mut roots: Vec<Persistent<StyleComputedStyle>> = Vec::new();
-    for style in [
-        input.computed_style,
-        effective_computed_style,
-        input.first_line_computed_style,
-    ] {
+    for style in [input.computed_style, effective_computed_style] {
         if !style.is_null() && !roots.iter().any(|root| root.Get().cast_const() == style) {
             roots.push(Persistent::from_ptr(style.cast_mut()));
         }
@@ -57,7 +48,7 @@ pub(super) fn RetainInputStyles(
 #[inline(never)]
 pub(super) fn RefreshInputStyleRoots(
     roots: &mut Vec<Persistent<StyleComputedStyle>>,
-    styles: [*const StyleComputedStyle; 3],
+    styles: [*const StyleComputedStyle; 2],
 ) {
     let mut count = 0;
     for style in styles {
