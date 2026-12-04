@@ -264,6 +264,12 @@ impl PageDomainServices {
             self.MainCompositorViewportFor(artifact, width, height, scale)?.0
         };
         self.EnsureCompositor(Some(main_viewport))?;
+        // The widget applies VisualProperties (size, scale, visibility) before
+        // it asks for a frame (WebFrameWidgetImpl::ApplyVisualProperties ->
+        // LayerTreeHost::SetViewportRectAndScale / SetVisible). ProxyMain starts
+        // invisible (layer_tree_host.h:1109), and the impl Scheduler sends no
+        // BeginMainFrame while invisible, so this cannot wait for the commit.
+        self.SetMainCompositorViewport(main_viewport)?;
         self.WithSynchronousPresenter(|presenter, main| {
             presenter.artifact = Some((artifact.clone(), width, height, scale));
             main.SetNeedsMainCompositorCommit();
