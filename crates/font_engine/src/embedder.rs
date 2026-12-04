@@ -1,0 +1,61 @@
+//! `font_engine::embedder`: services the embedding injects into the engine
+//! and the small font services it calls outside a document lifecycle
+//! (Chromium platform/fonts backends and gfx text helpers at
+//! 6c1d401fcca5e1b0030563a90c2f2bba168e0c15).
+
+/// The glyph backend the engine samples metrics through. Browser and Raster
+/// implement it; `FontEngine::new` takes the factory.
+pub use crate::fonts::font_backend::{
+    FontBackend, FontBackendFactory, FontBackendGlyphMetrics, FontBackendMetrics,
+};
+/// Face bytes shared by `Arc` (or mapped). Browser's providers and Raster
+/// hold them.
+pub use crate::shared_font_bytes::SharedFontBytes;
+/// OpenType face parser. Raster and Paint read glyph outlines and metrics.
+pub use crate::OpenTypeFont;
+/// Clip-text outline API (background-clip: text glyph outlines). Prepaint
+/// and Raster call it.
+pub use crate::clip_text_outline::{
+    ClipTextFace, ClipTextRequest, OutlineCommand, OutlineVerb, OutlinedGlyph, ShapeClipText,
+};
+/// Direction of a clip-text / plain shaping request. Prepaint and Raster pass it.
+pub use crate::text_shaper::TextDirection;
+/// Plain text painting for browser UI (drag labels, tooltips), outside a
+/// document. Browser calls it.
+pub use crate::plain_text_painter::{
+    DragLabelSystemFontFamily, PlainTextGlyph, PlainTextGlyphRun, PlainTextPaint,
+    PlainTextPainter,
+};
+/// gfx::ElideText-style truncation. Browser chrome calls it.
+pub use crate::string_truncator::{TruncateString, Truncation};
+
+/// Validate decoded bytes entering the font subsystem.
+///
+/// WOFF/WOFF2 decoding and OTS sanitization happen at DecodeEngine's
+/// WebFontDecoder boundary. FontEngine only accepts the resulting OpenType
+/// data and verifies that its shaping implementation can open it. Document
+/// resources call it before building a `FontFaceState::Ready` face.
+pub fn AcceptDecodedWebFont(bytes: Vec<u8>) -> std::io::Result<std::sync::Arc<[u8]>> {
+    if bytes.is_empty() {
+        return Err(std::io::Error::other("empty font resource"));
+    }
+    let validated = std::panic::catch_unwind(|| crate::OpenTypeFont::new(&bytes, 0, 1.0, &[]));
+    match validated {
+        Ok(_) => Ok(bytes.into()),
+        Err(error) => {
+            let message = error
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| error.downcast_ref::<&str>().copied());
+            match message {
+                Some(
+                    message @ ("invalid OpenType font request"
+                    | "invalid OpenType font or face index"
+                    | "font contains no glyphs"),
+                ) => Err(std::io::Error::other(message.to_owned())),
+                Some("HarfBuzz allocation failed") => Err(std::io::Error::other("std::bad_alloc")),
+                _ => std::panic::resume_unwind(error),
+            }
+        }
+    }
+}

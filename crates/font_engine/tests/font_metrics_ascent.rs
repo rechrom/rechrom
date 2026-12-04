@@ -1,4 +1,4 @@
-use font_engine::{FontBaseline, FontMetrics};
+use font_engine::description::{FontBaseline, FontMetrics};
 
 #[test]
 fn integer_ascent_preserves_platform_rounding_for_paint_origin() {

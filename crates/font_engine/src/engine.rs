@@ -1,5 +1,5 @@
 //! Pure, retained font computation. Platform discovery and byte acquisition are
-//! explicit effects, completed by the embedding through `ApplyMutation`.
+//! explicit effects, completed by the embedding through `Apply`.
 use crate::resolver::{
     EqualFamilyName, FontFace, FontFaceCatalog, FontRequest, FontResolver, FontSmoothing,
 };
@@ -8,7 +8,9 @@ use crate::{
     Font, FontBackendFactory, FontDescription, FontMetrics, FontVariation, HarfBuzzShaper,
     RunSegmenterRange, ShapeOptions, ShapeResult, SimpleFontData,
 };
-use foundation::{Persistent, String as BlinkString, TextDirection as RunDirection};
+use foundation::{
+    LifecycleInvalidation, Persistent, String as BlinkString, TextDirection as RunDirection,
+};
 use std::{
     cell::RefCell,
     ops::{Deref, Range},
@@ -29,18 +31,44 @@ pub struct FontRule {
     pub state: FontFaceState,
 }
 
+/// Every outside input to `FontEngine::Apply`. Citations are Chromium
+/// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 pub enum FontMutation {
-    /// Decoded immutable faces supplied by the embedding, never encoded WOFF.
+    /// Decoded immutable faces supplied by the embedding, never encoded WOFF:
+    /// the platform face set FontCache::GetFontPlatformData looks up
+    /// (platform/fonts/font_cache.cc), handed over up front.
     SetFaces(Vec<FontFace>),
+    /// The document's @font-face rules after an active style sheet update:
+    /// StyleEngine::ClearFontFaceCacheAndAddUserFonts and the following
+    /// FontFaceCache::Add calls (core/css/style_engine.cc,
+    /// core/css/font_face_cache.cc).
     SetRules(Vec<FontRule>),
+    /// FontFaceCache::Add for one CSS or FontFace-API face
+    /// (core/css/font_face_cache.cc), then
+    /// CSSFontSelector::FontFaceInvalidated.
     UpsertRule(FontRule),
+    /// FontFaceCache::Remove (core/css/font_face_cache.cc), then
+    /// CSSFontSelector::FontFaceInvalidated.
     RemoveRule(u64),
+    /// FontFace::SetLoadStatus (core/css/font_face.cc), which reaches
+    /// CSSFontSelector::FontFaceInvalidated when a load finishes or fails.
     SetFaceState {
         rule_id: u64,
         state: FontFaceState,
     },
+    /// Completion of a host lookup Chromium runs synchronously inside
+    /// FontCache::GetFontPlatformData / FontCache::FallbackFontForCharacter
+    /// (platform/fonts/font_cache.cc).
     SystemFontResponse(SystemFontResponse),
+    /// FontCache::Invalidate (platform/fonts/font_cache.cc): the platform
+    /// font set changed; clients get FontCacheClient::FontCacheInvalidated.
     EnvironmentChanged(FontContextVersion),
+    /// FontCache::SetDeviceScaleFactor (platform/fonts/font_cache.h): the
+    /// scale metrics are sampled at changed.
+    DeviceScaleFactorChanged(f32),
+    /// Rechrom binding, no Blink call: the Page's shared collector of
+    /// glyph-fallback misses (Chromium resolves fallback synchronously).
+    BindQueryCollector(Option<FontQueryCollector>),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FontError {
@@ -159,6 +187,41 @@ impl FontEngineHandle {
         unsafe { &mut *self.engine.as_ptr() }
     }
 }
+
+/// `FontEngine::Query()`: the borrowed read view over the live engine, for
+/// answers that fill no cache. Lookups that fill FontCache-style caches
+/// (`Shape`, `GetMetrics`, `ResolveFont`, `ResolvedFaces`) stay `&mut`
+/// doors on `FontEngine`.
+#[derive(Clone, Copy)]
+pub struct FontEngineQuery<'a> {
+    engine: &'a FontEngine,
+}
+
+impl<'a> FontEngineQuery<'a> {
+    /// The platform font environment version requests must carry. Browser's
+    /// font session, Style and Layout's adapters read it.
+    pub fn ContextVersion(&self) -> FontContextVersion {
+        self.engine.ContextVersion()
+    }
+    /// The exact opened face a completed discovery query selected.
+    /// LocalFontFaceSource (core/css/local_font_face_source.cc) reads it
+    /// after its unique-name request completed.
+    pub fn ResolvedSystemMatch(&self, query: &SystemFontQuery) -> Option<FontFace> {
+        self.engine.ResolvedSystemMatch(query)
+    }
+    /// Index in `ResolvedFaces()` of a SimpleFontData a resolved Font
+    /// returned (FontPlatformData's typeface identity). Paint and Raster
+    /// read it.
+    pub fn FaceIndex(&self, font: *const SimpleFontData) -> usize {
+        self.engine.FaceIndex(font)
+    }
+    /// Variation axis values of a SimpleFontData's face. Paint and Raster
+    /// read them.
+    pub fn Variations(&self, font: *const SimpleFontData) -> &'a [FontVariation] {
+        self.engine.Variations(font)
+    }
+}
+
 impl FontEngine {
     pub fn new(
         context_version: FontContextVersion,
@@ -198,7 +261,7 @@ impl FontEngine {
         engine.queries = None;
         engine
     }
-    pub fn SetDeviceScaleFactor(&mut self, scale: f32) {
+    pub(crate) fn SetDeviceScaleFactor(&mut self, scale: f32) {
         let scale = if scale.is_finite() && scale > 0.0 {
             scale
         } else {
@@ -211,7 +274,7 @@ impl FontEngine {
         self.resolver = None;
         self.metrics_cache.clear();
     }
-    pub fn SetQueryCollector(&mut self, collector: Option<FontQueryCollector>) {
+    pub(crate) fn SetQueryCollector(&mut self, collector: Option<FontQueryCollector>) {
         let changed = match (&self.queries, &collector) {
             (Some(current), Some(next)) => !current.ptr_eq(next),
             (None, None) => false,
@@ -239,7 +302,7 @@ impl FontEngine {
     /// Read the exact opened candidate selected by the same discovery query.
     /// Used by LocalFontFaceSource after its unique-name provider request has
     /// completed; no family rematch or byte/index reconstruction occurs here.
-    pub fn ResolvedSystemMatch(&self, query: &SystemFontQuery) -> Option<FontFace> {
+    pub(crate) fn ResolvedSystemMatch(&self, query: &SystemFontQuery) -> Option<FontFace> {
         let response = self
             .answers
             .iter()
@@ -260,28 +323,35 @@ impl FontEngine {
                 })
         })
     }
-    pub fn ContextVersion(&self) -> FontContextVersion {
+    pub(crate) fn ContextVersion(&self) -> FontContextVersion {
         self.context_version
     }
-    /// FontFaceCache::Add / Remove (core/css/font_face_cache.cc:46-65,
-    /// 96-131) for one document FontFace, identified by its original owner:
-    /// a loaded face replaces that owner's rule, `None` removes it. Returns
-    /// the resolved catalog Style and Layout read from the ConstraintSpace.
-    pub fn FontFaceCacheChanged(&mut self, owner: u64, font: Option<FontFace>) -> FontFaceCatalog {
-        let mutation = match font {
-            Some(font) => FontMutation::UpsertRule(FontRule {
-                id: owner,
-                family: font.family.clone(),
-                state: FontFaceState::Ready(font),
-            }),
-            None => FontMutation::RemoveRule(owner),
-        };
-        self.ApplyMutation(mutation)
-            .expect("source FontFaceCache mutation");
-        self.ResolvedFaces()
+    /// The borrowed read door: answers that need no cache fill.
+    pub fn Query(&self) -> FontEngineQuery<'_> {
+        FontEngineQuery { engine: self }
     }
-    pub fn ApplyMutation(&mut self, mutation: FontMutation) -> Result<(), FontError> {
+    /// The input door. Every outside change reaches the engine here and
+    /// reports the lifecycle phases it made dirty. A font set change is
+    /// Blink's StyleEngine::FontsNeedUpdate (core/css/style_engine.cc), which
+    /// marks every element for style recalc: `STYLE`. A fallback answer that
+    /// leaves every primary Font binding intact only reshapes text: `LAYOUT`.
+    /// An error leaves the engine unchanged.
+    pub fn Apply(&mut self, mutation: FontMutation) -> Result<LifecycleInvalidation, FontError> {
+        let mut invalidation = LifecycleInvalidation::STYLE;
         match mutation {
+            FontMutation::DeviceScaleFactorChanged(scale) => {
+                let before = self.device_scale_factor;
+                self.SetDeviceScaleFactor(scale);
+                return Ok(if self.device_scale_factor.to_bits() == before.to_bits() {
+                    LifecycleInvalidation::NONE
+                } else {
+                    LifecycleInvalidation::STYLE
+                });
+            }
+            FontMutation::BindQueryCollector(collector) => {
+                self.SetQueryCollector(collector);
+                return Ok(LifecycleInvalidation::NONE);
+            }
             FontMutation::SetFaces(faces) => {
                 self.faces = faces;
                 self.resolver = None;
@@ -394,6 +464,8 @@ impl FontEngine {
                 // matches and newly opened faces still rebuild that binding.
                 if !fallback_ranks_only || catalog_changed {
                     self.resolver = None;
+                } else {
+                    invalidation = LifecycleInvalidation::LAYOUT;
                 }
                 if catalog_changed {
                     self.resolved_faces = None;
@@ -401,9 +473,9 @@ impl FontEngine {
             }
         }
         self.metrics_cache.clear();
-        Ok(())
+        Ok(invalidation)
     }
-    fn Query(
+    fn RequestSystemQuery(
         &mut self,
         query: SystemFontQuery,
         pending: &mut FontPending,
@@ -429,7 +501,9 @@ impl FontEngine {
         None
     }
     fn OpenCandidates(&mut self, query: SystemFontQuery, pending: &mut FontPending) {
-        if let Some(SystemFontAnswer::Faces(candidates)) = self.Query(query.clone(), pending) {
+        if let Some(SystemFontAnswer::Faces(candidates)) =
+            self.RequestSystemQuery(query.clone(), pending)
+        {
             // Match results are ordered by the platform. Admit one exact face
             // at a time. Another fallback query is emitted only after the real
             // shaper still has a missing cluster with the admitted face.
@@ -449,7 +523,7 @@ impl FontEngine {
                     }
                     Some(_) => continue,
                     None => {
-                        self.Query(open, pending);
+                        self.RequestSystemQuery(open, pending);
                         break;
                     }
                 }
@@ -639,13 +713,13 @@ impl FontEngine {
         let _scope = foundation::LayoutHeapScope::new();
         self.Resolver().Resolve(request)
     }
-    pub fn FaceIndex(&self, font: *const SimpleFontData) -> usize {
+    pub(crate) fn FaceIndex(&self, font: *const SimpleFontData) -> usize {
         self.resolver
             .as_ref()
             .expect("resolved font")
             .FaceIndex(font)
     }
-    pub fn Variations(&self, font: *const SimpleFontData) -> &[FontVariation] {
+    pub(crate) fn Variations(&self, font: *const SimpleFontData) -> &[FontVariation] {
         self.resolver
             .as_ref()
             .expect("resolved font")
@@ -888,7 +962,7 @@ mod tests {
         let mut platform_face = face();
         platform_face.family = "Straße Σ".into();
         engine
-            .ApplyMutation(FontMutation::SetFaces(vec![platform_face]))
+            .Apply(FontMutation::SetFaces(vec![platform_face]))
             .unwrap();
         let mut description = description();
         description.SetFamily(&crate::FontFamily::new(
@@ -900,7 +974,7 @@ mod tests {
         assert!(ready.system_queries.is_empty());
         assert!(ready.resource_ids.is_empty());
         engine
-            .ApplyMutation(FontMutation::SetRules(vec![FontRule {
+            .Apply(FontMutation::SetRules(vec![FontRule {
                 id: 1,
                 family: "Straße Σ".into(),
                 state: FontFaceState::Loading { resource_id: 91 },
@@ -928,7 +1002,7 @@ mod tests {
         assert_eq!(engine.metrics_cache.len(), 1);
 
         engine
-            .ApplyMutation(FontMutation::SetFaces(vec![face()]))
+            .Apply(FontMutation::SetFaces(vec![face()]))
             .unwrap();
         assert!(engine.metrics_cache.is_empty());
     }
@@ -958,7 +1032,7 @@ mod tests {
     }
     fn reply(engine: &mut FontEngine, request: SystemFontRequest, answer: SystemFontAnswer) {
         engine
-            .ApplyMutation(FontMutation::SystemFontResponse(SystemFontResponse {
+            .Apply(FontMutation::SystemFontResponse(SystemFontResponse {
                 request,
                 answer,
             }))
@@ -999,7 +1073,7 @@ mod tests {
     fn contextual_fallback_does_not_reuse_another_locales_nominal_coverage() {
         let mut engine = FontEngine::new(FontContextVersion(0), None);
         engine
-            .ApplyMutation(FontMutation::SetFaces(vec![face()]))
+            .Apply(FontMutation::SetFaces(vec![face()]))
             .unwrap();
         let japanese = cjk_face("japanese");
         let chinese = cjk_face("chinese");
@@ -1090,7 +1164,7 @@ mod tests {
     fn successful_explicit_family_does_not_request_system_fallback() {
         let mut engine = FontEngine::new(FontContextVersion(0), None);
         engine
-            .ApplyMutation(FontMutation::SetFaces(vec![face()]))
+            .Apply(FontMutation::SetFaces(vec![face()]))
             .unwrap();
         let description = description();
         let text: Vec<_> = "office".encode_utf16().collect();
@@ -1106,7 +1180,7 @@ mod tests {
     fn fallback_only_opens_next_candidate_after_actual_shaping_failure() {
         let mut engine = FontEngine::new(FontContextVersion(0), None);
         engine
-            .ApplyMutation(FontMutation::SetFaces(vec![face()]))
+            .Apply(FontMutation::SetFaces(vec![face()]))
             .unwrap();
         let description = description();
         let text = [0x6f22];
@@ -1158,7 +1232,7 @@ mod tests {
         let mut descriptor = face();
         descriptor.bytes = Default::default();
         engine
-            .ApplyMutation(FontMutation::SystemFontResponse(SystemFontResponse {
+            .Apply(FontMutation::SystemFontResponse(SystemFontResponse {
                 request: query,
                 answer: SystemFontAnswer::Faces(vec![SystemFontFace {
                     id: SystemFontFaceId("exact-file#0".into()),
@@ -1172,7 +1246,7 @@ mod tests {
             SystemFontQuery::OpenFace { .. }
         ));
         engine
-            .ApplyMutation(FontMutation::SystemFontResponse(SystemFontResponse {
+            .Apply(FontMutation::SystemFontResponse(SystemFontResponse {
                 request: second.system_queries[0].clone(),
                 answer: SystemFontAnswer::Face(face()),
             }))
@@ -1188,7 +1262,7 @@ mod tests {
             FontCompute::Ready(_)
         ));
         engine
-            .ApplyMutation(FontMutation::EnvironmentChanged(FontContextVersion(8)))
+            .Apply(FontMutation::EnvironmentChanged(FontContextVersion(8)))
             .unwrap();
         assert_eq!(
             retained.NumCharacters(),
@@ -1208,10 +1282,10 @@ mod tests {
             .system_queries
             .remove(0);
         engine
-            .ApplyMutation(FontMutation::EnvironmentChanged(FontContextVersion(2)))
+            .Apply(FontMutation::EnvironmentChanged(FontContextVersion(2)))
             .unwrap();
         assert_eq!(
-            engine.ApplyMutation(FontMutation::SystemFontResponse(SystemFontResponse {
+            engine.Apply(FontMutation::SystemFontResponse(SystemFontResponse {
                 request,
                 answer: SystemFontAnswer::Unavailable
             })),
@@ -1225,7 +1299,7 @@ mod tests {
             },
         };
         assert_eq!(
-            engine.ApplyMutation(FontMutation::SystemFontResponse(SystemFontResponse {
+            engine.Apply(FontMutation::SystemFontResponse(SystemFontResponse {
                 request: unknown,
                 answer: SystemFontAnswer::Unavailable
             })),
@@ -1278,7 +1352,7 @@ mod tests {
         let mut engine = FontEngine::FromFaces(&[face()], None);
         let description = description();
         engine
-            .ApplyMutation(FontMutation::SetRules(vec![FontRule {
+            .Apply(FontMutation::SetRules(vec![FontRule {
                 id: 4,
                 family: "test-face".into(),
                 state: FontFaceState::Loading { resource_id: 9 },
@@ -1289,7 +1363,7 @@ mod tests {
             vec![9]
         );
         engine
-            .ApplyMutation(FontMutation::SetFaceState {
+            .Apply(FontMutation::SetFaceState {
                 rule_id: 4,
                 state: FontFaceState::Ready(face()),
             })
@@ -1316,7 +1390,7 @@ mod tests {
     fn facade_uses_same_variation_miss_channel_as_inline() {
         let mut engine = FontEngine::new(FontContextVersion(0), None);
         engine
-            .ApplyMutation(FontMutation::SetFaces(vec![face()]))
+            .Apply(FontMutation::SetFaces(vec![face()]))
             .unwrap();
         let description = description();
         let text = vec![0x30, 0xfe00];
@@ -1332,7 +1406,7 @@ mod tests {
         assert!(pending.system_queries.iter().any(|q| matches!(&q.query, SystemFontQuery::Fallback { text, .. } if text == &[0x30, 0xfe00])));
         for request in pending.system_queries {
             engine
-                .ApplyMutation(FontMutation::SystemFontResponse(SystemFontResponse {
+                .Apply(FontMutation::SystemFontResponse(SystemFontResponse {
                     request,
                     answer: SystemFontAnswer::Unavailable,
                 }))
@@ -1358,7 +1432,7 @@ mod tests {
             .system_queries
             .remove(0);
         engine
-            .ApplyMutation(FontMutation::SystemFontResponse(SystemFontResponse {
+            .Apply(FontMutation::SystemFontResponse(SystemFontResponse {
                 request,
                 answer: SystemFontAnswer::Faces(vec![SystemFontFace {
                     id: id.clone(),
@@ -1374,7 +1448,7 @@ mod tests {
             .system_queries
             .remove(0);
         engine
-            .ApplyMutation(FontMutation::SystemFontResponse(SystemFontResponse {
+            .Apply(FontMutation::SystemFontResponse(SystemFontResponse {
                 request,
                 answer: SystemFontAnswer::Face(face()),
             }))
@@ -1397,7 +1471,7 @@ mod tests {
         let mut replacement = face();
         replacement.family = "replacement".into();
         engine
-            .ApplyMutation(FontMutation::SetFaces(vec![replacement]))
+            .Apply(FontMutation::SetFaces(vec![replacement]))
             .unwrap();
         let third = engine.ResolvedFaces();
         assert!(!first.ptr_eq(&third));
@@ -1415,7 +1489,7 @@ mod tests {
             .system_queries
             .remove(0);
         assert_eq!(
-            engine.ApplyMutation(FontMutation::SystemFontResponse(SystemFontResponse {
+            engine.Apply(FontMutation::SystemFontResponse(SystemFontResponse {
                 request: request.clone(),
                 answer: SystemFontAnswer::Failed("temporary read failure".into()),
             })),
@@ -1426,7 +1500,7 @@ mod tests {
             vec![request.clone()]
         );
         engine
-            .ApplyMutation(FontMutation::SystemFontResponse(SystemFontResponse {
+            .Apply(FontMutation::SystemFontResponse(SystemFontResponse {
                 request,
                 answer: SystemFontAnswer::Faces(vec![]),
             }))
@@ -1445,7 +1519,7 @@ mod tests {
             .system_queries
             .remove(0);
         engine
-            .ApplyMutation(FontMutation::SystemFontResponse(SystemFontResponse {
+            .Apply(FontMutation::SystemFontResponse(SystemFontResponse {
                 request,
                 answer: SystemFontAnswer::Faces(vec![
                     SystemFontFace {
@@ -1465,7 +1539,7 @@ mod tests {
             .remove(0);
         assert!(matches!(&first.query, SystemFontQuery::OpenFace { id } if id.0 == "gone"));
         engine
-            .ApplyMutation(FontMutation::SystemFontResponse(SystemFontResponse {
+            .Apply(FontMutation::SystemFontResponse(SystemFontResponse {
                 request: first,
                 answer: SystemFontAnswer::Unavailable,
             }))
