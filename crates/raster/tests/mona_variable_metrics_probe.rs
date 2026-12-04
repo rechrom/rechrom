@@ -18,7 +18,7 @@ fn variations(values: &[(u32, f32)]) -> Vec<FontVariation> {
 #[ignore = "diagnostic matrix for Chromium/CoreText variable-font metric parity"]
 fn mona_sans_variable_axes_change_dpr2_metrics() {
     let bytes = include_bytes!("../../../work/MonaSansVF-wdth-wght-opsz-7a868ff47c93bd97.woff2");
-    let factory = SkiaFontBackendFactory::default();
+    let factory = SkiaFontBackendFactory::new(raster::FontRenderSettings::default());
     let bytes = font_engine::SharedFontBytes::from(bytes.as_slice());
     let cases = [
         ("defaults", variations(&[])),

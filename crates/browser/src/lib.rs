@@ -168,7 +168,9 @@ pub fn CreateBrowserFontBackendFactory() -> BrowserFontBackendFactory {
     #[cfg(any(target_vendor = "apple", windows))]
     {
         Some(std::sync::Arc::new(
-            raster::SkiaFontBackendFactory::default(),
+            raster::SkiaFontBackendFactory::new(
+                crate::system_font_provider::PlatformFontRenderSettings(),
+            ),
         ))
     }
     #[cfg(not(any(target_vendor = "apple", windows)))]

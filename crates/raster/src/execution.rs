@@ -8,7 +8,7 @@ mod translated;
 #[cfg(any(target_vendor = "apple", windows))]
 pub use translated::SkiaFontBackendFactory;
 pub use translated::{
-    BuildTranslatedFilterOperations, Canvas2DRasterBackendFactory,
+    BuildTranslatedFilterOperations, Canvas2DRasterBackendFactory, FontRenderSettings,
     ImageBitmapRespectingOrientation, DocumentPaintRecord, RasterizeDocumentDragImage, RasterizeDocumentImageBitmap,
     ReplayDisplayItemListIntoTranslatedTarget, ResizeAndOrientDragImage, ResizeDragImageBitmap,
     ScaleCachedDragImage, ScaleDocumentDragImage,
@@ -512,10 +512,16 @@ impl RasterEngine {
             .RasterDragImage(record, layout_size, paint_offset, scale, opacity, snapshots)
     }
 
-    /// The caller supplies the identity of this actual raster execution sequence.
-    pub fn new(command_buffer: u64, image_cache_byte_limit: usize) -> Self {
+    /// The caller supplies the identity of this actual raster execution sequence
+    /// and the system text rendering settings its glyph replay uses.
+    pub fn new(
+        command_buffer: u64,
+        image_cache_byte_limit: usize,
+        font_render_settings: FontRenderSettings,
+    ) -> Self {
         let backend: Arc<dyn RasterBackend> = Arc::new(translated::TranslatedSkiaBackend::new(
             image_cache_byte_limit,
+            font_render_settings,
         ));
         Self(Arc::new(ProviderState {
             allocations: Mutex::new(HashMap::new()),
@@ -1414,7 +1420,7 @@ mod video_tests {
 
     #[test]
     fn immutable_video_shared_image_preserves_odd_nv12_planes_and_color() {
-        let engine = RasterEngine::new(91, 0);
+        let engine = RasterEngine::new(91, 0, FontRenderSettings::default());
         let frame = frame(3, 3);
         let image = engine.CreateImmutableVideoSharedImage(&frame).unwrap();
         let lease = image.RasterReadLease().unwrap();
@@ -1431,7 +1437,7 @@ mod video_tests {
 
     #[test]
     fn invalid_video_plane_lengths_are_rejected() {
-        let engine = RasterEngine::new(92, 0);
+        let engine = RasterEngine::new(92, 0, FontRenderSettings::default());
         let mut frame = frame(2, 2);
         frame.uv_plane = Arc::new(vec![128]);
         assert!(engine.CreateImmutableVideoSharedImage(&frame).is_err());
@@ -1439,7 +1445,7 @@ mod video_tests {
 
     #[test]
     fn immutable_video_export_is_one_video_transferable_resource() {
-        let engine = RasterEngine::new(93, 0);
+        let engine = RasterEngine::new(93, 0, FontRenderSettings::default());
         let resource = engine
             .CreateImmutableVideoTransferableResource(&frame(4, 2))
             .unwrap();
@@ -1455,7 +1461,7 @@ mod video_tests {
 
     #[test]
     fn ordinary_shared_image_preserves_descriptor_color_space_in_read_lease() {
-        let engine = RasterEngine::new(94, 0);
+        let engine = RasterEngine::new(94, 0, FontRenderSettings::default());
         let color_space = RasterColorSpace::CreateDisplayP3();
         let image = engine
             .CreateSharedImage(
@@ -1473,7 +1479,7 @@ mod video_tests {
 
     #[test]
     fn ui_shared_image_preserves_requested_color_space() {
-        let engine = RasterEngine::new(95, 0);
+        let engine = RasterEngine::new(95, 0, FontRenderSettings::default());
         let color_space = RasterColorSpace::CreateDisplayP3();
         let image = engine
             .CreateUiSharedImage(Size::new(1, 1), &SinglePlaneFormat::BGRA_8888, &color_space)

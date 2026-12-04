@@ -24,7 +24,7 @@ pub mod execution;
 #[cfg(any(target_vendor = "apple", windows))]
 pub use execution::SkiaFontBackendFactory;
 pub use execution::{
-    Canvas2DRasterBackendFactory, ImageBitmapRespectingOrientation, MapResourceForRead,
+    Canvas2DRasterBackendFactory, FontRenderSettings, ImageBitmapRespectingOrientation, MapResourceForRead,
     MapVideoResourceForRead, Nv12ReadView, RasterEngine, RasterReadView,
     DocumentPaintRecord, RasterizeDocumentDragImage, RasterizeDocumentImageBitmap, ResizeAndOrientDragImage,
     ResizeDragImageBitmap, ScaleCachedDragImage, ScaleDocumentDragImage,

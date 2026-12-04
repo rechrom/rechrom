@@ -69,6 +69,11 @@ pub enum FontMutation {
     /// Rechrom binding, no Blink call: the Page's shared collector of
     /// glyph-fallback misses (Chromium resolves fallback synchronously).
     BindQueryCollector(Option<FontQueryCollector>),
+    /// cpp: WebViewImpl::UpdateFontRenderingFromRendererPrefs
+    /// (web_view_impl.cc:3647-3668) calling WebFontRendering::SetMenuFontMetrics,
+    /// SetSmallCaptionFontMetrics, SetStatusFontMetrics,
+    /// SetAntialiasedTextEnabled and SetLCDTextEnabled (FontCache statics).
+    SystemSettingsChanged(crate::fonts::font_cache_win::SystemFontSettings),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FontError {
@@ -160,6 +165,9 @@ pub struct FontEngine {
     /// inherited subtree. Cache the resolved primary metrics at the retained
     /// font-engine boundary; every font mutation below revokes these entries.
     metrics_cache: MetricsCache,
+    /// cpp: FontCache's renderer-preference statics (font_cache.h:173-211),
+    /// read by LayoutThemeFontProviderWin through Style's font resolver.
+    system_font_settings: Arc<crate::fonts::font_cache_win::SystemFontSettings>,
 }
 
 /// Page-assembled handle to one retained font computation engine.
@@ -249,6 +257,7 @@ impl FontEngine {
             discover_system: true,
             queries: Some(FontQueryCollector::default()),
             metrics_cache: MetricsCache::default(),
+            system_font_settings: Arc::default(),
         }
     }
     /// Compatibility for hosts supplying an already resolved, immutable face
@@ -338,6 +347,11 @@ impl FontEngine {
     pub fn Query(&self) -> FontEngineQuery<'_> {
         FontEngineQuery { engine: self }
     }
+    /// cpp: FontCache::MenuFontFamily / MenuFontHeight and friends
+    /// (font_cache.h:173-211). The shared owner is handed out, never copied.
+    pub fn SystemFontSettings(&self) -> &Arc<crate::fonts::font_cache_win::SystemFontSettings> {
+        &self.system_font_settings
+    }
     /// The input door. Every outside change reaches the engine here and
     /// reports the lifecycle phases it made dirty. A font set change is
     /// Blink's StyleEngine::FontsNeedUpdate (core/css/style_engine.cc), which
@@ -406,6 +420,12 @@ impl FontEngine {
                 }
                 self.resolver = None;
                 self.resolved_faces = None;
+            }
+            FontMutation::SystemSettingsChanged(settings) => {
+                // FontCache::Set*FontMetrics (font_cache_skia_win.cc:134-153)
+                // and SetAntialiasedTextEnabled / SetLCDTextEnabled. Style
+                // reads them on its next system-font longhand resolution.
+                self.system_font_settings = Arc::new(settings.SetFontMetrics());
             }
             FontMutation::SystemFontResponse(response) => {
                 // FontEngine.SystemQuery, response edge: pairs with the

@@ -126,7 +126,11 @@ impl Display {
         Self {
             target,
             viz: viz::adapter::VizEngine::New(),
-            renderer: renderer::Renderer::new(RendererSkiaBackend::default()),
+            renderer: renderer::Renderer::new(
+                RendererSkiaBackend::default().WithFontRenderSettings(
+                    browser::system_font_provider::PlatformFontRenderSettings(),
+                ),
+            ),
             pages: BTreeMap::new(),
             scene: None,
             pending: None,

@@ -23,6 +23,43 @@ mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
 
+/// The renderer-preference font settings of RenderViewHostImpl::
+/// GetPlatformSpecificPrefs (render_view_host_impl.cc:250-264), queried once
+/// per process as gfx::win::SystemFonts caches its NONCLIENTMETRICS fonts.
+/// The Page sends them to each FontEngine through
+/// `FontMutation::SystemSettingsChanged` and gives their text rendering part
+/// to Raster.
+///
+/// - Windows: NONCLIENTMETRICS menu, small-caption and status fonts, the ANSI
+///   code page and the gfx::GetFontRenderParams antialias / ClearType state.
+/// - macOS and Linux: Chromium fills none of these FontCache settings there
+///   (LayoutThemeFontProviderDefault; FontPlatformData queries its own render
+///   style per strike), so the value stays at its default.
+pub fn PlatformSystemFontSettings() -> &'static font_engine::system::SystemFontSettings {
+    static SETTINGS: std::sync::OnceLock<font_engine::system::SystemFontSettings> =
+        std::sync::OnceLock::new();
+    SETTINGS.get_or_init(|| {
+        #[cfg(target_os = "windows")]
+        {
+            windows::QuerySystemFontSettings()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            font_engine::system::SystemFontSettings::default()
+        }
+    })
+}
+
+/// FontPlatformData::QuerySystemForRenderStyle's inputs
+/// (font_platform_data_win.cc:80-102) as Raster's font render setting.
+pub fn PlatformFontRenderSettings() -> raster::FontRenderSettings {
+    let settings = PlatformSystemFontSettings();
+    raster::FontRenderSettings {
+        antialiased_text_enabled: settings.AntialiasedTextEnabled(),
+        lcd_text_enabled: settings.LcdTextEnabled(),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct HostFace {
     family: String,
@@ -61,8 +98,6 @@ impl Default for BrowserSystemFontProvider {
 impl BrowserSystemFontProvider {
     pub fn new(version: FontContextVersion) -> Self {
         static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
-        #[cfg(target_os = "windows")]
-        windows::InitializeSystemFontMetrics();
         Self {
             version,
             instance: NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed),

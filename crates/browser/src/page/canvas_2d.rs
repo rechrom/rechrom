@@ -141,7 +141,9 @@ impl PageState {
                 canvas,
                 geometry,
             }),
-            Rc::new(raster::Canvas2DRasterBackendFactory),
+            Rc::new(raster::Canvas2DRasterBackendFactory::new(
+                crate::system_font_provider::PlatformFontRenderSettings(),
+            )),
         ))
     }
 }

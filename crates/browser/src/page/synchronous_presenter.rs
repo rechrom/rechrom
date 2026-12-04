@@ -98,7 +98,11 @@ impl PageDomainServices {
             to_main,
             draining_proxy_tasks: false,
             viz: viz::adapter::VizEngine::New(),
-            renderer: renderer::Renderer::new(RendererSkiaBackend::default()),
+            renderer: renderer::Renderer::new(
+                RendererSkiaBackend::default().WithFontRenderSettings(
+                    crate::system_font_provider::PlatformFontRenderSettings(),
+                ),
+            ),
             surface: viz::adapter::SurfaceId(1),
             next_surface: 2,
             local_surface_id: None,

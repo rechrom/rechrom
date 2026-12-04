@@ -201,6 +201,7 @@ fn ResolveSystemFontLonghand(
     property: CSSPropertyID,
     system_font: CSSValueID,
     document: &dom::Document,
+    settings: &font_engine::system::SystemFontSettings,
 ) -> Result<Rc<css_values::Value>, ()> {
     {
         use CSSPropertyID::*;
@@ -208,7 +209,7 @@ fn ResolveSystemFontLonghand(
             kFontFamily => css_values::list(
                 vec![Rc::new(css_values::Value::new(
                     CSSValuePayload::kFontFamilyClass(css_values::CSSFontFamilyValue(
-                        foundation::String::from(SystemFontFamily(system_font).as_str()),
+                        foundation::String::from(SystemFontFamily(system_font, settings).as_str()),
                     )),
                 ))],
                 css_values::ListSeparator::Comma,
@@ -216,7 +217,7 @@ fn ResolveSystemFontLonghand(
             // Keep a negative result: FontBuilder::SetSize rejects it and
             // therefore preserves the inherited size, as Chromium does.
             kFontSize => css_values::numeric(
-                SystemFontSize(system_font, document) as f64,
+                SystemFontSize(system_font, document, settings) as f64,
                 UnitType::kPixels,
             ),
             kFontOpticalSizing | kFontKerning => {
@@ -266,27 +267,33 @@ fn DefaultFontSize(document: &dom::Document) -> f32 {
     }
 }
 
-// cpp: layout_theme_font_provider_win.cc:43-56. FontCache's Windows statics are
-// set by the embedding from the NONCLIENTMETRICS system fonts.
+// cpp: layout_theme_font_provider_win.cc:43-56. FontCache's system font
+// settings are sent by the embedding from the NONCLIENTMETRICS system fonts
+// (FontMutation::SystemSettingsChanged) and read back through the font engine.
 #[cfg(target_os = "windows")]
-fn SystemFontFamily(system_font: CSSValueID) -> std::string::String {
-    use font_engine::fonts::font_cache_win as font_cache;
+fn SystemFontFamily(
+    system_font: CSSValueID,
+    font_cache: &font_engine::system::SystemFontSettings,
+) -> std::string::String {
     match system_font {
-        CSSValueID::kSmallCaption => font_cache::SmallCaptionFontFamily(),
-        CSSValueID::kMenu => font_cache::MenuFontFamily(),
-        CSSValueID::kStatusBar => font_cache::StatusFontFamily(),
+        CSSValueID::kSmallCaption => font_cache.SmallCaptionFontFamily().to_owned(),
+        CSSValueID::kMenu => font_cache.MenuFontFamily().to_owned(),
+        CSSValueID::kStatusBar => font_cache.StatusFontFamily().to_owned(),
         _ => DefaultGUIFont(),
     }
 }
 
 // cpp: layout_theme_font_provider_win.cc:59-75
 #[cfg(target_os = "windows")]
-fn SystemFontSize(system_font: CSSValueID, document: &dom::Document) -> f32 {
-    use font_engine::fonts::font_cache_win as font_cache;
+fn SystemFontSize(
+    system_font: CSSValueID,
+    document: &dom::Document,
+    font_cache: &font_engine::system::SystemFontSettings,
+) -> f32 {
     match system_font {
-        CSSValueID::kSmallCaption => font_cache::SmallCaptionFontHeight() as f32,
-        CSSValueID::kMenu => font_cache::MenuFontHeight() as f32,
-        CSSValueID::kStatusBar => font_cache::StatusFontHeight() as f32,
+        CSSValueID::kSmallCaption => font_cache.SmallCaptionFontHeight() as f32,
+        CSSValueID::kMenu => font_cache.MenuFontHeight() as f32,
+        CSSValueID::kStatusBar => font_cache.StatusFontHeight() as f32,
         // Why 2 points smaller? Because that's what Gecko does.
         CSSValueID::kWebkitMiniControl
         | CSSValueID::kWebkitSmallControl
@@ -295,15 +302,23 @@ fn SystemFontSize(system_font: CSSValueID, document: &dom::Document) -> f32 {
     }
 }
 
-// cpp: layout_theme_font_provider_default.cc:34-56
+// cpp: layout_theme_font_provider_default.cc:34-56. The default provider does
+// not read FontCache's system font settings.
 #[cfg(not(target_os = "windows"))]
-fn SystemFontFamily(_system_font: CSSValueID) -> std::string::String {
+fn SystemFontFamily(
+    _system_font: CSSValueID,
+    _font_cache: &font_engine::system::SystemFontSettings,
+) -> std::string::String {
     DefaultGUIFont()
 }
 
 // cpp: layout_theme_font_provider_default.cc:34-56
 #[cfg(not(target_os = "windows"))]
-fn SystemFontSize(system_font: CSSValueID, document: &dom::Document) -> f32 {
+fn SystemFontSize(
+    system_font: CSSValueID,
+    document: &dom::Document,
+    _font_cache: &font_engine::system::SystemFontSettings,
+) -> f32 {
     match system_font {
         CSSValueID::kWebkitMiniControl
         | CSSValueID::kWebkitSmallControl
@@ -2277,10 +2292,15 @@ impl<'a> StyleResolverState<'a> {
                         self.unsupported("system-font-document-owner");
                         return;
                     };
+                    let system_font_settings = self
+                        .font_metrics
+                        .and_then(|fonts| fonts.SystemFontSettings())
+                        .unwrap_or_default();
                     match ResolveSystemFontLonghand(
                         property.PropertyID(),
                         system.system_font_id,
                         document,
+                        &system_font_settings,
                     ) {
                         Ok(value) => Some(value),
                         Err(_) => {

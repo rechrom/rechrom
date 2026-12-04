@@ -72,6 +72,7 @@ use std::sync::Arc;
 pub(super) struct TranslatedSkiaBackend {
     record_shader_cache: RecordShaderCache,
     typeface_cache: TypefaceCache,
+    font_render_settings: FontRenderSettings,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -858,15 +859,30 @@ fn ConfigureAppleFont(font: &mut SkFont, smoothing: FontSmoothing) {
     }
 }
 
+/// The system text rendering preferences FontCache stores on Windows
+/// (font_cache.h:173-181: AntialiasedTextEnabled / LcdTextEnabled), which
+/// FontPlatformData::QuerySystemForRenderStyle (font_platform_data_win.cc:
+/// 80-102) turns into the SkFont edging. The embedding supplies them when it
+/// builds the raster backends, from the same renderer preferences it sends to
+/// FontEngine. Only Windows reads them; macOS follows
+/// `-webkit-font-smoothing` (font_platform_data_mac.mm) and the other hosts
+/// keep their own render style.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FontRenderSettings {
+    /// Renderer preference `should_antialias_text`.
+    pub antialiased_text_enabled: bool,
+    /// Renderer preference `subpixel_rendering != SUBPIXEL_RENDERING_NONE`.
+    pub lcd_text_enabled: bool,
+}
+
 /// Source: third_party/blink/renderer/platform/fonts/win/font_platform_data_win.cc
 /// `FontPlatformData::CreateSkFont` with the `QuerySystemForRenderStyle`
 /// style. Windows ignores `-webkit-font-smoothing`: edging follows the system
 /// antialiasing and ClearType settings carried in FontCache.
 #[cfg(windows)]
-fn ConfigureWindowsFont(font: &mut SkFont) {
-    use font_engine::fonts::font_cache_win as font_cache;
-    let use_anti_alias = font_cache::AntialiasedTextEnabled();
-    let use_subpixel_rendering = use_anti_alias && font_cache::LcdTextEnabled();
+fn ConfigureWindowsFont(font: &mut SkFont, settings: FontRenderSettings) {
+    let use_anti_alias = settings.antialiased_text_enabled;
+    let use_subpixel_rendering = use_anti_alias && settings.lcd_text_enabled;
     font.setEdging(if use_subpixel_rendering {
         Edging::kSubpixelAntiAlias
     } else if use_anti_alias {
@@ -891,7 +907,6 @@ fn ConfigureWindowsFont(font: &mut SkFont) {
 /// keeps this host implementation behind FontBackendFactory so Layout does not
 /// acquire a dependency on Raster or Skia.
 #[cfg(any(target_vendor = "apple", windows))]
-#[derive(Default)]
 pub struct SkiaFontBackendFactory {
     // FontEngine is Document-scoped, while Chromium's FontPlatformData cache
     // survives Document replacement. Keep the platform backend cache on this
@@ -900,10 +915,26 @@ pub struct SkiaFontBackendFactory {
     // Bound it like Chromium's purgeable font cache so unrelated web fonts do
     // not accumulate for the lifetime of a tab.
     backends: std::sync::Mutex<std::collections::VecDeque<Arc<SkiaFontBackend>>>,
+    // The QuerySystemForRenderStyle inputs every strike this factory creates
+    // is configured with, so metrics use the SkFont that later rasterizes.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    render_settings: FontRenderSettings,
+}
+
+#[cfg(any(target_vendor = "apple", windows))]
+impl SkiaFontBackendFactory {
+    pub fn new(render_settings: FontRenderSettings) -> Self {
+        Self {
+            backends: Default::default(),
+            render_settings,
+        }
+    }
 }
 
 #[cfg(any(target_vendor = "apple", windows))]
 struct SkiaFontBackend {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    render_settings: FontRenderSettings,
     bytes: font_engine::SharedFontBytes,
     face_index: u32,
     resolved_family: Arc<str>,
@@ -946,6 +977,7 @@ impl SkiaFontBackend {
     }
 
     fn New(
+        render_settings: FontRenderSettings,
         bytes: font_engine::SharedFontBytes,
         face_index: u32,
         resolved_family: Arc<str>,
@@ -957,6 +989,7 @@ impl SkiaFontBackend {
         let typeface = (!size_dependent)
             .then(|| Self::CreateTypeface(&bytes, face_index, &resolved_family, &variations, 12.0));
         Self {
+            render_settings,
             bytes,
             face_index,
             resolved_family,
@@ -999,7 +1032,7 @@ impl SkiaFontBackend {
         #[cfg(target_vendor = "apple")]
         ConfigureAppleFont(&mut font, FontSmoothing::kAuto);
         #[cfg(windows)]
-        ConfigureWindowsFont(&mut font);
+        ConfigureWindowsFont(&mut font, self.render_settings);
         font
     }
 }
@@ -1029,6 +1062,7 @@ impl font_engine::FontBackendFactory for SkiaFontBackendFactory {
             return backend;
         }
         let backend = Arc::new(SkiaFontBackend::New(
+            self.render_settings,
             bytes.clone(),
             face_index,
             Arc::from(_resolved_family),
@@ -1240,10 +1274,11 @@ fn create_raster_typeface(
 }
 
 impl TranslatedSkiaBackend {
-    pub fn new(image_cache_byte_limit: usize) -> Self {
+    pub fn new(image_cache_byte_limit: usize, font_render_settings: FontRenderSettings) -> Self {
         Self {
             record_shader_cache: RecordShaderCache::new(image_cache_byte_limit),
             typeface_cache: TypefaceCache::default(),
+            font_render_settings,
         }
     }
 }
@@ -4173,6 +4208,8 @@ fn orient_image_pixels(
 struct TranslatedCanvas<'target, 'pixels> {
     target: &'target mut RasterTarget<'pixels>,
     typeface_cache: Option<&'target TypefaceCache>,
+    // FontCache::AntialiasedTextEnabled / LcdTextEnabled for this replay.
+    font_render_settings: FontRenderSettings,
     record_shader_cache: Option<&'target RecordShaderCache>,
     error: Option<io::Error>,
     depth: usize,
@@ -4198,6 +4235,7 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
         Self {
             target,
             typeface_cache: None,
+            font_render_settings: FontRenderSettings::default(),
             record_shader_cache: None,
             error: None,
             depth: 0,
@@ -4228,6 +4266,11 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
 
     fn with_typeface_cache(mut self, cache: &'target TypefaceCache) -> Self {
         self.typeface_cache = Some(cache);
+        self
+    }
+
+    fn with_font_render_settings(mut self, settings: FontRenderSettings) -> Self {
+        self.font_render_settings = settings;
         self
     }
 
@@ -5122,7 +5165,8 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                 &pattern.content_transform.values.map(|value| value as f32),
             ));
             {
-                let mut replay = TranslatedCanvas::new(&mut target, false, 1.);
+                let mut replay = TranslatedCanvas::new(&mut target, false, 1.)
+                    .with_font_render_settings(self.font_render_settings);
                 replay.replay_svg_pattern_commands(&pattern.commands, resources)?;
                 replay.finish_replay()?;
             }
@@ -5339,7 +5383,8 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                         })?;
                         target.set_matrix(&tile.matrixForDraw);
                         {
-                            let mut replay = TranslatedCanvas::new(&mut target, false, 1.);
+                            let mut replay = TranslatedCanvas::new(&mut target, false, 1.)
+                                .with_font_render_settings(self.font_render_settings);
                             if let Some(cache) = self.typeface_cache {
                                 replay = replay.with_typeface_cache(cache);
                             }
@@ -5892,7 +5937,7 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
             #[cfg(target_vendor = "apple")]
             ConfigureAppleFont(&mut font, FontSmoothing::kAuto);
             #[cfg(windows)]
-            ConfigureWindowsFont(&mut font);
+            ConfigureWindowsFont(&mut font, self.font_render_settings);
             #[cfg(not(any(target_vendor = "apple", windows)))]
             {
                 font.setSubpixel(true);
@@ -6237,7 +6282,7 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                 #[cfg(target_vendor = "apple")]
                 ConfigureAppleFont(&mut font, item.font_smoothing);
                 #[cfg(windows)]
-                ConfigureWindowsFont(&mut font);
+                ConfigureWindowsFont(&mut font, self.font_render_settings);
                 #[cfg(not(any(target_vendor = "apple", windows)))]
                 {
                     font.setSubpixel(item.font_smoothing == FontSmoothing::kSubpixelAntialiased);
@@ -7070,13 +7115,15 @@ pub fn ReplayDisplayItemListIntoTranslatedTarget(
     scrolls: &ScrollOffsetMap,
     opacity: f32,
     target: &mut RasterTarget<'_>,
+    font_render_settings: FontRenderSettings,
 ) -> io::Result<()> {
     // Source uses SkScalarRoundToInt(opacity * 255) < 255 to decide whether
     // OpacityFilterCanvas is installed. Preserve its quantized all-opaque
     // fast path while retaining an independent nearest-only wrapper.
     let wrap = (opacity * 255.).round() < 255. || nearest;
     let opacity = if wrap && opacity < 1. { opacity } else { 1. };
-    let mut replay = TranslatedCanvas::new(target, nearest, opacity);
+    let mut replay = TranslatedCanvas::new(target, nearest, opacity)
+        .with_font_render_settings(font_render_settings);
     list.RasterWithParams(
         &mut replay,
         &mut RasterPlaybackParams {
@@ -7324,6 +7371,7 @@ impl RasterBackend for TranslatedSkiaBackend {
                 });
             let mut canvas = TranslatedCanvas::new(&mut target, false, 1.)
                 .with_typeface_cache(&self.typeface_cache)
+                .with_font_render_settings(self.font_render_settings)
                 .with_record_shader_cache(&self.record_shader_cache);
             if let Some((x, y)) = trace {
                 let device_x = x - request.content_rect.x;
@@ -7405,7 +7453,7 @@ mod tests {
         let bytes = font_engine::SharedFontBytes::from(
             include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf").as_slice(),
         );
-        let factory = SkiaFontBackendFactory::default();
+        let factory = SkiaFontBackendFactory::new(FontRenderSettings::default());
         let create = || {
             font_engine::FontBackendFactory::Create(
                 &factory,
