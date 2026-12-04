@@ -51,7 +51,15 @@ pub enum FontMutation {
 pub enum FontError {
     StaleContext,
     InvalidRange,
-    NoUsableFont,
+    /// No face can serve the request: the requested `font-family` list (in
+    /// order, as FontDescription::Family() chains it), the content locale and,
+    /// for shaping, the first segment's ICU UScriptCode (`None` when the
+    /// request carried no analyzed segments or no text was shaped).
+    NoUsableFont {
+        families: Vec<String>,
+        locale: String,
+        script: Option<i32>,
+    },
     InvalidResponse,
     UnknownRule,
     ProviderFailure(String),
@@ -350,15 +358,22 @@ impl FontEngine {
                 self.system_font_settings = Arc::new(settings.SetFontMetrics());
             }
             FontMutation::SystemFontResponse(response) => {
+                // FontEngine.SystemQuery, response edge: pairs with the
+                // FontEngine.SystemQuery.Pending instant by `request_id`.
+                let mut trace_span = trace::SystemResponseSpan(&response);
+                trace::Add(trace::Counter::SystemResponses, 1);
                 if response.request.context_version != self.context_version {
+                    trace::SystemResponseError(&mut trace_span, 1.);
                     return Err(FontError::StaleContext);
                 }
                 let Some(index) = self.pending.iter().position(|r| *r == response.request) else {
+                    trace::SystemResponseError(&mut trace_span, 2.);
                     return Err(FontError::InvalidResponse);
                 };
                 if let SystemFontAnswer::Failed(message) = &response.answer {
                     // Leave this exact pending request retryable. A transport
                     // failure is not evidence that a font does not exist.
+                    trace::SystemResponseError(&mut trace_span, 3.);
                     return Err(FontError::ProviderFailure(message.clone()));
                 }
                 let valid =
@@ -378,6 +393,7 @@ impl FontEngine {
                         SystemFontAnswer::Failed(_) => unreachable!("failure handled above"),
                     }
                 {
+                    trace::SystemResponseError(&mut trace_span, 4.);
                     return Err(FontError::InvalidResponse);
                 }
                 let fallback_ranks_only =
@@ -418,6 +434,14 @@ impl FontEngine {
                 if catalog_changed {
                     self.resolved_faces = None;
                 }
+                if let Some(span) = &mut trace_span {
+                    span.set("pending_left", self.pending.len() as f64);
+                    span.set("catalog_changed", catalog_changed as u8 as f64);
+                    span.set(
+                        "resolver_reset",
+                        (!fallback_ranks_only || catalog_changed) as u8 as f64,
+                    );
+                }
             }
         }
         self.metrics_cache.clear();
@@ -440,6 +464,8 @@ impl FontEngine {
                 query,
             };
             self.next_request += 1;
+            trace::Add(trace::Counter::SystemQueries, 1);
+            trace::SystemQueryPending(&request, self.pending.len());
             self.pending.push(request.clone());
             request
         };
@@ -739,8 +765,10 @@ impl FontEngine {
             return FontCompute::Error(FontError::StaleContext);
         }
         if let Some(metrics) = self.metrics_cache.find(description) {
+            trace::Add(trace::Counter::MetricsCacheHits, 1);
             return FontCompute::Ready(metrics.clone());
         }
+        trace::Add(trace::Counter::MetricsCacheMisses, 1);
         match self.Prepare(description, version) {
             Err(error) => return FontCompute::Error(error),
             Ok(pending)
@@ -751,12 +779,12 @@ impl FontEngine {
             _ => {}
         }
         if !self.HasAvailableFaces() {
-            return FontCompute::Error(FontError::NoUsableFont);
+            return FontCompute::Error(trace::NoUsableFont(description, None));
         }
         let font = self.ResolveDescription(description);
         let primary = unsafe { &*font }.PrimaryFont();
         if primary.is_null() {
-            return FontCompute::Error(FontError::NoUsableFont);
+            return FontCompute::Error(trace::NoUsableFont(description, None));
         }
         let metrics = unsafe { &*primary }.GetFontMetrics().clone();
         self.metrics_cache.insert(description.clone(), metrics.clone());
@@ -817,7 +845,10 @@ impl FontEngine {
             _ => {}
         }
         if !self.HasAvailableFaces() {
-            return FontCompute::Error(FontError::NoUsableFont);
+            return FontCompute::Error(trace::NoUsableFont(
+                request.description,
+                request.segments.first().map(|segment| segment.script),
+            ));
         }
         if self.discover_system {
             if let Some(collector) = &self.queries {
@@ -1542,5 +1573,437 @@ impl MetricsCache {
     #[cfg(test)]
     fn is_empty(&self) -> bool {
         self.len == 0
+    }
+}
+
+impl std::fmt::Display for FontError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::StaleContext => f.write_str("font request from a stale font context version"),
+            Self::InvalidRange => f.write_str("font request range splits a surrogate pair or exceeds the text"),
+            Self::NoUsableFont {
+                families,
+                locale,
+                script,
+            } => {
+                write!(f, "no usable font for families [{}]", families.join(", "))?;
+                write!(f, " locale {locale:?}")?;
+                if let Some(script) = script {
+                    write!(f, " script {script}")?;
+                }
+                Ok(())
+            }
+            Self::InvalidResponse => f.write_str("system font response does not match a pending request"),
+            Self::UnknownRule => f.write_str("unknown @font-face rule"),
+            Self::ProviderFailure(message) => write!(f, "system font provider failure: {message}"),
+        }
+    }
+}
+impl std::error::Error for FontError {}
+
+/// Typed per-frame font engine counters (AGENTS.md 1.3), the font analogue of
+/// `paint_artifact::PaintReuseMetrics`. FontEngine and its translated caches
+/// share one renderer thread (Chromium's FontCache, NGShapeCache and
+/// HarfBuzzShaper are main-thread objects), so the counters accumulate on
+/// that thread and `FontEngine::TakeMetrics` drains them once per frame.
+/// Collection never changes a font decision.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FontEngineMetrics {
+    /// HarfBuzzShaper::ShapeRange runs: real shaping work, every entry point.
+    pub shape_calls: u64,
+    /// UTF-16 code units handed to those ShapeRange calls.
+    pub shaped_code_units: u64,
+    /// ShapeResultRuns those calls committed.
+    pub shaped_runs: u64,
+    /// NGShapeCache::GetOrCreate (ng_shape_cache.h:150-209) outcomes: a
+    /// retained result, a shaped and offered result, and lookups that shape
+    /// without the cache (text over kMaxTextLengthOfEntries or a full map).
+    pub shape_cache_hits: u64,
+    pub shape_cache_misses: u64,
+    pub shape_cache_bypasses: u64,
+    /// FontEngine primary-metrics cache (GetMetrics).
+    pub metrics_cache_hits: u64,
+    pub metrics_cache_misses: u64,
+    /// FontResolver::Resolve calls, and those served by a retained Font.
+    pub resolve_font_calls: u64,
+    pub resolve_font_cache_hits: u64,
+    /// Faces FontFallbackIterator handed to the shaper (one per fallback
+    /// cycle), and missing-glyph reports sent to system fallback.
+    pub fallback_candidates: u64,
+    pub missing_glyph_reports: u64,
+    /// System font requests issued to the embedding, responses applied, and
+    /// responses rejected (stale, unknown, failed or invalid).
+    pub system_queries: u64,
+    pub system_responses: u64,
+    pub system_response_errors: u64,
+}
+
+impl FontEngine {
+    /// Drains this thread's FontEngineMetrics accumulated since the previous
+    /// call. The Page calls it once per frame for its performance report; a
+    /// recording also receives the values as `FontEngine.Metrics.*` instants.
+    pub fn TakeMetrics(&mut self) -> FontEngineMetrics {
+        let metrics = trace::Take();
+        trace::EmitMetrics(&metrics);
+        metrics
+    }
+}
+
+/// Trace category `font_engine` (AGENTS.md 1.3): the `FontEngine.*` spans and
+/// the per-frame counters behind `FontEngineMetrics`.
+///
+/// Every span is opened through `Span`, which is one `browser_tracing::enabled`
+/// load while no recording is active: no clock read, allocation or string
+/// formatting happens on the shaping hot path. Text payloads (family lists,
+/// chosen faces, missing code points) are formatted only inside an enabled
+/// check.
+pub(crate) mod trace {
+    use super::{FontEngine, FontEngineMetrics, FontError};
+    use crate::system_fonts::{SystemFontAnswer, SystemFontQuery, SystemFontRequest, SystemFontResponse};
+    use crate::fonts::font_description::FontDescription;
+    use std::cell::Cell;
+
+    pub(crate) const CATEGORY: &str = "font_engine";
+
+    #[derive(Clone, Copy)]
+    pub(crate) enum Counter {
+        ShapeCalls,
+        ShapedCodeUnits,
+        ShapedRuns,
+        ShapeCacheHits,
+        ShapeCacheMisses,
+        ShapeCacheBypasses,
+        MetricsCacheHits,
+        MetricsCacheMisses,
+        ResolveFontCalls,
+        ResolveFontCacheHits,
+        FallbackCandidates,
+        MissingGlyphReports,
+        SystemQueries,
+        SystemResponses,
+        SystemResponseErrors,
+    }
+    const COUNTERS_LEN: usize = Counter::SystemResponseErrors as usize + 1;
+
+    thread_local! {
+        // Const-initialized, no destructor: an increment is a plain TLS add.
+        static COUNTERS: [Cell<u64>; COUNTERS_LEN] = const {
+            const ZERO: Cell<u64> = Cell::new(0);
+            [ZERO; COUNTERS_LEN]
+        };
+    }
+
+    #[inline(always)]
+    pub(crate) fn Add(counter: Counter, amount: u64) {
+        COUNTERS.with(|counters| {
+            let cell = &counters[counter as usize];
+            cell.set(cell.get().wrapping_add(amount));
+        });
+    }
+
+    /// The running per-frame value, for span fields.
+    #[inline]
+    pub(crate) fn Get(counter: Counter) -> u64 {
+        COUNTERS.with(|counters| counters[counter as usize].get())
+    }
+
+    pub(crate) fn Take() -> FontEngineMetrics {
+        COUNTERS.with(|counters| {
+            let take = |counter: Counter| counters[counter as usize].take();
+            FontEngineMetrics {
+                shape_calls: take(Counter::ShapeCalls),
+                shaped_code_units: take(Counter::ShapedCodeUnits),
+                shaped_runs: take(Counter::ShapedRuns),
+                shape_cache_hits: take(Counter::ShapeCacheHits),
+                shape_cache_misses: take(Counter::ShapeCacheMisses),
+                shape_cache_bypasses: take(Counter::ShapeCacheBypasses),
+                metrics_cache_hits: take(Counter::MetricsCacheHits),
+                metrics_cache_misses: take(Counter::MetricsCacheMisses),
+                resolve_font_calls: take(Counter::ResolveFontCalls),
+                resolve_font_cache_hits: take(Counter::ResolveFontCacheHits),
+                fallback_candidates: take(Counter::FallbackCandidates),
+                missing_glyph_reports: take(Counter::MissingGlyphReports),
+                system_queries: take(Counter::SystemQueries),
+                system_responses: take(Counter::SystemResponses),
+                system_response_errors: take(Counter::SystemResponseErrors),
+            }
+        })
+    }
+
+    /// One `enabled()` load when tracing is off; the span otherwise.
+    #[inline(always)]
+    pub(crate) fn Span(name: &'static str) -> Option<browser_tracing::Span> {
+        if browser_tracing::enabled() {
+            Some(browser_tracing::span(CATEGORY, name))
+        } else {
+            None
+        }
+    }
+
+    /// An instant whose text is built only while a recording is active.
+    #[inline]
+    pub(crate) fn Text(
+        name: &'static str,
+        text: impl FnOnce() -> String,
+        fields: &[(&'static str, f64)],
+    ) {
+        if browser_tracing::enabled() {
+            browser_tracing::instant_with_text(CATEGORY, name, &text(), fields);
+        }
+    }
+
+    /// The FontDescription::Family() chain, in cascade order.
+    pub(crate) fn Families(description: &FontDescription) -> Vec<String> {
+        FontEngine::Families(description)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect()
+    }
+
+    pub(crate) fn FamilyList(description: &FontDescription) -> String {
+        Families(description).join(", ")
+    }
+
+    /// `U+XXXX` for each scalar of a UTF-16 slice.
+    pub(crate) fn CodePoints(text: &[u16]) -> String {
+        char::decode_utf16(text.iter().copied())
+            .map(|scalar| {
+                format!(
+                    "U+{:04X}",
+                    scalar.map_or(0xFFFD, |scalar| scalar as u32)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// A face's family and PostScript names plus its cache identity.
+    pub(crate) fn FaceName(candidate: *const crate::fonts::simple_font_data::SimpleFontData) -> String {
+        if candidate.is_null() {
+            return "<none>".into();
+        }
+        let platform = unsafe { &*candidate }.PlatformData();
+        let postscript = platform.GetPostScriptName();
+        if postscript.is_empty() {
+            // No typeface: FontFamilyName would read an empty cache key.
+            return format!("<face id {}>", platform.UniqueID());
+        }
+        format!(
+            "{} ({postscript}, id {})",
+            platform.FontFamilyName(),
+            platform.UniqueID()
+        )
+    }
+
+    /// FontEngine.FallbackChain.Candidate: the face FontFallbackIterator
+    /// (font_fallback_iterator.cc Next) hands the shaper for one pending
+    /// slice. Stages: 0 font-family list, 1 fallback priority (emoji), 2 system
+    /// fallback, 3 last resort, 4 first candidate for .notdef.
+    #[inline(never)]
+    pub(crate) fn FallbackCandidate(
+        font: &crate::fonts::font::Font,
+        candidate: *const crate::fonts::simple_font_data::SimpleFontData,
+        text: &[u16],
+        stage: f64,
+        family_index: usize,
+    ) {
+        Text(
+            "FontEngine.FallbackChain.Candidate",
+            || {
+                format!(
+                    "requested=[{}] chosen={} text={}",
+                    FamilyList(font.GetFontDescription()),
+                    FaceName(candidate),
+                    CodePoints(text),
+                )
+            },
+            &[
+                ("stage", stage),
+                ("family_index", family_index as f64),
+                ("text_length", text.len() as f64),
+            ],
+        );
+    }
+
+    /// FontEngine.FallbackChain.MissingGlyphs: the last face in the chain
+    /// still left these clusters as .notdef, so system fallback is asked for
+    /// them (Font::ReportMissing).
+    #[inline(never)]
+    pub(crate) fn MissingGlyphs(
+        font: &crate::fonts::font::Font,
+        last: *const crate::fonts::simple_font_data::SimpleFontData,
+        text: &[u16],
+        priority: f64,
+    ) {
+        Text(
+            "FontEngine.FallbackChain.MissingGlyphs",
+            || {
+                format!(
+                    "requested=[{}] locale={} last={} missing={}",
+                    FamilyList(font.GetFontDescription()),
+                    font.GetFontDescription().LocaleOrDefault().Ascii(),
+                    FaceName(last),
+                    CodePoints(text),
+                )
+            },
+            &[("text_length", text.len() as f64), ("priority", priority)],
+        );
+    }
+
+    /// FontError::NoUsableFont with its request context, also reported to a
+    /// recording so a missing-face failure is visible next to its frame.
+    #[cold]
+    pub(crate) fn NoUsableFont(description: &FontDescription, script: Option<i32>) -> FontError {
+        let families = Families(description);
+        let locale = description.LocaleOrDefault().Ascii();
+        Text(
+            "FontEngine.NoUsableFont",
+            || format!("families=[{}] locale={locale}", families.join(", ")),
+            &[("script", script.map_or(-1., |script| script as f64))],
+        );
+        FontError::NoUsableFont {
+            families,
+            locale,
+            script,
+        }
+    }
+
+    fn QueryKind(query: &SystemFontQuery) -> f64 {
+        match query {
+            SystemFontQuery::MatchFamily { .. } => 0.,
+            SystemFontQuery::MatchUniqueName { .. } => 1.,
+            SystemFontQuery::MatchGeneric { .. } => 2.,
+            SystemFontQuery::Fallback { .. } => 3.,
+            SystemFontQuery::OpenFace { .. } => 4.,
+        }
+    }
+
+    fn QueryText(query: &SystemFontQuery) -> String {
+        match query {
+            SystemFontQuery::MatchFamily {
+                family,
+                weight,
+                italic,
+                locale,
+            } => format!("MatchFamily family={family} weight={weight} italic={italic} locale={locale}"),
+            SystemFontQuery::MatchUniqueName { name } => format!("MatchUniqueName name={name}"),
+            SystemFontQuery::MatchGeneric {
+                generic,
+                weight,
+                italic,
+                locale,
+            } => format!("MatchGeneric generic={generic} weight={weight} italic={italic} locale={locale}"),
+            SystemFontQuery::Fallback {
+                text,
+                weight,
+                italic,
+                locale,
+                presentation,
+                base_face,
+            } => format!(
+                "Fallback text={} weight={weight} italic={italic} locale={locale} presentation={presentation:?} base_face={:?}",
+                CodePoints(text),
+                base_face.as_ref().map(|id| id.0.as_str()),
+            ),
+            SystemFontQuery::OpenFace { id } => format!("OpenFace id={}", id.0),
+        }
+    }
+
+    /// FontEngine.SystemQuery, pending edge: a cache miss became a host
+    /// request. Query kinds: 0 family, 1 unique name, 2 generic, 3 fallback,
+    /// 4 open face.
+    #[inline]
+    pub(crate) fn SystemQueryPending(request: &SystemFontRequest, already_pending: usize) {
+        if !browser_tracing::enabled() {
+            return;
+        }
+        Text(
+            "FontEngine.SystemQuery.Pending",
+            || QueryText(&request.query),
+            &[
+                ("request_id", request.id as f64),
+                ("query_kind", QueryKind(&request.query)),
+                ("context_version", request.context_version.0 as f64),
+                ("already_pending", already_pending as f64),
+            ],
+        );
+    }
+
+    /// FontEngine.SystemQuery.Collect: a synchronous Layout/Style lookup
+    /// missed and left this query in the FontQueryCollector outbox; the Page
+    /// turns it into a pending request after the pass. Sources: 0 family
+    /// binding, 1 shaping fallback.
+    #[inline]
+    pub(crate) fn SystemQueryCollected(query: &SystemFontQuery, source: f64) {
+        if !browser_tracing::enabled() {
+            return;
+        }
+        Text(
+            "FontEngine.SystemQuery.Collect",
+            || QueryText(query),
+            &[("query_kind", QueryKind(query)), ("source", source)],
+        );
+    }
+
+    /// FontEngine.SystemQuery, response edge. Answer kinds: 0 faces, 1 face,
+    /// 2 unavailable, 3 failed.
+    #[inline]
+    pub(crate) fn SystemResponseSpan(response: &SystemFontResponse) -> Option<browser_tracing::Span> {
+        let mut span = Span("FontEngine.SystemQuery")?;
+        span.set("request_id", response.request.id as f64);
+        span.set("query_kind", QueryKind(&response.request.query));
+        let (answer, candidates) = match &response.answer {
+            SystemFontAnswer::Faces(faces) => (0., faces.len()),
+            SystemFontAnswer::Face(_) => (1., 1),
+            SystemFontAnswer::Unavailable => (2., 0),
+            SystemFontAnswer::Failed(_) => (3., 0),
+        };
+        span.set("answer_kind", answer);
+        span.set("candidates", candidates as f64);
+        Some(span)
+    }
+
+    /// Rejected response. Error codes: 1 stale context, 2 not pending,
+    /// 3 provider failure, 4 answer does not fit the query.
+    #[cold]
+    pub(crate) fn SystemResponseError(span: &mut Option<browser_tracing::Span>, code: f64) {
+        Add(Counter::SystemResponseErrors, 1);
+        if let Some(span) = span {
+            span.set("error", code);
+        }
+    }
+
+    /// `FontEngine.Metrics.*` instants carrying one frame's counters.
+    pub(crate) fn EmitMetrics(metrics: &FontEngineMetrics) {
+        if !browser_tracing::enabled() {
+            return;
+        }
+        browser_tracing::instant(
+            CATEGORY,
+            "FontEngine.Metrics.Shape",
+            &[
+                ("shape_calls", metrics.shape_calls as f64),
+                ("shaped_code_units", metrics.shaped_code_units as f64),
+                ("shaped_runs", metrics.shaped_runs as f64),
+                ("shape_cache_hits", metrics.shape_cache_hits as f64),
+                ("shape_cache_misses", metrics.shape_cache_misses as f64),
+                ("shape_cache_bypasses", metrics.shape_cache_bypasses as f64),
+                ("fallback_candidates", metrics.fallback_candidates as f64),
+                ("missing_glyph_reports", metrics.missing_glyph_reports as f64),
+            ],
+        );
+        browser_tracing::instant(
+            CATEGORY,
+            "FontEngine.Metrics.Fonts",
+            &[
+                ("metrics_cache_hits", metrics.metrics_cache_hits as f64),
+                ("metrics_cache_misses", metrics.metrics_cache_misses as f64),
+                ("resolve_font_calls", metrics.resolve_font_calls as f64),
+                ("resolve_font_cache_hits", metrics.resolve_font_cache_hits as f64),
+                ("system_queries", metrics.system_queries as f64),
+                ("system_responses", metrics.system_responses as f64),
+                ("system_response_errors", metrics.system_response_errors as f64),
+            ],
+        );
     }
 }

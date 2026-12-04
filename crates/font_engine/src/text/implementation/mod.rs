@@ -1,25 +1,7 @@
-pub mod bidi_paragraph;
-pub mod character;
-pub mod character_break_iterator;
-pub mod character_layout_property_data;
-pub mod emoji_property_data;
-pub mod emoji_segmentation_category;
-mod fast_line_break_data;
-pub mod grapheme_break_property_data;
+//! The HarfRust shaping and OpenType table readers that back
+//! platform/fonts. Chromium platform/text (break iterators, bidi, character
+//! properties, hyphenation, LayoutLocale) lives in the `text_break` crate.
 pub mod harfrust_shaper;
 pub mod harfbuzz_shaper;
-pub mod hyphenation;
-pub mod hyphenation_services;
-pub mod justification_opportunity;
-pub mod layout_locale;
-pub mod line_break_rule_data;
-pub mod line_break_rule_engine;
-pub mod line_break_tailoring_data;
 pub mod opentype_font;
-pub mod phrase_break_services;
 pub(crate) mod opentype_layout;
-pub mod text_break_iterator;
-pub mod unicode_category;
-mod variation_sequence_data;
-pub mod vertical_orientation_data;
-pub mod word_break_iterator;

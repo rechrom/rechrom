@@ -11,18 +11,19 @@ use std::sync::Arc;
 
 use font_engine::fonts::canvas_rotation_in_vertical::IsCanvasRotationInVerticalUpright;
 use font_engine::fonts::opentype::open_type_math_support::{MathConstants, OpenTypeMathSupport};
-use font_engine::text::implementation::hyphenation::HyphenationBackend;
-use font_engine::text::implementation::hyphenation_services::{
+use text_break::hyphenation::HyphenationBackend;
+use text_break::hyphenation_services::{
     HyphenationResolver, HyphenationResolverScope,
 };
 use font_engine::text::implementation::opentype_font::FontMetric;
-use font_engine::text::implementation::phrase_break_services::{
+use text_break::phrase_break_services::{
     PhraseBreakResolver, PhraseBreakResolverScope,
 };
 use font_engine::{
     CanvasRotationInVertical, Font, FontBaseline,
-    FontSmoothingMode, HarfBuzzShaper, Hyphenation, ShapeResultView, SimpleFontData,
+    FontSmoothingMode, HarfBuzzShaper, ShapeResultView, SimpleFontData,
 };
+use text_break::hyphenation::Hyphenation;
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 use foundation::graphics_types::graphics::paint::display_item_client::DisplayItemClient;
 use foundation::{

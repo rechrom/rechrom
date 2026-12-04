@@ -56,7 +56,7 @@ use std::sync::Arc;
 
 use dom::persistent_document::{CompatibilityMode, DOMNamespace, DOMNodeType, DOMShadowRootMode};
 use dom::{Document, UserInteractionState};
-use font_engine::LayoutLocale;
+use text_break::layout_locale::LayoutLocale;
 use foundation::{
     AtomicString, CSSBitset, CSSPropertyID, CSSValueID, DisplayAdjustmentContext, EDisplay,
     EInsideLink, EInteractivity, EOrder, EOverflow, EPosition, EUserModify, HashFloat, HashInt,

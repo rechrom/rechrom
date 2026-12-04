@@ -4,7 +4,7 @@ use super::font_features::FontFeatureRange;
 use super::shape_result::ShapeResult;
 use crate::fonts::simple_font_data::SimpleFontData;
 #[cfg(feature = "expensive_dchecks")]
-use crate::text::implementation::character::Character;
+use text_break::character::Character;
 use foundation::heap_hash_containers::StrongHeapMapKey;
 use foundation::{
     AddIntToHash, AtomicString, HeapHashMap, Member, RuntimeEnabledFeatures, String, TextDirection,
@@ -221,6 +221,7 @@ impl NGShapeCache {
     {
         assert!(!key.GetText().empty());
         if key.GetText().length() > Self::kMaxTextLengthOfEntries {
+            crate::engine::trace::Add(crate::engine::trace::Counter::ShapeCacheBypasses, 1);
             return shape_result_func().shape_result;
         }
         let primary_font = self.primary_font_.Get();
@@ -242,12 +243,15 @@ impl NGShapeCache {
         V: ShapeCacheValue,
         F: Fn() -> ShaperResult,
     {
+        use crate::engine::trace::{Add, Counter};
         if map.size() >= Self::kMaxSize {
             if let Some(cached_result) = map.get(key).map(ShapeCacheValue::get) {
                 if !cached_result.is_null() {
+                    Add(Counter::ShapeCacheHits, 1);
                     return cached_result;
                 }
             }
+            Add(Counter::ShapeCacheBypasses, 1);
             return shape_result_func().shape_result;
         }
 
@@ -274,9 +278,11 @@ impl NGShapeCache {
                     assert!(unsafe { &*cached_result } == unsafe { &*other.shape_result });
                 }
             }
+            Add(Counter::ShapeCacheHits, 1);
             return cached_result;
         }
 
+        Add(Counter::ShapeCacheMisses, 1);
         let ShaperResult {
             shape_result,
             can_cache,

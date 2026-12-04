@@ -2,7 +2,7 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: core/editing/state_machines/state_machine_util.h:14-32;
 // core/editing/state_machines/state_machine_util.cc:16-123.
-use font_engine::text::implementation::unicode_category::Category;
+use text_break::unicode_category::Category;
 use foundation::{
     emoji_property_data::{kEmojiRanges, HasEmojiProperty},
     grapheme_break_property_data::{

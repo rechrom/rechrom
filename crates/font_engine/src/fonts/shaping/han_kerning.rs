@@ -6,10 +6,10 @@
 use super::harfbuzz_shaper::{GlyphData, GlyphDataList, HarfBuzzShaper};
 use crate::fonts::glyph::Glyph;
 use crate::fonts::simple_font_data::SimpleFontData;
-use crate::text::implementation::character::Character;
+use text_break::character::Character;
 use crate::text::implementation::opentype_layout;
 use read_fonts::TableProvider;
-use crate::text::implementation::layout_locale::LayoutLocale;
+use text_break::layout_locale::LayoutLocale;
 use foundation::gfx::RectF;
 use foundation::{HanKerningCharType as CharType, String, TextDirection};
 

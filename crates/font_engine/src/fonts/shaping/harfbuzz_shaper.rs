@@ -26,10 +26,10 @@ use crate::fonts::glyph::Glyph;
 use crate::fonts::orientation_iterator_types::RenderOrientation;
 use crate::fonts::script_run_iterator::ScriptShortName;
 use crate::fonts::simple_font_data::SimpleFontData;
-use crate::text::implementation::character::Character;
-use crate::text::implementation::character_break_iterator::CharacterBreakIterator;
+use text_break::character::Character;
+use text_break::character_break_iterator::CharacterBreakIterator;
 use crate::text::implementation::harfrust_shaper::{shape_utf16, Utf16Run};
-use crate::text::implementation::layout_locale::LayoutLocale;
+use text_break::layout_locale::LayoutLocale;
 use crate::text_shaper::TextDirection as ShapingDirection;
 
 const HB_DIRECTION_LTR: i32 = 4;
@@ -635,6 +635,14 @@ impl HarfBuzzShaper {
         font_features: &[FontFeatureRange],
         result: *mut ShapeResult,
     ) {
+        // FontEngine.FallbackChain: the requested family list walked for this
+        // segment. Each face handed out is a FontEngine.FallbackChain.Candidate
+        // instant and each cluster left as .notdef a .MissingGlyphs instant.
+        use crate::engine::trace;
+        let mut trace_span = trace::Span("FontEngine.FallbackChain");
+        let mut traced_candidates = 0usize;
+        let mut traced_missing = 0usize;
+        let mut traced_commits = 0usize;
         let iterator = font.CreateFontFallbackIterator(priority);
         let mode = VariationSelectorMode::FromVariant(font.GetFontDescription().VariantEmoji());
         let mut work = vec![(iterator, vec![(range_start, range_end)], mode, false)];
@@ -658,6 +666,7 @@ impl HarfBuzzShaper {
                 let Some(candidate) = iterator.NextForText(&hints, query_text) else {
                     break;
                 };
+                traced_candidates += 1;
                 // Next may skip loading/range-inapplicable family entries and
                 // enter the system stage in this call. Isolate remaining
                 // slices before the selected contextual face can shape them.
@@ -687,6 +696,7 @@ impl HarfBuzzShaper {
                         mode,
                     );
                     if buffer.glyphs.is_empty() {
+                        traced_commits += 1;
                         self.Commit(
                             data,
                             start,
@@ -714,10 +724,16 @@ impl HarfBuzzShaper {
                                     || Character::IsNonCharacter(ch as i32)
                             })
                         {
+                            traced_missing += 1;
+                            trace::Add(trace::Counter::MissingGlyphReports, 1);
+                            if browser_tracing::enabled() {
+                                trace::MissingGlyphs(font, candidate, text, priority as u8 as f64);
+                            }
                             font.ReportMissing(text, priority);
                         }
                     }
                     if terminal {
+                        traced_commits += 1;
                         self.Commit(
                             data,
                             start,
@@ -755,6 +771,7 @@ impl HarfBuzzShaper {
                                 direction: buffer.direction,
                                 script: buffer.script,
                             };
+                            traced_commits += 1;
                             self.Commit(
                                 data,
                                 first.start,
@@ -780,6 +797,14 @@ impl HarfBuzzShaper {
                 }
             }
         }
+        if let Some(span) = &mut trace_span {
+            span.set("text_length", (range_end - range_start) as f64);
+            span.set("priority", priority as u8 as f64);
+            span.set("candidates", traced_candidates as f64);
+            span.set("committed_runs", traced_commits as f64);
+            span.set("missing_reports", traced_missing as f64);
+            span.set("font_group_length", font.FontGroupLength() as f64);
+        }
     }
 
     // cpp: font_engine/fonts/shaping/harfbuzz_shaper.cc:64-228
@@ -798,6 +823,13 @@ impl HarfBuzzShaper {
         if start == end {
             return result;
         }
+        // FontEngine.Shape: one shaped segment, whatever entry point (inline
+        // items, line breaker reshape, NGShapeCache miss, FontEngine::Shape)
+        // asked for it. Cache fields are the running per-frame totals.
+        use crate::engine::trace;
+        let mut trace_span = trace::Span("FontEngine.Shape");
+        trace::Add(trace::Counter::ShapeCalls, 1);
+        trace::Add(trace::Counter::ShapedCodeUnits, (end - start) as u64);
         let font_ref = unsafe { &*font };
         let description = font_ref.GetFontDescription();
         let text = self.text_.clone();
@@ -829,6 +861,22 @@ impl HarfBuzzShaper {
             &font_features,
             result,
         );
+        let runs = unsafe { &*result }.RunsOrParts().len();
+        trace::Add(trace::Counter::ShapedRuns, runs as u64);
+        if let Some(span) = &mut trace_span {
+            span.set("text_length", (end - start) as f64);
+            span.set("runs", runs as f64);
+            span.set("glyphs", unsafe { &*result }.NumGlyphs() as f64);
+            span.set("script", segment.script as f64);
+            span.set(
+                "shape_cache_hits",
+                trace::Get(trace::Counter::ShapeCacheHits) as f64,
+            );
+            span.set(
+                "shape_cache_misses",
+                trace::Get(trace::Counter::ShapeCacheMisses) as f64,
+            );
+        }
         result
     }
 

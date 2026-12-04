@@ -3,7 +3,7 @@
 // interface (`layout_text_interface.rs`) calls them directly.
 #![allow(non_snake_case)]
 
-use font_engine::text::implementation::character_break_iterator::LengthOfGraphemeCluster;
+use text_break::character_break_iterator::LengthOfGraphemeCluster;
 use foundation::{
     graphics_types::graphics::paint::display_item_client::DisplayItemClient, DynamicTo,
     ETextSecurity, ETextTransform, String, StringView, TextOffsetMap, To, Visitor,

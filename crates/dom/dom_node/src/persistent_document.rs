@@ -3,7 +3,7 @@
 use crate::error::{invalid_argument, logic_error};
 use crate::{ImageResourceMetadata, VideoFrameMetadata};
 use cssom::{CSSDeclaration, CSSOMAdoptionError, CSSOMEvent, CSSOMMutation, CSSStyleSheet, CSSOM};
-use font_engine::text::implementation::bidi_paragraph::BidiParagraph;
+use text_break::bidi_paragraph::BidiParagraph;
 use foundation::Persistent;
 use foundation::{StringView, TextDirection};
 use paint_input_types::layout_input::TrackedElementSubRect;

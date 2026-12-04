@@ -86,7 +86,13 @@ impl SystemFontSession {
         constraints: &mut ConstraintSpace,
     ) -> Result<(), font_engine::FontError> {
         if !pending.resource_ids.is_empty() {
-            return Err(font_engine::FontError::NoUsableFont);
+            // Web font loads cannot complete synchronously; the request's
+            // family context lives with the caller's FontDescription.
+            return Err(font_engine::FontError::NoUsableFont {
+                families: Vec::new(),
+                locale: String::new(),
+                script: None,
+            });
         }
         for request in pending.system_queries {
             let answer = self.provider.borrow_mut().Resolve(&request);

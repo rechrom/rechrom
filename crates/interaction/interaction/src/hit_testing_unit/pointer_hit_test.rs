@@ -419,17 +419,17 @@ impl TouchAdjustmentContext for AdjustmentContext<'_, '_, '_, '_> {
             .text_settings
             .expect("context-menu settings admitted before source query");
         let text = document.CharacterDataUTF16(index);
-        let _ = font_engine::WordBreakIterator(
+        let _ = text_break::word_break_iterator::WordBreakIterator(
             text.as_ref(),
             settings.ui_locale.as_c_str(),
             |iterator| {
                 let mut last = iterator.First();
-                if last == font_engine::kTextBreakDone {
+                if last == text_break::word_break_iterator::kTextBreakDone {
                     return;
                 }
                 loop {
                     let next = iterator.Next();
-                    if next == font_engine::kTextBreakDone {
+                    if next == text_break::word_break_iterator::kTextBreakDone {
                         break;
                     }
                     if iterator.IsWordTextBreak() {

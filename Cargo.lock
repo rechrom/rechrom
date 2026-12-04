@@ -1068,6 +1068,7 @@ dependencies = [
  "layout",
  "layout_style",
  "style",
+ "text_break",
 ]
 
 [[package]]
@@ -1093,6 +1094,7 @@ dependencies = [
  "sfv",
  "sha2",
  "style_parser",
+ "text_break",
  "url",
 ]
 
@@ -1378,12 +1380,14 @@ dependencies = [
 name = "font_engine"
 version = "0.0.1"
 dependencies = [
+ "browser_tracing",
  "foundation",
  "harfrust",
  "icu_bidi",
  "icu_properties",
  "libc",
  "read-fonts 0.47.0",
+ "text_break",
  "ttf-parser",
 ]
 
@@ -2256,6 +2260,7 @@ dependencies = [
  "paint",
  "paint_artifact",
  "paint_shape",
+ "text_break",
  "url",
 ]
 
@@ -2299,6 +2304,7 @@ dependencies = [
  "interaction_input",
  "layout",
  "layout_style",
+ "text_break",
 ]
 
 [[package]]
@@ -2676,6 +2682,7 @@ dependencies = [
  "layout_base",
  "layout_geometry",
  "layout_style",
+ "text_break",
 ]
 
 [[package]]
@@ -2773,6 +2780,7 @@ dependencies = [
  "paint_skia",
  "resize_observer",
  "scroll_snap",
+ "text_break",
 ]
 
 [[package]]
@@ -2790,6 +2798,7 @@ dependencies = [
  "foundation",
  "image_resource",
  "layout_geometry",
+ "text_break",
 ]
 
 [[package]]
@@ -4834,6 +4843,7 @@ dependencies = [
  "style_model",
  "style_parser",
  "style_sheets",
+ "text_break",
  "url",
 ]
 
@@ -4889,6 +4899,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.6",
+]
+
+[[package]]
+name = "text_break"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "harfrust",
+ "icu_bidi",
+ "icu_properties",
 ]
 
 [[package]]
