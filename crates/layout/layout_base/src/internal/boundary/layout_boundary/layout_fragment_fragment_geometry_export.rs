@@ -584,4 +584,3 @@ pub(crate) fn LiveScrollSize(layout_box: &LayoutBox) -> Size {
         height: Number(layout_box.ScrollHeight()),
     }
 }
-
