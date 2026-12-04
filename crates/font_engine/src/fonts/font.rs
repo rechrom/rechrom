@@ -11,6 +11,7 @@ use super::font_fallback_priority::FontFallbackPriority;
 use super::shaping::font_features::{FontFeatureRange, FontFeatureRanges};
 use super::simple_font_data::SimpleFontData;
 use super::text_fragment_paint_info::TextFragmentPaintInfo;
+use crate::resolver::ResolvedFontSource;
 use foundation::gfx;
 use std::rc::Rc;
 
@@ -18,32 +19,6 @@ use std::rc::Rc;
 pub enum FontFallbackList {}
 pub enum FontSelector {}
 
-/// FontEngine-owned, request-specific lazy resolution of catalog faces.
-/// The source retains every returned face for at least its own lifetime.
-pub trait FontFallbackSource {
-    fn FontDataAt(&self, index: usize) -> *const SimpleFontData;
-    fn WillUseFontData(&self, _text: &[u16], _fallback: bool) {}
-    fn Trace(&self, _visitor: &mut Visitor<'_>) {}
-    fn ReportMissing(&self, _text: &[u16], _priority: FontFallbackPriority) {}
-    /// Generation of the live fallback answer set used by shaping. Chromium
-    /// normally changes Font/SimpleFontData identity when FontCache answers
-    /// change. A source that updates contextual ranks in place must expose the
-    /// equivalent generation so a provisional .notdef result cannot survive
-    /// in NGShapeCache after the host answer arrives.
-    fn ShapeCacheRevision(&self) -> u64 {
-        0
-    }
-    /// Query-specific ranks without platform I/O. None uses the caller's
-    /// static catalog; a missing rank excludes a host face from this query.
-    /// usize::MAX keeps caller-owned fallback eligible under metadata ranking.
-    fn SystemFallbackRanks(
-        &self,
-        _text: &[u16],
-        _priority: FontFallbackPriority,
-    ) -> Option<Vec<Option<usize>>> {
-        None
-    }
-}
 
 // cpp: font_engine/fonts/font.h:67-229
 #[derive(Clone)]
@@ -55,7 +30,7 @@ pub struct Font {
     fallback_metadata_: Vec<FontFallbackMetadata>,
     font_group_length_: usize,
     can_shape_word_by_word_: std::cell::Cell<Option<bool>>,
-    fallback_source_: Option<Rc<dyn FontFallbackSource>>,
+    fallback_source_: Option<Rc<ResolvedFontSource>>,
 }
 
 // cpp: font_engine/fonts/font_data.cc:31
@@ -171,9 +146,9 @@ impl Font {
     /// Retain the catalog source without resolving its fallback faces. The
     /// primary is already resolved for metrics; shaping resolves other faces
     /// only as the iterator reaches their stage.
-    pub fn new_with_lazy_fallbacks(
+    pub(crate) fn new_with_lazy_fallbacks(
         description: FontDescription,
-        source: Rc<dyn FontFallbackSource>,
+        source: Rc<ResolvedFontSource>,
         primary_font: *const SimpleFontData,
         fallback_metadata: &[FontFallbackMetadata],
         font_group_length: usize,
@@ -261,9 +236,7 @@ impl Font {
     pub fn Trace(&self, visitor: &mut Visitor<'_>) {
         visitor.Trace(&self.font_fallback_list_);
         visitor.Trace(&self.primary_font_);
-        if let Some(source) = &self.fallback_source_ {
-            source.Trace(visitor);
-        }
+        // The fallback source roots its resolved faces with Persistents.
         for font in &self.fallback_fonts_ {
             visitor.Trace(font);
         }

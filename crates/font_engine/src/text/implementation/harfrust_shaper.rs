@@ -10,9 +10,38 @@ use harfrust::{
 };
 
 use crate::fonts::shaping::font_features::FontFeatureRange;
-use crate::text_shaper::{ShapedGlyph, ShapedRun, TextDirection};
 
 use super::opentype_font::OpenTypeFont;
+
+/// Direction of a plain `shape_run` (hb_direction_t). The translated Blink
+/// shaper stores the same four values.
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TextDirection {
+    #[default]
+    kLtr,
+    kRtl,
+    kTtb,
+    kBtt,
+}
+
+/// One glyph of a plain `shape_run`, in pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ShapedGlyph {
+    pub id: u32,
+    pub cluster: u32,
+    pub x_advance: f64,
+    pub y_advance: f64,
+    pub x_offset: f64,
+    pub y_offset: f64,
+}
+
+/// The glyphs and total advance of a plain `shape_run`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ShapedRun {
+    pub glyphs: Vec<ShapedGlyph>,
+    pub advance: f64,
+}
 
 pub(crate) fn direction(value: TextDirection) -> Direction {
     match value {

@@ -1,10 +1,11 @@
 // C++: font_engine/fonts/simple_font_data.h/.cc. This is a partial mapping.
 // The shape cache's key and lookup algorithms, HanKerning, scaled-font
-// creation, and the FontData virtual boundary remain partial.
+// creation remain partial. Chromium's FontData virtual base
+// (font_data.h:36-55) has SimpleFontData and SegmentedFontData; Rechrom has
+// no SegmentedFontData, so those virtuals are SimpleFontData's own methods.
 use super::canvas_rotation_in_vertical::CanvasRotationInVertical;
 use super::custom_font_data::CustomFontData;
 use super::font_baseline::FontBaseline;
-use super::font_data::FontData;
 use super::font_height::FontHeight;
 use super::font_metrics::FontMetrics;
 use super::font_metrics_override::FontMetricsOverride;
@@ -77,14 +78,14 @@ pub struct SimpleFontData {
     zero_glyph_: Glyph,
     small_caps_: Member<SimpleFontData>,
     emphasis_mark_: Member<SimpleFontData>,
-    custom_font_data_: Member<dyn CustomFontData>,
+    custom_font_data_: Member<CustomFontData>,
     ideographic_inline_size_: OnceLock<Option<f32>>,
     ideographic_advance_width_: OnceLock<Option<f32>>,
     ideographic_advance_height_: OnceLock<Option<f32>>,
     normalized_typo_ascent_descent_: RefCell<FontHeight>,
     han_kerning_cache_: RefCell<[Option<HanKerningCacheEntry>; 2]>,
     #[cfg(target_vendor = "apple")]
-    glyph_to_bounds_map_: RefCell<Option<GlyphMetricsMap<RectF>>>,
+    glyph_to_bounds_map_: RefCell<Option<GlyphMetricsMap>>,
 }
 
 // cpp: font_engine/fonts/simple_font_data.cc:30-54
@@ -374,11 +375,11 @@ impl SimpleFontData {
         self.CustomData()
             .is_some_and(CustomFontData::ShouldSkipDrawing)
     }
-    pub fn GetCustomFontData(&self) -> Option<&dyn CustomFontData> {
+    pub fn GetCustomFontData(&self) -> Option<&CustomFontData> {
         self.CustomData()
     }
 
-    fn CustomData(&self) -> Option<&dyn CustomFontData> {
+    fn CustomData(&self) -> Option<&CustomFontData> {
         self.custom_font_data_
             .GetNonNull()
             .map(|pointer| unsafe { pointer.as_ref() })
@@ -626,27 +627,5 @@ impl Traceable for SimpleFontData {
         visitor.Trace(&self.small_caps_);
         visitor.Trace(&self.emphasis_mark_);
         visitor.Trace(&self.custom_font_data_);
-    }
-}
-
-// cpp: font_engine/fonts/simple_font_data.h:157-194
-impl FontData for SimpleFontData {
-    fn FontDataForCharacter(&self, character: u32) -> *const SimpleFontData {
-        SimpleFontData::FontDataForCharacter(self, character)
-    }
-    fn IsCustomFont(&self) -> bool {
-        SimpleFontData::IsCustomFont(self)
-    }
-    fn IsLoading(&self) -> bool {
-        SimpleFontData::IsLoading(self)
-    }
-    fn IsLoadingFallback(&self) -> bool {
-        SimpleFontData::IsLoadingFallback(self)
-    }
-    fn IsSegmented(&self) -> bool {
-        SimpleFontData::IsSegmented(self)
-    }
-    fn ShouldSkipDrawing(&self) -> bool {
-        SimpleFontData::ShouldSkipDrawing(self)
     }
 }

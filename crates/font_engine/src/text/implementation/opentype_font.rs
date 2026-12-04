@@ -1,8 +1,7 @@
 // An OpenType face at one size and variation location. Blink holds this as
 // an hb_font_t over an immutable hb_face_t; here the face is a read-fonts
 // `Font` instance (shared across sized copies) that HarfRust shapes with.
-use super::harfrust_shaper::shape_run;
-use crate::text_shaper::{ShapedRun, TextDirection};
+use super::harfrust_shaper::{shape_run, ShapedRun, TextDirection};
 use crate::SharedFontBytes;
 use harfrust::font::{Blob, Font, Variation};
 use harfrust::{GlyphId, ShaperFont, Tag};

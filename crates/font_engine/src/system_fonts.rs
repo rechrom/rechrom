@@ -77,6 +77,8 @@ pub struct SystemFontResponse {
 
 /// Inject into the embedding, outside the pure compute engine. Implementations
 /// may perform platform/file I/O here; callers feed responses via ApplyMutation.
+// Kept: embedder service (platform font discovery: FontCache and
+// FontUniqueNameLookup in Chromium), implemented by the browser.
 pub trait SystemFontProvider {
     fn Resolve(&mut self, request: &SystemFontRequest) -> SystemFontAnswer;
     /// The embedding advances the provider and engine together. Stateless

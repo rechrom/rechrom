@@ -97,15 +97,6 @@ pub struct RunExtensionLookups<'a> {
     pub inherited_not_common_chars: &'a UnicodeBitSet,
 }
 
-// C++ virtual interface maps to a Rust trait.
-// cpp: font_engine/fonts/script_run_iterator.h:81-137
-pub trait ScriptData {
-    fn GetScripts(&self, character: i32, dst: &mut Vec<UScriptCode>);
-    fn GetPairedBracket(&self, character: i32) -> i32;
-    fn GetPairedBracketType(&self, character: i32) -> PairedBracketType;
-    fn GetSafeToExtendExistingRun(&self, script: UScriptCode) -> RunExtensionLookups<'_>;
-}
-
 // cpp: font_engine/fonts/script_run_iterator.h:43-46
 struct BracketRec {
     ch: i32,
@@ -125,7 +116,7 @@ pub struct ScriptRunIterator<'a> {
     ahead_character_: i32,
     ahead_pos_: u32,
     common_preferred_: UScriptCode,
-    script_data_: &'a dyn ScriptData,
+    script_data_: &'a ICUScriptData,
 }
 
 // cpp: font_engine/fonts/script_run_iterator.cc:38-41
@@ -192,7 +183,10 @@ impl ICUScriptData {
     }
 }
 
-impl ScriptData for ICUScriptData {
+// Chromium's ScriptData virtual base (script_run_iterator.h:81-137) exists
+// for its MockScriptData test double; ICUScriptData is the only production
+// implementation, so its overrides are inherent methods here.
+impl ICUScriptData {
     // cpp: font_engine/fonts/script_run_iterator.cc:123-214
     fn GetScripts(&self, ch: i32, dst: &mut Vec<UScriptCode>) {
         let mut status = U_ZERO_ERROR;
@@ -367,7 +361,7 @@ impl<'a> ScriptRunIterator<'a> {
     }
 
     // cpp: font_engine/fonts/script_run_iterator.cc:288-312
-    pub fn new_with_data(text: &'a [u16], data: &'a dyn ScriptData) -> Self {
+    pub fn new_with_data(text: &'a [u16], data: &'a ICUScriptData) -> Self {
         let mut result = Self {
             text_: text,
             length_: u32::try_from(text.len()).expect("script run text exceeds u32"),
