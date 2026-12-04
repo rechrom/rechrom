@@ -17,7 +17,6 @@ use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::computed_style_constants::ScrollbarGutter;
 
 use super::super::layout_box::LayoutBox;
-use super::super::layout_node_metadata::{Element, Node};
 use super::super::layout_object::LayoutObject;
 use super::super::map_coordinates_flags::MapCoordinatesFlags;
 use super::super::scroll_anchor::ScrollAnchor;
@@ -452,15 +451,6 @@ impl PaintLayerScrollableArea {
         }
     }
 
-    // Source: core/paint/paint_layer_scrollable_area.cc:188-191.
-    pub fn FromNode(node: &Node) -> *mut Self {
-        let box_ = node.GetLayoutBox();
-        if box_.is_null() {
-            std::ptr::null_mut()
-        } else {
-            unsafe { &*box_ }.GetScrollableArea()
-        }
-    }
 
     pub fn GetLayoutBox(&self) -> *mut LayoutBox {
         self.box_.Get()

@@ -17,7 +17,6 @@ use layout_style::style::style_difference::StyleDifference;
 
 use super::super::hit_test_phase::HitTestPhase;
 use super::super::layout_box::LayoutBox;
-use super::super::layout_node_metadata::Element;
 use super::super::layout_object::{HitTestLocation, HitTestResult, LayoutObject, PaintInfo};
 use super::super::loader::fetch::resource_priority::ResourcePriority;
 

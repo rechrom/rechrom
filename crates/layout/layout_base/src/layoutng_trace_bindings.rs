@@ -7,20 +7,12 @@ use crate::internal::anchor_map::{AnchorMap, PhysicalAnchorReference};
 use crate::internal::anchor_position_scroll_data::{AdjustmentData, AnchorPositionScrollData};
 use crate::internal::block_node::BlockNode;
 use crate::internal::column_spanner_path::ColumnSpannerPath;
-use crate::internal::css::counters_attachment_context::CounterEntry;
 use crate::internal::css::out_of_flow_data::ScrollOffsetPair;
 use crate::internal::css::out_of_flow_data::{OutOfFlowData, RememberedScrollOffsets};
 use crate::internal::css::successful_position_fallback::SuccessfulPositionFallback;
 use crate::internal::custom_scrollbar::CustomScrollbar;
 use crate::internal::document_marker::DocumentMarker;
 use crate::internal::early_break::EarlyBreak;
-use crate::internal::form_node_metadata::{
-    HTMLAreaElement, HTMLButtonElement, HTMLDivElement, HTMLElement, HTMLFieldSetElement,
-    HTMLFormControlElement, HTMLFormControlElementWithState, HTMLImageElement, HTMLInputElement,
-    HTMLLegendElement, HTMLMarqueeElement, HTMLOutputElement, HTMLSelectElement,
-    HTMLTextAreaElement, SliderThumbElement, SpinButtonElement, TextControlElement,
-    TextControlInnerEditorElement,
-};
 use crate::internal::fragmentation_utils::FlexColumnBreakInfo;
 use crate::internal::gap::gap_geometry::GapGeometry;
 use crate::internal::grid_item::{GridItemData, GridItemDataVirtualItemContributions, GridItems};
@@ -40,7 +32,6 @@ use crate::internal::layout_custom_scrollbar_part::LayoutCustomScrollbarPart;
 use crate::internal::layout_inline::LayoutInline;
 use crate::internal::layout_input_node::LayoutInputNode;
 use crate::internal::layout_node_data::LayoutBoxRareData;
-use crate::internal::layout_node_metadata::{ContainerNode, Element, Node, Text};
 use crate::internal::layout_object::LayoutObject;
 use crate::internal::layout_object_child_list::LayoutObjectChildList;
 use crate::internal::layout_replaced::{LayoutInputReplaced, LayoutMedia, LayoutVideo};
@@ -94,7 +85,6 @@ trace_source_method!(
     AdjustmentData,
     AnchorPositionScrollData,
     ColumnSpannerPath,
-    CounterEntry,
     OutOfFlowData,
     RememberedScrollOffsets,
     SuccessfulPositionFallback,
@@ -115,9 +105,6 @@ trace_source_method!(
     FloatingObject,
     LayoutCustomScrollbarPart,
     LayoutInline,
-    ContainerNode,
-    Element,
-    Node,
     PaintLayerScrollableArea,
     LayoutTextCombine,
     MeasureCache,
@@ -198,71 +185,6 @@ impl Traceable for PhysicalOofNodeForFragmentation {
     }
 }
 
-// C++ HTML nodes inherit Element's managed fields at offset zero.
-// cpp: layoutng/internal/form_node_metadata.h:15-51
-impl Traceable for HTMLElement {
-    fn Trace(&self, visitor: &mut Visitor<'_>) {
-        Element::Trace(&self.element, visitor);
-    }
-}
-impl Traceable for HTMLAreaElement {
-    fn Trace(&self, visitor: &mut Visitor<'_>) {
-        Element::Trace(&self.html.element, visitor);
-    }
-}
-impl Traceable for HTMLImageElement {
-    fn Trace(&self, visitor: &mut Visitor<'_>) {
-        Element::Trace(&self.html.element, visitor);
-    }
-}
-
-// The form subclasses embed the traced Element at offset zero. Their own
-// managed Member fields are visited in the source-derived Trace order.
-// cpp: layoutng/internal/form_node_metadata.h:53-163
-// cpp: layoutng_forms/form_node_metadata.cc:72-75,83-86
-macro_rules! trace_form_base {
-    ($($type:ty => $base:ident),+ $(,)?) => {
-        $(impl Traceable for $type {
-            fn Trace(&self, visitor: &mut Visitor<'_>) {
-                self.$base.Trace(visitor);
-            }
-        })+
-    };
-}
-trace_form_base!(
-    HTMLFormControlElement => html,
-    HTMLFormControlElementWithState => control,
-    HTMLSelectElement => state,
-    HTMLButtonElement => control,
-    HTMLFieldSetElement => control,
-    HTMLOutputElement => control,
-    HTMLLegendElement => html,
-    HTMLMarqueeElement => html,
-    HTMLDivElement => html,
-    TextControlInnerEditorElement => div,
-    SpinButtonElement => div,
-    SliderThumbElement => div,
-);
-impl Traceable for TextControlElement {
-    fn Trace(&self, visitor: &mut Visitor<'_>) {
-        visitor.Trace(self.InnerEditorMember());
-        visitor.Trace(self.HitContainerMember());
-        self.state.Trace(visitor);
-    }
-}
-impl Traceable for HTMLInputElement {
-    fn Trace(&self, visitor: &mut Visitor<'_>) {
-        visitor.Trace(self.UploadButtonMember());
-        visitor.Trace(self.SpinButtonMember());
-        self.text_control.Trace(visitor);
-    }
-}
-impl Traceable for HTMLTextAreaElement {
-    fn Trace(&self, visitor: &mut Visitor<'_>) {
-        self.text_control.Trace(visitor);
-    }
-}
-
 // These value records contain no managed pointer fields in their source.
 // cpp: layoutng/internal/inline_item_segment.h:37-77
 impl Traceable for InlineItemSegment {
@@ -275,14 +197,6 @@ impl Traceable for ScrollOffsetPair {
 // cpp: layoutng/internal/variable_length_transform_result.h:26-29
 impl Traceable for VariableLengthTransformResult {
     fn Trace(&self, _visitor: &mut Visitor<'_>) {}
-}
-
-// Text has no Trace override in C++; its Node base owns the GC edges.
-// cpp: layoutng/internal/layout_node_metadata.h:255-264
-impl Traceable for Text {
-    fn Trace(&self, visitor: &mut Visitor<'_>) {
-        Node::Trace(&self.node, visitor);
-    }
 }
 
 // BlockNode is a zero-extra-field LayoutInputNode subtype. C++ traces the

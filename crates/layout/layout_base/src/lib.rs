@@ -45,7 +45,6 @@ pub mod internal {
     pub mod layout_block;
     pub mod layout_block_flow;
     pub mod css {
-        pub mod counters_attachment_context;
         pub mod out_of_flow_data;
         pub mod successful_position_fallback;
     }
@@ -93,7 +92,6 @@ pub mod internal {
         mod layout_algo_forms_form_control_types;
         pub use layout_algo_forms_form_control_types::*;
     }
-    pub mod form_node_metadata;
     pub mod fragment_item_with_offset_fwd;
     pub mod fragment_repeater;
     pub mod fragmentation_utils;
@@ -175,7 +173,6 @@ pub mod internal {
     pub mod layout_input_types;
     pub mod layout_invalidation_reason;
     pub mod layout_node_data;
-    pub mod layout_node_metadata;
     pub mod layout_node_style;
     pub mod layout_object;
     pub mod layout_object_builder;

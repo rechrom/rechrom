@@ -47,7 +47,6 @@ use super::layout_box::LayoutBox;
 use super::layout_box_model_object::{LayoutBoxModelObject, PaintLayer};
 use super::layout_input::{CompatibilityMode, NodeKind, ViewportGeometry};
 use super::layout_input_types::ControlThemeMetrics;
-use super::layout_node_metadata::{Element, Node};
 use super::layout_object_child_list::LayoutObjectChildList;
 use super::layout_object_factory_set::LayoutObjectFactorySet;
 use super::layout_pass_scope::LayoutObjectFactoryScope;
@@ -615,9 +614,6 @@ pub struct LayoutObject {
     // LayoutTreeBuilder attaches it. None for anonymous objects and for
     // generated children with no DOM node. Read through `GetNode()`.
     node_: Option<dom_node::Node>,
-    // The private node mirror (layout_node_metadata), read only through
-    // `GetNodeMetadata()` by the mirror plumbing until it is deleted.
-    node_metadata_: Member<Node>,
     // The LayoutTreeBuilder's classification of the node this object was
     // created for (the factory's choice of LayoutObject subclass), fixed at
     // creation; None for an object created without a node. A retained
@@ -1472,7 +1468,6 @@ impl LayoutObject {
     pub fn ClearNode(&mut self) {
         self.CheckIsNotDestroyed();
         self.node_ = None;
-        self.node_metadata_ = Member::default();
     }
 
     /// LayoutObject::NonPseudoNode (layout_object.h:1726-1752) over the real
@@ -1777,17 +1772,6 @@ impl LayoutObject {
         LayoutObjectSetScrollAnchorDisablingStyleChangedOnAncestor(self)
     }
 
-    // cpp: layoutng/internal/layout_node_data.cc:70-76
-    pub fn InputOwnerForLayout(&self) -> &Node {
-        self.CheckIsNotDestroyed();
-        if !self.node_metadata_.Get().is_null() {
-            return unsafe { &*self.node_metadata_.Get() };
-        }
-        let parent = self.Parent();
-        assert!(!parent.is_null());
-        unsafe { &*parent }.InputOwnerForLayout()
-    }
-
     /// HTMLCanvasElement::layoutSubtree() (core/html/canvas/
     /// html_canvas_element.h: `FastHasAttribute(kLayoutsubtreeAttr)`) on the
     /// real node that owns this object's layout input: the object's own node,
@@ -1947,7 +1931,6 @@ impl LayoutObject {
     // cpp: layoutng/internal/layout_node_data.cc:166-175
     pub fn Trace(&self, visitor: &mut Visitor) {
         visitor.Trace(&self.style_);
-        visitor.Trace(&self.node_metadata_);
         visitor.Trace(&self.anonymous_layout_owner_);
         if let Some(attachment) = self.attachment_.as_deref() {
             attachment.Trace(visitor);
@@ -2475,7 +2458,6 @@ impl LayoutObject {
             bitfields_: bitfields,
             style_: Member::default(),
             node_: node,
-            node_metadata_: Member::default(),
             // Set by the builder right after the factory creates the object
             // (SetSourceKind).
             source_kind_: None,
@@ -2764,19 +2746,6 @@ impl LayoutObject {
     pub fn ShouldClipOverflowAlongBothAxis(&self) -> bool {
         self.CheckIsNotDestroyed();
         self.GetOverflowClipAxes() == kOverflowClipBothAxis
-    }
-
-    /// The private node mirror (layout_node_metadata) the builder still
-    /// attaches beside `node_`, for the mirror plumbing (construction, paint
-    /// export, document input) until the mirror is deleted. Element facts
-    /// are read on the real node through [`Self::GetNode`].
-    pub fn GetNodeMetadata(&self) -> *mut Node {
-        self.CheckIsNotDestroyed();
-        if self.IsAnonymous() {
-            std::ptr::null_mut()
-        } else {
-            self.node_metadata_.Get()
-        }
     }
 
     /// Blink `LayoutObject::GetNode()` (layout_object.h:1677-1680) over the

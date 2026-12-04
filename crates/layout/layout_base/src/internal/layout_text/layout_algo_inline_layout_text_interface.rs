@@ -21,7 +21,6 @@ use super::super::editing::forward::{Position, PositionWithAffinity};
 use super::super::hit_test_phase::HitTestPhase;
 use super::super::inline_item_span::InlineItemSpan;
 use super::super::layout_box_model_object::LayoutBoxModelObject;
-use super::super::layout_node_metadata::{Node, Text};
 use super::super::layout_object::{
     BoxQuadType, HitTestLocation, HitTestResult, IncludeDescendants, LayoutObject, PaintInfo,
     PaintInvalidatorContext, StyleChangeContext,
@@ -904,12 +903,3 @@ impl foundation::Traceable for LayoutText {
     }
 }
 
-// cpp: layoutng/internal/layout_text.h:509-516
-// cpp: layoutng/internal/layout_node_metadata.h:258-258
-impl Text {
-    pub fn GetLayoutObject(&self) -> *mut LayoutText {
-        let object = self.node.GetLayoutObject();
-        debug_assert!(object.is_null() || unsafe { &*object }.IsText());
-        object.cast()
-    }
-}

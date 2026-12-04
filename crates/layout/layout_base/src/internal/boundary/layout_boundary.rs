@@ -86,7 +86,6 @@ use crate::internal::layout_input::{
     TransformMatrix, WritingMode,
 };
 use crate::internal::layout_invalidation_reason::{kFontsChanged, kStyleChange};
-use crate::internal::layout_node_metadata::{Element, Node};
 use crate::internal::layout_object::ApplyStyleChanges;
 use crate::internal::layout_object::LayoutObject;
 use crate::internal::layout_object_builder::NodeInputUpdate;
