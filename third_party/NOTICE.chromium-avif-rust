@@ -4,7 +4,7 @@ CrabbyAvif, Copyright 2024 Google LLC, Apache License 2.0.
 Pinned revision 8f2b74b4d8be956395f527020c2190762e086f98, as pinned by Chromium
 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 Source and license: vendor/crabby-avif/; local changes: RECHROM.md.
-Official test fixtures: crates/loader/image_decoder/tests/fixtures/avif-source/.
+Official test fixtures: crates/loader/image_decoders/tests/fixtures/avif-source/.
 
 rav1d 1.1.0, BSD 2-Clause License, copyrights retained in vendor/rav1d/COPYING.
 Pinned package revision 782dab2135ea64a057c097088a13eb8ed3cc3320, with official
