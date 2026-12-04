@@ -344,11 +344,8 @@ impl InlineBoxState {
             return FontHeight::Empty();
         }
         let height = LayoutUnit::FromFloatRound(
-            font_engine::shaping::FontEmphasisMarkHeight(
-                used_font.GetFont(),
-                style.TextEmphasisMarkString(),
-            )
-            .ToFloat()
+            font_engine::shaping::FontEmphasisMarkHeight(used_font.GetFont(), style.TextEmphasisMarkString())
+                .ToFloat()
                 * used_font.ScalingFactor(),
         );
         debug_assert!(height >= LayoutUnit::default());
@@ -1729,3 +1726,4 @@ impl Traceable for LogicalRubyColumn {
 
 // cpp: layoutng_inline/inline_box_state.h:433-435
 // HeapVector owns its slots in Rust and drops moved-out values normally.
+

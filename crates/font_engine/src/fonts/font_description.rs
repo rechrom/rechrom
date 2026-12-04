@@ -808,18 +808,6 @@ fn spacing_value(spacing: &Length, computed_size: f32) -> f32 {
     }
 }
 
-// The inline algorithm calls the source-owned bitfield setter across the
-// font/layout package boundary.
-// cpp: font_engine/fonts/font_description.h:423-425
-#[allow(non_snake_case)]
-#[unsafe(no_mangle)]
-pub extern "Rust" fn FontDescriptionSetWidthVariantForInline(
-    description: &mut FontDescription,
-    variant: FontWidthVariant,
-) {
-    description.SetWidthVariant(variant);
-}
-
 #[cfg(test)]
 mod core_font_input_tests {
     use super::*;

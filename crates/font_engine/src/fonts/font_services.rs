@@ -8,8 +8,7 @@ use super::font::Font;
 use super::font_baseline::FontBaseline;
 
 // cpp: font_engine/fonts/font_services.cc:118-135
-#[unsafe(no_mangle)]
-pub extern "Rust" fn FontEmphasisMarkHeight(font: &Font, mark: &AtomicString) -> LayoutUnit {
+pub fn FontEmphasisMarkHeight(font: &Font, mark: &AtomicString) -> LayoutUnit {
     let primary = font.PrimaryFont();
     if mark.empty() || primary.is_null() {
         return LayoutUnit::default();

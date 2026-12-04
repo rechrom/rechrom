@@ -3,6 +3,7 @@
 // source-mapped. Shared assembly and external font interfaces remain pending.
 #![allow(non_snake_case)]
 
+use font_engine::description::FontDescription;
 use font_engine::description::FontWidthVariant;
 use font_engine::shaping::{ShapeCacheKey, ShaperResult};
 use font_engine::shaping::ShapeOptions;
@@ -2546,7 +2547,7 @@ pub fn InlineNodeAdjustFontForTextCombineUprightAll(this: &InlineNode) {
         FontWidthVariant::kThirdWidth,
         FontWidthVariant::kQuarterWidth,
     ] {
-        // cpp: platform/fonts/font_description.h:423-425
+        // cpp: font_engine/fonts/font_description.h:423-425
         description.SetWidthVariant(width_variant);
         let compressed_font =
             MakeGarbageCollected(Font::new_with_selector(description.clone(), font_selector));
