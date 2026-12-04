@@ -20,19 +20,13 @@ use layout_style::style::{
     style_fetched_image::FetchedImage,
 };
 
-/// Resource graph bindings resolved by the document after computed style.
-/// These values have no canonical home in ComputedStyle; keeping them separate
-/// prevents the package boundary from growing into a second general style.
+/// Document resource bindings resolved after computed style. These values
+/// have no canonical home in ComputedStyle; keeping them separate prevents
+/// the package boundary from growing into a second general style. SVG
+/// resources are not bound here: clients read the live LayoutSVGResource*
+/// containers (SVGResources).
 #[derive(Clone, Copy)]
 pub struct StyleResourceBindings<'a> {
-    pub(crate) svg_filter_graphs:
-        &'a std::sync::Arc<Vec<crate::internal::paint_input::SvgFilterGraph>>,
-    pub(crate) svg_clip_resources: &'a crate::internal::paint_input::SvgClipResourceBinding,
-    pub(crate) svg_mask_resource:
-        &'a Option<std::sync::Arc<crate::internal::paint_input::SvgMaskGraph>>,
-    pub(crate) svg_pattern_content_target: Option<u64>,
-    pub(crate) svg_fill_server: &'a Option<crate::internal::paint_input::SvgPaintServer>,
-    pub(crate) svg_stroke_server: &'a Option<crate::internal::paint_input::SvgPaintServer>,
     pub(crate) replaced_image_shader:
         &'a Option<std::sync::Arc<crate::internal::paint_input::PaintShader>>,
 }
@@ -42,34 +36,16 @@ impl<'a> StyleResourceBindings<'a> {
         resources: &'a crate::internal::layout_input::StyleResourceData,
     ) -> Self {
         Self {
-            svg_filter_graphs: &resources.svg_filter_graphs,
-            svg_clip_resources: &resources.svg_clip_resources,
-            svg_mask_resource: &resources.svg_mask_resource,
-            svg_pattern_content_target: resources.svg_pattern_content_target,
-            svg_fill_server: &resources.svg_fill_server,
-            svg_stroke_server: &resources.svg_stroke_server,
             replaced_image_shader: &resources.replaced_image_shader,
         }
     }
 
     pub fn FromParts(
-        svg_filter_graphs: &'a std::sync::Arc<Vec<crate::internal::paint_input::SvgFilterGraph>>,
-        svg_clip_resources: &'a crate::internal::paint_input::SvgClipResourceBinding,
-        svg_mask_resource: &'a Option<std::sync::Arc<crate::internal::paint_input::SvgMaskGraph>>,
-        svg_pattern_content_target: Option<u64>,
-        svg_fill_server: &'a Option<crate::internal::paint_input::SvgPaintServer>,
-        svg_stroke_server: &'a Option<crate::internal::paint_input::SvgPaintServer>,
         replaced_image_shader: &'a Option<
             std::sync::Arc<crate::internal::paint_input::PaintShader>,
         >,
     ) -> Self {
         Self {
-            svg_filter_graphs,
-            svg_clip_resources,
-            svg_mask_resource,
-            svg_pattern_content_target,
-            svg_fill_server,
-            svg_stroke_server,
             replaced_image_shader,
         }
     }
@@ -80,12 +56,6 @@ impl<'a> StyleResourceBindings<'a> {
     ) -> crate::internal::layout_input::StyleResourceData {
         crate::internal::layout_input::StyleResourceData {
             image_resource_id,
-            svg_filter_graphs: std::sync::Arc::clone(self.svg_filter_graphs),
-            svg_clip_resources: self.svg_clip_resources.clone(),
-            svg_mask_resource: self.svg_mask_resource.clone(),
-            svg_pattern_content_target: self.svg_pattern_content_target,
-            svg_fill_server: self.svg_fill_server.clone(),
-            svg_stroke_server: self.svg_stroke_server.clone(),
             replaced_image_shader: self.replaced_image_shader.clone(),
         }
     }
@@ -94,14 +64,7 @@ impl<'a> StyleResourceBindings<'a> {
     /// rebuild an equal value. A paint-only restyle normally keeps every
     /// resource edge; comparing first avoids the copy and its allocation.
     pub(crate) fn MatchesData(&self, data: &crate::internal::layout_input::StyleResourceData) -> bool {
-        (std::sync::Arc::ptr_eq(self.svg_filter_graphs, &data.svg_filter_graphs)
-            || **self.svg_filter_graphs == *data.svg_filter_graphs)
-            && *self.svg_clip_resources == data.svg_clip_resources
-            && *self.svg_mask_resource == data.svg_mask_resource
-            && self.svg_pattern_content_target == data.svg_pattern_content_target
-            && *self.svg_fill_server == data.svg_fill_server
-            && *self.svg_stroke_server == data.svg_stroke_server
-            && *self.replaced_image_shader == data.replaced_image_shader
+        *self.replaced_image_shader == data.replaced_image_shader
     }
 }
 

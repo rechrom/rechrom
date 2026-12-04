@@ -13,10 +13,8 @@
 //! through the installed `SvgResourceHooks` and returns the resource
 //! container's own payload, shared by `Arc`.
 //!
-//! This replaces `FragmentPaintData::DocumentStyleResources()` for painters
-//! (phase LD). Until the resource classes build their content, every
-//! accessor may return None and painters keep reading
-//! `DocumentStyleResources()`.
+//! A reference whose container is missing, of the wrong kind or without
+//! content returns None: no resource, as in Chromium.
 #![allow(non_snake_case)]
 
 use std::sync::Arc;
@@ -48,6 +46,18 @@ impl FragmentPaintData {
         Some(SvgResourceAccess {
             client,
             hooks: SvgResourceHooksFor(client)?,
+        })
+    }
+}
+
+impl<'a> super::SvgTextDecorationSource<'a> {
+    /// SVGResources of the decorating LayoutObject, whose `fill` / `stroke`
+    /// paint servers paint an SVG text decoration
+    /// (SvgTextPaintState::TextDecorationObject, core/paint/text_painter.cc:743-787).
+    pub fn SvgResources(&self) -> Option<SvgResourceAccess<'a>> {
+        Some(SvgResourceAccess {
+            client: self.object,
+            hooks: SvgResourceHooksFor(self.object)?,
         })
     }
 }

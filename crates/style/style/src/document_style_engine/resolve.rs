@@ -335,12 +335,12 @@ pub(super) fn ResolveSVGMarkerLengthValues(
     ))
 }
 
-// SVGResources::GetClient + LayoutSVGResourcePaintServer::ApplyShader own this
-// dependency in Chromium.  Rechrom's StyleEngine freezes the same local
-// resource result into its existing typed paint payload.  Scan URI consumers
-// after the cascade so a changed <stop> also refreshes unchanged referencing
-// shapes, matching SVGGradientElement::InvalidateDependentGradients.
-pub(super) fn ResolveSVGPaintServers(
+// SVGMarkerElement's animated lengths (markerWidth, markerHeight, refX,
+// refY) resolved against the marker's style, with the container sizes they
+// read (SVGLengthContext::ResolveValue). SVG paint servers, masks and
+// patterns are not resolved here: their clients read the live
+// LayoutSVGResource* containers.
+pub(super) fn ResolveSVGMarkerLengths(
     document: &Document,
     resident_svg_styles: &HashSet<usize>,
     changed_style_nodes: &HashSet<usize>,
@@ -348,61 +348,21 @@ pub(super) fn ResolveSVGPaintServers(
     stats: &mut StyleUpdateStats,
     impact: &mut StyleUpdateImpact,
 ) -> Result<Vec<(usize, ResolvedStyleResources)>, DocumentStyleError> {
-    let mut trace = browser_tracing::span("style_resolve", "StyleEngine.ResolveSVGPaintServers");
-    let snapshot = resident_svg_styles
-        .iter()
-        .filter_map(|node| document.ResolvedStyleFor(*node).map(|style| (*node, style)))
-        .collect::<crate::svg_paint_server::PendingStyles<'_>>();
+    let mut trace = browser_tracing::span("style_resolve", "StyleEngine.ResolveSVGMarkerLengths");
     let mut updates = Vec::new();
-    let mut svg_nodes = 0;
-    let mut clients = 0;
-    // SVGResources clients own live ComputedStyles. Ordinary style recalc has
-    // already installed each new owner on its element; this exceptional pass
-    // only refreshes resource-derived paint data for those residents and for
-    // unchanged clients of a changed resource.
+    let mut markers = 0;
     for node in resident_svg_styles.iter().copied() {
-        // cpp: LayoutSVGShape/Inline/Text/TransformableContainer::StyleDidChange
-        // -> SVGResources::UpdatePaints. HTML's inherited fill/stroke remains
-        // canonical CSS, but it has no SVG paint-server client of its own.
-        if document.Node(node).Namespace() != DOMNamespace::kSVG {
+        if !document.Node(node).IsElement("marker", DOMNamespace::kSVG) {
             continue;
         }
-        svg_nodes += 1;
-        let Some(current) = snapshot.get(&node).copied() else {
+        let Some(current) = document.ResolvedStyleFor(node) else {
             continue;
         };
+        markers += 1;
         let computed_style = unsafe { current.computed_style_owner.Get().as_ref() };
-        let fill_reference = computed_style
-            .filter(|style| style.FillPaint().HasUrl())
-            .map(|style| style.FillPaint().GetUrl().Utf8());
-        let stroke_reference = computed_style
-            .filter(|style| style.StrokePaint().HasUrl())
-            .map(|style| style.StrokePaint().GetUrl().Utf8());
-        let marker_url =
-            |resource: *mut layout_style::style::style_svg_resource::StyleSVGResource| {
-                unsafe { resource.as_ref() }
-                    .map(|resource| resource.Url().Utf8())
-                    .filter(|url| !url.is_empty())
-            };
-        let marker_start = computed_style.and_then(|style| marker_url(style.MarkerStartResource()));
-        let marker_mid = computed_style.and_then(|style| marker_url(style.MarkerMidResource()));
-        let marker_end = computed_style.and_then(|style| marker_url(style.MarkerEndResource()));
-        let pattern_definition = document.Node(node).IsElement("pattern", DOMNamespace::kSVG);
-        let pattern_content_target = pattern_definition
-            .then(|| crate::svg_paint_server::PatternContentTarget(document, &snapshot, node))
-            .flatten();
-        let mask_definition = document.Node(node).IsElement("mask", DOMNamespace::kSVG);
-        let marker_definition = document.Node(node).IsElement("marker", DOMNamespace::kSVG);
-        let resolved_marker_lengths = if marker_definition {
-            Some(ResolveSVGMarkerLengthValues(document, node, containers)?)
-        } else {
-            None
-        };
-        let length_container_sizes = marker_definition.then(|| {
+        let values = ResolveSVGMarkerLengthValues(document, node, containers)?;
+        let length_container_sizes = {
             use layout_style::css::css_primitive_value::UnitType::*;
-            let values = resolved_marker_lengths
-                .as_ref()
-                .expect("resolved SVG animated lengths");
             let horizontal = computed_style
                 .expect("retained SVG style")
                 .IsHorizontalWritingMode();
@@ -422,83 +382,34 @@ pub(super) fn ResolveSVGPaintServers(
                     kContainerInlineSize
                 });
             let parent = containers.FlatTreeParentElement(node);
-            layout_style::css::css_to_length_conversion_data::ContainerSizes::PreCached(
-                parent
-                    .filter(|_| width)
-                    .and_then(|parent| containers.ContainerUnitSizeForAxis(parent, true)),
-                parent
-                    .filter(|_| height)
-                    .and_then(|parent| containers.ContainerUnitSizeForAxis(parent, false)),
+            Some(
+                layout_style::css::css_to_length_conversion_data::ContainerSizes::PreCached(
+                    parent
+                        .filter(|_| width)
+                        .and_then(|parent| containers.ContainerUnitSizeForAxis(parent, true)),
+                    parent
+                        .filter(|_| height)
+                        .and_then(|parent| containers.ContainerUnitSizeForAxis(parent, false)),
+                ),
             )
-        });
-        if !pattern_definition
-            && !marker_definition
-            && !mask_definition
-            && fill_reference.is_none()
-            && stroke_reference.is_none()
-            && marker_start.is_none()
-            && marker_mid.is_none()
-            && marker_end.is_none()
-        {
-            continue;
-        }
-        clients += 1;
-        let fill_opacity = computed_style.map_or(1.0, |style| style.FillOpacity());
-        let stroke_opacity = computed_style.map_or(1.0, |style| style.StrokeOpacity());
-        let force_dark = computed_style.is_some_and(ComputedStyle::ForceDark);
-        let fill = fill_reference.as_deref().and_then(|reference| {
-            crate::svg_paint_server::Resolve(
-                document,
-                node,
-                &snapshot,
-                reference,
-                fill_opacity,
-                force_dark,
-            )
-        });
-        let stroke = stroke_reference.as_deref().and_then(|reference| {
-            crate::svg_paint_server::Resolve(
-                document,
-                node,
-                &snapshot,
-                reference,
-                stroke_opacity,
-                force_dark,
-            )
-        });
-        let mask_graph = mask_definition
-            .then(|| crate::svg_paint_server::ResolveMaskDefinition(document, &snapshot, node));
+        };
+        let resolved_marker_lengths = Some(values);
         let current_resources = document.ResolvedStyleResourcesFor(node);
-        if current_resources.svg_pattern_content_target == pattern_content_target
-            && current_resources.svg_length_container_sizes == length_container_sizes
+        if current_resources.svg_length_container_sizes == length_container_sizes
             && current_resources.svg_marker_resolved_lengths == resolved_marker_lengths
-            && current_resources.svg_mask_resource == mask_graph
-            && current_resources.svg_fill_server == fill
-            && current_resources.svg_stroke_server == stroke
         {
             continue;
         }
         let mut updated = current_resources.clone();
-        updated.svg_mask_resource = mask_graph;
-        updated.svg_pattern_content_target = pattern_content_target;
         updated.svg_length_container_sizes = length_container_sizes;
         updated.svg_marker_resolved_lengths = resolved_marker_lengths;
-        impact.layout |=
-            current_resources.svg_marker_resolved_lengths != updated.svg_marker_resolved_lengths;
-        impact.layout |= current_resources.svg_length_container_sizes != length_container_sizes;
-        updated.svg_fill_server = fill;
-        updated.svg_stroke_server = stroke;
-        // Paint-server resolution is document resource state, not a second
-        // ComputedStyle difference. Its client keeps the same style owner and
-        // only its retained paint binding changes.
+        impact.layout = true;
         impact.paint = true;
         updates.push((node, updated));
     }
     trace.set("arena_nodes", document.NodeCount() as f64);
-    trace.set("svg_nodes", svg_nodes as f64);
-    trace.set("clients", clients as f64);
+    trace.set("markers", markers as f64);
     trace.set("updated", updates.len() as f64);
-    drop(snapshot);
     if updates.is_empty() {
         return Ok(updates);
     }

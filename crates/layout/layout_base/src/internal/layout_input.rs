@@ -927,7 +927,7 @@ pub struct MediaPanelPageFacts {
 
 mod layout_invalidation_computed_style_equivalence;
 pub(crate) use layout_invalidation_computed_style_equivalence::{
-    AttachedStyleLayoutEquivalent, StyleReferencesSvgResource,
+    AttachedStyleLayoutEquivalent,
 };
 
 /// Document/resource objects associated with a canonical ComputedStyle.
@@ -936,12 +936,6 @@ pub(crate) use layout_invalidation_computed_style_equivalence::{
 #[derive(Clone, Default, PartialEq)]
 pub struct StyleResourceData {
     pub image_resource_id: Option<u64>,
-    pub svg_filter_graphs: std::sync::Arc<Vec<super::paint_input::SvgFilterGraph>>,
-    pub svg_clip_resources: super::paint_input::SvgClipResourceBinding,
-    pub svg_mask_resource: Option<std::sync::Arc<super::paint_input::SvgMaskGraph>>,
-    pub svg_pattern_content_target: Option<u64>,
-    pub svg_fill_server: Option<super::paint_input::SvgPaintServer>,
-    pub svg_stroke_server: Option<super::paint_input::SvgPaintServer>,
     pub replaced_image_shader: Option<std::sync::Arc<super::paint_input::PaintShader>>,
 }
 

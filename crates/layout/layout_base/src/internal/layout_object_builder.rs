@@ -7,8 +7,7 @@ use super::boundary::layout_boundary::{
 use super::layout_font_resolver::FontResolver;
 use super::layout_inline::LayoutInline;
 use super::layout_input::{
-    AttachedStyleLayoutEquivalent, ConstraintSpace, NodeKind, StyleReferencesSvgResource,
-    StyleResourceData,
+    AttachedStyleLayoutEquivalent, ConstraintSpace, NodeKind, StyleResourceData,
 };
 use crate::style_projection::StyleResourceBindings;
 use super::layout_object::{AllowDestroyingLayoutObjectInFinalizerScope, LayoutObject};
@@ -141,7 +140,6 @@ struct ManagedObject {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PaintStyleBinding {
     pub image_resource_id: Option<u64>,
-    pub svg_clip_resources: super::paint_input::SvgClipResourceBinding,
 }
 
 pub struct PaintInputUpdate {
@@ -682,9 +680,8 @@ impl LayoutObjectTree {
         &mut self,
         id: u64,
         style: &StyleComputedStyle,
-        clip_resource_version: super::paint_input::SvgClipResourceVersion,
     ) -> Option<PaintStyleBinding> {
-        layout_fragment_paint_input::update_paint_style(self, id, style, clip_resource_version)
+        layout_fragment_paint_input::update_paint_style(self, id, style)
     }
 
     /// Element::RecalcOwnStyle / Text::RecalcTextStyle -> LayoutObject::SetStyle

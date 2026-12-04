@@ -343,7 +343,6 @@ impl LayoutEngine {
                 node_id,
                 style,
                 resources: _,
-                clip_resource_version,
             } => {
                 let mut trace = crate::layout_commit::fragment_trace::span(
                     crate::layout_commit::fragment_trace::TracePhase::PaintStyle,
@@ -355,7 +354,7 @@ impl LayoutEngine {
                 let binding = self
                     .tree_
                     .as_mut()
-                    .and_then(|tree| tree.UpdatePaintStyle(node_id, style, clip_resource_version));
+                    .and_then(|tree| tree.UpdatePaintStyle(node_id, style));
                 if binding.is_some() {
                     RefreshCompatiblePaintCache(&mut self.boundary_cache_);
                     self.tree_facts_ = None;

@@ -170,7 +170,6 @@ pub enum LayoutMutation<'a> {
         node_id: u64,
         style: &'a StyleComputedStyle,
         resources: &'a crate::style_projection::StyleResourceBindings<'a>,
-        clip_resource_version: crate::internal::paint_input::SvgClipResourceVersion,
     },
     ScrollOffset {
         node_id: u64,

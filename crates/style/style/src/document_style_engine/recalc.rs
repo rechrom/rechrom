@@ -1945,7 +1945,7 @@ impl DocumentStyleEngine {
                     self.svg_style_elements.remove(&index);
                 }
             }
-            let svg_updates = ResolveSVGPaintServers(
+            let svg_updates = ResolveSVGMarkerLengths(
                 document,
                 &self.svg_style_elements,
                 &changed_style_nodes,

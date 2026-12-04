@@ -96,21 +96,7 @@ pub(super) fn update_node_input(
         {
             return None;
         }
-        // Resource bindings remain with their owner. A resource completion may
-        // refresh this exact input; SVG graph ownership remains resident.
-        // Only a retained graph that differs from the restyle's needs a
-        // projection of its own.
-        let retained_filter_graphs = &record.input.resources.svg_filter_graphs;
-        let shared_filter_graphs = &shared_resources.svg_filter_graphs;
-        let record_resources = if Arc::ptr_eq(retained_filter_graphs, shared_filter_graphs)
-            || (retained_filter_graphs.is_empty() && shared_filter_graphs.is_empty())
-        {
-            Arc::clone(&shared_resources)
-        } else {
-            let mut own_resources = (*shared_resources).clone();
-            own_resources.svg_filter_graphs = Arc::clone(retained_filter_graphs);
-            Arc::new(own_resources)
-        };
+        let record_resources = Arc::clone(&shared_resources);
         let restyle = if in_place_restyle_admitted(storage, record, new_style) {
             // The retained input already carries these attachment facts, so
             // it is the compatibility input; nothing is copied for it.
@@ -302,9 +288,7 @@ fn restyle_in_place(
     // FieldInvalidationDiff of the same canonical pair.
     let layout_equivalent = AttachedStyleLayoutEquivalent(
         record.effective_computed_style,
-        &record.input.resources,
         new_style,
-        &resources,
         Some(field_diff),
     );
     let previous: *const StyleComputedStyle = unsafe { &*object }.StyleRef();

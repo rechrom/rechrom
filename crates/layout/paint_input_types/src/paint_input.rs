@@ -282,37 +282,6 @@ pub struct SvgClipPathGraph {
     pub unsupported: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SvgClipResourceVersion {
-    pub document_id: u64,
-    pub revision: u64,
-}
-
-/// The first connected element with this ID in its TreeScope. A wrong-kind
-/// target deliberately has no graph; a later clipPath with the same ID cannot
-/// replace it. A present graph with no children is a valid empty clip.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SvgClipResourceEntry {
-    pub scope_id: u64,
-    pub target_node_id: u64,
-    pub id: String,
-    pub graph: Option<Arc<SvgClipPathGraph>>,
-    pub mask_graph: Option<Arc<SvgMaskGraph>>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SvgClipResourceSnapshot {
-    pub version: SvgClipResourceVersion,
-    pub entries: Vec<SvgClipResourceEntry>,
-}
-
-/// Non-CSS resource ownership carried into the resident Layout input tree.
-/// It outlives paint-only replacements of the canonical computed style.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SvgClipResourceBinding {
-    pub snapshot: Arc<SvgClipResourceSnapshot>,
-    pub scope: layout_style::style::reference_clip_path_operation::SvgClipResourceScope,
-}
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

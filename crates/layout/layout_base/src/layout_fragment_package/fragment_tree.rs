@@ -12,15 +12,15 @@
 //     owner for the fragment's style variant), converted at paint time by
 //     `layout_style_paint::style_paint_values` and
 //     `layout_style_paint::visited_dependent_color`.
-//   - document resources paired with that style (image resource, SVG paint
-//     servers, replaced-image shader, filter / clip / mask resource
-//     graphs): FragmentPaintData::DocumentStyleResources(), ClipPath(),
-//     FilterOperations(), BackdropFilterOperations() and MaskLayers(),
-//     bound when PrePaint updates the object's property nodes. Clip, mask
-//     and filter `url()` references read the live LayoutSVGResource*
-//     containers through the SvgResourceHooks and share their content by
-//     `Arc`; phase LD round 1 still falls back to the source Node's
-//     resolved resources while a container has not built its content.
+//   - document resources paired with that style (image resource,
+//     replaced-image shader): FragmentPaintData::DocumentStyleResources().
+//   - SVG resources (paint servers, filter / clip / mask content):
+//     FragmentPaintData::SvgResources(), ClipPath(), FilterOperations(),
+//     BackdropFilterOperations() and MaskLayers(), bound when PrePaint
+//     updates the object's property nodes. Each `url()` reference reads the
+//     live LayoutSVGResource* container through the SvgResourceHooks and
+//     shares its content by `Arc`; a missing container supplies no
+//     resource, as in Chromium.
 //   - the PrePaint-applied auto-dark pause (GraphicsContext state, not a
 //     ComputedStyle value): FragmentPaintData::AutoDarkModePaused().
 //   - object facts: PaintFragmentCursor::ViewLayoutObject() (`&LayoutObject`),
@@ -42,7 +42,7 @@ pub use crate::boundary_types::{
 pub use crate::layout_result_handle::LayoutResultHandle;
 
 pub mod paint_resource_usage;
-// Live SVG resource access (phase LD); replaces DocumentStyleResources().
+// Live SVG resource access (SVGResources of the painted LayoutObject).
 pub mod svg_resource_access;
 // Live LayoutObject methods PrePaint and hit testing read (LC3-B).
 mod layout_object_paint_facts;
@@ -905,8 +905,8 @@ impl FragmentPaintData {
     }
 
     /// The document resources resolved for this occurrence's style (the
-    /// image resource, SVGResources' `url()` paint servers, the
-    /// replaced-image shader; not ComputedStyle values), borrowed from the
+    /// image resource and the replaced-image shader; not ComputedStyle
+    /// values), borrowed from the
     /// source Node's style resources that pair with `Style()` (its
     /// ::first-line resources for a first-line fragment), the same pairing
     /// the Layout boundary's style index records. A hand-built fixture
@@ -915,14 +915,10 @@ impl FragmentPaintData {
         match self.SourceStyleResources() {
             Some(resources) => DocumentStyleResources {
                 image_resource_id: resources.image_resource_id,
-                fill_server: resources.svg_fill_server.as_ref(),
-                stroke_server: resources.svg_stroke_server.as_ref(),
                 replaced_image_shader: resources.replaced_image_shader.as_deref(),
             },
             None => DocumentStyleResources {
                 image_resource_id: None,
-                fill_server: None,
-                stroke_server: None,
                 replaced_image_shader: None,
             },
         }
@@ -956,10 +952,8 @@ impl FragmentPaintData {
                 style,
                 clip,
                 self.SvgResourceReferenceBox(object),
-                self.SourceStyleResources()
-                    .map(|resources| &resources.svg_clip_resources),
             ),
-            None => Some(clip),
+            None => None,
         }
     }
 
@@ -1006,8 +1000,8 @@ impl FragmentPaintData {
     }
 
     /// Binds each local `url()` filter of `filters` (converted from
-    /// `operations`) to the live LayoutSVGResourceFilter's client data, or,
-    /// until that is built (phase LD round 1), the document snapshot.
+    /// `operations`) to the live LayoutSVGResourceFilter's client data; a
+    /// reference without one stays unbound.
     fn BindFilterResources(
         &self,
         style: &layout_style::style::computed_style::ComputedStyle,
@@ -1030,8 +1024,6 @@ impl FragmentPaintData {
             operations,
             filters,
             reference_box,
-            self.SourceStyleResources()
-                .map(|resources| &resources.svg_filter_graphs),
         );
     }
 
@@ -1068,8 +1060,6 @@ impl FragmentPaintData {
                     style,
                     &mut layers,
                     self.SvgResourceReferenceBox(object),
-                    self.SourceStyleResources()
-                        .map(|resources| &resources.svg_clip_resources),
                 );
             }
             None => {
@@ -2669,49 +2659,42 @@ impl PaintProperties {
     /// SvgTextPaintState::TextDecorationObject (text_painter.cc:743-787):
     /// the decorating ancestor's live ComputedStyle, its ::first-line style
     /// when `fragment_style` (the painted fragment's `Style()`) is the text's
-    /// first-line variant, with the decorating node's document-resolved SVG
-    /// paint servers. None for non-SVG text, a fixture without a live source,
-    /// or when no ancestor declares a decoration.
+    /// first-line variant, with the decorating LayoutObject whose
+    /// SVGResources supply its paint servers. None for non-SVG text, a
+    /// fixture without a live source, or when no ancestor declares a
+    /// decoration.
     pub fn SvgTextDecorationSource<'a>(
         &'a self,
         fragment_style: &layout_style::style::computed_style::ComputedStyle,
     ) -> Option<SvgTextDecorationSource<'a>> {
         let object = self.SourceObject()?;
-        let (style, resources) =
+        let (style, object) =
             crate::internal::boundary::layout_boundary::LiveSvgTextDecorationSource(
                 object,
                 fragment_style,
             )?;
-        Some(SvgTextDecorationSource {
-            style,
-            fill_server: resources.svg_fill_server.as_ref(),
-            stroke_server: resources.svg_stroke_server.as_ref(),
-        })
+        Some(SvgTextDecorationSource { style, object })
     }
 }
 
 /// The document resources resolved for one painted object's style
 /// (FragmentPaintData::DocumentStyleResources), borrowed for one paint. They
-/// are document facts Chromium keeps outside ComputedStyle (ImageResource,
-/// SVGResources); the resolved values stay until phase LD.
+/// are document facts Chromium keeps outside ComputedStyle (ImageResource).
+/// SVG resources are read live through FragmentPaintData::SvgResources().
 #[derive(Clone, Copy, Default)]
 pub struct DocumentStyleResources<'a> {
     pub image_resource_id: Option<u64>,
-    /// The resolved `fill: url()` / `stroke: url()` paint servers.
-    pub fill_server: Option<&'a crate::internal::paint_input::SvgPaintServer>,
-    pub stroke_server: Option<&'a crate::internal::paint_input::SvgPaintServer>,
     pub replaced_image_shader: Option<&'a crate::internal::paint_input::PaintShader>,
 }
 
 /// The decorating object of an SVG inline text, borrowed for one paint
-/// (PaintProperties::SvgTextDecorationSource): its live ComputedStyle and the
-/// SVG paint servers the document resolved for that style (SVGResources;
-/// not ComputedStyle values).
+/// (PaintProperties::SvgTextDecorationSource): its live ComputedStyle and
+/// the decorating LayoutObject, whose SVGResources supply the `url()` paint
+/// servers (SvgTextDecorationSource::SvgResources).
 #[derive(Clone, Copy)]
 pub struct SvgTextDecorationSource<'a> {
     pub style: &'a layout_style::style::computed_style::ComputedStyle,
-    pub fill_server: Option<&'a crate::internal::paint_input::SvgPaintServer>,
-    pub stroke_server: Option<&'a crate::internal::paint_input::SvgPaintServer>,
+    pub(crate) object: &'a LayoutObject,
 }
 
 impl PaintProperties {

@@ -248,8 +248,7 @@ pub mod values {
     pub use layout_base::internal::paint_input::{
         ClipPathPaint, ECursor, PaintShader, PaintShaderKind, PaintSpreadMethod, SvgBlendMode,
         SvgClipGeometry, SvgClipLength, SvgClipPathChild, SvgClipPathGraph, SvgClipPathUnits,
-        SvgClipResourceBinding, SvgClipResourceEntry, SvgClipResourceSnapshot,
-        SvgClipResourceVersion, SvgClipText, SvgClipTextAnchor, SvgClipTextPath, SvgClipTransform,
+        SvgClipText, SvgClipTextAnchor, SvgClipTextPath, SvgClipTransform,
         SvgClipTransformStep, SvgColorMatrixType, SvgCompositeOperator, SvgFilterChannel,
         SvgFilterEdgeMode, SvgFilterGraph, SvgFilterInput, SvgFilterLength, SvgFilterPrimitive,
         SvgFilterPrimitiveKind, SvgFilterRegion, SvgFilterUnits, SvgLightingType, SvgLightSource,

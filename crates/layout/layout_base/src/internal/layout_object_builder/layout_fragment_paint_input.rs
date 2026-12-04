@@ -67,34 +67,11 @@ fn StyleImageResourceBindings(style: &StyleComputedStyle) -> Vec<(&str, u64)> {
     output
 }
 
-fn SvgClipResourceBindingChangedForStyles(
-    old_style: &StyleComputedStyle,
-    new_style: &StyleComputedStyle,
-    old: &crate::internal::paint_input::SvgClipResourceBinding,
-    new: &crate::internal::paint_input::SvgClipResourceBinding,
-) -> bool {
-    old != new
-        && (StyleReferencesSvgResource(old_style) || StyleReferencesSvgResource(new_style))
-}
-
-fn StyleResourceBindingsChangedForStyles(
-    old_style: &StyleComputedStyle,
-    new_style: &StyleComputedStyle,
+fn StyleResourceBindingsChanged(
     old: &crate::internal::layout_input::StyleResourceData,
     new: &crate::internal::layout_input::StyleResourceData,
 ) -> bool {
     old.image_resource_id != new.image_resource_id
-        || old.svg_filter_graphs != new.svg_filter_graphs
-        || SvgClipResourceBindingChangedForStyles(
-            old_style,
-            new_style,
-            &old.svg_clip_resources,
-            &new.svg_clip_resources,
-        )
-        || old.svg_mask_resource != new.svg_mask_resource
-        || old.svg_pattern_content_target != new.svg_pattern_content_target
-        || old.svg_fill_server != new.svg_fill_server
-        || old.svg_stroke_server != new.svg_stroke_server
         || old.replaced_image_shader != new.replaced_image_shader
 }
 
@@ -110,25 +87,10 @@ pub(super) fn update_paint_style(
     tree: &mut LayoutObjectTree,
     id: u64,
     style: &StyleComputedStyle,
-    clip_resource_version: crate::internal::paint_input::SvgClipResourceVersion,
 ) -> Option<PaintStyleBinding> {
     let storage = unsafe { &mut *tree.storage_ };
     let _factory_scope = LayoutObjectFactoryScope::new(&storage.factories);
     assert!(!storage.updating);
-    // Validate before mutating source pointers. Resource-only changes use the
-    // ordinary tree/export lifecycle to refresh every client.
-    if storage
-        .InputKeys(id)
-        .iter()
-        .map(|key| &storage.managed[key])
-        .any(|record| {
-            record.input.resources.svg_clip_resources.snapshot.version != clip_resource_version
-                && unsafe { record.effective_computed_style.as_ref() }
-                    .is_none_or(StyleReferencesSvgResource)
-        })
-    {
-        return None;
-    }
     let style = style as *const StyleComputedStyle;
     let mut binding = None;
     for key in storage.InputKeys(id).to_vec() {
@@ -138,7 +100,6 @@ pub(super) fn update_paint_style(
         }
         let current = PaintStyleBinding {
             image_resource_id: record.input.resources.image_resource_id,
-            svg_clip_resources: record.input.resources.svg_clip_resources.clone(),
         };
         if let Some(previous) = binding.as_ref() {
             debug_assert_eq!(previous, &current);
@@ -170,7 +131,7 @@ pub(super) fn paint_input_plan(
     tree: &LayoutObjectTree,
     id: u64,
     style: &StyleComputedStyle,
-    resources: &crate::style_projection::StyleResourceBindings<'_>,
+    _resources: &crate::style_projection::StyleResourceBindings<'_>,
 ) -> Option<PaintInputAdmission> {
     use layout_style::style::computed_style_base::{ComputedStyleBase, FieldDifference as F};
     let mut trace = crate::layout_commit::fragment_trace::span(
@@ -279,12 +240,6 @@ pub(super) fn paint_input_plan(
             old.DiffNeedsRecomputeVisualOverflow(new, fields & !F::kTextDecoration.bits());
         let style_generated_rejects = record.input.style_generated
             && !(record.input.kind == NodeKind::kText && record.input.id != id);
-        let resource_version_changed = SvgClipResourceBindingChangedForStyles(
-            old,
-            new,
-            &record.input.resources.svg_clip_resources,
-            resources.svg_clip_resources,
-        );
         // The trace recorder deliberately bounds per-span fields. Keep every
         // admission cause in one stable bitset so a rejected fast path remains
         // diagnosable without relinking for each individual predicate.
@@ -294,8 +249,7 @@ pub(super) fn paint_input_plan(
             | (u16::from(object.IsSVG()) << 3)
             | (u16::from(style_generated_rejects) << 4)
             | (u16::from(node_has_first_line) << 6)
-            | (u16::from(!layout_equivalent) << 7)
-            | (u16::from(resource_version_changed) << 8);
+            | (u16::from(!layout_equivalent) << 7);
         trace.set("rejection_bits", rejection_bits as f64);
         if rejection_bits != 0 {
             return None;
@@ -358,12 +312,7 @@ pub(super) fn update_paint_input(
                 foundation::PaintInvalidationReason::kImage,
             );
         } else if new_resources.as_ref().is_some_and(|new_resources| {
-            StyleResourceBindingsChangedForStyles(
-                previous,
-                unsafe { &*layout_style },
-                record.input.resources.as_ref(),
-                new_resources,
-            )
+            StyleResourceBindingsChanged(record.input.resources.as_ref(), new_resources)
         }) {
             unsafe { &mut *record.object }.SetShouldDoFullPaintInvalidationWithoutLayoutChange(
                 foundation::PaintInvalidationReason::kStyle,

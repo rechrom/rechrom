@@ -341,7 +341,7 @@ fn notify_resource_image_clients(
             changed = true;
         }
     }
-    if let Some(resources) = attached_resources {
+    if attached_resources.is_some() {
         // An image inside an SVG resource container (pattern content, mask
         // content, feImage) reaches the container through
         // LayoutSVGImage::ImageChanged ->
@@ -350,20 +350,21 @@ fn notify_resource_image_clients(
         // layout_svg_resource_container.cc:344-385), whose SVGResource then
         // notifies each referencing element through
         // SVGElementResourceClient::ResourceContentChanged
-        // (core/layout/svg/svg_resources.cc:279-318). Rechrom's resolved SVG
-        // resource bindings carry no per-container image observer, so a
-        // changed image reaches every client referencing such a container.
-        if resources.svg_fill_server.is_some()
-            || resources.svg_stroke_server.is_some()
-            || resources.svg_pattern_content_target.is_some()
-        {
+        // (core/layout/svg/svg_resources.cc:279-318). Until that container
+        // image observer is connected, a changed image reaches every client
+        // whose live style references such a container.
+        let style = current.StyleRef();
+        if style.FillPaint().HasUrl() || style.StrokePaint().HasUrl() {
             // LayoutSVGInlineTexts paint with their parent's servers.
             unsafe { &mut *object }.SetSubtreeShouldDoFullPaintInvalidation(
                 foundation::PaintInvalidationReason::kSVGResource,
             );
             changed = true;
         }
-        if !resources.svg_filter_graphs.is_empty() || resources.svg_mask_resource.is_some() {
+        if style.Filter().HasReferenceFilter()
+            || style.BackdropFilter().HasReferenceFilter()
+            || style.HasMask()
+        {
             unsafe { &mut *object }.SetShouldDoFullPaintInvalidation();
             changed = true;
         }

@@ -181,18 +181,16 @@ pub(super) fn ExportPrePaintInvalidation(
     }
 }
 
-/// The decorating ancestor's live ComputedStyle and its document-resolved
-/// style resources, borrowed from the LayoutObject tree for the paint walk.
+/// The decorating ancestor's live ComputedStyle and the ancestor itself
+/// (whose SVGResources supply the paint servers), borrowed from the
+/// LayoutObject tree for the paint walk.
 /// Source: core/paint/text_painter.cc:743-764
 /// (SvgTextPaintState::TextDecorationObject) and :766-787 (the decorating
 /// object's style, or its ::first-line style, supplies fill and stroke).
 pub(crate) fn LiveSvgTextDecorationSource<'a>(
     object: &'a LayoutObject,
     effective_style: &StyleComputedStyle,
-) -> Option<(
-    &'a StyleComputedStyle,
-    &'a crate::internal::layout_input::StyleResourceData,
-)> {
+) -> Option<(&'a StyleComputedStyle, &'a LayoutObject)> {
     if !object.IsSVGInlineText() {
         return None;
     }
@@ -206,21 +204,8 @@ pub(crate) fn LiveSvgTextDecorationSource<'a>(
             ancestor.StyleRef()
         };
         if style.GetTextDecorationLine() != TextDecorationLine::kNone {
-            let own_resources = ancestor.AttachedStyleResources()?;
-            // The decorating node's document-resolved style resources; its
-            // ::first-line variant carries its own resources when present
-            // (the same pairing LayoutBoundaryCache::style_sources records).
-            let first_line_resources = if use_first_line
-                && std::ptr::eq(
-                    style as *const StyleComputedStyle,
-                    ancestor.AttachedFirstLineStyle(),
-                ) {
-                ancestor.AttachedFirstLineStyleResources().map(|resources| resources.as_ref())
-            } else {
-                None
-            };
-            let resources = first_line_resources.unwrap_or(own_resources);
-            return Some((style, resources));
+            ancestor.AttachedStyleResources()?;
+            return Some((style, ancestor));
         }
         result = ancestor.Parent();
     }
@@ -340,42 +325,6 @@ pub(super) fn ExportProperties(
     output
 }
 
-/// The live LayoutObject of the SVG resource element `target` of `kind`, in
-/// the LayoutObject tree containing `object`. The resource can live under a
-/// different nested SVG from its client.
-fn FindSvgResourceObject(
-    object: *const LayoutObject,
-    target: u64,
-    kind: NodeKind,
-) -> *const LayoutObject {
-    let mut root = object.cast_mut();
-    loop {
-        let parent = unsafe { &*root }.Parent();
-        if parent.is_null() {
-            break;
-        }
-        root = parent;
-    }
-    let mut current = root;
-    while !current.is_null() {
-        let candidate = unsafe { &*current };
-        if candidate.SourceId() == Some(target) && candidate.SourceKind() == Some(kind) {
-            return current;
-        }
-        current = candidate.NextInPreOrder(root);
-    }
-    std::ptr::null()
-}
-
-/// The resource viewport of the SVG resource element `target` of `kind`
-/// (LayoutSVGResourceContainer's viewport, SVGLengthContext), or None when
-/// the connected ID target has no attached source resource (for example
-/// under a display:none ancestor).
-fn SvgResourceViewport(object: &LayoutObject, target: u64, kind: NodeKind) -> Option<Size> {
-    let resource = FindSvgResourceObject(object, target, kind);
-    ResourceContainerViewport(unsafe { resource.as_ref() }?)
-}
-
 /// The viewport of a live LayoutSVGResourceContainer (SVGLengthContext of
 /// its element), read from the container itself.
 fn ResourceContainerViewport(resource: &LayoutObject) -> Option<Size> {
@@ -440,24 +389,6 @@ fn ReferenceFilterOf<'a>(
     })
 }
 
-/// The local SVG resource entry `id` of `scope` in the document's clip/mask
-/// resource snapshot.
-fn LocalSvgResourceEntry<'a>(
-    clip_resources: &'a crate::internal::paint_input::SvgClipResourceBinding,
-    scope: layout_style::style::reference_clip_path_operation::SvgClipResourceScope,
-    id: &str,
-) -> Option<&'a crate::internal::paint_input::SvgClipResourceEntry> {
-    (scope.document_id == clip_resources.snapshot.version.document_id)
-        .then(|| {
-            clip_resources
-                .snapshot
-                .entries
-                .iter()
-                .find(|entry| entry.scope_id == scope.tree_scope_id && entry.id == id)
-        })
-        .flatten()
-}
-
 /// ClipPathClipper's resource lookup for `object`'s `clip-path` value
 /// (core/paint/clip_path_clipper.cc, ClipPathClipper::PathBasedClipInternal
 /// and LayoutSVGResourceClipper): a local `url()` binds the clipPath content
@@ -466,16 +397,12 @@ fn LocalSvgResourceEntry<'a>(
 /// stay explicitly unsupported.
 ///
 /// The live LayoutSVGResourceClipper (GetSVGResourceAsType through the
-/// installed SvgResourceHooks) is read first and its content shared by
-/// `Arc`. Phase LD round 1: while the clipper has not built its content the
-/// document's clip resource snapshot (`clip_resources`) still binds it;
-/// round 2 removes that fallback.
+/// installed SvgResourceHooks) is read and its content shared by `Arc`.
 pub(crate) fn BindClipPathResource(
     object: &LayoutObject,
     style: &StyleComputedStyle,
     mut clip: crate::internal::paint_input::ClipPathPaint,
     reference_box: foundation::gfx::RectF,
-    clip_resources: Option<&crate::internal::paint_input::SvgClipResourceBinding>,
 ) -> Option<crate::internal::paint_input::ClipPathPaint> {
     let Some(url) = clip.reference_url.as_deref() else {
         return Some(clip);
@@ -484,30 +411,12 @@ pub(crate) fn BindClipPathResource(
         clip.reference_error = Some("external clip-path IRI".into());
         return Some(clip);
     }
-    if let Some(bound) = BindLiveClipPathResource(object, style, &mut clip, reference_box) {
-        return bound.then_some(clip);
-    }
-    let Some(clip_resources) = clip_resources else {
-        return Some(clip);
-    };
-    let scope = clip.reference_scope.unwrap_or(clip_resources.scope);
-    let id = clip.reference_url.as_deref()?.strip_prefix('#')?;
-    let entry = LocalSvgResourceEntry(clip_resources, scope, id)?;
-    let graph = entry.graph.as_ref()?;
-    clip.reference_target_id = Some(entry.target_node_id);
-    clip.reference_graph = Some(Arc::clone(graph));
-    clip.reference_error = graph.unsupported.clone();
-    clip.reference_viewport = Some(SvgResourceViewport(
-        object,
-        entry.target_node_id,
-        NodeKind::kSvgResourceClipper,
-    )?);
-    Some(clip)
+    BindLiveClipPathResource(object, style, &mut clip, reference_box)?.then_some(clip)
 }
 
-/// The live half of BindClipPathResource: None when the clipper is absent or
-/// has no content yet (the caller falls back); Some(false) when the bound
-/// resource has no viewport (no clip, as on the snapshot path).
+/// The live clipper lookup of BindClipPathResource: None when the clipper is
+/// absent or has no content (no clip, as GetSVGResourceAsType returning
+/// null); Some(false) when the bound resource has no viewport (no clip).
 fn BindLiveClipPathResource(
     object: &LayoutObject,
     style: &StyleComputedStyle,
@@ -533,42 +442,19 @@ fn BindLiveClipPathResource(
 /// mask content, its resource viewport and, for `match-source`, the mask's
 /// mask-type. A reference without a bound resource is an invalid mask image.
 ///
-/// Each reference reads the live LayoutSVGResourceMasker first (the layer's
-/// ImageResourceObserver client, StyleMaskSourceImage::GetSVGResource);
-/// phase LD round 1 falls back to the document's resource snapshot while
-/// the masker has not built its content.
+/// Each reference reads the live LayoutSVGResourceMasker (the layer's
+/// ImageResourceObserver client, StyleMaskSourceImage::GetSVGResource).
 pub(crate) fn BindMaskResources(
     object: &LayoutObject,
     style: &StyleComputedStyle,
     layers: &mut [crate::internal::paint_input::PaintMaskLayer],
     reference_box: foundation::gfx::RectF,
-    clip_resources: Option<&crate::internal::paint_input::SvgClipResourceBinding>,
 ) {
     let hooks = crate::internal::svg_resource_hooks::SvgResourceHooksFor(object);
     let mut bindings = layout_style_paint::style_paint_values::MaskReferences(style);
-    for reference in &mut bindings {
-        if let Some(hooks) = hooks.as_ref() {
-            if BindLiveMaskReference(object, style, hooks, reference, reference_box) {
-                continue;
-            }
-        }
-        let Some(clip_resources) = clip_resources else {
-            continue;
-        };
-        let Some(entry) = LocalSvgResourceEntry(clip_resources, reference.scope, &reference.id)
-        else {
-            continue;
-        };
-        let Some(graph) = entry.mask_graph.as_ref() else {
-            continue;
-        };
-        reference.target_id = Some(entry.target_node_id);
-        match SvgResourceViewport(object, entry.target_node_id, NodeKind::kSvgResourceMasker) {
-            Some(viewport) => {
-                reference.graph = Some(Arc::clone(graph));
-                reference.viewport = Some(viewport);
-            }
-            None => reference.graph = None,
+    if let Some(hooks) = hooks.as_ref() {
+        for reference in &mut bindings {
+            BindLiveMaskReference(object, style, hooks, reference, reference_box);
         }
     }
     for layer in layers {
@@ -594,8 +480,8 @@ pub(crate) fn BindMaskResources(
     }
 }
 
-/// The live half of BindMaskResources for one reference; false when the
-/// masker is absent or has no content yet (the caller falls back).
+/// BindMaskResources for one reference; false when the masker is absent or
+/// has no content (the reference stays unbound: an invalid mask image).
 fn BindLiveMaskReference(
     object: &LayoutObject,
     style: &StyleComputedStyle,
@@ -631,22 +517,19 @@ fn BindLiveMaskReference(
 /// from (`Filter()` or `BackdropFilter()`).
 ///
 /// The live LayoutSVGResourceFilter's per-client data
-/// (SVGElementResourceClient::UpdateFilterData) is shared by `Arc`; phase LD
-/// round 1 falls back to the document's filter graph snapshot (one copy per
-/// bind) while the filter has not built the client's data.
+/// (SVGElementResourceClient::UpdateFilterData) is shared by `Arc`. A
+/// reference without a live filter stays unbound.
 pub(crate) fn BindFilterResources(
     object: Option<&LayoutObject>,
     style: &StyleComputedStyle,
     operations: &layout_style::style::filter_operations::FilterOperations,
     filters: &mut [crate::internal::paint_input::PaintFilterOperation],
     reference_box: foundation::gfx::RectF,
-    graphs: Option<&Arc<Vec<crate::internal::paint_input::SvgFilterGraph>>>,
 ) {
     let hooks = object.and_then(crate::internal::svg_resource_hooks::SvgResourceHooksFor);
     let mut client_paints = None;
     let mut references = 0usize;
     let mut bound = 0usize;
-    let mut live = 0usize;
     for filter in filters {
         if filter.r#type != crate::internal::paint_input::PaintFilterType::kReference {
             continue;
@@ -682,19 +565,6 @@ pub(crate) fn BindFilterResources(
             filter.reference_error = graph.unsupported.clone();
             filter.reference_graph = Some(graph);
             bound += 1;
-            live += 1;
-            continue;
-        }
-        let Some(id) = url.strip_prefix('#') else {
-            continue;
-        };
-        if let Some(graph) = graphs.and_then(|graphs| graphs.iter().find(|graph| graph.id == id)) {
-            let mut graph = graph.clone();
-            graph.fill_paint = layout_style_paint::style_paint_values::SvgFill(style);
-            graph.stroke_paint = layout_style_paint::style_paint_values::SvgStroke(style);
-            filter.reference_error = graph.unsupported.clone();
-            filter.reference_graph = Some(Arc::new(graph));
-            bound += 1;
         }
     }
     if browser_tracing::enabled() && references != 0 {
@@ -703,9 +573,7 @@ pub(crate) fn BindFilterResources(
             "BindFilterResources",
             &[
                 ("references", references as f64),
-                ("graphs", graphs.map_or(0, |graphs| graphs.len()) as f64),
                 ("bound", bound as f64),
-                ("live", live as f64),
             ],
         );
     }

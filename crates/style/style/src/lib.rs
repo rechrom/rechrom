@@ -115,7 +115,6 @@ use style_sheets::user_agent_style_sheets;
 mod document_style_engine_test;
 #[cfg(test)]
 mod document_style_retained_pipeline_test;
-mod svg_paint_server;
 #[cfg(test)]
 mod svg_presentation_pipeline_test;
 

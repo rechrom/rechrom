@@ -273,26 +273,11 @@ fn create_managed_object(
     let same_non_style_inputs = previous
         .as_ref()
         .is_some_and(|old| NonStyleInputsEqual(&input, &old.input));
-    // Source SVGResources client notification. The native marker drawing now
-    // borrows the resource subtree, so its cache invalidation follows resource
-    // identity/generation instead of comparing a flattened primitive payload.
-    let marker_resource_changed = previous.as_ref().is_some_and(|old| {
-        unsafe { &*old.object }.IsSVGShape()
-            && unsafe { &*old.object }.StyleRef().HasMarkers()
-            && old.input.resources.svg_clip_resources.snapshot.version
-                != input.resources.svg_clip_resources.snapshot.version
-    });
     // cpp: core/layout/layout_object.cc:2991-3030 (LayoutObject::SetStyle)
     // computes VisualInvalidationDiff once per style replacement.
     let paint_only = previous.as_ref().is_some_and(|old| {
         same_non_style_inputs
-            && AttachedStyleLayoutEquivalent(
-                old.input.computed_style,
-                &old.input.resources,
-                style,
-                &input.resources,
-                None,
-            )
+            && AttachedStyleLayoutEquivalent(old.input.computed_style, style, None)
     });
     // A paint-only style change retains geometry, not the old style object.
     // Blink's LayoutObject::SetStyle installs the new ComputedStyle even
@@ -450,11 +435,7 @@ fn create_managed_object(
             .expect("LayoutVideo state updater is not installed");
         update(unsafe { &mut *object.cast::<crate::internal::layout_replaced::LayoutReplaced>() });
     }
-    if marker_resource_changed {
-        unsafe { &mut *object }.SetShouldDoFullPaintInvalidationWithoutLayoutChange(
-            foundation::PaintInvalidationReason::kSVGResource,
-        );
-    }
+
     let computed = unsafe { &*style };
     if kind != NodeKind::kText
         && (computed.HasFilter()
