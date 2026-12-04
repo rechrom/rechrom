@@ -4,7 +4,7 @@ mod support;
 use support::test_thread;
 
 use browser::page::Page;
-use layout::{result::FragmentPaintData, values::{FontFace, Offset}};
+use layout::{result::PaintFragmentCursor, values::{FontFace, Offset, Size}};
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
@@ -79,23 +79,27 @@ fn fixture(css: &str, children: &str) -> Page {
 }
 
 fn find_fragment<'a>(
-    node: &'a FragmentPaintData,
+    node: PaintFragmentCursor<'a>,
     parent: Offset,
-    predicate: &impl Fn(&FragmentPaintData) -> bool,
-) -> Option<(&'a FragmentPaintData, Offset)> {
+    predicate: &impl Fn(PaintFragmentCursor<'a>) -> bool,
+) -> Option<(PaintFragmentCursor<'a>, Offset)> {
+    let offset = node.ViewOffsetInContainer();
     let absolute = Offset {
-        x: parent.x + node.offset.x,
-        y: parent.y + node.offset.y,
+        x: parent.x + offset.x,
+        y: parent.y + offset.y,
     };
     if predicate(node) {
         return Some((node, absolute));
     }
-    node.children
-        .iter()
+    node.Children()
         .find_map(|child| find_fragment(child, absolute, predicate))
 }
 
-fn item(page: &Page, name: &str) -> (Offset, layout::values::Size) {
+fn children(node: PaintFragmentCursor<'_>) -> Vec<PaintFragmentCursor<'_>> {
+    node.Children().collect()
+}
+
+fn item(page: &Page, name: &str) -> (Offset, Size) {
     let owner = page.Document();
     let doc = owner.GetDocument();
     let index = (0..doc.NodeCount())
@@ -107,9 +111,13 @@ fn item(page: &Page, name: &str) -> (Offset, layout::values::Size) {
         .unwrap();
     let id = doc.Node(index).Id();
     let frame = page.CurrentFrame().unwrap();
-    let (fragment, offset) =
-        find_fragment(&frame.fragments, Offset::default(), &|f| f.node_id == id).unwrap();
-    (offset, fragment.size)
+    let (fragment, offset) = find_fragment(
+        PaintFragmentCursor::FromHandle(&frame.fragments),
+        Offset::default(),
+        &|f| f.ViewNodeId() == id,
+    )
+    .unwrap();
+    (offset, fragment.ViewSize())
 }
 const ITEMS: &str = "<div class=item id=a></div><div class=item id=b></div><div class=item id=c></div><div class=item id=d></div>";
 #[test]
@@ -132,7 +140,7 @@ fn balanced_columns_publish_real_column_geometry() {
     });
 }
 
-fn column_fragments(page: &Page) -> &FragmentPaintData {
+fn column_fragments(page: &Page) -> PaintFragmentCursor<'_> {
     let owner = page.Document();
     let doc = owner.GetDocument();
     let i = (0..doc.NodeCount())
@@ -144,9 +152,9 @@ fn column_fragments(page: &Page) -> &FragmentPaintData {
         .unwrap();
     let id = doc.Node(i).Id();
     find_fragment(
-        &page.CurrentFrame().unwrap().fragments,
+        PaintFragmentCursor::FromHandle(&page.CurrentFrame().unwrap().fragments),
         Offset::default(),
-        &|f| f.node_id == id,
+        &|f| f.ViewNodeId() == id,
     )
     .unwrap()
     .0
@@ -176,12 +184,13 @@ fn empty_multicol_retains_one_anonymous_fragmentainer() {
             "",
         );
         let container = column_fragments(&page);
-        assert_eq!(container.size.height, 100.);
-        assert_eq!(container.children.len(), 1);
-        assert_eq!(container.children[0].node_id, 0);
-        assert_eq!(container.children[0].size.width, 100.);
-        assert_eq!(container.children[0].size.height, 100.);
-        assert!(container.children[0].children.is_empty());
+        assert_eq!(container.ViewSize().height, 100.);
+        let columns = children(container);
+        assert_eq!(columns.len(), 1);
+        assert_eq!(columns[0].ViewNodeId(), 0);
+        assert_eq!(columns[0].ViewSize().width, 100.);
+        assert_eq!(columns[0].ViewSize().height, 100.);
+        assert!(children(columns[0]).is_empty());
     });
 }
 
@@ -194,20 +203,21 @@ fn fixed_height_fragments_one_block_and_allows_overflow_columns() {
                 "column-fill:auto;height:100px;width:210px;column-gap:10px",
                 &format!("<div style='width:75%;height:{height}px'></div>"),
             );
-            let container = column_fragments(&page);
-            assert_eq!(container.children.len(), expected.len());
-            for (i, (column, height)) in container.children.iter().zip(expected).enumerate() {
+            let columns = children(column_fragments(&page));
+            assert_eq!(columns.len(), expected.len());
+            for (i, (column, height)) in columns.iter().zip(expected).enumerate() {
                 assert_eq!(
-                    column.offset,
+                    column.ViewOffsetInContainer(),
                     Offset {
                         x: i as f64 * 110.,
                         y: 0.
                     }
                 );
-                assert_eq!(column.size.width, 100.);
-                assert_eq!(column.size.height, 100.);
-                assert_eq!(column.children[0].size.width, 75.);
-                assert_eq!(column.children[0].size.height, height);
+                assert_eq!(column.ViewSize().width, 100.);
+                assert_eq!(column.ViewSize().height, 100.);
+                let content = children(*column);
+                assert_eq!(content[0].ViewSize().width, 75.);
+                assert_eq!(content[0].ViewSize().height, height);
             }
         }
     });
@@ -224,17 +234,18 @@ fn balancing_honors_box_edges_and_min_max_height() {
         ] {
             let page=fixture(&format!("column-count:3;column-gap:10px;width:320px;border:3px solid;padding:2px;{constraint}"), "<div style='width:30px;height:150px'></div>");
             let container = column_fragments(&page);
-            assert_eq!(container.size.height, container_height, "{constraint}");
-            assert_eq!(container.children.len(), count, "{constraint}");
-            for (i, column) in container.children.iter().enumerate() {
+            assert_eq!(container.ViewSize().height, container_height, "{constraint}");
+            let columns = children(container);
+            assert_eq!(columns.len(), count, "{constraint}");
+            for (i, column) in columns.iter().enumerate() {
                 assert_eq!(
-                    column.offset,
+                    column.ViewOffsetInContainer(),
                     Offset {
                         x: 5. + i as f64 * 110.,
                         y: 5.
                     }
                 );
-                assert_eq!(column.size.height, column_height, "{constraint}");
+                assert_eq!(column.ViewSize().height, column_height, "{constraint}");
             }
         }
     });
@@ -251,7 +262,7 @@ fn balancing_stretches_for_unbreakable_children_and_forced_breaks() {
             "<div style='height:30px;break-after:column'></div><div style='height:50px'></div>",
         );
         assert_eq!(item(&page, "columns").1.height, 50.);
-        assert_eq!(column_fragments(&page).children.len(), 2);
+        assert_eq!(children(column_fragments(&page)).len(), 2);
     });
 }
 
@@ -266,11 +277,11 @@ fn columns_use_logical_direction_and_subpixel_progression() {
             "width:100px;column-count:3;column-gap:0",
             "<div style='height:90px'></div>",
         );
-        let columns = &column_fragments(&page).children;
+        let columns = children(column_fragments(&page));
         assert_eq!(columns.len(), 3);
-        assert_eq!(columns[0].offset.x, 0.);
-        assert_eq!(columns[1].offset.x, 33.328125);
-        assert_eq!(columns[2].offset.x, 66.671875);
+        assert_eq!(columns[0].ViewOffsetInContainer().x, 0.);
+        assert_eq!(columns[1].ViewOffsetInContainer().x, 33.328125);
+        assert_eq!(columns[2].ViewOffsetInContainer().x, 66.671875);
     });
 }
 
@@ -282,10 +293,10 @@ fn inline_content_fragments_in_columns() {
             "font:16px/20px ButtonFixture",
             "one<br>two<br>three<br>four",
         );
-        let columns = &column_fragments(&page).children;
+        let columns = children(column_fragments(&page));
         assert_eq!(columns.len(), 2);
         assert_eq!(item(&page, "columns").1.height, 40.);
-        assert!(columns.iter().all(|c| !c.children.is_empty()));
+        assert!(columns.iter().all(|c| c.Children().next().is_some()));
     });
 }
 
@@ -309,7 +320,7 @@ fn column_layout_survives_style_content_and_width_mutations() {
         page.RunTask().unwrap();
         page.RunTask().unwrap();
         assert_eq!(item(&page, "columns").1.width, 220.);
-        assert_eq!(column_fragments(&page).children.len(), 2);
+        assert_eq!(children(column_fragments(&page)).len(), 2);
         assert!(page
             .Evaluate(
                 "document.getElementById('columns').style.width='100px'",
@@ -318,7 +329,7 @@ fn column_layout_survives_style_content_and_width_mutations() {
             .unwrap()
             .Succeeded());
         page.RunTask().unwrap();
-        assert_eq!(column_fragments(&page).children.len(), 1);
+        assert_eq!(children(column_fragments(&page)).len(), 1);
         assert_eq!(item(&page, "columns").1.height, 100.);
     });
 }
@@ -385,11 +396,11 @@ fn ordinary_list_content_keeps_ids_across_fragmentainers() {
         let page=fixture("font:16px/20px ButtonFixture", "<ul style='list-style:none;margin:0;padding:0'><li id=a>One</li><li id=b>Two</li><li id=c>Three</li><li id=d>Four</li></ul>");
         assert_eq!(item(&page, "a").0, Offset { x: 0., y: 0. });
         assert_eq!(item(&page, "c").0, Offset { x: 120., y: 0. });
-        let columns = &column_fragments(&page).children;
+        let columns = children(column_fragments(&page));
         assert_eq!(columns.len(), 2);
         assert_ne!(
-            columns[0].ViewOwnFragmentainerInstanceId(),
-            columns[1].ViewOwnFragmentainerInstanceId()
+            columns[0].FragmentainerInstanceId(),
+            columns[1].FragmentainerInstanceId()
         );
     });
 }

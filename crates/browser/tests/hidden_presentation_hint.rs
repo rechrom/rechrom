@@ -4,7 +4,7 @@ use support::test_thread;
 
 use browser::page::{Page, ScriptEnvironment};
 use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
-use layout::result::FragmentPaintData;
+use layout::result::{LayoutResultHandle, PaintFragmentCursor};
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
@@ -128,21 +128,23 @@ fn id(page: &Page, name: &str) -> u64 {
         .unwrap_or_else(|| panic!("missing native DOM node {name}"))
 }
 
-fn find(root: &FragmentPaintData, id: u64) -> Option<&FragmentPaintData> {
-    if root.node_id == id {
-        Some(root)
-    } else {
-        root.children.iter().find_map(|child| find(child, id))
+fn find(root: &LayoutResultHandle, id: u64) -> Option<PaintFragmentCursor<'_>> {
+    fn visit(node: PaintFragmentCursor<'_>, id: u64) -> Option<PaintFragmentCursor<'_>> {
+        if node.ViewNodeId() == id {
+            Some(node)
+        } else {
+            node.Children().find_map(|child| visit(child, id))
+        }
     }
+    visit(PaintFragmentCursor::FromHandle(root), id)
 }
 
-fn count(root: &FragmentPaintData, id: u64) -> usize {
-    usize::from(root.node_id == id)
-        + root
-            .children
-            .iter()
-            .map(|child| count(child, id))
-            .sum::<usize>()
+fn count(root: &LayoutResultHandle, id: u64) -> usize {
+    fn visit(node: PaintFragmentCursor<'_>, id: u64) -> usize {
+        usize::from(node.ViewNodeId() == id)
+            + node.Children().map(|child| visit(child, id)).sum::<usize>()
+    }
+    visit(PaintFragmentCursor::FromHandle(root), id)
 }
 
 fn display(page: &Page, name: &str) -> foundation::EDisplay {
@@ -187,7 +189,7 @@ fn hidden_slot_suppresses_assigned_subtree_and_retains_control_and_old_frames() 
         let panel_id = id(&page, "panel");
         let control_id = id(&page, "control");
         let old = page.CurrentFrame().unwrap().fragments.clone();
-        assert_eq!(find(&old, panel_id).unwrap().size.width, 120.0);
+        assert_eq!(find(&old, panel_id).unwrap().ViewSize().width, 120.0);
         for _ in 0..3 {
             evaluate(
                 &mut page,
@@ -218,14 +220,14 @@ fn hidden_slot_suppresses_assigned_subtree_and_retains_control_and_old_frames() 
             assert_eq!(
                 find(&page.CurrentFrame().unwrap().fragments, panel_id)
                     .unwrap()
-                    .size
+                    .ViewSize()
                     .width,
                 120.0
             );
             assert_eq!(count(&page.CurrentFrame().unwrap().fragments, panel_id), 1);
         }
         assert_eq!(
-            find(&old, panel_id).unwrap().size.width,
+            find(&old, panel_id).unwrap().ViewSize().width,
             120.0,
             "old published frames are immutable across hide/show"
         );
@@ -280,7 +282,7 @@ fn hidden_slot_suppresses_fallback_and_ordinary_hidden_subtrees() {
                 id(&page, "fallback")
             )
             .unwrap()
-            .size
+            .ViewSize()
             .width,
             70.0
         );
@@ -290,7 +292,7 @@ fn hidden_slot_suppresses_fallback_and_ordinary_hidden_subtrees() {
                 id(&page, "ordinary")
             )
             .unwrap()
-            .size
+            .ViewSize()
             .width,
             80.0
         );
