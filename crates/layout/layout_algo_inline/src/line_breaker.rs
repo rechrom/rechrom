@@ -10,7 +10,7 @@ use font_engine::shaping::ShapeResult;
 use font_engine::shaping::ShapeResultSpacing;
 use font_engine::shaping::{Segment, ShapeResultView};
 use font_engine::shaping::{
-    ShapeLineBackend, ShapingLineBreaker, ShapingLineBreakerResult as ShapingBreakResult,
+    ShapingLineBreaker, ShapingLineBreakerResult as ShapingBreakResult,
 };
 use font_engine::description::SimpleFontData;
 use text_break::bidi_paragraph::BidiParagraph;
@@ -443,10 +443,11 @@ struct ShapingLineBreakerImpl<'a> {
     item: &'a InlineItem,
 }
 
-impl ShapeLineBackend for ShapingLineBreakerImpl<'_> {
+impl ShapingLineBreakerImpl<'_> {
+    // The ShapingLineBreaker::Shape override; ShapingLineBreaker takes it as
+    // its shape function. Its calls are sequential; spacing is the only
+    // mutable owner field used here.
     fn Shape(&self, start: u32, end: u32, options: ShapeOptions) -> *const ShapeResult {
-        // ShapeLineBackend mirrors C++'s const virtual callback. Its calls are
-        // sequential; spacing is the only mutable owner field used here.
         LineBreaker::ShapeTextFromParts(
             unsafe { &*self.shaper },
             unsafe { &mut *self.spacing },
@@ -1327,12 +1328,13 @@ impl LineBreaker {
 
         // The callback reads these stable fields while hyphen state is
         // updated below. Raw pointers keep those disjoint borrows explicit.
-        let backend = ShapingLineBreakerImpl {
+        let breaker_impl = ShapingLineBreakerImpl {
             shaper: std::ptr::addr_of!(self.shaper_),
             spacing: std::ptr::addr_of_mut!(self.spacing_),
             items_data: self.items_data_,
             item,
         };
+        let shape = |start: u32, end: u32, options: ShapeOptions| breaker_impl.Shape(start, end, options);
         let style = unsafe { &*item.Style() };
         let font = unsafe { &*style.GetFont() };
         let mut breaker = ShapingLineBreaker::new(
@@ -1340,7 +1342,7 @@ impl LineBreaker {
             unsafe { &*std::ptr::addr_of!(self.break_iterator_) },
             unsafe { self.hyphenation_.as_ref() },
             font,
-            &backend,
+            &shape,
         );
         breaker.SetTextSpacingTrim(style.GetFontDescription().GetTextSpacingTrim());
         breaker.SetLineStart(line_info.StartOffset());

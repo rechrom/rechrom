@@ -30,6 +30,12 @@ impl FontResolver for DeferredFontResolver {
     }
 }
 
+impl font_engine::description::FontSelector for DeferredFontResolver {
+    fn ResolveFont(&mut self, _request: &font_engine::description::FontRequest<'_>) -> &mut Font {
+        unsafe { &mut *self.font_.Get() }
+    }
+}
+
 #[inline(never)]
 pub(super) fn EngineFontResolver(space: &ConstraintSpace) -> Box<dyn FontResolver> {
     if let Some(engine) = &space.font_engine {
@@ -81,6 +87,14 @@ impl FontResolver for SharedEngineFontResolver {
     fn Variations(&self, font_data: *const SimpleFontData) -> &[FontVariation] {
         let engine = unsafe { self.0.get_mut_for_exclusive_scope() };
         engine.Variations(font_data)
+    }
+}
+
+impl font_engine::description::FontSelector for SharedEngineFontResolver {
+    #[inline(never)]
+    fn ResolveFont(&mut self, request: &font_engine::description::FontRequest<'_>) -> &mut Font {
+        let engine = unsafe { self.0.get_mut_for_exclusive_scope() };
+        font_engine::FontEngine::ResolveFont(engine, request)
     }
 }
 

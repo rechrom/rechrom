@@ -205,6 +205,9 @@ impl Traceable for RunInfoPart {
     }
 }
 
+// Kept: template parameter. ShapeResultView builds its parts from either
+// ShapeResult::RunInfo or another view's RunInfoPart through templates over
+// the run type (shape_result_view.cc ComputeStart, PopulateRunInfoParts).
 trait ViewRun {
     fn start_index(&self) -> u32;
     fn NumCharacters(&self) -> u32;

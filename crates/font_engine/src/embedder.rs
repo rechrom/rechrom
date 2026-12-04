@@ -22,7 +22,7 @@ pub use crate::clip_text_outline::{
     ClipTextFace, ClipTextRequest, OutlineCommand, OutlineVerb, OutlinedGlyph, ShapeClipText,
 };
 /// Direction of a clip-text / plain shaping request. Prepaint and Raster pass it.
-pub use crate::text_shaper::TextDirection;
+pub use crate::text::implementation::harfrust_shaper::TextDirection;
 /// Plain text painting for browser UI (drag labels, tooltips), outside a
 /// document. Browser calls it.
 pub use crate::plain_text_painter::{

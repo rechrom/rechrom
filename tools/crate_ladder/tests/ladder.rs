@@ -2661,3 +2661,203 @@ fn layout_three_doors() {
 
     assert!(violations.is_empty(), "Layout three doors (AGENTS.md 1.3 Layout):\n{}", violations.join("\n"));
 }
+
+/// Root items of the `font_engine` facade other engines may name (AGENTS.md
+/// 1.4 font_engine): the engine (its doors `Apply`, `Query` and the `&mut`
+/// shaping and metrics calls are methods on it), its shared handle, the
+/// read view, the per-frame metrics and the values the doors return.
+const FONT_DOORS: &[&str] =
+    &["FontEngine", "FontEngineHandle", "FontEngineQuery", "FontEngineMetrics", "FontCompute", "FontPending", "FontError"];
+
+/// Topic modules of the `font_engine` facade: the `Apply` input, the
+/// shaping results, the FontDescription values, the system-font requests
+/// and typed settings, and the embedder services.
+const FONT_TOPICS: &[&str] = &["mutation", "shaping", "description", "system", "embedder"];
+
+const FONT_FACADE: &str = "font_engine";
+
+/// Filename suffixes of Blink's per-platform font sources
+/// (`font_cache_win.cc`, `font_platform_data_mac.mm`, ...). Their modules
+/// are font_engine internals; others reach them through the `system` topic.
+const FONT_PLATFORM_SUFFIXES: &[&str] = &["_win", "_mac", "_linux", "_android", "_fuchsia", "_ios", "_apple"];
+
+/// Whether `font_engine::<segment>` may be named outside `crates/font_engine`.
+fn font_item_allowed(segment: &str, in_test: bool) -> bool {
+    FONT_DOORS.contains(&segment) || FONT_TOPICS.contains(&segment) || (in_test && segment == "testing")
+}
+
+/// Every symbol `file` exports with `#[no_mangle]` / `#[unsafe(no_mangle)]`
+/// or `#[export_name]`, with its line, and every line that opens an
+/// `extern "Rust"` import block.
+fn link_symbols(file: &Path) -> (Vec<(usize, String)>, Vec<usize>) {
+    let text = std::fs::read_to_string(file).expect("read Rust source");
+    let lines: Vec<&str> = text.lines().map(|line| line.split("//").next().unwrap_or("")).collect();
+    let mut exports = Vec::new();
+    let mut imports = Vec::new();
+    for (index, code) in lines.iter().enumerate() {
+        if code.contains("no_mangle") || code.contains("export_name") {
+            let name = lines[index..].iter().take(4).find_map(|line| {
+                let at = line.find("fn ")?;
+                let name: String = line[at + 3..].chars().take_while(|&c| is_ident_char(c)).collect();
+                (!name.is_empty()).then_some(name)
+            });
+            exports.push((index + 1, name.unwrap_or_default()));
+        }
+        let compact: String = code.split_whitespace().collect::<Vec<_>>().join(" ");
+        if compact.contains("extern \"Rust\" {") || compact.ends_with("extern \"Rust\"") {
+            imports.push(index + 1);
+        }
+    }
+    (exports, imports)
+}
+
+/// The font engine's doors (AGENTS.md 1.4 font_engine):
+///
+/// (a) outside `crates/font_engine`, Rust source names the `font_engine`
+///     facade only through `FONT_DOORS` and `FONT_TOPICS`, and
+///     `font_engine::testing` from test code (the rules of
+///     `layout_three_doors`);
+/// (b) no hidden link edge: `font_engine` and `text_break` neither export a
+///     `#[no_mangle]` symbol nor declare an `extern "Rust"` import block (a
+///     Blink call between platform/fonts and core is a direct call through
+///     the doors, or an injected embedder service), and no outside
+///     `extern "Rust"` block declares a symbol either of them exports;
+/// (c) font_engine's per-platform modules (`font_cache_win`, ...) are named
+///     only inside `crates/font_engine`;
+/// (d) `font_engine` and `text_break` are Platform roots; `text_break`
+///     (platform/text, below platform/fonts) names only Base roots and
+///     `font_engine` names Base roots and `text_break`.
+#[test]
+fn font_engine_three_doors() {
+    let font_dir = normalize(&root().join("crates/font_engine"));
+    let text_break_dir = normalize(&root().join("crates/text_break"));
+    let tiers = tiers();
+    let mut violations = Vec::new();
+
+    // (d) Tiers and production edges of the two platform roots.
+    for (name, dir, allowed) in [
+        (FONT_FACADE, &font_dir, &["text_break"][..]),
+        ("text_break", &text_break_dir, &[][..]),
+    ] {
+        if tiers.get(name) != Some(&Tier::Root(Root::Platform)) {
+            violations.push(format!("{name}: must be a Platform root in ROOTS"));
+        }
+        for dep in production_path_deps(dir).1 {
+            let to = production_path_deps(&dep).0.unwrap_or_else(|| dep.display().to_string());
+            let ok = allowed.contains(&to.as_str()) || tiers.get(to.as_str()) == Some(&Tier::Root(Root::Base));
+            if !ok {
+                violations.push(format!(
+                    "{name} -> {to}: text_break names only Base roots; font_engine names Base roots and text_break"
+                ));
+            }
+        }
+    }
+
+    // (b) Inside: no link-time exports or imports.
+    let mut exported = BTreeSet::new();
+    let mut platform_modules = BTreeSet::new();
+    for dir in [&font_dir, &text_break_dir] {
+        let mut files = Vec::new();
+        all_rust_files(dir, &mut files);
+        for file in files {
+            let (exports, imports) = link_symbols(&file);
+            for (line, name) in exports {
+                violations.push(format!(
+                    "{}:{line}: `{name}` is exported with no_mangle / export_name; call it through a door or topic",
+                    file.display()
+                ));
+                exported.insert(name);
+            }
+            for line in imports {
+                violations.push(format!(
+                    "{}:{line}: extern \"Rust\" import block; pass the service in (Blink's FontSelector is a \
+                     constructor argument), never link to a higher crate",
+                    file.display()
+                ));
+            }
+            if dir == &font_dir {
+                let stem = file.file_stem().unwrap().to_string_lossy().into_owned();
+                if FONT_PLATFORM_SUFFIXES.iter().any(|suffix| stem.ends_with(suffix)) {
+                    platform_modules.insert(stem);
+                }
+            }
+        }
+    }
+
+    // (a), (b), (c) Outside.
+    let mut manifests = Vec::new();
+    for top in ["crates", "apps", "tools"] {
+        manifests_under(&root().join(top), &mut manifests);
+    }
+    let mut found = Vec::new();
+    for manifest in manifests {
+        let dir = normalize(manifest.parent().unwrap());
+        if dir.starts_with(&font_dir) || dir.starts_with(&text_break_dir) {
+            continue;
+        }
+        let names_font = manifest_path_deps(&manifest).1.iter().any(|dep| dep == &font_dir);
+        let mut files = Vec::new();
+        crate_rust_files(&dir, &mut files);
+        for file in files {
+            let text = std::fs::read_to_string(&file).expect("read Rust source");
+            let code: Vec<&str> = text.lines().map(|line| line.split("//").next().unwrap_or("")).collect();
+            // (c)
+            for (number, line) in code.iter().enumerate() {
+                let tokens = line.split(|c: char| !is_ident_char(c));
+                for token in tokens.filter(|token| platform_modules.contains(*token)) {
+                    violations.push(format!(
+                        "{}:{}: `{token}` is a font_engine platform module; name font_engine::system instead",
+                        file.display(),
+                        number + 1
+                    ));
+                }
+            }
+            // (b) An outside import block naming a font_engine export.
+            let (_, imports) = link_symbols(&file);
+            for start in imports {
+                for (offset, line) in code[start - 1..].iter().enumerate() {
+                    if let Some(at) = line.find("fn ") {
+                        let name: String = line[at + 3..].chars().take_while(|&c| is_ident_char(c)).collect();
+                        if exported.contains(&name) {
+                            violations.push(format!(
+                                "{}:{}: `{name}` links into font_engine / text_break internals; use its topic",
+                                file.display(),
+                                start + offset
+                            ));
+                        }
+                    }
+                    if line.contains('}') {
+                        break;
+                    }
+                }
+            }
+            // (a)
+            if !names_font {
+                continue;
+            }
+            let test_module = declared_under_cfg_test(&file);
+            let name = file.file_name().unwrap().to_string_lossy().into_owned();
+            let test_file = test_module
+                || file.components().any(|c| c.as_os_str() == "tests")
+                || name == "tests.rs"
+                || name.ends_with("_tests.rs")
+                || name.ends_with("_test.rs");
+            let allowed = |segment: &str, in_test: bool| font_item_allowed(segment, in_test || test_module);
+            let mut file_found = Vec::new();
+            check_facade_names(&file, FONT_FACADE, &allowed, &mut file_found);
+            file_found.retain(|entry| !(test_file && entry.ends_with(": use font_engine as _")));
+            found.extend(file_found);
+        }
+    }
+    if !found.is_empty() {
+        violations.push(format!(
+            "outside crates/font_engine, name the font_engine facade only through its doors \
+             (font_engine::{{{}}}) and topics (font_engine::{{{}}}::..; font_engine::testing only in tests):",
+            FONT_DOORS.join(", "),
+            FONT_TOPICS.join(", ")
+        ));
+        violations.extend(found);
+    }
+
+    assert!(violations.is_empty(), "font_engine doors (AGENTS.md 1.4 font_engine):\n{}", violations.join("\n"));
+}

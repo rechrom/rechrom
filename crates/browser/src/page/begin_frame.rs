@@ -556,6 +556,21 @@ impl Page {
         self.loader_engine.EndRenderingOpportunity(completion_scope);
         self.begin_frame.executing = executing;
         self.RequestBeginFrameIfNeeded();
+        {
+            // Per-frame FontEngine metrics (AGENTS.md 1.3): one drain per
+            // rendering opportunity covers this frame's style, layout and
+            // paint plus any synchronous script queries since the last frame.
+            // TakeMetrics emits the full `FontEngine.Metrics.*` instants; the
+            // frame span carries the headline counts for attribution.
+            let fonts = self.state.system_fonts.borrow().TakeFontEngineMetrics();
+            trace.set("font_shape_calls", fonts.shape_calls as f64);
+            trace.set("font_shaped_code_units", fonts.shaped_code_units as f64);
+            trace.set("font_shape_cache_hits", fonts.shape_cache_hits as f64);
+            trace.set("font_shape_cache_misses", fonts.shape_cache_misses as f64);
+            trace.set("font_resolve_calls", fonts.resolve_font_calls as f64);
+            trace.set("font_fallback_candidates", fonts.fallback_candidates as f64);
+            trace.set("font_system_queries", fonts.system_queries as f64);
+        }
         trace.set("success", result.is_ok() as u8 as f64);
         trace.set(
             "presented_sequence",

@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 use font_engine::shaping::IsCanvasRotationInVerticalUpright;
 use font_engine::shaping::{MathConstants, OpenTypeMathSupport};
-use text_break::hyphenation::HyphenationBackend;
 use text_break::hyphenation_services::{
     HyphenationResolver, HyphenationResolverScope,
 };
@@ -23,7 +22,6 @@ use font_engine::{
     description::{Font, FontBaseline, FontSmoothingMode, SimpleFontData},
     shaping::{CanvasRotationInVertical, HarfBuzzShaper, ShapeResultView},
 };
-use text_break::hyphenation::Hyphenation;
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 use foundation::graphics_types::graphics::paint::display_item_client::DisplayItemClient;
 use foundation::{
@@ -81,8 +79,8 @@ use crate::internal::layout_font_resolver::{FontRequest, FontResolver};
 use crate::internal::layout_inline::LayoutInline;
 use crate::internal::layout_input::{
     BorderLineStyle, ConstraintSpace, Edges,
-    FontSmoothing, FontVariation, HyphenationProvider,
-    NodeKind, Offset, PaintImage, PhraseBreakProvider, Position, Size,
+    FontSmoothing, FontVariation,
+    NodeKind, Offset, PaintImage, Position, Size,
     TextTransform, TextTransformProvider,
     TransformMatrix, WritingMode,
 };
@@ -109,9 +107,7 @@ mod layout_reuse_layout_environment_cache;
 use layout_reuse_layout_environment_cache::FontBinding;
 pub(crate) use layout_reuse_layout_environment_cache::ReusableLayoutEnvironment;
 mod layout_algo_inline_text_input_environment;
-use layout_algo_inline_text_input_environment::{
-    InputHyphenationResolver, InputPhraseBreakResolver, InputTextTransformResolver,
-};
+use layout_algo_inline_text_input_environment::InputTextTransformResolver;
 mod layout_boundary_layout_environment;
 pub use layout_boundary_layout_environment::LayoutEnvironment;
 

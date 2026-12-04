@@ -68,8 +68,10 @@ impl<'a> FontRequest<'a> {
 // cpp: layoutng/internal/layout_font_resolver.h:33-42
 // Kept: several resolvers (FontEngine, DeferredFontResolver,
 // SharedEngineFontResolver) behind one font-request seam.
+// Each resolver is also the pass's Blink FontSelector, which
+// Font::new_with_selector resolves through (FontResolverScope installs it).
 #[allow(non_snake_case)]
-pub trait FontResolver {
+pub trait FontResolver: font_engine::description::FontSelector {
     fn Resolve(&mut self, request: &FontRequest<'_>) -> &mut Font;
 
     fn FaceIndex(&self, _font_data: *const SimpleFontData) -> usize {

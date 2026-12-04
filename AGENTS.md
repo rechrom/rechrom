@@ -659,6 +659,33 @@ swap/present are host responsibilities.
   through existing invalidation gates before publishing fragments. Inline
   layout still owns item analysis, bidi, line breaking and boundary
   reshaping.
+  `FontEngine` (Blink platform/fonts: FontCache, FontFallbackList,
+  HarfBuzzShaper and the shape caches) has these doors: `Apply(FontMutation)
+  -> Result<LifecycleInvalidation, FontError>` for every outside input
+  (faces, @font-face rules and load states, system-font responses,
+  environment and device-scale changes, and the typed
+  `SystemFontSettings` from WebViewImpl's renderer preferences: menu,
+  small-caption and status font metrics, ANSI code page, antialiasing and
+  LCD text; no global statics); `Query()` (a `FontEngineQuery` read view);
+  the `&mut` compute calls `Shape`, `GetMetrics`, `MeasureTextForStyle`,
+  `ResolveFont`, `ResolvedFaces` and `PrepareSystemQuery`, which return
+  `FontCompute` / `FontPending` when a host lookup is needed; and
+  `TakeMetrics()`, the per-frame `FontEngineMetrics` the Page drains. A
+  Blink call between platform/fonts and core is a direct call through these
+  doors or an injected embedder service (FontSelector is a constructor
+  argument), never a link-time `extern "Rust"` / `#[no_mangle]` symbol.
+  Outside `crates/font_engine` code names only the root items (`FontEngine`,
+  `FontEngineHandle`, `FontEngineQuery`, `FontEngineMetrics`,
+  `FontCompute`, `FontPending`, `FontError`) and the topics
+  `font_engine::{mutation, shaping, description, system, embedder}`
+  (`font_engine::testing` in tests); per-platform modules
+  (`font_cache_win`, ...) stay internal and are reached through `system`.
+  Trace category: `font_engine` (shape, metrics, fallback and system-query
+  counters). Below it, `text_break` (`crates/text_break`, Blink
+  platform/text: break iterators, bidi paragraphs, character properties,
+  hyphenation, LayoutLocale and their Unicode tables) is a Platform root
+  naming only Base roots; font_engine, Layout, DOM and editing name it
+  directly. `tools/crate_ladder` (`font_engine_three_doors`) enforces it.
 - **`image_decoder`**: encoded bitmap bytes → bitmap frames shared by `Arc`. Owns no
   DOM, Style, Layout, Paint, timeline, tile or Renderer.
 - **`document_image`**: input is `DocumentImageMutation` (container state,

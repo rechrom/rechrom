@@ -32,7 +32,6 @@ pub use engine::{
 
 pub(crate) mod clip_text_outline;
 pub(crate) mod engine;
-pub(crate) mod font_family_names;
 pub(crate) mod fonts;
 pub(crate) mod minimal_font;
 pub(crate) mod plain_text_painter;
@@ -41,7 +40,6 @@ pub(crate) mod shared_font_bytes;
 pub(crate) mod string_truncator;
 pub(crate) mod system_fonts;
 pub(crate) mod text;
-pub(crate) mod text_shaper;
 mod web_fonts;
 // Ports of Chromium's platform/fonts shaping unit tests (crate internals).
 #[cfg(test)]
@@ -54,7 +52,7 @@ pub(crate) use shared_font_bytes::SharedFontBytes;
 pub(crate) use system_fonts::{FontQueryCollector, SystemFontFace, SystemFontFaceId};
 pub(crate) use text::implementation::opentype_font::{OpenTypeFont, OpenTypeVariation};
 pub(crate) use text_break::layout_locale::LayoutLocale;
-pub(crate) use text_shaper::TextDirection;
+pub(crate) use text::implementation::harfrust_shaper::TextDirection;
 pub(crate) use web_fonts::WebFontFace;
 
 pub(crate) use fonts::font::Font;

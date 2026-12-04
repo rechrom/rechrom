@@ -161,6 +161,8 @@ impl StrongHeapMapKey for ShapeCacheKey {}
 type WeakMap = HeapHashMap<ShapeCacheKey, WeakMember<ShapeResult>>;
 type StrongMap = HeapHashMap<ShapeCacheKey, Member<ShapeResult>>;
 
+// Kept: template parameter. NGShapeCache::GetOrCreateImpl
+// (ng_shape_cache.h:170-209) is a template over the weak and the strong map.
 trait ShapeCacheValue: Default + Traceable {
     fn get(&self) -> *mut ShapeResult;
     fn from_result(result: *const ShapeResult) -> Self;

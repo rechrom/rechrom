@@ -1,7 +1,7 @@
 // C++: font_engine/fonts/font.h, font_data.cc, and font_services.cc.
-// FontSelector and FontFallbackList are only forward-declared in the supplied
-// source. Their pointer identities are retained, with the selector constructor
-// explicitly left as a link-time dependency instead of invented behavior.
+// FontFallbackList is only forward-declared in the supplied source; its
+// pointer identity is retained. FontSelector and the selector constructor live
+// in font_selector.rs.
 use foundation::{LayoutUnit, Member, TabSize, Traceable, Visitor};
 
 use super::font_description::FontDescription;
@@ -11,39 +11,14 @@ use super::font_fallback_priority::FontFallbackPriority;
 use super::shaping::font_features::{FontFeatureRange, FontFeatureRanges};
 use super::simple_font_data::SimpleFontData;
 use super::text_fragment_paint_info::TextFragmentPaintInfo;
+use crate::resolver::ResolvedFontSource;
 use foundation::gfx;
 use std::rc::Rc;
 
 // C++ forward declarations; these uninhabited Rust types cannot be created.
 pub enum FontFallbackList {}
-pub enum FontSelector {}
+pub use super::font_selector::FontSelector;
 
-/// FontEngine-owned, request-specific lazy resolution of catalog faces.
-/// The source retains every returned face for at least its own lifetime.
-pub trait FontFallbackSource {
-    fn FontDataAt(&self, index: usize) -> *const SimpleFontData;
-    fn WillUseFontData(&self, _text: &[u16], _fallback: bool) {}
-    fn Trace(&self, _visitor: &mut Visitor<'_>) {}
-    fn ReportMissing(&self, _text: &[u16], _priority: FontFallbackPriority) {}
-    /// Generation of the live fallback answer set used by shaping. Chromium
-    /// normally changes Font/SimpleFontData identity when FontCache answers
-    /// change. A source that updates contextual ranks in place must expose the
-    /// equivalent generation so a provisional .notdef result cannot survive
-    /// in NGShapeCache after the host answer arrives.
-    fn ShapeCacheRevision(&self) -> u64 {
-        0
-    }
-    /// Query-specific ranks without platform I/O. None uses the caller's
-    /// static catalog; a missing rank excludes a host face from this query.
-    /// usize::MAX keeps caller-owned fallback eligible under metadata ranking.
-    fn SystemFallbackRanks(
-        &self,
-        _text: &[u16],
-        _priority: FontFallbackPriority,
-    ) -> Option<Vec<Option<usize>>> {
-        None
-    }
-}
 
 // cpp: font_engine/fonts/font.h:67-229
 #[derive(Clone)]
@@ -55,7 +30,7 @@ pub struct Font {
     fallback_metadata_: Vec<FontFallbackMetadata>,
     font_group_length_: usize,
     can_shape_word_by_word_: std::cell::Cell<Option<bool>>,
-    fallback_source_: Option<Rc<dyn FontFallbackSource>>,
+    fallback_source_: Option<Rc<ResolvedFontSource>>,
 }
 
 // cpp: font_engine/fonts/font_data.cc:31
@@ -171,9 +146,9 @@ impl Font {
     /// Retain the catalog source without resolving its fallback faces. The
     /// primary is already resolved for metrics; shaping resolves other faces
     /// only as the iterator reaches their stage.
-    pub fn new_with_lazy_fallbacks(
+    pub(crate) fn new_with_lazy_fallbacks(
         description: FontDescription,
-        source: Rc<dyn FontFallbackSource>,
+        source: Rc<ResolvedFontSource>,
         primary_font: *const SimpleFontData,
         fallback_metadata: &[FontFallbackMetadata],
         font_group_length: usize,
@@ -252,18 +227,22 @@ impl Font {
     }
 
     // cpp: font_engine/fonts/font.h:70-71
-    // No definition is supplied for Font(const FontDescription&, FontSelector*).
-    pub fn new_with_selector(description: FontDescription, selector: *mut FontSelector) -> Self {
-        unsafe { FontNewWithSelector(description, selector) }
+    // cpp: third_party/blink/renderer/platform/fonts/font.cc:62-66
+    // Constructed inside platform/fonts with the selector passed in, as
+    // Blink's Font(const FontDescription&, FontSelector*); the selector comes
+    // from GetFontSelector (the current layout pass's font resolver).
+    pub fn new_with_selector(
+        description: FontDescription,
+        selector: Option<std::ptr::NonNull<dyn FontSelector>>,
+    ) -> Self {
+        super::font_selector::FontFromSelector(&description, selector)
     }
 
     // cpp: font_engine/fonts/font.h:83-88
     pub fn Trace(&self, visitor: &mut Visitor<'_>) {
         visitor.Trace(&self.font_fallback_list_);
         visitor.Trace(&self.primary_font_);
-        if let Some(source) = &self.fallback_source_ {
-            source.Trace(visitor);
-        }
+        // The fallback source roots its resolved faces with Persistents.
         for font in &self.fallback_fonts_ {
             visitor.Trace(font);
         }
@@ -338,8 +317,11 @@ impl Font {
     }
 
     // cpp: font_engine/fonts/font_services.cc:47
-    pub fn GetFontSelector(&self) -> *mut FontSelector {
-        std::ptr::null_mut()
+    // Blink reads the selector from the Font's FontFallbackList. Fonts here
+    // outlive the per-pass resolver, so they do not retain it; the selector
+    // is the one installed for the current layout pass (FontSelectorScope).
+    pub fn GetFontSelector(&self) -> Option<std::ptr::NonNull<dyn FontSelector>> {
+        super::font_selector::CurrentFontSelector()
     }
 
     // cpp: font_engine/fonts/font_services.cc:49-53
@@ -492,27 +474,4 @@ impl Traceable for Font {
     fn Trace(&self, visitor: &mut Visitor<'_>) {
         Font::Trace(self, visitor);
     }
-}
-
-// cpp: font_engine/fonts/font_data.cc:46-59
-// The layoutng selector boundary calls this source-owned constructor.
-#[unsafe(no_mangle)]
-pub extern "Rust" fn FontNewFromResolvedData(
-    description: &FontDescription,
-    ordered_fonts: &[*const SimpleFontData],
-    primary_font: *const SimpleFontData,
-    fallback_metadata: &[FontFallbackMetadata],
-    font_group_length: usize,
-) -> Font {
-    Font::new_with_fallback_metadata(
-        description.clone(),
-        ordered_fonts,
-        primary_font,
-        fallback_metadata,
-        font_group_length,
-    )
-}
-
-unsafe extern "Rust" {
-    fn FontNewWithSelector(description: FontDescription, selector: *mut FontSelector) -> Font;
 }

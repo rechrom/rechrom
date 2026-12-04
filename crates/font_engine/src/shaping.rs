@@ -35,7 +35,7 @@ pub use crate::fonts::shaping::shape_result_spacing::{ExpansionSetup, ShapeResul
 pub use crate::fonts::shaping::harfbuzz_shaper::HarfBuzzShaper;
 /// ShapingLineBreaker. Layout's LineBreaker calls it.
 pub use crate::fonts::shaping::shaping_line_breaker::{
-    Result as ShapingLineBreakerResult, ShapeLineBackend, ShapingLineBreaker,
+    Result as ShapingLineBreakerResult, ShapingLineBreaker,
 };
 /// RunSegmenter. Layout's inline segments and `FontShapeRequest::segments` use it.
 pub use crate::fonts::shaping::run_segmenter_types::{RunSegmenter, RunSegmenterRange};

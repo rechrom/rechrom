@@ -8,7 +8,6 @@ use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::fonts::font::FontFallbackSource;
 use crate::system_fonts::{FontPresentation, FontQueryCollector, SystemFontQuery};
 use crate::{
     Font, FontBackend, FontBackendFactory, FontDescription, FontFallbackMetadata, FontFallbackRole,
@@ -308,7 +307,10 @@ struct ResolvedFontData {
 
 // The catalog and initialized data remain owned by the resolved Font even
 // when the caller replaces its resolver/catalog. No callback borrows Layout.
-struct ResolvedFontSource {
+// This is the Font's FontFallbackList (platform/fonts/font_fallback_list.h):
+// FontEngine-owned, request-specific lazy resolution of catalog faces. It
+// retains every returned face for at least its own lifetime.
+pub(crate) struct ResolvedFontSource {
     catalog: Rc<FontCatalog>,
     description: FontDescription,
     specified_size: f64,
@@ -319,15 +321,53 @@ struct ResolvedFontSource {
     selections: Vec<FontFaceSelection>,
     fonts: Vec<OnceCell<ResolvedFontData>>,
     queries: Rc<RefCell<Option<FontQueryCollector>>>,
+    #[cfg(test)]
+    reported_missing: RefCell<Vec<Vec<u16>>>,
 }
 
-impl FontFallbackSource for ResolvedFontSource {
-    fn WillUseFontData(&self, text: &[u16], fallback: bool) {
+impl ResolvedFontSource {
+    /// A source whose only face is the already resolved `primary`, with no
+    /// query outbox. Shaper tests read the texts `ReportMissing` received.
+    #[cfg(test)]
+    pub(crate) fn ForTesting(primary: *const SimpleFontData, face_count: usize) -> Rc<Self> {
+        let fonts = (0..face_count)
+            .map(|_| {
+                let cell = OnceCell::new();
+                let _ = cell.set(ResolvedFontData {
+                    font: Persistent::from_ptr(primary.cast_mut()),
+                });
+                cell
+            })
+            .collect();
+        Rc::new(Self {
+            catalog: Rc::new(FontCatalog {
+                faces: Vec::new(),
+                backend_factory: None,
+            }),
+            description: FontDescription::default(),
+            specified_size: 16.0,
+            weight: 400.0,
+            italic: false,
+            orientation: FontOrientation::kHorizontal,
+            device_scale_factor: 1.0,
+            selections: Vec::new(),
+            fonts,
+            queries: Rc::new(RefCell::new(None)),
+            reported_missing: RefCell::new(Vec::new()),
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ReportedMissingForTesting(&self) -> Vec<Vec<u16>> {
+        self.reported_missing.borrow().clone()
+    }
+
+    pub(crate) fn WillUseFontData(&self, text: &[u16], fallback: bool) {
         if let Some(queries) = self.queries.borrow().as_ref() {
             queries.RequestWebFonts(&self.description, text, fallback);
         }
     }
-    fn FontDataAt(&self, position: usize) -> *const SimpleFontData {
+    pub(crate) fn FontDataAt(&self, position: usize) -> *const SimpleFontData {
         self.fonts[position]
             .get_or_init(|| {
                 let selection = &self.selections[position];
@@ -393,7 +433,9 @@ impl FontFallbackSource for ResolvedFontSource {
             .Get()
     }
 
-    fn ReportMissing(&self, text: &[u16], priority: crate::FontFallbackPriority) {
+    pub(crate) fn ReportMissing(&self, text: &[u16], priority: crate::FontFallbackPriority) {
+        #[cfg(test)]
+        self.reported_missing.borrow_mut().push(text.to_vec());
         if let Some(queries) = self.queries.borrow().as_ref() {
             if let Some(query) = self.FallbackQuery(text, priority, queries) {
                 queries.FallbackReadyLimit(&query, true);
@@ -401,14 +443,22 @@ impl FontFallbackSource for ResolvedFontSource {
         }
     }
 
-    fn ShapeCacheRevision(&self) -> u64 {
+    /// Generation of the live fallback answer set used by shaping. Chromium
+    /// normally changes Font/SimpleFontData identity when FontCache answers
+    /// change. This source updates contextual ranks in place, so it exposes
+    /// the equivalent generation and a provisional .notdef result cannot
+    /// survive in NGShapeCache after the host answer arrives.
+    pub(crate) fn ShapeCacheRevision(&self) -> u64 {
         self.queries
             .borrow()
             .as_ref()
             .map_or(0, FontQueryCollector::Revision)
     }
 
-    fn SystemFallbackRanks(
+    /// Query-specific ranks without platform I/O. None uses the caller's
+    /// static catalog; a missing rank excludes a host face from this query.
+    /// usize::MAX keeps caller-owned fallback eligible under metadata ranking.
+    pub(crate) fn SystemFallbackRanks(
         &self,
         text: &[u16],
         priority: crate::FontFallbackPriority,
@@ -627,6 +677,8 @@ impl FontResolver {
             selections: order.to_vec(),
             fonts: order.iter().map(|_| OnceCell::new()).collect(),
             queries: self.queries.clone(),
+            #[cfg(test)]
+            reported_missing: RefCell::new(Vec::new()),
         });
         self.sources.push(source.clone());
         source

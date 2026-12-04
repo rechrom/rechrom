@@ -30,6 +30,9 @@ pub struct FontBackendGlyphMetrics {
 }
 
 // cpp: font_engine/fonts/font_backend.h:34-45
+// Kept: embedder service. The glyph metrics and advances Chromium reads from
+// the platform SkTypeface/SkFont (skia_text_metrics.cc); Raster implements it
+// over Skia so font_engine names no Skia.
 pub trait FontBackend: Send + Sync {
     fn Metrics(
         &self,
@@ -96,6 +99,8 @@ pub trait FontBackend: Send + Sync {
 }
 
 // cpp: font_engine/fonts/font_backend.h:47-56
+// Kept: embedder service. Creates the FontBackend for an admitted face;
+// the embedding passes it to FontEngine::new (Raster implements it).
 pub trait FontBackendFactory: Send + Sync {
     fn Create(
         &self,
