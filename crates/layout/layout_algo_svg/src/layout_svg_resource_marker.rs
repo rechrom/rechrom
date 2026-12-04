@@ -1,36 +1,40 @@
-//! The native Filter/Marker resource identities needed by SVGResource cycle
-//! traversal. Source: layout_svg_resource_filter.cc:30-43,68-82;
-//! layout_svg_resource_marker.cc:46-191. Marker geometry borrows its native
-//! descendants; this resource identity never consumes flattened paint data.
-use crate::layout_svg_resource_clipper::LayoutSVGResourceContainer;
-use foundation::{Traceable, Visitor};
-use layout_base::internal::{
-    layout_object::{LayoutObject, LayoutObjectClass},
+//! LayoutSVGResourceMarker. Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
+//! core/layout/svg/layout_svg_resource_marker.{h,cc}:46-191. Marker geometry
+//! borrows its native descendants; this resource never consumes flattened
+//! paint data.
+#![allow(non_snake_case)]
+use crate::layout_svg_resource_container::{
+    kBoundariesInvalidation, kLayoutInvalidation, LayoutSVGResourceContainer,
 };
+use foundation::{Traceable, Visitor};
+use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use layout_style::style::computed_style::ComputedStyle;
 use std::ops::{Deref, DerefMut};
 #[repr(C)]
-pub struct LayoutSVGResourceAuxiliary {
+pub struct LayoutSVGResourceMarker {
     resource: LayoutSVGResourceContainer,
-    filter: bool,
     viewport: foundation::gfx::SizeF,
     local_transform: foundation::blink_geometry::transforms::affine_transform::AffineTransform,
     is_in_layout: std::cell::Cell<bool>,
 }
-impl LayoutSVGResourceAuxiliary {
-    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>, filter: bool) -> Self {
+impl LayoutSVGResourceMarker {
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
         let resource = LayoutSVGResourceContainer::new(element);
-        resource.SetRuntimeClass(LayoutObjectClass::SvgResourceAuxiliary);
+        resource.SetRuntimeClass(LayoutObjectClass::SvgResourceMarker);
         Self {
             resource,
-            filter,
             viewport: Default::default(),
             local_transform: Default::default(),
             is_in_layout: Default::default(),
         }
     }
-    pub fn IsFilter(&self) -> bool {
-        self.filter
+    pub fn GetName(&self) -> &'static str {
+        "LayoutSVGResourceMarker"
+    }
+
+    /// layout_svg_resource_marker.cc:63-66.
+    pub fn RemoveAllClientsFromCache(&self) {
+        self.MarkAllClientsForInvalidation(kLayoutInvalidation | kBoundariesInvalidation);
     }
 
     fn MarkerData(&self) -> layout_base::internal::layout_input::SvgMarkerData {
@@ -124,9 +128,6 @@ impl LayoutSVGResourceAuxiliary {
         &mut self,
         info: &layout_base::internal::svg_layout_info::SVGLayoutInfo,
     ) -> layout_base::internal::svg_layout_info::SVGLayoutResult {
-        if self.filter {
-            return self.resource.UpdateSVGLayout(info);
-        }
         if self.is_in_layout.replace(true) {
             return layout_base::internal::svg_layout_info::SVGLayoutResult::new(
                 false, false,
@@ -167,29 +168,30 @@ impl LayoutSVGResourceAuxiliary {
         result
     }
     pub fn IsChildAllowed(&self, child: *mut LayoutObject, _style: &ComputedStyle) -> bool {
-        // Filter primitives use the retained typed Filter graph; there is no
-        // represented SVGFilterPrimitive LayoutObject class to attach here.
-        if self.filter {
-            return false;
-        }
         unsafe { child.as_ref() }.is_some_and(|child| {
             child.IsSVG() && !child.IsSVGInline() && !child.IsSVGInlineText() && !child.IsSVGRoot()
         })
     }
 }
-impl Deref for LayoutSVGResourceAuxiliary {
+impl Deref for LayoutSVGResourceMarker {
     type Target = LayoutSVGResourceContainer;
     fn deref(&self) -> &Self::Target {
         &self.resource
     }
 }
-impl DerefMut for LayoutSVGResourceAuxiliary {
+impl DerefMut for LayoutSVGResourceMarker {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.resource
     }
 }
-impl Traceable for LayoutSVGResourceAuxiliary {
+impl Traceable for LayoutSVGResourceMarker {
     fn Trace(&self, visitor: &mut Visitor<'_>) {
         self.resource.Trace(visitor)
     }
 }
+impl foundation::DowncastFrom<LayoutObject> for LayoutSVGResourceMarker {
+    fn AllowFrom(object: &LayoutObject) -> bool {
+        object.RuntimeClass() == LayoutObjectClass::SvgResourceMarker
+    }
+}
+const _: () = assert!(std::mem::offset_of!(LayoutSVGResourceMarker, resource) == 0);

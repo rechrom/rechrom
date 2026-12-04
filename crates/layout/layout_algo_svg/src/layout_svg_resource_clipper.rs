@@ -1,65 +1,36 @@
-// Chromium resource identity follows LayoutSVGResourceClipper ->
-// LayoutSVGResourceContainer -> LayoutSVGHiddenContainer. Immutable clip data
-// and consumer invalidation cross the existing document/Layout boundary;
-// this owner does not create a second mutable copy of that resource graph.
+// LayoutSVGResourceClipper -> LayoutSVGResourceContainer ->
+// LayoutSVGHiddenContainer. Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
+// core/layout/svg/layout_svg_resource_clipper.{h,cc}.
 #![allow(non_snake_case)]
 
+use std::cell::RefCell;
 use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
 
 use foundation::{Traceable, Visitor};
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
+use layout_base::internal::paint_input::SvgClipPathGraph;
 
-use crate::layout_svg_hidden_container::LayoutSVGHiddenContainer;
-
-#[repr(C)]
-pub struct LayoutSVGResourceContainer {
-    hidden: LayoutSVGHiddenContainer,
-    // SVGResource::ClientEntry's cycle state remains with the native resource
-    // identity. Document resource revision invalidates these cached results.
-    pub(crate) client_cycle_cache: std::cell::RefCell<crate::svg_resources::ResourceCycleCache>,
-}
-impl LayoutSVGResourceContainer {
-    pub(crate) fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
-        Self {
-            hidden: LayoutSVGHiddenContainer::new(element),
-            client_cycle_cache: Default::default(),
-        }
-    }
-    pub fn IsSVGResourceContainer(&self) -> bool {
-        true
-    }
-}
-impl Deref for LayoutSVGResourceContainer {
-    type Target = LayoutSVGHiddenContainer;
-    fn deref(&self) -> &Self::Target {
-        &self.hidden
-    }
-}
-impl DerefMut for LayoutSVGResourceContainer {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.hidden
-    }
-}
-impl Traceable for LayoutSVGResourceContainer {
-    fn Trace(&self, visitor: &mut Visitor<'_>) {
-        self.hidden.Trace(visitor);
-    }
-}
-impl foundation::DowncastFrom<LayoutObject> for LayoutSVGResourceContainer {
-    fn AllowFrom(object: &LayoutObject) -> bool {
-        object.IsSVGResourceContainer()
-    }
-}
+use crate::layout_svg_resource_container::{
+    kClipCacheInvalidation, kPaintInvalidation, LayoutSVGResourceContainer,
+};
 
 #[repr(C)]
 pub struct LayoutSVGResourceClipper {
     resource: LayoutSVGResourceContainer,
+    // cached_paint_record_ / clip_content_path_ (clipper.h:74-83): the clip
+    // content built for this resource, shared with every client by `Arc`.
+    // Filled by ClipContent after SVGResources::GetClipper ran FindCycle.
+    cached_content: RefCell<Option<Arc<SvgClipPathGraph>>>,
 }
 impl LayoutSVGResourceClipper {
     pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
         let resource = LayoutSVGResourceContainer::new(element);
         resource.SetRuntimeClass(LayoutObjectClass::SvgResourceClipper);
-        Self { resource }
+        Self {
+            resource,
+            cached_content: RefCell::new(None),
+        }
     }
     /// core/layout/svg/layout_svg_resource_clipper.cc:230-235. Read the
     /// live element metadata, never a synthesized clip graph.
@@ -92,6 +63,38 @@ impl LayoutSVGResourceClipper {
     pub fn GetName(&self) -> &'static str {
         "LayoutSVGResourceClipper"
     }
+
+    /// layout_svg_resource_clipper.cc:122-129.
+    pub fn RemoveAllClientsFromCache(&self) {
+        self.cached_content.borrow_mut().take();
+        self.MarkAllClientsForInvalidation(kClipCacheInvalidation | kPaintInvalidation);
+    }
+
+    /// The clip content (AsPath / CreatePaintRecord,
+    /// layout_svg_resource_clipper.cc:131-228) for a client whose clip
+    /// reference box is `reference_box`, shared by `Arc` from this resource.
+    /// The caller resolved this clipper through `SVGResources::GetClipper`,
+    /// which ran FindCycle; only then may the cache be borrowed mutably.
+    ///
+    /// Phase LD R0: returns the document clip graph the DOM built for this
+    /// element (the copy path R2 deletes); R1 builds it here.
+    pub fn ClipContent(
+        &self,
+        _reference_box: foundation::gfx::RectF,
+    ) -> Option<Arc<SvgClipPathGraph>> {
+        if let Some(content) = self.cached_content.borrow().as_ref() {
+            return Some(content.clone());
+        }
+        let node_id = self.GetNode()?.Id();
+        self.AttachedStyleResources()?
+            .svg_clip_resources
+            .snapshot
+            .entries
+            .iter()
+            .find(|entry| entry.target_node_id == node_id)?
+            .graph
+            .clone()
+    }
 }
 impl Deref for LayoutSVGResourceClipper {
     type Target = LayoutSVGResourceContainer;
@@ -114,5 +117,4 @@ impl foundation::DowncastFrom<LayoutObject> for LayoutSVGResourceClipper {
         object.RuntimeClass() == LayoutObjectClass::SvgResourceClipper
     }
 }
-const _: () = assert!(std::mem::offset_of!(LayoutSVGResourceContainer, hidden) == 0);
 const _: () = assert!(std::mem::offset_of!(LayoutSVGResourceClipper, resource) == 0);

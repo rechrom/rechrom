@@ -11,6 +11,7 @@ use layout_base::internal::svg_layout_info::{SVGLayoutInfo, SVGLayoutResult};
 use layout_base::internal::svg_text_attributes_request::{
     SvgTextAttributesBuildRequest, SvgTextAttributesBuildResult,
 };
+use layout_base::internal::svg_resource_hooks::SvgResourceHooks;
 use layout_base::layout_registry::LayoutRegistry;
 use layout_style::style::computed_style::ComputedStyle;
 
@@ -24,7 +25,13 @@ use crate::layout_svg_inline_text::{
     SvgInlineTextUpdateScaledFont,
 };
 use crate::layout_svg_resource_clipper::LayoutSVGResourceClipper;
+use crate::layout_svg_resource_filter::LayoutSVGResourceFilter;
+use crate::layout_svg_resource_linear_gradient::LayoutSVGResourceLinearGradient;
+use crate::layout_svg_resource_marker::LayoutSVGResourceMarker;
 use crate::layout_svg_resource_masker::LayoutSVGResourceMasker;
+use crate::layout_svg_resource_paint_server::LayoutSVGResourcePaintServer;
+use crate::layout_svg_resource_pattern::LayoutSVGResourcePattern;
+use crate::layout_svg_resource_radial_gradient::LayoutSVGResourceRadialGradient;
 use crate::layout_svg_root::LayoutSVGRoot;
 use crate::layout_svg_root::{
     QuerySvgRootSizing, SvgRootAddChild, SvgRootChildren, SvgRootLayout, SvgRootNaturalDimensions,
@@ -64,20 +71,27 @@ fn CreateSvgObject(creation: &LayoutObjectCreation<'_>, _style: &ComputedStyle) 
         NodeKind::kSvgHiddenContainer => {
             MakeGarbageCollected(LayoutSVGHiddenContainer::new(element)).cast()
         }
-        NodeKind::kSvgResourceGradient | NodeKind::kSvgResourcePattern => MakeGarbageCollected(
-            crate::layout_svg_resource_paint_server::LayoutSVGResourcePaintServer::new(
-                element,
-                creation.kind == NodeKind::kSvgResourcePattern,
-            ),
-        )
-        .cast(),
-        NodeKind::kSvgResourceFilter | NodeKind::kSvgResourceMarker => MakeGarbageCollected(
-            crate::layout_svg_resource_auxiliary::LayoutSVGResourceAuxiliary::new(
-                element,
-                creation.kind == NodeKind::kSvgResourceFilter,
-            ),
-        )
-        .cast(),
+        // SVGLinearGradientElement / SVGRadialGradientElement::
+        // CreateLayoutObject; the DOM classifies both as kSvgResourceGradient.
+        NodeKind::kSvgResourceGradient
+            if creation
+                .LiveNode()
+                .is_some_and(|node| node.LocalName() == "radialGradient") =>
+        {
+            MakeGarbageCollected(LayoutSVGResourceRadialGradient::new(element)).cast()
+        }
+        NodeKind::kSvgResourceGradient => {
+            MakeGarbageCollected(LayoutSVGResourceLinearGradient::new(element)).cast()
+        }
+        NodeKind::kSvgResourcePattern => {
+            MakeGarbageCollected(LayoutSVGResourcePattern::new(element)).cast()
+        }
+        NodeKind::kSvgResourceFilter => {
+            MakeGarbageCollected(LayoutSVGResourceFilter::new(element)).cast()
+        }
+        NodeKind::kSvgResourceMarker => {
+            MakeGarbageCollected(LayoutSVGResourceMarker::new(element)).cast()
+        }
         NodeKind::kSvgResourceMasker => {
             MakeGarbageCollected(LayoutSVGResourceMasker::new(element)).cast()
         }
@@ -150,16 +164,24 @@ fn LayoutSvgText(
 fn UpdateSvgObjectLayout(object: &mut LayoutObject, info: &SVGLayoutInfo) -> SVGLayoutResult {
     let _trace = browser_tracing::span("layout", "layout_algo_svg.ObjectLayout");
     match object.RuntimeClass() {
-        LayoutObjectClass::SvgResourceAuxiliary => unsafe {
-            &mut *(object as *mut LayoutObject)
-                .cast::<crate::layout_svg_resource_auxiliary::LayoutSVGResourceAuxiliary>()
+        LayoutObjectClass::SvgResourceMarker => {
+            unsafe { &mut *(object as *mut LayoutObject).cast::<LayoutSVGResourceMarker>() }
+                .UpdateSVGLayout(info)
         }
-        .UpdateSVGLayout(info),
+        LayoutObjectClass::SvgResourceFilter => {
+            unsafe { &mut *(object as *mut LayoutObject).cast::<LayoutSVGResourceFilter>() }
+                .UpdateSVGLayout(info)
+        }
 
+        // Phase LD R0 keeps these on the hidden-container layout; the
+        // resource classes move to LayoutSVGResourceContainer::
+        // UpdateSVGLayout with their caches.
         LayoutObjectClass::SvgHiddenContainer
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgResourceMasker
-        | LayoutObjectClass::SvgResourcePaintServer => {
+        | LayoutObjectClass::SvgResourceLinearGradient
+        | LayoutObjectClass::SvgResourceRadialGradient
+        | LayoutObjectClass::SvgResourcePattern => {
             unsafe { &mut *(object as *mut LayoutObject).cast::<LayoutSVGHiddenContainer>() }
                 .UpdateSVGLayout(info)
         }
@@ -193,17 +215,20 @@ fn SvgIsChildAllowed(
     style: &ComputedStyle,
 ) -> bool {
     match object.RuntimeClass() {
-        LayoutObjectClass::SvgResourceAuxiliary => unsafe {
-            &*(object as *const LayoutObject)
-                .cast::<crate::layout_svg_resource_auxiliary::LayoutSVGResourceAuxiliary>()
+        LayoutObjectClass::SvgResourceMarker => {
+            unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGResourceMarker>() }
+                .IsChildAllowed(child, style)
         }
-        .IsChildAllowed(child, style),
-
-        LayoutObjectClass::SvgResourcePaintServer => unsafe {
-            &*(object as *const LayoutObject)
-                .cast::<crate::layout_svg_resource_paint_server::LayoutSVGResourcePaintServer>()
+        LayoutObjectClass::SvgResourceFilter => {
+            unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGResourceFilter>() }
+                .IsChildAllowed(child, style)
         }
-        .IsChildAllowed(child, style),
+        LayoutObjectClass::SvgResourceLinearGradient
+        | LayoutObjectClass::SvgResourceRadialGradient
+        | LayoutObjectClass::SvgResourcePattern => {
+            unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGResourcePaintServer>() }
+                .IsChildAllowed(child, style)
+        }
 
         LayoutObjectClass::SvgGroup
         | LayoutObjectClass::SvgViewportContainer
@@ -250,6 +275,31 @@ pub fn Register(registry: &mut LayoutRegistry) {
             return Vec::new();
         }
         unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGShape>() }.MarkerPaints()
+    });
+    // SVGResources and the LayoutSVGResource* classes for base readers
+    // (layout_base::internal::svg_resource_hooks).
+    registry.objects.svg_resources = Some(SvgResourceHooks {
+        client_style_did_change: crate::svg_resources::ClientStyleDidChange,
+        client_will_be_destroyed: crate::svg_resources::ClientWillBeDestroyed,
+        clip_path_content: |client, reference, reference_box| {
+            crate::svg_resources::GetClipper(client, reference)?.ClipContent(reference_box)
+        },
+        mask_content: |client, mask, reference_box| {
+            crate::svg_resources::GetMasker(client, mask)?.CreatePaintRecord(client, reference_box)
+        },
+        filter_data: |client, reference, reference_box| {
+            crate::svg_resources::GetFilter(client, reference)?.FilterData(client, reference_box)
+        },
+        paint_server_shader: |client, slot, reference_box, opacity| {
+            crate::svg_resources::GetPaintServer(client, slot)?
+                .ShaderFor(client, reference_box, opacity)
+        },
+        marker: |client, slot| {
+            crate::svg_resources::GetMarker(client, slot).map_or(std::ptr::null(), |marker| {
+                let object: &LayoutObject = marker;
+                object as *const LayoutObject
+            })
+        },
     });
     registry.algorithms.svg_support.performance_owner = Some("layout_algo_svg");
     let svg = &mut registry.algorithms.svg_support;
@@ -395,11 +445,14 @@ fn SvgLocalToParentTransform(
     object: &LayoutObject,
 ) -> foundation::blink_geometry::transforms::affine_transform::AffineTransform {
     match object.RuntimeClass() {
-        LayoutObjectClass::SvgResourceAuxiliary => unsafe {
-            &*(object as *const LayoutObject)
-                .cast::<crate::layout_svg_resource_auxiliary::LayoutSVGResourceAuxiliary>()
+        LayoutObjectClass::SvgResourceMarker => {
+            unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGResourceMarker>() }
+                .LocalToSVGParentTransform()
         }
-        .LocalToSVGParentTransform(),
+        LayoutObjectClass::SvgResourceFilter => {
+            unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGResourceFilter>() }
+                .LocalToSVGParentTransform()
+        }
 
         LayoutObjectClass::SvgViewportContainer => {
             unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGViewportContainer>() }
@@ -421,7 +474,9 @@ fn SvgLocalToParentTransform(
         | LayoutObjectClass::SvgHiddenContainer
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgResourceMasker
-        | LayoutObjectClass::SvgResourcePaintServer => crate::svg_viewport::LocalTransform(object),
+        | LayoutObjectClass::SvgResourceLinearGradient
+        | LayoutObjectClass::SvgResourceRadialGradient
+        | LayoutObjectClass::SvgResourcePattern => crate::svg_viewport::LocalTransform(object),
         _ => foundation::blink_geometry::transforms::affine_transform::AffineTransform::default(),
     }
 }
@@ -438,7 +493,7 @@ fn SvgPaintGeometry(
             None,
             Some(crate::svg_resources::DecoratedBoundingBox(object)),
         ),
-        LayoutObjectClass::SvgResourceAuxiliary => (
+        LayoutObjectClass::SvgResourceMarker | LayoutObjectClass::SvgResourceFilter => (
             Some(crate::svg_viewport::Matrix(SvgLocalToParentTransform(
                 object,
             ))),

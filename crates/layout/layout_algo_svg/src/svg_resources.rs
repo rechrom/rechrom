@@ -188,20 +188,27 @@ pub(crate) enum CycleCheck {
     HasCycle,
     NoCycle,
 }
-// SVGResource's normal element client and ImageResourceObserver client have
-// distinct identities. Multiple mask layers targeting the same resource share
-// its observer client (svg_resource.cc:87-109, style_mask_source_image.cc:90-94).
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum ResourceClientKind {
-    Element,
-    ImageObserver,
-}
+use crate::layout_svg_resource_container::{ResourceClientKind, SVGResourceClientKey};
 #[derive(Default)]
 pub(crate) struct ResourceCycleCache {
     version: Option<layout_base::internal::paint_input::SvgClipResourceVersion>,
-    clients: std::collections::HashMap<(u64, ResourceClientKind), CycleCheck>,
+    clients: std::collections::HashMap<SVGResourceClientKey, CycleCheck>,
 }
 impl ResourceCycleCache {
+    /// SVGResource::AddClient: `entry.cached_cycle_check = kNeedCheck`.
+    pub(crate) fn ResetClient(&mut self, client: SVGResourceClientKey) {
+        self.clients.insert(client, CycleCheck::NeedCheck);
+    }
+    /// SVGResource::RemoveClient erased the client's entry.
+    pub(crate) fn ForgetClient(&mut self, client: SVGResourceClientKey) {
+        self.clients.remove(&client);
+    }
+    /// SVGResource::InvalidateCycleCache (svg_resource.cc:112-115).
+    pub(crate) fn ResetAll(&mut self) {
+        for state in self.clients.values_mut() {
+            *state = CycleCheck::NeedCheck;
+        }
+    }
     fn InvalidateFor(
         &mut self,
         version: layout_base::internal::paint_input::SvgClipResourceVersion,
@@ -219,7 +226,7 @@ fn LookupResource<'a>(
     client: &LayoutObject,
     url: &str,
     scope: Option<layout_style::style::reference_clip_path_operation::SvgClipResourceScope>,
-) -> Option<&'a crate::layout_svg_resource_clipper::LayoutSVGResourceContainer> {
+) -> Option<&'a crate::layout_svg_resource_container::LayoutSVGResourceContainer> {
     let binding = &client.AttachedStyleResources()?.svg_clip_resources;
     let scope = scope.unwrap_or(binding.scope);
     if scope.document_id != binding.snapshot.version.document_id {
@@ -259,25 +266,12 @@ fn LookupClipper<'a>(
         .then(|| unsafe { &*(resource as *const _ as *const LayoutObject).cast() })
 }
 
-fn ClientCycleState(
-    resource: &crate::layout_svg_resource_clipper::LayoutSVGResourceContainer,
-    client: &LayoutObject,
-) -> CycleCheck {
-    ClientCycleStateWithIdentity(resource, client, ResourceClientKind::Element)
-}
-fn SetClientCycleState(
-    resource: &crate::layout_svg_resource_clipper::LayoutSVGResourceContainer,
-    client: &LayoutObject,
-    state: CycleCheck,
-) {
-    SetClientCycleStateWithIdentity(resource, client, state, ResourceClientKind::Element)
-}
 fn ClientCycleStateWithIdentity(
-    resource: &crate::layout_svg_resource_clipper::LayoutSVGResourceContainer,
+    resource: &crate::layout_svg_resource_container::LayoutSVGResourceContainer,
     client: &LayoutObject,
     identity: ResourceClientKind,
 ) -> CycleCheck {
-    let client_id = ClientNodeId(client);
+    let key = ClientKey(client, identity);
     // All clients observe the target's resource generation. Borrowing a
     // client's older style binding here could reset a live DFS mid-check.
     let version = resource
@@ -290,24 +284,25 @@ fn ClientCycleStateWithIdentity(
     cache.InvalidateFor(version);
     *cache
         .clients
-        .entry((client_id, identity))
+        .entry(key)
         .or_insert(CycleCheck::NeedCheck)
 }
-// The client element's DOM node id (SVGResourceClient identity is the
-// client's GetNode()).
-fn ClientNodeId(client: &LayoutObject) -> u64 {
-    client
-        .GetNode()
-        .expect("SVG resource clients are element layout objects")
-        .Id()
+// SVGResourceClient identity: the client element's node (its GetNode()).
+fn ClientKey(client: &LayoutObject, kind: ResourceClientKind) -> SVGResourceClientKey {
+    SVGResourceClientKey {
+        node: client
+            .DOMNodeHandle()
+            .expect("SVG resource clients are element layout objects"),
+        kind,
+    }
 }
 fn SetClientCycleStateWithIdentity(
-    resource: &crate::layout_svg_resource_clipper::LayoutSVGResourceContainer,
+    resource: &crate::layout_svg_resource_container::LayoutSVGResourceContainer,
     client: &LayoutObject,
     state: CycleCheck,
     identity: ResourceClientKind,
 ) {
-    let client_id = ClientNodeId(client);
+    let key = ClientKey(client, identity);
     // All clients observe the target's resource generation. Borrowing a
     // client's older style binding here could reset a live DFS mid-check.
     let version = resource
@@ -318,7 +313,7 @@ fn SetClientCycleStateWithIdentity(
         .version;
     let mut cache = resource.client_cycle_cache.borrow_mut();
     cache.InvalidateFor(version);
-    cache.clients.insert((client_id, identity), state);
+    cache.clients.insert(key, state);
 }
 fn ReferenceOperation(
     object: &LayoutObject,
@@ -334,26 +329,25 @@ fn ReferenceOperation(
 }
 fn AsResource(
     object: &LayoutObject,
-) -> Option<&crate::layout_svg_resource_clipper::LayoutSVGResourceContainer> {
+) -> Option<&crate::layout_svg_resource_container::LayoutSVGResourceContainer> {
     object
         .IsSVGResourceContainer()
         .then(|| unsafe { &*(object as *const LayoutObject).cast() })
 }
 fn FindCycleInResources(
-    tree: &layout_base::internal::layout_object_builder::LayoutObjectTree,
+    lookup: Lookup<'_>,
     object: &LayoutObject,
 ) -> bool {
     if !object.IsSVG() || object.IsText() {
         return false;
     }
     if let Some(reference) = ReferenceOperation(object) {
-        if let Some(resource) = LookupResource(
-            tree,
+        if let Some(resource) = lookup.Resource(
             object,
             &reference.Url().Utf8(),
             reference.ResourceScope(),
         ) {
-            if FindCycleForClient(tree, resource, object) {
+            if FindCycleForClient(lookup, resource, object) {
                 return true;
             }
         }
@@ -369,8 +363,8 @@ fn FindCycleInResources(
             &*(operation as *const _
                 as *const layout_style::style::filter_operation::ReferenceFilterOperation)
         };
-        if let Some(resource) = LookupResource(tree, object, &reference.Url().Utf8(), None) {
-            if FindCycleForClient(tree, resource, object) {
+        if let Some(resource) = lookup.Resource(object, &reference.Url().Utf8(), None) {
+            if FindCycleForClient(lookup, resource, object) {
                 return true;
             }
         }
@@ -387,8 +381,8 @@ fn FindCycleInResources(
         let Some(marker) = (unsafe { marker.as_ref() }) else {
             continue;
         };
-        if let Some(resource) = LookupResource(tree, object, &marker.Url().Utf8(), None) {
-            if FindCycleForClient(tree, resource, object) {
+        if let Some(resource) = lookup.Resource(object, &marker.Url().Utf8(), None) {
+            if FindCycleForClient(lookup, resource, object) {
                 return true;
             }
         }
@@ -401,8 +395,8 @@ fn FindCycleInResources(
             if !paint.HasUrl() {
                 continue;
             }
-            if let Some(resource) = LookupResource(tree, object, &paint.GetUrl().Utf8(), None) {
-                if FindCycleForClient(tree, resource, object) {
+            if let Some(resource) = lookup.Resource(object, &paint.GetUrl().Utf8(), None) {
+                if FindCycleForClient(lookup, resource, object) {
                     return true;
                 }
             }
@@ -430,9 +424,9 @@ fn FindCycleInResources(
             ));
         }
         let url = format!("#{}", mask.NormalizedFragment());
-        if let Some(resource) = LookupResource(tree, object, &url, mask.ResourceScope()) {
+        if let Some(resource) = lookup.Resource(object, &url, mask.ResourceScope()) {
             if FindCycleForClientWithIdentity(
-                tree,
+                lookup,
                 resource,
                 object,
                 ResourceClientKind::ImageObserver,
@@ -444,13 +438,13 @@ fn FindCycleInResources(
     false
 }
 fn FindCycleInSubtree(
-    tree: &layout_base::internal::layout_object_builder::LayoutObjectTree,
+    lookup: Lookup<'_>,
     root: &LayoutObject,
 ) -> bool {
-    FindCycleInResources(tree, root) || FindCycleInDescendants(tree, root)
+    FindCycleInResources(lookup, root) || FindCycleInDescendants(lookup, root)
 }
 fn FindCycleInDescendants(
-    tree: &layout_base::internal::layout_object_builder::LayoutObjectTree,
+    lookup: Lookup<'_>,
     root: &LayoutObject,
 ) -> bool {
     let mut next = root.SlowFirstChild();
@@ -459,7 +453,7 @@ fn FindCycleInDescendants(
             next = object.NextInPreOrderAfterChildren(root);
             continue;
         }
-        if FindCycleInResources(tree, object) {
+        if FindCycleInResources(lookup, object) {
             return true;
         }
         next = object.NextInPreOrder(root);
@@ -467,62 +461,53 @@ fn FindCycleInDescendants(
     false
 }
 fn FindCycleFromSelf(
-    tree: &layout_base::internal::layout_object_builder::LayoutObjectTree,
-    resource: &crate::layout_svg_resource_clipper::LayoutSVGResourceContainer,
+    lookup: Lookup<'_>,
+    resource: &crate::layout_svg_resource_container::LayoutSVGResourceContainer,
 ) -> bool {
     use layout_base::internal::layout_object::LayoutObjectClass;
     let root: &LayoutObject = resource;
     if root.RuntimeClass() == LayoutObjectClass::SvgResourceClipper
-        && FindCycleInResources(tree, root)
+        && FindCycleInResources(lookup, root)
     {
         return true;
     }
-    if root.RuntimeClass() == LayoutObjectClass::SvgResourceAuxiliary {
-        let resource = unsafe {
-            &*(root as *const LayoutObject)
-                .cast::<crate::layout_svg_resource_auxiliary::LayoutSVGResourceAuxiliary>()
-        };
-        if !resource.IsFilter() {
-            return FindCycleInSubtree(tree, root);
-        }
-        // The direct feImage children's TargetElement of the filter
-        // element GetNode().
+    // layout_svg_resource_marker.cc:58-61.
+    if root.RuntimeClass() == LayoutObjectClass::SvgResourceMarker {
+        return FindCycleInSubtree(lookup, root);
+    }
+    // layout_svg_resource_filter.cc:68-82: the direct feImage children's
+    // TargetElement of the filter element GetNode().
+    if root.RuntimeClass() == LayoutObjectClass::SvgResourceFilter {
         return root.GetNode().is_some_and(|filter| {
             filter
                 .SVGFilterImageTargets()
                 .into_iter()
-                .filter_map(|target| tree.GetLayoutObjectForNode(target.Id()))
-                .any(|target| FindCycleInSubtree(tree, target))
+                .filter_map(|target| lookup.ObjectForLiveNode(target))
+                .any(|target| FindCycleInSubtree(lookup, target))
         });
     }
-    if root.RuntimeClass() == LayoutObjectClass::SvgResourcePaintServer {
-        let server = unsafe {
-            &*(root as *const LayoutObject)
-                .cast::<crate::layout_svg_resource_paint_server::LayoutSVGResourcePaintServer>()
-        };
-        if server.IsPattern() {
-            // pattern.cc:115-124 uses the DOM-collected content element,
-            // including href inheritance, then traverses its native descendants.
-            let target = root
-                .GetNode()
-                .and_then(|pattern| pattern.SVGPatternContentTarget());
-            return target
-                .and_then(|id| tree.GetLayoutObjectForNode(id))
-                .is_some_and(|content| FindCycleInDescendants(tree, content));
-        }
+    if root.RuntimeClass() == LayoutObjectClass::SvgResourcePattern {
+        // pattern.cc:115-124 uses the DOM-collected content element,
+        // including href inheritance, then traverses its native descendants.
+        let target = root
+            .GetNode()
+            .and_then(|pattern| pattern.SVGPatternContentTarget());
+        return target
+            .and_then(|id| lookup.ObjectForNodeId(root, id))
+            .is_some_and(|content| FindCycleInDescendants(lookup, content));
     }
-    FindCycleInDescendants(tree, root)
+    FindCycleInDescendants(lookup, root)
 }
 fn FindCycleForClient(
-    tree: &layout_base::internal::layout_object_builder::LayoutObjectTree,
-    resource: &crate::layout_svg_resource_clipper::LayoutSVGResourceContainer,
+    lookup: Lookup<'_>,
+    resource: &crate::layout_svg_resource_container::LayoutSVGResourceContainer,
     client: &LayoutObject,
 ) -> bool {
-    FindCycleForClientWithIdentity(tree, resource, client, ResourceClientKind::Element)
+    FindCycleForClientWithIdentity(lookup, resource, client, ResourceClientKind::Element)
 }
 fn FindCycleForClientWithIdentity(
-    tree: &layout_base::internal::layout_object_builder::LayoutObjectTree,
-    resource: &crate::layout_svg_resource_clipper::LayoutSVGResourceContainer,
+    lookup: Lookup<'_>,
+    resource: &crate::layout_svg_resource_container::LayoutSVGResourceContainer,
     client: &LayoutObject,
     identity: ResourceClientKind,
 ) -> bool {
@@ -534,7 +519,7 @@ fn FindCycleForClientWithIdentity(
                 CycleCheck::PerformingCheck,
                 identity,
             );
-            let cycle = FindCycleFromSelf(tree, resource);
+            let cycle = FindCycleFromSelf(lookup, resource);
             SetClientCycleStateWithIdentity(
                 resource,
                 client,
@@ -554,7 +539,7 @@ fn FindCycleForClientWithIdentity(
                 CycleCheck::PerformingCheck,
                 identity,
             );
-            let cycle = FindCycleFromSelf(tree, resource);
+            let cycle = FindCycleFromSelf(lookup, resource);
             SetClientCycleStateWithIdentity(resource, client, CycleCheck::NoCycle, identity);
             cycle
         }
@@ -563,14 +548,25 @@ fn FindCycleForClientWithIdentity(
     }
 }
 fn ResourceHasNoCycle(
-    tree: &layout_base::internal::layout_object_builder::LayoutObjectTree,
-    resource: &crate::layout_svg_resource_clipper::LayoutSVGResourceContainer,
+    lookup: Lookup<'_>,
+    resource: &crate::layout_svg_resource_container::LayoutSVGResourceContainer,
     client: &LayoutObject,
 ) -> bool {
-    if ClientCycleState(resource, client) == CycleCheck::NeedCheck {
-        SetClientCycleState(resource, client, CycleCheck::PerformingCheck);
-        let cycle = FindCycleFromSelf(tree, resource);
-        SetClientCycleState(
+    ResourceHasNoCycleWithIdentity(lookup, resource, client, ResourceClientKind::Element)
+}
+// SVGResource::ResourceContainer's cycle gate (svg_resource.cc:138-157).
+// FindCycle runs with no cache borrowed; callers borrow resource caches only
+// after this returns.
+fn ResourceHasNoCycleWithIdentity(
+    lookup: Lookup<'_>,
+    resource: &crate::layout_svg_resource_container::LayoutSVGResourceContainer,
+    client: &LayoutObject,
+    identity: ResourceClientKind,
+) -> bool {
+    if ClientCycleStateWithIdentity(resource, client, identity) == CycleCheck::NeedCheck {
+        SetClientCycleStateWithIdentity(resource, client, CycleCheck::PerformingCheck, identity);
+        let cycle = FindCycleFromSelf(lookup, resource);
+        SetClientCycleStateWithIdentity(
             resource,
             client,
             if cycle {
@@ -578,9 +574,10 @@ fn ResourceHasNoCycle(
             } else {
                 CycleCheck::NoCycle
             },
+            identity,
         );
     }
-    ClientCycleState(resource, client) == CycleCheck::NoCycle
+    ClientCycleStateWithIdentity(resource, client, identity) == CycleCheck::NoCycle
 }
 pub(crate) fn FilterResourceTarget(
     tree: &layout_base::internal::layout_object_builder::LayoutObjectTree,
@@ -588,17 +585,10 @@ pub(crate) fn FilterResourceTarget(
     reference: &layout_style::style::filter_operation::ReferenceFilterOperation,
 ) -> Option<u64> {
     let resource = LookupResource(tree, client, &reference.Url().Utf8(), None)?;
-    if !ResourceHasNoCycle(tree, resource, client)
+    if !ResourceHasNoCycle(Lookup::Snapshot(tree), resource, client)
         || resource.RuntimeClass()
-            != layout_base::internal::layout_object::LayoutObjectClass::SvgResourceAuxiliary
+            != layout_base::internal::layout_object::LayoutObjectClass::SvgResourceFilter
     {
-        return None;
-    }
-    let filter = unsafe {
-        &*(resource as *const _ as *const LayoutObject)
-            .cast::<crate::layout_svg_resource_auxiliary::LayoutSVGResourceAuxiliary>()
-    };
-    if !filter.IsFilter() {
         return None;
     }
     resource.GetNode().map(|node| node.Id())
@@ -617,20 +607,19 @@ pub(crate) fn ResolveMarker<'a>(
     tree: &'a layout_base::internal::layout_object_builder::LayoutObjectTree,
     client: &LayoutObject,
     reference: *mut layout_style::style::style_svg_resource::StyleSVGResource,
-) -> Option<&'a crate::layout_svg_resource_auxiliary::LayoutSVGResourceAuxiliary> {
+) -> Option<&'a crate::layout_svg_resource_marker::LayoutSVGResourceMarker> {
     let reference = unsafe { reference.as_ref() }?;
     let resource = LookupResource(tree, client, &reference.Url().Utf8(), None)?;
-    if !ResourceHasNoCycle(tree, resource, client)
+    if !ResourceHasNoCycle(Lookup::Snapshot(tree), resource, client)
         || resource.RuntimeClass()
-            != layout_base::internal::layout_object::LayoutObjectClass::SvgResourceAuxiliary
+            != layout_base::internal::layout_object::LayoutObjectClass::SvgResourceMarker
     {
         return None;
     }
-    let marker = unsafe {
+    Some(unsafe {
         &*(resource as *const _ as *const LayoutObject)
-            .cast::<crate::layout_svg_resource_auxiliary::LayoutSVGResourceAuxiliary>()
-    };
-    (!marker.IsFilter()).then_some(marker)
+            .cast::<crate::layout_svg_resource_marker::LayoutSVGResourceMarker>()
+    })
 }
 // SVGContentContainer::LayoutMarkerResourcesIfNeeded, cc:24-34,56-72.
 pub(crate) fn LayoutMarkerResourcesIfNeeded(
@@ -683,8 +672,8 @@ pub fn ResolveClipPathTarget<'a>(
     reference: &layout_style::style::reference_clip_path_operation::ReferenceClipPathOperation,
 ) -> Option<&'a crate::layout_svg_resource_clipper::LayoutSVGResourceClipper> {
     let clipper = LookupClipper(tree, client, reference)?;
-    let resource: &crate::layout_svg_resource_clipper::LayoutSVGResourceContainer = clipper;
-    ResourceHasNoCycle(tree, resource, client).then_some(clipper)
+    let resource: &crate::layout_svg_resource_container::LayoutSVGResourceContainer = clipper;
+    ResourceHasNoCycle(Lookup::Snapshot(tree), resource, client).then_some(clipper)
 }
 
 /// Native SVG client owns the cached FilterEffect bounds data, independently
@@ -744,12 +733,10 @@ pub fn HasPaintServer(
         return false;
     };
     let target: &LayoutObject = resource;
-    if target.RuntimeClass()
-        != layout_base::internal::layout_object::LayoutObjectClass::SvgResourcePaintServer
-    {
+    if !target.RuntimeClass().IsSVGPaintServer() {
         return false;
     }
-    ResourceHasNoCycle(tree, resource, object)
+    ResourceHasNoCycle(Lookup::Snapshot(tree), resource, object)
 }
 pub fn IsObjectBoundingBoxValid(object: &LayoutObject) -> bool {
     HasValidBoundingBoxForContainer(object)
@@ -787,4 +774,507 @@ pub fn ResizeObserverBBoxDiagnostics(object: &LayoutObject) -> (bool, bool) {
         .Viewport()
         .IsEmpty();
     (!valid || non_rendered, nested_empty)
+}
+
+// ---------------------------------------------------------------------------
+// Phase LD: live SVGResource lookup and the SVGResources accessors.
+//
+// Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15: a style `url(#id)`
+// names a LocalSVGResource of the client's TreeScope
+// (SVGTreeScopedResources); its Target() is `TreeScope::getElementById(id)`
+// and ResourceContainer(client) is that element's LayoutObject when it is a
+// LayoutSVGResourceContainer and the client sees no cycle
+// (core/svg/svg_resource.cc:125-157,196-228;
+// core/layout/svg/layout_svg_resource_container.h:177-198). Here the client's
+// live ComputedStyle reference is resolved against the live Document, never
+// the document resource snapshot. A target without a LayoutObject is
+// unavailable, as in Chromium.
+
+type ResourceScope = layout_style::style::reference_clip_path_operation::SvgClipResourceScope;
+type LiveNode<'a> = layout_base::internal::layout_input::LiveNode<'a>;
+use crate::layout_svg_resource_container::LayoutSVGResourceContainer;
+use layout_base::internal::svg_resource_hooks::{SvgMarkerSlot, SvgPaintSlot};
+use layout_style::style::computed_style::ComputedStyle;
+
+/// Where the cycle walk resolves a resource `url()`: the document resource
+/// snapshot (the copy path, deleted in phase LD R2) or the live TreeScope.
+#[derive(Clone, Copy)]
+pub(crate) enum Lookup<'t> {
+    Snapshot(&'t layout_base::internal::layout_object_builder::LayoutObjectTree),
+    Live,
+}
+impl Lookup<'_> {
+    fn Resource<'a>(
+        self,
+        client: &'a LayoutObject,
+        url: &str,
+        scope: Option<ResourceScope>,
+    ) -> Option<&'a LayoutSVGResourceContainer> {
+        match self {
+            Lookup::Snapshot(tree) => LookupResource(tree, client, url, scope)
+                .map(|resource| unsafe { &*(resource as *const LayoutSVGResourceContainer) }),
+            Lookup::Live => LiveResourceContainer(client, url, scope),
+        }
+    }
+    fn ObjectForLiveNode<'a>(self, node: LiveNode<'a>) -> Option<&'a LayoutObject> {
+        match self {
+            Lookup::Snapshot(tree) => tree
+                .GetLayoutObjectForNode(node.Id())
+                .map(|object| unsafe { &*(object as *const LayoutObject) }),
+            Lookup::Live => unsafe {
+                layout_base::internal::layout_object::LayoutObjectFromNode(node).as_ref()
+            },
+        }
+    }
+    // The LayoutObject of the node with DOM id `id` in `context`'s Document.
+    fn ObjectForNodeId<'a>(self, context: &'a LayoutObject, id: u64) -> Option<&'a LayoutObject> {
+        match self {
+            Lookup::Snapshot(tree) => tree
+                .GetLayoutObjectForNode(id)
+                .map(|object| unsafe { &*(object as *const LayoutObject) }),
+            Lookup::Live => {
+                let document = context.GetNode()?.GetDocument();
+                let node = document.LiveNodeAt(document.FindNodeById(id)?);
+                unsafe { layout_base::internal::layout_object::LayoutObjectFromNode(node).as_ref() }
+            }
+        }
+    }
+}
+
+/// The fragment of a local resource IRI. External and encoded IRIs keep the
+/// snapshot path's unsupported-layout signal.
+fn LocalFragment(url: &str) -> &str {
+    let Some(fragment) = url.strip_prefix('#') else {
+        std::panic::panic_any(foundation::UnsupportedLayout::new(
+            "external SVG resource loading is not translated",
+        ));
+    };
+    if fragment.contains('%') {
+        std::panic::panic_any(foundation::UnsupportedLayout::new(
+            "encoded SVG fragment resource identity is not translated",
+        ));
+    }
+    fragment
+}
+
+/// SVGResource::Target + ResourceContainerNoCycleCheck
+/// (svg_resource.cc:125-136): `url` resolved in `scope` (the reference's
+/// own SVGResourceScope, else the client's OriginatingTreeScope, which maps
+/// a use instance to its corresponding element), then the target's
+/// LayoutObject when it is a resource container.
+pub(crate) fn LiveResourceContainer<'a>(
+    client: &'a LayoutObject,
+    url: &str,
+    scope: Option<ResourceScope>,
+) -> Option<&'a LayoutSVGResourceContainer> {
+    let fragment = LocalFragment(url);
+    let node = client.GetNode()?;
+    let scope = scope.unwrap_or_else(|| node.SVGResourceScope());
+    let target = node.SVGResourceTarget(scope, fragment)?;
+    let object =
+        unsafe { layout_base::internal::layout_object::LayoutObjectFromNode(target).as_ref() }?;
+    AsResource(object).map(|resource| unsafe { &*(resource as *const LayoutSVGResourceContainer) })
+}
+
+/// SVGResource::ResourceContainer(client) (svg_resource.cc:138-157): the
+/// live container, or None when `client` sees a cycle through it.
+fn LiveResourceContainerFor<'a>(
+    client: &'a LayoutObject,
+    url: &str,
+    scope: Option<ResourceScope>,
+    identity: ResourceClientKind,
+) -> Option<&'a LayoutSVGResourceContainer> {
+    let resource = LiveResourceContainer(client, url, scope)?;
+    ResourceHasNoCycleWithIdentity(Lookup::Live, resource, client, identity).then_some(resource)
+}
+
+fn MarkerReference(
+    style: &ComputedStyle,
+    slot: SvgMarkerSlot,
+) -> *mut layout_style::style::style_svg_resource::StyleSVGResource {
+    match slot {
+        SvgMarkerSlot::kStart => style.MarkerStartResource(),
+        SvgMarkerSlot::kMid => style.MarkerMidResource(),
+        SvgMarkerSlot::kEnd => style.MarkerEndResource(),
+    }
+}
+
+/// `style`'s `clip-path: url()` operation (ReferenceClipPathOperation).
+fn ReferenceClipOf(
+    style: &ComputedStyle,
+) -> Option<&layout_style::style::reference_clip_path_operation::ReferenceClipPathOperation> {
+    let operation = unsafe { style.ClipPath()?.as_ref() }?;
+    if operation.GetType() != layout_style::style::clip_path_operation::OperationType::kReference
+    {
+        return None;
+    }
+    Some(unsafe {
+        &*(operation as *const dyn layout_style::style::clip_path_operation::ClipPathOperation
+            as *const layout_style::style::reference_clip_path_operation::ReferenceClipPathOperation)
+    })
+}
+
+/// GetSVGResourceAsType<LayoutSVGResourceClipper>(client, clip_path)
+/// (layout_svg_resource_clipper.h:96-111).
+pub fn GetClipper<'a>(
+    client: &'a LayoutObject,
+    reference: &layout_style::style::reference_clip_path_operation::ReferenceClipPathOperation,
+) -> Option<&'a crate::layout_svg_resource_clipper::LayoutSVGResourceClipper> {
+    let resource = LiveResourceContainerFor(
+        client,
+        &reference.Url().Utf8(),
+        reference.ResourceScope(),
+        ResourceClientKind::Element,
+    )?;
+    (resource.RuntimeClass()
+        == layout_base::internal::layout_object::LayoutObjectClass::SvgResourceClipper)
+        .then(|| crate::layout_svg_resource_container::Downcast(resource))
+}
+
+/// GetSVGResourceAsType<LayoutSVGResourceMasker> for one local mask-image
+/// layer, through the layer's ImageResourceObserver client
+/// (StyleMaskSourceImage::GetSVGResource / GetSVGResourceClient).
+pub fn GetMasker<'a>(
+    client: &'a LayoutObject,
+    mask: &layout_style::style::style_mask_source_image::StyleMaskSourceImage,
+) -> Option<&'a crate::layout_svg_resource_masker::LayoutSVGResourceMasker> {
+    if !mask.IsLocal() {
+        return None;
+    }
+    if mask.HasEncodedFragment() {
+        std::panic::panic_any(foundation::UnsupportedLayout::new(
+            "encoded SVG mask resource identity is not translated",
+        ));
+    }
+    let resource = LiveResourceContainerFor(
+        client,
+        &format!("#{}", mask.NormalizedFragment()),
+        mask.ResourceScope(),
+        ResourceClientKind::ImageObserver,
+    )?;
+    (resource.RuntimeClass()
+        == layout_base::internal::layout_object::LayoutObjectClass::SvgResourceMasker)
+        .then(|| crate::layout_svg_resource_container::Downcast(resource))
+}
+
+/// GetSVGResourceAsType<LayoutSVGResourceFilter>(client, reference filter
+/// operation) (svg_resources.cc, SVGElementResourceClient filter data).
+pub fn GetFilter<'a>(
+    client: &'a LayoutObject,
+    reference: &layout_style::style::filter_operation::ReferenceFilterOperation,
+) -> Option<&'a crate::layout_svg_resource_filter::LayoutSVGResourceFilter> {
+    let resource = LiveResourceContainerFor(
+        client,
+        &reference.Url().Utf8(),
+        None,
+        ResourceClientKind::Element,
+    )?;
+    (resource.RuntimeClass()
+        == layout_base::internal::layout_object::LayoutObjectClass::SvgResourceFilter)
+        .then(|| crate::layout_svg_resource_container::Downcast(resource))
+}
+
+/// GetSVGResourceAsType<LayoutSVGResourcePaintServer>(client,
+/// style.FillPaint().Resource() / StrokePaint().Resource())
+/// (core/paint/svg_object_painter.cc).
+pub fn GetPaintServer<'a>(
+    client: &'a LayoutObject,
+    slot: SvgPaintSlot,
+) -> Option<&'a crate::layout_svg_resource_paint_server::LayoutSVGResourcePaintServer> {
+    let style = client.StyleRef();
+    let paint = match slot {
+        SvgPaintSlot::kFill => style.FillPaint(),
+        SvgPaintSlot::kStroke => style.StrokePaint(),
+    };
+    if !paint.HasUrl() {
+        return None;
+    }
+    let resource = LiveResourceContainerFor(
+        client,
+        &paint.GetUrl().Utf8(),
+        None,
+        ResourceClientKind::Element,
+    )?;
+    resource
+        .IsSVGPaintServer()
+        .then(|| crate::layout_svg_resource_container::Downcast(resource))
+}
+
+/// GetSVGResourceAsType<LayoutSVGResourceMarker>(client,
+/// style.Marker*Resource()) for a marker-supporting shape.
+pub fn GetMarker<'a>(
+    client: &'a LayoutObject,
+    slot: SvgMarkerSlot,
+) -> Option<&'a crate::layout_svg_resource_marker::LayoutSVGResourceMarker> {
+    if !HasMarkerClient(client) {
+        return None;
+    }
+    let reference = unsafe { MarkerReference(client.StyleRef(), slot).as_ref() }?;
+    let resource = LiveResourceContainerFor(
+        client,
+        &reference.Url().Utf8(),
+        None,
+        ResourceClientKind::Element,
+    )?;
+    (resource.RuntimeClass()
+        == layout_base::internal::layout_object::LayoutObjectClass::SvgResourceMarker)
+        .then(|| crate::layout_svg_resource_container::Downcast(resource))
+}
+
+// Client registration (SVGResources::UpdateEffects / UpdatePaints /
+// UpdateMarkers and Clear*, svg_resources.cc:103-205).
+
+/// The local `url()` fragment of a style reference, or None for an IRI the
+/// registry cannot name (registration never signals unsupported layout).
+fn RegistrableFragment(url: &str) -> Option<&str> {
+    url.strip_prefix('#').filter(|fragment| !fragment.contains('%'))
+}
+
+/// Each live resource container `style` references for `client`, with the
+/// client identity it registers under, in CollectResources order
+/// (layout_svg_resource_container.cc:214-238), then the mask layers.
+fn ForEachStyleResource(
+    client: &LayoutObject,
+    style: &ComputedStyle,
+    mut visit: impl FnMut(&LayoutSVGResourceContainer, ResourceClientKind),
+) {
+    let Some(node) = client.GetNode() else {
+        return;
+    };
+    let mut resolve = |url: &str, scope: Option<ResourceScope>, kind: ResourceClientKind| {
+        let Some(fragment) = RegistrableFragment(url) else {
+            return;
+        };
+        let scope = scope.unwrap_or_else(|| node.SVGResourceScope());
+        let Some(target) = node.SVGResourceTarget(scope, fragment) else {
+            return;
+        };
+        let object = layout_base::internal::layout_object::LayoutObjectFromNode(target);
+        if let Some(resource) = unsafe { object.as_ref() }.and_then(AsResource) {
+            visit(resource, kind);
+        }
+    };
+    if let Some(reference) = ReferenceClipOf(style) {
+        resolve(
+            &reference.Url().Utf8(),
+            reference.ResourceScope(),
+            ResourceClientKind::Element,
+        );
+    }
+    for operation in style.Filter().Operations() {
+        let operation = unsafe { &*operation.Get() };
+        if operation.GetType() != layout_style::style::filter_operation::OperationType::kReference
+        {
+            continue;
+        }
+        let reference = unsafe {
+            &*(operation as *const _
+                as *const layout_style::style::filter_operation::ReferenceFilterOperation)
+        };
+        resolve(&reference.Url().Utf8(), None, ResourceClientKind::Element);
+    }
+    if HasMarkerClient(client) {
+        for slot in [SvgMarkerSlot::kStart, SvgMarkerSlot::kMid, SvgMarkerSlot::kEnd] {
+            if let Some(marker) = unsafe { MarkerReference(style, slot).as_ref() } {
+                resolve(&marker.Url().Utf8(), None, ResourceClientKind::Element);
+            }
+        }
+    }
+    for paint in [style.FillPaint(), style.StrokePaint()] {
+        if paint.HasUrl() {
+            resolve(&paint.GetUrl().Utf8(), None, ResourceClientKind::Element);
+        }
+    }
+    let mut layer = style.MaskLayers() as *const layout_style::style::fill_layer::FillLayer;
+    while let Some(current) = unsafe { layer.as_ref() } {
+        layer = current.Next();
+        let Some(image) = (unsafe { current.GetImage().as_ref() }) else {
+            continue;
+        };
+        let Some(mask) = layout_style::style::style_mask_source_image::MaskSourceImage(image)
+        else {
+            continue;
+        };
+        if !mask.IsLocal() || mask.HasEncodedFragment() {
+            continue;
+        }
+        resolve(
+            &format!("#{}", mask.NormalizedFragment()),
+            mask.ResourceScope(),
+            ResourceClientKind::ImageObserver,
+        );
+    }
+}
+
+/// SVGResources::UpdateEffects + UpdatePaints + UpdateMarkers for a client's
+/// StyleDidChange: AddClient for the new style's resources, then
+/// RemoveClient for the old style's (StyleSVGResource::AddClient /
+/// RemoveClient, svg_resource.cc:38-56). Bookkeeping only: no client is
+/// invalidated here.
+pub fn ClientStyleDidChange(
+    client: &LayoutObject,
+    old_style: *const ComputedStyle,
+    new_style: &ComputedStyle,
+) {
+    let Some(node) = client.DOMNodeHandle() else {
+        return;
+    };
+    ForEachStyleResource(client, new_style, |resource, kind| {
+        resource.AddClient(SVGResourceClientKey { node, kind })
+    });
+    if let Some(old_style) = unsafe { old_style.as_ref() } {
+        ForEachStyleResource(client, old_style, |resource, kind| {
+            resource.RemoveClient(SVGResourceClientKey { node, kind })
+        });
+    }
+}
+
+/// SVGResources::ClearEffects + ClearPaints + ClearMarkers.
+pub fn ClientWillBeDestroyed(client: &LayoutObject) {
+    let Some(node) = client.DOMNodeHandle() else {
+        return;
+    };
+    ForEachStyleResource(client, client.StyleRef(), |resource, kind| {
+        resource.RemoveClient(SVGResourceClientKey { node, kind })
+    });
+}
+
+/// Whether `url` in `scope` resolves for `client` to `target`
+/// (SVGElementResourceClient's ContainsResource).
+fn NamesResource(
+    client: &LayoutObject,
+    url: &str,
+    scope: Option<ResourceScope>,
+    target: *const LayoutSVGResourceContainer,
+) -> bool {
+    RegistrableFragment(url).is_some()
+        && LiveResourceContainer(client, url, scope).is_some_and(|found| std::ptr::eq(found, target))
+}
+
+/// SVGElementResourceClient::ResourceContentChanged
+/// (svg_resources.cc:279-345) for `object`, a client of `resource`; the
+/// mask observer client runs ImageResourceObserver::ImageChanged.
+pub(crate) fn ResourceContentChanged(
+    object: &mut LayoutObject,
+    kind: ResourceClientKind,
+    resource: &LayoutSVGResourceContainer,
+) {
+    if kind == ResourceClientKind::ImageObserver {
+        object.SetShouldDoFullPaintInvalidation();
+        object.SetNeedsPaintPropertyUpdate();
+        return;
+    }
+    let target = resource as *const LayoutSVGResourceContainer;
+    let (filter, paint, marker, clip) = {
+        let client: &LayoutObject = object;
+        let style = client.StyleRef();
+        let mut filter = false;
+        if style.HasFilter() {
+            for operation in style.Filter().Operations() {
+                let operation = unsafe { &*operation.Get() };
+                if operation.GetType()
+                    != layout_style::style::filter_operation::OperationType::kReference
+                {
+                    continue;
+                }
+                let reference = unsafe {
+                    &*(operation as *const _
+                        as *const layout_style::style::filter_operation::ReferenceFilterOperation)
+                };
+                filter |= NamesResource(client, &reference.Url().Utf8(), None, target);
+            }
+        }
+        let mut paint = false;
+        for server in [style.FillPaint(), style.StrokePaint()] {
+            paint |= server.HasUrl() && NamesResource(client, &server.GetUrl().Utf8(), None, target);
+        }
+        let mut marker = false;
+        for slot in [SvgMarkerSlot::kStart, SvgMarkerSlot::kMid, SvgMarkerSlot::kEnd] {
+            if let Some(reference) = unsafe { MarkerReference(style, slot).as_ref() } {
+                marker |= NamesResource(client, &reference.Url().Utf8(), None, target);
+            }
+        }
+        let clip = ReferenceClipOf(style).is_some_and(|reference| {
+            NamesResource(client, &reference.Url().Utf8(), reference.ResourceScope(), target)
+        });
+        (filter, paint, marker, clip)
+    };
+    if filter {
+        // InvalidateFilterData: drop the filter data this filter holds for
+        // the client.
+        if let Some(key) =
+            crate::layout_svg_resource_container::SVGResourceClientKey::ForElement(object)
+        {
+            resource.RemoveClientFromCache(key);
+        }
+        object.SetShouldDoFullPaintInvalidation();
+    }
+    if object.IsSVGResourceContainer() {
+        let container: &LayoutObject = object;
+        crate::layout_svg_resource_container::Downcast::<LayoutSVGResourceContainer>(container)
+            .RemoveAllClientsFromCache();
+        return;
+    }
+    if paint {
+        // LayoutSVGInlineTexts use their parent's resources; invalidate the
+        // whole <text>/<tspan> subtree.
+        object.SetSubtreeShouldDoFullPaintInvalidation(
+            foundation::PaintInvalidationReason::kSVGResource,
+        );
+    }
+    let mut needs_layout = false;
+    if marker {
+        // Within layout a <marker> with a percentage length can invalidate
+        // its clients if the viewport has changed. Skip layout invalidation
+        // (LocalFrameView::IsInPerformLayout: a layout pass is active).
+        let in_perform_layout =
+            layout_base::internal::layout_pass_scope::LayoutPassScope::WithSVGResourceTree(|_| ())
+                .is_some();
+        if in_perform_layout {
+            object.SetShouldDoFullPaintInvalidation();
+        } else {
+            needs_layout = true;
+        }
+        // SetNeedsBoundariesUpdate: the shape's marker bounds are rebuilt by
+        // its next layout.
+    }
+    if clip {
+        object.SetSubtreeShouldDoFullPaintInvalidation(
+            foundation::PaintInvalidationReason::kSubtree,
+        );
+        object.SetNeedsPaintPropertyUpdate();
+    }
+    // ReferenceOffsetPathOperation clients: offset-path url() is not
+    // represented in ComputedStyle yet.
+    MarkForLayoutAndParentResourceInvalidation(object, needs_layout);
+}
+
+/// LayoutSVGResourceContainer::MarkForLayoutAndParentResourceInvalidation
+/// (layout_svg_resource_container.cc:374-386). InvalidateDependentElements
+/// (SVGElement::NotifyIncomingReferences) is the DOM's incoming-reference
+/// walk; the document resource owner still runs it.
+pub(crate) fn MarkForLayoutAndParentResourceInvalidation(
+    object: &mut LayoutObject,
+    needs_layout: bool,
+) {
+    if needs_layout {
+        object.SetNeedsLayoutAndFullPaintInvalidation(
+            &raw const layout_base::internal::layout_invalidation_reason::kSvgResourceInvalidated,
+        );
+    }
+    InvalidateAncestorChainResources(object);
+}
+
+/// layout_svg_resource_container.cc:357-372.
+fn InvalidateAncestorChainResources(object: &LayoutObject) {
+    let mut current = object.Parent() as *const LayoutObject;
+    while let Some(ancestor) = unsafe { current.as_ref() } {
+        if ancestor.IsSVGResourceContainer() {
+            // This will process the rest of the ancestors.
+            crate::layout_svg_resource_container::Downcast::<LayoutSVGResourceContainer>(ancestor)
+                .RemoveAllClientsFromCache();
+            break;
+        }
+        current = ancestor.Parent() as *const LayoutObject;
+    }
 }

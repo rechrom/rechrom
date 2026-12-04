@@ -25,9 +25,15 @@ mod svg_viewport;
 
 mod svg_text_visual_rect;
 
-pub mod layout_svg_resource_auxiliary;
+pub mod layout_svg_resource_container;
+pub mod layout_svg_resource_filter;
+pub mod layout_svg_resource_gradient;
+pub mod layout_svg_resource_linear_gradient;
+pub mod layout_svg_resource_marker;
 pub mod layout_svg_resource_masker;
 pub mod layout_svg_resource_paint_server;
+pub mod layout_svg_resource_pattern;
+pub mod layout_svg_resource_radial_gradient;
 
 pub mod svg_resources;
 
