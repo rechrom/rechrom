@@ -1,7 +1,7 @@
 //! StringTruncator: string_truncator.cc:43-222, fixed Chromium
 //! 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. Width is measured by the original
 //! PlainTextPainter; CharacterBreakIterator preserves grapheme boundaries.
-use crate::text::implementation::character_break_iterator::{
+use text_break::character_break_iterator::{
     kTextBreakDone, CharacterBreakIterator,
 };
 #[derive(Clone, Copy)]

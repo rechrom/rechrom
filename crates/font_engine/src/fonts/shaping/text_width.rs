@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
 use crate::fonts::font::Font;
-use crate::text::implementation::bidi_paragraph::BidiParagraph;
+use text_break::bidi_paragraph::BidiParagraph;
 use foundation::StringView;
 
 use super::harfbuzz_shaper::HarfBuzzShaper;

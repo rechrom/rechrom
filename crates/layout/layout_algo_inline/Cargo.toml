@@ -10,6 +10,7 @@ path = "src/lib.rs"
 browser_tracing = { path = "../../tracing" }
 foundation = { path = "../../foundation" }
 font_engine = { path = "../../font_engine" }
+text_break = { path = "../../text_break" }
 icu_bidi = { path = "../../icu_bidi" }
 # Base. Its `translation_in_progress` feature compiles the inline-facing base
 # surface (OffsetMapping, LayoutTextFragment, LayoutText dispatch arms) that

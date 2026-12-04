@@ -24,6 +24,7 @@ cssom = { path = "../../cssom" }
 
 css_parser = { path = "../../css_parser", features = ["tokenizer", "color_parser"] }
 font_engine = { path = "../../font_engine" }
+text_break = { path = "../../text_break" }
 foundation = { path = "../../foundation" }
 image_resource = { path = "../../image_resource" }
 layout_style = { path = "../../layout/layout_style" }

@@ -46,13 +46,13 @@ pub(crate) use web_fonts::WebFontFace;
 pub use shared_font_bytes::SharedFontBytes;
 pub mod text;
 pub mod text_shaper;
-pub use text::implementation::word_break_iterator::{kTextBreakDone, WordBreakIterator};
+pub use text_break::word_break_iterator::{kTextBreakDone, WordBreakIterator};
 
-pub use text::implementation::hyphenation::{Hyphenation, HyphenationBackend};
-pub use text::implementation::hyphenation_services::{
+pub use text_break::hyphenation::{Hyphenation, HyphenationBackend};
+pub use text_break::hyphenation_services::{
     CurrentHyphenationResolver, HyphenationResolver, HyphenationResolverScope,
 };
-pub use text::implementation::layout_locale::LayoutLocale;
+pub use text_break::layout_locale::LayoutLocale;
 pub use text::implementation::opentype_font::{
     FontMetric, GlyphExtents, OpenTypeFont, OpenTypeVariation,
 };

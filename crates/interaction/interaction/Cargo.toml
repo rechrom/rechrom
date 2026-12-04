@@ -31,6 +31,7 @@ interaction_event_handling = { path = "../interaction_event_handling" }
 layout_style = { path = "../../layout/layout_style" }
 image_resource = { path = "../../image_resource" }
 font_engine = { path = "../../font_engine" }
+text_break = { path = "../../text_break" }
 
 html = { path = "../../document/html" }
 

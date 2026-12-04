@@ -235,7 +235,7 @@ fn GraphemeOffset(fragment: &VisualFragment, offset: u32, next: bool) -> u32 {
     let Some(units) = text.Span16() else {
         return offset;
     };
-    let iterator = font_engine::text::implementation::character_break_iterator::CharacterBreakIterator::from_utf16(units);
+    let iterator = text_break::character_break_iterator::CharacterBreakIterator::from_utf16(units);
     let boundary = if next {
         iterator.Following(dom_offset.min(i32::MAX as u32) as i32)
     } else {

@@ -2,7 +2,7 @@
 //! plain_text_node.cc:24-87,279-363,397-449, fixed Chromium
 //! 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. Retains the canonical FontEngine's
 //! font resources; bidi and HarfBuzz remain in their original source owners.
-use crate::text::implementation::{bidi_paragraph::BidiParagraph, character::Character};
+use text_break::{bidi_paragraph::BidiParagraph, character::Character};
 use crate::{FontCompute, FontDescription, FontEngine, FontFace, FontShapeRequest, *};
 use foundation::{String as BlinkString, StringView, TextDirection};
 #[derive(Clone)]
@@ -112,7 +112,7 @@ impl PlainTextPainter {
 
 struct PlainTextNode {
     normalized: Vec<u16>,
-    ranges: Vec<crate::text::implementation::bidi_paragraph::Run>,
+    ranges: Vec<text_break::bidi_paragraph::Run>,
 }
 impl PlainTextNode {
     fn new(
@@ -179,7 +179,7 @@ impl PlainTextNode {
             }
         }
         if ranges.is_empty() && !text.is_empty() {
-            ranges.push(crate::text::implementation::bidi_paragraph::Run::new(
+            ranges.push(text_break::bidi_paragraph::Run::new(
                 0,
                 text.len() as u32,
                 if direction == TextDirection::kRtl {
@@ -197,7 +197,7 @@ impl PlainTextNode {
                 let mut start = 0;
                 while start < item.len() {
                     let end = NextWordEndIndex(item, start);
-                    let word = crate::text::implementation::bidi_paragraph::Run::new(
+                    let word = text_break::bidi_paragraph::Run::new(
                         range.start + start as u32,
                         range.start + end as u32,
                         range.level,
@@ -293,7 +293,7 @@ fn NextWordEndIndex(text: &[u16], start: usize) -> usize {
     while end < text.len() {
         ch = next(text, &mut next_end);
         use foundation::unicode::*;
-        let category = crate::text::implementation::unicode_category::Category(ch);
+        let category = text_break::unicode_category::Category(ch);
         if category
             & (kMark_SpacingCombining
                 | kMark_Enclosing
