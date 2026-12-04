@@ -10,3 +10,4 @@ font_engine = { path = "../../font_engine" }
 layout_base = { path = "../layout_base" }
 layout_geometry = { path = "../layout_geometry" }
 layout_style = { path = "../layout_style" }
+layout_style_paint = { path = "../layout_style_paint" }

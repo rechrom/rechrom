@@ -1,6 +1,8 @@
 //! SVGLayoutSupport::ApplyFiltersToRect, svg_layout_support.cc:87-103.
 //! Native SVG resource clients share the existing translated FilterEffect
-//! forward mapper with Paint; cache identity follows the immutable resource.
+//! forward mapper with Paint. The filter data is the client's
+//! LayoutSVGResourceFilter::FilterData (shared by `Arc`); the resolved
+//! geometry is cached by that data's identity.
 use foundation::{gfx, paint_rect::PaintRect};
 use layout_base::{
     internal::{layout_object::LayoutObject, paint_input::SvgFilterGraph},
@@ -14,8 +16,7 @@ pub struct SvgEffectBoundsCache {
     entry: RefCell<Option<Entry>>,
 }
 struct Entry {
-    owner: Arc<Vec<SvgFilterGraph>>,
-    index: usize,
+    graph: Arc<SvgFilterGraph>,
     reference: PaintRect,
     viewport: PaintRect,
     geometry: ResolvedSvgFilterGeometry,
@@ -37,7 +38,7 @@ fn native(r: PaintRect) -> gfx::RectF {
 impl SvgEffectBoundsCache {
     pub fn ApplyFiltersToRect(
         &self,
-        tree: &layout_base::internal::layout_object_builder::LayoutObjectTree,
+        _tree: &layout_base::internal::layout_object_builder::LayoutObjectTree,
         object: &LayoutObject,
         mut rect: gfx::RectF,
     ) -> gfx::RectF {
@@ -68,10 +69,6 @@ impl SvgEffectBoundsCache {
                 rect.bottom().max(reference.bottom()) - top,
             ),
         );
-        let resources = object
-            .AttachedStyleResources()
-            .expect("an SVG effect client is attached by the LayoutTreeBuilder");
-        let graphs = &resources.svg_filter_graphs;
         let viewport = crate::svg_viewport::ResolveViewport(object);
         let viewport = PaintRect {
             x: 0.,
@@ -91,15 +88,13 @@ impl SvgEffectBoundsCache {
                 &*(operation as *const _
                     as *const layout_style::style::filter_operation::ReferenceFilterOperation)
             };
-            let Some(target) =
-                crate::svg_resources::FilterResourceTarget(tree, object, reference_op)
+            // SVGResources::GetFilter (live TreeScope lookup with the cycle
+            // check) and the client's filter data.
+            let Some(graph) = crate::svg_resources::GetFilter(object, reference_op)
+                .and_then(|filter| filter.FilterData(object, reference))
             else {
                 continue;
             };
-            let Some(index) = graphs.iter().position(|g| g.resource_node_id == target) else {
-                continue;
-            };
-            let graph = &graphs[index];
             if graph.unsupported.is_some() {
                 std::panic::panic_any(foundation::UnsupportedLayout::new(
                     "SVG filter primitive lowering is unsupported",
@@ -108,16 +103,12 @@ impl SvgEffectBoundsCache {
             let reference = paint(reference);
             let mut entry = self.entry.borrow_mut();
             if !entry.as_ref().is_some_and(|e| {
-                Arc::ptr_eq(&e.owner, graphs)
-                    && e.index == index
-                    && e.reference == reference
-                    && e.viewport == viewport
+                Arc::ptr_eq(&e.graph, &graph) && e.reference == reference && e.viewport == viewport
             }) {
-                let geometry = resolve_svg_filter_geometry(graph, reference, Some(viewport), 1.)
+                let geometry = resolve_svg_filter_geometry(&graph, reference, Some(viewport), 1.)
                     .expect("native SVG viewport is available");
                 *entry = Some(Entry {
-                    owner: graphs.clone(),
-                    index,
+                    graph: graph.clone(),
                     reference,
                     viewport,
                     geometry,
@@ -127,7 +118,7 @@ impl SvgEffectBoundsCache {
             if geometry.filter_region.is_empty() || geometry.primitives.is_empty() {
                 continue;
             }
-            rect = native(map_svg_filter_forward_bounds(graph, geometry, paint(rect)));
+            rect = native(map_svg_filter_forward_bounds(&graph, geometry, paint(rect)));
         }
         rect
     }

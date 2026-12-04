@@ -1,7 +1,8 @@
 //! LayoutSVGResourceFilter. Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
-//! core/layout/svg/layout_svg_resource_filter.{h,cc}.
+//! core/layout/svg/layout_svg_resource_filter.{h,cc}, with the per-client
+//! filter data of SVGElementResourceClient (core/layout/svg/svg_resources.cc:
+//! UpdateFilterData / InvalidateFilterData).
 #![allow(non_snake_case)]
-use crate::layout_svg_hidden_container::LayoutSVGHiddenContainer;
 use crate::layout_svg_resource_container::{
     kFilterCacheInvalidation, kPaintInvalidation, LayoutSVGResourceContainer,
     SVGResourceClientKey,
@@ -19,10 +20,16 @@ use std::sync::Arc;
 #[repr(C)]
 pub struct LayoutSVGResourceFilter {
     resource: LayoutSVGResourceContainer,
+    // SVGFilterBuilder::BuildGraph's client-independent part: the graph of
+    // this <filter> element and its primitive children, built once from the
+    // live DOM attributes and computed styles (svg_filter_builder.rs) and
+    // dropped by RemoveAllClientsFromCache.
+    graph: RefCell<Option<Arc<SvgFilterGraph>>>,
     // Blink keeps each client's built filter on its SVGElementResourceClient
-    // (filter_data_, svg_resources.h:93-111) and drops it through
+    // (filter_data_, svg_resources.h) and drops it through
     // InvalidateFilterData. Rechrom keys it by client here, shared by `Arc`;
-    // filled after SVGResources::GetFilter ran FindCycle.
+    // filled after SVGResources::GetFilter ran FindCycle. A client whose
+    // style supplies no FillPaint / StrokePaint input shares `graph`.
     filter_data: RefCell<HashMap<SVGResourceClientKey, Arc<SvgFilterGraph>>>,
 }
 impl LayoutSVGResourceFilter {
@@ -31,6 +38,7 @@ impl LayoutSVGResourceFilter {
         resource.SetRuntimeClass(LayoutObjectClass::SvgResourceFilter);
         Self {
             resource,
+            graph: RefCell::new(None),
             filter_data: RefCell::new(HashMap::new()),
         }
     }
@@ -38,48 +46,88 @@ impl LayoutSVGResourceFilter {
         "LayoutSVGResourceFilter"
     }
 
-    /// layout_svg_resource_filter.cc:44-47, plus this resource's per-client
-    /// filter data (SVGElementResourceClient::InvalidateFilterData).
+    /// layout_svg_resource_filter.cc RemoveAllClientsFromCache, plus the
+    /// filter data this resource holds (every client's
+    /// InvalidateFilterData).
     pub fn RemoveAllClientsFromCache(&self) {
+        self.graph.borrow_mut().take();
         self.filter_data.borrow_mut().clear();
         self.MarkAllClientsForInvalidation(kPaintInvalidation | kFilterCacheInvalidation);
     }
 
     /// SVGResource::RemoveClient's cache clear for the filter data held per
-    /// client here (svg_resources.cc ClearEffects).
+    /// client here (SVGElementResourceClient::InvalidateFilterData).
     pub fn RemoveClientFromCache(&self, client: SVGResourceClientKey) -> bool {
         self.filter_data.borrow_mut().remove(&client).is_some()
     }
 
+    /// SVGFilterElement::PrimitiveAttributeChanged / InvalidateFilterChain
+    /// for this filter: the filter element or a primitive child changed an
+    /// attribute or computed style. Filter primitives have no LayoutObject
+    /// here, so their DOM owner reaches the filter's LayoutObject.
+    pub fn PrimitiveAttributeChanged(&self) {
+        self.RemoveAllClientsFromCache();
+    }
+
+    /// The client-independent filter graph, built on first use.
+    fn Graph(&self) -> Option<Arc<SvgFilterGraph>> {
+        if let Some(graph) = self.graph.borrow().as_ref() {
+            return Some(graph.clone());
+        }
+        let node = self.GetNode()?;
+        let graph = Arc::new(crate::svg_filter_builder::BuildFilterGraph(node));
+        *self.graph.borrow_mut() = Some(graph.clone());
+        Some(graph)
+    }
+
     /// SVGElementResourceClient::UpdateFilterData
-    /// (core/layout/svg/svg_resources.cc): the filter `client` applies over
-    /// `reference_box`, shared by `Arc`. The caller resolved this filter
-    /// through `SVGResources::GetFilter`, which ran FindCycle.
-    ///
-    /// Phase LD R0: None; Paint binds the graph the DOM built
-    /// (`StyleResourceData::svg_filter_graphs`, the copy path R2 deletes).
-    /// R1 builds it here and caches it in `filter_data`.
+    /// (core/layout/svg/svg_resources.cc): the filter `client` applies,
+    /// shared by `Arc`. The caller resolved this filter through
+    /// `SVGResources::GetFilter`, which ran FindCycle. The graph's regions
+    /// are resolved against the reference box by its reader
+    /// (`svg_filter_geometry`), so the data does not depend on it.
     pub fn FilterData(
         &self,
         client: &LayoutObject,
         _reference_box: foundation::gfx::RectF,
     ) -> Option<Arc<SvgFilterGraph>> {
         let key = SVGResourceClientKey::ForElement(client)?;
-        self.filter_data.borrow().get(&key).cloned()
+        // The FillPaint / StrokePaint inputs are the client's fill and
+        // stroke (FilterEffectBuilder). A changed client style replaces the
+        // client's entry; the filter graph itself stays.
+        let style = client.StyleRef();
+        let fill = layout_style_paint::style_paint_values::SvgFill(style);
+        let stroke = layout_style_paint::style_paint_values::SvgStroke(style);
+        if let Some(data) = self.filter_data.borrow().get(&key) {
+            if data.fill_paint == fill && data.stroke_paint == stroke {
+                return Some(data.clone());
+            }
+        }
+        let graph = self.Graph()?;
+        let data = if fill.is_none() && stroke.is_none() {
+            graph
+        } else {
+            let mut data = SvgFilterGraph::clone(&graph);
+            data.fill_paint = fill;
+            data.stroke_paint = stroke;
+            Arc::new(data)
+        };
+        self.filter_data.borrow_mut().insert(key, data.clone());
+        Some(data)
     }
 
-    /// LayoutSVGResourceContainer::UpdateSVGLayout. Phase LD R0 keeps the
-    /// hidden-container layout without the viewport-change client
-    /// invalidation (`LayoutSVGResourceContainer::UpdateSVGLayout`), which
-    /// R1 enables together with the filter data cache.
+    /// LayoutSVGResourceFilter has no UpdateSVGLayout of its own; this is
+    /// LayoutSVGResourceContainer::UpdateSVGLayout
+    /// (layout_svg_resource_container.cc:73-92), whose viewport-change
+    /// invalidation drops the filter data above.
     pub fn UpdateSVGLayout(&mut self, info: &SVGLayoutInfo) -> SVGLayoutResult {
-        let hidden: &mut LayoutSVGHiddenContainer = &mut self.resource;
-        hidden.UpdateSVGLayout(info)
+        self.resource.UpdateSVGLayout(info)
     }
 
-    /// layout_svg_resource_filter.cc:38-42: only SVGFilterPrimitive
-    /// LayoutObjects. Filter primitives use the DOM-built Filter graph; there
-    /// is no represented LayoutSVGFilterPrimitive class to attach here.
+    /// layout_svg_resource_filter.cc IsChildAllowed: only SVGFilterPrimitive
+    /// LayoutObjects. Filter primitives are read from the DOM by
+    /// SVGFilterBuilder (svg_filter_builder.rs); there is no represented
+    /// LayoutSVGFilterPrimitive class to attach here.
     pub fn IsChildAllowed(&self, _child: *mut LayoutObject, _style: &ComputedStyle) -> bool {
         false
     }

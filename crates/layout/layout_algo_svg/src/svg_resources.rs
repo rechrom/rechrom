@@ -363,7 +363,9 @@ fn FindCycleInResources(
             &*(operation as *const _
                 as *const layout_style::style::filter_operation::ReferenceFilterOperation)
         };
-        if let Some(resource) = lookup.Resource(object, &reference.Url().Utf8(), None) {
+        if let Some(resource) =
+            lookup.Resource(object, &reference.Url().Utf8(), reference.ResourceScope())
+        {
             if FindCycleForClient(lookup, resource, object) {
                 return true;
             }
@@ -578,20 +580,6 @@ fn ResourceHasNoCycleWithIdentity(
         );
     }
     ClientCycleStateWithIdentity(resource, client, identity) == CycleCheck::NoCycle
-}
-pub(crate) fn FilterResourceTarget(
-    tree: &layout_base::internal::layout_object_builder::LayoutObjectTree,
-    client: &LayoutObject,
-    reference: &layout_style::style::filter_operation::ReferenceFilterOperation,
-) -> Option<u64> {
-    let resource = LookupResource(tree, client, &reference.Url().Utf8(), None)?;
-    if !ResourceHasNoCycle(Lookup::Snapshot(tree), resource, client)
-        || resource.RuntimeClass()
-            != layout_base::internal::layout_object::LayoutObjectClass::SvgResourceFilter
-    {
-        return None;
-    }
-    resource.GetNode().map(|node| node.Id())
 }
 // SVGResources::SupportsMarkers (svg_resources.cc): the client element is an
 // SVGPathElement, SVGLineElement, SVGPolylineElement or SVGPolygonElement.
@@ -966,7 +954,7 @@ pub fn GetFilter<'a>(
     let resource = LiveResourceContainerFor(
         client,
         &reference.Url().Utf8(),
-        None,
+        reference.ResourceScope(),
         ResourceClientKind::Element,
     )?;
     (resource.RuntimeClass()
@@ -1071,7 +1059,11 @@ fn ForEachStyleResource(
             &*(operation as *const _
                 as *const layout_style::style::filter_operation::ReferenceFilterOperation)
         };
-        resolve(&reference.Url().Utf8(), None, ResourceClientKind::Element);
+        resolve(
+            &reference.Url().Utf8(),
+            reference.ResourceScope(),
+            ResourceClientKind::Element,
+        );
     }
     if HasMarkerClient(client) {
         for slot in [SvgMarkerSlot::kStart, SvgMarkerSlot::kMid, SvgMarkerSlot::kEnd] {
@@ -1181,7 +1173,12 @@ pub(crate) fn ResourceContentChanged(
                     &*(operation as *const _
                         as *const layout_style::style::filter_operation::ReferenceFilterOperation)
                 };
-                filter |= NamesResource(client, &reference.Url().Utf8(), None, target);
+                filter |= NamesResource(
+                    client,
+                    &reference.Url().Utf8(),
+                    reference.ResourceScope(),
+                    target,
+                );
             }
         }
         let mut paint = false;
