@@ -43,6 +43,9 @@ pub(crate) mod system_fonts;
 pub(crate) mod text;
 pub(crate) mod text_shaper;
 mod web_fonts;
+// Ports of Chromium's platform/fonts shaping unit tests (crate internals).
+#[cfg(test)]
+mod tests;
 
 // Crate-internal shorthands for the root paths the translated modules use.
 pub(crate) use engine::FontShapeRequest;
