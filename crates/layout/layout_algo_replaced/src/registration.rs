@@ -3,7 +3,7 @@
 use foundation::{MakeGarbageCollected, To};
 use layout_base::internal::algorithm_entry::LayoutAlgorithmEntryFor;
 use layout_base::internal::layout_input_node::LayoutInputNode;
-use layout_base::internal::layout_node_metadata::{Element, Node};
+use layout_base::internal::layout_object_factory_set::LayoutObjectCreation;
 use layout_base::internal::layout_object::LayoutObject;
 use layout_base::internal::layout_replaced::{
     LayoutInputReplaced, LayoutMedia, LayoutReplaced, LayoutVideo,
@@ -17,13 +17,26 @@ use layout_base::internal::layout_replaced::layout_video;
 use crate::replaced_layout_algorithm::ReplacedLayoutAlgorithm;
 
 // cpp: layoutng_replaced/assembly.cc:14-18
-fn CreateReplacedObject(node: &mut Node, _style: &ComputedStyle) -> *mut LayoutObject {
-    if !node.InputIsStyleGenerated() && node.InputIsHTMLVideoElement() {
-        MakeGarbageCollected(LayoutVideo::new(To::<Element>(node))).cast()
-    } else if !node.InputIsStyleGenerated() && node.InputIsHTMLMediaElement() {
-        MakeGarbageCollected(LayoutMedia::new(To::<Element>(node))).cast()
+// HTMLVideoElement / HTMLMediaElement / HTMLImageElement::CreateLayoutObject,
+// read on the real element under the TreeUpdate lease; generated image
+// content is a LayoutImage marked by SetIsGeneratedContent
+// (ImageContentData::CreateLayoutObject, core/style/content_data.cc).
+fn CreateReplacedObject(
+    creation: &LayoutObjectCreation<'_>,
+    _style: &ComputedStyle,
+) -> *mut LayoutObject {
+    let node = creation.node;
+    let element = (!creation.style_generated)
+        .then(|| creation.LiveNode())
+        .flatten();
+    if element.is_some_and(|element| element.IsVideoElement()) {
+        MakeGarbageCollected(LayoutVideo::new(node)).cast()
+    } else if element.is_some_and(|element| element.IsMediaElement()) {
+        MakeGarbageCollected(LayoutMedia::new(node)).cast()
     } else {
-        MakeGarbageCollected(LayoutInputReplaced::new(To::<Element>(node))).cast()
+        let image = MakeGarbageCollected(LayoutInputReplaced::new(node));
+        unsafe { &*image }.SetIsGeneratedContent(creation.style_generated);
+        image.cast()
     }
 }
 

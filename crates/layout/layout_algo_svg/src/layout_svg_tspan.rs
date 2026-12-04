@@ -3,7 +3,6 @@
 use std::ops::{Deref, DerefMut};
 
 use foundation::{Traceable, Visitor};
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use layout_base::internal::layout_text::LayoutText;
 use layout_style::style::computed_style::ComputedStyle;
@@ -18,7 +17,7 @@ pub struct LayoutSVGTSpan {
 
 impl LayoutSVGTSpan {
     // cpp: layoutng_svg/layout_svg_tspan.cc:29-29
-    pub fn new(element: *mut Element) -> Self {
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
         let inline = LayoutSVGInline::new(element);
         inline.SetRuntimeClass(LayoutObjectClass::SvgTSpan);
         Self { inline }

@@ -5,7 +5,6 @@
 use std::ops::{Deref, DerefMut};
 
 use foundation::{Traceable, Visitor};
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use layout_base::internal::svg_layout_info::{SVGLayoutInfo, SVGLayoutResult};
 
@@ -20,7 +19,7 @@ pub struct LayoutSVGHiddenContainer {
 }
 
 impl LayoutSVGHiddenContainer {
-    pub fn new(element: *mut Element) -> Self {
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
         let container = LayoutSVGGroup::new(element);
         container.SetRuntimeClass(LayoutObjectClass::SvgHiddenContainer);
         Self { container }

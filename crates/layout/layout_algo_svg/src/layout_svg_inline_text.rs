@@ -10,7 +10,6 @@ use foundation::{
 };
 use layout_base::internal::layout_font_resolver::{CurrentFontResolver, FontRequest};
 use layout_base::internal::layout_input::WritingMode as InputWritingMode;
-use layout_base::internal::layout_node_metadata::Node;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use layout_base::internal::layout_pass_scope::LayoutPassScope;
 use layout_base::internal::layout_text::LayoutText;
@@ -60,7 +59,7 @@ pub struct LayoutSVGInlineText {
 
 impl LayoutSVGInlineText {
     // cpp: layoutng_svg/svg_layout_objects.cc:145-146
-    pub fn new(node: *mut Node, text: BlinkString) -> Self {
+    pub fn new(node: Option<layout_base::internal::layout_object_factory_set::DOMNode>, text: BlinkString) -> Self {
         let text = LayoutText::new(node, NormalizeSvgWhitespace(text));
         text.SetRuntimeClass(LayoutObjectClass::SvgInlineText);
         Self {

@@ -5,7 +5,6 @@ use std::ops::{Deref, DerefMut};
 use foundation::{DynamicTo, LayoutUnit, PhysicalRect, PhysicalSize, Traceable, Visitor};
 use layout_base::internal::layout_algorithm_set::SvgRootSizingInfo;
 use layout_base::internal::layout_box_model_object::LayoutBoxModelObject;
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use layout_base::internal::layout_object_child_list::LayoutObjectChildList;
 use layout_base::internal::layout_replaced::LayoutReplaced;
@@ -28,7 +27,7 @@ pub struct LayoutSVGRoot {
 
 impl LayoutSVGRoot {
     // cpp: layoutng_svg/svg_layout_objects.cc:55-56
-    pub fn new(element: *mut Element) -> Self {
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
         let replaced = LayoutReplaced::new(element);
         replaced.SetRuntimeClass(LayoutObjectClass::SvgRoot);
         Self {

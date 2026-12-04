@@ -1,11 +1,11 @@
 #![allow(non_snake_case)]
 
-use foundation::{DynamicTo, Length, MakeGarbageCollected, To};
+use foundation::{Length, MakeGarbageCollected};
 use layout_base::fragment_items_builder::FragmentItemsBuilder;
 use layout_base::internal::fragment_item_with_offset_fwd::FragmentItemWithOffsetList;
 use layout_base::internal::inline_node::InlineNode;
 use layout_base::internal::layout_input::NodeKind;
-use layout_base::internal::layout_node_metadata::{Element, Node, Text};
+use layout_base::internal::layout_object_factory_set::LayoutObjectCreation;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use layout_base::internal::svg_layout_info::{SVGLayoutInfo, SVGLayoutResult};
 use layout_base::internal::svg_text_attributes_request::{
@@ -44,17 +44,18 @@ use crate::svg_text_layout_attributes_builder::SvgTextLayoutAttributesBuilder;
 use crate::svg_text_scale::CalculateScreenFontSizeScalingFactor;
 
 // cpp: layoutng_svg/assembly.cc:26-57
-fn CreateSvgObject(node: &mut Node, _style: &ComputedStyle) -> *mut LayoutObject {
-    let text = DynamicTo::<Text>(node as *mut Node);
-    if !text.is_null() {
+// Text::CreateTextLayoutObject inside SVG text and the SVG element classes'
+// CreateLayoutObject overrides, over the real node.
+fn CreateSvgObject(creation: &LayoutObjectCreation<'_>, _style: &ComputedStyle) -> *mut LayoutObject {
+    if creation.kind == NodeKind::kText {
         return MakeGarbageCollected(LayoutSVGInlineText::new(
-            node,
-            unsafe { &*text }.data().clone(),
+            creation.node,
+            creation.text.clone(),
         ))
         .cast();
     }
-    let element = To::<Element>(node as *mut Node);
-    match node.InputKind() {
+    let element = creation.node;
+    match creation.kind {
         NodeKind::kSvgViewportContainer => {
             MakeGarbageCollected(LayoutSVGViewportContainer::new(element)).cast()
         }
@@ -66,14 +67,14 @@ fn CreateSvgObject(node: &mut Node, _style: &ComputedStyle) -> *mut LayoutObject
         NodeKind::kSvgResourceGradient | NodeKind::kSvgResourcePattern => MakeGarbageCollected(
             crate::layout_svg_resource_paint_server::LayoutSVGResourcePaintServer::new(
                 element,
-                node.InputKind() == NodeKind::kSvgResourcePattern,
+                creation.kind == NodeKind::kSvgResourcePattern,
             ),
         )
         .cast(),
         NodeKind::kSvgResourceFilter | NodeKind::kSvgResourceMarker => MakeGarbageCollected(
             crate::layout_svg_resource_auxiliary::LayoutSVGResourceAuxiliary::new(
                 element,
-                node.InputKind() == NodeKind::kSvgResourceFilter,
+                creation.kind == NodeKind::kSvgResourceFilter,
             ),
         )
         .cast(),
@@ -90,12 +91,13 @@ fn CreateSvgObject(node: &mut Node, _style: &ComputedStyle) -> *mut LayoutObject
         NodeKind::kSvgInline => MakeGarbageCollected(LayoutSVGInline::new(element)).cast(),
         NodeKind::kSvgTSpan => MakeGarbageCollected(LayoutSVGTSpan::new(element)).cast(),
         NodeKind::kSvgTextPath => {
-            let mut ancestor = node.parentNode().cast::<Node>();
-            while !ancestor.is_null() {
-                if unsafe { &*ancestor }.InputKind() == NodeKind::kSvgText {
+            // The LayoutSVGText the attachment created above this textPath.
+            let mut ancestor = creation.parent;
+            while let Some(object) = unsafe { ancestor.as_ref() } {
+                if object.IsSVGText() {
                     return MakeGarbageCollected(LayoutSVGTextPath::new(element)).cast();
                 }
-                ancestor = unsafe { &*ancestor }.parentNode().cast::<Node>();
+                ancestor = object.Parent() as *const LayoutObject;
             }
             panic!("SVG textPath must be a descendant of SVG text");
         }

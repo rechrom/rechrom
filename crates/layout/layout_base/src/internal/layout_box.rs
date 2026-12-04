@@ -61,7 +61,7 @@ use super::layout_box_layout::{ShouldClampToContentBox, ShouldIncludeScrollbarGu
 use super::layout_box_model_object::LayoutBoxModelObject;
 use super::layout_inline::LayoutInline;
 use super::layout_node_data::LayoutBoxRareData;
-use super::layout_node_metadata::{ContainerNode, Element, Node};
+use super::layout_node_metadata::{Element, Node};
 use super::anchor_map::DisplayLockElementSet;
 use super::layout_object::{
     BoxQuadType, HitTestLocation, HitTestResult, IncludeDescendants,
@@ -1129,7 +1129,7 @@ impl LayoutBox {
     }
 
     // cpp: layoutng/internal/layout_box_geometry.cc:58-59
-    pub fn new(node: *mut ContainerNode) -> Self {
+    pub fn new(node: Option<dom_node::Node>) -> Self {
         let box_ = Self {
             model_object_: LayoutBoxModelObject::new(node),
             scrollbar_freeze_state_: ScrollbarFreezeState::default(),

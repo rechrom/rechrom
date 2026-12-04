@@ -7,7 +7,6 @@
 use std::ops::{Deref, DerefMut};
 
 use foundation::{Traceable, Visitor};
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
 
 use crate::layout_svg_hidden_container::LayoutSVGHiddenContainer;
@@ -20,7 +19,7 @@ pub struct LayoutSVGResourceContainer {
     pub(crate) client_cycle_cache: std::cell::RefCell<crate::svg_resources::ResourceCycleCache>,
 }
 impl LayoutSVGResourceContainer {
-    pub(crate) fn new(element: *mut Element) -> Self {
+    pub(crate) fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
         Self {
             hidden: LayoutSVGHiddenContainer::new(element),
             client_cycle_cache: Default::default(),
@@ -57,7 +56,7 @@ pub struct LayoutSVGResourceClipper {
     resource: LayoutSVGResourceContainer,
 }
 impl LayoutSVGResourceClipper {
-    pub fn new(element: *mut Element) -> Self {
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
         let resource = LayoutSVGResourceContainer::new(element);
         resource.SetRuntimeClass(LayoutObjectClass::SvgResourceClipper);
         Self { resource }

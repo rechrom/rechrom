@@ -17,7 +17,7 @@ use super::super::hit_test_phase::HitTestPhase;
 use super::super::layout_block_flow::LayoutBlockFlow;
 use super::super::layout_box::LayoutBox;
 use super::super::layout_box_core_services::LayoutBoxRecalcScrollableOverflowNG;
-use super::super::layout_node_metadata::{ContainerNode, Element};
+use super::super::layout_node_metadata::Element;
 use super::super::layout_object::{
     HitTestLocation, HitTestResult, LayoutObject, MarkingBehavior, PaintInfo,
     PaintInvalidatorContext, RecalcScrollableOverflowResult, StyleChangeContext,
@@ -106,7 +106,7 @@ const _: () = assert!(std::mem::offset_of!(LayoutBlock, box_) == 0);
 impl LayoutBlock {
     // cpp: layoutng/internal/layout_block.h:96-96
     // cpp: layoutng/internal/layout_block.cc:58-61
-    pub fn new(node: *mut ContainerNode) -> Self {
+    pub fn new(node: Option<dom_node::Node>) -> Self {
         let block = Self {
             box_: LayoutBox::new(node),
             children_: LayoutObjectChildList::default(),
@@ -330,7 +330,7 @@ impl LayoutBlock {
             )
         } else {
             debug_assert!(new_display == EDisplay::kBlock || new_display == EDisplay::kFlowRoot);
-            MakeGarbageCollected(LayoutBlockFlow::new(std::ptr::null_mut())).cast::<LayoutBlock>()
+            MakeGarbageCollected(LayoutBlockFlow::new(None)).cast::<LayoutBlock>()
         };
         unsafe { &mut *layout_block }.SetInputOwnerForAnonymous(parent_ref);
         unsafe { &mut *layout_block }.SetStyle(new_style);

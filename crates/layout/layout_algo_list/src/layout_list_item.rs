@@ -2,7 +2,6 @@
 
 use foundation::{Traceable, Visitor};
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::LayoutObject;
 use layout_base::internal::layout_object::{LayoutObjectClass, StyleChangeContext};
 use layout_style::style::computed_style::ComputedStyle;
@@ -21,8 +20,8 @@ pub struct LayoutListItem {
 
 impl LayoutListItem {
     // cpp: layoutng_list/layout_list_item.cc:12-14
-    pub fn new(element: *mut Element) -> Self {
-        let mut flow = LayoutBlockFlow::new(element.cast());
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
+        let mut flow = LayoutBlockFlow::new(element);
         flow.SetRuntimeClass(LayoutObjectClass::ListItem);
         flow.SetInline(false);
         Self {

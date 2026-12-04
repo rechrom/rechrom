@@ -2,12 +2,10 @@
 
 use std::ops::{Deref, DerefMut};
 
-use foundation::{DynamicTo, IsA, To, Traceable, Visitor};
-use layout_base::internal::form_node_metadata::HTMLTextAreaElement;
+use foundation::{DynamicTo, To, Traceable, Visitor};
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;
 use layout_base::internal::layout_box_model_object::LayoutBoxModelObject;
 use layout_base::internal::layout_invalidation_reason;
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::{
     LayoutObject, LayoutObjectClass, StyleChangeContext,
 };
@@ -23,9 +21,14 @@ pub struct LayoutTextControlInnerEditor {
 
 impl LayoutTextControlInnerEditor {
     // cpp: layoutng_forms/layout_text_control_inner_editor.cc:12-14
-    pub fn new(element: *mut Element) -> Self {
-        let flow = LayoutBlockFlow::new(element.cast());
-        let is_multiline_ = IsA::<HTMLTextAreaElement>(unsafe { &*element }.OwnerShadowHost());
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
+        let flow = LayoutBlockFlow::new(element);
+        // `IsA<HTMLTextAreaElement>(element->OwnerShadowHost())`, read on the
+        // real inner-editor element under the TreeUpdate lease.
+        let is_multiline_ =
+            layout_base::internal::layout_object_factory_set::ConstructionLiveNode(element)
+                .and_then(|element| element.OwnerShadowHost())
+                .is_some_and(|host| host.IsHTMLElement("textarea"));
         flow.SetRuntimeClass(LayoutObjectClass::TextControlInnerEditor);
         Self {
             flow,

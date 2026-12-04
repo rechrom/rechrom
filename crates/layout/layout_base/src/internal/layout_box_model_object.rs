@@ -10,7 +10,7 @@ use layout_style::style::computed_style::ComputedStyle;
 use super::caret_rect::CaretShape;
 use super::layout_box::LayoutBox;
 use super::layout_box_model_tree::LayoutBoxModelObjectBaseForNode;
-use super::layout_node_metadata::{ContainerNode, Element};
+use super::layout_node_metadata::Element;
 use super::layout_object::LayoutObject;
 use super::layout_scrollable_area::PaintLayerScrollableArea;
 pub use super::paint_layer::PaintLayer;
@@ -83,7 +83,7 @@ use crate::block_virtual_dispatch::{
 
 impl LayoutBoxModelObject {
     // cpp: layoutng/internal/layout_box_model_tree.cc:33-35
-    pub fn new(node: *mut ContainerNode) -> Self {
+    pub fn new(node: Option<dom_node::Node>) -> Self {
         let object = Self {
             object_: LayoutBoxModelObjectBaseForNode(node),
             transform_: None,

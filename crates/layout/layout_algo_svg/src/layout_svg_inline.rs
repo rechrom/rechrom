@@ -6,7 +6,6 @@ use foundation::{gfx, DowncastFrom, Traceable, Visitor};
 use layout_base::inline_cursor::InlineCursor;
 use layout_base::internal::layout_box_model_object::PaintLayerType;
 use layout_base::internal::layout_inline::LayoutInline;
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use layout_base::internal::layout_text::LayoutText;
 use layout_style::style::computed_style::ComputedStyle;
@@ -19,7 +18,7 @@ pub struct LayoutSVGInline {
 
 impl LayoutSVGInline {
     // cpp: layoutng_svg/layout_svg_inline.cc:9-11
-    pub fn new(element: *mut Element) -> Self {
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
         let mut inline = LayoutInline::new(element);
         inline.SetRuntimeClass(LayoutObjectClass::SvgInline);
         inline.SetAlwaysCreateLineBoxes(true);

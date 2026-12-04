@@ -4,11 +4,10 @@ use crate::{
     layout_table_cell::LayoutTableCell, layout_table_column::LayoutTableColumn,
     layout_table_row::LayoutTableRow, layout_table_section::LayoutTableSection,
 };
-use foundation::{EDisplay, MakeGarbageCollected, To};
+use foundation::{EDisplay, MakeGarbageCollected};
 use layout_base::internal::{
-    layout_node_metadata::{Element, Node},
     layout_object::LayoutObject,
-    layout_object_factory_set::LayoutObjectFactorySet,
+    layout_object_factory_set::{LayoutObjectCreation, LayoutObjectFactorySet},
 };
 use layout_base::{
     internal::{
@@ -18,8 +17,8 @@ use layout_base::{
 };
 use layout_style::style::computed_style::ComputedStyle;
 // cpp: layoutng_table/assembly.cc:22-44
-fn CreateTableObject(node: &mut Node, style: &ComputedStyle) -> *mut LayoutObject {
-    let element = To::<Element>(node);
+fn CreateTableObject(creation: &LayoutObjectCreation<'_>, style: &ComputedStyle) -> *mut LayoutObject {
+    let element = creation.node;
     match style.Display() {
         EDisplay::kTable | EDisplay::kInlineTable => {
             MakeGarbageCollected(LayoutTable::new(element)).cast()

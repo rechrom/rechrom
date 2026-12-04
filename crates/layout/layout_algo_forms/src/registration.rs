@@ -1,11 +1,11 @@
 #![allow(non_snake_case)]
 
-use foundation::{MakeGarbageCollected, To};
+use foundation::MakeGarbageCollected;
 use layout_base::internal::algorithm_entry::LayoutAlgorithmEntryFor;
-use layout_base::internal::form_control_types::FormControlType;
-use layout_base::internal::layout_input::{NodeConstructionData, NodeKind};
-use layout_base::internal::layout_node_metadata::{Element, Node};
+use layout_base::internal::layout_input::{DOMInputType, NodeConstructionData, NodeKind};
+use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::LayoutObject;
+use layout_base::internal::layout_object_factory_set::LayoutObjectCreation;
 use layout_base::layout_registry::LayoutRegistry;
 use layout_style::style::computed_style::ComputedStyle;
 
@@ -25,37 +25,43 @@ use crate::layout_text_control_multi_line::LayoutTextControlMultiLine;
 use crate::layout_text_control_single_line::LayoutTextControlSingleLine;
 
 // cpp: layoutng_forms/assembly.cc:17-44
-fn CreateFormsObject(node: &mut Node, _style: &ComputedStyle) -> *mut LayoutObject {
+// Element::CreateLayoutObject for the form elements: the inner editor of a
+// text control (TextControlInnerEditorElement), HTMLFieldSetElement,
+// HTMLTextAreaElement and the text-field HTMLInputElement types, read on the
+// real element under the TreeUpdate lease.
+fn CreateFormsObject(
+    creation: &LayoutObjectCreation<'_>,
+    _style: &ComputedStyle,
+) -> *mut LayoutObject {
     let _trace = browser_tracing::span("layout", "layout_algo_forms.CreateObject");
-    let element = To::<Element>(&mut *node);
-    if unsafe { &*element }
-        .InputElementData()
-        .as_ref()
-        .is_some_and(|data| data.text_control_inner_editor)
+    let node = creation.node;
+    let live = creation.LiveNode();
+    if live.is_some_and(|element| {
+        element
+            .GetDocument()
+            .TextControlInnerEditorHost(element.Index())
+            .is_some()
+    }) {
+        return MakeGarbageCollected(LayoutTextControlInnerEditor::new(node)).cast();
+    }
+    if creation.kind == NodeKind::kFieldset {
+        return MakeGarbageCollected(LayoutFieldset::new(node)).cast();
+    }
+    assert_eq!(creation.kind, NodeKind::kFormControl);
+    let Some(element) = live else {
+        return std::ptr::null_mut();
+    };
+    if element.IsHTMLElement("textarea") {
+        return MakeGarbageCollected(LayoutTextControlMultiLine::new(node)).cast();
+    }
+    if element.IsHTMLElement("input")
+        && element
+            .InputType()
+            .is_some_and(DOMInputType::IsTextFieldInputType)
     {
-        return MakeGarbageCollected(LayoutTextControlInnerEditor::new(element)).cast();
+        return MakeGarbageCollected(LayoutTextControlSingleLine::new(node)).cast();
     }
-    if node.InputKind() == NodeKind::kFieldset {
-        return MakeGarbageCollected(LayoutFieldset::new(element)).cast();
-    }
-    assert_eq!(node.InputKind(), NodeKind::kFormControl);
-    let data = unsafe { &*element }.InputElementData().as_ref();
-    assert!(data.is_some_and(|data| data.form_control_type.is_some()));
-    match data.unwrap().form_control_type.unwrap() {
-        FormControlType::kTextArea => {
-            MakeGarbageCollected(LayoutTextControlMultiLine::new(element)).cast()
-        }
-        FormControlType::kInputText
-        | FormControlType::kInputEmail
-        | FormControlType::kInputPassword
-        | FormControlType::kInputSearch
-        | FormControlType::kInputTelephone
-        | FormControlType::kInputUrl
-        | FormControlType::kInputNumber => {
-            MakeGarbageCollected(LayoutTextControlSingleLine::new(element)).cast()
-        }
-        _ => std::ptr::null_mut(),
-    }
+    std::ptr::null_mut()
 }
 
 // cpp: layoutng_forms/assembly.cc:45-49

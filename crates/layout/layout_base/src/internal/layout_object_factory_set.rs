@@ -4,13 +4,60 @@ use layout_style::style::style_difference::StyleDifference;
 use super::layout_block::LayoutBlock;
 use super::layout_block_flow::LayoutBlockFlow;
 use super::layout_box::LayoutBox;
-use super::layout_input::NodeConstructionData;
-use super::layout_node_metadata::{Element, Node};
+use super::layout_input::{LiveNode, NodeConstructionData, NodeKind};
+use super::layout_node_metadata::Element;
 use super::layout_object::LayoutObject;
 use super::layout_replaced::LayoutReplaced;
 
+/// The DOM node handle a LayoutObject is constructed over (Blink `Node*`,
+/// `LayoutObject::node_`). The constructors take `Option<DOMNode>`; None
+/// constructs an anonymous object.
+pub use dom_node::Node as DOMNode;
+
+/// What `LayoutTreeBuilderForElement::CreateLayoutObject` /
+/// `LayoutTreeBuilderForText::CreateLayoutObject`
+/// (core/dom/layout_tree_builder.cc) hand to `Element::CreateLayoutObject` /
+/// `Text::CreateTextLayoutObject`: the real node plus the attachment facts the
+/// DOM's LayoutTreeBuilder decided. Factories take it with the
+/// `ComputedStyle` (Blink `LayoutObject::CreateObject(Element*, const
+/// ComputedStyle&)`).
+#[derive(Clone, Copy)]
+pub struct LayoutObjectCreation<'a> {
+    /// The real DOM node (`Element*` / `Text*`). None for generated content
+    /// the DOM keeps no node for.
+    pub node: Option<DOMNode>,
+    /// The element class the DOM's LayoutTreeBuilder selected: the
+    /// `Element::CreateLayoutObject` override its element dispatches to
+    /// (HTMLImageElement → LayoutImage, SVG element classes, ...).
+    pub kind: NodeKind,
+    /// Style-generated content (ImageContentData / generated ::marker
+    /// content), as `LayoutImage::SetIsGeneratedContent` records it.
+    pub style_generated: bool,
+    /// `Text::data()` (or the generated string) for a LayoutText.
+    pub text: &'a foundation::String,
+    /// The LayoutObject the new one attaches under (LayoutTreeBuilder's
+    /// parent); null for the LayoutView.
+    pub parent: *const LayoutObject,
+}
+
+impl<'a> LayoutObjectCreation<'a> {
+    /// The node read live under the TreeUpdate lease, as Blink's
+    /// `CreateLayoutObject` overrides read their element.
+    pub fn LiveNode(&self) -> Option<LiveNode<'a>> {
+        ConstructionLiveNode(self.node)
+    }
+}
+
+/// The live node a constructor reads under the TreeUpdate lease (Blink
+/// constructors read their `Element*` directly). None outside a lease or for
+/// an anonymous object.
+pub fn ConstructionLiveNode<'a>(node: Option<DOMNode>) -> Option<LiveNode<'a>> {
+    node.and_then(crate::layout_engine::document_lease::LeasedNode)
+}
+
 // cpp: layoutng/internal/layout_object_factory_set.h:19-43
-pub type LayoutObjectFactory = fn(&mut Node, &ComputedStyle) -> *mut LayoutObject;
+pub type LayoutObjectFactory =
+    fn(&LayoutObjectCreation<'_>, &ComputedStyle) -> *mut LayoutObject;
 pub type ElementMetadataFactory = fn(&NodeConstructionData, *const ComputedStyle) -> *mut Element;
 pub type AnonymousLayoutBlockFactory = fn() -> *mut LayoutBlock;
 pub type TableChildInserter = fn(&mut LayoutObject, &mut LayoutObject, *mut LayoutObject);

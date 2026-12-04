@@ -4,7 +4,6 @@ use foundation::{LayoutUnit, MinimumValueForLength};
 use layout_geometry::geometry::box_strut::PhysicalBoxStrut;
 
 use super::layout_box_model_object::LayoutBoxModelObject;
-use super::layout_node_metadata::{ContainerNode, Node};
 use super::layout_object::LayoutObject;
 
 mod layout_invalidation_layout_box_model_tree_mutation;
@@ -12,8 +11,8 @@ mod layout_invalidation_layout_box_model_tree_mutation;
 // The derived owner calls this when constructing its LayoutObject base.
 // Its own fields belong to the pending layout_box_model_object.h record.
 // cpp: layoutng/internal/layout_box_model_tree.cc:33-35
-pub fn LayoutBoxModelObjectBaseForNode(node: *mut ContainerNode) -> LayoutObject {
-    LayoutObject::new_base(node as *mut Node)
+pub fn LayoutBoxModelObjectBaseForNode(node: Option<dom_node::Node>) -> LayoutObject {
+    LayoutObject::new_base(node)
 }
 
 // cpp: layoutng/internal/layout_box_model_object.h:327-355

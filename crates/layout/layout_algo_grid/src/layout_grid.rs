@@ -51,8 +51,8 @@ impl Traceable for LayoutGrid {
 }
 impl LayoutGrid {
     // cpp: layoutng_grid/layout_grid.cc:20-20
-    pub fn new(element: *mut Element) -> Self {
-        let block = LayoutBlock::new(element.cast());
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
+        let block = LayoutBlock::new(element);
         block.SetRuntimeClass(LayoutObjectClass::Grid);
         Self {
             block,

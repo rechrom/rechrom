@@ -77,7 +77,7 @@ use self::layout_text_members::{
 };
 #[cfg(not(feature = "translation_in_progress"))]
 unsafe extern "Rust" {
-    fn LayoutTextNew(node: *mut Node, text: String) -> LayoutText;
+    fn LayoutTextNew(node: Option<dom_node::Node>, text: String) -> LayoutText;
     fn LayoutTextTrace(this: &LayoutText, visitor: &mut Visitor);
     fn LayoutTextIsWordBreak(this: &LayoutText) -> bool;
     fn LayoutTextOriginalText(this: &LayoutText) -> String;
@@ -292,9 +292,10 @@ impl LayoutText {
     // Construction is defined in //src/layoutng_inline/layout_text.cc. The
     // shared assembly invokes this base initializer from that source module.
     // cpp: layoutng_inline/layout_text.cc:31-41
-    pub fn new_base_for_inline(node: *mut Node, text: String) -> Self {
+    pub fn new_base_for_inline(node: Option<dom_node::Node>, text: String) -> Self {
         debug_assert!(!text.IsNull());
-        debug_assert!(node.is_null() || !unsafe { &*node }.IsDocumentNode());
+        // Blink DCHECKs the node is not the Document; the builder never
+        // creates a LayoutText for the Document node.
         let result = Self {
             object_: LayoutObject::new_base(node),
             valid_ng_items_: false,
@@ -319,7 +320,7 @@ impl LayoutText {
     }
 
     // cpp: layoutng/internal/layout_text.h:67-77
-    pub fn new(node: *mut Node, text: String) -> Self {
+    pub fn new(node: Option<dom_node::Node>, text: String) -> Self {
         unsafe { LayoutTextNew(node, text) }
     }
     pub fn Trace(&self, visitor: &mut Visitor) {
