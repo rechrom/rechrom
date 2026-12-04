@@ -26,6 +26,16 @@ pub(super) fn refresh_retained_scroll_geometry(
         });
     }
 
+    // No scroller carries SetNeedsPaintPropertyUpdate since the resident
+    // result was last refreshed or published (an earlier Paint-purpose layout
+    // already refreshed them): the scroll paint properties are current and
+    // there is nothing to walk.
+    if engine.pending_scroll_ids_.is_empty() {
+        return Some(RetainedScrollRefresh {
+            update: ScrollLayoutUpdate::RetainedGeometry,
+            indexed_refresh: Some(true),
+        });
+    }
     engine.EnsureScrollPaintIndex(fragments);
     let mut heap = LayoutHeapScope::new();
     let _pass = LayoutPassScope::new(&engine.algorithms_, &engine.objects_);
