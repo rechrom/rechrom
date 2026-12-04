@@ -19,3 +19,7 @@ pub use crate::system_fonts::FontQueryCollector;
 /// A document web font registered with the collector. Document resources
 /// build it.
 pub use crate::web_fonts::WebFontFace;
+/// Platform font settings the embedding queries once (FontCache statics on
+/// Windows: menu/caption/status fonts, ANSI code page, antialias/LCD).
+/// Style reads the system fonts, Raster the text rendering flags.
+pub use crate::fonts::font_cache_win::{SystemFontMetrics, SystemFontSettings};

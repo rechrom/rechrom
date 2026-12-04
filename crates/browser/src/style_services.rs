@@ -158,7 +158,7 @@ impl style::resolver::style_builder::FontMetricsResolver for StyleFontMetricsRes
     fn WillUseFont(&self, description: &font_engine::description::FontDescription) {
         let engine = self.state.borrow().engine.clone();
         let result = engine.with_mut(|engine| {
-            let version = engine.ContextVersion();
+            let version = engine.Query().ContextVersion();
             engine.GetMetrics(description, version)
         });
         if let font_engine::FontCompute::Pending(pending) = result {
@@ -174,7 +174,7 @@ impl style::resolver::style_builder::FontMetricsResolver for StyleFontMetricsRes
         let engine = state.engine.clone();
         drop(state);
         let result = engine.with_mut(|engine| {
-            let version = engine.ContextVersion();
+            let version = engine.Query().ContextVersion();
             engine.GetMetrics(description, version)
         });
         match result {

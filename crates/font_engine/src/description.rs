@@ -94,3 +94,6 @@ pub use crate::resolver::FontSmoothing;
 pub use crate::resolver::{FontFace, FontFaceCatalog, FontUnicodeRange};
 /// `FontEngine::ResolveFont`'s request. Layout's font adapter builds it.
 pub use crate::resolver::FontRequest;
+/// OpenType tag parsing for font-feature/variation settings. Style's font
+/// builders read it.
+pub use crate::fonts::opentype::font_settings::AtomicStringToFourByteTag;

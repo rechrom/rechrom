@@ -340,7 +340,7 @@ impl FontFallbackSource for ResolvedFontSource {
                     &face.variations,
                     prepared.supports_optical_size
                         && description.FontOpticalSizing()
-                            == crate::OpticalSizing::kAutoOpticalSizing,
+                            == crate::fonts::font_optical_sizing::OpticalSizing::kAutoOpticalSizing,
                     prepared.supports_weight,
                     // Optical sizing uses the specified CSS size, not the zoomed
                     // or font-size-adjusted effective size.

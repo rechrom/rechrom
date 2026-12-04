@@ -1221,6 +1221,7 @@ impl font_engine::embedder::FontBackend for SkiaFontBackend {
         // the same CTFont here blocks first layout on another full font open.
         if variations == self.variations {
             return Arc::new(Self {
+                render_settings: self.render_settings,
                 bytes: self.bytes.clone(),
                 face_index: self.face_index,
                 resolved_family: self.resolved_family.clone(),
@@ -1230,6 +1231,7 @@ impl font_engine::embedder::FontBackend for SkiaFontBackend {
             });
         }
         Arc::new(Self::New(
+            self.render_settings,
             self.bytes.clone(),
             self.face_index,
             self.resolved_family.clone(),

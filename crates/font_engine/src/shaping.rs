@@ -64,3 +64,6 @@ pub use crate::fonts::text_fragment_paint_info::TextFragmentPaintInfo;
 pub use crate::fonts::font_services::FontEmphasisMarkHeight;
 /// OpenType MATH table queries. Layout's MathML algorithms read them.
 pub use crate::fonts::opentype::open_type_math_support::{MathConstants, OpenTypeMathSupport};
+/// Fallback priority of a shaped run (font_fallback_priority.h). Layout
+/// inline segmentation reads it with the run segments.
+pub use crate::fonts::font_fallback_priority::FontFallbackPriority;

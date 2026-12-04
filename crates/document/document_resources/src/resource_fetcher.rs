@@ -1137,7 +1137,7 @@ impl DocumentResourceFetcher {
             .iter()
             .enumerate()
             .filter(|(_, face)| set.Has(&face.owner))
-            .map(|(index, face)| font_engine::mutation::WebFontFace {
+            .map(|(index, face)| font_engine::system::WebFontFace {
                 rule_id: index as u64,
                 family: face.metadata.family.clone(),
                 weight: face.metadata.weight,

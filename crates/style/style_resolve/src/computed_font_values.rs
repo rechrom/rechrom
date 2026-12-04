@@ -3,7 +3,7 @@
 use crate::css_values::{self as values, Value};
 use font_engine::description::{
     EastAsianForm, EastAsianWidth, FontSizeAdjust, FontSynthesisSmallCaps, FontSynthesisStyle,
-    FontSynthesisWeight, FontVariantEmoji, FontVariantPosition, Kerning, Metric, NumericFigure,
+    FontSynthesisWeight, FontVariantEmoji, FontVariantPosition, Kerning, FontSizeAdjustMetric as Metric, NumericFigure,
     NumericFraction, NumericSpacing, OpticalSizing, Ordinal, SlashedZero,
 };
 use foundation::{AtomicString, CSSPropertyID as P, CSSValueID as V, String as BlinkString};

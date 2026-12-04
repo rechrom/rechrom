@@ -395,7 +395,7 @@ impl DragLabelFontContext for DragFontContext<'_> {
         &self,
         description: &font_engine::description::FontDescription,
     ) -> io::Result<font_engine::description::FontMetrics> {
-        self.Compute(|engine| engine.GetMetrics(description, engine.ContextVersion()))
+        self.Compute(|engine| engine.GetMetrics(description, engine.Query().ContextVersion()))
     }
     fn Shape(
         &self,

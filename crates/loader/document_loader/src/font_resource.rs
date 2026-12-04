@@ -139,7 +139,7 @@ impl FontResource {
                 self.decode.borrow_mut().take();
                 *self.decoded.borrow_mut() = Some(
                     result
-                        .and_then(font_engine::mutation::AcceptDecodedWebFont)
+                        .and_then(font_engine::embedder::AcceptDecodedWebFont)
                         .map(Into::into)
                         .map_err(|error| error.to_string()),
                 );

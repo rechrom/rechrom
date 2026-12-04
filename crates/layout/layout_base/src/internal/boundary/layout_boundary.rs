@@ -10,7 +10,7 @@ use std::ffi::c_void;
 use std::sync::Arc;
 
 use font_engine::shaping::IsCanvasRotationInVerticalUpright;
-use font_engine::description::{MathConstants, OpenTypeMathSupport};
+use font_engine::shaping::{MathConstants, OpenTypeMathSupport};
 use text_break::hyphenation::HyphenationBackend;
 use text_break::hyphenation_services::{
     HyphenationResolver, HyphenationResolverScope,

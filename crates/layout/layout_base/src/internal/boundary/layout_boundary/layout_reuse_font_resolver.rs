@@ -41,7 +41,11 @@ pub(super) fn EngineFontResolver(space: &ConstraintSpace) -> Box<dyn FontResolve
         space.font_backend_factory.clone(),
         metric_scale as f32,
     );
-    engine.SetQueryCollector(space.font_queries.clone());
+    engine
+        .Apply(font_engine::mutation::FontMutation::BindQueryCollector(
+            space.font_queries.clone(),
+        ))
+        .expect("binding the query collector cannot fail");
     Box::new(engine)
 }
 

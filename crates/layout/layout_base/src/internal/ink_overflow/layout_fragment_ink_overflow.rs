@@ -826,7 +826,7 @@ fn ComputeEmphasisMarkOverflow(
 ) -> LogicalRect {
     let font = style.GetFont();
     debug_assert!(!font.is_null());
-    let emphasis_mark_height = font_engine::description::FontEmphasisMarkHeight(
+    let emphasis_mark_height = font_engine::shaping::FontEmphasisMarkHeight(
         unsafe { &*font },
         style.TextEmphasisMarkString(),
     );

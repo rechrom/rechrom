@@ -5,7 +5,7 @@ use super::*;
 use font_engine::description::{
     EastAsianForm, EastAsianWidth, FontDescription, FontSizeAdjust,
     FontSizeAdjustValueType as ValueType, FontVariantAlternates, FontVariantCaps,
-    FontVariantEastAsian, FontVariantNumeric, FontVariantPosition, LigaturesState, Metric,
+    FontVariantEastAsian, FontVariantNumeric, FontVariantPosition, LigaturesState, FontSizeAdjustMetric as Metric,
     NumericFigure, NumericFraction, NumericSpacing, Ordinal, SlashedZero, VariantLigatures,
 };
 use CSSPropertyID::*;

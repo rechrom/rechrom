@@ -200,7 +200,7 @@ impl DocumentResourceFetcher {
                     .GetDecodeEngine()
                     .GetWebFontDecoder()
                     .Decode(bytes)
-                    .and_then(font_engine::mutation::AcceptDecodedWebFont);
+                    .and_then(font_engine::embedder::AcceptDecodedWebFont);
                 let mut pending = self.MakePendingFontFace(face.clone(), Vec::new());
                 match result {
                     Ok(bytes) => {
@@ -569,7 +569,21 @@ impl DocumentResourceFetcher {
     ) {
         let mut constraints = self.constraints.borrow_mut();
         if let Some(engine) = constraints.font_engine.clone() {
-            constraints.fonts = engine.with_mut(|engine| engine.FontFaceCacheChanged(owner, font));
+            // FontFaceCache::Add / Remove (core/css/font_face_cache.cc:46-65,
+            // 96-131): a loaded face replaces its owner's rule, None removes it.
+            constraints.fonts = engine.with_mut(|engine| {
+                use font_engine::mutation::{FontFaceState, FontMutation, FontRule};
+                let mutation = match font {
+                    Some(font) => FontMutation::UpsertRule(FontRule {
+                        id: owner,
+                        family: font.family.clone(),
+                        state: FontFaceState::Ready(font),
+                    }),
+                    None => FontMutation::RemoveRule(owner),
+                };
+                engine.Apply(mutation).expect("source FontFaceCache mutation");
+                engine.ResolvedFaces()
+            });
         }
         drop(constraints);
         let invalidation = self.document.borrow_mut().FontsNeedUpdate();

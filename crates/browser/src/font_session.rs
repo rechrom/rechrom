@@ -45,7 +45,7 @@ impl SystemFontSession {
         }
     }
     pub(crate) fn ContextVersion(&self) -> FontContextVersion {
-        self.engine.with_mut(|engine| engine.ContextVersion())
+        self.engine.with_mut(|engine| engine.Query().ContextVersion())
     }
     /// LocalFontFaceSource::IsLocalFontAvailable uses an exact unique-name
     /// query against this same platform font session (local_font_face_source.cc).
@@ -78,7 +78,7 @@ impl SystemFontSession {
         }
         constraints.fonts = self.engine.with_mut(|engine| engine.ResolvedFaces());
         self.engine
-            .with_mut(|engine| engine.ResolvedSystemMatch(&query))
+            .with_mut(|engine| engine.Query().ResolvedSystemMatch(&query))
     }
     /// Complete explicit synchronous FontEngine misses through the same native
     /// provider, used by source PlainTextPainter outside a Layout pass.
@@ -114,13 +114,13 @@ impl SystemFontSession {
         constraints: &mut ConstraintSpace,
     ) {
         self.EnvironmentChanged(constraints);
-        provider.SetContextVersion(self.engine.with_mut(|engine| engine.ContextVersion()));
+        provider.SetContextVersion(self.engine.with_mut(|engine| engine.Query().ContextVersion()));
         *self.provider.borrow_mut() = provider;
     }
     pub(crate) fn EnvironmentChanged(&mut self, constraints: &mut ConstraintSpace) {
         let version = FontContextVersion(
             self.engine
-                .with_mut(|engine| engine.ContextVersion())
+                .with_mut(|engine| engine.Query().ContextVersion())
                 .0
                 .checked_add(1)
                 .expect("font context version exhausted"),
@@ -148,7 +148,13 @@ impl SystemFontSession {
         let previous_revision = collector.Revision();
         let previous_binding_revision = collector.BindingRevision();
         self.engine
-            .with_mut(|engine| engine.SetQueryCollector(Some(collector.clone())));
+            .with_mut(|engine| {
+                engine
+                    .Apply(font_engine::mutation::FontMutation::BindQueryCollector(Some(
+                        collector.clone(),
+                    )))
+                    .expect("query collector binding")
+            });
         let queries = collector.Drain();
         trace.set("queries", queries.len() as f64);
         // An ordinary layout pass has no font-host work. Keep the exact shared

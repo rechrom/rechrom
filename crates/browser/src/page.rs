@@ -2009,10 +2009,12 @@ impl PageState {
             }),
             constraints.font_backend_factory.clone(),
         );
-        font_engine.SetDeviceScaleFactor(
+        font_engine
+            .Apply(font_engine::mutation::FontMutation::DeviceScaleFactorChanged(
             (constraints.device_pixel_ratio / constraints.layout_zoom_factor.max(f64::MIN_POSITIVE))
                 as f32,
-        );
+            ))
+            .expect("device scale factor mutation");
         font_engine
             .Apply(font_engine::mutation::FontMutation::SetFaces(
                 constraints.fonts.iter().cloned().collect(),
@@ -2022,11 +2024,15 @@ impl PageState {
         // (web_view_impl.cc:3647-3668) stores the renderer preferences' system
         // fonts and text rendering in FontCache before the document styles.
         font_engine
-            .ApplyMutation(font_engine::FontMutation::SystemSettingsChanged(
+            .Apply(font_engine::mutation::FontMutation::SystemSettingsChanged(
                 crate::system_font_provider::PlatformSystemFontSettings().clone(),
             ))
             .expect("system font settings mutation");
-        font_engine.SetQueryCollector(constraints.font_queries.clone());
+        font_engine
+            .Apply(font_engine::mutation::FontMutation::BindQueryCollector(
+                constraints.font_queries.clone(),
+            ))
+            .expect("query collector binding");
         let font_engine = font_engine::FontEngineHandle::new(font_engine);
         constraints.font_engine = Some(font_engine.clone());
         let style_font_metrics = Rc::new(crate::style_services::StyleFontMetricsResolver::new(
@@ -6016,7 +6022,13 @@ impl Page {
             let metric_scale = constraints.device_pixel_ratio
                 / constraints.layout_zoom_factor.max(f64::MIN_POSITIVE);
             if let Some(engine) = &constraints.font_engine {
-                engine.with_mut(|engine| engine.SetDeviceScaleFactor(metric_scale as f32));
+                engine.with_mut(|engine| {
+                    engine
+                        .Apply(font_engine::mutation::FontMutation::DeviceScaleFactorChanged(
+                            metric_scale as f32,
+                        ))
+                        .expect("device scale factor mutation")
+                });
             }
             drop(constraints);
             // ChromeClientImpl::WindowToViewportScalar follows the device

@@ -1,6 +1,7 @@
 #![allow(non_snake_case, unused_unsafe)]
 
-use font_engine::shaping::{FontFallbackPriority, RenderOrientation, RunSegmenterRange};
+use font_engine::description::FontFallbackPriority;
+use font_engine::shaping::{RenderOrientation, RunSegmenterRange};
 use foundation::{HeapVector, MakeGarbageCollected, Vector, Visitor};
 
 use super::super::inline_item::InlineItem;
