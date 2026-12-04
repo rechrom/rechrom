@@ -6,7 +6,7 @@ use font_engine::{
     description::{Font, FontBaseline, SimpleFontData},
     shaping::TextFragmentPaintInfo,
 };
-use foundation::{gfx, LayoutUnit, Member, Visitor};
+use foundation::{ LayoutUnit, Member, Visitor};
 
 // cpp: layoutng/internal/used_font.h:28-34
 // cpp: layoutng/internal/used_font.h:76-84

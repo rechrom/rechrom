@@ -82,11 +82,11 @@ fn ScaleToEnclosingRect2d(rect: Rect, x_scale: f32, y_scale: f32) -> Rect {
     if x_scale == 1.0 && y_scale == 1.0 {
         return rect;
     }
-    ToEnclosingRect(RectF::new(
-        rect.x as f32 * x_scale,
-        rect.y as f32 * y_scale,
-        rect.width as f32 * x_scale,
-        rect.height as f32 * y_scale,
+    ToEnclosingRect(RectF::FromXYWH(
+        rect.x() as f32 * x_scale,
+        rect.y() as f32 * y_scale,
+        rect.width() as f32 * x_scale,
+        rect.height() as f32 * y_scale,
     ))
 }
 
@@ -510,10 +510,10 @@ impl SurfaceAggregator {
                                 let (extra_content_scale_x, extra_content_scale_y) =
                                     if *stretch_content_to_fill_bounds {
                                         (
-                                            quad.geometry.rect.width as f32
-                                                / root.output_rect.width.max(1) as f32,
-                                            quad.geometry.rect.height as f32
-                                                / root.output_rect.height.max(1) as f32,
+                                            quad.geometry.rect.width() as f32
+                                                / root.output_rect.width().max(1) as f32,
+                                            quad.geometry.rect.height() as f32
+                                                / root.output_rect.height().max(1) as f32,
                                         )
                                     } else {
                                         let parent_scale = frame
@@ -546,8 +546,8 @@ impl SurfaceAggregator {
             }
             let mut output = source.output_rect;
             if self.max_render_target_size_ > 0 {
-                output.width = output.width.min(self.max_render_target_size_);
-                output.height = output.height.min(self.max_render_target_size_);
+                output.set_width(output.width().min(self.max_render_target_size_));
+                output.set_height(output.height().min(self.max_render_target_size_));
             }
             let force_full = !damage_continuous
                 || (!frame.frame_drawn && RenderPassNeedsFullDamage(source, false))
@@ -754,8 +754,8 @@ impl SurfaceAggregator {
             .map(|root| {
                 let index = passes.iter().position(|pass| pass.id == root.pass_id)?;
                 let pass = &passes[index];
-                let same_size = pass.output_rect.width == root.destination.width
-                    && pass.output_rect.height == root.destination.height;
+                let same_size = pass.output_rect.width() == root.destination.width()
+                    && pass.output_rect.height() == root.destination.height();
                 let mergeable = same_size
                     && pass.transform_to_root_target.as_source().IsIdentity()
                     && !pass.quad_list.is_empty()
@@ -850,8 +850,8 @@ impl SurfaceAggregator {
                 .expect("display roots have distinct render passes");
             if !mergeable {
                 let source = pass.output_rect;
-                let scale_x = destination.width as f32 / source.width as f32;
-                let scale_y = destination.height as f32 / source.height as f32;
+                let scale_x = destination.width() as f32 / source.width() as f32;
+                let scale_y = destination.height() as f32 / source.height() as f32;
                 let mut state =
                     crate::common::quads::aggregated_render_pass::SharedQuadState::default();
                 state
@@ -862,8 +862,8 @@ impl SurfaceAggregator {
                     .quad_to_target_transform
                     .transform_mut()
                     .PostTranslate(
-                        destination.x as f32 - source.x as f32 * scale_x,
-                        destination.y as f32 - source.y as f32 * scale_y,
+                        destination.x() as f32 - source.x() as f32 * scale_x,
+                        destination.y() as f32 - source.y() as f32 * scale_y,
                     );
                 state.quad_layer_rect = source;
                 state.visible_quad_layer_rect = source;
@@ -902,8 +902,8 @@ impl SurfaceAggregator {
             let pass = owned_passes[*index]
                 .take()
                 .expect("mergeable roots have distinct render passes");
-            let dx = destination.x - pass.output_rect.x;
-            let dy = destination.y - pass.output_rect.y;
+            let dx = destination.x() - pass.output_rect.x();
+            let dy = destination.y() - pass.output_rect.y();
             let state_base = display_root.shared_quad_state_list.len();
             for mut state in pass.shared_quad_state_list {
                 state
@@ -912,8 +912,8 @@ impl SurfaceAggregator {
                     .PostTranslate(dx as f32, dy as f32);
                 let mut clip = state.clip_rect.unwrap_or(*destination);
                 if state.clip_rect.is_some() {
-                    clip.x = clip.x.saturating_add(dx);
-                    clip.y = clip.y.saturating_add(dy);
+                    clip.set_x(clip.x().saturating_add(dx));
+                    clip.set_y(clip.y().saturating_add(dy));
                     clip.Intersect(*destination);
                 }
                 state.clip_rect = Some(clip);
@@ -1095,20 +1095,20 @@ fn MapRectToDestination(source: Rect, destination: Rect, mut damage: Rect) -> Re
     if damage.IsEmpty() || source.IsEmpty() || destination.IsEmpty() {
         return Rect::default();
     }
-    let relative_left = (damage.x - source.x) as i64;
-    let relative_top = (damage.y - source.y) as i64;
-    let relative_right = (damage.right() - source.x) as i64;
-    let relative_bottom = (damage.bottom() - source.y) as i64;
+    let relative_left = (damage.x() - source.x()) as i64;
+    let relative_top = (damage.y() - source.y()) as i64;
+    let relative_right = (damage.right() - source.x()) as i64;
+    let relative_bottom = (damage.bottom() - source.y()) as i64;
     let scale_floor = |value: i64, target: i32, extent: i32| -> i32 {
         (value * target as i64 / extent as i64) as i32
     };
     let scale_ceil = |value: i64, target: i32, extent: i32| -> i32 {
         ((value * target as i64 + extent as i64 - 1) / extent as i64) as i32
     };
-    let left = destination.x + scale_floor(relative_left, destination.width, source.width);
-    let top = destination.y + scale_floor(relative_top, destination.height, source.height);
-    let right = destination.x + scale_ceil(relative_right, destination.width, source.width);
-    let bottom = destination.y + scale_ceil(relative_bottom, destination.height, source.height);
+    let left = destination.x() + scale_floor(relative_left, destination.width(), source.width());
+    let top = destination.y() + scale_floor(relative_top, destination.height(), source.height());
+    let right = destination.x() + scale_ceil(relative_right, destination.width(), source.width());
+    let bottom = destination.y() + scale_ceil(relative_bottom, destination.height(), source.height());
     let mut mapped = Rect::FromBounds(left, top, right, bottom);
     mapped.Intersect(destination);
     mapped

@@ -141,7 +141,7 @@ impl LayoutCustomScrollbarPart {
 
     // Source: custom_scrollbar.cc:417-423. These extracted anonymous parts
     // do not run general Layout; their canonical FragmentData owns paint offset.
-    pub fn SetPartFrameRect(&mut self, rect: &foundation::gfx::Rect) {
+    pub fn SetPartFrameRect(&mut self, rect: &gfx::Rect) {
         self.fragment_data_
             .SetPaintOffset(&foundation::PhysicalOffset::new(
                 LayoutUnit::from_signed(rect.x()),

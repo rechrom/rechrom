@@ -53,7 +53,7 @@ pub struct NativeGeometryMapperContext {
     pub singular_transform_fix: bool,
 }
 fn rect(value: crate::PaintRect) -> Rect {
-    ToEnclosingRect(RectF::new(
+    ToEnclosingRect(RectF::FromXYWH(
         value.x as f32,
         value.y as f32,
         value.width as f32,
@@ -225,7 +225,7 @@ impl GeometryMapperState for NativeGeometryState {
 }
 
 fn float_rect(r: crate::PaintRect) -> RectF {
-    RectF::new(r.x as f32, r.y as f32, r.width as f32, r.height as f32)
+    RectF::FromXYWH(r.x as f32, r.y as f32, r.width as f32, r.height as f32)
 }
 fn clip_rect(r: paint_property_tree::ClipLayoutRect) -> FloatClipRect {
     let mut value = r
@@ -329,14 +329,14 @@ impl GeometryMapperContext for NativeGeometryMapperContext {
                 .canonical()
                 .expect("validated PaintInput native filters")
                 .MapRect(
-                    foundation::gfx::Rect::new(
-                        foundation::gfx::Point::new(r.x, r.y),
-                        foundation::gfx::Size::new(r.width, r.height),
+                    gfx::Rect::new(
+                        gfx::Point::new(r.x(), r.y()),
+                        gfx::Size::new(r.width(), r.height()),
                     ),
                     None,
                 )
         });
-        Rect::new(r.x(), r.y(), r.width(), r.height())
+        Rect::FromXYWH(r.x(), r.y(), r.width(), r.height())
     }
     fn SelfOrAncestorParticipatesInViewTransition(&self, e: &NativeEffectNode) -> bool {
         read(|a| e.node().state(a).self_or_ancestor_participates_in_view_transition)

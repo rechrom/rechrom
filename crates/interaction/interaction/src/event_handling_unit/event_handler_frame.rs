@@ -25,7 +25,7 @@ use crate::{
         EventHandlerTurn, HitTestResult, },
     ownership::InteractionDocument,
 };
-use foundation::{gfx, PhysicalOffset, PhysicalRect, PhysicalSize};
+use foundation::{ PhysicalOffset, PhysicalRect, PhysicalSize};
 use interaction_default::core::page::autoscroll_controller::{
     AutoscrollController, AutoscrollControllerState, AutoscrollFrame,
 };

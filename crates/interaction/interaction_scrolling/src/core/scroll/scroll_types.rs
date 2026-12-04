@@ -23,7 +23,7 @@
 
 pub use crate::public::mojom::input::scroll_direction::ScrollDirection;
 use crate::public::mojom::scroll::scroll_enums::ScrollType;
-use foundation::gfx::Vector2dF;
+use gfx::Vector2dF;
 
 // Source: scroll_types.h:37-49
 pub type ScrollOffset = Vector2dF;

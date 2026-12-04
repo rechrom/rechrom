@@ -10,8 +10,8 @@
 pub fn CrossProduct(lhs: Vector2dF, rhs: Vector2dF) -> f64 {
     lhs.x() as f64 * rhs.y() as f64 - lhs.y() as f64 * rhs.x() as f64
 }
-pub use crate::gfx::QuadF;
-use crate::gfx::{PointF, RectF, SizeF, Vector2dF};
+pub use crate::geometry::QuadF;
+use crate::geometry::{PointF, RectF, SizeF, Vector2dF};
 
 // Source: ui/gfx/geometry/quad_f.cc:16-37
 fn RightMostCornerToVector(rect: &RectF, vector: Vector2dF) -> PointF {

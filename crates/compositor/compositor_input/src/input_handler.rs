@@ -850,7 +850,7 @@ impl InputHandler {
         result.current_visual_offset = self.GetVisualScrollOffset(host, &node);
         result
             .current_visual_offset
-            .Scale(host.ActiveTree_page_scale_factor_for_scroll());
+            .ScaleUniform(host.ActiveTree_page_scale_factor_for_scroll());
         if host.ScrollTree_ShouldRealizeScrollsOnMain(&node) {
             result.needs_main_thread_repaint = true;
         }
@@ -1471,7 +1471,7 @@ impl InputHandler {
     ) -> TouchStartOrMoveEventListenerType {
         let r = RectF::from(rect);
         let dsf = host.ActiveTree_device_scale_factor();
-        let device = RectF::new(r.x() * dsf, r.y() * dsf, r.width() * dsf, r.height() * dsf);
+        let device = RectF::FromXYWH(r.x() * dsf, r.y() * dsf, r.width() * dsf, r.height() * dsf);
         let layer =
             host.ActiveTree_FindLayerThatIsHitByPointInTouchHandlerRegion(&self.View(), device);
         let Some(layer) = layer else {
@@ -1486,7 +1486,7 @@ impl InputHandler {
             let mut clipped = false;
             let hit =
                 MathUtil::MapQuad(&inverse, QuadF::FromRect(device), &mut clipped).BoundingBox();
-            let rect = Rect::new(
+            let rect = Rect::FromXYWH(
                 hit.x().round() as i32,
                 hit.y().round() as i32,
                 hit.width().round() as i32,
@@ -1731,8 +1731,8 @@ impl InputHandler {
         }
         *initial = current;
         *target = snap.position;
-        target.Scale(factor);
-        initial.Scale(factor);
+        target.ScaleUniform(factor);
+        initial.ScaleUniform(factor);
         let id = node_read!(host, node, |n| n.element_id);
         self.EnsureSnapAnimationData(id);
         self.SetAnimatingSnapTargetsForElement(id, snap.target_element_ids);

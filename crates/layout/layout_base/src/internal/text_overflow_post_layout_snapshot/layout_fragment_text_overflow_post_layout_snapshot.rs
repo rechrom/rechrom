@@ -109,7 +109,7 @@ pub(crate) fn UpdateTextOverflowPostLayoutSnapshots(root: &mut LayoutObject) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use foundation::{gfx, LayoutHeapScope};
+    use foundation::{ LayoutHeapScope};
     use layout_style::style::scroll_enums::mojom::blink::ScrollType;
 
     #[test]

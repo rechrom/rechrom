@@ -10,7 +10,7 @@ use crate::{
 };
 use crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache;
 fn rect(p: paint_artifact::PaintRect) -> Rect {
-    crate::commit::geometry::ToEnclosingRect(RectF::new(
+    crate::commit::geometry::ToEnclosingRect(RectF::FromXYWH(
         p.x as f32,
         p.y as f32,
         p.width as f32,
@@ -137,13 +137,13 @@ impl EffectNode {
                 return self.FilterOutputBounds();
             }
             let r = ops.MapRect(
-                foundation::gfx::Rect::new(
-                    foundation::gfx::Point::new(input.x, input.y),
-                    foundation::gfx::Size::new(input.width, input.height),
+                gfx::Rect::new(
+                    gfx::Point::new(input.x(), input.y()),
+                    gfx::Size::new(input.width(), input.height()),
                 ),
                 None,
             );
-            Rect::new(r.x(), r.y(), r.width(), r.height())
+            Rect::FromXYWH(r.x(), r.y(), r.width(), r.height())
         })
     }
 }

@@ -89,7 +89,7 @@ fn DrawingShouldFillScrollingContentsLayer(
             .map(|scroll| scroll.ContentsRect(a))
     })
     .map(|contents| {
-        crate::commit::geometry::ToEnclosingRect(RectF::new(
+        crate::commit::geometry::ToEnclosingRect(RectF::FromXYWH(
             contents.x as f32,
             contents.y as f32,
             contents.width as f32,
@@ -98,7 +98,7 @@ fn DrawingShouldFillScrollingContentsLayer(
     });
     if let Some(scroll_rect) = scroll_rect {
         let bounds = layer.bounds(c);
-        return bounds.width() >= scroll_rect.width && bounds.height() >= scroll_rect.height;
+        return bounds.width() >= scroll_rect.width() && bounds.height() >= scroll_rect.height();
     }
     false
 }
@@ -283,7 +283,7 @@ impl ContentLayerClientImpl {
                     .raster_invalidator_
                     .GetTrackingMutable()
                     .expect("source tracking enabled"),
-                interest_rect: Rect::new(0, 0, bounds.width(), bounds.height()),
+                interest_rect: Rect::FromXYWH(0, 0, bounds.width(), bounds.height()),
                 debug_name: chunks.artifact().ClientDebugName(first_client).to_owned(),
             })
         } else {
@@ -358,7 +358,7 @@ impl ContentLayerClientImpl {
                 .expect("unfinalized display list");
             list.StartPaint();
             list.push(PaintOp::Noop);
-            list.EndPaintOfUnpaired(Rect::new(0, 0, bounds.width(), bounds.height()));
+            list.EndPaintOfUnpaired(Rect::FromXYWH(0, 0, bounds.width(), bounds.height()));
         }
         Arc::get_mut(self.cc_display_item_list_.as_mut().unwrap())
             .expect("unfinalized display list")
@@ -368,7 +368,7 @@ impl ContentLayerClientImpl {
             .SetBackgroundColor(pending.ComputeBackgroundColor(), c);
         let contents_opaque = self.cc_picture_layer_.LayerRef().background_color(c)
             != Color4f::default()
-            && pending.RectKnownToBeOpaque().Contains(RectF::new(
+            && pending.RectKnownToBeOpaque().Contains(&RectF::FromXYWH(
                 offset.x(),
                 offset.y(),
                 bounds.width() as f32,

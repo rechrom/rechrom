@@ -55,7 +55,7 @@ impl canvas::draw_element_image::DrawElementImageGeometryHost for DOMCanvasDrawE
     fn UpdateDrawnElementGeometry(
         &self,
         element: canvas::CanvasElementIdentity,
-        transform: foundation::gfx::Transform,
+        transform: gfx::Transform,
         update_hit_test_order: bool,
     ) {
         let Some(owner) = self.owner.upgrade() else {
@@ -164,7 +164,7 @@ impl PersistentDocument {
         self.canvas_runtime_features
             .set((draw_element, element_transform));
     }
-    pub fn UsedCanvasTransformForLayout(&self, node: usize) -> Option<&foundation::gfx::Transform> {
+    pub fn UsedCanvasTransformForLayout(&self, node: usize) -> Option<&gfx::Transform> {
         let (draw_element, element_transform) = self.canvas_runtime_features.get();
         (element_transform && self.CanvasForDrawing(node, draw_element).is_some())
             .then(|| self.canvas_transforms.get(&self.Node(node).Id()))
@@ -284,7 +284,7 @@ impl PersistentDocument {
         &mut self,
         canvas: usize,
         element: usize,
-        transform: Option<foundation::gfx::Transform>,
+        transform: Option<gfx::Transform>,
         update_hit_test_order: bool,
         enabled: bool,
     ) {

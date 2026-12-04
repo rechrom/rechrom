@@ -420,7 +420,7 @@ impl<'a> LiveNode<'a> {
 
     /// The canvas-drawn element's used canvas transform (canvas
     /// drawElementImage), when ElementCanvasTransform is enabled.
-    pub fn UsedCanvasTransform(self) -> Option<&'a foundation::gfx::Transform> {
+    pub fn UsedCanvasTransform(self) -> Option<&'a gfx::Transform> {
         self.document.UsedCanvasTransformForLayout(self.index)
     }
 

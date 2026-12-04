@@ -253,7 +253,7 @@ impl<'a> ChunkToLayerMapper<'a> {
             RasterEffectOutset::kWholePixel => 1.0,
         };
         if outset != 0.0 {
-            *rect = RectF::new(
+            *rect = RectF::FromXYWH(
                 rect.x() - outset,
                 rect.y() - outset,
                 rect.width() + 2.0 * outset,
@@ -275,6 +275,6 @@ fn intersect_rectf(rect: &mut RectF, other: RectF) {
     *rect = if left >= right || top >= bottom {
         RectF::default()
     } else {
-        RectF::new(left, top, right - left, bottom - top)
+        RectF::FromXYWH(left, top, right - left, bottom - top)
     };
 }

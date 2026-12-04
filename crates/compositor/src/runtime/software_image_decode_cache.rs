@@ -159,7 +159,7 @@ fn RasterPlanFor(
 ) -> SoftwareRasterPlan {
     use compositor_tile::mipmap_util::MipMapUtil;
 
-    source_rect.Intersect(layerize_commit::geometry::Rect::new(
+    source_rect.Intersect(layerize_commit::geometry::Rect::FromXYWH(
         0,
         0,
         source_size.width(),
@@ -169,8 +169,8 @@ fn RasterPlanFor(
         return SoftwareRasterPlan::Original;
     }
     let target_size = Size::new(
-        (source_rect.width as f32 * scale.x()).abs().round() as i32,
-        (source_rect.height as f32 * scale.y()).abs().round() as i32,
+        (source_rect.width() as f32 * scale.x()).abs().round() as i32,
+        (source_rect.height() as f32 * scale.y()).abs().round() as i32,
     );
     if target_size.width() == 0 || target_size.height() == 0 {
         return SoftwareRasterPlan::Original;
@@ -184,7 +184,7 @@ fn RasterPlanFor(
         source_rect,
         target_size,
         scale_adjustment: MipMapUtil::GetScaleAdjustmentForSize(source_rect.size(), target_size),
-        src_rect_offset: Vector2dF::new(-source_rect.x as f32, -source_rect.y as f32),
+        src_rect_offset: Vector2dF::new(-source_rect.x() as f32, -source_rect.y() as f32),
     }
 }
 
@@ -304,10 +304,10 @@ fn GenerateScaledImage(
     if !source_pixmap.extractSubset(
         &mut source_subset,
         &SkIRect::make_xywh(
-            source_rect.x,
-            source_rect.y,
-            source_rect.width,
-            source_rect.height,
+            source_rect.x(),
+            source_rect.y(),
+            source_rect.width(),
+            source_rect.height(),
         ),
     ) {
         return Err(io::Error::other("software image source subset is empty"));
@@ -459,10 +459,10 @@ impl ImageDecodeCacheBackend for SoftwareImages {
                             stable_id: image.image.0.stable_id(),
                             frame_index: image.frame_index,
                             source_allocation: Arc::as_ptr(&pixels) as usize,
-                            source_x: source_rect.x,
-                            source_y: source_rect.y,
-                            source_width: source_rect.width,
-                            source_height: source_rect.height,
+                            source_x: source_rect.x(),
+                            source_y: source_rect.y(),
+                            source_width: source_rect.width(),
+                            source_height: source_rect.height(),
                             target_width: target_size.width(),
                             target_height: target_size.height(),
                         };
@@ -618,7 +618,7 @@ mod tests {
     fn minified_156_by_96_input_selects_the_source_mip_level() {
         let plan = RasterPlanFor(
             Size::new(156, 96),
-            Rect::new(0, 0, 156, 96),
+            Rect::FromXYWH(0, 0, 156, 96),
             CpuFilterQuality::kMedium,
             Vector2dF::new(45.5 / 156., 28. / 96.),
             true,
@@ -626,7 +626,7 @@ mod tests {
         assert_eq!(
             plan,
             SoftwareRasterPlan::SubrectAndScale {
-                source_rect: Rect::new(0, 0, 156, 96),
+                source_rect: Rect::FromXYWH(0, 0, 156, 96),
                 target_size: Size::new(78, 48),
                 scale_adjustment: SizeF::new(0.5, 0.5),
                 src_rect_offset: Vector2dF::new(0., 0.),
@@ -638,7 +638,7 @@ mod tests {
     fn subrect_plan_preserves_chromium_offset_and_scale_contract() {
         let plan = RasterPlanFor(
             Size::new(156, 96),
-            Rect::new(10, 20, 100, 60),
+            Rect::FromXYWH(10, 20, 100, 60),
             CpuFilterQuality::kMedium,
             Vector2dF::new(0.3, 0.3),
             true,
@@ -646,7 +646,7 @@ mod tests {
         assert_eq!(
             plan,
             SoftwareRasterPlan::SubrectAndScale {
-                source_rect: Rect::new(10, 20, 100, 60),
+                source_rect: Rect::FromXYWH(10, 20, 100, 60),
                 target_size: Size::new(50, 30),
                 scale_adjustment: SizeF::new(0.5, 0.5),
                 src_rect_offset: Vector2dF::new(-10., -20.),
@@ -655,7 +655,7 @@ mod tests {
         assert_eq!(
             RasterPlanFor(
                 Size::new(156, 96),
-                Rect::new(0, 0, 156, 96),
+                Rect::FromXYWH(0, 0, 156, 96),
                 CpuFilterQuality::kNone,
                 Vector2dF::new(0.25, 0.25),
                 true,
@@ -680,7 +680,7 @@ mod tests {
         let image = GenerateScaledImage(
             Arc::new(source),
             Size::new(4, 4),
-            Rect::new(0, 0, 4, 4),
+            Rect::FromXYWH(0, 0, 4, 4),
             Size::new(2, 2),
             SizeF::new(0.5, 0.5),
             Vector2dF::new(0., 0.),

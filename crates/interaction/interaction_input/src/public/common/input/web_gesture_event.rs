@@ -9,8 +9,8 @@ use super::web_input_event::{Type, WebInputEvent, WebInputEventPayload};
 use super::web_pointer_properties::PointerType;
 use crate::base::time::time::TimeTicks;
 use crate::ui::events::types::scroll_types::ScrollGranularity;
-use foundation_base::gfx_geometry::{PointF, SizeF, Vector2dF};
-use foundation::gfx::Transform;
+use gfx::{PointF, SizeF, Vector2dF};
+use gfx::Transform;
 use std::{
     any::Any,
     ops::{Deref, DerefMut},

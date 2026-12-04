@@ -121,7 +121,7 @@
                             let bounds = client.Scrollbar_bounds(&scrollbar_layer);
                             let scrollbar_bounds_in_screen = MathUtil::MapEnclosingClippedRect(
                                 &transform,
-                                Rect::new(0, 0, bounds.width(), bounds.height()),
+                                Rect::FromXYWH(0, 0, bounds.width(), bounds.height()),
                             );
                             if combined_bounds_in_screen.IsEmpty() {
                                 combined_bounds_in_screen = scrollbar_bounds_in_screen;
@@ -133,8 +133,8 @@
                         let mut intersection = visible_viewport_rect;
                         intersection.Intersect(combined_bounds_in_screen);
                         // Source multiplies integer dimensions before its float comparison.
-                        let is_visible = (intersection.width * intersection.height) as f32
-                            >= (combined_bounds_in_screen.width * combined_bounds_in_screen.height)
+                        let is_visible = (intersection.width() * intersection.height()) as f32
+                            >= (combined_bounds_in_screen.width() * combined_bounds_in_screen.height())
                                 as f32
                                 * kIntersectionThresholdAreaPercentage;
                         if is_visible && !was_visible {
@@ -561,7 +561,7 @@
                                 let bounds =
                                     scroll_tree.container_bounds(scroll_node.id, trees.state());
                                 let mut visible_rect =
-                                    layerize_commit::geometry::RectF::from(Rect::new(
+                                    layerize_commit::geometry::RectF::from(Rect::FromXYWH(
                                         scroll_node.container_origin.x(),
                                         scroll_node.container_origin.y(),
                                         bounds.width(),
@@ -585,7 +585,7 @@
                                     transform_to_screen,
                                     layerize_commit::geometry::RectF::from(*cull_rect),
                                 );
-                                if !to_screen_cull_rect.Contains(visible_rect) {
+                                if !to_screen_cull_rect.Contains(&visible_rect) {
                                     *self.core.prioritize_new_content_due_to_checkerboarding_ =
                                         true;
                                 }

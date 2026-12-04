@@ -1606,7 +1606,7 @@ pub extern "Rust" fn LayoutBoxModelObjectApplyFiltersToRect(
         &object
             .StyleRef()
             .Filter()
-            .MapRect(&foundation::gfx::RectF::from(*rect)),
+            .MapRect(&gfx::RectF::from(*rect)),
     )
 }
 
@@ -2655,7 +2655,7 @@ pub extern "Rust" fn DispatchLayoutObjectIsSVGViewportContainer(
 // object class selects the same most-derived source quad override.
 pub extern "Rust" fn DispatchLayoutObjectQuadsInAncestorInternal(
     object: &LayoutObject,
-    quads: &mut foundation::Vector<foundation::gfx::QuadF>,
+    quads: &mut foundation::Vector<gfx::QuadF>,
     ancestor: *const LayoutBoxModelObject,
     mode: MapCoordinatesFlags,
     box_type: crate::internal::layout_object::BoxQuadType,

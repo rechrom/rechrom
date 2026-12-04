@@ -4,7 +4,7 @@ use crate::hit_testing_unit::cursor::{
     PreparedLocalChildFrameQueries, ResidentDOMNodes,
 };
 use crate::ownership::InteractionDocument;
-use foundation::{gfx, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize, TouchAction};
+use foundation::{ LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize, TouchAction};
 use interaction_hit_testing::{
     core::{
         layout::{

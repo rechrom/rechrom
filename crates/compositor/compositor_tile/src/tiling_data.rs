@@ -88,8 +88,8 @@ impl TilingData {
     }
     // Source: cc/base/tiling_data.cc:45-50.
     pub fn SetTilingRect(&mut self, tiling_rect: &Rect) {
-        debug_assert!(tiling_rect.x >= 0);
-        debug_assert!(tiling_rect.y >= 0);
+        debug_assert!(tiling_rect.x() >= 0);
+        debug_assert!(tiling_rect.y() >= 0);
         self.tiling_rect_ = *tiling_rect;
         self.RecomputeNumTiles();
     }
@@ -104,7 +104,7 @@ impl TilingData {
             return 0;
         }
         debug_assert!(self.max_texture_size_.width() - 2 * self.border_texels_ > 0);
-        let x = (src_position - self.tiling_rect_.x - self.border_texels_)
+        let x = (src_position - self.tiling_rect_.x() - self.border_texels_)
             / (self.max_texture_size_.width() - 2 * self.border_texels_);
         x.clamp(0, self.num_tiles_x_ - 1)
     }
@@ -114,7 +114,7 @@ impl TilingData {
             return 0;
         }
         debug_assert!(self.max_texture_size_.height() - 2 * self.border_texels_ > 0);
-        let y = (src_position - self.tiling_rect_.y - self.border_texels_)
+        let y = (src_position - self.tiling_rect_.y() - self.border_texels_)
             / (self.max_texture_size_.height() - 2 * self.border_texels_);
         y.clamp(0, self.num_tiles_y_ - 1)
     }
@@ -125,7 +125,7 @@ impl TilingData {
         }
         debug_assert!(self.max_texture_size_.width() - 2 * self.border_texels_ > 0);
         let inner_tile_size = self.max_texture_size_.width() - 2 * self.border_texels_;
-        let x = (src_position - self.tiling_rect_.x - 2 * self.border_texels_) / inner_tile_size;
+        let x = (src_position - self.tiling_rect_.x() - 2 * self.border_texels_) / inner_tile_size;
         x.clamp(0, self.num_tiles_x_ - 1)
     }
     // Source: cc/base/tiling_data.cc:88-97.
@@ -135,7 +135,7 @@ impl TilingData {
         }
         debug_assert!(self.max_texture_size_.height() - 2 * self.border_texels_ > 0);
         let inner_tile_size = self.max_texture_size_.height() - 2 * self.border_texels_;
-        let y = (src_position - self.tiling_rect_.y - 2 * self.border_texels_) / inner_tile_size;
+        let y = (src_position - self.tiling_rect_.y() - 2 * self.border_texels_) / inner_tile_size;
         y.clamp(0, self.num_tiles_y_ - 1)
     }
     // Source: cc/base/tiling_data.cc:99-107.
@@ -145,7 +145,7 @@ impl TilingData {
         }
         debug_assert!(self.max_texture_size_.width() - 2 * self.border_texels_ > 0);
         let inner_tile_size = self.max_texture_size_.width() - 2 * self.border_texels_;
-        let x = (src_position - self.tiling_rect_.x) / inner_tile_size;
+        let x = (src_position - self.tiling_rect_.x()) / inner_tile_size;
         x.clamp(0, self.num_tiles_x_ - 1)
     }
     // Source: cc/base/tiling_data.cc:109-117.
@@ -155,30 +155,30 @@ impl TilingData {
         }
         debug_assert!(self.max_texture_size_.height() - 2 * self.border_texels_ > 0);
         let inner_tile_size = self.max_texture_size_.height() - 2 * self.border_texels_;
-        let y = (src_position - self.tiling_rect_.y) / inner_tile_size;
+        let y = (src_position - self.tiling_rect_.y()) / inner_tile_size;
         y.clamp(0, self.num_tiles_y_ - 1)
     }
     // Source: cc/base/tiling_data.cc:119-163.
     pub fn TileAroundIndexRect(&self, center_rect: &Rect) -> IndexRect {
         let around_left;
-        if center_rect.x < self.tiling_rect_.x || center_rect.IsEmpty() {
+        if center_rect.x() < self.tiling_rect_.x() || center_rect.IsEmpty() {
             around_left = -1;
-        } else if center_rect.x >= self.tiling_rect_.right() {
+        } else if center_rect.x() >= self.tiling_rect_.right() {
             around_left = self.num_tiles_x();
         } else {
-            around_left = self.TileXIndexFromSrcCoord(center_rect.x);
+            around_left = self.TileXIndexFromSrcCoord(center_rect.x());
         }
         let around_top;
-        if center_rect.y < self.tiling_rect_.y || center_rect.IsEmpty() {
+        if center_rect.y() < self.tiling_rect_.y() || center_rect.IsEmpty() {
             around_top = -1;
-        } else if center_rect.y >= self.tiling_rect_.bottom() {
+        } else if center_rect.y() >= self.tiling_rect_.bottom() {
             around_top = self.num_tiles_y();
         } else {
-            around_top = self.TileYIndexFromSrcCoord(center_rect.y);
+            around_top = self.TileYIndexFromSrcCoord(center_rect.y());
         }
         let around_right;
         let right_src_coord = center_rect.right() - 1;
-        if right_src_coord < self.tiling_rect_.x || center_rect.IsEmpty() {
+        if right_src_coord < self.tiling_rect_.x() || center_rect.IsEmpty() {
             around_right = -1;
         } else if right_src_coord >= self.tiling_rect_.right() {
             around_right = self.num_tiles_x();
@@ -187,7 +187,7 @@ impl TilingData {
         }
         let around_bottom;
         let bottom_src_coord = center_rect.bottom() - 1;
-        if bottom_src_coord < self.tiling_rect_.y || center_rect.IsEmpty() {
+        if bottom_src_coord < self.tiling_rect_.y() || center_rect.IsEmpty() {
             around_bottom = -1;
         } else if bottom_src_coord >= self.tiling_rect_.bottom() {
             around_bottom = self.num_tiles_y();
@@ -201,11 +201,11 @@ impl TilingData {
         if rect.IsEmpty() || self.has_empty_bounds() {
             return Rect::default();
         }
-        if rect.x > self.tiling_rect_.right() || rect.y > self.tiling_rect_.bottom() {
+        if rect.x() > self.tiling_rect_.right() || rect.y() > self.tiling_rect_.bottom() {
             return Rect::default();
         }
-        let index_x = self.FirstBorderTileXIndexFromSrcCoord(rect.x);
-        let index_y = self.FirstBorderTileYIndexFromSrcCoord(rect.y);
+        let index_x = self.FirstBorderTileXIndexFromSrcCoord(rect.x());
+        let index_y = self.FirstBorderTileYIndexFromSrcCoord(rect.y());
         let index_right = self.LastBorderTileXIndexFromSrcCoord(rect.right() - 1);
         let index_bottom = self.LastBorderTileYIndexFromSrcCoord(rect.bottom() - 1);
         let mut rect_top_left = self.TileBounds(index_x, index_y);
@@ -234,8 +234,8 @@ impl TilingData {
         if j + 1 == self.num_tiles_y_ {
             hi_y += self.border_texels_;
         }
-        hi_x = hi_x.min(self.tiling_rect_.width);
-        hi_y = hi_y.min(self.tiling_rect_.height);
+        hi_x = hi_x.min(self.tiling_rect_.width());
+        hi_y = hi_y.min(self.tiling_rect_.height());
         let x = lo_x;
         let y = lo_y;
         let width = hi_x - lo_x;
@@ -244,11 +244,11 @@ impl TilingData {
         debug_assert!(y >= 0);
         debug_assert!(width >= 0);
         debug_assert!(height >= 0);
-        debug_assert!(x <= self.tiling_rect_.width);
-        debug_assert!(y <= self.tiling_rect_.height);
-        Rect::new(
-            x + self.tiling_rect_.x,
-            y + self.tiling_rect_.y,
+        debug_assert!(x <= self.tiling_rect_.width());
+        debug_assert!(y <= self.tiling_rect_.height());
+        Rect::FromXYWH(
+            x + self.tiling_rect_.x(),
+            y + self.tiling_rect_.y(),
             width,
             height,
         )
@@ -262,8 +262,8 @@ impl TilingData {
         let lo_y = max_texture_size_y * j;
         let mut hi_x = lo_x + max_texture_size_x + 2 * self.border_texels_;
         let mut hi_y = lo_y + max_texture_size_y + 2 * self.border_texels_;
-        hi_x = hi_x.min(self.tiling_rect_.width);
-        hi_y = hi_y.min(self.tiling_rect_.height);
+        hi_x = hi_x.min(self.tiling_rect_.width());
+        hi_y = hi_y.min(self.tiling_rect_.height());
         let x = lo_x;
         let y = lo_y;
         let width = hi_x - lo_x;
@@ -272,11 +272,11 @@ impl TilingData {
         debug_assert!(y >= 0);
         debug_assert!(width >= 0);
         debug_assert!(height >= 0);
-        debug_assert!(x <= self.tiling_rect_.width);
-        debug_assert!(y <= self.tiling_rect_.height);
-        Rect::new(
-            x + self.tiling_rect_.x,
-            y + self.tiling_rect_.y,
+        debug_assert!(x <= self.tiling_rect_.width());
+        debug_assert!(y <= self.tiling_rect_.height());
+        Rect::FromXYWH(
+            x + self.tiling_rect_.x(),
+            y + self.tiling_rect_.y(),
             width,
             height,
         )
@@ -289,7 +289,7 @@ impl TilingData {
         if x_index != 0 {
             pos += self.border_texels_;
         }
-        pos + self.tiling_rect_.x
+        pos + self.tiling_rect_.x()
     }
     // Source: cc/base/tiling_data.cc:258-267.
     pub fn TilePositionY(&self, y_index: i32) -> i32 {
@@ -299,14 +299,14 @@ impl TilingData {
         if y_index != 0 {
             pos += self.border_texels_;
         }
-        pos + self.tiling_rect_.y
+        pos + self.tiling_rect_.y()
     }
     // Source: cc/base/tiling_data.cc:269-287.
     pub fn TileSizeX(&self, x_index: i32) -> i32 {
         debug_assert!(x_index >= 0);
         debug_assert!(x_index < self.num_tiles_x_);
         if x_index == 0 && self.num_tiles_x_ == 1 {
-            return self.tiling_rect_.width;
+            return self.tiling_rect_.width();
         }
         if x_index == 0 && self.num_tiles_x_ > 1 {
             return self.max_texture_size_.width() - self.border_texels_;
@@ -324,7 +324,7 @@ impl TilingData {
         debug_assert!(y_index >= 0);
         debug_assert!(y_index < self.num_tiles_y_);
         if y_index == 0 && self.num_tiles_y_ == 1 {
-            return self.tiling_rect_.height;
+            return self.tiling_rect_.height();
         }
         if y_index == 0 && self.num_tiles_y_ > 1 {
             return self.max_texture_size_.height() - self.border_texels_;
@@ -340,13 +340,13 @@ impl TilingData {
     // Source: cc/base/tiling_data.cc:309-313.
     pub fn TexelExtent(&self, i: i32, j: i32) -> RectF {
         let tile = self.TileBoundsWithBorder(i, j);
-        let mut result = RectF::new(
-            tile.x as f32,
-            tile.y as f32,
-            tile.width as f32,
-            tile.height as f32,
+        let mut result = RectF::FromXYWH(
+            tile.x() as f32,
+            tile.y() as f32,
+            tile.width() as f32,
+            tile.height() as f32,
         );
-        result.Inset(0.5, 0.5, 0.5, 0.5);
+        result.InsetTLBR(0.5, 0.5, 0.5, 0.5);
         result
     }
     // Source: cc/base/tiling_data.cc:315-320.
@@ -374,12 +374,12 @@ impl TilingData {
     fn RecomputeNumTiles(&mut self) {
         self.num_tiles_x_ = ComputeNumTiles(
             self.max_texture_size_.width(),
-            self.tiling_rect_.width,
+            self.tiling_rect_.width(),
             self.border_texels_,
         );
         self.num_tiles_y_ = ComputeNumTiles(
             self.max_texture_size_.height(),
-            self.tiling_rect_.height,
+            self.tiling_rect_.height(),
             self.border_texels_,
         );
     }
@@ -468,8 +468,8 @@ impl Iterator {
         }
         let top_left_tile;
         if include_borders {
-            result.index_x_ = tiling_data.FirstBorderTileXIndexFromSrcCoord(rect.x);
-            result.index_y_ = tiling_data.FirstBorderTileYIndexFromSrcCoord(rect.y);
+            result.index_x_ = tiling_data.FirstBorderTileXIndexFromSrcCoord(rect.x());
+            result.index_y_ = tiling_data.FirstBorderTileYIndexFromSrcCoord(rect.y());
             result.index_rect_ = IndexRect::new(
                 result.index_x_,
                 tiling_data.LastBorderTileXIndexFromSrcCoord(rect.right() - 1),
@@ -479,8 +479,8 @@ impl Iterator {
             debug_assert!(result.index_rect_.is_valid());
             top_left_tile = tiling_data.TileBoundsWithBorder(result.index_x_, result.index_y_);
         } else {
-            result.index_x_ = tiling_data.TileXIndexFromSrcCoord(rect.x);
-            result.index_y_ = tiling_data.TileYIndexFromSrcCoord(rect.y);
+            result.index_x_ = tiling_data.TileXIndexFromSrcCoord(rect.x());
+            result.index_y_ = tiling_data.TileYIndexFromSrcCoord(rect.y());
             result.index_rect_ = IndexRect::new(
                 result.index_x_,
                 tiling_data.TileXIndexFromSrcCoord(rect.right() - 1),
@@ -561,9 +561,9 @@ impl BaseDifferenceIterator {
             return result;
         }
         result.consider_index_rect_ = IndexRect::new(
-            tiling_data.TileXIndexFromSrcCoord(consider.x),
+            tiling_data.TileXIndexFromSrcCoord(consider.x()),
             tiling_data.TileXIndexFromSrcCoord(consider.right() - 1),
-            tiling_data.TileYIndexFromSrcCoord(consider.y),
+            tiling_data.TileYIndexFromSrcCoord(consider.y()),
             tiling_data.TileYIndexFromSrcCoord(consider.bottom() - 1),
         );
         debug_assert!(result.consider_index_rect_.is_valid());
@@ -571,9 +571,9 @@ impl BaseDifferenceIterator {
         ignore.Intersect(*tiling_data.tiling_rect());
         if !ignore.IsEmpty() {
             result.ignore_index_rect_ = IndexRect::new(
-                tiling_data.TileXIndexFromSrcCoord(ignore.x),
+                tiling_data.TileXIndexFromSrcCoord(ignore.x()),
                 tiling_data.TileXIndexFromSrcCoord(ignore.right() - 1),
-                tiling_data.TileYIndexFromSrcCoord(ignore.y),
+                tiling_data.TileYIndexFromSrcCoord(ignore.y()),
                 tiling_data.TileYIndexFromSrcCoord(ignore.bottom() - 1),
             );
             debug_assert!(result.ignore_index_rect_.is_valid());

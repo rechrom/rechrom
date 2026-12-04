@@ -17,7 +17,7 @@ pub trait RoundedRectTransformBackend {
     fn IsRoundedRectValid(value: &RRectF) -> bool;
 }
 pub struct Transform<R: RoundedRectTransformBackend> {
-    source: foundation::gfx::Transform,
+    source: gfx::Transform,
     backend: PhantomData<fn() -> R>,
 }
 impl<R: RoundedRectTransformBackend> Clone for Transform<R> {
@@ -49,20 +49,20 @@ impl<R: RoundedRectTransformBackend> std::fmt::Debug for Transform<R> {
 impl<R: RoundedRectTransformBackend> Transform<R> {
     pub fn FromColMajor(matrix: &[f64; 16]) -> Self {
         Self {
-            source: foundation::gfx::Transform::ColMajor(matrix),
+            source: gfx::Transform::ColMajor(matrix),
             backend: PhantomData,
         }
     }
-    pub fn FromSource(source: foundation::gfx::Transform) -> Self {
+    pub fn FromSource(source: gfx::Transform) -> Self {
         Self {
             source,
             backend: PhantomData,
         }
     }
-    pub fn as_source(&self) -> &foundation::gfx::Transform {
+    pub fn as_source(&self) -> &gfx::Transform {
         &self.source
     }
-    pub fn transform_mut(&mut self) -> &mut foundation::gfx::Transform {
+    pub fn transform_mut(&mut self) -> &mut gfx::Transform {
         &mut self.source
     }
     // Source: ui/gfx/geometry/transform.h ToString (debug form).
@@ -80,15 +80,15 @@ impl<R: RoundedRectTransformBackend> Transform<R> {
     pub fn MapPoint(&self, point: PointF) -> PointF {
         let p = self
             .source
-            .MapPoint(foundation::gfx::PointF::new(point.x(), point.y()));
+            .MapPoint(gfx::PointF::new(point.x(), point.y()));
         PointF::new(p.x(), p.y())
     }
     pub fn MapRect(&self, rect: RectF) -> RectF {
-        let r = self.source.MapRect(foundation::gfx::RectF::new(
-            foundation::gfx::PointF::new(rect.x(), rect.y()),
-            foundation::gfx::SizeF::new(rect.width(), rect.height()),
+        let r = self.source.MapRect(gfx::RectF::new(
+            gfx::PointF::new(rect.x(), rect.y()),
+            gfx::SizeF::new(rect.width(), rect.height()),
         ));
-        RectF::new(r.x(), r.y(), r.width(), r.height())
+        RectF::FromXYWH(r.x(), r.y(), r.width(), r.height())
     }
     pub fn FlattenedSkMatrix(&self) -> [f32; 9] {
         // Source: ui/gfx/geometry/skia_conversions.cc:122-128

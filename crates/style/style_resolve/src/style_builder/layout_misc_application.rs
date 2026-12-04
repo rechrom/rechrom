@@ -234,7 +234,7 @@ pub(super) fn Apply(
                 *parent.unwrap().AspectRatio()
             } else if matches!(v.Payload(), CSSValuePayload::kIdentifierClass(i) if i.0 == CSSValueID::kAuto)
             {
-                StyleAspectRatio::new(EAspectRatioType::kAuto, foundation::gfx::SizeF::default())
+                StyleAspectRatio::new(EAspectRatioType::kAuto, gfx::SizeF::default())
             } else {
                 let CSSValuePayload::kValueListClass(list) = v.Payload() else {
                     return Err(LonghandApplicationError::InvalidValue(id));
@@ -247,7 +247,7 @@ pub(super) fn Apply(
                 for item in &list.values {
                     match item.Payload() {
                         CSSValuePayload::kRatioClass(value) if ratio.is_none() => {
-                            ratio = Some(foundation::gfx::SizeF::new(
+                            ratio = Some(gfx::SizeF::new(
                                 Number(id, b, &value.first, root, media)? as f32,
                                 Number(id, b, &value.second, root, media)? as f32,
                             ));

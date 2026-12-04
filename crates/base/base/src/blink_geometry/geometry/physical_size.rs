@@ -2,7 +2,7 @@
 
 use std::ops::{Add, AddAssign, Mul, Neg, Sub, SubAssign};
 
-use crate::gfx_geometry::{Size, SizeF};
+use gfx::{Size, SizeF};
 
 use super::layout_unit::LayoutUnit;
 

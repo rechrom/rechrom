@@ -65,7 +65,7 @@ type RegionCaptureData = Vec<([u64; 2], PaintRect)>;
 type TrackedData = Vec<PaintTrackedElementRect>;
 
 fn rect(p: PaintRect) -> Rect {
-    ToEnclosingRect(RectF::new(
+    ToEnclosingRect(RectF::FromXYWH(
         p.x as f32,
         p.y as f32,
         p.width as f32,
@@ -73,7 +73,7 @@ fn rect(p: PaintRect) -> Rect {
     ))
 }
 fn rect_f(p: PaintRect) -> RectF {
-    RectF::new(p.x as f32, p.y as f32, p.width as f32, p.height as f32)
+    RectF::FromXYWH(p.x as f32, p.y as f32, p.width as f32, p.height as f32)
 }
 
 // PaintChunk accessors (paint_chunk.h:39-206).
@@ -231,7 +231,7 @@ fn IsRounded(r: &RRectF) -> bool {
 }
 fn InfiniteIntRect() -> Rect {
     let r = foundation::infinite_int_rect::InfiniteIntRect();
-    Rect::new(r.x(), r.y(), r.width(), r.height())
+    Rect::FromXYWH(r.x(), r.y(), r.width(), r.height())
 }
 fn PathBounds(p: &Arc<PaintClipPath>) -> RectF {
     let mut bounds = RectF::default();
@@ -269,13 +269,13 @@ fn BoundingRect(a: Point, b: Point) -> Rect {
     )
 }
 fn OffsetRect(r: &mut Rect, x: i32, y: i32) {
-    r.x = r.x.saturating_add(x);
-    r.y = r.y.saturating_add(y)
+    r.set_x(r.x().saturating_add(x));
+    r.set_y(r.y().saturating_add(y));
 }
 fn OutsetRect(r: &mut Rect, n: i32) {
     *r = Rect::FromBounds(
-        r.x.saturating_sub(n),
-        r.y.saturating_sub(n),
+        r.x().saturating_sub(n),
+        r.y().saturating_sub(n),
         r.right().saturating_add(n),
         r.bottom().saturating_add(n),
     );
@@ -593,10 +593,10 @@ fn CombineClip(
         return false;
     }
     if combined_rounded {
-        return clip_rect.rect.Contains(combined.rect);
+        return clip_rect.rect.Contains(&combined.rect);
     }
     if clip_rounded {
-        if combined.rect.Contains(clip_rect.rect) {
+        if combined.rect.Contains(&clip_rect.rect) {
             *combined = clip_rect;
             return true;
         }
@@ -1458,7 +1458,7 @@ impl<'a, 'c> LayerPropertiesUpdater<'a, 'c> {
         self.last_disable_cursor_control_ = TouchAction::kNone;
         while let Some(node) = scroll {
             if node.UserScrollableHorizontal()
-                && node.ContainerRect().width < node.ContentsRect().width
+                && node.ContainerRect().width() < node.ContentsRect().width()
             {
                 self.last_disable_cursor_control_ = TouchAction::kInternalPanXScrolls;
                 break;
@@ -1734,7 +1734,7 @@ impl<'a, 'c> LayerPropertiesUpdater<'a, 'c> {
         if self.services.features.selection_edge_visibility_uses_full_edge {
             sample = BoundingRect(bound.edge_start, bound.edge_end);
         } else {
-            sample = Rect::new(bound.edge_end.x(), bound.edge_end.y(), 0, 0);
+            sample = Rect::FromXYWH(bound.edge_end.x(), bound.edge_end.y(), 0, 0);
             let offset = |start: i32, end: i32| {
                 if start < end {
                     -1

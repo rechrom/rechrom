@@ -60,7 +60,7 @@ pub trait AnchorNavigationHost {
     fn ServerMapContentPoint(
         &self,
         target: u64,
-        absolute: &foundation::gfx::PointF,
+        absolute: &gfx::PointF,
     ) -> Option<(f32, f32, f32)>;
     fn CurrentInputNavigationModifiers(&self) -> Option<NavigationEventModifiers>;
     fn NewTabModifierSetFromIsolatedWorld(&self) -> bool;

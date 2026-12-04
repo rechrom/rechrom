@@ -393,7 +393,7 @@ impl CursorPolicyFrame<'_> {
     pub fn ContentLocalToRootAncestorPoint(&self, point: PointF) -> PointF {
         let point = self
             .queries
-            .ContentLocalToRootAncestorPoint(foundation::gfx::PointF::new(point.x, point.y));
+            .ContentLocalToRootAncestorPoint(gfx::PointF::new(point.x, point.y));
         PointF {
             x: point.x(),
             y: point.y(),
@@ -402,9 +402,9 @@ impl CursorPolicyFrame<'_> {
     // frame_->ContentLayoutObject()->MapToVisualRectInAncestorSpace(nullptr,
     // frame_rect).
     pub fn MapContentRectToVisualRectInRootAncestorSpace(&self, rect: Rect) -> Rect {
-        RectValue(self.queries.MapContentRectToRootAncestorSpace(foundation::gfx::RectF::new(
-            foundation::gfx::PointF::new(rect.origin.x, rect.origin.y),
-            foundation::gfx::SizeF::new(rect.size.width, rect.size.height),
+        RectValue(self.queries.MapContentRectToRootAncestorSpace(gfx::RectF::new(
+            gfx::PointF::new(rect.origin.x, rect.origin.y),
+            gfx::SizeF::new(rect.size.width, rect.size.height),
         )))
     }
     // page->GetChromeClient().GetScreenInfo(*frame_).device_scale_factor.
@@ -421,7 +421,7 @@ impl CursorPolicyFrame<'_> {
         RectValue(self.queries.VisibleContentRectExcludingScrollbars())
     }
 }
-fn RectValue(rect: foundation::gfx::RectF) -> Rect {
+fn RectValue(rect: gfx::RectF) -> Rect {
     Rect {
         origin: PointF {
             x: rect.x(),

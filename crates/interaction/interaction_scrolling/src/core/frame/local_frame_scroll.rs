@@ -25,7 +25,7 @@ use std::{
     sync::Arc,
 };
 
-use foundation::gfx::PointF;
+use gfx::PointF;
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;
 use layout::{

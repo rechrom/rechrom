@@ -242,7 +242,7 @@ fn EffectiveIntrinsicSize(
     // the CSS Images default object size used by LayoutImage (300x150).
     let size = layout_style::style::natural_sizing_info::ConcreteObjectSizeF(
         &NaturalSizingInfo(sizing),
-        &foundation::gfx::SizeF::new(300.0, 150.0),
+        &gfx::SizeF::new(300.0, 150.0),
     );
     let (width, height) = (size.width(), size.height());
     if !width.is_finite()
@@ -267,12 +267,12 @@ fn NaturalSizingInfo(
     sizing: SVGIntrinsicSizing,
 ) -> layout_style::style::natural_sizing_info::NaturalSizingInfo {
     layout_style::style::natural_sizing_info::NaturalSizingInfo {
-        size: foundation::gfx::SizeF::new(
+        size: gfx::SizeF::new(
             sizing.width.unwrap_or(0.0) as f32,
             sizing.height.unwrap_or(0.0) as f32,
         ),
         aspect_ratio: sizing.aspect_ratio.map_or_else(Default::default, |(w, h)| {
-            foundation::gfx::SizeF::new(w as f32, h as f32)
+            gfx::SizeF::new(w as f32, h as f32)
         }),
         has_width: sizing.width.is_some(),
         has_height: sizing.height.is_some(),
@@ -723,7 +723,7 @@ impl DocumentImage for SVGDocumentAnimation {
         let inverse = 1.0 / multiplier;
         let size = ConcreteObjectSizeF(
             &info,
-            &foundation::gfx::SizeF::new(default_size.0 * inverse, default_size.1 * inverse),
+            &gfx::SizeF::new(default_size.0 * inverse, default_size.1 * inverse),
         );
         let size = StyleImage::ApplyZoom(&size, multiplier);
         Ok(Some((size.width(), size.height())))

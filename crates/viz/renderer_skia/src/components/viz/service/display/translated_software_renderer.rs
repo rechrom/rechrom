@@ -70,7 +70,7 @@ fn CanDrawRootDirect(
     target_bounds: Rect,
     target_row_stride: usize,
 ) -> bool {
-    target_row_stride >= target_bounds.width.max(0) as usize
+    target_row_stride >= target_bounds.width().max(0) as usize
         && destination == target_bounds
         && output == target_bounds
 }
@@ -242,7 +242,7 @@ impl TranslatedSoftwareRenderer {
             ));
         }
         self.direct_root_pass = None;
-        let full_bounds = Rect::new(0, 0, target.width as i32, target.height as i32);
+        let full_bounds = Rect::FromXYWH(0, 0, target.width as i32, target.height as i32);
         let mut roots = input.Frame().RenderPasses().iter().filter_map(|pass| {
             input
                 .RootDestination(pass.RenderPassId())
@@ -338,31 +338,31 @@ impl TranslatedSoftwareRenderer {
                 .render_pass_bitmaps
                 .get_mut(&pass.RenderPassId())
                 .ok_or_else(|| io::Error::other("translated render-pass bitmap not allocated"))?;
-            backing.rect.x = pass.OutputRect().x;
-            backing.rect.y = pass.OutputRect().y;
+            backing.rect.set_x(pass.OutputRect().x());
+            backing.rect.set_y(pass.OutputRect().y());
         }
         self.current_pass = Some(pass.RenderPassId());
         self.current_rect = pass.OutputRect();
         self.drawn_damage.insert(
             pass.RenderPassId(),
-            Rect::new(
-                update.x + pass.OutputRect().x,
-                update.y + pass.OutputRect().y,
-                update.width,
-                update.height,
+            Rect::FromXYWH(
+                update.x() + pass.OutputRect().x(),
+                update.y() + pass.OutputRect().y(),
+                update.width(),
+                update.height(),
             ),
         );
-        if update == Rect::new(0, 0, viewport.width(), viewport.height()) {
+        if update == Rect::FromXYWH(0, 0, viewport.width(), viewport.height()) {
             self.EnsureScissorTestDisabled();
         } else {
             self.SetScissorTestRect(update);
         }
         self.pending_clear = if needs_clear {
-            let bounds = self.scissor_rect.unwrap_or(Rect::new(
+            let bounds = self.scissor_rect.unwrap_or(Rect::FromXYWH(
                 0,
                 0,
-                self.current_rect.width,
-                self.current_rect.height,
+                self.current_rect.width(),
+                self.current_rect.height(),
             ));
             Some((bounds, pass.has_transparent_background))
         } else {
@@ -375,8 +375,8 @@ impl TranslatedSoftwareRenderer {
     fn clip_draw_region(target: &mut RasterTarget<'_>, region: &[PointF; 4], visible: Rect) {
         let mut path = SkPathBuilder::with_fill_type(SkPathFillType::kWinding);
         for (index, point) in region.iter().enumerate() {
-            let x = point.x() - visible.x as f32;
-            let y = point.y() - visible.y as f32;
+            let x = point.x() - visible.x() as f32;
+            let y = point.y() - visible.y() as f32;
             if index == 0 {
                 path.moveToXY(x, y);
             } else {
@@ -445,8 +445,8 @@ impl TranslatedSoftwareRenderer {
         trace.set("material", material as f64);
         trace.set(
             "pixels",
-            quad.geometry.visible_rect.width.max(0) as f64
-                * quad.geometry.visible_rect.height.max(0) as f64,
+            quad.geometry.visible_rect.width().max(0) as f64
+                * quad.geometry.visible_rect.height().max(0) as f64,
         );
         trace.set(
             "root_pass",
@@ -472,8 +472,8 @@ impl TranslatedSoftwareRenderer {
                 target.clip_rect(&rect(scissor), SkClipOp::kIntersect, false);
             }
             target.set_matrix(&SkMatrix::Translate(
-                -current_rect.x as f32,
-                -current_rect.y as f32,
+                -current_rect.x() as f32,
+                -current_rect.y() as f32,
             ));
             if renderer::ShouldApplyRoundedCorner(quad, shared) {
                 target.clip_rrect(
@@ -592,8 +592,8 @@ impl TranslatedSoftwareRenderer {
         }
         self.update.quads += 1;
         self.update.damage_pixels = self.update.damage_pixels.saturating_add(
-            quad.geometry.visible_rect.width.max(0) as usize
-                * quad.geometry.visible_rect.height.max(0) as usize,
+            quad.geometry.visible_rect.width().max(0) as usize
+                * quad.geometry.visible_rect.height().max(0) as usize,
         );
         Ok(())
     }
@@ -678,14 +678,14 @@ impl TranslatedSoftwareRenderer {
         // pixel center still lands exactly on a source pixel center. This is
         // the same condition SkTreatAsSprite evaluates after drawImageRect has
         // concatenated the subset matrix with the device CTM.
-        let device_left = quad.geometry.visible_rect.x as f64 + transform.rc(0, 3);
-        let device_top = quad.geometry.visible_rect.y as f64 + transform.rc(1, 3);
+        let device_left = quad.geometry.visible_rect.x() as f64 + transform.rc(0, 3);
+        let device_top = quad.geometry.visible_rect.y() as f64 + transform.rc(1, 3);
         let axis_aligned_one_to_one = nearly(
             source.width() as f64,
-            quad.geometry.visible_rect.width as f64,
+            quad.geometry.visible_rect.width() as f64,
         ) && nearly(
             source.height() as f64,
-            quad.geometry.visible_rect.height as f64,
+            quad.geometry.visible_rect.height() as f64,
         ) && nearly(transform.rc(0, 0), 1.)
             && nearly(transform.rc(1, 1), 1.)
             && nearly(transform.rc(0, 1), 0.)
@@ -708,8 +708,8 @@ impl TranslatedSoftwareRenderer {
             let source_height = source.height().max(0.);
             let target_scale_x = (transform.rc(0, 0).powi(2) + transform.rc(1, 0).powi(2)).sqrt();
             let target_scale_y = (transform.rc(0, 1).powi(2) + transform.rc(1, 1).powi(2)).sqrt();
-            let target_width = quad.geometry.visible_rect.width.max(0) as f64 * target_scale_x;
-            let target_height = quad.geometry.visible_rect.height.max(0) as f64 * target_scale_y;
+            let target_width = quad.geometry.visible_rect.width().max(0) as f64 * target_scale_x;
+            let target_height = quad.geometry.visible_rect.height().max(0) as f64 * target_scale_y;
             self.update.tile_source_pixels = self.update.tile_source_pixels.saturating_add(
                 (f64::from(source_width) * f64::from(source_height))
                     .round()
@@ -788,8 +788,8 @@ impl TranslatedSoftwareRenderer {
         tile_trace.set("blend", blend as u8 as f64);
         tile_trace.set("source_width", source.width().into());
         tile_trace.set("source_height", source.height().into());
-        tile_trace.set("target_width", quad.geometry.visible_rect.width as f64);
-        tile_trace.set("target_height", quad.geometry.visible_rect.height as f64);
+        tile_trace.set("target_width", quad.geometry.visible_rect.width() as f64);
+        tile_trace.set("target_height", quad.geometry.visible_rect.height() as f64);
         tile_trace.set("alignment_x", device_left - source.x() as f64);
         tile_trace.set("alignment_y", device_top - source.y() as f64);
         if !self.n32_tile_blit {
@@ -813,8 +813,8 @@ impl TranslatedSoftwareRenderer {
                     Some((x.parse::<i32>().ok()?, y.parse::<i32>().ok()?))
                 })
             {
-                let device_right = device_left + quad.geometry.visible_rect.width as f64;
-                let device_bottom = device_top + quad.geometry.visible_rect.height as f64;
+                let device_right = device_left + quad.geometry.visible_rect.width() as f64;
+                let device_bottom = device_top + quad.geometry.visible_rect.height() as f64;
                 if (trace_x as f64) >= device_left.floor()
                     && (trace_x as f64) < device_right.ceil()
                     && (trace_y as f64) >= device_top.floor()
@@ -838,21 +838,21 @@ impl TranslatedSoftwareRenderer {
             {
                 // With AA disabled, Skia covers exactly the device pixels
                 // whose centers lie inside the mapped destination rectangle.
-                let target_left = device_left - self.current_rect.x as f64;
-                let target_top = device_top - self.current_rect.y as f64;
-                let target_right = target_left + quad.geometry.visible_rect.width as f64;
-                let target_bottom = target_top + quad.geometry.visible_rect.height as f64;
+                let target_left = device_left - self.current_rect.x() as f64;
+                let target_top = device_top - self.current_rect.y() as f64;
+                let target_right = target_left + quad.geometry.visible_rect.width() as f64;
+                let target_bottom = target_top + quad.geometry.visible_rect.height() as f64;
                 let mut destination = Rect::FromBounds(
                     (target_left - 0.5).ceil() as i32,
                     (target_top - 0.5).ceil() as i32,
                     (target_right - 0.5).ceil() as i32,
                     (target_bottom - 0.5).ceil() as i32,
                 );
-                destination.Intersect(Rect::new(
+                destination.Intersect(Rect::FromXYWH(
                     0,
                     0,
-                    self.current_rect.width,
-                    self.current_rect.height,
+                    self.current_rect.width(),
+                    self.current_rect.height(),
                 ));
                 if let Some(scissor) = self.scissor_rect {
                     destination.Intersect(scissor);
@@ -861,21 +861,21 @@ impl TranslatedSoftwareRenderer {
                     self.update.tile_blit_quads += 1;
                     return Ok(());
                 }
-                let mut spans = Vec::with_capacity(destination.height.max(0) as usize);
+                let mut spans = Vec::with_capacity(destination.height().max(0) as usize);
                 if let Some(region) = draw_region {
                     let points = region.map(|point| {
                         (
-                            point.x() as f64 - quad.geometry.visible_rect.x as f64,
-                            point.y() as f64 - quad.geometry.visible_rect.y as f64,
+                            point.x() as f64 - quad.geometry.visible_rect.x() as f64,
+                            point.y() as f64 - quad.geometry.visible_rect.y() as f64,
                         )
                     });
                     let transform_x = transform.rc(0, 3);
                     let transform_y = transform.rc(1, 3);
-                    for y in destination.y..destination.bottom() {
+                    for y in destination.y()..destination.bottom() {
                         // This is the non-AA pixel-center scan conversion of
                         // the same local polygon installed by
                         // SoftwareRenderer::DoDrawQuad.
-                        let local_y = y as f64 + self.current_rect.y as f64 + 0.5 - transform_y;
+                        let local_y = y as f64 + self.current_rect.y() as f64 + 0.5 - transform_y;
                         let mut intersections = [0.; 4];
                         let mut count = 0;
                         for edge in 0..4 {
@@ -894,10 +894,10 @@ impl TranslatedSoftwareRenderer {
                             left = left.min(x);
                             right = right.max(x);
                         }
-                        let start = ((transform_x + left - self.current_rect.x as f64 - 0.5).ceil()
+                        let start = ((transform_x + left - self.current_rect.x() as f64 - 0.5).ceil()
                             as i32)
-                            .max(destination.x);
-                        let end = ((transform_x + right - self.current_rect.x as f64 - 0.5).ceil()
+                            .max(destination.x());
+                        let end = ((transform_x + right - self.current_rect.x() as f64 - 0.5).ceil()
                             as i32)
                             .min(destination.right());
                         if start < end {
@@ -906,16 +906,16 @@ impl TranslatedSoftwareRenderer {
                     }
                 } else {
                     spans.extend(
-                        (destination.y..destination.bottom())
-                            .map(|y| (destination.x, y, destination.width)),
+                        (destination.y()..destination.bottom())
+                            .map(|y| (destination.x(), y, destination.width())),
                     );
                 }
                 if spans.is_empty() {
                     self.update.tile_blit_quads += 1;
                     return Ok(());
                 }
-                let source_translate_x = (self.current_rect.x as f64 - device_left) as f32;
-                let source_translate_y = (self.current_rect.y as f64 - device_top) as f32;
+                let source_translate_x = (self.current_rect.x() as f64 - device_left) as f32;
+                let source_translate_y = (self.current_rect.y() as f64 - device_top) as f32;
                 let blitted = if linear_dst_in_eligible {
                     target.blit_n32_linear_dst_in_spans(
                         mapping.bytes(),
@@ -976,15 +976,15 @@ impl TranslatedSoftwareRenderer {
             {
                 let local_x = trace_x - transform.rc(0, 3).round() as i32;
                 let local_y = trace_y - transform.rc(1, 3).round() as i32;
-                if local_x >= quad.geometry.visible_rect.x
+                if local_x >= quad.geometry.visible_rect.x()
                     && local_x < quad.geometry.visible_rect.right()
-                    && local_y >= quad.geometry.visible_rect.y
+                    && local_y >= quad.geometry.visible_rect.y()
                     && local_y < quad.geometry.visible_rect.bottom()
                 {
                     let source_x = source.x().round() as i32
-                        + local_x.saturating_sub(quad.geometry.visible_rect.x);
+                        + local_x.saturating_sub(quad.geometry.visible_rect.x());
                     let source_y = source.y().round() as i32
-                        + local_y.saturating_sub(quad.geometry.visible_rect.y);
+                        + local_y.saturating_sub(quad.geometry.visible_rect.y());
                     if source_x >= 0
                         && source_x < mapping.size().width()
                         && source_y >= 0
@@ -1032,7 +1032,7 @@ impl TranslatedSoftwareRenderer {
                     // translation, so move the mask bounds back into the
                     // quad's local space before intersecting tile geometry.
                     let target_bounds = mask.rounded_corner_bounds.rect;
-                    let bounds = RectF::new(
+                    let bounds = RectF::FromXYWH(
                         target_bounds.x() - transform.rc(0, 3) as f32,
                         target_bounds.y() - transform.rc(1, 3) as f32,
                         target_bounds.width(),
@@ -1050,18 +1050,18 @@ impl TranslatedSoftwareRenderer {
                         bounds.bottom().floor() as i32,
                     );
                     if left <= right && top <= bottom {
-                        direct_regions.push(Rect::FromBounds(left, bounds.y, right, top));
+                        direct_regions.push(Rect::FromBounds(left, bounds.y(), right, top));
                         direct_regions.push(Rect::FromBounds(
-                            bounds.x,
+                            bounds.x(),
                             top,
                             bounds.right(),
                             bottom,
                         ));
                         direct_regions.push(Rect::FromBounds(left, bottom, right, bounds.bottom()));
-                        corner_regions.push(Rect::FromBounds(bounds.x, bounds.y, left, top));
-                        corner_regions.push(Rect::FromBounds(right, bounds.y, bounds.right(), top));
+                        corner_regions.push(Rect::FromBounds(bounds.x(), bounds.y(), left, top));
+                        corner_regions.push(Rect::FromBounds(right, bounds.y(), bounds.right(), top));
                         corner_regions.push(Rect::FromBounds(
-                            bounds.x,
+                            bounds.x(),
                             bottom,
                             left,
                             bounds.bottom(),
@@ -1075,7 +1075,7 @@ impl TranslatedSoftwareRenderer {
                     }
                 } else {
                     let target_bounds = mask.rounded_corner_bounds.rect;
-                    let bounds = RectF::new(
+                    let bounds = RectF::FromXYWH(
                         target_bounds.x() - transform.rc(0, 3) as f32,
                         target_bounds.y() - transform.rc(1, 3) as f32,
                         target_bounds.width(),
@@ -1096,18 +1096,18 @@ impl TranslatedSoftwareRenderer {
                 let direct_region_count = direct_regions.len();
                 let mut successful_regions = Vec::with_capacity(direct_region_count);
                 for region in direct_regions {
-                    let mut destination = Rect::new(
-                        region.x + transform.rc(0, 3).round() as i32 - self.current_rect.x,
-                        region.y + transform.rc(1, 3).round() as i32 - self.current_rect.y,
-                        region.width,
-                        region.height,
+                    let mut destination = Rect::FromXYWH(
+                        region.x() + transform.rc(0, 3).round() as i32 - self.current_rect.x(),
+                        region.y() + transform.rc(1, 3).round() as i32 - self.current_rect.y(),
+                        region.width(),
+                        region.height(),
                     );
                     let original_destination = destination;
-                    destination.Intersect(Rect::new(
+                    destination.Intersect(Rect::FromXYWH(
                         0,
                         0,
-                        self.current_rect.width,
-                        self.current_rect.height,
+                        self.current_rect.width(),
+                        self.current_rect.height(),
                     ));
                     if let Some(scissor) = self.scissor_rect {
                         destination.Intersect(scissor);
@@ -1117,11 +1117,11 @@ impl TranslatedSoftwareRenderer {
                         continue;
                     }
                     let source_x = source.x().round() as i32
-                        + region.x.saturating_sub(visible.x)
-                        + destination.x.saturating_sub(original_destination.x);
+                        + region.x().saturating_sub(visible.x())
+                        + destination.x().saturating_sub(original_destination.x());
                     let source_y = source.y().round() as i32
-                        + region.y.saturating_sub(visible.y)
-                        + destination.y.saturating_sub(original_destination.y);
+                        + region.y().saturating_sub(visible.y())
+                        + destination.y().saturating_sub(original_destination.y());
                     if target.blit_n32(
                         mapping.bytes(),
                         mapping.size().width(),
@@ -1129,10 +1129,10 @@ impl TranslatedSoftwareRenderer {
                         mapping.row_bytes(),
                         source_x,
                         source_y,
-                        destination.x,
-                        destination.y,
-                        destination.width,
-                        destination.height,
+                        destination.x(),
+                        destination.y(),
+                        destination.width(),
+                        destination.height(),
                         mode,
                         alpha,
                         lease.is_opaque(),
@@ -1179,11 +1179,11 @@ impl TranslatedSoftwareRenderer {
                 if region.IsEmpty() {
                     continue;
                 }
-                let source_region = RectF::new(
-                    source.x() + (region.x - quad.geometry.visible_rect.x) as f32,
-                    source.y() + (region.y - quad.geometry.visible_rect.y) as f32,
-                    region.width as f32,
-                    region.height as f32,
+                let source_region = RectF::FromXYWH(
+                    source.x() + (region.x() - quad.geometry.visible_rect.x()) as f32,
+                    source.y() + (region.y() - quad.geometry.visible_rect.y()) as f32,
+                    region.width() as f32,
+                    region.height() as f32,
                 );
                 target.save();
                 target.clip_rect(&rect(region), SkClipOp::kIntersect, false);
@@ -1269,7 +1269,7 @@ impl TranslatedSoftwareRenderer {
                 ));
             }
             let source = if *is_tex_coord_rect_normalized {
-                RectF::new(
+                RectF::FromXYWH(
                     tex_coord_rect.x() * size.width() as f32,
                     tex_coord_rect.y() * size.height() as f32,
                     tex_coord_rect.width() * size.width() as f32,
@@ -1309,7 +1309,7 @@ impl TranslatedSoftwareRenderer {
         tile.material = QuadMaterial::Tile {
             resource_id: *resource_id,
             tex_coord_rect: if *is_tex_coord_rect_normalized {
-                RectF::new(
+                RectF::FromXYWH(
                     tex_coord_rect.x() * size.width() as f32,
                     tex_coord_rect.y() * size.height() as f32,
                     tex_coord_rect.width() * size.width() as f32,
@@ -1365,15 +1365,15 @@ impl TranslatedSoftwareRenderer {
         let content = if tex_coord_rect.IsEmpty() {
             SkMatrix::I().clone()
         } else {
-            let sx = quad.geometry.rect.width as f32 / tex_coord_rect.width();
-            let sy = quad.geometry.rect.height as f32 / tex_coord_rect.height();
+            let sx = quad.geometry.rect.width() as f32 / tex_coord_rect.width();
+            let sy = quad.geometry.rect.height() as f32 / tex_coord_rect.height();
             SkMatrix::MakeAll(
                 sx,
                 0.,
-                quad.geometry.rect.x as f32 - tex_coord_rect.x() * sx,
+                quad.geometry.rect.x() as f32 - tex_coord_rect.x() * sx,
                 0.,
                 sy,
-                quad.geometry.rect.y as f32 - tex_coord_rect.y() * sy,
+                quad.geometry.rect.y() as f32 - tex_coord_rect.y() * sy,
                 0.,
                 0.,
                 1.,
@@ -1382,7 +1382,7 @@ impl TranslatedSoftwareRenderer {
         target.save();
         let draw_result = (|| -> io::Result<()> {
             target.concat(&content);
-            target.translate(-content_rect.x as f32, -content_rect.y as f32);
+            target.translate(-content_rect.x() as f32, -content_rect.y() as f32);
             target.clip_rect(&rect(*content_rect), SkClipOp::kIntersect, false);
             target.scale(*contents_scale, *contents_scale);
             raster::execution::ReplayDisplayItemListIntoTranslatedTarget(
@@ -1434,8 +1434,8 @@ impl TranslatedSoftwareRenderer {
             return self.DrawBypassedVideoRenderPass(target, input, quad, child, shared, blend);
         }
         self.update.render_pass_pixels = self.update.render_pass_pixels.saturating_add(
-            quad.geometry.visible_rect.width.max(0) as u64
-                * quad.geometry.visible_rect.height.max(0) as u64,
+            quad.geometry.visible_rect.width().max(0) as u64
+                * quad.geometry.visible_rect.height().max(0) as u64,
         );
         self.update.transparent_render_pass_quads += child.has_transparent_background as usize;
         let local = SkMatrix::MakeAll(
@@ -1560,23 +1560,23 @@ impl TranslatedSoftwareRenderer {
             && nearly(transform.rc(1, 0), 0.)
             && integral(transform.rc(0, 3))
             && integral(transform.rc(1, 3))
-            && dest.width == source_size.width()
-            && dest.height == source_size.height();
+            && dest.width() == source_size.width()
+            && dest.height() == source_size.height();
         if direct_pass_blit {
             if let Some(backing) = backing {
                 let mut region = visible;
-                let mut destination = Rect::new(
-                    region.x + transform.rc(0, 3).round() as i32 - self.current_rect.x,
-                    region.y + transform.rc(1, 3).round() as i32 - self.current_rect.y,
-                    region.width,
-                    region.height,
+                let mut destination = Rect::FromXYWH(
+                    region.x() + transform.rc(0, 3).round() as i32 - self.current_rect.x(),
+                    region.y() + transform.rc(1, 3).round() as i32 - self.current_rect.y(),
+                    region.width(),
+                    region.height(),
                 );
                 let original_destination = destination;
-                destination.Intersect(Rect::new(
+                destination.Intersect(Rect::FromXYWH(
                     0,
                     0,
-                    self.current_rect.width,
-                    self.current_rect.height,
+                    self.current_rect.width(),
+                    self.current_rect.height(),
                 ));
                 if let Some(scissor) = self.scissor_rect {
                     destination.Intersect(scissor);
@@ -1584,12 +1584,12 @@ impl TranslatedSoftwareRenderer {
                 if destination.IsEmpty() {
                     return Ok(());
                 }
-                region.x += destination.x - original_destination.x;
-                region.y += destination.y - original_destination.y;
-                region.width = destination.width;
-                region.height = destination.height;
-                let source_x = region.x.saturating_sub(dest.x);
-                let source_y = region.y.saturating_sub(dest.y);
+                region.set_x(region.x() + (destination.x() - original_destination.x()));
+                region.set_y(region.y() + (destination.y() - original_destination.y()));
+                region.set_width(destination.width());
+                region.set_height(destination.height());
+                let source_x = region.x().saturating_sub(dest.x());
+                let source_y = region.y().saturating_sub(dest.y());
                 let mode = if blend == SkBlendMode::kSrc {
                     N32BlitMode::Src
                 } else {
@@ -1604,15 +1604,15 @@ impl TranslatedSoftwareRenderer {
                 let blit_started = self.profile_input.then(std::time::Instant::now);
                 if target.blit_n32(
                     bytemuck::cast_slice(backing.pixels.as_slice()),
-                    backing.rect.width,
-                    backing.rect.height,
-                    backing.rect.width as usize * 4,
+                    backing.rect.width(),
+                    backing.rect.height(),
+                    backing.rect.width() as usize * 4,
                     source_x,
                     source_y,
-                    destination.x,
-                    destination.y,
-                    destination.width,
-                    destination.height,
+                    destination.x(),
+                    destination.y(),
+                    destination.width(),
+                    destination.height(),
                     mode,
                     (opacity * 255.).round().clamp(0., 255.) as u8,
                     !child.has_transparent_background,
@@ -1715,10 +1715,10 @@ impl TranslatedSoftwareRenderer {
             ));
         };
         let transform = shared.quad_to_target_transform.as_source();
-        let output_width = (outer.geometry.rect.width as f64 * transform.rc(0, 0))
+        let output_width = (outer.geometry.rect.width() as f64 * transform.rc(0, 0))
             .round()
             .clamp(1.0, i32::MAX as f64) as i32;
-        let output_height = (outer.geometry.rect.height as f64 * transform.rc(1, 1))
+        let output_height = (outer.geometry.rect.height() as f64 * transform.rc(1, 1))
             .round()
             .clamp(1.0, i32::MAX as f64) as i32;
         let lease = resource(input, *resource_id)?;
@@ -1771,27 +1771,27 @@ impl TranslatedSoftwareRenderer {
     ) -> io::Result<Option<(PassBacking, Rect)>> {
         let transform = TranslatedFilterMapTransform(local);
         let bound = filters.MapRect(
-            foundation::gfx::Rect::new(
-                foundation::gfx::Point::new(quad.x, quad.y),
-                foundation::gfx::Size::new(quad.width, quad.height),
+            gfx::Rect::new(
+                gfx::Point::new(quad.x(), quad.y()),
+                gfx::Size::new(quad.width(), quad.height()),
             ),
             Some(&transform),
         );
-        let bounds = Rect::new(bound.x(), bound.y(), bound.width(), bound.height());
+        let bounds = Rect::FromXYWH(bound.x(), bound.y(), bound.width(), bound.height());
         if bounds.IsEmpty() {
             return Ok(None);
         }
-        let mut bitmap = PassBacking::new(Rect::new(0, 0, bounds.width, bounds.height))?;
+        let mut bitmap = PassBacking::new(Rect::FromXYWH(0, 0, bounds.width(), bounds.height()))?;
         let mut target = RasterTarget::new(
             bytemuck::cast_slice_mut(bitmap.pixels.as_mut_slice()),
-            bounds.width,
-            bounds.height,
-            bounds.width as usize * 4,
+            bounds.width(),
+            bounds.height(),
+            bounds.width() as usize * 4,
             PixelFormat::Bgra8888,
             None,
         )
         .map_err(|error| raster_error("translated filter target creation failed", error))?;
-        let offset = SkMatrix::Translate(-bounds.x as f32, -bounds.y as f32);
+        let offset = SkMatrix::Translate(-bounds.x() as f32, -bounds.y() as f32);
         let mut filter_matrix = offset.clone();
         filter_matrix.preConcat(local);
         let filter = raster::execution::BuildTranslatedFilterOperations(
@@ -1805,8 +1805,8 @@ impl TranslatedSoftwareRenderer {
         if let Some(source) = source {
             let image = source.image()?;
             let source_rect =
-                SkRect::MakeLTRB(0., 0., source.rect.width as f32, source.rect.height as f32);
-            let destination = Rect::new(quad.x, quad.y, source.rect.width, source.rect.height);
+                SkRect::MakeLTRB(0., 0., source.rect.width() as f32, source.rect.height() as f32);
+            let destination = Rect::FromXYWH(quad.x(), quad.y(), source.rect.width(), source.rect.height());
             let sampling = SkSamplingOptions::with_filter(SkFilterMode::kNearest);
             unsafe {
                 target.draw_image_rect(
@@ -1835,7 +1835,7 @@ impl TranslatedSoftwareRenderer {
         target
             .finish()
             .map_err(|error| raster_error("translated image-filter target finish failed", error))?;
-        bitmap.drawn_rect = Rect::new(0, 0, bounds.width, bounds.height);
+        bitmap.drawn_rect = Rect::FromXYWH(0, 0, bounds.width(), bounds.height());
         Ok(Some((bitmap, bounds)))
     }
 
@@ -1855,32 +1855,32 @@ impl TranslatedSoftwareRenderer {
         update: &mut RenderUpdate,
     ) -> io::Result<PassBacking> {
         let mut trace = browser_tracing::span("renderer", "Renderer.BackdropFilter");
-        trace.set("width", output.width as f64);
-        trace.set("height", output.height as f64);
+        trace.set("width", output.width() as f64);
+        trace.set("height", output.height() as f64);
         let transform = TranslatedFilterMapTransform(local);
         let input = filters.MapRectReverse(
-            foundation::gfx::Rect::new(
-                foundation::gfx::Point::new(output.x, output.y),
-                foundation::gfx::Size::new(output.width, output.height),
+            gfx::Rect::new(
+                gfx::Point::new(output.x(), output.y()),
+                gfx::Size::new(output.width(), output.height()),
             ),
             Some(&transform),
         );
-        let reverse = Rect::new(input.x(), input.y(), input.width(), input.height());
+        let reverse = Rect::FromXYWH(input.x(), input.y(), input.width(), input.height());
         let needs_mirror = !output.Contains(reverse);
         let crop = if needs_mirror {
-            let mut crop = PassBacking::new(Rect::new(0, 0, output.width, output.height))?;
+            let mut crop = PassBacking::new(Rect::FromXYWH(0, 0, output.width(), output.height()))?;
             let mut target = RasterTarget::new(
                 bytemuck::cast_slice_mut(crop.pixels.as_mut_slice()),
-                output.width,
-                output.height,
-                output.width as usize * 4,
+                output.width(),
+                output.height(),
+                output.width() as usize * 4,
                 PixelFormat::Bgra8888,
                 None,
             )
             .map_err(|error| raster_error("translated backdrop crop allocation failed", error))?;
             let image = source.image()?;
             let source_rect =
-                SkRect::MakeLTRB(0., 0., source.rect.width as f32, source.rect.height as f32);
+                SkRect::MakeLTRB(0., 0., source.rect.width() as f32, source.rect.height() as f32);
             let mut paint = SkPaint::default();
             paint.setBlendMode(SkBlendMode::kSrc);
             unsafe {
@@ -1904,12 +1904,12 @@ impl TranslatedSoftwareRenderer {
         };
 
         let alloc_started = std::time::Instant::now();
-        let mut result = PassBacking::new(Rect::new(0, 0, output.width, output.height))?;
+        let mut result = PassBacking::new(Rect::FromXYWH(0, 0, output.width(), output.height()))?;
         let mut target = RasterTarget::new(
             bytemuck::cast_slice_mut(result.pixels.as_mut_slice()),
-            output.width,
-            output.height,
-            output.width as usize * 4,
+            output.width(),
+            output.height(),
+            output.width() as usize * 4,
             PixelFormat::Bgra8888,
             None,
         )
@@ -1917,7 +1917,7 @@ impl TranslatedSoftwareRenderer {
         update.backdrop_filter_alloc_ns = update
             .backdrop_filter_alloc_ns
             .saturating_add(alloc_started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
-        let offset = SkMatrix::Translate(-output.x as f32, -output.y as f32);
+        let offset = SkMatrix::Translate(-output.x() as f32, -output.y() as f32);
         let mut filter_matrix = offset.clone();
         filter_matrix.preConcat(local);
         let build_started = std::time::Instant::now();
@@ -1939,7 +1939,7 @@ impl TranslatedSoftwareRenderer {
             update.backdrop_filter_snapshot_ns = update
                 .backdrop_filter_snapshot_ns
                 .saturating_add(snapshot_started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
-            let local_matrix = SkMatrix::Translate(output.x as f32, output.y as f32);
+            let local_matrix = SkMatrix::Translate(output.x() as f32, output.y() as f32);
             let shader = image
                 .makeShaderWithMatrix(
                     SkTileMode::kMirror,
@@ -1962,8 +1962,8 @@ impl TranslatedSoftwareRenderer {
                 .backdrop_filter_snapshot_ns
                 .saturating_add(snapshot_started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
             let source_rect =
-                SkRect::MakeLTRB(0., 0., source.rect.width as f32, source.rect.height as f32);
-            let destination = Rect::new(output.x, output.y, source.rect.width, source.rect.height);
+                SkRect::MakeLTRB(0., 0., source.rect.width() as f32, source.rect.height() as f32);
+            let destination = Rect::FromXYWH(output.x(), output.y(), source.rect.width(), source.rect.height());
             let draw_started = std::time::Instant::now();
             unsafe {
                 target.draw_image_rect(
@@ -2044,7 +2044,7 @@ impl TranslatedSoftwareRenderer {
         let output_top = content.top().floor() as i32;
         let output_right = content.right().ceil() as i32;
         let output_bottom = content.bottom().ceil() as i32;
-        let output = Rect::new(
+        let output = Rect::FromXYWH(
             output_left,
             output_top,
             output_right - output_left,
@@ -2055,13 +2055,13 @@ impl TranslatedSoftwareRenderer {
         }
 
         let readback_started = std::time::Instant::now();
-        let mut captured = PassBacking::new(Rect::new(0, 0, right - left, bottom - top))?;
+        let mut captured = PassBacking::new(Rect::FromXYWH(0, 0, right - left, bottom - top))?;
         let info = image_info(
-            captured.rect.width,
-            captured.rect.height,
+            captured.rect.width(),
+            captured.rect.height(),
             viz_common::shared_image_format::SinglePlaneFormat::BGRA_8888,
         )?;
-        let row_bytes = captured.rect.width as usize * 4;
+        let row_bytes = captured.rect.width() as usize * 4;
         if !target
             .read_pixels(
                 &info,
@@ -2091,13 +2091,13 @@ impl TranslatedSoftwareRenderer {
             .saturating_add(filter_started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
 
         let clip_started = std::time::Instant::now();
-        let mut clipped = PassBacking::new(Rect::new(0, 0, output.width, output.height))?;
+        let mut clipped = PassBacking::new(Rect::FromXYWH(0, 0, output.width(), output.height()))?;
         let clipped_image = {
             let mut clip_target = RasterTarget::new(
                 bytemuck::cast_slice_mut(clipped.pixels.as_mut_slice()),
-                output.width,
-                output.height,
-                output.width as usize * 4,
+                output.width(),
+                output.height(),
+                output.width() as usize * 4,
                 PixelFormat::Bgra8888,
                 None,
             )
@@ -2112,7 +2112,7 @@ impl TranslatedSoftwareRenderer {
                 clip_target.set_matrix(SkMatrix::I());
             }
             let image = filtered.image()?;
-            let image_rect = SkRect::MakeLTRB(0., 0., output.width as f32, output.height as f32);
+            let image_rect = SkRect::MakeLTRB(0., 0., output.width() as f32, output.height() as f32);
             let mut paint = SkPaint::default();
             paint.setAlphaf(opacity);
             paint.setBlendMode(SkBlendMode::kSrcOver);
@@ -2149,7 +2149,7 @@ impl TranslatedSoftwareRenderer {
             clip_matrix.preConcat(&image_tf_inv);
             target.set_matrix(&clip_matrix);
             target.clip_rect(
-                &SkRect::MakeLTRB(0., 0., output.width as f32, output.height as f32),
+                &SkRect::MakeLTRB(0., 0., output.width() as f32, output.height() as f32),
                 SkClipOp::kIntersect,
                 false,
             );
@@ -2216,8 +2216,8 @@ impl TranslatedSoftwareRenderer {
                 delete.push(*id);
                 continue;
             };
-            if backing.rect.width < required.size.width()
-                || backing.rect.height < required.size.height()
+            if backing.rect.width() < required.size.width()
+                || backing.rect.height() < required.size.height()
             {
                 delete.push(*id);
             }
@@ -2238,7 +2238,7 @@ impl TranslatedSoftwareRenderer {
         }
         self.render_pass_bitmaps.insert(
             id,
-            PassBacking::new(Rect::new(
+            PassBacking::new(Rect::FromXYWH(
                 0,
                 0,
                 requirements.size.width(),
@@ -2483,9 +2483,9 @@ impl TranslatedSoftwareRenderer {
             draws,
             pending_clear,
             backing.pixels.as_mut_slice(),
-            backing.rect.width,
-            backing.rect.height,
-            backing.rect.width as usize * 4,
+            backing.rect.width(),
+            backing.rect.height(),
+            backing.rect.width() as usize * 4,
             PixelFormat::Bgra8888,
         );
         if result.is_ok() {
@@ -2643,7 +2643,7 @@ mod tests {
 
     #[test]
     fn direct_root_accepts_padded_host_stride() {
-        let full = Rect::new(0, 0, 1280, 720);
+        let full = Rect::FromXYWH(0, 0, 1280, 720);
         assert!(CanDrawRootDirect(full, full, full, 1280));
         assert!(CanDrawRootDirect(full, full, full, 1344));
         assert!(!CanDrawRootDirect(full, full, full, 1279));
@@ -2651,16 +2651,16 @@ mod tests {
 
     #[test]
     fn direct_root_requires_one_full_output_plane() {
-        let full = Rect::new(0, 0, 1280, 720);
+        let full = Rect::FromXYWH(0, 0, 1280, 720);
         assert!(!CanDrawRootDirect(
-            Rect::new(0, 86, 1280, 634),
+            Rect::FromXYWH(0, 86, 1280, 634),
             full,
             full,
             1280,
         ));
         assert!(!CanDrawRootDirect(
             full,
-            Rect::new(0, 0, 1280, 700),
+            Rect::FromXYWH(0, 0, 1280, 700),
             full,
             1280,
         ));

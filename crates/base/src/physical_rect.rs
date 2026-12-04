@@ -1,5 +1,5 @@
 // C++: src/foundation/blink_geometry/geometry/physical_rect.h:30-81, 118-151
-use crate::{gfx, LayoutUnit, PhysicalOffset, PhysicalSize};
+use crate::{LayoutUnit, PhysicalOffset, PhysicalSize};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PhysicalRect {
@@ -262,5 +262,15 @@ impl PhysicalRect {
             && other.offset.left < self.Right()
             && self.offset.top < other.Bottom()
             && other.offset.top < self.Bottom()
+    }
+}
+
+// cpp: third_party/blink/renderer/platform/geometry/physical_rect.h:173-175
+impl From<PhysicalRect> for gfx::RectF {
+    fn from(rect: PhysicalRect) -> Self {
+        gfx::RectF::new(
+            gfx::PointF::new(rect.X().ToFloat(), rect.Y().ToFloat()),
+            gfx::SizeF::new(rect.Width().ToFloat(), rect.Height().ToFloat()),
+        )
     }
 }

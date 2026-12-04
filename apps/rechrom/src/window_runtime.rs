@@ -77,7 +77,7 @@ impl SurfaceReadiness {
                     .frame
                     .render_pass_list
                     .last()
-                    .map(|pass| (pass.output_rect.width, pass.output_rect.height))
+                    .map(|pass| (pass.output_rect.width(), pass.output_rect.height()))
                 else {
                     return None;
                 };

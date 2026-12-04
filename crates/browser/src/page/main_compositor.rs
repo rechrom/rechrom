@@ -313,7 +313,7 @@ impl PageDomainServices {
         self.compositor_surface_parameters.set(Some(parameters));
         let mut layerize = self.MainLayerize().borrow_mut();
         layerize.Apply(LayerizeMutation::SetViewportRectAndScale {
-            device_viewport_rect: CompositorRect::new(
+            device_viewport_rect: CompositorRect::FromXYWH(
                 0,
                 0,
                 viewport.size.width(),
@@ -811,7 +811,7 @@ impl PageDomainServices {
             .map_err(|_| io::Error::other("video frame width overflow"))?;
         let height = i32::try_from(video.height)
             .map_err(|_| io::Error::other("video frame height overflow"))?;
-        let rect = CompositorRect::new(0, 0, width, height);
+        let rect = CompositorRect::FromXYWH(0, 0, width, height);
         let mut pass = viz_common::CompositorRenderPass::new(1);
         pass.id = viz_common::draw_quad::RenderPassId(1);
         pass.output_rect = rect;
@@ -832,7 +832,7 @@ impl PageDomainServices {
             rect,
             false,
             ResourceId(resource.id.0),
-            CompositorRectF::new(0.0, 0.0, 1.0, 1.0),
+            CompositorRectF::FromXYWH(0.0, 0.0, 1.0, 1.0),
             true,
             CompositorColor4f::default(),
             false,

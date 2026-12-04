@@ -24,8 +24,8 @@ pub struct PaintCompositorViewport {
 pub struct PaintVisualViewportState {
     pub unique_id: u64,
     pub scale: f32,
-    pub offset: foundation::gfx::Vector2dF,
-    pub size: foundation::gfx::Size,
-    pub contents_size: foundation::gfx::Size,
-    pub maximum_scroll_offset: foundation::gfx::Vector2dF,
+    pub offset: gfx::Vector2dF,
+    pub size: gfx::Size,
+    pub contents_size: gfx::Size,
+    pub maximum_scroll_offset: gfx::Vector2dF,
 }

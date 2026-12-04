@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 use text_break::hyphenation::Hyphenation;
 use foundation::{
-    gfx, AtomicString, CSSPropertyID, Color, EInsideLink, EPosition, ETextTransform,
+     AtomicString, CSSPropertyID, Color, EInsideLink, EPosition, ETextTransform,
     ETransformStyle3D, FloatValueForLength, Hyphens, MakeGarbageCollected, Member, PointAndTangent,
     PointForLengthPoint, String, TextOffsetMap,
 };

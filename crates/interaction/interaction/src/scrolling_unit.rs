@@ -209,11 +209,11 @@ impl EventHandlerMouseScrollState for FrameMouseScrollState {
         self.owners.LayoutScrollNode(node_id)
     }
 
-    fn LastKnownMousePositionInViewport(&self) -> foundation::gfx::PointF {
+    fn LastKnownMousePositionInViewport(&self) -> gfx::PointF {
         self.mouse.LastKnownMousePositionInViewport()
     }
 
-    fn LastKnownMouseScreenPosition(&self) -> foundation::gfx::PointF {
+    fn LastKnownMouseScreenPosition(&self) -> gfx::PointF {
         self.mouse.LastKnownMouseScreenPosition()
     }
 

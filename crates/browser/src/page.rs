@@ -1310,7 +1310,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
                 .is_some()
         })
     }
-    fn DragFrameToViewport(&self, point: foundation::gfx::Point) -> Option<foundation::gfx::Point> {
+    fn DragFrameToViewport(&self, point: gfx::Point) -> Option<gfx::Point> {
         // This Page is the actual local root and its VisualViewport currently
         // has no pinch offset/scale, matching its compositor viewport metadata.
         self.HasFrameView().then_some(point)
@@ -1441,8 +1441,8 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
 
     fn RootFrameToViewport(
         &self,
-        point: foundation::gfx::PointF,
-    ) -> Option<foundation::gfx::PointF> {
+        point: gfx::PointF,
+    ) -> Option<gfx::PointF> {
         if !self.HasFrameView() {
             return None;
         }
@@ -1462,9 +1462,9 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
         // root. Its VisualViewport currently has no pinch scale/offset, as
         // recorded by the same compositor metadata producer.
         let coordinates = interaction::embedder::event_handler::NativeContextMenuFrameCoordinates {
-            visual_viewport_offset: foundation::gfx::PointF::default(),
+            visual_viewport_offset: gfx::PointF::default(),
             visual_viewport_scale: 1.0,
-            visual_viewport_size: foundation::gfx::Size::new(
+            visual_viewport_size: gfx::Size::new(
                 (constraints.available_size.width * constraints.layout_zoom_factor).round() as i32,
                 (constraints.available_size.height * constraints.layout_zoom_factor).round() as i32,
             ),
@@ -1476,8 +1476,8 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
     }
     fn NonLocatedRectFromRootFrame(
         &self,
-        rect: foundation::gfx::Rect,
-    ) -> Option<foundation::gfx::Rect> {
+        rect: gfx::Rect,
+    ) -> Option<gfx::Rect> {
         // LocalFrameView::ConvertFromRootFrame's ParentFrameView()==nullptr
         // branch. Child frame views are separate LocalFrame owners and never
         // use this Page-local-root provider.
@@ -1485,14 +1485,14 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
     }
     fn NonLocatedPointToRootFrame(
         &self,
-        point: foundation::gfx::Point,
-    ) -> Option<foundation::gfx::Point> {
+        point: gfx::Point,
+    ) -> Option<gfx::Point> {
         self.HasFrameView().then_some(point)
     }
     fn NonLocatedRectToRootFrame(
         &self,
-        rect: foundation::gfx::Rect,
-    ) -> Option<foundation::gfx::Rect> {
+        rect: gfx::Rect,
+    ) -> Option<gfx::Rect> {
         self.HasFrameView().then_some(rect)
     }
 

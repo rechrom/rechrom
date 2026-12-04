@@ -66,10 +66,10 @@ use std::{
 
 fn add_rect_to_trace(name: &str, rect: &Rect, value: &mut impl PropertyTrace) {
     value.BeginArray(name);
-    value.AppendInteger(rect.x);
-    value.AppendInteger(rect.y);
-    value.AppendInteger(rect.width);
-    value.AppendInteger(rect.height);
+    value.AppendInteger(rect.x());
+    value.AppendInteger(rect.y());
+    value.AppendInteger(rect.width());
+    value.AppendInteger(rect.height());
     value.EndArray();
 }
 
@@ -454,10 +454,10 @@ impl PictureLayerTiling {
         }
         let before_eventually_left = self
             .tiling_data_
-            .TileXIndexFromSrcCoord(self.current_eventually_rect_.x);
+            .TileXIndexFromSrcCoord(self.current_eventually_rect_.x());
         let before_eventually_top = self
             .tiling_data_
-            .TileYIndexFromSrcCoord(self.current_eventually_rect_.y);
+            .TileYIndexFromSrcCoord(self.current_eventually_rect_.y());
         let before_eventually_right = self
             .tiling_data_
             .TileXIndexFromSrcCoord(self.current_eventually_rect_.right() - 1);
@@ -466,10 +466,10 @@ impl PictureLayerTiling {
             .TileYIndexFromSrcCoord(self.current_eventually_rect_.bottom() - 1);
         let before_live_left = self
             .tiling_data_
-            .TileXIndexFromSrcCoord(self.live_tiles_rect_.x);
+            .TileXIndexFromSrcCoord(self.live_tiles_rect_.x());
         let before_live_top = self
             .tiling_data_
-            .TileYIndexFromSrcCoord(self.live_tiles_rect_.y);
+            .TileYIndexFromSrcCoord(self.live_tiles_rect_.y());
         let before_live_right = self
             .tiling_data_
             .TileXIndexFromSrcCoord(self.live_tiles_rect_.right() - 1);
@@ -587,7 +587,7 @@ impl PictureLayerTiling {
     fn CreateInfoForTile(&self, i: i32, j: i32) -> CreateInfo<crate::tile_types::RasterTransform> {
         let mut rect = self.tiling_data_.TileBoundsWithBorder(i, j);
         let size = self.tiling_data_.max_texture_size();
-        rect = Rect::new(rect.x, rect.y, size.width(), size.height());
+        rect = Rect::FromXYWH(rect.x(), rect.y(), size.width(), size.height());
         let enclosing = self.EnclosingLayerRectFromContentsRect(rect);
         CreateInfo {
             tiling: Some(self.id_),
@@ -1607,13 +1607,13 @@ impl PictureLayerTilingState {
         let recorded = self.source().recorded_bounds();
         let mut tiling = self.EnclosingContentsRectFromLayerRect(recorded);
         let size = self.source().size();
-        let layer = Rect::new(0, 0, size.width(), size.height());
+        let layer = Rect::FromXYWH(0, 0, size.width(), size.height());
         if recorded != layer {
             let contents = self.EnclosingContentsRectFromLayerRect(layer);
             let snap = 128;
             tiling = Rect::FromBounds(
-                unchecked_round_down(tiling.x, snap),
-                unchecked_round_down(tiling.y, snap),
+                unchecked_round_down(tiling.x(), snap),
+                unchecked_round_down(tiling.y(), snap),
                 if tiling.right() + snap > contents.right() {
                     contents.right()
                 } else {
@@ -1645,9 +1645,9 @@ impl PictureLayerTilingState {
     // Source: cc/tiles/picture_layer_tiling.cc:444-448,487-493.
     fn SkewportExtent(&self) -> i32 {
         [
-            self.current_visible_rect_.x - self.current_skewport_rect_.x,
+            self.current_visible_rect_.x() - self.current_skewport_rect_.x(),
             self.current_skewport_rect_.right() - self.current_visible_rect_.right(),
-            self.current_visible_rect_.y - self.current_skewport_rect_.y,
+            self.current_visible_rect_.y() - self.current_skewport_rect_.y(),
             self.current_skewport_rect_.bottom() - self.current_visible_rect_.bottom(),
         ]
         .into_iter()

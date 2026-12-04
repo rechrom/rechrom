@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+gfx = { path = "../../base/gfx" }
 browser_tracing = { path = "../../base/tracing" }
 foundation = { path = "../../base" }
 font_engine = { path = "../../text/font_engine" }

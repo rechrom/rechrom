@@ -2,7 +2,7 @@
 
 use std::ops::{Add, AddAssign, Neg, Sub, SubAssign};
 
-use crate::gfx_geometry::{Point, PointF, Vector2d, Vector2dF};
+use gfx::{Point, PointF, Vector2d, Vector2dF};
 
 use super::layout_unit::LayoutUnit;
 

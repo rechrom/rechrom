@@ -252,10 +252,10 @@ impl Tile {
         value.EndArray();
         value.EndDictionary();
         value.BeginArray("content_rect");
-        value.AppendInteger(self.content_rect_.x);
-        value.AppendInteger(self.content_rect_.y);
-        value.AppendInteger(self.content_rect_.width);
-        value.AppendInteger(self.content_rect_.height);
+        value.AppendInteger(self.content_rect_.x());
+        value.AppendInteger(self.content_rect_.y());
+        value.AppendInteger(self.content_rect_.width());
+        value.AppendInteger(self.content_rect_.height());
         value.EndArray();
         value.SetInteger("layer_id", self.layer_id_);
         value.BeginDictionary("draw_info");
@@ -318,7 +318,7 @@ impl Tile {
     // Source content_rect_ is immutable; its leaf Size value is projected from
     // the shared Rect boundary's integer dimensions without a retained cache.
     pub fn desired_texture_size(&self) -> Size {
-        Size::new(self.content_rect_.width, self.content_rect_.height)
+        Size::new(self.content_rect_.width(), self.content_rect_.height())
     }
     // Source: cc/tiles/tile.h:134-135.
     pub fn tiling_i_index(&self) -> i32 {

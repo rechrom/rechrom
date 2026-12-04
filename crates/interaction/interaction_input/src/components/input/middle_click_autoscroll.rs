@@ -7,7 +7,7 @@ use crate::{
         web_input_event::Type,
     },
 };
-use foundation_base::gfx_geometry::PointF;
+use gfx::PointF;
 
 #[derive(Default)]
 pub struct MiddleClickAutoscroll {

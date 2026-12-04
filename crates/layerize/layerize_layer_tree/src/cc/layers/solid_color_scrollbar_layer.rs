@@ -46,12 +46,12 @@ impl SolidColorScrollbarLayer {
         let horizontal = scrollbar.Orientation() == ScrollbarOrientation::kHorizontal;
         let thumb = scrollbar.ThumbRect();
         let thickness = if horizontal {
-            thumb.height
+            thumb.height()
         } else {
-            thumb.width
+            thumb.width()
         };
         let track = scrollbar.TrackRect();
-        let start = if horizontal { track.x } else { track.y };
+        let start = if horizontal { track.x() } else { track.y() };
         let reuse = existing.as_ref().is_some_and(|layer| {
             layer.WithSourceRef(c, |object, _| {
                 let scrollbar = object
@@ -157,7 +157,7 @@ impl SolidColorScrollbarLayer {
         if color != *self.color_.Read(&base.Synchronization(c)) {
             *self.color_.Write(&base.Synchronization(c)) = color;
             let size = base.bounds(c);
-            base.SetNeedsDisplayRect(self, &Rect::new(0, 0, size.width(), size.height()), c);
+            base.SetNeedsDisplayRect(self, &Rect::FromXYWH(0, 0, size.width(), size.height()), c);
             base.SetNeedsCommit(c);
         }
     }

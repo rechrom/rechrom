@@ -4485,7 +4485,7 @@ impl ComputedStyleBuilder {
         &mut self,
         image: *mut StyleImage,
         hot_spot_specified: bool,
-        hot_spot: &foundation::Point,
+        hot_spot: &gfx::Point,
     ) {
         if self.CursorDataInternal().Get().is_null() {
             self.SetCursorDataInternal(Member::from_ptr(foundation::MakeGarbageCollected(

@@ -315,7 +315,7 @@ where
             let size = self.base_.bounds(&c.BaseContext());
             let mut bounds = MathUtil::MapEnclosingClippedRect(
                 &self.base_.draw_properties().target_space_transform,
-                Rect::new(0, 0, size.width(), size.height()),
+                Rect::FromXYWH(0, 0, size.width(), size.height()),
             );
             if self.base_.is_clipped() {
                 bounds.Intersect(self.base_.draw_properties().clip_rect);
@@ -343,7 +343,7 @@ where
         if Transform::IsScaleOrTranslation(pass.SharedQuadState(shared).quad_to_target_transform())
         {
             let visible = pass.SharedQuadState(shared).visible_quad_layer_rect();
-            offset = Vector2d::new(-visible.x, -visible.y);
+            offset = Vector2d::new(-visible.x(), -visible.y());
         }
         let debug_rect = OffsetRect(pass.SharedQuadState(shared).quad_layer_rect(), offset);
         self.AppendLayerDebugBorderQuad(delegate, pass, debug_rect, shared, data, &c.BaseContext());
@@ -414,7 +414,7 @@ where
                 let geometry = OffsetRect(iter.geometry_rect(), offset);
                 let offset_visible = OffsetRect(visible, offset);
                 let blending = !self.base_.contents_opaque();
-                data.visible_layer_area += i64::from(visible.width) * i64::from(visible.height);
+                data.visible_layer_area += i64::from(visible.width()) * i64::from(visible.height());
                 if !self.AppendQuadForTile(
                     delegate,
                     iter,
@@ -443,8 +443,8 @@ where
         let state = pass.SharedQuadStateMutable(shared);
         PropertyTreeTransform::Translate(
             state.quad_to_target_transform_mut(),
-            -offset.x as f32,
-            -offset.y as f32,
+            -offset.x() as f32,
+            -offset.y() as f32,
         );
         state.set_quad_layer_rect(OffsetRect(state.quad_layer_rect(), offset));
         state.set_visible_quad_layer_rect(OffsetRect(state.visible_quad_layer_rect(), offset));
@@ -469,7 +469,7 @@ where
             .ScaleToCeiledSize(self.base_.bounds(c), max_scale);
         let mut visible =
             geometry::ScaleToEnclosingRect(self.base_.visible_layer_rect(), max_scale);
-        visible.Intersect(Rect::new(0, 0, bounds.width(), bounds.height()));
+        visible.Intersect(Rect::FromXYWH(0, 0, bounds.width(), bounds.height()));
         if visible.IsEmpty() {
             return false;
         }
@@ -517,7 +517,7 @@ where
         let scale = delegate.GetMaximumContentsScaleForUseInAppendQuads();
         let bounds = self.base_.bounds(c);
         let content =
-            geometry::ScaleToEnclosingRect(Rect::new(0, 0, bounds.width(), bounds.height()), scale);
+            geometry::ScaleToEnclosingRect(Rect::FromXYWH(0, 0, bounds.width(), bounds.height()), scale);
         let iter = delegate.Cover(content, scale, delegate.GetIdealContentsScaleKey());
         if !iter.IsValid() || iter.current_tile().is_none() {
             return;
@@ -578,9 +578,9 @@ where
                         Some((x.parse::<i32>().ok()?, y.parse::<i32>().ok()?))
                     })
                     .is_some_and(|(x, y)| {
-                        x >= geometry.x
+                        x >= geometry.x()
                             && x < geometry.right()
-                            && y >= geometry.y
+                            && y >= geometry.y()
                             && y < geometry.bottom()
                     })
                 {
@@ -638,7 +638,7 @@ where
         }
         if delegate.ShouldUpdateApproximatedVisibleContentArea(iter.resolution()) {
             data.approximated_visible_content_area +=
-                i64::from(visible.width) * i64::from(visible.height);
+                i64::from(visible.width()) * i64::from(visible.height());
         }
         self.produced_tile_last_append_quads_ = true;
         self.AddScaleToLastAppendQuadsScales(iter.CurrentTiling().unwrap().contents_scale_key());
@@ -681,7 +681,7 @@ where
         self.AppendLayerDebugBorderQuad(
             delegate,
             pass,
-            Rect::new(0, 0, size.width(), size.height()),
+            Rect::FromXYWH(0, 0, size.width(), size.height()),
             shared,
             data,
             &c.BaseContext(),
@@ -716,11 +716,11 @@ impl<T: TilingWithCover> TileBasedLayerImpl<T> {
             let node = scroll.Node(self.base_.scroll_tree_index());
             if self.base_.transform_tree_index() == node.transform_id {
                 if let Some(rect) = scroll.ScrollingContentsCullRect(node.element_id) {
-                    let mut rect = RectF::new(
-                        rect.x as f32,
-                        rect.y as f32,
-                        rect.width as f32,
-                        rect.height as f32,
+                    let mut rect = RectF::FromXYWH(
+                        rect.x() as f32,
+                        rect.y() as f32,
+                        rect.width() as f32,
+                        rect.height() as f32,
                     );
                     let offset = self.base_.offset_to_transform_parent();
                     rect.Offset(-offset.x(), -offset.y());
@@ -735,11 +735,11 @@ impl<T: TilingWithCover> TileBasedLayerImpl<T> {
 // Native gfx::Rect::Offset primitive: clamp coordinates through the same Rect
 // constructor. This helper owns only the source local by-value rectangle.
 fn OffsetRect(rect: Rect, offset: Vector2d) -> Rect {
-    Rect::new(
-        rect.x.saturating_add(offset.x),
-        rect.y.saturating_add(offset.y),
-        rect.width,
-        rect.height,
+    Rect::FromXYWH(
+        rect.x().saturating_add(offset.x()),
+        rect.y().saturating_add(offset.y()),
+        rect.width(),
+        rect.height(),
     )
 }
 

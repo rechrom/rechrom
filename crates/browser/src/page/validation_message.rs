@@ -307,8 +307,8 @@ impl local_frame::LocalFrameDomain {
     fn MapValidationRectToRoot(
         &self,
         token: u64,
-        rect: foundation::gfx::RectF,
-    ) -> Option<foundation::gfx::RectF> {
+        rect: gfx::RectF,
+    ) -> Option<gfx::RectF> {
         let frame = self.Frame(token)?;
         let mapped = self.WithParentLayout(&frame, |layout| {
             layout

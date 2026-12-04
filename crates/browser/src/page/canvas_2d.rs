@@ -32,7 +32,7 @@ impl DrawElementImageGeometryHost for PageCanvas2DHost {
     fn UpdateDrawnElementGeometry(
         &self,
         element: CanvasElementIdentity,
-        transform: foundation::gfx::Transform,
+        transform: gfx::Transform,
         hit_order: bool,
     ) {
         self.geometry

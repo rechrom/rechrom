@@ -4,7 +4,7 @@
 // As for LayoutSVGRoot, descendants retain their own fragments. The boundary
 // exports those children; they are not CSS inline/block children of this box.
 #![allow(non_snake_case)]
-use foundation::{gfx, LayoutUnit};
+use foundation::{ LayoutUnit};
 use layout_base::box_fragment_builder::BoxFragmentBuilder;
 use layout_base::internal::block_node::BlockNode;
 use layout_base::internal::constraint_space_builder::ConstraintSpaceBuilder;

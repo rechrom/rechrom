@@ -4,7 +4,7 @@
 use super::box_strut::BoxStrut;
 use super::logical_offset::LogicalOffset;
 use super::logical_size::LogicalSize;
-use foundation::{gfx, Format, LayoutUnit, String};
+use foundation::{ Format, LayoutUnit, String};
 
 // cpp: layoutng_geometry/geometry/logical_rect.h:17-44
 /// Position and size of a rectangle relative to its parent, in logical axes.

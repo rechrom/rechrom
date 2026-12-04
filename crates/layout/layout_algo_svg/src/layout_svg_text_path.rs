@@ -2,7 +2,7 @@
 
 use std::ops::{Deref, DerefMut};
 
-use foundation::{gfx, DowncastFrom, Traceable, Visitor};
+use foundation::{ DowncastFrom, Traceable, Visitor};
 use layout_base::internal::layout_inline::LayoutInline;
 use layout_base::internal::layout_input::SvgTextPathData;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};

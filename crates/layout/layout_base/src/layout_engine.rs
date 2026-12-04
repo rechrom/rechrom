@@ -629,14 +629,14 @@ impl LayoutEngine {
 
     /// MediaControlElementsHelper::GetSizeOrDefault cc:87-98. This is a
     /// native LayoutBox/frame query and never projects an interaction tree.
-    pub fn MediaControlLogicalSize(&self, node: u64) -> Option<foundation::gfx::Size> {
+    pub fn MediaControlLogicalSize(&self, node: u64) -> Option<gfx::Size> {
         let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
         let object = self.tree_.as_ref()?.GetLayoutObjectForNode(node)?;
         let box_ = unsafe {
             DynamicTo::<LayoutBox>(object as *const LayoutObject as *mut LayoutObject).as_ref()?
         };
         let zoom = self.constraints_.layout_zoom_factor;
-        Some(foundation::gfx::Size::new(
+        Some(gfx::Size::new(
             (box_.LogicalWidth().ToDouble() / zoom).round() as i32,
             (box_.LogicalHeight().ToDouble() / zoom).round() as i32,
         ))
@@ -891,10 +891,10 @@ impl LayoutEngine {
             layer.SetNeedsRepaint();
         }
     }
-    pub fn AbsoluteLayoutSelectionBounds(&self) -> foundation::gfx::Rect {
+    pub fn AbsoluteLayoutSelectionBounds(&self) -> gfx::Rect {
         let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
         let Some(tree) = self.tree_.as_ref() else {
-            return foundation::gfx::Rect::default();
+            return gfx::Rect::default();
         };
         let editing = tree.EditingState();
         let bounds = editing

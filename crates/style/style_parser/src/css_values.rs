@@ -35,7 +35,7 @@ pub use layout_style::css::css_url_data::{CSSUrlData, KURL};
 #[derive(Clone)]
 pub struct CSSCursorImageValue {
     pub image_value: Rc<Value>,
-    pub hot_spot: foundation::Point,
+    pub hot_spot: gfx::Point,
     pub hot_spot_specified: bool,
 }
 impl CSSValueSubclass for CSSCursorImageValue {
@@ -56,7 +56,7 @@ impl CSSValueSubclass for CSSCursorImageValue {
 pub fn cursor_image(
     image_value: Rc<Value>,
     hot_spot_specified: bool,
-    hot_spot: foundation::Point,
+    hot_spot: gfx::Point,
 ) -> Rc<Value> {
     Rc::new(Value::new(CSSValuePayload::kCursorImageClass(
         CSSCursorImageValue {

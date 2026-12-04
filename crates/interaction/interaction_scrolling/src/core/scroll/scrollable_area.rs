@@ -49,11 +49,11 @@ pub type ScrollCallback = Box<dyn FnOnce(ScrollCompletionMode)>;
 pub(crate) fn InjectScrollbarGestureScroll(
     source: &dyn super::scrollbar::ScrollbarSource,
     kind: interaction_input::public::common::input::web_input_event::Type,
-    delta: foundation::gfx::Vector2dF,
+    delta: gfx::Vector2dF,
     granularity: ScrollGranularity,
 ) {
     use super::scrollbar::ScrollbarGesture;
-    use foundation::gfx::Vector2dF;
+    use gfx::Vector2dF;
     let scale = if matches!(
         granularity,
         ScrollGranularity::kScrollByPrecisePixel | ScrollGranularity::kScrollByPixel

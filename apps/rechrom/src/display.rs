@@ -32,7 +32,7 @@ fn display_root_frame(
             .solid_color_quads
             .iter()
             .map(|quad| viz::adapter::DisplayRootSolidColorQuad {
-                destination: viz::adapter::DeviceRect::new(
+                destination: viz::adapter::DeviceRect::FromXYWH(
                     quad.destination.x,
                     quad.destination.y,
                     quad.destination.width as i32,
@@ -418,7 +418,7 @@ impl Display {
             .frame
             .render_pass_list
             .last()
-            .map(|pass| (pass.output_rect.width, pass.output_rect.height))
+            .map(|pass| (pass.output_rect.width(), pass.output_rect.height()))
         else {
             Self::ReclaimUnsubmitted(&submitted);
             return Err(io::Error::other("compositor frame has no root render pass"));
@@ -642,7 +642,7 @@ impl Display {
             }
             placements.push(viz::adapter::SurfacePlacement {
                 surface_id: page.surface,
-                destination: viz::adapter::DeviceRect::new(
+                destination: viz::adapter::DeviceRect::FromXYWH(
                     placement.destination.x,
                     placement.destination.y,
                     local.width as i32,
@@ -677,7 +677,7 @@ impl Display {
         prepare_trace.set("stale_surfaces", stale_surfaces as f64);
         prepare_trace.set("missing_surfaces", missing_surfaces as f64);
         let output_rect =
-            viz::adapter::DeviceRect::new(0, 0, viewport.width as i32, viewport.height as i32);
+            viz::adapter::DeviceRect::FromXYWH(0, 0, viewport.width as i32, viewport.height as i32);
         let display_root = display_root_frame(&scene.browser_root);
         let mut aggregate = self
             .viz
@@ -779,7 +779,7 @@ impl Display {
             );
         }
         let output_damage = if full_redraw {
-            vec![compositor::frame::Rect::new(
+            vec![compositor::frame::Rect::FromXYWH(
                 0,
                 0,
                 viewport.width as i32,

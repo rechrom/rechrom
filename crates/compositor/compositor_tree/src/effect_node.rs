@@ -499,7 +499,7 @@ pub fn UpdateEffectSurfaceContentsScale<
         .ComputeTransform2dScaleComponents(layer_scale_factor);
     if node.id != kContentsRootPropertyNodeId && inputs.size_at_external_scale {
         node.surface_contents_scale
-            .Scale(inputs.external_page_scale_factor);
+            .ScaleUniform(inputs.external_page_scale_factor);
     }
     if node.render_surface_reason == RenderSurfaceReason::k2DScaleTransformWithCompositedDescendants
     {

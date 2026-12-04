@@ -3,7 +3,7 @@
 use font_engine::shaping::TextFragmentPaintInfo;
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 use foundation::{
-    gfx, Color, DecorationLineBounds, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize,
+     Color, DecorationLineBounds, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize,
     TextDecorationLine, TextDirection, TextEmphasisMark, WritingDirectionMode, WritingMode,
 };
 use crate::inline_cursor::InlineCursor;

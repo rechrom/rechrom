@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use crate::{gfx, LayoutUnit};
+use crate::{LayoutUnit};
 
 // cpp: foundation/blink_geometry/geometry/infinite_int_rect.h:20-32
 pub fn InfiniteIntRect() -> gfx::Rect {

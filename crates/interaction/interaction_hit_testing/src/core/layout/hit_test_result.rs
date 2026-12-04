@@ -22,7 +22,7 @@ use std::cell::{Ref, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use foundation::{gfx, CompositorElementId, PhysicalOffset, PhysicalRect, TextDirection};
+use foundation::{ CompositorElementId, PhysicalOffset, PhysicalRect, TextDirection};
 
 use super::hit_test_location::HitTestLocation;
 use super::hit_test_request::{HitTestRequest, ListBasedHitTestBehavior};

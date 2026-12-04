@@ -2,7 +2,7 @@
 //! contoured_rect.cc:24-208. Source path construction is in `path`.
 pub mod path;
 pub mod rounded;
-use foundation::gfx::{OutsetsF, PointF, RectF, SizeF, Vector2dF};
+use gfx::{OutsetsF, PointF, RectF, SizeF, Vector2dF};
 pub use rounded::{FloatRoundedRect, Radii};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CornerCurvature(pub [f32; 4]);

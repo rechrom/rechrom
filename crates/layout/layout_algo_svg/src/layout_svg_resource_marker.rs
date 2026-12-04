@@ -13,7 +13,7 @@ use std::ops::{Deref, DerefMut};
 #[repr(C)]
 pub struct LayoutSVGResourceMarker {
     resource: LayoutSVGResourceContainer,
-    viewport: foundation::gfx::SizeF,
+    viewport: gfx::SizeF,
     local_transform: foundation::blink_geometry::transforms::affine_transform::AffineTransform,
     is_in_layout: std::cell::Cell<bool>,
 }
@@ -58,17 +58,17 @@ impl LayoutSVGResourceMarker {
             },
         }
     }
-    pub fn Viewport(&self) -> foundation::gfx::RectF {
-        foundation::gfx::RectF::new(Default::default(), self.viewport)
+    pub fn Viewport(&self) -> gfx::RectF {
+        gfx::RectF::new(Default::default(), self.viewport)
     }
     pub fn LocalToSVGParentTransform(
         &self,
     ) -> foundation::blink_geometry::transforms::affine_transform::AffineTransform {
         self.local_transform
     }
-    pub fn ReferencePoint(&self) -> foundation::gfx::PointF {
+    pub fn ReferencePoint(&self) -> gfx::PointF {
         let data = self.MarkerData();
-        foundation::gfx::PointF::new(
+        gfx::PointF::new(
             crate::svg_length_context::Value(self, &data.lengths.ref_x, true, data.container_sizes),
             crate::svg_length_context::Value(
                 self,
@@ -119,7 +119,7 @@ impl LayoutSVGResourceMarker {
     pub(crate) fn MarkerBoundaries(
         &self,
         marker_transform:&foundation::blink_geometry::transforms::affine_transform::AffineTransform,
-    ) -> foundation::gfx::RectF {
+    ) -> gfx::RectF {
         // marker.cc:89-101. LayoutSVGContainer::VisualRectInLocalSVGCoordinates
         // is its resident decorated bounds, before this marker's viewBox map.
         marker_transform.MapRect(self.local_transform.MapRect(self.ObjectBounds().decorated))
@@ -141,7 +141,7 @@ impl LayoutSVGResourceMarker {
         }
         let _reset = Reset(&self.is_in_layout);
         let data = self.MarkerData();
-        self.viewport = foundation::gfx::SizeF::new(
+        self.viewport = gfx::SizeF::new(
             crate::svg_length_context::Value(self, &data.lengths.width, true, data.container_sizes),
             crate::svg_length_context::Value(
                 self,

@@ -1,8 +1,55 @@
 //! Typed geometry dependency boundary for translated cc mathematics. Transform
 //! operations are supplied by the owning geometry engine; this module does not
 //! introduce a second transform inversion or flattening algorithm.
-pub mod types;
-pub use types::{Point, PointF, RectF, Size, SizeF, Vector2dF};
+// ui/gfx/geometry: one translation of each class (point, size, vector2d,
+// rect, quad_f, line_f, transform) plus the cc helpers below.
+pub mod line_f;
+pub mod point;
+pub mod point_conversions;
+mod point_conversions_impl;
+pub mod point_f;
+mod point_f_impl;
+mod point_impl;
+pub mod quad_f;
+pub mod quad_geometry;
+pub mod rect;
+pub mod size;
+pub mod size_conversions;
+mod size_conversions_impl;
+pub mod size_f;
+mod size_f_impl;
+mod size_impl;
+pub mod transform;
+pub mod vector2d;
+pub mod vector2d_f;
+mod vector2d_f_impl;
+mod vector2d_impl;
+
+pub use line_f::LineF;
+pub use point::Point;
+pub use point::PointAtOffsetFromOrigin;
+pub use point_f::PointAtOffsetFromOriginF;
+pub use vector2d_f_impl::ScaleVector2d;
+pub use point_f::PointF;
+pub use point_f_impl::{ScalePoint, ScalePointUniform};
+pub use point_impl::{
+    ScaleToCeiledPoint, ScaleToCeiledPointUniform, ScaleToFlooredPoint, ScaleToFlooredPointUniform,
+    ScaleToRoundedPoint, ScaleToRoundedPointUniform,
+};
+pub use quad_f::QuadF;
+pub use rect::{
+    OutsetsF, Rect, RectF, ScaleToEnclosedRect, ToEnclosingRect, ToRoundedVector2d, TransposeSize,
+};
+pub use size::Size;
+pub use size_conversions::ToRoundedSize;
+pub use size_f::SizeF;
+pub use size_f_impl::{ScaleSize, ScaleSizeUniform};
+pub use size_impl::{
+    ScaleToCeiledSize, ScaleToCeiledSizeUniform, ScaleToFlooredSize, ScaleToFlooredSizeUniform,
+    ScaleToRoundedSize, ScaleToRoundedSizeUniform,
+};
+pub use vector2d::Vector2d;
+pub use vector2d_f::Vector2dF;
 use std::collections::BTreeMap;
 use std::ops::{Add, AddAssign, Sub};
 
@@ -30,110 +77,11 @@ pub fn cpp_clamp<T: Copy + PartialOrd>(value: T, low: T, high: T) -> T {
     }
 }
 
-impl PointF {
-    pub fn set_x(&mut self, x: f32) {
-        *self = Self::new(x, self.y());
-    }
-    pub fn set_y(&mut self, y: f32) {
-        *self = Self::new(self.x(), y);
-    }
-    pub fn Scale(&mut self, scale: f32) {
-        *self = Self::new(self.x() * scale, self.y() * scale);
-    }
-}
-impl Vector2dF {
-    pub fn LengthSquared(self) -> f64 {
-        self.x() as f64 * self.x() as f64 + self.y() as f64 * self.y() as f64
-    }
-    pub fn Length(self) -> f32 {
-        self.x().hypot(self.y())
-    }
-    pub fn IsZero(self) -> bool {
-        self.x() == 0.0 && self.y() == 0.0
-    }
-    pub fn Scale(&mut self, scale: f32) {
-        self.set_x(self.x() * scale);
-        self.set_y(self.y() * scale);
-    }
-    pub fn InvScale(&mut self, scale: f32) {
-        self.set_x(self.x() / scale);
-        self.set_y(self.y() / scale);
-    }
-    pub fn SetToMin(&mut self, other: Self) {
-        self.set_x(cpp_min(self.x(), other.x()));
-        self.set_y(cpp_min(self.y(), other.y()));
-    }
-    pub fn SetToMax(&mut self, other: Self) {
-        self.set_x(cpp_max(self.x(), other.x()));
-        self.set_y(cpp_max(self.y(), other.y()));
-    }
-}
-
-impl std::ops::SubAssign for Vector2dF {
-    fn sub_assign(&mut self, rhs: Self) {
-        *self = *self - rhs;
-    }
-}
-
-impl std::ops::AddAssign<Vector2dF> for PointF {
-    fn add_assign(&mut self, rhs: Vector2dF) {
-        *self = *self + rhs;
-    }
-}
-
 pub fn RoundedVector2dF(value: Vector2dF) -> Vector2dF {
     Vector2dF::new(
         value.x().round() as i32 as f32,
         value.y().round() as i32 as f32,
     )
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct OutsetsF {
-    pub top: f32,
-    pub left: f32,
-    pub bottom: f32,
-    pub right: f32,
-}
-
-impl RectF {
-    pub fn Outset(&mut self, outsets: OutsetsF) {
-        *self = Self::new(
-            self.x() - outsets.left,
-            self.y() - outsets.top,
-            self.width() + outsets.left + outsets.right,
-            self.height() + outsets.top + outsets.bottom,
-        );
-    }
-}
-
-impl Size {
-    pub fn IsEmpty(self) -> bool {
-        self.width() == 0 || self.height() == 0
-    }
-    pub fn Enlarge(&mut self, width: i32, height: i32) {
-        *self = Self::new(
-            self.width().saturating_add(width),
-            self.height().saturating_add(height),
-        );
-    }
-}
-
-impl SizeF {
-    pub fn Enlarge(&mut self, width: f32, height: f32) {
-        *self = Self::new(self.width() + width, self.height() + height);
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Vector2d {
-    pub x: i32,
-    pub y: i32,
-}
-impl Vector2d {
-    pub const fn new(x: i32, y: i32) -> Self {
-        Self { x, y }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -228,133 +176,27 @@ pub fn DotProduct2(first: Vector2dF, second: Vector2dF) -> f64 {
     first.x() as f64 * second.x() as f64 + first.y() as f64 * second.y() as f64
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Rect {
-    pub x: i32,
-    pub y: i32,
-    pub width: i32,
-    pub height: i32,
-}
+// The cc-side helpers the ui/gfx translation above does not define yet.
+// Source: ui/gfx/geometry/rect.h and rect_f.h; each reads the translated
+// class through its accessors.
 impl Rect {
-    pub fn set_x(&mut self, x: i32) {
-        *self = Self::new(x, self.y, self.width, self.height);
+    /// gfx::Rect(x, y, width, height).
+    pub fn FromXYWH(x: i32, y: i32, width: i32, height: i32) -> Self {
+        Self::new(Point::new(x, y), Size::new(width, height))
     }
-    pub fn set_y(&mut self, y: i32) {
-        *self = Self::new(self.x, y, self.width, self.height);
-    }
-    pub fn set_width(&mut self, width: i32) {
-        *self = Self::new(self.x, self.y, width, self.height);
-    }
-    pub fn set_height(&mut self, height: i32) {
-        *self = Self::new(self.x, self.y, self.width, height);
-    }
-    pub fn new(x: i32, y: i32, width: i32, height: i32) -> Self {
-        Self {
-            x,
-            y,
-            width: x.saturating_add(width).saturating_sub(x).max(0),
-            height: y.saturating_add(height).saturating_sub(y).max(0),
-        }
-    }
+    /// Source: ui/gfx/geometry/rect.cc:99-104 (SetByBounds with saturation).
     pub fn FromBounds(left: i32, top: i32, right: i32, bottom: i32) -> Self {
-        fn saturated_range(min: i32, max: i32) -> (i32, i32) {
-            if max < min {
-                return (min, 0);
-            }
-            let effective_span = max.saturating_sub(min);
-            let span_loss = max.saturating_sub(min + effective_span);
-            if span_loss == 0 {
-                return (min, effective_span);
-            }
-            if (max as i64).abs() < (i32::MAX / 2) as i64 {
-                (max - effective_span, effective_span)
-            } else if (min as i64).abs() < (i32::MAX / 2) as i64 {
-                (min, effective_span)
-            } else {
-                (min + span_loss / 2, effective_span)
-            }
-        }
-        let (x, width) = saturated_range(left, right);
-        let (y, height) = saturated_range(top, bottom);
-        Self {
-            x,
-            y,
-            width,
-            height,
-        }
-    }
-    pub fn origin(self) -> Point {
-        Point::new(self.x, self.y)
+        let mut rect = Self::default();
+        rect.SetByBounds(left, top, right, bottom);
+        rect
     }
     pub fn bottom_right(self) -> Point {
-        Point::new(
-            self.x.saturating_add(self.width),
-            self.y.saturating_add(self.height),
-        )
-    }
-    pub fn right(self) -> i32 {
-        self.x + self.width
-    }
-    pub fn bottom(self) -> i32 {
-        self.y + self.height
-    }
-    pub fn IsEmpty(self) -> bool {
-        self.width == 0 || self.height == 0
-    }
-    pub fn ContainsPoint(self, point: Point) -> bool {
-        point.x() >= self.x
-            && point.x() < self.right()
-            && point.y() >= self.y
-            && point.y() < self.bottom()
-    }
-    pub fn Contains(self, rect: Self) -> bool {
-        rect.x >= self.x
-            && rect.right() <= self.right()
-            && rect.y >= self.y
-            && rect.bottom() <= self.bottom()
-    }
-    pub fn Intersects(self, rect: Self) -> bool {
-        !(self.IsEmpty()
-            || rect.IsEmpty()
-            || rect.x >= self.right()
-            || rect.right() <= self.x
-            || rect.y >= self.bottom()
-            || rect.bottom() <= self.y)
-    }
-    pub fn Intersect(&mut self, rect: Self) {
-        if self.IsEmpty() || rect.IsEmpty() {
-            *self = Self::default();
-            return;
-        }
-        let left = self.x.max(rect.x);
-        let top = self.y.max(rect.y);
-        let right = self.right().min(rect.right());
-        let bottom = self.bottom().min(rect.bottom());
-        if left >= right || top >= bottom {
-            *self = Self::default();
-            return;
-        }
-        *self = Self::new(left, top, right - left, bottom - top);
+        Point::new(self.right(), self.bottom())
     }
     pub fn ToString(self) -> String {
-        format!("{},{} {}x{}", self.x, self.y, self.width, self.height)
+        format!("{},{} {}x{}", self.x(), self.y(), self.width(), self.height())
     }
-    // Source dependency semantics: ui/gfx/geometry/rect.cc:199-245.
-    pub fn Union(&mut self, rect: Self) {
-        if self.IsEmpty() {
-            *self = rect;
-            return;
-        }
-        if rect.IsEmpty() {
-            return;
-        }
-        *self = Self::FromBounds(
-            self.x.min(rect.x),
-            self.y.min(rect.y),
-            self.right().max(rect.right()),
-            self.bottom().max(rect.bottom()),
-        );
-    }
+    // Source dependency semantics: ui/gfx/geometry/rect.cc:247-280.
     pub fn Subtract(&mut self, rect: Self) {
         if !self.Intersects(rect) {
             return;
@@ -363,195 +205,91 @@ impl Rect {
             *self = Self::default();
             return;
         }
-        let mut rx = self.x;
-        let mut ry = self.y;
+        let mut rx = self.x();
+        let mut ry = self.y();
         let mut rr = self.right();
         let mut rb = self.bottom();
-        if rect.y <= self.y && rect.bottom() >= self.bottom() {
-            if rect.x <= self.x {
+        if rect.y() <= self.y() && rect.bottom() >= self.bottom() {
+            if rect.x() <= self.x() {
                 rx = rect.right();
             } else if rect.right() >= self.right() {
-                rr = rect.x;
+                rr = rect.x();
             }
-        } else if rect.x <= self.x && rect.right() >= self.right() {
-            if rect.y <= self.y {
+        } else if rect.x() <= self.x() && rect.right() >= self.right() {
+            if rect.y() <= self.y() {
                 ry = rect.bottom();
             } else if rect.bottom() >= self.bottom() {
-                rb = rect.y;
+                rb = rect.y();
             }
         }
         *self = Self::FromBounds(rx, ry, rr, rb);
     }
-    // Source dependency semantics: ui/gfx/geometry/rect.cc:119-123.
-    pub fn Inset(&mut self, top: i32, left: i32, bottom: i32, right: i32) {
-        *self = Self::new(
-            self.x.saturating_add(left),
-            self.y.saturating_add(top),
-            self.width.saturating_sub(left.saturating_add(right)),
-            self.height.saturating_sub(top.saturating_add(bottom)),
-        );
+    // Source dependency: ui/gfx/geometry/rect.cc:305-312.
+    pub fn ManhattanInternalDistance(self, rect: Self) -> i32 {
+        let mut c = self;
+        c.Union(rect);
+        let x = (c.width() - self.width() - rect.width() + 1).max(0);
+        let y = (c.height() - self.height() - rect.height() + 1).max(0);
+        x + y
     }
 }
 impl Add<Vector2d> for Rect {
     type Output = Self;
     fn add(self, offset: Vector2d) -> Self {
-        Self::new(
-            self.x.saturating_add(offset.x),
-            self.y.saturating_add(offset.y),
-            self.width,
-            self.height,
-        )
-    }
-}
-impl From<Rect> for RectF {
-    fn from(rect: Rect) -> Self {
-        Self::new(
-            rect.x as f32,
-            rect.y as f32,
-            rect.width as f32,
-            rect.height as f32,
+        Self::FromXYWH(
+            self.x().saturating_add(offset.x()),
+            self.y().saturating_add(offset.y()),
+            self.width(),
+            self.height(),
         )
     }
 }
 impl RectF {
-    // Source: ui/gfx/geometry/rect_f.h:149
-    // Source: ui/gfx/geometry/rect_f.cc:94-97
-    pub fn Intersects(self, rect: Self) -> bool {
-        !self.IsEmpty()
-            && !rect.IsEmpty()
-            && rect.x() < self.right()
-            && rect.right() > self.x()
-            && rect.y() < self.bottom()
-            && rect.bottom() > self.y()
+    /// gfx::RectF(const SizeF&).
+    pub fn FromSize(size: SizeF) -> Self {
+        Self::new(PointF::default(), size)
     }
-    pub fn Contains(self, rect: Self) -> bool {
-        rect.x() >= self.x()
-            && rect.right() <= self.right()
-            && rect.y() >= self.y()
-            && rect.bottom() <= self.bottom()
-    }
-    pub fn IsEmpty(self) -> bool {
-        self.width() == 0.0 || self.height() == 0.0
+    /// gfx::RectF(x, y, width, height).
+    pub fn FromXYWH(x: f32, y: f32, width: f32, height: f32) -> Self {
+        Self::new(PointF::new(x, y), SizeF::new(width, height))
     }
     pub fn CenterPoint(self) -> PointF {
-        PointF::new(
-            self.x() + self.width() / 2.0,
-            self.y() + self.height() / 2.0,
-        )
+        PointF::new(self.x() + self.width() / 2.0, self.y() + self.height() / 2.0)
+    }
+    pub fn bottom_right(self) -> PointF {
+        PointF::new(self.right(), self.bottom())
+    }
+    pub fn set_width(&mut self, width: f32) {
+        *self = Self::FromXYWH(self.x(), self.y(), width, self.height());
     }
     pub fn set_height(&mut self, height: f32) {
-        *self = Self::new(self.x(), self.y(), self.width(), height);
+        *self = Self::FromXYWH(self.x(), self.y(), self.width(), height);
     }
-    pub fn Scale(&mut self, x_scale: f32, y_scale: f32) {
-        *self = Self::new(
-            self.x() * x_scale,
-            self.y() * y_scale,
-            self.width() * x_scale,
-            self.height() * y_scale,
-        );
-    }
-    pub fn Intersect(&mut self, rect: Self) {
-        if self.IsEmpty() || rect.IsEmpty() {
-            *self = Self::default();
-            return;
-        }
-        let rx = cpp_max(self.x(), rect.x());
-        let ry = cpp_max(self.y(), rect.y());
-        let rr = cpp_min(self.right(), rect.right());
-        let rb = cpp_min(self.bottom(), rect.bottom());
-        if rx >= rr || ry >= rb {
-            *self = Self::default();
-            return;
-        }
-        *self = Self::new(rx, ry, rr - rx, rb - ry);
-    }
-    pub fn Union(&mut self, rect: Self) {
-        if self.IsEmpty() {
-            *self = rect;
-            return;
-        }
-        if rect.IsEmpty() {
-            return;
-        }
-        let rx = cpp_min(self.x(), rect.x());
-        let ry = cpp_min(self.y(), rect.y());
-        let rr = cpp_max(self.right(), rect.right());
-        let rb = cpp_max(self.bottom(), rect.bottom());
-        *self = Self::new(rx, ry, rr - rx, rb - ry);
-        let mut width = self.width();
-        let mut height = self.height();
-        if self.right() < rr && width < f32::MAX {
-            width = cpp_max(8.0 * f32::EPSILON, width).next_up();
-        }
-        if self.bottom() < rb && height < f32::MAX {
-            height = cpp_max(8.0 * f32::EPSILON, height).next_up();
-        }
-        *self = Self::new(self.x(), self.y(), width, height);
-    }
-    pub fn ToString(self) -> String {
-        format!(
-            "{},{} {}x{}",
-            self.x(),
-            self.y(),
-            self.width(),
-            self.height()
-        )
-    }
-    pub fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
-        Self::FromOriginSize(PointF::new(x, y), SizeF::new(width, height))
-    }
-    pub fn x(self) -> f32 {
-        self.origin().x()
-    }
-    pub fn y(self) -> f32 {
-        self.origin().y()
-    }
-    pub fn width(self) -> f32 {
-        self.size().width()
-    }
-    pub fn height(self) -> f32 {
-        self.size().height()
-    }
-    pub fn right(self) -> f32 {
-        self.x() + self.width()
-    }
-    pub fn bottom(self) -> f32 {
-        self.y() + self.height()
-    }
-    pub fn top_right(self) -> PointF {
-        PointF::new(self.right(), self.y())
-    }
-    pub fn bottom_left(self) -> PointF {
-        PointF::new(self.x(), self.bottom())
-    }
-    pub fn Inset(&mut self, top: f32, left: f32, bottom: f32, right: f32) {
-        *self = Self::new(
+    /// gfx::RectF::Inset(const InsetsF&) with the four edges spelled out.
+    pub fn InsetTLBR(&mut self, top: f32, left: f32, bottom: f32, right: f32) {
+        *self = Self::FromXYWH(
             self.x() + left,
             self.y() + top,
             self.width() - (left + right),
             self.height() - (top + bottom),
         );
     }
-    pub fn Offset(&mut self, x: f32, y: f32) {
-        *self = Self::FromOriginSize(self.origin() + Vector2dF::new(x, y), self.size());
+    /// gfx::RectF::Outset(const OutsetsF&).
+    pub fn Outset(&mut self, outsets: OutsetsF) {
+        self.OutsetEdges(outsets);
     }
-    pub fn set_width(&mut self, width: f32) {
-        *self = Self::FromOriginSize(self.origin(), SizeF::new(width, self.height()));
+    pub fn ToString(self) -> String {
+        format!("{},{} {}x{}", self.x(), self.y(), self.width(), self.height())
     }
 }
 impl Add<Vector2dF> for RectF {
     type Output = Self;
     fn add(self, offset: Vector2dF) -> Self {
-        Self::new(
-            self.x() + offset.x(),
-            self.y() + offset.y(),
-            self.width(),
-            self.height(),
-        )
+        Self::FromXYWH(self.x() + offset.x(), self.y() + offset.y(), self.width(), self.height())
     }
 }
 pub fn BoundingRect(first: PointF, second: PointF) -> RectF {
-    RectF::new(
+    RectF::FromXYWH(
         cpp_min(first.x(), second.x()),
         cpp_min(first.y(), second.y()),
         (first.x() - second.x()).abs(),
@@ -590,53 +328,20 @@ pub fn ToEnclosingRectIgnoringError(rect: RectF, ignore_error: f32) -> Rect {
     };
     Rect::FromBounds(x, y, right, bottom)
 }
-pub fn ToEnclosingRect(rect: RectF) -> Rect {
-    ToEnclosingRectIgnoringError(rect, 0.0)
-}
 pub fn ToEnclosedRect(rect: RectF) -> Rect {
     let x = clamp_ceil(rect.x());
     let y = clamp_ceil(rect.y());
     Rect::FromBounds(x, y, clamp_floor(rect.right()), clamp_floor(rect.bottom()))
 }
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct QuadF {
-    pub points: [PointF; 4],
-}
 impl QuadF {
-    pub const fn new(p1: PointF, p2: PointF, p3: PointF, p4: PointF) -> Self {
-        Self {
-            points: [p1, p2, p3, p4],
-        }
-    }
     pub fn FromRect(rect: RectF) -> Self {
-        Self::new(
-            rect.origin(),
-            rect.top_right(),
-            rect.bottom_right(),
-            rect.bottom_left(),
-        )
-    }
-    pub fn BoundingBox(self) -> RectF {
-        let mut minimum = self.points[0];
-        let mut maximum = minimum;
-        for point in &self.points[1..] {
-            minimum.SetToMin(*point);
-            maximum.SetToMax(*point);
-        }
-        RectF::new(
-            minimum.x(),
-            minimum.y(),
-            maximum.x() - minimum.x(),
-            maximum.y() - minimum.y(),
-        )
+        Self::new(rect.origin(), rect.top_right(), rect.bottom_right(), rect.bottom_left())
     }
 }
 impl AddAssign<Vector2dF> for QuadF {
     fn add_assign(&mut self, offset: Vector2dF) {
-        for point in &mut self.points {
-            *point = *point + offset;
-        }
+        let (p1, p2, p3, p4) = (*self.p1(), *self.p2(), *self.p3(), *self.p4());
+        *self = Self::new(p1 + offset, p2 + offset, p3 + offset, p4 + offset);
     }
 }
 
@@ -724,18 +429,10 @@ pub fn ScaleToEnclosingRect(rect: Rect, scale: f32) -> Rect {
     if scale == 1.0 {
         return rect;
     }
-    let x = clamp_floor(rect.x as f32 * scale);
-    let y = clamp_floor(rect.y as f32 * scale);
-    let right = if rect.width == 0 {
-        x
-    } else {
-        clamp_ceil(rect.right() as f32 * scale)
-    };
-    let bottom = if rect.height == 0 {
-        y
-    } else {
-        clamp_ceil(rect.bottom() as f32 * scale)
-    };
+    let x = clamp_floor(rect.x() as f32 * scale);
+    let y = clamp_floor(rect.y() as f32 * scale);
+    let right = if rect.width() == 0 { x } else { clamp_ceil(rect.right() as f32 * scale) };
+    let bottom = if rect.height() == 0 { y } else { clamp_ceil(rect.bottom() as f32 * scale) };
     Rect::FromBounds(x, y, right, bottom)
 }
 
@@ -745,44 +442,32 @@ pub fn ScaleToRoundedRect(rect: Rect, scale: f32) -> Rect {
     if scale == 1.0 {
         return rect;
     }
-    let x = (rect.x as f32 * scale).round() as i32;
-    let y = (rect.y as f32 * scale).round() as i32;
-    let right = if rect.width == 0 {
-        x
-    } else {
-        (rect.right() as f32 * scale).round() as i32
-    };
-    let bottom = if rect.height == 0 {
-        y
-    } else {
-        (rect.bottom() as f32 * scale).round() as i32
-    };
+    let x = (rect.x() as f32 * scale).round() as i32;
+    let y = (rect.y() as f32 * scale).round() as i32;
+    let right = if rect.width() == 0 { x } else { (rect.right() as f32 * scale).round() as i32 };
+    let bottom = if rect.height() == 0 { y } else { (rect.bottom() as f32 * scale).round() as i32 };
     Rect::FromBounds(x, y, right, bottom)
 }
 
-// External gfx primitive: ui/gfx/geometry/rect.cc:386-417. This is the
-// geometry owner's maximum covered rectangle operation, not a cc hit-test rule.
+// External gfx primitive: ui/gfx/geometry/rect.cc:386-417.
 pub fn MaximumCoveredRect(a: Rect, b: Rect) -> Rect {
-    let area = |rect: Rect| rect.width as u64 * rect.height as u64;
+    let area = |rect: Rect| rect.width() as u64 * rect.height() as u64;
     let mut maximum = a;
     let mut maximum_area = area(a);
     if area(b) > maximum_area {
         maximum = b;
         maximum_area = area(b);
     }
-    let x = a.x.max(b.x);
-    let y = a.y.max(b.y);
+    let x = a.x().max(b.x());
+    let y = a.y().max(b.y());
     let right = a.right().min(b.right());
     let bottom = a.bottom().min(b.bottom());
-    let intersection = if x <= right && y <= bottom {
-        Rect::FromBounds(x, y, right, bottom)
-    } else {
-        Rect::default()
-    };
-    if intersection.width != 0 || intersection.height != 0 {
+    let intersection =
+        if x <= right && y <= bottom { Rect::FromBounds(x, y, right, bottom) } else { Rect::default() };
+    if intersection.width() != 0 || intersection.height() != 0 {
         let vertical = Rect::FromBounds(
-            intersection.x,
-            a.y.min(b.y),
+            intersection.x(),
+            a.y().min(b.y()),
             intersection.right(),
             a.bottom().max(b.bottom()),
         );
@@ -791,8 +476,8 @@ pub fn MaximumCoveredRect(a: Rect, b: Rect) -> Rect {
             maximum_area = area(vertical);
         }
         let horizontal = Rect::FromBounds(
-            a.x.min(b.x),
-            intersection.y,
+            a.x().min(b.x()),
+            intersection.y(),
             a.right().max(b.right()),
             intersection.bottom(),
         );
@@ -805,23 +490,6 @@ pub fn MaximumCoveredRect(a: Rect, b: Rect) -> Rect {
     maximum
 }
 
-impl Rect {
-    // Source dependency: ui/gfx/geometry/rect.cc:305-312.
-    pub fn ManhattanInternalDistance(self, rect: Self) -> i32 {
-        let mut c = self;
-        c.Union(rect);
-        let x = (c.width - self.width - rect.width + 1).max(0);
-        let y = (c.height - self.height - rect.height + 1).max(0);
-        x + y
-    }
-}
-
-impl Rect {
-    pub fn size(self) -> Size {
-        Size::new(self.width, self.height)
-    }
-}
-
 /// gfx::RectF inclusive intersection, preserving touching-edge intersections.
 pub fn InclusiveIntersectRectF(rect: &mut RectF, other: RectF) -> bool {
     let left = cpp_max(rect.x(), other.x());
@@ -832,6 +500,6 @@ pub fn InclusiveIntersectRectF(rect: &mut RectF, other: RectF) -> bool {
         *rect = RectF::default();
         return false;
     }
-    *rect = RectF::new(left, top, right - left, bottom - top);
+    *rect = RectF::FromXYWH(left, top, right - left, bottom - top);
     true
 }

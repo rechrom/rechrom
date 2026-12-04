@@ -5,7 +5,7 @@
 
 use font_engine::shaping::{GlyphCallback, ShapeResultView};
 use foundation::transform_operations::{RotateTransformOperation, ScaleTransformOperation};
-use foundation::{gfx, TextDirection};
+use foundation::{ TextDirection};
 use layout_style::style::content_data::ContentData;
 use std::ffi::c_void;
 

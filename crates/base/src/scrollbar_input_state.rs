@@ -1,7 +1,6 @@
 //! Scrollbar's retained input fields shared with its translated input methods.
 //! Source core/scroll/scrollbar.h:271-276,296,309-314; scrollbar.cc:177-201,306-429,655-737.
 //! The native Scrollbar owns one value; adapters borrow it for each call.
-use crate::gfx;
 use std::cell::Cell;
 #[derive(Default)]
 pub struct ScrollbarInputState {

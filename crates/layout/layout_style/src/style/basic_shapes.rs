@@ -1,5 +1,5 @@
 use foundation::{
-    gfx, Length, LengthPoint, LengthSize, Path, Vector, VectorExt, Visitor, WindRule, RULE_NONZERO,
+     Length, LengthPoint, LengthSize, Path, Vector, VectorExt, Visitor, WindRule, RULE_NONZERO,
 };
 
 // cpp: layoutng_style/style/basic_shapes.h:57-65

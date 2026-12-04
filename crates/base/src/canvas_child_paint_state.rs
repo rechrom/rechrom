@@ -66,14 +66,14 @@ impl CanvasChildPaintState {
     pub fn GetElementTransform(
         &self,
         canvas_size: [i32; 2],
-        draw_transform: &crate::gfx::Transform,
+        draw_transform: &gfx::Transform,
         element_canvas_transform_enabled: bool,
-    ) -> crate::gfx::Transform {
-        fn scale(x: f32, y: f32) -> crate::gfx::Transform {
+    ) -> gfx::Transform {
+        fn scale(x: f32, y: f32) -> gfx::Transform {
             let mut values = TransformMatrix::default().values;
             values[0] = f64::from(x);
             values[5] = f64::from(y);
-            crate::gfx::Transform::ColMajor(&values)
+            gfx::Transform::ColMajor(&values)
         }
 
         let physical_to_canvas_grid = self.GetCanvasGridScaleFactor(canvas_size);
@@ -91,7 +91,7 @@ impl CanvasChildPaintState {
             return css_transform;
         }
 
-        let mut result = crate::gfx::Transform::default();
+        let mut result = gfx::Transform::default();
         result.Translate3d(
             -self.transform_origin[0],
             -self.transform_origin[1],

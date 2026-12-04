@@ -4,7 +4,7 @@ use std::ops::{Deref, DerefMut};
 
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 use foundation::native_path::{NativePath, ShapeFillGeometry, ShapeStrokeGeometry, StrokeData};
-use foundation::{gfx, Traceable, Visitor};
+use foundation::{ Traceable, Visitor};
 use layout_base::internal::block_node::BlockNode;
 use layout_base::internal::constraint_space_builder::ConstraintSpaceBuilder;
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;

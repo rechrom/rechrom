@@ -141,7 +141,7 @@ pub type ReplacedVideoStateUpdater = fn(&mut LayoutReplaced);
 /// supplied by the object's existing factory owner, never synthesized as a CSS box.
 pub type ObjectQuadEnumerator = fn(
     &LayoutObject,
-    &mut foundation::Vector<foundation::gfx::QuadF>,
+    &mut foundation::Vector<gfx::QuadF>,
     *const super::layout_box_model_object::LayoutBoxModelObject,
     super::map_coordinates_flags::MapCoordinatesFlags,
     super::layout_object::BoxQuadType,
@@ -236,7 +236,7 @@ pub type StitchedRowGapIndex = fn(
 // cpp: layoutng/internal/layout_object_factory_set.h:45-85
 #[derive(Clone, Copy, Default)]
 pub struct LayoutObjectFactorySet {
-    pub svg_context_reference_box: Option<fn(&LayoutObject) -> foundation::gfx::RectF>,
+    pub svg_context_reference_box: Option<fn(&LayoutObject) -> gfx::RectF>,
     /// SVG resource access (SVGResources, LayoutSVGResource* classes) for base
     /// readers that cannot name the SVG package; see `svg_resource_hooks`.
     pub svg_resources: Option<super::svg_resource_hooks::SvgResourceHooks>,

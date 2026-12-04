@@ -45,10 +45,10 @@ impl DamageRect for Rect {
         (*self).IsEmpty()
     }
     fn x(&self) -> i32 {
-        self.x
+        self.x()
     }
     fn y(&self) -> i32 {
-        self.y
+        self.y()
     }
     fn right(&self) -> i32 {
         (*self).right()
@@ -604,7 +604,7 @@ impl DamageTracker {
             damage_rect.Intersect(layer.visible_layer_rect());
             damage_rect.Union(view_transition_content_surface_damage_rect);
             let bounds = layer.bounds(context.property_trees());
-            if view_transition_content_surface_damage_rect.Intersects(Rect::new(
+            if view_transition_content_surface_damage_rect.Intersects(Rect::FromXYWH(
                 0,
                 0,
                 bounds.width(),
@@ -613,7 +613,7 @@ impl DamageTracker {
                 reasons.Put(DamageReason::kUntracked);
             }
             let bounds = layer.bounds(context.property_trees());
-            damage_rect.Intersect(Rect::new(0, 0, bounds.width(), bounds.height()));
+            damage_rect.Intersect(Rect::FromXYWH(0, 0, bounds.width(), bounds.height()));
             if !damage_rect.IsEmpty() {
                 let damage_visible_rect_in_target_space = MathUtil::MapEnclosingClippedRect(
                     &layer.DrawTransform(context.property_trees()),
@@ -783,7 +783,7 @@ impl DamageTracker {
                 .push(vt_resource_id);
         }
         let bounds = layer.bounds(context.property_trees());
-        let layer_drawable_bounds = Rect::new(0, 0, bounds.width(), bounds.height());
+        let layer_drawable_bounds = Rect::FromXYWH(0, 0, bounds.width(), bounds.height());
         if let Some(view_transition_content_surface) = view_transition_content_surface {
             let mut surface_is_new = false;
             let mut data = self.RectDataForSurface(

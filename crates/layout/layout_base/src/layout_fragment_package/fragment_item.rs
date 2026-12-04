@@ -8,7 +8,7 @@ use font_engine::{
 };
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 use foundation::{
-    gfx, DynamicTo, IsHorizontalWritingMode, LayoutUnit, MakeGarbageCollected, Member,
+     DynamicTo, IsHorizontalWritingMode, LayoutUnit, MakeGarbageCollected, Member,
     PhysicalOffset, PhysicalRect, PhysicalSize, String, StringBuilder, StringView, TextDirection,
     To, Visitor, WritingMode,
 };

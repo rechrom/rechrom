@@ -236,7 +236,7 @@ fn UpdateFromElement(object: &mut LayoutObject) {
 }
 fn QuadsInAncestor(
     object: &LayoutObject,
-    quads: &mut foundation::Vector<foundation::gfx::QuadF>,
+    quads: &mut foundation::Vector<gfx::QuadF>,
     ancestor: *const layout_base::internal::layout_box_model_object::LayoutBoxModelObject,
     mode: layout_base::internal::map_coordinates_flags::MapCoordinatesFlags,
     box_type: layout_base::internal::layout_object::BoxQuadType,

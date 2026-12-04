@@ -71,7 +71,7 @@ impl<'a> SvgResourceAccess<'a> {
     /// `fill: url()` shader (LayoutSVGResourcePaintServer::ApplyShader).
     pub fn FillShader(
         &self,
-        reference_box: foundation::gfx::RectF,
+        reference_box: gfx::RectF,
         opacity: f32,
     ) -> Option<Arc<PaintShader>> {
         (self.hooks.paint_server_shader)(self.client, SvgPaintSlot::kFill, reference_box, opacity)
@@ -80,7 +80,7 @@ impl<'a> SvgResourceAccess<'a> {
     /// `stroke: url()` shader (LayoutSVGResourcePaintServer::ApplyShader).
     pub fn StrokeShader(
         &self,
-        reference_box: foundation::gfx::RectF,
+        reference_box: gfx::RectF,
         opacity: f32,
     ) -> Option<Arc<PaintShader>> {
         (self.hooks.paint_server_shader)(self.client, SvgPaintSlot::kStroke, reference_box, opacity)
@@ -96,7 +96,7 @@ impl<'a> SvgResourceAccess<'a> {
     pub fn ClipPathContent(
         &self,
         reference: &ReferenceClipPathOperation,
-        reference_box: foundation::gfx::RectF,
+        reference_box: gfx::RectF,
     ) -> Option<Arc<SvgClipPathGraph>> {
         (self.hooks.clip_path_content)(self.client, reference, reference_box)
     }
@@ -105,7 +105,7 @@ impl<'a> SvgResourceAccess<'a> {
     pub fn MaskContent(
         &self,
         mask: &StyleMaskSourceImage,
-        reference_box: foundation::gfx::RectF,
+        reference_box: gfx::RectF,
     ) -> Option<Arc<SvgMaskGraph>> {
         (self.hooks.mask_content)(self.client, mask, reference_box)
     }
@@ -114,7 +114,7 @@ impl<'a> SvgResourceAccess<'a> {
     pub fn FilterData(
         &self,
         reference: &ReferenceFilterOperation,
-        reference_box: foundation::gfx::RectF,
+        reference_box: gfx::RectF,
     ) -> Option<Arc<SvgFilterGraph>> {
         (self.hooks.filter_data)(self.client, reference, reference_box)
     }

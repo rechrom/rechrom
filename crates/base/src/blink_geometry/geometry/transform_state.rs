@@ -1,7 +1,7 @@
 #![allow(non_snake_case, non_upper_case_globals)]
 
 use crate::blink_geometry::transforms::affine_transform::AffineTransform;
-use crate::{gfx, PhysicalOffset};
+use crate::{PhysicalOffset};
 
 // cpp: core/layout/geometry/transform_state.h:48-53
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

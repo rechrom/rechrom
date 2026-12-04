@@ -17,7 +17,7 @@ impl LayoutNode<'_> {
     /// simulated_event_util.cc:48-58. Borrow this exact LayoutBox border box,
     /// transform its center through the resident coordinate mapper, and retain
     /// the same ComputedStyle's absolute zoom. No axis-aligned bbox substitute.
-    pub fn SimulatedClickRootFrameCenter(&self) -> Option<(foundation::gfx::Point, f32)> {
+    pub fn SimulatedClickRootFrameCenter(&self) -> Option<(gfx::Point, f32)> {
         let _scope = LayoutPassScope::new(
             &self.output.engine.algorithms_,
             &self.output.engine.objects_,
@@ -33,7 +33,7 @@ impl LayoutNode<'_> {
             ),
         );
         Some((
-            foundation::gfx::Point::new(root.left.Round(), root.top.Round()),
+            gfx::Point::new(root.left.Round(), root.top.Round()),
             self.object.StyleRef().EffectiveZoom(),
         ))
     }

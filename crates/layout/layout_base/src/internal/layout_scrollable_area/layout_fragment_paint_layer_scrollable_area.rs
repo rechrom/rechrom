@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
 use foundation::{
-    gfx, CompositorElementId, CompositorElementIdFromUniqueObjectId, CompositorElementIdNamespace,
+     CompositorElementId, CompositorElementIdFromUniqueObjectId, CompositorElementIdNamespace,
     EOverflow, EOverscrollBehavior, EScrollbarWidth, EVisibility, LayoutUnit,
     MakeGarbageCollected, Member, MinimumValueForLength, OverlayScrollbarClipBehavior,
     PaintInvalidationReason, PhysicalOffset, PhysicalRect, PhysicalSize, ToFlooredPoint,

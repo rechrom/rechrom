@@ -176,16 +176,16 @@ pub struct DataTransfer {
 /// or document-root scroll approximation.
 // Kept: embedder service; the Page (browser) owns the VisualViewport.
 pub trait DragVisualViewportClip {
-    fn VisibleRect(&self) -> foundation::gfx::RectF;
-    fn ConvertRectFromRootFrame(&self, rect: foundation::gfx::Rect) -> foundation::gfx::Rect;
+    fn VisibleRect(&self) -> gfx::RectF;
+    fn ConvertRectFromRootFrame(&self, rect: gfx::Rect) -> gfx::Rect;
 }
 impl DataTransfer {
     pub fn ClipByVisualViewport(
-        absolute_rect: foundation::gfx::RectF,
+        absolute_rect: gfx::RectF,
         frame: &impl DragVisualViewportClip,
-    ) -> foundation::gfx::RectF {
-        let viewport = foundation::gfx::ToEnclosingRect(frame.VisibleRect());
-        let mut viewport = foundation::gfx::RectF::from(frame.ConvertRectFromRootFrame(viewport));
+    ) -> gfx::RectF {
+        let viewport = gfx::ToEnclosingRect(frame.VisibleRect());
+        let mut viewport = gfx::RectF::from(frame.ConvertRectFromRootFrame(viewport));
         viewport.Intersect(absolute_rect);
         viewport
     }

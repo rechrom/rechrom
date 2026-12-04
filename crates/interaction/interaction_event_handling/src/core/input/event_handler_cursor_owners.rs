@@ -14,7 +14,7 @@
 
 use super::event_handler_cursor as source;
 use super::event_handler_cursor::CursorComputedStyle;
-use foundation::{gfx, Persistent};
+use foundation::{ Persistent};
 use image_resource::{DocumentImageBitmapRequest, ImmutableImageBitmap};
 use interaction_hit_testing::core::{
     dom::node::{HitTestDiagnostics, NodeContext, ResidentCursorCapability, ResidentCursorImageFailure},
@@ -525,7 +525,7 @@ impl<'a> CursorStyleImage<'a> {
         }
         let size = self.image.ImageSize(
             multiplier,
-            &foundation::gfx::SizeF::new(default.width, default.height),
+            &gfx::SizeF::new(default.width, default.height),
             foundation::RespectImageOrientationEnum::kRespectImageOrientation,
         );
         Some(source::SizeF {

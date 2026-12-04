@@ -112,7 +112,7 @@ impl<R: RecordSkiaBackend> TilingRasterSource for RasterSourceStorage<R> {
     // full size; the stored recorded rectangle itself is never rewritten.
     fn recorded_bounds(&self) -> Rect {
         if self.directly_composited_image_info.is_some() {
-            Rect::new(0, 0, self.size.width(), self.size.height())
+            Rect::FromXYWH(0, 0, self.size.width(), self.size.height())
         } else {
             self.recorded_bounds
         }

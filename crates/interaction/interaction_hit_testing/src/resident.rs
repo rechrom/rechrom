@@ -24,7 +24,7 @@ use crate::{
     },
     platform::geometry::{contoured_rect::ContouredRectHitTest, path::PathHitTest},
 };
-use foundation::{gfx, PhysicalOffset, PhysicalRect, PhysicalSize};
+use foundation::{ PhysicalOffset, PhysicalRect, PhysicalSize};
 use ::layout::result::{FragmentItem as NativeItem, PhysicalBoxFragment, PhysicalFragment as NativePhysicalFragment};
 use ::layout::queries::hit_test::LayoutObject;
 use ::layout::result::FragmentCursor;

@@ -15,9 +15,6 @@ use paint_artifact::styled_stroke_data::{GeometryInfo, StyledStrokeData};
 
 use crate::{DisplayItem, DisplayItemType, PaintRect};
 
-#[cfg(test)]
-use foundation::gfx;
-
 /// Backend-neutral DecorationLinePainter. GraphicsContext ownership is the
 /// PaintContext/DisplayItemList in this package; this owner retains Chromium's
 /// one-decoration dispatch and output contract.
@@ -119,7 +116,7 @@ pub fn DrawLineAsStroke(geometry: &DecorationGeometry, mut item: DisplayItem) ->
 }
 
 // Source: third_party/blink/renderer/core/paint/decoration_line_painter.cc:21-23,40-45,104-123.
-fn DrawLineAsRect(line: &foundation::gfx::RectF, mut item: DisplayItem) -> DisplayItem {
+fn DrawLineAsRect(line: &gfx::RectF, mut item: DisplayItem) -> DisplayItem {
     if item.decoration_paint_pass == crate::DecorationPaintPass::SvgStroke {
         item.r#type = DisplayItemType::kStrokeRect;
     } else {

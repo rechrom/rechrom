@@ -169,7 +169,7 @@ impl PaintedScrollbarLayerImpl {
             scaled,
             scaled_visible,
             resource,
-            RectF::new(
+            RectF::FromXYWH(
                 0.0,
                 0.0,
                 resource_size.width() as f32,
@@ -197,9 +197,9 @@ impl ScrollbarLayerImplVirtual
         _c: &dyn ScrollbarGeometryRead,
     ) -> f32 {
         if base.orientation() == ScrollbarOrientation::kVertical {
-            self.track_rect_.height as f32 + base.vertical_adjust()
+            self.track_rect_.height() as f32 + base.vertical_adjust()
         } else {
-            self.track_rect_.width as f32
+            self.track_rect_.width() as f32
         }
     }
     fn MinimumThumbLength(
@@ -215,9 +215,9 @@ impl ScrollbarLayerImplVirtual
         _c: &dyn ScrollbarGeometryRead,
     ) -> i32 {
         if self.base_.orientation() == ScrollbarOrientation::kVertical {
-            self.track_rect_.y
+            self.track_rect_.y()
         } else {
-            self.track_rect_.x
+            self.track_rect_.x()
         }
     }
     fn IsThumbResizable(&self) -> bool {

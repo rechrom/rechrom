@@ -5,5 +5,6 @@ edition = "2021"
 publish = false
 
 [dependencies]
+gfx = { path = "../../base/gfx" }
 foundation_base = { path = "../../base/base" }
 foundation = { path = "../../base" }

@@ -13,7 +13,7 @@ use foundation::{Persistent, PhysicalOffset};
 // Kept: embedder service; the Page (browser) owns the frame view geometry.
 pub trait ResidentEditingPositionQueries {
     /// LocalFrameView::VisibleContentRect(kExcludeScrollbars).
-    fn VisibleContentRectExcludingScrollbars(&self) -> foundation::gfx::RectF;
+    fn VisibleContentRectExcludingScrollbars(&self) -> gfx::RectF;
     /// FrameSelection::Contains.
     fn SelectionContains(&self, point: &PhysicalOffset) -> bool;
     /// FrameSelection::ComputeVisibleSelectionInDOMTree().IsNone().
@@ -24,12 +24,12 @@ pub trait ResidentEditingPositionQueries {
     fn UpdateSelectionStyleTree(&self, node: u64);
     fn ContentLocalToRootAncestorPoint(
         &self,
-        point: foundation::gfx::PointF,
-    ) -> foundation::gfx::PointF;
+        point: gfx::PointF,
+    ) -> gfx::PointF;
     fn MapContentRectToRootAncestorSpace(
         &self,
-        rect: foundation::gfx::RectF,
-    ) -> foundation::gfx::RectF;
+        rect: gfx::RectF,
+    ) -> gfx::RectF;
     fn PositionForPoint(
         &self,
         object: &Persistent<LayoutObject>,

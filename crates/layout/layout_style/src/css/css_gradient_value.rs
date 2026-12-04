@@ -16,8 +16,9 @@ use crate::style::{
     forward::{ImageResourceObserver, Node},
 };
 use foundation::{
-    gfx::SizeF, ColorSpace, HueInterpolationMethod, ScopedRefPtr, Traceable, Visitor,
+     ColorSpace, HueInterpolationMethod, ScopedRefPtr, Traceable, Visitor,
 };
+use gfx::SizeF;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct GradientLength {

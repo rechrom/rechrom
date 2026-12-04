@@ -11,7 +11,7 @@ use crate::internal::{
     map_coordinates_flags::MapCoordinatesFlags,
 };
 use foundation::graphics_types::graphics::visual_rect_flags::{VisualRectFlag, VisualRectFlags};
-use foundation::{gfx, DynamicTo};
+use foundation::{ DynamicTo};
 use intersection_observer::{
     geometry_flags as F, ApplyMargin, CachedRects, IntersectionGeometry,
     IntersectionObserverParams, RequiredIntersectionMechanism as Required, RootGeometry,

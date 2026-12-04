@@ -4,7 +4,7 @@ use super::logical_offset::LogicalOffset;
 use super::logical_rect::LogicalRect;
 use super::logical_size::{LogicalSize, ToLogicalSize, ToPhysicalSize};
 use foundation::{
-    gfx, PhysicalOffset, PhysicalRect, PhysicalSize, TextDirection, WritingDirectionMode,
+     PhysicalOffset, PhysicalRect, PhysicalSize, TextDirection, WritingDirectionMode,
     WritingMode,
 };
 

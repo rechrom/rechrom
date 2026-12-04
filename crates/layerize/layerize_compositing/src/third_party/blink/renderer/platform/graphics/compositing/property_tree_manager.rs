@@ -1403,7 +1403,7 @@ impl<'manager, 'context, 'client> PropertyTreeManager<'manager, 'context, 'clien
                 return None;
             }
             let translation = projection.To2dTranslation();
-            rrect.rect = RectF::new(
+            rrect.rect = RectF::FromXYWH(
                 rrect.rect.x() + translation.x(),
                 rrect.rect.y() + translation.y(),
                 rrect.rect.width(),

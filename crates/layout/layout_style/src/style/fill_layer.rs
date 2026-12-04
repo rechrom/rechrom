@@ -1,9 +1,10 @@
 use std::cell::Cell;
 
 use foundation::{
-    gfx::SizeF, BlendMode, CompositeOperator, Length, LengthSize, MakeGarbageCollected, Member,
+     BlendMode, CompositeOperator, Length, LengthSize, MakeGarbageCollected, Member,
     RespectImageOrientationEnum, ValuesEquivalent, Visitor,
 };
+use gfx::SizeF;
 
 use super::computed_style::ComputedStyle;
 use super::computed_style_constants::{

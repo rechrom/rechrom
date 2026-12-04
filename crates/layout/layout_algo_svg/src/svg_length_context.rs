@@ -91,7 +91,7 @@ pub(crate) fn Value(
         let viewport = if root.IsLayoutView() {
             let view = unsafe { &*(root as *const LayoutObject).cast::<LayoutView>() };
             let physical =
-                |size: foundation::gfx::SizeF| [size.width() as f64, size.height() as f64];
+                |size: gfx::SizeF| [size.width() as f64, size.height() as f64];
             ViewportSize {
                 small: physical(view.SmallViewportSizeForViewportUnits()),
                 large: physical(view.LargeViewportSizeForViewportUnits()),

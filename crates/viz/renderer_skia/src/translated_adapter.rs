@@ -49,8 +49,8 @@ pub(crate) struct PassBacking {
 
 impl PassBacking {
     pub(crate) fn new(rect: Rect) -> io::Result<Self> {
-        let length = (rect.width as usize)
-            .checked_mul(rect.height as usize)
+        let length = (rect.width() as usize)
+            .checked_mul(rect.height() as usize)
             .filter(|value| *value <= isize::MAX as usize / 4)
             .ok_or_else(|| io::Error::other("translated render-pass allocation overflow"))?;
         Ok(Self {
@@ -63,9 +63,9 @@ impl PassBacking {
     pub(crate) fn image(&self) -> io::Result<Arc<dyn SkImage>> {
         image_from_bytes(
             bytemuck::cast_slice(&self.pixels),
-            self.rect.width,
-            self.rect.height,
-            self.rect.width as usize * 4,
+            self.rect.width(),
+            self.rect.height(),
+            self.rect.width() as usize * 4,
             SinglePlaneFormat::BGRA_8888,
         )
     }
@@ -77,8 +77,8 @@ pub(crate) fn raster_error(context: &'static str, error: impl core::fmt::Debug) 
 
 pub(crate) fn rect(value: Rect) -> SkRect {
     SkRect::MakeLTRB(
-        value.x as f32,
-        value.y as f32,
+        value.x() as f32,
+        value.y() as f32,
         value.right() as f32,
         value.bottom() as f32,
     )
@@ -148,7 +148,7 @@ pub(crate) fn blend_mode(value: BlendMode) -> SkBlendMode {
     }
 }
 
-pub(crate) fn matrix(value: &foundation::gfx::Transform, origin: Rect) -> io::Result<SkMatrix> {
+pub(crate) fn matrix(value: &gfx::Transform, origin: Rect) -> io::Result<SkMatrix> {
     if value.rc(3, 0) != 0. || value.rc(3, 1) != 0. || value.rc(3, 3) != 1. {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -172,10 +172,10 @@ pub(crate) fn matrix(value: &foundation::gfx::Transform, origin: Rect) -> io::Re
     Ok(SkMatrix::MakeAll(
         fields[0] as f32,
         fields[1] as f32,
-        fields[2] as f32 - origin.x as f32,
+        fields[2] as f32 - origin.x() as f32,
         fields[3] as f32,
         fields[4] as f32,
-        fields[5] as f32 - origin.y as f32,
+        fields[5] as f32 - origin.y() as f32,
         0.,
         0.,
         1.,
@@ -774,7 +774,7 @@ pub(crate) fn validate_target(input: &VizOutput, target: &RenderTarget) -> io::R
         .row_stride
         .checked_mul(target.height as usize)
         .filter(|length| {
-            output == Rect::new(0, 0, target.width as i32, target.height as i32)
+            output == Rect::FromXYWH(0, 0, target.width as i32, target.height as i32)
                 && target.row_stride >= target.width as usize
                 && target.pixels.len() == *length
         })
@@ -790,7 +790,7 @@ pub(crate) fn publish(
     drawn_damage: &BTreeMap<PassId, Rect>,
 ) -> io::Result<()> {
     let frame = input.Frame();
-    let full_bounds = Rect::new(0, 0, target.width as i32, target.height as i32);
+    let full_bounds = Rect::FromXYWH(0, 0, target.width as i32, target.height as i32);
     let root_passes: Vec<_> = frame
         .RenderPasses()
         .iter()
@@ -815,12 +815,12 @@ pub(crate) fn publish(
                 return false;
             };
             !pass.has_transparent_background
-                && source.width == destination.width
-                && source.height == destination.height
-                && backing.rect.width >= source.width
-                && backing.rect.height >= source.height
-                && backing.drawn_rect.width == source.width
-                && backing.drawn_rect.height == source.height
+                && source.width() == destination.width()
+                && source.height() == destination.height()
+                && backing.rect.width() >= source.width()
+                && backing.rect.height() >= source.height()
+                && backing.drawn_rect.width() == source.width()
+                && backing.drawn_rect.height() == source.height()
         });
     if direct_roots {
         if !target.retained {
@@ -836,15 +836,15 @@ pub(crate) fn publish(
                     .get(&pass.RenderPassId())
                     .copied()
                     .unwrap_or_default();
-                Rect::new(
+                Rect::FromXYWH(
                     destination
-                        .x
-                        .saturating_add(damage.x.saturating_sub(source.x)),
+                        .x()
+                        .saturating_add(damage.x().saturating_sub(source.x())),
                     destination
-                        .y
-                        .saturating_add(damage.y.saturating_sub(source.y)),
-                    damage.width,
-                    damage.height,
+                        .y()
+                        .saturating_add(damage.y().saturating_sub(source.y())),
+                    damage.width(),
+                    damage.height(),
                 )
             } else {
                 *destination
@@ -853,13 +853,13 @@ pub(crate) fn publish(
             if damage.IsEmpty() {
                 continue;
             }
-            let source_x = damage.x.saturating_sub(destination.x) as usize;
-            let source_y = damage.y.saturating_sub(destination.y) as usize;
-            let row_pixels = damage.width as usize;
-            for row in 0..damage.height as usize {
-                let source_start = (source_y + row) * backing.rect.width as usize + source_x;
+            let source_x = damage.x().saturating_sub(destination.x()) as usize;
+            let source_y = damage.y().saturating_sub(destination.y()) as usize;
+            let row_pixels = damage.width() as usize;
+            for row in 0..damage.height() as usize {
+                let source_start = (source_y + row) * backing.rect.width() as usize + source_x;
                 let target_start =
-                    (damage.y as usize + row) * target.row_stride + damage.x as usize;
+                    (damage.y() as usize + row) * target.row_stride + damage.x() as usize;
                 target.pixels[target_start..target_start + row_pixels]
                     .copy_from_slice(&backing.pixels[source_start..source_start + row_pixels]);
             }
@@ -879,8 +879,8 @@ pub(crate) fn publish(
             .ok_or_else(|| io::Error::other("completed translated root pass is unavailable"))?;
         if !pass.has_transparent_background
             && destination == full_bounds
-            && backing.drawn_rect.width == destination.width
-            && backing.drawn_rect.height == destination.height
+            && backing.drawn_rect.width() == destination.width()
+            && backing.drawn_rect.height() == destination.height()
         {
             let source = pass.OutputRect();
             let mut damage = if target.retained {
@@ -888,23 +888,23 @@ pub(crate) fn publish(
                     .get(&pass.RenderPassId())
                     .copied()
                     .unwrap_or_default();
-                Rect::new(
-                    damage.x.saturating_sub(source.x),
-                    damage.y.saturating_sub(source.y),
-                    damage.width,
-                    damage.height,
+                Rect::FromXYWH(
+                    damage.x().saturating_sub(source.x()),
+                    damage.y().saturating_sub(source.y()),
+                    damage.width(),
+                    damage.height(),
                 )
             } else {
                 full_bounds
             };
             damage.Intersect(full_bounds);
             if !damage.IsEmpty() {
-                let source_stride = backing.rect.width as usize;
+                let source_stride = backing.rect.width() as usize;
                 let target_stride = target.row_stride;
-                let row_pixels = damage.width as usize;
-                for y in damage.y as usize..damage.bottom() as usize {
-                    let source_start = y * source_stride + damage.x as usize;
-                    let target_start = y * target_stride + damage.x as usize;
+                let row_pixels = damage.width() as usize;
+                for y in damage.y() as usize..damage.bottom() as usize {
+                    let source_start = y * source_stride + damage.x() as usize;
+                    let target_start = y * target_stride + damage.x() as usize;
                     target.pixels[target_start..target_start + row_pixels]
                         .copy_from_slice(&backing.pixels[source_start..source_start + row_pixels]);
                 }
@@ -950,16 +950,16 @@ pub(crate) fn publish(
                 .get(&pass.RenderPassId())
                 .copied()
                 .unwrap_or_default();
-            if source.width == destination.width && source.height == destination.height {
-                Rect::new(
+            if source.width() == destination.width() && source.height() == destination.height() {
+                Rect::FromXYWH(
                     destination
-                        .x
-                        .saturating_add(damage.x.saturating_sub(source.x)),
+                        .x()
+                        .saturating_add(damage.x().saturating_sub(source.x())),
                     destination
-                        .y
-                        .saturating_add(damage.y.saturating_sub(source.y)),
-                    damage.width,
-                    damage.height,
+                        .y()
+                        .saturating_add(damage.y().saturating_sub(source.y())),
+                    damage.width(),
+                    damage.height(),
                 )
             } else {
                 destination
@@ -980,8 +980,8 @@ pub(crate) fn publish(
         let source = SkRect::MakeLTRB(
             0.,
             0.,
-            backing.drawn_rect.width as f32,
-            backing.drawn_rect.height as f32,
+            backing.drawn_rect.width() as f32,
+            backing.drawn_rect.height() as f32,
         );
         output.save();
         output.clip_rect(&rect(damage), SkClipOp::kIntersect, false);
@@ -992,8 +992,8 @@ pub(crate) fn publish(
             SkBlendMode::kSrc
         });
         paint.setAntiAlias(false);
-        let sampling = if destination.width == backing.drawn_rect.width
-            && destination.height == backing.drawn_rect.height
+        let sampling = if destination.width() == backing.drawn_rect.width()
+            && destination.height() == backing.drawn_rect.height()
         {
             SkSamplingOptions::with_filter(SkFilterMode::kNearest)
         } else {

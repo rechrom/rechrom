@@ -132,12 +132,12 @@ impl SurfaceLayerImpl {
         let scale = c.tree.device_scale_factor();
         let bounds = self.base_.bounds(c);
         let quad_rect =
-            ScaleToEnclosingRect(Rect::new(0, 0, bounds.width(), bounds.height()), scale);
+            ScaleToEnclosingRect(Rect::FromXYWH(0, 0, bounds.width(), bounds.height()), scale);
         let mut visible = self
             .base_
             .draw_properties()
             .occlusion_in_content_space
-            .GetUnoccludedContentRect(Rect::new(0, 0, bounds.width(), bounds.height()));
+            .GetUnoccludedContentRect(Rect::FromXYWH(0, 0, bounds.width(), bounds.height()));
         visible = ScaleToEnclosingRect(visible, scale);
         visible.Intersect(quad_rect);
         if visible.IsEmpty() {

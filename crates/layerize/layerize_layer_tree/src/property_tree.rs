@@ -1273,12 +1273,12 @@ impl<
         // owning Viz implementation supplies Chromium's abort response on Drop.
 
         if transform.IsPositiveScaleOrTranslation() {
-            let content_vector = Vector2d { x: 1024, y: 1024 };
-            let surface_rect = transform.MapRect(RectF::new(
+            let content_vector = Vector2d::new(1024, 1024);
+            let surface_rect = transform.MapRect(RectF::FromXYWH(
                 0.0,
                 0.0,
-                content_vector.x as f32,
-                content_vector.y as f32,
+                content_vector.x() as f32,
+                content_vector.y() as f32,
             ));
             if let Some(range) = self.copy_requests_.get_mut(&node_id) {
                 for slot in range {
@@ -1292,8 +1292,8 @@ impl<
                     }
                     if request.is_scaled() || request.has_result_selection() {
                         let from = request.scale_from();
-                        let scale_from_x_f = from.x as f32 * surface_rect.width();
-                        let scale_from_y_f = from.y as f32 * surface_rect.height();
+                        let scale_from_x_f = from.x() as f32 * surface_rect.width();
+                        let scale_from_y_f = from.y() as f32 * surface_rect.height();
                         // IsValueInRangeForNumericType<int>(float) excludes 2^31,
                         // which rounds above INT_MAX in f32; do not use f32(INT_MAX).
                         if scale_from_x_f.is_nan()
@@ -1304,10 +1304,10 @@ impl<
                             continue;
                         }
                         let to = request.scale_to();
-                        let Some(scale_to_x) = to.x.checked_mul(content_vector.x) else {
+                        let Some(scale_to_x) = to.x().checked_mul(content_vector.x()) else {
                             continue;
                         };
-                        let Some(scale_to_y) = to.y.checked_mul(content_vector.y) else {
+                        let Some(scale_to_y) = to.y().checked_mul(content_vector.y()) else {
                             continue;
                         };
                         let scale_from_x = scale_from_x_f.round() as i32;
@@ -1320,14 +1320,8 @@ impl<
                             continue;
                         }
                         request.SetScaleRatio(
-                            Vector2d {
-                                x: scale_from_x,
-                                y: scale_from_y,
-                            },
-                            Vector2d {
-                                x: scale_to_x,
-                                y: scale_to_y,
-                            },
+                            Vector2d::new(scale_from_x, scale_from_y),
+                            Vector2d::new(scale_to_x, scale_to_y),
                         );
                     }
                     requests.push(slot.take().unwrap());
@@ -1757,8 +1751,8 @@ impl ScrollTree {
             scaled_width - clip_bounds.width() as f32,
             scaled_height - clip_bounds.height() as f32,
         );
-        max_offset.Scale(1.0 / scale_factor);
-        max_offset.SetToMax(PointF::default());
+        max_offset.ScaleUniform(1.0 / scale_factor);
+        max_offset.SetToMax(&PointF::default());
         max_offset
     }
     // Source: cc/trees/property_tree.cc:1857-1865.
@@ -2303,8 +2297,8 @@ impl ScrollTree {
         transforms: &TransformTree<T>,
         state: &PropertyTreesState,
     ) -> PointF {
-        offset.SetToMin(self.MaxScrollOffset(node.id, transforms, state));
-        offset.SetToMax(PointF::default());
+        offset.SetToMin(&self.MaxScrollOffset(node.id, transforms, state));
+        offset.SetToMax(&PointF::default());
         offset
     }
     // Source: cc/trees/property_tree.cc:2405-2427.

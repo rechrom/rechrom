@@ -852,7 +852,7 @@ impl LayerImpl {
         self.layer_property_changed_from_property_trees_ = false;
         self.needs_push_properties_ = false;
         self.changed_properties_ = 0;
-        self.update_rect_ = Rect::new(0, 0, 0, 0);
+        self.update_rect_ = Rect::FromXYWH(0, 0, 0, 0);
         if let Some(debug) = &mut self.debug_info_ {
             debug.write().unwrap().invalidations.clear();
         }
@@ -1193,7 +1193,7 @@ impl LayerImpl {
         let mut bounds = self.visible_layer_rect();
         if !only_visible {
             let size = self.bounds_for_property_trees(trees);
-            bounds = Rect::new(0, 0, size.width(), size.height());
+            bounds = Rect::FromXYWH(0, 0, size.width(), size.height());
         }
         let transform = self.GetScaledDrawTransform(scale);
         let bounds = layerize_commit::geometry::ScaleToEnclosingRect(bounds, scale);
@@ -1291,7 +1291,7 @@ impl LayerImpl {
         let size = self.bounds(c);
         state.SetAll(
             &self.draw_properties_.target_space_transform,
-            Rect::new(0, 0, size.width(), size.height()),
+            Rect::FromXYWH(0, 0, size.width(), size.height()),
             self.draw_properties_.visible_layer_rect,
             &self.draw_properties_.mask_filter_info,
             clip,
@@ -1318,7 +1318,7 @@ impl LayerImpl {
         let size = c.services.ScaleToCeiledSize(self.bounds(c), scale);
         let mut visible =
             layerize_commit::geometry::ScaleToEnclosingRect(self.visible_layer_rect(), scale);
-        let rect = Rect::new(0, 0, size.width(), size.height());
+        let rect = Rect::FromXYWH(0, 0, size.width(), size.height());
         visible.Intersect(rect);
         self.PopulateScaledSharedQuadStateWithContentRects(state, scale, rect, visible, opaque, c);
     }
@@ -1448,7 +1448,7 @@ impl LayerImpl {
         ) {
             return;
         }
-        if rect.width.checked_mul(rect.height).is_none() {
+        if rect.width().checked_mul(rect.height()).is_none() {
             return;
         }
         let visible = rect;
@@ -1459,7 +1459,7 @@ impl LayerImpl {
             let fill_width = width * 3.;
             let mut fill_rect = rect;
             let inset = (fill_width / 2.) as i32;
-            fill_rect.Inset(inset, inset, inset, inset);
+            fill_rect.InsetTLBR(inset, inset, inset, inset);
             if fill_rect.IsEmpty() {
                 return;
             }
@@ -1938,7 +1938,7 @@ impl LayerImpl {
         let bounds = self.bounds(c);
         let quad = MathUtil::MapQuad(
             &self.ScreenSpaceTransform(c),
-            QuadF::FromRect(RectF::from(Rect::new(
+            QuadF::FromRect(RectF::from(Rect::FromXYWH(
                 0,
                 0,
                 bounds.width(),

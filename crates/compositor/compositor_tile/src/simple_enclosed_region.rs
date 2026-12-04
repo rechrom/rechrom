@@ -19,13 +19,13 @@ impl SimpleEnclosedRegion {
     // Source: cc/base/simple_enclosed_region.h:28
     pub fn FromCoordinates(x: i32, y: i32, w: i32, h: i32) -> Self {
         Self {
-            rect_: Rect::new(x, y, w, h),
+            rect_: Rect::FromXYWH(x, y, w, h),
         }
     }
     // Source: cc/base/simple_enclosed_region.h:29
     pub fn FromSize(w: i32, h: i32) -> Self {
         Self {
-            rect_: Rect::new(0, 0, w, h),
+            rect_: Rect::FromXYWH(0, 0, w, h),
         }
     }
     // Source: cc/base/simple_enclosed_region.h:33-36
@@ -114,35 +114,35 @@ impl SimpleEnclosedRegion {
             self.rect_ = Rect::default();
             return;
         }
-        let left = self.rect_.x;
+        let left = self.rect_.x();
         let right = self.rect_.right();
-        let top = self.rect_.y;
+        let top = self.rect_.y();
         let bottom = self.rect_.bottom();
-        let delta_left = sub_rect.x - left;
+        let delta_left = sub_rect.x() - left;
         let delta_right = right - sub_rect.right();
-        let delta_top = sub_rect.y - top;
+        let delta_top = sub_rect.y() - top;
         let delta_bottom = bottom - sub_rect.bottom();
         let mut horizontal_top = top;
         let mut horizontal_bottom = bottom;
         if delta_top > delta_bottom {
-            horizontal_bottom = sub_rect.y;
+            horizontal_bottom = sub_rect.y();
         } else {
             horizontal_top = sub_rect.bottom();
         }
         let mut vertical_left = left;
         let mut vertical_right = right;
         if delta_left > delta_right {
-            vertical_right = sub_rect.x;
+            vertical_right = sub_rect.x();
         } else {
             vertical_left = sub_rect.right();
         }
-        self.rect_ = Rect::new(
+        self.rect_ = Rect::FromXYWH(
             left,
             horizontal_top,
             right - left,
             horizontal_bottom - horizontal_top,
         );
-        let vertical_rect = Rect::new(
+        let vertical_rect = Rect::FromXYWH(
             vertical_left,
             top,
             vertical_right - vertical_left,
@@ -166,12 +166,12 @@ impl SimpleEnclosedRegion {
             self.rect_ = new_rect;
             return;
         }
-        let mut left = self.rect_.x;
-        let mut top = self.rect_.y;
+        let mut left = self.rect_.x();
+        let mut top = self.rect_.y();
         let mut right = self.rect_.right();
         let mut bottom = self.rect_.bottom();
-        let mut new_left = new_rect.x;
-        let mut new_top = new_rect.y;
+        let mut new_left = new_rect.x();
+        let mut new_top = new_rect.y();
         let mut new_right = new_rect.right();
         let mut new_bottom = new_rect.bottom();
         if new_top <= top && new_bottom >= bottom {
@@ -203,18 +203,18 @@ impl SimpleEnclosedRegion {
                 new_bottom = bottom;
             }
         }
-        self.rect_ = Rect::new(left, top, right - left, bottom - top);
-        let rect_area = self.rect_.width as i64 * self.rect_.height as i64;
-        let adjusted_new_rect = Rect::new(
+        self.rect_ = Rect::FromXYWH(left, top, right - left, bottom - top);
+        let rect_area = self.rect_.width() as i64 * self.rect_.height() as i64;
+        let adjusted_new_rect = Rect::FromXYWH(
             new_left,
             new_top,
             new_right - new_left,
             new_bottom - new_top,
         );
-        let adjust_new_rect_area = adjusted_new_rect.width as i64 * adjusted_new_rect.height as i64;
+        let adjust_new_rect_area = adjusted_new_rect.width() as i64 * adjusted_new_rect.height() as i64;
         let mut overlap = self.rect_;
         overlap.Intersect(adjusted_new_rect);
-        let overlap_area = overlap.width as i64 * overlap.height as i64;
+        let overlap_area = overlap.width() as i64 * overlap.height() as i64;
         if adjust_new_rect_area * 2 > rect_area + overlap_area {
             self.rect_ = adjusted_new_rect;
         }
@@ -229,8 +229,8 @@ impl SimpleEnclosedRegion {
 
 // Source: cc/base/simple_enclosed_region.cc:16-20
 fn RectIsLargerArea(a: Rect, b: Rect) -> bool {
-    let a_area = a.width as i64 * a.height as i64;
-    let b_area = b.width as i64 * b.height as i64;
+    let a_area = a.width() as i64 * a.height() as i64;
+    let b_area = b.width() as i64 * b.height() as i64;
     a_area > b_area
 }
 impl PartialEq for SimpleEnclosedRegion {

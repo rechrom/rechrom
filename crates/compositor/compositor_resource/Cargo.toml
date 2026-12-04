@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+gfx = { path = "../../base/gfx" }
 browser_tracing = { path = "../../base/tracing" }
 compositor_raster = { path = "../compositor_raster" }
 scroll_animation = { path = "../scroll_animation" }

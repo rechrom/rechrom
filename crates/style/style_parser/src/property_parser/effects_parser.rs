@@ -701,7 +701,7 @@ fn Cursor<
             ConsumeContentImage(id, stream, context)?
         };
         let Some(image) = image else { break };
-        let mut hot_spot = foundation::Point::new(-1, -1);
+        let mut hot_spot = gfx::Point::new(-1, -1);
         let mut specified = false;
         if stream.Peek().GetType() == kNumberToken || IsMathFunction(stream) {
             let mut coordinates = [0; 2];
@@ -721,7 +721,7 @@ fn Cursor<
                 };
                 *coordinate = number as i32;
             }
-            hot_spot = foundation::Point::new(coordinates[0], coordinates[1]);
+            hot_spot = gfx::Point::new(coordinates[0], coordinates[1]);
             specified = true;
         }
         items.push(values::cursor_image(image, specified, hot_spot));

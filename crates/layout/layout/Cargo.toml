@@ -7,6 +7,7 @@ edition = "2021"
 # engines depend on this crate only; the core engine, its translated
 # algorithms and the base crate stay private Layout packages.
 [dependencies]
+gfx = { path = "../../base/gfx" }
 foundation = { path = "../../base" }
 image_resource = { path = "../../base/image_resource" }
 intersection_observer = { path = "../../script/webapi/intersection_observer" }

@@ -1018,7 +1018,7 @@ impl LayerTreeImpl {
             .SetInnerViewportContainerBoundsDelta(bounds_delta);
         let mut scaled_delta = bounds_delta;
         if self.min_page_scale_factor() > 0.0 {
-            scaled_delta.Scale(1.0 / self.min_page_scale_factor());
+            scaled_delta.ScaleUniform(1.0 / self.min_page_scale_factor());
         }
         self.property_trees_
             .SetOuterViewportContainerBoundsDelta(scaled_delta);
@@ -2446,7 +2446,7 @@ impl LayerTreeImpl {
                     );
                     trace.set(
                         "first_layer_visible_pixels",
-                        visible.width.max(0) as f64 * visible.height.max(0) as f64,
+                        visible.width().max(0) as f64 * visible.height().max(0) as f64,
                     );
                     trace.set(
                         "first_layer_contributes",
@@ -2525,7 +2525,7 @@ impl LayerTreeImpl {
                     );
                     trace.set(
                         "first_layer_visible_pixels",
-                        visible.width.max(0) as f64 * visible.height.max(0) as f64,
+                        visible.width().max(0) as f64 * visible.height().max(0) as f64,
                     );
                 }
             }
@@ -3145,7 +3145,7 @@ impl LayerTreeImpl {
             self.property_trees_
                 .transform_tree()
                 .ToScreen(node.transform_id),
-            Rect::new(0, 0, node.bounds.width(), node.bounds.height()),
+            Rect::FromXYWH(0, 0, node.bounds.width(), node.bounds.height()),
         )
     }
     // Source: cc/trees/layer_tree_impl.cc:1757-1774.
@@ -3907,7 +3907,7 @@ impl LayerTreeImpl {
         }) {
             return false;
         }
-        let hit_rect = Rect::new(
+        let hit_rect = Rect::FromXYWH(
             rect.x().round() as i32,
             rect.y().round() as i32,
             (rect.width().round() as i32).max(1),
@@ -3918,7 +3918,7 @@ impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:2663-2683.
     fn PointHitsLayer(&self, layer: &crate::runtime::layer::CompositorLayer, point: &PointF, distance: Option<&mut f32>) -> bool {
         let bounds = layer.bounds(&self.property_trees_);
-        let rect = Rect::new(0, 0, bounds.width(), bounds.height());
+        let rect = Rect::FromXYWH(0, 0, bounds.width(), bounds.height());
         if !PointHitsRect(
             point,
             &layer.ScreenSpaceTransform(&self.property_trees_),
@@ -3990,7 +3990,7 @@ impl LayerTreeImpl {
         }
         let mut state = FindClosestMatchingLayerState::default();
         self.FindClosestMatchingLayer(
-            &RectF::FromOriginSize(*point, SizeF::default()),
+            &RectF::new(*point, SizeF::default()),
             |layer| layer.HitTestable(&self.property_trees_),
             &mut state,
         );
@@ -4063,7 +4063,7 @@ impl LayerTreeImpl {
         c: &mut LayerTreeContext<'_>,
     ) -> Option<&crate::runtime::layer::CompositorLayer> {
         self.FindLayerThatIsHitByPointInTouchHandlerRegion(
-            &RectF::FromOriginSize(*point, SizeF::default()),
+            &RectF::new(*point, SizeF::default()),
             c,
         )
     }
@@ -4084,7 +4084,7 @@ impl LayerTreeImpl {
         host: &mut dyn draw_host::LayerTreeDrawHost,
     ) -> Option<&crate::runtime::layer::CompositorLayer> {
         self.FindLayerThatIsHitByPointInEventHandlerRegionWithHost(
-            &RectF::FromOriginSize(*point, SizeF::default()),
+            &RectF::new(*point, SizeF::default()),
             EventHandlerRegion::Wheel,
             host,
         )
@@ -4188,7 +4188,7 @@ impl LayerTreeImpl {
             return false;
         }
         self.PointHitsRegion(
-            &RectF::FromOriginSize(*point, SizeF::default()),
+            &RectF::new(*point, SizeF::default()),
             &layer.ScreenSpaceTransform(&self.property_trees_),
             &layer.main_thread_scroll_hit_test_region(),
             Some(layer),
@@ -4411,14 +4411,14 @@ impl LayerTreeImpl {
                     let bounds = layer.bounds(&self.property_trees_);
                     if InclusiveIntersectRectF(
                         &mut rect,
-                        RectF::new(0.0, 0.0, bounds.width() as f32, bounds.height() as f32),
+                        RectF::FromXYWH(0.0, 0.0, bounds.width() as f32, bounds.height() as f32),
                     ) {
                         visible = is_visible(rect.CenterPoint());
                     }
                 }
             } else {
                 let mut offset = start - end;
-                offset.Scale(device_scale / offset.Length());
+                offset.ScaleUniform(device_scale / offset.Length());
                 let mut point = end + offset;
                 if point.x() < 0.0 {
                     point.set_x(point.x() + device_scale);

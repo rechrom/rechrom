@@ -404,9 +404,9 @@ impl LayerImplServices for CpuPictureLayerServices {
     }
     fn ComputeApproximateMaxScale(&self, transform: &super::geometry::Transform<SkRegion>) -> f32 {
         // Source: ui/gfx/geometry/transform_util.cc:181-184.
-        let unit = transform.as_source().MapRect(foundation::gfx::RectF::new(
-            foundation::gfx::PointF::new(0.0, 0.0),
-            foundation::gfx::SizeF::new(1.0, 1.0),
+        let unit = transform.as_source().MapRect(gfx::RectF::new(
+            gfx::PointF::new(0.0, 0.0),
+            gfx::SizeF::new(1.0, 1.0),
         ));
         unit.width().max(unit.height())
     }

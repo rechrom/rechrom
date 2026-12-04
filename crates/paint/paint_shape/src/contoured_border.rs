@@ -3,11 +3,14 @@
 use paint_artifact::contoured_rect::{ContouredRect, Corner, CornerCurvature, FloatRoundedRect, Radii};
 use foundation::{
     blink_geometry::transforms::affine_transform::AffineTransform,
-    gfx::{OutsetsF, PointF, QuadF, RectF, SizeF},
-    gfx_line_f::LineF,
-    gfx_quad_geometry::QuadFHitTestExt,
+    
+    
+    
     PhysicalRect, PhysicalSize, SizeForLengthSize,
 };
+use gfx::geometry::quad_geometry::QuadFHitTestExt;
+use gfx::geometry::line_f::LineF;
+use gfx::{OutsetsF, PointF, QuadF, RectF, SizeF};
 use layout_geometry::geometry::{
     box_sides::PhysicalBoxSides, box_strut::PhysicalBoxStrut, physical_rect::PhysicalRectExt,
 };
@@ -201,9 +204,9 @@ pub fn PixelSnappedContouredBorderWithOutsets(
     let mut expanded = rect;
     expanded.Expand(&adjusted);
     expanded.size.ClampNegativeToZero();
-    let snapped = foundation::gfx::Rect::new(
+    let snapped = gfx::Rect::new(
         foundation::ToRoundedPoint(expanded.offset),
-        foundation::gfx::Size::new(
+        gfx::Size::new(
             foundation::SnapSizeToPixelAllowingZero(expanded.Width(), expanded.X()),
             foundation::SnapSizeToPixelAllowingZero(expanded.Height(), expanded.Y()),
         ),

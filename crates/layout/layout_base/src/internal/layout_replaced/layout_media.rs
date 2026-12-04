@@ -1,7 +1,7 @@
 //! Source LayoutMedia panel geometry. Chromium 6c1d401fcca5,
 //! core/layout/layout_media.cc:100-187. Coordinates stay on the resident object.
 #![allow(non_snake_case)]
-use foundation::{gfx, LayoutUnit, PhysicalRect};
+use foundation::{ LayoutUnit, PhysicalRect};
 use crate::internal::{
     layout_input::MediaPanelMainFrame,
     layout_replaced::LayoutMedia,

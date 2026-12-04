@@ -11,7 +11,7 @@
 // not retain geometry, source styles, LayoutObjects, or a second fragment tree.
 
 use foundation::{
-    gfx, EPointerEvents, EVisibility, PhysicalOffset, PhysicalRect,
+     EPointerEvents, EVisibility, PhysicalOffset, PhysicalRect,
 };
 
 use crate::core::layout::hit_test_location::HitTestLocation;

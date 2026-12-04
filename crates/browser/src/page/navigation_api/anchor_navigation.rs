@@ -513,7 +513,7 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
     fn ServerMapContentPoint(
         &self,
         target: u64,
-        absolute: &foundation::gfx::PointF,
+        absolute: &gfx::PointF,
     ) -> Option<(f32, f32, f32)> {
         if let Some(frame) = self.FrameDomain().and_then(|d| d.Frame(self.token)) {
             let runtime = frame.runtime.borrow().clone()?;

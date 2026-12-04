@@ -1,7 +1,7 @@
 //! Chromium core/page/touch_adjustment.h:37-70, .cc:61-608.
 //! Source subtarget lists are call-scoped values; node and geometry ownership
 //! remain in the live DOM and Layout owners supplied by the query context.
-use foundation::{gfx, LayoutUnit, PhysicalSize};
+use foundation::{ LayoutUnit, PhysicalSize};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

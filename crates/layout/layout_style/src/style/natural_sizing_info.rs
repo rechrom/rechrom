@@ -1,4 +1,4 @@
-use foundation::{gfx, LayoutRatioFromSizeF, LayoutUnit, PhysicalSize};
+use foundation::{ LayoutRatioFromSizeF, LayoutUnit, PhysicalSize};
 
 // cpp: layoutng_style/style/natural_sizing_info.h:15-42
 #[derive(Clone)]

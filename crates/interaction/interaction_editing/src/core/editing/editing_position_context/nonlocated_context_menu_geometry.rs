@@ -3,7 +3,6 @@
 //! The caller borrows FrameSelection's current endpoints and prepared Layout;
 //! VisibleSelection and the original LayoutNode queries own canonicalization.
 use super::*;
-use foundation::gfx;
 
 /// The selection facts EventHandler::ShowNonLocatedContextMenu
 /// (event_handler.cc:2239-2382) reads from FrameSelection; EventHandler

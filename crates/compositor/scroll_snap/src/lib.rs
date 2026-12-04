@@ -3,7 +3,7 @@
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 mod element_id;
 /// ui/gfx/geometry value types, now owned by the `gfx` value root.
-pub use gfx::geometry::types as geometry;
+pub use gfx::geometry;
 pub mod scroll_snap_data;
 pub mod scroll_source_type;
 pub mod scroll_utils;

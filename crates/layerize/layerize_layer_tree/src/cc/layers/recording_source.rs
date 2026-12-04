@@ -29,13 +29,13 @@ const kMaxOpsToAnalyzeForLayer: usize = 10;
 
 // Source: cc/layers/recording_source.cc:63,85 (gfx::Rect(size_)).
 pub fn LayerRect(size: Size) -> Rect {
-    Rect::new(0, 0, size.width(), size.height())
+    Rect::FromXYWH(0, 0, size.width(), size.height())
 }
 
 // Source: cc/layers/recording_source.cc:161-163
 // (gfx::ScaleToRoundedRect(gfx::Rect(size_), recording_scale_factor_)).
 pub fn ScaleToRoundedLayerRect(size: Size, scale: f32) -> Rect {
-    Rect::new(
+    Rect::FromXYWH(
         0,
         0,
         (size.width() as f32 * scale).round() as i32,
@@ -249,7 +249,7 @@ impl RecordingSource {
         };
         debug_assert!(
             source.recorded_bounds.IsEmpty()
-                || Rect::new(0, 0, source.size.width(), source.size.height())
+                || Rect::FromXYWH(0, 0, source.size.width(), source.size.height())
                     .Contains(source.recorded_bounds)
         );
         Arc::new(source)

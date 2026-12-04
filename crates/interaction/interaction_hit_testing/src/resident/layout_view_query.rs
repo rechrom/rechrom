@@ -12,7 +12,7 @@ use crate::core::layout::{
     layout_view::{self, LayoutViewHitTestState},
     native_hit_test::NativeHitTestRequiredPort,
 };
-use foundation::{gfx, PhysicalOffset, PhysicalRect};
+use foundation::{ PhysicalOffset, PhysicalRect};
 use ::layout::queries::hit_test::LayoutView;
 use ::layout::result::PaintFragmentCursor;
 

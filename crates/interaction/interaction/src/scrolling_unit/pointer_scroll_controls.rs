@@ -4,7 +4,7 @@
 use crate::core::input::pointer_event_manager::{
     PointerResizeArea, PointerResizeTransform,
 };
-use foundation::{gfx, Persistent};
+use foundation::{ Persistent};
 use interaction_input::public::common::input::{
     web_gesture_event::WebGestureEvent, web_input_event::Type, web_mouse_event::WebMouseEvent,
     web_pointer_event::WebPointerEvent,

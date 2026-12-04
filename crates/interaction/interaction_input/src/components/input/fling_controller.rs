@@ -17,7 +17,7 @@ use crate::{
         blink::fling_booster::FlingBooster, gestures::web_gesture_curve_impl::WebGestureCurveImpl,
     },
 };
-use foundation_base::gfx_geometry::{PointF, Vector2dF};
+use gfx::{PointF, Vector2dF};
 
 #[derive(Clone, Copy, Default)]
 pub struct Config {

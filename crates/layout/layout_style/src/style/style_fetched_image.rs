@@ -12,7 +12,8 @@ use super::{
     style_image::*,
 };
 use crate::css::{css_image_value::CSSImageValue, css_url_data::CSSUrlData};
-use foundation::{gfx::SizeF, RespectImageOrientationEnum, ScopedRefPtr, Traceable, Visitor};
+use foundation::{ RespectImageOrientationEnum, ScopedRefPtr, Traceable, Visitor};
+use gfx::SizeF;
 
 // cpp: core/style/style_fetched_image.h:42-110
 #[repr(C)]

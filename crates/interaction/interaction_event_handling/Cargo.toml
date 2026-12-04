@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+gfx = { path = "../../base/gfx" }
 foundation = { path = "../../base" }
 dom = { path = "../../dom" }
 # EventHandler's drag image, scroll-corner and fragment queries go through the

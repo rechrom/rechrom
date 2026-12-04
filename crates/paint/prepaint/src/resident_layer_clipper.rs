@@ -1,7 +1,7 @@
 //! Source PaintLayerClipper over canonical borrowed FragmentData.
 //! Source: core/paint/paint_layer_clipper.cc:97-276, clip_rect.cc:43-91.
 use crate::{pre_paint_tree_walk::PrePaintTreeWalk, resident_hit_test::ResidentPaintHitTest};
-use foundation::{gfx, OverlayScrollbarClipBehavior, PhysicalOffset, PhysicalRect};
+use foundation::{ OverlayScrollbarClipBehavior, PhysicalOffset, PhysicalRect};
 use layout::result::PaintFragmentCursor;
 use layout_geometry::geometry::physical_rect::PhysicalRectExt;
 use paint_artifact::{
@@ -123,7 +123,7 @@ impl PrePaintTreeWalk {
                 let rect = geometry
                     .local_visual_rect
                     .expect("overflow layer is LayoutBox");
-                let mut visual = FloatClipRect::FromRect(RectF::new(
+                let mut visual = FloatClipRect::FromRect(RectF::FromXYWH(
                     rect.X().ToFloat(),
                     rect.Y().ToFloat(),
                     rect.Width().ToFloat(),

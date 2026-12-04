@@ -169,9 +169,9 @@ impl CpuPaintValueServices<SkRegion> for SkiaPaintValueServices {
     ) -> Option<Color4f> {
         SolidColorAnalyzer::DetermineIfSolidColor(
             b,
-            foundation::gfx::Rect::new(
-                foundation::gfx::Point::new(r.x, r.y),
-                foundation::gfx::Size::new(r.width, r.height),
+            gfx::Rect::new(
+                gfx::Point::new(r.x(), r.y()),
+                gfx::Size::new(r.width(), r.height()),
             ),
             max,
             offsets,
@@ -230,7 +230,7 @@ impl CpuPaintValueServices<SkRegion> for SkiaPaintValueServices {
     }
 }
 fn rect_json(r: Rect) -> serde_json::Value {
-    serde_json::json!([r.x, r.y, r.width, r.height])
+    serde_json::json!([r.x(), r.y(), r.width(), r.height()])
 }
 fn log_op(op: CpuPaintOpRef<'_, SkRegion>, offset: usize) -> serde_json::Value {
     let mut value = serde_json::json!({"offset":offset,"type":format!("{:?}",op.GetType())});
@@ -273,7 +273,7 @@ impl SkPictureRecorder {
         Self {
             buffer: CpuPaintOpBuffer::new(values),
             bounds: Rect::default(),
-            clips: super::discardable_image_map::make_canvas(Rect::new(0, 0, i32::MAX, i32::MAX)),
+            clips: super::discardable_image_map::make_canvas(Rect::FromXYWH(0, 0, i32::MAX, i32::MAX)),
             log: Vec::new(),
         }
     }
@@ -352,7 +352,7 @@ impl SkPictureRecorder {
 impl SkPictureRecorder {
     pub fn BeginRecording(&mut self, w: i32, h: i32) {
         assert!(self.buffer.Used() == 0, "source recorder begins once");
-        self.bounds = Rect::new(0, 0, w, h);
+        self.bounds = Rect::FromXYWH(0, 0, w, h);
         self.clips = super::discardable_image_map::make_canvas(self.bounds);
     }
     pub fn Clear(&mut self, c: Color4f) {

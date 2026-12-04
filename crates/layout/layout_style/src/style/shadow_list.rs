@@ -1,4 +1,4 @@
-use foundation::{gfx, HeapVector, Visitor};
+use foundation::{ HeapVector, Visitor};
 
 use super::shadow_data::{ShadowData, ShadowStyle};
 

@@ -295,7 +295,7 @@ impl FrameSelectionOwners {
         &self,
         selection: Option<layout::values::DOMSelection>,
         extent: interaction::embedder::editing::RevealExtentOption,
-    ) -> foundation::gfx::Rect {
+    ) -> gfx::Rect {
         self.EnsureLayoutOutput();
         let layout = self.Layout().borrow();
         let Some(output) = layout.Query().Output() else {
@@ -787,8 +787,8 @@ impl interaction::embedder::editing::PageFrameSelectionHost
             .page
             .web_view_zoom
             .borrow()
-            .ViewportToRootFrame(foundation::gfx::PointF::new(point.0 as f32, point.1 as f32));
-        let point = foundation::gfx::Point::new(root.x().round() as i32, root.y().round() as i32);
+            .ViewportToRootFrame(gfx::PointF::new(point.0 as f32, point.1 as f32));
+        let point = gfx::Point::new(root.x().round() as i32, root.y().round() as i32);
         let domain = owner.page.local_frames.get()?;
         let point = domain.RootPointToFrame(owner.Token(), point)?;
         Some((point.x(), point.y()))
@@ -976,7 +976,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         }
     }
 
-    fn AbsoluteCaretBounds(&self) -> foundation::gfx::Rect {
+    fn AbsoluteCaretBounds(&self) -> gfx::Rect {
         let Some(state) = self.Owners() else {
             return Default::default();
         };
@@ -1006,7 +1006,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
     fn AbsoluteCaretBoundsOfVisibleFocus(
         &self,
         selection: Option<layout::values::DOMSelection>,
-    ) -> foundation::gfx::Rect {
+    ) -> gfx::Rect {
         let Some(state) = self.Owners() else {
             return Default::default();
         };
@@ -1016,7 +1016,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         )
     }
 
-    fn AbsoluteSelectionBounds(&self) -> foundation::gfx::Rect {
+    fn AbsoluteSelectionBounds(&self) -> gfx::Rect {
         let Some(state) = self.Owners() else {
             return Default::default();
         };
@@ -1037,7 +1037,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
     fn ScrollSelectionRectToVisible(
         &self,
         node_id: u64,
-        rect: foundation::gfx::Rect,
+        rect: gfx::Rect,
         alignment: interaction::embedder::editing::SelectionAlignment,
     ) {
         use interaction::embedder::editing::SelectionAlignment as A;

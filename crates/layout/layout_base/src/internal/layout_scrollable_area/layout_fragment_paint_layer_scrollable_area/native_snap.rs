@@ -54,7 +54,7 @@ fn Point(point: gfx::PointF) -> cc_gfx::PointF {
     cc_gfx::PointF::new(point.x(), point.y())
 }
 fn Rect(rect: PhysicalRect) -> cc_gfx::RectF {
-    cc_gfx::RectF::FromOriginSize(
+    cc_gfx::RectF::new(
         cc_gfx::PointF::new(rect.X().ToFloat(), rect.Y().ToFloat()),
         cc_gfx::SizeF::new(rect.Width().ToFloat(), rect.Height().ToFloat()),
     )
@@ -306,7 +306,7 @@ impl PaintLayerScrollableArea {
         let rect = container.OverflowClipRect();
         let scroll_origin = container.ScrollOrigin();
         let initial = cc::SnapAreaData {
-            rect: cc_gfx::RectF::FromOriginSize(
+            rect: cc_gfx::RectF::new(
                 cc_gfx::PointF::new(
                     rect.X().ToFloat() + scroll_origin.x() as f32,
                     rect.Y().ToFloat() + scroll_origin.y() as f32,

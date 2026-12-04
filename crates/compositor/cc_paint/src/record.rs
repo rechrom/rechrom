@@ -152,10 +152,10 @@ pub struct CpuOperationsFilter(pub paint_artifact::cc::paint::filter_operations:
 impl paint_artifact::cc::paint::filter_operation::PaintFilter for CpuOperationsFilter {
     fn MapRect(
         &self,
-        rect: foundation::gfx::Rect,
+        rect: gfx::Rect,
         ctm: Option<&dyn paint_artifact::cc::paint::filter_operation::FilterMapTransform>,
         direction: paint_artifact::cc::paint::filter_operation::MapDirection,
-    ) -> foundation::gfx::Rect {
+    ) -> gfx::Rect {
         match direction {
             paint_artifact::cc::paint::filter_operation::MapDirection::Forward => self.0.MapRect(rect, ctm),
             paint_artifact::cc::paint::filter_operation::MapDirection::Reverse => {

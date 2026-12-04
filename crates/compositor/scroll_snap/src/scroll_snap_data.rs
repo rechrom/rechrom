@@ -1121,7 +1121,7 @@ impl SnapContainerData {
                 debug_assert!(closest_rect.is_some() && candidate_rect.is_some());
                 if closest_rect
                     .zip(candidate_rect)
-                    .is_some_and(|(c, r)| c.Contains(r))
+                    .is_some_and(|(c, r)| c.Contains(&r))
                     && closest_rect != candidate_rect
                 {
                     smallest_distance = distance;
@@ -1366,7 +1366,7 @@ impl SnapContainerData {
             || current_result_rect.is_none()
             || candidate_rect
                 .unwrap()
-                .Contains(current_result_rect.unwrap())
+                .Contains(&current_result_rect.unwrap())
         {
             return;
         }
@@ -1387,7 +1387,7 @@ impl SnapContainerData {
             let alt_rect = alt.area_rect;
             if candidate_cross_axis_distance < alt_cross_axis_distance
                 || (alt_rect != candidate_rect.unwrap()
-                    && alt_rect.Contains(candidate_rect.unwrap()))
+                    && alt_rect.Contains(&candidate_rect.unwrap()))
             {
                 current_result.set_alternative(
                     Some(candidate_area),

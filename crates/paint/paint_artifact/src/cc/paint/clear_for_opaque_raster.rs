@@ -2,7 +2,7 @@
 // Copyright 2020 The Chromium Authors. BSD-style license in LICENSE.
 // Source: cc/paint/clear_for_opaque_raster.h:1-35;
 //         cc/paint/clear_for_opaque_raster.cc:1-15,82-83.
-use foundation::gfx::{Point, Rect, Size, Vector2dF};
+use gfx::{Point, Rect, Size, Vector2dF};
 // Source: cc/paint/clear_for_opaque_raster.h:18-31;
 //         cc/paint/clear_for_opaque_raster.cc:16-80.
 #[allow(non_snake_case)]

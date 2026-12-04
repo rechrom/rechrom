@@ -3,7 +3,6 @@
 //! Layout owners; effect geometry is never reconstructed from a Paint graph.
 #![allow(non_snake_case)]
 use crate::layout_svg_shape::LayoutSVGShape;
-use foundation::gfx;
 use layout_base::internal::layout_object::LayoutObject;
 use layout_style::style::computed_style_constants::GeometryBox;
 

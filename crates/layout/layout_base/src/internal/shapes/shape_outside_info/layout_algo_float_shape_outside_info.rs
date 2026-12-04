@@ -5,7 +5,7 @@
 use std::cell::{Cell, OnceCell, UnsafeCell};
 
 use foundation::{
-    gfx, DisallowNewWrapper, IsFlippedBlocksWritingMode, IsHorizontalWritingMode, LayoutUnit,
+     DisallowNewWrapper, IsFlippedBlocksWritingMode, IsHorizontalWritingMode, LayoutUnit,
     MakeGarbageCollected, Member, Persistent, PhysicalOffset, PhysicalRect, PhysicalSize, Visitor,
     WeakHeapHashMap, WeakMember,
 };

@@ -129,7 +129,7 @@ fn CollectCharIndex(
     context: *mut std::ffi::c_void,
     char_index: u32,
     _glyph: u16,
-    _offset: foundation::gfx::Vector2dF,
+    _offset: gfx::Vector2dF,
     _advance: f32,
     _is_horizontal: bool,
     _rotation: CanvasRotationInVertical,

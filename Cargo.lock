@@ -271,6 +271,7 @@ dependencies = [
  "font_engine",
  "foundation",
  "getrandom 0.4.3",
+ "gfx",
  "html_parser",
  "icu_bidi",
  "image_decoders",
@@ -405,6 +406,7 @@ dependencies = [
  "canvas_record",
  "canvas_resource",
  "foundation",
+ "gfx",
 ]
 
 [[package]]
@@ -448,6 +450,7 @@ dependencies = [
  "compositor_tree",
  "compositor_values",
  "foundation",
+ "gfx",
  "image_resource",
  "paint_artifact",
  "paint_input_types",
@@ -546,6 +549,7 @@ dependencies = [
  "compositor_values",
  "foundation",
  "getrandom 0.4.3",
+ "gfx",
  "layerize_commit",
  "paint_input_types",
  "skia",
@@ -558,6 +562,7 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "compositor_tree",
+ "gfx",
  "scroll_animation",
 ]
 
@@ -570,6 +575,7 @@ dependencies = [
  "compositor_tile",
  "compositor_tree",
  "compositor_values",
+ "gfx",
  "viz_common",
 ]
 
@@ -581,6 +587,7 @@ dependencies = [
  "compositor_animation",
  "compositor_tree",
  "compositor_values",
+ "gfx",
  "layerize_commit",
  "layout_base",
  "scroll_animation",
@@ -603,6 +610,7 @@ dependencies = [
  "compositor_tile",
  "compositor_tree",
  "compositor_values",
+ "gfx",
  "layerize_commit",
  "paint_artifact",
  "viz_common",
@@ -624,6 +632,7 @@ dependencies = [
  "compositor_raster",
  "compositor_tree",
  "compositor_values",
+ "gfx",
  "scroll_animation",
  "viz_common",
 ]
@@ -649,6 +658,7 @@ dependencies = [
  "compositor_resource",
  "compositor_tree",
  "compositor_values",
+ "gfx",
  "layout_base",
  "scroll_animation",
  "viz_common",
@@ -681,6 +691,7 @@ dependencies = [
  "compositor_tile",
  "compositor_tree",
  "compositor_values",
+ "gfx",
  "layerize_commit",
  "paint_artifact",
  "scroll_animation",
@@ -785,6 +796,9 @@ dependencies = [
 [[package]]
 name = "crate_ladder"
 version = "0.0.1"
+dependencies = [
+ "gfx",
+]
 
 [[package]]
 name = "crc32fast"
@@ -986,6 +1000,7 @@ dependencies = [
  "cssom",
  "dom",
  "foundation",
+ "gfx",
  "html_parser",
  "image_resource",
  "layout",
@@ -1045,6 +1060,7 @@ dependencies = [
  "font_engine",
  "foundation",
  "getrandom 0.4.3",
+ "gfx",
  "image_resource",
  "intersection_observer",
  "layout",
@@ -1335,6 +1351,7 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "foundation",
+ "gfx",
  "harfrust",
  "icu_bidi",
  "icu_properties",
@@ -1386,6 +1403,7 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "foundation_base",
+ "gfx",
  "icu_bidi",
  "smallvec",
  "url",
@@ -1394,6 +1412,9 @@ dependencies = [
 [[package]]
 name = "foundation_base"
 version = "0.1.0"
+dependencies = [
+ "gfx",
+]
 
 [[package]]
 name = "futures-channel"
@@ -1492,9 +1513,6 @@ dependencies = [
 [[package]]
 name = "gfx"
 version = "0.0.1"
-dependencies = [
- "foundation",
-]
 
 [[package]]
 name = "ghash"
@@ -2132,6 +2150,7 @@ dependencies = [
  "browser_tracing",
  "cc",
  "crabby-avif",
+ "gfx",
  "image",
  "image_resource",
  "rav1d",
@@ -2171,6 +2190,7 @@ dependencies = [
  "fileapi",
  "font_engine",
  "foundation",
+ "gfx",
  "html_parser",
  "image_resource",
  "interaction_default",
@@ -2200,6 +2220,7 @@ dependencies = [
  "fileapi",
  "font_engine",
  "foundation",
+ "gfx",
  "icu_bidi",
  "image_resource",
  "interaction_editing",
@@ -2225,11 +2246,13 @@ dependencies = [
  "dom",
  "font_engine",
  "foundation",
+ "gfx",
  "html_parser",
  "interaction_event_dispatch",
  "interaction_focus",
  "interaction_hit_testing",
  "interaction_input",
+ "interaction_scrolling",
  "layout",
  "layout_style",
  "text_break",
@@ -2243,6 +2266,7 @@ dependencies = [
  "dom",
  "fileapi",
  "foundation",
+ "gfx",
  "interaction_input",
  "navigation_history",
  "url",
@@ -2255,6 +2279,7 @@ dependencies = [
  "dom",
  "fileapi",
  "foundation",
+ "gfx",
  "image_resource",
  "interaction_default",
  "interaction_editing",
@@ -2284,6 +2309,7 @@ version = "0.0.1"
 dependencies = [
  "dom",
  "foundation",
+ "gfx",
  "image_resource",
  "interaction_input",
  "layout",
@@ -2302,6 +2328,7 @@ version = "0.0.1"
 dependencies = [
  "foundation",
  "foundation_base",
+ "gfx",
 ]
 
 [[package]]
@@ -2317,6 +2344,7 @@ version = "0.0.1"
 dependencies = [
  "dom",
  "foundation",
+ "gfx",
  "interaction_event_dispatch",
  "interaction_hit_testing",
  "interaction_input",
@@ -2331,6 +2359,7 @@ name = "intersection_observer"
 version = "0.0.1"
 dependencies = [
  "foundation",
+ "gfx",
 ]
 
 [[package]]
@@ -2485,6 +2514,7 @@ dependencies = [
  "compositor_tree",
  "compositor_values",
  "foundation",
+ "gfx",
  "layerize_commit",
  "paint",
  "paint_artifact",
@@ -2504,6 +2534,7 @@ dependencies = [
  "compositor_values",
  "foundation",
  "getrandom 0.4.3",
+ "gfx",
  "layout_base",
  "paint_artifact",
  "scroll_animation",
@@ -2517,6 +2548,7 @@ name = "layout"
 version = "0.0.1"
 dependencies = [
  "foundation",
+ "gfx",
  "image_resource",
  "intersection_observer",
  "layout_algo_block",
@@ -2545,6 +2577,7 @@ version = "0.0.1"
 dependencies = [
  "font_engine",
  "foundation",
+ "gfx",
  "layout_algo_inline",
  "layout_base",
  "layout_geometry",
@@ -2570,6 +2603,7 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "foundation",
+ "gfx",
  "layout_base",
  "layout_geometry",
  "layout_style",
@@ -2582,6 +2616,7 @@ dependencies = [
  "browser_tracing",
  "font_engine",
  "foundation",
+ "gfx",
  "layout_base",
  "layout_geometry",
  "layout_style",
@@ -2606,6 +2641,7 @@ dependencies = [
  "browser_tracing",
  "font_engine",
  "foundation",
+ "gfx",
  "icu_bidi",
  "layout_base",
  "layout_geometry",
@@ -2665,6 +2701,7 @@ dependencies = [
  "browser_tracing",
  "font_engine",
  "foundation",
+ "gfx",
  "layout_base",
  "layout_geometry",
  "layout_style",
@@ -2680,6 +2717,7 @@ dependencies = [
  "cssom",
  "dom",
  "foundation",
+ "gfx",
  "html_parser",
  "layout_algo_block",
  "layout_algo_replaced",
@@ -2698,6 +2736,7 @@ dependencies = [
  "dom_node",
  "font_engine",
  "foundation",
+ "gfx",
  "icu_bidi",
  "image_resource",
  "intersection_observer",
@@ -2716,6 +2755,7 @@ name = "layout_geometry"
 version = "0.0.1"
 dependencies = [
  "foundation",
+ "gfx",
 ]
 
 [[package]]
@@ -2724,6 +2764,7 @@ version = "0.0.1"
 dependencies = [
  "font_engine",
  "foundation",
+ "gfx",
  "image_resource",
  "layout_geometry",
  "text_break",
@@ -2734,6 +2775,7 @@ name = "layout_style_paint"
 version = "0.0.1"
 dependencies = [
  "foundation",
+ "gfx",
  "image_resource",
  "layout",
  "layout_style",
@@ -3450,6 +3492,7 @@ dependencies = [
  "canvas_resource",
  "font_engine",
  "foundation",
+ "gfx",
  "image_resource",
  "layout_style",
 ]
@@ -3459,6 +3502,7 @@ name = "paint_painter_base"
 version = "0.0.1"
 dependencies = [
  "foundation",
+ "gfx",
  "layout",
  "layout_style",
  "layout_style_paint",
@@ -3506,6 +3550,7 @@ name = "paint_painter_inline"
 version = "0.0.1"
 dependencies = [
  "foundation",
+ "gfx",
  "layout",
  "layout_style",
  "layout_style_paint",
@@ -3579,6 +3624,7 @@ name = "paint_shape"
 version = "0.0.1"
 dependencies = [
  "foundation",
+ "gfx",
  "layout_geometry",
  "layout_style",
  "paint_artifact",
@@ -3589,6 +3635,7 @@ name = "paint_skia"
 version = "0.0.1"
 dependencies = [
  "foundation",
+ "gfx",
  "layout_geometry",
  "layout_style",
  "layout_style_paint",
@@ -3802,6 +3849,7 @@ dependencies = [
  "browser_tracing",
  "font_engine",
  "foundation",
+ "gfx",
  "image_resource",
  "layout",
  "layout_geometry",
@@ -4058,6 +4106,7 @@ dependencies = [
  "executor",
  "fileapi",
  "foundation",
+ "gfx",
  "icu_bidi",
  "image_decoders",
  "image_resource",
@@ -4705,6 +4754,7 @@ dependencies = [
  "dom_node",
  "font_engine",
  "foundation",
+ "gfx",
  "html_parser",
  "image_resource",
  "layout",
@@ -4760,6 +4810,7 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "foundation",
+ "gfx",
  "layout_base",
  "layout_style",
  "style_model",
@@ -4782,6 +4833,7 @@ dependencies = [
  "dom_node",
  "font_engine",
  "foundation",
+ "gfx",
  "html_parser",
  "layout_style",
  "layout_style_paint",
@@ -5483,6 +5535,7 @@ dependencies = [
  "browser_tracing",
  "dom",
  "foundation",
+ "gfx",
  "interaction",
  "intersection_observer",
  "javascript",
@@ -5497,6 +5550,7 @@ version = "0.0.1"
 dependencies = [
  "dom",
  "foundation",
+ "gfx",
  "interaction",
  "javascript",
  "navigation_history",
@@ -5562,6 +5616,7 @@ dependencies = [
  "browser_tracing",
  "foundation",
  "getrandom 0.4.3",
+ "gfx",
  "interaction",
  "javascript",
  "navigation_history",

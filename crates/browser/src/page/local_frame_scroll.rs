@@ -462,7 +462,7 @@ impl LocalFrameRuntime {
     pub(super) fn UserScrollAnimationTarget(
         &self,
         area_identity: usize,
-    ) -> Option<foundation::gfx::Vector2dF> {
+    ) -> Option<gfx::Vector2dF> {
         self.interaction_scroll
             .borrow()
             .as_ref()?

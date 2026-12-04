@@ -8,6 +8,7 @@ edition = "2021"
 # (PaintStyle publication). Only lower value crates may be named here: never
 # `style`, layout_base or a layout_* engine package.
 [dependencies]
+gfx = { path = "../../base/gfx" }
 foundation = { path = "../../base" }
 image_resource = { path = "../../base/image_resource" }
 layout_style = { path = "../layout_style" }

@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+gfx = { path = "../../base/gfx" }
 scroll_animation = { path = "../../compositor/scroll_animation" }
 scroll_snap = { path = "../../compositor/scroll_snap" }
 foundation = { path = "../../base" }

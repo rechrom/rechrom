@@ -4,9 +4,10 @@
 // Geometry and deferred actions remain on the document's canonical rare owner;
 // the source algorithm lends each individual fact across the package boundary.
 use foundation::{
-    gfx::{PointF, QuadF},
+    
     popup_types::*,
 };
+use gfx::{PointF, QuadF};
 use crate::default_actions_unit::popup_lifecycle::{PointerDomError, PopupLifecycle};
 
 #[derive(Clone, Copy)]

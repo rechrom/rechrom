@@ -2,7 +2,6 @@ use std::cell::Cell;
 
 use super::scroll_snap_data::cc;
 use font_engine::description::Font;
-use foundation::gfx;
 use foundation::{
     AtomicString, BlendMode, Color, DynamicRangeLimit, DynamicRangeLimitKind,
     EAlignmentBaseline, EAspectRatioType, EBackfaceVisibility, EBaselineSource, EBlockEllipsis,
@@ -4948,7 +4947,7 @@ impl ComputedStyleBuilderBase {
     pub fn ResetAspectRatio(&mut self) {
         let data = Self::AccessPtr(&mut self.surround_data_, &self.access_.surround_data_);
         unsafe { &mut *data }.aspect_ratio_ =
-            StyleAspectRatio::new(EAspectRatioType::kAuto, foundation::gfx::SizeF::default());
+            StyleAspectRatio::new(EAspectRatioType::kAuto, gfx::SizeF::default());
     }
     // cpp: layoutng_style/style/computed_style_base.h:10734-10737
     pub fn SetBackdropFilter(&mut self, value: &FilterOperations) {
@@ -14879,7 +14878,7 @@ impl ComputedStyleBase {
         page_pagesizetype_from_bits(unsafe { &*self.misc_data_.Get() }.page_size_type_bits())
     }
     // cpp: layoutng_style/style/computed_style_base.h:3477-3479
-    pub fn PageSize(&self) -> &foundation::gfx::SizeF {
+    pub fn PageSize(&self) -> &gfx::SizeF {
         unsafe { &(*(*self.misc_data_.Get()).misc_7_data_.Get()).page_size_ }
     }
 }
@@ -14928,11 +14927,11 @@ impl ComputedStyleBuilderBase {
         unsafe { &mut *data }.set_page_size_type_bits(PageSizeType::kAuto as u32);
     }
     // cpp: layoutng_style/style/computed_style_base.h:16223-16225
-    pub fn PageSize(&self) -> &foundation::gfx::SizeF {
+    pub fn PageSize(&self) -> &gfx::SizeF {
         unsafe { &(*(*self.misc_data_).misc_7_data_.Get()).page_size_ }
     }
     // cpp: layoutng_style/style/computed_style_base.h:16227-16230
-    pub fn SetPageSize(&mut self, value: &foundation::gfx::SizeF) {
+    pub fn SetPageSize(&mut self, value: &gfx::SizeF) {
         if self.PageSize() != value {
             let outer = Self::AccessPtr(&mut self.misc_data_, &self.access_.misc_data_);
             let data = Self::AccessMember(
@@ -14943,7 +14942,7 @@ impl ComputedStyleBuilderBase {
         }
     }
     // cpp: layoutng_style/style/computed_style_base.h:16232-16235
-    pub fn SetPageSizeOwned(&mut self, value: foundation::gfx::SizeF) {
+    pub fn SetPageSizeOwned(&mut self, value: gfx::SizeF) {
         if self.PageSize() != &value {
             let outer = Self::AccessPtr(&mut self.misc_data_, &self.access_.misc_data_);
             let data = Self::AccessMember(
@@ -14960,7 +14959,7 @@ impl ComputedStyleBuilderBase {
             unsafe { &mut (*outer).misc_7_data_ },
             &self.access_.misc_7_data_,
         );
-        unsafe { &mut *data }.page_size_ = foundation::gfx::SizeF::default();
+        unsafe { &mut *data }.page_size_ = gfx::SizeF::default();
     }
     // cpp: layoutng_style/style/computed_style_base.h:16262-16264
     pub fn ResetPaintImages(&mut self) {

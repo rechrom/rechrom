@@ -7,6 +7,7 @@ publish = false
 # cc/paint: recorded paint values shared by Blink paint conversion (layerize),
 # the cc impl side, raster and viz (PictureDrawQuad's DisplayItemList).
 [dependencies]
+gfx = { path = "../../base/gfx" }
 canvas_record = { path = "../../graphics/canvas/canvas_record" }
 canvas_resource = { path = "../../graphics/canvas/canvas_resource" }
 compositor_animation = { path = "../compositor_animation" }

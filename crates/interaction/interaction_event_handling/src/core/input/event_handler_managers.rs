@@ -53,7 +53,7 @@ use super::pointer_event_manager_frame::FramePointerFrame;
 use super::touch_event_manager::{TouchEventManager, TouchEventManagerState};
 use super::touch_adjustment::TouchAdjustmentCandidateType;
 
-use foundation::{gfx, PhysicalOffset};
+use foundation::{ PhysicalOffset};
 use interaction_editing::core::editing::selection_controller::SelectionControllerState;
 use interaction_event_dispatch::core::{
     clipboard::data_transfer::DragOperation, events::keyboard_event::KeyboardEventRef,

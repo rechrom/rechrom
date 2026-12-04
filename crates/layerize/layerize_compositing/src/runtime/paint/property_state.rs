@@ -64,7 +64,7 @@ fn can_merge_for_fixed_position(
 }
 
 fn source_rect(value: paint_artifact::PaintRect) -> Rect {
-    ToEnclosingRect(RectF::new(
+    ToEnclosingRect(RectF::FromXYWH(
         value.x as f32,
         value.y as f32,
         value.width as f32,
@@ -132,17 +132,17 @@ fn can_merge_for_sticky_position(
         let container = source_rect(container);
         let mut range = source_rect(cull);
         range.Intersect(contents);
-        range = Rect::new(
-            range.x.saturating_sub(contents.x),
-            range.y.saturating_sub(contents.y),
-            range.width.saturating_sub(container.width),
-            range.height.saturating_sub(container.height),
+        range = Rect::FromXYWH(
+            range.x().saturating_sub(contents.x()),
+            range.y().saturating_sub(contents.y()),
+            range.width().saturating_sub(container.width()),
+            range.height().saturating_sub(container.height()),
         );
-        Some(RectF::new(
-            range.x as f32,
-            range.y as f32,
-            range.width as f32,
-            range.height as f32,
+        Some(RectF::FromXYWH(
+            range.x() as f32,
+            range.y() as f32,
+            range.width() as f32,
+            range.height() as f32,
         ))
     } else {
         None

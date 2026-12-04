@@ -6,7 +6,7 @@ use super::logical_offset::LogicalOffset;
 use super::logical_rect::LogicalRect;
 use super::logical_size::LogicalSize;
 use foundation::{
-    gfx, Format, IsLtr, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize, String,
+     Format, IsLtr, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize, String,
     TextDirection, WritingDirectionMode, WritingMode,
 };
 

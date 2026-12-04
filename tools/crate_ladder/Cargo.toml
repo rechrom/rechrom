@@ -7,3 +7,4 @@ publish = false
 # Workspace crate-ladder guard (AGENTS.md 1.7). It reads manifests and
 # sources only, so it has no dependencies.
 [dependencies]
+gfx = { path = "../../crates/base/gfx" }

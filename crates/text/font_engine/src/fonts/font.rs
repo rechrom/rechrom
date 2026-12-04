@@ -12,7 +12,6 @@ use super::shaping::font_features::{FontFeatureRange, FontFeatureRanges};
 use super::simple_font_data::SimpleFontData;
 use super::text_fragment_paint_info::TextFragmentPaintInfo;
 use crate::resolver::ResolvedFontSource;
-use foundation::gfx;
 use std::rc::Rc;
 
 // C++ forward declarations; these uninhabited Rust types cannot be created.

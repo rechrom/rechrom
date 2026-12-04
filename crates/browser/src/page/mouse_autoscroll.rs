@@ -85,7 +85,7 @@ impl PageAutoscrollLayout {
         if let Some((frame, _)) = self.owner.ChildOwners() {
             let point = frame.domain.upgrade()?.RootPointToFrameFloat(
                 frame.state.Identity(),
-                foundation::gfx::PointF::new(p.0 as f32, p.1 as f32),
+                gfx::PointF::new(p.0 as f32, p.1 as f32),
             )?;
             Some((point.x() as f64, point.y() as f64))
         } else {
@@ -209,8 +209,8 @@ impl AutoscrollLayout for PageAutoscrollLayout {
                 .borrow()
                 .Pointer().MouseLayoutViewportScrollOffset()
                 .unwrap_or_default();
-            rect = foundation::gfx::RectF::new(
-                foundation::gfx::PointF::new(rect.x() - scroll.0, rect.y() - scroll.1),
+            rect = gfx::RectF::new(
+                gfx::PointF::new(rect.x() - scroll.0, rect.y() - scroll.1),
                 rect.size(),
             );
             let Some(domain) = frame.domain.upgrade() else {

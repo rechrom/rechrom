@@ -2,7 +2,7 @@
 //! 1161-1164. Cursor, offset mapping and transform owners remain resident.
 use super::*;
 use crate::offset_mapping::OffsetMapping;
-use foundation::{gfx, PhysicalRect, Vector};
+use foundation::{ PhysicalRect, Vector};
 use crate::internal::{
     layout_box_model_object::LayoutBoxModelObject, layout_object::BoxQuadType,
     layout_text::ClippingOption, map_coordinates_flags::MapCoordinatesFlags,

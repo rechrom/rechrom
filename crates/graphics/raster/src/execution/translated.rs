@@ -1418,8 +1418,8 @@ fn rect(value: command::PaintRect) -> SkRect {
 
 fn cc_rect(value: Rect) -> SkRect {
     SkRect::MakeLTRB(
-        value.x as f32,
-        value.y as f32,
+        value.x() as f32,
+        value.y() as f32,
         value.right() as f32,
         value.bottom() as f32,
     )
@@ -3126,7 +3126,7 @@ fn provider_pattern_draw_image(
     };
     Some(CpuDrawImage {
         image,
-        source_rect: Rect::new(0, 0, size.width(), size.height()),
+        source_rect: Rect::FromXYWH(0, 0, size.width(), size.height()),
         filter_quality,
         use_dark_mode: command.use_dark_mode_for_image,
         dynamic_range_limit: CpuDynamicRangeLimit::new(
@@ -6429,7 +6429,7 @@ impl DisplayCanvas for TranslatedCanvas<'_, '_> {
             let top = value.fTop.floor() as i32;
             let right = value.fRight.ceil() as i32;
             let bottom = value.fBottom.ceil() as i32;
-            Rect::new(
+            Rect::FromXYWH(
                 left,
                 top,
                 right.saturating_sub(left),
@@ -7270,7 +7270,7 @@ fn PrepareRasterPlayback(
     canvas.simple(CommandKind::kSave);
     canvas
         .target
-        .translate(-content_rect.x as f32, -content_rect.y as f32);
+        .translate(-content_rect.x() as f32, -content_rect.y() as f32);
     canvas
         .target
         .clip_rect(&cc_rect(*playback_rect), SkClipOp::kIntersect, false);
@@ -7337,7 +7337,7 @@ impl RasterBackend for TranslatedSkiaBackend {
             Some(&surface_props),
         )
         .map_err(|error| raster_error("translated raster target creation failed", error))?;
-        target.set_raster_phase_origin(request.content_rect.x, request.content_rect.y);
+        target.set_raster_phase_origin(request.content_rect.x(), request.content_rect.y());
         let replay_result = (|| -> io::Result<()> {
             let trace = std::env::var("RECHROM_TRACE_RASTER_PIXEL")
                 .ok()
@@ -7346,9 +7346,9 @@ impl RasterBackend for TranslatedSkiaBackend {
                     Some((x.parse::<i32>().ok()?, y.parse::<i32>().ok()?))
                 })
                 .filter(|(x, y)| {
-                    *x >= request.content_rect.x
+                    *x >= request.content_rect.x()
                         && *x < request.content_rect.right()
-                        && *y >= request.content_rect.y
+                        && *y >= request.content_rect.y()
                         && *y < request.content_rect.bottom()
                 })
                 .or_else(|| {
@@ -7358,17 +7358,17 @@ impl RasterBackend for TranslatedSkiaBackend {
                     let device_y = values.next()?.parse::<i32>().ok()?;
                     let content_x = values.next()?.parse::<i32>().ok()?;
                     if values.next().is_some()
-                        || request.content_rect.x != content_x
+                        || request.content_rect.x() != content_x
                         || device_x < 0
                         || device_y < 0
-                        || device_x >= request.content_rect.width
-                        || device_y >= request.content_rect.height
+                        || device_x >= request.content_rect.width()
+                        || device_y >= request.content_rect.height()
                     {
                         return None;
                     }
                     Some((
-                        request.content_rect.x + device_x,
-                        request.content_rect.y + device_y,
+                        request.content_rect.x() + device_x,
+                        request.content_rect.y() + device_y,
                     ))
                 });
             let mut canvas = TranslatedCanvas::new(&mut target, false, 1.)
@@ -7376,8 +7376,8 @@ impl RasterBackend for TranslatedSkiaBackend {
                 .with_font_render_settings(self.font_render_settings)
                 .with_record_shader_cache(&self.record_shader_cache);
             if let Some((x, y)) = trace {
-                let device_x = x - request.content_rect.x;
-                let device_y = y - request.content_rect.y;
+                let device_x = x - request.content_rect.x();
+                let device_y = y - request.content_rect.y();
                 eprintln!(
                     "raster-pixel-target global=({x},{y}) device=({device_x},{device_y}) content={:?} invalid={:?} transform={:?}",
                     request.content_rect, request.invalid_content_rect, request.raster_transform
@@ -7408,10 +7408,10 @@ impl RasterBackend for TranslatedSkiaBackend {
             };
             let mut replay_trace =
                 browser_tracing::span("raster.detail", "Raster.ReplayDisplayList");
-            replay_trace.set("content_width", request.content_rect.width as f64);
-            replay_trace.set("content_height", request.content_rect.height as f64);
-            replay_trace.set("dirty_width", request.invalid_content_rect.width as f64);
-            replay_trace.set("dirty_height", request.invalid_content_rect.height as f64);
+            replay_trace.set("content_width", request.content_rect.width() as f64);
+            replay_trace.set("content_height", request.content_rect.height() as f64);
+            replay_trace.set("dirty_width", request.invalid_content_rect.width() as f64);
+            replay_trace.set("dirty_height", request.invalid_content_rect.height() as f64);
             for _ in 0..source.slow_down_raster_scale_factor_for_debug.max(1) {
                 list.RasterWithParams(&mut canvas, &mut params);
             }
@@ -8729,7 +8729,7 @@ mod tests {
             .unwrap();
             compact_target.set_raster_phase_origin(origin_x, origin_y);
             {
-                let content = Rect::new(origin_x, origin_y, TILE_WIDTH as i32, TILE_HEIGHT as i32);
+                let content = Rect::FromXYWH(origin_x, origin_y, TILE_WIDTH as i32, TILE_HEIGHT as i32);
                 let mut canvas = TranslatedCanvas::new(&mut compact_target, false, 1.0);
                 PrepareRasterPlayback(&mut canvas, &content, &content, false).unwrap();
                 draw(canvas.target, origin_x, origin_y);
@@ -8807,7 +8807,7 @@ mod tests {
                 compact.clear(0).unwrap();
                 {
                     let content =
-                        Rect::new(ORIGIN_X, origin_y, TILE_WIDTH as i32, TILE_HEIGHT as i32);
+                        Rect::FromXYWH(ORIGIN_X, origin_y, TILE_WIDTH as i32, TILE_HEIGHT as i32);
                     let mut canvas = TranslatedCanvas::new(&mut compact, false, 1.0);
                     PrepareRasterPlayback(&mut canvas, &content, &content, false).unwrap();
                     draw(canvas.target, ORIGIN_X, origin_y);
@@ -8845,7 +8845,7 @@ mod tests {
         .unwrap();
         github_target.set_raster_phase_origin(508, 2540);
         {
-            let content = Rect::new(508, 2540, GITHUB_WIDTH as i32, GITHUB_HEIGHT as i32);
+            let content = Rect::FromXYWH(508, 2540, GITHUB_WIDTH as i32, GITHUB_HEIGHT as i32);
             let mut canvas = TranslatedCanvas::new(&mut github_target, false, 1.0);
             PrepareRasterPlayback(&mut canvas, &content, &content, false).unwrap();
             canvas.target.translate(0.0, -526.0);
@@ -8897,8 +8897,8 @@ mod tests {
             .expect("test raster target");
         {
             let mut canvas = TranslatedCanvas::new(&mut target, false, 1.);
-            let content = gfx::geometry::Rect::new(10, 20, 8, 8);
-            let dirty = gfx::geometry::Rect::new(12, 22, 2, 3);
+            let content = gfx::geometry::Rect::FromXYWH(10, 20, 8, 8);
+            let dirty = gfx::geometry::Rect::FromXYWH(12, 22, 2, 3);
             PrepareRasterPlayback(&mut canvas, &content, &dirty, true)
                 .expect("prepare partial raster");
             canvas.unwind_to_depth(0);

@@ -30,8 +30,8 @@ impl CheckedU32 {
     }
     pub fn AddCheckedRectArea(&mut self, rect: Rect) {
         let area = rect
-            .width
-            .checked_mul(rect.height)
+            .width()
+            .checked_mul(rect.height())
             .and_then(|a| u32::try_from(a).ok());
         self.0 = self
             .0

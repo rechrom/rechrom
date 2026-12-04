@@ -352,11 +352,11 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
     }
     // Source: components/viz/service/display/direct_renderer.cc:123-129,517-564.
     pub fn MoveFromDrawToWindowSpace(pass: &AggregatedRenderPass, r: Rect) -> Rect {
-        Rect::new(
-            r.x.saturating_sub(pass.output_rect.x),
-            r.y.saturating_sub(pass.output_rect.y),
-            r.width,
-            r.height,
+        Rect::FromXYWH(
+            r.x().saturating_sub(pass.output_rect.x()),
+            r.y().saturating_sub(pass.output_rect.y()),
+            r.width(),
+            r.height(),
         )
     }
     pub fn ShouldSkipQuad(
@@ -442,7 +442,7 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
         poly.to_quads_2d(&mut quads);
         for quad in quads {
             self.backend
-                .DoDrawQuad(input, pass, index, Some(&quad.points))?;
+                .DoDrawQuad(input, pass, index, Some(&[*quad.p1(), *quad.p2(), *quad.p3(), *quad.p4()]))?;
         }
         Ok(())
     }
@@ -472,8 +472,8 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
         let mut trace = browser_tracing::span("renderer", "Renderer.DrawRenderPass");
         trace.set("root", root as u8 as f64);
         trace.set("quads", pass.Quads().len() as f64);
-        trace.set("width", pass.output_rect.width as f64);
-        trace.set("height", pass.output_rect.height as f64);
+        trace.set("width", pass.output_rect.width() as f64);
+        trace.set("height", pass.output_rect.height() as f64);
         if self.CanSkipRenderPass(pass, root) {
             self.skipped_render_pass_ids.insert(pass.RenderPassId());
             return Ok(());
@@ -502,15 +502,15 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
             return Ok(());
         }
         self.total_pixels_rendered_this_frame +=
-            scissor.width.max(0) as u64 * scissor.height.max(0) as u64;
+            scissor.width().max(0) as u64 * scissor.height().max(0) as u64;
         trace.set(
             "damage_pixels",
-            scissor.width.max(0) as f64 * scissor.height.max(0) as f64,
+            scissor.width().max(0) as f64 * scissor.height().max(0) as f64,
         );
         let clipped = !scissor.Contains(surface);
         let clear = !root || self.settings.should_clear_root_render_pass;
         let update = Self::MoveFromDrawToWindowSpace(pass, if clipped { scissor } else { surface });
-        let viewport = Size::new(surface.width, surface.height);
+        let viewport = Size::new(surface.width(), surface.height());
         self.backend
             .BeginDrawingRenderPass(pass, clear, update, viewport)?;
         if root {
@@ -522,7 +522,7 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
         if std::env::var_os("RECHROM_DIAG_STACKING").is_some() && root {
             eprintln!("root-quad-list count={}", pass.quad_list.len());
             for (index, quad) in pass.quad_list.iter().enumerate() {
-                if quad.geometry.rect.y < 220 {
+                if quad.geometry.rect.y() < 220 {
                     let shared = quad
                         .geometry
                         .shared_quad_state
@@ -615,7 +615,7 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
         }
         RenderPassRequirements {
             size: if root {
-                Size::new(pass.output_rect.width, pass.output_rect.height)
+                Size::new(pass.output_rect.width(), pass.output_rect.height())
             } else {
                 self.CalculateTextureSizeForRenderPass(pass)
             },
@@ -750,8 +750,8 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
     }
     // Source: components/viz/service/display/direct_renderer.cc:1176-1202.
     pub fn CalculateTextureSizeForRenderPass(&self, pass: &AggregatedRenderPass) -> Size {
-        let mut width = pass.output_rect.width;
-        let mut height = pass.output_rect.height;
+        let mut width = pass.output_rect.width();
+        let mut height = pass.output_rect.height();
         if !self.settings.dont_round_texture_sizes_for_pixel_tests {
             width = round_up(width, 64);
             height = round_up(height, 64);
@@ -853,14 +853,14 @@ fn expanded_rect(input: &VizOutput, quad: &DrawQuad) -> Rect {
     }
     let r = quad.geometry.visible_rect;
     let r = pass.filters.MapRectWithScaleAndOrigin(
-        foundation::gfx::Rect::new(
-            foundation::gfx::Point::new(r.x, r.y),
-            foundation::gfx::Size::new(r.width, r.height),
+        gfx::Rect::new(
+            gfx::Point::new(r.x(), r.y()),
+            gfx::Size::new(r.width(), r.height()),
         ),
-        foundation::gfx::Vector2dF::new(filters_scale.x(), filters_scale.y()),
-        foundation::gfx::PointF::new(filters_origin.x(), filters_origin.y()),
+        gfx::Vector2dF::new(filters_scale.x(), filters_scale.y()),
+        gfx::PointF::new(filters_origin.x(), filters_origin.y()),
     );
-    Rect::new(r.x(), r.y(), r.width(), r.height())
+    Rect::FromXYWH(r.x(), r.y(), r.width(), r.height())
 }
 
 // Private adapter for the translated BspWalkActionDrawPolygon. It resolves

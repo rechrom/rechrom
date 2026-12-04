@@ -170,10 +170,10 @@ mod tests {
             layer == 1 && !self.overlap_layers.is_empty()
         }
         fn full_content_rect(&self, layer: i32) -> Rect {
-            Rect::new(layer, 0, 10, 10)
+            Rect::FromXYWH(layer, 0, 10, 10)
         }
         fn visible_content_rect(&self, layer: i32) -> Rect {
-            Rect::new(layer, 0, 5, 5)
+            Rect::FromXYWH(layer, 0, 5, 5)
         }
         fn layer_is_clipped(&self, layer: i32) -> bool {
             layer == 1
@@ -201,7 +201,7 @@ mod tests {
         assert!(context.emitted[0].1.ask);
         assert!(context.emitted[0].1.overlapped_region);
         assert!(context.emitted[0].1.irregular_clip);
-        assert_eq!(context.emitted[0].1.content_rect.width, 5);
+        assert_eq!(context.emitted[0].1.content_rect.width(), 5);
         assert_eq!(stats.emitted_regions, 1);
         assert_eq!(stats.skipped_surfaces, 1);
     }

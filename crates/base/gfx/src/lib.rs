@@ -26,3 +26,17 @@ pub mod color_space;
 pub mod overlay_transform;
 /// base/unguessable_token.h, carried by the gfx and viz values.
 pub mod unguessable_token;
+
+/// The ui/gfx geometry classes at the crate root, as Chromium names them
+/// (`gfx::RectF`, `gfx::Transform`, ...). The `Transform` facet trait cc
+/// code is generic over stays at `geometry::Transform`.
+pub use geometry::{
+    point_conversions, size_conversions, LineF, OutsetsF, Point, PointF, QuadF, Rect, RectF,
+    ScalePoint, ScalePointUniform, ScaleSize, ScaleSizeUniform, ScaleToCeiledPoint,
+    ScaleToCeiledPointUniform, ScaleToCeiledSize, ScaleToCeiledSizeUniform,
+    ScaleToEnclosedRect, ScaleToFlooredPoint, ScaleToFlooredPointUniform, ScaleToFlooredSize,
+    ScaleToFlooredSizeUniform, ScaleToRoundedPoint, ScaleToRoundedPointUniform,
+    ScaleToRoundedSize, ScaleToRoundedSizeUniform, Size, SizeF, ToEnclosingRect,
+    ToRoundedSize, ToRoundedVector2d, TransposeSize, Vector2d, Vector2dF,
+};
+pub use geometry::transform::Transform;

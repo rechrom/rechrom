@@ -14,7 +14,7 @@
 
 #![allow(non_snake_case)]
 
-use foundation::{gfx, DynamicTo};
+use foundation::{ DynamicTo};
 use layout_geometry::geometry::axis::{
     kPhysicalAxesHorizontal, kPhysicalAxesVertical, PhysicalAxes, PhysicalAxis,
 };

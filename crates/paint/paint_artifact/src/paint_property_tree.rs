@@ -400,7 +400,7 @@ impl TransformPaintPropertyNode {
         IsIdentity -> bool;
         Get2dTranslation -> [f32; 2];
         Matrix -> &'a TransformMatrix;
-        MatrixWithOriginApplied -> foundation::gfx::Transform;
+        MatrixWithOriginApplied -> gfx::Transform;
         Origin -> [f64; 3];
         ScrollNode -> Option<&'a Arc<ScrollPaintPropertyNode>>;
         ScrollParentScrollTranslation -> Option<&'a Arc<TransformPaintPropertyNode>>;
@@ -559,8 +559,8 @@ impl TransformPaintPropertyNodeState {
             scroll_parent_scroll_translation: self.scroll_parent_scroll_translation.clone(),
         }
     }
-    fn ResolvedMatrix(&self) -> foundation::gfx::Transform {
-        foundation::gfx::Transform::ColMajor(&self.matrix.values)
+    fn ResolvedMatrix(&self) -> gfx::Transform {
+        gfx::Transform::ColMajor(&self.matrix.values)
     }
 
     // Source: transform_paint_property_node.h:187-250,293-429. Source-owned
@@ -580,7 +580,7 @@ impl TransformPaintPropertyNodeState {
     pub fn Matrix(&self) -> &TransformMatrix {
         &self.matrix
     }
-    pub fn MatrixWithOriginApplied(&self) -> foundation::gfx::Transform {
+    pub fn MatrixWithOriginApplied(&self) -> gfx::Transform {
         let mut result = self.ResolvedMatrix();
         result.ApplyTransformOrigin(
             self.origin[0] as f32,
@@ -2618,7 +2618,7 @@ type ViewportNodes = (
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ViewportNodeInputs {
     viewport: PaintRect,
-    visual_offset: Option<(foundation::CompositorElementId, foundation::gfx::Vector2dF)>,
+    visual_offset: Option<(foundation::CompositorElementId, gfx::Vector2dF)>,
     visual_state: Option<crate::PaintVisualViewportState>,
 }
 impl Default for PaintPropertyNodeStore {
@@ -3089,7 +3089,7 @@ impl PaintPropertyNodeStore {
         &mut self,
         writer: &mut PropertyWriter,
         viewport: PaintRect,
-        visual_offset: Option<(foundation::CompositorElementId, foundation::gfx::Vector2dF)>,
+        visual_offset: Option<(foundation::CompositorElementId, gfx::Vector2dF)>,
         visual_state: Option<crate::PaintVisualViewportState>,
     ) -> (
         Arc<TransformPaintPropertyNode>,
@@ -3582,13 +3582,13 @@ fn compute_transform_change(
     if a.RequiresCompositingForStickyPosition() || a.RequiresCompositingForAnchorPosition() {
         debug_assert!(a.ResolvedMatrix().Preserves2dAxisAlignment());
         debug_assert!(
-            foundation::gfx::Transform::ColMajor(&b_matrix.values).Preserves2dAxisAlignment()
+            gfx::Transform::ColMajor(&b_matrix.values).Preserves2dAxisAlignment()
         );
         return ChangedOnlyCompositedValues;
     }
     if matrix_changed {
         let a_matrix = a.ResolvedMatrix();
-        let b_matrix = foundation::gfx::Transform::ColMajor(&b_matrix.values);
+        let b_matrix = gfx::Transform::ColMajor(&b_matrix.values);
         let keeps_axis_alignment = (a_matrix.Preserves2dAxisAlignment()
             && b_matrix.Preserves2dAxisAlignment())
             || (a_matrix.InverseOrIdentity() * b_matrix).Preserves2dAxisAlignment();
@@ -4344,7 +4344,7 @@ mod retained_scroll_update_tests {
         let mut draw_values = TransformMatrix::default().values;
         draw_values[0] = 2.0;
         draw_values[5] = 3.0;
-        let draw = foundation::gfx::Transform::ColMajor(&draw_values);
+        let draw = gfx::Transform::ColMajor(&draw_values);
         let enabled = transform_state.GetElementTransform([200, 300], &draw, true);
         let around_origin = transform_state.GetElementTransform([200, 300], &draw, false);
         assert_eq!(enabled.GetColMajor()[12], 0.0);

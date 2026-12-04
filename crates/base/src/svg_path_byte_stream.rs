@@ -1,9 +1,10 @@
 //! Shared source compiled SVG path normalization. Paint and native Layout
 //! consume this same algorithm; no authored string is parsed here.
 use crate::{
-    gfx::{PointF, RectF},
+    
     WindRule,
 };
+use gfx::{PointF, RectF};
 pub trait NativePathSink {
     fn SetWindRule(&mut self, rule: WindRule);
     fn MoveTo(&mut self, point: PointF);

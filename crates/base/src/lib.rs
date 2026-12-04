@@ -11,7 +11,6 @@ pub use foundation_base::blink_geometry::geometry::{
     LayoutRatioFromSizeF, LayoutUnit, LogicalDirection, MarginStrut, PhysicalDirection,
     PhysicalOffset, PhysicalSize,
 };
-pub use foundation_base::gfx_geometry::Point;
 pub use foundation_base::layout_features::blink_features;
 pub use foundation_base::layout_features::runtime_enabled_features::RuntimeEnabledFeatures;
 pub use foundation_base::range_geometry;
@@ -31,23 +30,12 @@ pub use foundation_base::text::primitives::{
     TabSize, TabSizeValueType, TextDirection, WritingDirectionMode, WritingMode,
 };
 pub use foundation_base::unsupported_layout::UnsupportedLayout;
-pub use gfx_ext::RectF;
 pub use path_forward::{Path, PointAndTangent};
 pub use physical_conversions::{ToFlooredPoint, ToFlooredSize, ToRoundedPoint, ToRoundedSize};
 pub use physical_rect::PhysicalRect;
 pub use physical_rect::{SnapSizeToPixel, ToPixelSnappedRect};
 pub const RULE_NONZERO: WindRule = WindRule::RULE_NONZERO;
 
-pub mod gfx {
-    pub use crate::gfx_ext::{
-        OutsetsF, Rect, RectF, ScaleToEnclosedRect, ToEnclosingRect, ToRoundedVector2d,
-        TransposeSize,
-    };
-    pub use crate::gfx_quad_f::QuadF;
-    pub use crate::gfx_transform::Transform;
-    pub use foundation_base::gfx_geometry::size_conversions::ToRoundedSize;
-    pub use foundation_base::gfx_geometry::*;
-}
 
 pub mod atomic_string;
 pub mod begin_frame;
@@ -71,11 +59,6 @@ pub mod dynamic_range_limit;
 pub mod evaluation_input;
 pub mod gc_heap;
 pub mod gc_member;
-mod gfx_ext;
-pub mod gfx_line_f;
-pub mod gfx_quad_f;
-pub mod gfx_quad_geometry;
-mod gfx_transform;
 pub mod graphics_enums;
 pub mod graphics_types;
 pub mod hanging_punctuation;

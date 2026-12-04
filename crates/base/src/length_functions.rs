@@ -1,7 +1,7 @@
 // C++: src/foundation/blink_geometry/geometry/length_functions.h/.cc
 
 use crate::evaluation_input::EvaluationInput;
-use crate::gfx::{PointF, SizeF};
+use gfx::{PointF, SizeF};
 use crate::{LayoutUnit, Length, LengthPoint, LengthSize, LengthType};
 
 // C++: length_functions.cc:37-65

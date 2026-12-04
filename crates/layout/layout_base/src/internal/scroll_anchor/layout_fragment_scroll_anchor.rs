@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-use foundation::{gfx, DynamicTo, EOverflowAnchor, MinimumValueForLength};
+use foundation::{ DynamicTo, EOverflowAnchor, MinimumValueForLength};
 
 use super::super::layout_box::LayoutBox;
 use super::super::layout_box_model_object::LayoutBoxModelObject;

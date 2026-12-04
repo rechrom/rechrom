@@ -204,7 +204,7 @@ impl SynthesizedClip {
             &new_projection,
             RectF::from(layer_rect),
         ));
-        let mut offset = Vector2dF::new(layer_rect.x as f32, layer_rect.y as f32);
+        let mut offset = Vector2dF::new(layer_rect.x() as f32, layer_rect.y() as f32);
         let mut bounds = layer_rect.size();
         AdjustMaskLayerGeometry(transform, &mut offset, &mut bounds);
         crate::commit::property_tree_services::PropertyTreeTransform::PostTranslate(
@@ -283,7 +283,7 @@ impl<'c> ContentLayerClient<ContentDisplayItemList, LayerContext<'c>> for Synthe
             .expect("source layer")
             .LayerRef()
             .bounds(c);
-        list.EndPaintOfUnpaired(Rect::new(0, 0, bounds.width(), bounds.height()));
+        list.EndPaintOfUnpaired(Rect::FromXYWH(0, 0, bounds.width(), bounds.height()));
         list.Finalize();
         Some(Arc::new(list))
     }
@@ -2384,7 +2384,7 @@ impl PaintArtifactCompositor {
             if let Some(layer) = c.Host(host).LayerByElementId(element) {
                 layer.WithSource(c, |object, context| {
                     let bounds = object.base().bounds(context);
-                    let rect = Rect::new(0, 0, bounds.width(), bounds.height());
+                    let rect = Rect::FromXYWH(0, 0, bounds.width(), bounds.height());
                     drop(bounds);
                     object.SetNeedsDisplayRect(&rect, context);
                 });
@@ -2423,7 +2423,7 @@ impl PaintArtifactCompositor {
                 return false;
             }
             let bounds = object.base().bounds(context);
-            let rect = Rect::new(0, 0, bounds.width(), bounds.height());
+            let rect = Rect::FromXYWH(0, 0, bounds.width(), bounds.height());
             drop(bounds);
             object.SetNeedsDisplayRect(&rect, context);
             true

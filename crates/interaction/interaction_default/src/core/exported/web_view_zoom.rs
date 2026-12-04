@@ -2,7 +2,7 @@
 //! web_view_impl.cc:219-228,671-718,725-904,982-1025.
 //! WebView's retained double-tap state and scale/scroll calculations. The
 //! embedding supplies native viewport facts and block bounds, not decisions.
-use foundation::gfx::{Point, Rect, Size, Vector2dF};
+use gfx::{Point, Rect, Size, Vector2dF};
 
 #[derive(Clone, Copy, Debug)]
 pub struct PageScaleSettings {
@@ -48,8 +48,8 @@ pub struct ViewportFacts {
     pub layout_scroll_offset: Vector2dF,
     pub visual_scroll_offset: Vector2dF,
     pub layout_viewport_size: Size,
-    pub minimum_layout_scroll_offset: foundation::gfx::Vector2d,
-    pub maximum_layout_scroll_offset: foundation::gfx::Vector2d,
+    pub minimum_layout_scroll_offset: gfx::Vector2d,
+    pub maximum_layout_scroll_offset: gfx::Vector2d,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct PageScaleAnimation {
@@ -97,10 +97,10 @@ impl WebViewZoom {
         )
     }
     /// VisualViewport::VisibleRect, visual_viewport.cc:440-453.
-    pub fn VisibleRect(&self, size_excluding_scrollbars: Size) -> foundation::gfx::RectF {
-        foundation::gfx::RectF::new(
-            foundation::gfx::PointF::new(self.visual_offset.x(), self.visual_offset.y()),
-            foundation::gfx::SizeF::new(
+    pub fn VisibleRect(&self, size_excluding_scrollbars: Size) -> gfx::RectF {
+        gfx::RectF::new(
+            gfx::PointF::new(self.visual_offset.x(), self.visual_offset.y()),
+            gfx::SizeF::new(
                 size_excluding_scrollbars.width() as f32 / self.scale,
                 size_excluding_scrollbars.height() as f32 / self.scale,
             ),
@@ -112,15 +112,15 @@ impl WebViewZoom {
     pub fn ApplyVisualOffsetDelta(&mut self, delta: Vector2dF) {
         self.visual_offset += delta;
     }
-    pub fn ViewportToRootFrame(&self, point: foundation::gfx::PointF) -> foundation::gfx::PointF {
-        foundation::gfx::PointF::new(
+    pub fn ViewportToRootFrame(&self, point: gfx::PointF) -> gfx::PointF {
+        gfx::PointF::new(
             point.x() / self.scale + self.visual_offset.x(),
             point.y() / self.scale + self.visual_offset.y(),
         )
     }
     /// VisualViewport::RootFrameToViewport, visual_viewport.cc:1098-1104.
-    pub fn RootFrameToViewport(&self, point: foundation::gfx::PointF) -> foundation::gfx::PointF {
-        foundation::gfx::PointF::new(
+    pub fn RootFrameToViewport(&self, point: gfx::PointF) -> gfx::PointF {
+        gfx::PointF::new(
             (point.x() - self.visual_offset.x()) * self.scale,
             (point.y() - self.visual_offset.y()) * self.scale,
         )

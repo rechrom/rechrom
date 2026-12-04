@@ -9,7 +9,7 @@ use crate::{
     layout_engine::LayoutEngine,
     engine::scroll::scroll_source::{NativeScrollFrameGeometry, NativeScrollResult},
 };
-use foundation::{gfx, DynamicTo, LayoutUnit, Persistent, PhysicalOffset};
+use foundation::{ DynamicTo, LayoutUnit, Persistent, PhysicalOffset};
 
 /// Page::GetAutoscrollController() as LayoutObject::WillBeDestroyed calls it
 /// (layout_object.cc:4086-4091): `page->GetAutoscrollController()

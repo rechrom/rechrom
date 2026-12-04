@@ -6,7 +6,7 @@ use crate::layout_svg_text_path::{
 };
 use foundation::style_constants::ETextAnchor;
 use foundation::{
-    gfx, IsHorizontalWritingMode, LayoutUnit, MakeGarbageCollected, PhysicalDirection,
+     IsHorizontalWritingMode, LayoutUnit, MakeGarbageCollected, PhysicalDirection,
     PhysicalRect, PhysicalSize, StringView, TextDirection, To, WritingDirectionMode, WritingMode,
 };
 use layout_base::fragment_item::{ItemType, TextFragmentRareData};

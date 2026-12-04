@@ -1,9 +1,7 @@
 //! Source FloatRoundedRect prerequisites; geometry/float_rounded_rect.h:70-227,
 //! geometry/float_rounded_rect.cc:87-332. Corner order is TL, TR, BR, BL.
-use foundation::{
-    gfx::{OutsetsF, PointF, QuadF, RectF, SizeF, Vector2dF},
-    gfx_quad_geometry::QuadFHitTestExt,
-};
+use gfx::geometry::quad_geometry::QuadFHitTestExt;
+use gfx::{OutsetsF, PointF, QuadF, RectF, SizeF, Vector2dF};
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Radii(pub [SizeF; 4]);
 impl Radii {

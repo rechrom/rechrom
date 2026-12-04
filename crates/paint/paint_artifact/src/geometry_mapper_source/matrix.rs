@@ -8,7 +8,7 @@ pub trait GeometryMapperMatrix: crate::source_transform::PropertyTreeTransform {
     fn FromGeometryMapperMatrix(value: SharedGeometryTransform) -> Self;
 }
 pub struct SharedGeometryTransform {
-    source: foundation::gfx::Transform,
+    source: gfx::Transform,
 }
 impl Clone for SharedGeometryTransform {
     fn clone(&self) -> Self {
@@ -37,13 +37,13 @@ impl std::fmt::Debug for SharedGeometryTransform {
 impl SharedGeometryTransform {
     pub fn FromColMajor(matrix: &[f64; 16]) -> Self {
         Self {
-            source: foundation::gfx::Transform::ColMajor(matrix),
+            source: gfx::Transform::ColMajor(matrix),
         }
     }
-    pub fn as_source(&self) -> &foundation::gfx::Transform {
+    pub fn as_source(&self) -> &gfx::Transform {
         &self.source
     }
-    pub fn transform_mut(&mut self) -> &mut foundation::gfx::Transform {
+    pub fn transform_mut(&mut self) -> &mut gfx::Transform {
         &mut self.source
     }
     fn GetInverse(&self, result: &mut Self) -> bool {
@@ -52,15 +52,15 @@ impl SharedGeometryTransform {
     fn MapPoint(&self, point: PointF) -> PointF {
         let p = self
             .source
-            .MapPoint(foundation::gfx::PointF::new(point.x(), point.y()));
+            .MapPoint(gfx::PointF::new(point.x(), point.y()));
         PointF::new(p.x(), p.y())
     }
     fn MapRect(&self, rect: RectF) -> RectF {
-        let r = self.source.MapRect(foundation::gfx::RectF::new(
-            foundation::gfx::PointF::new(rect.x(), rect.y()),
-            foundation::gfx::SizeF::new(rect.width(), rect.height()),
+        let r = self.source.MapRect(gfx::RectF::new(
+            gfx::PointF::new(rect.x(), rect.y()),
+            gfx::SizeF::new(rect.width(), rect.height()),
         ));
-        RectF::new(r.x(), r.y(), r.width(), r.height())
+        RectF::FromXYWH(r.x(), r.y(), r.width(), r.height())
     }
     fn FlattenedSkMatrix(&self) -> [f32; 9] {
         // Source: ui/gfx/geometry/skia_conversions.cc:122-128
@@ -192,10 +192,10 @@ impl crate::source_transform::PropertyTreeTransform for SharedGeometryTransform 
 }
 
 impl SharedGeometryTransform {
-    pub fn FromSource(source: foundation::gfx::Transform) -> Self {
+    pub fn FromSource(source: gfx::Transform) -> Self {
         Self { source }
     }
-    pub fn into_source(self) -> foundation::gfx::Transform {
+    pub fn into_source(self) -> gfx::Transform {
         self.source
     }
 }

@@ -3,7 +3,7 @@
 // Source: third_party/blink/renderer/core/layout/hit_test_location.cc:123-132,267-280
 // A read-only projection of the existing Path owner; no copied path model or
 // alternate path algorithm is retained by Interaction.
-use foundation::gfx::{PointF, QuadF};
+use gfx::{PointF, QuadF};
 pub use foundation::WindRule;
 
 // Kept: several real impls over the paint_shape path service (owned resident

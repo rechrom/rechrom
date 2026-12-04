@@ -27,7 +27,7 @@ use std::{
 
 use ::layout::queries::hit_test::{LayoutBox, LayoutObject};
 use dom::{persistent_document::DOMNodeType, Document};
-use foundation::{gfx, CompositorElementId, Persistent, PhysicalOffset, TextDirection};
+use foundation::{ CompositorElementId, Persistent, PhysicalOffset, TextDirection};
 use layout_style::style::computed_style::ComputedStyle;
 
 use crate::core::layout::hit_test_result::{

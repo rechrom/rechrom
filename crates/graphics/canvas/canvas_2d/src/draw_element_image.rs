@@ -7,7 +7,6 @@
 use crate::CanvasElementIdentity;
 // The child record value lives in `canvas_record`, below this recorder.
 pub use canvas_record::CanvasChildPaintRecord;
-use foundation::gfx;
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

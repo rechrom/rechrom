@@ -23,15 +23,15 @@ fn SafeIntersectRects(one: Rect, two: Rect) -> Rect {
     if one.IsEmpty() || two.IsEmpty() {
         return Rect::default();
     }
-    let rx = one.x.max(two.x);
-    let ry = one.y.max(two.y);
-    let rr = (i64::from(one.x) + i64::from(one.width)).min(i64::from(two.x) + i64::from(two.width));
+    let rx = one.x().max(two.x());
+    let ry = one.y().max(two.y());
+    let rr = (i64::from(one.x()) + i64::from(one.width())).min(i64::from(two.x()) + i64::from(two.width()));
     let rb =
-        (i64::from(one.y) + i64::from(one.height)).min(i64::from(two.y) + i64::from(two.height));
+        (i64::from(one.y()) + i64::from(one.height())).min(i64::from(two.y()) + i64::from(two.height()));
     if i64::from(rx) > rr || i64::from(ry) > rb {
         return Rect::default();
     }
-    Rect::new(
+    Rect::FromXYWH(
         rx,
         ry,
         (rr - i64::from(rx)) as i32,
@@ -693,18 +693,18 @@ impl PictureLayerImpl {
         let bounds = self.base_.base().bounds(c);
         let layer =
             layerize_commit::geometry::SizeF::new(bounds.width() as f32, bounds.height() as f32);
-        let scaled = layerize_commit::geometry::RectF::new(
+        let scaled = layerize_commit::geometry::RectF::FromXYWH(
             0.,
             0.,
             layer.width() * scale,
             layer.height() * scale,
         );
         let enclosed = layerize_commit::geometry::ToEnclosingRect(scaled);
-        let content = layerize_commit::geometry::RectF::new(
-            enclosed.x as f32 / scale,
-            enclosed.y as f32 / scale,
-            enclosed.width as f32 / scale,
-            enclosed.height as f32 / scale,
+        let content = layerize_commit::geometry::RectF::FromXYWH(
+            enclosed.x() as f32 / scale,
+            enclosed.y() as f32 / scale,
+            enclosed.width() as f32 / scale,
+            enclosed.height() as f32 / scale,
         );
         (layer.width() - content.width()).abs() < 1.
             && (layer.height() - content.height()).abs() < 1.
@@ -979,7 +979,7 @@ impl PictureLayerImpl {
             } else {
                 self.state_.raster_contents_scale_ = old_contents;
                 let factor = desired / self.raster_contents_scale_key();
-                self.state_.raster_contents_scale_.Scale(factor);
+                self.state_.raster_contents_scale_.ScaleUniform(factor);
             }
             preserved = self.state_.raster_contents_scale_;
             self.state_.raster_page_scale_ = cpp_max(
@@ -999,16 +999,16 @@ impl PictureLayerImpl {
             let min = self.MinimumRasterContentsScaleForWillChangeTransform(&c.BaseContext());
             self.state_
                 .raster_contents_scale_
-                .SetToMax(Vector2dF::new(min, min));
+                .SetToMax(&Vector2dF::new(min, min));
         }
         let min = self.MinimumContentsScale();
         let max = self.MaximumContentsScale(&c.BaseContext());
         self.state_
             .raster_contents_scale_
-            .SetToMax(Vector2dF::new(min, min));
+            .SetToMax(&Vector2dF::new(min, min));
         self.state_
             .raster_contents_scale_
-            .SetToMin(Vector2dF::new(max, max));
+            .SetToMin(&Vector2dF::new(max, max));
         debug_assert!(self.state_.raster_contents_scale_.x() >= min);
         debug_assert!(self.state_.raster_contents_scale_.y() >= min);
         debug_assert!(self.state_.raster_contents_scale_.x() <= max);
@@ -1034,9 +1034,9 @@ impl PictureLayerImpl {
             .MaximumAnimationToScreenScale(self.base_.base().transform_tree_index());
         self.state_
             .raster_contents_scale_
-            .SetToMax(Vector2dF::new(maximum, maximum));
+            .SetToMax(&Vector2dF::new(maximum, maximum));
         if self.AffectedByWillChangeTransformHint(&c.BaseContext()) {
-            self.state_.raster_contents_scale_.SetToMax(preserved);
+            self.state_.raster_contents_scale_.SetToMax(&preserved);
         }
         let viewport = c.tree.GetDeviceViewport().size();
         const kMinViewportDimension: i32 = 500;
@@ -1065,7 +1065,7 @@ impl PictureLayerImpl {
         if area > squared {
             self.state_
                 .raster_contents_scale_
-                .Scale(1. / (area / squared).sqrt());
+                .ScaleUniform(1. / (area / squared).sqrt());
         }
     }
     // Source: cc/layers/picture_layer_impl.cc:1732-1773.
@@ -1099,11 +1099,11 @@ impl PictureLayerImpl {
                 || c.tree.current_page_scale_factor() == 1.
         );
         self.state_.ideal_page_scale_ *= external;
-        self.state_.ideal_contents_scale_.Scale(external);
+        self.state_.ideal_contents_scale_.ScaleUniform(external);
         self.state_
             .ideal_contents_scale_
-            .SetToMax(Vector2dF::new(min, min));
-        self.state_.ideal_contents_scale_.SetToMin(Vector2dF::new(
+            .SetToMax(&Vector2dF::new(min, min));
+        self.state_.ideal_contents_scale_.SetToMin(&Vector2dF::new(
             kMaxIdealContentsScale,
             kMaxIdealContentsScale,
         ));
@@ -1916,7 +1916,7 @@ impl PictureLayerImpl {
                     crate::cc::base::math_util::MathUtil::ProjectEnclosingClippedRect(
                         &inverse, viewport,
                     );
-                let mut padded = Rect::new(
+                let mut padded = Rect::FromXYWH(
                     0,
                     0,
                     self.base_.base().bounds(&c.BaseContext()).width(),
@@ -1927,7 +1927,7 @@ impl PictureLayerImpl {
                         .settings()
                         .skewport_extrapolation_limit_in_screen_pixels as f32
                         * self.MaximumTilingContentsScale()) as i32;
-                padded.Inset(-padding, -padding, -padding, -padding);
+                padded.InsetTLBR(-padding, -padding, -padding, -padding);
                 visible = SafeIntersectRects(visible, padded);
             }
         }
@@ -2286,7 +2286,7 @@ impl PictureLayerImpl {
                             continue;
                         }
                         let size = scrolls.container_bounds(node.id, trees.state());
-                        let mut visible = RectF::new(
+                        let mut visible = RectF::FromXYWH(
                             node.container_origin.x() as f32,
                             node.container_origin.y() as f32,
                             size.width() as f32,
@@ -2306,7 +2306,7 @@ impl PictureLayerImpl {
         };
         let mut recorded = self.base_.base().visible_layer_rect();
         let bounds = self.base_.base().bounds(&c.BaseContext());
-        recorded.Intersect(Rect::new(0, 0, bounds.width(), bounds.height()));
+        recorded.Intersect(Rect::FromXYWH(0, 0, bounds.width(), bounds.height()));
         recorded.Intersect(self.RecordedBounds());
         let unoccluded = self
             .base_
@@ -2697,7 +2697,7 @@ impl PictureLayerImpl {
                         != c.tree.GetTargetColorParams(new_list.content_color_usage());
                     if full {
                         let size = source.size();
-                        invalidation.Union(&Rect::new(0, 0, size.width(), size.height()));
+                        invalidation.Union(&Rect::FromXYWH(0, 0, size.width(), size.height()));
                     }
                 }
             }
@@ -2997,7 +2997,7 @@ impl PictureLayerImpl {
         state.BeginArray("coverage_tiles");
         let bounds = self.base_.base().bounds(&c.BaseContext());
         let mut iter = self.picture_layer_tiling_set().Cover(
-            Rect::new(0, 0, bounds.width(), bounds.height()),
+            Rect::FromXYWH(0, 0, bounds.width(), bounds.height()),
             self.MaximumTilingContentsScale(),
             self.GetIdealContentsScaleKey(),
         );
@@ -3247,8 +3247,8 @@ fn AppendResourcelessForParts(
 ) {
     use crate::cc::layers::solid_color_layer_impl::render_pass::SolidColorRenderPass;
     use crate::cc::debug::debug_colors::DebugColors;
-    debug_assert_eq!(pass.SharedQuadState(shared).quad_layer_rect().x, 0);
-    debug_assert_eq!(pass.SharedQuadState(shared).quad_layer_rect().y, 0);
+    debug_assert_eq!(pass.SharedQuadState(shared).quad_layer_rect().x(), 0);
+    debug_assert_eq!(pass.SharedQuadState(shared).quad_layer_rect().y(), 0);
     let max = MaximumAppendScaleForParts(state, set);
     let dsf = c.tree.device_scale_factor();
     base.base().AppendDebugBorderQuadWithColor(
@@ -3273,7 +3273,7 @@ fn AppendResourcelessForParts(
     debug_assert!(source.HasRecordings());
     let content = pass.SharedQuadState(shared).visible_quad_layer_rect();
     let texture_size = content.size();
-    let texture = layerize_commit::geometry::RectF::new(
+    let texture = layerize_commit::geometry::RectF::FromXYWH(
         0.,
         0.,
         texture_size.width() as f32,

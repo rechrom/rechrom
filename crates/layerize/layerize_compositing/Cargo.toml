@@ -11,6 +11,7 @@ publish = false
 # commit vocabulary below it, never the `layerize` facade or the compositor
 # (guard: ../tests/layerize_boundary.rs).
 [dependencies]
+gfx = { path = "../../base/gfx" }
 layerize_commit = { path = "../layerize_commit" }
 cc_paint = { path = "../../compositor/cc_paint" }
 compositor_tree = { path = "../../compositor/compositor_tree" }

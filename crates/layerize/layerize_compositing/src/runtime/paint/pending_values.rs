@@ -11,7 +11,7 @@ use crate::{
 };
 use compositor_values::color4f::Color4f;
 fn rect(r: paint_artifact::PaintRect) -> RectF {
-    RectF::new(r.x as f32, r.y as f32, r.width as f32, r.height as f32)
+    RectF::FromXYWH(r.x as f32, r.y as f32, r.width as f32, r.height as f32)
 }
 fn metadata(chunk: &PaintChunk) -> &paint::artifact::PaintChunkCompositorData {
     chunk
@@ -114,7 +114,7 @@ pub fn ChunkUnaliasedEffect(chunk: &PaintChunk) -> EffectNode {
 // converting its scalar ABI to gfx's integer value representation.
 pub fn ChunkOpaqueRect(chunk: &PaintChunk) -> Rect {
     let rect = chunk.rect_known_to_be_opaque.enclosed();
-    Rect::new(
+    Rect::FromXYWH(
         rect.x as i32,
         rect.y as i32,
         rect.width as i32,

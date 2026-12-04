@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use foundation::{gfx, LayoutUnit, Member, PhysicalOffset, PhysicalRect, PhysicalSize, Visitor};
+use foundation::{ LayoutUnit, Member, PhysicalOffset, PhysicalRect, PhysicalSize, Visitor};
 use layout_geometry::geometry::axis::{
     kPhysicalAxesHorizontal, kPhysicalAxesVertical, PhysicalAxes, PhysicalAxis,
 };

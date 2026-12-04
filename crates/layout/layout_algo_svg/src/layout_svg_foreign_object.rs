@@ -12,7 +12,7 @@ use crate::layout_svg_group::LayoutSVGGroup;
 #[repr(C)]
 pub struct LayoutSVGForeignObject {
     group: LayoutSVGGroup,
-    viewport: foundation::gfx::RectF,
+    viewport: gfx::RectF,
     overridden_location: foundation::PhysicalOffset,
     local_transform: foundation::blink_geometry::transforms::affine_transform::AffineTransform,
 }
@@ -31,12 +31,12 @@ impl LayoutSVGForeignObject {
         let value = |length: &foundation::Length, dimension| {
             crate::svg_length_functions::ValueForLengthWithStyle(length, style, dimension)
         };
-        let viewport = foundation::gfx::RectF::new(
-            foundation::gfx::PointF::new(
+        let viewport = gfx::RectF::new(
+            gfx::PointF::new(
                 value(style.X(), parent.width()),
                 value(style.Y(), parent.height()),
             ),
-            foundation::gfx::SizeF::new(
+            gfx::SizeF::new(
                 value(style.Width(), parent.width()).max(0.),
                 value(style.Height(), parent.height()).max(0.),
             ),
@@ -46,7 +46,7 @@ impl LayoutSVGForeignObject {
         let direction = style.GetWritingDirection();
         self.viewport = viewport;
         self.overridden_location = foundation::PhysicalOffset::FromPointFFloor(
-            &foundation::gfx::PointF::new(viewport.x() * zoom, viewport.y() * zoom),
+            &gfx::PointF::new(viewport.x() * zoom, viewport.y() * zoom),
         );
         let physical = foundation::PhysicalSize::new(
             foundation::LayoutUnit::FromFloatRound(viewport.width() * zoom),
@@ -78,7 +78,7 @@ impl LayoutSVGForeignObject {
         layout_base::internal::svg_layout_info::SVGLayoutResult::new(true, true)
     }
 
-    pub fn ObjectBoundingBox(&self) -> foundation::gfx::RectF {
+    pub fn ObjectBoundingBox(&self) -> gfx::RectF {
         self.viewport
     }
     pub fn PhysicalLocation(&self) -> foundation::PhysicalOffset {
@@ -92,8 +92,8 @@ impl LayoutSVGForeignObject {
         transform.Scale(inverse_zoom, inverse_zoom);
         transform
     }
-    pub fn DecoratedBoundingBox(&self) -> foundation::gfx::RectF {
-        foundation::gfx::RectF::from(foundation::PhysicalRect::new(
+    pub fn DecoratedBoundingBox(&self) -> gfx::RectF {
+        gfx::RectF::from(foundation::PhysicalRect::new(
             self.PhysicalLocation(),
             self.StitchedSize(),
         ))

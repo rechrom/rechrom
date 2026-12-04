@@ -64,7 +64,7 @@ fn chunk_client_id(chunk: &PaintChunk) -> DisplayItemClientId {
 }
 fn chunk_drawable_bounds(chunk: &PaintChunk) -> Rect {
     let r = chunk.drawable_bounds;
-    ToEnclosingRect(RectF::new(
+    ToEnclosingRect(RectF::FromXYWH(
         r.x as f32,
         r.y as f32,
         r.width as f32,
@@ -91,7 +91,7 @@ fn BackdropFilterBounds(chunk: &PaintChunk) -> Option<RectF> {
                 .bounds()
         })
     })?;
-    Some(RectF::new(
+    Some(RectF::FromXYWH(
         r.x as f32,
         r.y as f32,
         r.width as f32,
@@ -186,15 +186,15 @@ pub struct RasterInvalidator {
     tracking_: Option<RasterInvalidationTracking>,
 }
 fn clip_rect(mut rect: Rect, size: Size) -> Rect {
-    rect.Intersect(Rect::new(0, 0, size.width(), size.height()));
+    rect.Intersect(Rect::FromXYWH(0, 0, size.width(), size.height()));
     rect
 }
 fn to_float(rect: Rect) -> RectF {
-    RectF::new(
-        rect.x as f32,
-        rect.y as f32,
-        rect.width as f32,
-        rect.height as f32,
+    RectF::FromXYWH(
+        rect.x() as f32,
+        rect.y() as f32,
+        rect.width() as f32,
+        rect.height() as f32,
     )
 }
 fn find_smallest_local_opaque_backing(
@@ -202,28 +202,28 @@ fn find_smallest_local_opaque_backing(
     rect: Rect,
     layer_bounds: Size,
 ) -> Option<RoundedOpaqueBacking> {
-    let full_layer = Rect::new(0, 0, layer_bounds.width(), layer_bounds.height());
+    let full_layer = Rect::FromXYWH(0, 0, layer_bounds.width(), layer_bounds.height());
     let outer = backings
         .iter()
         .copied()
         // A layer-filling background is not the local rounded backing whose
         // antialias coverage is shared with the changed descendant.
         .filter(|backing| *backing != full_layer && backing.Contains(rect))
-        .min_by_key(|backing| i64::from(backing.width) * i64::from(backing.height))?;
-    let outer_area = i64::from(outer.width) * i64::from(outer.height);
-    let rect_area = i64::from(rect.width) * i64::from(rect.height);
+        .min_by_key(|backing| i64::from(backing.width()) * i64::from(backing.height()))?;
+    let outer_area = i64::from(outer.width()) * i64::from(outer.height());
+    let rect_area = i64::from(rect.width()) * i64::from(rect.height());
     let has_overlapping_sibling = backings.iter().copied().any(|candidate| {
         if candidate == outer || candidate == full_layer {
             return false;
         }
-        let candidate_area = i64::from(candidate.width) * i64::from(candidate.height);
+        let candidate_area = i64::from(candidate.width()) * i64::from(candidate.height());
         if candidate_area * 2 < outer_area || candidate_area > outer_area * 2 {
             return false;
         }
         let mut intersection = candidate;
         intersection.Intersect(rect);
         !intersection.IsEmpty()
-            && i64::from(intersection.width) * i64::from(intersection.height) * 5
+            && i64::from(intersection.width()) * i64::from(intersection.height()) * 5
                 >= rect_area * 4
     });
     Some(RoundedOpaqueBacking {
@@ -371,14 +371,14 @@ impl RasterInvalidator {
                 return Reason::kNone;
             }
             let mut new_clip = new_rect;
-            new_clip.Intersect(to_float(Rect::new(
+            new_clip.Intersect(to_float(Rect::FromXYWH(
                 0,
                 0,
                 self.layer_bounds_.width(),
                 self.layer_bounds_.height(),
             )));
             let mut old_clip = old_rect;
-            old_clip.Intersect(to_float(Rect::new(
+            old_clip.Intersect(to_float(Rect::FromXYWH(
                 0,
                 0,
                 self.layer_bounds_.width(),
@@ -387,8 +387,8 @@ impl RasterInvalidator {
             if new_clip == old_clip {
                 return Reason::kNone;
             }
-            if !new_clip.Contains(to_float(new_info.bounds_in_layer))
-                || !old_clip.Contains(to_float(old_info.bounds_in_layer))
+            if !new_clip.Contains(&to_float(new_info.bounds_in_layer))
+                || !old_clip.Contains(&to_float(old_info.bounds_in_layer))
             {
                 return Reason::kPaintProperty;
             }
@@ -783,7 +783,7 @@ impl RasterInvalidator {
                     &chunks.artifact().chunks.get(&::paint::artifact::artifact_access())[first],
                 );
                 self.AddRasterInvalidation(
-                    Rect::new(0, 0, bounds.width(), bounds.height()),
+                    Rect::FromXYWH(0, 0, bounds.width(), bounds.height()),
                     client_id,
                     Reason::kFullLayer,
                     ClientIsOldOrNew::kClientIsNew,
@@ -1019,13 +1019,13 @@ mod tests {
     #[test]
     fn rounded_backing_search_ignores_layer_filling_background() {
         let bounds = Size::new(100, 100);
-        let changed = Rect::new(10, 20, 30, 40);
-        let full_layer = Rect::new(0, 0, 100, 100);
+        let changed = Rect::FromXYWH(10, 20, 30, 40);
+        let full_layer = Rect::FromXYWH(0, 0, 100, 100);
         assert_eq!(
             find_smallest_local_opaque_backing(&[full_layer], changed, bounds),
             None
         );
-        let local = Rect::new(9, 19, 32, 42);
+        let local = Rect::FromXYWH(9, 19, 32, 42);
         assert_eq!(
             find_smallest_local_opaque_backing(&[full_layer, local], changed, bounds),
             Some(RoundedOpaqueBacking {
@@ -1033,7 +1033,7 @@ mod tests {
                 has_overlapping_sibling: false,
             })
         );
-        let sibling = Rect::new(7, 20, 32, 40);
+        let sibling = Rect::FromXYWH(7, 20, 32, 40);
         assert_eq!(
             find_smallest_local_opaque_backing(
                 &[full_layer, local, sibling],
@@ -1069,7 +1069,7 @@ mod tests {
             &mut rects,
         );
 
-        assert_eq!(rects, [Rect::new(0, 0, 100, 100)]);
+        assert_eq!(rects, [Rect::FromXYWH(0, 0, 100, 100)]);
         let tracked = invalidator.GetTracking().unwrap().Invalidations();
         assert_eq!(tracked.len(), 1);
         assert_eq!(tracked[0].reason, Reason::kFullLayer);
@@ -1126,7 +1126,7 @@ mod tests {
         changed.effectively_invisible = true;
         run(&mut invalidator, artifact(vec![changed]), &mut rects);
 
-        assert_eq!(rects, [Rect::new(10, 20, 30, 40)]);
+        assert_eq!(rects, [Rect::FromXYWH(10, 20, 30, 40)]);
         let tracked = invalidator.GetTracking().unwrap().Invalidations();
         assert_eq!(tracked.len(), 1);
         assert_eq!(tracked[0].reason, Reason::kChunkDisappeared);

@@ -2,7 +2,6 @@
 
 #![allow(non_camel_case_types, non_snake_case)]
 
-use crate::gfx;
 
 // Source: third_party/blink/renderer/platform/graphics/styled_stroke_data.h:43-49.
 #[repr(i32)]

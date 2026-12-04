@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+gfx = { path = "../../base/gfx" }
 layout_geometry = { path = "../../layout/layout_geometry" }
 paint_input_types = { path = "../../layout/paint_input_types" }
 layout_style = { path = "../../layout/layout_style" }

@@ -10,4 +10,3 @@ publish = false
 # package.
 [dependencies]
 # gfx::Transform float clamping (AxisTransform2d).
-foundation = { path = ".." }

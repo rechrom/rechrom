@@ -704,10 +704,10 @@
                     "compositor.draw",
                     "Compositor.Draw.ViewportDamage",
                     &[
-                        ("x", viewport_damage.x as f64),
-                        ("y", viewport_damage.y as f64),
-                        ("width", viewport_damage.width as f64),
-                        ("height", viewport_damage.height as f64),
+                        ("x", viewport_damage.x() as f64),
+                        ("y", viewport_damage.y() as f64),
+                        ("width", viewport_damage.width() as f64),
+                        ("height", viewport_damage.height() as f64),
                     ],
                 );
             }
@@ -927,10 +927,10 @@
                         "compositor.draw",
                         "Compositor.Draw.DamageTracking",
                         &[
-                            ("root_damage_x", rect.x as f64),
-                            ("root_damage_y", rect.y as f64),
-                            ("root_damage_width", rect.width as f64),
-                            ("root_damage_height", rect.height as f64),
+                            ("root_damage_x", rect.x() as f64),
+                            ("root_damage_y", rect.y() as f64),
+                            ("root_damage_width", rect.width() as f64),
+                            ("root_damage_height", rect.height() as f64),
                             (
                                 "damage_reasons",
                                 self.frame.damage_reasons.ToEnumBitmask() as f64,

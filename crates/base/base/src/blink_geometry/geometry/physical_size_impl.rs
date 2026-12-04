@@ -1,6 +1,6 @@
 // C++: src/foundation/blink_geometry/geometry/physical_size.cc
 
-use crate::gfx_geometry::SizeF;
+use gfx::SizeF;
 
 use super::layout_unit::LayoutUnit;
 use super::physical_size::{AspectRatioFit, PhysicalSize};

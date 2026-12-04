@@ -7,7 +7,6 @@ use super::{
     geometry::{Rect, Vector2dF},
     layer_value_backend::DrawFilters,
 };
-use foundation::gfx;
 use paint_artifact::cc::paint::filter_operation::{
     FilterMapTransform as FilterMapTransformContract, FilterType,
 };
@@ -38,12 +37,12 @@ impl FilterMapTransformContract for FilterMapTransform {
 }
 pub fn sk_filter_rect(rect: Rect) -> gfx::Rect {
     gfx::Rect::new(
-        gfx::Point::new(rect.x, rect.y),
-        gfx::Size::new(rect.width, rect.height),
+        gfx::Point::new(rect.x(), rect.y()),
+        gfx::Size::new(rect.width(), rect.height()),
     )
 }
 pub fn filter_rect(rect: gfx::Rect) -> Rect {
-    Rect::new(rect.x(), rect.y(), rect.width(), rect.height())
+    Rect::FromXYWH(rect.x(), rect.y(), rect.width(), rect.height())
 }
 
 impl DrawFilters for FilterOperations {

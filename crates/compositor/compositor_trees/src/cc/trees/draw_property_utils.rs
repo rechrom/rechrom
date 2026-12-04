@@ -750,7 +750,7 @@ fn ComputeLayerDrawableContentRect(
         .only_draws_visible_content;
     let mut bounds = layer.visible_layer_rect();
     if !only_visible {
-        bounds = Rect::new(0, 0, layer.bounds(p).width(), layer.bounds(p).height());
+        bounds = Rect::FromXYWH(0, 0, layer.bounds(p).width(), layer.bounds(p).height());
     }
     let visible = MathUtil::MapEnclosingClippedRect(&layer.target_space_transform(p), bounds);
     let visible = LayerDrawableContentRect(layer, visible, layer.clip_rect());

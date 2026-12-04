@@ -41,7 +41,7 @@ fn DistanceToScrollbar<C: ScrollbarAnimationControllerClient + ?Sized>(
         client,
         point,
         scrollbar,
-        Rect::new(0, 0, size.width(), size.height()),
+        Rect::FromXYWH(0, 0, size.width(), size.height()),
     )
 }
 fn DistanceToScrollbarThumb<C: ScrollbarAnimationControllerClient + ?Sized>(

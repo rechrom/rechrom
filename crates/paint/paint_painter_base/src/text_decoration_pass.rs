@@ -15,7 +15,6 @@
 
 use std::cell::RefCell;
 
-use foundation::gfx;
 use layout::result::line_relative_rect::LineRelativeRect;
 use paint_artifact::{PaintPhase, PaintRect};
 

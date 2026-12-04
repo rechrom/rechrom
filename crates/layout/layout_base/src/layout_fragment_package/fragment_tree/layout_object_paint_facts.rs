@@ -184,7 +184,7 @@ impl LayoutObject {
         }
         let canvas = self.CanvasForDrawingLayoutObjectInfo()?;
         let matrix = node.UsedCanvasTransform().map_or_else(
-            || foundation::gfx::Transform::default().GetColMajor(),
+            || gfx::Transform::default().GetColMajor(),
             |m| m.GetColMajor(),
         );
         Some((

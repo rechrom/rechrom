@@ -13,7 +13,7 @@ pub use crate::internal::layout_scrollable_area::{
     NativePendingSnapTarget, NativeSnapAnimationState, NativeSnapTargetNotification,
 };
 use crate::layout_engine::{LayoutEngine, LayoutRect};
-use foundation::{gfx, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize};
+use foundation::{ LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize};
 
 /// Call-scoped facts from LocalFrameView's retained ScrollableArea registry.
 /// The native area itself never crosses the LayoutNG package boundary.

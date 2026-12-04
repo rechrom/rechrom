@@ -4,8 +4,8 @@
 // Chromium's template has one instantiation, SimpleFontData's Apple
 // GlyphMetricsMap<gfx::RectF> bounds map, so the map stores RectF directly.
 use super::glyph::Glyph;
-use foundation::gfx::{PointF, SizeF};
-use foundation::RectF;
+use gfx::{PointF, SizeF};
+use gfx::RectF;
 use std::collections::HashMap;
 
 // cpp: platform/fonts/glyph_metrics_map.h:118-121

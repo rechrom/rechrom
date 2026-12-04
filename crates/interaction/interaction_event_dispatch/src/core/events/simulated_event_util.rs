@@ -41,7 +41,7 @@ pub trait AccessibilityGeometry {
         &self,
         point: foundation::PhysicalOffset,
     ) -> Option<foundation::PhysicalOffset>;
-    fn FrameToScreen(&self, rect: foundation::gfx::Rect) -> Option<foundation::gfx::Rect>;
+    fn FrameToScreen(&self, rect: gfx::Rect) -> Option<gfx::Rect>;
 }
 
 /// Source cc:41-76. No element LayoutBox leaves the initializer positionless.
@@ -49,7 +49,6 @@ pub trait AccessibilityGeometry {
 pub fn PrepareAccessibilityCoordinates(
     geometry: &dyn AccessibilityGeometry,
 ) -> Result<AccessibilityCoordinates, RequiredSimulatedEventInput> {
-    use foundation::gfx;
     let Some((root_frame_center, zoom)) = geometry.RootFrameBorderBoxCenter() else {
         return Ok(AccessibilityCoordinates::NoLayoutBox);
     };
@@ -359,13 +358,13 @@ mod tests {
                         ),
                 )
             }
-            fn FrameToScreen(&self, rect: foundation::gfx::Rect) -> Option<foundation::gfx::Rect> {
+            fn FrameToScreen(&self, rect: gfx::Rect) -> Option<gfx::Rect> {
                 assert_eq!(
                     (rect.x(), rect.y(), rect.width(), rect.height()),
                     (31, 2, 1, 1)
                 );
-                Some(foundation::gfx::Rect::new(
-                    foundation::gfx::Point::new(rect.x() + 200, rect.y() + 100),
+                Some(gfx::Rect::new(
+                    gfx::Point::new(rect.x() + 200, rect.y() + 100),
                     rect.size(),
                 ))
             }

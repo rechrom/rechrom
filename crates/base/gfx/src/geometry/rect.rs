@@ -1,8 +1,8 @@
 // C++: src/foundation/gfx_geometry/{rect,rect_f,outsets_f}.h, selected value API.
-use foundation_base::gfx_geometry::{Point, PointF, Size, SizeF};
-use foundation_base::gfx_geometry::{Vector2d, Vector2dF};
+use crate::geometry::{Point, PointF, Size, SizeF};
+use crate::geometry::{Vector2d, Vector2dF};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
     origin: Point,
     size: Size,
@@ -251,16 +251,6 @@ impl RectF {
         if self.bottom() < bottom && self.height() < f32::MAX {
             self.size.SetToNextHeight();
         }
-    }
-}
-
-// cpp: foundation/blink_geometry/geometry/physical_rect.h:173-175
-impl From<crate::PhysicalRect> for RectF {
-    fn from(rect: crate::PhysicalRect) -> Self {
-        Self::new(
-            PointF::new(rect.X().ToFloat(), rect.Y().ToFloat()),
-            SizeF::new(rect.Width().ToFloat(), rect.Height().ToFloat()),
-        )
     }
 }
 

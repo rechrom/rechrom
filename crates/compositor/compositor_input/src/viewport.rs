@@ -143,7 +143,7 @@ impl Viewport {
     pub fn Pan(&mut self, delta: Vector2dF, c: &mut ViewportContext<'_>) {
         debug_assert!(c.runtime.InnerScrollNode().is_some());
         let mut pending_delta = delta;
-        pending_delta.InvScale(c.runtime.CurrentPageScaleFactor());
+        pending_delta.InvScaleUniform(c.runtime.CurrentPageScaleFactor());
         let id = c.runtime.InnerScrollNode().unwrap().id;
         c.runtime.ScrollNodeBy(id, &pending_delta, self);
     }
@@ -255,7 +255,7 @@ impl Viewport {
         }
         self.metrics_.snap_scrolls += 1;
         let mut delta = snap.position - current_position;
-        delta.Scale(c.runtime.PageScaleFactorForScroll());
+        delta.ScaleUniform(c.runtime.PageScaleFactorForScroll());
         self.ScrollBy(delta, Point::default(), false, false, true, false, c);
     }
 
@@ -324,14 +324,14 @@ impl Viewport {
         };
         let scale_factor = c.runtime.CurrentPageScaleFactor();
         let mut scaled_delta = delta;
-        scaled_delta.InvScale(scale_factor);
+        scaled_delta.InvScaleUniform(scale_factor);
         let inner = InputScrollNodeId {
             tree: c.runtime.ActiveTreeId(),
             index: c.runtime.InnerScrollNode().unwrap().id,
         };
         let inner_delta = c.runtime.ComputeScrollDelta(inner, delta, self);
         let mut pending_delta = scaled_delta - inner_delta;
-        pending_delta.Scale(scale_factor);
+        pending_delta.ScaleUniform(scale_factor);
         let outer_delta = c.runtime.ComputeScrollDelta(outer, pending_delta, self);
         if inner_delta.IsZero() && outer_delta.IsZero() {
             return ScrollResult::default();
@@ -346,7 +346,7 @@ impl Viewport {
                 .ScrollAnimationCreate(outer, outer_delta, delayed_by, self);
         }
         pending_delta = scaled_delta - inner_delta - outer_delta;
-        pending_delta.Scale(scale_factor);
+        pending_delta.ScaleUniform(scale_factor);
         ScrollResult {
             consumed_delta: delta - pending_delta,
             outer_viewport_scrolled_delta: outer_delta,
@@ -359,14 +359,14 @@ impl Viewport {
         let bounds = c.runtime.InnerScrollNode().unwrap().container_bounds;
         let viewport_size = SizeF::new(bounds.width() as f32, bounds.height() as f32);
         if anchor.x() < kPinchZoomSnapMarginDips {
-            self.pinch_anchor_adjustment_.x = -anchor.x();
+            self.pinch_anchor_adjustment_.set_x(-anchor.x());
         } else if anchor.x() as f32 > viewport_size.width() - kPinchZoomSnapMarginDips as f32 {
-            self.pinch_anchor_adjustment_.x = (viewport_size.width() - anchor.x() as f32) as i32;
+            self.pinch_anchor_adjustment_.set_x((viewport_size.width() - anchor.x() as f32) as i32);
         }
         if anchor.y() < kPinchZoomSnapMarginDips {
-            self.pinch_anchor_adjustment_.y = -anchor.y();
+            self.pinch_anchor_adjustment_.set_y(-anchor.y());
         } else if anchor.y() as f32 > viewport_size.height() - kPinchZoomSnapMarginDips as f32 {
-            self.pinch_anchor_adjustment_.y = (viewport_size.height() - anchor.y() as f32) as i32;
+            self.pinch_anchor_adjustment_.set_y((viewport_size.height() - anchor.y() as f32) as i32);
         }
     }
 
@@ -378,8 +378,8 @@ impl Viewport {
             self.pinch_zoom_active_ = true;
         }
         let adjusted_anchor = Point::new(
-            anchor.x() + self.pinch_anchor_adjustment_.x,
-            anchor.y() + self.pinch_anchor_adjustment_.y,
+            anchor.x() + self.pinch_anchor_adjustment_.x(),
+            anchor.y() + self.pinch_anchor_adjustment_.y(),
         );
         let mut page_scale = c.runtime.CurrentPageScaleFactor();
         let previous_scale_anchor = PointF::new(
@@ -394,7 +394,7 @@ impl Viewport {
             adjusted_anchor.y() as f32 / page_scale,
         );
         let mut movement = previous_scale_anchor - new_scale_anchor;
-        movement.Scale(page_scale);
+        movement.ScaleUniform(page_scale);
         let inner = c.runtime.InnerScrollNode().unwrap().id;
         movement -= c.runtime.ClampScrollNodeToMaxScrollOffset(inner, self);
         self.Pan(movement, c);
@@ -409,10 +409,10 @@ impl Viewport {
             let min_scale = c.runtime.MinPageScaleFactor();
             if page_scale < min_scale * kMaxZoomForSnapToMin && page_scale != min_scale {
                 let mut adjusted_anchor = PointF::new(
-                    (anchor.x() + self.pinch_anchor_adjustment_.x) as f32,
-                    (anchor.y() + self.pinch_anchor_adjustment_.y) as f32,
+                    (anchor.x() + self.pinch_anchor_adjustment_.x()) as f32,
+                    (anchor.y() + self.pinch_anchor_adjustment_.y()) as f32,
                 );
-                adjusted_anchor.Scale(min_scale / page_scale);
+                adjusted_anchor.ScaleUniform(min_scale / page_scale);
                 adjusted_anchor += self.TotalScrollOffset(c).OffsetFromOrigin();
                 c.runtime.StartPageScaleAnimation(
                     Point::new(
@@ -541,12 +541,12 @@ impl Viewport {
         let inner_delta = source.InnerDelta(scroll_delta);
         let page_scale = source.PageScaleFactorForScroll();
         let mut unscaled_delta = scroll_delta;
-        unscaled_delta.InvScale(page_scale);
+        unscaled_delta.InvScaleUniform(page_scale);
         let mut remaining_delta = unscaled_delta - inner_delta;
-        remaining_delta.Scale(page_scale);
+        remaining_delta.ScaleUniform(page_scale);
         let outer_delta = source.OuterDelta(remaining_delta);
         let mut combined_delta = inner_delta + outer_delta;
-        combined_delta.Scale(page_scale);
+        combined_delta.ScaleUniform(page_scale);
         combined_delta
     }
 }

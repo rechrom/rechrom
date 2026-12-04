@@ -1,6 +1,6 @@
 //! Leaf assembly of native scroll-control queries and source-owned effects.
 use super::*;
-use foundation::{gfx, Persistent};
+use foundation::{ Persistent};
 use interaction::{
     embedder::scroll::{PagePointerScrollControls, ScrollbarTimerKind},
     mutation::ScrollbarTimerTask,

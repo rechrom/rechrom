@@ -10,7 +10,7 @@ use text_break::character::Character;
 use crate::text::implementation::opentype_layout;
 use read_fonts::TableProvider;
 use text_break::layout_locale::LayoutLocale;
-use foundation::gfx::RectF;
+use gfx::RectF;
 use foundation::{HanKerningCharType as CharType, String, TextDirection};
 
 const USCRIPT_HAN: i32 = 17;

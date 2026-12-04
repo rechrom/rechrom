@@ -80,8 +80,8 @@ impl UnboundedFrameSinkHandler {
                     .render_pass_list
                     .last_mut()
                     .expect("native nonempty render pass list");
-                last.output_rect.width = size.width();
-                last.output_rect.height = size.height();
+                last.output_rect.set_width(size.width());
+                last.output_rect.set_height(size.height());
             }
             self.last_submitted_size_in_pixels_ = frame
                 .render_pass_list

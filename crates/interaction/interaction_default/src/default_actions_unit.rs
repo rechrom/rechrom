@@ -190,7 +190,7 @@ pub trait DefaultActionsHost {
     // EventHandling (C8b).
     /// MouseEventManager's last known mouse position in the viewport, None
     /// while it is unknown (the menu safe triangle reads it).
-    fn LastKnownMousePositionInViewport(&self) -> Option<foundation::gfx::PointF>;
+    fn LastKnownMousePositionInViewport(&self) -> Option<gfx::PointF>;
 
     // LocalFrame user activation, carried to the browser side.
     /// LocalFrame::SetHadUserInteraction's notification of the frame host.

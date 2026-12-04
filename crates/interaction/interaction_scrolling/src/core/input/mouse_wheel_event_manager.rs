@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
-use foundation::{gfx, PhysicalOffset};
+use foundation::{ PhysicalOffset};
 use interaction_event_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
 use interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult;
 use interaction_event_dispatch::core::dom::events::node_event_targets::{

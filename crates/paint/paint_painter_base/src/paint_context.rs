@@ -493,7 +493,7 @@ impl<'o> PaintContext<'o> {
             .as_ref()
             .expect("timing root bound before native Paint");
         let rect = aggregation.rect;
-        let mut mapped = FloatClipRect::FromRect(paint_artifact::source_geometry::RectF::new(
+        let mut mapped = FloatClipRect::FromRect(paint_artifact::source_geometry::RectF::FromXYWH(
             rect.x as f32,
             rect.y as f32,
             rect.width as f32,

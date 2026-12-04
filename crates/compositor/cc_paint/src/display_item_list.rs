@@ -195,7 +195,7 @@ impl<B: DisplayItemListTypes> DisplayItemList<B> {
             .zip(rects)
             .fold(0.0, |area, (op, rect)| {
                 area + if op.HasDrawTextOps() {
-                    rect.width as f64 * rect.height as f64
+                    rect.width() as f64 * rect.height() as f64
                 } else {
                     0.0
                 }
@@ -385,7 +385,7 @@ impl<B: DisplayItemListTypes> DisplayItemList<B> {
     ) -> B::DiscardableImageMap {
         debug_assert_eq!(self.state_, RecordingState::Finalized);
         self.paint_op_buffer_.GenerateDiscardableImageMap(
-            self.bounds().unwrap_or(Rect::new(0, 0, i32::MAX, i32::MAX)),
+            self.bounds().unwrap_or(Rect::FromXYWH(0, 0, i32::MAX, i32::MAX)),
             scrolls,
             decoding,
             worklets,

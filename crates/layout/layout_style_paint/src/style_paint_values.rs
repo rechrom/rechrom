@@ -1066,7 +1066,7 @@ fn PushTranslate(output: &mut PaintTransform, translate: &TranslateTransformOper
     });
 }
 
-pub fn PushMatrix(output: &mut PaintTransform, matrix: foundation::gfx::Transform) {
+pub fn PushMatrix(output: &mut PaintTransform, matrix: gfx::Transform) {
     output.operations.push(PaintTransformOperation {
         kind: PaintTransformOperationKind::kMatrix,
         matrix: TransformMatrix {
@@ -1092,8 +1092,8 @@ pub fn Rotate(style: &ComputedStyle) -> Option<PaintTransform> {
         return None;
     }
     let rotate = unsafe { &*rotate };
-    let mut matrix = foundation::gfx::Transform::default();
-    rotate.Apply(&mut matrix, &foundation::gfx::SizeF::new(0.0, 0.0));
+    let mut matrix = gfx::Transform::default();
+    rotate.Apply(&mut matrix, &gfx::SizeF::new(0.0, 0.0));
     Some(PaintTransform {
         operations: vec![PaintTransformOperation {
             kind: PaintTransformOperationKind::kRotate,
@@ -1113,8 +1113,8 @@ pub fn Scale(style: &ComputedStyle) -> Option<PaintTransform> {
         return None;
     }
     let scale = unsafe { &*scale };
-    let mut matrix = foundation::gfx::Transform::default();
-    scale.Apply(&mut matrix, &foundation::gfx::SizeF::new(0.0, 0.0));
+    let mut matrix = gfx::Transform::default();
+    scale.Apply(&mut matrix, &gfx::SizeF::new(0.0, 0.0));
     Some(PaintTransform {
         operations: vec![PaintTransformOperation {
             kind: PaintTransformOperationKind::kScale,
@@ -1149,8 +1149,8 @@ pub fn Transform(style: &ComputedStyle) -> Option<PaintTransform> {
             };
             PushTranslate(&mut output, translate);
         } else {
-            let mut matrix = foundation::gfx::Transform::default();
-            operation.Apply(&mut matrix, &foundation::gfx::SizeF::new(0.0, 0.0));
+            let mut matrix = gfx::Transform::default();
+            operation.Apply(&mut matrix, &gfx::SizeF::new(0.0, 0.0));
             PushMatrix(&mut output, matrix);
         }
     }
@@ -1273,7 +1273,7 @@ pub fn SvgColor(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use foundation::{color::ColorSpace, gfx, Member};
+    use foundation::{color::ColorSpace,  Member};
     use layout_style::style::computed_style::ComputedStyleBuilder;
     use layout_style::style::filter_operation::{
         BasicColorMatrixFilterOperation, BlurFilterOperation, DropShadowFilterOperation,

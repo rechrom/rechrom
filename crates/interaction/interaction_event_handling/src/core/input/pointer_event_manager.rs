@@ -78,7 +78,7 @@ pub enum PointerPanAction {
 // This opaque transform is the area owner's canonical gfx::Transform value;
 // no matrix or scrollable-area model is retained by the manager.
 pub trait PointerResizeTransform {
-    fn Transform(&self) -> &foundation::gfx::Transform;
+    fn Transform(&self) -> &gfx::Transform;
 }
 // Kept: upward facet (PointerEventManager -> the PaintLayerScrollableArea resizer in the facade's scrolling unit). The one facet of its implementing type.
 pub trait PointerResizeArea {

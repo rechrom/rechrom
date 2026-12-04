@@ -331,7 +331,7 @@ struct PageWheelFrameView {
 
 // LocalFrameView::ConvertFromRootFrame (mouse_wheel_event_manager.cc:137-138).
 impl PageWheelFrameView {
-    fn ConvertFromRootFrame(&self, point: foundation::gfx::Point) -> foundation::PhysicalOffset {
+    fn ConvertFromRootFrame(&self, point: gfx::Point) -> foundation::PhysicalOffset {
         let point = PointF::new(point.x() as f32, point.y() as f32);
         let converted = self
             .frame
@@ -364,7 +364,7 @@ impl WheelTargetQuery for PageWheelTargetQuery<'_, '_, '_, '_> {
         self.document.HitTest(location, request)
     }
 
-    fn ConvertFromRootFrame(&self, point: foundation::gfx::Point) -> foundation::PhysicalOffset {
+    fn ConvertFromRootFrame(&self, point: gfx::Point) -> foundation::PhysicalOffset {
         self.view.ConvertFromRootFrame(point)
     }
 

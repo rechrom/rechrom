@@ -17,6 +17,7 @@ publish = false
 # value crates, never Blink (`paint`, `layerize_compositing`), the commit
 # vocabulary or the facade (guard: ../tests/layerize_boundary.rs).
 [dependencies]
+gfx = { path = "../../base/gfx" }
 # cc/paint values (`paint` re-exports them).
 cc_paint = { path = "../../compositor/cc_paint" }
 compositor_tree = { path = "../../compositor/compositor_tree" }

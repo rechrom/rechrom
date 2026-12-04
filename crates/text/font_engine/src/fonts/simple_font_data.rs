@@ -19,10 +19,11 @@ use super::shaping::han_kerning::FontData as HanKerningFontData;
 use super::shaping::ng_shape_cache::NGShapeCache;
 use text_break::layout_locale::LayoutLocale;
 use crate::text::implementation::opentype_font::{FontMetric, OpenTypeFont};
-use foundation::gfx::{PointF, SizeF};
+use gfx::{PointF, SizeF};
 use foundation::{
-    LayoutUnit, MakeGarbageCollected, Member, RectF, TextDirection, Traceable, Visitor,
+    LayoutUnit, MakeGarbageCollected, Member, TextDirection, Traceable, Visitor,
 };
+use gfx::RectF;
 use std::cell::RefCell;
 use std::sync::OnceLock;
 

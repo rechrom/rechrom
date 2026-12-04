@@ -11,7 +11,7 @@ impl PageState {
         };
         let constraints = self.constraints.borrow();
         let viewport = constraints.viewport.as_ref()?;
-        let frame_view_size = foundation::gfx::Size::new(viewport.size.width, viewport.size.height);
+        let frame_view_size = gfx::Size::new(viewport.size.width, viewport.size.height);
         Some(ViewportFacts {
             size: frame_view_size,
             document_size: native.document_size,
@@ -41,7 +41,7 @@ impl PageState {
             let Some(viewport) = constraints.viewport.as_ref() else {
                 return;
             };
-            foundation::gfx::Size::new(viewport.size.width, viewport.size.height)
+            gfx::Size::new(viewport.size.width, viewport.size.height)
         };
         let zoom = self.web_view_zoom.borrow();
         let facts = ViewportFacts {
@@ -117,7 +117,7 @@ impl Page {
             .web_view_zoom
             .borrow()
             .ViewportToRootFrame(event.PositionInRootFrame());
-        let point = foundation::gfx::Point::new(point.x().floor() as i32, point.y().floor() as i32);
+        let point = gfx::Point::new(point.x().floor() as i32, point.y().floor() as i32);
         let scroll::WidgetPointResult::BlockBounds(bounds) = self.WidgetPointAt(
             Offset {
                 x: point.x() as f64,

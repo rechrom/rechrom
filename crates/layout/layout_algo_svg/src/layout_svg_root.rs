@@ -19,9 +19,9 @@ pub struct LayoutSVGRoot {
     pub(crate) effect_bounds: crate::svg_effect_bounds::SvgEffectBoundsCache,
     children: LayoutObjectChildList,
     object_bounds: crate::svg_resources::SvgObjectBounds,
-    container_scale: foundation::gfx::Vector2dF,
+    container_scale: gfx::Vector2dF,
     container_size: PhysicalSize,
-    viewport: foundation::gfx::RectF,
+    viewport: gfx::RectF,
     content_transform: foundation::blink_geometry::transforms::affine_transform::AffineTransform,
 }
 
@@ -35,17 +35,17 @@ impl LayoutSVGRoot {
             effect_bounds: Default::default(),
             children: LayoutObjectChildList::default(),
             object_bounds: Default::default(),
-            container_scale: foundation::gfx::Vector2dF::new(1., 1.),
+            container_scale: gfx::Vector2dF::new(1., 1.),
             container_size: PhysicalSize::default(),
             viewport: Default::default(),
             content_transform: Default::default(),
         }
     }
 
-    pub fn ContainerScale(&self) -> foundation::gfx::Vector2dF {
+    pub fn ContainerScale(&self) -> gfx::Vector2dF {
         self.container_scale
     }
-    pub fn SetContainerScale(&mut self, scale: foundation::gfx::Vector2dF) {
+    pub fn SetContainerScale(&mut self, scale: gfx::Vector2dF) {
         if self.container_scale != scale {
             self.container_scale = scale;
             self.SetNeedsLayoutAndFullPaintInvalidation(
@@ -83,7 +83,7 @@ impl LayoutSVGRoot {
             &raw const layout_base::internal::layout_invalidation_reason::kSizeChanged,
         );
     }
-    pub fn ViewportSize(&self) -> foundation::gfx::SizeF {
+    pub fn ViewportSize(&self) -> gfx::SizeF {
         self.viewport.size()
     }
     pub fn GetName(&self) -> &'static str {
@@ -188,12 +188,12 @@ impl LayoutSVGRoot {
         rect
     }
     pub fn LayoutRoot(&mut self, content_rect: &PhysicalRect) {
-        self.viewport = foundation::gfx::RectF::new(
-            foundation::gfx::PointF::new(
+        self.viewport = gfx::RectF::new(
+            gfx::PointF::new(
                 content_rect.offset.left.ToFloat(),
                 content_rect.offset.top.ToFloat(),
             ),
-            foundation::gfx::SizeF::new(
+            gfx::SizeF::new(
                 content_rect.size.width.ToFloat(),
                 content_rect.size.height.ToFloat(),
             ),
@@ -293,7 +293,7 @@ pub fn SvgRootLayout(object: &mut LayoutObject, rect: &PhysicalRect) {
     let _trace = browser_tracing::span("layout", "layout_algo_svg.RootLayout");
     unsafe { &mut *(object as *mut LayoutObject).cast::<LayoutSVGRoot>() }.LayoutRoot(rect);
 }
-pub fn SvgRootSetContainerScale(object: &mut LayoutObject, scale: foundation::gfx::Vector2dF) {
+pub fn SvgRootSetContainerScale(object: &mut LayoutObject, scale: gfx::Vector2dF) {
     unsafe { &mut *(object as *mut LayoutObject).cast::<LayoutSVGRoot>() }.SetContainerScale(scale);
 }
 pub fn SvgRootSetContainerSize(object: &mut LayoutObject, size: PhysicalSize) {

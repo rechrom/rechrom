@@ -20,16 +20,16 @@ impl PathHitTest for BorrowedPath<'_> {
     fn CountVerbs(&self) -> i32 {
         self.0.CountVerbs()
     }
-    fn Contains(&self, point: foundation::gfx::PointF) -> bool {
+    fn Contains(&self, point: gfx::PointF) -> bool {
         self.0.Contains(point, WindRule::RULE_NONZERO)
     }
-    fn Intersects(&self, quad: &foundation::gfx::QuadF) -> bool {
+    fn Intersects(&self, quad: &gfx::QuadF) -> bool {
         self.0.Intersects(quad, WindRule::RULE_NONZERO)
     }
-    fn ContainsWithWindRule(&self, point: foundation::gfx::PointF, rule: WindRule) -> bool {
+    fn ContainsWithWindRule(&self, point: gfx::PointF, rule: WindRule) -> bool {
         self.0.Contains(point, rule)
     }
-    fn IntersectsWithWindRule(&self, quad: &foundation::gfx::QuadF, rule: WindRule) -> bool {
+    fn IntersectsWithWindRule(&self, quad: &gfx::QuadF, rule: WindRule) -> bool {
         self.0.Intersects(quad, rule)
     }
 }

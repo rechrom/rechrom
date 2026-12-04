@@ -615,9 +615,9 @@ fn existing_pattern_mask_reads_canonical_override() {
             let _lease = page.LeaseLayoutDocument();
             let fragment =
                 find_fragment(&page.CurrentFrame().unwrap().fragments, wanted).unwrap();
-            let reference_box = foundation::gfx::RectF::new(
-                foundation::gfx::PointF::new(0.0, 0.0),
-                foundation::gfx::SizeF::new(40.0, 40.0),
+            let reference_box = gfx::RectF::new(
+                gfx::PointF::new(0.0, 0.0),
+                gfx::SizeF::new(40.0, 40.0),
             );
             let shader = fragment
                 .SvgResources()

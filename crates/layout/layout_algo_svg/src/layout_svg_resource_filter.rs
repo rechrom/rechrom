@@ -99,7 +99,7 @@ impl LayoutSVGResourceFilter {
     pub fn FilterData(
         &self,
         client: &LayoutObject,
-        _reference_box: foundation::gfx::RectF,
+        _reference_box: gfx::RectF,
     ) -> Option<Arc<SvgFilterGraph>> {
         let key = SVGResourceClientKey::ForElement(client)?;
         // The FillPaint / StrokePaint inputs are the client's fill and

@@ -13,8 +13,8 @@ pub struct SkIRect {
 impl SkIRect {
     pub fn FromRect(rect: Rect) -> Self {
         Self {
-            left: rect.x,
-            top: rect.y,
+            left: rect.x(),
+            top: rect.y(),
             right: rect.right(),
             bottom: rect.bottom(),
         }

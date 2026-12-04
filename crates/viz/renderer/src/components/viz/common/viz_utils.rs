@@ -22,7 +22,7 @@ pub(crate) fn QuadRoundedCornersBoundsIntersects(shared: &SharedQuadState, targe
         } else {
             rounded.rect.y()
         };
-        if RectF::new(x, y, radius.x(), radius.y()).Intersects(target) {
+        if RectF::FromXYWH(x, y, radius.x(), radius.y()).Intersects(&target) {
             return true;
         }
     }

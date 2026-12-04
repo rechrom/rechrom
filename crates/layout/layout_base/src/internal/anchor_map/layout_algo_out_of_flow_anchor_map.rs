@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
 use foundation::{
-    gfx, GCedHeapHashSet, HeapHashMap, MakeGarbageCollected, Member, PhysicalOffset,
+     GCedHeapHashSet, HeapHashMap, MakeGarbageCollected, Member, PhysicalOffset,
     PhysicalRect, PhysicalSize, TransformState, Visitor,
 };
 use crate::physical_fragment::PhysicalFragment;

@@ -7,7 +7,6 @@
 //! doors, and Page owns layout and mutation.
 
 use crate::doors::{ViewportScrollBehavior, ViewportScrollState};
-use foundation::gfx;
 use foundation::LayoutOffset as Offset;
 use javascript::javascript_runtime::HostValue;
 

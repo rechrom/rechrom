@@ -2,7 +2,7 @@
 
 use std::ops::{Deref, DerefMut};
 
-use foundation::{gfx, DowncastFrom, Traceable, Visitor};
+use foundation::{ DowncastFrom, Traceable, Visitor};
 use layout_base::inline_cursor::InlineCursor;
 use layout_base::internal::layout_box_model_object::PaintLayerType;
 use layout_base::internal::layout_inline::LayoutInline;

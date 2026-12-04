@@ -1,7 +1,7 @@
 use font_engine::shaping::ShapeResultView;
 use foundation::graphics_types;
 use foundation::{
-    gfx, DynamicTo, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize, RuntimeEnabledFeatures,
+     DynamicTo, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize, RuntimeEnabledFeatures,
     StringView, TextDirection, To, WritingDirectionMode,
 };
 use graphics_types::graphics::paint::display_item_client::DisplayItemClient;

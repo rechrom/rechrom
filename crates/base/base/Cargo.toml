@@ -7,3 +7,6 @@ publish = false
 [lib]
 name = "foundation_base"
 path = "src/lib.rs"
+
+[dependencies]
+gfx = { path = "../gfx" }

@@ -78,7 +78,7 @@ impl OcclusionCuller {
     fn RegionArea(region: &Region) -> i64 {
         region
             .into_iter()
-            .map(|rect| i64::from(rect.width.max(0)) * i64::from(rect.height.max(0)))
+            .map(|rect| i64::from(rect.width().max(0)) * i64::from(rect.height().max(0)))
             .sum()
     }
 
@@ -110,7 +110,7 @@ impl OcclusionCuller {
         while region.GetRegionComplexity() > self.settings.maximum_occluder_complexity {
             let Some(smallest) = region
                 .into_iter()
-                .min_by_key(|rect| i64::from(rect.width.max(0)) * i64::from(rect.height.max(0)))
+                .min_by_key(|rect| i64::from(rect.width().max(0)) * i64::from(rect.height().max(0)))
             else {
                 break;
             };
@@ -137,10 +137,10 @@ impl OcclusionCuller {
         if rects.len() < 2 {
             return false;
         }
-        let bounds_area = i64::from(bounds.width.max(0)) * i64::from(bounds.height.max(0));
+        let bounds_area = i64::from(bounds.width().max(0)) * i64::from(bounds.height().max(0));
         let rect_area: i64 = rects
             .iter()
-            .map(|rect| i64::from(rect.width.max(0)) * i64::from(rect.height.max(0)))
+            .map(|rect| i64::from(rect.width().max(0)) * i64::from(rect.height().max(0)))
             .sum();
         let reduced = bounds_area.saturating_sub(rect_area) as f32;
         reduced * self.device_scale_factor * self.device_scale_factor
@@ -280,6 +280,6 @@ impl OcclusionCuller {
 }
 
 fn SharesEdge(a: Rect, b: Rect) -> bool {
-    (a.y == b.y && a.height == b.height && (a.right() == b.x || b.right() == a.x))
-        || (a.x == b.x && a.width == b.width && (a.bottom() == b.y || b.bottom() == a.y))
+    (a.y() == b.y() && a.height() == b.height() && (a.right() == b.x() || b.right() == a.x()))
+        || (a.x() == b.x() && a.width() == b.width() && (a.bottom() == b.y() || b.bottom() == a.y()))
 }

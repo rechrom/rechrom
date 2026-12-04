@@ -16,7 +16,7 @@
 
 use std::rc::Rc;
 
-use foundation::{gfx, CompositorElementId};
+use foundation::{ CompositorElementId};
 use layout_base::engine::scroll::autoscroll_source::NativeLogicalScrollArea;
 use layout_base::engine::scroll::page_scale_geometry::NativePageScaleGeometry;
 use layout_base::engine::scroll::scroll_source::NativeCompositorScrollArea;

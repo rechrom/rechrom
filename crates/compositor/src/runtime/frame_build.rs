@@ -150,14 +150,14 @@ impl HostImplBServices for FrameBuildServices {
     // ui/gfx/geometry/insets_outsets_base.cc:15-18.
     fn RectOutset(&self, rect: &mut Rect, amount: i32) {
         let inset = amount.saturating_neg();
-        rect.Inset(inset, inset, inset, inset)
+        rect.InsetTLBR(inset, inset, inset, inset)
     }
     fn RectInsetsString(&self, outer: Rect, inner: Rect) -> String {
         format!(
             "x:{},{} y:{},{}",
-            inner.x.saturating_sub(outer.x),
+            inner.x().saturating_sub(outer.x()),
             outer.right().saturating_sub(inner.right()),
-            inner.y.saturating_sub(outer.y),
+            inner.y().saturating_sub(outer.y()),
             outer.bottom().saturating_sub(inner.bottom())
         )
     }

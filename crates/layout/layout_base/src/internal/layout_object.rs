@@ -3,7 +3,7 @@
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 use foundation::graphics_types;
 use foundation::{
-    gfx, Color, CompositingReasons, DynamicTo, EBackfaceVisibility, EColumnSpan, EDisplay,
+     Color, CompositingReasons, DynamicTo, EBackfaceVisibility, EColumnSpan, EDisplay,
     EOverflow, EOverscrollContainerType, EPosition, EVisibility, IsFullPaintInvalidationReason,
     IsLayoutHeapSweepingOnOwningThread, MakeGarbageCollected, Member, PaintInvalidationReason,
     PhysicalOffset, PhysicalRect, RuntimeEnabledFeatures,
@@ -4384,7 +4384,7 @@ impl LayoutObject {
     /// constructed native LayoutObject subclass inherits this source virtual.
     /// Specialized frame/plugin classes must override this at their own
     /// construction/dispatch boundary when those classes are admitted.
-    pub fn CursorForLocalPoint(&self, _point: foundation::gfx::PointF) -> CursorDirective {
+    pub fn CursorForLocalPoint(&self, _point: gfx::PointF) -> CursorDirective {
         self.CheckIsNotDestroyed();
         CursorDirective::kSetCursorBasedOnStyle
     }

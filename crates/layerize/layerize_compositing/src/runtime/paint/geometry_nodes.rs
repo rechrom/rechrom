@@ -10,7 +10,7 @@ use paint_artifact::geometry_mapper_source::traits::TransformCacheNode;
 use paint_artifact::paint_property_tree;
 use std::sync::Arc;
 fn rect(value: paint_artifact::PaintRect) -> Rect {
-    ToEnclosingRect(RectF::new(
+    ToEnclosingRect(RectF::FromXYWH(
         value.x as f32,
         value.y as f32,
         value.width as f32,

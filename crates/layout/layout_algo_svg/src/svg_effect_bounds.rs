@@ -3,7 +3,7 @@
 //! forward mapper with Paint. The filter data is the client's
 //! LayoutSVGResourceFilter::FilterData (shared by `Arc`); the resolved
 //! geometry is cached by that data's identity.
-use foundation::{gfx, paint_rect::PaintRect};
+use foundation::{ paint_rect::PaintRect};
 use layout_base::{
     internal::{layout_object::LayoutObject, paint_input::SvgFilterGraph},
     svg_filter_geometry::{

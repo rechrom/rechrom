@@ -9,7 +9,7 @@ use crate::{
 use font_engine::description::{FontBaseline, FontVerticalPositionType};
 pub use foundation::ResolvedUnderlinePosition;
 use foundation::{
-    gfx, Color, DecorationGeometry, EBoxDecorationBreak, ETextDecorationStyle, FloatValueForLength,
+     Color, DecorationGeometry, EBoxDecorationBreak, ETextDecorationStyle, FloatValueForLength,
     LayoutUnit, Length, StrokeStyle, TextDecorationLine, TextDirection, WaveDefinition,
 };
 use crate::{

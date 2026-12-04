@@ -27,7 +27,7 @@
 // Source: third_party/blink/renderer/core/paint/hit_testing_transform_state.cc:1-83
 // Rust modules replace include guards, includes, namespaces and allocation macros.
 
-use foundation::{gfx, InfiniteIntRect, PhysicalRect};
+use foundation::{ InfiniteIntRect, PhysicalRect};
 
 // Source: hit_testing_transform_state.h:41,65; .cc:36-39
 // The live property node, borrowed only for its origin-adjusted matrix.

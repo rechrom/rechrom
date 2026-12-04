@@ -960,7 +960,7 @@ impl FragmentPaintData {
     /// The client reference box an SVG resource's content is resolved
     /// against (SVGResources::ReferenceBoxForEffects for an SVG child, the
     /// border box for a CSS box; ClipPathClipper::LocalReferenceBox).
-    fn SvgResourceReferenceBox(&self, object: &LayoutObject) -> foundation::gfx::RectF {
+    fn SvgResourceReferenceBox(&self, object: &LayoutObject) -> gfx::RectF {
         if object.IsSVG() && !object.IsSVGRoot() {
             if let Some(query) =
                 unsafe { object.FactorySet().as_ref() }.and_then(|set| set.svg_context_reference_box)
@@ -969,9 +969,9 @@ impl FragmentPaintData {
             }
         }
         let size = self.ViewSize();
-        foundation::gfx::RectF::new(
-            foundation::gfx::PointF::new(0.0, 0.0),
-            foundation::gfx::SizeF::new(size.width as f32, size.height as f32),
+        gfx::RectF::new(
+            gfx::PointF::new(0.0, 0.0),
+            gfx::SizeF::new(size.width as f32, size.height as f32),
         )
     }
 
@@ -1015,7 +1015,7 @@ impl FragmentPaintData {
             return;
         }
         let object = self.GetLayoutObject();
-        let reference_box = object.map_or_else(foundation::gfx::RectF::default, |object| {
+        let reference_box = object.map_or_else(gfx::RectF::default, |object| {
             self.SvgResourceReferenceBox(object)
         });
         crate::internal::boundary::layout_boundary::BindFilterResources(
@@ -2491,7 +2491,7 @@ impl<'a> OverflowControlsPaintView<'a> {
         Self::LocalRect(self.area.ResizerCornerRect(hit_test_type))
     }
 
-    fn LocalRect(rect: foundation::gfx::Rect) -> FragmentPaintRect {
+    fn LocalRect(rect: gfx::Rect) -> FragmentPaintRect {
         if rect.IsEmpty() {
             return FragmentPaintRect::default();
         }

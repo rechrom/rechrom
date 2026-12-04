@@ -308,14 +308,14 @@ impl ScrollbarLayerImplBase {
         }
         let adjustment = thumb_thickness as f32 * (1. - scale);
         let rect = if self.orientation_ == ScrollbarOrientation::kHorizontal {
-            RectF::new(
+            RectF::FromXYWH(
                 thumb_offset as f32,
                 self.vertical_adjust_ + adjustment,
                 thumb_length as f32,
                 thumb_thickness as f32 - adjustment,
             )
         } else {
-            RectF::new(
+            RectF::FromXYWH(
                 if self.is_left_side_vertical_scrollbar_ {
                     (self
                         .base_

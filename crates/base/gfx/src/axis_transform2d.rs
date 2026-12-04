@@ -33,8 +33,8 @@ impl AxisTransform2d for RasterTransform {
     }
     fn MapRect(&self, rect: RectF) -> RectF {
         debug_assert!(self.scale.x() >= 0. && self.scale.y() >= 0.);
-        let clamp = |v: f32| foundation::gfx::Transform::clamp_float_geometry(f64::from(v));
-        RectF::new(
+        let clamp = |v: f32| crate::geometry::transform::Transform::clamp_float_geometry(f64::from(v));
+        RectF::FromXYWH(
             clamp(rect.x() * self.scale.x() + self.translation.x()),
             clamp(rect.y() * self.scale.y() + self.translation.y()),
             clamp(rect.width() * self.scale.x()),
@@ -43,8 +43,8 @@ impl AxisTransform2d for RasterTransform {
     }
     fn InverseMapRect(&self, rect: RectF) -> RectF {
         debug_assert!(self.scale.x() > 0. && self.scale.y() > 0.);
-        let clamp = |v: f32| foundation::gfx::Transform::clamp_float_geometry(f64::from(v));
-        RectF::new(
+        let clamp = |v: f32| crate::geometry::transform::Transform::clamp_float_geometry(f64::from(v));
+        RectF::FromXYWH(
             clamp((rect.x() - self.translation.x()) * (1. / self.scale.x())),
             clamp((rect.y() - self.translation.y()) * (1. / self.scale.y())),
             clamp(rect.width() * (1. / self.scale.x())),

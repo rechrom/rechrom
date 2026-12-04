@@ -3,7 +3,7 @@
 // Source: cc/paint/filter_operations.h:1-112; cc/paint/filter_operations.cc:1-267.
 #![allow(non_snake_case, dead_code)]
 use super::filter_operation::{FilterMapTransform, FilterOperation, FilterType};
-use foundation::gfx::{Rect, Vector2dF};
+use gfx::{Rect, Vector2dF};
 // Source: cc/paint/filter_operations.h:28-110; cc/paint/filter_operations.cc:23-61.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FilterOperations {
@@ -45,8 +45,8 @@ impl FilterOperations {
     pub fn MapRectWithScaleAndOrigin(
         &self,
         rect: Rect,
-        scale: foundation::gfx::Vector2dF,
-        origin: foundation::gfx::PointF,
+        scale: gfx::Vector2dF,
+        origin: gfx::PointF,
     ) -> Rect {
         // SkMatrix::mapVector removes translation, so the source scale-about-
         // origin matrix maps filter vectors by scale alone. Keep `origin` in

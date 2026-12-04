@@ -1,7 +1,7 @@
 #![allow(non_snake_case, non_upper_case_globals)]
 
 use foundation::blink_geometry::geometry::TextRunLayoutUnit;
-use foundation::gfx::Vector2dF;
+use gfx::Vector2dF;
 use foundation::{Traceable, Visitor};
 
 // cpp: font_engine/fonts/shaping/glyph_data.h:16-20

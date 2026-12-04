@@ -675,8 +675,8 @@ pub fn ComputeAnchorPositionOffset(
     accumulated_offset: Vector2dF,
 ) -> Vector2dF {
     let mut result = Vector2dF::new(
-        data.accumulated_scroll_origin.x as f32,
-        data.accumulated_scroll_origin.y as f32,
+        data.accumulated_scroll_origin.x() as f32,
+        data.accumulated_scroll_origin.y() as f32,
     ) - accumulated_offset;
     if !data.needs_scroll_adjustment_in_x {
         result.set_x(0.0);
@@ -702,14 +702,14 @@ pub fn ComputeOverscrollUndo(
         position_adjustment + MathUtil::ScaleVectorByInverse(overscroll_offset, page_scale_factor);
     let mut clip_outsets = OutsetsF::default();
     if position_adjustment.x() < 0.0 {
-        clip_outsets.left = -position_adjustment.x();
+        clip_outsets.set_left(-position_adjustment.x());
     } else {
-        clip_outsets.right = position_adjustment.x();
+        clip_outsets.set_right(position_adjustment.x());
     }
     if position_adjustment.y() < 0.0 {
-        clip_outsets.top = -position_adjustment.y();
+        clip_outsets.set_top(-position_adjustment.y());
     } else {
-        clip_outsets.bottom = position_adjustment.y();
+        clip_outsets.set_bottom(position_adjustment.y());
     }
     OverscrollUndoResult {
         position_adjustment,

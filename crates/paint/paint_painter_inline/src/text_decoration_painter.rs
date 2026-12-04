@@ -10,7 +10,7 @@
 
 
 use foundation::{
-    gfx, ETextDecorationSkipInk, ETextDecorationStyle, FloatValueForLength, LayoutUnit,
+     ETextDecorationSkipInk, ETextDecorationStyle, FloatValueForLength, LayoutUnit,
     PhysicalRect, TextDecorationLine, TextDecorationThickness,
 };
 use layout::result::SvgTextDecorationSource;

@@ -2,7 +2,8 @@ use super::filter_operation::{
     BlurFilterOperation, BoxReflectFilterOperation, DropShadowFilterOperation, OperationType,
 };
 use super::forward::FilterOperation;
-use foundation::{gfx, FloatValueForLength, HeapVector, Member, RectF, Visitor, WtfSizeT};
+use foundation::{ FloatValueForLength, HeapVector, Member,  Visitor, WtfSizeT};
+use gfx::{RectF};
 
 impl foundation::Traceable for FilterOperations {
     fn Trace(&self, visitor: &mut Visitor<'_>) {

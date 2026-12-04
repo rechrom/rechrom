@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use std::ops::Deref;
 
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
-use foundation::{gfx, PhysicalRect};
+use foundation::{ PhysicalRect};
 
 use super::super::hit_test_location::HitTestLocation;
 

@@ -171,7 +171,7 @@ impl<'d, 'scope> FramePointerFrame<'d, 'scope> {
         candidate: TouchAdjustmentCandidateType,
         location: &HitTestLocation,
         result: &Hit,
-    ) -> Option<(dom::Node, foundation::gfx::Point)> {
+    ) -> Option<(dom::Node, gfx::Point)> {
         let (id, point) = self.view.BestTouchAdjustment(candidate, location, result, self)?;
         let node = result
             .ListBasedTestResult()
@@ -462,7 +462,7 @@ impl FramePointerFrame<'_, '_> {
         self.turn
             .Frame(&self.frame)
             .Handler()
-            .CacheTouchAdjustmentResult(id, foundation::gfx::PointF::new(point.x(), point.y()));
+            .CacheTouchAdjustmentResult(id, gfx::PointF::new(point.x(), point.y()));
     }
 }
 

@@ -259,7 +259,7 @@ impl SolidColorAnalyzer {
     // Source: cc/paint/solid_color_analyzer.cc:221-256.
     pub fn DetermineIfSolidColor<B: PaintOpBufferView + ?Sized, A: SolidColorBackend<B>>(
         buffer: &B,
-        rect: foundation::gfx::Rect,
+        rect: gfx::Rect,
         max_ops_to_analyze: i32,
         offsets: Option<&[usize]>,
         backend: &A,

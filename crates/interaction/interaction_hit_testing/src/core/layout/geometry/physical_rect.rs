@@ -3,7 +3,7 @@
 // Source: third_party/blink/renderer/core/layout/geometry/physical_rect.cc:41-51
 // The source value storage is the existing shared foundation owner.
 pub use foundation::PhysicalRect;
-use foundation::{gfx, PhysicalOffset};
+use foundation::{ PhysicalOffset};
 
 // Kept: extension methods on the foreign foundation::PhysicalRect value type.
 pub trait PhysicalRectHitTestExt {

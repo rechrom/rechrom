@@ -1,4 +1,3 @@
-use foundation::gfx;
 
 // cpp: layoutng/internal/scroll_types.h:35-35
 pub type ScrollOffset = gfx::Vector2dF;

@@ -54,11 +54,11 @@ pub fn ClampSurfaceContentRects(
     mut capture: Rect,
     max_texture_size: i32,
 ) -> (Rect, Rect, bool) {
-    let exceeded = content.width > max_texture_size || content.height > max_texture_size;
-    content.set_width(content.width.min(max_texture_size));
-    content.set_height(content.height.min(max_texture_size));
-    capture.set_width(capture.width.min(max_texture_size));
-    capture.set_height(capture.height.min(max_texture_size));
+    let exceeded = content.width() > max_texture_size || content.height() > max_texture_size;
+    content.set_width(content.width().min(max_texture_size));
+    content.set_height(content.height().min(max_texture_size));
+    capture.set_width(capture.width().min(max_texture_size));
+    capture.set_height(capture.height().min(max_texture_size));
     (content, capture, exceeded)
 }
 
@@ -81,11 +81,11 @@ mod tests {
     #[test]
     fn clamps_normal_and_capture_rects() {
         let (content, capture, exceeded) =
-            ClampSurfaceContentRects(Rect::new(1, 2, 200, 50), Rect::new(3, 4, 30, 300), 100);
+            ClampSurfaceContentRects(Rect::FromXYWH(1, 2, 200, 50), Rect::FromXYWH(3, 4, 30, 300), 100);
         assert!(exceeded);
-        assert_eq!(content.width, 100);
-        assert_eq!(content.height, 50);
-        assert_eq!(capture.width, 30);
-        assert_eq!(capture.height, 100);
+        assert_eq!(content.width(), 100);
+        assert_eq!(content.height(), 50);
+        assert_eq!(capture.width(), 30);
+        assert_eq!(capture.height(), 100);
     }
 }

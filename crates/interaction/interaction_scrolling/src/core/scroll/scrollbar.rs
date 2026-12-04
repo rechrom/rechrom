@@ -4,10 +4,11 @@
 use super::scroll_types::{ScrollDirectionPhysical, ToScrollDelta};
 pub use foundation::scrollbar_part::ScrollbarPart;
 use foundation::{
-    gfx::{Point, Vector2dF},
+    
     scrollbar_input_state::ScrollbarInputState,
     CompositorElementId,
 };
+use gfx::{Point, Vector2dF};
 use interaction_input::{
     public::common::input::{
         web_gesture_event::WebGestureEvent,

@@ -3,7 +3,8 @@
 //! SkGeometry.h:430-490; SkGeometry.cpp:148-191,394-452,1358-1384.
 #![allow(non_snake_case)]
 use crate::shape_path::{PathPoint, PathVerb, ShapePath};
-use foundation::{gfx::PointF, PointAndTangent};
+use foundation::{ PointAndTangent};
+use gfx::PointF;
 const MAX_T: u32 = 0x3fffffff;
 fn scalar(t: u32) -> f32 {
     t as f32 * (1_f32 / MAX_T as f32)

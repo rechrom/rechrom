@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 
-use foundation::{gfx, RectF};
+use foundation::{ };
+use gfx::{RectF};
 
 // cpp: platform/graphics/box_reflection.h:28-34
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

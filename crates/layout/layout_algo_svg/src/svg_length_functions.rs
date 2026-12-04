@@ -1,6 +1,6 @@
 #![allow(non_snake_case, non_camel_case_types)]
 
-use foundation::gfx::{SizeF, Vector2dF};
+use gfx::{SizeF, Vector2dF};
 use foundation::length_functions::FloatValueForLength;
 use foundation::{Length, RuntimeEnabledFeatures};
 use layout_style::style::computed_style::ComputedStyle;

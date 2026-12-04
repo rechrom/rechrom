@@ -50,7 +50,7 @@ use crate::style_cascade::{
 };
 use dom::persistent_document::{DOMInputType, DOMNamespace};
 use foundation::{
-    gfx, AtomicString, CSSPropertyID, CSSValueID, EOverflow, EScrollbarWidth, Length,
+     AtomicString, CSSPropertyID, CSSValueID, EOverflow, EScrollbarWidth, Length,
     LengthValueRange, String, StringView, WritingDirectionMode, WritingMode,
 };
 use layout_style::css::style_color::StyleColor;

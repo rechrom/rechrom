@@ -45,7 +45,7 @@ impl GeometryMapperContext {
     }
 }
 fn rect(r: paint_artifact::PaintRect) -> RectF {
-    RectF::new(r.x as f32, r.y as f32, r.width as f32, r.height as f32)
+    RectF::FromXYWH(r.x as f32, r.y as f32, r.width as f32, r.height as f32)
 }
 fn clip_rect(r: paint_property_tree::ClipLayoutRect) -> FloatClipRect {
     let mut value = r
@@ -153,14 +153,14 @@ impl paint_artifact::geometry_mapper_source::traits::GeometryMapperContext for G
                 .canonical()
                 .expect("validated PaintInput native filters")
                 .MapRect(
-                    foundation::gfx::Rect::new(
-                        foundation::gfx::Point::new(r.x, r.y),
-                        foundation::gfx::Size::new(r.width, r.height),
+                    gfx::Rect::new(
+                        gfx::Point::new(r.x(), r.y()),
+                        gfx::Size::new(r.width(), r.height()),
                     ),
                     None,
                 )
         });
-        Rect::new(r.x(), r.y(), r.width(), r.height())
+        Rect::FromXYWH(r.x(), r.y(), r.width(), r.height())
     }
     fn SelfOrAncestorParticipatesInViewTransition(&self, e: &EffectNode) -> bool {
         read(|a| e.node().state(a).self_or_ancestor_participates_in_view_transition)

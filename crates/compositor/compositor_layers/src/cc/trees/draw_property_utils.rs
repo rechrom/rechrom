@@ -177,7 +177,7 @@ pub fn LayerVisibleRect(
     content_bounds: layerize_commit::geometry::Size,
     p: Option<&DrawPropertyTrees>,
 ) -> Rect {
-    let content = Rect::new(0, 0, content_bounds.width(), content_bounds.height());
+    let content = Rect::FromXYWH(0, 0, content_bounds.width(), content_bounds.height());
     let Some(p) = p else {
         return content;
     };

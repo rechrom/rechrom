@@ -222,14 +222,14 @@ fn ConvertSize(
         [first, second] => {
             kind = PageSizeType::kFixed;
             if Identifier(first).is_none() {
-                foundation::gfx::SizeF::new(
+                gfx::SizeF::new(
                     UnzoomedLength(b, first, root, media)?,
                     UnzoomedLength(b, second, root, media)?,
                 )
             } else {
                 let size = NamedPageSize(Identifier(first).unwrap())?;
                 if Identifier(second) == Some(CSSValueID::kLandscape) {
-                    foundation::gfx::SizeF::new(size.height(), size.width())
+                    gfx::SizeF::new(size.height(), size.width())
                 } else {
                     size
                 }
@@ -238,14 +238,14 @@ fn ConvertSize(
         [first] => {
             if let Some(keyword) = Identifier(first) {
                 match keyword {
-                    CSSValueID::kAuto => foundation::gfx::SizeF::default(),
+                    CSSValueID::kAuto => gfx::SizeF::default(),
                     CSSValueID::kPortrait => {
                         kind = PageSizeType::kPortrait;
-                        foundation::gfx::SizeF::default()
+                        gfx::SizeF::default()
                     }
                     CSSValueID::kLandscape => {
                         kind = PageSizeType::kLandscape;
-                        foundation::gfx::SizeF::default()
+                        gfx::SizeF::default()
                     }
                     keyword => {
                         kind = PageSizeType::kFixed;
@@ -255,7 +255,7 @@ fn ConvertSize(
             } else {
                 kind = PageSizeType::kFixed;
                 let width = UnzoomedLength(b, first, root, media)?;
-                foundation::gfx::SizeF::new(width, width)
+                gfx::SizeF::new(width, width)
             }
         }
         _ => return Err(LonghandApplicationError::InvalidValue(id)),
@@ -301,7 +301,7 @@ fn UnzoomedLength(
 }
 fn NamedPageSize(
     id: CSSValueID,
-) -> std::result::Result<foundation::gfx::SizeF, LonghandApplicationError> {
+) -> std::result::Result<gfx::SizeF, LonghandApplicationError> {
     use CSSValueID::*;
     // longhands_custom.cc:9334-9366: CSS millimetres/inches, without zoom.
     let (width, height, inches) = match id {
@@ -324,7 +324,7 @@ fn NamedPageSize(
     } else {
         (96.0f64 / 2.54) / 10.0
     };
-    Ok(foundation::gfx::SizeF::new(
+    Ok(gfx::SizeF::new(
         (width * factor) as f32,
         (height * factor) as f32,
     ))

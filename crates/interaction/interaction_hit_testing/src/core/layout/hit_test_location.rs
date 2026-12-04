@@ -22,7 +22,7 @@ use super::geometry::physical_rect::PhysicalRectHitTestExt;
 use crate::platform::geometry::contoured_rect::ContouredRectHitTest;
 use crate::platform::geometry::path::{PathHitTest, WindRule};
 use crate::ui::gfx::geometry::quad_f::QuadFHitTestExt;
-use foundation::{gfx, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize};
+use foundation::{ LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize};
 
 // Source: hit_test_location.h:38-40,115-131
 #[derive(Clone, Copy, Debug)]

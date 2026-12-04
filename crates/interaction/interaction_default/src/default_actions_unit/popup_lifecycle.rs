@@ -99,7 +99,7 @@ pub trait PopupLifecycleServices {
     fn AbsoluteQuads(
         &self,
         node: u64,
-    ) -> Result<Option<Vec<foundation::gfx::QuadF>>, PointerDomError>;
+    ) -> Result<Option<Vec<gfx::QuadF>>, PointerDomError>;
 }
 pub struct PopupLifecycleServicesHandle(pub Rc<dyn PopupLifecycleServices>);
 pub fn InstallPopupLifecycleServices(
@@ -758,7 +758,7 @@ impl PopupLifecycle<'_> {
                 .is_some_and(|node| d.Node(node).IsHTMLElement("menulist"))
         })
     }
-    pub(crate) fn LastMousePosition(&self) -> Option<foundation::gfx::PointF> {
+    pub(crate) fn LastMousePosition(&self) -> Option<gfx::PointF> {
         // MouseEventManager's last known position (EventHandling, C8b),
         // None while it is unknown.
         self.context.host.LastKnownMousePositionInViewport()
@@ -769,15 +769,15 @@ impl PopupLifecycle<'_> {
     pub(crate) fn AbsoluteQuads(
         &self,
         node: u64,
-    ) -> Result<Option<Vec<foundation::gfx::QuadF>>, PointerDomError> {
+    ) -> Result<Option<Vec<gfx::QuadF>>, PointerDomError> {
         self.Services()?.AbsoluteQuads(node)
     }
     pub(crate) fn Create(
         &self,
         invoker: u64,
         submenu: u64,
-        triangle: foundation::gfx::QuadF,
-        submenu_quad: foundation::gfx::QuadF,
+        triangle: gfx::QuadF,
+        submenu_quad: gfx::QuadF,
     ) -> Result<MenuTriangleId, PointerDomError> {
         let services = self.Services()?;
         let id = self.Write(|d| {

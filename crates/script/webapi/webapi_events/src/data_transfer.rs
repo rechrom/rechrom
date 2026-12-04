@@ -714,8 +714,8 @@ pub fn SetDragImage(
                 "DataTransfer image Frame zoom is unavailable",
             );
         };
-        let location = foundation::gfx::ScaleToRoundedPointUniform(
-            foundation::gfx::Point::new(*x as i32, *y as i32),
+        let location = gfx::ScaleToRoundedPointUniform(
+            gfx::Point::new(*x as i32, *y as i32),
             zoom,
         );
         let location = (location.x(), location.y());

@@ -541,7 +541,7 @@ pub(super) fn prepare_layout_object_tree(
                     .set_root_container_scale
                     .expect("SVG layout module has a root container-scale setter")(
                     unsafe { &mut *object },
-                    foundation::gfx::Vector2dF::new(scale[0], scale[1]),
+                    gfx::Vector2dF::new(scale[0], scale[1]),
                 );
             }
             object = next;

@@ -37,7 +37,7 @@
 
 use std::rc::Rc;
 
-use foundation::gfx::PointF;
+use gfx::PointF;
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use interaction_input::public::common::input::web_mouse_wheel_event::WebMouseWheelEvent;
 

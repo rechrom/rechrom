@@ -9,7 +9,7 @@ use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 
 use foundation::{
-    gfx, AtomicString, CompositingReasons, DynamicTo, EOverflow, GCedHeapHashSet, HeapVector,
+     AtomicString, CompositingReasons, DynamicTo, EOverflow, GCedHeapHashSet, HeapVector,
     LayoutUnit, MakeGarbageCollected, Member, OverlayScrollbarClipBehavior, PhysicalOffset,
     PhysicalRect, PhysicalSize, RuntimeEnabledFeatures, ToFlooredSize, TransformState, Vector,
     Visitor, WeakHeapHashMap, WeakMember,

@@ -185,7 +185,7 @@ impl FrameSelection {
         &self,
         source: &PageFrameSelection,
         reveal_extent: RevealExtentOption,
-    ) -> foundation::gfx::Rect {
+    ) -> gfx::Rect {
         let selection = source.ComputeVisibleSelectionInDOMTree(&self.owner.Current());
         if source.SelectionIsCaret(&selection) {
             return source.AbsoluteCaretBounds();
@@ -219,7 +219,7 @@ impl FrameSelection {
         }
         source.UpdateStyleAndLayoutForNode(start);
         let rect = self.ComputeRectToScroll(source, reveal_extent);
-        if rect == foundation::gfx::Rect::default() {
+        if rect == gfx::Rect::default() {
             return;
         }
         source.ScrollRectToVisible(start, rect, alignment);

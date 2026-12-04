@@ -213,7 +213,7 @@ impl DebugRectHistory {
                 DebugRectType::kPropertyChanged,
                 MathUtil::MapEnclosingClippedRect(
                     &layer.ScreenSpaceTransform(p),
-                    Rect::new(0, 0, size.width(), size.height()),
+                    Rect::FromXYWH(0, 0, size.width(), size.height()),
                 ),
             ));
         }
@@ -318,7 +318,7 @@ impl DebugRectHistory {
                 DebugRectType::kScrollEventHandler,
                 MathUtil::MapEnclosingClippedRect(
                     &layer.ScreenSpaceTransform(p),
-                    Rect::new(0, 0, size.width(), size.height()),
+                    Rect::FromXYWH(0, 0, size.width(), size.height()),
                 ),
             ));
         }
@@ -361,7 +361,7 @@ impl DebugRectHistory {
                             r#type,
                             MathUtil::MapEnclosingClippedRect(
                                 transforms.ToScreen(transform.parent_id),
-                                Rect::new(
+                                Rect::FromXYWH(
                                     node.container_origin.x(),
                                     node.container_origin.y(),
                                     bounds.width(),

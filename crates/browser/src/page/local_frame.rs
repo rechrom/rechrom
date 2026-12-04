@@ -120,7 +120,7 @@ pub(super) struct LocalFrameRuntime {
     pub(super) positions: std::cell::OnceCell<Rc<ChildResidentEditingPositions>>,
 }
 pub(super) struct LocalFrameView {
-    pub size: Cell<foundation::gfx::Size>,
+    pub size: Cell<gfx::Size>,
     pub revision: Cell<u64>,
     pub should_throttle: Cell<bool>,
     // LocalFrameView::first_layout_ and lifecycle_updates_throttled_ are
@@ -136,7 +136,7 @@ pub(super) struct LocalFrameView {
 impl LocalFrameView {
     pub(super) fn new() -> Self {
         Self {
-            size: Cell::new(foundation::gfx::Size::default()),
+            size: Cell::new(gfx::Size::default()),
             revision: Cell::new(1),
             should_throttle: Cell::new(false),
             first_layout: Cell::new(true),
@@ -294,7 +294,7 @@ impl LocalChildFrameHitTest for CurrentLocalFrameQuery<'_> {
     }
 }
 impl ResidentQueryViewport for CurrentLocalFrameQuery<'_> {
-    fn RootFrameToVisualViewport(&self, point: foundation::gfx::Point) -> foundation::gfx::Point {
+    fn RootFrameToVisualViewport(&self, point: gfx::Point) -> gfx::Point {
         point
     }
 }
@@ -329,7 +329,7 @@ impl ChildResidentEditingPositions {
 impl interaction::embedder::editing::ResidentEditingPositionQueries
     for ChildResidentEditingPositions
 {
-    fn VisibleContentRectExcludingScrollbars(&self) -> foundation::gfx::RectF {
+    fn VisibleContentRectExcludingScrollbars(&self) -> gfx::RectF {
         let (_, runtime, _) = self.Owners();
         let _document_lease = super::LeaseLayoutDocument(&runtime.document);
         let result = runtime
@@ -487,8 +487,8 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
     }
     fn ContentLocalToRootAncestorPoint(
         &self,
-        point: foundation::gfx::PointF,
-    ) -> foundation::gfx::PointF {
+        point: gfx::PointF,
+    ) -> gfx::PointF {
         let (frame, runtime, domain) = self.Owners();
         let _document_lease = super::LeaseLayoutDocument(&runtime.document);
         let point = runtime
@@ -501,8 +501,8 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
     }
     fn MapContentRectToRootAncestorSpace(
         &self,
-        rect: foundation::gfx::RectF,
-    ) -> foundation::gfx::RectF {
+        rect: gfx::RectF,
+    ) -> gfx::RectF {
         let (frame, runtime, domain) = self.Owners();
         let _document_lease = super::LeaseLayoutDocument(&runtime.document);
         let rect = runtime
@@ -538,7 +538,7 @@ impl PreparedLayoutViewLifecycle for CurrentLocalFrameView<'_> {
             .GetDocument()
             .DomTreeVersion()
     }
-    fn FrameSize(&self) -> Option<foundation::gfx::Size> {
+    fn FrameSize(&self) -> Option<gfx::Size> {
         Some(self.runtime.view.size.get())
     }
     fn DocumentToFrameOffset(&self) -> foundation::PhysicalOffset {
@@ -579,8 +579,8 @@ impl LocalFrameDomain {
     pub(super) fn MapChildPoint(
         &self,
         frame: &LocalFrame,
-        point: foundation::gfx::PointF,
-    ) -> foundation::gfx::PointF {
+        point: gfx::PointF,
+    ) -> gfx::PointF {
         let point = self.WithParentLayout(frame, |layout| {
             layout
                 .Query().Output()
@@ -598,8 +598,8 @@ impl LocalFrameDomain {
     pub(super) fn MapChildRect(
         &self,
         frame: &LocalFrame,
-        rect: foundation::gfx::RectF,
-    ) -> foundation::gfx::RectF {
+        rect: gfx::RectF,
+    ) -> gfx::RectF {
         let rect = self.WithParentLayout(frame, |layout| {
             layout
                 .Query().Output()
@@ -703,9 +703,9 @@ impl LocalFrameDomain {
             let rect = geometry.intersection_rect;
             let scale = page.constraints.borrow().device_pixel_ratio as f32;
             let rect =
-                foundation::PhysicalRect::FastAndLossyFromRectF(&foundation::gfx::RectF::new(
-                    foundation::gfx::PointF::new(rect.x() / scale, rect.y() / scale),
-                    foundation::gfx::SizeF::new(rect.width() / scale, rect.height() / scale),
+                foundation::PhysicalRect::FastAndLossyFromRectF(&gfx::RectF::new(
+                    gfx::PointF::new(rect.x() / scale, rect.y() / scale),
+                    gfx::SizeF::new(rect.width() / scale, rect.height() / scale),
                 ));
             runtime
                 .view

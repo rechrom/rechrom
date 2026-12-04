@@ -1,6 +1,6 @@
 use std::ffi::c_void;
 
-use foundation::gfx::{ScaleSizeUniform, SizeF};
+use gfx::{ScaleSizeUniform, SizeF};
 use foundation::{RespectImageOrientationEnum, ScopedRefPtr, Visitor};
 
 use super::computed_style::ComputedStyle;

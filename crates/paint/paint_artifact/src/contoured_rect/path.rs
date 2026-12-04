@@ -3,10 +3,8 @@
 //! construction below is Chromium's source formula, not a replacement fit.
 use super::{ContouredRect, Corner, FloatRoundedRect};
 use foundation::svg_path_byte_stream::NativePathSink as BasicShapePathSink;
-use foundation::{
-    gfx::{PointF, RectF, Vector2dF},
-    gfx_line_f::LineF,
-};
+use gfx::geometry::line_f::LineF;
+use gfx::{PointF, RectF, Vector2dF};
 pub trait ContouredPathBuilder: BasicShapePathSink {
     type Path;
     fn ConicTo(&mut self, control: PointF, end: PointF, weight: f32);

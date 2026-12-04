@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use foundation::{gfx, CompositorElementId};
+use foundation::{ CompositorElementId};
 
 use super::super::layout_box::LayoutBox;
 use super::super::layout_input::OverscrollType;

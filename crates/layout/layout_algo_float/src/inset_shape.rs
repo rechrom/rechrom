@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use foundation::{gfx, LayoutUnit};
+use foundation::{ LayoutUnit};
 use layout_base::internal::shapes::shape::{LineSegment, Shape, ShapeBase};
 use layout_geometry::geometry::logical_rect::LogicalRect;
 

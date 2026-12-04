@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use foundation::graphics_types;
 
 use foundation::{
-    gfx, AtomicString, DynamicTo, EVisibility, GCedHeapVector, HeapVector, LayoutUnit, Length,
+     AtomicString, DynamicTo, EVisibility, GCedHeapVector, HeapVector, LayoutUnit, Length,
     MakeGarbageCollected, MakeGarbageCollectedWithAdditionalBytes, Member, PhysicalOffset,
     PhysicalRect, RuntimeEnabledFeatures, To, UnsupportedLayout, ValueForLength, Visitor,
     WritingMode,

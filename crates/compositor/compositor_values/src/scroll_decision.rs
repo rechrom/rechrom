@@ -28,8 +28,8 @@ pub fn DecideScrollBy(
     }
     let unclamped_offset = current_offset + adjusted_delta;
     let mut new_offset = unclamped_offset;
-    new_offset.SetToMin(max_scroll_offset);
-    new_offset.SetToMax(PointF::default());
+    new_offset.SetToMin(&max_scroll_offset);
+    new_offset.SetToMax(&PointF::default());
     ScrollByDecision {
         adjusted_delta,
         new_offset,

@@ -7,7 +7,7 @@
 use foundation::graphics_types::graphics::dom_node_id::DOMNodeId;
 use foundation::graphics_types::graphics::paint::display_item_client::DisplayItemClient;
 use foundation::{
-    gfx, DynamicTo, EPosition, EVisibility, FloatValueForLength, Member, PaintInvalidationReason,
+     DynamicTo, EPosition, EVisibility, FloatValueForLength, Member, PaintInvalidationReason,
     PhysicalOffset, PhysicalRect, RuntimeEnabledFeatures, String as BlinkString, Traceable,
     Visitor,
 };
@@ -2105,7 +2105,7 @@ mod tests {
         transformed_style_builder.SetPosition(EPosition::kAbsolute);
         let transformed_style = unsafe { &*transformed_style_builder.TakeStyle() };
         transformed.SetStyleInternal(transformed_style);
-        let mut transform = foundation::gfx::Transform::default();
+        let mut transform = gfx::Transform::default();
         transform.ApplyPerspectiveDepth(100.0);
         transformed.transform_ = Some(Box::new(transform));
 

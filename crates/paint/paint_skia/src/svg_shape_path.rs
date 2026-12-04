@@ -1,9 +1,10 @@
 //! Native platform Path retained by LayoutSVGShape, shared with hit testing.
 use foundation::{
-    gfx::{PointF, QuadF, RectF, SizeF},
+    
     native_path::{NativePath, StrokeData},
     LineCap, LineJoin, WindRule,
 };
+use gfx::{PointF, QuadF, RectF, SizeF};
 use paint_input_types::layout_input::{SvgShapeData, SvgShapeGeometry};
 use skia::{
     include::core::SkPathTypes::{SkPathDirection, SkPathFillType},

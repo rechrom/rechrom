@@ -3,10 +3,11 @@
 //! Style, Layout and Paint share these immutable, platform-neutral primitives.
 #![allow(non_snake_case, non_camel_case_types)]
 use crate::{
-    gfx::{PointF, RectF},
+    
     svg_path_byte_stream::NativePathSink as BasicShapePathSink,
     WindRule,
 };
+use gfx::{PointF, RectF};
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PathPoint {
     pub x: f64,
@@ -79,7 +80,7 @@ impl ShapePath {
         };
         RectF::new(
             PointF::new(left as f32, top as f32),
-            crate::gfx::SizeF::new((right - left) as f32, (bottom - top) as f32),
+            gfx::SizeF::new((right - left) as f32, (bottom - top) as f32),
         )
     }
 }

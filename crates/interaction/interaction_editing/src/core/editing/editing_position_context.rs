@@ -1629,7 +1629,7 @@ pub fn CaretBoundsForSelectionForFocus(
     selection: Option<DOMSelection>,
     reveal_extent: crate::core::editing::frame_selection::RevealExtentOption,
     bar_width: f64,
-) -> foundation::gfx::Rect {
+) -> gfx::Rect {
     use crate::core::editing::frame_selection::RevealExtentOption;
     let _lifecycle = document.Lifecycle().DisallowTransition();
     let Some(selection) = selection else {
@@ -1679,7 +1679,7 @@ pub fn CaretBoundsForSelectionForFocus(
     if empty {
         Default::default()
     } else {
-        foundation::gfx::ToEnclosingRect(quad.BoundingBox())
+        gfx::ToEnclosingRect(quad.BoundingBox())
     }
 }
 
@@ -2024,7 +2024,7 @@ impl EditingPositionContext<'_> {
             node.CaretBarWidth(),
         )
     }
-    pub fn AbsoluteCaretBounds(&self, position: &PositionWithAffinity<u64>) -> foundation::gfx::Rect {
+    pub fn AbsoluteCaretBounds(&self, position: &PositionWithAffinity<u64>) -> gfx::Rect {
         let dom = self.Dom();
         EditingPositionContext::AbsoluteCaretBoundsOf(
             &dom, &PositionWithAffinity { position: self.DomPosition(&position.position), affinity: position.affinity },

@@ -152,8 +152,8 @@ pub struct InterestInvokerData {
 pub struct MenuSafeTriangleData {
     pub invoker: Option<u64>,
     pub submenu: Option<u64>,
-    pub triangle: foundation::gfx::QuadF,
-    pub submenu_quad: foundation::gfx::QuadF,
+    pub triangle: gfx::QuadF,
+    pub submenu_quad: gfx::QuadF,
     pub deferred_gains: Vec<DeferredInterestGain>,
     pub deferred_losses: Vec<DeferredInterestLoss>,
     pub expire_task: Option<PopupTaskId>,

@@ -7,6 +7,7 @@ edition = "2021"
 path = "src/lib.rs"
 
 [dependencies]
+gfx = { path = "../../base/gfx" }
 browser_tracing = { path = "../../base/tracing" }
 foundation = { path = "../../base" }
 font_engine = { path = "../../text/font_engine" }

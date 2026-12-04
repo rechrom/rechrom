@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use foundation::gfx::{Point, Transform, Vector2dF};
+use gfx::{Point, Transform, Vector2dF};
 use foundation::style_constants::EOverscrollBehavior;
 use interaction_input::public::common::input::web_input_event::Type;
 use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;

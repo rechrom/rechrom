@@ -1,8 +1,9 @@
 //! Native Path primitives for the shared source BasicShape path builder.
 use foundation::{
-    gfx::{PointF, RectF},
+    
     WindRule,
 };
+use gfx::{PointF, RectF};
 use layout_style::style::basic_shapes::BasicShape;
 use paint_shape::basic_shape_path::{BasicShapePathSink, BuildBasicShapePath, InvalidBasicShape};
 use skia::{
@@ -144,7 +145,7 @@ mod tests {
     };
     #[test]
     fn compiled_basic_shapes_keep_native_conics_and_rounded_polygon_arcs() {
-        let reference = RectF::new(PointF::new(0., 0.), foundation::gfx::SizeF::new(100., 100.));
+        let reference = RectF::new(PointF::new(0., 0.), gfx::SizeF::new(100., 100.));
         let mut circle = BasicShapeCircle::default();
         circle.SetCenter(LengthPoint::new(
             &Length::Percent(50.),
@@ -180,7 +181,7 @@ mod tests {
         };
         let reference = RectF::new(
             PointF::new(17.25, 9.75),
-            foundation::gfx::SizeF::new(160., 120.),
+            gfx::SizeF::new(160., 120.),
         );
         for angle in [0., 90., 37., -125.] {
             for (large, sweep) in [(false, false), (false, true), (true, false), (true, true)] {

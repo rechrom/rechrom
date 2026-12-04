@@ -3,7 +3,6 @@
 //! existing caret, outline, viewport, focus and screen-coordinate values.
 use super::{EventHandler, EventHandlerTurn, LocalFrameEventDispatch};
 use crate::core::frame::context_menu_coordinates::NativeContextMenuFrameCoordinates;
-use foundation::gfx;
 use interaction_editing::core::editing::editing_position_context::{
     CompositionTextQuery as Q, CompositionTextResult as V, MouseSelectionGeometryQuery as MQ,
     MouseSelectionGeometryResult as MV, NonLocatedGeometryQuery as NQ,

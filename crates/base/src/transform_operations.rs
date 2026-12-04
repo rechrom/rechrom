@@ -1,5 +1,5 @@
 use crate::{
-    gfx, HeapVector, Length, MakeGarbageCollected, Member, Traceable, TransformOperationType,
+     HeapVector, Length, MakeGarbageCollected, Member, Traceable, TransformOperationType,
     Visitor, WtfSizeT,
 };
 

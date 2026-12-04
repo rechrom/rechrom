@@ -307,9 +307,9 @@ impl ScrollbarController {
     ) -> PointF {
         let thumb = host.Scrollbar_ComputeThumbQuadRect(&scrollbar);
         if host.Scrollbar_orientation(&scrollbar) == ScrollbarOrientation::kHorizontal {
-            PointF::new(thumb.x as f32 + thumb.width as f32 / 2., 0.)
+            PointF::new(thumb.x() as f32 + thumb.width() as f32 / 2., 0.)
         } else {
-            PointF::new(0., thumb.y as f32 + thumb.height as f32 / 2.)
+            PointF::new(0., thumb.y() as f32 + thumb.height() as f32 / 2.)
         }
     }
     // Source: cc/input/scrollbar_controller.cc:174-232
@@ -333,9 +333,9 @@ impl ScrollbarController {
         let orientation = host.Scrollbar_orientation(&scrollbar);
         let forward_track_rect = host.Scrollbar_ForwardTrackRect(&scrollbar);
         let mut track_thickness = if orientation == ScrollbarOrientation::kVertical {
-            forward_track_rect.width
+            forward_track_rect.width()
         } else {
-            forward_track_rect.height
+            forward_track_rect.height()
         };
         if track_thickness == 0 {
             let thumb_thickness = host.Scrollbar_ThumbThickness(&scrollbar);
@@ -346,14 +346,14 @@ impl ScrollbarController {
         }
         let gutter_thickness = (kOffSideMultiplier * track_thickness) as f32;
         let gutter_min_bound = if orientation == ScrollbarOrientation::kVertical {
-            forward_track_rect.x as f32 - gutter_thickness
+            forward_track_rect.x() as f32 - gutter_thickness
         } else {
-            forward_track_rect.y as f32 - gutter_thickness
+            forward_track_rect.y() as f32 - gutter_thickness
         };
         let gutter_max_bound = if orientation == ScrollbarOrientation::kVertical {
-            (forward_track_rect.x + track_thickness) as f32 + gutter_thickness
+            (forward_track_rect.x() + track_thickness) as f32 + gutter_thickness
         } else {
-            (forward_track_rect.y + track_thickness) as f32 + gutter_thickness
+            (forward_track_rect.y() + track_thickness) as f32 + gutter_thickness
         };
         let pointer_location = if orientation == ScrollbarOrientation::kVertical {
             pointer_position_in_layer.x()
@@ -399,9 +399,9 @@ impl ScrollbarController {
         let thumb_rect = host.Scrollbar_ComputeThumbQuadRect(&scrollbar);
         let current_thumb_origin =
             if host.Scrollbar_orientation(&scrollbar) == ScrollbarOrientation::kVertical {
-                thumb_rect.y
+                thumb_rect.y()
             } else {
-                thumb_rect.x
+                thumb_rect.x()
             } as f32;
         let distance = (desired_thumb_origin - current_thumb_origin).abs().round();
         distance * self.GetScrollerToScrollbarRatio(host) * self.GetPageScaleFactorForScroll(host)
@@ -519,9 +519,9 @@ impl ScrollbarController {
         let thumb_rect = host.Scrollbar_ComputeThumbQuadRect(&scrollbar);
         let scrollbar_thumb_length =
             if host.Scrollbar_orientation(&scrollbar) == ScrollbarOrientation::kVertical {
-                thumb_rect.height
+                thumb_rect.height()
             } else {
-                thumb_rect.width
+                thumb_rect.width()
             } as f32;
         let viewport_length = self.GetViewportLength(host);
         if scrollbar_track_length == scrollbar_thumb_length {
@@ -613,14 +613,14 @@ impl ScrollbarController {
         let (thumb_start, thumb_end, pointer_position) =
             if host.Scrollbar_orientation(&scrollbar) == ScrollbarOrientation::kVertical {
                 (
-                    thumb_quad.y,
-                    thumb_quad.y + thumb_quad.height,
+                    thumb_quad.y(),
+                    thumb_quad.y() + thumb_quad.height(),
                     scroller_relative_position.y() as i32,
                 )
             } else {
                 (
-                    thumb_quad.x,
-                    thumb_quad.x + thumb_quad.width,
+                    thumb_quad.x(),
+                    thumb_quad.x() + thumb_quad.width(),
                     scroller_relative_position.x() as i32,
                 )
             };
@@ -923,7 +923,7 @@ impl ScrollbarController {
         if scrollbar_part == ScrollbarPart::kForwardTrack {
             return host.Scrollbar_ForwardTrackRect(&scrollbar);
         }
-        Rect::new(0, 0, 0, 0)
+        Rect::FromXYWH(0, 0, 0, 0)
     }
     // Source: cc/input/scrollbar_controller.cc:823-851
     fn GetScrollDeltaForScrollbarPart<H: ScrollbarHost + ?Sized>(

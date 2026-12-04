@@ -16,7 +16,7 @@
 
 use super::{ResidentCursorGeometry, ResidentCursorGeometryError};
 use crate::core::layout::hit_test_location::HitTestLocation;
-use foundation::{gfx, Persistent, PhysicalOffset, PhysicalRect, PhysicalSize};
+use foundation::{ Persistent, PhysicalOffset, PhysicalRect, PhysicalSize};
 use layout::{values::OverflowControlHit, object::Scrollbar};
 use ::layout::values::DocumentSelectionPosition;
 use ::layout::result::{FragmentPaintData, PaintFragmentCursor};

@@ -165,7 +165,7 @@ impl SolidColorScrollbarLayerImpl {
         let size = self.base().bounds(c);
         self.base().AppendDebugBorderQuad(
             pass,
-            Rect::new(0, 0, size.width(), size.height()),
+            Rect::FromXYWH(0, 0, size.width(), size.height()),
             state,
             data,
             c,

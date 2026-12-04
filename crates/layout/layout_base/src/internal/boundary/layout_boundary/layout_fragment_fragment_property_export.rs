@@ -402,7 +402,7 @@ pub(crate) fn BindClipPathResource(
     object: &LayoutObject,
     style: &StyleComputedStyle,
     mut clip: crate::internal::paint_input::ClipPathPaint,
-    reference_box: foundation::gfx::RectF,
+    reference_box: gfx::RectF,
 ) -> Option<crate::internal::paint_input::ClipPathPaint> {
     let Some(url) = clip.reference_url.as_deref() else {
         return Some(clip);
@@ -421,7 +421,7 @@ fn BindLiveClipPathResource(
     object: &LayoutObject,
     style: &StyleComputedStyle,
     clip: &mut crate::internal::paint_input::ClipPathPaint,
-    reference_box: foundation::gfx::RectF,
+    reference_box: gfx::RectF,
 ) -> Option<bool> {
     let hooks = crate::internal::svg_resource_hooks::SvgResourceHooksFor(object)?;
     let reference = ReferenceClipPathOf(style)?;
@@ -448,7 +448,7 @@ pub(crate) fn BindMaskResources(
     object: &LayoutObject,
     style: &StyleComputedStyle,
     layers: &mut [crate::internal::paint_input::PaintMaskLayer],
-    reference_box: foundation::gfx::RectF,
+    reference_box: gfx::RectF,
 ) {
     let hooks = crate::internal::svg_resource_hooks::SvgResourceHooksFor(object);
     let mut bindings = layout_style_paint::style_paint_values::MaskReferences(style);
@@ -487,7 +487,7 @@ fn BindLiveMaskReference(
     style: &StyleComputedStyle,
     hooks: &crate::internal::svg_resource_hooks::SvgResourceHooks,
     reference: &mut crate::internal::paint_input::SvgMaskReference,
-    reference_box: foundation::gfx::RectF,
+    reference_box: gfx::RectF,
 ) -> bool {
     let Some(mask) = LocalMaskSourceOf(style, &reference.id, reference.scope) else {
         return false;
@@ -524,7 +524,7 @@ pub(crate) fn BindFilterResources(
     style: &StyleComputedStyle,
     operations: &layout_style::style::filter_operations::FilterOperations,
     filters: &mut [crate::internal::paint_input::PaintFilterOperation],
-    reference_box: foundation::gfx::RectF,
+    reference_box: gfx::RectF,
 ) {
     let hooks = object.and_then(crate::internal::svg_resource_hooks::SvgResourceHooksFor);
     let mut client_paints = None;
@@ -675,7 +675,7 @@ pub(crate) fn LivePaintLayerFirstFragmentVisualRect(layer: &crate::internal::pai
         layout_object.VisualOverflowRect()
     };
     visual_rect = layout_object.ApplyFiltersToRect(&visual_rect);
-    let visual_rect = foundation::gfx::ToEnclosingRect(gfx::RectF::from(visual_rect));
+    let visual_rect = gfx::ToEnclosingRect(gfx::RectF::from(visual_rect));
     FragmentPaintRect {
         offset: Offset {
             x: visual_rect.x() as f64,

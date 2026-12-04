@@ -178,7 +178,7 @@ impl TransformNode {
         read(|a| {
             self.node().GetStickyConstraint(a).map(|v| {
                 let r = |p: paint_artifact::PaintRect| {
-                    RectF::new(p.x as f32, p.y as f32, p.width as f32, p.height as f32)
+                    RectF::FromXYWH(p.x as f32, p.y as f32, p.width as f32, p.height as f32)
                 };
                 crate::cc::trees::sticky_position_constraint::StickyPositionConstraint {
                     is_anchored_left: v.anchored[0],
@@ -474,7 +474,7 @@ impl ClipNode {
         read(|a| super::TransformNode::from_arc(self.node().LocalTransformSpace(a).clone()))
     }
     pub fn PaintClipRectRect(&self) -> RectF {
-        read(|a| self.node().PaintClipRect(a)).map(|r|RectF::new(r.x as f32,r.y as f32,r.width as f32,r.height as f32)).unwrap_or_else(||*crate::third_party::blink::renderer::platform::graphics::paint::float_clip_rect::FloatClipRect::default().Rect())
+        read(|a| self.node().PaintClipRect(a)).map(|r|RectF::FromXYWH(r.x as f32,r.y as f32,r.width as f32,r.height as f32)).unwrap_or_else(||*crate::third_party::blink::renderer::platform::graphics::paint::float_clip_rect::FloatClipRect::default().Rect())
     }
     pub fn LowestCommonAncestor(&self, other: &Self) -> Self {
         self.lowest_common_ancestor(other)
@@ -492,7 +492,7 @@ impl ClipNode {
             (node.PaintClipRect(a), node.PaintClipRadii(a))
         });
         rect.map(|r| RRectF {
-            rect: RectF::new(r.x as f32, r.y as f32, r.width as f32, r.height as f32),
+            rect: RectF::FromXYWH(r.x as f32, r.y as f32, r.width as f32, r.height as f32),
             corner_radii: [
                 radii.top_left,
                 radii.top_right,

@@ -26,7 +26,7 @@ use font_engine::shaping::{
     RunSegmenterRange,
 };
 use font_engine::{FontCompute, FontEngine, FontEngineMetrics, FontError};
-use foundation::{gfx, AtomicString, LayoutHeapScope, LifecycleInvalidation};
+use foundation::{ AtomicString, LayoutHeapScope, LifecycleInvalidation};
 use std::ffi::c_void;
 
 const kRoboto: &[u8] = include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf");

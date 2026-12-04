@@ -191,8 +191,8 @@ impl Surface {
         let Some(root) = frame.render_pass_list.last() else {
             return false;
         };
-        root.output_rect.width == self.surface_info_.size_in_pixels().width()
-            && root.output_rect.height == self.surface_info_.size_in_pixels().height()
+        root.output_rect.width() == self.surface_info_.size_in_pixels().width()
+            && root.output_rect.height() == self.surface_info_.size_in_pixels().height()
             && frame.metadata.device_scale_factor == self.surface_info_.device_scale_factor()
     }
     pub fn CommitFrame(&mut self, mut frame: FrameData) -> QueueFrameResult {

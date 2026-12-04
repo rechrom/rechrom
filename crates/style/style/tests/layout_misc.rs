@@ -96,7 +96,7 @@ fn layout_initial_inherit_and_typed_math_values() {
     );
     assert_eq!(
         p.AspectRatio().GetRatio(),
-        foundation::gfx::SizeF::new(6.0, 4.0)
+        gfx::SizeF::new(6.0, 4.0)
     );
     assert_eq!(p.AspectRatio(), c.AspectRatio());
     assert_eq!((p.ColumnCount(), c.ColumnCount()), (5, 5));
@@ -304,7 +304,7 @@ fn invalid_declarations_preserve_valid_computed_style_values() {
     let x = computed_style(&owner, "x");
     assert_eq!(
         x.AspectRatio().GetRatio(),
-        foundation::gfx::SizeF::new(4.0, 3.0)
+        gfx::SizeF::new(4.0, 3.0)
     );
     assert_eq!((x.ColumnCount(), x.ColumnWidth(), x.Orphans()), (3, 8.0, 3));
     assert_eq!(x.Contain(), Containment::kContainsPaint.value() as u32);

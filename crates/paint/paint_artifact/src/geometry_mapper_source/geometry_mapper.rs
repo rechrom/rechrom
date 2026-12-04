@@ -208,7 +208,7 @@ where
         }) {
             return 1.;
         }
-        let mut rect = RectF::new(0., 0., 1., 1.);
+        let mut rect = RectF::FromXYWH(0., 0., 1., 1.);
         Self::SourceToDestinationRect(source, destination, &mut rect);
         if rect.height() < rect.width() {
             rect.height()
@@ -338,11 +338,11 @@ where
                 }
                 if !rect.IsInfinite() {
                     let mapped = context.FilterMapRect(&filter, ToEnclosingRect(*rect.Rect()));
-                    *rect.RectMut() = RectF::new(
-                        mapped.x as f32,
-                        mapped.y as f32,
-                        mapped.width as f32,
-                        mapped.height as f32,
+                    *rect.RectMut() = RectF::FromXYWH(
+                        mapped.x() as f32,
+                        mapped.y() as f32,
+                        mapped.width() as f32,
+                        mapped.height() as f32,
                     );
                 }
             }
@@ -522,7 +522,7 @@ where
         state2: &C::State,
     ) -> bool {
         if state1.Transform() == state2.Transform() && same_clip(state1.Clip(), state2.Clip()) {
-            return rect1.Intersects(*rect2);
+            return rect1.Intersects(&*rect2);
         }
         let root = context.RootState();
         let common = context.MakeState(
@@ -593,7 +593,7 @@ where
     ) -> bool {
         let v1 = Self::VisualRectForCompositingOverlap(context, rect1, state1, common);
         let v2 = Self::VisualRectForCompositingOverlap(context, rect2, state2, common);
-        v1.Intersects(v2)
+        v1.Intersects(&v2)
     }
     fn VisualRectForCompositingOverlap(
         context: &C,
@@ -636,16 +636,16 @@ where
         let content = scroll.ScrollContentsRect();
         let container = scroll.ScrollContainerRect();
         // Source gfx::Size subtraction clamps to non-negative values before SizeF.
-        let width = (content.width - container.width).max(0) as f32;
-        let height = (content.height - container.height).max(0) as f32;
+        let width = (content.width() - container.width()).max(0) as f32;
+        let height = (content.height() - container.height()).max(0) as f32;
         rect.Offset(-width, -height);
         rect.set_width(rect.width() + width);
         rect.set_height(rect.height() + height);
-        rect.Intersect(RectF::new(
-            container.x as f32,
-            container.y as f32,
-            container.width as f32,
-            container.height as f32,
+        rect.Intersect(RectF::FromXYWH(
+            container.x() as f32,
+            container.y() as f32,
+            container.width() as f32,
+            container.height() as f32,
         ));
         *state = Self::ScrollContainerState(context, scroll);
     }
@@ -692,11 +692,11 @@ where
         }
         if state.Transform().HasScrollNode() {
             let rect = state.Transform().ScrollContentsRect();
-            return Some(RectF::new(
-                rect.x as f32,
-                rect.y as f32,
-                rect.width as f32,
-                rect.height as f32,
+            return Some(RectF::FromXYWH(
+                rect.x() as f32,
+                rect.y() as f32,
+                rect.width() as f32,
+                rect.height() as f32,
             ));
         }
         None

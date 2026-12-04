@@ -8,7 +8,7 @@ use crate::{
     layout_engine::LayoutEngine,
 };
 use crate::vtt_geometry::{VTTCueLayoutFacts, VTTLayoutObjectId};
-use foundation::{gfx, DynamicTo, PhysicalSize};
+use foundation::{ DynamicTo, PhysicalSize};
 use crate::inline_cursor::InlineCursor;
 impl LayoutEngine {
     pub fn VTTCueLayoutObject(&self, node: u64) -> Option<VTTLayoutObjectId> {

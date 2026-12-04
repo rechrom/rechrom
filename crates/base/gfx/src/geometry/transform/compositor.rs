@@ -373,14 +373,14 @@ impl Transform {
         }
     }
     // Source: ui/gfx/geometry/transform.cc:667-693
-    pub fn To2dTranslation(&self) -> foundation_base::gfx_geometry::Vector2dF {
-        foundation_base::gfx_geometry::Vector2dF::new(
+    pub fn To2dTranslation(&self) -> crate::geometry::Vector2dF {
+        crate::geometry::Vector2dF::new(
             Self::clamp_float_geometry(self.rc(0, 3)),
             Self::clamp_float_geometry(self.rc(1, 3)),
         )
     }
-    pub fn To2dScale(&self) -> foundation_base::gfx_geometry::Vector2dF {
-        foundation_base::gfx_geometry::Vector2dF::new(
+    pub fn To2dScale(&self) -> crate::geometry::Vector2dF {
+        crate::geometry::Vector2dF::new(
             Self::clamp_float_geometry(self.rc(0, 0)),
             Self::clamp_float_geometry(self.rc(1, 1)),
         )
@@ -388,15 +388,15 @@ impl Transform {
     // Source: ui/gfx/geometry/transform.cc:699-704
     pub fn MapPoint(
         &self,
-        point: foundation_base::gfx_geometry::PointF,
-    ) -> foundation_base::gfx_geometry::PointF {
+        point: crate::geometry::PointF,
+    ) -> crate::geometry::PointF {
         self.map_point(point)
     }
     // Source: ui/gfx/geometry/transform.cc:706-713,1059-1077
     // Three coordinates are the external gfx Point3F field boundary only.
     pub fn MapPoint3d(&self, point: [f32; 3]) -> [f32; 3] {
         if matches!(self.representation, Representation::Axis2d { .. }) {
-            let p = self.MapPoint(foundation_base::gfx_geometry::PointF::new(
+            let p = self.MapPoint(crate::geometry::PointF::new(
                 point[0], point[1],
             ));
             return [p.x(), p.y(), point[2]];
@@ -415,23 +415,23 @@ impl Transform {
     // Source: ui/gfx/geometry/transform.cc:868-925.
     pub fn ProjectPoint(
         &self,
-        point: foundation_base::gfx_geometry::PointF,
-    ) -> foundation_base::gfx_geometry::PointF {
+        point: crate::geometry::PointF,
+    ) -> crate::geometry::PointF {
         self.ProjectPointWithClamped(point, None)
     }
 
     // Source ui/gfx/geometry/transform.cc:928-945. Preserve the all-behind-
     // camera empty-quad rule; projecting its bounding rect is not equivalent.
-    pub fn ProjectQuad(&self, quad: crate::gfx_quad_f::QuadF) -> crate::gfx_quad_f::QuadF {
+    pub fn ProjectQuad(&self, quad: crate::geometry::quad_f::QuadF) -> crate::geometry::quad_f::QuadF {
         let mut clamped = [false; 4];
-        let result = crate::gfx_quad_f::QuadF::new(
+        let result = crate::geometry::quad_f::QuadF::new(
             self.ProjectPointWithClamped(*quad.p1(), Some(&mut clamped[0])),
             self.ProjectPointWithClamped(*quad.p2(), Some(&mut clamped[1])),
             self.ProjectPointWithClamped(*quad.p3(), Some(&mut clamped[2])),
             self.ProjectPointWithClamped(*quad.p4(), Some(&mut clamped[3])),
         );
         if clamped.iter().all(|clamped| *clamped) {
-            crate::gfx_quad_f::QuadF::default()
+            crate::geometry::quad_f::QuadF::default()
         } else {
             result
         }
@@ -439,10 +439,10 @@ impl Transform {
 
     pub fn ProjectPointWithClamped(
         &self,
-        point: foundation_base::gfx_geometry::PointF,
+        point: crate::geometry::PointF,
         mut clamped: Option<&mut bool>,
-    ) -> foundation_base::gfx_geometry::PointF {
-        use foundation_base::gfx_geometry::PointF;
+    ) -> crate::geometry::PointF {
+        use crate::geometry::PointF;
 
         if let Some(clamped) = clamped.as_mut() {
             **clamped = false;
@@ -585,7 +585,7 @@ impl Transform {
     // Source: ui/gfx/geometry/transform_util.cc:124-179
     pub fn TryComputeTransform2dScaleComponents(
         &self,
-    ) -> Option<foundation_base::gfx_geometry::Vector2dF> {
+    ) -> Option<crate::geometry::Vector2dF> {
         if self.rc(3, 0) != 0. || self.rc(3, 1) != 0. {
             return None;
         }
@@ -608,7 +608,7 @@ impl Transform {
         };
         let x = scale_axis(self.rc(0, 0), self.rc(1, 0), self.rc(2, 0));
         let y = scale_axis(self.rc(0, 1), self.rc(1, 1), self.rc(2, 1));
-        Some(foundation_base::gfx_geometry::Vector2dF::new(
+        Some(crate::geometry::Vector2dF::new(
             Self::clamp_float_geometry((x * w_scale) as f64),
             Self::clamp_float_geometry((y * w_scale) as f64),
         ))
@@ -616,9 +616,9 @@ impl Transform {
     pub fn ComputeTransform2dScaleComponents(
         &self,
         fallback: f32,
-    ) -> foundation_base::gfx_geometry::Vector2dF {
+    ) -> crate::geometry::Vector2dF {
         self.TryComputeTransform2dScaleComponents()
-            .unwrap_or_else(|| foundation_base::gfx_geometry::Vector2dF::new(fallback, fallback))
+            .unwrap_or_else(|| crate::geometry::Vector2dF::new(fallback, fallback))
     }
 }
 

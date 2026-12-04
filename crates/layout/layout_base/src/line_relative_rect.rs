@@ -3,7 +3,7 @@
 #![allow(non_snake_case)]
 
 use foundation::{
-    blink_geometry::transforms::affine_transform::AffineTransform, gfx, FloorToInt, LayoutUnit,
+    blink_geometry::transforms::affine_transform::AffineTransform,  FloorToInt, LayoutUnit,
     PhysicalOffset, PhysicalRect, SnapSizeToPixel, WritingMode,
 };
 use crate::fragment_item::FragmentItem;

@@ -353,15 +353,15 @@ fn layout_image_replaced_content_matches_object_fit_position_and_clip_contract()
         assert_eq!(input.CachedResourcePriority(), Some(priority));
         assert_eq!(
             input.CachedSpeculativeDecodeSize(),
-            foundation::gfx::Size::default()
+            gfx::Size::default()
         );
         assert_eq!(
             input.ComputeSpeculativeDecodeSize(),
-            foundation::gfx::Size::new(80, 80)
+            gfx::Size::new(80, 80)
         );
         assert_eq!(
             input.CachedSpeculativeDecodeSize(),
-            foundation::gfx::Size::new(80, 80)
+            gfx::Size::new(80, 80)
         );
         let quality = input.ComputeSpeculativeDecodeQuality();
         assert_eq!(quality, input.StyleRef().GetInterpolationQuality());

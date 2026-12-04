@@ -7,7 +7,7 @@ use foundation::graphics_types;
 use std::ops::{Deref, DerefMut};
 
 use foundation::{
-    gfx, LayoutUnit, PhysicalOffset, PhysicalRect, To, TransformState, Vector, Visitor,
+     LayoutUnit, PhysicalOffset, PhysicalRect, To, TransformState, Vector, Visitor,
 };
 use crate::inline_cursor::InlineCursor;
 use layout_geometry::geometry::box_strut::PhysicalBoxStrut;

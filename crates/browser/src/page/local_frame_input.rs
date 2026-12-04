@@ -3,7 +3,7 @@
 //! Document/Interaction/Layout owners remain resident in the same Page domain.
 use super::local_frame::{LocalFrame, LocalFrameDomain, LocalFrameRuntime};
 use super::*;
-use foundation::{gfx, LayoutUnit, PhysicalSize, TouchAction};
+use foundation::{ LayoutUnit, PhysicalSize, TouchAction};
 use interaction::embedder::hit_test::{
     FramePointerFrame, PagePointerGeometry, PointerGeometryError, PointerHit,
     PreparedPointerHitTest,

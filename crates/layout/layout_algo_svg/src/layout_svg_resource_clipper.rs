@@ -25,7 +25,7 @@ pub struct LayoutSVGResourceClipper {
     // ClipContent after SVGResources::GetClipper ran FindCycle.
     cached_content: RefCell<Option<Arc<SvgClipPathGraph>>>,
     // local_clip_bounds_ (clipper.h:85): empty until CalculateLocalClipBounds.
-    local_clip_bounds: Cell<foundation::gfx::RectF>,
+    local_clip_bounds: Cell<gfx::RectF>,
 }
 impl LayoutSVGResourceClipper {
     pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
@@ -34,7 +34,7 @@ impl LayoutSVGResourceClipper {
         Self {
             resource,
             cached_content: RefCell::new(None),
-            local_clip_bounds: Cell::new(foundation::gfx::RectF::default()),
+            local_clip_bounds: Cell::new(gfx::RectF::default()),
         }
     }
     /// core/layout/svg/layout_svg_resource_clipper.cc:230-235. Read the
@@ -56,7 +56,7 @@ impl LayoutSVGResourceClipper {
     /// core/layout/svg/layout_svg_resource_clipper.cc:237-247.
     pub fn CalculateClipTransform(
         &self,
-        reference: foundation::gfx::RectF,
+        reference: gfx::RectF,
     ) -> foundation::blink_geometry::transforms::affine_transform::AffineTransform {
         let mut transform = self.ElementTransformIncludingMotion();
         if self.UsesObjectBoundingBoxUnits() {
@@ -72,7 +72,7 @@ impl LayoutSVGResourceClipper {
     /// layout_svg_resource_clipper.cc:122-129.
     pub fn RemoveAllClientsFromCache(&self) {
         self.cached_content.borrow_mut().take();
-        self.local_clip_bounds.set(foundation::gfx::RectF::default());
+        self.local_clip_bounds.set(gfx::RectF::default());
         self.MarkAllClientsForInvalidation(kClipCacheInvalidation | kPaintInvalidation);
     }
 
@@ -84,7 +84,7 @@ impl LayoutSVGResourceClipper {
     /// the cache be borrowed mutably.
     pub fn ClipContent(
         &self,
-        _reference_box: foundation::gfx::RectF,
+        _reference_box: gfx::RectF,
     ) -> Option<Arc<SvgClipPathGraph>> {
         // The cache lives until RemoveAllClientsFromCache: the routed SVG
         // resource invalidations of this clipPath, its children (attributes,
@@ -109,7 +109,7 @@ impl LayoutSVGResourceClipper {
     }
 
     /// ResourceBoundingBox (layout_svg_resource_clipper.cc:288-296).
-    pub fn ResourceBoundingBox(&self, reference_box: foundation::gfx::RectF) -> foundation::gfx::RectF {
+    pub fn ResourceBoundingBox(&self, reference_box: gfx::RectF) -> gfx::RectF {
         if self.local_clip_bounds.get().IsEmpty() {
             let object: &LayoutObject = self;
             self.local_clip_bounds

@@ -145,14 +145,14 @@ pub fn GetViewTransitionTransform(shared: Rect, output: Rect) -> FrameTransform 
     let mut transform = FrameTransform::default();
     transform
         .transform_mut()
-        .Translate(shared.x as f32, shared.y as f32);
+        .Translate(shared.x() as f32, shared.y() as f32);
     transform.transform_mut().Scale(
-        shared.width as f32 / output.width as f32,
-        shared.height as f32 / output.height as f32,
+        shared.width() as f32 / output.width() as f32,
+        shared.height() as f32 / output.height() as f32,
     );
     transform.transform_mut().Translate(
-        output.x.wrapping_neg() as f32,
-        output.y.wrapping_neg() as f32,
+        output.x().wrapping_neg() as f32,
+        output.y().wrapping_neg() as f32,
     );
     transform
 }

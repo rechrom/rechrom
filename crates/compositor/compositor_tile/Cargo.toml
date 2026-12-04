@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+gfx = { path = "../../base/gfx" }
 browser_tracing = { path = "../../base/tracing" }
 # cc/paint and cc/raster values the tile classes name (DrawImage, PaintImage,
 # RasterSource, PaintWorkletRecordMap) and the viz resource values.

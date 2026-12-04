@@ -7,7 +7,7 @@ use crate::{
     },
     layout_engine::LayoutEngine,
 };
-use foundation::{gfx, DynamicTo, PhysicalOffset};
+use foundation::{ DynamicTo, PhysicalOffset};
 use layout_style::style::outline_type::OutlineType;
 impl LayoutEngine {
     pub fn AnchorMetricsBoundingBox(

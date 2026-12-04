@@ -2,7 +2,6 @@
 //! Chromium visual_viewport.cc:1062-1087 and chrome_client_impl.cc:609-636;
 //! widget_base.cc:2059-2062. These small values are supplied by the original
 //! FrameView/VisualViewport/widget owners for the duration of one query.
-use foundation::gfx;
 
 /// Native widget visual-properties input, independent of DOM or selection.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
 use foundation::{
-    gfx, CompositorElementId, CompositorElementIdFromUniqueObjectId, CompositorElementIdNamespace,
+     CompositorElementId, CompositorElementIdFromUniqueObjectId, CompositorElementIdNamespace,
     DynamicTo, GCedHeapVector, HeapHashSet, LayoutUnit, PhysicalOffset, RuntimeEnabledFeatures,
     Visitor,
 };

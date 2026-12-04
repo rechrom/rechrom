@@ -1,7 +1,7 @@
 // Copyright The Chromium Authors. See third_party/NOTICE.chromium-svg-text-bounds.
 #![allow(non_snake_case)]
 
-use foundation::{gfx, To};
+use foundation::{ To};
 use layout_base::internal::layout_object::LayoutObject;
 
 use crate::layout_svg_inline::LayoutSVGInline;

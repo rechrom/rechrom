@@ -313,7 +313,7 @@ pub fn ProjectListMarkerImage(
                     / 2.0
             },
         );
-    let default_size = foundation::gfx::SizeF::new(side, side);
+    let default_size = gfx::SizeF::new(side, side);
     let respect_orientation = computed_style.ImageOrientation();
     let size = image.ImageSize(zoom, &default_size, respect_orientation);
     let natural_width = f64::from(size.width()) / f64::from(zoom);

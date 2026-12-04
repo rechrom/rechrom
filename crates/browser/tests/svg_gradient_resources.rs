@@ -101,9 +101,9 @@ fn server(page: &Page, name: &str, stroke: bool) -> Option<Arc<SvgPaintServer>> 
     let resources = find_fragment(&page.CurrentFrame().unwrap().fragments, wanted)
         .unwrap_or_else(|| panic!("missing published fragment {name}"))
         .SvgResources()?;
-    let reference_box = foundation::gfx::RectF::new(
-        foundation::gfx::PointF::new(0.0, 0.0),
-        foundation::gfx::SizeF::new(10.0, 10.0),
+    let reference_box = gfx::RectF::new(
+        gfx::PointF::new(0.0, 0.0),
+        gfx::SizeF::new(10.0, 10.0),
     );
     if stroke {
         resources.StrokeShader(reference_box, 1.0)

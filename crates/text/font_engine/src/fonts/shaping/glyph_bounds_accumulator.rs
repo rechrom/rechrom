@@ -3,7 +3,7 @@
 use super::glyph_data::GlyphOffset;
 use crate::fonts::font_baseline::FontBaseline;
 use crate::fonts::font_metrics::FontMetrics;
-use foundation::gfx::{PointF, RectF, SizeF};
+use gfx::{PointF, RectF, SizeF};
 
 // cpp: font_engine/fonts/shaping/glyph_bounds_accumulator.h:44-94
 #[derive(Clone, Copy, Debug, Default)]

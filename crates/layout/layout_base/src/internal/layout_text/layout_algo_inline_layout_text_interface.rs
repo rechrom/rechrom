@@ -8,7 +8,7 @@ use std::ops::{Deref, DerefMut};
 use super::super::algorithm_forward::{OffsetMapping, TextDiffRange};
 use font_engine::description::Font;
 use foundation::{
-    gfx, ETextSecurity, ETextTransform, LayoutUnit, PhysicalOffset, PhysicalRect, String, Vector,
+     ETextSecurity, ETextTransform, LayoutUnit, PhysicalOffset, PhysicalRect, String, Vector,
     Visitor,
 };
 use graphics_types::graphics::dom_node_id::{kInvalidDOMNodeId, DOMNodeId};

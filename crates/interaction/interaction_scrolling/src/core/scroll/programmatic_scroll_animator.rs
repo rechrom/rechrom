@@ -4,7 +4,8 @@
 //! clock and completion values and a typed scheduling/output sink.
 use super::scrollable_area::{ScrollCallback, ScrollCompletionMode};
 use crate::cc::trees::scroll_source_type::ScrollSourceType;
-use foundation::{gfx::Vector2dF, CompositorElementId};
+use foundation::{ CompositorElementId};
+use gfx::Vector2dF;
 use scroll_animation::{
     animation_id_provider::AnimationIdProvider,
     scroll_offset_animation_curve::{ScrollCurveConfig, ScrollOffsetAnimationCurve, ScrollType},

@@ -162,8 +162,8 @@ impl RasterInvalidationTracking {
 
         // Some antialiasing effects overflow the invalidation rectangle.
         let expanded = Rect::FromBounds(
-            rect.x.saturating_sub(1),
-            rect.y.saturating_sub(1),
+            rect.x().saturating_sub(1),
+            rect.y().saturating_sub(1),
             rect.right().saturating_add(1),
             rect.bottom().saturating_add(1),
         );
@@ -187,11 +187,11 @@ impl RasterInvalidationTracking {
     ) -> std::cmp::Ordering {
         second
             .rect
-            .width
-            .cmp(&first.rect.width)
-            .then_with(|| second.rect.height.cmp(&first.rect.height))
-            .then_with(|| second.rect.x.cmp(&first.rect.x))
-            .then_with(|| second.rect.y.cmp(&first.rect.y))
+            .width()
+            .cmp(&first.rect.width())
+            .then_with(|| second.rect.height().cmp(&first.rect.height()))
+            .then_with(|| second.rect.x().cmp(&first.rect.x()))
+            .then_with(|| second.rect.y().cmp(&first.rect.y()))
             .then_with(|| {
                 first
                     .client_debug_name
@@ -225,10 +225,10 @@ impl RasterInvalidationTracking {
                     .iter()
                     .map(|value| {
                         let rect = [
-                            value.rect.x,
-                            value.rect.y,
-                            value.rect.width,
-                            value.rect.height,
+                            value.rect.x(),
+                            value.rect.y(),
+                            value.rect.width(),
+                            value.rect.height(),
                         ];
                         if detailed {
                             serde_json::json!({
@@ -309,14 +309,14 @@ impl RasterInvalidationTracking {
 
         let mut mismatching_pixels = 0;
         const K_MAX_MISMATCHES_TO_REPORT: i32 = 50;
-        for bitmap_y in 0..rect.height {
+        for bitmap_y in 0..rect.height() {
             if old_bitmap.RowsEqual(&new_bitmap, bitmap_y) {
                 new_bitmap.ClearRow(bitmap_y);
                 continue;
             }
-            let layer_y = bitmap_y + rect.y;
-            for bitmap_x in 0..rect.width {
-                let layer_x = bitmap_x + rect.x;
+            let layer_y = bitmap_y + rect.y();
+            for bitmap_x in 0..rect.width() {
+                let layer_x = bitmap_x + rect.x();
                 let old_pixel = old_bitmap.Pixel(bitmap_x, bitmap_y);
                 let new_pixel = new_bitmap.Pixel(bitmap_x, bitmap_y);
                 if PixelsDiffer(old_pixel, new_pixel)
@@ -428,8 +428,8 @@ mod tests {
             state.rasterize_calls += 1;
             let row = state.rows.remove(0);
             Some(TrackingBitmap {
-                width: rect.width,
-                pixels: row[rect.x as usize..rect.right() as usize].to_vec(),
+                width: rect.width(),
+                pixels: row[rect.x() as usize..rect.right() as usize].to_vec(),
             })
         }
 
@@ -469,7 +469,7 @@ mod tests {
     #[test]
     fn json_name_order_uses_utf16_code_units_like_code_unit_compare() {
         let (mut tracking, _) = tracking();
-        let rect = Rect::new(0, 0, 1, 1);
+        let rect = Rect::FromXYWH(0, 0, 1, 1);
         tracking.AddInvalidation(1, "\u{e000}", rect, PaintInvalidationReason::kLayout);
         tracking.AddInvalidation(2, "\u{10000}", rect, PaintInvalidationReason::kLayout);
 
@@ -486,13 +486,13 @@ mod tests {
         tracking.AddInvalidation(
             1,
             "large",
-            Rect::new(0, 0, 10, 10),
+            Rect::FromXYWH(0, 0, 10, 10),
             PaintInvalidationReason::kLayout,
         );
         tracking.AddInvalidation(
             2,
             "small",
-            Rect::new(2, 3, 4, 5),
+            Rect::FromXYWH(2, 3, 4, 5),
             PaintInvalidationReason::kLayout,
         );
 
@@ -508,7 +508,7 @@ mod tests {
         tracking.AddInvalidation(
             7,
             "client",
-            Rect::new(1, 2, 3, 4),
+            Rect::FromXYWH(1, 2, 3, 4),
             PaintInvalidationReason::kLayout,
         );
 
@@ -555,16 +555,16 @@ mod tests {
         changed_again[2] = 0xff303030;
         state.lock().unwrap().rows = vec![old, changed.clone(), changed, changed_again];
 
-        tracking.CheckUnderInvalidations("layer", record(), Rect::new(0, 0, 5, 1));
+        tracking.CheckUnderInvalidations("layer", record(), Rect::FromXYWH(0, 0, 5, 1));
         assert_eq!(state.lock().unwrap().rasterize_calls, 0);
 
         tracking.AddInvalidation(
             7,
             "client",
-            Rect::new(1, 0, 1, 1),
+            Rect::FromXYWH(1, 0, 1, 1),
             PaintInvalidationReason::kLayout,
         );
-        tracking.CheckUnderInvalidations("layer", record(), Rect::new(0, 0, 5, 1));
+        tracking.CheckUnderInvalidations("layer", record(), Rect::FromXYWH(0, 0, 5, 1));
 
         let mut json = serde_json::json!({});
         tracking.AsJSON(&mut json, true);
@@ -572,7 +572,7 @@ mod tests {
         assert_eq!(json["underInvalidations"][0]["x"], 4);
         assert_eq!(state.lock().unwrap().overlay, [0, 0, 0, 0, 0xffa00000]);
 
-        tracking.CheckUnderInvalidations("layer", record(), Rect::new(0, 0, 5, 1));
+        tracking.CheckUnderInvalidations("layer", record(), Rect::FromXYWH(0, 0, 5, 1));
         let mut json = serde_json::json!({});
         tracking.AsJSON(&mut json, true);
         assert_eq!(json["underInvalidations"].as_array().unwrap().len(), 2);

@@ -54,10 +54,10 @@ fn ExpectOcclusion(occlusion: &Occlusion, rects: &[Rect; 4], expected: [bool; 4]
 
 fn QueryRects() -> [Rect; 4] {
     [
-        Rect::new(0, 0, 10, 10),
-        Rect::new(10, 0, 10, 10),
-        Rect::new(0, 10, 10, 10),
-        Rect::new(10, 10, 10, 10),
+        Rect::FromXYWH(0, 0, 10, 10),
+        Rect::FromXYWH(10, 0, 10, 10),
+        Rect::FromXYWH(0, 10, 10, 10),
+        Rect::FromXYWH(10, 10, 10, 10),
     ]
 }
 
@@ -217,11 +217,11 @@ fn GetUnoccludedContentRectNoTransform() {
     let some_occluded =
         Occlusion::new(&Transform::default(), RegionWH(10, 10), RegionXYWH(10, 10, 10, 10));
 
-    let full_query_result = some_occluded.GetUnoccludedContentRect(Rect::new(0, 0, 20, 20));
-    assert_eq!(Rect::new(0, 0, 20, 20), full_query_result);
+    let full_query_result = some_occluded.GetUnoccludedContentRect(Rect::FromXYWH(0, 0, 20, 20));
+    assert_eq!(Rect::FromXYWH(0, 0, 20, 20), full_query_result);
 
-    let half_query_result = some_occluded.GetUnoccludedContentRect(Rect::new(10, 0, 10, 20));
-    assert_eq!(Rect::new(10, 0, 10, 10), half_query_result);
+    let half_query_result = some_occluded.GetUnoccludedContentRect(Rect::FromXYWH(10, 0, 10, 20));
+    assert_eq!(Rect::FromXYWH(10, 0, 10, 10), half_query_result);
 }
 
 // Source: cc/trees/occlusion_unittest.cc:217-241
@@ -233,19 +233,19 @@ fn GetUnoccludedContentRectScaled() {
     let some_occluded_half = Occlusion::new(&half_scale, RegionWH(5, 5), RegionXYWH(5, 5, 5, 5));
     let some_occluded_double =
         Occlusion::new(&double_scale, RegionWH(20, 20), RegionXYWH(20, 20, 20, 20));
-    let full_query_result_half = some_occluded_half.GetUnoccludedContentRect(Rect::new(0, 0, 20, 20));
+    let full_query_result_half = some_occluded_half.GetUnoccludedContentRect(Rect::FromXYWH(0, 0, 20, 20));
     let full_query_result_double =
-        some_occluded_double.GetUnoccludedContentRect(Rect::new(0, 0, 20, 20));
-    assert_eq!(Rect::new(0, 0, 20, 20), full_query_result_half);
-    assert_eq!(Rect::new(0, 0, 20, 20), full_query_result_double);
+        some_occluded_double.GetUnoccludedContentRect(Rect::FromXYWH(0, 0, 20, 20));
+    assert_eq!(Rect::FromXYWH(0, 0, 20, 20), full_query_result_half);
+    assert_eq!(Rect::FromXYWH(0, 0, 20, 20), full_query_result_double);
 
     let half_query_result_half =
-        some_occluded_half.GetUnoccludedContentRect(Rect::new(10, 0, 10, 20));
+        some_occluded_half.GetUnoccludedContentRect(Rect::FromXYWH(10, 0, 10, 20));
     // As in Chromium, the "double" query also reads some_occluded_half.
     let half_query_result_double =
-        some_occluded_half.GetUnoccludedContentRect(Rect::new(10, 0, 10, 20));
-    assert_eq!(Rect::new(10, 0, 10, 10), half_query_result_half);
-    assert_eq!(Rect::new(10, 0, 10, 10), half_query_result_double);
+        some_occluded_half.GetUnoccludedContentRect(Rect::FromXYWH(10, 0, 10, 20));
+    assert_eq!(Rect::FromXYWH(10, 0, 10, 10), half_query_result_half);
+    assert_eq!(Rect::FromXYWH(10, 0, 10, 10), half_query_result_double);
 }
 
 // Source: cc/trees/occlusion_unittest.cc:243-268
@@ -265,15 +265,15 @@ fn GetUnoccludedContentRectTranslated() {
         RegionXYWH(10, 110, 10, 10),
     );
 
-    let full_query_result_left = some_occluded_left.GetUnoccludedContentRect(Rect::new(0, 0, 20, 20));
-    let full_query_result_down = some_occluded_down.GetUnoccludedContentRect(Rect::new(0, 0, 20, 20));
-    assert_eq!(Rect::new(0, 0, 20, 20), full_query_result_left);
-    assert_eq!(Rect::new(0, 0, 20, 20), full_query_result_down);
+    let full_query_result_left = some_occluded_left.GetUnoccludedContentRect(Rect::FromXYWH(0, 0, 20, 20));
+    let full_query_result_down = some_occluded_down.GetUnoccludedContentRect(Rect::FromXYWH(0, 0, 20, 20));
+    assert_eq!(Rect::FromXYWH(0, 0, 20, 20), full_query_result_left);
+    assert_eq!(Rect::FromXYWH(0, 0, 20, 20), full_query_result_down);
 
     let half_query_result_left =
-        some_occluded_left.GetUnoccludedContentRect(Rect::new(10, 0, 10, 20));
+        some_occluded_left.GetUnoccludedContentRect(Rect::FromXYWH(10, 0, 10, 20));
     let half_query_result_down =
-        some_occluded_down.GetUnoccludedContentRect(Rect::new(10, 0, 10, 20));
-    assert_eq!(Rect::new(10, 0, 10, 10), half_query_result_left);
-    assert_eq!(Rect::new(10, 0, 10, 10), half_query_result_down);
+        some_occluded_down.GetUnoccludedContentRect(Rect::FromXYWH(10, 0, 10, 20));
+    assert_eq!(Rect::FromXYWH(10, 0, 10, 10), half_query_result_left);
+    assert_eq!(Rect::FromXYWH(10, 0, 10, 10), half_query_result_down);
 }

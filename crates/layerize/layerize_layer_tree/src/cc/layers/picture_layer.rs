@@ -439,7 +439,7 @@ impl LayerObject for PictureLayer {
         }
         let mut transformed = MathUtil::ProjectEnclosingClippedRect(&inverse, *rect);
         let bounds = *self.base_.bounds(c);
-        transformed.Intersect(Rect::new(0, 0, bounds.width(), bounds.height()));
+        transformed.Intersect(Rect::FromXYWH(0, 0, bounds.width(), bounds.height()));
         if transformed.IsEmpty() {
             return;
         }

@@ -201,7 +201,7 @@ impl VizOutput {
             .iter()
             .map(|pass| {
                 let damage = pass.DamageRect();
-                damage.width.max(0) as usize * damage.height.max(0) as usize
+                damage.width().max(0) as usize * damage.height().max(0) as usize
             })
             .sum()
     }
@@ -284,8 +284,8 @@ impl VizEngine {
                 .last()
                 .ok_or(VizError::MissingRenderPass)?;
             let size = gfx::geometry::Size::new(
-                root.output_rect.width,
-                root.output_rect.height,
+                root.output_rect.width(),
+                root.output_rect.height(),
             );
             let info = SurfaceInfo::new(
                 core,
@@ -582,7 +582,7 @@ mod tests {
     }
 
     fn frame(token: u32, damage: DeviceRect, contributing_damage: bool) -> CompositorFrame {
-        let rect = DeviceRect::new(0, 0, 10, 10);
+        let rect = DeviceRect::FromXYWH(0, 0, 10, 10);
         let mut pass = viz_common::CompositorRenderPass::default();
         pass.id = RenderPassId(1);
         pass.output_rect = rect;
@@ -596,7 +596,7 @@ mod tests {
     }
 
     fn frame_with_gpu_like_resource(token: u32) -> CompositorFrame {
-        let rect = DeviceRect::new(0, 0, 10, 10);
+        let rect = DeviceRect::FromXYWH(0, 0, 10, 10);
         let child_id = ResourceId(7);
         let mut pass = viz_common::CompositorRenderPass::default();
         pass.id = RenderPassId(1);
@@ -619,7 +619,7 @@ mod tests {
                 },
                 material: QuadMaterial::Tile {
                     resource_id: child_id,
-                    tex_coord_rect: gfx::geometry::RectF::new(
+                    tex_coord_rect: gfx::geometry::RectF::FromXYWH(
                         0.0, 0.0, 10.0, 10.0,
                     ),
                     nearest_neighbor: false,
@@ -653,7 +653,7 @@ mod tests {
     #[test]
     fn aggregate_retains_non_host_readable_transferable_resource_for_gpu_renderer() {
         let surface = SurfaceId(70);
-        let rect = DeviceRect::new(0, 0, 10, 10);
+        let rect = DeviceRect::FromXYWH(0, 0, 10, 10);
         let mut viz = VizEngine::New();
         viz.SubmitFrame(surface, frame_with_gpu_like_resource(1))
             .unwrap();
@@ -736,7 +736,7 @@ mod tests {
         child: SurfaceId,
         child_rect: DeviceRect,
     ) -> CompositorFrame {
-        let output = DeviceRect::new(0, 0, 30, 10);
+        let output = DeviceRect::FromXYWH(0, 0, 30, 10);
         let mut frame = frame(token, damage, true);
         let pass = frame.render_pass_list.last_mut().unwrap();
         pass.output_rect = output;
@@ -765,21 +765,21 @@ mod tests {
     fn nested_surface_quad_resolves_to_child_pass_and_propagates_damage() {
         let parent = SurfaceId(10);
         let child = SurfaceId(11);
-        let child_rect = DeviceRect::new(5, 0, 20, 10);
+        let child_rect = DeviceRect::FromXYWH(5, 0, 20, 10);
         let placement = SurfacePlacement {
             surface_id: parent,
-            destination: DeviceRect::new(0, 0, 30, 10),
+            destination: DeviceRect::FromXYWH(0, 0, 30, 10),
         };
         let mut viz = VizEngine::New();
-        viz.SubmitFrame(child, frame(1, DeviceRect::new(0, 0, 10, 10), true))
+        viz.SubmitFrame(child, frame(1, DeviceRect::FromXYWH(0, 0, 10, 10), true))
             .unwrap();
         viz.SubmitFrame(
             parent,
-            surface_frame(1, DeviceRect::new(0, 0, 30, 10), child, child_rect),
+            surface_frame(1, DeviceRect::FromXYWH(0, 0, 30, 10), child, child_rect),
         )
         .unwrap();
         let initial = viz
-            .Aggregate(DeviceRect::new(0, 0, 30, 10), &[placement])
+            .Aggregate(DeviceRect::FromXYWH(0, 0, 30, 10), &[placement])
             .unwrap();
         assert!(initial.Frame().RenderPasses().iter().any(|pass| {
             pass.quad_list
@@ -793,12 +793,12 @@ mod tests {
         }));
         viz.DidDraw(initial);
 
-        viz.SubmitFrame(child, frame(2, DeviceRect::new(0, 0, 2, 5), true))
+        viz.SubmitFrame(child, frame(2, DeviceRect::FromXYWH(0, 0, 2, 5), true))
             .unwrap();
         let next = viz
-            .Aggregate(DeviceRect::new(0, 0, 30, 10), &[placement])
+            .Aggregate(DeviceRect::FromXYWH(0, 0, 30, 10), &[placement])
             .unwrap();
-        assert_eq!(next.OutputDamageRect(), DeviceRect::new(5, 0, 4, 5));
+        assert_eq!(next.OutputDamageRect(), DeviceRect::FromXYWH(5, 0, 4, 5));
     }
 
     #[test]
@@ -807,21 +807,21 @@ mod tests {
         let missing = SurfaceId(21);
         let placement = SurfacePlacement {
             surface_id: parent,
-            destination: DeviceRect::new(0, 0, 30, 10),
+            destination: DeviceRect::FromXYWH(0, 0, 30, 10),
         };
         let mut viz = VizEngine::New();
         viz.SubmitFrame(
             parent,
             surface_frame(
                 1,
-                DeviceRect::new(0, 0, 30, 10),
+                DeviceRect::FromXYWH(0, 0, 30, 10),
                 missing,
-                DeviceRect::new(5, 0, 20, 10),
+                DeviceRect::FromXYWH(5, 0, 20, 10),
             ),
         )
         .unwrap();
         let output = viz
-            .Aggregate(DeviceRect::new(0, 0, 30, 10), &[placement])
+            .Aggregate(DeviceRect::FromXYWH(0, 0, 30, 10), &[placement])
             .unwrap();
         assert!(output.Frame().RenderPasses().iter().any(|pass| {
             pass.quad_list.iter().any(|quad| {
@@ -843,19 +843,19 @@ mod tests {
     fn late_video_surface_in_runtime_namespaces_replaces_missing_background() {
         let parent = SurfaceId(1_u64 << 63);
         let child = SurfaceId(1_u64 << 32);
-        let child_rect = DeviceRect::new(5, 0, 20, 10);
+        let child_rect = DeviceRect::FromXYWH(5, 0, 20, 10);
         let placement = SurfacePlacement {
             surface_id: parent,
-            destination: DeviceRect::new(0, 0, 30, 10),
+            destination: DeviceRect::FromXYWH(0, 0, 30, 10),
         };
         let mut viz = VizEngine::New();
         viz.SubmitFrame(
             parent,
-            surface_frame(1, DeviceRect::new(0, 0, 30, 10), child, child_rect),
+            surface_frame(1, DeviceRect::FromXYWH(0, 0, 30, 10), child, child_rect),
         )
         .unwrap();
         let missing = viz
-            .Aggregate(DeviceRect::new(0, 0, 30, 10), &[placement])
+            .Aggregate(DeviceRect::FromXYWH(0, 0, 30, 10), &[placement])
             .unwrap();
         assert!(missing.Frame().RenderPasses().iter().any(|pass| {
             pass.quad_list
@@ -864,10 +864,10 @@ mod tests {
         }));
         viz.DidDraw(missing);
 
-        viz.SubmitFrame(child, frame(1, DeviceRect::new(0, 0, 10, 10), true))
+        viz.SubmitFrame(child, frame(1, DeviceRect::FromXYWH(0, 0, 10, 10), true))
             .unwrap();
         let resolved = viz
-            .Aggregate(DeviceRect::new(0, 0, 30, 10), &[placement])
+            .Aggregate(DeviceRect::FromXYWH(0, 0, 30, 10), &[placement])
             .unwrap();
         assert!(resolved.Frame().RenderPasses().iter().any(|pass| {
             pass.quad_list
@@ -882,16 +882,16 @@ mod tests {
         let child = SurfaceId(1_u64 << 32);
         let placement = SurfacePlacement {
             surface_id: parent,
-            destination: DeviceRect::new(0, 0, 30, 10),
+            destination: DeviceRect::FromXYWH(0, 0, 30, 10),
         };
         let mut viz = VizEngine::New();
-        viz.SubmitFrame(child, frame(1, DeviceRect::new(0, 0, 10, 10), true))
+        viz.SubmitFrame(child, frame(1, DeviceRect::FromXYWH(0, 0, 10, 10), true))
             .unwrap();
         let mut parent_frame = surface_frame(
             1,
-            DeviceRect::new(0, 0, 30, 10),
+            DeviceRect::FromXYWH(0, 0, 30, 10),
             child,
-            DeviceRect::new(5, 0, 20, 10),
+            DeviceRect::FromXYWH(5, 0, 20, 10),
         );
         parent_frame
             .metadata
@@ -900,7 +900,7 @@ mod tests {
         viz.SubmitFrame(parent, parent_frame).unwrap();
         assert!(viz.HasActiveFrame(parent));
         let output = viz
-            .Aggregate(DeviceRect::new(0, 0, 30, 10), &[placement])
+            .Aggregate(DeviceRect::FromXYWH(0, 0, 30, 10), &[placement])
             .unwrap();
         assert!(output.Frame().RenderPasses().iter().any(|pass| {
             pass.quad_list
@@ -915,13 +915,13 @@ mod tests {
         let second = SurfaceId(2);
         let placement = |surface_id, x| SurfacePlacement {
             surface_id,
-            destination: DeviceRect::new(x, 0, 10, 10),
+            destination: DeviceRect::FromXYWH(x, 0, 10, 10),
         };
         let mut viz = VizEngine::New();
-        let full_damage = DeviceRect::new(0, 0, 10, 10);
+        let full_damage = DeviceRect::FromXYWH(0, 0, 10, 10);
         viz.SubmitFrame(first, frame(1, full_damage, true)).unwrap();
         let initial = viz
-            .Aggregate(DeviceRect::new(0, 0, 20, 10), &[placement(first, 0)])
+            .Aggregate(DeviceRect::FromXYWH(0, 0, 20, 10), &[placement(first, 0)])
             .unwrap();
         // The partial root and the materialized display root each draw the
         // damaged pixels; the latter also owns the uncovered output gutter.
@@ -932,14 +932,14 @@ mod tests {
             .unwrap();
         let next = viz
             .Aggregate(
-                DeviceRect::new(0, 0, 20, 10),
+                DeviceRect::FromXYWH(0, 0, 20, 10),
                 &[placement(first, 0), placement(second, 10)],
             )
             .unwrap();
         assert_eq!(next.DamagePixels(), 200);
         assert_eq!(
             next.Frame().SurfaceDamageRects(),
-            &[DeviceRect::new(10, 0, 10, 10)]
+            &[DeviceRect::FromXYWH(10, 0, 10, 10)]
         );
         assert!(!next.Frame().RenderPasses()[0].has_damage_from_contributing_content);
         assert!(next.Frame().RenderPasses()[1].has_damage_from_contributing_content);
@@ -950,22 +950,22 @@ mod tests {
         let surface = SurfaceId(1);
         let placement = SurfacePlacement {
             surface_id: surface,
-            destination: DeviceRect::new(0, 0, 10, 10),
+            destination: DeviceRect::FromXYWH(0, 0, 10, 10),
         };
-        let full_damage = DeviceRect::new(0, 0, 10, 10);
-        let partial_damage = DeviceRect::new(0, 0, 2, 10);
+        let full_damage = DeviceRect::FromXYWH(0, 0, 10, 10);
+        let partial_damage = DeviceRect::FromXYWH(0, 0, 2, 10);
         let mut viz = VizEngine::New();
         viz.SubmitFrame(surface, frame(1, full_damage, false))
             .unwrap();
         let initial = viz
-            .Aggregate(DeviceRect::new(0, 0, 10, 10), &[placement])
+            .Aggregate(DeviceRect::FromXYWH(0, 0, 10, 10), &[placement])
             .unwrap();
         viz.DidDraw(initial);
 
         viz.SubmitFrame(surface, frame(2, partial_damage, true))
             .unwrap();
         let output = viz
-            .Aggregate(DeviceRect::new(0, 0, 10, 10), &[placement])
+            .Aggregate(DeviceRect::FromXYWH(0, 0, 10, 10), &[placement])
             .unwrap();
         assert_eq!(output.DamagePixels(), 20);
         assert_eq!(output.Frame().SurfaceDamageRects(), &[partial_damage]);
@@ -976,7 +976,7 @@ mod tests {
     fn removing_overlaid_root_surface_damages_the_root_below_it() {
         let document = SurfaceId(1);
         let popup = SurfaceId(2);
-        let destination = DeviceRect::new(0, 0, 10, 10);
+        let destination = DeviceRect::FromXYWH(0, 0, 10, 10);
         let placement = |surface_id| SurfacePlacement {
             surface_id,
             destination,
@@ -1001,8 +1001,8 @@ mod tests {
     fn fallback_gutter_still_materializes_one_display_root() {
         let toolbar = SurfaceId(31);
         let content = SurfaceId(32);
-        let child_rect = DeviceRect::new(0, 0, 10, 10);
-        let output_rect = DeviceRect::new(0, 0, 30, 10);
+        let child_rect = DeviceRect::FromXYWH(0, 0, 10, 10);
+        let output_rect = DeviceRect::FromXYWH(0, 0, 30, 10);
         let background = Color4f {
             red: 0.125,
             green: 0.25,
@@ -1037,7 +1037,7 @@ mod tests {
                     },
                     SurfacePlacement {
                         surface_id: content,
-                        destination: DeviceRect::new(10, 0, 10, 10),
+                        destination: DeviceRect::FromXYWH(10, 0, 10, 10),
                     },
                 ],
             )
@@ -1057,8 +1057,8 @@ mod tests {
     #[test]
     fn browser_root_backdrops_are_behind_surfaces_and_keep_front_to_back_order() {
         let toolbar = SurfaceId(35);
-        let child_rect = DeviceRect::new(0, 0, 10, 10);
-        let output_rect = DeviceRect::new(0, 0, 20, 10);
+        let child_rect = DeviceRect::FromXYWH(0, 0, 10, 10);
+        let output_rect = DeviceRect::FromXYWH(0, 0, 20, 10);
         let child_color = Color4f {
             red: 0.9,
             green: 0.8,
@@ -1093,15 +1093,15 @@ mod tests {
             background_color: background,
             solid_color_quads: vec![
                 DisplayRootSolidColorQuad {
-                    destination: DeviceRect::new(0, 8, 20, 2),
+                    destination: DeviceRect::FromXYWH(0, 8, 20, 2),
                     color: border,
                 },
                 DisplayRootSolidColorQuad {
-                    destination: DeviceRect::new(0, 4, 20, 6),
+                    destination: DeviceRect::FromXYWH(0, 4, 20, 6),
                     color: navigation,
                 },
                 DisplayRootSolidColorQuad {
-                    destination: DeviceRect::new(0, 0, 20, 4),
+                    destination: DeviceRect::FromXYWH(0, 0, 20, 4),
                     color: tabstrip,
                 },
             ],
@@ -1142,7 +1142,7 @@ mod tests {
     #[test]
     fn transparent_surface_merges_into_browser_root_without_an_intermediate_pass() {
         let toolbar = SurfaceId(37);
-        let rect = DeviceRect::new(0, 0, 20, 10);
+        let rect = DeviceRect::FromXYWH(0, 0, 20, 10);
         let foreground = Color4f {
             red: 0.2,
             green: 0.3,
@@ -1174,7 +1174,7 @@ mod tests {
                 &DisplayRootFrame {
                     background_color: background,
                     solid_color_quads: vec![DisplayRootSolidColorQuad {
-                        destination: DeviceRect::new(0, 0, 5, 10),
+                        destination: DeviceRect::FromXYWH(0, 0, 5, 10),
                         color: background,
                     }],
                 },
@@ -1198,7 +1198,7 @@ mod tests {
     #[test]
     fn changing_browser_root_backdrop_damages_retained_output() {
         let toolbar = SurfaceId(36);
-        let output_rect = DeviceRect::new(0, 0, 10, 10);
+        let output_rect = DeviceRect::FromXYWH(0, 0, 10, 10);
         let placement = SurfacePlacement {
             surface_id: toolbar,
             destination: output_rect,
@@ -1212,7 +1212,7 @@ mod tests {
         let root = |red| DisplayRootFrame {
             background_color: background,
             solid_color_quads: vec![DisplayRootSolidColorQuad {
-                destination: DeviceRect::new(0, 0, 10, 4),
+                destination: DeviceRect::FromXYWH(0, 0, 10, 4),
                 color: Color4f {
                     red,
                     green: 0.25,
@@ -1245,8 +1245,8 @@ mod tests {
     #[test]
     fn unmergeable_surface_is_referenced_by_display_root() {
         let surface = SurfaceId(41);
-        let child_rect = DeviceRect::new(0, 0, 10, 10);
-        let output_rect = DeviceRect::new(0, 0, 20, 10);
+        let child_rect = DeviceRect::FromXYWH(0, 0, 10, 10);
+        let output_rect = DeviceRect::FromXYWH(0, 0, 20, 10);
         let color = Color4f {
             red: 0.2,
             green: 0.4,
@@ -1281,7 +1281,7 @@ mod tests {
     #[test]
     fn shrinking_fallback_damages_newly_exposed_gutter() {
         let surface = SurfaceId(51);
-        let frame_rect = DeviceRect::new(0, 0, 20, 10);
+        let frame_rect = DeviceRect::FromXYWH(0, 0, 20, 10);
         let output_rect = frame_rect;
         let color = Color4f {
             red: 0.3,
@@ -1308,7 +1308,7 @@ mod tests {
                 output_rect,
                 &[SurfacePlacement {
                     surface_id: surface,
-                    destination: DeviceRect::new(0, 0, 10, 10),
+                    destination: DeviceRect::FromXYWH(0, 0, 10, 10),
                 }],
             )
             .unwrap();

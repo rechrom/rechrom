@@ -54,14 +54,14 @@ impl ImageRect for ImageRectValue {
 impl ImageFloatRect for ImageFloatRectValue {
     type Rect = ImageRectValue;
     fn MakeWH(w: i32, h: i32) -> Self {
-        Self(RectF::new(0., 0., w as f32, h as f32))
+        Self(RectF::FromXYWH(0., 0., w as f32, h as f32))
     }
     fn FromRect(r: ImageRectValue) -> Self {
-        Self(RectF::new(
-            r.0.x as f32,
-            r.0.y as f32,
-            r.0.width as f32,
-            r.0.height as f32,
+        Self(RectF::FromXYWH(
+            r.0.x() as f32,
+            r.0.y() as f32,
+            r.0.width() as f32,
+            r.0.height() as f32,
         ))
     }
     fn roundOut(self) -> ImageRectValue {
@@ -80,7 +80,7 @@ fn skrect(r: RectF) -> SkRRectBounds {
 }
 fn frect(r: SkRRectBounds) -> RectF {
     {
-        RectF::new(r.fLeft, r.fTop, r.fRight - r.fLeft, r.fBottom - r.fTop)
+        RectF::FromXYWH(r.fLeft, r.fTop, r.fRight - r.fLeft, r.fBottom - r.fTop)
     }
 }
 fn matrix_map_rect(matrix: &SkM44, rect: SkRRectBounds) -> SkRRectBounds {
@@ -366,8 +366,8 @@ pub struct MapCanvas(core::pin::Pin<Box<SkNoDrawCanvas<'static>>>);
 pub fn make_canvas(r: Rect) -> MapCanvas {
     {
         MapCanvas(SkNoDrawCanvas::with_bounds(&SkRegionIRect::make_ltrb(
-            r.x,
-            r.y,
+            r.x(),
+            r.y(),
             r.right(),
             r.bottom(),
         )))
@@ -650,7 +650,7 @@ impl DiscardableImageBackend<CpuPaintOpBuffer<SkRegion>> for CpuDiscardableBacke
     }
     fn ImageSourceRect(&self, op: CpuPaintOpRef<'_, SkRegion>) -> ImageFloatRectValue {
         ImageFloatRectValue(match op {
-            CpuPaintOpRef::PaintRecord { op, .. } => RectF::new(
+            CpuPaintOpRef::PaintRecord { op, .. } => RectF::FromXYWH(
                 op.source_rect.x as f32,
                 op.source_rect.y as f32,
                 op.source_rect.width as f32,
@@ -661,7 +661,7 @@ impl DiscardableImageBackend<CpuPaintOpBuffer<SkRegion>> for CpuDiscardableBacke
     }
     fn ImageDestinationRect(&self, op: CpuPaintOpRef<'_, SkRegion>) -> ImageFloatRectValue {
         ImageFloatRectValue(match op {
-            CpuPaintOpRef::PaintRecord { op, .. } => RectF::new(
+            CpuPaintOpRef::PaintRecord { op, .. } => RectF::FromXYWH(
                 op.rect.x as f32,
                 op.rect.y as f32,
                 op.rect.width as f32,
@@ -865,12 +865,12 @@ impl paint_artifact::cc::paint::paint_op::PaintRectBackend for PaintRectProjecti
                         Default::default(),
                     );
                     let b = p.single_path().expect("one native path").bounds();
-                    RectF::new(b.x as f32, b.y as f32, b.width as f32, b.height as f32)
+                    RectF::FromXYWH(b.x as f32, b.y as f32, b.width as f32, b.height as f32)
                 } else if op.r#type == N::kDrawGlyphRun {
                     let r = op.glyph_ink_rect?;
-                    RectF::new(r.x as f32, r.y as f32, r.width as f32, r.height as f32)
+                    RectF::FromXYWH(r.x as f32, r.y as f32, r.width as f32, r.height as f32)
                 } else {
-                    RectF::new(
+                    RectF::FromXYWH(
                         op.rect.x as f32,
                         op.rect.y as f32,
                         op.rect.width as f32,
@@ -884,7 +884,7 @@ impl paint_artifact::cc::paint::paint_op::PaintRectBackend for PaintRectProjecti
             CpuPaintOpRef::Converted(CpuPaintOp::DrawDRRect { outer, .. }) => outer.rect,
             _ => return None,
         };
-        Some(RectF::new(
+        Some(RectF::FromXYWH(
             r.x().min(r.right()),
             r.y().min(r.bottom()),
             r.width().abs(),
@@ -968,7 +968,7 @@ impl paint_artifact::cc::paint::paint_op::PaintRectBackend for PaintRectProjecti
             return Some(r);
         };
         let radius = stroke_inflation_radius(join, miter, cap, width);
-        r.Inset(-radius, -radius, -radius, -radius);
+        r.InsetTLBR(-radius, -radius, -radius, -radius);
         Some(r)
     }
     fn Intersect(&self, a: &mut RectF, b: RectF) -> bool {
@@ -979,7 +979,7 @@ impl paint_artifact::cc::paint::paint_op::PaintRectBackend for PaintRectProjecti
         if !(l < r && t < bottom) {
             return false;
         }
-        *a = RectF::new(l, t, r - l, bottom - t);
+        *a = RectF::FromXYWH(l, t, r - l, bottom - t);
         true
     }
     fn ToEnclosingRect(&self, r: RectF) -> Rect {
@@ -989,7 +989,7 @@ impl paint_artifact::cc::paint::paint_op::PaintRectBackend for PaintRectProjecti
         Rect::default()
     }
     fn OutsetOne(&self, r: &mut Rect) {
-        r.Inset(-1, -1, -1, -1);
+        r.InsetTLBR(-1, -1, -1, -1);
     }
 }
 impl CpuDiscardableImageMapOwner {
@@ -1071,7 +1071,7 @@ pub fn raster_state(
                 op.transform.values.map(|v| v as f32),
             ))),
             N::kClipRect | N::kClipOutRect => c.clip_rect(
-                RectF::new(
+                RectF::FromXYWH(
                     op.rect.x as f32,
                     op.rect.y as f32,
                     op.rect.width as f32,
@@ -1081,7 +1081,7 @@ pub fn raster_state(
                 op.antialias,
             ),
             N::kClipRoundedRect | N::kClipOutRoundedRect => c.clip_rrect_bounds(
-                RectF::new(
+                RectF::FromXYWH(
                     op.rect.x as f32,
                     op.rect.y as f32,
                     op.rect.width as f32,

@@ -89,8 +89,8 @@ impl<'a, T: Tiling> TilingCoverageIterator<'a, T> {
         let wanted_texels =
             Self::ComputeWantedTexels(&result.coverage_to_content_, &result.coverage_rect_);
         let data = tiling.tiling_data();
-        result.top_left_.i = data.LastBorderTileXIndexFromSrcCoord(wanted_texels.x);
-        result.top_left_.j = data.LastBorderTileYIndexFromSrcCoord(wanted_texels.y);
+        result.top_left_.i = data.LastBorderTileXIndexFromSrcCoord(wanted_texels.x());
+        result.top_left_.j = data.LastBorderTileYIndexFromSrcCoord(wanted_texels.y());
         result.bottom_right_.i = 1 + data
             .FirstBorderTileXIndexFromSrcCoord(wanted_texels.right())
             .max(result.top_left_.i);
@@ -153,7 +153,7 @@ impl<'a, T: Tiling> TilingCoverageIterator<'a, T> {
                 .raster_transform()
                 .InverseMapRect(RectF::from(*tiling.tiling_data().tiling_rect())),
         );
-        tiling_rect_in_layer_space.Intersect(Rect::new(
+        tiling_rect_in_layer_space.Intersect(Rect::FromXYWH(
             0,
             0,
             layer_bounds.width(),
@@ -186,19 +186,19 @@ impl<'a, T: Tiling> TilingCoverageIterator<'a, T> {
             // Bilinear-filter clamping overreach remains below a color rounding
             // threshold: 255*(1-(1-1/1024)^2) ~= 0.498 (source lines161-166).
             const kEpsilon: f32 = 1.0 / 1024.0;
-            texel_extent.Inset(-kEpsilon, -kEpsilon, -kEpsilon, -kEpsilon);
+            texel_extent.InsetTLBR(-kEpsilon, -kEpsilon, -kEpsilon, -kEpsilon);
             let mut geometry_rect =
                 ToEnclosedRect(self.coverage_to_content_.InverseMapRect(texel_extent));
             geometry_rect = Rect::FromBounds(
                 if self.index_.i == 0 {
-                    self.coverage_rect_max_bounds_.x
+                    self.coverage_rect_max_bounds_.x()
                 } else {
-                    geometry_rect.x
+                    geometry_rect.x()
                 },
                 if self.index_.j == 0 {
-                    self.coverage_rect_max_bounds_.y
+                    self.coverage_rect_max_bounds_.y()
                 } else {
-                    geometry_rect.y
+                    geometry_rect.y()
                 },
                 if self.index_.i == data.num_tiles_x() - 1 {
                     self.coverage_rect_max_bounds_.right()
@@ -227,15 +227,15 @@ impl<'a, T: Tiling> TilingCoverageIterator<'a, T> {
         let (min_left, min_top);
         let new_row = self.index_.i == self.top_left_.i;
         if new_row {
-            min_left = self.coverage_rect_.x;
+            min_left = self.coverage_rect_.x();
             min_top = last_geometry_rect.bottom();
         } else {
             min_left = last_geometry_rect.right();
-            min_top = last_geometry_rect.y;
+            min_top = last_geometry_rect.y();
         }
-        let inset_left = 0.max(min_left - self.geometry_rect_.x);
-        let inset_top = 0.max(min_top - self.geometry_rect_.y);
-        self.geometry_rect_.Inset(inset_top, inset_left, 0, 0);
+        let inset_left = 0.max(min_left - self.geometry_rect_.x());
+        let inset_top = 0.max(min_top - self.geometry_rect_.y());
+        self.geometry_rect_.InsetTLBR(inset_top, inset_left, 0, 0);
         // Source: cc/tiles/tiling_coverage_iterator.h:225-239.
         #[cfg(debug_assertions)]
         {

@@ -5,7 +5,7 @@ use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 use foundation::{
-    gfx, DynamicTo, EAspectRatioType, InterpolationQuality, LayoutRatioFromSizeF, LayoutUnit,
+     DynamicTo, EAspectRatioType, InterpolationQuality, LayoutRatioFromSizeF, LayoutUnit,
     PhysicalOffset, PhysicalRect, PhysicalSize, ToFlooredSize, ToRoundedSize,
 };
 use layout_style::style::computed_style::ComputedStyle;

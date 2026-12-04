@@ -1,6 +1,6 @@
 //! Page assembly of call-scoped resident pointer geometry queries.
 use super::*;
-use foundation::{gfx, LayoutUnit, PhysicalSize, TouchAction};
+use foundation::{ LayoutUnit, PhysicalSize, TouchAction};
 use interaction::embedder::hit_test::{
     FramePointerFrame, PagePointerGeometry, PointerGeometryError, PointerHit,
     PreparedPointerHitTest,

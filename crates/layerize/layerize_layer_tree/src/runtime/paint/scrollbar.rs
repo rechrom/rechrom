@@ -30,7 +30,7 @@ pub struct Scrollbar {
 impl Scrollbar {
     pub fn from_paint(value: &paint_artifact::ScrollbarDisplayItemData) -> Self {
         let rect = |r: paint_artifact::PaintRect| {
-            Rect::new(
+            Rect::FromXYWH(
                 r.x.round() as i32,
                 r.y.round() as i32,
                 r.width.round() as i32,
@@ -239,7 +239,7 @@ impl ScrollbarContract<ScrollbarCanvas> for Scrollbar {
         false
     }
     fn HasThumb(&self) -> bool {
-        self.thumb.width > 0 && self.thumb.height > 0
+        self.thumb.width() > 0 && self.thumb.height() > 0
     }
     fn SupportsDragSnapBack(&self) -> bool {
         true

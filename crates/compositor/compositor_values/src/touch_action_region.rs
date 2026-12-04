@@ -72,11 +72,11 @@ impl<R: TouchRegion + 'static> TouchActionRegion<R> {
 
     pub fn GetAllowedTouchAction(&self, touch_rect: &Rect) -> TouchAction {
         let mut allowed_touch_action = TouchAction::kAuto;
-        let non_empty_touch_rect = Rect::new(
-            touch_rect.x,
-            touch_rect.y,
-            touch_rect.width.max(1),
-            touch_rect.height.max(1),
+        let non_empty_touch_rect = Rect::FromXYWH(
+            touch_rect.x(),
+            touch_rect.y(),
+            touch_rect.width().max(1),
+            touch_rect.height().max(1),
         );
         for (touch_action, region) in &self.map_ {
             if region.Intersects(&non_empty_touch_rect) {

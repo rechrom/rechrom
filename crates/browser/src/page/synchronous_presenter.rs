@@ -513,8 +513,8 @@ impl SynchronousPresenter {
             .last()
             .ok_or_else(|| io::Error::other("compositor frame has no root render pass"))?;
         let parameters = (
-            root.output_rect.width.max(0) as u32,
-            root.output_rect.height.max(0) as u32,
+            root.output_rect.width().max(0) as u32,
+            root.output_rect.height().max(0) as u32,
             frame.metadata.device_scale_factor.to_bits(),
         );
         let mut returned = Vec::new();
@@ -685,7 +685,7 @@ impl SynchronousPresenter {
         profile: Option<(std::time::Instant, std::time::Instant)>,
     ) -> io::Result<RenderUpdate> {
         let surface = self.surface;
-        let output = viz::adapter::DeviceRect::new(0, 0, width as i32, height as i32);
+        let output = viz::adapter::DeviceRect::FromXYWH(0, 0, width as i32, height as i32);
         let placement = viz::adapter::SurfacePlacement {
             surface_id: surface,
             destination: output,

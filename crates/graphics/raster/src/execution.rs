@@ -824,23 +824,23 @@ fn CopyPlaybackRect(
             "partial raster buffers do not match their allocation",
         ));
     }
-    let local_x = playback_rect.x - content_rect.x;
-    let local_y = playback_rect.y - content_rect.y;
+    let local_x = playback_rect.x() - content_rect.x();
+    let local_y = playback_rect.y() - content_rect.y();
     if local_x < 0
         || local_y < 0
-        || playback_rect.width < 0
-        || playback_rect.height < 0
-        || local_x + playback_rect.width > allocation_size.width()
-        || local_y + playback_rect.height > allocation_size.height()
+        || playback_rect.width() < 0
+        || playback_rect.height() < 0
+        || local_x + playback_rect.width() > allocation_size.width()
+        || local_y + playback_rect.height() > allocation_size.height()
     {
         return Err(io::Error::other(
             "partial raster playback rect exceeds its allocation",
         ));
     }
     let row_bytes = allocation_size.width() as usize * 4;
-    let copy_bytes = playback_rect.width as usize * 4;
+    let copy_bytes = playback_rect.width() as usize * 4;
     let first_byte = local_y as usize * row_bytes + local_x as usize * 4;
-    for row in 0..playback_rect.height as usize {
+    for row in 0..playback_rect.height() as usize {
         let begin = first_byte + row * row_bytes;
         let end = begin + copy_bytes;
         destination[begin..end].copy_from_slice(&source[begin..end]);
@@ -911,7 +911,7 @@ impl<'image>
         if has_previous
             && request.source.requires_clear
             && request.source.FullReplaysForPartialRaster().is_empty()
-            && request.source.size().height() <= request.content_rect.height
+            && request.source.size().height() <= request.content_rect.height()
         {
             playback_rect = *request.content_rect;
         }
@@ -1403,8 +1403,8 @@ mod video_tests {
             &mut destination,
             &source,
             size,
-            &Rect::new(10, 20, 4, 3),
-            &Rect::new(11, 21, 2, 1),
+            &Rect::FromXYWH(10, 20, 4, 3),
+            &Rect::FromXYWH(11, 21, 2, 1),
         )
         .unwrap();
 

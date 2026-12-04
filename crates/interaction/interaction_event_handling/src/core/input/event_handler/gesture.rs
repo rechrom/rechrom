@@ -34,7 +34,7 @@ use crate::core::input::{
     gesture_manager::GestureEventWithHitTestResults,
     touch_adjustment::{self, TouchAdjustmentCandidateType},
 };
-use foundation::{gfx, LayoutUnit, PhysicalSize};
+use foundation::{ LayoutUnit, PhysicalSize};
 use interaction_input::public::common::input::{
     web_gesture_event::WebGestureEvent, web_input_event::Modifiers,
 };

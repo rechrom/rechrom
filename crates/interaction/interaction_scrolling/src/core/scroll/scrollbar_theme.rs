@@ -1,6 +1,7 @@
 //! Chromium scrollbar_theme.h:116-126; scrollbar_theme_mac.cc:117-140;
 //! scrollbar_theme_aura.cc:122-130,403-450; cc/input/scrollbar.h:26-27.
-use foundation::{gfx::Point, scrollbar_theme_settings::ScrollbarThemeSettings};
+use foundation::{ scrollbar_theme_settings::ScrollbarThemeSettings};
+use gfx::Point;
 use interaction_input::public::common::input::{
     web_input_event::WebInputEvent, web_mouse_event::WebMouseEvent, web_pointer_properties::Button,
 };

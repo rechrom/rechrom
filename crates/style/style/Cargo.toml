@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+gfx = { path = "../../base/gfx" }
 style_model = { path = "../style_model" }
 style_parser = { path = "../style_parser" }
 style_sheets = { path = "../style_sheets" }

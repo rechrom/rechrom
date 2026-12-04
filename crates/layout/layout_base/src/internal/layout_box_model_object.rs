@@ -2,7 +2,7 @@
 
 use std::ops::{Deref, DerefMut};
 
-use foundation::{gfx, DynamicTo, LayoutUnit, MakeGarbageCollected, Member, PhysicalRect, Visitor};
+use foundation::{ DynamicTo, LayoutUnit, MakeGarbageCollected, Member, PhysicalRect, Visitor};
 use layout_geometry::geometry::box_strut::PhysicalBoxStrut;
 use layout_geometry::geometry::logical_rect::LogicalRect;
 use layout_style::style::computed_style::ComputedStyle;

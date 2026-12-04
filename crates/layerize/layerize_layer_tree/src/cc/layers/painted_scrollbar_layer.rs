@@ -40,7 +40,7 @@ fn RasterizeScrollbarThumb(scrollbar: &mut Scrollbar, logical_size: Size, pixel_
     let mut canvas = ScrollbarCanvas::new(logical_size, pixel_size);
     scrollbar.PaintThumb(
         &mut canvas,
-        &Rect::new(0, 0, logical_size.width(), logical_size.height()),
+        &Rect::FromXYWH(0, 0, logical_size.width(), logical_size.height()),
     );
     UIBitmap::FromPixels(
         canvas.pixel_size(),
@@ -94,9 +94,9 @@ impl PaintedScrollbarLayer {
         let thumb_thickness = if scrollbar.Orientation()
             == crate::cc::input::scrollbar::ScrollbarOrientation::kHorizontal
         {
-            thumb.height
+            thumb.height()
         } else {
-            thumb.width
+            thumb.width()
         };
         Self {
             base_: ScrollbarLayerBase::new(
@@ -134,7 +134,7 @@ impl PaintedScrollbarLayer {
             .clone();
         let scale = c.Host(host_id).device_scale_factor().max(1.0);
         let thumb = scrollbar.ThumbRect();
-        let logical = Size::new(thumb.width.max(0), thumb.height.max(0));
+        let logical = Size::new(thumb.width().max(0), thumb.height().max(0));
         let pixel = Size::new(
             (logical.width() as f32 * scale).ceil() as i32,
             (logical.height() as f32 * scale).ceil() as i32,
@@ -170,9 +170,9 @@ impl PaintedScrollbarLayer {
         let thumb_thickness = if scrollbar.Orientation()
             == crate::cc::input::scrollbar::ScrollbarOrientation::kHorizontal
         {
-            thumb.height
+            thumb.height()
         } else {
-            thumb.width
+            thumb.width()
         };
         let track_rect = scrollbar.TrackRect();
         let minimum_thumb_length = scrollbar.MinimumThumbLength();

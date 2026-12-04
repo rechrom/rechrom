@@ -43,9 +43,9 @@ mod tests {
             25.0,
         );
         scrollbar.SetProportion(50, 100);
-        scrollbar.SetFrameRect(&foundation::gfx::Rect::new(
-            foundation::gfx::Point::new(0, 0),
-            foundation::gfx::Size::new(100, 10),
+        scrollbar.SetFrameRect(&gfx::Rect::new(
+            gfx::Point::new(0, 0),
+            gfx::Size::new(100, 10),
         ));
         let mut axis = ScrollbarPaintAxis {
             horizontal: true,

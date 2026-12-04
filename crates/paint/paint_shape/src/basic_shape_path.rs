@@ -3,9 +3,10 @@
 //! The sink performs native Path primitives, including conic arcs. No shape,
 //! Style, SVG byte-stream or resource graph is flattened at this boundary.
 use foundation::{
-    gfx::{PointF, RectF},
+    
     FloatValueForLength,
 };
+use gfx::{PointF, RectF};
 use layout_style::style::{basic_shapes::*, style_path::StylePath};
 
 pub use foundation::svg_path_byte_stream::{
@@ -119,8 +120,8 @@ pub fn BuildBasicShapePath(
             (center.y() + rect.y()) * scale,
         );
         sink.Oval(RectF::new(
-            foundation::gfx::PointF::new(x - rx * scale, y - ry * scale),
-            foundation::gfx::SizeF::new(2. * rx * scale, 2. * ry * scale),
+            gfx::PointF::new(x - rx * scale, y - ry * scale),
+            gfx::SizeF::new(2. * rx * scale, 2. * ry * scale),
         ));
     };
     match shape.GetType() {
@@ -191,7 +192,7 @@ pub fn BuildBasicShapePath(
             let top = FloatValueForLength(shape.Top(), rect.height());
             let output = RectF::new(
                 PointF::new((rect.x() + left) * scale, (rect.y() + top) * scale),
-                foundation::gfx::SizeF::new(
+                gfx::SizeF::new(
                     (rect.width() - left - FloatValueForLength(shape.Right(), rect.width()))
                         .max(0.)
                         * scale,

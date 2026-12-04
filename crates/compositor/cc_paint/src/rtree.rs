@@ -243,16 +243,16 @@ impl<T: Default + Clone> RTree<T> {
             };
             current_branch += 1;
             let (mut x, mut y, mut right, mut bottom) = (
-                branch.bounds.x,
-                branch.bounds.y,
+                branch.bounds.x(),
+                branch.bounds.y(),
                 branch.bounds.right(),
                 branch.bounds.bottom(),
             );
             let mut k = 1;
             while k < increment_by && current_branch < branches.len() {
                 let bounds = branches[current_branch].bounds;
-                x = x.min(bounds.x);
-                y = y.min(bounds.y);
+                x = x.min(bounds.x());
+                y = y.min(bounds.y());
                 right = right.max(bounds.right());
                 bottom = bottom.max(bounds.bottom());
                 node.children[k] = branches[current_branch].clone();
@@ -260,7 +260,7 @@ impl<T: Default + Clone> RTree<T> {
                 current_branch += 1;
                 k += 1;
             }
-            branch.bounds = Rect::new(x, y, right.saturating_sub(x), bottom.saturating_sub(y));
+            branch.bounds = Rect::FromXYWH(x, y, right.saturating_sub(x), bottom.saturating_sub(y));
             let overflow = branch.bounds.right() != right || branch.bounds.bottom() != bottom;
             self.has_valid_bounds_ &= !overflow;
             debug_assert!(new_branch_index < current_branch);

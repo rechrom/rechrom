@@ -3,7 +3,8 @@
 //! core/layout/svg/layout_svg_resource_clipper.cc:250-281.
 //! Views borrow compiled Style and the existing resource/fragment owners. The
 //! source resolver retains loading, TreeScope, cycle and display-lock policy.
-use foundation::{blink_geometry::transforms::affine_transform::AffineTransform, gfx::RectF};
+use foundation::{blink_geometry::transforms::affine_transform::AffineTransform, };
+use gfx::RectF;
 use layout_style::style::{
     clip_path_operation::{ClipPathOperation, OperationType},
     computed_style_constants::GeometryBox,
@@ -153,8 +154,8 @@ fn uses_zoomed<L: ClipPathLocation>(geometry: &dyn ClipPathGeometry<L>) -> bool 
 }
 fn scaled(rect: RectF, scale: f32) -> RectF {
     RectF::new(
-        foundation::gfx::PointF::new(rect.x() * scale, rect.y() * scale),
-        foundation::gfx::SizeF::new(rect.width() * scale, rect.height() * scale),
+        gfx::PointF::new(rect.x() * scale, rect.y() * scale),
+        gfx::SizeF::new(rect.width() * scale, rect.height() * scale),
     )
 }
 fn geometry_box(operation: &dyn ClipPathOperation) -> GeometryBox {

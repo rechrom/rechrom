@@ -2,7 +2,7 @@
 use super::basic_shapes::BasicShape;
 use super::clip_path_operation::{ClipPathOperation, OperationType};
 use super::computed_style_constants::GeometryBox;
-use foundation::{gfx, Member, Path, Traceable, Visitor};
+use foundation::{ Member, Path, Traceable, Visitor};
 
 pub struct ShapeClipPathOperation {
     shape: Member<dyn BasicShape>,

@@ -51,7 +51,7 @@ impl<B: SkRegionBackend> Region<B> {
     }
     // Source: cc/base/region.cc:50-53
     pub fn Offset(&mut self, offset: Vector2d) -> &Self {
-        self.skregion_.translate(offset.x, offset.y);
+        self.skregion_.translate(offset.x(), offset.y());
         self
     }
     // Source: cc/base/region.h:47-50
@@ -126,10 +126,10 @@ impl<B: SkRegionBackend> Region<B> {
     // Source: cc/base/region.cc:159-166
     pub fn AsValueInto(&self, result: &mut impl TracedValue) {
         for rect in self {
-            result.AppendInteger(rect.x);
-            result.AppendInteger(rect.y);
-            result.AppendInteger(rect.width);
-            result.AppendInteger(rect.height);
+            result.AppendInteger(rect.x());
+            result.AppendInteger(rect.y());
+            result.AppendInteger(rect.width());
+            result.AppendInteger(rect.height());
         }
     }
     // Source: cc/base/region.h:115

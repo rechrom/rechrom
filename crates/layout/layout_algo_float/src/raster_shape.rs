@@ -2,7 +2,7 @@
 
 use std::cell::OnceCell;
 
-use foundation::{gfx, LayoutUnit};
+use foundation::{ LayoutUnit};
 use layout_base::internal::shapes::shape::{LineSegment, Shape, ShapeBase};
 use layout_base::internal::shapes::shape_interval::IntShapeInterval;
 use layout_geometry::geometry::logical_rect::LogicalRect;

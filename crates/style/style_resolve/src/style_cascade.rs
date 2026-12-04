@@ -86,7 +86,7 @@ use crate::parser::css_tokenizer::CSSTokenizer;
 use crate::properties::css_property::{CSSProperty, Flags};
 use foundation::Length;
 use foundation::{
-    gfx, AtomicString, CSSBitset, CSSPropertyID, ConvertToCSSPropertyID, EOverflow, EPosition,
+     AtomicString, CSSBitset, CSSPropertyID, ConvertToCSSPropertyID, EOverflow, EPosition,
     EScrollbarWidth, WritingDirectionMode, WritingMode,
 };
 use foundation::{CSSValueID, String, StringView};

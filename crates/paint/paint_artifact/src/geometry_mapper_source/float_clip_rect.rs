@@ -18,7 +18,7 @@ impl Default for FloatClipRect {
     fn default() -> Self {
         let rect = foundation::infinite_int_rect::InfiniteIntRect();
         Self {
-            rect_: RectF::new(
+            rect_: RectF::FromXYWH(
                 rect.x() as f32,
                 rect.y() as f32,
                 rect.width() as f32,
@@ -163,7 +163,7 @@ mod tests {
 
     #[test]
     fn infinite_clip_and_unknown_infinite_clip_keep_distinct_tightness() {
-        let finite = FloatClipRect::FromRect(RectF::new(1.0, 2.0, 3.0, 4.0));
+        let finite = FloatClipRect::FromRect(RectF::FromXYWH(1.0, 2.0, 3.0, 4.0));
         let mut no_clip = FloatClipRect::default();
         no_clip.Intersect(&finite);
         assert_eq!(no_clip, finite);
@@ -180,21 +180,21 @@ mod tests {
     #[test]
     fn rounded_intersection_propagates_radius_and_looseness() {
         let rounded = FloatClipRect::FromRoundedRect(&RRectF {
-            rect: RectF::new(5.0, 5.0, 20.0, 20.0),
+            rect: RectF::FromXYWH(5.0, 5.0, 20.0, 20.0),
             corner_radii: [Vector2dF::new(2.0, 3.0); 4],
         });
-        let mut clip = FloatClipRect::FromRect(RectF::new(0.0, 0.0, 10.0, 10.0));
+        let mut clip = FloatClipRect::FromRect(RectF::FromXYWH(0.0, 0.0, 10.0, 10.0));
         clip.Intersect(&rounded);
-        assert_eq!(*clip.Rect(), RectF::new(5.0, 5.0, 5.0, 5.0));
+        assert_eq!(*clip.Rect(), RectF::FromXYWH(5.0, 5.0, 5.0, 5.0));
         assert!(clip.HasRadius());
         assert!(!clip.IsTight());
     }
 
     #[test]
     fn inclusive_intersection_retains_touching_edges() {
-        let mut clip = FloatClipRect::FromRect(RectF::new(0.0, 0.0, 10.0, 10.0));
-        let touching = FloatClipRect::FromRect(RectF::new(10.0, 2.0, 3.0, 4.0));
+        let mut clip = FloatClipRect::FromRect(RectF::FromXYWH(0.0, 0.0, 10.0, 10.0));
+        let touching = FloatClipRect::FromRect(RectF::FromXYWH(10.0, 2.0, 3.0, 4.0));
         assert!(clip.InclusiveIntersect(&touching));
-        assert_eq!(*clip.Rect(), RectF::new(10.0, 2.0, 0.0, 4.0));
+        assert_eq!(*clip.Rect(), RectF::FromXYWH(10.0, 2.0, 0.0, 4.0));
     }
 }

@@ -637,7 +637,7 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
                 ..Default::default()
             });
     }
-    fn LastKnownMousePositionInViewport(&self) -> Option<foundation::gfx::PointF> {
+    fn LastKnownMousePositionInViewport(&self) -> Option<gfx::PointF> {
         let mouse = &self.units.event_handling.source_input.mouse;
         if mouse.IsMousePositionUnknown() {
             return None;
@@ -645,7 +645,7 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
         // This Page is the local frame root and has an inactive VisualViewport,
         // so EventHandler::ViewportToFrame retains the same widget coordinates.
         let point = mouse.LastKnownMousePositionInViewport();
-        Some(foundation::gfx::PointF::new(point.x(), point.y()))
+        Some(gfx::PointF::new(point.x(), point.y()))
     }
     fn NotifyHistoryUserActivation(&self, now: TimeTicks) {
         self.InteractionOutput()(InteractionOutput::Effect(
@@ -877,7 +877,7 @@ impl interaction_event_dispatch::core::events::simulated_event_util::Accessibili
             foundation::LayoutUnit::from_f64(f64::from(converted.y())),
         ))
     }
-    fn FrameToScreen(&self, rect: foundation::gfx::Rect) -> Option<foundation::gfx::Rect> {
+    fn FrameToScreen(&self, rect: gfx::Rect) -> Option<gfx::Rect> {
         let root_rect = self.frame.NonLocatedRectToRootFrame(rect)?;
         Some(
             self.frame

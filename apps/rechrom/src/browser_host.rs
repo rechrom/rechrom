@@ -586,7 +586,7 @@ impl Host {
         };
         let geometry = |content: bool| {
             interaction::embedder::event_handler::NativeContextMenuWidgetGeometry {
-            screen_origin_dip: foundation::gfx::Point::new(x, y.saturating_add(if content { TOOLBAR_HEIGHT.round() as i32 } else { 0 })),
+            screen_origin_dip: gfx::Point::new(x, y.saturating_add(if content { TOOLBAR_HEIGHT.round() as i32 } else { 0 })),
             blink_to_dip_scale: (1.0 / scale) as f32,
         }
         };
@@ -647,7 +647,7 @@ impl Host {
         if let Some((x, y, scale)) = self.widget_screen_origin {
             page.send(page::Command::ContextMenuWidgetGeometry(
                 interaction::embedder::event_handler::NativeContextMenuWidgetGeometry {
-                    screen_origin_dip: foundation::gfx::Point::new(x, y.saturating_add(TOOLBAR_HEIGHT.round() as i32)),
+                    screen_origin_dip: gfx::Point::new(x, y.saturating_add(TOOLBAR_HEIGHT.round() as i32)),
                     blink_to_dip_scale: (1.0 / scale) as f32,
                 },
             ));

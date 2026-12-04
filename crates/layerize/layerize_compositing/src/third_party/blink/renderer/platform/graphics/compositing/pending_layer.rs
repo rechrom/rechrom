@@ -194,13 +194,13 @@ fn MaximumCoveredRect(a: RectF, b: RectF) -> RectF {
     let r = a.right().min(b.right());
     let bot = a.bottom().min(b.bottom());
     let intersection = if x <= r && y <= bot {
-        RectF::new(x, y, r - x, bot - y)
+        RectF::FromXYWH(x, y, r - x, bot - y)
     } else {
         RectF::default()
     };
     if intersection.width() != 0. || intersection.height() != 0. {
         let vy = a.y().min(b.y());
-        let vertical = RectF::new(
+        let vertical = RectF::FromXYWH(
             intersection.x(),
             vy,
             intersection.width(),
@@ -211,7 +211,7 @@ fn MaximumCoveredRect(a: RectF, b: RectF) -> RectF {
             ma = area(vertical);
         }
         let hx = a.x().min(b.x());
-        let horizontal = RectF::new(
+        let horizontal = RectF::FromXYWH(
             hx,
             intersection.y(),
             a.right().max(b.right()) - hx,
@@ -714,7 +714,7 @@ impl PendingLayer {
         let layer = self.cc_layer_.as_ref().unwrap();
         layer.SetHitTestOpaqueness(self.hit_test_opaqueness_, c);
         let container = scroll_node.ScrollContainerRect();
-        layer.SetOffsetToTransformParent(Vector2dF::new(container.x as f32, container.y as f32), c);
+        layer.SetOffsetToTransformParent(Vector2dF::new(container.x() as f32, container.y() as f32), c);
         layer.SetBounds(container.size(), c);
         if scroll_node.NodeChanged() != PaintPropertyChange::Unchanged {
             layer.SetNeedsPushProperties(Layer::kChangedAllProperties, c);
@@ -1135,11 +1135,11 @@ impl PendingLayer {
                     != guest.text_known_to_be_on_opaque_background_
                 {
                     if !self.text_known_to_be_on_opaque_background_ {
-                        if opaque.Contains(new_home_bounds.rect) {
+                        if opaque.Contains(&new_home_bounds.rect) {
                             text_on_opaque = true;
                         }
                     } else if !guest.text_known_to_be_on_opaque_background_
-                        && !opaque.Contains(new_guest_bounds.rect)
+                        && !opaque.Contains(&new_guest_bounds.rect)
                     {
                         text_on_opaque = false;
                     }
@@ -1370,7 +1370,7 @@ pub fn PreserveNearIntegralBounds(bounds: &mut RectF) {
         && (right.round() - right).abs() <= K_TOLERANCE
         && (bottom.round() - bottom).abs() <= K_TOLERANCE
     {
-        *bounds = RectF::new(
+        *bounds = RectF::FromXYWH(
             left.round(),
             top.round(),
             right.round() - left.round(),
@@ -1390,19 +1390,19 @@ pub fn PendingLayerBounds(
         return (Vector2dF::new(bounds.x(), bounds.y()), ceiled_size);
     }
 
-    let bounds_with_ceiled_size = RectF::FromOriginSize(
+    let bounds_with_ceiled_size = RectF::new(
         bounds.origin(),
         SizeF::new(ceiled_size.width() as f32, ceiled_size.height() as f32),
     );
     let enclosing_bounds = ToEnclosingRect(bounds);
-    if rect_known_to_be_opaque.Contains(bounds_with_ceiled_size)
-        && !rect_known_to_be_opaque.Contains(RectF::from(enclosing_bounds))
+    if rect_known_to_be_opaque.Contains(&bounds_with_ceiled_size)
+        && !rect_known_to_be_opaque.Contains(&RectF::from(enclosing_bounds))
     {
         return (Vector2dF::new(bounds.x(), bounds.y()), ceiled_size);
     }
 
     (
-        Vector2dF::new(enclosing_bounds.x as f32, enclosing_bounds.y as f32),
+        Vector2dF::new(enclosing_bounds.x() as f32, enclosing_bounds.y() as f32),
         enclosing_bounds.size(),
     )
 }
@@ -1415,7 +1415,7 @@ fn intersect_rectf(rect: &mut RectF, other: RectF) {
     *rect = if left >= right || top >= bottom {
         RectF::default()
     } else {
-        RectF::new(left, top, right - left, bottom - top)
+        RectF::FromXYWH(left, top, right - left, bottom - top)
     };
 }
 

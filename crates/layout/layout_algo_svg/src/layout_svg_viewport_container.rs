@@ -5,7 +5,7 @@ use crate::{
     layout_svg_group::LayoutSVGGroup, svg_container_layout::LayoutContainer, svg_viewport,
 };
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
-use foundation::{gfx, Traceable, Visitor};
+use foundation::{ Traceable, Visitor};
 use layout_base::fragment_tree::SvgViewportGeometry;
 use layout_base::internal::layout_input::SvgViewportLength;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};

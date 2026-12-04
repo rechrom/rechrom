@@ -246,14 +246,14 @@ impl PageFrameSelectionHost for TestFrameHost {
         None
     }
     fn UpdateStyleAndLayoutForNode(&self, _: u64) {}
-    fn AbsoluteCaretBounds(&self) -> foundation::gfx::Rect {
+    fn AbsoluteCaretBounds(&self) -> gfx::Rect {
         Default::default()
     }
-    fn AbsoluteCaretBoundsOfVisibleFocus(&self, _: Option<DOMSelection>) -> foundation::gfx::Rect {
+    fn AbsoluteCaretBoundsOfVisibleFocus(&self, _: Option<DOMSelection>) -> gfx::Rect {
         Default::default()
     }
-    fn AbsoluteSelectionBounds(&self) -> foundation::gfx::Rect {
+    fn AbsoluteSelectionBounds(&self) -> gfx::Rect {
         Default::default()
     }
-    fn ScrollSelectionRectToVisible(&self, _: u64, _: foundation::gfx::Rect, _: SelectionAlignment) {}
+    fn ScrollSelectionRectToVisible(&self, _: u64, _: gfx::Rect, _: SelectionAlignment) {}
 }

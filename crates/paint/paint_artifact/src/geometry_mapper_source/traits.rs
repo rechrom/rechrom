@@ -186,11 +186,11 @@ impl<M: FloatClipRectTransform + Default + PartialEq> GeometryMapperRect<M>
         if *matrix == M::default() {
             return *self;
         }
-        crate::source_geometry::ToEnclosingRect(matrix.MapRect(RectF::new(
-            self.x as f32,
-            self.y as f32,
-            self.width as f32,
-            self.height as f32,
+        crate::source_geometry::ToEnclosingRect(matrix.MapRect(RectF::FromXYWH(
+            self.x() as f32,
+            self.y() as f32,
+            self.width() as f32,
+            self.height() as f32,
         )))
     }
 }

@@ -3,7 +3,7 @@
 // Source core/editing/selection_editor.cc:106-115,123-137,597-648.
 //! SelectionEditor's retained derived bounds. The FrameSelection owner keeps
 //! this cache beside its existing canonical selection; it stores no positions.
-use foundation::gfx::Rect;
+use gfx::Rect;
 use std::cell::Cell;
 
 pub struct SelectionEditorAbsoluteBounds {

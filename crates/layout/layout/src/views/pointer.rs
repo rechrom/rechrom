@@ -7,7 +7,7 @@
 //! call itself returns) because pointer input is latency-sensitive. Pointer
 //! commands (overlay fade timer, resize mode) are `LayoutMutation::Pointer`.
 
-use foundation::{gfx, PhysicalOffset};
+use foundation::{ PhysicalOffset};
 use layout_base::internal::layout_box::LayoutBox;
 use layout_base::internal::layout_object::LayoutObject;
 use layout_base::internal::layout_object_builder::LayoutObjectTree;

@@ -13,7 +13,7 @@ use crate::svg_filter_geometry::{
     ResolvedSvgFilterGeometry,
 };
 use crate::PaintRect;
-use foundation::gfx::{Point, Rect, Size};
+use gfx::{Point, Rect, Size};
 use paint_input_types::layout_input::Offset;
 use paint_input_types::layout_input_types::Color;
 use paint_input_types::paint_input::{

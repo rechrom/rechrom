@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use foundation::blink_geometry::geometry::TextRunLayoutUnit;
-use foundation::gfx::PointF;
+use gfx::PointF;
 use foundation::{IsLtr, MakeGarbageCollected, String, TextDirection};
 
 use super::font_features::{FontFeatureRange, FontFeatureTag};

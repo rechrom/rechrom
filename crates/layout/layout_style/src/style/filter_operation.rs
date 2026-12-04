@@ -6,9 +6,10 @@
 use super::box_reflection::BoxReflection;
 use super::shadow_data::ShadowData;
 use foundation::{
-    gfx::{Point, Size},
+    
     Length, LengthPoint, String, Traceable, Visitor,
 };
+use gfx::{Point, Size};
 use std::ops::Deref;
 
 // cpp: core/style/filter_operation.h:63-81

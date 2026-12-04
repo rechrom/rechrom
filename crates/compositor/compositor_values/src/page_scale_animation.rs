@@ -10,7 +10,7 @@
 use compositor_animation::cubic_bezier::CubicBezier;
 use scroll_animation::{TimeDelta, TimeTicks};
 use compositor_tree::input_geometry::{
-    Point, PointAtOffsetFromOrigin, PointF, RectF, ScaleSize, ScaleVector2d, SizeF, Vector2dF,
+    Point, PointAtOffsetFromOriginF, PointF, RectF, ScaleSizeUniform, ScaleVector2d, SizeF, Vector2dF,
 };
 
 fn Seconds(seconds: f64) -> TimeDelta {
@@ -200,28 +200,28 @@ impl PageScaleAnimation {
     // Source: cc/input/page_scale_animation.h:101;
     //         cc/input/page_scale_animation.cc:142-149.
     fn ClampTargetScrollOffset(&mut self) {
-        let max_scroll_offset = PointAtOffsetFromOrigin(
+        let max_scroll_offset = PointAtOffsetFromOriginF(
             RectF::FromSize(self.root_layer_size_).bottom_right()
                 - RectF::FromSize(self.TargetViewportSize()).bottom_right(),
         );
-        self.target_scroll_offset_.SetToMin(max_scroll_offset);
-        self.target_scroll_offset_.SetToMax(PointF::default());
+        self.target_scroll_offset_.SetToMin(&max_scroll_offset);
+        self.target_scroll_offset_.SetToMax(&PointF::default());
     }
 
     // Source: cc/input/page_scale_animation.h:105;
     //         cc/input/page_scale_animation.cc:150-153.
     fn StartViewportSize(&self) -> SizeF {
-        ScaleSize(self.viewport_size_, 1.0 / self.start_page_scale_factor_)
+        ScaleSizeUniform(self.viewport_size_, 1.0 / self.start_page_scale_factor_)
     }
     // Source: cc/input/page_scale_animation.h:106;
     //         cc/input/page_scale_animation.cc:154-157.
     fn TargetViewportSize(&self) -> SizeF {
-        ScaleSize(self.viewport_size_, 1.0 / self.target_page_scale_factor_)
+        ScaleSizeUniform(self.viewport_size_, 1.0 / self.target_page_scale_factor_)
     }
     // Source: cc/input/page_scale_animation.h:108;
     //         cc/input/page_scale_animation.cc:158-161.
     fn ViewportSizeAt(&self, interp: f32) -> SizeF {
-        ScaleSize(self.viewport_size_, 1.0 / self.PageScaleFactorAt(interp))
+        ScaleSizeUniform(self.viewport_size_, 1.0 / self.PageScaleFactorAt(interp))
     }
     // Source: cc/input/page_scale_animation.h:75-77;
     //         cc/input/page_scale_animation.cc:162-165.
@@ -278,7 +278,7 @@ impl PageScaleAnimation {
     //         cc/input/page_scale_animation.cc:205-211.
     fn AnchorAt(&self, interp: f32) -> PointF {
         // Interpolate from start to target anchor in absolute space.
-        PointAtOffsetFromOrigin(InterpolateBetween(
+        PointAtOffsetFromOriginF(InterpolateBetween(
             self.start_anchor_.OffsetFromOrigin(),
             self.target_anchor_.OffsetFromOrigin(),
             interp,

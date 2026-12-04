@@ -7,7 +7,6 @@ pub use super::shape_result_view::ShapeResultView;
 // Callback signature shared by ShapeResultView glyph traversal and paint.
 use crate::fonts::canvas_rotation_in_vertical::CanvasRotationInVertical;
 use crate::fonts::simple_font_data::SimpleFontData;
-use foundation::gfx;
 use std::ffi::c_void;
 
 pub type GlyphCallback = fn(

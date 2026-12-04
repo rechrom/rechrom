@@ -458,22 +458,22 @@ impl LocalFrameView for PageLocalFrameView<'_, '_> {
     fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::result::LayoutOutput<'_>)) -> bool {
         self.frame.WithLayoutOutput(read)
     }
-    fn ConvertToRootFrame(&self, rect: foundation::gfx::Rect) -> Option<foundation::gfx::Rect> {
+    fn ConvertToRootFrame(&self, rect: gfx::Rect) -> Option<gfx::Rect> {
         self.frame.NonLocatedRectToRootFrame(rect)
     }
     fn ConvertRectFromRootFrame(
         &self,
-        rect: foundation::gfx::Rect,
-    ) -> Option<foundation::gfx::Rect> {
+        rect: gfx::Rect,
+    ) -> Option<gfx::Rect> {
         self.frame.NonLocatedRectFromRootFrame(rect)
     }
     fn ConvertPointToRootFrame(
         &self,
-        point: foundation::gfx::Point,
-    ) -> Option<foundation::gfx::Point> {
+        point: gfx::Point,
+    ) -> Option<gfx::Point> {
         self.frame.NonLocatedPointToRootFrame(point)
     }
-    fn FrameToViewport(&self, point: foundation::gfx::Point) -> Option<foundation::gfx::Point> {
+    fn FrameToViewport(&self, point: gfx::Point) -> Option<gfx::Point> {
         self.frame.DragFrameToViewport(point)
     }
     fn HitTest(
@@ -508,7 +508,7 @@ impl LocalFrameView for PageLocalFrameView<'_, '_> {
         location: &HitTestLocation,
         result: &crate::core::input::event_handler::HitTestResult,
         facts: &crate::core::input::pointer_event_manager_frame::FramePointerFrame<'_, '_>,
-    ) -> Option<(u64, foundation::gfx::Point)> {
+    ) -> Option<(u64, gfx::Point)> {
         let hit = crate::hit_testing_unit::pointer_hit_test::PointerHit {
             location: location.clone(),
             result: result.clone(),

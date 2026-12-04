@@ -1,6 +1,5 @@
 #![allow(non_snake_case)]
 
-use crate::gfx;
 
 // The six components are the source's column-major 2D affine matrix.
 // Mapping to gfx::Transform preserves the same column/row layout.

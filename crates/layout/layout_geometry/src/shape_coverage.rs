@@ -2,7 +2,6 @@
 //! Layout owns RasterShapeIntervals; the adapter only performs the source
 //! antialiased path draw into a zero-cleared coverage surface.
 use crate::shape_path::ShapePath;
-use foundation::gfx;
 use std::{cell::Cell, sync::Arc};
 pub struct ShapeCoverage {
     pub size: gfx::Size,

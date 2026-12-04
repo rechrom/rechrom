@@ -5,7 +5,7 @@
 use crate::layout_svg_root::LayoutSVGRoot;
 use crate::layout_svg_viewport_container::LayoutSVGViewportContainer;
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
-use foundation::{gfx, EOverflow, ETransformBox, UnsupportedLayout};
+use foundation::{ EOverflow, ETransformBox, UnsupportedLayout};
 use layout_base::fragment_tree::{FragmentPaintRect, SvgViewportGeometry};
 use layout_base::internal::layout_box::LayoutBox;
 use layout_base::internal::layout_input::{Offset, Size, SvgViewBoxData, TransformMatrix};

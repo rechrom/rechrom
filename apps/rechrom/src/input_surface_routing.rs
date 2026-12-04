@@ -426,7 +426,7 @@ pub(crate) fn TranslateTouch(event: &mut TouchEvent, origin: Offset) {
 pub(crate) fn TranslateGesture(event: &mut WebGestureEvent, origin: Offset) {
     let point = event.PositionInWidget();
     let scale = event.FrameScale();
-    event.SetPositionInWidget(foundation::gfx::PointF::new(
+    event.SetPositionInWidget(gfx::PointF::new(
         point.x() - origin.x as f32 * scale,
         point.y() - origin.y as f32 * scale,
     ));

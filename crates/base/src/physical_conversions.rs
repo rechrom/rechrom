@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
 use crate::{PhysicalOffset, PhysicalSize};
-use foundation_base::gfx_geometry::{Point, Size};
+use gfx::{Point, Size};
 use std::borrow::Borrow;
 
 // C++ takes const references; accept either an owned Rust value or a borrow

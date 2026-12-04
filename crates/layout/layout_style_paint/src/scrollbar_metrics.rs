@@ -4,7 +4,7 @@
 
 #![allow(non_snake_case)]
 
-use foundation::{gfx, EOverflow, EScrollbarWidth};
+use foundation::{ EOverflow, EScrollbarWidth};
 use layout_style::style::computed_style_constants::ScrollbarGutter;
 use paint_input_types::layout_input_types::ScrollbarThemeMetrics;
 

@@ -3,7 +3,7 @@
 //! FrameTree and Layout retain ownership; these handles contain identity only.
 use super::local_frame::{LocalFrameDomain, LocalFrameView};
 use super::*;
-use foundation::{gfx, LayoutUnit, PhysicalRect, PhysicalSize};
+use foundation::{ LayoutUnit, PhysicalRect, PhysicalSize};
 use interaction::embedder::event_handler::{
     PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient, PageEventHandlerSubframe,
 };

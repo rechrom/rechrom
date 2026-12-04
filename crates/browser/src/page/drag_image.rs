@@ -124,11 +124,11 @@ impl Drop for DraggedNode {
 }
 struct Viewport<'a>(&'a PageState);
 impl DragVisualViewportClip for Viewport<'_> {
-    fn VisibleRect(&self) -> foundation::gfx::RectF {
+    fn VisibleRect(&self) -> gfx::RectF {
         let c = self.0.constraints.borrow();
-        foundation::gfx::RectF::new(
-            foundation::gfx::PointF::default(),
-            foundation::gfx::SizeF::new(
+        gfx::RectF::new(
+            gfx::PointF::default(),
+            gfx::SizeF::new(
                 c.viewport
                     .map_or(c.available_size.width as f32, |v| v.size.width as f32),
                 c.viewport
@@ -136,15 +136,15 @@ impl DragVisualViewportClip for Viewport<'_> {
             ),
         )
     }
-    fn ConvertRectFromRootFrame(&self, rect: foundation::gfx::Rect) -> foundation::gfx::Rect {
+    fn ConvertRectFromRootFrame(&self, rect: gfx::Rect) -> gfx::Rect {
         let scroll = self
             .0
             .layout_engine
             .borrow()
             .Pointer().MouseLayoutViewportScrollOffsetInt()
             .unwrap_or_default();
-        foundation::gfx::Rect::new(
-            foundation::gfx::Point::new(rect.x() + scroll.0, rect.y() + scroll.1),
+        gfx::Rect::new(
+            gfx::Point::new(rect.x() + scroll.0, rect.y() + scroll.1),
             rect.size(),
         )
     }
@@ -248,7 +248,7 @@ impl PageMouseFrameGeometry {
             selection_host.as_ref(),
         );
         let rect = DataTransfer::ClipByVisualViewport(
-            foundation::gfx::RectF::from(bounds),
+            gfx::RectF::from(bounds),
             &Viewport(&state),
         );
         let document_lease = super::LeaseLayoutDocument(&state.document);
@@ -269,7 +269,7 @@ impl PageMouseFrameGeometry {
             .flatten();
         Ok(DragOverlay {
             image,
-            rect: foundation::gfx::ToEnclosingRect(rect),
+            rect: gfx::ToEnclosingRect(rect),
         })
     }
     pub(super) fn ResourceDragImage(

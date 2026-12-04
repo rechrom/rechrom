@@ -317,12 +317,12 @@ fn ReduceOcclusionBelowSurface(
     occlusion_from_inside_target.Subtract(affected_area_in_target);
     for i in 0..affected_occlusion.GetRegionComplexity() {
         let mut occlusion_rect = affected_occlusion.GetRect(i);
-        let shrink_left = if occlusion_rect.x == affected_area_in_target.x {
+        let shrink_left = if occlusion_rect.x() == affected_area_in_target.x() {
             0
         } else {
             affected_area_in_target.right() - target_rect.right()
         };
-        let shrink_top = if occlusion_rect.y == affected_area_in_target.y {
+        let shrink_top = if occlusion_rect.y() == affected_area_in_target.y() {
             0
         } else {
             affected_area_in_target.bottom() - target_rect.bottom()
@@ -330,14 +330,14 @@ fn ReduceOcclusionBelowSurface(
         let shrink_right = if occlusion_rect.right() == affected_area_in_target.right() {
             0
         } else {
-            target_rect.x - affected_area_in_target.x
+            target_rect.x() - affected_area_in_target.x()
         };
         let shrink_bottom = if occlusion_rect.bottom() == affected_area_in_target.bottom() {
             0
         } else {
-            target_rect.y - affected_area_in_target.y
+            target_rect.y() - affected_area_in_target.y()
         };
-        occlusion_rect.Inset(shrink_top, shrink_left, shrink_bottom, shrink_right);
+        occlusion_rect.InsetTLBR(shrink_top, shrink_left, shrink_bottom, shrink_right);
         occlusion_from_inside_target.Union(occlusion_rect);
     }
 }
@@ -485,8 +485,8 @@ impl OcclusionTracker {
                 opaque_layer_region.GetRect(i),
             );
             transformed_rect.Intersect(clip_rect_in_target);
-            if transformed_rect.width < self.minimum_tracking_size_.width()
-                && transformed_rect.height < self.minimum_tracking_size_.height()
+            if transformed_rect.width() < self.minimum_tracking_size_.width()
+                && transformed_rect.height() < self.minimum_tracking_size_.height()
             {
                 continue;
             }

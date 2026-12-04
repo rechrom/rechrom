@@ -166,7 +166,7 @@ pub fn SkRoundedRectValue(value: &SkRoundedRect) -> RRectF {
     {
         let bounds = value.getBounds();
         return RRectF {
-            rect: RectF::new(
+            rect: RectF::FromXYWH(
                 bounds.fLeft,
                 bounds.fTop,
                 bounds.fRight - bounds.fLeft,
@@ -191,7 +191,7 @@ impl RoundedRectTransformBackend for SkRegion {
             };
             let rect = result.getBounds();
             *output = RRectF {
-                rect: RectF::new(
+                rect: RectF::FromXYWH(
                     rect.fLeft,
                     rect.fTop,
                     rect.fRight - rect.fLeft,
@@ -318,7 +318,7 @@ impl crate::skia_backend::RecordSkiaBackend for SkRegion {
                 .into_iter()
                 .all(f32::is_finite)
                 .then(|| {
-                    RectF::new(
+                    RectF::FromXYWH(
                         bounds.fLeft,
                         bounds.fTop,
                         bounds.fRight - bounds.fLeft,
@@ -381,7 +381,7 @@ impl crate::skia_backend::Path for SkPath {
             self.isRRect(Some(&mut rr)).then(|| {
                 let b = rr.getBounds();
                 RRectF {
-                    rect: RectF::new(b.fLeft, b.fTop, b.fRight - b.fLeft, b.fBottom - b.fTop),
+                    rect: RectF::FromXYWH(b.fLeft, b.fTop, b.fRight - b.fLeft, b.fBottom - b.fTop),
                     corner_radii: std::array::from_fn(|i| {
                         let r = rr.all_radii()[i];
                         Vector2dF::new(r.fX, r.fY)
@@ -392,7 +392,7 @@ impl crate::skia_backend::Path for SkPath {
     }
     fn bounds(&self) -> RectF {
         let b = self.getBounds();
-        return RectF::new(b.fLeft, b.fTop, b.fRight - b.fLeft, b.fBottom - b.fTop);
+        return RectF::FromXYWH(b.fLeft, b.fTop, b.fRight - b.fLeft, b.fBottom - b.fTop);
     }
     fn count_points(&self) -> i32 {
         self.countPoints() as i32

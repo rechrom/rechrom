@@ -14,7 +14,7 @@ use std::collections::HashMap;
 // The DisplayItem accessors of display_item.h:215-262, as layer-space
 // integer rects.
 fn enclosing(r: paint_artifact::PaintRect) -> Rect {
-    ToEnclosingRect(RectF::new(
+    ToEnclosingRect(RectF::FromXYWH(
         r.x as f32,
         r.y as f32,
         r.width as f32,
@@ -298,9 +298,9 @@ impl<'a, 's> DisplayItemRasterInvalidator<'a, 's> {
                 // antialiased border. Select the nearest containing decoration
                 // so the border and image are quantized in the same context.
                 if reason == Reason::kImage && is_box_decoration_background(resolved) {
-                    let visual_area = i64::from(visual_rect.width) * i64::from(visual_rect.height);
-                    let selected_area = i64::from(image_decoration_rect.width)
-                        * i64::from(image_decoration_rect.height);
+                    let visual_area = i64::from(visual_rect.width()) * i64::from(visual_rect.height());
+                    let selected_area = i64::from(image_decoration_rect.width())
+                        * i64::from(image_decoration_rect.height());
                     if image_decoration_rect.IsEmpty() || visual_area < selected_area {
                         image_decoration_rect = visual_rect;
                     }
@@ -344,7 +344,7 @@ impl<'a, 's> DisplayItemRasterInvalidator<'a, 's> {
                 // or opaque backing supplies the edge.
                 if reason == Reason::kImage && self.mapper_.NeedsRoundedClipAAOutset() {
                     let mut rounded_clip_context = inner_rect;
-                    rounded_clip_context.Inset(-1, -1, -1, -1);
+                    rounded_clip_context.InsetTLBR(-1, -1, -1, -1);
                     mapped_rect.Union(rounded_clip_context);
                     full_replay_rect.Union(rounded_clip_context);
                     requires_full_replay = true;
@@ -411,14 +411,14 @@ impl<'a, 's> DisplayItemRasterInvalidator<'a, 's> {
             self.AddRasterInvalidation(id, new, Reason::kAppeared, Self::kClientIsNew);
             return;
         }
-        if !IsFullPaintInvalidationReason(reason) && (old.x != new.x || old.y != new.y) {
+        if !IsFullPaintInvalidationReason(reason) && (old.x() != new.x() || old.y() != new.y()) {
             reason = Reason::kLayout;
         }
         if IsFullPaintInvalidationReason(reason) {
             self.GenerateFullRasterInvalidation(id, old, new, reason);
             return;
         }
-        debug_assert_eq!((old.x, old.y), (new.x, new.y));
+        debug_assert_eq!((old.x(), old.y()), (new.x(), new.y()));
         self.GenerateIncrementalRasterInvalidation(id, old, new);
     }
     // Source: third_party/blink/renderer/platform/graphics/paint/display_item_raster_invalidator.cc:219-238.
@@ -429,7 +429,7 @@ impl<'a, 's> DisplayItemRasterInvalidator<'a, 's> {
         old: Rect,
         new: Rect,
     ) {
-        debug_assert_eq!((old.x, old.y), (new.x, new.y));
+        debug_assert_eq!((old.x(), old.y()), (new.x(), new.y()));
         let right = ComputeRightDelta(new, old, new);
         if !right.IsEmpty() {
             self.AddRasterInvalidation(
@@ -469,22 +469,22 @@ impl<'a, 's> DisplayItemRasterInvalidator<'a, 's> {
 }
 // Source: third_party/blink/renderer/platform/graphics/paint/display_item_raster_invalidator.cc:189-217.
 fn ComputeRightDelta(location: Rect, old: Rect, new: Rect) -> Rect {
-    let delta = new.width - old.width;
+    let delta = new.width() - old.width();
     if delta > 0 {
-        return Rect::new(location.x + old.width, location.y, delta, new.height);
+        return Rect::FromXYWH(location.x() + old.width(), location.y(), delta, new.height());
     }
     if delta < 0 {
-        return Rect::new(location.x + new.width, location.y, -delta, old.height);
+        return Rect::FromXYWH(location.x() + new.width(), location.y(), -delta, old.height());
     }
     Rect::default()
 }
 fn ComputeBottomDelta(location: Rect, old: Rect, new: Rect) -> Rect {
-    let delta = new.height - old.height;
+    let delta = new.height() - old.height();
     if delta > 0 {
-        return Rect::new(location.x, location.y + old.height, new.width, delta);
+        return Rect::FromXYWH(location.x(), location.y() + old.height(), new.width(), delta);
     }
     if delta < 0 {
-        return Rect::new(location.x, location.y + new.height, old.width, -delta);
+        return Rect::FromXYWH(location.x(), location.y() + new.height(), old.width(), -delta);
     }
     Rect::default()
 }
@@ -608,7 +608,7 @@ mod tests {
             .iter()
             .map(|info| (info.client_id, info.rect, info.reason))
             .collect();
-        result.sort_by_key(|(client, r, _)| (*client, r.x, r.y, r.width, r.height));
+        result.sort_by_key(|(client, r, _)| (*client, r.x(), r.y(), r.width(), r.height()));
         result
     }
 
@@ -654,7 +654,7 @@ mod tests {
     }
 
     fn r(x: i32, y: i32, width: i32, height: i32) -> Rect {
-        Rect::new(x, y, width, height)
+        Rect::FromXYWH(x, y, width, height)
     }
 
     fn first_second_first(first_x: f64) -> Vec<RecordedDisplayItem> {

@@ -419,9 +419,9 @@ impl LayoutSelection {
     }
     /// Source layout_selection.cc:983-1024. The caller performs source Commit
     /// first; this traversal follows existing selected/contain bits only.
-    pub fn AbsoluteSelectionBounds(&self, tree: &LayoutObjectTree) -> foundation::gfx::Rect {
+    pub fn AbsoluteSelectionBounds(&self, tree: &LayoutObjectTree) -> gfx::Rect {
         if self.paint_range.IsNull() {
-            return foundation::gfx::Rect::default();
+            return gfx::Rect::default();
         }
         let mut selected = foundation::PhysicalRect::default();
         VisitSelectedInclusiveDescendantsOf(tree.Root() as *const _ as *mut _, &mut |object| {

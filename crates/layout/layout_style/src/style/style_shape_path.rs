@@ -4,10 +4,11 @@
 use super::style_shape::{ControlPoint, ControlPointOrigin, CurveSegment, Segment, StyleShape};
 use foundation::svg_path_byte_stream::NativePathSink as BasicShapePathSink;
 use foundation::{
-    gfx::{PointF, RectF},
+    
     svg_path_byte_stream::{NativeSvgPathBuilder, SvgPathCommand as C, SvgPathSegmentData},
     FloatValueForLength, LengthPoint,
 };
+use gfx::{PointF, RectF};
 fn point(p: &LengthPoint, rect: RectF) -> PointF {
     PointF::new(
         FloatValueForLength(p.X(), rect.width()),

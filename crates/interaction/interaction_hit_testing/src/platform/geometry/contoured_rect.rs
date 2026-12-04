@@ -10,7 +10,7 @@ pub struct ContouredRectHitTest<'a> {
 }
 impl ContouredRectHitTest<'_> {
     // Source: contoured_rect.h:262 (ContouredRect::IntersectsQuad).
-    pub fn IntersectsQuad(&self, quad: &foundation::gfx::QuadF) -> bool {
+    pub fn IntersectsQuad(&self, quad: &gfx::QuadF) -> bool {
         paint_shape::path_hit_test::ContouredRectPathHitTest::IntersectsQuad(
             &self.contour,
             quad,

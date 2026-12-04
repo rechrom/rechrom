@@ -4,7 +4,7 @@
 // up as layout_fragment work instead of generic LayoutView self time.
 
 use super::{
-    gfx, EOverflow, IncludeScrollbarsInRect, LayoutUnit, LayoutView, OverlayScrollbarClipBehavior,
+     EOverflow, IncludeScrollbarsInRect, LayoutUnit, LayoutView, OverlayScrollbarClipBehavior,
     PhysicalOffset, PhysicalRect, PhysicalSize, RuntimeEnabledFeatures, ScrollbarMode,
     ShouldIncludeScrollbarGutter, ToFlooredSize,
 };

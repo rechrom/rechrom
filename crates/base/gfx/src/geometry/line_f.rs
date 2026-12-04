@@ -1,6 +1,6 @@
 //! Source: ui/gfx/geometry/line_f.h:17-41.
-use crate::gfx::{PointF, Vector2dF};
-use crate::gfx_quad_geometry::CrossProduct;
+use crate::geometry::{PointF, Vector2dF};
+use crate::geometry::quad_geometry::CrossProduct;
 #[derive(Clone, Copy)]
 pub struct LineF {
     pub p1: PointF,

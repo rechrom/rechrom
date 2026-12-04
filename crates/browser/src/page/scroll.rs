@@ -58,7 +58,7 @@ impl PageState {
         let mut gesture = WebGestureEvent::GenerateInjectedScrollbarGestureScroll(
             request.gesture_type,
             TimeTicks::FromInternalValue(timestamp.since_origin().InMicroseconds()),
-            foundation::gfx::PointF::default(),
+            gfx::PointF::default(),
             request.delta,
             request.granularity,
         );
@@ -100,7 +100,7 @@ pub(super) enum WidgetPointQuery {
 }
 pub(super) enum WidgetPointResult {
     ScrollContainer(Option<foundation::CompositorElementId>),
-    BlockBounds(foundation::gfx::Rect),
+    BlockBounds(gfx::Rect),
 }
 
 impl Page {
@@ -369,7 +369,7 @@ impl Page {
                     {
                         let mut zoom = self.state.web_view_zoom.borrow_mut();
                         zoom.ApplyScaleDelta(delta);
-                        zoom.ApplyVisualOffsetDelta(foundation::gfx::Vector2dF::new(
+                        zoom.ApplyVisualOffsetDelta(gfx::Vector2dF::new(
                             inner_scroll_delta.x(),
                             inner_scroll_delta.y(),
                         ));

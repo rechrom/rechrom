@@ -7,7 +7,7 @@ use crate::{
     },
     layout_engine::LayoutEngine,
 };
-use foundation::{DynamicTo, Persistent, PhysicalOffset, gfx};
+use foundation::{DynamicTo, Persistent, PhysicalOffset, };
 /// DraggedNodeImageBuilder's geometry, computed by the original Layout
 /// ancestry/coordinate owner. Paint reads its own FirstFragment offset/slots.
 pub struct NativeDragResourceImageFacts {

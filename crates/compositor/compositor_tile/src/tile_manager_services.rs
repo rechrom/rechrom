@@ -626,10 +626,10 @@ impl TileManagerDrawImage for cc_paint::CpuDrawImage {
     // checkering as the largest possible decode; negative dimensions cannot
     // convert to size_t and take the same checked-numeric failure branch.
     fn EstimatedDecodedBytes(&self) -> usize {
-        usize::try_from(self.source_rect.width)
+        usize::try_from(self.source_rect.width())
             .ok()
             .and_then(|w| {
-                usize::try_from(self.source_rect.height)
+                usize::try_from(self.source_rect.height())
                     .ok()
                     .and_then(|h| 4usize.checked_mul(w)?.checked_mul(h))
             })
@@ -687,7 +687,7 @@ impl TileManagerRasterSource for crate::tile_types::RasterSource {
     // Source: cc/raster/raster_source.cc:137-145.
     fn PerformSolidColorAnalysis(&self, rect: &Rect, color: &mut Color4f, max_ops: i32) -> bool {
         let mut rect = *rect;
-        rect.Intersect(Rect::new(0, 0, self.size.width(), self.size.height()));
+        rect.Intersect(Rect::FromXYWH(0, 0, self.size.width(), self.size.height()));
         rect = compositor_tree::geometry::ScaleToRoundedRect(rect, self.recording_scale_factor);
         self.display_list
             .as_ref()

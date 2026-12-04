@@ -386,10 +386,10 @@ impl MathUtil {
             return src_rect + transform.To2dTranslation();
         }
         let q = QuadF::FromRect(src_rect);
-        let h1 = ProjectHomogeneousPoint(transform, q.points[0]);
-        let h2 = ProjectHomogeneousPoint(transform, q.points[1]);
-        let h3 = ProjectHomogeneousPoint(transform, q.points[2]);
-        let h4 = ProjectHomogeneousPoint(transform, q.points[3]);
+        let h1 = ProjectHomogeneousPoint(transform, (*q.p1()));
+        let h2 = ProjectHomogeneousPoint(transform, (*q.p2()));
+        let h3 = ProjectHomogeneousPoint(transform, (*q.p3()));
+        let h4 = ProjectHomogeneousPoint(transform, (*q.p4()));
         Self::ComputeEnclosingClippedRect(h1, h2, h3, h4)
     }
     // Source: cc/base/math_util.h:192-194
@@ -447,10 +447,10 @@ impl MathUtil {
         num_vertices_in_clipped_quad: &mut i32,
     ) -> bool {
         // Source: cc/base/math_util.cc:409-416
-        let h1 = MapHomogeneousPoint(transform, src_quad.points[0]);
-        let h2 = MapHomogeneousPoint(transform, src_quad.points[1]);
-        let h3 = MapHomogeneousPoint(transform, src_quad.points[2]);
-        let h4 = MapHomogeneousPoint(transform, src_quad.points[3]);
+        let h1 = MapHomogeneousPoint(transform, (*src_quad.p1()));
+        let h2 = MapHomogeneousPoint(transform, (*src_quad.p2()));
+        let h3 = MapHomogeneousPoint(transform, (*src_quad.p3()));
+        let h4 = MapHomogeneousPoint(transform, (*src_quad.p4()));
         *num_vertices_in_clipped_quad = 0;
         let mut need_to_clamp = false;
 
@@ -670,7 +670,7 @@ impl MathUtil {
         for vertex in vertices {
             ExpandBoundsToIncludePoint(&mut xmin, &mut xmax, &mut ymin, &mut ymax, *vertex);
         }
-        RectF::FromOriginSize(
+        RectF::new(
             PointF::new(xmin, ymin),
             SizeF::new(xmax - xmin, ymax - ymin),
         )
@@ -779,7 +779,7 @@ impl MathUtil {
                 ComputeClippedCartesianPoint2dForEdge(h4, h1),
             );
         }
-        RectF::FromOriginSize(
+        RectF::new(
             PointF::new(xmin, ymin),
             SizeF::new(xmax - xmin, ymax - ymin),
         )
@@ -793,10 +793,10 @@ impl MathUtil {
             *clipped = false;
             return mapped_quad;
         }
-        let h1 = MapHomogeneousPoint(transform, q.points[0]);
-        let h2 = MapHomogeneousPoint(transform, q.points[1]);
-        let h3 = MapHomogeneousPoint(transform, q.points[2]);
-        let h4 = MapHomogeneousPoint(transform, q.points[3]);
+        let h1 = MapHomogeneousPoint(transform, (*q.p1()));
+        let h2 = MapHomogeneousPoint(transform, (*q.p2()));
+        let h3 = MapHomogeneousPoint(transform, (*q.p3()));
+        let h4 = MapHomogeneousPoint(transform, (*q.p4()));
         *clipped = h1.ShouldBeClipped()
             || h2.ShouldBeClipped()
             || h3.ShouldBeClipped()
@@ -843,7 +843,7 @@ impl MathUtil {
         let scale_rect_to_input_scale_y = scale_outer_rect.height() / input_outer_rect.height();
         let top_left_diff = scale_inner_rect.origin() - scale_outer_rect.origin();
         let bottom_right_diff = scale_inner_rect.bottom_right() - scale_outer_rect.bottom_right();
-        output_inner_rect.Inset(
+        output_inner_rect.InsetTLBR(
             top_left_diff.y() / scale_rect_to_input_scale_y,
             top_left_diff.x() / scale_rect_to_input_scale_x,
             -bottom_right_diff.y() / scale_rect_to_input_scale_y,
@@ -874,7 +874,7 @@ impl MathUtil {
         debug_assert!(scale.abs() > f32::EPSILON);
         let inv_scale_magnitude = 1.0 / cpp_max(f32::EPSILON, scale.abs());
         let mut result = point;
-        result.Scale(inv_scale_magnitude.copysign(scale));
+        result.ScaleUniform(inv_scale_magnitude.copysign(scale));
         result
     }
     // Source: cc/base/math_util.h:257-258
@@ -908,7 +908,7 @@ impl MathUtil {
         let y = integer(1);
         let w = integer(2);
         let h = integer(3);
-        *out_rect = Rect::new(x, y, w, h);
+        *out_rect = Rect::FromXYWH(x, y, w, h);
         true
     }
 }
@@ -940,10 +940,10 @@ impl MathTraceGeometry for Rect {
     // Source: cc/base/math_util.cc:870-879
     fn AddToTracedValue(&self, name: &str, res: &mut impl TracedValue) {
         res.BeginArray(name);
-        res.AppendInteger(self.x);
-        res.AppendInteger(self.y);
-        res.AppendInteger(self.width);
-        res.AppendInteger(self.height);
+        res.AppendInteger(self.x());
+        res.AppendInteger(self.y());
+        res.AppendInteger(self.width());
+        res.AppendInteger(self.height());
         res.EndArray();
     }
 }
@@ -979,8 +979,8 @@ impl MathTraceGeometry for Vector2d {
     // Source: cc/base/math_util.cc:909-916
     fn AddToTracedValue(&self, name: &str, res: &mut impl TracedValue) {
         res.BeginArray(name);
-        res.AppendInteger(self.x);
-        res.AppendInteger(self.y);
+        res.AppendInteger(self.x());
+        res.AppendInteger(self.y());
         res.EndArray();
     }
 }
@@ -997,14 +997,14 @@ impl MathTraceGeometry for QuadF {
     // Source: cc/base/math_util.cc:927-940
     fn AddToTracedValue(&self, name: &str, res: &mut impl TracedValue) {
         res.BeginArray(name);
-        res.AppendDouble(self.points[0].x() as f64);
-        res.AppendDouble(self.points[0].y() as f64);
-        res.AppendDouble(self.points[1].x() as f64);
-        res.AppendDouble(self.points[1].y() as f64);
-        res.AppendDouble(self.points[2].x() as f64);
-        res.AppendDouble(self.points[2].y() as f64);
-        res.AppendDouble(self.points[3].x() as f64);
-        res.AppendDouble(self.points[3].y() as f64);
+        res.AppendDouble((*self.p1()).x() as f64);
+        res.AppendDouble((*self.p1()).y() as f64);
+        res.AppendDouble((*self.p2()).x() as f64);
+        res.AppendDouble((*self.p2()).y() as f64);
+        res.AppendDouble((*self.p3()).x() as f64);
+        res.AppendDouble((*self.p3()).y() as f64);
+        res.AppendDouble((*self.p4()).x() as f64);
+        res.AppendDouble((*self.p4()).y() as f64);
         res.EndArray();
     }
 }

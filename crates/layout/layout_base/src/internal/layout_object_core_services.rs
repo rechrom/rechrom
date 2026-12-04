@@ -3,7 +3,7 @@
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 use foundation::graphics_types;
 use foundation::{
-    gfx, DynamicTo, EDisplay, ETextTransform, IsHorizontalTypographicMode,
+     DynamicTo, EDisplay, ETextTransform, IsHorizontalTypographicMode,
     String as BlinkString, StringBuilder, UnsupportedLayout, ValuesEquivalent,
 };
 use graphics_types::graphics::dom_node_id::{kInvalidDOMNodeId, DOMNodeId};

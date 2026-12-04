@@ -119,7 +119,7 @@ impl LayoutSVGResourceGradient {
     pub fn ShaderFor(
         &self,
         client: &LayoutObject,
-        _reference_box: foundation::gfx::RectF,
+        _reference_box: gfx::RectF,
         opacity: f32,
     ) -> Option<Arc<PaintShader>> {
         let key = SVGResourceClientKey::ForElement(client)?;

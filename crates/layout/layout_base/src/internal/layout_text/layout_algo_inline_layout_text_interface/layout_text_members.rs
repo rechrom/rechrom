@@ -608,7 +608,7 @@ pub fn LayoutTextPasswordEchoTimerFired(
 pub fn LayoutTextLocalSelectionVisualRect(
     this: &LayoutText,
 ) -> foundation::PhysicalRect {
-    use foundation::{gfx, PhysicalRect};
+    use foundation::{ PhysicalRect};
     this.CheckIsNotDestroyed();
     debug_assert!(!this.NeedsLayout());
     if !layout_text_is_selected(this) {

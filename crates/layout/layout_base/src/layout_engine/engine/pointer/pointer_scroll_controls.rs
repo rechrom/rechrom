@@ -12,7 +12,7 @@ use crate::{
     },
     layout_engine::LayoutEngine,
 };
-use foundation::{gfx, Persistent};
+use foundation::{ Persistent};
 #[derive(Clone)]
 pub struct NativePointerResizeArea {
     area: Persistent<PaintLayerScrollableArea>,

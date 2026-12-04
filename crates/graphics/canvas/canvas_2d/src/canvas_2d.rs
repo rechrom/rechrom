@@ -3,7 +3,6 @@
 //! This implements the default image-paint state and its transform/global-alpha
 //! stack. Untranslated filter/shadow/composite setters are not exposed as APIs.
 use crate::{draw_element_image::*, *};
-use foundation::gfx;
 use std::{cell::RefCell, rc::Rc};
 
 pub trait Canvas2DHost: DrawElementImageGeometryHost {

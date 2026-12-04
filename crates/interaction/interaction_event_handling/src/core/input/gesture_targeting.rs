@@ -4,7 +4,7 @@
 // The original target algorithm is shared by LocalFrame EventHandler and the
 // synchronous Page binder; each query lends its resident fragment owners.
 use super::gesture_manager::GestureEventWithHitTestResults;
-use foundation::{gfx, PhysicalOffset, PhysicalRect, PhysicalSize};
+use foundation::{ PhysicalOffset, PhysicalRect, PhysicalSize};
 use interaction_hit_testing::core::{
     layout::{hit_test_location::HitTestLocation, hit_test_request::RequestType},
     page::touch_adjustment::TouchAdjustmentCandidateType,

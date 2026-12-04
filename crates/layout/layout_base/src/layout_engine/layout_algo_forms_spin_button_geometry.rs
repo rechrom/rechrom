@@ -6,7 +6,7 @@ impl LayoutEngine {
     pub fn SpinButtonGeometry(
         &self,
         node_id: u64,
-        absolute: foundation::gfx::PointF,
+        absolute: gfx::PointF,
     ) -> Option<crate::spin_button_geometry::SpinButtonGeometry> {
         let _scope = self.NativeScrollPassScope();
         let object = self.tree_.as_ref()?.OutputNode(node_id)?;
@@ -26,7 +26,7 @@ impl LayoutEngine {
             |style| style.GetWritingDirection(),
         );
         Some(crate::spin_button_geometry::SpinButtonGeometry {
-            local: foundation::gfx::point_conversions::ToRoundedPoint(local),
+            local: gfx::point_conversions::ToRoundedPoint(local),
             size: box_.StitchedSize(),
             line_over: direction.LineOver(),
         })

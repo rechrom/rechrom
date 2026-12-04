@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+gfx = { path = "../../base/gfx" }
 foundation = { path = "../../base" }
 style = { path = "../../style/style" }
 cssom = { path = "../../dom/cssom" }

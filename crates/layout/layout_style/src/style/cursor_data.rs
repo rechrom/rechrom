@@ -1,4 +1,5 @@
-use foundation::{Member, Point, Visitor};
+use foundation::{Member,  Visitor};
+use gfx::{Point};
 
 use super::style_image::StyleImage;
 

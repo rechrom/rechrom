@@ -10,7 +10,7 @@ use super::shape_result_run::ShapeResultRun;
 use crate::fonts::glyph::Glyph;
 use crate::fonts::simple_font_data::SimpleFontData;
 use foundation::blink_geometry::geometry::InlineLayoutUnit;
-use foundation::gfx::RectF;
+use gfx::RectF;
 use foundation::{
     HeapHashSet, HeapVector, IsLtr, IsRtl, LayoutUnit, MakeGarbageCollected, Member, TextDirection,
     Traceable, Visitor,

@@ -257,13 +257,13 @@ impl LocalFrameDomain {
     pub(super) fn RootPointToFrame(
         &self,
         token: u64,
-        point: foundation::gfx::Point,
-    ) -> Option<foundation::gfx::Point> {
+        point: gfx::Point,
+    ) -> Option<gfx::Point> {
         let point = self.RootPointToFrameFloat(
             token,
-            foundation::gfx::PointF::new(point.x() as f32, point.y() as f32),
+            gfx::PointF::new(point.x() as f32, point.y() as f32),
         )?;
-        Some(foundation::gfx::Point::new(
+        Some(gfx::Point::new(
             point.x().round() as i32,
             point.y().round() as i32,
         ))
@@ -883,7 +883,7 @@ impl LocalFrameRuntime {
     }
     pub(super) fn UpdateFocusLayout(
         &self,
-        size: foundation::gfx::Size,
+        size: gfx::Size,
         page: &PageState,
     ) -> io::Result<()> {
         let pending =

@@ -10,7 +10,7 @@ use interaction::embedder::hit_test::{CaretPositionQuery, HitTestPositionData};
 use layout::object::LayoutObject;
 pub(super) struct PageResidentEditingPositions(pub(super) Weak<PageState>);
 impl ResidentEditingPositionQueries for PageResidentEditingPositions {
-    fn VisibleContentRectExcludingScrollbars(&self) -> foundation::gfx::RectF {
+    fn VisibleContentRectExcludingScrollbars(&self) -> gfx::RectF {
         let state = self.0.upgrade().expect("live cursor frame");
         if state.web_view_zoom.borrow().Settings().minimum_scale
             != state.web_view_zoom.borrow().Settings().maximum_scale
@@ -110,8 +110,8 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
     }
     fn ContentLocalToRootAncestorPoint(
         &self,
-        point: foundation::gfx::PointF,
-    ) -> foundation::gfx::PointF {
+        point: gfx::PointF,
+    ) -> gfx::PointF {
         let state = self.0.upgrade().expect("live cursor frame");
         let _document_lease = super::LeaseLayoutDocument(&state.document);
         let layout = state.layout_engine.borrow();
@@ -122,8 +122,8 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
     }
     fn MapContentRectToRootAncestorSpace(
         &self,
-        rect: foundation::gfx::RectF,
-    ) -> foundation::gfx::RectF {
+        rect: gfx::RectF,
+    ) -> gfx::RectF {
         let state = self.0.upgrade().expect("live cursor frame");
         let _document_lease = super::LeaseLayoutDocument(&state.document);
         let layout = state.layout_engine.borrow();

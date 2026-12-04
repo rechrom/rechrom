@@ -69,7 +69,7 @@ pub enum CpuPaintColorFilter {
     Luma,
 }
 fn rect(r: PaintRect) -> RectF {
-    RectF::new(r.x as f32, r.y as f32, r.width as f32, r.height as f32)
+    RectF::FromXYWH(r.x as f32, r.y as f32, r.width as f32, r.height as f32)
 }
 fn rrect(r: PaintRect, radii: paint_input_types::paint_input::PaintCornerRadii) -> RRectF {
     RRectF {
@@ -414,7 +414,7 @@ fn LowerWavy<R: RecordSkiaBackend>(
     f.setAntiAlias(true);
     f.shader = Some(Arc::new(CpuPaintShader::PaintRecord {
         record,
-        tile_rect: RectF::new(0., 0., right - left, bottom - top),
+        tile_rect: RectF::FromXYWH(0., 0., right - left, bottom - top),
         tile_mode_x: TileMode::kRepeat,
         tile_mode_y: TileMode::kDecal,
         local_matrix: None,
@@ -465,7 +465,7 @@ fn LowerWavy<R: RecordSkiaBackend>(
         ));
     }
     out.push(CpuPaintOp::DrawRect(
-        RectF::new(
+        RectF::FromXYWH(
             0.,
             0.,
             if vertical {
@@ -586,7 +586,7 @@ fn LowerSvgWavy<R: RecordSkiaBackend>(
         out.push(CpuPaintOp::Translate(op.rect.x as f32, op.rect.y as f32));
     }
     out.push(CpuPaintOp::ClipRect {
-        rect: RectF::new(
+        rect: RectF::FromXYWH(
             0.0,
             top + op.wavy_offset as f32 - svg_outset,
             width,
@@ -794,7 +794,7 @@ fn DocumentImagePattern<R: RecordSkiaBackend>(
     let tile_height = record_source_height + spacing_height / scale_y;
     Some(CpuPaintShader::PaintRecord {
         record: LoweredDocumentImageRecord(record_image.record, values),
-        tile_rect: RectF::new(
+        tile_rect: RectF::FromXYWH(
             record_source_x as f32,
             record_source_y as f32,
             tile_width.max(record_source_width) as f32,
@@ -943,7 +943,7 @@ fn LowerBoxShadow<R: RecordSkiaBackend>(source: PaintSource, out: &mut Vec<CpuPa
             let blur = op.blur_radius as f32;
             let extra = blur + (-(op.spread as f32)).max(0.);
             let mut outer = rect(op.rect);
-            outer = RectF::new(
+            outer = RectF::FromXYWH(
                 outer.x() - extra,
                 outer.y() - extra,
                 outer.width() + 2. * extra,
@@ -956,7 +956,7 @@ fn LowerBoxShadow<R: RecordSkiaBackend>(source: PaintSource, out: &mut Vec<CpuPa
             let right = outer.right().max(outer.right() - ox);
             let bottom = outer.bottom().max(outer.bottom() - oy);
             let outer = RRectF {
-                rect: RectF::new(left, top, right - left, bottom - top),
+                rect: RectF::FromXYWH(left, top, right - left, bottom - top),
                 corner_radii: [Vector2dF::default(); 4],
             };
             f.setColor(Color4f::new(
@@ -1014,7 +1014,7 @@ fn OutsetWithCornerCorrection(value: &mut RRectF, outset: f32) {
         return;
     }
     let size = value.rect.size();
-    value.rect = RectF::new(
+    value.rect = RectF::FromXYWH(
         value.rect.x() - outset,
         value.rect.y() - outset,
         value.rect.width() + 2. * outset,

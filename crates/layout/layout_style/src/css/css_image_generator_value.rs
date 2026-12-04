@@ -11,7 +11,8 @@ use crate::style::{
     computed_style::ComputedStyle,
     forward::{ImageResourceObserver, Node},
 };
-use foundation::{gfx::SizeF, Member, Persistent, ScopedRefPtr, Traceable, Visitor};
+use foundation::{ Member, Persistent, ScopedRefPtr, Traceable, Visitor};
+use gfx::SizeF;
 use std::{cell::RefCell, collections::HashMap};
 
 fn size_key(size: &SizeF) -> (u32, u32) {

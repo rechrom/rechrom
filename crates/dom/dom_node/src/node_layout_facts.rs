@@ -42,7 +42,7 @@ pub struct VideoLayoutState {
     pub has_available_video_frame: bool,
     pub poster_url_present: bool,
     pub is_default_poster: bool,
-    pub player_natural_size: Option<foundation::gfx::Size>,
+    pub player_natural_size: Option<gfx::Size>,
     pub in_active_document: bool,
     pub is_media_document: bool,
     pub has_compositor_layer: bool,

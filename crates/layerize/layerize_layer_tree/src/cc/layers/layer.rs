@@ -1810,11 +1810,11 @@ impl Layer {
         if clip.IsEmpty() {
             return bounds;
         }
-        let clip = crate::geometry::RectF::new(
-            clip.x as f32,
-            clip.y as f32,
-            clip.width as f32,
-            clip.height as f32,
+        let clip = crate::geometry::RectF::FromXYWH(
+            clip.x() as f32,
+            clip.y() as f32,
+            clip.width() as f32,
+            clip.height() as f32,
         );
         if self.masks_to_bounds(c)
             || self.mask_layer(c).is_some()
@@ -3089,7 +3089,7 @@ impl Layer {
                 let mut area = *value.area();
                 {
                     let bounds = self.bounds(c);
-                    area.Intersect(Rect::new(0, 0, bounds.width(), bounds.height()));
+                    area.Intersect(Rect::FromXYWH(0, 0, bounds.width(), bounds.height()));
                 }
                 value.set_area(area);
             }
@@ -3546,7 +3546,7 @@ impl LayerRef {
     // Source: cc/layers/layer.h:276-276. Dispatch the most-derived native slot.
     pub fn SetNeedsDisplay(&self, c: &mut LayerContext<'_>) {
         let bounds = self.bounds(c);
-        let rect = Rect::new(0, 0, bounds.width(), bounds.height());
+        let rect = Rect::FromXYWH(0, 0, bounds.width(), bounds.height());
         drop(bounds);
         self.0.SetNeedsDisplayRect(&rect, c);
     }

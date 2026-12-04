@@ -34,7 +34,7 @@ use crate::fonts::shaping::shape_result_view::ShapeResultView;
 use crate::fonts::simple_font_data::SimpleFontData;
 use crate::fonts::text_rendering_mode::TextRenderingMode;
 use crate::text::implementation::opentype_font::OpenTypeFont;
-use foundation::{gfx, MakeGarbageCollected, String as BlinkString, TextDirection};
+use foundation::{ MakeGarbageCollected, String as BlinkString, TextDirection};
 use std::ffi::c_void;
 use std::sync::Arc;
 

@@ -17,10 +17,10 @@ use compositor_tree::geometry::{Rect, Size, Vector2d};
 
 // Source: cc/base/tiling_data_unittest.cc:121-126
 const OFFSETS: [Vector2d; 4] = [
-    Vector2d { x: 0, y: 0 },
-    Vector2d { x: 50, y: 100 },
-    Vector2d { x: 17, y: 31 },
-    Vector2d { x: 10000, y: 15000 },
+    Vector2d::new(0, 0),
+    Vector2d::new(50, 100),
+    Vector2d::new(17, 31),
+    Vector2d::new(10000, 15000),
 ];
 
 // Source: cc/base/tiling_data_unittest.cc:109-119 (TilingDataTest fixture).
@@ -29,16 +29,16 @@ struct Offset(Vector2d);
 
 impl Offset {
     fn OffsetX(self, x: i32) -> i32 {
-        x + self.0.x
+        x + self.0.x()
     }
     fn OffsetY(self, y: i32) -> i32 {
-        y + self.0.y
+        y + self.0.y()
     }
     fn OffsetRect(self, w: i32, h: i32) -> Rect {
         self.OffsetRect4(0, 0, w, h)
     }
     fn OffsetRect4(self, x: i32, y: i32, w: i32, h: i32) -> Rect {
-        Rect::new(self.OffsetX(x), self.OffsetY(y), w, h)
+        Rect::FromXYWH(self.OffsetX(x), self.OffsetY(y), w, h)
     }
 }
 

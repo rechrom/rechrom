@@ -48,8 +48,8 @@ impl PageState {
         let request = ProgrammaticScrollRequest {
             node_id: node,
             element,
-            current_offset: foundation::gfx::Vector2dF::new(current.x as f32, current.y as f32),
-            target_offset: foundation::gfx::Vector2dF::new(offset.x as f32, offset.y as f32),
+            current_offset: gfx::Vector2dF::new(current.x as f32, current.y as f32),
+            target_offset: gfx::Vector2dF::new(offset.x as f32, offset.y as f32),
             source_type,
         };
         let animator = self.ProgrammaticAnimations().GetOrCreate(element);
@@ -135,8 +135,8 @@ impl local_frame::LocalFrame {
         let request = ProgrammaticScrollRequest {
             node_id: node,
             element,
-            current_offset: foundation::gfx::Vector2dF::new(current.x as f32, current.y as f32),
-            target_offset: foundation::gfx::Vector2dF::new(offset.x as f32, offset.y as f32),
+            current_offset: gfx::Vector2dF::new(current.x as f32, current.y as f32),
+            target_offset: gfx::Vector2dF::new(offset.x as f32, offset.y as f32),
             source_type,
         };
         let animator = self

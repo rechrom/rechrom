@@ -1373,7 +1373,7 @@ pub struct PersistentDocument {
         RefCell<HashMap<crate::Node, Rc<crate::load_event_delay_count::LoadEventDelayCounter>>>,
     picture_in_picture_state: std::cell::OnceCell<Rc<DOMPictureInPictureState>>,
     canvas_elements: RefCell<HashMap<u64, Rc<RefCell<canvas::HTMLCanvasElementState>>>>,
-    canvas_transforms: HashMap<u64, foundation::gfx::Transform>,
+    canvas_transforms: HashMap<u64, gfx::Transform>,
     canvas_runtime_features: std::cell::Cell<(bool, bool)>,
     canvas_document_owner_state: HashMap<crate::Node, bool>,
     drag_js_file_objects: std::cell::Cell<bool>,

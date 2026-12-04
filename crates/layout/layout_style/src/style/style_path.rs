@@ -2,7 +2,7 @@
 //! core/style/style_path.h:19-50 and style_path.cc:49-52.
 use super::basic_shapes::{BasicShape, ShapeType};
 use super::svg_path_byte_stream::SVGPathByteStream;
-use foundation::{gfx, Path, Traceable, Visitor, WindRule};
+use foundation::{ Path, Traceable, Visitor, WindRule};
 
 pub struct StylePath {
     byte_stream: SVGPathByteStream,

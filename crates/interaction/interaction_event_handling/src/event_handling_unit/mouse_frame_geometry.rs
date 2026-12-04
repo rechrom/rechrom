@@ -66,8 +66,8 @@ pub trait MouseFrameGeometry {
     }
     fn DragFrameToViewport(
         &self,
-        _point: foundation::gfx::Point,
-    ) -> Option<foundation::gfx::Point> {
+        _point: gfx::Point,
+    ) -> Option<gfx::Point> {
         None
     }
 
@@ -121,16 +121,16 @@ pub trait MouseFrameGeometry {
     ) -> Option<crate::core::frame::context_menu_coordinates::NativeContextMenuFrameCoordinates>;
     fn NonLocatedRectFromRootFrame(
         &self,
-        rect: foundation::gfx::Rect,
-    ) -> Option<foundation::gfx::Rect>;
+        rect: gfx::Rect,
+    ) -> Option<gfx::Rect>;
     fn NonLocatedPointToRootFrame(
         &self,
-        point: foundation::gfx::Point,
-    ) -> Option<foundation::gfx::Point>;
+        point: gfx::Point,
+    ) -> Option<gfx::Point>;
     fn NonLocatedRectToRootFrame(
         &self,
-        rect: foundation::gfx::Rect,
-    ) -> Option<foundation::gfx::Rect>;
+        rect: gfx::Rect,
+    ) -> Option<gfx::Rect>;
 }
 
 pub type MouseFrameGeometryRef = Rc<dyn MouseFrameGeometry>;

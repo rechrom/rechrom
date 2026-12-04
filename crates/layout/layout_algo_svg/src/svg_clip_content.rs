@@ -20,7 +20,6 @@
 //! ResolveMaskDefinition), which round 2 deletes.
 #![allow(non_snake_case)]
 
-use foundation::gfx;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectFromNode};
 use layout_style::style::computed_style::ComputedStyle;
 use paint_input_types::layout_input::{

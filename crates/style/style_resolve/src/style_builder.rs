@@ -1242,7 +1242,7 @@ fn ConvertShadow(
     if id == CSSPropertyID::kTextShadow && (value.spread.is_some() || value.style.is_some()) {
         return Err(LonghandApplicationError::InvalidValue(id));
     }
-    let offset = foundation::gfx::Vector2dF::new(length(&value.x)?, length(&value.y)?);
+    let offset = gfx::Vector2dF::new(length(&value.x)?, length(&value.y)?);
     let blur = value
         .blur
         .as_deref()

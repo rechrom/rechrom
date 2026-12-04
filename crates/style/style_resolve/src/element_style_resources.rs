@@ -101,7 +101,7 @@ impl ElementStyleResources<'_> {
         let resource = self.document.ImageResourceFor(&source);
         let id = resource.map_or(0, |resource| resource.id);
         let natural_size = resource.map(|resource| {
-            foundation::gfx::SizeF::new(
+            gfx::SizeF::new(
                 (resource.natural_width * resource.resolution_scale) as f32,
                 (resource.natural_height * resource.resolution_scale) as f32,
             )

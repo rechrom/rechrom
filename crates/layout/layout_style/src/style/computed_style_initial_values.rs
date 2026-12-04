@@ -1,5 +1,4 @@
 use font_engine::description::Font;
-use foundation::gfx;
 
 use super::appearance::*;
 use super::applied_text_decoration::*;

@@ -49,10 +49,10 @@ pub fn SvgPaintServerFor(
 
 /// A paint-space reference box as the `gfx::RectF` that
 /// LayoutSVGResourcePaintServer::ApplyShader takes.
-pub fn SvgReferenceRect(reference_box: PaintRect) -> foundation::gfx::RectF {
-    foundation::gfx::RectF::new(
-        foundation::gfx::PointF::new(reference_box.x as f32, reference_box.y as f32),
-        foundation::gfx::SizeF::new(reference_box.width as f32, reference_box.height as f32),
+pub fn SvgReferenceRect(reference_box: PaintRect) -> gfx::RectF {
+    gfx::RectF::new(
+        gfx::PointF::new(reference_box.x as f32, reference_box.y as f32),
+        gfx::SizeF::new(reference_box.width as f32, reference_box.height as f32),
     )
 }
 

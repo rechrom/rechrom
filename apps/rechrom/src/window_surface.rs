@@ -592,7 +592,7 @@ impl<D: HasDisplayHandle, W: HasWindowHandle> WindowSurface<D, W> {
         let acquire_trace = browser_tracing::span("present", "AcquirePreparedBuffer");
         #[cfg(target_os = "macos")]
         let buffer = {
-            let bounds = compositor::frame::Rect::new(
+            let bounds = compositor::frame::Rect::FromXYWH(
                 0,
                 0,
                 viewport.width as i32,
@@ -628,7 +628,7 @@ impl<D: HasDisplayHandle, W: HasWindowHandle> WindowSurface<D, W> {
             "damage_pixels",
             damage
                 .iter()
-                .map(|damage| damage.width.max(0) as f64 * damage.height.max(0) as f64)
+                .map(|damage| damage.width().max(0) as f64 * damage.height().max(0) as f64)
                 .sum(),
         );
 

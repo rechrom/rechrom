@@ -303,8 +303,8 @@ mod tests {
         assert!(r.Center().X().IsCalculated());
         assert_eq!(r.Center().Y().PercentValue(), 80.0);
         assert_eq!(operation(&b).GetCoordBox(), CoordBox::kStrokeBox);
-        let p = foundation::gfx::PointF::new(25.0, 40.0);
-        let size = foundation::gfx::SizeF::new(100.0, 80.0);
+        let p = gfx::PointF::new(25.0, 40.0);
+        let size = gfx::SizeF::new(100.0, 80.0);
         let expected = 75.0_f32.hypot(40.0);
         assert!((r.CalculateRayPathLength(&p, &size) - expected).abs() < 0.0001);
         let out = r.PointAndNormalAtLength(&p, 10.0);
@@ -326,7 +326,7 @@ mod tests {
             assert!((ray(&b).CalculateRayPathLength(&p, &size) - length).abs() < 0.0001);
         }
         assert_eq!(
-            ray(&b).CalculateRayPathLength(&foundation::gfx::PointF::new(-1.0, 0.0), &size),
+            ray(&b).CalculateRayPathLength(&gfx::PointF::new(-1.0, 0.0), &size),
             0.0
         );
     }

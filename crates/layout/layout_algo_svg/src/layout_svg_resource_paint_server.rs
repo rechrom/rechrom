@@ -58,7 +58,7 @@ impl LayoutSVGResourcePaintServer {
     pub fn ShaderFor(
         &self,
         client: &LayoutObject,
-        reference_box: foundation::gfx::RectF,
+        reference_box: gfx::RectF,
         opacity: f32,
     ) -> Option<Arc<PaintShader>> {
         let object: &LayoutObject = self;

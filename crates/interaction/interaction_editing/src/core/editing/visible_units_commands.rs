@@ -233,8 +233,8 @@ pub fn FirstRectForRange(
     ctx: &EditingPositionContext<'_>,
     start: &Position<u64>,
     end: &Position<u64>,
-) -> foundation::gfx::Rect {
-    use foundation::gfx::{Point, Rect, Size};
+) -> gfx::Rect {
+    use gfx::{Point, Rect, Size};
     let start = PositionWithAffinity {
         position: Visible(ctx, start.clone()).DeepEquivalent().clone(),
         affinity: TextAffinity::Downstream,

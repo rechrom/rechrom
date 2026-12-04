@@ -259,7 +259,7 @@ pub struct SvgLayoutSupport {
         fn(
             &LayoutObject,
             layout_style::style::computed_style_constants::GeometryBox,
-        ) -> foundation::gfx::RectF,
+        ) -> gfx::RectF,
     >,
     pub hit_test_resolve_clip: Option<
         fn(
@@ -283,14 +283,14 @@ pub struct SvgLayoutSupport {
         Option<fn(&LayoutObject) -> foundation::native_path::ShapeFillGeometry>,
     pub hit_test_stroke_geometry:
         Option<fn(&LayoutObject) -> foundation::native_path::ShapeStrokeGeometry>,
-    pub hit_test_stroke_bounds: Option<fn(&LayoutObject) -> foundation::gfx::RectF>,
+    pub hit_test_stroke_bounds: Option<fn(&LayoutObject) -> gfx::RectF>,
     pub hit_test_stroke_width: Option<fn(&LayoutObject) -> f32>,
     pub hit_test_object_bounds_valid: Option<fn(&LayoutObject) -> bool>,
     pub hit_test_viewport: Option<
         fn(
             &LayoutObject,
         ) -> (
-            foundation::gfx::RectF,
+            gfx::RectF,
             foundation::blink_geometry::transforms::affine_transform::AffineTransform,
         ),
     >,
@@ -303,7 +303,7 @@ pub struct SvgLayoutSupport {
         fn(
             &super::layout_object_builder::LayoutObjectTree,
             &LayoutObject,
-        ) -> foundation::gfx::RectF,
+        ) -> gfx::RectF,
     >,
     pub hit_test_has_paint_server:
         Option<fn(&super::layout_object_builder::LayoutObjectTree, &LayoutObject, bool) -> bool>,
@@ -311,20 +311,20 @@ pub struct SvgLayoutSupport {
     pub root_visual_overflow_including_filters:
         Option<fn(&LayoutObject) -> foundation::PhysicalRect>,
     pub foreign_object_physical_location: Option<fn(&LayoutObject) -> foundation::PhysicalOffset>,
-    pub decorated_bounding_box: Option<fn(&LayoutObject) -> foundation::gfx::RectF>,
-    pub object_bounding_box: Option<fn(&LayoutObject) -> foundation::gfx::RectF>,
+    pub decorated_bounding_box: Option<fn(&LayoutObject) -> gfx::RectF>,
+    pub object_bounding_box: Option<fn(&LayoutObject) -> gfx::RectF>,
     // SVGGraphicsElement::GetBBox source use-counter facts from native owners.
     pub resize_observer_bbox_diagnostics: Option<fn(&LayoutObject) -> (bool, bool)>,
-    pub stroke_bounding_box: Option<fn(&LayoutObject) -> foundation::gfx::RectF>,
+    pub stroke_bounding_box: Option<fn(&LayoutObject) -> gfx::RectF>,
     pub retained_shape:
         Option<fn(&LayoutObject) -> Option<&std::sync::Arc<super::layout_input::SvgShapeData>>>,
 
     pub performance_owner: Option<&'static str>,
     // Pure object geometry used by PhysicalBoxFragment outline collection.
-    pub text_object_bounding_box: Option<fn(&LayoutObject) -> foundation::gfx::RectF>,
+    pub text_object_bounding_box: Option<fn(&LayoutObject) -> gfx::RectF>,
     // Pure derived SVG Layout visual geometry, in local SVG user coordinates.
-    pub text_visual_rect: Option<fn(&LayoutObject) -> foundation::gfx::RectF>,
-    pub viewport_size: Option<fn(&LayoutObject) -> foundation::gfx::SizeF>,
+    pub text_visual_rect: Option<fn(&LayoutObject) -> gfx::RectF>,
+    pub viewport_size: Option<fn(&LayoutObject) -> gfx::SizeF>,
     pub local_to_parent_transform: Option<
         fn(
             &LayoutObject,
@@ -336,7 +336,7 @@ pub struct SvgLayoutSupport {
         ) -> (
             Option<super::layout_input::TransformMatrix>,
             Option<crate::fragment_tree::SvgViewportGeometry>,
-            Option<foundation::gfx::RectF>,
+            Option<gfx::RectF>,
         ),
     >,
     // Rust callback for the C++ LayoutObject::UpdateSVGLayout virtual override.
@@ -344,7 +344,7 @@ pub struct SvgLayoutSupport {
     pub root_natural_dimensions: Option<fn(&LayoutObject) -> PhysicalNaturalSizingInfo>,
     pub root_sizing_info: Option<fn(&LayoutObject) -> SvgRootSizingInfo>,
     pub set_root_container_size: Option<fn(&mut LayoutObject, PhysicalSize)>,
-    pub set_root_container_scale: Option<fn(&mut LayoutObject, foundation::gfx::Vector2dF)>,
+    pub set_root_container_scale: Option<fn(&mut LayoutObject, gfx::Vector2dF)>,
     pub layout_root: Option<fn(&mut LayoutObject, &PhysicalRect)>,
     pub resolve_length: Option<fn(&Length, &ComputedStyle, f32) -> f32>,
     pub screen_font_scale: Option<fn(&LayoutObject) -> f32>,

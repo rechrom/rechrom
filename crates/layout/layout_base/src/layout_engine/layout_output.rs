@@ -4,7 +4,7 @@ use super::*;
 use crate::internal::{
     layout_box_model_object::LayoutBoxModelObject, layout_inline::LayoutInline,
 };
-use foundation::{gfx, PhysicalOffset, PhysicalRect, PhysicalSize};
+use foundation::{ PhysicalOffset, PhysicalRect, PhysicalSize};
 use crate::fragment_tree::{
     FragmentPaintData, LayoutResultHandle, PaintPropertiesHandle,
 };
@@ -1462,7 +1462,7 @@ impl<'a> PaintFragmentCursor<'a> {
         Some(box_.ApplyFiltersToRect(rect))
     }
 
-    pub fn SvgContextReferenceBox(self) -> Option<foundation::gfx::RectF> {
+    pub fn SvgContextReferenceBox(self) -> Option<gfx::RectF> {
         let object = unsafe { self.source.GetLayoutObject().as_ref() }?;
         let query = unsafe { object.FactorySet().as_ref() }?.svg_context_reference_box?;
         Some(query(object))

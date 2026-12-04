@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
-use crate::gfx_ext::RectF;
-use foundation_base::gfx_geometry::{PointF, SizeF};
+use crate::geometry::rect::RectF;
+use crate::geometry::{PointF, SizeF};
 
 // This is the value/constructor part of gfx::QuadF. Intersection and other
 // out-of-line methods from quad_f.cc still need their source translations.
@@ -148,7 +148,7 @@ impl From<RectF> for QuadF {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use foundation_base::gfx_geometry::{PointF, SizeF};
+    use crate::geometry::{PointF, SizeF};
 
     #[test]
     fn rectangle_corners_follow_source_order() {

@@ -503,7 +503,7 @@ fn SvgPaintGeometry(
 ) -> (
     Option<layout_base::internal::layout_input::TransformMatrix>,
     Option<layout_base::fragment_tree::SvgViewportGeometry>,
-    Option<foundation::gfx::RectF>,
+    Option<gfx::RectF>,
 ) {
     match object.RuntimeClass() {
         LayoutObjectClass::SvgShape => (

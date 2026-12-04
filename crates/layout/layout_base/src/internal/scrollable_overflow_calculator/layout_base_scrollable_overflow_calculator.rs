@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
 use foundation::{
-    gfx, DynamicTo, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize, RuntimeEnabledFeatures,
+     DynamicTo, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize, RuntimeEnabledFeatures,
     To, WritingDirectionMode,
 };
 use crate::fragment_item::FragmentItem;

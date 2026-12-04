@@ -11,7 +11,7 @@ use foundation::transform_operations::{
     SkewTransformOperation,
 };
 use foundation::{
-    gfx, MakeGarbageCollected, Member, RotateTransformOperation, ScaleTransformOperation,
+     MakeGarbageCollected, Member, RotateTransformOperation, ScaleTransformOperation,
     TransformOperation, TransformOperationType as O, TransformOperations,
     TranslateTransformOperation,
 };

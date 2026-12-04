@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use foundation::{gfx, DynamicTo, PhysicalOffset, PhysicalSize, PointForLengthPoint, To};
+use foundation::{ DynamicTo, PhysicalOffset, PhysicalSize, PointForLengthPoint, To};
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::style_difference::StyleDifference;
 use layout_style::style::style_transform::{

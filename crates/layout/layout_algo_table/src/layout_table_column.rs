@@ -312,7 +312,7 @@ impl LayoutTableColumn {
     // cpp: layoutng_table/layout_table_column.cc:280-320
     pub fn QuadsInAncestorInternal(
         &self,
-        quads: &mut Vector<foundation::gfx::QuadF>,
+        quads: &mut Vector<gfx::QuadF>,
         ancestor: *const LayoutBoxModelObject,
         mode: MapCoordinatesFlags,
         _quad_type: layout_base::internal::layout_object::BoxQuadType,

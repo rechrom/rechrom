@@ -185,18 +185,18 @@ pub trait PageFrameSelectionHost {
     fn HasLayoutObject(&self, node_id: u64) -> bool;
     fn ContainingBlockForTextOverflow(&self, node_id: u64) -> Option<SelectionTextOverflowOwner>;
     fn UpdateStyleAndLayoutForNode(&self, node_id: u64);
-    fn AbsoluteCaretBounds(&self) -> foundation::gfx::Rect;
+    fn AbsoluteCaretBounds(&self) -> gfx::Rect;
     fn AbsoluteCaretBoundsOfVisibleFocus(
         &self,
         selection: Option<DOMSelection>,
-    ) -> foundation::gfx::Rect;
-    fn AbsoluteSelectionBounds(&self) -> foundation::gfx::Rect;
+    ) -> gfx::Rect;
+    fn AbsoluteSelectionBounds(&self) -> gfx::Rect;
     /// Native ScrollRectToVisible of the supplied selection rectangle, with
     /// CreateScrollIntoViewParams(alignment, alignment) for both axes.
     fn ScrollSelectionRectToVisible(
         &self,
         node_id: u64,
-        rect: foundation::gfx::Rect,
+        rect: gfx::Rect,
         alignment: SelectionAlignment,
     );
 }
@@ -1009,13 +1009,13 @@ impl PageFrameSelection {
     pub(crate) fn UpdateStyleAndLayoutForNode(&self, node: u64) {
         self.host.UpdateStyleAndLayoutForNode(node);
     }
-    pub(crate) fn AbsoluteCaretBounds(&self) -> foundation::gfx::Rect {
+    pub(crate) fn AbsoluteCaretBounds(&self) -> gfx::Rect {
         self.host.AbsoluteCaretBounds()
     }
     pub(crate) fn AbsoluteCaretBoundsOfVisibleFocus(
         &self,
         selection: &FrameSelectionValue,
-    ) -> foundation::gfx::Rect {
+    ) -> gfx::Rect {
         self.host.AbsoluteCaretBoundsOfVisibleFocus(selection.0)
     }
     pub(crate) fn SetLayoutSelectionHasPendingSelection(&self) {
@@ -1024,13 +1024,13 @@ impl PageFrameSelection {
             .borrow_mut()
             .SetHasPendingSelection();
     }
-    pub(crate) fn AbsoluteSelectionBounds(&self) -> foundation::gfx::Rect {
+    pub(crate) fn AbsoluteSelectionBounds(&self) -> gfx::Rect {
         self.host.AbsoluteSelectionBounds()
     }
     pub(crate) fn ScrollRectToVisible(
         &self,
         node: u64,
-        rect: foundation::gfx::Rect,
+        rect: gfx::Rect,
         alignment: SelectionAlignment,
     ) {
         self.host

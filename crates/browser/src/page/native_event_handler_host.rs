@@ -24,7 +24,7 @@ pub(super) trait LayoutShiftInputTracker {
 /// ExistingAXObjectCache is optional in Chromium. Keeping the cache optional
 /// preserves that gate without replacing a missing cache with another owner.
 pub(super) trait TouchAccessibilityCache {
-    fn OnTouchAccessibilityHover(&self, point: foundation::gfx::Point);
+    fn OnTouchAccessibilityHover(&self, point: gfx::Point);
 }
 /// Nullable ChromeClientImpl services. These are absent unless an embedding
 /// installs the corresponding real client; a notification is never fabricated.
@@ -134,7 +134,7 @@ impl LocalFrameView for InputConversionView {
     fn InputEventsScaleFactor(&self) -> f32 {
         1.0
     }
-    fn VisualViewportVisibleRectOrigin(&self) -> foundation::gfx::PointF {
+    fn VisualViewportVisibleRectOrigin(&self) -> gfx::PointF {
         Default::default()
     }
     fn ElasticOverscroll(&self) -> conversion::Vector2dF {
@@ -296,7 +296,7 @@ impl InteractionHost for NativeEventHandlerHost {
         let point = transformed.PositionInRootFrame();
         let location =
             interaction::embedder::hit_test::HitTestLocation::FromPoint(
-                foundation::gfx::Point::new(point.x().floor() as i32, point.y().floor() as i32),
+                gfx::Point::new(point.x().floor() as i32, point.y().floor() as i32),
             );
         use interaction::embedder::hit_test::PagePointerGeometry;
         let mut hit = super::pointer_geometry::PagePointerGeometryProvider(Rc::downgrade(&page))

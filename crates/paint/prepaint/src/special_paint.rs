@@ -293,9 +293,9 @@ impl PrePaintTreeWalk {
             }
         }
         // Source gfx::ToEnclosingRect, including gfx's clamped int geometry.
-        let rect = foundation::gfx::ToEnclosingRect(foundation::gfx::RectF::new(
-            foundation::gfx::PointF::new(input_rect.x as f32, input_rect.y as f32),
-            foundation::gfx::SizeF::new(input_rect.width as f32, input_rect.height as f32),
+        let rect = gfx::ToEnclosingRect(gfx::RectF::new(
+            gfx::PointF::new(input_rect.x as f32, input_rect.y as f32),
+            gfx::SizeF::new(input_rect.width as f32, input_rect.height as f32),
         ));
         let input_rect = PaintRect {
             x: rect.x() as f64,

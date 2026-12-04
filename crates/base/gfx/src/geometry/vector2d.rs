@@ -12,7 +12,7 @@ pub struct Vector2d {
 }
 
 impl Vector2d {
-    pub fn new(x: i32, y: i32) -> Self {
+    pub const fn new(x: i32, y: i32) -> Self {
         Self { x_: x, y_: y }
     }
 

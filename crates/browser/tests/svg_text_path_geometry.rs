@@ -336,7 +336,6 @@ fn svg_shaped_text_ink_overflow_recalculates_after_shadow_mutation() {
 
 #[test]
 fn shadow_extents_keep_original_and_skip_inset() {
-    use foundation::gfx;
     use layout_style::css::style_color::StyleColor;
     use layout_style::style::shadow_data::{ShadowData, ShadowStyle};
     use layout_style::style::shadow_list::{ShadowDataVector, ShadowList};

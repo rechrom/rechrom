@@ -1,6 +1,6 @@
 //! Chromium Path hit-test geometry backed by its canonical SkPath and PathOps.
 // Source: third_party/blink/renderer/platform/geometry/path.cc:50-61,89-124.
-use foundation::gfx::{PointF, QuadF};
+use gfx::{PointF, QuadF};
 use paint_artifact::{
     paint_clip_path::{PaintPath, PaintPathFillType},
 };
@@ -32,7 +32,7 @@ impl PaintPathHitTestFactory for SkiaPathHitTestFactory {
     fn create_basic_shape(
         &self,
         shape: &dyn layout_style::style::basic_shapes::BasicShape,
-        reference: foundation::gfx::RectF,
+        reference: gfx::RectF,
         zoom: f32,
         path_scale: f32,
     ) -> Result<Box<dyn PaintPathHitTest>, paint_shape::basic_shape_path::InvalidBasicShape> {
@@ -43,7 +43,7 @@ impl PaintPathHitTestFactory for SkiaPathHitTestFactory {
     fn create_border_shape(
         &self,
         style: &layout_style::style::computed_style::ComputedStyle,
-        outer_reference: foundation::gfx::RectF,
+        outer_reference: gfx::RectF,
     ) -> Result<Box<dyn PaintPathHitTest>, paint_shape::basic_shape_path::InvalidBasicShape> {
         Ok(Box::new(SkiaPathHitTest {
             path: super::basic_shape_path::BorderShapeOuterPath(style, outer_reference)?,
@@ -59,15 +59,15 @@ impl PaintPathHitTestFactory for SkiaPathHitTestFactory {
     }
 }
 struct NativeRegion(skia::src::core::SkRegion::SkRegion);
-fn irect(rect: &foundation::gfx::Rect) -> skia::src::core::SkRect::SkIRect {
+fn irect(rect: &gfx::Rect) -> skia::src::core::SkRect::SkIRect {
     skia::src::core::SkRect::SkIRect::MakeLTRB(rect.x(), rect.y(), rect.right(), rect.bottom())
 }
 impl paint_shape::path_hit_test::PaintHitTestRegion for NativeRegion {
-    fn union(&mut self, rect: foundation::gfx::Rect) {
+    fn union(&mut self, rect: gfx::Rect) {
         self.0
             .op_rect(irect(&rect), skia::src::core::SkRegion::Op::Union);
     }
-    fn contains(&self, rect: &foundation::gfx::Rect) -> bool {
+    fn contains(&self, rect: &gfx::Rect) -> bool {
         self.0.contains_rect(&irect(rect))
     }
 }

@@ -112,7 +112,7 @@ impl SolidColorLayerImpl {
         let size = base.bounds(c);
         base.AppendDebugBorderQuad(
             pass,
-            Rect::new(0, 0, size.width(), size.height()),
+            Rect::FromXYWH(0, 0, size.width(), size.height()),
             state,
             data,
             c,
@@ -127,7 +127,7 @@ impl SolidColorLayerImpl {
             pass,
             &base.draw_properties().occlusion_in_content_space,
             state,
-            Rect::new(0, 0, size.width(), size.height()),
+            Rect::FromXYWH(0, 0, size.width(), size.height()),
             base.background_color(),
             !c.tree.settings().enable_edge_anti_aliasing,
             effect.blend_mode,

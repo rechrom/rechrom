@@ -25,7 +25,7 @@
 //! are types defined above this crate. Their slots are opaque traced GC roots
 //! ([`ElementRareDataLayoutSlot`]); `layout_base` owns the typed accessors.
 
-use foundation::gfx::Vector2dF;
+use gfx::Vector2dF;
 use foundation::{LayoutUnit, Persistent};
 use std::cell::{Cell, RefCell};
 

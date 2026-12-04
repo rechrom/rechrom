@@ -35,23 +35,23 @@ pub trait LocalFrameView {
     fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::result::LayoutOutput<'_>)) -> bool;
     /// LocalFrameView::ConvertToRootFrame(gfx::Rect) (local_frame_view.cc);
     /// None when the view's coordinate owner is unavailable.
-    fn ConvertToRootFrame(&self, rect: foundation::gfx::Rect) -> Option<foundation::gfx::Rect>;
+    fn ConvertToRootFrame(&self, rect: gfx::Rect) -> Option<gfx::Rect>;
     /// LocalFrameView::ConvertFromRootFrame(gfx::Rect) (local_frame_view.cc);
     /// None when the view's coordinate owner is unavailable.
     fn ConvertRectFromRootFrame(
         &self,
-        rect: foundation::gfx::Rect,
-    ) -> Option<foundation::gfx::Rect>;
+        rect: gfx::Rect,
+    ) -> Option<gfx::Rect>;
     /// LocalFrameView::ConvertToRootFrame(gfx::Point) (local_frame_view.cc);
     /// None when the view's coordinate owner is unavailable.
     fn ConvertPointToRootFrame(
         &self,
-        point: foundation::gfx::Point,
-    ) -> Option<foundation::gfx::Point>;
+        point: gfx::Point,
+    ) -> Option<gfx::Point>;
     /// LocalFrameView::FrameToViewport(gfx::Point) (local_frame_view.cc),
     /// as DragController::StartDrag places the drag image; None when the
     /// view's coordinate owner is unavailable.
-    fn FrameToViewport(&self, point: foundation::gfx::Point) -> Option<foundation::gfx::Point>;
+    fn FrameToViewport(&self, point: gfx::Point) -> Option<gfx::Point>;
 
     // The LayoutView geometry PointerEventManager, TouchEventManager and
     // touch adjustment read through frame_->View() (core
@@ -82,7 +82,7 @@ pub trait LocalFrameView {
         location: &HitTestLocation,
         result: &crate::core::input::event_handler::HitTestResult,
         facts: &crate::core::input::pointer_event_manager_frame::FramePointerFrame<'_, '_>,
-    ) -> Option<(u64, foundation::gfx::Point)>;
+    ) -> Option<(u64, gfx::Point)>;
     /// The frame Document's Node with this id, rooted in its live
     /// LayoutObject (the node of a list-based HitTestResult).
     fn HitTestNode(&self, node: u64) -> Option<dom::Node>;

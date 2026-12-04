@@ -16,6 +16,7 @@ default = []
 chromeos = ["compositor_values/chromeos"]
 
 [dependencies]
+gfx = { path = "../../base/gfx" }
 browser_tracing = { path = "../../base/tracing" }
 layerize_commit = { path = "../../layerize/layerize_commit" }
 compositor_tree = { path = "../compositor_tree" }

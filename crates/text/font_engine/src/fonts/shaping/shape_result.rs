@@ -11,7 +11,7 @@ use crate::fonts::glyph::Glyph;
 use crate::fonts::opentype::open_type_math_stretch_data::{AssemblyParameters, StretchAxis};
 use crate::fonts::simple_font_data::SimpleFontData;
 use foundation::blink_geometry::geometry::{InlineLayoutUnit, TextRunLayoutUnit};
-use foundation::gfx::RectF;
+use gfx::RectF;
 use foundation::{
     HeapVector, IsLtr, IsRtl, LayoutUnit, MakeGarbageCollected, Member, TabSize, TextDirection,
     Traceable, Visitor,

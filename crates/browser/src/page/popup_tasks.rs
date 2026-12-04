@@ -356,7 +356,7 @@ impl PopupLifecycleServices for PagePopupLifecycleServices {
     fn AbsoluteQuads(
         &self,
         node: u64,
-    ) -> Result<Option<Vec<foundation::gfx::QuadF>>, PointerDomError> {
+    ) -> Result<Option<Vec<gfx::QuadF>>, PointerDomError> {
         let state = self.State()?;
         state.EnsureLayoutOutputForNode(node);
         let _document_lease = super::LeaseLayoutDocument(&state.document);

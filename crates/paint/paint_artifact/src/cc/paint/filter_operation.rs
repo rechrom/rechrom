@@ -3,7 +3,7 @@
 //! Canonical cc FilterOperation values and bounds policy. Actual immutable
 //! PaintFilter image graphs retain their owning Skia value allocation.
 #![allow(non_snake_case, non_camel_case_types, dead_code)]
-use foundation::gfx::{OutsetsF, Point, Rect, RectF, ToEnclosingRect};
+use gfx::{OutsetsF, Point, Rect, RectF, ToEnclosingRect};
 use std::sync::Arc;
 pub type FilterColor = super::color::Color4f;
 // Source: cc/paint/filter_operation.h:39-57.

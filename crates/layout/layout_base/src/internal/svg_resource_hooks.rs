@@ -84,11 +84,11 @@ pub struct SvgResourceHooks {
     /// resolved against `reference_box`. None when the resource is missing,
     /// of another class, in a cycle, or not built yet.
     pub clip_path_content:
-        fn(&LayoutObject, &ReferenceClipPathOperation, foundation::gfx::RectF) -> Option<Arc<SvgClipPathGraph>>,
+        fn(&LayoutObject, &ReferenceClipPathOperation, gfx::RectF) -> Option<Arc<SvgClipPathGraph>>,
     /// LayoutSVGResourceMasker content for one local mask-image layer
     /// (StyleMaskSourceImage::GetSVGResource, ImageObserver client identity).
     pub mask_content:
-        fn(&LayoutObject, &StyleMaskSourceImage, foundation::gfx::RectF) -> Option<Arc<SvgMaskGraph>>,
+        fn(&LayoutObject, &StyleMaskSourceImage, gfx::RectF) -> Option<Arc<SvgMaskGraph>>,
     /// The LayoutSVGResourceClipper itself for the client's `clip-path:
     /// url()` (GetSVGResourceAsType<LayoutSVGResourceClipper>); null when
     /// absent. PrePaint reads the container's own identity and viewport
@@ -101,11 +101,11 @@ pub struct SvgResourceHooks {
     /// LayoutSVGResourceFilter data for one `filter: url()` operation
     /// (SVGElementResourceClient::UpdateFilterData).
     pub filter_data:
-        fn(&LayoutObject, &ReferenceFilterOperation, foundation::gfx::RectF) -> Option<Arc<SvgFilterGraph>>,
+        fn(&LayoutObject, &ReferenceFilterOperation, gfx::RectF) -> Option<Arc<SvgFilterGraph>>,
     /// LayoutSVGResourcePaintServer::ApplyShader for the client's fill or
     /// stroke `url()` (layout_svg_resource_paint_server.h:35-41).
     pub paint_server_shader:
-        fn(&LayoutObject, SvgPaintSlot, foundation::gfx::RectF, f32) -> Option<Arc<PaintShader>>,
+        fn(&LayoutObject, SvgPaintSlot, gfx::RectF, f32) -> Option<Arc<PaintShader>>,
     /// The LayoutSVGResourceMarker for one `marker-*` reference
     /// (GetSVGResourceAsType<LayoutSVGResourceMarker>); null when absent.
     pub marker: fn(&LayoutObject, SvgMarkerSlot) -> *const LayoutObject,

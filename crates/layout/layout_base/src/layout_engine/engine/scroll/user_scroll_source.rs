@@ -8,7 +8,7 @@ use crate::{
     layout_engine::LayoutEngine,
     engine::scroll::autoscroll_source::NativeLogicalScrollArea,
 };
-use foundation::{gfx, DynamicTo, PhysicalRect};
+use foundation::{ DynamicTo, PhysicalRect};
 use layout_geometry::geometry::axis::{kPhysicalAxesHorizontal, kPhysicalAxesVertical};
 #[derive(Clone, Copy)]
 pub struct NativeUserScrollAreaFacts {

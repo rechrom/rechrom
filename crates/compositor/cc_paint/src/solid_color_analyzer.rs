@@ -405,7 +405,7 @@ impl SolidColorBackend<CpuPaintOpBuffer<SkRegion>> for CpuSolidColorBackend {
             CpuPaintOpRef::PaintRecord { op, .. } => {
                 let radii = op.corner_radii;
                 RRectF {
-                    rect: RectF::new(
+                    rect: RectF::FromXYWH(
                         op.rect.x as f32,
                         op.rect.y as f32,
                         op.rect.width as f32,

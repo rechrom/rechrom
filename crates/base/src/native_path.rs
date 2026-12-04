@@ -1,9 +1,10 @@
 //! Shared immutable platform Path capability. Layout retains the canonical
 //! owner; Paint and Interaction borrow it without rebuilding its geometry.
 use crate::{
-    gfx::{PointF, QuadF, RectF},
+    
     LineCap, LineJoin, WindRule,
 };
+use gfx::{PointF, QuadF, RectF};
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct StrokeData {
@@ -50,7 +51,7 @@ pub enum ShapeFillGeometry {
     Rectangle(RectF),
     Ellipse {
         center: PointF,
-        radii: crate::gfx::SizeF,
+        radii: gfx::SizeF,
     },
 }
 

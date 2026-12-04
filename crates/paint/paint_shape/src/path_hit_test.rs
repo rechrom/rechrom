@@ -4,7 +4,7 @@
 //! path for point containment and quad PathOps. Interaction never lowers,
 //! flattens or retains a second path representation.
 use crate::paint_clip_path::{PaintPath, PaintPathFillType};
-use foundation::gfx::{PointF, QuadF};
+use gfx::{PointF, QuadF};
 
 /// ContouredRect hit testing and path through the native path owner
 /// (platform/geometry/contoured_rect.cc IntersectsQuad / GetPath). The
@@ -36,8 +36,8 @@ pub trait PaintPathHitTest: Send + Sync {
 
 /// The native cc::Region/SkRegion used by a single culled-inline query.
 pub trait PaintHitTestRegion {
-    fn union(&mut self, rect: foundation::gfx::Rect);
-    fn contains(&self, rect: &foundation::gfx::Rect) -> bool;
+    fn union(&mut self, rect: gfx::Rect);
+    fn contains(&self, rect: &gfx::Rect) -> bool;
 }
 
 pub trait PaintPathHitTestFactory: Send + Sync {
@@ -46,14 +46,14 @@ pub trait PaintPathHitTestFactory: Send + Sync {
     fn create_basic_shape(
         &self,
         shape: &dyn layout_style::style::basic_shapes::BasicShape,
-        reference: foundation::gfx::RectF,
+        reference: gfx::RectF,
         zoom: f32,
         path_scale: f32,
     ) -> Result<Box<dyn PaintPathHitTest>, crate::basic_shape_path::InvalidBasicShape>;
     fn create_border_shape(
         &self,
         style: &layout_style::style::computed_style::ComputedStyle,
-        outer_reference: foundation::gfx::RectF,
+        outer_reference: gfx::RectF,
     ) -> Result<Box<dyn PaintPathHitTest>, crate::basic_shape_path::InvalidBasicShape>;
     fn create_contoured_rect(
         &self,

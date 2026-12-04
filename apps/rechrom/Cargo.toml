@@ -22,6 +22,7 @@ webgl_vertical_slice = ["browser/webgl_vertical_slice"]
 foundation = { path = "../../crates/base" }
 
 [dependencies]
+gfx = { path = "../../crates/base/gfx" }
 loader = { path = "../../crates/loader/loader" }
 icu_bidi = { path = "../../crates/base/icu_bidi" }
 fileapi = { path = "../../crates/script/webapi/fileapi" }

@@ -47,7 +47,7 @@ impl LayoutSVGResourceMasker {
     pub fn CreatePaintRecord(
         &self,
         _client: &LayoutObject,
-        _reference_box: foundation::gfx::RectF,
+        _reference_box: gfx::RectF,
     ) -> Option<Arc<SvgMaskGraph>> {
         // The record lives until RemoveAllClientsFromCache: the routed SVG
         // resource invalidations of this mask, its children and the paint

@@ -835,8 +835,8 @@ impl ResourcePool {
                 );
                 let invalidated = resource.invalidated_rect();
                 let area = invalidated
-                    .width
-                    .checked_mul(invalidated.height)
+                    .width()
+                    .checked_mul(invalidated.height())
                     .unwrap_or(i32::MAX);
                 if iter_resource_to_return.is_none() || area < minimum_area {
                     iter_resource_to_return = Some(index);

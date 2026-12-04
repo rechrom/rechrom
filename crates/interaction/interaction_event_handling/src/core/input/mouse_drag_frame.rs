@@ -17,7 +17,6 @@ use super::event_handler_drag::EventHandlerDragState;
 use super::mouse_drag_layout;
 use super::mouse_event_manager::{MouseDragTransactionPorts, MouseEventManager, MouseEventManagerState};
 use crate::core::frame::local_frame_view::LocalFramePage;
-use foundation::gfx;
 use interaction_default::core::page::drag_controller::{
     DragController, DragLayoutCursor, DragSourceContext, DragTargetContext,
 };

@@ -46,7 +46,6 @@ use crate::core::input::event_handler_cursor as source_cursor;
 // The hit result, node and LayoutObject owners SelectCursor reads
 // (core/input/event_handler_cursor_owners.rs).
 use crate::core::input::event_handler_cursor::CursorHitTestResult;
-use foundation::gfx;
 use interaction_hit_testing::core::dom::node::NodeContext;
 use layout::result::LayoutOutput;
 use layout::result::PaintFragmentCursor;

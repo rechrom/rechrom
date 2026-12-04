@@ -591,7 +591,7 @@
                 .as_deref()
                 .unwrap()
                 .GetDeviceViewportWithExternal(self.host.external_viewport_);
-            metadata.viewport_size_in_pixels = Size::new(viewport.width, viewport.height);
+            metadata.viewport_size_in_pixels = Size::new(viewport.width(), viewport.height());
             metadata.page_scale_factor = self
                 .host
                 .active_tree_
@@ -1476,7 +1476,7 @@
                 } else {
                     u32::MAX
                 } as f32
-                    / (output.width * output.height) as f32,
+                    / (output.width() * output.height()) as f32,
             );
             self.host.total_invalidated_area_ = Some(CheckedU32::FromValue(0));
         }

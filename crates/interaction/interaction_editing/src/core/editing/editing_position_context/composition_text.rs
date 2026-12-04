@@ -220,7 +220,7 @@ impl EditingPositionContext<'_> {
 }
 // CommandPositionContext
 impl EditingPositionContext<'_> {
-    pub fn AbsoluteCaretBoundsOf(&self, position: &PositionWithAffinity<u64>) -> foundation::gfx::Rect {
+    pub fn AbsoluteCaretBoundsOf(&self, position: &PositionWithAffinity<u64>) -> gfx::Rect {
         let Some(native) = NativePosition(&position.position, position.affinity) else {
             return Default::default();
         };
@@ -243,7 +243,7 @@ impl EditingPositionContext<'_> {
         if empty {
             Default::default()
         } else {
-            foundation::gfx::ToEnclosingRect(quad.BoundingBox())
+            gfx::ToEnclosingRect(quad.BoundingBox())
         }
     }
     pub fn IsHorizontalWritingMode(&self, node: &u64) -> bool {
@@ -281,7 +281,7 @@ impl EditingPositionContext<'_> {
             })
             .is_some_and(|facts| facts.is_before_non_collapsed_character)
     }
-    pub fn CaretQuad(&self, position: &Position<u64>) -> Option<(foundation::gfx::QuadF, bool)> {
+    pub fn CaretQuad(&self, position: &Position<u64>) -> Option<(gfx::QuadF, bool)> {
         let native = NativePosition(position, TextAffinity::Downstream)?;
         let node = self.Layout(position.AnchorNode()?)?;
         Some(node.CaretQuadAndEmpty(

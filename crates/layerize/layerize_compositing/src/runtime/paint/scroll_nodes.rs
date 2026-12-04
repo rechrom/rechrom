@@ -28,7 +28,7 @@ fn scroll_snap_type(value: paint_artifact::paint_property_tree::PaintScrollSnapT
     ScrollSnapType::new(false, axis, strictness)
 }
 fn rect(p: paint_artifact::PaintRect) -> Rect {
-    crate::commit::geometry::ToEnclosingRect(RectF::new(
+    crate::commit::geometry::ToEnclosingRect(RectF::FromXYWH(
         p.x as f32,
         p.y as f32,
         p.width as f32,

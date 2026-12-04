@@ -6,7 +6,7 @@ use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug)]
 pub struct DOMMediaPlayerLayoutFacts {
-    pub natural_size: foundation::gfx::Size,
+    pub natural_size: gfx::Size,
     pub has_available_video_frame: bool,
     pub has_compositor_layer: bool,
     pub would_taint_origin: bool,

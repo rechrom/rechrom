@@ -615,8 +615,8 @@ impl RenderSurfaceImpl {
             debug_assert!(rect.width <= max_texture_size);
             debug_assert!(rect.height <= max_texture_size);
         }
-        let unclamped_width = rect.width;
-        let unclamped_height = rect.height;
+        let unclamped_width = rect.width();
+        let unclamped_height = rect.height();
         let (rect, capture_rect, exceeded) =
             compositor_draw::render_surface_policy::ClampSurfaceContentRects(
                 rect,
@@ -824,8 +824,8 @@ impl RenderSurfaceImpl {
         pass.subtree_size = self.SubtreeSize(c);
         let size = &mut pass.subtree_size;
         *size = Size::new(
-            size.width().min(output.width),
-            size.height().min(output.height),
+            size.width().min(output.width()),
+            size.height().min(output.height()),
         );
         pass.has_damage_from_contributing_content = self.HasDamageFromeContributingContent();
         pass
@@ -933,11 +933,11 @@ impl RenderSurfaceImpl {
             // value arithmetic; the decisions remain above in canonical cc.
             let x = uv_size.width() / unclipped.width();
             let y = uv_size.height() / unclipped.height();
-            uv_rect = RectF::new(
-                (output.x as f32 - offset.x()) * x,
-                (output.y as f32 - offset.y()) * y,
-                output.width as f32 * x,
-                output.height as f32 * y,
+            uv_rect = RectF::FromXYWH(
+                (output.x() as f32 - offset.x()) * x,
+                (output.y() as f32 - offset.y()) * y,
+                output.width() as f32 * x,
+                output.height() as f32 * y,
             );
         }
         // Source: cc/layers/render_surface_impl.cc:640-662

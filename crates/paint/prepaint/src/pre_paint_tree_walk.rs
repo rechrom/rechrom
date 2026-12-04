@@ -975,7 +975,7 @@ pub struct PrePaintTreeWalk {
     pub property_node_store: PaintPropertyNodeStore,
     visual_viewport_state: Option<paint_artifact::PaintVisualViewportState>,
     visual_viewport_scroll_offset:
-        Option<(foundation::CompositorElementId, foundation::gfx::Vector2dF)>,
+        Option<(foundation::CompositorElementId, gfx::Vector2dF)>,
     /// The slot keys `RegisterProperty` handed out in this pass.
     property_keys: BTreeMap<u64, PaintPropertyKey>,
     /// The Layout result the last committed walk visited and the root of its
@@ -1370,7 +1370,7 @@ fn OffsetTransform(fragment: &FragmentPaintData, style: &ComputedStyle) -> Optio
     };
     let layout_box = OffsetLayoutBox(fragment, style)?;
     let reference_box = layout::object::ComputeReferenceBoxForLayoutBox(layout_box);
-    let mut offset = foundation::gfx::Transform::default();
+    let mut offset = gfx::Transform::default();
     style.ApplyTransformPhysicalRect(
         &mut offset,
         Some(layout_box),
@@ -2480,12 +2480,12 @@ fn ResolveComputedShapeClipPath(
     };
     let zoom = source.EffectiveZoom().max(f32::MIN_POSITIVE);
     let reference_scale = if svg_effect_child { zoom } else { 1. };
-    let rect = foundation::gfx::RectF::new(
-        foundation::gfx::PointF::new(
+    let rect = gfx::RectF::new(
+        gfx::PointF::new(
             reference.x as f32 * reference_scale,
             reference.y as f32 * reference_scale,
         ),
-        foundation::gfx::SizeF::new(
+        gfx::SizeF::new(
             reference.width as f32 * reference_scale,
             reference.height as f32 * reference_scale,
         ),
@@ -5076,7 +5076,7 @@ impl PrePaintTreeWalk {
     pub fn SetVisualViewportScrollOffset(
         &mut self,
         element: foundation::CompositorElementId,
-        offset: foundation::gfx::Vector2dF,
+        offset: gfx::Vector2dF,
     ) {
         self.visual_viewport_scroll_offset = Some((element, offset));
     }

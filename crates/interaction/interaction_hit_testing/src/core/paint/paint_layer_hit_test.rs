@@ -48,7 +48,7 @@
 
 use std::{cell::Cell, sync::Arc};
 
-use foundation::{gfx, PhysicalOffset, PhysicalRect};
+use foundation::{ PhysicalOffset, PhysicalRect};
 use paint::queries::ResidentPaintHitTest;
 use paint_artifact::paint_property_tree::{ClipPaintPropertyNode, PaintPropertyRole};
 

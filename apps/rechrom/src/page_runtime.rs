@@ -1427,10 +1427,10 @@ impl ImplPresentation {
                 .frame
                 .render_pass_list
                 .last()
-                .filter(|pass| pass.output_rect.width > 0 && pass.output_rect.height > 0)
+                .filter(|pass| pass.output_rect.width() > 0 && pass.output_rect.height() > 0)
                 .map(|pass| Viewport {
-                    width: pass.output_rect.width as u32,
-                    height: pass.output_rect.height as u32,
+                    width: pass.output_rect.width() as u32,
+                    height: pass.output_rect.height() as u32,
                     scale: if frame.frame.metadata.device_scale_factor.is_finite()
                         && frame.frame.metadata.device_scale_factor > 0.0
                     {

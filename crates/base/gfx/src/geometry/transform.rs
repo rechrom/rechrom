@@ -243,9 +243,9 @@ impl Transform {
     // cpp: foundation/gfx_geometry/transform.cc:698-704,1043-1057
     fn map_point(
         &self,
-        point: foundation_base::gfx_geometry::PointF,
-    ) -> foundation_base::gfx_geometry::PointF {
-        use foundation_base::gfx_geometry::PointF;
+        point: crate::geometry::PointF,
+    ) -> crate::geometry::PointF {
+        use crate::geometry::PointF;
         match &self.representation {
             Representation::Axis2d { scale, translation } => PointF::new(
                 Self::clamp_float_geometry(f64::from(point.x() * scale[0] + translation[0])),
@@ -271,8 +271,8 @@ impl Transform {
     }
 
     // Source: ui/gfx/geometry/transform.cc:863-866.
-    pub fn MapQuad(&self, quad: crate::gfx_quad_f::QuadF) -> crate::gfx_quad_f::QuadF {
-        crate::gfx_quad_f::QuadF::new(
+    pub fn MapQuad(&self, quad: crate::geometry::quad_f::QuadF) -> crate::geometry::quad_f::QuadF {
+        crate::geometry::quad_f::QuadF::new(
             self.map_point(*quad.p1()),
             self.map_point(*quad.p2()),
             self.map_point(*quad.p3()),
@@ -281,15 +281,15 @@ impl Transform {
     }
 
     // cpp: foundation/gfx_geometry/transform.cc:775-802,858-862
-    pub fn MapRect(&self, rect: crate::gfx_ext::RectF) -> crate::gfx_ext::RectF {
-        use foundation_base::gfx_geometry::{PointF, SizeF};
+    pub fn MapRect(&self, rect: crate::geometry::rect::RectF) -> crate::geometry::rect::RectF {
+        use crate::geometry::{PointF, SizeF};
         if self == &Self::default() {
             return rect;
         }
         if let Representation::Axis2d { scale, .. } = &self.representation {
             if scale[0] >= 0.0 && scale[1] >= 0.0 {
                 let origin = self.map_point(PointF::new(rect.x(), rect.y()));
-                return crate::gfx_ext::RectF::new(
+                return crate::geometry::rect::RectF::new(
                     origin,
                     SizeF::new(
                         Self::clamp_float_geometry(f64::from(rect.width() * scale[0])),
@@ -314,7 +314,7 @@ impl Transform {
                     Self::clamp_float_geometry(f64::from(rect.x()) * matrix[0][0] + matrix[3][0]);
                 let y =
                     Self::clamp_float_geometry(f64::from(rect.y()) * matrix[1][1] + matrix[3][1]);
-                return crate::gfx_ext::RectF::new(
+                return crate::geometry::rect::RectF::new(
                     PointF::new(x, y),
                     SizeF::new(
                         Self::clamp_float_geometry(
@@ -327,8 +327,8 @@ impl Transform {
                 );
             }
         }
-        let quad = crate::gfx_quad_f::QuadF::from(rect);
-        crate::gfx_quad_f::QuadF::new(
+        let quad = crate::geometry::quad_f::QuadF::from(rect);
+        crate::geometry::quad_f::QuadF::new(
             self.map_point(*quad.p1()),
             self.map_point(*quad.p2()),
             self.map_point(*quad.p3()),
@@ -428,8 +428,8 @@ mod tests {
 
     #[test]
     fn rotated_rectangle_uses_all_four_mapped_corners() {
-        use crate::gfx_ext::RectF;
-        use foundation_base::gfx_geometry::{PointF, SizeF};
+        use crate::geometry::rect::RectF;
+        use crate::geometry::{PointF, SizeF};
 
         let rotation = Transform::ColMajor(&[
             0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
@@ -443,7 +443,7 @@ mod tests {
 
     #[test]
     fn project_point_intersects_the_transformed_z_zero_plane() {
-        use foundation_base::gfx_geometry::PointF;
+        use crate::geometry::PointF;
 
         let angle = 60.0_f64.to_radians();
         let (sin, cos) = angle.sin_cos();

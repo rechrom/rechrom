@@ -2,7 +2,7 @@
 
 use std::ops::{Deref, DerefMut};
 
-use foundation::{gfx, DowncastFrom, DynamicTo, Traceable, Visitor};
+use foundation::{ DowncastFrom, DynamicTo, Traceable, Visitor};
 use layout_base::internal::block_node::BlockNode;
 use layout_base::internal::constraint_space_builder::ConstraintSpaceBuilder;
 use layout_base::internal::layout_block::LayoutBlock;

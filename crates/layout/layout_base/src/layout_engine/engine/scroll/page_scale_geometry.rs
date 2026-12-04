@@ -4,7 +4,7 @@ use crate::{
     internal::{layout_box::LayoutBox, layout_view::LayoutView},
     layout_engine::LayoutEngine,
 };
-use foundation::{gfx, DynamicTo};
+use foundation::{ DynamicTo};
 #[derive(Clone, Copy, Debug)]
 pub struct NativePageScaleGeometry {
     pub document_size: gfx::Size,

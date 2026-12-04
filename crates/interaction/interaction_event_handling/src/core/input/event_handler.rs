@@ -418,9 +418,9 @@ pub use super::event_handler_managers::{
 // ScrollableArea (scroll_manager.cc:366-372); the hit node's enclosing layer
 // resizer (PointerResizeArea, the LayoutBox's PaintLayerScrollableArea).
 struct ResizeArea(Rc<dyn super::pointer_event_manager::PointerResizeArea>);
-struct ResizeTransform(foundation::gfx::Transform);
+struct ResizeTransform(gfx::Transform);
 impl super::pointer_event_manager::PointerResizeTransform for ResizeTransform {
-    fn Transform(&self) -> &foundation::gfx::Transform {
+    fn Transform(&self) -> &gfx::Transform {
         &self.0
     }
 }
@@ -431,15 +431,15 @@ impl ResizeScrollableArea for ResizeArea {
     fn SetInResizeMode(&self, value: bool) {
         self.0.SetInResizeMode(value);
     }
-    fn Resize(&self, position: foundation::gfx::Point, transform: &foundation::gfx::Transform) {
+    fn Resize(&self, position: gfx::Point, transform: &gfx::Transform) {
         self.0.Resize(
-            foundation::gfx::PointF::new(position.x() as f32, position.y() as f32),
+            gfx::PointF::new(position.x() as f32, position.y() as f32),
             &ResizeTransform(transform.clone()),
         );
     }
-    fn InitializeResizeTransform(&self, position: foundation::gfx::Point) -> foundation::gfx::Transform {
+    fn InitializeResizeTransform(&self, position: gfx::Point) -> gfx::Transform {
         self.0
-            .InitializeResizeTransform(foundation::gfx::PointF::new(
+            .InitializeResizeTransform(gfx::PointF::new(
                 position.x() as f32,
                 position.y() as f32,
             ))
@@ -530,7 +530,7 @@ pub trait EventHandlerHitTest {
         node: &dom::Node,
     ) -> Option<Rc<dyn super::pointer_event_manager::PointerResizeArea>>;
     // LocalFrameView::ConvertFromRootFrame(gfx::Point).
-    fn ConvertFromRootFrame(&self, point: foundation::gfx::Point) -> foundation::gfx::Point;
+    fn ConvertFromRootFrame(&self, point: gfx::Point) -> gfx::Point;
     fn ConvertLocationToRoot(
         &self,
         location: &HitTestLocation,
@@ -687,7 +687,7 @@ pub struct EventHandlerCursorState {
     capturing_mouse_events_element_: RefCell<Option<dom::Node>>,
     cursor_accessibility_scale_factor_: Cell<f32>,
     touch_adjustment_unique_event_id_: Cell<u32>,
-    touch_adjustment_point_: Cell<foundation::gfx::PointF>,
+    touch_adjustment_point_: Cell<gfx::PointF>,
     last_mouse_move_subframe_: RefCell<Option<Weak<()>>>,
 }
 
@@ -699,7 +699,7 @@ impl Default for EventHandlerCursorState {
             capturing_mouse_events_element_: RefCell::new(None),
             cursor_accessibility_scale_factor_: Cell::new(1.0),
             touch_adjustment_unique_event_id_: Cell::new(0),
-            touch_adjustment_point_: Cell::new(foundation::gfx::PointF::default()),
+            touch_adjustment_point_: Cell::new(gfx::PointF::default()),
             last_mouse_move_subframe_: RefCell::new(None),
         }
     }
@@ -756,14 +756,14 @@ impl EventHandlerCursorState {
         }
     }
     // Source event_handler.cc:1793-1797; shared with the retained EventHandler.
-    pub fn CacheTouchAdjustmentResult(&self, id: u32, point: foundation::gfx::PointF) {
+    pub fn CacheTouchAdjustmentResult(&self, id: u32, point: gfx::PointF) {
         self.touch_adjustment_unique_event_id_.set(id);
         self.touch_adjustment_point_.set(point);
     }
     pub fn TouchAdjustmentUniqueEventId(&self) -> u32 {
         self.touch_adjustment_unique_event_id_.get()
     }
-    pub fn TouchAdjustmentPoint(&self) -> foundation::gfx::PointF {
+    pub fn TouchAdjustmentPoint(&self) -> gfx::PointF {
         self.touch_adjustment_point_.get()
     }
     pub fn ClearMouseCapture(&self) {
@@ -1270,7 +1270,7 @@ impl<'scope> EventHandler {
     }
     // Source: event_handler.cc:468-471. At the local FrameRoot the visual
     // viewport-to-frame conversion is its viewport-to-root conversion.
-    pub fn LastKnownMousePositionInRootFrame(&self, turn: &dyn EventHandlerTurn<'scope>) -> foundation::gfx::PointF {
+    pub fn LastKnownMousePositionInRootFrame(&self, turn: &dyn EventHandlerTurn<'scope>) -> gfx::PointF {
         *self
             .Frame(turn)
             .HitTesting()
@@ -1481,7 +1481,7 @@ impl<'scope> EventHandler {
         if !hit.HasContentLayoutObject() || !hit.HasView() || !hit.DidFirstLayout() {
             return NewHitTestResult(
                 hit_type,
-                &HitTestLocation::FromPointF(foundation::gfx::PointF::default()),
+                &HitTestLocation::FromPointF(gfx::PointF::default()),
             );
         }
         let mut result = NewHitTestResult(hit_type, location);
@@ -1726,11 +1726,11 @@ impl<'scope> EventHandler {
             return false;
         };
         let position = event.PositionInRootFrame();
-        let position = hit.ConvertFromRootFrame(foundation::gfx::Point::new(
+        let position = hit.ConvertFromRootFrame(gfx::Point::new(
             position.x().floor() as i32,
             position.y().floor() as i32,
         ));
-        if !area.IsAbsolutePointInResizeControl(foundation::gfx::PointF::new(
+        if !area.IsAbsolutePointInResizeControl(gfx::PointF::new(
             position.x() as f32,
             position.y() as f32,
         )) {

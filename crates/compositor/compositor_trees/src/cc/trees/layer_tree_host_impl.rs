@@ -2470,7 +2470,7 @@ impl LayerTreeHostImpl {
             .as_ref()
             .unwrap()
             .GetDeviceViewportWithExternal(self.external_viewport_);
-        let size = Size::new(viewport.width, viewport.height);
+        let size = Size::new(viewport.width(), viewport.height());
         crate::cc::base::math_util::MathUtil::AddToTracedValue(
             "device_viewport_size",
             &size,
@@ -3911,7 +3911,7 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
         self.overlapping_region
             .Union(&MathUtil::MapEnclosingClippedRect(
                 &crate::runtime::layer::CompositorLayer::ScreenSpaceTransform(layer, self.tree.property_trees()),
-                Rect::new(
+                Rect::FromXYWH(
                     0,
                     0,
                     layer.bounds(self.tree.property_trees()).width(),
@@ -3924,7 +3924,7 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
         self.overlapping_region
             .Intersects(&MathUtil::MapEnclosingClippedRect(
                 &crate::runtime::layer::CompositorLayer::ScreenSpaceTransform(layer, self.tree.property_trees()),
-                Rect::new(
+                Rect::FromXYWH(
                     0,
                     0,
                     layer.bounds(self.tree.property_trees()).width(),
@@ -3935,7 +3935,7 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
 
     fn full_content_rect(&self, layer: &'layer crate::runtime::layer::CompositorLayer) -> Rect {
         self.context.services.ScaleToEnclosingRect(
-            Rect::new(
+            Rect::FromXYWH(
                 0,
                 0,
                 layer.bounds(self.tree.property_trees()).width(),
@@ -4005,11 +4005,11 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
             flags,
             async_reasons,
             RRectF {
-                rect: RectF::new(
-                    plan.content_rect.x as f32,
-                    plan.content_rect.y as f32,
-                    plan.content_rect.width as f32,
-                    plan.content_rect.height as f32,
+                rect: RectF::FromXYWH(
+                    plan.content_rect.x() as f32,
+                    plan.content_rect.y() as f32,
+                    plan.content_rect.width() as f32,
+                    plan.content_rect.height() as f32,
                 ),
                 ..Default::default()
             },
@@ -5671,7 +5671,7 @@ impl LayerTreeHostImpl {
         }
         if let Some(active) = self.active_tree_.as_ref() {
             let viewport = active.GetDeviceViewportWithExternal(self.external_viewport_);
-            self.global_tile_state_.viewport_size = Size::new(viewport.width, viewport.height);
+            self.global_tile_state_.viewport_size = Size::new(viewport.width(), viewport.height());
         }
         let did_prepare_tiles = crate::runtime::host_types::PrepareResidentTiles(self, context);
         if did_prepare_tiles {
@@ -8606,11 +8606,11 @@ fn SetFullViewportDamageForViewport(
 ) {
     let origin = internal.origin();
     let viewport = LayerTreeImpl::GetDeviceViewportForRects(internal, external);
-    damage.Union(Rect::new(
+    damage.Union(Rect::FromXYWH(
         origin.x(),
         origin.y(),
-        viewport.width,
-        viewport.height,
+        viewport.width(),
+        viewport.height(),
     ));
 }
 // Source: cc/input/scroll_elasticity_helper.cc:97-108,119-330.

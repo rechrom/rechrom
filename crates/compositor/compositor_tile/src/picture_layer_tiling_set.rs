@@ -144,12 +144,12 @@ impl PriorityGeometry<'_> {
         }
         let extrapolation_multiplier =
             f64::from(*self.skewport_target_time_in_seconds_) / time_delta;
-        let old_x = historical_frame.visible_rect_in_layer_space.x;
-        let old_y = historical_frame.visible_rect_in_layer_space.y;
+        let old_x = historical_frame.visible_rect_in_layer_space.x();
+        let old_y = historical_frame.visible_rect_in_layer_space.y();
         let old_right = historical_frame.visible_rect_in_layer_space.right();
         let old_bottom = historical_frame.visible_rect_in_layer_space.bottom();
-        let new_x = visible_rect_in_layer_space.x;
-        let new_y = visible_rect_in_layer_space.y;
+        let new_x = visible_rect_in_layer_space.x();
+        let new_y = visible_rect_in_layer_space.y();
         let new_right = visible_rect_in_layer_space.right();
         let new_bottom = visible_rect_in_layer_space.bottom();
         let inset_x = (f64::from(new_x - old_x) * extrapolation_multiplier) as i32;
@@ -161,8 +161,8 @@ impl PriorityGeometry<'_> {
                 as i32;
         let mut max_skewport = skewport;
         let inset = -skewport_extrapolation_limit_in_layer_pixels;
-        max_skewport.Inset(inset, inset, inset, inset);
-        skewport.Inset(inset_y, inset_x, inset_bottom, inset_right);
+        max_skewport.InsetTLBR(inset, inset, inset, inset);
+        skewport.InsetTLBR(inset_y, inset_x, inset_bottom, inset_right);
         skewport.Union(visible_rect_in_layer_space);
         skewport.Intersect(max_skewport);
         skewport.Union(visible_rect_in_layer_space);
@@ -172,12 +172,12 @@ impl PriorityGeometry<'_> {
     // Source: cc/tiles/picture_layer_tiling_set.h:204-205
     // Source: cc/tiles/picture_layer_tiling_set.cc:451-463
     fn ComputeSoonBorderRect(&self, visible_rect: Rect, ideal_contents_scale: f32) -> Rect {
-        let max_dimension = visible_rect.width.max(visible_rect.height);
+        let max_dimension = visible_rect.width().max(visible_rect.height());
         // Native std::min<int> converts each floating operand to int first.
         let distance = ((kMaxSoonBorderDistanceInScreenPixels * ideal_contents_scale) as i32)
             .min((max_dimension as f32 * kSoonBorderDistanceViewportPercentage) as i32);
         let mut soon_border_rect = visible_rect;
-        soon_border_rect.Inset(-distance, -distance, -distance, -distance);
+        soon_border_rect.InsetTLBR(-distance, -distance, -distance, -distance);
         soon_border_rect.Intersect(*self.eventually_rect_in_layer_space_);
         soon_border_rect
     }
@@ -196,8 +196,8 @@ impl PriorityGeometry<'_> {
         if !visible_rect_in_layer_space.IsEmpty() {
             let mut eventually_rectf = RectF::from(visible_rect_in_layer_space);
             let inset = -*self.tiling_interest_area_padding_ as f32 / ideal_contents_scale;
-            eventually_rectf.Inset(inset, inset, inset, inset);
-            if eventually_rectf.Intersects(RectF::from(recorded_bounds())) {
+            eventually_rectf.InsetTLBR(inset, inset, inset, inset);
+            if eventually_rectf.Intersects(&RectF::from(recorded_bounds())) {
                 *self.visible_rect_in_layer_space_ = visible_rect_in_layer_space;
                 *self.eventually_rect_in_layer_space_ = ToEnclosingRect(eventually_rectf);
                 has_visible_rects = true;
@@ -1045,23 +1045,23 @@ impl PictureLayerTilingSet {
         );
         trace.set("tree", self.tree_ as u8 as f64);
         trace.set("tilings", self.tilings_.len() as f64);
-        trace.set("visible_y", self.visible_rect_in_layer_space_.y as f64);
+        trace.set("visible_y", self.visible_rect_in_layer_space_.y() as f64);
         trace.set(
             "visible_height",
-            self.visible_rect_in_layer_space_.height as f64,
+            self.visible_rect_in_layer_space_.height() as f64,
         );
-        trace.set("skewport_y", self.skewport_rect_in_layer_space_.y as f64);
+        trace.set("skewport_y", self.skewport_rect_in_layer_space_.y() as f64);
         trace.set(
             "skewport_height",
-            self.skewport_rect_in_layer_space_.height as f64,
+            self.skewport_rect_in_layer_space_.height() as f64,
         );
         trace.set(
             "eventually_y",
-            self.eventually_rect_in_layer_space_.y as f64,
+            self.eventually_rect_in_layer_space_.y() as f64,
         );
         trace.set(
             "eventually_height",
-            self.eventually_rect_in_layer_space_.height as f64,
+            self.eventually_rect_in_layer_space_.height() as f64,
         );
         self.all_tiles_done_ = true;
         for tiling in &mut self.tilings_ {

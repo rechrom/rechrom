@@ -19,7 +19,8 @@ use std::{
     sync::Arc,
 };
 
-use foundation::{gfx::Vector2dF, CompositorElementId};
+use foundation::{ CompositorElementId};
+use gfx::Vector2dF;
 use scroll_animation::{
     animation_id_provider::AnimationIdProvider,
     scroll_offset_animation_curve::{ScrollCurveConfig, ScrollOffsetAnimationCurve, ScrollType},
