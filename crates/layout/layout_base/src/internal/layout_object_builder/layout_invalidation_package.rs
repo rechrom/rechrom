@@ -465,19 +465,52 @@ pub(super) fn finish_update(tree: &mut LayoutObjectTree) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use layout_style::style::computed_style::ComputedStyleBuilder;
+
+    /// A real display:block ComputedStyle built from the initial style, as
+    /// StyleEngine would produce for these fixture elements.
+    fn block_style() -> &'static StyleComputedStyle {
+        let initial = unsafe { &*StyleComputedStyle::GetInitialStyleSingleton() };
+        let mut builder = ComputedStyleBuilder::from_style(initial);
+        builder.SetDisplay(foundation::EDisplay::kBlock);
+        unsafe { &*builder.TakeStyle() }
+    }
+
+    /// Root 1 with child 2 (holding 3) and, when `sibling`, child 4.
+    fn attach(tree: &mut LayoutObjectTree, sibling: bool) {
+        let style = block_style();
+        let none = StyleResourceData::default();
+        let resources = StyleResourceBindings::FromData(&none);
+        tree.Update(|tree| {
+            let root = tree.CreateRoot(1, style, &resources, None, String::new())
+                as *mut LayoutObject;
+            let add = |tree: &mut LayoutObjectTree, parent: *mut LayoutObject, id| {
+                tree.AddBox(
+                    unsafe { &mut *parent },
+                    id,
+                    style,
+                    &resources,
+                    None,
+                    String::new(),
+                    NodeKind::kBox,
+                    false,
+                ) as *mut LayoutObject
+            };
+            let parent = add(tree, root, 2);
+            add(tree, parent, 3);
+            if sibling {
+                add(tree, root, 4);
+            }
+        });
+    }
 
     #[test]
     fn immediate_detach_retires_subtree_input_keys_and_preserves_live_sibling() {
+        let _heap = LayoutHeapScope::new();
         let space = ConstraintSpace::default();
         let factories = LayoutObjectFactorySet::default();
         let mut tree = LayoutObjectTree::new_with_factories(&space, &factories);
-        tree.Update(|tree| {
-            let root = tree.CreateRootDefault(1, &ComputedStyle::default()) as *mut LayoutObject;
-            let parent = tree.AddBoxDefault(unsafe { &mut *root }, 2, &ComputedStyle::default())
-                as *mut LayoutObject;
-            tree.AddBoxDefault(unsafe { &mut *parent }, 3, &ComputedStyle::default());
-            tree.AddBoxDefault(unsafe { &mut *root }, 4, &ComputedStyle::default());
-        });
+        attach(&mut tree, true);
         let sibling = tree.GetLayoutObjectForNode(4).unwrap() as *const LayoutObject;
         assert!(tree.DetachElementLayoutTree(2, false));
         assert!(!tree.HasManagedInputForNode(2));
@@ -493,15 +526,11 @@ mod tests {
 
     #[test]
     fn narrow_update_rejects_a_stale_derived_child_index_without_mutation() {
+        let _heap = LayoutHeapScope::new();
         let space = ConstraintSpace::default();
         let factories = LayoutObjectFactorySet::default();
         let mut tree = LayoutObjectTree::new_with_factories(&space, &factories);
-        tree.Update(|tree| {
-            let root = tree.CreateRootDefault(1, &ComputedStyle::default()) as *mut LayoutObject;
-            let parent = tree.AddBoxDefault(unsafe { &mut *root }, 2, &ComputedStyle::default())
-                as *mut LayoutObject;
-            tree.AddBoxDefault(unsafe { &mut *parent }, 3, &ComputedStyle::default());
-        });
+        attach(&mut tree, false);
 
         // The index is derived and can be discarded. Simulate a stale child
         // entry while retaining the canonical record so the fixture can put it

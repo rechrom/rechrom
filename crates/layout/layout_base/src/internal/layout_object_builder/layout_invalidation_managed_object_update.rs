@@ -3,22 +3,46 @@
 use super::*;
 use foundation::Member;
 
-fn canonical_text_input(style: &StyleComputedStyle, resources: &StyleResourceData) -> ComputedStyle {
-    let bindings = crate::style_projection::StyleResourceBindings::FromData(resources);
-    crate::style_projection::BorrowComputedStyle(style, &bindings, resources.image_resource_id)
+/// The document resource client edges an attachment hands its LayoutObject
+/// beside the ComputedStyle (SVGResources, LayoutImageResource; Blink keeps
+/// them outside ComputedStyle).
+pub(crate) enum StyleResources<'a> {
+    /// The LayoutTreeBuilder's borrowed document bindings and ImageLoader's
+    /// image. They become an owned projection only when the object takes them.
+    Bindings(&'a StyleResourceBindings<'a>, Option<u64>),
+    /// A projection an owner already holds (one restyle's shared resources).
+    Owned(Arc<StyleResourceData>),
+    /// A LayoutText without its own style takes its LayoutTreeBuilder
+    /// parent's resource bindings with the parent's style.
+    Inherited,
 }
 
-fn compact_retained_style(
-    style: *const StyleComputedStyle,
-    resources: &StyleResourceData,
-) -> Arc<ComputedStyle> {
-    if style.is_null() {
-        return Arc::new(ComputedStyle::default());
+impl StyleResources<'_> {
+    /// Whether `data` already holds exactly these resources.
+    fn Matches(&self, data: &Arc<StyleResourceData>) -> bool {
+        match self {
+            Self::Bindings(bindings, image_resource_id) => {
+                data.image_resource_id == *image_resource_id && bindings.MatchesData(data)
+            }
+            Self::Owned(owner) => Arc::ptr_eq(owner, data) || **owner == **data,
+            Self::Inherited => unreachable!("inherited resources are resolved on the parent"),
+        }
     }
-    Arc::new(canonical_text_input(unsafe { &*style }, resources))
+
+    fn ToOwned(&self) -> Arc<StyleResourceData> {
+        match self {
+            Self::Bindings(bindings, image_resource_id) => {
+                Arc::new(bindings.ToData(*image_resource_id))
+            }
+            Self::Owned(owner) => Arc::clone(owner),
+            Self::Inherited => unreachable!("inherited resources are resolved on the parent"),
+        }
+    }
 }
 
 impl LayoutObjectTreeStorage {
+    /// `style` is null only for a LayoutText that takes its parent's style
+    /// (with `StyleResources::Inherited`).
     #[inline(always)]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn Create(
@@ -26,13 +50,11 @@ impl LayoutObjectTreeStorage {
         parent: *mut LayoutObject,
         id: u64,
         kind: NodeKind,
-        style: &ComputedStyle,
+        style: *const StyleComputedStyle,
+        resources: StyleResources<'_>,
         debug_name: String,
         text: String,
-        explicit_text_style: *const ComputedStyle,
         style_generated: bool,
-        source_text_style: *const ComputedStyle,
-        first_line_style: *const ComputedStyle,
         existing_key: Option<InputKey>,
     ) -> *mut LayoutObject {
         create_managed_object(
@@ -41,23 +63,18 @@ impl LayoutObjectTreeStorage {
             id,
             kind,
             style,
+            resources,
             debug_name,
             text,
-            explicit_text_style,
             style_generated,
-            source_text_style,
-            first_line_style,
             existing_key,
-            None,
         )
     }
 
-    /// `Create` for a style envelope the caller already owns together with
-    /// its `StyleResourceData::FromLegacyInput` projection. The retained
-    /// input shares that owner instead of copying it, as Blink's
-    /// LayoutObject::SetStyle retains the given ComputedStyle pointer
-    /// (core/layout/layout_object.cc:2991-2995). `style_owner.0` must be a
-    /// canonical envelope (BorrowComputedStyle: no legacy CSS fields).
+    /// `Create` for a restyle whose resource projection the caller already
+    /// owns. The retained input shares that owner instead of copying it, as
+    /// Blink's LayoutObject::SetStyle retains the given ComputedStyle pointer
+    /// (core/layout/layout_object.cc:2991-2995).
     #[inline(always)]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn CreateWithStyleOwner(
@@ -65,11 +82,10 @@ impl LayoutObjectTreeStorage {
         parent: *mut LayoutObject,
         id: u64,
         kind: NodeKind,
-        style: &ComputedStyle,
+        style: *const StyleComputedStyle,
+        resources: Arc<StyleResourceData>,
         text: String,
-        explicit_text_style: *const ComputedStyle,
         existing_key: InputKey,
-        style_owner: (&Arc<ComputedStyle>, &Arc<StyleResourceData>),
     ) -> *mut LayoutObject {
         create_managed_object(
             self,
@@ -77,14 +93,11 @@ impl LayoutObjectTreeStorage {
             id,
             kind,
             style,
+            StyleResources::Owned(resources),
             String::new(),
             text,
-            explicit_text_style,
             false,
-            std::ptr::null(),
-            std::ptr::null(),
             Some(existing_key),
-            Some(style_owner),
         )
     }
 }
@@ -98,15 +111,12 @@ fn create_managed_object(
     parent: *mut LayoutObject,
     id: u64,
     kind: NodeKind,
-    style: &ComputedStyle,
+    style: *const StyleComputedStyle,
+    resources: StyleResources<'_>,
     debug_name: String,
     text: String,
-    explicit_text_style: *const ComputedStyle,
     style_generated: bool,
-    source_text_style: *const ComputedStyle,
-    first_line_style: *const ComputedStyle,
     existing_key: Option<InputKey>,
-    style_owner: Option<(&Arc<ComputedStyle>, &Arc<StyleResourceData>)>,
 ) -> *mut LayoutObject {
     // CompleteUpdate installs these scopes once for the complete
     // attachment transaction. Compatible SetStyle updates are local and
@@ -115,39 +125,27 @@ fn create_managed_object(
     if existing_key.is_none() {
         storage.input_index.take();
     }
+    if kind == NodeKind::kText {
+        assert!(!parent.is_null(), "LayoutText cannot be the layout root");
+    }
     // Text::RecalcTextStyle / LayoutText: a LayoutText without its own style
     // takes its LayoutTreeBuilder parent's style and resource bindings.
-    let inherited_text_input =
-        (kind == NodeKind::kText && explicit_text_style.is_null()).then(|| {
-            assert!(!parent.is_null(), "LayoutText cannot be the layout root");
-            let parent_object = unsafe { &*parent };
-            let default_resources = StyleResourceData::default();
-            canonical_text_input(
-                parent_object.StyleRef(),
-                parent_object
-                    .AttachedStyleResources()
-                    .unwrap_or(&default_resources),
-            )
-        });
-    let effective = if kind == NodeKind::kText {
-        assert!(!parent.is_null(), "LayoutText cannot be the layout root");
-        if !explicit_text_style.is_null() {
-            unsafe { &*explicit_text_style }
-        } else {
-            inherited_text_input.as_ref().unwrap()
-        }
+    let (style, resources) = if style.is_null() {
+        assert!(
+            kind == NodeKind::kText && matches!(resources, StyleResources::Inherited),
+            "only a LayoutText takes its parent's style"
+        );
+        let parent_object = unsafe { &*parent };
+        let parent_resources = parent_object.Attachment().map_or_else(
+            || Arc::new(StyleResourceData::default()),
+            |attachment| Arc::clone(&attachment.style_resources),
+        );
+        (
+            parent_object.StyleRef() as *const StyleComputedStyle,
+            StyleResources::Owned(parent_resources),
+        )
     } else {
-        style
-    };
-    let source = if kind == NodeKind::kText && !source_text_style.is_null() {
-        unsafe { &*source_text_style }
-    } else {
-        effective
-    };
-    let first_line = if first_line_style.is_null() {
-        None
-    } else {
-        Some(unsafe { &*first_line_style })
+        (style, resources)
     };
     let targeted_style_update = existing_key.is_some();
     let place = existing_key.is_none();
@@ -194,7 +192,7 @@ fn create_managed_object(
         })
     });
     // Compare borrowed inputs before making owned descriptors: unchanged nodes
-    // need neither strings nor construction resolver scopes.
+    // need neither strings nor a resource projection.
     if let Some(old) = previous.as_ref() {
         if !reattach
             && !unsafe { &*old.object }.WasDestroyedForTreeUpdate()
@@ -202,11 +200,10 @@ fn create_managed_object(
             && old.input.id == id
             && old.input.kind == kind
             && old.input.style_generated == style_generated
-            && old.input.style.as_ref() == source
+            && old.input.computed_style == style
+            && resources.Matches(&old.input.resources)
             && old.input.text == text
             && old.input.identity == identity
-            && old.input.first_line_style.as_deref() == first_line
-            && old.effective_style.as_ref() == effective
         {
             let object = old.object;
             if place {
@@ -227,88 +224,33 @@ fn create_managed_object(
         (!storage.updating).then(|| unsafe { FontResolverScope::new_from_raw(fonts) });
     let _factory_scope =
         (!storage.updating).then(|| LayoutObjectFactoryScope::new(&storage.factories));
-    // cpp: core/layout/layout_object.cc:2991-2995, layout_object.h:3518-3522.
-    // LayoutObject::SetStyle retains the style pointer it is given. When the
-    // caller already owns the envelope (a SetStyle restyle), share that
-    // owner instead of copying it into a second allocation.
-    let owned_style = |candidate: &ComputedStyle| {
-        style_owner
-            .filter(|&(owner, _)| std::ptr::eq(Arc::as_ptr(owner), candidate))
-            .map(|(owner, _)| Arc::clone(owner))
-    };
-    let effective_style = owned_style(effective).unwrap_or_else(|| Arc::new(effective.clone()));
-    let source_style = if std::ptr::eq(source, effective) {
-        Arc::clone(&effective_style)
-    } else {
-        owned_style(source).unwrap_or_else(|| Arc::new(source.clone()))
-    };
-    let input_style = if std::ptr::eq(style, effective) {
-        Arc::clone(&effective_style)
-    } else if std::ptr::eq(style, source) {
-        Arc::clone(&source_style)
-    } else {
-        owned_style(style).unwrap_or_else(|| Arc::new(style.clone()))
-    };
+    // The document resource projection, with ImageLoader's resident image
+    // identity.
     let resident_image_resource_id = resident_image_facts
         .as_ref()
         .and_then(|facts| facts.metadata.map(|metadata| metadata.id));
-    // StyleResourceData::FromLegacyInput of `style`, with ImageLoader's
-    // resident image identity. The owner's projection is shared; one envelope
-    // yields one projection.
-    let has_resident_image_facts = resident_image_facts.is_some();
-    let resources_of = |style: &Arc<ComputedStyle>| {
-        let mut resources = style_owner
-            .filter(|&(owner, _)| Arc::ptr_eq(owner, style))
-            .map(|(_, resources)| Arc::clone(resources))
-            .unwrap_or_else(|| Arc::new(StyleResourceData::FromLegacyInput(style)));
-        if has_resident_image_facts && resources.image_resource_id != resident_image_resource_id {
-            Arc::make_mut(&mut resources).image_resource_id = resident_image_resource_id;
-        }
-        resources
-    };
-    let input_resources = resources_of(&input_style);
-    let source_resources = if Arc::ptr_eq(&source_style, &input_style) {
-        Arc::clone(&input_resources)
-    } else {
-        resources_of(&source_style)
-    };
-    let mut input = AttachmentInput {
+    let mut input_resources = resources.ToOwned();
+    if resident_image_facts.is_some()
+        && input_resources.image_resource_id != resident_image_resource_id
+    {
+        Arc::make_mut(&mut input_resources).image_resource_id = resident_image_resource_id;
+    }
+    // cpp: core/layout/layout_object.cc:2991-2995, layout_object.h:3518-3522.
+    // LayoutObject::SetStyle retains the style pointer it is given.
+    let input = AttachmentInput {
         id,
         kind,
         style_generated,
-        computed_style: input_style.style,
-        style: input_style,
+        computed_style: style,
         resources: input_resources,
         text,
-        first_line_computed_style: std::ptr::null(),
-        first_line_style: None,
-        first_line_resources: None,
-        identity,
-    };
-    let descriptor = AttachmentInput {
-        id,
-        kind,
-        style_generated,
-        computed_style: source_style.style,
-        style: source_style,
-        resources: source_resources,
-        text: input.text.clone(),
-        first_line_computed_style: first_line.map_or(std::ptr::null(), |style| style.style),
-        first_line_style: first_line.cloned().map(Arc::new),
-        first_line_resources: first_line
-            .map(|style| Arc::new(StyleResourceData::FromLegacyInput(style))),
         identity,
     };
     if let Some(old) = &previous {
         let compatible = if targeted_style_update {
-            LayoutObjectTreeStorage::StyleUpdateCompatible(
-                old,
-                parent,
-                &descriptor,
-                &effective_style,
-            )
+            LayoutObjectTreeStorage::StyleUpdateCompatible(old, parent, &input, style)
         } else {
-            LayoutObjectTreeStorage::Compatible(old, parent, &descriptor, &effective_style)
+            LayoutObjectTreeStorage::Compatible(old, parent, &input, style)
         };
         if reattach || unsafe { &*old.object }.WasDestroyedForTreeUpdate() || !compatible {
             if !unsafe { &*old.object }.WasDestroyedForTreeUpdate() {
@@ -330,7 +272,7 @@ fn create_managed_object(
     }
     let same_non_style_inputs = previous
         .as_ref()
-        .is_some_and(|old| NonStyleInputsEqual(&descriptor, &old.input));
+        .is_some_and(|old| NonStyleInputsEqual(&input, &old.input));
     // Source SVGResources client notification. The native marker drawing now
     // borrows the resource subtree, so its cache invalidation follows resource
     // identity/generation instead of comparing a flattened primitive payload.
@@ -338,172 +280,48 @@ fn create_managed_object(
         unsafe { &*old.object }.IsSVGShape()
             && unsafe { &*old.object }.StyleRef().HasMarkers()
             && old.input.resources.svg_clip_resources.snapshot.version
-                != descriptor.resources.svg_clip_resources.snapshot.version
+                != input.resources.svg_clip_resources.snapshot.version
     });
     // cpp: core/layout/layout_object.cc:2991-3030 (LayoutObject::SetStyle)
-    // computes VisualInvalidationDiff once per style replacement. The retained
-    // source and effective envelopes are one owner for every element (and a
-    // LayoutText without a separate source style), so the second comparison
-    // repeats the first one exactly; evaluate it only for distinct owners.
+    // computes VisualInvalidationDiff once per style replacement.
     let paint_only = previous.as_ref().is_some_and(|old| {
         same_non_style_inputs
-            && old.input.style.LayoutEquivalent(&descriptor.style)
-            && ((Arc::ptr_eq(&old.input.style, &old.effective_style)
-                && Arc::ptr_eq(&descriptor.style, &effective_style))
-                || old.effective_style.LayoutEquivalent(&effective_style))
-    });
-    let context = layout_algo_block_fragmentation_context::fragmentation_context(parent);
-    let debug_name: &str = key.3.as_ref();
-    let prepare_style = |style: &ComputedStyle,
-                         parent_style: *const StyleComputedStyle,
-                         parent_kind: NodeKind| {
-        // SAFETY: Create runs on one thread, and the TLS scope is restored
-        // before the boxed resolver can be moved or destroyed.
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            PrepareStyle(
+            && AttachedStyleLayoutEquivalent(
+                old.input.computed_style,
+                &old.input.resources,
                 style,
-                kind,
-                unsafe { &mut *fonts },
-                context,
-                parent_style,
-                parent_kind,
+                &input.resources,
+                None,
             )
-        }));
-        match result {
-            Ok(style) => style,
-            Err(error) => {
-                if let Some(invalid) = error.downcast_ref::<InvalidLayoutInput>() {
-                    let mut detail = String::new();
-                    if invalid.to_string() == "Invalid layout input: width" {
-                        if let Some(extra) = style.extended.as_ref() {
-                            let value = |number: Option<f64>| {
-                                number.map_or_else(
-                                    || "none".to_string(),
-                                    |number| format!("{number:.6}"),
-                                )
-                            };
-                            detail = format!(
-                                " [px={}, percent={}, calculated={}, sizing={}]",
-                                value(style.width),
-                                value(extra.width_percent),
-                                extra.width_calculated as u8,
-                                extra.width_sizing as u32,
-                            );
-                        }
-                    }
-                    panic!("Invalid style for {debug_name}: {invalid}{detail}");
-                }
-                std::panic::resume_unwind(error)
-            }
-        }
-    };
-    // LayoutTreeBuilder's parent classification (the parent LayoutObject's
-    // node kind); the root and anonymous parents count as blocks.
-    let parent_kind = unsafe { parent.as_ref() }
-        .and_then(LayoutObject::SourceKind)
-        .unwrap_or(NodeKind::kBox);
+    });
     // A paint-only style change retains geometry, not the old style object.
     // Blink's LayoutObject::SetStyle installs the new ComputedStyle even
     // when StyleDifference does not require layout; Paint then observes
-    // updated StyleImage/effect/color data through StyleRef().
-    // PrepareStyle returns StyleEngine's canonical source pointer when one
-    // is present, so this does not translate the projection back into a
-    // second style.
+    // updated StyleImage/effect/color data through StyleRef(). A LayoutText
+    // takes its explicit style or its parent's (Text::RecalcTextStyle ->
+    // LayoutText::SetStyle).
     //
-    // cpp: core/dom/text.cc Text::RecalcTextStyle -> LayoutText::SetStyle.
-    // A LayoutText's style is its explicit text style or the canonical input
-    // inherited from its parent. `effective` is exactly that style and
-    // `effective_style` already owns it, so the text input shares that owner
-    // rather than copying (or re-deriving from the parent) a second one.
-    let bind_effective_text_style = |input: &mut AttachmentInput| {
-        if !Arc::ptr_eq(&input.style, &effective_style) {
-            input.style = Arc::clone(&effective_style);
-            input.resources = resources_of(&effective_style);
-        }
-    };
-    let parent_style = unsafe { parent.as_ref() }
-        .map_or(std::ptr::null(), |parent| parent.StyleRef() as *const StyleComputedStyle);
-    let layout_style = if paint_only {
-        if kind == NodeKind::kText {
-            bind_effective_text_style(&mut input);
-            input.computed_style = input.style.style;
-        }
-        prepare_style(&*input.style, parent_style, parent_kind)
-    } else if kind == NodeKind::kText {
-        if parent.is_null() {
-            panic!("LayoutText cannot be the layout root");
-        }
-        bind_effective_text_style(&mut input);
-        if !explicit_text_style.is_null() {
-            input.computed_style = input.style.style;
-            prepare_style(&*input.style, parent_style, parent_kind)
-        } else {
-            input.computed_style = parent_style;
-            parent_style
-        }
-    } else {
-        prepare_style(&*input.style, parent_style, parent_kind)
-    };
     // A geometry-only style change (width, inset, ...) keeps the element's
     // font request: retain its resolved platform Font as Chromium's
     // FontBuilder retains the Font of an unchanged font description, instead
     // of re-resolving it and dirtying layout for kFontsChanged.
     let font_request_retained = !paint_only
         && kind != NodeKind::kText
-        && first_line_style.is_null()
         && previous.as_ref().is_some_and(|old| {
             let old_style = unsafe { &*old.object }.StyleRef();
             !old_style.GetFont().is_null()
                 && unsafe { old.input.computed_style.as_ref() }.is_some_and(|old_canonical| {
-                    FontRequestInputsEqual(old_canonical, unsafe { &*layout_style })
+                    FontRequestInputsEqual(old_canonical, unsafe { &*style })
                 })
         });
     let layout_style = if paint_only || font_request_retained {
         let old = previous
             .as_ref()
             .expect("paint-only update has a previous object");
-        PreservePaintOnlyFontBinding(layout_style, unsafe { &*old.object }.StyleRef())
+        PreservePaintOnlyFontBinding(style, unsafe { &*old.object }.StyleRef())
     } else {
-        layout_style
+        style
     };
-    let mut layout_first_line_style: *const StyleComputedStyle = std::ptr::null();
-    if !first_line_style.is_null() {
-        if kind == NodeKind::kText {
-            panic!("first-line style belongs to the text's containing element");
-        }
-        // The descriptor already owns this first-line envelope and its
-        // resource projection; the input and the first-line PrepareStyle
-        // input share them.
-        let first_line_owner = descriptor
-            .first_line_style
-            .clone()
-            .expect("descriptor retains the first-line style");
-        let first_line_resources = descriptor
-            .first_line_resources
-            .clone()
-            .expect("descriptor retains the first-line resources");
-        input.first_line_style = Some(Arc::clone(&first_line_owner));
-        input.first_line_resources = Some(first_line_resources);
-        input.first_line_computed_style = first_line_owner.style;
-        // LayoutObject::FirstLineStyle of the LayoutTreeBuilder parent: its
-        // attached ::first-line style, else its style.
-        let mut parent_first_line_style = std::ptr::null();
-        if let Some(parent_object) = unsafe { parent.as_ref() } {
-            parent_first_line_style = parent_object.AttachedFirstLineStyle();
-            if parent_first_line_style.is_null() {
-                parent_first_line_style = parent_object.StyleRef();
-            }
-        }
-        layout_first_line_style =
-            prepare_style(&*first_line_owner, parent_first_line_style, parent_kind);
-    }
-    if kind == NodeKind::kText && !source_text_style.is_null() {
-        // `source` is this source text style; the descriptor owns it and its
-        // resource projection (LayoutText has no resident image identity).
-        input.style = Arc::clone(&descriptor.style);
-        input.resources = Arc::clone(&descriptor.resources);
-        input.computed_style = input.style.style;
-    }
     let old_font_binding_clean = previous.as_ref().is_some_and(|old| {
         unsafe { &*old.object }
             .Attachment()
@@ -517,8 +335,8 @@ fn create_managed_object(
             unsafe { &mut *DynamicTo::<LayoutText>(old.object) }
                 .ForceSetText(BlinkString::FromUtf8(input.text.as_bytes()));
         }
-        // `paint_only` is exactly same_non_style_inputs && both
-        // LayoutEquivalent results for this same `old`; reuse it rather than
+        // `paint_only` is exactly same_non_style_inputs && the
+        // LayoutEquivalent result for this same `old`; reuse it rather than
         // diffing the same two ComputedStyles again.
         if !paint_only {
             unsafe { &mut *old.object }.SetNeedsLayoutAndIntrinsicWidthsRecalc(
@@ -568,14 +386,14 @@ fn create_managed_object(
     };
     {
         // The attachment inputs beside the ComputedStyle. Installed before
-        // SetStyle: StyleDidChange may read the first-line style and resource
-        // bindings (PaintLayer, SVG resources).
+        // SetStyle: StyleDidChange may read the resource bindings
+        // (PaintLayer, SVG resources).
         let attachment = unsafe { &mut *object }.AttachmentMut();
         attachment.source_id = id;
         attachment.debug_name = Some(Arc::clone(&key.3));
         attachment.style_resources = Arc::clone(&input.resources);
-        attachment.first_line_style = Member::from_ptr(layout_first_line_style.cast_mut());
-        attachment.first_line_style_resources = input.first_line_resources.clone();
+        attachment.first_line_style = Member::from_ptr(std::ptr::null_mut());
+        attachment.first_line_style_resources = None;
         // A retained font request keeps its resolved Font; any other style
         // replacement is rebound by the next PrepareTree.
         attachment.font_binding_clean =
@@ -637,77 +455,24 @@ fn create_managed_object(
             foundation::PaintInvalidationReason::kSVGResource,
         );
     }
-    if kind != NodeKind::kText {
-        let establishes_fixed_container = unsafe { input.computed_style.as_ref() }.map_or_else(
-            || {
-                let paint = &input.style.paint;
-                (!paint.filters.is_empty()
-                    || !paint.backdrop_filters.is_empty()
-                    || paint.backdrop_filter_has_reference)
-                    || (paint.transform.is_some() && unsafe { &*object }.IsBox())
-            },
-            |style| {
-                style.HasFilter()
-                    || style.HasBackdropFilter()
-                    || (style.HasTransform() && unsafe { &*object }.IsBox())
-            },
-        );
-        if establishes_fixed_container {
-            unsafe { &mut *object }.SetCanContainFixedPositionObjects(true);
-            unsafe { &mut *object }.SetCanContainAbsolutePositionObjects(true);
-        }
+    let computed = unsafe { &*style };
+    if kind != NodeKind::kText
+        && (computed.HasFilter()
+            || computed.HasBackdropFilter()
+            || (computed.HasTransform() && unsafe { &*object }.IsBox()))
+    {
+        unsafe { &mut *object }.SetCanContainFixedPositionObjects(true);
+        unsafe { &mut *object }.SetCanContainAbsolutePositionObjects(true);
     }
     if previous.is_none() {
         storage.objects.insert(object, Persistent::from_ptr(object));
     }
-    let effective_computed_style = if effective_style.style.is_null() {
-        layout_style
-    } else {
-        effective_style.style
-    };
-    let mut retained_input = descriptor;
-    // The retained input keeps only the canonical pointer and its resource
-    // bindings. A caller-owned envelope (BorrowComputedStyle) already is
-    // exactly that compact form unless ImageLoader's resident image identity
-    // replaced the projected one; retain the owner itself then.
-    let source_is_effective = Arc::ptr_eq(&retained_input.style, &effective_style);
-    let owner_is_compact = !retained_input.computed_style.is_null()
-        && style_owner.is_some_and(|(owner, _)| Arc::ptr_eq(owner, &retained_input.style))
-        && retained_input.resources.image_resource_id
-            == retained_input.style.paint.image_resource_id;
-    if !owner_is_compact {
-        retained_input.style = compact_retained_style(
-            retained_input.computed_style,
-            retained_input.resources.as_ref(),
-        );
-    }
-    retained_input.first_line_style =
-        retained_input
-            .first_line_resources
-            .as_ref()
-            .map(|resources| {
-                compact_retained_style(retained_input.first_line_computed_style, resources.as_ref())
-            });
-    // When the source and effective envelopes are one owner (every element,
-    // and a LayoutText without a separate source style), the compact
-    // effective style has the same pointer and resource projection as the
-    // retained input style: share it instead of building an equal copy.
-    let retained_effective_style = if source_is_effective && !effective_style.style.is_null() {
-        Arc::clone(&retained_input.style)
-    } else {
-        let mut effective_resources = StyleResourceData::FromLegacyInput(&effective_style);
-        if resident_image_facts.is_some() {
-            effective_resources.image_resource_id = resident_image_resource_id;
-        }
-        compact_retained_style(effective_computed_style, &effective_resources)
-    };
     let record = ManagedObject {
         object,
         parent,
-        input_style_roots: RetainInputStyles(&retained_input, effective_computed_style),
-        input: retained_input,
-        effective_style: retained_effective_style,
-        effective_computed_style,
+        input_style_roots: RetainInputStyles(&input, style),
+        input,
+        effective_computed_style: style,
     };
     let record = if let Some(mut previous) = previous {
         *previous = record;
@@ -731,9 +496,7 @@ fn create_managed_object(
             let view = unsafe { &*layout_inline }.View();
             unsafe { &mut *view }.SetContainsAnnotations();
         }
-        if !layout_inline.is_null()
-            && RequiresPaintBackedInlineFragment(&input.style, input.first_line_style.as_deref())
-        {
+        if !layout_inline.is_null() && ComputedStyleRequiresPaintBackedInlineFragment(computed) {
             unsafe { &mut *layout_inline }.SetIsInLayoutNGInlineFormattingContext(true);
             unsafe { &mut *layout_inline }.SetShouldCreateBoxFragmentDefault();
         }

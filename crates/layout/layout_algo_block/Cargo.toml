@@ -23,8 +23,6 @@ default = []
 # profile links the algorithm target but does not install inline support.
 inline_extension = ["dep:layout_algo_inline", "layout_base/translation_in_progress"]
 block_only_host = []
-# Opt-in executable acceptance test while the host virtual dispatch is linked.
-constructed_fixture = ["block_only_host"]
 
 [lib]
 path = "src/lib.rs"

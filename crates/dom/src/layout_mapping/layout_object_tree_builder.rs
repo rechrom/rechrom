@@ -2,7 +2,7 @@ use crate::persistent_document::{DOMInputType, DOMNamespace, DOMNode};
 use font_engine::text::implementation::character_break_iterator::LengthOfGraphemeCluster;
 use font_engine::text::implementation::unicode_category::Category;
 use foundation::{unicode, StringView};
-use layout::values::{ComputedStyle, Display, ExtendedStyle, FrameDimension, FrameDimensionType, NodeKind, WhiteSpace};
+use layout::values::{FrameDimension, FrameDimensionType, NodeKind};
 use layout::object::LayoutObject;
 
 // The attribute parsing and SVG shape geometry shared with Style's resource
@@ -97,37 +97,6 @@ pub(super) fn svg_text_path_layout_needed(
     }
 }
 
-
-// cpp: dom_to_layout/layout_object_tree_builder.cc:780-806
-pub(super) fn list_marker_style(item: &ComputedStyle) -> ComputedStyle {
-    let mut marker = ComputedStyle::default();
-    marker.svg_clip_resources = item.svg_clip_resources.clone();
-    marker.display = Display::kInlineBlock;
-    marker.direction = item.direction;
-    marker.writing_mode = item.writing_mode;
-    marker.paint.color = item.paint.color;
-    marker.paint.visible = item.paint.visible;
-    if let Some(extra) = &item.extended {
-        let mut inherited = ExtendedStyle::default();
-        inherited.font_size = extra.font_size;
-        inherited.line_height = extra.line_height;
-        inherited.line_height_percent = extra.line_height_percent;
-        inherited.font_families = extra.font_families.clone();
-        inherited.font_weight = extra.font_weight;
-        inherited.font_italic = extra.font_italic;
-        inherited.letter_spacing = extra.letter_spacing;
-        inherited.word_spacing = extra.word_spacing;
-        inherited.white_space = WhiteSpace::kPre;
-        inherited.language = extra.language.clone();
-        inherited.zoom = extra.zoom;
-        inherited.effective_zoom = extra.effective_zoom;
-        inherited.list_style_image = extra.list_style_image.clone();
-        inherited.list_style_type = extra.list_style_type;
-        inherited.list_style_position = extra.list_style_position;
-        marker.extended = Some(inherited.into());
-    }
-    marker
-}
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:63-75
 pub(super) fn attribute_integer(element: &DOMNode, name: &str) -> Option<i32> {
@@ -290,8 +259,7 @@ pub(super) fn range_value_ratio_from_control_value(
 pub(super) fn element_kind_html(
     document: &crate::Document,
     index: usize,
-    style: &ComputedStyle,
-    source: Option<&layout_style::style::computed_style::ComputedStyle>,
+    style: &layout_style::style::computed_style::ComputedStyle,
 ) -> NodeKind {
     let node = document.Node(index);
     let image_input =
@@ -315,15 +283,13 @@ pub(super) fn element_kind_html(
         "marquee" => return NodeKind::kMarquee,
         _ => {}
     }
-    let list_item = source.map_or(style.display == Display::kListItem, |style| {
-        matches!(
-            style.Display(),
-            foundation::EDisplay::kListItem
-                | foundation::EDisplay::kInlineListItem
-                | foundation::EDisplay::kFlowRootListItem
-                | foundation::EDisplay::kInlineFlowRootListItem
-        )
-    });
+    let list_item = matches!(
+        style.Display(),
+        foundation::EDisplay::kListItem
+            | foundation::EDisplay::kInlineListItem
+            | foundation::EDisplay::kFlowRootListItem
+            | foundation::EDisplay::kInlineFlowRootListItem
+    );
     if list_item {
         return NodeKind::kListItem;
     }
@@ -365,22 +331,6 @@ pub(super) fn element_kind_mathml(node: &DOMNode) -> NodeKind {
 // cpp: dom_to_layout/layout_object_tree_builder.cc:808-856
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:1428-1462
-
-// cpp: dom_to_layout/layout_object_tree_builder.cc:853-864
-pub(super) fn preserves_breaks(style: &ComputedStyle) -> bool {
-    let Some(extra) = &style.extended else {
-        return false;
-    };
-    matches!(
-        extra.white_space,
-        WhiteSpace::kPre
-            | WhiteSpace::kPreLine
-            | WhiteSpace::kPreWrap
-            | WhiteSpace::kBreakSpaces
-            | WhiteSpace::kPreserveBreaksNowrap
-            | WhiteSpace::kBreakSpacesNowrap
-    )
-}
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:866-868
 pub(super) fn contains_only_collapsible_whitespace(text: &str) -> bool {
@@ -464,18 +414,6 @@ pub(super) fn first_letter_length(
     length
 }
 
-// cpp: dom_to_layout/layout_object_tree_builder.cc:1017-1021
-pub(super) fn is_block_container_display(display: Display) -> bool {
-    matches!(
-        display,
-        Display::kBlock
-            | Display::kFlowRoot
-            | Display::kListItem
-            | Display::kTableCell
-            | Display::kTableCaption
-    )
-}
-
 // cpp: dom_to_layout/layout_object_tree_builder.cc:1167-1206
 
 // cpp: SVGResources::UpdateEffects and StyleMaskSourceImage resource clients.
@@ -488,15 +426,6 @@ pub(super) fn needs_svg_filter_resources(
     style: &layout_style::style::computed_style::ComputedStyle,
 ) -> bool {
     style.Filter().HasReferenceFilter() || style.BackdropFilter().HasReferenceFilter()
-}
-
-pub(super) fn resolve_svg_clip_path(
-    style: &mut ComputedStyle,
-    source: &layout_style::style::computed_style::ComputedStyle,
-    snapshot: &std::sync::Arc<layout::values::SvgClipResourceSnapshot>,
-    scope: layout_style::style::reference_clip_path_operation::SvgClipResourceScope,
-) {
-    style.svg_clip_resources = svg_clip_resource_binding(source, snapshot, scope);
 }
 
 pub(super) fn svg_clip_resource_binding(

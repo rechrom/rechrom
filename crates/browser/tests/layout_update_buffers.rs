@@ -1,4 +1,4 @@
-// These fixtures attach synthetic node ids with no DOM; each Layout door
+/// These fixtures attach synthetic node ids with no DOM; each Layout door
 // call borrows an empty Document for its call-scoped lease.
 mod support;
 use support::test_thread;
@@ -6,27 +6,75 @@ use support::test_thread;
 use layout::{
     LayoutEngine,
     result::FragmentPaintData,
-    values::{ComputedStyle, ConstraintSpace},
-    testing::{LayoutObject, LayoutObjectTree},
+    values::{ConstraintSpace, NodeKind, StyleResourceBindings},
+    testing::{LayoutObject, LayoutObjectTree, StyleResourceData},
     mutation::{LayoutMutation, LayoutTreeBuilder, LayoutTreeUpdate},
 };
+use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
+
+/// A real display:block ComputedStyle of the given size, built from the
+/// initial style as StyleEngine would. Equal sizes share one style object, as
+/// StyleEngine keeps an unchanged element's style identity.
+fn box_style(width: Option<f64>, height: Option<f64>) -> &'static ComputedStyle {
+    thread_local! {
+        static STYLES: std::cell::RefCell<
+            std::collections::HashMap<(Option<u64>, Option<u64>), foundation::Persistent<ComputedStyle>>,
+        > = Default::default();
+    }
+    let key = (width.map(f64::to_bits), height.map(f64::to_bits));
+    let style = STYLES.with(|styles| {
+        styles
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| {
+                let _heap = foundation::LayoutHeapScope::new();
+                let initial = unsafe { &*ComputedStyle::GetInitialStyleSingleton() };
+                let mut builder = ComputedStyleBuilder::from_style(initial);
+                builder.SetDisplay(foundation::EDisplay::kBlock);
+                if let Some(width) = width {
+                    builder.SetWidth(&foundation::Length::Fixed(width));
+                }
+                if let Some(height) = height {
+                    builder.SetHeight(&foundation::Length::Fixed(height));
+                }
+                foundation::Persistent::from_ptr(builder.TakeStyle().cast_mut())
+            })
+            .Get()
+    });
+    unsafe { &*style }
+}
+
+fn create_root(tree: &mut LayoutTreeBuilder<'_>, style: &ComputedStyle) -> *mut LayoutObject {
+    let none = StyleResourceData::default();
+    tree.CreateRootFromStyle(1, style, &StyleResourceBindings::FromData(&none), None, String::new())
+        as *mut LayoutObject
+}
+
+fn add_box(
+    tree: &mut LayoutTreeBuilder<'_>,
+    parent: &mut LayoutObject,
+    id: u64,
+    style: &ComputedStyle,
+) -> *mut LayoutObject {
+    let none = StyleResourceData::default();
+    tree.AddBoxFromStyle(
+        parent,
+        id,
+        style,
+        &StyleResourceBindings::FromData(&none),
+        None,
+        String::new(),
+        NodeKind::kBox,
+        false,
+    ) as *mut LayoutObject
+}
 
 fn project(engine: &mut LayoutEngine, ids: &[u64]) {
     engine.Apply(dom::DOM::new().GetDocument(), LayoutMutation::TreeUpdate(&mut |update: &mut LayoutTreeUpdate<'_>| {
         update.AttachLayoutTree(|tree: &mut LayoutTreeBuilder<'_>| {
-            let style = ComputedStyle {
-                width: Some(200.),
-                height: Some(200.),
-                ..Default::default()
-            };
-            let root = tree.CreateRootDefault(1, &style) as *mut LayoutObject;
+            let root = create_root(tree, box_style(Some(200.), Some(200.)));
             for &id in ids {
-                let child = ComputedStyle {
-                    width: Some(20. + id as f64),
-                    height: Some(10.),
-                    ..Default::default()
-                };
-                tree.AddBoxDefault(unsafe { &mut *root }, id, &child);
+                add_box(tree, unsafe { &mut *root }, id, box_style(Some(20. + id as f64), Some(10.)));
             }
         })
     }));
@@ -98,7 +146,7 @@ fn complete_tree_updates_survive_reorder_removal_and_failed_build() {
             engine.Apply(dom::DOM::new().GetDocument(), LayoutMutation::TreeUpdate(
                 &mut |update: &mut LayoutTreeUpdate<'_>| {
                     update.AttachLayoutTree(|tree: &mut LayoutTreeBuilder<'_>| {
-                        tree.CreateRootDefault(1, &ComputedStyle::default());
+                        create_root(tree, box_style(None, None));
                         panic!("intentional failed projection");
                     })
                 },
@@ -382,44 +430,17 @@ fn dirty_subtree_updates_match_fresh_and_retain_clean_sibling_identity() {
             ids: &[u64],
             width: f64,
         ) {
-            let style = ComputedStyle {
-                width: Some(width),
-                ..Default::default()
-            };
-            let root = tree.AddBoxDefault(parent, 2, &style) as *mut LayoutObject;
+            let root = add_box(tree, parent, 2, box_style(Some(width), None));
             for &id in ids {
-                tree.AddBoxDefault(
-                    unsafe { &mut *root },
-                    id,
-                    &ComputedStyle {
-                        width: Some(20.),
-                        height: Some(id as f64),
-                        ..Default::default()
-                    },
-                );
+                add_box(tree, unsafe { &mut *root }, id, box_style(Some(20.), Some(id as f64)));
             }
         }
         fn complete(engine: &mut LayoutEngine, ids: &[u64], width: f64) {
             engine.Apply(dom::DOM::new().GetDocument(), LayoutMutation::TreeUpdate(&mut |update| {
                 update.AttachLayoutTree(|tree| {
-                    let parent = tree.CreateRootDefault(
-                        1,
-                        &ComputedStyle {
-                            width: Some(200.),
-                            height: Some(200.),
-                            ..Default::default()
-                        },
-                    ) as *mut LayoutObject;
+                    let parent = create_root(tree, box_style(Some(200.), Some(200.)));
                     branch(tree, unsafe { &mut *parent }, ids, width);
-                    tree.AddBoxDefault(
-                        unsafe { &mut *parent },
-                        3,
-                        &ComputedStyle {
-                            width: Some(150.),
-                            height: Some(20.),
-                            ..Default::default()
-                        },
-                    );
+                    add_box(tree, unsafe { &mut *parent }, 3, box_style(Some(150.), Some(20.)));
                 })
             }));
         }
