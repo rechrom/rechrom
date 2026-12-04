@@ -1,8 +1,6 @@
 #![allow(non_snake_case)]
 use dom::{DOMLayoutMutations, UserInteractionState, DOM};
 use layout::result::LayoutResultHandle;
-#[cfg(test)]
-use layout::result::FragmentPaintData;
 use layout::lifecycle::{PrePaintInputUpdate, Until};
 use layout::{LayoutEngine, values::ConstraintSpace};
 /// Document::UpdateStyleAndLayoutTree's attachment stage. The document emits
@@ -380,9 +378,94 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
 }
 
 #[cfg(test)]
+pub(crate) mod test_support {
+    //! Test-only readers over a LayoutEngine's resident result, through the
+    //! same doors the Page uses (boundary 4: `GetLayoutResult` borrowed by
+    //! `PaintEngine::Update`).
+    use layout::result::PaintFragmentCursor;
+    use layout::LayoutEngine;
+    use std::sync::Arc;
+
+    /// LocalFrameView::UpdateLifecyclePhases up to kPaintClean over the
+    /// engine's resident LayoutView result, with a new PaintEngine (no paint
+    /// cache), as the Page's paint step runs it.
+    pub(crate) fn PaintCurrentLayout(
+        engine: &LayoutEngine,
+        document: &layout::lifecycle::LayoutDocument,
+    ) -> Arc<paint::artifact::PaintArtifact> {
+        let layout = engine
+            .GetLayoutResult()
+            .expect("Paint borrows the resident LayoutView result");
+        let _svg_resources = engine.Pointer().SVGResourceQueryScope();
+        let mut paint_engine = paint::PaintEngine::new();
+        paint_engine
+            .Update(
+                paint::PaintUpdateInput {
+                    layout: &layout,
+                    dom: document,
+                    frames: None,
+                    editing: Default::default(),
+                    lifecycle: None,
+                    document: None,
+                },
+                paint::Until::Paint,
+            )
+            .output
+            .expect("Until::Paint commits")
+            .IntoArtifact()
+    }
+
+    /// Paint the resident result and rasterize it onto a transparent target.
+    pub(crate) fn RasterizeCurrentLayout(
+        engine: &LayoutEngine,
+        document: &layout::lifecycle::LayoutDocument,
+        width: u32,
+        height: u32,
+    ) -> Vec<u8> {
+        crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
+            &PaintCurrentLayout(engine, document),
+            width,
+            height,
+        )
+    }
+
+    /// Element::getClientRects for `node_id` over the resident result.
+    pub(crate) fn ClientRects(
+        engine: &LayoutEngine,
+        document: &layout::lifecycle::LayoutDocument,
+        node_id: u64,
+    ) -> Vec<paint::artifact::PaintRect> {
+        let _lease = layout::lifecycle::DocumentLease::new(document);
+        let layout = engine
+            .GetLayoutResult()
+            .expect("client rects read the resident LayoutView result");
+        paint::testing::FragmentClientRectsByNode(layout.PaintCursor())
+            .remove(&node_id)
+            .unwrap_or_default()
+    }
+
+    /// The first fragment in paint-tree pre-order whose LayoutObject's node
+    /// is `node_id`.
+    pub(crate) fn FindFragment(
+        root: PaintFragmentCursor<'_>,
+        node_id: u64,
+    ) -> Option<PaintFragmentCursor<'_>> {
+        if root
+            .PaintDataOption()
+            .is_some_and(|data| data.ViewNodeId() == node_id)
+        {
+            return Some(root);
+        }
+        root.Children().find_map(|child| FindFragment(child, node_id))
+    }
+}
+
+#[cfg(test)]
 mod tests {
+    use super::test_support::{FindFragment, RasterizeCurrentLayout};
     use super::*;
     use dom::persistent_document::DOMNodeType;
+    use layout::result::PaintFragmentCursor;
     use layout::testing::LayoutObject;
     use layout::mutation::LayoutMutation;
 
@@ -423,14 +506,8 @@ mod tests {
         let b = foundation::DynamicTo::<layout::testing::LayoutBox>(root);
         unsafe { &*b }.GetLayoutResult(0)
     }
-    fn fragment(root: &FragmentPaintData, id: u64) -> &FragmentPaintData {
-        fn find(root: &FragmentPaintData, id: u64) -> Option<&FragmentPaintData> {
-            if root.ViewNodeId() == id {
-                return Some(root);
-            }
-            root.children.iter().find_map(|c| find(c, id))
-        }
-        find(root, id).expect("fragment for DOM node")
+    fn fragment(root: &LayoutResultHandle, id: u64) -> PaintFragmentCursor<'_> {
+        FindFragment(PaintFragmentCursor::FromHandle(root), id).expect("fragment for DOM node")
     }
 
     #[test]
@@ -501,7 +578,7 @@ mod tests {
                 root.cast_const()
             );
             engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
-            assert_eq!(engine.GetLayoutResult().unwrap().Handle().size.width, 320.0);
+            assert_eq!(engine.GetLayoutResult().unwrap().PaintCursor().ViewSize().width, 320.0);
             assert!(!engine
                 .Pointer().ResidentLayoutTree()
                 .unwrap()
@@ -529,7 +606,7 @@ mod tests {
                 &constraints,
                 layout::lifecycle::LayoutUpdateKind::Paint,
             ));
-            let first = engine.GetLayoutResult().unwrap().Handle().RootPointer();
+            let first = engine.GetLayoutResult().unwrap().Handle().clone();
             owner.GetDocumentMut().StyleStateMut().impact = Default::default();
 
             assert!(!LayoutDocumentWithEngineAtStage(
@@ -539,9 +616,9 @@ mod tests {
                 &constraints,
                 layout::lifecycle::LayoutUpdateKind::Paint,
             ));
-            let second = engine.GetLayoutResult().unwrap().Handle().RootPointer();
-            assert_eq!(
-                first, second,
+            let second = engine.GetLayoutResult().unwrap().Handle().clone();
+            assert!(
+                first.PtrEq(&second),
                 "layout-clean lifecycle must retain the published native result"
             );
         });
@@ -572,9 +649,6 @@ mod tests {
             let before = cached(root);
             let object = native(root, id);
             let object_result = cached(object);
-            let pixels = |f: &FragmentPaintData| {
-                crate::paint_artifact_raster::RasterizePaintArtifactTransparent(&paint::testing::Paint(f), 320, 200)
-            };
             for offset in [
                 Offset { x: 25.0, y: 30.0 },
                 Offset { x: 100.0, y: 80.0 },
@@ -613,14 +687,15 @@ mod tests {
                     offset,
                     layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
                 );
-                let fresh = LayoutPersistentDocument(
+                LayoutPersistentDocument(
                     &mut fresh_engine,
                     &mut owner,
                     &UserInteractionState::default(),
                     &cs,
                 );
                 assert!(
-                    pixels(&fragments) == pixels(&fresh),
+                    RasterizeCurrentLayout(&engine, owner.GetDocument(), 320, 200)
+                        == RasterizeCurrentLayout(&fresh_engine, owner.GetDocument(), 320, 200),
                     "scroll paint must match complete fresh layout"
                 );
             }
@@ -756,21 +831,15 @@ mod tests {
                             offset,
                             layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
                         );
-                        let fresh = LayoutPersistentDocument(
+                        LayoutPersistentDocument(
                             &mut fresh_engine,
                             &mut owner,
                             &UserInteractionState::default(),
                             &cs,
                         );
-                        let pixels = |tree: &FragmentPaintData| {
-                            crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                                &paint::testing::Paint(tree),
-                                320,
-                                200,
-                            )
-                        };
-                        let left = pixels(&persistent);
-                        let right = pixels(&fresh);
+                        let left = RasterizeCurrentLayout(&engine, owner.GetDocument(), 320, 200);
+                        let right =
+                            RasterizeCurrentLayout(&fresh_engine, owner.GetDocument(), 320, 200);
                         assert!(left == right, "fresh pixels differ: {placement}, root={root_scroll}, offset={offset:?}, differing bytes={}", left.iter().zip(&right).filter(|(a,b)| a!=b).count());
                     }
                 }
@@ -792,12 +861,14 @@ mod tests {
                     &registry.objects,
                 );
             let cs = crate::CreateBrowserConstraints(320, 200);
-            let before = LayoutPersistentDocument(
+            LayoutPersistentDocument(
                 &mut engine,
                 &mut owner,
                 &UserInteractionState::default(),
                 &cs,
             );
+            // The resident result is live: paint it before the mutation.
+            let before = RasterizeCurrentLayout(&engine, owner.GetDocument(), 320, 200);
             let root =
                 engine.Pointer().ResidentLayoutTree().unwrap().Root() as *const LayoutObject as *mut LayoutObject;
             let a = dom_id(&owner, "a");
@@ -839,47 +910,36 @@ mod tests {
                 &UserInteractionState::default(),
                 &cs,
             );
-            let pixels = |tree: &FragmentPaintData| {
-                crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                    &paint::testing::Paint(tree),
-                    320,
-                    200,
-                )
-            };
-            assert_ne!(pixels(&before), pixels(&persistent));
-            let left = pixels(&persistent);
-            let right = pixels(&fresh);
+            let left = RasterizeCurrentLayout(&engine, owner.GetDocument(), 320, 200);
+            let right = RasterizeCurrentLayout(&fresh_engine, owner.GetDocument(), 320, 200);
+            assert_ne!(before, left);
             if left != right {
-                for (name, tree) in [
-                    ("before", &before),
-                    ("persistent", &persistent),
-                    ("fresh", &fresh),
-                ] {
+                for (name, tree) in [("persistent", &persistent), ("fresh", &fresh)] {
                     let f = fragment(tree, id);
                     println!(
-                        "{name}: size={:?} offset={:?} style={:?} source={} establishes={}",
+                        "{name}: size={:?} offset={:?} style={:?}",
                         f.ViewSize(),
-                        f.offset,
-                        f.paint.SourceStyle().map(|style| style as *const _),
-                        f.paint.HasSource(),
-                        f.ViewEstablishesPaintState()
+                        f.ViewOffsetInContainer(),
+                        f.Style() as *const _,
                     );
                 }
                 println!(
                     "pixel differences={}",
                     left.iter().zip(&right).filter(|(a, b)| a != b).count()
                 );
-                fn show(name: &str, tree: &FragmentPaintData) {
+                fn show(name: &str, tree: PaintFragmentCursor<'_>) {
                     println!(
-                        "{name}: node={} kind={:?} style={:?} offset={:?} size={:?}",
-                        tree.ViewNodeId(), tree.ViewKind(), tree.paint.SourceStyle().map(|style| style as *const _), tree.offset, tree.ViewSize()
+                        "{name}: node={:?} offset={:?} size={:?}",
+                        tree.PaintDataOption().map(|data| (data.ViewNodeId(), data.ViewKind())),
+                        tree.ViewOffsetInContainer(),
+                        tree.ViewSize()
                     );
-                    for child in &tree.children {
+                    for child in tree.Children() {
                         show(name, child);
                     }
                 }
-                show("persistent", &persistent);
-                show("fresh", &fresh);
+                show("persistent", PaintFragmentCursor::FromHandle(&persistent));
+                show("fresh", PaintFragmentCursor::FromHandle(&fresh));
             }
             assert!(left == right, "reused layout must export current colors");
         });
@@ -914,7 +974,7 @@ mod tests {
                 );
                 resolve(&mut owner);
                 assert!(owner.GetDocument().StyleState().impact.layout);
-                let persistent = LayoutPersistentDocument(
+                LayoutPersistentDocument(
                     &mut engine,
                     &mut owner,
                     &UserInteractionState::default(),
@@ -922,21 +982,15 @@ mod tests {
                 );
 
                 let mut fresh_engine = LayoutEngine::new(&registry);
-                let fresh = LayoutPersistentDocument(
+                LayoutPersistentDocument(
                     &mut fresh_engine,
                     &mut owner,
                     &UserInteractionState::default(),
                     &cs,
                 );
-                let pixels = |tree: &FragmentPaintData| {
-                    crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                        &paint::testing::Paint(tree),
-                        320,
-                        200,
-                    )
-                };
                 assert!(
-                    pixels(&persistent) == pixels(&fresh),
+                    RasterizeCurrentLayout(&engine, owner.GetDocument(), 320, 200)
+                        == RasterizeCurrentLayout(&fresh_engine, owner.GetDocument(), 320, 200),
                     "background presence transition must update inline fragments"
                 );
             }
@@ -994,7 +1048,7 @@ mod tests {
             let snapshot = engine
                 .GetLayoutResult()
                 .expect("successful layout has fragments");
-            assert_eq!(fragment(&snapshot, a_id).size.width, 80.0);
+            assert_eq!(fragment(&snapshot, a_id).ViewSize().width, 80.0);
         });
     }
     #[test]
@@ -1053,7 +1107,7 @@ mod tests {
             let snapshot = engine
                 .GetLayoutResult()
                 .expect("successful layout has fragments");
-            assert_eq!(fragment(&snapshot, a_id).size.width, 120.0);
+            assert_eq!(fragment(&snapshot, a_id).ViewSize().width, 120.0);
             assert_eq!(
                 unsafe { &*text_object }
                     .DOMNodeHandle()
@@ -1082,7 +1136,7 @@ mod tests {
             let snapshot = engine
                 .GetLayoutResult()
                 .expect("successful layout has fragments");
-            assert!(fragment(&snapshot, b_id).offset.y < fragment(&snapshot, a_id).offset.y);
+            assert!(fragment(&snapshot, b_id).ViewOffsetInContainer().y < fragment(&snapshot, a_id).ViewOffsetInContainer().y);
             let removed = foundation::WeakPersistent::from_ptr(native(again, c_id));
             owner.GetDocumentMut().Remove(c);
             owner.GetDocumentMut().SetAttribute(
@@ -1112,7 +1166,7 @@ mod tests {
             let snapshot = engine
                 .GetLayoutResult()
                 .expect("successful layout has fragments");
-            assert_eq!(fragment(&snapshot, a_id).size.width, 120.0);
+            assert_eq!(fragment(&snapshot, a_id).ViewSize().width, 120.0);
         });
     }
     #[test]
@@ -1150,7 +1204,7 @@ mod tests {
                 .GetDocumentMut()
                 .SetControlValue(input, "new value".into());
             resolve(&mut owner);
-            let persistent = LayoutPersistentDocument(
+            LayoutPersistentDocument(
                 &mut engine,
                 &mut owner,
                 &UserInteractionState::default(),
@@ -1158,20 +1212,13 @@ mod tests {
             );
 
             let mut fresh_engine = LayoutEngine::new(&registry);
-            let fresh = LayoutPersistentDocument(
+            LayoutPersistentDocument(
                 &mut fresh_engine,
                 &mut owner,
                 &UserInteractionState::default(),
                 &cs,
             );
-            let pixels = |tree: &FragmentPaintData| {
-                crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                    &paint::testing::Paint(tree),
-                    320,
-                    200,
-                )
-            };
-            assert_eq!(pixels(&persistent), pixels(&fresh), "anonymous inline wrappers, inherited text and form state must match a fresh rebuild");
+            assert_eq!(RasterizeCurrentLayout(&engine, owner.GetDocument(), 320, 200), RasterizeCurrentLayout(&fresh_engine, owner.GetDocument(), 320, 200), "anonymous inline wrappers, inherited text and form state must match a fresh rebuild");
         });
     }
     #[test]
@@ -1222,7 +1269,7 @@ mod tests {
                 &UserInteractionState::default(),
                 &cs,
             );
-            assert_eq!(recovered.size.width, 320.0);
+            assert_eq!(PaintFragmentCursor::FromHandle(&recovered).ViewSize().width, 320.0);
         });
     }
     #[test]
@@ -1252,19 +1299,18 @@ mod tests {
                 &UserInteractionState::default(),
                 &crate::CreateBrowserConstraints(320, 200),
             );
-            fn find(f: &FragmentPaintData, id: u64) -> Option<&FragmentPaintData> {
-                if f.ViewNodeId() == id && f.ViewKind() == layout::result::FragmentKind::kBox
-                {
+            fn find(f: PaintFragmentCursor<'_>, id: u64) -> Option<PaintFragmentCursor<'_>> {
+                if f.PaintDataOption().is_some_and(|data| {
+                    data.ViewNodeId() == id
+                        && data.ViewKind() == layout::result::FragmentKind::kBox
+                }) {
                     return Some(f);
                 }
-                f.children.iter().find_map(|c| find(c, id))
+                f.Children().find_map(|c| find(c, id))
             }
-            let title = find(&root, id).expect("title fragment");
-            assert!(
-                title.size.height > 0.0 && title.size.height <= 40.0,
-                "title height {}",
-                title.size.height
-            );
+            let title = find(PaintFragmentCursor::FromHandle(&root), id).expect("title fragment");
+            let height = title.ViewSize().height;
+            assert!(height > 0.0 && height <= 40.0, "title height {height}");
         });
     }
 }

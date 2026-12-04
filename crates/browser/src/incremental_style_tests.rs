@@ -1,5 +1,6 @@
 use dom::dom_mutation::{ApplyDOMMutations, DOMMutation, DOMMutationType};
 use dom::{Document, DOM};
+use crate::persistent_layout::test_support::{ClientRects, RasterizeCurrentLayout};
 use std::sync::Arc;
 use style::*;
 
@@ -12,6 +13,36 @@ fn element(document: &Document, id: &str) -> usize {
                 .is_some_and(|a| a.value == id)
         })
         .unwrap()
+}
+/// The element's live ComputedStyle (Element::GetComputedStyle).
+fn computed(
+    document: &Document,
+    node: usize,
+) -> &layout_style::style::computed_style::ComputedStyle {
+    document
+        .ResolvedStyleFor(node)
+        .and_then(|resolved| resolved.ComputedStyle())
+        .expect("element has a ComputedStyle")
+}
+/// A fixed computed length in CSS pixels; None for auto, percentages, ...
+fn fixed(length: &foundation::Length) -> Option<f64> {
+    length.IsFixed().then(|| f64::from(length.Pixels()))
+}
+fn width(document: &Document, node: usize) -> Option<f64> {
+    fixed(computed(document, node).Width())
+}
+fn height(document: &Document, node: usize) -> Option<f64> {
+    fixed(computed(document, node).Height())
+}
+/// The resource id of the first layer's StyleFetchedImage.
+fn fetched_image_id(layers: &layout_style::style::fill_layer::FillLayer) -> u64 {
+    let image = unsafe { layers.GetImage().as_ref() }.expect("first layer has an image");
+    layout_style::style::style_fetched_image::FetchedImage(image)
+        .expect("image is a StyleFetchedImage")
+        .ResourceId()
+}
+fn background_image_id(document: &Document, node: usize) -> u64 {
+    fetched_image_id(computed(document, node).BackgroundLayers())
 }
 fn update(owner: &mut DOM) {
     update_with_environment(owner, &Default::default());
@@ -117,16 +148,11 @@ fn inline_style_selector_dependency_and_unknown_syntax_keep_full_fallback() {
         update(&mut owner);
         let b = element(owner.GetDocument(), "b");
         assert_eq!(
-            owner.GetDocument().ResolvedStyleFor(b).unwrap().style.width,
+            width(owner.GetDocument(), b),
             Some(99.)
         );
         assert_eq!(
-            owner
-                .GetDocument()
-                .ResolvedStyleFor(b)
-                .unwrap()
-                .style
-                .height,
+            height(owner.GetDocument(), b),
             Some(44.)
         );
         assert!(owner.GetDocument().StyleState().stats.resolved_nodes > 2);
@@ -135,7 +161,7 @@ fn inline_style_selector_dependency_and_unknown_syntax_keep_full_fallback() {
         owner.GetDocumentMut().RemoveAttributeDefault(a, "style");
         update(&mut owner);
         assert_eq!(
-            owner.GetDocument().ResolvedStyleFor(b).unwrap().style.width,
+            width(owner.GetDocument(), b),
             Some(10.)
         );
         assert!(owner.GetDocument().StyleState().stats.resolved_nodes > 2);
@@ -176,13 +202,14 @@ fn inline_style_control_source_geometry_computed_style_and_pixels_match_old_fall
             let qid = document.borrow().GetDocument().Node(q).Id();
             let interaction = dom::UserInteractionState::default();
             let mut layout_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
-            let before = crate::LayoutPersistentDocument(
+            crate::LayoutPersistentDocument(
                 &mut layout_engine,
                 &mut document.borrow_mut(),
                 &interaction,
                 &constraints.borrow(),
             );
-            let old_rects = paint::testing::FragmentClientRects(&before, qid);
+            let old_rects =
+                ClientRects(&layout_engine, document.borrow().GetDocument(), qid);
             assert_eq!(old_rects[0].height, 20.);
             document
                 .borrow_mut()
@@ -229,23 +256,14 @@ fn inline_style_control_source_geometry_computed_style_and_pixels_match_old_fall
             assert!(bootstrap.Succeeded(), "{:?}", bootstrap.exception);
             let checked=runtime.Evaluate(&realm,"const q=document.getElementById('q');if(q.value!=='abcd'||getComputedStyle(q).height!=='30px'||q.offsetHeight!==30||q.getClientRects().length!==1||q.getBoundingClientRect().height!==30)throw Error('native control CSSOM mismatch')","inline-style-native-cssom");
             assert!(checked.Succeeded(), "{:?}", checked.exception);
-            let current = crate::LayoutPersistentDocument(
+            crate::LayoutPersistentDocument(
                 &mut layout_engine,
                 &mut document.borrow_mut(),
                 &interaction,
                 &constraints.borrow(),
             );
-            let rects = paint::testing::FragmentClientRects(&current, qid);
-            assert_eq!(
-                paint::testing::FragmentClientRects(&before, qid),
-                old_rects,
-                "retained old geometry snapshot is immutable"
-            );
-            let pixels = crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                &paint::testing::Paint(&current),
-                320,
-                200,
-            );
+            let rects = ClientRects(&layout_engine, document.borrow().GetDocument(), qid);
+            let pixels = RasterizeCurrentLayout(&layout_engine, document.borrow().GetDocument(), 320, 200);
             (rects, pixels, resolved)
         }
         let (old_rects, old_pixels, old_resolved) = run(true);
@@ -292,14 +310,14 @@ fn sibling_selectors_and_inherited_variables_match_full_recalc() {
         update(&mut owner);
         let b = element(owner.GetDocument(), "b");
         assert_eq!(
-            owner.GetDocument().ResolvedStyleFor(b).unwrap().style.width,
+            width(owner.GetDocument(), b),
             Some(70.0)
         );
         assert_full_recalc_equal(&mut owner);
         attribute(&mut owner, "a", "class", "box");
         update(&mut owner);
         assert_eq!(
-            owner.GetDocument().ResolvedStyleFor(b).unwrap().style.width,
+            width(owner.GetDocument(), b),
             Some(10.0)
         );
         assert_full_recalc_equal(&mut owner);
@@ -347,7 +365,7 @@ fn stylesheet_media_and_hidden_subtree_updates_match_full_recalc() {
         };
         update_with_environment(&mut owner, &env);
         assert_eq!(
-            owner.GetDocument().ResolvedStyleFor(a).unwrap().style.width,
+            width(owner.GetDocument(), a),
             Some(80.0)
         );
         assert_eq!(owner.GetDocument().StyleState().stats.rule_sets_built, 0);
@@ -377,7 +395,7 @@ fn stylesheet_media_and_hidden_subtree_updates_match_full_recalc() {
         update(&mut owner);
         assert_eq!(owner.GetDocument().StyleState().stats.rule_sets_built, 1);
         assert_eq!(
-            owner.GetDocument().ResolvedStyleFor(a).unwrap().style.width,
+            width(owner.GetDocument(), a),
             Some(99.0)
         );
         assert_full_recalc_equal(&mut owner);
@@ -457,20 +475,20 @@ fn removing_and_reconnecting_stylesheet_owner_updates_other_subtrees() {
         update(&mut owner);
         let c = element(owner.GetDocument(), "c");
         assert_eq!(
-            owner.GetDocument().ResolvedStyleFor(c).unwrap().style.width,
+            width(owner.GetDocument(), c),
             Some(90.0)
         );
         owner.GetDocumentMut().Remove(style);
         update(&mut owner);
         assert_eq!(
-            owner.GetDocument().ResolvedStyleFor(c).unwrap().style.width,
+            width(owner.GetDocument(), c),
             Some(10.0)
         );
         assert_full_recalc_equal(&mut owner);
         owner.GetDocumentMut().AppendChild(left, style);
         update(&mut owner);
         assert_eq!(
-            owner.GetDocument().ResolvedStyleFor(c).unwrap().style.width,
+            width(owner.GetDocument(), c),
             Some(90.0)
         );
         assert_full_recalc_equal(&mut owner);
@@ -519,12 +537,7 @@ fn animation_and_control_state_changes_use_the_same_invalidation_path() {
             .SetControlValue(input, "typed".into());
         update(&mut owner);
         assert_eq!(
-            owner
-                .GetDocument()
-                .ResolvedStyleFor(input)
-                .unwrap()
-                .style
-                .width,
+            width(owner.GetDocument(), input),
             Some(42.0)
         );
         assert_full_recalc_equal(&mut owner);
@@ -553,6 +566,7 @@ fn image_completion_updates_consumers_without_recalculating_unrelated_styles() {
                     resolution_scale: 1.0,
                     orientation: Default::default(),
                     known_to_be_opaque: false,
+                    ..Default::default()
                 },
             );
             assert!(!owner.GetDocument().StyleState().all_dirty);
@@ -572,11 +586,16 @@ fn image_completion_updates_consumers_without_recalculating_unrelated_styles() {
                     .GetDocument()
                     .ResolvedStyleFor(element(owner.GetDocument(), consumer))
                     .unwrap();
+                let element_style = style.ComputedStyle().expect("element has a ComputedStyle");
                 let actual = match consumer {
-                    "a" => style.style.paint.background_images[0].resource_id,
-                    "b" => style.style.paint.mask_images[0].image.resource_id,
+                    "a" => fetched_image_id(element_style.BackgroundLayers()),
+                    "b" => fetched_image_id(element_style.MaskLayers()),
                     "c" => {
-                        style.before.as_ref().unwrap().style.paint.background_images[0].resource_id
+                        let before = unsafe {
+                            style.before.as_ref().unwrap().computed_style_owner.Get().as_ref()
+                        }
+                        .expect("::before has a ComputedStyle");
+                        fetched_image_id(before.BackgroundLayers())
                     }
                     _ => unreachable!(),
                 };
@@ -621,6 +640,7 @@ fn profile_loading_resource_and_shared_heap() {
                 resolution_scale: 1.0,
                 orientation: Default::default(),
                 known_to_be_opaque: false,
+                ..Default::default()
             },
         );
         update(&mut owner);
@@ -670,6 +690,7 @@ fn image_notification_does_not_hide_simultaneous_dom_invalidation() {
                 resolution_scale: 1.0,
                 orientation: Default::default(),
                 known_to_be_opaque: false,
+                ..Default::default()
             },
         );
         attribute(&mut owner, "a", "class", "box active");
@@ -677,23 +698,11 @@ fn image_notification_does_not_hide_simultaneous_dom_invalidation() {
         let a = element(owner.GetDocument(), "a");
         let leaf = element(owner.GetDocument(), "leaf");
         assert_eq!(
-            owner
-                .GetDocument()
-                .ResolvedStyleFor(a)
-                .unwrap()
-                .style
-                .paint
-                .background_images[0]
-                .resource_id,
+            background_image_id(owner.GetDocument(), a),
             23
         );
         assert_eq!(
-            owner
-                .GetDocument()
-                .ResolvedStyleFor(leaf)
-                .unwrap()
-                .style
-                .width,
+            width(owner.GetDocument(), leaf),
             Some(29.0)
         );
         assert_full_recalc_equal(&mut owner);
@@ -703,15 +712,6 @@ fn image_notification_does_not_hide_simultaneous_dom_invalidation() {
 #[test]
 fn image_completion_updates_intrinsic_size_and_keeps_unrelated_styles() {
     crate::test_thread::run(|| {
-        fn find(
-            root: &layout::result::FragmentPaintData,
-            id: u64,
-        ) -> Option<&layout::result::FragmentPaintData> {
-            if layout::result::FragmentPaintData::ViewNodeId(root) == id {
-                return Some(root);
-            }
-            root.children.iter().find_map(|child| find(child, id))
-        }
         let mut owner = html::html_parser::ParseHTML(
             "<html><body><img id=photo src='test:photo'><div id=other>text</div></body></html>",
         );
@@ -741,6 +741,7 @@ fn image_completion_updates_intrinsic_size_and_keeps_unrelated_styles() {
                 orientation: Default::default(),
                 document_container_key: None,
                 content: image_resource::PaintImageContent::Bitmap(vec![255; 128 * 64 * 4].into()),
+                ..Default::default()
             },
         );
         assert!(!owner.GetDocument().StyleState().layout_inputs_require_tree);
@@ -758,8 +759,13 @@ fn image_completion_updates_intrinsic_size_and_keeps_unrelated_styles() {
         ));
         let current =
             crate::LayoutPersistentDocument(&mut layout_engine, &mut owner, &interaction, &cs);
-        let image = find(&current, id).unwrap();
-        assert_eq!((image.size.width, image.size.height), (64.0, 32.0));
+        let image = crate::persistent_layout::test_support::FindFragment(
+            layout::result::PaintFragmentCursor::FromHandle(&current),
+            id,
+        )
+        .unwrap();
+        let size = image.ViewSize();
+        assert_eq!((size.width, size.height), (64.0, 32.0));
         assert_full_recalc_equal(&mut owner);
     });
 }
@@ -812,20 +818,15 @@ fn inherited_custom_properties_remain_isolated_after_local_override() {
         attribute(&mut owner, "a", "style", "--size:45px");
         update(&mut owner);
         assert_eq!(
-            owner.GetDocument().ResolvedStyleFor(a).unwrap().style.width,
+            width(owner.GetDocument(), a),
             Some(45.0)
         );
         assert_eq!(
-            owner
-                .GetDocument()
-                .ResolvedStyleFor(leaf)
-                .unwrap()
-                .style
-                .height,
+            height(owner.GetDocument(), leaf),
             Some(45.0)
         );
         assert_eq!(
-            owner.GetDocument().ResolvedStyleFor(b).unwrap().style.width,
+            width(owner.GetDocument(), b),
             Some(20.0)
         );
         assert_full_recalc_equal(&mut owner);
@@ -851,12 +852,7 @@ fn character_data_keeps_textarea_default_and_style_sheet_invalidation() {
         update(&mut owner);
         assert_eq!(owner.GetDocument().ControlValue(control), "");
         assert_eq!(
-            owner
-                .GetDocument()
-                .ResolvedStyleFor(control)
-                .unwrap()
-                .style
-                .width,
+            width(owner.GetDocument(), control),
             Some(40.0)
         );
         assert_full_recalc_equal(&mut owner);
@@ -897,7 +893,7 @@ fn repeated_media_conditions_refresh_for_environment_and_cssom() {
         };
         update_with_environment(&mut owner, &env);
         assert_eq!(
-            owner.GetDocument().ResolvedStyleFor(a).unwrap().style.width,
+            width(owner.GetDocument(), a),
             Some(80.0)
         );
         let expected = owner.GetDocument().ResolvedStyleFor(a).unwrap().clone();
@@ -911,16 +907,11 @@ fn repeated_media_conditions_refresh_for_environment_and_cssom() {
         env.preferred_color_scheme = PreferredColorScheme::kDark;
         update_with_environment(&mut owner, &env);
         assert_eq!(
-            owner.GetDocument().ResolvedStyleFor(a).unwrap().style.width,
+            width(owner.GetDocument(), a),
             Some(10.0)
         );
         assert_eq!(
-            owner
-                .GetDocument()
-                .ResolvedStyleFor(a)
-                .unwrap()
-                .style
-                .height,
+            height(owner.GetDocument(), a),
             Some(90.0)
         );
         owner
@@ -928,7 +919,7 @@ fn repeated_media_conditions_refresh_for_environment_and_cssom() {
             .AppendStyleSheet(style::ParseCSS("@media(max-width:500px){.box{width:55px}}"));
         update_with_environment(&mut owner, &env);
         assert_eq!(
-            owner.GetDocument().ResolvedStyleFor(a).unwrap().style.width,
+            width(owner.GetDocument(), a),
             Some(55.0)
         );
         let expected = owner.GetDocument().ResolvedStyleFor(a).unwrap().clone();
@@ -946,7 +937,7 @@ fn content_on_originating_element_keeps_pseudo_generated_content() {
         );
         let a = element(owner.GetDocument(), "a");
         let resolved = owner.GetDocument().ResolvedStyleFor(a).unwrap();
-        assert_eq!(resolved.style.width, Some(23.0));
+        assert_eq!(width(owner.GetDocument(), a), Some(23.0));
         assert_eq!(resolved.before.as_ref().unwrap().text, "pseudo");
         attribute(&mut owner, "a", "style", "content:normal");
         update(&mut owner);
@@ -1018,21 +1009,11 @@ fn bounded_has_class_membership_structure_moves_cascade_and_pseudo_match_full_re
         let target = element(optimized.GetDocument(), "target");
         let target2 = element(optimized.GetDocument(), "target2");
         assert_eq!(
-            optimized
-                .GetDocument()
-                .ResolvedStyleFor(target)
-                .unwrap()
-                .style
-                .height,
+            height(optimized.GetDocument(), target),
             Some(10.)
         );
         assert_eq!(
-            optimized
-                .GetDocument()
-                .ResolvedStyleFor(target2)
-                .unwrap()
-                .style
-                .height,
+            height(optimized.GetDocument(), target2),
             Some(42.)
         );
         assert_eq!(
@@ -1055,12 +1036,7 @@ fn bounded_has_class_membership_structure_moves_cascade_and_pseudo_match_full_re
         }
         check(&mut optimized, &mut baseline);
         assert_eq!(
-            optimized
-                .GetDocument()
-                .ResolvedStyleFor(target)
-                .unwrap()
-                .style
-                .width,
+            width(optimized.GetDocument(), target),
             Some(20.)
         );
         for owner in [&mut optimized, &mut baseline] {
@@ -1069,12 +1045,7 @@ fn bounded_has_class_membership_structure_moves_cascade_and_pseudo_match_full_re
         }
         check(&mut optimized, &mut baseline);
         assert_eq!(
-            optimized
-                .GetDocument()
-                .ResolvedStyleFor(target)
-                .unwrap()
-                .style
-                .height,
+            height(optimized.GetDocument(), target),
             Some(10.)
         );
     });
@@ -1124,13 +1095,14 @@ fn bounded_has_source_control_cssom_geometry_pixels_match_full_recalc() {
             let qid = document.borrow().GetDocument().Node(q).Id();
             let interaction = dom::UserInteractionState::default();
             let mut layout_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
-            let before = crate::LayoutPersistentDocument(
+            crate::LayoutPersistentDocument(
                 &mut layout_engine,
                 &mut document.borrow_mut(),
                 &interaction,
                 &constraints.borrow(),
             );
-            let old_rects = paint::testing::FragmentClientRects(&before, qid);
+            let old_rects =
+                ClientRects(&layout_engine, document.borrow().GetDocument(), qid);
             assert_eq!(old_rects[0].height, 20.);
             document
                 .borrow_mut()
@@ -1169,22 +1141,14 @@ fn bounded_has_source_control_cssom_geometry_pixels_match_full_recalc() {
             assert!(bootstrap.Succeeded(), "{:?}", bootstrap.exception);
             let checked=runtime.Evaluate(&realm,"const q=document.getElementById('q');if(q.value!=='abcd'||getComputedStyle(q).height!=='30px'||q.offsetHeight!==30||q.getClientRects().length!==1||q.getBoundingClientRect().height!==30)throw Error('bounded has native control CSSOM mismatch')","bounded-has-native-cssom");
             assert!(checked.Succeeded(), "{:?}", checked.exception);
-            let current = crate::LayoutPersistentDocument(
+            crate::LayoutPersistentDocument(
                 &mut layout_engine,
                 &mut document.borrow_mut(),
                 &interaction,
                 &constraints.borrow(),
             );
-            let rects = paint::testing::FragmentClientRects(&current, qid);
-            assert_eq!(
-                paint::testing::FragmentClientRects(&before, qid),
-                old_rects
-            );
-            let pixels = crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                &paint::testing::Paint(&current),
-                320,
-                200,
-            );
+            let rects = ClientRects(&layout_engine, document.borrow().GetDocument(), qid);
+            let pixels = RasterizeCurrentLayout(&layout_engine, document.borrow().GetDocument(), 320, 200);
             (rects, pixels, resolved)
         }
         let (old_rects, old_pixels, old_resolved) = run(true);
@@ -1227,13 +1191,12 @@ fn parent_changed_stops_at_unchanged_children_and_matches_source_fresh_pixels() 
         .into_iter()
         .enumerate()
         {
-            let before = crate::LayoutPersistentDocument(
+            crate::LayoutPersistentDocument(
                 &mut optimized_engine,
                 &mut optimized,
                 &interaction,
                 &constraints,
             );
-            let old_rects = paint::testing::FragmentClientRects(&before, qid);
             // Independently parsed owner has no persistent native layout tree.
             let mut baseline = owner();
             let mut baseline_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
@@ -1263,13 +1226,13 @@ fn parent_changed_stops_at_unchanged_children_and_matches_source_fresh_pixels() 
                     .ResolvedStyleHandle(outside)
                     .unwrap()
             ));
-            let actual = crate::LayoutPersistentDocument(
+            crate::LayoutPersistentDocument(
                 &mut optimized_engine,
                 &mut optimized,
                 &interaction,
                 &constraints,
             );
-            let expected = crate::LayoutPersistentDocument(
+            crate::LayoutPersistentDocument(
                 &mut baseline_engine,
                 &mut baseline,
                 &interaction,
@@ -1280,25 +1243,12 @@ fn parent_changed_stops_at_unchanged_children_and_matches_source_fresh_pixels() 
                 .Node(element(baseline.GetDocument(), "q"))
                 .Id();
             assert_eq!(
-                paint::testing::FragmentClientRects(&actual, qid),
-                paint::testing::FragmentClientRects(&expected, expected_qid)
+                ClientRects(&optimized_engine, optimized.GetDocument(), qid),
+                ClientRects(&baseline_engine, baseline.GetDocument(), expected_qid)
             );
             assert_eq!(
-                paint::testing::FragmentClientRects(&before, qid),
-                old_rects,
-                "old fragment snapshot remains immutable"
-            );
-            assert_eq!(
-                crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                    &paint::testing::Paint(&actual),
-                    320,
-                    200
-                ),
-                crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                    &paint::testing::Paint(&expected),
-                    320,
-                    200
-                ),
+                RasterizeCurrentLayout(&optimized_engine, optimized.GetDocument(), 320, 200),
+                RasterizeCurrentLayout(&baseline_engine, baseline.GetDocument(), 320, 200),
                 "iteration {iteration}"
             );
         }
@@ -1314,12 +1264,7 @@ fn parent_changed_explicit_variable_inherit_and_custom_override_remain_exact() {
         attribute(&mut owner, "a", "style", "width:45px");
         update(&mut owner);
         assert_eq!(
-            owner
-                .GetDocument()
-                .ResolvedStyleFor(element(owner.GetDocument(), "deep"))
-                .unwrap()
-                .style
-                .width,
+            width(owner.GetDocument(), element(owner.GetDocument(), "deep")),
             Some(45.)
         );
         assert_full_recalc_equal(&mut owner);
@@ -1348,12 +1293,7 @@ fn parent_changed_does_not_shorten_node_or_children_selector_subtrees() {
         update(&mut owner);
         let deep = element(owner.GetDocument(), "deep");
         assert_eq!(
-            owner
-                .GetDocument()
-                .ResolvedStyleFor(deep)
-                .unwrap()
-                .style
-                .height,
+            height(owner.GetDocument(), deep),
             Some(77.)
         );
         assert_full_recalc_equal(&mut owner);
@@ -1365,36 +1305,21 @@ fn parent_changed_does_not_shorten_node_or_children_selector_subtrees() {
         owner.GetDocumentMut().InsertBefore(mid, inserted, branch);
         update(&mut owner);
         assert_eq!(
-            owner
-                .GetDocument()
-                .ResolvedStyleFor(deep)
-                .unwrap()
-                .style
-                .width,
+            width(owner.GetDocument(), deep),
             Some(10.)
         );
         assert_full_recalc_equal(&mut owner);
         owner.GetDocumentMut().Remove(inserted);
         update(&mut owner);
         assert_eq!(
-            owner
-                .GetDocument()
-                .ResolvedStyleFor(deep)
-                .unwrap()
-                .style
-                .width,
+            width(owner.GetDocument(), deep),
             Some(33.)
         );
         assert_full_recalc_equal(&mut owner);
         attribute(&mut owner, "a", "class", "");
         update(&mut owner);
         assert_eq!(
-            owner
-                .GetDocument()
-                .ResolvedStyleFor(deep)
-                .unwrap()
-                .style
-                .height,
+            height(owner.GetDocument(), deep),
             Some(10.)
         );
         assert_full_recalc_equal(&mut owner);
@@ -1419,28 +1344,17 @@ fn parent_changed_bypasses_resource_only_shortcut_when_inherited_inputs_change()
                 resolution_scale: 1.,
                 orientation: Default::default(),
                 known_to_be_opaque: false,
+                ..Default::default()
             },
         );
         update(&mut owner);
         let mid = element(owner.GetDocument(), "mid");
         assert_eq!(
-            owner
-                .GetDocument()
-                .ResolvedStyleFor(mid)
-                .unwrap()
-                .style
-                .height,
+            height(owner.GetDocument(), mid),
             Some(30.)
         );
         assert_eq!(
-            owner
-                .GetDocument()
-                .ResolvedStyleFor(mid)
-                .unwrap()
-                .style
-                .paint
-                .background_images[0]
-                .resource_id,
+            background_image_id(owner.GetDocument(), mid),
             2
         );
         assert_full_recalc_equal(&mut owner);

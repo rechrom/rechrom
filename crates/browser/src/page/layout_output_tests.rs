@@ -129,9 +129,9 @@ fn actual_dom_change_flushes_style_before_synchronous_notification_reads_geometr
                 value: "width:80px;height:20px".into(),
                 ..Default::default()
             },
-            &mut || {
-                assert_eq!(geometry(&state, node)[0].width, 80.);
-            },
+            // The mutation's synchronous notification callback is gone
+            // (ApplyDOMMutation takes only the image dispatch); the geometry
+            // read right after the mutation is the synchronous reader.
             &mut |_, _| panic!("unexpected image callback"),
         );
         assert_ne!(before, held(&state));
@@ -217,8 +217,17 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
         {
             let mut constraints = state.constraints.borrow_mut();
             if let Some(engine) = constraints.font_engine.clone() {
-                constraints.fonts =
-                    engine.with_mut(|engine| engine.FontFaceCacheChanged(1, Some(font)));
+                constraints.fonts = engine.with_mut(|engine| {
+                    use font_engine::mutation::{FontFaceState, FontMutation, FontRule};
+                    engine
+                        .Apply(FontMutation::UpsertRule(FontRule {
+                            id: 1,
+                            family: font.family.clone(),
+                            state: FontFaceState::Ready(font),
+                        }))
+                        .expect("source FontFaceCache mutation");
+                    engine.ResolvedFaces()
+                });
             }
         }
         let invalidation = state.document.borrow_mut().FontsNeedUpdate();
@@ -358,14 +367,15 @@ fn style_write_geometry_and_frame_share_source_layout_and_match_fresh_pixels() {
         );
         crate::style_services::ResolveLayoutStyles(&mut owner, &page.state.constraints.borrow());
         let mut layout_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
-        let fresh = crate::LayoutPersistentDocument(
+        crate::LayoutPersistentDocument(
             &mut layout_engine,
             &mut owner,
             &dom::UserInteractionState::default(),
             &page.state.constraints.borrow(),
         );
-        let expected = crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-            &paint::testing::Paint(&fresh),
+        let expected = crate::persistent_layout::test_support::RasterizeCurrentLayout(
+            &layout_engine,
+            owner.GetDocument(),
             320,
             200,
         );
@@ -433,7 +443,7 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
         );
         crate::style_services::ResolveLayoutStyles(&mut owner, &page.state.constraints.borrow());
         let mut layout_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
-        let fresh = crate::LayoutPersistentDocument(
+        crate::LayoutPersistentDocument(
             &mut layout_engine,
             &mut owner,
             &dom::UserInteractionState::default(),
@@ -441,11 +451,12 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
         );
         assert_eq!(
             actual,
-            crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                &paint::testing::Paint(&fresh),
-                320,
-                200
-            )
+            crate::persistent_layout::test_support::RasterizeCurrentLayout(
+            &layout_engine,
+            owner.GetDocument(),
+            320,
+            200,
+        )
         );
     });
 }
