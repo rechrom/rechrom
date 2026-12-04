@@ -1,4 +1,5 @@
-use foundation::{CSSPropertyID, String, TextDirection, WritingDirectionMode, WritingMode};
+use foundation::{String, TextDirection, WritingDirectionMode, WritingMode};
+use style_values::{CSSPropertyID};
 use layout_style::style::{
     basic_shapes::{BasicShapePolygon, ShapeType},
     computed_style::ComputedStyle,

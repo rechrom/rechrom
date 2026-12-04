@@ -8,12 +8,8 @@ use foundation::graphics_types;
 use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 
-use foundation::{
-     AtomicString, CompositingReasons, DynamicTo, EOverflow, GCedHeapHashSet, HeapVector,
-    LayoutUnit, MakeGarbageCollected, Member, OverlayScrollbarClipBehavior, PhysicalOffset,
-    PhysicalRect, PhysicalSize, RuntimeEnabledFeatures, ToFlooredSize, TransformState, Vector,
-    Visitor, WeakHeapHashMap, WeakMember,
-};
+use foundation::{AtomicString, CompositingReasons, DynamicTo, GCedHeapHashSet, HeapVector, LayoutUnit, MakeGarbageCollected, Member, OverlayScrollbarClipBehavior, PhysicalOffset, PhysicalRect, PhysicalSize, RuntimeEnabledFeatures, ToFlooredSize, TransformState, Vector, Visitor, WeakHeapHashMap, WeakMember};
+use style_values::{EOverflow};
 use graphics_types::graphics::visual_rect_flags::VisualRectFlags;
 use crate::layout_result::LayoutResult;
 use layout_geometry::geometry::logical_size::ToLogicalSize;

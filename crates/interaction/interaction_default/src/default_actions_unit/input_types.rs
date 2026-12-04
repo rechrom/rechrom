@@ -602,7 +602,7 @@ impl PageSelectOperations<'_, '_> {
         ReadNode(&self.c.document, *option, |d, _, i| {
             d.ResolvedStyleFor(i)
                 .and_then(|s| s.ComputedStyle())
-                .is_some_and(|s| s.Display() == foundation::style_constants::EDisplay::kNone)
+                .is_some_and(|s| s.Display() == style_values::style_constants::EDisplay::kNone)
         })
         .unwrap_or(true)
     }

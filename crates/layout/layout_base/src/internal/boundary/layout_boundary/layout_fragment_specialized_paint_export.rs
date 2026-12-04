@@ -261,8 +261,8 @@ pub(crate) fn ComputeColumnRulePaintData(
 
 fn ShouldMoveGapRuleStartForward(
     start: u32,
-    rule_break: foundation::RuleBreak,
-    rule_visibility: foundation::RuleVisibilityItems,
+    rule_break: style_values::RuleBreak,
+    rule_visibility: style_values::RuleVisibilityItems,
     geometry: &GapGeometry,
     intersections: &Vector<GapIntersection>,
 ) -> bool {
@@ -278,7 +278,7 @@ fn ShouldMoveGapRuleStartForward(
             return false;
         }
     }
-    if rule_break == foundation::RuleBreak::kNone {
+    if rule_break == style_values::RuleBreak::kNone {
         return !visible;
     }
     let blocked = GapGeometry::BlockedStatusFromGapStates(intersections, start);
@@ -289,8 +289,8 @@ fn ShouldMoveGapRuleEndForward(
     direction: GridTrackSizingDirection,
     gap_index: u32,
     end: u32,
-    rule_break: foundation::RuleBreak,
-    rule_visibility: foundation::RuleVisibilityItems,
+    rule_break: style_values::RuleBreak,
+    rule_visibility: style_values::RuleVisibilityItems,
     geometry: &GapGeometry,
     intersections: &Vector<GapIntersection>,
 ) -> bool {
@@ -300,14 +300,14 @@ fn ShouldMoveGapRuleEndForward(
     ) {
         return false;
     }
-    if rule_break == foundation::RuleBreak::kNone {
+    if rule_break == style_values::RuleBreak::kNone {
         return true;
     }
     let blocked = GapGeometry::BlockedStatusFromGapStates(intersections, end);
-    if rule_break == foundation::RuleBreak::kNormal {
+    if rule_break == style_values::RuleBreak::kNormal {
         return !blocked.HasBlockedStatus(BlockedStatus::kBlockedAfter);
     }
-    debug_assert_eq!(rule_break, foundation::RuleBreak::kIntersection);
+    debug_assert_eq!(rule_break, style_values::RuleBreak::kIntersection);
     if geometry.GetContainerType() == ContainerType::kFlex {
         if intersections[end as usize].IsOverlapWindowClose() {
             return true;
@@ -343,8 +343,8 @@ fn AdjustGapRuleIntersectionPair(
     start: &mut u32,
     end: &mut u32,
     gap_index: u32,
-    rule_break: foundation::RuleBreak,
-    rule_visibility: foundation::RuleVisibilityItems,
+    rule_break: style_values::RuleBreak,
+    rule_visibility: style_values::RuleVisibilityItems,
     geometry: &GapGeometry,
     intersections: &Vector<GapIntersection>,
 ) {
@@ -747,7 +747,7 @@ pub(crate) fn ComputeGapRulePaintData(
     let geometry = unsafe { &*geometry };
     let mut data = GapRulePaintData::default();
     let directions =
-        if box_fragment.Style().RuleOverlap() == foundation::ERuleOverlap::kColumnOverRow {
+        if box_fragment.Style().RuleOverlap() == style_values::ERuleOverlap::kColumnOverRow {
             [
                 GridTrackSizingDirection::kForRows,
                 GridTrackSizingDirection::kForColumns,
@@ -812,8 +812,8 @@ mod gap_rule_tests {
             &mut start,
             &mut end,
             0,
-            foundation::RuleBreak::kNone,
-            foundation::RuleVisibilityItems::kBetween,
+            style_values::RuleBreak::kNone,
+            style_values::RuleVisibilityItems::kBetween,
             &geometry,
             &intersections,
         );
@@ -825,8 +825,8 @@ mod gap_rule_tests {
             &mut start,
             &mut end,
             0,
-            foundation::RuleBreak::kNone,
-            foundation::RuleVisibilityItems::kBetween,
+            style_values::RuleBreak::kNone,
+            style_values::RuleVisibilityItems::kBetween,
             &geometry,
             &intersections,
         );

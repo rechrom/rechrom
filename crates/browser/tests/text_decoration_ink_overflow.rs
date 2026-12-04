@@ -93,8 +93,8 @@ fn thick_offset_underline_expands_source_text_ink_overflow() {
             .AppliedTextDecorations()
             .iter()
             .any(|decoration| {
-                (decoration.Lines() & foundation::TextDecorationLine::kUnderline)
-                    != foundation::TextDecorationLine::kNone
+                (decoration.Lines() & style_values::TextDecorationLine::kUnderline)
+                    != style_values::TextDecorationLine::kNone
             }));
         let overflow = text
             .paint

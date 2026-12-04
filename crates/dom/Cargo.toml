@@ -7,6 +7,7 @@ edition = "2021"
 # LayoutTreeBuilder (`layout_mapping`) and the image completions that write
 # Layout's ConstraintSpace image catalog.
 [dependencies]
+style_values = { path = "../base/style_values" }
 dom_node = { path = "dom_node" }
 browser_tracing = { path = "../base/tracing" }
 canvas = { path = "../graphics/canvas" }

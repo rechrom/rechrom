@@ -2,7 +2,7 @@
 //! Canonical AspectRatio, columns, containment and fragmentation Apply* branches.
 #![allow(non_snake_case)]
 use super::*;
-use foundation::{EAspectRatioType, StyleAspectRatio};
+use style_values::{EAspectRatioType, StyleAspectRatio};
 use layout_style::style::{
     computed_style_constants::Containment,
     style_intrinsic_length::{StyleIntrinsicLength, StyleIntrinsicLengthOptions},

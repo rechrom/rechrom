@@ -1,9 +1,8 @@
 #![allow(non_snake_case)]
 
-use foundation::{
-    EPosition, LayoutUnit, Length, MakeGarbageCollected, MinimumValueForLength,
-    PhysicalOffset, PhysicalRect, RuntimeEnabledFeatures, To,
-};
+use foundation::{LayoutUnit, MakeGarbageCollected, PhysicalOffset, PhysicalRect, RuntimeEnabledFeatures, To};
+use style_values::{EPosition};
+use foundation::{Length, MinimumValueForLength};
 use layout_geometry::geometry::axis::{
     kPhysicalAxesBoth, kPhysicalAxesHorizontal, kPhysicalAxesNone, kPhysicalAxesVertical,
     PhysicalAxes, PhysicalAxis,

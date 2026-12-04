@@ -3,7 +3,8 @@
 #![allow(non_snake_case)]
 
 use font_engine::description::{FontVerticalPositionType, IsLineOverSide};
-use foundation::{FloatValueForLength, LayoutUnit, Length, ResolvedUnderlinePosition};
+use foundation::{LayoutUnit, ResolvedUnderlinePosition};
+use foundation::{FloatValueForLength, Length};
 use layout_style::style::computed_style::ComputedStyle;
 
 use super::used_font::UsedFont;

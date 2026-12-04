@@ -15,7 +15,8 @@ use crate::{
     FontVariation, LayoutLocale, OpenTypeFont, OpenTypeVariation, ResolvedFontFeatures,
     SharedFontFamily, SimpleFontData,
 };
-use foundation::{AtomicString, Length, MakeGarbageCollected, Persistent};
+use foundation::{AtomicString, MakeGarbageCollected, Persistent};
+use foundation::{Length};
 
 pub use foundation::FontSmoothing;
 

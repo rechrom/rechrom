@@ -2,7 +2,7 @@
 //! PositionArea keyword classification and span conversion from Chromium source.
 //! Rechrom glue: the keyword tables css_parsing_utils.cc:10306-10349 ConsumePositionArea reads.
 #![allow(non_snake_case)]
-use foundation::CSSValueID;
+use style_values::CSSValueID;
 use layout_style::style::position_area::PositionAreaRegion as R;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {

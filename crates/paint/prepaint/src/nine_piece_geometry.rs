@@ -109,9 +109,9 @@ impl NinePieceImageGeometry {
         };
         if fragment
             .GetLayoutObject()
-            .is_some_and(|object| object.StyleRef().Display() == foundation::EDisplay::kInline)
+            .is_some_and(|object| object.StyleRef().Display() == style_values::EDisplay::kInline)
             && fragment.Style().is_some_and(|style| {
-                style.BoxDecorationBreak() == foundation::EBoxDecorationBreak::kSlice
+                style.BoxDecorationBreak() == style_values::EBoxDecorationBreak::kSlice
             })
             && fragment.ViewStitchedDecoration().is_some()
         {

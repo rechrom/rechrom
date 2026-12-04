@@ -3,7 +3,8 @@ use std::marker::PhantomData;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
-use foundation::{AtomicString, ETextTransform, String, TextOffsetMap};
+use foundation::{AtomicString, String, TextOffsetMap};
+use style_values::{ETextTransform};
 
 // cpp: layoutng_style/text_transform_services.h:14-22
 // Kept: embedder service seam: the Layout environment installs the host

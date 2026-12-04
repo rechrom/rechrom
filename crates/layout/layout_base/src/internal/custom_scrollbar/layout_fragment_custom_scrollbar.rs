@@ -1,6 +1,5 @@
-use foundation::{
-     EDisplay, EScrollbarWidth, HeapHashMap, MakeGarbageCollected, Member, Visitor,
-};
+use foundation::{HeapHashMap, MakeGarbageCollected, Member, Visitor};
+use style_values::{EDisplay, EScrollbarWidth};
 use layout_geometry::geometry::box_strut::PhysicalBoxStrut;
 use layout_style::style::computed_style::ComputedStyle;
 

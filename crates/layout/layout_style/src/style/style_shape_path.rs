@@ -3,11 +3,8 @@
 //! the same source SVGPathBuilder owner as path(). No strings or sampled arcs.
 use super::style_shape::{ControlPoint, ControlPointOrigin, CurveSegment, Segment, StyleShape};
 use foundation::svg_path_byte_stream::NativePathSink as BasicShapePathSink;
-use foundation::{
-    
-    svg_path_byte_stream::{NativeSvgPathBuilder, SvgPathCommand as C, SvgPathSegmentData},
-    FloatValueForLength, LengthPoint,
-};
+use foundation::{svg_path_byte_stream::{NativeSvgPathBuilder, SvgPathCommand as C, SvgPathSegmentData}};
+use foundation::{FloatValueForLength, LengthPoint};
 use gfx::{PointF, RectF};
 fn point(p: &LengthPoint, rect: RectF) -> PointF {
     PointF::new(

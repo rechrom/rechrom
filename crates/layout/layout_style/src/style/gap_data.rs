@@ -1,4 +1,5 @@
-use foundation::{EBorderStyle, HeapVector, Member, Vector, Visitor, WtfSizeT};
+use foundation::{HeapVector, Member, Vector, Visitor, WtfSizeT};
+use style_values::{EBorderStyle};
 
 use crate::css::style_color::StyleColor;
 

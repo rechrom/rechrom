@@ -1,4 +1,5 @@
-use foundation::{EClear, EFloat, LayoutUnit, TextDirection};
+use foundation::{LayoutUnit, TextDirection};
+use style_values::{EClear, EFloat};
 use crate::block_break_token::BlockBreakToken;
 use crate::layout_result::LayoutResult;
 use layout_geometry::geometry::bfc_offset::BfcOffset;

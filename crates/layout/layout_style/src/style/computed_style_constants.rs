@@ -676,10 +676,10 @@ pub enum LineLogicalSide {
     kOver,
     kUnder,
 }
-impl PartialEq<foundation::RubyPosition> for LineLogicalSide {
-    fn eq(&self, ruby_position: &foundation::RubyPosition) -> bool {
-        (*self == Self::kOver && *ruby_position == foundation::RubyPosition::kOver)
-            || (*self == Self::kUnder && *ruby_position == foundation::RubyPosition::kUnder)
+impl PartialEq<style_values::RubyPosition> for LineLogicalSide {
+    fn eq(&self, ruby_position: &style_values::RubyPosition) -> bool {
+        (*self == Self::kOver && *ruby_position == style_values::RubyPosition::kOver)
+            || (*self == Self::kUnder && *ruby_position == style_values::RubyPosition::kUnder)
     }
 }
 

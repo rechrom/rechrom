@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 
-use foundation::{AtomicString, EDisplay, LayoutUnit, UnsupportedLayout, Visitor};
+use foundation::{AtomicString, LayoutUnit, UnsupportedLayout, Visitor};
+use style_values::{EDisplay};
 use layout_style::style::computed_style::ComputedStyle;
 
 use super::layout_box::LayoutBox;

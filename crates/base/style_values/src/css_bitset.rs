@@ -1,6 +1,4 @@
-use crate::{
-    kFirstHighPriorityCSSProperty, kLastHighPriorityCSSProperty, kNumCSSPropertyIDs, CSSPropertyID,
-};
+use crate::{kFirstHighPriorityCSSProperty, kLastHighPriorityCSSProperty, kNumCSSPropertyIDs, CSSPropertyID};
 
 const STORAGE_CHUNKS: usize = (kNumCSSPropertyIDs as usize + 63) / 64;
 const FIRST_HIGH_PRIORITY: usize = kFirstHighPriorityCSSProperty as usize;

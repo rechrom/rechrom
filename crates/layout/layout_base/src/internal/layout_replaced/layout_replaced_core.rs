@@ -4,10 +4,9 @@
 //! (core/layout/replaced_layout_algorithm.cc) stays in `layout_algo_replaced`.
 #![allow(non_snake_case)]
 
-use foundation::{
-     AspectRatioFit, DynamicTo, EObjectFit, FloatValueForLength, IsLtr, LayoutUnit,
-    MinimumValueForLength, PhysicalOffset, PhysicalRect, PhysicalSize, UnsupportedLayout,
-};
+use foundation::{AspectRatioFit, DynamicTo, IsLtr, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize, UnsupportedLayout};
+use style_values::{EObjectFit};
+use foundation::{FloatValueForLength, MinimumValueForLength};
 use crate::inline_cursor::InlineCursor;
 use crate::internal::editing::forward::PositionWithAffinity;
 use crate::internal::hit_test_phase::HitTestPhase;

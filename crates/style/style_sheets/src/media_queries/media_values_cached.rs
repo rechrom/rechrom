@@ -129,11 +129,11 @@ impl MediaValuesCached {
         self.SmallViewportHeight()
     }
     // cpp: third_party/blink/renderer/core/css/media_values_cached.cc:212-214
-    pub fn ContainerWidthForName(&self, _name: &foundation::ScopedCSSName) -> f64 {
+    pub fn ContainerWidthForName(&self, _name: &style_values::ScopedCSSName) -> f64 {
         self.SmallViewportWidth()
     }
     // cpp: third_party/blink/renderer/core/css/media_values_cached.cc:216-218
-    pub fn ContainerHeightForName(&self, _name: &foundation::ScopedCSSName) -> f64 {
+    pub fn ContainerHeightForName(&self, _name: &style_values::ScopedCSSName) -> f64 {
         self.SmallViewportHeight()
     }
     // cpp: third_party/blink/renderer/core/css/media_values_cached.cc:220-222

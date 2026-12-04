@@ -2,10 +2,9 @@
 
 use std::ops::{Deref, DerefMut};
 
-use foundation::{
-    EDisplay, EPosition, LayoutUnit, MakeGarbageCollected, MinimumValueForLength,
-    PhysicalOffset, PhysicalRect, RuntimeEnabledFeatures, To, UnsupportedLayout,
-};
+use foundation::{LayoutUnit, MakeGarbageCollected, PhysicalOffset, PhysicalRect, RuntimeEnabledFeatures, To, UnsupportedLayout};
+use style_values::{EDisplay, EPosition};
+use foundation::{MinimumValueForLength};
 use layout_style::style::anonymous_style::CreateAnonymousStyleBuilderWithDisplay;
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::style_difference::StyleDifference;

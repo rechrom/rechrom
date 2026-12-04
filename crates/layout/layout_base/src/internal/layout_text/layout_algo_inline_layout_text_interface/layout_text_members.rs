@@ -4,10 +4,9 @@
 #![allow(non_snake_case)]
 
 use text_break::character_break_iterator::LengthOfGraphemeCluster;
-use foundation::{
-    graphics_types::graphics::paint::display_item_client::DisplayItemClient, DynamicTo,
-    ETextSecurity, ETextTransform, String, StringView, TextOffsetMap, To, Visitor,
-};
+use foundation::{graphics_types::graphics::paint::display_item_client::DisplayItemClient, DynamicTo, String, StringView, TextOffsetMap, To, Visitor};
+use style_values::{ETextTransform};
+use style_values::{ETextSecurity};
 use crate::fragment_items::FragmentItems;
 use crate::inline_cursor::InlineCursor;
 use crate::inline_items_data::InlineItemsData;

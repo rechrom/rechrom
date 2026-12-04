@@ -14,7 +14,7 @@ use layout::result::FragmentKind;
 use layout::object::LayoutObject;
 use layout::result::{FragmentPaintData, TextCombinePaintData};
 use paint_input_types::PaintResources;
-use foundation::EPosition;
+use style_values::EPosition;
 use layout::values::NodeKind;
 use paint_input_types::layout_input::{
     BorderLineStyle, Edges, Offset, PaintClipPathChild, PaintImage, PaintPathCommand, PaintPathVerb,
@@ -1336,7 +1336,7 @@ fn HasSupportedDirectCompositingReasons(fragment: &FragmentPaintData) -> bool {
 }
 
 fn IsBackfaceHidden(style: &ComputedStyle) -> bool {
-    style.BackfaceVisibility() == foundation::EBackfaceVisibility::kHidden
+    style.BackfaceVisibility() == style_values::EBackfaceVisibility::kHidden
 }
 
 /// The LayoutBox an Offset (motion-path) node resolves against: Chromium's
@@ -1429,7 +1429,7 @@ fn TransformOriginForStyle(style: &ComputedStyle) -> Option<PaintTransformOrigin
 /// `ComputedStyle::UsedTransformBox(kLayoutBox)` (ComputedStyle::
 /// TransformReferenceBox, paint_property_tree_builder.cc UpdateTransform).
 fn TransformReferenceBoxForStyle(style: &ComputedStyle) -> PaintTransformReferenceBox {
-    use foundation::ETransformBox;
+    use style_values::ETransformBox;
     use layout_style::style::style_transform::TransformBoxContext;
     match style.UsedTransformBox(TransformBoxContext::kLayoutBox) {
         ETransformBox::kContentBox => PaintTransformReferenceBox::kContentBox,
@@ -4227,7 +4227,7 @@ impl VisitResult {
 /// `VisitedDependentColor(GetCSSPropertyOutlineColor())`).
 fn HasPaintedOutline(style: &ComputedStyle) -> bool {
     use layout_style_paint::visited_dependent_color::{VisitedDependentColorFast, ColorLonghand};
-    style.OutlineStyle() != foundation::EBorderStyle::kNone
+    style.OutlineStyle() != style_values::EBorderStyle::kNone
         && *style.OutlineWidth() as f64 > 0.0
         && VisitedDependentColorFast(style, ColorLonghand::kOutlineColor).Alpha() > 0.0
 }
@@ -4619,9 +4619,9 @@ fn InlineOutlineCandidate(fragment: &FragmentPaintData) -> bool {
         && fragment.ViewEstablishesPaintState()
         && fragment
             .GetLayoutObject()
-            .is_some_and(|object| object.StyleRef().Display() == foundation::EDisplay::kInline)
+            .is_some_and(|object| object.StyleRef().Display() == style_values::EDisplay::kInline)
         && fragment.Style().is_some_and(|style| {
-            style.Visibility() == foundation::EVisibility::kVisible && HasPaintedOutline(style)
+            style.Visibility() == style_values::EVisibility::kVisible && HasPaintedOutline(style)
         })
 }
 
@@ -5811,7 +5811,7 @@ impl PrePaintTreeWalk {
             && (foundation::IsLayoutPaintInvalidationReason(client_reason)
                 || client_reason == foundation::PaintInvalidationReason::kJustCreated
                 || !resident_fragment.Style().is_some_and(|style| {
-                    style.Visibility() == foundation::EVisibility::kVisible
+                    style.Visibility() == style_values::EVisibility::kVisible
                 }))
         {
             self.intersection_observation_state =

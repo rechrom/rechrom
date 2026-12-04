@@ -6,7 +6,7 @@ use font_engine::description::{
     FontSmoothingMode, GenericFamilyType, StyleSyntax, TextRenderingMode,
 };
 use font_engine::description::{FontFamily, FontFamilyType, FontSelectionValue};
-use foundation::{ETextOrientation, EWordBreak};
+use style_values::{ETextOrientation, EWordBreak};
 use CSSPropertyID::*;
 use CSSValueID::*;
 

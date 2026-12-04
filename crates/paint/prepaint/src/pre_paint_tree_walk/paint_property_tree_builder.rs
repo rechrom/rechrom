@@ -12,14 +12,14 @@ use crate::object_paint_properties::{ObjectPaintPropertySlot, PaintPropertySlotN
 // Source: core/paint/paint_property_tree_builder.cc ToCCOverscrollBehaviorType,
 // over the cc::OverscrollBehavior value the scroll node carries.
 fn ToCcOverscrollBehaviorType(
-    behavior: foundation::EOverscrollBehavior,
+    behavior: style_values::EOverscrollBehavior,
 ) -> paint_artifact::paint_property_tree::LayoutOverscrollBehavior {
     use paint_artifact::paint_property_tree::LayoutOverscrollBehavior;
     match behavior {
-        foundation::EOverscrollBehavior::kAuto => LayoutOverscrollBehavior::kAuto,
-        foundation::EOverscrollBehavior::kContain => LayoutOverscrollBehavior::kContain,
-        foundation::EOverscrollBehavior::kNone => LayoutOverscrollBehavior::kNone,
-        foundation::EOverscrollBehavior::kChain => LayoutOverscrollBehavior::kChain,
+        style_values::EOverscrollBehavior::kAuto => LayoutOverscrollBehavior::kAuto,
+        style_values::EOverscrollBehavior::kContain => LayoutOverscrollBehavior::kContain,
+        style_values::EOverscrollBehavior::kNone => LayoutOverscrollBehavior::kNone,
+        style_values::EOverscrollBehavior::kChain => LayoutOverscrollBehavior::kChain,
     }
 }
 
@@ -1742,7 +1742,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                         state.prevent_scroll_axis_locking =
                             fragment.GetLayoutObject().is_some_and(|object| {
                                 object.StyleRef().ScrollAxisLock()
-                                    == foundation::EScrollAxisLock::kNone
+                                    == style_values::EScrollAxisLock::kNone
                             });
                         // Source: core/paint/paint_property_tree_builder.cc:3436-3439.
                         if self
@@ -1959,14 +1959,14 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             && fragment.GetLayoutObject().is_some_and(|object| {
                 matches!(
                     object.StyleRef().Display(),
-                    foundation::EDisplay::kFlex
-                        | foundation::EDisplay::kWebkitBox
-                        | foundation::EDisplay::kInlineFlex
-                        | foundation::EDisplay::kWebkitInlineBox
-                        | foundation::EDisplay::kGrid
-                        | foundation::EDisplay::kInlineGrid
-                        | foundation::EDisplay::kGridLanes
-                        | foundation::EDisplay::kInlineGridLanes
+                    style_values::EDisplay::kFlex
+                        | style_values::EDisplay::kWebkitBox
+                        | style_values::EDisplay::kInlineFlex
+                        | style_values::EDisplay::kWebkitInlineBox
+                        | style_values::EDisplay::kGrid
+                        | style_values::EDisplay::kInlineGrid
+                        | style_values::EDisplay::kGridLanes
+                        | style_values::EDisplay::kInlineGridLanes
                 )
             });
         let svg_view_box = SvgTransformToPixelSnappedBorderBox(

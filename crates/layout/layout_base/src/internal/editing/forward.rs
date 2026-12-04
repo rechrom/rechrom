@@ -160,7 +160,7 @@ pub struct EditingTextFacts {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EditingCaretFacts {
     pub direction: foundation::TextDirection,
-    pub used_user_modify: foundation::EUserModify,
+    pub used_user_modify: style_values::EUserModify,
     pub visible: bool,
     pub blocked_by_display_lock: bool,
     pub writing_mode: foundation::WritingMode,

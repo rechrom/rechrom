@@ -63,7 +63,7 @@ mod tests {
         css_parser_mode::CSSParserMode,
         property_parser::{ParseDeclarationList, ParseProperty},
     };
-    use foundation::{RuleBreak, RuleVisibilityItems};
+    use style_values::{RuleBreak, RuleVisibilityItems};
     use layout_style::style::grid_lanes_direction::GridLanesOrientation;
     fn initial() -> &'static ComputedStyle {
         unsafe { &*ComputedStyle::GetInitialStyleSingleton() }

@@ -2,7 +2,7 @@
 //! Source: core/paint/border_shape_painter.cc:42-102;
 //! core/paint/border_shape_utils.cc:54-80.
 use crate::basic_shape_path::InvalidBasicShape;
-use foundation::{ EBorderStyle};
+use style_values::{EBorderStyle};
 use gfx::RectF;
 use layout_style::style::{
     basic_shapes::{BasicShape, BasicShapePolygon, ShapeType},

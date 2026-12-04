@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+style_values = { path = "../../base/style_values" }
 gfx = { path = "../../base/gfx" }
 foundation = { path = "../../base" }
 interaction_input = { path = "../interaction_input" }

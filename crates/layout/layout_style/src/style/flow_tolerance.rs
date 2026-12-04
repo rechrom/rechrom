@@ -1,6 +1,7 @@
 // cpp: layoutng_style/style/flow_tolerance.h:8-9
 // Pending foundation style_values_api and blink_geometry_api connections.
-use foundation::{CSSValueID, Length};
+use style_values::{CSSValueID};
+use foundation::{Length};
 
 // cpp: layoutng_style/style/flow_tolerance.h:46-50
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -16,7 +16,8 @@ use crate::{
     persistent_hash_trie::PersistentHashTrieMap,
     css_values::{self as values, CSSVariableData, PropertyValue, Value, VariableToken},
 };
-use foundation::{AtomicString, CSSPropertyID, CSSValueID, HashInts, String, StringView};
+use foundation::{AtomicString, HashInts, String, StringView};
+use style_values::{CSSPropertyID, CSSValueID};
 use style_sheets::property_registry::{PropertyRegistration, PropertyRegistry};
 use std::{
     cell::RefCell,

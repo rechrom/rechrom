@@ -6,7 +6,7 @@
 
 use std::cell::RefCell;
 
-use foundation::EVisibility;
+use style_values::EVisibility;
 
 use crate::box_decoration_data::BoxDecorationData;
 use crate::paint_object::FragmentPaintOffset;

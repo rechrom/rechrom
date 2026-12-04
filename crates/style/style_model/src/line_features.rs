@@ -1,7 +1,8 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Chromium generated longhand/shorthand Exposure, with real runtime defaults.
 #![allow(non_snake_case)]
-use foundation::{CSSPropertyID, RuntimeEnabledFeatures};
+use foundation::{RuntimeEnabledFeatures};
+use style_values::{CSSPropertyID};
 
 pub fn IsExposed(id: CSSPropertyID) -> bool {
     use CSSPropertyID::*;

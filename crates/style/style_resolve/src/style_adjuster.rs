@@ -62,7 +62,7 @@ pub fn AdjustStyleForEditingValues(builder: &mut ComputedStyleBuilder) {
     }
 }
 
-use foundation::{EPosition, EUserModify};
+use style_values::{EPosition, EUserModify};
 use layout_style::css::white_space::EWhiteSpace;
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 
@@ -252,7 +252,7 @@ impl ElementTypeForCache {
 #[cfg(test)]
 mod z_index_adjustment_tests {
     use super::*;
-    use foundation::EDisplay;
+    use style_values::EDisplay;
 
     #[test]
     fn source_parent_predicates_include_inline_legacy_and_grid_lanes_displays() {
@@ -304,7 +304,8 @@ mod z_index_adjustment_tests {
 use crate::layout_theme::{ResolveSystemColor, SystemColorContext};
 use crate::media_queries::{MediaValuesCachedData, PreferredColorScheme};
 use font_engine::description::FontVariantEmoji;
-use foundation::{AtomicString, EForcedColorAdjust, Member, Vector};
+use foundation::{AtomicString, Member, Vector};
+use style_values::{EForcedColorAdjust};
 use layout_style::style::color_scheme::mojom::blink::ColorScheme;
 use layout_style::style::computed_style_initial_values::ComputedStyleInitialValues;
 

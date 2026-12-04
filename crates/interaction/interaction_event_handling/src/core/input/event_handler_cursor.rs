@@ -139,7 +139,7 @@ pub enum CursorType {
 
 // Source: core/css/css_properties.json5:3393-3407,5446-5452. The generated
 // ECursor/EResize values are ComputedStyle's, in foundation (no Layout dependency).
-use foundation::{ECursor, EResize};
+use style_values::{ECursor, EResize};
 
 // Source: ui/base/cursor/cursor.h:66-104; cursor.cc:38-61,92-108.
 // A bitmap reference retains the existing immutable resource. Pixel reads borrow

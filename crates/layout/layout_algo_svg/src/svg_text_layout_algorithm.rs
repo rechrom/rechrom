@@ -4,7 +4,7 @@ use crate::layout_svg_inline_text::LayoutSVGInlineText;
 use crate::layout_svg_text_path::{
     LayoutSVGTextPath, PathPositionMapper, PointAndTangent, PositionType,
 };
-use foundation::style_constants::ETextAnchor;
+use style_values::style_constants::ETextAnchor;
 use foundation::{
      IsHorizontalWritingMode, LayoutUnit, MakeGarbageCollected, PhysicalDirection,
     PhysicalRect, PhysicalSize, StringView, TextDirection, To, WritingDirectionMode, WritingMode,

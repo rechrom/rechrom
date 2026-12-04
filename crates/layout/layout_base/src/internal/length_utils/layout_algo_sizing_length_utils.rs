@@ -1,11 +1,8 @@
 #![allow(non_snake_case)]
 
-use foundation::{
-    kIndefiniteSize, CalcSizeKeywordBehavior, EBorderCollapse, EBoxSizing, EPageMarginSafety,
-    ETextAlign, IsLtr, IsParallelWritingMode, LayoutUnit, Length, LengthType,
-    MinimumValueForLength, PhysicalSize, TextDirection, ValueForLength, WritingDirectionMode,
-    WritingMode,
-};
+use foundation::{kIndefiniteSize, IsLtr, IsParallelWritingMode, LayoutUnit, PhysicalSize, TextDirection, WritingDirectionMode, WritingMode};
+use style_values::{EBorderCollapse, EBoxSizing, EPageMarginSafety, ETextAlign};
+use foundation::{CalcSizeKeywordBehavior, Length, LengthType, MinimumValueForLength, ValueForLength};
 use crate::block_break_token::BlockBreakToken;
 use layout_geometry::geometry::box_strut::{BoxStrut, LineBoxStrut, PhysicalBoxStrut};
 use layout_geometry::geometry::fragment_geometry::FragmentGeometry;

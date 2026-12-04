@@ -15,9 +15,9 @@
 //! each call reads the borrowed style, as the painters read
 //! `layout_svg_shape_.StyleRef()`.
 
-use foundation::{
-    EShapeRendering, EVectorEffect, EVisibility, Length, LineCap, LineJoin, WindRule,
-};
+use foundation::{LineCap, LineJoin, WindRule};
+use style_values::{EShapeRendering, EVectorEffect, EVisibility};
+use foundation::{Length};
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::computed_style_constants::EPaintOrder;
 use layout_style::style::svg_paint::SVGPaint;

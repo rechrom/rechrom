@@ -1,7 +1,5 @@
-use crate::{
-     HeapVector, Length, MakeGarbageCollected, Member, Traceable, TransformOperationType,
-    Visitor, WtfSizeT,
-};
+use crate::{Length};
+use crate::{HeapVector, MakeGarbageCollected, Member, Traceable, TransformOperationType, Visitor, WtfSizeT};
 
 // cpp: foundation/blink_geometry/transforms/transform_operation.h:37-123
 // The concrete operations belong to the remaining blink_geometry transform

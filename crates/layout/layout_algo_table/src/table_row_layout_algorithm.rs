@@ -3,10 +3,8 @@ use crate::{
     table_layout_utils::{RowBaselineTabulator, SetupTableCellConstraintSpaceBuilder},
     table_row_break_token_data::TableRowBreakTokenData,
 };
-use foundation::{
-    kIndefiniteSize, EBreakBetween, HeapVector, LayoutUnit, MakeGarbageCollected, Member, To,
-    Traceable, Visitor,
-};
+use foundation::{kIndefiniteSize, HeapVector, LayoutUnit, MakeGarbageCollected, Member, To, Traceable, Visitor};
+use style_values::{EBreakBetween};
 use layout_algo_block::block_child_iterator::BlockChildIterator;
 use layout_base::internal::{
     algorithm_entry::LayoutAlgorithmImplementation,

@@ -1,6 +1,5 @@
-use foundation::{
-     Length, LengthPoint, LengthSize, Path, Vector, VectorExt, Visitor, WindRule, RULE_NONZERO,
-};
+use foundation::{Path, Vector, VectorExt, Visitor, WindRule, RULE_NONZERO};
+use foundation::{Length, LengthPoint, LengthSize};
 
 // cpp: layoutng_style/style/basic_shapes.h:57-65
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

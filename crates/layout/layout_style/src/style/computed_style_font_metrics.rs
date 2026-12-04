@@ -1,5 +1,7 @@
 use font_engine::description::{Font, FontBaseline, FontHeight};
-use foundation::{EDominantBaseline, LayoutUnit, Length, MinimumValueForLength};
+use foundation::{LayoutUnit};
+use style_values::{EDominantBaseline};
+use foundation::{Length, MinimumValueForLength};
 
 use super::computed_style::{ComputedStyle, ComputedStyleBuilder};
 

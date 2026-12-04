@@ -41,7 +41,7 @@
 // 288-289,327,350-385; this batch maps serialization declarations 158,324.
 // CSSValue::CssText and typed math values remain owned by their real production
 // backends rather than by a parallel media-query value representation.
-use foundation::CSSValueID;
+use style_values::CSSValueID;
 use std::rc::Rc;
 
 // CSSValue serialization ownership boundary; implementations must call the

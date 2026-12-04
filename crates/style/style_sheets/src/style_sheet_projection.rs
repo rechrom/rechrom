@@ -451,8 +451,9 @@ fn InlineParserMode(standard_mode: bool) -> crate::parser::css_parser_mode::CSSP
 /// AbstractPropertySetCSSStyleDeclaration::setProperty, abstract_property_set_css_style_declaration.cc:135-157): aliases keep their
 /// alias id, which SetPropertyInternal resolves. Bindings resolve a script
 /// name once and pass the typed id to SetInlineCSSProperty*.
-pub fn CSSOMPropertyID(name: &str) -> Option<foundation::CSSPropertyID> {
-    use foundation::{CSSPropertyID, String as CSSString, StringView};
+pub fn CSSOMPropertyID(name: &str) -> Option<style_values::CSSPropertyID> {
+    use foundation::{String as CSSString, StringView};
+use style_values::{CSSPropertyID};
     if name.starts_with("--") {
         let source = CSSString::FromUtf8(name.as_bytes());
         return (crate::parser::css_parser_impl::ParseCustomPropertyName(StringView::from(
@@ -464,11 +465,11 @@ pub fn CSSOMPropertyID(name: &str) -> Option<foundation::CSSPropertyID> {
     }
     let entry = crate::css_property_names::FindProperty(name.to_ascii_lowercase().as_bytes())?;
     let raw = entry.id_and_exposed_bit & !crate::css_property_names::kNotKnownExposedPropertyBit;
-    if raw <= foundation::kLastCSSProperty as i32 {
-        Some(foundation::ConvertToCSSPropertyID(raw))
+    if raw <= style_values::kLastCSSProperty as i32 {
+        Some(style_values::ConvertToCSSPropertyID(raw))
     } else {
         crate::css_property_names::kCSSPropertyAliasList
-            .get((raw - foundation::kLastCSSProperty as i32 - 1) as usize)
+            .get((raw - style_values::kLastCSSProperty as i32 - 1) as usize)
             .copied()
     }
 }
@@ -547,7 +548,7 @@ pub fn GetInlineCSSPropertyPriority(
         return "";
     };
     let parsed = ResolveInlineStyleFor(style, standard_mode, context);
-    let important = if id == foundation::CSSPropertyID::kVariable {
+    let important = if id == style_values::CSSPropertyID::kVariable {
         let custom = foundation::AtomicString::from_str(name);
         parsed.properties.PropertyIsImportant(&custom)
     } else {
@@ -657,7 +658,7 @@ pub fn SetInlineCSSDeclaration(
     }
     let id = CSSOMPropertyID(name)?;
     // Only a custom property needs its actual AtomicString name.
-    let custom = (id == foundation::CSSPropertyID::kVariable)
+    let custom = (id == style_values::CSSPropertyID::kVariable)
         .then(|| foundation::AtomicString::from_str(name));
     Some(SetInlineCSSPropertyInternal(
         style,
@@ -673,14 +674,14 @@ pub fn SetInlineCSSDeclaration(
 /// entry. The original WTF String goes straight to the actual property parser.
 pub fn SetInlineCSSProperty(
     style: &cssom::CSSInlineStyle,
-    id: foundation::CSSPropertyID,
+    id: style_values::CSSPropertyID,
     value: &foundation::String,
     important: bool,
     standard_mode: bool,
 ) -> CSSInlineDeclarationMutation {
     assert_ne!(
         id,
-        foundation::CSSPropertyID::kVariable,
+        style_values::CSSPropertyID::kVariable,
         "custom properties require their actual AtomicString name"
     );
     SetInlineCSSPropertyInternal(style, id, None, value, important, standard_mode, None)
@@ -689,14 +690,14 @@ pub fn SetInlineCSSProperty(
 /// original Document ElementSheet, not a newly fabricated parser context.
 pub fn SetInlineCSSPropertyWithContext(
     style: &cssom::CSSInlineStyle,
-    id: foundation::CSSPropertyID,
+    id: style_values::CSSPropertyID,
     value: &foundation::String,
     important: bool,
     context: &crate::DocumentCSSOMContext,
 ) -> CSSInlineDeclarationMutation {
     assert_ne!(
         id,
-        foundation::CSSPropertyID::kVariable,
+        style_values::CSSPropertyID::kVariable,
         "custom properties require their actual name"
     );
     SetInlineCSSPropertyInternal(
@@ -722,7 +723,7 @@ pub fn SetInlineCSSDeclarationWithContext(
     }
     let id = CSSOMPropertyID(name)?;
     // Only a custom property needs its actual AtomicString name.
-    let custom = (id == foundation::CSSPropertyID::kVariable)
+    let custom = (id == style_values::CSSPropertyID::kVariable)
         .then(|| foundation::AtomicString::from_str(name));
     Some(SetInlineCSSPropertyInternal(
         style,
@@ -736,7 +737,7 @@ pub fn SetInlineCSSDeclarationWithContext(
 }
 fn SetInlineCSSPropertyInternal(
     style: &cssom::CSSInlineStyle,
-    id: foundation::CSSPropertyID,
+    id: style_values::CSSPropertyID,
     custom_name: Option<&foundation::AtomicString>,
     value: &foundation::String,
     important: bool,
@@ -750,7 +751,8 @@ fn SetInlineCSSPropertyInternal(
             css_parser_impl::CSSParserImpl,
         },
     };
-    use foundation::{CSSPropertyID, StringView};
+    use foundation::{StringView};
+use style_values::{CSSPropertyID};
     // Attribution boundary for AbstractPropertySetCSSStyleDeclaration::
     // SetPropertyInternal (resolve, parse, projection) inside a JS callback.
     let mut trace = browser_tracing::span("style", "CSSOM.SetInlineProperty");
@@ -857,7 +859,7 @@ fn SetInlineCSSPropertyInternal(
 /// is used to mutate the declaration. Attribute text is only its DOM projection.
 pub fn SetInlineCSSPropertyValue(
     style: &cssom::CSSInlineStyle,
-    id: foundation::CSSPropertyID,
+    id: style_values::CSSPropertyID,
     value: Rc<crate::css_value::CSSValue>,
     standard_mode: bool,
 ) -> CSSInlineDeclarationMutation {
@@ -888,7 +890,7 @@ pub fn SetInlineCSSPropertyValue(
 /// Text adapter for callers that do not own a retained element declaration.
 pub fn RemoveInlineCSSPropertyValue(
     style: &cssom::CSSInlineStyle,
-    id: foundation::CSSPropertyID,
+    id: style_values::CSSPropertyID,
     standard_mode: bool,
 ) -> CSSInlineDeclarationMutation {
     let mode = InlineParserMode(standard_mode);
@@ -1585,8 +1587,8 @@ mod tests {
 /// backing preserves the same declaration owner and avoids string inspection.
 pub fn InlineCSSPropertyIsIdentifier(
     style: &cssom::CSSInlineStyle,
-    id: foundation::CSSPropertyID,
-    expected: foundation::CSSValueID,
+    id: style_values::CSSPropertyID,
+    expected: style_values::CSSValueID,
     standard_mode: bool,
 ) -> bool {
     let parsed = ResolveInlineStyle(style, InlineParserMode(standard_mode));

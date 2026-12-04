@@ -1,8 +1,6 @@
 #![allow(non_snake_case)]
-use foundation::{
-    kIndefiniteSize, EBoxSizing, EVisibility, IsHorizontalWritingMode,
-    IsParallelWritingMode, LayoutUnit, WritingDirectionMode,
-};
+use foundation::{kIndefiniteSize, IsHorizontalWritingMode, IsParallelWritingMode, LayoutUnit, WritingDirectionMode};
+use style_values::{EBoxSizing, EVisibility};
 use layout_base::internal::{
     block_node::BlockNode,
     constraint_space::LayoutResultCacheSlot,
@@ -229,9 +227,8 @@ pub fn TableTypesCreateSectionFromTable(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use foundation::{
-        CalculationValue, LayoutHeapScope, Length, LengthValueRange, PixelsAndPercent, WritingMode,
-    };
+    use foundation::{LayoutHeapScope, WritingMode};
+use foundation::{CalculationValue, Length, LengthValueRange, PixelsAndPercent};
     use layout_style::style::computed_style::ComputedStyleBuilder;
     fn unit(s: &str) -> Option<LayoutUnit> {
         if s == "none" {

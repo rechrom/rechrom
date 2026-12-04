@@ -2,10 +2,9 @@
 
 use font_engine::shaping::TextFragmentPaintInfo;
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
-use foundation::{
-     Color, DecorationLineBounds, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize,
-    TextDecorationLine, TextDirection, TextEmphasisMark, WritingDirectionMode, WritingMode,
-};
+use foundation::{Color, DecorationLineBounds, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize, TextDirection, WritingDirectionMode, WritingMode};
+use style_values::{TextDecorationLine};
+use style_values::{TextEmphasisMark};
 use crate::inline_cursor::InlineCursor;
 use layout_geometry::geometry::box_strut::PhysicalBoxStrut;
 use layout_geometry::geometry::logical_rect::LogicalRect;

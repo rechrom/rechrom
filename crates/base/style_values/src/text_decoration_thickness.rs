@@ -1,5 +1,6 @@
 // C++: foundation/style_values/style/text_decoration_thickness.h/.cc.
-use crate::{CSSValueID, Length};
+use crate::{CSSValueID};
+use foundation::{Length};
 
 // cpp: foundation/style_values/style/text_decoration_thickness.h:14-36
 #[repr(C)]

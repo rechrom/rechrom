@@ -719,7 +719,7 @@ pub extern "Rust" fn DispatchLayoutObjectIsReplacedNormalFlowStackingContext(
     if unsafe { &*object }.IsVideo() {
         let video = unsafe { &*object.cast::<LayoutVideo>() };
         return foundation::RuntimeEnabledFeatures::StackingContextIsNotStackedEnabled()
-            && style.GetPosition() == foundation::EPosition::kStatic
+            && style.GetPosition() == style_values::EPosition::kStatic
             && video.ElementState().has_controls;
     }
     match class(object) {
@@ -737,7 +737,7 @@ pub extern "Rust" fn DispatchLayoutObjectCanHaveChildren(object: *const LayoutOb
         return true;
     }
     if class(object) == LayoutObjectClass::TableColumn {
-        return unsafe { &*object }.StyleRef().Display() == foundation::EDisplay::kTableColumnGroup;
+        return unsafe { &*object }.StyleRef().Display() == style_values::EDisplay::kTableColumnGroup;
     }
 
     if matches!(
@@ -760,7 +760,7 @@ pub extern "Rust" fn DispatchLayoutObjectIsChildAllowed(
     }
     if class(object) == LayoutObjectClass::TableColumn {
         return unsafe { &*child }.IsLayoutTableCol()
-            && style.Display() == foundation::EDisplay::kTableColumn;
+            && style.Display() == style_values::EDisplay::kTableColumn;
     }
 
     match class(object) {
@@ -1157,7 +1157,7 @@ pub extern "Rust" fn DispatchLayoutObjectGetName(object: *const LayoutObject) ->
         LayoutObjectClass::TableRow => return "LayoutTableRow",
         LayoutObjectClass::TableSection => return "LayoutTableSection",
         LayoutObjectClass::TableColumn => {
-            return if unsafe { &*object }.StyleRef().Display() == foundation::EDisplay::kTableColumn
+            return if unsafe { &*object }.StyleRef().Display() == style_values::EDisplay::kTableColumn
             {
                 "LayoutTableCol"
             } else {

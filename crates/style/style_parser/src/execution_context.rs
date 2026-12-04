@@ -5,7 +5,7 @@
 //! (dom_wrapper_world.h:68-235) and Referrer (referrer.h:42-56), kept together as the
 //! retained identities a CSSStyleDeclaration carries.
 use crate::css_parser_context::SecureContextMode;
-use foundation::css_use_counter::CSSUseCounter;
+use style_values::css_use_counter::CSSUseCounter;
 use std::{
     cell::Cell,
     rc::Rc,

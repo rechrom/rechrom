@@ -2,7 +2,8 @@
 #![allow(non_snake_case)]
 use super::effects_application::{LengthValue, Number};
 use super::*;
-use foundation::{svg_path_byte_stream::SvgPathCommand as C, Length, LengthPoint, LengthSize};
+use foundation::{svg_path_byte_stream::SvgPathCommand as C};
+use foundation::{Length, LengthPoint, LengthSize};
 use layout_style::style::style_shape::{
     ArcSegment, ControlPoint, ControlPointOrigin, CurveSegment, Segment, StyleShape,
 };

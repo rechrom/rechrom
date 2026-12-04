@@ -492,7 +492,7 @@ impl dom::persistent_document::DateTimeCustomStyleTextMetrics for DateTimeTextMe
             original.GetFontDescription(),
             text,
             direction,
-            original.RtlOrdering() == foundation::EOrder::kVisual,
+            original.RtlOrdering() == style_values::EOrder::kVisual,
         ) {
             font_engine::FontCompute::Ready(width) => Ok(width),
             font_engine::FontCompute::Pending(_) => Err(E::FontPending),
@@ -1286,7 +1286,7 @@ impl DocumentStyleEngine {
                         | PseudoStyleKind::BeforeMarker
                         | PseudoStyleKind::AfterMarker
                 ) && parent.Display() != EDisplay::kInlineListItem
-                    && parent.ListStylePosition() == foundation::EListStylePosition::kOutside
+                    && parent.ListStylePosition() == style_values::EListStylePosition::kOutside
                 {
                     // cpp: StyleAdjuster::AdjustStyleForMarker.
                     builder.SetDisplay(EDisplay::kInlineBlock);

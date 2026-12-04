@@ -163,8 +163,8 @@ impl NativeAutoscrollSource<'_> {
     ) -> (
         bool,
         bool,
-        foundation::style_constants::EOverscrollBehavior,
-        foundation::style_constants::EOverscrollBehavior,
+        style_values::style_constants::EOverscrollBehavior,
+        style_values::style_constants::EOverscrollBehavior,
     ) {
         let area = self
             .Box()
@@ -246,8 +246,8 @@ pub struct NativeLogicalScrollBoxFacts {
     pub is_flipped_blocks_writing_mode: bool,
     pub is_global_root_scroller: bool,
     pub is_layout_view: bool,
-    pub overscroll_behavior_x: foundation::style_constants::EOverscrollBehavior,
-    pub overscroll_behavior_y: foundation::style_constants::EOverscrollBehavior,
+    pub overscroll_behavior_x: style_values::style_constants::EOverscrollBehavior,
+    pub overscroll_behavior_y: style_values::style_constants::EOverscrollBehavior,
 }
 pub struct NativeLogicalScrollArea {
     area: Persistent<crate::internal::layout_scrollable_area::PaintLayerScrollableArea>,

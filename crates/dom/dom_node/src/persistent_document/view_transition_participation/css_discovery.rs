@@ -106,7 +106,7 @@ impl PersistentDocument {
                         self.Node(node).Id(),
                     ))?;
                 if Some(self.NodeHandle(node)) != scope
-                    && style.ViewTransitionScope() == foundation::EViewTransitionScope::kAll
+                    && style.ViewTransitionScope() == style_values::EViewTransitionScope::kAll
                 {
                     return Ok(true);
                 }
@@ -155,8 +155,8 @@ impl PersistentDocument {
                 .ResolvedStyleFor(scope)
                 .and_then(|style| unsafe { style.computed_style_owner.Get().as_ref() })
             {
-                if style.OverflowX() != foundation::EOverflow::kVisible
-                    || style.OverflowY() != foundation::EOverflow::kVisible
+                if style.OverflowX() != style_values::EOverflow::kVisible
+                    || style.OverflowY() != style_values::EOverflow::kVisible
                 {
                     tracker.apply_overflow_clip = true;
                 }

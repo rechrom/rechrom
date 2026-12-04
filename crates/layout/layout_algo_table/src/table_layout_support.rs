@@ -7,10 +7,8 @@ use crate::{
         SynchronizeAssignableTableInlineSizeAndColumns,
     },
 };
-use foundation::{
-    kIndefiniteSize, EBorderCollapse, HeapVector, LayoutUnit, Member, To, Traceable, Vector,
-    Visitor,
-};
+use foundation::{kIndefiniteSize, HeapVector, LayoutUnit, Member, To, Traceable, Vector, Visitor};
+use style_values::{EBorderCollapse};
 use layout_base::{
     block_break_token::BlockBreakToken,
     box_fragment_builder::BoxFragmentBuilder,

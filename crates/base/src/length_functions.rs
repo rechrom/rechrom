@@ -2,7 +2,8 @@
 
 use crate::evaluation_input::EvaluationInput;
 use gfx::{PointF, SizeF};
-use crate::{LayoutUnit, Length, LengthPoint, LengthSize, LengthType};
+use crate::{Length, LengthPoint, LengthSize, LengthType};
+use crate::{LayoutUnit};
 
 // C++: length_functions.cc:37-65
 // cpp: foundation/blink_geometry/geometry/length_functions.cc:34-58

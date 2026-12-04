@@ -6,19 +6,9 @@ use font_engine::description::{
     FontVariantEmoji,
 };
 use text_break::layout_locale::LayoutLocale;
-use foundation::{
-    g_null_atom, AtomicString, BlendMode, CSSBitset, CSSPropertyID, Color, EAspectRatioType,
-    EBorderCollapse, EBorderStyle, EBoxDirection, EBoxOrient, EBoxSizing, EClear,
-    EContentVisibility, EContinue, EDisplay, EFlexDirection, EFloat, EForcedColorAdjust,
-    EFrameSizing, EGridLanesPack, EImageRendering, EInsideLink, EInternalOverscrollContainer,
-    EInternalOverscrollPosition, EInternalUnbounded, EIsolation, EOverflow, EOverflowWrap,
-    EOverlay, EOverscrollContainerType, EPageMarginSafety, EPointerEvents, EPosition, EResize,
-    EScrollTargetGroup, EScrollbarWidth, ETableLayout, ETextBoxTrim, ETextCombine,
-    ETransformStyle3D, EUserModify, EUserSelect, EVisibility, EWordBreak, GCedHeapHashSet,
-    HashSet, LayoutUnit, Length, LengthBox, LengthPoint, LineBreak,
-    MakeGarbageCollected, Member, PhysicalToLogical, RuntimeEnabledFeatures, String, TabSize,
-    TabSizeValueType, TextDirection, VectorExt, Visitor, WeakMember, WritingDirectionMode,
-};
+use foundation::{g_null_atom, AtomicString, BlendMode, Color, GCedHeapHashSet, HashSet, LayoutUnit, MakeGarbageCollected, Member, PhysicalToLogical, RuntimeEnabledFeatures, String, TabSize, TabSizeValueType, TextDirection, VectorExt, Visitor, WeakMember, WritingDirectionMode};
+use style_values::{CSSBitset, CSSPropertyID, EAspectRatioType, EBorderCollapse, EBorderStyle, EBoxDirection, EBoxOrient, EBoxSizing, EClear, EContentVisibility, EContinue, EDisplay, EFlexDirection, EFloat, EForcedColorAdjust, EFrameSizing, EGridLanesPack, EImageRendering, EInsideLink, EInternalOverscrollContainer, EInternalOverscrollPosition, EInternalUnbounded, EIsolation, EOverflow, EOverflowWrap, EOverlay, EOverscrollContainerType, EPageMarginSafety, EPointerEvents, EPosition, EResize, EScrollTargetGroup, EScrollbarWidth, ETableLayout, ETextBoxTrim, ETextCombine, ETransformStyle3D, EUserModify, EUserSelect, EVisibility, EWordBreak, LineBreak};
+use foundation::{Length, LengthBox, LengthPoint};
 
 use crate::css::color_scheme_flags::ColorSchemeFlags;
 use crate::css::style_color::StyleColor;
@@ -237,7 +227,7 @@ pub trait LayoutTreeElement {
 impl ComputedStyle {
     /// The CSS position property reads its retained field, before the
     /// display-dependent layout convenience conversion (longhands cc10777).
-    pub fn PositionForComputedValue(&self) -> foundation::EPosition {
+    pub fn PositionForComputedValue(&self) -> style_values::EPosition {
         self.PositionInternal()
     }
     // cpp: core/style/computed_style.cc:2423-2429
@@ -5264,7 +5254,7 @@ mod difference_tests {
                 )
             }),
             changed(|b| b.SetOverlay(EOverlay::kAuto)),
-            changed(|b| b.SetListStylePosition(foundation::EListStylePosition::kInside)),
+            changed(|b| b.SetListStylePosition(style_values::EListStylePosition::kInside)),
         ] {
             assert!(ComputedStyle::NeedsReattachLayoutTree(
                 &ordinary,
@@ -5416,7 +5406,7 @@ mod difference_tests {
         });
         let new = changed_from(old, |builder| {
             *builder.AccessAnimations().TimelineTriggerSourceListMut() =
-                vec![StyleTimeline::Keyword(foundation::CSSValueID::kNone)];
+                vec![StyleTimeline::Keyword(style_values::CSSValueID::kNone)];
         });
         let fields = ComputedStyleBase::FieldInvalidationDiff(old, new);
         assert_eq!(fields, 0);

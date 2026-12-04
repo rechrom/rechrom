@@ -5,7 +5,8 @@ use super::*;
 use crate::internal::layout_text::LayoutText;
 use crate::layout_text_fragment::LayoutTextFragment;
 use crate::offset_mapping::OffsetMapping;
-use foundation::{DynamicTo, EDisplay, EVisibility, String};
+use foundation::{DynamicTo, String};
+use style_values::{EDisplay, EVisibility};
 use crate::inline_cursor::InlineCursor;
 // The table rows and sections are core/layout/table/ objects: the query is
 // the `inner_text_row_needs_newline` table-virtual slot (filled by

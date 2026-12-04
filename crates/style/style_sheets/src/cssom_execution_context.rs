@@ -8,7 +8,8 @@ use crate::{
     parsed_style_sheet::{Backend, SourceURL},
     style_sheet_contents::StyleSheetContents,
 };
-use foundation::{CSSPropertyID, String};
+use foundation::{String};
+use style_values::{CSSPropertyID};
 use std::rc::{Rc, Weak};
 use style_parser::execution_context::{
     CSSReferrerPolicy, DOMWrapperWorld, ExecutionContext,

@@ -472,7 +472,7 @@ mod tests {
     fn block_style() -> &'static StyleComputedStyle {
         let initial = unsafe { &*StyleComputedStyle::GetInitialStyleSingleton() };
         let mut builder = ComputedStyleBuilder::from_style(initial);
-        builder.SetDisplay(foundation::EDisplay::kBlock);
+        builder.SetDisplay(style_values::EDisplay::kBlock);
         unsafe { &*builder.TakeStyle() }
     }
 

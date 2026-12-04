@@ -338,7 +338,7 @@ impl PersistentDocument {
                     !s.IsEnsuredInDisplayNone() && s.IsInternalOverscrollPositionAuto()
                 })
             && parent_style_type.is_some_and(|type_| {
-                type_ != foundation::style_constants::EOverscrollContainerType::kNone
+                type_ != style_values::style_constants::EOverscrollContainerType::kNone
             });
         if self
             .GetOverscrollContainer(node)

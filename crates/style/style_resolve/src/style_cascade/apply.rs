@@ -22,7 +22,7 @@ use crate::properties::css_property::CSSProperty;
 use crate::style_resolver_state::{
     ComputedStyleHandle, ElementResolveContext, StyleRequest, StyleResolverState,
 };
-use foundation::{CSSBitset, CSSPropertyID};
+use style_values::{CSSBitset, CSSPropertyID};
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use layout_style::style::computed_style_constants::PseudoId;
 use std::collections::HashSet;

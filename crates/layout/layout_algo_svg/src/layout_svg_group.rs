@@ -160,7 +160,7 @@ impl LayoutSVGGroup {
             && self
                 .StyleRef()
                 .UsedTransformBox(layout_style::style::style_transform::TransformBoxContext::kSvg)
-                != foundation::ETransformBox::kViewBox
+                != style_values::ETransformBox::kViewBox
         {
             self.UpdateLocalTransform();
         }

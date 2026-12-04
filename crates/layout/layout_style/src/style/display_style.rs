@@ -1,6 +1,6 @@
 use super::computed_style_constants::PseudoId;
 use super::content_data::ContentData;
-use foundation::EDisplay;
+use style_values::EDisplay;
 
 // cpp: layoutng_style/style/display_style.h:15-42
 /// A borrowed view of the subset needed to decide whether a layout box exists.

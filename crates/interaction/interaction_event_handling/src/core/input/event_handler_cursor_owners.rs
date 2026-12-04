@@ -291,7 +291,7 @@ impl CursorStyleOwner for CursorScrollableArea {
         self.node.Context().diagnostics.clone()
     }
 }
-fn SourceCursor(style: &ComputedStyle) -> foundation::ECursor {
+fn SourceCursor(style: &ComputedStyle) -> style_values::ECursor {
     style.Cursor()
 }
 // One CursorComputedStyle per CursorStyleOwner.
@@ -312,17 +312,17 @@ impl CursorComputedStyle for $T {
                 .map(move |cursor| CursorData::new(cursor, gap.clone())),
         ))
     }
-    fn Cursor(&self) -> foundation::ECursor {
+    fn Cursor(&self) -> style_values::ECursor {
         self.WithCompiledStyle(SourceCursor)
-            .unwrap_or(foundation::ECursor::kAuto)
+            .unwrap_or(style_values::ECursor::kAuto)
     }
     fn IsHorizontalWritingMode(&self) -> bool {
         self.WithCompiledStyle(|style| style.IsHorizontalWritingMode())
             .unwrap_or(true)
     }
-    fn UsedResize(&self) -> foundation::EResize {
+    fn UsedResize(&self) -> style_values::EResize {
         self.WithCompiledStyle(|style| style.UsedResize())
-            .unwrap_or(foundation::EResize::kNone)
+            .unwrap_or(style_values::EResize::kNone)
     }
     fn ColorSchemeFlagsIsNormal(&self) -> bool {
         self.WithCompiledStyle(|style| style.ColorSchemeFlagsIsNormal())

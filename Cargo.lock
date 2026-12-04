@@ -294,6 +294,7 @@ dependencies = [
  "scroll_animation",
  "serde_json",
  "style",
+ "style_values",
  "url",
  "url_formatter",
  "viz",
@@ -858,6 +859,7 @@ version = "0.0.1"
 dependencies = [
  "css_parser",
  "foundation",
+ "style_values",
 ]
 
 [[package]]
@@ -1027,6 +1029,7 @@ dependencies = [
  "loader",
  "style",
  "style_parser",
+ "style_values",
  "url",
  "weborigin",
 ]
@@ -1046,6 +1049,7 @@ dependencies = [
  "layout",
  "layout_style",
  "style",
+ "style_values",
  "text_break",
 ]
 
@@ -1073,6 +1077,7 @@ dependencies = [
  "sfv",
  "sha2",
  "style_parser",
+ "style_values",
  "text_break",
  "url",
  "weborigin",
@@ -2211,6 +2216,7 @@ dependencies = [
  "paint",
  "paint_artifact",
  "paint_shape",
+ "style_values",
  "text_break",
  "url",
 ]
@@ -2237,6 +2243,7 @@ dependencies = [
  "layout_style",
  "navigation_history",
  "resize_observer",
+ "style_values",
  "url",
  "weborigin",
 ]
@@ -2259,6 +2266,7 @@ dependencies = [
  "interaction_scrolling",
  "layout",
  "layout_style",
+ "style_values",
  "text_break",
 ]
 
@@ -2295,6 +2303,7 @@ dependencies = [
  "interaction_scrolling",
  "layout",
  "layout_style",
+ "style_values",
 ]
 
 [[package]]
@@ -2306,6 +2315,7 @@ dependencies = [
  "interaction_event_dispatch",
  "layout",
  "layout_style",
+ "style_values",
 ]
 
 [[package]]
@@ -2325,6 +2335,7 @@ dependencies = [
  "paint_artifact",
  "paint_input_types",
  "paint_shape",
+ "style_values",
 ]
 
 [[package]]
@@ -2357,6 +2368,7 @@ dependencies = [
  "layout_style",
  "scroll_animation",
  "scroll_snap",
+ "style_values",
 ]
 
 [[package]]
@@ -2589,6 +2601,7 @@ dependencies = [
  "layout_style",
  "paint",
  "raster",
+ "style_values",
 ]
 
 [[package]]
@@ -2600,6 +2613,7 @@ dependencies = [
  "layout_base",
  "layout_geometry",
  "layout_style",
+ "style_values",
 ]
 
 [[package]]
@@ -2612,6 +2626,7 @@ dependencies = [
  "layout_base",
  "layout_geometry",
  "layout_style",
+ "style_values",
 ]
 
 [[package]]
@@ -2625,6 +2640,7 @@ dependencies = [
  "layout_base",
  "layout_geometry",
  "layout_style",
+ "style_values",
 ]
 
 [[package]]
@@ -2637,6 +2653,7 @@ dependencies = [
  "layout_base",
  "layout_geometry",
  "layout_style",
+ "style_values",
 ]
 
 [[package]]
@@ -2651,6 +2668,7 @@ dependencies = [
  "layout_base",
  "layout_geometry",
  "layout_style",
+ "style_values",
  "text_break",
 ]
 
@@ -2663,6 +2681,7 @@ dependencies = [
  "foundation",
  "layout_base",
  "layout_style",
+ "style_values",
 ]
 
 [[package]]
@@ -2674,6 +2693,7 @@ dependencies = [
  "layout_base",
  "layout_geometry",
  "layout_style",
+ "style_values",
 ]
 
 [[package]]
@@ -2685,6 +2705,7 @@ dependencies = [
  "layout_base",
  "layout_geometry",
  "layout_style",
+ "style_values",
 ]
 
 [[package]]
@@ -2712,6 +2733,7 @@ dependencies = [
  "layout_style",
  "layout_style_paint",
  "paint_input_types",
+ "style_values",
 ]
 
 [[package]]
@@ -2730,6 +2752,7 @@ dependencies = [
  "layout_geometry",
  "layout_style",
  "style",
+ "style_values",
 ]
 
 [[package]]
@@ -2752,6 +2775,7 @@ dependencies = [
  "paint_skia",
  "resize_observer",
  "scroll_snap",
+ "style_values",
  "text_break",
 ]
 
@@ -2772,6 +2796,7 @@ dependencies = [
  "gfx",
  "image_resource",
  "layout_geometry",
+ "style_values",
  "text_break",
 ]
 
@@ -2785,6 +2810,7 @@ dependencies = [
  "layout",
  "layout_style",
  "paint_input_types",
+ "style_values",
 ]
 
 [[package]]
@@ -3478,6 +3504,7 @@ dependencies = [
  "paint_shape",
  "paint_walk",
  "prepaint",
+ "style_values",
 ]
 
 [[package]]
@@ -3491,6 +3518,7 @@ dependencies = [
  "paint_input_types",
  "scroll_snap",
  "serde_json",
+ "style_values",
 ]
 
 [[package]]
@@ -3503,6 +3531,7 @@ dependencies = [
  "gfx",
  "image_resource",
  "layout_style",
+ "style_values",
 ]
 
 [[package]]
@@ -3517,6 +3546,7 @@ dependencies = [
  "paint_artifact",
  "paint_input_types",
  "prepaint",
+ "style_values",
 ]
 
 [[package]]
@@ -3539,6 +3569,7 @@ dependencies = [
  "paint_painter_svg",
  "paint_painter_table",
  "prepaint",
+ "style_values",
 ]
 
 [[package]]
@@ -3567,6 +3598,7 @@ dependencies = [
  "paint_painter_base",
  "paint_painter_box",
  "prepaint",
+ "style_values",
 ]
 
 [[package]]
@@ -3609,6 +3641,7 @@ dependencies = [
  "paint_painter_base",
  "paint_painter_box",
  "prepaint",
+ "style_values",
 ]
 
 [[package]]
@@ -3625,6 +3658,7 @@ dependencies = [
  "paint_input_types",
  "paint_painter_base",
  "prepaint",
+ "style_values",
 ]
 
 [[package]]
@@ -3636,6 +3670,7 @@ dependencies = [
  "layout_geometry",
  "layout_style",
  "paint_artifact",
+ "style_values",
 ]
 
 [[package]]
@@ -3664,6 +3699,7 @@ dependencies = [
  "paint_input_types",
  "paint_painter_base",
  "prepaint",
+ "style_values",
 ]
 
 [[package]]
@@ -3866,6 +3902,7 @@ dependencies = [
  "paint_artifact",
  "paint_input_types",
  "paint_shape",
+ "style_values",
 ]
 
 [[package]]
@@ -4030,6 +4067,7 @@ dependencies = [
  "paint_artifact",
  "paint_input_types",
  "skia",
+ "style_values",
  "viz_common",
 ]
 
@@ -4776,6 +4814,7 @@ dependencies = [
  "style_recalc",
  "style_resolve",
  "style_sheets",
+ "style_values",
  "url",
  "weborigin",
 ]
@@ -4811,6 +4850,7 @@ version = "0.0.1"
 dependencies = [
  "foundation",
  "layout_style",
+ "style_values",
 ]
 
 [[package]]
@@ -4823,6 +4863,7 @@ dependencies = [
  "layout_base",
  "layout_style",
  "style_model",
+ "style_values",
  "url",
  "weborigin",
 ]
@@ -4852,6 +4893,7 @@ dependencies = [
  "style_model",
  "style_parser",
  "style_sheets",
+ "style_values",
  "text_break",
  "url",
 ]
@@ -4868,8 +4910,17 @@ dependencies = [
  "style_invalidation",
  "style_model",
  "style_parser",
+ "style_values",
  "url",
  "weborigin",
+]
+
+[[package]]
+name = "style_values"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "gfx",
 ]
 
 [[package]]
@@ -5536,6 +5587,7 @@ dependencies = [
  "foundation",
  "javascript",
  "style",
+ "style_values",
  "webapi_bindings",
  "webidl_codegen",
  "weborigin",

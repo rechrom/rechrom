@@ -142,7 +142,7 @@ impl LayoutSVGShape {
         bounds
     }
     pub fn HasNonScalingStroke(&self) -> bool {
-        self.StyleRef().VectorEffect() == foundation::EVectorEffect::kNonScalingStroke
+        self.StyleRef().VectorEffect() == style_values::EVectorEffect::kNonScalingStroke
     }
     pub fn StrokeWidth(&self) -> f32 {
         let viewport = crate::svg_viewport::ResolveViewport(self);
@@ -418,7 +418,7 @@ impl LayoutSVGShape {
             Some((layout_base::internal::paint_input::SvgMarkerPaint {
                 resource_client_id: client.Id() as u64,
                 transform: crate::svg_viewport::Matrix(marker.MarkerTransformation(position, width)),
-                viewport_clip: matches!(marker.StyleRef().OverflowX(), foundation::EOverflow::kHidden | foundation::EOverflow::kClip | foundation::EOverflow::kScroll).then(||
+                viewport_clip: matches!(marker.StyleRef().OverflowX(), style_values::EOverflow::kHidden | style_values::EOverflow::kClip | style_values::EOverflow::kScroll).then(||
                     layout_base::fragment_tree::FragmentPaintRect {
                         offset: layout_base::internal::layout_input::Offset {x: viewport.x() as f64,y:viewport.y() as f64},
                         size: layout_base::internal::layout_input::Size {width:viewport.width() as f64,height:viewport.height() as f64},

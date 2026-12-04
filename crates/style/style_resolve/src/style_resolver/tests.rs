@@ -7,7 +7,7 @@ use crate::custom_properties::{
 };
 use crate::style_cascade::{ApplyMatchResult, ParseAnimationInterpolations};
 use font_engine::description::FontSelectionValue;
-use foundation::{EForcedColorAdjust, EInlineBlockBaselineEdge};
+use style_values::{EForcedColorAdjust, EInlineBlockBaselineEdge};
 use layout_style::css::style_color::StyleColor;
 use style_parser::css_values::CSSVariableData;
 use style_parser::property_parser::{ParseCustomProperty, ParseDeclarationList};
@@ -354,8 +354,8 @@ fn translated_html_ua_textarea_resize_uses_document_setting_owner() {
         unsafe { &*output.style.Get() }.Resize()
     };
 
-    assert_eq!(resolve(true), foundation::EResize::kBoth);
-    assert_eq!(resolve(false), foundation::EResize::kNone);
+    assert_eq!(resolve(true), style_values::EResize::kBoth);
+    assert_eq!(resolve(false), style_values::EResize::kNone);
 }
 
 #[test]
@@ -625,7 +625,7 @@ fn translated_nested_ua_declarations_preserve_button_alignment() {
         .unwrap();
         assert_eq!(
             unsafe { &*output.style.Get() }.GetTextAlign(),
-            foundation::ETextAlign::kCenter,
+            style_values::ETextAlign::kCenter,
             "{css}"
         );
     }
@@ -721,12 +721,12 @@ fn translated_mathml_presentation_attributes_reach_cascade_and_computed_style() 
         foundation::Color::FromRGB(0xab, 0xcd, 0xef)
     );
     assert_eq!(attributes.MathDepth(), 3);
-    assert_eq!(attributes.MathStyle(), foundation::EMathStyle::kCompact);
+    assert_eq!(attributes.MathStyle(), style_values::EMathStyle::kCompact);
     assert_eq!(attributes.Direction(), TextDirection::kRtl);
 
     let variant = resolve("variant");
     let variant = unsafe { &*variant.Get() };
-    assert_eq!(variant.TextTransform(), foundation::ETextTransform::kNone);
+    assert_eq!(variant.TextTransform(), style_values::ETextTransform::kNone);
 
     let relative = resolve("relative");
     let relative = unsafe { &*relative.Get() };

@@ -20,12 +20,9 @@ use text_break::layout_locale::LineBreakStrictness;
 use text_break::text_break_iterator::{
     BreakSpaceType, LazyLineBreakIterator, LineBreakType,
 };
-use foundation::{
-    kIndefiniteSize, kNotFound, DynamicTo, EBaselineSource, EBoxDecorationBreak, EOverflowWrap,
-    ETextOrientation, EWordBreak, HeapVector, Hyphens, IsA, IsLtr, LayoutUnit, LineBreak,
-    MakeGarbageCollected, Member, MinimumValueForLength, RubyPosition, RuntimeEnabledFeatures,
-    String, StringBuilder, StringView, TextDirection, To, UnicodeBidi,
-};
+use foundation::{kIndefiniteSize, kNotFound, DynamicTo, HeapVector, IsA, IsLtr, LayoutUnit, MakeGarbageCollected, Member, RuntimeEnabledFeatures, String, StringBuilder, StringView, TextDirection, To, UnicodeBidi};
+use style_values::{EBaselineSource, EBoxDecorationBreak, EOverflowWrap, ETextOrientation, EWordBreak, Hyphens, LineBreak, RubyPosition};
+use foundation::{MinimumValueForLength};
 use crate::block_break_token::BlockBreakToken;
 use crate::fragment_item::ItemType as FragmentItemType;
 use crate::inline_break_token::{

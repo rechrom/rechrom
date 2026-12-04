@@ -168,9 +168,9 @@ impl<'a> NativeHitTestCursor<'a> {
     pub fn SvgOverflowHidden(self) -> bool {
         matches!(
             self.Style().OverflowX(),
-            foundation::EOverflow::kHidden
-                | foundation::EOverflow::kClip
-                | foundation::EOverflow::kScroll
+            style_values::EOverflow::kHidden
+                | style_values::EOverflow::kClip
+                | style_values::EOverflow::kScroll
         )
     }
     pub fn HasClipPath(self) -> bool {

@@ -10,7 +10,8 @@
 #![allow(non_snake_case)]
 
 use crate::css_value_keywords::{kMaxCSSValueKeywordLength, kNumCSSValueKeywords, FindValue};
-use foundation::{CSSValueID, StringView};
+use foundation::{StringView};
+use style_values::{CSSValueID};
 
 // cpp: css_property_parser.cc:257-297,384-418
 // Both source storage-width paths and the unusual Latin-1 bitwise lowercase

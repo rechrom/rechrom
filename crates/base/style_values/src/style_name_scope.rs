@@ -1,4 +1,5 @@
-use crate::{Member, ScopedCSSNameList, Traceable, TreeScope, ValuesEquivalent, Visitor};
+use crate::{ScopedCSSNameList, TreeScope};
+use foundation::{Member, Traceable, ValuesEquivalent, Visitor};
 
 // cpp: foundation/style_values/style/style_name_scope.h:23
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -83,7 +84,8 @@ impl Traceable for StyleNameScope {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AtomicString, HeapVector, LayoutHeapScope, MakeGarbageCollected, ScopedCSSName};
+    use crate::{ScopedCSSName};
+use foundation::{AtomicString, HeapVector, LayoutHeapScope, MakeGarbageCollected};
 
     #[test]
     fn default_and_names_compare_as_source() {

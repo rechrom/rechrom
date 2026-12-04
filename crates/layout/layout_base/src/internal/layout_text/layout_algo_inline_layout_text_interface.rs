@@ -7,10 +7,9 @@ use std::ops::{Deref, DerefMut};
 
 use super::super::algorithm_forward::{OffsetMapping, TextDiffRange};
 use font_engine::description::Font;
-use foundation::{
-     ETextSecurity, ETextTransform, LayoutUnit, PhysicalOffset, PhysicalRect, String, Vector,
-    Visitor,
-};
+use foundation::{LayoutUnit, PhysicalOffset, PhysicalRect, String, Vector, Visitor};
+use style_values::{ETextTransform};
+use style_values::{ETextSecurity};
 use graphics_types::graphics::dom_node_id::{kInvalidDOMNodeId, DOMNodeId};
 use crate::inline_items_data::InlineItemsData;
 use layout_geometry::geometry::logical_offset::LogicalOffset;

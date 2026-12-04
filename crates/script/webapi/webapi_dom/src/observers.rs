@@ -38,7 +38,7 @@ use crate::idl::{
     self, IntersectionObserverEntryImpl, IntersectionObserverImpl, ResizeObserverEntryImpl,
     ResizeObserverImpl, ResizeObserverSizeImpl,
 };
-use foundation::{ Length};
+use foundation::{Length};
 use gfx::RectF;
 use intersection_observer::{
     DeliveryBehavior, IntersectionObserver as NativeIntersectionObserver,

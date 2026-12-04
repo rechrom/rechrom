@@ -7,10 +7,9 @@ use super::{
     computed_style_constants::{ItemPosition, OverflowAlignment},
     style_self_alignment_data::StyleSelfAlignmentData,
 };
-use foundation::{
-    EDisplay, EFieldSizing, EOverflow, EUserModify, IsHorizontalWritingMode, Length,
-    LogicalToPhysicalSetter, Persistent,
-};
+use foundation::{IsHorizontalWritingMode, LogicalToPhysicalSetter, Persistent};
+use style_values::{EDisplay, EFieldSizing, EOverflow, EUserModify};
+use foundation::{Length};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,

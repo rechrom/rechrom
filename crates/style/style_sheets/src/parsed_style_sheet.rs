@@ -41,9 +41,8 @@ use crate::{
     style_sheet_contents::*,
 };
 use crate::media_query_result::{MediaQueryResultFlags, MediaQuerySetResult};
-use foundation::{
-    AtomicString, CSSPropertyID, CSSValueID, Member, String, StringView, TrustedIdentityHashMap,
-};
+use foundation::{AtomicString, Member, String, StringView, TrustedIdentityHashMap};
+use style_values::{CSSPropertyID, CSSValueID};
 use layout_style::style::computed_style_constants::PseudoId;
 use std::{
     cell::RefCell,
@@ -1557,7 +1556,7 @@ impl CSSParserImpl<'_> {
                     .map_or(CSSPropertyID::kInvalid, |property| {
                         let id = property.id_and_exposed_bit
                             & !crate::css_property_names::kNotKnownExposedPropertyBit;
-                        assert!((0..=foundation::kLastUnresolvedCSSProperty as i32).contains(&id));
+                        assert!((0..=style_values::kLastUnresolvedCSSProperty as i32).contains(&id));
                         unsafe { std::mem::transmute::<i32, CSSPropertyID>(id) }
                     })
             }

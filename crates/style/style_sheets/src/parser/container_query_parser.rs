@@ -26,7 +26,8 @@ use crate::{
     css_values as values,
     parsed_style_sheet::{Backend, Feature},
 };
-use foundation::{AtomicString, CSSValueID, String, StringView};
+use foundation::{AtomicString, String, StringView};
+use style_values::{CSSValueID};
 use std::rc::Rc;
 
 pub type ContainerSet = ContainerQuerySet<values::Value, values::CSSUnparsedDeclarationValue>;

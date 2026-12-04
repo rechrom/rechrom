@@ -7,7 +7,8 @@ use super::{
     style_difference::StyleDifference,
     style_image::StyleImage,
 };
-use foundation::{AtomicString, CSSPropertyID, CompositingReasons, EPosition, EVisibility};
+use foundation::{AtomicString, CompositingReasons};
+use style_values::{CSSPropertyID, EPosition, EVisibility};
 #[derive(Clone, Copy)]
 pub struct InvalidationProperties<'a> {
     pub native: &'a [CSSPropertyID],
@@ -319,7 +320,7 @@ impl ComputedStyle {
         if let Some(images) = unsafe { self.PaintImagesInternal().Get().as_ref() } {
             for image in images.Images() {
                 // Source issue835589: linked paint targets bypass worklet property checks.
-                if self.InsideLink() != foundation::EInsideLink::kNotInsideLink {
+                if self.InsideLink() != style_values::EInsideLink::kNotInsideLink {
                     continue;
                 }
                 let image = unsafe { &*image.Get() };

@@ -2,7 +2,8 @@
 //! Canonical counter directive/list, QuotesData and ListStyleTypeData application.
 #![allow(non_snake_case)]
 use super::*;
-use foundation::{Member, QuotesData, ScopedRefPtr};
+use foundation::{Member, ScopedRefPtr};
+use style_values::{QuotesData};
 use layout_style::style::{
     counter_directives::{CounterPropertyEntry, CounterPropertyList},
     list_style_type_data::ListStyleTypeData,
@@ -297,7 +298,7 @@ pub(super) fn Apply(
         }
         // generated longhands.cc:10196-10207.
         kListStylePosition => {
-            use foundation::EListStylePosition;
+            use style_values::EListStylePosition;
             let position = if initial {
                 EListStylePosition::kOutside
             } else if inherit {

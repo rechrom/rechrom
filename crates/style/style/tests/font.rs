@@ -2,7 +2,8 @@ use font_engine::description::{
     EastAsianForm, EastAsianWidth, FontVariantCaps, FontVariantPosition, LigaturesState, Metric,
     NumericFigure, NumericFraction, NumericSpacing, Ordinal, SlashedZero, VariantLigatures,
 };
-use foundation::{CSSPropertyID, String};
+use foundation::{String};
+use style_values::{CSSPropertyID};
 use layout_style::style::computed_style::ComputedStyle;
 use style::{
     media_queries::MediaValuesCachedData,
@@ -326,7 +327,7 @@ fn core_font_and_text_longhands_reach_computed_style_and_inherit() {
     assert_eq!(cd.FontSmoothing(), pd.FontSmoothing());
     assert_eq!(pd.Orientation(), FontOrientation::kVerticalUpright);
     assert_eq!(cd.Orientation(), FontOrientation::kVerticalUpright);
-    assert_eq!(p.WordBreak(), foundation::EWordBreak::kAutoPhrase);
+    assert_eq!(p.WordBreak(), style_values::EWordBreak::kAutoPhrase);
     assert_eq!(c.WordBreak(), p.WordBreak());
     assert_eq!(p.ComputedLetterSpacing().PercentValue(), 10.0);
     assert!((p.LetterSpacing() - 1.8).abs() < 0.001);
@@ -340,7 +341,7 @@ fn core_font_and_text_longhands_reach_computed_style_and_inherit() {
     assert_eq!(id.TextRendering(), TextRenderingMode::kAutoTextRendering);
     assert_eq!(id.FontSmoothing(), FontSmoothingMode::kAutoSmoothing);
     assert_eq!(id.Orientation(), FontOrientation::kVerticalMixed);
-    assert_eq!(i.WordBreak(), foundation::EWordBreak::kNormal);
+    assert_eq!(i.WordBreak(), style_values::EWordBreak::kNormal);
     assert_eq!(i.LetterSpacing(), 0.0);
     assert_eq!(i.WordSpacing(), 0.0);
 }

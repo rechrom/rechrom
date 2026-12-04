@@ -1,6 +1,7 @@
 //! Chromium ComputedStyleUtils.cc:913-986,5348-5364; original typed values.
 use crate::css_values::{self as values, Value};
-use foundation::{CSSValueID as V, Member, ScopedCSSNameList, StyleNameScope};
+use foundation::{Member};
+use style_values::{CSSValueID as V, ScopedCSSNameList, StyleNameScope};
 use layout_style::style::{
     computed_style_constants::{
         ContentDistributionType as D, ContentPosition as C, ItemPosition as I, ItemPositionType,

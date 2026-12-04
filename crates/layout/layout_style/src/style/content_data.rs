@@ -1,4 +1,5 @@
-use foundation::{AtomicString, MakeGarbageCollected, Member, StrCat, String, TreeScope, Visitor};
+use foundation::{AtomicString, MakeGarbageCollected, Member, StrCat, String, Visitor};
+use style_values::{TreeScope};
 
 use super::computed_style_constants::QuoteType;
 use super::forward::{

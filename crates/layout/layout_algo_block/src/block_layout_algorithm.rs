@@ -4,12 +4,9 @@ use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 
 use font_engine::description::FontBaseline;
-use foundation::{
-    kIndefiniteSize, DynamicTo, EBlockEllipsis, EBreakBetween, EClear, EFloat, EOverflow,
-    ETextAlign, IsHorizontalWritingMode, IsParallelWritingMode, IsRtl, LayoutUnit, Length,
-    LogicalToLogical, MakeGarbageCollected, MarginStrut, RuntimeEnabledFeatures, TextDirection, To,
-    UnsupportedLayout,
-};
+use foundation::{kIndefiniteSize, DynamicTo, IsHorizontalWritingMode, IsParallelWritingMode, IsRtl, LayoutUnit, LogicalToLogical, MakeGarbageCollected, MarginStrut, RuntimeEnabledFeatures, TextDirection, To, UnsupportedLayout};
+use style_values::{EBlockEllipsis, EBreakBetween, EClear, EFloat, EOverflow, ETextAlign};
+use foundation::{Length};
 use layout_base::block_break_token::BlockBreakToken;
 use layout_base::box_fragment_builder::BoxFragmentBuilder;
 use layout_base::break_token::BreakToken;

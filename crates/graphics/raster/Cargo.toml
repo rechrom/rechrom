@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+style_values = { path = "../../base/style_values" }
 browser_tracing = { path = "../../base/tracing" }
 canvas = { path = "../canvas" }
 # The cc/raster interfaces this service implements and the cc/paint records

@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use gfx::{Point, Transform, Vector2dF};
-use foundation::style_constants::EOverscrollBehavior;
+use style_values::style_constants::EOverscrollBehavior;
 use interaction_input::public::common::input::web_input_event::Type;
 use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
 pub use interaction_input::ui::events::types::scroll_types::ScrollGranularity;

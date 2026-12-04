@@ -462,9 +462,9 @@ fn text_semantics(element: ContentElement<'_>, text: String) -> Result<SvgClipTe
         rtl: !style.IsLeftToRightDirection(),
         language: style.Locale().Utf8(),
         anchor: match style.TextAnchor() {
-            foundation::ETextAnchor::kStart => SvgClipTextAnchor::kStart,
-            foundation::ETextAnchor::kMiddle => SvgClipTextAnchor::kMiddle,
-            foundation::ETextAnchor::kEnd => SvgClipTextAnchor::kEnd,
+            style_values::ETextAnchor::kStart => SvgClipTextAnchor::kStart,
+            style_values::ETextAnchor::kMiddle => SvgClipTextAnchor::kMiddle,
+            style_values::ETextAnchor::kEnd => SvgClipTextAnchor::kEnd,
         },
         text_path: text_path(element)?,
     })
@@ -505,7 +505,7 @@ fn collect_child(
         return Err("SVG clip reference targets a non-SVG element".into());
     }
     let style = element.style;
-    if style.Display() == foundation::EDisplay::kNone {
+    if style.Display() == style_values::EDisplay::kNone {
         return Ok(());
     }
     // ModifyStrategyForClipPath: clipped clip content falls back to masking,
@@ -520,7 +520,7 @@ fn collect_child(
         // clip-rule and visibility are inherited properties: each element's
         // own StyleRef() already carries its ancestors' values.
         let even_odd = style.ClipRule() == foundation::WindRule::RULE_EVENODD;
-        let visible = style.Visibility() == foundation::EVisibility::kVisible;
+        let visible = style.Visibility() == style_values::EVisibility::kVisible;
         match element.tag() {
             "use" => {
                 let Some(target) = use_instance_root(element)? else {
@@ -661,8 +661,8 @@ fn ContributesToClip(element: LiveNode<'_>) -> bool {
             return false;
         };
         let style = object.StyleRef();
-        if style.Display() == foundation::EDisplay::kNone
-            || style.Visibility() != foundation::EVisibility::kVisible
+        if style.Display() == style_values::EDisplay::kNone
+            || style.Visibility() != style_values::EVisibility::kVisible
         {
             return false;
         }
@@ -672,7 +672,7 @@ fn ContributesToClip(element: LiveNode<'_>) -> bool {
         let Some(use_object) = (unsafe { LayoutObjectFromNode(element).as_ref() }) else {
             return false;
         };
-        if use_object.StyleRef().Display() == foundation::EDisplay::kNone {
+        if use_object.StyleRef().Display() == style_values::EDisplay::kNone {
             return false;
         }
         let Some(content) = ContentElement::of(element) else {
@@ -876,7 +876,7 @@ fn BlendMode(style: &ComputedStyle) -> paint_input_types::paint_input::PaintBlen
 
 fn HasBlend(style: &ComputedStyle) -> bool {
     BlendMode(style) != paint_input_types::paint_input::PaintBlendMode::kNormal
-        || style.Isolation() == foundation::EIsolation::kIsolate
+        || style.Isolation() == style_values::EIsolation::kIsolate
 }
 
 /// The paint server shader of a mask child's fill or stroke
@@ -903,7 +903,7 @@ fn RecordMaskContent(
     use layout_base::internal::svg_resource_hooks::SvgPaintSlot;
     use layout_style_paint::style_paint_values as values;
     let style = element.style;
-    if style.Display() == foundation::EDisplay::kNone {
+    if style.Display() == style_values::EDisplay::kNone {
         return Ok(());
     }
     // Only LayoutObjects paint (`if (!layout_object) continue`).
@@ -932,7 +932,7 @@ fn RecordMaskContent(
         }
     };
     if element.tag() == "g" {
-        if style.Visibility() != foundation::EVisibility::kVisible {
+        if style.Visibility() != style_values::EVisibility::kVisible {
             return Err("hidden mask group with descendant visibility overrides".into());
         }
         push_layers(output);
@@ -946,7 +946,7 @@ fn RecordMaskContent(
     }
     let shape = MaskShape(element)?
         .ok_or_else(|| format!("unsupported mask child {}", element.tag()))?;
-    if style.Visibility() != foundation::EVisibility::kVisible {
+    if style.Visibility() != style_values::EVisibility::kVisible {
         return Ok(());
     }
     let fill_opacity = style.FillOpacity();
@@ -980,7 +980,7 @@ fn RecordMaskContent(
         // SVGObjectPainter applies the sRGB -> linearRGB color filter while
         // painting an SVG mask (kPaintingSVGMask) for linearRGB content.
         apply_srgb_to_linear_color_filter: style.ColorInterpolation()
-            == foundation::EColorInterpolation::kLinearrgb,
+            == style_values::EColorInterpolation::kLinearrgb,
         transform: Some(crate::svg_viewport::Matrix(transform)),
     }));
     pop_layers(output);
@@ -1013,7 +1013,7 @@ pub(crate) fn BuildMaskContent(masker: &LayoutObject) -> SvgMaskGraph {
         y: SvgClipLength::default(),
         width: SvgClipLength::default(),
         height: SvgClipLength::default(),
-        mode: if masker.StyleRef().MaskType() == foundation::EMaskType::kAlpha {
+        mode: if masker.StyleRef().MaskType() == style_values::EMaskType::kAlpha {
             PaintMaskMode::kAlpha
         } else {
             PaintMaskMode::kLuminance

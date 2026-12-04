@@ -17,7 +17,7 @@ pub(crate) fn LiveStickyPaintProperties(
 ) -> (Offset, Option<StickyPositionPaintData>) {
     let mut sticky_offset = Offset::default();
     let mut sticky_constraint = None;
-    if unsafe { &*object }.StyleRef().GetPosition() == foundation::EPosition::kSticky {
+    if unsafe { &*object }.StyleRef().GetPosition() == style_values::EPosition::kSticky {
         let box_model = DynamicTo::<LayoutBoxModelObject>(object);
         if !box_model.is_null() {
             let box_model = unsafe { &*box_model };

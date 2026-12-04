@@ -5,7 +5,7 @@ use crate::{
     computed_style_utils as utils,
     css_values::{self as values, Value},
 };
-use foundation::CSSPropertyID as P;
+use style_values::CSSPropertyID as P;
 use layout_style::style::computed_style::ComputedStyle;
 use std::rc::Rc;
 use style_model::css_primitive_value::UnitType;

@@ -13,9 +13,7 @@ pub struct StyleRule {
 }
 
 // cpp: layoutng_style/style/computed_style_base.h:129-131
-pub use foundation::{
-    RotateTransformOperation, ScaleTransformOperation, TranslateTransformOperation,
-};
+pub use foundation::{RotateTransformOperation, ScaleTransformOperation, TranslateTransformOperation};
 
 // cpp: layoutng_style/style/computed_style.h:91-106
 #[repr(C)]

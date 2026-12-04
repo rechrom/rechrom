@@ -2,7 +2,7 @@
 //! Chromium core/page/drag_controller.h:154-166, .cc:1507-1515.
 use super::chrome_client::ChromeClient;
 use super::drag_state::{DragSourceAction, DragState};
-use foundation::{ EUserDrag};
+use style_values::{EUserDrag};
 use interaction_event_dispatch::core::clipboard::data_transfer::{
     DataTransfer, DataTransferAccessPolicy, DragDataObject, DragImageBitmap, DragOperation,
     WebDragData,

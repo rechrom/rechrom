@@ -15,7 +15,8 @@ use crate::{
         media_query_parser::{MediaQueryFeatureFlags, MediaQueryParser},
     },
 };
-use foundation::{CSSValueID, StringView};
+use foundation::{StringView};
+use style_values::{CSSValueID};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SizesEvaluation {

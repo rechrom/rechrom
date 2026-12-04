@@ -8,7 +8,8 @@ use crate::internal::layout_input::{
     ShapeCoordinate, ShapeOutsideGeometry, ShapeOutsideKind, ShapePoint, ShapeRadius,
     ShapeRadiusKind, ShapeReferenceBox,
 };
-use foundation::{EDisplay, Length};
+use style_values::{EDisplay};
+use foundation::{Length};
 use layout_style::style::{
     basic_shapes::{
         BasicShape, BasicShapeCircle, BasicShapeEllipse, BasicShapeInset, BasicShapePolygon,
@@ -416,7 +417,7 @@ pub(crate) fn FragmentStyleMargin(style: &ComputedStyle) -> crate::internal::lay
 pub(crate) fn FragmentStyleBorderStyles(
     style: &ComputedStyle,
 ) -> [crate::internal::layout_input::BorderLineStyle; 4] {
-    let border = |value: foundation::EBorderStyle| {
+    let border = |value: style_values::EBorderStyle| {
         layout_style_paint::style_paint_values::BorderStyle(value)
     };
     [
@@ -428,15 +429,15 @@ pub(crate) fn FragmentStyleBorderStyles(
 }
 
 pub(crate) fn FragmentStyleOverflow(
-    value: foundation::EOverflow,
+    value: style_values::EOverflow,
 ) -> crate::internal::layout_input::Overflow {
     use crate::internal::layout_input::Overflow as O;
     match value {
-        foundation::EOverflow::kVisible => O::kVisible,
-        foundation::EOverflow::kHidden => O::kHidden,
-        foundation::EOverflow::kScroll => O::kScroll,
-        foundation::EOverflow::kAuto | foundation::EOverflow::kOverlay => O::kAuto,
-        foundation::EOverflow::kClip => O::kClip,
+        style_values::EOverflow::kVisible => O::kVisible,
+        style_values::EOverflow::kHidden => O::kHidden,
+        style_values::EOverflow::kScroll => O::kScroll,
+        style_values::EOverflow::kAuto | style_values::EOverflow::kOverlay => O::kAuto,
+        style_values::EOverflow::kClip => O::kClip,
     }
 }
 
@@ -481,11 +482,11 @@ pub(crate) fn FragmentStylePosition(
 ) -> crate::internal::layout_input::Position {
     use crate::internal::layout_input::Position as P;
     match style.GetPosition() {
-        foundation::EPosition::kStatic => P::kStatic,
-        foundation::EPosition::kRelative => P::kRelative,
-        foundation::EPosition::kAbsolute => P::kAbsolute,
-        foundation::EPosition::kFixed => P::kFixed,
-        foundation::EPosition::kSticky => P::kSticky,
+        style_values::EPosition::kStatic => P::kStatic,
+        style_values::EPosition::kRelative => P::kRelative,
+        style_values::EPosition::kAbsolute => P::kAbsolute,
+        style_values::EPosition::kFixed => P::kFixed,
+        style_values::EPosition::kSticky => P::kSticky,
     }
 }
 
@@ -494,11 +495,11 @@ pub(crate) fn FragmentStyleFloating(
 ) -> crate::internal::layout_input::FloatSide {
     use crate::internal::layout_input::FloatSide as F;
     match style.Floating() {
-        foundation::EFloat::kNone => F::kNone,
-        foundation::EFloat::kLeft => F::kLeft,
-        foundation::EFloat::kRight => F::kRight,
-        foundation::EFloat::kInlineStart => F::kInlineStart,
-        foundation::EFloat::kInlineEnd => F::kInlineEnd,
+        style_values::EFloat::kNone => F::kNone,
+        style_values::EFloat::kLeft => F::kLeft,
+        style_values::EFloat::kRight => F::kRight,
+        style_values::EFloat::kInlineStart => F::kInlineStart,
+        style_values::EFloat::kInlineEnd => F::kInlineEnd,
     }
 }
 

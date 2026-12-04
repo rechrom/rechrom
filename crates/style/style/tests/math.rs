@@ -1,4 +1,5 @@
-use foundation::{CSSPropertyID, String, StringView};
+use foundation::{String, StringView};
+use style_values::{CSSPropertyID};
 use style::{
     css_math_expression_node::{
         CalculationResultCategory as Category, ConsumeMathFunction, MathError,

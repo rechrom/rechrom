@@ -23,7 +23,8 @@
 #![allow(non_snake_case)]
 use crate::css_property_name::CSSPropertyName;
 use crate::css_value::CSSValue;
-use foundation::{kCSSPropertyIDBitLength, AtomicString, CSSPropertyID, ConvertToCSSPropertyID};
+use foundation::{AtomicString};
+use style_values::{kCSSPropertyIDBitLength, CSSPropertyID, ConvertToCSSPropertyID};
 use std::rc::Rc;
 
 // cpp: css_property.h:120-122 CSSProperty::IsAffectedByAll; the direction and

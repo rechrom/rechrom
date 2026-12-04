@@ -1,4 +1,5 @@
-use foundation::{CSSValueID, Visitor};
+use foundation::{Visitor};
+use style_values::{CSSValueID};
 
 use super::style_color::StyleColor;
 

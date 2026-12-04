@@ -3,7 +3,7 @@
 //! conversion dependencies; no document or renderer belongs in this module.
 #![allow(non_snake_case)]
 use super::*;
-use foundation::EInsideLink;
+use style_values::EInsideLink;
 use layout_style::style::gap_data_list::GapDataList;
 use CSSPropertyID::*;
 

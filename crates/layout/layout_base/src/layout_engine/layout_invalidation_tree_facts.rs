@@ -4,7 +4,7 @@
 //! the `layout_invalidation_tree_facts` module gives both interval traces and
 //! sampling profilers the same invalidation owner.
 
-use foundation::TextEmphasisMark;
+use style_values::TextEmphasisMark;
 
 use crate::internal::{
     layout_object::LayoutObject,

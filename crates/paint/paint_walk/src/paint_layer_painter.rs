@@ -83,7 +83,7 @@ fn PaintedOutputInvisible(fragment: &FragmentPaintData) -> bool {
     }
     // Always paint when 'will-change: opacity' is present, or while opacity
     // animates.
-    if style.HasWillChangeProperty(foundation::CSSPropertyID::kOpacity)
+    if style.HasWillChangeProperty(style_values::CSSPropertyID::kOpacity)
         || style.HasCurrentOpacityAnimation()
     {
         return false;
@@ -1114,7 +1114,7 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
             if phase == PaintPhase::kForeground
                 && !blocked
                 && fragment.Style().is_some_and(|style| {
-                    style.Visibility() == foundation::EVisibility::kVisible
+                    style.Visibility() == style_values::EVisibility::kVisible
                 })
                 && !(paint_info.GetPaintFlags() & PaintFlag::kPrivacyPreserving != 0
                     && cross_origin_to_parent)

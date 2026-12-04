@@ -5,7 +5,8 @@
 //! and was removed; only the computed-style helpers shared with the production
 //! builder (style_builder::border_image_application) remain.
 #![allow(non_snake_case)]
-use foundation::{CSSValueID, Length};
+use style_values::{CSSValueID};
+use foundation::{Length};
 use layout_style::style::border_image_length::BorderImageLength;
 use layout_style::style::border_image_length_box::BorderImageLengthBox;
 use layout_style::style::nine_piece_image::{ENinePieceImageRule, NinePieceImage};

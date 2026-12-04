@@ -1,7 +1,8 @@
 #![allow(non_snake_case)]
 #![allow(non_camel_case_types)]
 
-use foundation::{EvaluationInput, LayoutUnit};
+use foundation::{LayoutUnit};
+use foundation::{EvaluationInput};
 use layout::result::FragmentBoxSides;
 use paint_input_types::layout_input::{Edges, Offset, Size};
 use paint_input_types::paint_input::{NinePieceImagePaint, NinePieceImageWidth, PaintImageTileRule};

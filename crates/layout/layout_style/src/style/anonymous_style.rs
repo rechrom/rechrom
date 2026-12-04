@@ -1,4 +1,5 @@
-use foundation::{EDisplay, Member};
+use foundation::{Member};
+use style_values::{EDisplay};
 
 use super::applied_text_decoration::AppliedTextDecorationVector;
 use super::computed_style::{ComputedStyle, ComputedStyleBuilder};

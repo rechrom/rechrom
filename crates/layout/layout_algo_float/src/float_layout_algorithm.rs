@@ -2,7 +2,8 @@
 
 use std::ptr;
 
-use foundation::{EFloat, LayoutUnit, MakeGarbageCollected, TextDirection};
+use foundation::{LayoutUnit, MakeGarbageCollected, TextDirection};
+use style_values::{EFloat};
 use layout_base::block_break_token::BlockBreakToken;
 use layout_base::internal::block_node::BlockNode;
 use layout_base::internal::break_appeal::kBreakAppealPerfect;

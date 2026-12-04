@@ -195,10 +195,10 @@ impl LayoutNode<'_> {
             display_inline_type: object.StyleRef().IsDisplayInlineType(),
             preserve_white_spaces: object.StyleRef().ShouldPreserveWhiteSpaces(),
             collapse_breaks: object.StyleRef().ShouldCollapseBreaks(),
-            visible: object.StyleRef().Visibility() == foundation::EVisibility::kVisible,
+            visible: object.StyleRef().Visibility() == style_values::EVisibility::kVisible,
             br: object.IsBR(),
             selectable: object.IsSelectable(),
-            user_select_all: object.StyleRef().UsedUserSelect() == foundation::EUserSelect::kAll,
+            user_select_all: object.StyleRef().UsedUserSelect() == style_values::EUserSelect::kAll,
             text,
             is_enclosing_block: !object.IsInline(),
             is_rendered_as_non_inline_table_image_or_hr: !object.IsInline()
@@ -221,7 +221,7 @@ impl LayoutNode<'_> {
                 (false, false, false)
             };
         EditingTextIteratorObjectFacts {
-            visible: object.StyleRef().Visibility() == foundation::EVisibility::kVisible,
+            visible: object.StyleRef().Visibility() == style_values::EVisibility::kVisible,
             selectable: object.IsSelectable(),
             is_text: object.IsText(),
             is_box: object.IsBox(),
@@ -256,7 +256,7 @@ impl LayoutNode<'_> {
 #[derive(Clone, Copy, Debug)]
 pub struct EditingMovePageFacts {
     pub padding_box_height: i32,
-    pub overflow_y: foundation::EOverflow,
+    pub overflow_y: style_values::EOverflow,
 }
 impl LayoutNode<'_> {
     pub fn EditingMovePageFacts(&self) -> Option<EditingMovePageFacts> {

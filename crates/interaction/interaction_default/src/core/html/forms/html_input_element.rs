@@ -204,7 +204,7 @@ impl<'a> HTMLInputElement<'a> {
                         .ResolvedStyleFor(index)
                         .and_then(|style| style.ComputedStyle())
                         .is_none_or(|style| {
-                            style.Visibility() == foundation::style_constants::EVisibility::kVisible
+                            style.Visibility() == style_values::style_constants::EVisibility::kVisible
                         })
                 })
                 .unwrap_or(false)

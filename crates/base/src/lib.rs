@@ -41,22 +41,14 @@ pub mod atomic_string;
 pub mod begin_frame;
 pub mod blink_geometry;
 pub mod blink_string;
-pub mod calculation_expression_node;
-pub mod calculation_operator;
-pub mod calculation_value;
 pub mod canvas_child_paint_state;
 pub mod casting;
 pub mod clear_collection_scope;
 pub mod color;
 pub mod compositor_element_id;
-pub mod cpp_ostream;
-pub mod css_bitset;
-pub mod css_property_id;
-pub mod css_value_id;
 pub mod disallow_new_wrapper;
 pub mod display_adjustment_context;
 pub mod dynamic_range_limit;
-pub mod evaluation_input;
 pub mod gc_heap;
 pub mod gc_member;
 pub mod graphics_enums;
@@ -74,13 +66,7 @@ pub mod layout_boundary_geometry;
 pub mod layout_boundary_style;
 pub mod layout_boundary_transform;
 pub mod layout_hit_test;
-pub mod length;
-pub mod length_box;
-pub mod length_functions;
-pub mod length_point;
-pub mod length_size;
 pub mod lifecycle_invalidation;
-pub mod math_functions;
 pub mod math_transform;
 pub mod native_path;
 pub mod overlay_scrollbar_clip_behavior;
@@ -90,17 +76,14 @@ pub mod paint_rect;
 mod path_forward;
 pub mod physical_conversions;
 mod physical_rect;
-pub mod quotes_data;
 pub mod rapidhash;
 pub mod resolved_underline_position;
-pub mod scoped_css_name;
 pub mod scoped_refptr;
 pub mod shape_path;
 pub mod string_statics;
 pub mod string_view;
 pub mod text_position;
 pub mod transform_operation_type;
-pub mod transform_operations;
 pub mod unique_object_id;
 pub use atomic_string::{g_empty_atom, g_null_atom, AtomicString, AtomicStringHashTraits};
 pub use blink_geometry::geometry::transform_state::{TransformAccumulation, TransformState};
@@ -110,7 +93,6 @@ pub use compositor_element_id::{
     CompositorElementId, CompositorElementIdFromUniqueObjectId, CompositorElementIdNamespace,
     NamespaceFromCompositorElementId,
 };
-pub use css_bitset::{CSSBitset, CSSBitsetBase, CSSBitsetIterator};
 pub use gc_heap::{
     BasicPersistent, CollectLayoutHeapForTesting, CollectLayoutHeapIfRequested,
     CollectLayoutHeapIncrementally, FreeLayoutBacking, IsLayoutHeapCollectionRequested,
@@ -146,15 +128,6 @@ pub use layout_boundary_style::{
     LayoutPaintWritingMode, PaintColor,
 };
 pub use layout_boundary_transform::TransformMatrix;
-pub use length::{Length, LengthType, LengthValueRange, PixelsAndPercent};
-pub use length_box::LengthBox;
-pub use length_functions::{
-    FloatValueForLength, FloatValueForLengthWithInput, MinimumValueForLength,
-    MinimumValueForLengthWithInput, PointForLengthPoint, SizeForLengthSize, ValueForLength,
-    ValueForLengthWithInput,
-};
-pub use length_point::LengthPoint;
-pub use length_size::LengthSize;
 pub use lifecycle_invalidation::LifecycleInvalidation;
 pub use math_transform::ItalicMathVariant;
 pub use overlay_scrollbar_clip_behavior::OverlayScrollbarClipBehavior;
@@ -168,19 +141,8 @@ pub use string_statics::InitStringStatics;
 pub use string_view::StringView;
 pub use text_position::OrdinalNumber;
 pub use transform_operation_type::TransformOperationType;
-pub use transform_operations::{
-    EmptyTransformOperations, Matrix3DTransformOperation, RotateTransformOperation,
-    ScaleTransformOperation, TransformOperation, TransformOperations, TranslateTransformOperation,
-};
 pub use unique_object_id::{NewUniqueObjectId, UniqueObjectId};
-pub mod style_aspect_ratio;
-pub mod style_constants;
-pub mod style_flags;
-pub mod style_initial_letter;
-pub mod style_name_scope;
-pub mod style_values;
 pub mod text_decoration_geometry;
-pub mod text_decoration_thickness;
 pub mod text_offset_map;
 pub mod threading_traits;
 pub mod touch_action;
@@ -189,39 +151,22 @@ pub mod values_equivalent;
 pub mod vector_ext;
 pub mod wtf_size_t;
 pub mod wtf_uchar;
-pub use calculation_expression_node::{CalculationExpressionNode, CalculationSizingKeyword};
-pub use calculation_operator::CalculationOperator;
-pub use calculation_value::CalculationValue;
 pub use casting::{CastSource, DowncastFrom, DynamicTo, IsA, To};
 pub use clear_collection_scope::ClearCollectionScope;
-pub use cpp_ostream::CppOstream;
-pub use css_property_id::*;
-pub use css_value_id::*;
 pub use disallow_new_wrapper::DisallowNewWrapper;
 pub use display_adjustment_context::DisplayAdjustmentContext;
 pub use dynamic_range_limit::{DynamicRangeLimit, DynamicRangeLimitKind, DynamicRangeLimitMixture};
-pub use evaluation_input::{CalcSizeKeywordBehavior, EvaluationInput};
 pub use hanging_punctuation::HangingPunctuation;
 pub use hash_functions::{
     AddFloatToHash, AddIntToHash, FloatEqualForHash, GetHash, HashFloat, HashInt, HashInt64,
     HashInts, HashPointer, NormalizeSign,
 };
-pub use quotes_data::QuotesData;
 pub use resolved_underline_position::ResolvedUnderlinePosition;
-pub use scoped_css_name::{
-    ScopedCSSName, ScopedCSSNameList, ScopedCSSNameWrapperPtrHashTraits, TreeScope,
-};
 pub use scoped_refptr::ScopedRefPtr;
-pub use style_aspect_ratio::{EAspectRatioType, StyleAspectRatio};
-pub use style_constants::*;
-pub use style_flags::*;
-pub use style_initial_letter::StyleInitialLetter;
-pub use style_name_scope::{StyleNameScope, StyleNameScopeType};
 pub use text_decoration_geometry::{
     DecorationGeometry, DecorationLineBounds, MakeWave, StrokeStyle, WaveDefinition, WavyPaintRect,
     WavyPatternBounds,
 };
-pub use text_decoration_thickness::TextDecorationThickness;
 pub use text_offset_map::{TextOffsetMap, TextOffsetMapEntry};
 pub use threading_traits::{ThreadAffinity, ThreadingTrait};
 pub use touch_action::{kTouchActionBits, TouchAction, TouchActionToString};
@@ -487,7 +432,6 @@ pub mod intersection_observation_state;
 
 
 
-pub mod css_use_counter;
 
 
 pub mod task_attribution;
@@ -495,3 +439,36 @@ pub mod task_attribution;
 
 pub mod scrollbar_input_state;
 pub mod scrollbar_part;
+
+// Blink platform/geometry Length and calc(), platform/transforms
+// TransformOperations: platform values below the style roots.
+pub mod calculation_expression_node;
+pub mod calculation_operator;
+pub mod calculation_value;
+pub mod cpp_ostream;
+pub mod evaluation_input;
+pub mod length;
+pub mod length_box;
+pub mod length_functions;
+pub mod length_point;
+pub mod length_size;
+pub mod math_functions;
+pub mod transform_operations;
+pub use length::{Length, LengthType, LengthValueRange, PixelsAndPercent};
+pub use length_box::LengthBox;
+pub use length_functions::{
+    FloatValueForLength, FloatValueForLengthWithInput, MinimumValueForLength,
+    MinimumValueForLengthWithInput, PointForLengthPoint, SizeForLengthSize, ValueForLength,
+    ValueForLengthWithInput,
+};
+pub use length_point::LengthPoint;
+pub use length_size::LengthSize;
+pub use transform_operations::{
+    EmptyTransformOperations, Matrix3DTransformOperation, RotateTransformOperation,
+    ScaleTransformOperation, TransformOperation, TransformOperations, TranslateTransformOperation,
+};
+pub use calculation_expression_node::{CalculationExpressionNode, CalculationSizingKeyword};
+pub use calculation_operator::CalculationOperator;
+pub use calculation_value::CalculationValue;
+pub use cpp_ostream::CppOstream;
+pub use evaluation_input::{CalcSizeKeywordBehavior, EvaluationInput};

@@ -16,7 +16,8 @@
 
 #![allow(non_snake_case)]
 
-use foundation::{ FloatValueForLength, Length, PointAndTangent};
+use foundation::{PointAndTangent};
+use foundation::{FloatValueForLength, Length};
 use layout_style::style::{
     basic_shapes::{
         BasicShape, BasicShapeCircle, BasicShapeEllipse, BasicShapeInset, BasicShapePolygon,

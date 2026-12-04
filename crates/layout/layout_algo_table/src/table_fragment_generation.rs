@@ -3,10 +3,8 @@ use crate::{
     table_break_token_data::TableBreakTokenData, table_child_iterator::TableChildIterator,
     table_layout_algorithm::TableLayoutAlgorithm, table_layout_support::*,
 };
-use foundation::{
-    kIndefiniteSize, DynamicTo, EBoxDecorationBreak, ECaptionSide, HeapVector, LayoutUnit,
-    MakeGarbageCollected, To, UnsupportedLayout, Vector, WritingDirectionMode,
-};
+use foundation::{kIndefiniteSize, DynamicTo, HeapVector, LayoutUnit, MakeGarbageCollected, To, UnsupportedLayout, Vector, WritingDirectionMode};
+use style_values::{EBoxDecorationBreak, ECaptionSide};
 use layout_base::{
     block_break_token::BlockBreakToken,
     box_fragment_builder::BoxFragmentBuilder,

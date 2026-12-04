@@ -48,7 +48,8 @@ use crate::container_query_evaluator::{
 use dom::persistent_document::{CompatibilityMode, DOMAttribute, DOMNodeType};
 use crate::style_resolver_state::ComputedStyleHandle;
 use dom::Document;
-use foundation::{AtomicString, CSSPropertyID, EInsideLink};
+use foundation::{AtomicString};
+use style_values::{CSSPropertyID, EInsideLink};
 use layout_style::style::computed_style_constants::{IsHighlightPseudoElement, PseudoId};
 use std::borrow::Cow;
 use std::cell::RefCell;

@@ -3,10 +3,10 @@
 
 use font_engine::description::IsVerticalBaseline;
 use font_engine::description::FontOrientation;
-use foundation::{
-    EDisplay, ETextAlign, EWordBreak, LayoutUnit, Length, LengthSize, Member, TextDecorationLine,
-    TextEmphasisMark, WritingMode,
-};
+use foundation::{LayoutUnit, Member, WritingMode};
+use style_values::{TextDecorationLine};
+use style_values::{EDisplay, ETextAlign, EWordBreak, TextEmphasisMark};
+use foundation::{Length, LengthSize};
 use crate::internal::layout_text_combine::LayoutTextCombine;
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use layout_style::style::computed_style_constants::EVerticalAlign;

@@ -1,6 +1,6 @@
-use foundation::{
-    kETextTransformBits, kTextDecorationLineBits, kTextDecorationSkipSpacesBits, EDisplay,
-    ETextTransform, TextDecorationLine, TextDecorationSkipSpaces,
+use style_values::{
+    kETextTransformBits, kTextDecorationLineBits, kTextDecorationSkipSpacesBits, EDisplay, ETextTransform,
+    TextDecorationLine, TextDecorationSkipSpaces,
 };
 
 #[test]

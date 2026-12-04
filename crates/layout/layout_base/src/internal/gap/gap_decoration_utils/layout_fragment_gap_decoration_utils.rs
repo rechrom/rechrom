@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 
-use foundation::{RuleBreak, RuleVisibilityItems, Vector};
+use foundation::{Vector};
+use style_values::{RuleBreak, RuleVisibilityItems};
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::grid_enums::GridTrackSizingDirection;
 

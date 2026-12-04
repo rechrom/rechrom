@@ -2,10 +2,9 @@
 //! Chromium typography computed style fields and converter branches.
 #![allow(non_snake_case)]
 use super::*;
-use foundation::{
-    AtomicString, ERubyOverhang, RubyPosition, TextDecorationSkipSpaces, TextEmphasisFill,
-    TextEmphasisMark,
-};
+use foundation::{AtomicString};
+use style_values::{TextDecorationSkipSpaces};
+use style_values::{ERubyOverhang, RubyPosition, TextEmphasisFill, TextEmphasisMark};
 use layout_style::style::{
     computed_style_constants::TextEmphasisPosition,
     style_hyphenate_limit_chars::StyleHyphenateLimitChars, text_size_adjust::TextSizeAdjust,

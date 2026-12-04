@@ -12,7 +12,8 @@ use cssom::{
     editing_style::{EditingStyleError as Error, EditingStyleOperation as Op},
     CSSInlineStyle,
 };
-use foundation::{CSSPropertyID as P, CSSValueID as V, TextDirection};
+use foundation::{TextDirection};
+use style_values::{CSSPropertyID as P, CSSValueID as V};
 use layout_style::style::computed_style::ComputedStyle;
 use std::rc::Rc;
 use style_model::properties::css_property::CSSProperty;

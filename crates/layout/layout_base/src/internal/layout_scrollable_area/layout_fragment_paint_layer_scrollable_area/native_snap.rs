@@ -198,7 +198,7 @@ fn CalculateSnapAreaData(
     Ok(cc::SnapAreaData::new(
         &align,
         &Rect(area_rect),
-        style.ScrollSnapStop() == foundation::EScrollSnapStop::kAlways,
+        style.ScrollSnapStop() == style_values::EScrollSnapStop::kAlways,
         area.EditingNodeFacts().has_focus_within,
         scroll_snap::ElementId::new(id.GetInternalValue()),
     ))

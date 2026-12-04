@@ -2,7 +2,8 @@
 //! core/style/style_ray.h:25-72 and style_ray.cc:17-157.
 #![allow(non_snake_case)]
 use super::basic_shapes::{BasicShape, ShapeType};
-use foundation::{ LengthPoint, Path, PointAndTangent, Traceable, Visitor};
+use foundation::{Path, PointAndTangent, Traceable, Visitor};
+use foundation::{LengthPoint};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RaySize {
     kClosestSide,

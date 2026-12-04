@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+style_values = { path = "../../base/style_values" }
 gfx = { path = "../../base/gfx" }
 interaction_scrolling = { path = "../interaction_scrolling" }
 # ClipboardCommands' PNG paste builds Blink's data: image markup

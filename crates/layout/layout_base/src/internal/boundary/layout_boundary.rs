@@ -24,13 +24,10 @@ use font_engine::{
 };
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 use foundation::graphics_types::graphics::paint::display_item_client::DisplayItemClient;
-use foundation::{
-     AtomicString, DynamicTo, EBorderStyle, EBoxDecorationBreak, EDisplay, EOverscrollBehavior,
-    ETextTransform,
-    LayoutUnit, Length, MakeGarbageCollected, Member, Persistent, PhysicalOffset, PhysicalRect,
-    PhysicalSize, String as BlinkString, TextDecorationLine, TextEmphasisMark, TextOffsetMap, To,
-    UnsupportedLayout, WritingMode as StyleWritingMode,
-};
+use foundation::{AtomicString, DynamicTo, LayoutUnit, MakeGarbageCollected, Member, Persistent, PhysicalOffset, PhysicalRect, PhysicalSize, String as BlinkString, TextOffsetMap, To, UnsupportedLayout, WritingMode as StyleWritingMode};
+use style_values::{ETextTransform, TextDecorationLine};
+use style_values::{EBorderStyle, EBoxDecorationBreak, EDisplay, EOverscrollBehavior, TextEmphasisMark};
+use foundation::{Length};
 use crate::block_break_token::BlockBreakToken;
 use crate::fragment_item::{FragmentItem, ItemType};
 use crate::fragment_tree::{

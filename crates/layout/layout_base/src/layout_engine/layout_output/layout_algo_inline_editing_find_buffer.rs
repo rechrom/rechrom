@@ -96,8 +96,8 @@ impl LayoutNode<'_> {
     pub fn EditingFindStyleFacts(&self) -> EditingFindStyleFacts {
         let style = self.object.StyleRef();
         EditingFindStyleFacts {
-            display_none: style.Display() == foundation::EDisplay::kNone,
-            visible: style.Visibility() == foundation::EVisibility::kVisible,
+            display_none: style.Display() == style_values::EDisplay::kNone,
+            visible: style.Visibility() == style_values::EVisibility::kVisible,
             inert: style.IsInert(),
             collapse_spaces: style.ShouldCollapseWhiteSpaces(),
             ensured: style.IsEnsuredInDisplayNone(),

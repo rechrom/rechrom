@@ -4,7 +4,8 @@ use crate::{
     layout_table_cell::LayoutTableCell, layout_table_column::LayoutTableColumn,
     layout_table_row::LayoutTableRow, layout_table_section::LayoutTableSection,
 };
-use foundation::{EDisplay, MakeGarbageCollected};
+use foundation::{MakeGarbageCollected};
+use style_values::{EDisplay};
 use layout_base::internal::{
     layout_object::LayoutObject,
     layout_object_factory_set::{LayoutObjectCreation, LayoutObjectFactorySet},

@@ -285,10 +285,10 @@ pub(super) fn element_kind_html(
     }
     let list_item = matches!(
         style.Display(),
-        foundation::EDisplay::kListItem
-            | foundation::EDisplay::kInlineListItem
-            | foundation::EDisplay::kFlowRootListItem
-            | foundation::EDisplay::kInlineFlowRootListItem
+        style_values::EDisplay::kListItem
+            | style_values::EDisplay::kInlineListItem
+            | style_values::EDisplay::kFlowRootListItem
+            | style_values::EDisplay::kInlineFlowRootListItem
     );
     if list_item {
         return NodeKind::kListItem;

@@ -1,6 +1,6 @@
 #![allow(non_snake_case, non_upper_case_globals, non_camel_case_types)]
 // cpp: third_party/blink/renderer/core/css/white_space.h:11
-use foundation::{TextWrapMode, TextWrapStyle};
+use style_values::{TextWrapMode, TextWrapStyle};
 
 // cpp: third_party/blink/renderer/core/css/white_space.h:21-33
 // C++ enum class with u8 underlying type permits any combined bit pattern.
@@ -135,7 +135,7 @@ mod tests {
     use crate::white_space;
     #[test]
     fn whitespace_all_longhand_combinations() {
-        use foundation::TextWrapMode;
+        use style_values::TextWrapMode;
         use white_space::*;
         for collapse in 0..4 {
             for wrap in 0..2 {

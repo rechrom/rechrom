@@ -147,7 +147,7 @@ fn count(root: &LayoutResultHandle, id: u64) -> usize {
     visit(PaintFragmentCursor::FromHandle(root), id)
 }
 
-fn display(page: &Page, name: &str) -> foundation::EDisplay {
+fn display(page: &Page, name: &str) -> style_values::EDisplay {
     let owner = page.Document();
     let document = owner.GetDocument();
     let index = document.FindNodeById(id(page, name)).unwrap();
@@ -184,7 +184,7 @@ fn hidden_slot_suppresses_assigned_subtree_and_retains_control_and_old_frames() 
         );
         assert_eq!(
             display(&page, "panel-slot"),
-            foundation::EDisplay::kContents
+            style_values::EDisplay::kContents
         );
         let panel_id = id(&page, "panel");
         let control_id = id(&page, "control");
@@ -197,7 +197,7 @@ fn hidden_slot_suppresses_assigned_subtree_and_retains_control_and_old_frames() 
             );
             assert_eq!(
                 display(&page, "panel-slot"),
-                foundation::EDisplay::kNone,
+                style_values::EDisplay::kNone,
                 "HTML hidden must enter the native computed style before attachment"
             );
             let frame = &page.CurrentFrame().unwrap().fragments;
@@ -215,7 +215,7 @@ fn hidden_slot_suppresses_assigned_subtree_and_retains_control_and_old_frames() 
             );
             assert_eq!(
                 display(&page, "panel-slot"),
-                foundation::EDisplay::kContents
+                style_values::EDisplay::kContents
             );
             assert_eq!(
                 find(&page.CurrentFrame().unwrap().fragments, panel_id)
@@ -236,7 +236,7 @@ fn hidden_slot_suppresses_assigned_subtree_and_retains_control_and_old_frames() 
         evaluate(&mut page, "slot.style.display = 'contents';");
         assert_eq!(
             display(&page, "panel-slot"),
-            foundation::EDisplay::kContents,
+            style_values::EDisplay::kContents,
             "author style overrides hidden presentational hint"
         );
         assert!(find(&page.CurrentFrame().unwrap().fragments, panel_id).is_some());
@@ -260,7 +260,7 @@ fn hidden_slot_suppresses_fallback_and_ordinary_hidden_subtrees() {
         "#,
         );
         for name in ["fallback-slot", "ordinary"] {
-            assert_eq!(display(&page, name), foundation::EDisplay::kNone, "{name}");
+            assert_eq!(display(&page, name), style_values::EDisplay::kNone, "{name}");
         }
         for name in ["fallback", "ordinary", "nested"] {
             assert!(
@@ -274,7 +274,7 @@ fn hidden_slot_suppresses_fallback_and_ordinary_hidden_subtrees() {
         );
         assert_eq!(
             display(&page, "fallback-slot"),
-            foundation::EDisplay::kContents
+            style_values::EDisplay::kContents
         );
         assert_eq!(
             find(

@@ -2,9 +2,8 @@
 
 use std::ops::{Deref, DerefMut};
 
-use foundation::{
-    kIndefiniteSize, ETextAlign, LayoutUnit, MakeGarbageCollected, To, WritingDirectionMode,
-};
+use foundation::{kIndefiniteSize, LayoutUnit, MakeGarbageCollected, To, WritingDirectionMode};
+use style_values::{ETextAlign};
 use layout_base::block_break_token::BlockBreakToken;
 use layout_base::box_fragment_builder::BoxFragmentBuilder;
 use layout_base::internal::algorithm_entry::LayoutAlgorithmImplementation;

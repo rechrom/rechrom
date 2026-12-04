@@ -81,7 +81,7 @@ impl StructuralCommand {
                         .is_some_and(|s| {
                             matches!(
                                 s.Display(),
-                                foundation::EDisplay::kInline | foundation::EDisplay::kRuby
+                                style_values::EDisplay::kInline | style_values::EDisplay::kRuby
                             )
                         })
             })
@@ -171,8 +171,8 @@ impl StructuralCommand {
                     .and_then(|s| s.ComputedStyle())
                     .map(|s| {
                         (
-                            s.Visibility() == foundation::style_constants::EVisibility::kHidden,
-                            s.Display() == foundation::style_constants::EDisplay::kNone,
+                            s.Visibility() == style_values::style_constants::EVisibility::kHidden,
+                            s.Display() == style_values::style_constants::EDisplay::kNone,
                         )
                     })
             })

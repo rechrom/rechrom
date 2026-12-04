@@ -17,8 +17,9 @@ use crate::execution_context::{
     Referrer,
 };
 use crate::css_values::KURL;
-use foundation::css_use_counter::{CSSParserFeature, CSSUseCounter};
-use foundation::{CSSPropertyID, String};
+use style_values::css_use_counter::{CSSParserFeature, CSSUseCounter};
+use foundation::{String};
+use style_values::{CSSPropertyID};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use style_model::css_resource_fetch_restriction::ResourceFetchRestriction;

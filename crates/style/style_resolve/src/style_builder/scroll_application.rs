@@ -2,7 +2,8 @@
 //! Generated scroll Apply* plus the Chromium scrollbar/snap converters.
 #![allow(non_snake_case)]
 use super::*;
-use foundation::{EOverscrollBehavior, MakeGarbageCollected, Member};
+use foundation::{MakeGarbageCollected, Member};
+use style_values::{EOverscrollBehavior};
 use layout_style::style::computed_style_constants::ScrollbarGutter;
 use layout_style::style::{scroll_snap_data::cc, style_scrollbar_color::StyleScrollbarColor};
 

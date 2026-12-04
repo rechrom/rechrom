@@ -4,7 +4,7 @@
 //
 // cpp: third_party/blink/renderer/core/css/css_color_channel_map.h:13-17
 
-use foundation::CSSValueID;
+use style_values::CSSValueID;
 use std::collections::HashMap;
 
 // Used in channel keyword substitutions for relative color syntax. A missing

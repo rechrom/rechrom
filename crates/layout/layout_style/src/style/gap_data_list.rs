@@ -1,4 +1,6 @@
-use foundation::{EBorderStyle, HeapVector, Length, String, Vector, VectorExt, Visitor, WtfSizeT};
+use foundation::{HeapVector, String, Vector, VectorExt, Visitor, WtfSizeT};
+use style_values::{EBorderStyle};
+use foundation::{Length};
 
 use super::gap_data::{GapData, GapRepeatedValues, GapValue};
 use crate::css::style_color::StyleColor;

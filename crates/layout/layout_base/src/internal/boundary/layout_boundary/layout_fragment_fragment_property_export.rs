@@ -315,7 +315,7 @@ pub(super) fn ExportProperties(
             );
         // Source: core/paint/paint_property_tree_builder.cc:3634-3635.
         output.prevent_scroll_axis_locking =
-            layout_style.ScrollAxisLock() == foundation::EScrollAxisLock::kNone;
+            layout_style.ScrollAxisLock() == style_values::EScrollAxisLock::kNone;
     }
     // SVG shape, transform, viewport and viewBox are read live from the
     // LayoutSVG owners (PaintProperties::SvgShape / SvgViewport / ...).

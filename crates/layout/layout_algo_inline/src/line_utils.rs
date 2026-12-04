@@ -2,7 +2,8 @@
 #![allow(non_snake_case)]
 
 use font_engine::description::FontHeight;
-use foundation::{EPosition, LayoutUnit};
+use foundation::{LayoutUnit};
+use style_values::{EPosition};
 use layout_base::internal::constraint_space::ConstraintSpace;
 use layout_base::internal::relative_utils::ComputeRelativeOffset;
 use layout_geometry::geometry::logical_offset::LogicalOffset;

@@ -22,9 +22,8 @@ use crate::css_property_names::{FindProperty, ResolveCSSPropertyID};
 use crate::css_value::CSSValuePayload;
 use crate::css_value_keywords::{GetCSSValueName, IsValueAllowedInMode};
 use crate::css_values::{self as values, PropertyValue, Value};
-use foundation::{
-    CSSPropertyID, CSSValueID, Color, ColorSpace, HueInterpolationMethod, String, StringView,
-};
+use foundation::{Color, ColorSpace, HueInterpolationMethod, String, StringView};
+use style_values::{CSSPropertyID, CSSValueID};
 use std::rc::Rc;
 
 

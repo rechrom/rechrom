@@ -7,9 +7,9 @@ use crate::{
     media_queries::MediaValuesCachedData, css_values::Value,
     properties::longhand_dispatch::LonghandApplicationError,
 };
-use foundation::{
-    BlendMode, CSSPropertyID, CSSValueID, Length, LengthPoint, LengthSize, LengthType,
-};
+use foundation::{BlendMode};
+use style_values::{CSSPropertyID, CSSValueID};
+use foundation::{Length, LengthPoint, LengthSize, LengthType};
 use layout_style::style::{
     computed_style::{ComputedStyle, ComputedStyleBuilder},
     computed_style_constants::{

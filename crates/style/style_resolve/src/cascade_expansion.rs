@@ -28,9 +28,8 @@ use style_sheets::property_registry::PropertyRegistry;
 use crate::css_property_name::CSSPropertyName;
 use crate::properties::css_property::CSSProperty;
 use crate::valid_property_filter::ValidPropertyFilter;
-use foundation::{
-    kIntFirstCSSProperty, kIntLastCSSProperty, AtomicString, CSSPropertyID, ConvertToCSSPropertyID,
-};
+use foundation::{AtomicString};
+use style_values::{kIntFirstCSSProperty, kIntLastCSSProperty, CSSPropertyID, ConvertToCSSPropertyID};
 
 // cpp: custom_property.cc:30-37 CustomProperty(name, document): a custom
 // property is inherited unless its @property registration says otherwise.

@@ -5,10 +5,8 @@ use crate::{
         ColspanCellTabulator, ComputeMaxColumn, ComputeMaximumNonMergeableColumnCount,
     },
 };
-use foundation::{
-    EBorderCollapse, EBorderStyle, HeapVector, LayoutUnit, MakeGarbageCollected, Member,
-    PhysicalToLogical, Vector, WritingDirectionMode,
-};
+use foundation::{HeapVector, LayoutUnit, MakeGarbageCollected, Member, PhysicalToLogical, Vector, WritingDirectionMode};
+use style_values::{EBorderCollapse, EBorderStyle};
 use layout_base::internal::{
     block_node::BlockNode,
     constraint_space_builder::ConstraintSpaceBuilder,

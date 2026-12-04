@@ -14,10 +14,8 @@ use crate::{
     physical_box_fragment::PhysicalBoxFragment,
     physical_fragment::PhysicalFragment,
 };
-use foundation::{
-    layout_hit_test::LayoutHitTestKind, DynamicTo, EPointerEvents, EVisibility, PhysicalOffset,
-    PhysicalRect,
-};
+use foundation::{layout_hit_test::LayoutHitTestKind, DynamicTo, PhysicalOffset, PhysicalRect};
+use style_values::{EPointerEvents, EVisibility};
 use layout_geometry::geometry::physical_rect::PhysicalRectExt;
 use layout_style::style::computed_style::ComputedStyle;
 #[derive(Clone, Copy)]

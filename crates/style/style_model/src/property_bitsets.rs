@@ -6,7 +6,7 @@
 
 #![allow(non_upper_case_globals)]
 
-use foundation::{CSSBitset, CSSPropertyID};
+use style_values::{CSSBitset, CSSPropertyID};
 
 pub const kLogicalGroupProperties: CSSBitset = CSSBitset::FromList(&[
     CSSPropertyID::kInternalVisitedBorderBlockEndColor,

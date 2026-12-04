@@ -6,7 +6,7 @@ use crate::css_computed_style_declaration::{
     CSSComputedStyleDeclaration, ComputedStyleValueError, ComputedStyleValueOptions,
 };
 use style_match::cascade_origin::CascadeOrigin;
-use foundation::CSSPropertyID;
+use style_values::CSSPropertyID;
 use layout_style::style::computed_style::ComputedStyle;
 use std::rc::Rc;
 use style_parser::css_property_value_set::CSSPropertyValueSet;

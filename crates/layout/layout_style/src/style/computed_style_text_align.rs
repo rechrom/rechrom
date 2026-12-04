@@ -1,4 +1,4 @@
-use foundation::{ETextAlign, ETextAlignLast};
+use style_values::{ETextAlign, ETextAlignLast};
 
 use super::computed_style::ComputedStyle;
 

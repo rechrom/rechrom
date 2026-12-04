@@ -11,7 +11,7 @@
 #![allow(non_upper_case_globals)]
 
 use super::css_property::CSSProperty;
-use foundation::CSSPropertyID;
+use style_values::CSSPropertyID;
 use std::sync::LazyLock;
 
 // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/css_property_instances.h:850

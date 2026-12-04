@@ -1,40 +1,17 @@
 use std::cell::Cell;
 
 use font_engine::description::Font;
-use foundation::{
-    g_null_atom, keywords, AtomicString, CSSValueID, Color, DynamicRangeLimit,
-    DynamicRangeLimitKind, EAlignmentBaseline, EAspectRatioType, EBaselineSource, EBorderStyle,
-    EBoxDecorationBreak, EBufferedRendering, EColorInterpolation, EColorRendering, ECursor,
-    EDominantBaseline, EFrameSizing, EMaskType, EShapeRendering, ETextAnchor, ETextBoxTrim,
-    ETextTransform, EVectorEffect, EmptyTransformOperations, Length, LengthBox, LengthPoint,
-    LengthSize, LineCap, LineJoin, MakeGarbageCollected, Member, ScopedRefPtr, StyleAspectRatio,
-    TabSize, TextDecorationThickness, TouchAction, Vector, Visitor, WindRule,
-};
-use foundation::{
-    BlendMode, EBackfaceVisibility, EBoxAlignment, EBoxOrient, EBoxPack, EBreakBetween,
-    EBreakInside, EColumnFill, EColumnSpan, EColumnWrap, EContinue, EFlexDirection, EGridLanesPack,
-    EInternalOverscrollContainer, EInternalOverscrollPosition, EInternalUnbounded, EIsolation,
-    EMaxContentSizing, EObjectFit, EOverlay, EOverscrollBehavior, EOverscrollContainerType,
-    EPageMarginSafety, EPositionTryOrder, EReadingFlow, EResize, ERuleOverlap, EScrollAxisLock,
-    EScrollInitialTarget, EScrollTargetGroup, EScrollbarWidth, ETextDecorationStyle,
-    ETransformStyle3D, EUserDrag, EViewTransitionScope, RuleBreak, RuleVisibilityItems,
-};
-use foundation::{
-    EBlockEllipsis, EDraggableRegionMode, EEmptyCells, EForcedColorAdjust, EImageRendering,
-    EInteractivity, EInterpolateSize, EMathShift, EMathStyle, EOverflowWrap, ERubyAlign,
-    ERubyOverhang, ESpeak, ETextAlignLast, ETextAutospace, ETextCombine, ETextDecorationSkipInk,
-    ETextOrientation, ETextSecurity, EUserModify, EUserSelect, EWordBreak, HangingPunctuation,
-    Hyphens, ImageAnimationEnum, LineBreak, RespectImageOrientationEnum, RubyPosition,
-    TextDecorationSkipSpaces, TextEmphasisFill, TextEmphasisMark, TextJustify,
-};
-use foundation::{
-    EBorderCollapse, EBoxDirection, EBoxSizing, ECaptionSide, ECaretAnimation, ECaretShape, EClear,
-    EContentVisibility, EDisplay, EFloat, EInlineBlockBaselineEdge, EInsideLink,
-    EListStylePosition, EOrder, EOriginTrialTestProperty, EOverflow, EOverflowAnchor,
-    EPointerEvents, EPosition, EPrintColorAdjust, EScrollSnapStop, ETableLayout, ETextAlign,
-    ETransformBox, EVisibility, TextDirection, TextWrapMode, TextWrapStyle, UnicodeBidi,
-    WritingMode,
-};
+use foundation::{g_null_atom, keywords, AtomicString, Color, DynamicRangeLimit, DynamicRangeLimitKind, LineCap, LineJoin, MakeGarbageCollected, Member, ScopedRefPtr, TabSize, TouchAction, Vector, Visitor, WindRule};
+use style_values::{ETextTransform};
+use style_values::{CSSValueID, EAlignmentBaseline, EAspectRatioType, EBaselineSource, EBorderStyle, EBoxDecorationBreak, EBufferedRendering, EColorInterpolation, EColorRendering, ECursor, EDominantBaseline, EFrameSizing, EMaskType, EShapeRendering, ETextAnchor, ETextBoxTrim, EVectorEffect, StyleAspectRatio, TextDecorationThickness};
+use foundation::{EmptyTransformOperations, Length, LengthBox, LengthPoint, LengthSize};
+use foundation::{BlendMode};
+use style_values::{EBackfaceVisibility, EBoxAlignment, EBoxOrient, EBoxPack, EBreakBetween, EBreakInside, EColumnFill, EColumnSpan, EColumnWrap, EContinue, EFlexDirection, EGridLanesPack, EInternalOverscrollContainer, EInternalOverscrollPosition, EInternalUnbounded, EIsolation, EMaxContentSizing, EObjectFit, EOverlay, EOverscrollBehavior, EOverscrollContainerType, EPageMarginSafety, EPositionTryOrder, EReadingFlow, EResize, ERuleOverlap, EScrollAxisLock, EScrollInitialTarget, EScrollTargetGroup, EScrollbarWidth, ETextDecorationStyle, ETransformStyle3D, EUserDrag, EViewTransitionScope, RuleBreak, RuleVisibilityItems};
+use foundation::{HangingPunctuation, ImageAnimationEnum, RespectImageOrientationEnum, TextJustify};
+use style_values::{TextDecorationSkipSpaces};
+use style_values::{EBlockEllipsis, EDraggableRegionMode, EEmptyCells, EForcedColorAdjust, EImageRendering, EInteractivity, EInterpolateSize, EMathShift, EMathStyle, EOverflowWrap, ERubyAlign, ERubyOverhang, ESpeak, ETextAlignLast, ETextAutospace, ETextCombine, ETextDecorationSkipInk, ETextOrientation, ETextSecurity, EUserModify, EUserSelect, EWordBreak, Hyphens, LineBreak, RubyPosition, TextEmphasisFill, TextEmphasisMark};
+use foundation::{TextDirection, UnicodeBidi, WritingMode};
+use style_values::{EBorderCollapse, EBoxDirection, EBoxSizing, ECaptionSide, ECaretAnimation, ECaretShape, EClear, EContentVisibility, EDisplay, EFloat, EInlineBlockBaselineEdge, EInsideLink, EListStylePosition, EOrder, EOriginTrialTestProperty, EOverflow, EOverflowAnchor, EPointerEvents, EPosition, EPrintColorAdjust, EScrollSnapStop, ETableLayout, ETextAlign, ETransformBox, EVisibility, TextWrapMode, TextWrapStyle};
 
 use super::text_size_adjust::TextSizeAdjust;
 use crate::css::style_auto_color::StyleAutoColor;

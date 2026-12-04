@@ -2,7 +2,7 @@
 //! Chromium column-rule converters into computed style GapDataList storage.
 #![allow(non_snake_case)]
 use super::*;
-use foundation::{EBorderStyle, EInsideLink};
+use style_values::{EBorderStyle, EInsideLink};
 use layout_style::style::{
     gap_data::{GapData, GapValue},
     gap_data_list::GapDataList,

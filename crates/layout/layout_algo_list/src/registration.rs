@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 
-use foundation::{AtomicString, EListStylePosition, LayoutUnit, MakeGarbageCollected};
+use foundation::{AtomicString, LayoutUnit, MakeGarbageCollected};
+use style_values::{EListStylePosition};
 use layout_base::internal::layout_input::NodeKind;
 use layout_base::internal::layout_object_factory_set::LayoutObjectCreation;
 use layout_base::internal::layout_object::LayoutObject;

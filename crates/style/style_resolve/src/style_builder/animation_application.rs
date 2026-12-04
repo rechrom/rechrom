@@ -3,7 +3,8 @@
 #![allow(non_snake_case)]
 use super::*;
 use crate::css_values::ListSeparator;
-use foundation::{AtomicString, MakeGarbageCollected, Member, ScopedCSSName};
+use foundation::{AtomicString, MakeGarbageCollected, Member};
+use style_values::{ScopedCSSName};
 use layout_style::style::css_timing_data::{CompositeOperation, StyleTimeline};
 
 pub(super) fn IsAnimationProperty(id: CSSPropertyID) -> bool {

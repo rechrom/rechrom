@@ -172,7 +172,7 @@ impl EditingPositionContext<'_> {
     pub fn IsTextControlForUserSelect(&self, n: &u64) -> bool {
         EditingPositionContext::IsTextControl(self, n)
     }
-    pub fn LayoutUsedValueOfUserSelect(&self, n: &u64) -> Option<foundation::EUserSelect> {
+    pub fn LayoutUsedValueOfUserSelect(&self, n: &u64) -> Option<style_values::EUserSelect> {
         self.Layout(n)?;
         let mut index = self.Index(n)?;
         loop {
@@ -481,7 +481,7 @@ pub fn QuerySelectionGeometry(
                 }
                 fn LayoutSelectionStyle(
                     &self,
-                ) -> Option<(foundation::EUserSelect, foundation::EUserDrag)> {
+                ) -> Option<(style_values::EUserSelect, style_values::EUserDrag)> {
                     let (_, select, drag) = self
                         .context
                         .Layout(&self.node)?

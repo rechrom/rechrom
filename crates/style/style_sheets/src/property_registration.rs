@@ -16,7 +16,8 @@ use crate::{
     css_values as values,
     parsed_style_sheet::Backend,
 };
-use foundation::{CSSValueID, String};
+use foundation::{String};
+use style_values::{CSSValueID};
 use std::rc::Rc;
 pub fn ConvertSyntax(value: Option<&values::Value>) -> Option<CSSSyntaxDefinition> {
     match value?.Payload() {

@@ -10,11 +10,8 @@ use foundation::transform_operations::{
     Matrix3DTransformOperation, MatrixTransformOperation, PerspectiveTransformOperation,
     SkewTransformOperation,
 };
-use foundation::{
-     MakeGarbageCollected, Member, RotateTransformOperation, ScaleTransformOperation,
-    TransformOperation, TransformOperationType as O, TransformOperations,
-    TranslateTransformOperation,
-};
+use foundation::{MakeGarbageCollected, Member, TransformOperationType as O};
+use foundation::{RotateTransformOperation, ScaleTransformOperation, TransformOperation, TransformOperations, TranslateTransformOperation};
 
 type Converted<T> = std::result::Result<T, LonghandApplicationError>;
 pub(super) fn IsTransformProperty(id: CSSPropertyID) -> bool {

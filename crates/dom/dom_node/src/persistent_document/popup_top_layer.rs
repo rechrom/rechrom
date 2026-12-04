@@ -192,7 +192,7 @@ impl PersistentDocument {
             };
             if style.is_none()
                 || overlay_property_enabled
-                    && style.is_some_and(|style| style.Overlay() == foundation::EOverlay::kNone)
+                    && style.is_some_and(|style| style.Overlay() == style_values::EOverlay::kNone)
             {
                 to_remove.push(element);
             }

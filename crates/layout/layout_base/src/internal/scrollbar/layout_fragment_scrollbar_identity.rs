@@ -9,7 +9,8 @@ use super::super::layout_scrollable_area::PaintLayerScrollableArea;
 use super::super::scrollbar_orientation::ScrollbarOrientation;
 use foundation::graphics_types::graphics::paint::display_item_client::DisplayItemClient;
 use foundation::scrollbar_part::ScrollbarPart;
-use foundation::{ EScrollbarWidth, Member, PaintInvalidationReason, Traceable, Visitor};
+use foundation::{Member, PaintInvalidationReason, Traceable, Visitor};
+use style_values::{EScrollbarWidth};
 use std::cell::Cell;
 
 #[repr(C)]

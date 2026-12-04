@@ -2,7 +2,8 @@
 //! css_scoped_keyword_value.h:26-58 / .cc:12-33, document-root domain.
 use super::Value;
 use crate::css_value::{CSSValuePayload, CSSValueSubclass, CSSValueTreeScope};
-use foundation::{CSSValueID, String, TreeScope};
+use foundation::{String};
+use style_values::{CSSValueID, TreeScope};
 use std::rc::Rc;
 
 #[derive(Clone)]

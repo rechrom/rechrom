@@ -4,11 +4,9 @@ use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 
 use foundation::evaluation_input::CalcSizeKeywordBehavior;
-use foundation::{
-    kIndefiniteSize, kNotFound, EBoxAlignment, EBoxDecorationBreak, EBoxOrient,
-    EBoxSizing, EBreakBetween, EReadingFlow, HashMap, HeapVector, IsHorizontalWritingMode,
-    LayoutUnit, Length, MakeGarbageCollected, Member, PhysicalRect, To, WtfSizeT,
-};
+use foundation::{kIndefiniteSize, kNotFound, HashMap, HeapVector, IsHorizontalWritingMode, LayoutUnit, MakeGarbageCollected, Member, PhysicalRect, To, WtfSizeT};
+use style_values::{EBoxAlignment, EBoxDecorationBreak, EBoxOrient, EBoxSizing, EBreakBetween, EReadingFlow};
+use foundation::{Length};
 use layout_base::block_break_token::BlockBreakToken;
 use layout_base::box_fragment_builder::BoxFragmentBuilder;
 use layout_base::internal::algorithm_entry::LayoutAlgorithmImplementation;

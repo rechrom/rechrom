@@ -4,10 +4,8 @@
 
 use std::hash::{Hash, Hasher};
 
-use foundation::{
-    AddIntToHash, AtomicString, HashInt64, Member, ScopedCSSName, StyleNameScope,
-    ValuesEquivalent, Visitor,
-};
+use foundation::{AddIntToHash, AtomicString, HashInt64, Member, ValuesEquivalent, Visitor};
+use style_values::{ScopedCSSName, StyleNameScope};
 use layout_style::style::computed_style::ComputedStyle;
 
 // cpp: layoutng/internal/naming_scope.h:36-70

@@ -4174,7 +4174,7 @@ impl PaintProperties {
     // Source: core/paint/paint_property_tree_builder.cc:3634-3635.
     pub fn PreventScrollAxisLocking(&self) -> bool {
         self.FactStyle()
-            .map(|style| style.ScrollAxisLock() == foundation::EScrollAxisLock::kNone)
+            .map(|style| style.ScrollAxisLock() == style_values::EScrollAxisLock::kNone)
             .unwrap_or(self.prevent_scroll_axis_locking)
     }
 

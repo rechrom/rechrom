@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 
-use foundation::{IsLtr, LayoutUnit, MinimumValueForLength};
+use foundation::{IsLtr, LayoutUnit};
+use foundation::{MinimumValueForLength};
 use layout_base::block_break_token::BlockBreakToken;
 use layout_base::box_fragment_builder::BoxFragmentBuilder;
 use layout_base::internal::exclusions::exclusion_space::ExclusionSpace;

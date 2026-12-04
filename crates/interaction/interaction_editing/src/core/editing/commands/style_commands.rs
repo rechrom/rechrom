@@ -16,7 +16,7 @@ use super::{
     paragraph_editing_context::{EditResult, EditingAborted},
 };
 use crate::core::editing::{position::Position, text_offset_mapping::NextNode};
-use foundation::{CSSPropertyID as P, CSSValueID as V};
+use style_values::{CSSPropertyID as P, CSSValueID as V};
 use interaction_event_dispatch::core::events::input_event::InputType as I;
 
 // The read leaves are CommandQuery's (editor_command_queries.rs): they borrow

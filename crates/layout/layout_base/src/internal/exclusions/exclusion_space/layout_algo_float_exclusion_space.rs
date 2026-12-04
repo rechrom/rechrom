@@ -2,10 +2,8 @@
 
 use std::cell::RefCell;
 
-use foundation::{
-    EClear, EFloat, HeapVector, LayoutUnit, MakeGarbageCollected, Member, TextDirection, Vector,
-    Visitor,
-};
+use foundation::{HeapVector, LayoutUnit, MakeGarbageCollected, Member, TextDirection, Vector, Visitor};
+use style_values::{EClear, EFloat};
 use layout_geometry::geometry::bfc_offset::{BfcDelta, BfcOffset};
 use layout_geometry::geometry::bfc_rect::BfcRect;
 

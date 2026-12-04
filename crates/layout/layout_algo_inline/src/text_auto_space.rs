@@ -5,9 +5,8 @@
 use font_engine::shaping::OffsetWithSpacing;
 use text_break::character::Character;
 use font_engine::description::FontOrientation;
-use foundation::{
-    ETextAutospace, EastAsianSpacingType, IsLtr, Member, RuntimeEnabledFeatures, String,
-};
+use foundation::{EastAsianSpacingType, IsLtr, Member, RuntimeEnabledFeatures, String};
+use style_values::{ETextAutospace};
 use crate::inline_items_data::InlineItemsData;
 use layout_base::internal::inline_item::{InlineItem, InlineItemType};
 use layout_base::internal::inline_node::InlineNode;

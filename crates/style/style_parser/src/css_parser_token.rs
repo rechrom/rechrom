@@ -13,7 +13,8 @@
 use super::at_rule_descriptors::{AsAtRuleDescriptorID, AtRuleDescriptorID};
 use super::css_property_parser::CssValueKeywordID;
 use crate::css_primitive_value::{StringToUnitType, UnitType};
-use foundation::{CSSValueID, String, StringView};
+use foundation::{String, StringView};
+use style_values::{CSSValueID};
 use std::cell::Cell;
 
 // cpp: css_parser_token.h:24-78

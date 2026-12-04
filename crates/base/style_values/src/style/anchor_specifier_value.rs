@@ -1,9 +1,7 @@
 #![allow(non_snake_case, non_camel_case_types)]
 
-use crate::{
-    AddIntToHash, HashInt, MakeGarbageCollected, Member, Persistent, ScopedCSSName, Traceable,
-    ValuesEquivalent, Visitor,
-};
+use crate::{ScopedCSSName};
+use foundation::{AddIntToHash, HashInt, MakeGarbageCollected, Member, Persistent, Traceable, ValuesEquivalent, Visitor};
 
 // cpp: foundation/style_values/style/anchor_specifier_value.h:24-27
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -17,7 +17,8 @@
 
 #![allow(non_snake_case)]
 
-use foundation::{Color, EBorderStyle, EInsideLink};
+use foundation::{Color};
+use style_values::{EBorderStyle, EInsideLink};
 use layout_style::css::style_color::StyleColor;
 use layout_style::style::computed_style::ComputedStyle;
 

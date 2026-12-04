@@ -5,10 +5,8 @@ use super::{
     css_numeric_literal_value::{CSSNumericLiteralValue, IsLength},
     css_primitive_value::UnitType,
 };
-use foundation::{
-    CSSValueID, CalculationExpressionNode as CalculationNode, CalculationOperator as CalculationOp,
-    PixelsAndPercent,
-};
+use style_values::{CSSValueID};
+use foundation::{CalculationExpressionNode as CalculationNode, CalculationOperator as CalculationOp, PixelsAndPercent};
 use std::sync::Arc;
 // cpp: css_math_expression_node.cc:75-156,1570-1629.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,9 +137,7 @@ impl CSSMathExpressionNode {
         value: &foundation::CalculationValue,
         zoom: f32,
     ) -> Result<Self, MathError> {
-        use foundation::{
-            CalculationExpressionNode as Node, CalculationOperator as Op, PixelsAndPercent,
-        };
+        use foundation::{CalculationExpressionNode as Node, CalculationOperator as Op, PixelsAndPercent};
 
         fn pixels_and_percent(value: PixelsAndPercent, zoom: f32) -> CSSMathExpressionNode {
             // cpp: CSSMathExpressionNode::Create(PixelsAndPercent). Computed

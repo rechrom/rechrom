@@ -12,7 +12,7 @@ use super::{
     css_parser_token::CSSParserTokenType::*,
     css_parser_token_stream::{CSSParserTokenStream, RestoringBlockGuard, TokenStreamTokenizer},
 };
-use foundation::CSSValueID;
+use style_values::CSSValueID;
 use std::ops::{BitAnd, BitOr, Not};
 impl Not for SupportsResult {
     type Output = Self;

@@ -14,7 +14,8 @@
 //! layer tree or snapshot is retained. Paint (PaintLayerPainter through
 //! PaintLayerPaintOrderIterator) and hit testing read these same lists.
 
-use foundation::{DynamicTo, EPosition, HeapHashMap, HeapVector, Member, Traceable, Visitor};
+use foundation::{DynamicTo, HeapHashMap, HeapVector, Member, Traceable, Visitor};
+use style_values::{EPosition};
 use layout_style::style::computed_style::ComputedStyle;
 
 use super::super::layout_box_model_object::LayoutBoxModelObject;

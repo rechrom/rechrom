@@ -1,5 +1,6 @@
 //! Omitted grid placement components retain source custom-ident semantics.
-use foundation::{CSSPropertyID as P, String};
+use foundation::{String};
+use style_values::{CSSPropertyID as P};
 use style::parser::{css_parser_mode::CSSParserMode, property_parser::ParseProperty};
 use style::{media_queries::MediaValuesCachedData, StyleEngine};
 

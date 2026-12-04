@@ -1,9 +1,7 @@
 #![allow(non_snake_case)]
 
-use foundation::{
-    kIndefiniteSize, DynamicTo, InfiniteIntRect, LayoutUnit, PhysicalRect, ScopedCSSName,
-    UnsupportedLayout,
-};
+use foundation::{kIndefiniteSize, DynamicTo, InfiniteIntRect, LayoutUnit, PhysicalRect, UnsupportedLayout};
+use style_values::{ScopedCSSName};
 use crate::inline_cursor::InlineCursor;
 #[cfg(debug_assertions)]
 use crate::physical_box_fragment::AllowPostLayoutScope;

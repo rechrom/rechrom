@@ -89,10 +89,10 @@ fn text_fit_scales_shadows_and_glyphs_but_not_decorations() {
                 .iter()
                 .any(|decoration| {
                     let lines = decoration.Lines();
-                    (lines & foundation::TextDecorationLine::kUnderline)
-                        != foundation::TextDecorationLine::kNone
-                        && (lines & foundation::TextDecorationLine::kLineThrough)
-                            != foundation::TextDecorationLine::kNone
+                    (lines & style_values::TextDecorationLine::kUnderline)
+                        != style_values::TextDecorationLine::kNone
+                        && (lines & style_values::TextDecorationLine::kLineThrough)
+                            != style_values::TextDecorationLine::kNone
                         && decoration.Thickness().IsFromFont()
                 }),
             "combined decoration lines and from-font thickness must reach Paint"

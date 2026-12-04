@@ -6,10 +6,9 @@
 // third_party/blink/renderer/core/layout/column_layout_algorithm.{cc,h}.
 // This translation admits a single, non-nested line of columns. Unsupported
 // source branches are rejected explicitly, never replaced by ordinary blocks.
-use foundation::{
-    kIndefiniteSize, EColumnFill, EColumnWrap, HeapVector, LayoutUnit, Length, Member,
-    MinimumValueForLength, To, Traceable, UnsupportedLayout, Visitor,
-};
+use foundation::{kIndefiniteSize, HeapVector, LayoutUnit, Member, To, Traceable, UnsupportedLayout, Visitor};
+use style_values::{EColumnFill, EColumnWrap};
+use foundation::{Length, MinimumValueForLength};
 use layout_algo_block::{
     block_layout_algorithm::BlockLayoutAlgorithm, block_layout_utils::AlignBlockContent,
 };

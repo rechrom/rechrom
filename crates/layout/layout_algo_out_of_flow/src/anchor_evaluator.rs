@@ -1,6 +1,6 @@
 #![allow(non_snake_case, non_camel_case_types)]
 
-use foundation::css_property_id::CSSPropertyID;
+use style_values::css_property_id::CSSPropertyID;
 
 use crate::anchor_evaluator_impl::AnchorEvaluatorImpl;
 

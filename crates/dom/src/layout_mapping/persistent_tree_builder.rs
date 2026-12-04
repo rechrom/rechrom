@@ -15,17 +15,17 @@ use layout_style::style::computed_style::{
 };
 use std::collections::HashSet;
 
-fn CanonicalIsBlockContainer(display: foundation::EDisplay) -> bool {
+fn CanonicalIsBlockContainer(display: style_values::EDisplay) -> bool {
     matches!(
         display,
-        foundation::EDisplay::kBlock
-            | foundation::EDisplay::kFlowRoot
-            | foundation::EDisplay::kListItem
-            | foundation::EDisplay::kInlineListItem
-            | foundation::EDisplay::kFlowRootListItem
-            | foundation::EDisplay::kInlineFlowRootListItem
-            | foundation::EDisplay::kTableCell
-            | foundation::EDisplay::kTableCaption
+        style_values::EDisplay::kBlock
+            | style_values::EDisplay::kFlowRoot
+            | style_values::EDisplay::kListItem
+            | style_values::EDisplay::kInlineListItem
+            | style_values::EDisplay::kFlowRootListItem
+            | style_values::EDisplay::kInlineFlowRootListItem
+            | style_values::EDisplay::kTableCell
+            | style_values::EDisplay::kTableCaption
     )
 }
 
@@ -54,7 +54,7 @@ fn ElementKind(
             "foreignObject" => NodeKind::kSvgForeignObject,
             // SVGGElement::CreateLayoutObject preserves resources below a
             // display:none group through LayoutSVGHiddenContainer.
-            "g" if source.Display() == foundation::EDisplay::kNone => {
+            "g" if source.Display() == style_values::EDisplay::kNone => {
                 NodeKind::kSvgHiddenContainer
             }
             "defs" => NodeKind::kSvgHiddenContainer,
@@ -281,19 +281,19 @@ fn SuppressesCollapsibleWhitespaceChildren(
                     unsafe { resolved.computed_style_owner.Get().as_ref() }
                         .map(|style| style.Display()),
                     Some(
-                        foundation::EDisplay::kFlex
-                            | foundation::EDisplay::kInlineFlex
-                            | foundation::EDisplay::kGrid
-                            | foundation::EDisplay::kInlineGrid
-                            | foundation::EDisplay::kTable
-                            | foundation::EDisplay::kInlineTable
-                            | foundation::EDisplay::kTableRow
-                            | foundation::EDisplay::kTableRowGroup
-                            | foundation::EDisplay::kTableHeaderGroup
-                            | foundation::EDisplay::kTableFooterGroup
-                            | foundation::EDisplay::kTableColumnGroup
-                            | foundation::EDisplay::kWebkitBox
-                            | foundation::EDisplay::kWebkitInlineBox
+                        style_values::EDisplay::kFlex
+                            | style_values::EDisplay::kInlineFlex
+                            | style_values::EDisplay::kGrid
+                            | style_values::EDisplay::kInlineGrid
+                            | style_values::EDisplay::kTable
+                            | style_values::EDisplay::kInlineTable
+                            | style_values::EDisplay::kTableRow
+                            | style_values::EDisplay::kTableRowGroup
+                            | style_values::EDisplay::kTableHeaderGroup
+                            | style_values::EDisplay::kTableFooterGroup
+                            | style_values::EDisplay::kTableColumnGroup
+                            | style_values::EDisplay::kWebkitBox
+                            | style_values::EDisplay::kWebkitInlineBox
                     )
                 ) {
                     return true;
@@ -374,16 +374,16 @@ fn ConsiderGeneratedFirstLetter<'a>(
     let Some(source) = (unsafe { p.computed_style_owner.Get().as_ref() }) else {
         return;
     };
-    if source.Floating() != foundation::EFloat::kNone
+    if source.Floating() != style_values::EFloat::kNone
         || matches!(
             source.GetPosition(),
-            foundation::EPosition::kAbsolute | foundation::EPosition::kFixed
+            style_values::EPosition::kAbsolute | style_values::EPosition::kFixed
         )
     {
         return;
     }
     let block = CanonicalIsBlockContainer(source.Display());
-    if source.Display() != foundation::EDisplay::kInline && !p.display_contents && !block {
+    if source.Display() != style_values::EDisplay::kInline && !p.display_contents && !block {
         search.stopped = true;
         return;
     }
@@ -461,10 +461,10 @@ fn FindFirstLetterContent<'a>(
             }
             continue;
         }
-        if child_source.Floating() != foundation::EFloat::kNone
+        if child_source.Floating() != style_values::EFloat::kNone
             || matches!(
                 child_source.GetPosition(),
-                foundation::EPosition::kAbsolute | foundation::EPosition::kFixed
+                style_values::EPosition::kAbsolute | style_values::EPosition::kFixed
             )
         {
             continue;
@@ -473,7 +473,7 @@ fn FindFirstLetterContent<'a>(
             search.stopped = true;
             return;
         }
-        if child_source.Display() == foundation::EDisplay::kInline {
+        if child_source.Display() == style_values::EDisplay::kInline {
             FindFirstLetterContent(document, child, child_source, search);
         } else if CanonicalIsBlockContainer(child_source.Display()) {
             if r.first_letter.is_some() {
@@ -607,10 +607,10 @@ fn AppendListMarker(
     };
     if !matches!(
         item_style.Display(),
-        foundation::EDisplay::kListItem
-            | foundation::EDisplay::kInlineListItem
-            | foundation::EDisplay::kFlowRootListItem
-            | foundation::EDisplay::kInlineFlowRootListItem
+        style_values::EDisplay::kListItem
+            | style_values::EDisplay::kInlineListItem
+            | style_values::EDisplay::kFlowRootListItem
+            | style_values::EDisplay::kInlineFlowRootListItem
     ) || (!marker_has_custom_content && marker_image.is_none() && marker_text.is_empty())
     {
         return;
@@ -768,7 +768,7 @@ fn AppendOverscrollAreaParents(
         else {
             continue;
         };
-        if style.Display() == foundation::EDisplay::kNone {
+        if style.Display() == style_values::EDisplay::kNone {
             continue;
         }
         let image = None;
@@ -1266,7 +1266,7 @@ fn AppendSelectedChildren<'a>(
         }
         if range {
             let mut track_builder = ComputedStyleBuilder::from_style(attached_style);
-            track_builder.SetDisplay(foundation::EDisplay::kFlex);
+            track_builder.SetDisplay(style_values::EDisplay::kFlex);
             track_builder.SetHeight(&foundation::Length::Fixed(16.0));
             track_builder.SetWidth(&foundation::Length::Percent(100.0));
             let track_style = track_builder.TakeStyle();
@@ -1398,12 +1398,12 @@ fn AppendSelectedChildren<'a>(
         }
         if menu {
             let mut inner_builder = ComputedStyleBuilder::from_style(attached_style);
-            inner_builder.SetDisplay(foundation::EDisplay::kBlock);
+            inner_builder.SetDisplay(style_values::EDisplay::kBlock);
             inner_builder.SetFlexGrow(1.0);
             inner_builder.SetFlexShrink(1.0);
             inner_builder.SetMinWidth(&foundation::Length::Fixed(0.0));
-            inner_builder.SetOverflowX(foundation::EOverflow::kHidden);
-            inner_builder.SetOverflowY(foundation::EOverflow::kHidden);
+            inner_builder.SetOverflowX(style_values::EOverflow::kHidden);
+            inner_builder.SetOverflowY(style_values::EOverflow::kHidden);
             let inner_style = inner_builder.TakeStyle();
             let inner = tree.AddBoxFromStyle(
                 unsafe { &mut *object },
@@ -1514,7 +1514,7 @@ fn AppendSelectedChildren<'a>(
                     }
                 } else if editor_node.IsHTMLElement("br") {
                     let mut break_builder = ComputedStyleBuilder::from_style(editor_style);
-                    break_builder.SetDisplay(foundation::EDisplay::kInline);
+                    break_builder.SetDisplay(style_values::EDisplay::kInline);
                     break_builder.ResetWidth();
                     let break_style = break_builder.TakeStyle();
                     tree.AddBoxFromStyle(
@@ -1826,7 +1826,7 @@ fn AttachmentRoot(document: &Document, mut index: usize) -> Option<usize> {
                 s.own_generates_box
                     && !s.display_contents
                     && unsafe { s.computed_style_owner.Get().as_ref() }
-                        .is_some_and(|style| style.Display() != foundation::EDisplay::kInline)
+                        .is_some_and(|style| style.Display() != style_values::EDisplay::kInline)
             })
         {
             break;

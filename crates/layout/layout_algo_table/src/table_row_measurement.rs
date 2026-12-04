@@ -3,9 +3,8 @@ use crate::table_layout_utils::{
     ColspanCellTabulator, DistributeRowspanCellToRows, DistributeSectionFixedBlockSizeToRows,
     RowBaselineTabulator, SetupTableCellConstraintSpaceBuilder,
 };
-use foundation::{
-    kIndefiniteSize, EBoxSizing, EVisibility, IsParallelWritingMode, LayoutUnit, To, Vector,
-};
+use foundation::{kIndefiniteSize, IsParallelWritingMode, LayoutUnit, To, Vector};
+use style_values::{EBoxSizing, EVisibility};
 use layout_base::{
     box_fragment_builder::BoxFragmentBuilder,
     internal::{

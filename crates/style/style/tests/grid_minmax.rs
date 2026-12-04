@@ -1,5 +1,5 @@
 //! Source-aligned minmax grammar and computed style track values through production Style.
-use foundation::CSSPropertyID as P;
+use style_values::CSSPropertyID as P;
 use style::css_value::CSSValuePayload;
 use style::parser::{
     css_parser_mode::CSSParserMode,
@@ -38,7 +38,7 @@ fn minmax_parser_accepts_breadths_and_retains_typed_function_arguments() {
             let CSSValuePayload::kFunctionClass(function) = list.values[0].Payload() else {
                 panic!("not a typed function")
             };
-            assert_eq!(function.function_id, foundation::CSSValueID::kMinmax);
+            assert_eq!(function.function_id, style_values::CSSValueID::kMinmax);
             assert_eq!(function.arguments.values.len(), 2);
         }
     }

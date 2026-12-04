@@ -4,10 +4,9 @@
 #![allow(non_snake_case, non_camel_case_types)]
 use super::computed_style_constants::{EAnimPlayState, TimelineAxis, TimelineScroller};
 use super::timeline_inset::TimelineInset;
-use foundation::{
-    AtomicString, CSSPropertyID, CSSValueID, HeapVector, Length, Member, ScopedCSSName,
-    ScopedRefPtr, Traceable, ValuesEquivalent, Visitor,
-};
+use foundation::{AtomicString, HeapVector, Member, ScopedRefPtr, Traceable, ValuesEquivalent, Visitor};
+use style_values::{CSSPropertyID, CSSValueID, ScopedCSSName};
+use foundation::{Length};
 
 // cpp: core/animation/timing.h:101-126. Time delays are stored in seconds;
 // relative timeline delays retain their distinct optional field.

@@ -8,6 +8,7 @@ edition = "2021"
 # trees, GeometryMapper and CullRect. A value root: it names no Layout crate,
 # only the roots below (compositor/cc packages name it in turn).
 [dependencies]
+style_values = { path = "../../base/style_values" }
 # CanvasDocumentIdentity of the canvas child records an artifact retains.
 canvas_record = { path = "../../graphics/canvas/canvas_record" }
 foundation = { path = "../../base" }

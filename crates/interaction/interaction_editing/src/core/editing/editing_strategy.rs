@@ -8,7 +8,7 @@ use crate::core::editing::{
     position_conversion::PositionTreeScope as _,
 };
 use super::position::PositionTree;
-use foundation::EUserSelect;
+use style_values::EUserSelect;
 
 pub fn RootUserSelectAllForNode(
     ctx: &EditingPositionContext<'_>,

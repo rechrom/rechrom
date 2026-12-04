@@ -10,7 +10,7 @@
 
 use crate::css_parser_mode::{CSSParserMode, IsQuirksModeBehavior, IsUASheetBehavior};
 use crate::hash_tools::Value;
-pub use foundation::css_value_id::{
+pub use style_values::css_value_id::{
     kMaxCSSValueKeywordLength, kNumCSSValueKeywords, CSSValueID, IsValidCSSValueID,
 };
 use foundation::{AtomicString, String, StringView};

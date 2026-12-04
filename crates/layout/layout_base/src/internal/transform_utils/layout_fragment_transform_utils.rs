@@ -1,8 +1,7 @@
 #![allow(non_snake_case)]
 
-use foundation::{
-     ETransformBox, PhysicalOffset, PhysicalRect, PhysicalSize, To, TransformState,
-};
+use foundation::{PhysicalOffset, PhysicalRect, PhysicalSize, To, TransformState};
+use style_values::{ETransformBox};
 use crate::physical_box_fragment::PhysicalBoxFragment;
 use crate::physical_fragment::PhysicalFragment;
 use layout_geometry::geometry::physical_rect::PhysicalRectExt;

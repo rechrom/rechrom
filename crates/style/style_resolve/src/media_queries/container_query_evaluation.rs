@@ -31,9 +31,8 @@ use crate::custom_properties::{
     ComputeRegisteredValue, CustomProperties, SubstitutionContext, VariableResolutionError,
 };
 use style_sheets::property_registry::PropertyRegistry;
-use foundation::{
-    AtomicString, CSSValueID, IsHorizontalWritingMode, String, WritingDirectionMode, WritingMode,
-};
+use foundation::{AtomicString, IsHorizontalWritingMode, String, WritingDirectionMode, WritingMode};
+use style_values::{CSSValueID};
 use layout_style::style::{
     computed_style::ComputedStyle,
     computed_style_constants::TryTactic,

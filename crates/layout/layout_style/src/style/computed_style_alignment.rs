@@ -1,8 +1,8 @@
 use std::sync::OnceLock;
 
-use foundation::{
-    g_null_atom, AtomicString, TextDecorationLine, TextEmphasisFill, TextEmphasisMark, WritingMode,
-};
+use foundation::{g_null_atom, AtomicString, WritingMode};
+use style_values::{TextDecorationLine};
+use style_values::{TextEmphasisFill, TextEmphasisMark};
 
 use super::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use super::computed_style_constants::{

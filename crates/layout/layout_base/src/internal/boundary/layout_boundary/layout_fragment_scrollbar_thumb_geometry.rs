@@ -38,7 +38,7 @@ mod tests {
             false,
             false,
             Default::default(),
-            foundation::EScrollbarWidth::kAuto,
+            style_values::EScrollbarWidth::kAuto,
             10,
             25.0,
         );

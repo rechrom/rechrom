@@ -561,7 +561,7 @@ impl RetainedScrollPaintState {
                 return None;
             }
             let paintable = f.paint.HasSource()
-                && node.cursor.Style().Visibility() == foundation::EVisibility::kVisible
+                && node.cursor.Style().Visibility() == style_values::EVisibility::kVisible
                 && !f.ViewHidden();
             let was_recorded = recorded_clients.contains(&(
                 f.paint.DisplayItemClientId(),

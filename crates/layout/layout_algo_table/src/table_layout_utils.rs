@@ -115,7 +115,8 @@ pub fn SetupTableCellConstraintSpaceBuilder(
     cache: layout_base::internal::constraint_space::LayoutResultCacheSlot,
     builder: &mut layout_base::internal::constraint_space_builder::ConstraintSpaceBuilder,
 ) {
-    use foundation::{kIndefiniteSize, EEmptyCells, IsParallelWritingMode};
+    use foundation::{kIndefiniteSize, IsParallelWritingMode};
+use style_values::{EEmptyCells};
     use layout_geometry::geometry::logical_size::LogicalSize;
     let style = cell.Style();
     let end = std::cmp::min(

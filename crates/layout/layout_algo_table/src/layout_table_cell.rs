@@ -3,7 +3,8 @@ use crate::{
     layout_table::LayoutTable, layout_table_row::LayoutTableRow,
     layout_table_section::LayoutTableSection, table_constants::*,
 };
-use foundation::{EDisplay, MakeGarbageCollected, To, Traceable, Visitor};
+use foundation::{MakeGarbageCollected, To, Traceable, Visitor};
+use style_values::{EDisplay};
 use layout_base::internal::{
     layout_block::LayoutBlock,
     layout_block_flow::LayoutBlockFlow,

@@ -2,10 +2,9 @@
 
 use std::cell::RefCell;
 
-use foundation::{
-    HashSet, LayoutUnit, PhysicalRect, PhysicalSize, RuleVisibilityItems, String, StringBuilder,
-    ValueForLength, Vector, Visitor, WritingDirectionMode,
-};
+use foundation::{HashSet, LayoutUnit, PhysicalRect, PhysicalSize, String, StringBuilder, Vector, Visitor, WritingDirectionMode};
+use style_values::{RuleVisibilityItems};
+use foundation::{ValueForLength};
 use crate::physical_box_fragment::PhysicalBoxFragment;
 use layout_geometry::geometry::logical_offset::LogicalOffset;
 use layout_geometry::geometry::logical_rect::LogicalRect;

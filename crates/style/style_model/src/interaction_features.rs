@@ -1,7 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Chromium stable runtime defaults for interaction/render-hint properties.
 #![allow(non_snake_case)]
-use foundation::CSSPropertyID;
+use style_values::CSSPropertyID;
 
 pub fn IsExposed(id: CSSPropertyID) -> bool {
     // runtime_enabled_features.json5:1646-1648 (test),3977-3979

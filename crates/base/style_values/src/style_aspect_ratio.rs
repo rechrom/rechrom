@@ -1,6 +1,6 @@
 // C++: src/foundation/style_values/style/style_aspect_ratio.h:17-64
 // C++: src/foundation/style_values/style/style_aspect_ratio.cc:12-15
-use crate::{LayoutRatioFromSizeF, PhysicalSize};
+use foundation::{LayoutRatioFromSizeF, PhysicalSize};
 
 // C++: style_aspect_ratio.h:17
 #[repr(i32)]

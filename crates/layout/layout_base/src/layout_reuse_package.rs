@@ -8,7 +8,8 @@
 
 #![allow(non_snake_case)]
 
-use foundation::{DynamicTo, EClear, LayoutUnit, MakeGarbageCollected, To};
+use foundation::{DynamicTo, LayoutUnit, MakeGarbageCollected, To};
+use style_values::{EClear};
 use crate::block_break_token::BlockBreakToken;
 use crate::layout_result::{EStatus, LayoutResult};
 use crate::physical_box_fragment::PhysicalBoxFragment;

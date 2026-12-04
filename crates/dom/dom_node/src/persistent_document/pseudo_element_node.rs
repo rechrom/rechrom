@@ -238,16 +238,16 @@ impl PersistentDocument {
     fn BindDefaultMarker(&mut self, parent: usize, style: &StyleComputedStyle) {
         if matches!(
             style.Display(),
-            foundation::EDisplay::kListItem
-                | foundation::EDisplay::kInlineListItem
-                | foundation::EDisplay::kFlowRootListItem
-                | foundation::EDisplay::kInlineFlowRootListItem
+            style_values::EDisplay::kListItem
+                | style_values::EDisplay::kInlineListItem
+                | style_values::EDisplay::kFlowRootListItem
+                | style_values::EDisplay::kInlineFlowRootListItem
         ) {
             // Move the existing default marker style creation to its DOM
             // PseudoElement owner so Layout receives this same style pointer.
             let mut builder =
                 layout_style::style::computed_style::ComputedStyleBuilder::from_style(style);
-            builder.SetDisplay(foundation::EDisplay::kInline);
+            builder.SetDisplay(style_values::EDisplay::kInline);
             builder.SetStyleType(PseudoId::kPseudoIdMarker);
             let owner = Persistent::from_ptr(builder.TakeStyle().cast_mut());
             self.EnsureGeneratedPseudoElement(parent, PseudoId::kPseudoIdMarker, owner);

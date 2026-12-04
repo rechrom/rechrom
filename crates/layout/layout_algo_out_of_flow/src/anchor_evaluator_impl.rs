@@ -3,11 +3,11 @@
 use std::cell::{Cell, RefCell};
 use std::fmt::Debug;
 
-use foundation::style_values::css::anchor_query::AnchorQuery;
-use foundation::style_values::css::css_anchor_query_enums::{
+use style_values::css::anchor_query::AnchorQuery;
+use style_values::css::css_anchor_query_enums::{
     CSSAnchorQueryType, CSSAnchorSizeValue, CSSAnchorValue,
 };
-use foundation::style_values::style::anchor_specifier_value::AnchorSpecifierValue;
+use style_values::style::anchor_specifier_value::AnchorSpecifierValue;
 use foundation::{
     DynamicTo, GCedHeapHashSet, LayoutUnit, MakeGarbageCollected, Member, PhysicalOffset,
     PhysicalRect, To, WritingDirectionMode,

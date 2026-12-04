@@ -1,13 +1,8 @@
 //! Source core/paint/contoured_border_geometry.cc:27-269.
 //! All style reads borrow its canonical compiled ComputedStyle owner.
 use paint_artifact::contoured_rect::{ContouredRect, Corner, CornerCurvature, FloatRoundedRect, Radii};
-use foundation::{
-    blink_geometry::transforms::affine_transform::AffineTransform,
-    
-    
-    
-    PhysicalRect, PhysicalSize, SizeForLengthSize,
-};
+use foundation::{blink_geometry::transforms::affine_transform::AffineTransform, PhysicalRect, PhysicalSize};
+use foundation::{SizeForLengthSize};
 use gfx::geometry::quad_geometry::QuadFHitTestExt;
 use gfx::geometry::line_f::LineF;
 use gfx::{OutsetsF, PointF, QuadF, RectF, SizeF};

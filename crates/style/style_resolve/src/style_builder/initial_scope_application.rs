@@ -2,7 +2,8 @@
 //! Generated Apply and computed style value owners for three stable properties.
 #![allow(non_snake_case)]
 use super::*;
-use foundation::{MakeGarbageCollected, Member, StyleInitialLetter, StyleNameScope};
+use foundation::{MakeGarbageCollected, Member};
+use style_values::{StyleInitialLetter, StyleNameScope};
 use layout_style::style::scroll_marker_group::{
     ScrollMarkerGroup, ScrollMarkerMode, ScrollMarkerPosition,
 };

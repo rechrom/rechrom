@@ -2,14 +2,8 @@
 
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 use foundation::graphics_types;
-use foundation::{
-     Color, CompositingReasons, DynamicTo, EBackfaceVisibility, EColumnSpan, EDisplay,
-    EOverflow, EOverscrollContainerType, EPosition, EVisibility, IsFullPaintInvalidationReason,
-    IsLayoutHeapSweepingOnOwningThread, MakeGarbageCollected, Member, PaintInvalidationReason,
-    PhysicalOffset, PhysicalRect, RuntimeEnabledFeatures,
-    StringBuilder, SubtreePaintPropertyUpdateReason, ThreadAffinity,
-    ThreadingTrait, TouchAction, TransformState, UniqueObjectId, Vector, Visitor,
-};
+use foundation::{Color, CompositingReasons, DynamicTo, IsFullPaintInvalidationReason, IsLayoutHeapSweepingOnOwningThread, MakeGarbageCollected, Member, PaintInvalidationReason, PhysicalOffset, PhysicalRect, RuntimeEnabledFeatures, StringBuilder, SubtreePaintPropertyUpdateReason, ThreadAffinity, ThreadingTrait, TouchAction, TransformState, UniqueObjectId, Vector, Visitor};
+use style_values::{EBackfaceVisibility, EColumnSpan, EDisplay, EOverflow, EOverscrollContainerType, EPosition, EVisibility};
 use graphics_types::graphics::paint::display_item_client::DisplayItemClient;
 use graphics_types::graphics::visual_rect_flags::VisualRectFlags;
 use crate::fragment_data::{FragmentData, FragmentDataList};
@@ -4398,8 +4392,8 @@ impl LayoutObject {
         ignore_pointer_events_none: bool,
     ) -> bool {
         self.CheckIsNotDestroyed();
-        self.StyleRef().Visibility() == foundation::EVisibility::kVisible
+        self.StyleRef().Visibility() == style_values::EVisibility::kVisible
             && (ignore_pointer_events_none
-                || self.StyleRef().UsedPointerEvents() != foundation::EPointerEvents::kNone)
+                || self.StyleRef().UsedPointerEvents() != style_values::EPointerEvents::kNone)
     }
 }

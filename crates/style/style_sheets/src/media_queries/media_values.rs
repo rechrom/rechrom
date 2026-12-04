@@ -10,7 +10,8 @@ use super::preferred_contrast::PreferredContrast;
 use super::scripting::Scripting;
 use super::web_preferences::{HoverType, OutputDeviceUpdateAbilityType, PointerType};
 use super::window_show_state::WindowShowState;
-use foundation::{CSSValueID, IsHorizontalWritingMode, String, WritingMode};
+use foundation::{IsHorizontalWritingMode, String, WritingMode};
+use style_values::{CSSValueID};
 // cpp: third_party/blink/renderer/core/css/media_values.cc:36-45
 pub fn CSSValueIDToForcedColors(id: CSSValueID) -> ForcedColors {
     match id {

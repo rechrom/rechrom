@@ -4,12 +4,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use foundation::graphics_types;
 
-use foundation::{
-     AtomicString, DynamicTo, EVisibility, GCedHeapVector, HeapVector, LayoutUnit, Length,
-    MakeGarbageCollected, MakeGarbageCollectedWithAdditionalBytes, Member, PhysicalOffset,
-    PhysicalRect, RuntimeEnabledFeatures, To, UnsupportedLayout, ValueForLength, Visitor,
-    WritingMode,
-};
+use foundation::{AtomicString, DynamicTo, GCedHeapVector, HeapVector, LayoutUnit, MakeGarbageCollected, MakeGarbageCollectedWithAdditionalBytes, Member, PhysicalOffset, PhysicalRect, RuntimeEnabledFeatures, To, UnsupportedLayout, Visitor, WritingMode};
+use style_values::{EVisibility};
+use foundation::{Length, ValueForLength};
 use graphics_types::graphics::overlay_scrollbar_clip_behavior::OverlayScrollbarClipBehavior;
 use crate::internal::block_node::BlockNode;
 use crate::internal::disable_layout_side_effects_scope::DisableLayoutSideEffectsScope;

@@ -49,10 +49,9 @@ use crate::style_cascade::{
     FunctionRuleKind, MediaQueryFeatureExpNode, StyleCascade, Variable, VariableMap,
 };
 use dom::persistent_document::{DOMInputType, DOMNamespace};
-use foundation::{
-     AtomicString, CSSPropertyID, CSSValueID, EOverflow, EScrollbarWidth, Length,
-    LengthValueRange, String, StringView, WritingDirectionMode, WritingMode,
-};
+use foundation::{AtomicString, String, StringView, WritingDirectionMode, WritingMode};
+use style_values::{CSSPropertyID, CSSValueID, EOverflow, EScrollbarWidth};
+use foundation::{Length, LengthValueRange};
 use layout_style::css::style_color::StyleColor;
 use layout_style::style::appearance::AppearanceValue;
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
@@ -2330,9 +2329,9 @@ impl<'a> StyleResolverState<'a> {
                 state
                     .StyleBuilderMut()
                     .SetResize(if document.TextAreasAreResizable() {
-                        foundation::EResize::kBoth
+                        style_values::EResize::kBoth
                     } else {
-                        foundation::EResize::kNone
+                        style_values::EResize::kNone
                     });
                 return;
             }

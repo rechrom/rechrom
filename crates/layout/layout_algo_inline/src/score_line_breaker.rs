@@ -1,7 +1,8 @@
 // C++: layoutng_inline/score_line_breaker.h/.cc.
 #![allow(non_snake_case)]
 
-use foundation::{ETextAlign, LayoutUnit, RuntimeEnabledFeatures, WtfSizeT};
+use foundation::{LayoutUnit, RuntimeEnabledFeatures, WtfSizeT};
+use style_values::{ETextAlign};
 use crate::inline_break_token::InlineBreakToken;
 use layout_base::internal::constraint_space::ConstraintSpace;
 use layout_base::internal::exclusions::exclusion_space::ExclusionSpace;

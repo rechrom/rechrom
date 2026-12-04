@@ -286,7 +286,7 @@ fn NormalizeSVGTransform(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use foundation::CSSPropertyID as P;
+    use style_values::CSSPropertyID as P;
 
     fn node(document: &PersistentDocument, id: &str) -> usize {
         (0..document.NodeCount())

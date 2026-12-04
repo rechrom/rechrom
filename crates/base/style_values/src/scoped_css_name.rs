@@ -1,9 +1,6 @@
 use std::hash::{Hash, Hasher};
 
-use crate::{
-    AddIntToHash, AtomicString, HashInt64, HeapVector, Member, Traceable, ValuesEquivalent,
-    Visitor, WeakMember,
-};
+use foundation::{AddIntToHash, AtomicString, HashInt64, HeapVector, Member, Traceable, ValuesEquivalent, Visitor, WeakMember};
 
 // cpp: foundation/style_values/style/scoped_css_name.h:21
 // This source tree only forward-declares TreeScope. The DOM object stays at
@@ -133,7 +130,7 @@ impl ScopedCSSNameWrapperPtrHashTraits {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{LayoutHeapScope, MakeGarbageCollected};
+    use foundation::{LayoutHeapScope, MakeGarbageCollected};
     use std::ptr;
 
     #[test]

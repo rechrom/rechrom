@@ -3,10 +3,8 @@
 #![allow(non_snake_case)]
 use super::*;
 use crate::position_area_keywords as area;
-use foundation::{
-    EPositionTryOrder, HeapVector, MakeGarbageCollected, Member, ScopedCSSName, ScopedCSSNameList,
-    StyleNameScope, StyleNameScopeType,
-};
+use foundation::{HeapVector, MakeGarbageCollected, Member};
+use style_values::{EPositionTryOrder, ScopedCSSName, ScopedCSSNameList, StyleNameScope, StyleNameScopeType};
 use layout_style::style::{
     computed_style_constants::{PositionVisibility, TryTactic},
     position_area::{PositionArea, PositionAreaRegion as R},

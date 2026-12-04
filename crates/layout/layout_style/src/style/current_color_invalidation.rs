@@ -46,7 +46,7 @@ impl ComputedStyle {
                 && self.StrokePaint().GetColor().DependsOnCurrentColor())
             || (self.HasAppliedTextDecorations()
                 && self.TextDecorationColor().DependsOnCurrentColor())
-            || (self.GetTextEmphasisMark() != foundation::TextEmphasisMark::kNone
+            || (self.GetTextEmphasisMark() != style_values::TextEmphasisMark::kNone
                 && self.TextEmphasisColor().DependsOnCurrentColor())
             || Self::ShadowListHasCurrentColor(self.TextShadow())
             || unsafe { self.BoxReflect().as_ref() }.is_some_and(|reflection| {

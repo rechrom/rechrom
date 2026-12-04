@@ -2,7 +2,8 @@
 // inline declarations remain owned by //src/layoutng/internal/layout_inline.h.
 #![allow(non_snake_case)]
 
-use foundation::{DynamicTo, EDisplay, IsA, RuntimeEnabledFeatures};
+use foundation::{DynamicTo, IsA, RuntimeEnabledFeatures};
+use style_values::{EDisplay};
 use crate::fragment_items::FragmentItems;
 use crate::internal::layout_block_flow::LayoutBlockFlow;
 use crate::internal::layout_box::LayoutBox;

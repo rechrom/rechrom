@@ -1,7 +1,5 @@
-use foundation::{
-    CSSPropertyID, EAspectRatioType, EClear, String, TextDirection, WritingDirectionMode,
-    WritingMode,
-};
+use foundation::{String, TextDirection, WritingDirectionMode, WritingMode};
+use style_values::{CSSPropertyID, EAspectRatioType, EClear};
 use layout_style::style::{computed_style::ComputedStyle, computed_style_constants::Containment};
 use style::{
     media_queries::MediaValuesCachedData,

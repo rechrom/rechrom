@@ -1,4 +1,5 @@
-use foundation::{AtomicString, MakeGarbageCollected, TreeScope, Visitor, WeakMember};
+use foundation::{AtomicString, MakeGarbageCollected, Visitor, WeakMember};
+use style_values::{TreeScope};
 
 impl foundation::Traceable for StyleViewTransitionName {
     fn Trace(&self, visitor: &mut Visitor<'_>) {

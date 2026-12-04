@@ -2,7 +2,7 @@
 //! Unlike fragment geometry, GetLayoutObject/style queries remain valid after
 //! style/attachment has dirtied layout and before a new fragment is produced.
 use crate::layout_engine::LayoutEngine;
-use foundation::{EUserDrag, EUserModify, EUserSelect};
+use style_values::{EUserDrag, EUserModify, EUserSelect};
 pub struct EditingNodeStyleFacts {
     pub selectable: bool,
     pub visible_to_hit_testing: bool,

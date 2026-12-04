@@ -545,7 +545,7 @@ fn lighting_color(
 }
 fn linear_rgb(element: FilterElement<'_>, style: Option<&ComputedStyle>, inherited: bool) -> bool {
     if let Some(style) = style {
-        return style.ColorInterpolationFilters() == foundation::EColorInterpolation::kLinearrgb;
+        return style.ColorInterpolationFilters() == style_values::EColorInterpolation::kLinearrgb;
     }
     // Source: svg_filter_builder.cc:150-162. The no-layout path consults the
     // presentation-attribute set, not a hand-parsed inline style declaration.

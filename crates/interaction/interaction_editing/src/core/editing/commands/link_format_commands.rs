@@ -10,7 +10,8 @@ use super::{
     style_commands::StylePropertyValue,
 };
 use crate::core::editing::position::Position;
-use foundation::{AtomicString, CSSPropertyID as P, CSSValueID as V, QualifiedName};
+use foundation::{AtomicString, QualifiedName};
+use style_values::{CSSPropertyID as P, CSSValueID as V};
 
 // CreateLinkCommand's text leaf (CreateCommandText) is an inherent method of StructuralCommand (ime/local_input_method_controller/typing/structural/link_format.rs).
 pub fn CreateLink(

@@ -13,10 +13,8 @@ use crate::{
         GridItemContributionType, GridTrackSizingAlgorithm, SizingConstraint,
     },
 };
-use foundation::{
-    kIndefiniteSize, EBoxDecorationBreak, EBreakBetween, EReadingFlow, HeapVector,
-    IsParallelWritingMode, LayoutUnit, MakeGarbageCollected, Member, To,
-};
+use foundation::{kIndefiniteSize, HeapVector, IsParallelWritingMode, LayoutUnit, MakeGarbageCollected, Member, To};
+use style_values::{EBoxDecorationBreak, EBreakBetween, EReadingFlow};
 use layout_base::{
     block_break_token::BlockBreakToken,
     box_fragment_builder::BoxFragmentBuilder,
@@ -1723,7 +1721,7 @@ impl GridLayoutAlgorithm {
                 ),
             );
             let mut relative = LogicalOffset::default();
-            if style.GetPosition() == foundation::EPosition::kRelative {
+            if style.GetPosition() == style_values::EPosition::kRelative {
                 relative += ComputeRelativeOffsetForBoxFragment(physical, direction, &area.size);
             }
             if let Some(placements) = placements.as_deref_mut() {
@@ -2304,8 +2302,8 @@ impl GridLayoutAlgorithm {
             let item_ref = unsafe { &mut *item };
             debug_assert!(item_ref.IsOutOfFlow());
             let position = item_ref.node.Style().GetPosition();
-            let containing = if (absolute && position == foundation::EPosition::kAbsolute)
-                || (fixed && position == foundation::EPosition::kFixed)
+            let containing = if (absolute && position == style_values::EPosition::kAbsolute)
+                || (fixed && position == style_values::EPosition::kFixed)
             {
                 Some(ComputeGridOutOfFlowItemContainingRect(
                     placement,

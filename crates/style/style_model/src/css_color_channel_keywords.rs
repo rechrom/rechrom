@@ -5,7 +5,8 @@
 // cpp: third_party/blink/renderer/core/css/css_color_channel_keywords.h:11-16
 // cpp: third_party/blink/renderer/core/css/css_color_channel_keywords.cc:12-76
 
-use foundation::{CSSValueID, ColorChannelKeyword};
+use foundation::{ColorChannelKeyword};
+use style_values::{CSSValueID};
 
 pub fn CSSValueIDToColorChannelKeyword(value: CSSValueID) -> ColorChannelKeyword {
     match value {

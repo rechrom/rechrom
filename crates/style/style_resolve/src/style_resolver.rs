@@ -57,11 +57,8 @@ use std::sync::Arc;
 use dom::persistent_document::{CompatibilityMode, DOMNamespace, DOMNodeType, DOMShadowRootMode};
 use dom::{Document, UserInteractionState};
 use text_break::layout_locale::LayoutLocale;
-use foundation::{
-    AtomicString, CSSBitset, CSSPropertyID, CSSValueID, DisplayAdjustmentContext, EDisplay,
-    EInsideLink, EInteractivity, EOrder, EOverflow, EPosition, EUserModify, HashFloat, HashInt,
-    Persistent, TextDirection,
-};
+use foundation::{AtomicString, DisplayAdjustmentContext, HashFloat, HashInt, Persistent, TextDirection};
+use style_values::{CSSBitset, CSSPropertyID, CSSValueID, EDisplay, EInsideLink, EInteractivity, EOrder, EOverflow, EPosition, EUserModify};
 use layout_style::style::appearance::AppearanceValue;
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use layout_style::style::computed_style_base::IsAtShadowBoundary;
@@ -2055,7 +2052,7 @@ impl<'d> StyleResolver<'d> {
     // CSSAnimations::UpdateAnimationFlagsForEffect still publishes the
     // current-animation flags CompositingReasonFinder consumes.
     fn CalculateAnimationUpdate(&self, state: &mut StyleResolverState, animating: usize) {
-        use foundation::CSSPropertyID as Id;
+        use style_values::CSSPropertyID as Id;
         let maps = [
             self.collaborators.animations,
             self.collaborators.transitions,

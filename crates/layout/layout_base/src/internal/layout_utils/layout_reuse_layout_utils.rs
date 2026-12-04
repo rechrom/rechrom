@@ -1,6 +1,8 @@
 #![allow(non_snake_case)]
 
-use foundation::{kIndefiniteSize, EClear, LayoutUnit, Length, MarginStrut, To};
+use foundation::{kIndefiniteSize, LayoutUnit, MarginStrut, To};
+use style_values::{EClear};
+use foundation::{Length};
 use crate::block_break_token::BlockBreakToken;
 use crate::layout_result::{EStatus, LayoutResult};
 use crate::logical_box_fragment::LogicalBoxFragment;

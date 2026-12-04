@@ -1,4 +1,4 @@
-use foundation::{CSSPropertyID as P, EDisplay};
+use style_values::{CSSPropertyID as P, EDisplay};
 use layout_style::style::computed_style::ComputedStyle;
 use style::{
     document_style_engine::DocumentStyleError, media_queries::MediaValuesCachedData, StyleEngine,

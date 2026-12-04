@@ -412,8 +412,8 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         // Source Element::SetInlineStyleProperty owns declaration mutation.
         // Native Layout supplies only typed pixel values, never CSS text.
         for (property, value) in [
-            (foundation::CSSPropertyID::kWidth, plan.width_px),
-            (foundation::CSSPropertyID::kHeight, plan.height_px),
+            (style_values::CSSPropertyID::kWidth, plan.width_px),
+            (style_values::CSSPropertyID::kHeight, plan.height_px),
         ] {
             let Some(value) = value else {
                 continue;

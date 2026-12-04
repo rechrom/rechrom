@@ -184,7 +184,7 @@ pub fn EvalFallbackFeature(
         return !resolver.IsNone(&fallback);
     }
     if value.IsId() {
-        assert_eq!(value.Id(), foundation::CSSValueID::kNone);
+        assert_eq!(value.Id(), style_values::CSSValueID::kNone);
         return resolver.IsNone(&fallback);
     }
     if resolver.IsNone(&fallback) {

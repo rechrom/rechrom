@@ -1,6 +1,7 @@
 use crate::{media_queries::MediaValuesCachedData, ParseCSS, ParseUserAgentCSS, StyleEngine};
 use dom::persistent_document::{DOMAttribute, DOMNamespace, DOMShadowRootMode};
-use foundation::{EDisplay, TextDirection};
+use foundation::{TextDirection};
+use style_values::{EDisplay};
 
 fn media(width: f64) -> MediaValuesCachedData {
     MediaValuesCachedData {
@@ -59,7 +60,7 @@ fn stylesheet_will_change_transform_reaches_retained_computed_style() {
     let style = unsafe { &*retained.computed_style_owner.Get() };
     assert!(style.HasWillChangeTransformProperty());
     assert!(style.HasWillChangeAnyTransformProperty());
-    assert!(style.HasWillChangeProperty(foundation::CSSPropertyID::kTransform));
+    assert!(style.HasWillChangeProperty(style_values::CSSPropertyID::kTransform));
 }
 
 #[test]
@@ -1787,7 +1788,7 @@ fn retained_nested_declarations_keep_ua_and_author_cascade_owners() {
     let computed_style = unsafe { &*resolved.computed_style_owner.Get() };
     assert_eq!(
         computed_style.GetTextAlign(),
-        foundation::ETextAlign::kCenter
+        style_values::ETextAlign::kCenter
     );
     assert_eq!(computed_style.Width().Pixels(), 108.0);
     assert_eq!(computed_style.Height().Pixels(), 44.0);

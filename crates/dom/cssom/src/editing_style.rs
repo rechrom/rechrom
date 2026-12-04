@@ -123,7 +123,7 @@ pub enum ApplyStyleExtraction {
 }
 #[derive(Clone)]
 pub enum EditingStylePropertyValue {
-    Identifier(foundation::CSSValueID),
+    Identifier(style_values::CSSValueID),
     Text(String),
     LegacyFontSize(String),
 }
@@ -131,7 +131,7 @@ pub enum EditingStylePropertyValue {
 pub enum ApplyStyleOperation {
     Empty,
     Create {
-        properties: Vec<(foundation::CSSPropertyID, EditingStylePropertyValue)>,
+        properties: Vec<(style_values::CSSPropertyID, EditingStylePropertyValue)>,
     },
     CommandStart {
         node_id: u64,
@@ -144,13 +144,13 @@ pub enum ApplyStyleOperation {
     },
     CommandValue {
         node_id: u64,
-        property: foundation::CSSPropertyID,
+        property: style_values::CSSPropertyID,
         typing: Option<CSSInlineStyle>,
     },
     ToggleList {
         declaration: CSSInlineStyle,
-        property: foundation::CSSPropertyID,
-        value: foundation::CSSValueID,
+        property: style_values::CSSPropertyID,
+        value: style_values::CSSValueID,
     },
     Count {
         declaration: CSSInlineStyle,
@@ -165,7 +165,7 @@ pub enum ApplyStyleOperation {
     },
     RemoveProperties {
         declaration: CSSInlineStyle,
-        properties: Vec<foundation::CSSPropertyID>,
+        properties: Vec<style_values::CSSPropertyID>,
     },
     RemovePresentProperties {
         declaration: CSSInlineStyle,
@@ -186,8 +186,8 @@ pub enum ApplyStyleOperation {
         node_id: u64,
         declaration: CSSInlineStyle,
         originals: Vec<(
-            foundation::CSSPropertyID,
-            foundation::CSSValueID,
+            style_values::CSSPropertyID,
+            style_values::CSSValueID,
             foundation::QualifiedName,
         )>,
         css: bool,
@@ -215,7 +215,7 @@ pub enum ApplyStyleOperation {
 pub struct ApplyStyleConflict {
     pub implicit_element: bool,
     pub attributes: Vec<foundation::QualifiedName>,
-    pub properties: Vec<foundation::CSSPropertyID>,
+    pub properties: Vec<style_values::CSSPropertyID>,
     pub extracted: CSSInlineStyle,
 }
 pub struct ApplyStyleChange {
@@ -245,7 +245,7 @@ pub enum ApplyStyleResult {
     },
     Number(f32),
     Bidi {
-        unicode_bidi: foundation::CSSValueID,
+        unicode_bidi: style_values::CSSValueID,
         direction: Option<foundation::TextDirection>,
     },
     Direction(Option<Option<foundation::TextDirection>>),

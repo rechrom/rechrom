@@ -58,7 +58,7 @@ pub(super) fn Apply(
                         });
                     }
                     kResize => {
-                        use foundation::EResize as R;
+                        use style_values::EResize as R;
                         b.SetResize(match keyword {
                             CSSValueID::kNone => R::kNone,
                             CSSValueID::kBoth => R::kBoth,
@@ -104,7 +104,7 @@ pub(super) fn Apply(
                 match v.Payload() {
                     CSSValuePayload::kIdentifierClass(i) if i.0 == CSSValueID::kAutoAdd => p
                         .MathDepth()
-                        .saturating_add(if p.MathStyle() == foundation::EMathStyle::kCompact {
+                        .saturating_add(if p.MathStyle() == style_values::EMathStyle::kCompact {
                             1
                         } else {
                             0

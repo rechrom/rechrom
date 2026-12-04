@@ -1,4 +1,4 @@
-use crate::{ScopedRefPtr, String};
+use foundation::{ScopedRefPtr, String};
 
 // cpp: foundation/text/source/quotes_data.h:34-59
 // Definitions: third_party/blink/renderer/platform/text/quotes_data.cc:26-58.

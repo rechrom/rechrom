@@ -22,10 +22,11 @@ use crate::{
         },
     },
 };
-use foundation::{AtomicString, CSSPropertyID, String};
+use foundation::{AtomicString, String};
+use style_values::{CSSPropertyID};
 use layout_style::style::computed_style_constants::PseudoId;
 use style_resolve::style_cascade::InterpolationKind;
-use foundation::{EDisplay, EPosition};
+use style_values::{EDisplay, EPosition};
 
 
 fn media() -> MediaValuesCachedData {

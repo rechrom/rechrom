@@ -13,7 +13,8 @@
 
 use std::cell::RefCell;
 
-use foundation::{EBorderStyle, LayoutUnit, To, WritingMode};
+use foundation::{LayoutUnit, To, WritingMode};
+use style_values::{EBorderStyle};
 use layout::result::{
     BlockBreakToken, FindPreviousBreakToken, FragmentPaintData, IsBreakInside, PhysicalBoxFragment,
     TableBorders,
@@ -490,7 +491,7 @@ fn TablePartBackgroundForPainting(
 ) -> (Color, bool) {
     let color = ColorValue(VisitedDependentColor(style, ColorLonghand::kBackgroundColor, None));
     let (color, paints_background_images) = if table_fragment.paint.IsPrinting()
-        && style.PrintColorAdjust() == foundation::EPrintColorAdjust::kEconomy
+        && style.PrintColorAdjust() == style_values::EPrintColorAdjust::kEconomy
         && !table_fragment.paint.ShouldPrintBackgrounds()
     {
         let paints_white = color.alpha > 0.0
@@ -533,7 +534,7 @@ fn PaintColumnStyle(
     cell_clip: &PaintRect,
 ) {
     // `fragment_.Style().Visibility()` of the cell (.cc:888-890).
-    if cell_style.Visibility() != foundation::EVisibility::kVisible {
+    if cell_style.Visibility() != style_values::EVisibility::kVisible {
         return;
     }
     let table_fragment = table_node

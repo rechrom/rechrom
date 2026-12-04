@@ -1,5 +1,6 @@
 use gfx::SizeF;
-use foundation::{Length, RuntimeEnabledFeatures};
+use foundation::{RuntimeEnabledFeatures};
+use foundation::{Length};
 use layout_algo_svg::svg_length_functions::{ValueForLength, VectorForLengthPair};
 
 #[test]

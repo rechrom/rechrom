@@ -4,7 +4,7 @@ mod support;
 use support::test_thread;
 
 use browser::page::Page;
-use foundation::ETextAlign;
+use style_values::ETextAlign;
 use layout::{
     result::{FragmentPaintData, PaintFragmentCursor},
     values::{FontFace, NodeKind, Offset},

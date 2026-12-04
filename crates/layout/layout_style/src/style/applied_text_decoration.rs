@@ -1,7 +1,7 @@
-use foundation::{
-    Color, EBoxDecorationBreak, ETextDecorationStyle, Length, TextDecorationLine,
-    TextDecorationThickness,
-};
+use foundation::{Color};
+use style_values::{TextDecorationLine};
+use style_values::{EBoxDecorationBreak, ETextDecorationStyle, TextDecorationThickness};
+use foundation::{Length};
 
 use super::text_decoration_inset::TextDecorationInset;
 

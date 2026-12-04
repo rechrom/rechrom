@@ -8,7 +8,9 @@ use crate::css_values::{self as values, Value};
 use font_engine::description::{
     FontVariantCaps, LigaturesState, StyleSyntax, kItalicSlopeValue, kNormalSlopeValue,
 };
-use foundation::{CSSValueID, Length, TextDecorationLine};
+use style_values::{TextDecorationLine};
+use style_values::{CSSValueID};
+use foundation::{Length};
 use layout_style::{
     css::{style_auto_color::StyleAutoColor, style_color::StyleColor},
     style::computed_style::ComputedStyle,

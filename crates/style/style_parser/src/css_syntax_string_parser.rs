@@ -11,7 +11,8 @@ use crate::{
     css_tokenizer_input_stream::CSSTokenizerInputStream,
     css_values,
 };
-use foundation::{CSSValueID, String, StringView};
+use foundation::{String, StringView};
+use style_values::{CSSValueID};
 pub(crate) fn SyntaxType(name: &StringView) -> Option<CSSSyntaxType> {
     use CSSSyntaxType::*;
     Some(match name.ToString().Utf8().as_str() {

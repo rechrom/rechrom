@@ -1,10 +1,8 @@
 #![allow(non_snake_case)]
 
 use font_engine::description::FontBaseline;
-use foundation::{
-    EBoxAlignment, EBoxPack, LayoutUnit, LogicalToLogical, LogicalToPhysical, PhysicalToLogical,
-    WritingDirectionMode,
-};
+use foundation::{LayoutUnit, LogicalToLogical, LogicalToPhysical, PhysicalToLogical, WritingDirectionMode};
+use style_values::{EBoxAlignment, EBoxPack};
 use layout_base::internal::length_utils::{ResolveColumnGapLength, ResolveRowGapLength};
 use layout_base::logical_box_fragment::LogicalBoxFragment;
 use layout_geometry::geometry::layout_unit_diffuser::LayoutUnitDiffuser;

@@ -55,8 +55,8 @@ pub(super) fn LayoutObjectInsertedIntoTreeBase(object: &mut LayoutObject) {
         // If |this| is visible but this object was not, tell the layer it has
         // some visible content that needs to be drawn and layer visibility
         // optimization can't be used.
-        if unsafe { &*parent }.StyleRef().Visibility() != foundation::EVisibility::kVisible
-            && object.StyleRef().Visibility() == foundation::EVisibility::kVisible
+        if unsafe { &*parent }.StyleRef().Visibility() != style_values::EVisibility::kVisible
+            && object.StyleRef().Visibility() == style_values::EVisibility::kVisible
             && !object.HasLayer()
         {
             if layer.is_null() {
@@ -93,8 +93,8 @@ pub(super) fn LayoutObjectWillBeRemovedFromTreeBase(object: &mut LayoutObject) {
         // visible child from an invisible parent, we don't know the layer
         // visibility any more.
         let mut layer = std::ptr::null_mut();
-        if unsafe { &*parent }.StyleRef().Visibility() != foundation::EVisibility::kVisible
-            && object.StyleRef().Visibility() == foundation::EVisibility::kVisible
+        if unsafe { &*parent }.StyleRef().Visibility() != style_values::EVisibility::kVisible
+            && object.StyleRef().Visibility() == style_values::EVisibility::kVisible
             && !object.HasLayer()
         {
             layer = unsafe { &*parent }.EnclosingLayer();

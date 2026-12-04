@@ -120,7 +120,7 @@ impl ToSkia for paint_input_types::layout_input::TextDecorationStyle {
         }
     }
 }
-impl ToSkia for foundation::ETextDecorationSkipInk {
+impl ToSkia for style_values::ETextDecorationSkipInk {
     type Output = target::TextDecorationSkipInk;
     fn to_skia(&self) -> Self::Output {
         match self {
@@ -869,7 +869,7 @@ pub fn record_resources(
 #[cfg(test)]
 mod font_identity_tests {
     use super::*;
-    use foundation::ETextDecorationSkipInk;
+    use style_values::ETextDecorationSkipInk;
     use paint_input_types::{PaintGlyph, PaintGlyphRun, PaintResources};
     use paint_input_types::layout_input::{FontFace, FontVariation, Offset};
     use paint_artifact::{display_item::DisplayItem, paint_op::PaintOpType as DisplayItemType};

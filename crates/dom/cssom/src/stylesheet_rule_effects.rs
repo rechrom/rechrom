@@ -5,7 +5,8 @@
 use crate::{
     CSSContainerListSeparator, CSSContainerNumber, CSSContainerUnit, CSSContainerVariableData,
 };
-use foundation::{AtomicString, CSSValueID};
+use foundation::{AtomicString};
+use style_values::{CSSValueID};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CSSScopeRoot {
     ImplicitStylesheetOwner,

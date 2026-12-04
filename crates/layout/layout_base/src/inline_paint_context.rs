@@ -2,7 +2,8 @@
 
 #![allow(non_snake_case)]
 
-use foundation::{PhysicalOffset, TextDecorationLine};
+use foundation::{PhysicalOffset};
+use style_values::{TextDecorationLine};
 use crate::{
     fragment_item::{FragmentItem, ItemType},
     inline_cursor::InlineCursor,

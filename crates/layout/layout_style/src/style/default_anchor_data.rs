@@ -1,4 +1,4 @@
-use foundation::ScopedCSSName;
+use style_values::ScopedCSSName;
 
 use super::position_area::PositionArea;
 use super::style_position_anchor::{StylePositionAnchor, Type};

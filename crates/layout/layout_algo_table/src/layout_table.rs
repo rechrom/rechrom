@@ -29,10 +29,8 @@ use crate::{layout_table_cell::LayoutTableCell, layout_table_section::LayoutTabl
 use foundation::{
     infinite_int_rect::InfiniteIntRect, paint_invalidation_reason::PaintInvalidationReason,
 };
-use foundation::{
-    EBorderCollapse, EDisplay, LayoutUnit, MakeGarbageCollected, Member,
-    OverlayScrollbarClipBehavior, PhysicalOffset, PhysicalRect, To, Traceable, Visitor,
-};
+use foundation::{LayoutUnit, MakeGarbageCollected, Member, OverlayScrollbarClipBehavior, PhysicalOffset, PhysicalRect, To, Traceable, Visitor};
+use style_values::{EBorderCollapse, EDisplay};
 use layout_base::internal::{
     block_node::BlockNode,
     layout_block::LayoutBlock,

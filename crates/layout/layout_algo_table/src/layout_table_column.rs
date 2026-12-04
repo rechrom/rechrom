@@ -1,10 +1,8 @@
 #![allow(non_snake_case)]
 use crate::{layout_table::LayoutTable, table_break_token_data::TableBreakTokenData};
 use foundation::paint_invalidation_reason::PaintInvalidationReason;
-use foundation::{
-    DynamicTo, EDisplay, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize, To, Traceable,
-    Vector, Visitor,
-};
+use foundation::{DynamicTo, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize, To, Traceable, Vector, Visitor};
+use style_values::{EDisplay};
 use layout_base::{
     internal::{
         block_node::BlockNode,

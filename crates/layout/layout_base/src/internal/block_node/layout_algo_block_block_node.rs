@@ -8,11 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use super::super::algorithm_forward::CSSLayoutDefinition;
-use foundation::{
-    kIndefiniteSize, DynamicTo, EAspectRatioType, EBoxSizing, EDisplay, EOverflowAnchor,
-    IsParallelWritingMode, LayoutUnit, MinimumValueForLength, PhysicalRect, PhysicalSize, StrCat,
-    String as BlinkString, TextDirection, To, UnsupportedLayout, WritingDirectionMode, WritingMode,
-};
+use foundation::{kIndefiniteSize, DynamicTo, IsParallelWritingMode, LayoutUnit, PhysicalRect, PhysicalSize, StrCat, String as BlinkString, TextDirection, To, UnsupportedLayout, WritingDirectionMode, WritingMode};
+use style_values::{EAspectRatioType, EBoxSizing, EDisplay, EOverflowAnchor};
+use foundation::{MinimumValueForLength};
 use crate::internal::mathml_node_metadata::MathScriptType;
 use crate::block_break_token::BlockBreakToken;
 use crate::layout_result::EStatus;

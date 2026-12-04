@@ -75,11 +75,11 @@ fn Metadata(face: &Rc<DOMFontFace>, sources: &[FaceSource]) -> FontFaceTransport
         .and_then(|value| FirstNumber(value))
         .unwrap_or_else(
             || match face.Descriptor(D::FontWeight).as_ref().map(|v| v.Payload()) {
-                Some(V::kIdentifierClass(v)) if v.0 == foundation::CSSValueID::kBold => 700.0,
+                Some(V::kIdentifierClass(v)) if v.0 == style_values::CSSValueID::kBold => 700.0,
                 _ => 400.0,
             },
         );
-    let italic=face.Descriptor(D::FontStyle).is_some_and(|v|!matches!(v.Payload(),V::kIdentifierClass(v)if matches!(v.0,foundation::CSSValueID::kNormal|foundation::CSSValueID::kAuto)));
+    let italic=face.Descriptor(D::FontStyle).is_some_and(|v|!matches!(v.Payload(),V::kIdentifierClass(v)if matches!(v.0,style_values::CSSValueID::kNormal|style_values::CSSValueID::kAuto)));
     let mut ranges = Vec::new();
     if let Some(value) = face.Descriptor(D::UnicodeRange) {
         if let V::kValueListClass(list) = value.Payload() {

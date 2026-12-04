@@ -1,11 +1,10 @@
 use std::sync::OnceLock;
 
 use text_break::hyphenation::Hyphenation;
-use foundation::{
-     AtomicString, CSSPropertyID, Color, EInsideLink, EPosition, ETextTransform,
-    ETransformStyle3D, FloatValueForLength, Hyphens, MakeGarbageCollected, Member, PointAndTangent,
-    PointForLengthPoint, String, TextOffsetMap,
-};
+use foundation::{AtomicString, Color, MakeGarbageCollected, Member, PointAndTangent, String, TextOffsetMap};
+use style_values::{ETextTransform};
+use style_values::{CSSPropertyID, EInsideLink, EPosition, ETransformStyle3D, Hyphens};
+use foundation::{FloatValueForLength, PointForLengthPoint};
 
 use super::applied_text_decoration::{AppliedTextDecoration, AppliedTextDecorationVector};
 use super::basic_shapes::ShapeType;

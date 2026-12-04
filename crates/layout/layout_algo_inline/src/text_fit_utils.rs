@@ -9,10 +9,8 @@ use font_engine::shaping::ShapeResultView;
 use font_engine::shaping::ShouldTrimStartOfParagraph;
 use text_break::character::Character;
 use font_engine::{description::Font, shaping::{HarfBuzzShaper, ShapeResultSpacing}};
-use foundation::{
-    DynamicTo, LayoutUnit, Length, MakeGarbageCollected, Member, RuntimeEnabledFeatures,
-    WritingMode,
-};
+use foundation::{DynamicTo, LayoutUnit, MakeGarbageCollected, Member, RuntimeEnabledFeatures, WritingMode};
+use foundation::{Length};
 use crate::inline_cursor::InlineCursor;
 use crate::inline_items_data::InlineItemsData;
 use crate::physical_box_fragment::PhysicalBoxFragment;

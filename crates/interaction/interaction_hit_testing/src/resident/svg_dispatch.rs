@@ -17,13 +17,8 @@ use crate::core::{
         },
     },
 };
-use foundation::{
-    blink_geometry::transforms::affine_transform::AffineTransform,
-    
-    layout_hit_test::LayoutHitTestKind as Kind,
-    native_path::{NativePath, ShapeFillGeometry, ShapeStrokeGeometry},
-    EPointerEvents, EVisibility, PhysicalOffset, PhysicalRect, WindRule,
-};
+use foundation::{blink_geometry::transforms::affine_transform::AffineTransform, layout_hit_test::LayoutHitTestKind as Kind, native_path::{NativePath, ShapeFillGeometry, ShapeStrokeGeometry}, PhysicalOffset, PhysicalRect, WindRule};
+use style_values::{EPointerEvents, EVisibility};
 use ::layout::result::NativeHitTestCursor;
 use ::layout::result::PaintFragmentCursor;
 

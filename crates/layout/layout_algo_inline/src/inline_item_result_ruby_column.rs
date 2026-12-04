@@ -1,7 +1,8 @@
 // C++: layoutng_inline/inline_item_result_ruby_column.h.
 #![allow(non_snake_case)]
 
-use foundation::{HeapVector, LayoutUnit, Member, RubyPosition, Traceable, Visitor};
+use foundation::{HeapVector, LayoutUnit, Member, Traceable, Visitor};
+use style_values::{RubyPosition};
 use crate::inline_break_token::RubyBreakTokenData;
 
 use crate::line_info::LineInfo;

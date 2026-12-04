@@ -1,4 +1,6 @@
-use foundation::{AtomicString, Length, String, StyleAspectRatio};
+use foundation::{AtomicString, String};
+use style_values::{StyleAspectRatio};
+use foundation::{Length};
 
 // cpp: layoutng_style/style/style_ua_shadow_host_data.h:15-73
 #[derive(Clone, PartialEq)]

@@ -2,10 +2,9 @@
 
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 use foundation::graphics_types;
-use foundation::{
-     DynamicTo, EDisplay, ETextTransform, IsHorizontalTypographicMode,
-    String as BlinkString, StringBuilder, UnsupportedLayout, ValuesEquivalent,
-};
+use foundation::{DynamicTo, IsHorizontalTypographicMode, String as BlinkString, StringBuilder, UnsupportedLayout, ValuesEquivalent};
+use style_values::{ETextTransform};
+use style_values::{EDisplay};
 use graphics_types::graphics::dom_node_id::{kInvalidDOMNodeId, DOMNodeId};
 use layout_geometry::geometry::axis::PhysicalAxis;
 use layout_style::style::computed_style::ComputedStyle;

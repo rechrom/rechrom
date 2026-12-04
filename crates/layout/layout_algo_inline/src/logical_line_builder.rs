@@ -5,10 +5,8 @@
 use font_engine::shaping::ShapeResultView;
 use text_break::bidi_paragraph::BidiParagraph;
 use font_engine::description::FontBaseline;
-use foundation::{
-    EPosition, ETextAlign, HeapVector, IsA, IsLtr, LayoutUnit, MakeGarbageCollectedDefault, Member,
-    RubyPosition, RuntimeEnabledFeatures, String, TextDirection, To, WritingDirectionMode,
-};
+use foundation::{HeapVector, IsA, IsLtr, LayoutUnit, MakeGarbageCollectedDefault, Member, RuntimeEnabledFeatures, String, TextDirection, To, WritingDirectionMode};
+use style_values::{EPosition, ETextAlign, RubyPosition};
 use icu_bidi::UBiDiLevel;
 use crate::inline_break_token::InlineBreakToken;
 use crate::inline_items_data::OpenTagItems;

@@ -1,4 +1,5 @@
-use foundation::{Member, ScopedCSSName, Visitor};
+use foundation::{Member, Visitor};
+use style_values::{ScopedCSSName};
 
 // cpp: layoutng_style/style/style_position_anchor.h:21
 #[allow(non_camel_case_types)]

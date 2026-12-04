@@ -1,7 +1,8 @@
 //! Source: core/layout/layout_box_model_object.cc:870-1005.
 //! Empty-element caret geometry reads the live native style/font/box owners.
 use super::*;
-use foundation::{ETextAlign, TextDirection, WritingDirectionMode};
+use foundation::{TextDirection, WritingDirectionMode};
+use style_values::{ETextAlign};
 use layout_geometry::geometry::logical_size::LogicalSize;
 
 #[allow(non_snake_case)]

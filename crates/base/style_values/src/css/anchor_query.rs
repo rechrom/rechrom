@@ -1,9 +1,9 @@
 #![allow(non_snake_case)]
 
-use crate::{Member, Traceable, ValuesEquivalent, Visitor};
+use foundation::{Member, Traceable, ValuesEquivalent, Visitor};
 
 use super::css_anchor_query_enums::{CSSAnchorQueryType, CSSAnchorSizeValue, CSSAnchorValue};
-use crate::style_values::style::anchor_specifier_value::AnchorSpecifierValue;
+use crate::style::anchor_specifier_value::AnchorSpecifierValue;
 
 // cpp: foundation/style_values/css/anchor_query.h:35-35
 #[derive(Clone, Copy, Debug, PartialEq)]

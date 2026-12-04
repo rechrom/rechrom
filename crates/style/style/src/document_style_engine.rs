@@ -49,10 +49,8 @@ use dom::{
     style_state::{StyleChange, StyleUpdateImpact, StyleUpdateStats},
     Document, UserInteractionState, DOM,
 };
-use foundation::{
-    AtomicString, CSSPropertyID, DisplayAdjustmentContext, EDisplay, EOverflow, EOverflowWrap,
-    EScrollbarWidth, EUserModify, EUserSelect, Persistent,
-};
+use foundation::{AtomicString, DisplayAdjustmentContext, Persistent};
+use style_values::{CSSPropertyID, EDisplay, EOverflow, EOverflowWrap, EScrollbarWidth, EUserModify, EUserSelect};
 use layout_style::css::white_space::EWhiteSpace;
 use layout_style::style::{
     computed_style::{ComputedStyle, ComputedStyleBuilder, ComputedStyleDifference},

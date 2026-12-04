@@ -72,10 +72,10 @@ pub struct TextDecorationPaint {
     pub grammar_error: bool,
     pub color: Option<Color>,
     pub style: TextDecorationStyle,
-    pub thickness: foundation::TextDecorationThickness,
+    pub thickness: style_values::TextDecorationThickness,
     pub underline_offset: f64,
     pub underline_offset_auto: bool,
-    pub skip_ink: foundation::ETextDecorationSkipInk,
+    pub skip_ink: style_values::ETextDecorationSkipInk,
 }
 impl Default for TextDecorationPaint {
     fn default() -> Self {
@@ -87,10 +87,10 @@ impl Default for TextDecorationPaint {
             grammar_error: false,
             color: None,
             style: TextDecorationStyle::kSolid,
-            thickness: foundation::TextDecorationThickness::default(),
+            thickness: style_values::TextDecorationThickness::default(),
             underline_offset: 0.0,
             underline_offset_auto: true,
-            skip_ink: foundation::ETextDecorationSkipInk::kAuto,
+            skip_ink: style_values::ETextDecorationSkipInk::kAuto,
         }
     }
 }

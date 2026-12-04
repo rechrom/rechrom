@@ -4,7 +4,8 @@
 #![allow(non_snake_case)]
 use super::*;
 use crate::css_math_expression_node::CalculationResultCategory as C;
-use foundation::{LengthPoint, MakeGarbageCollected, Member};
+use foundation::{MakeGarbageCollected, Member};
+use foundation::{LengthPoint};
 use layout_style::style::{
     basic_shapes::BasicShape,
     computed_style_constants::{CoordBox, OffsetRotationType},

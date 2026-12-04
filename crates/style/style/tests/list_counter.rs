@@ -1,4 +1,5 @@
-use foundation::{AtomicString, CSSPropertyID, EListStylePosition, String};
+use foundation::{AtomicString, String};
+use style_values::{CSSPropertyID, EListStylePosition};
 use layout_style::style::computed_style::ComputedStyle;
 use style::{
     css_value::CSSValuePayload,

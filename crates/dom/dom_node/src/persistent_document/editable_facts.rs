@@ -52,9 +52,9 @@ impl EditableDOM for DOMEditableFacts<'_> {
                 .ComputedStyle()?
                 .UsedUserModify()
             {
-                foundation::EUserModify::kReadOnly => UserModify::ReadOnly,
-                foundation::EUserModify::kReadWrite => UserModify::ReadWrite,
-                foundation::EUserModify::kReadWritePlaintextOnly => {
+                style_values::EUserModify::kReadOnly => UserModify::ReadOnly,
+                style_values::EUserModify::kReadWrite => UserModify::ReadWrite,
+                style_values::EUserModify::kReadWritePlaintextOnly => {
                     UserModify::ReadWritePlaintextOnly
                 }
             },

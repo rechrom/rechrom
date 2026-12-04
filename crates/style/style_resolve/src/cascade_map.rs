@@ -9,7 +9,8 @@ use super::cascade_origin::CascadeOrigin;
 use super::cascade_priority::CascadePriority;
 use crate::css_property_name::CSSPropertyName;
 use crate::properties::css_property::CSSProperty;
-use foundation::{kNotFound, kNumCSSProperties, AtomicString, CSSBitset, CSSPropertyID, WtfSizeT};
+use foundation::{kNotFound, AtomicString, WtfSizeT};
+use style_values::{kNumCSSProperties, CSSBitset, CSSPropertyID};
 use std::collections::HashMap;
 use std::ops::Deref;
 

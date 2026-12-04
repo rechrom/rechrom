@@ -6,7 +6,7 @@ use crate::cull_rect_updater::{CullRectUpdater, RetainedCullRect, ShouldUseInfin
 use crate::fragment_data::PrePaintFragmentData;
 use crate::pre_paint_tree_walk::PrePaintTreeWalk;
 use foundation::TrustedIdentityHashMap as HashMap;
-use foundation::EPosition;
+use style_values::EPosition;
 use layout::result::PaintFragmentCursor;
 use paint_artifact::{
     paint_property_tree::{ClipPaintPropertyNode, PropertyTreeState},

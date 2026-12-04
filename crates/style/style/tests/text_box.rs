@@ -1,7 +1,7 @@
 use font_engine::shaping::TextSpacingTrim as S;
-use foundation::{
-    CSSPropertyID as P, CSSValueID as V, ETextAutospace, ETextBoxTrim, String, TextDecorationLine,
-};
+use foundation::{String};
+use style_values::{TextDecorationLine};
+use style_values::{CSSPropertyID as P, CSSValueID as V, ETextAutospace, ETextBoxTrim};
 use layout_style::style::{
     computed_style::{ComputedStyle, ComputedStyleBuilder},
     text_box_edge::TextBoxEdgeType as E,

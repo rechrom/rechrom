@@ -2,11 +2,8 @@
 
 use std::ops::{Deref, DerefMut};
 
-use foundation::{
-    DynamicTo, EColumnSpan, EDisplay, HeapVector, MakeGarbageCollected, Member,
-    PhysicalOffset, RuntimeEnabledFeatures, String as BlinkString, To,
-    UnsupportedLayout,
-};
+use foundation::{DynamicTo, HeapVector, MakeGarbageCollected, Member, PhysicalOffset, RuntimeEnabledFeatures, String as BlinkString, To, UnsupportedLayout};
+use style_values::{EColumnSpan, EDisplay};
 use crate::fragment_items::FragmentItems;
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::computed_style_constants::{

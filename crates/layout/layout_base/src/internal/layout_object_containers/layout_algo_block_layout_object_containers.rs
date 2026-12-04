@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 
-use foundation::{DynamicTo, EPosition, To};
+use foundation::{DynamicTo, To};
+use style_values::{EPosition};
 
 use super::super::layout_block::LayoutBlock;
 use super::super::layout_block_flow::LayoutBlockFlow;

@@ -1,4 +1,5 @@
-use foundation::{CSSPropertyID as P, CSSValueID as V, EResize, String, UnicodeBidi, WindRule};
+use foundation::{String, UnicodeBidi, WindRule};
+use style_values::{CSSPropertyID as P, CSSValueID as V, EResize};
 use layout_style::style::{
     computed_style::{ComputedStyle, ComputedStyleBuilder},
     grid_area::K_GRID_MAX_TRACKS,

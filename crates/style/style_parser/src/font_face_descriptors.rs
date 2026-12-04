@@ -11,7 +11,8 @@ use crate::{
     css_value::CSSValuePayload,
     css_values::{self as values},
 };
-use foundation::{CSSPropertyID, CSSValueID, String, StringView};
+use foundation::{String, StringView};
+use style_values::{CSSPropertyID, CSSValueID};
 use std::rc::Rc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiagnosticKind {

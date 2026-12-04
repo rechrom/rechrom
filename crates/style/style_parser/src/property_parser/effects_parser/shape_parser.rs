@@ -258,7 +258,8 @@ pub(crate) fn ShapeFunction<T: TokenStreamTokenizer>(
 #[cfg(test)]
 mod tests {
     use crate::{css_parser_mode::CSSParserMode, property_parser::ParseProperty};
-    use foundation::{CSSPropertyID, String};
+    use foundation::{String};
+use style_values::{CSSPropertyID};
     #[test]
     fn authored_shape_commands_and_motion_ray_admission_follow_source_grammar() {
         let shapes = [

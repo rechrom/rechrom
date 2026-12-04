@@ -1,10 +1,8 @@
 use std::cell::{Cell, OnceCell};
 
 use font_engine::description::FontOrientation;
-use foundation::{
-    ETextOrientation, EUserSelect, IsHorizontalTypographicMode, MakeGarbageCollected, Member,
-    Persistent,
-};
+use foundation::{IsHorizontalTypographicMode, MakeGarbageCollected, Member, Persistent};
+use style_values::{ETextOrientation, EUserSelect};
 
 use super::computed_grid_track_list::ComputedGridTrackList;
 use super::computed_style::{ComputedStyle, ComputedStyleBuilder};

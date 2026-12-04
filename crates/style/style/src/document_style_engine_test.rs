@@ -1,5 +1,6 @@
 use crate::{media_queries::MediaValuesCachedData, StyleEngine};
-use foundation::{Color, EDisplay, EOverflow, EPosition};
+use foundation::{Color};
+use style_values::{EDisplay, EOverflow, EPosition};
 fn media() -> MediaValuesCachedData {
     MediaValuesCachedData {
         media_type: foundation::String::from("screen"),
@@ -178,7 +179,7 @@ fn html_quirks_ua_owner_is_selected_only_in_quirks_mode() {
             .computed_style_owner
             .Get()
     };
-    assert_eq!(quirks_style.BoxSizing(), foundation::EBoxSizing::kBorderBox);
+    assert_eq!(quirks_style.BoxSizing(), style_values::EBoxSizing::kBorderBox);
     assert_eq!(
         quirks_engine
             .TranslatedRuleShadowStats()
@@ -202,7 +203,7 @@ fn html_quirks_ua_owner_is_selected_only_in_quirks_mode() {
     };
     assert_eq!(
         standards_style.BoxSizing(),
-        foundation::EBoxSizing::kContentBox
+        style_values::EBoxSizing::kContentBox
     );
 }
 
@@ -274,7 +275,7 @@ fn unvisited_link_keeps_visited_color_in_its_private_slot() {
     };
     assert_eq!(
         style.InsideLink(),
-        foundation::EInsideLink::kInsideUnvisitedLink
+        style_values::EInsideLink::kInsideUnvisitedLink
     );
     assert_eq!(
         style.GetCurrentColor(None),
@@ -1673,7 +1674,7 @@ fn late_custom_property_sheet_recomputes_pending_logical_border_shorthand() {
     };
     assert_eq!(
         border(&owner).BorderBottomStyle(),
-        foundation::EBorderStyle::kNone
+        style_values::EBorderStyle::kNone
     );
 
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
@@ -1681,7 +1682,7 @@ fn late_custom_property_sheet_recomputes_pending_logical_border_shorthand() {
     ));
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let style = border(&owner);
-    assert_eq!(style.BorderBottomStyle(), foundation::EBorderStyle::kSolid);
+    assert_eq!(style.BorderBottomStyle(), style_values::EBorderStyle::kSolid);
     assert_eq!(style.SpecifiedBorderBottomWidth(), &1);
     assert_eq!(
         style.BorderBottomColor().GetColor(),
@@ -2556,8 +2557,8 @@ fn non_inherited_flex_direction_does_not_cross_element_boundary() {
             .computed_style_owner
             .Get()
     };
-    assert_eq!(outer.FlexDirection(), foundation::EFlexDirection::kColumn);
-    assert_eq!(inner.FlexDirection(), foundation::EFlexDirection::kRow);
+    assert_eq!(outer.FlexDirection(), style_values::EFlexDirection::kColumn);
+    assert_eq!(inner.FlexDirection(), style_values::EFlexDirection::kRow);
     assert_eq!(inner.Display(), EDisplay::kFlex);
 }
 
@@ -2760,7 +2761,7 @@ fn list_style_none_and_position_cross_the_layout_boundary() {
     );
     assert_eq!(
         inside.ListStylePosition(),
-        foundation::EListStylePosition::kInside
+        style_values::EListStylePosition::kInside
     );
 }
 #[test]
@@ -2871,7 +2872,7 @@ fn unnamed_white_space_combination_crosses_the_layout_boundary() {
     );
     assert_eq!(
         computed_style.GetTextWrapMode(),
-        foundation::TextWrapMode::kNowrap
+        style_values::TextWrapMode::kNowrap
     );
 }
 
@@ -3941,7 +3942,7 @@ fn production_marker_pseudo_owns_cascade_cache_and_content() {
     assert_eq!(computed_style.WhiteSpace(), EWhiteSpace::kPre);
     assert_eq!(
         computed_style.GetTextAlign(),
-        foundation::ETextAlign::kStart
+        style_values::ETextAlign::kStart
     );
     // width is not valid on ::marker and must be filtered by RuleData's
     // ValidPropertyFilter rather than leaking through the document adapter.
@@ -4074,7 +4075,7 @@ fn translated_style_cascade_publishes_pseudo_computed_style_style_with_exact_sta
     let pseudo = resolved.before.as_ref().expect("generated ::before");
     let computed_style = unsafe { &*pseudo.computed_style_owner.Get() };
     assert_eq!(computed_style.StyleType(), PseudoId::kPseudoIdBefore);
-    assert_eq!(computed_style.Display(), foundation::EDisplay::kBlock);
+    assert_eq!(computed_style.Display(), style_values::EDisplay::kBlock);
     assert_eq!(computed_style.GetFontDescription().ComputedSize(), 19.0);
     assert_eq!(computed_style.Color().GetColor(), Color::FromRGB(0, 0, 255));
     let content = computed_style
@@ -4134,7 +4135,7 @@ fn registered_property_owner_is_dependency_scoped_and_reports_exact_apply() {
             .computed_style_owner
             .Get()
     };
-    assert_eq!(plain_style.Display(), foundation::EDisplay::kBlock);
+    assert_eq!(plain_style.Display(), style_values::EDisplay::kBlock);
     let dependent_style = unsafe {
         &*owner
             .GetDocument()
@@ -4143,7 +4144,7 @@ fn registered_property_owner_is_dependency_scoped_and_reports_exact_apply() {
             .computed_style_owner
             .Get()
     };
-    assert_eq!(dependent_style.Display(), foundation::EDisplay::kBlock);
+    assert_eq!(dependent_style.Display(), style_values::EDisplay::kBlock);
     assert_eq!(dependent_style.Width().Pixels(), 17.0);
     let own_style = unsafe {
         &*owner
@@ -4153,7 +4154,7 @@ fn registered_property_owner_is_dependency_scoped_and_reports_exact_apply() {
             .computed_style_owner
             .Get()
     };
-    assert_eq!(own_style.Display(), foundation::EDisplay::kBlock);
+    assert_eq!(own_style.Display(), style_values::EDisplay::kBlock);
     assert_eq!(own_style.Width().Pixels(), 41.0);
     let invalid_style = unsafe {
         &*owner
@@ -4163,7 +4164,7 @@ fn registered_property_owner_is_dependency_scoped_and_reports_exact_apply() {
             .computed_style_owner
             .Get()
     };
-    assert_eq!(invalid_style.Display(), foundation::EDisplay::kBlock);
+    assert_eq!(invalid_style.Display(), style_values::EDisplay::kBlock);
     assert_eq!(invalid_style.Width().Pixels(), 17.0);
 }
 
@@ -4188,7 +4189,7 @@ fn production_pseudo_cache_retains_suppressed_attr_content_and_invalidates_it() 
     let cached = origin.GetCachedPseudoElementStyleWithoutArgument(PseudoId::kPseudoIdBefore);
     let before = unsafe { &*cached };
     assert!(before.HasAttrFunction());
-    assert_eq!(before.Display(), foundation::EDisplay::kNone);
+    assert_eq!(before.Display(), style_values::EDisplay::kNone);
     assert!(unsafe {
         &*origin.GetCachedPseudoElementStyleWithoutArgument(PseudoId::kPseudoIdAfter)
     }
@@ -4819,7 +4820,7 @@ fn production_animation_transition_cascade_writes_computed_style_timing_lists() 
     );
     assert_eq!(
         transition.PropertyList()[0],
-        TransitionProperty::Known(foundation::CSSPropertyID::kOpacity)
+        TransitionProperty::Known(style_values::CSSPropertyID::kOpacity)
     );
     assert!(
         matches!(&transition.PropertyList()[1], TransitionProperty::Unknown(name) if name.Utf8() == "--progress")
@@ -5453,7 +5454,7 @@ fn production_animation_shorthand_names_composition_and_inheritance_reach_comput
     ));
     assert_eq!(
         animation.TimelineList(),
-        &[StyleTimeline::Keyword(foundation::CSSValueID::kAuto)]
+        &[StyleTimeline::Keyword(style_values::CSSValueID::kAuto)]
     );
     assert!(animation.RangeStartList()[0].is_none() && animation.RangeEndList()[0].is_none());
     set_attribute(
@@ -5766,7 +5767,7 @@ fn html_hidden_presentation_hint_uses_computed_style_display_and_author_hint_ori
 
 #[test]
 fn html_hidden_until_found_uses_content_visibility_and_attribute_mutations_recompute() {
-    use foundation::EContentVisibility;
+    use style_values::EContentVisibility;
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><div id=target hidden=until-found></div>\
@@ -5924,7 +5925,7 @@ fn html_hidden_hint_does_not_apply_to_foreign_elements_or_namespaced_attributes(
         );
         assert_eq!(
             computed_style.ContentVisibility(),
-            foundation::EContentVisibility::kVisible
+            style_values::EContentVisibility::kVisible
         );
     }
     assert_eq!(
@@ -5948,7 +5949,7 @@ fn html_hidden_hint_does_not_apply_to_foreign_elements_or_namespaced_attributes(
     assert_ne!(computed_style.Display(), EDisplay::kNone);
     assert_eq!(
         computed_style.ContentVisibility(),
-        foundation::EContentVisibility::kHidden
+        style_values::EContentVisibility::kHidden
     );
     set_attribute(&mut owner, html, "hidden", "");
     engine.UpdateWith(&mut owner, &media(), &sheets).unwrap();

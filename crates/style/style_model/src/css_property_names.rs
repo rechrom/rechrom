@@ -10,7 +10,7 @@
 
 #![allow(non_upper_case_globals)]
 
-pub use foundation::css_property_id::*;
+pub use style_values::css_property_id::*;
 use foundation::AtomicString;
 use std::sync::OnceLock;
 

@@ -14,7 +14,8 @@ use super::css_parser_token::{
     BlockType, CSSParserToken, CSSParserTokenType, HashTokenType, NumericSign, NumericValueType,
 };
 use super::css_tokenizer_input_stream::CSSTokenizerInputStream;
-use foundation::{CSSValueID, String, StringView};
+use foundation::{String, StringView};
+use style_values::{CSSValueID};
 
 // cpp: third_party/blink/renderer/core/css/parser/css_tokenizer.h:19-143
 pub struct CSSTokenizer {

@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 
-use foundation::{kIndefiniteSize, DynamicTo, EOverflow, LayoutUnit};
+use foundation::{kIndefiniteSize, DynamicTo, LayoutUnit};
+use style_values::{EOverflow};
 use layout_base::internal::layout_box::LayoutBox;
 use layout_base::internal::layout_input::{DOMAutofillState, DOMInputType, LiveNode};
 use layout_base::internal::layout_object::LayoutObjectFromNode;

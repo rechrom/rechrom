@@ -23,7 +23,8 @@ mod tests {
         },
         css_values::{PropertyValue, Value},
     };
-    use foundation::{CSSPropertyID, String};
+    use foundation::{String};
+use style_values::{CSSPropertyID};
     use std::{
         cell::{Cell, RefCell},
         collections::HashMap,

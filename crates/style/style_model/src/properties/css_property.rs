@@ -10,7 +10,8 @@ use crate::css_property_names::{GetJSPropertyName, GetPropertyName, GetPropertyN
 use crate::properties::css_property_instances::{
     kPropertyUnvisitedIDs, kPropertyVisitedIDs, GetPropertyInternal,
 };
-use foundation::{kLastCSSProperty, AtomicString, CSSPropertyID, ConvertToCSSPropertyID};
+use foundation::{AtomicString};
+use style_values::{kLastCSSProperty, CSSPropertyID, ConvertToCSSPropertyID};
 
 // Determines how far to process a value requested from a computed style.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

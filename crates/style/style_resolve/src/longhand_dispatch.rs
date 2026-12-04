@@ -5,6 +5,7 @@
 // Complex/custom branches stay explicit Unsupported.
 #![allow(unused_imports)]
 use foundation::*;
+use style_values::*;
 use layout_style::css::style_color::StyleColor;
 use layout_style::css::white_space::WhiteSpaceCollapse;
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};

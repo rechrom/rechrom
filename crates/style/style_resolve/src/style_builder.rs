@@ -9,7 +9,9 @@ use crate::{
     css_values::Value,
     properties::{css_property::CSSProperty, longhand_dispatch::*},
 };
-use foundation::{CSSPropertyID, CSSValueID, Color, IsHorizontalWritingMode, Length, LengthType};
+use foundation::{Color, IsHorizontalWritingMode};
+use style_values::{CSSPropertyID, CSSValueID};
+use foundation::{Length, LengthType};
 use layout_style::{
     css::style_color::StyleColor,
     style::{
@@ -1360,7 +1362,8 @@ fn ApplyContainer(
     inherit: bool,
     initial: bool,
 ) -> Result {
-    use foundation::{HeapVector, MakeGarbageCollected, Member, ScopedCSSName, ScopedCSSNameList};
+    use foundation::{HeapVector, MakeGarbageCollected, Member};
+use style_values::{ScopedCSSName, ScopedCSSNameList};
     use layout_style::style::computed_style_constants::EContainerType;
     if id == CSSPropertyID::kContainerName {
         if initial {
@@ -1466,7 +1469,8 @@ fn ApplyOverflowOutline(
     inherit: bool,
     initial: bool,
 ) -> Result {
-    use foundation::{EBorderStyle, EOverflow, LayoutUnit};
+    use foundation::{LayoutUnit};
+use style_values::{EBorderStyle, EOverflow};
     use CSSPropertyID::*;
     use CSSValueID::*;
     let identifier = || match v.Payload() {
@@ -3618,7 +3622,8 @@ mod overflow_outline_production_tests {
     }
     #[test]
     fn overflow_outline_integer_computed_style_storage_initial_inherit_and_value() {
-        use foundation::{EBorderStyle, EOverflow, LayoutUnit};
+        use foundation::{LayoutUnit};
+use style_values::{EBorderStyle, EOverflow};
         let _heap = foundation::LayoutHeapScope::new();
         let initial = unsafe { &*ComputedStyle::GetInitialStyleSingleton() };
         let mut b = ComputedStyleBuilder::from_style(initial);

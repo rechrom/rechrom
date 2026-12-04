@@ -18,7 +18,8 @@ use crate::css_primitive_value::UnitType;
 use crate::css_property_parser::CssValueKeywordID;
 use crate::css_value_keywords::IsValueAllowedInMode;
 use crate::css_values::{self as values, Value};
-use foundation::{CSSPropertyID, CSSValueID, Color, StringView};
+use foundation::{Color, StringView};
+use style_values::{CSSPropertyID, CSSValueID};
 use std::rc::Rc;
 
 // cpp: core/html/parser/html_parser_idioms.h:91-107 IsHTMLSpace.

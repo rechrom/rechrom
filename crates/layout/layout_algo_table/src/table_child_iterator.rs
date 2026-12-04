@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
-use foundation::{ECaptionSide, To};
+use foundation::{To};
+use style_values::{ECaptionSide};
 use layout_base::{
     block_break_token::BlockBreakToken,
     internal::{

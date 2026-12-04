@@ -5,7 +5,7 @@
 //! Synchronous computed declaration over Element's canonical style owner.
 //! The document host completes the source lifecycle before lending this borrow;
 //! no DOM callbacks, CSS serialization, parser, or copied style is involved.
-use foundation::{CSSPropertyID, CSSValueID};
+use style_values::{CSSPropertyID, CSSValueID};
 use layout_style::style::computed_style::ComputedStyle;
 use std::rc::Rc;
 use style_model::css_property_name::CSSPropertyName;

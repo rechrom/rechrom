@@ -1,7 +1,6 @@
-use foundation::{
-     ETransformBox, EVectorEffect, FloatValueForLength, Length, PhysicalRect, PointAndTangent,
-    TransformOperationType,
-};
+use foundation::{PhysicalRect, PointAndTangent, TransformOperationType};
+use style_values::{ETransformBox, EVectorEffect};
+use foundation::{FloatValueForLength, Length};
 
 use super::basic_shapes::BasicShape;
 

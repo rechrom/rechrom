@@ -8,10 +8,9 @@ use super::{
     style_ua_shadow_host_data::StyleUAShadowHostData,
 };
 use crate::css::style_color::StyleColor;
-use foundation::{
-    AtomicString, CSSValueID, Color, EBorderStyle, EBoxSizing, EDisplay, EFloat, EOverflow,
-    EPointerEvents, Length, Member, String, TextDirection,
-};
+use foundation::{AtomicString, Color, Member, String, TextDirection};
+use style_values::{CSSValueID, EBorderStyle, EBoxSizing, EDisplay, EFloat, EOverflow, EPointerEvents};
+use foundation::{Length};
 pub struct ImageFallbackHostFacts<'a> {
     pub quirks: bool,
     pub has_author_shadow: bool,

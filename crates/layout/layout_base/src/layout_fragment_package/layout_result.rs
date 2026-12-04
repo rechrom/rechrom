@@ -5,11 +5,8 @@ use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
 
-use foundation::{
-    kIndefiniteSize, DynamicTo, EBreakBetween, GCedHeapHashSet, GCedHeapVector, HeapVector,
-    LayoutUnit, MakeGarbageCollected, MarginStrut, Member, ScopedRefPtr, To, Traceable, Visitor,
-    WeakMember,
-};
+use foundation::{kIndefiniteSize, DynamicTo, GCedHeapHashSet, GCedHeapVector, HeapVector, LayoutUnit, MakeGarbageCollected, MarginStrut, Member, ScopedRefPtr, To, Traceable, Visitor, WeakMember};
+use style_values::{EBreakBetween};
 use crate::internal::break_appeal::BreakAppeal;
 use crate::internal::column_spanner_path::ColumnSpannerPath;
 use crate::internal::constraint_space::ConstraintSpace;

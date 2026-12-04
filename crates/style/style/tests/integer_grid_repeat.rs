@@ -1,5 +1,5 @@
 //! Integer grid repetition retains typed counts and compact canonical tracks.
-use foundation::CSSPropertyID as P;
+use style_values::CSSPropertyID as P;
 use style::css_value::CSSValuePayload;
 use style::parser::{
     css_parser_mode::CSSParserMode,
@@ -84,8 +84,8 @@ fn repeat_parser_rejects_bad_counts_and_nested_repeat() {
         );
     }
     for (value, kind) in [
-        ("repeat(auto-fill,20px)", foundation::CSSValueID::kAutoFill),
-        ("repeat(auto-fit,20px)", foundation::CSSValueID::kAutoFit),
+        ("repeat(auto-fill,20px)", style_values::CSSValueID::kAutoFill),
+        ("repeat(auto-fit,20px)", style_values::CSSValueID::kAutoFit),
     ] {
         let parsed = ParseProperty(
             P::kGridTemplateColumns,

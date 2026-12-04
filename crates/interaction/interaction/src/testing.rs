@@ -170,7 +170,7 @@ impl PageFrameSelectionHost for TestFrameHost {
     fn EditingStyleApplication(
         &self,
         _: cssom::CSSInlineStyle,
-        _: &[(foundation::CSSPropertyID, foundation::CSSValueID, foundation::QualifiedName)],
+        _: &[(style_values::CSSPropertyID, style_values::CSSValueID, foundation::QualifiedName)],
     ) -> Result<cssom::editing_style::EditingStyleApplication, cssom::editing_style::EditingStyleError> {
         unreachable!("test frame: EditingStyleApplication")
     }

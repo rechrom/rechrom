@@ -2,9 +2,8 @@
 //! Chromium computed style line and pagination Apply* branches and converters.
 #![allow(non_snake_case)]
 use super::*;
-use foundation::{
-    EBlockEllipsis, EBreakBetween, EBreakInside, EContinue, TabSize, TabSizeValueType,
-};
+use foundation::{TabSize, TabSizeValueType};
+use style_values::{EBlockEllipsis, EBreakBetween, EBreakInside, EContinue};
 use layout_style::style::{
     computed_style_constants::EVerticalAlign, max_lines_data::MaxLinesData,
 };

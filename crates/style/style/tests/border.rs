@@ -1,6 +1,5 @@
-use foundation::{
-    CSSPropertyID, Color, EBorderStyle, String, TextDirection, WritingDirectionMode, WritingMode,
-};
+use foundation::{Color, String, TextDirection, WritingDirectionMode, WritingMode};
+use style_values::{CSSPropertyID, EBorderStyle};
 use layout_style::style::computed_style::ComputedStyle;
 use style::{
     media_queries::MediaValuesCachedData,

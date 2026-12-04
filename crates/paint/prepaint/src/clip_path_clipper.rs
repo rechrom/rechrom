@@ -101,8 +101,8 @@ fn graphics_strategy<L: ClipPathLocation>(element: &dyn ClipPathContent<L>) -> C
         return ClipStrategy::None;
     };
     if element.LockedAncestorPreventingLayout()
-        || style.Display() == foundation::EDisplay::kNone
-        || style.Visibility() != foundation::EVisibility::kVisible
+        || style.Display() == style_values::EDisplay::kNone
+        || style.Visibility() != style_values::EVisibility::kVisible
     {
         return ClipStrategy::None;
     }
@@ -121,7 +121,7 @@ fn ContributesToClip<L: ClipPathLocation>(element: &dyn ClipPathContent<L>) -> b
             return false;
         };
         if element.LockedAncestorPreventingLayout()
-            || style.Display() == foundation::EDisplay::kNone
+            || style.Display() == style_values::EDisplay::kNone
         {
             return false;
         }

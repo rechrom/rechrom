@@ -5,7 +5,7 @@
 
 #![allow(non_camel_case_types)]
 
-pub use foundation::style_constants::ECursor;
+pub use style_values::style_constants::ECursor;
 pub use foundation::InterpolationQuality;
 use std::sync::Arc;
 

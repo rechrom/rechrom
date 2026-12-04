@@ -1,6 +1,7 @@
 //! Float-algorithm-owned exclusion-area state and offset projection.
 
-use foundation::{EFloat, GCedHeapVector, LayoutUnit, MakeGarbageCollected, Member, Visitor};
+use foundation::{GCedHeapVector, LayoutUnit, MakeGarbageCollected, Member, Visitor};
+use style_values::{EFloat};
 use layout_geometry::geometry::bfc_offset::BfcDelta;
 use layout_geometry::geometry::bfc_rect::BfcRect;
 use layout_geometry::geometry::box_strut::BoxStrut;

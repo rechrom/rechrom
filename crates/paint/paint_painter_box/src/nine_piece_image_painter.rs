@@ -6,7 +6,7 @@
 
 use std::cell::RefCell;
 
-use foundation::EBoxDecorationBreak;
+use style_values::EBoxDecorationBreak;
 use layout::values::Display;
 use paint_input_types::layout_input::{Offset, PaintImage, Size, TransformMatrix};
 use paint_input_types::paint_input::{NinePieceImagePaint, PaintImageTileRule, PaintShader};

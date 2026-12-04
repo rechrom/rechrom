@@ -2,7 +2,8 @@
 //! Geometry stays unresolved until PrePaint owns the fragment reference box.
 #![allow(non_snake_case)]
 
-use foundation::{Length, WindRule};
+use foundation::{WindRule};
+use foundation::{Length};
 use layout_style::style::{
     basic_shapes::{
         BasicShape, BasicShapeCircle, BasicShapeEllipse, BasicShapeInset, BasicShapePolygon,

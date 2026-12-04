@@ -10,7 +10,8 @@ use dom_node::LiveNode;
 use crate::internal::layout_text::LayoutText;
 use crate::layout_text_fragment::LayoutTextFragment;
 use crate::offset_mapping::{OffsetMapping, OffsetMappingUnit};
-use foundation::{DynamicTo, EDisplay, EVisibility, String};
+use foundation::{DynamicTo, String};
+use style_values::{EDisplay, EVisibility};
 
 /// Only behavior inputs consumed by Chromium's text-node handler cross this
 /// boundary. DOM traversal and the remaining TextIterator behavior stay with
@@ -250,7 +251,7 @@ impl<'a> EditingTextRunCursor<'a> {
                     next_offset: self.offset,
                     is_text_security: unsafe { LayoutObjectFromNode(self.node).as_ref() }.is_some_and(
                         |object| {
-                            object.StyleRef().TextSecurity() != foundation::ETextSecurity::kNone
+                            object.StyleRef().TextSecurity() != style_values::ETextSecurity::kNone
                         },
                     ),
                 });

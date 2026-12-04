@@ -1,4 +1,5 @@
-use foundation::{CSSPropertyID as P, Color, EOverscrollBehavior, String};
+use foundation::{Color, String};
+use style_values::{CSSPropertyID as P, EOverscrollBehavior};
 use layout_style::style::{computed_style::ComputedStyle, scroll_snap_data::cc};
 use style::{
     media_queries::MediaValuesCachedData,

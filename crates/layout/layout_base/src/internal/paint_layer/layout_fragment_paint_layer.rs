@@ -6,11 +6,9 @@
 
 use foundation::graphics_types::graphics::dom_node_id::DOMNodeId;
 use foundation::graphics_types::graphics::paint::display_item_client::DisplayItemClient;
-use foundation::{
-     DynamicTo, EPosition, EVisibility, FloatValueForLength, Member, PaintInvalidationReason,
-    PhysicalOffset, PhysicalRect, RuntimeEnabledFeatures, String as BlinkString, Traceable,
-    Visitor,
-};
+use foundation::{DynamicTo, Member, PaintInvalidationReason, PhysicalOffset, PhysicalRect, RuntimeEnabledFeatures, String as BlinkString, Traceable, Visitor};
+use style_values::{EPosition, EVisibility};
+use foundation::{FloatValueForLength};
 use layout_geometry::geometry::physical_rect::PhysicalRectExt;
 use layout_geometry::geometry::static_position::LogicalStaticPosition;
 use layout_style::css::css_reflection_direction::CSSReflectionDirection;
@@ -42,7 +40,7 @@ fn PaintedOutputInvisible(style: &ComputedStyle) -> bool {
     // Always paint when 'will-change: opacity' is present. Reduces jank for
     // common animation implementation approaches, for example, an element
     // that starts with opacity zero and later begins to animate.
-    if style.HasWillChangeProperty(foundation::CSSPropertyID::kOpacity) {
+    if style.HasWillChangeProperty(style_values::CSSPropertyID::kOpacity) {
         return false;
     }
 

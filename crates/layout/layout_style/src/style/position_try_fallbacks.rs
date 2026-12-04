@@ -1,4 +1,5 @@
-use foundation::{AtomicString, HashSet, HeapVector, Member, ScopedCSSName, Visitor};
+use foundation::{AtomicString, HashSet, HeapVector, Member, Visitor};
+use style_values::{ScopedCSSName};
 
 use super::computed_style_constants::TryTactic;
 use super::position_area::PositionArea;

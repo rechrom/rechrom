@@ -5,7 +5,8 @@ use crate::css_value::CSSValuePayload;
 use crate::css_values::{
     self as values, CSSGridTemplateAreasValue, CSSValueList, ListSeparator, Value,
 };
-use foundation::{CSSValueID, String};
+use foundation::{String};
+use style_values::{CSSValueID};
 use std::rc::Rc;
 fn Identifier(value: &Value) -> Option<CSSValueID> {
     match value.Payload() {

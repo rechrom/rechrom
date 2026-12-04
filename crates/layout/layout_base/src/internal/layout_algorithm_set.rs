@@ -1,7 +1,6 @@
 use font_engine::description::Font;
-use foundation::{
-    AtomicString, HeapVector, LayoutUnit, Length, Member, PhysicalRect, PhysicalSize, WritingMode,
-};
+use foundation::{AtomicString, HeapVector, LayoutUnit, Member, PhysicalRect, PhysicalSize, WritingMode};
+use foundation::{Length};
 use crate::block_break_token::BlockBreakToken;
 use crate::box_fragment_builder::BoxFragmentBuilder;
 use crate::break_token::BreakToken;

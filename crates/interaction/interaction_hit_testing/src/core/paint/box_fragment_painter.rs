@@ -10,9 +10,8 @@
 // The cursors borrow resident FragmentItems/PhysicalFragment links; they do
 // not retain geometry, source styles, LayoutObjects, or a second fragment tree.
 
-use foundation::{
-     EPointerEvents, EVisibility, PhysicalOffset, PhysicalRect,
-};
+use foundation::{PhysicalOffset, PhysicalRect};
+use style_values::{EPointerEvents, EVisibility};
 
 use crate::core::layout::hit_test_location::HitTestLocation;
 use crate::core::layout::hit_test_phase::HitTestPhase;
@@ -78,10 +77,10 @@ pub use layout_style::style::computed_style::ComputedStyle;
 fn IsTableBackgroundDisplay(style: &ComputedStyle) -> bool {
     matches!(
         style.Display(),
-        foundation::EDisplay::kTableRowGroup
-            | foundation::EDisplay::kTableRow
-            | foundation::EDisplay::kTableColumn
-            | foundation::EDisplay::kTableColumnGroup
+        style_values::EDisplay::kTableRowGroup
+            | style_values::EDisplay::kTableRow
+            | style_values::EDisplay::kTableColumn
+            | style_values::EDisplay::kTableColumnGroup
     )
 }
 

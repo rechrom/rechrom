@@ -1,5 +1,5 @@
 use super::longhand_dispatch::*;
-use foundation::{CSSPropertyID, CSSValueID, EPosition, EVisibility};
+use style_values::{CSSPropertyID, CSSValueID, EPosition, EVisibility};
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 
 fn apply_declarations(
@@ -148,7 +148,7 @@ fn place_shorthands_preserve_baseline_and_overflow_computed_style_semantics() {
 
 #[test]
 fn wrapping_and_flex_flow_shorthands_apply_computed_style_values_and_reset_omitted_longhands() {
-    use foundation::{TextWrapMode, TextWrapStyle};
+    use style_values::{TextWrapMode, TextWrapStyle};
     use layout_style::css::white_space::WhiteSpaceCollapse;
     use layout_style::style::computed_style_constants::*;
     let _heap = foundation::LayoutHeapScope::new();
@@ -164,7 +164,7 @@ fn wrapping_and_flex_flow_shorthands_apply_computed_style_values_and_reset_omitt
         WhiteSpaceCollapse::kPreserve
     );
     assert_eq!(builder.GetTextWrapMode(), TextWrapMode::kNowrap);
-    assert_eq!(builder.FlexDirection(), foundation::EFlexDirection::kColumn);
+    assert_eq!(builder.FlexDirection(), style_values::EFlexDirection::kColumn);
     assert_eq!(builder.FlexWrap().GetWrapMode(), FlexWrapMode::kWrapReverse);
     assert!(builder.FlexWrap().IsBalanced());
     apply_declarations(&mut builder, None, "text-wrap:balance");
@@ -185,7 +185,7 @@ fn wrapping_and_flex_flow_shorthands_apply_computed_style_values_and_reset_omitt
     );
     assert_eq!(builder.GetTextWrapMode(), TextWrapMode::kNowrap);
     assert_eq!(builder.GetTextWrapStyle(), TextWrapStyle::kAuto);
-    assert_eq!(builder.FlexDirection(), foundation::EFlexDirection::kRow);
+    assert_eq!(builder.FlexDirection(), style_values::EFlexDirection::kRow);
     assert_eq!(builder.FlexWrap().GetWrapMode(), FlexWrapMode::kWrap);
     assert!(!builder.FlexWrap().IsBalanced());
     apply_declarations(&mut builder, None, "flex-wrap:balance");

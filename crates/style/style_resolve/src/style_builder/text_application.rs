@@ -2,10 +2,9 @@
 //! Generated text Apply* and StyleBuilderConverter computed style storage branches.
 #![allow(non_snake_case)]
 use super::*;
-use foundation::{
-    ETextAlign, ETextDecorationStyle, ETextTransform, TextDecorationLine, TextDecorationThickness,
-    TextJustify,
-};
+use foundation::{TextJustify};
+use style_values::{ETextTransform, TextDecorationLine};
+use style_values::{ETextAlign, ETextDecorationStyle, TextDecorationThickness};
 use layout_style::style::{
     computed_style_constants::TextUnderlinePosition,
     text_indent_flags::TextIndentFlags,

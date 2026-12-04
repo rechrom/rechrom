@@ -103,7 +103,7 @@ impl<'a> CSSIfParser<'a> {
         stream: &mut CSSParserTokenStream<'_, T>,
     ) -> Option<Rc<IfCondition>> {
         let id = stream.Peek().FunctionId();
-        if id == Some(foundation::CSSValueID::kSupports) {
+        if id == Some(style_values::CSSValueID::kSupports) {
             {
                 let mut guard = RestoringBlockGuard::new(stream);
                 guard.ConsumeWhitespace();
@@ -128,7 +128,7 @@ impl<'a> CSSIfParser<'a> {
             }
             return None;
         }
-        if id == Some(foundation::CSSValueID::kMedia) {
+        if id == Some(style_values::CSSValueID::kMedia) {
             {
                 let mut guard = RestoringBlockGuard::new(stream);
                 guard.ConsumeWhitespace();
@@ -160,7 +160,7 @@ impl<'a> CSSIfParser<'a> {
             }
             return None;
         }
-        if id == Some(foundation::CSSValueID::kStyle) {
+        if id == Some(style_values::CSSValueID::kStyle) {
             let mut guard = RestoringBlockGuard::new(stream);
             guard.ConsumeWhitespace();
             let mut parser =

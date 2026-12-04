@@ -81,7 +81,7 @@ pub fn ShouldForceWhiteBackgroundForPrintEconomyForStyle(
     style: &ComputedStyle,
 ) -> bool {
     fragment.paint.IsPrinting()
-        && style.PrintColorAdjust() == foundation::EPrintColorAdjust::kEconomy
+        && style.PrintColorAdjust() == style_values::EPrintColorAdjust::kEconomy
         && !fragment.paint.ShouldPrintBackgrounds()
 }
 
@@ -127,7 +127,7 @@ pub fn BackgroundForPaintingForStyle(
             )
         } else if fragment.paint.InForcedColorsMode()
             && fragment.ViewIsInlineBox()
-            && style.ForcedColorAdjust() == foundation::EForcedColorAdjust::kAuto
+            && style.ForcedColorAdjust() == style_values::EForcedColorAdjust::kAuto
         {
             (color, false)
         } else {

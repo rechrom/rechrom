@@ -5,7 +5,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use foundation::{AtomicString, EvaluationInput, Length, LengthType};
+use foundation::{AtomicString};
+use foundation::{EvaluationInput, Length, LengthType};
 
 use super::font_family::FontFamily;
 use super::font_orientation::{FontOrientation, IsVerticalAnyUpright};

@@ -1,12 +1,8 @@
 #![allow(non_snake_case)]
 
-use foundation::{
-     CompositorElementId, CompositorElementIdFromUniqueObjectId, CompositorElementIdNamespace,
-    EOverflow, EOverscrollBehavior, EScrollbarWidth, EVisibility, LayoutUnit,
-    MakeGarbageCollected, Member, MinimumValueForLength, OverlayScrollbarClipBehavior,
-    PaintInvalidationReason, PhysicalOffset, PhysicalRect, PhysicalSize, ToFlooredPoint,
-    ToPixelSnappedRect, ToRoundedPoint, ToRoundedSize, Visitor,
-};
+use foundation::{CompositorElementId, CompositorElementIdFromUniqueObjectId, CompositorElementIdNamespace, LayoutUnit, MakeGarbageCollected, Member, OverlayScrollbarClipBehavior, PaintInvalidationReason, PhysicalOffset, PhysicalRect, PhysicalSize, ToFlooredPoint, ToPixelSnappedRect, ToRoundedPoint, ToRoundedSize, Visitor};
+use style_values::{EOverflow, EOverscrollBehavior, EScrollbarWidth, EVisibility};
+use foundation::{MinimumValueForLength};
 use layout_geometry::geometry::axis::{
     kPhysicalAxesBoth, kPhysicalAxesHorizontal, kPhysicalAxesNone, kPhysicalAxesVertical,
     PhysicalAxes,
@@ -1234,7 +1230,7 @@ impl PaintLayerScrollableArea {
         let height = LayoutUnit::from_signed((local.y() as f32 / zoom) as i32)
             .max(LayoutUnit::from_f32(corner.height() as f32 / zoom));
         let difference = PhysicalSize::new(width - current.width, height - current.height);
-        let border_box = box_.StyleRef().BoxSizing() == foundation::EBoxSizing::kBorderBox;
+        let border_box = box_.StyleRef().BoxSizing() == style_values::EBoxSizing::kBorderBox;
         let border_padding = box_.BorderOutsets() + box_.PaddingOutsets();
         let resize = box_.StyleRef().UsedResize();
         let base_width = box_.StitchedSize().width
@@ -1251,12 +1247,12 @@ impl PaintLayerScrollableArea {
             };
         Some(NativeResizePlan {
             node_id: node.Id(),
-            width_px: (resize != foundation::EResize::kVertical
+            width_px: (resize != style_values::EResize::kVertical
                 && difference.width != LayoutUnit::default())
             .then(|| {
                 (LayoutUnit::from_f32(base_width.ToFloat() / zoom) + difference.width).Round()
             }),
-            height_px: (resize != foundation::EResize::kHorizontal
+            height_px: (resize != style_values::EResize::kHorizontal
                 && difference.height != LayoutUnit::default())
             .then(|| {
                 (LayoutUnit::from_f32(base_height.ToFloat() / zoom) + difference.height).Round()
@@ -3129,7 +3125,7 @@ impl PaintLayerScrollableArea {
             return false;
         };
         let box_ = unsafe { &*self.GetLayoutBox() };
-        box_.StyleRef().OverflowAnchor() != foundation::EOverflowAnchor::kNone
+        box_.StyleRef().OverflowAnchor() != style_values::EOverflowAnchor::kNone
             && !box_.IsPrintingForLayout()
             && self
                 .scroll_anchor_
@@ -3142,7 +3138,7 @@ impl PaintLayerScrollableArea {
         let pending = self.pending_history_restore_.as_ref()?.clone();
         let box_ = unsafe { &*self.GetLayoutBox() };
         let area = self as *mut Self;
-        let restore = box_.StyleRef().OverflowAnchor() != foundation::EOverflowAnchor::kNone
+        let restore = box_.StyleRef().OverflowAnchor() != style_values::EOverflowAnchor::kNone
             && !box_.IsPrintingForLayout()
             && unsafe { &mut (*area).scroll_anchor_ }.RestoreAnchor(
                 unsafe { &mut *area },

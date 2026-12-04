@@ -8,10 +8,10 @@ use crate::{
 };
 use font_engine::description::{FontBaseline, FontVerticalPositionType};
 pub use foundation::ResolvedUnderlinePosition;
-use foundation::{
-     Color, DecorationGeometry, EBoxDecorationBreak, ETextDecorationStyle, FloatValueForLength,
-    LayoutUnit, Length, StrokeStyle, TextDecorationLine, TextDirection, WaveDefinition,
-};
+use foundation::{Color, DecorationGeometry, LayoutUnit, StrokeStyle, TextDirection, WaveDefinition};
+use style_values::{TextDecorationLine};
+use style_values::{EBoxDecorationBreak, ETextDecorationStyle};
+use foundation::{FloatValueForLength, Length};
 use crate::{
     fragment_item::FragmentItem,
     inline_cursor::InlineCursor,
@@ -217,7 +217,7 @@ fn NeedsFragmentContextForDecoration(decoration: &AppliedTextDecoration) -> bool
 
 // Source: third_party/blink/renderer/core/paint/text_decoration_info.cc:119-146.
 pub fn ComputeDecorationThickness(
-    text_decoration_thickness: &foundation::TextDecorationThickness,
+    text_decoration_thickness: &style_values::TextDecorationThickness,
     used_font: &UsedFont,
 ) -> f32 {
     let used_font_size = used_font.UsedSize();
@@ -871,9 +871,9 @@ struct DecoratedRunMetrics {
 mod tests {
     use super::*;
     use font_engine::description::Font;
-    use foundation::{
-        EBoxDecorationBreak, LayoutHeapScope, Length, MakeGarbageCollected, TextDecorationThickness,
-    };
+    use foundation::{LayoutHeapScope, MakeGarbageCollected};
+use style_values::{EBoxDecorationBreak, TextDecorationThickness};
+use foundation::{Length};
     use layout_style::style::text_decoration_inset::TextDecorationInset;
 
     fn decoration(lines: TextDecorationLine, style: ETextDecorationStyle) -> AppliedTextDecoration {

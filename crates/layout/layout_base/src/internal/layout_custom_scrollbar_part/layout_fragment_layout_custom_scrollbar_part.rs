@@ -1,7 +1,6 @@
-use foundation::{
-    EDisplay, LayoutUnit, Length, Member, MinimumValueForLength, PhysicalSize,
-    RuntimeEnabledFeatures, Visitor,
-};
+use foundation::{LayoutUnit, Member, PhysicalSize, RuntimeEnabledFeatures, Visitor};
+use style_values::{EDisplay};
+use foundation::{Length, MinimumValueForLength};
 use layout_geometry::geometry::box_strut::PhysicalBoxStrut;
 use layout_style::style::computed_style::ComputedStyle;
 

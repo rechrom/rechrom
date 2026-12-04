@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use foundation::{CSSPropertyID, EOverflow, EPosition, ETransformStyle3D};
+use style_values::{CSSPropertyID, EOverflow, EPosition, ETransformStyle3D};
 use layout_geometry::geometry::overflow_clip_axes::{
     kNoOverflowClip, kOverflowClipBothAxis, kOverflowClipX, kOverflowClipY, OverflowClipAxes,
 };

@@ -1,4 +1,5 @@
-use foundation::{CSSPropertyID as P, String};
+use foundation::{String};
+use style_values::{CSSPropertyID as P};
 use layout_style::style::computed_style::ComputedStyle;
 use style::{
     media_queries::{MediaValuesCachedData, PreferredColorScheme},

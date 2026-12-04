@@ -32,7 +32,7 @@ pub(crate) fn FragmentStyle(fragment: &FragmentPaintData) -> &ComputedStyle {
 /// `style.Visibility() == EVisibility::kVisible`.
 #[inline]
 pub(crate) fn StyleIsVisible(style: &ComputedStyle) -> bool {
-    style.Visibility() == foundation::EVisibility::kVisible
+    style.Visibility() == style_values::EVisibility::kVisible
 }
 
 /// `style.VisitedDependentColor(GetCSSPropertyX())`
@@ -88,7 +88,7 @@ pub(crate) fn StyleOutlineStyle(style: &ComputedStyle) -> BorderLineStyle {
 /// `outline-style: none` (ComputedStyle::OutlineWidth, computed_style.h).
 #[inline]
 pub(crate) fn StyleOutlineWidth(style: &ComputedStyle) -> f64 {
-    if style.OutlineStyle() == foundation::EBorderStyle::kNone {
+    if style.OutlineStyle() == style_values::EBorderStyle::kNone {
         0.0
     } else {
         *style.OutlineWidth() as f64

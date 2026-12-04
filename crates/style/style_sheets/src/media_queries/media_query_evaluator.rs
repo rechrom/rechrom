@@ -63,7 +63,8 @@ use crate::css_numeric_literal_value::CSSNumericLiteralValue;
 use crate::css_primitive_value::UnitType;
 use crate::kleene_value::{KleeneNot, KleeneOr, KleeneValue};
 use crate::parser::media_query_parser::MediaQueryFeatureFlags;
-use foundation::{AtomicString, CSSValueID, LayoutUnit, String};
+use foundation::{AtomicString, LayoutUnit, String};
+use style_values::{CSSValueID};
 use std::rc::Rc;
 use crate::media_query_result::MediaQueryResultFlags;
 
@@ -1068,7 +1069,8 @@ mod tests {
     use super::super::web_preferences::PointerType;
     use super::*;
     use crate::kleene_value::KleeneValue;
-    use foundation::{CSSValueID, LayoutUnit, String};
+    use foundation::{LayoutUnit, String};
+use style_values::{CSSValueID};
     #[test]
     fn negative_query_rules_precision_and_nan_match_source() {
         use MediaQueryOperator::*;

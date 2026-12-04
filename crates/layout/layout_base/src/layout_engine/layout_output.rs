@@ -164,7 +164,7 @@ impl LayoutNode<'_> {
         Some((
             matches!(
                 self.object.StyleRef().OverflowY(),
-                foundation::EOverflow::kScroll | foundation::EOverflow::kAuto
+                style_values::EOverflow::kScroll | style_values::EOverflow::kAuto
             ),
             box_.PhysicalPaddingBoxRect().size.height.ToInt(),
             scrollable

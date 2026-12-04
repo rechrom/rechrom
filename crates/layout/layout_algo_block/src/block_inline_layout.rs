@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 
-use foundation::{LayoutUnit, RuntimeEnabledFeatures, TextWrapStyle, To};
+use foundation::{LayoutUnit, RuntimeEnabledFeatures, To};
+use style_values::{TextWrapStyle};
 use layout_algo_inline::inline_child_layout_context::{
     OptimalInlineChildLayoutContext, SimpleInlineChildLayoutContext,
 };

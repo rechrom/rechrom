@@ -149,7 +149,7 @@ impl SVGUnparsedLength {
             return Arc::clone(&old.value);
         }
         let value = ParsePropertyTokensWithBase(
-            foundation::CSSPropertyID::kX,
+            style_values::CSSPropertyID::kX,
             &data,
             mode,
             KURL::Null,
@@ -176,7 +176,7 @@ impl SVGLengthInput {
             }
         } else if let Some(source) = source {
             let value = ParseProperty(
-                foundation::CSSPropertyID::kX,
+                style_values::CSSPropertyID::kX,
                 &foundation::String::from(source),
                 false,
                 CSSParserMode::kSVGAttributeMode,
@@ -253,7 +253,7 @@ impl SVGMarkerLengthInputs {
             SVGLengthInput::Numeric(_) => false,
             SVGLengthInput::Unparsed(value) => value.data.tokens.iter().any(|item| {
                 item.token.GetType() == kFunctionToken
-                    && item.token.FunctionId() == Some(foundation::CSSValueID::kAttr)
+                    && item.token.FunctionId() == Some(style_values::CSSValueID::kAttr)
             }),
         })
     }
@@ -272,11 +272,11 @@ impl SVGMarkerLengthInputs {
                     continue;
                 }
                 let end = VariableBlockEnd(tokens, index);
-                if item.token.FunctionId() == Some(foundation::CSSValueID::kVar) {
+                if item.token.FunctionId() == Some(style_values::CSSValueID::kVar) {
                     if let Some((name, _)) = VariableArguments(&tokens[index + 1..end]) {
                         variable(name);
                     }
-                } else if item.token.FunctionId() == Some(foundation::CSSValueID::kEnv) {
+                } else if item.token.FunctionId() == Some(style_values::CSSValueID::kEnv) {
                     if let Some(name) = tokens[index + 1..end].iter().find(|item| {
                         !matches!(item.token.GetType(), kWhitespaceToken | kCommentToken)
                     }) {

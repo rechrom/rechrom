@@ -48,7 +48,7 @@ fn UsedLayoutTransformBox(
     use paint_input_types::paint_input::PaintTransformReferenceBox;
     match style.UsedTransformBox(layout_style::style::style_transform::TransformBoxContext::kLayoutBox)
     {
-        foundation::ETransformBox::kContentBox => PaintTransformReferenceBox::kContentBox,
+        style_values::ETransformBox::kContentBox => PaintTransformReferenceBox::kContentBox,
         _ => PaintTransformReferenceBox::kBorderBox,
     }
 }
@@ -470,16 +470,16 @@ fn CanHitTestSelf(fragment: &FragmentPaintData) -> bool {
         // LayoutSVGText hit testing: `style.UsedPointerEvents() ==
         // EPointerEvents::kBoundingBox` on the fragment's live style.
         return fragment.Style().is_some_and(|style| {
-            style.UsedPointerEvents() == foundation::EPointerEvents::kBoundingBox
+            style.UsedPointerEvents() == style_values::EPointerEvents::kBoundingBox
         });
     }
     !fragment.GetLayoutObject().is_some_and(|object| {
         matches!(
             object.StyleRef().Display(),
-            foundation::EDisplay::kTableRow
-                | foundation::EDisplay::kTableRowGroup
-                | foundation::EDisplay::kTableHeaderGroup
-                | foundation::EDisplay::kTableFooterGroup
+            style_values::EDisplay::kTableRow
+                | style_values::EDisplay::kTableRowGroup
+                | style_values::EDisplay::kTableHeaderGroup
+                | style_values::EDisplay::kTableFooterGroup
         )
     })
 }
@@ -560,11 +560,11 @@ fn ChildrenAreFlexOrGridItems(fragment: &FragmentPaintData) -> bool {
         && fragment.GetLayoutObject().is_some_and(|object| {
             matches!(
                 object.StyleRef().Display(),
-                foundation::EDisplay::kFlex
-                    | foundation::EDisplay::kWebkitBox
-                    | foundation::EDisplay::kGrid
-                    | foundation::EDisplay::kGridLanes
-                    | foundation::EDisplay::kInlineGridLanes
+                style_values::EDisplay::kFlex
+                    | style_values::EDisplay::kWebkitBox
+                    | style_values::EDisplay::kGrid
+                    | style_values::EDisplay::kGridLanes
+                    | style_values::EDisplay::kInlineGridLanes
             )
         })
 }
@@ -976,8 +976,8 @@ pub fn TextPositionAtPoint<'a>(
                 // (computed_style.h:1836-1841), as PositionForPoint skips
                 // user-select:none text.
                 let style = fragment.Cursor().Style();
-                style.Visibility() == foundation::EVisibility::kVisible
-                    && style.UsedUserSelect() != foundation::EUserSelect::kNone
+                style.Visibility() == style_values::EVisibility::kVisible
+                    && style.UsedUserSelect() != style_values::EUserSelect::kNone
             }
             && (!require_inside || inside)
         {

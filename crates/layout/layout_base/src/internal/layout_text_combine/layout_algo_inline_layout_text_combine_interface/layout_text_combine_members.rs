@@ -5,10 +5,9 @@
 use font_engine::description::IsVerticalBaseline;
 use font_engine::description::{Font, FontOrientation};
 use foundation::String;
-use foundation::{
-    EDisplay, LayoutUnit, MakeGarbageCollected, PhysicalOffset, PhysicalRect, PhysicalSize,
-    TextDecorationLine, TextDirection, TextEmphasisMark, WritingDirectionMode,
-};
+use foundation::{LayoutUnit, MakeGarbageCollected, PhysicalOffset, PhysicalRect, PhysicalSize, TextDirection, WritingDirectionMode};
+use style_values::{TextDecorationLine};
+use style_values::{EDisplay, TextEmphasisMark};
 use crate::inline_cursor::InlineCursor;
 use crate::internal::layout_block_flow::LayoutBlockFlow;
 use crate::internal::layout_object::{LayoutObject, LayoutObjectClass};

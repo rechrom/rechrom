@@ -7,7 +7,8 @@
 
 #![allow(non_snake_case)]
 
-use foundation::{EOverflow, LayoutUnit, OverlayScrollbarClipBehavior};
+use foundation::{LayoutUnit, OverlayScrollbarClipBehavior};
+use style_values::{EOverflow};
 use layout_geometry::geometry::box_strut::PhysicalBoxStrut;
 
 use super::super::layout_box::LayoutBox;

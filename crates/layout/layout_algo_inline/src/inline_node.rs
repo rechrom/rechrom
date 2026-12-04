@@ -19,12 +19,9 @@ use font_engine::{
     },
 };
 use foundation::blink_geometry::geometry::{InlineLayoutUnit, TextRunLayoutUnit};
-use foundation::style_constants::{EClear, EFloat};
-use foundation::{
-    g_null_atom, ClearCollectionScope, DynamicTo, EDisplay, ETextSecurity, HeapVector, IsLtr,
-    LayoutUnit, MakeGarbageCollected, Member, RuntimeEnabledFeatures, String, TextDirection,
-    TextOffsetMap, To, UnicodeBidi, WritingMode,
-};
+use style_values::style_constants::{EClear, EFloat};
+use foundation::{g_null_atom, ClearCollectionScope, DynamicTo, HeapVector, IsLtr, LayoutUnit, MakeGarbageCollected, Member, RuntimeEnabledFeatures, String, TextDirection, TextOffsetMap, To, UnicodeBidi, WritingMode};
+use style_values::{EDisplay, ETextSecurity};
 use crate::break_token::BreakToken;
 use crate::inline_break_token::InlineBreakToken;
 use crate::inline_items_data::{InlineItemsData, InlineItemsDataWithOffsetMap};

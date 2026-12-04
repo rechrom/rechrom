@@ -774,8 +774,8 @@ impl NativeScrollSource<'_> {
             original.HasScrollableOverflowX(),
             original.HasScrollableOverflowY(),
             original.IsUserScrollable(),
-            object.StyleRef().OverflowX() == foundation::EOverflow::kHidden,
-            object.StyleRef().OverflowY() == foundation::EOverflow::kHidden,
+            object.StyleRef().OverflowX() == style_values::EOverflow::kHidden,
+            object.StyleRef().OverflowY() == style_values::EOverflow::kHidden,
         );
         let scrolling = self.BoxForScrolling()?;
         let area = crate::engine::scroll::autoscroll_source::NativeLogicalScrollArea::FromPointer(

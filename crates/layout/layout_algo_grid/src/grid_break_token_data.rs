@@ -1,6 +1,5 @@
-use foundation::{
-    DowncastFrom, EBreakBetween, HeapVector, LayoutUnit, Member, Traceable, Vector, Visitor,
-};
+use foundation::{DowncastFrom, HeapVector, LayoutUnit, Member, Traceable, Vector, Visitor};
+use style_values::{EBreakBetween};
 use layout_base::break_token_algorithm_data::{
     BreakTokenAlgorithmData, BreakTokenAlgorithmDataType, BreakTokenAlgorithmDataVirtual,
 };

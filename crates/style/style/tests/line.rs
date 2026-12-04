@@ -1,7 +1,5 @@
-use foundation::{
-    CSSPropertyID as P, CSSValueID as V, EBreakBetween, EBreakInside, RuntimeEnabledFeatures,
-    String,
-};
+use foundation::{RuntimeEnabledFeatures, String};
+use style_values::{CSSPropertyID as P, CSSValueID as V, EBreakBetween, EBreakInside};
 use layout_style::style::{
     computed_style::{ComputedStyle, ComputedStyleBuilder},
     computed_style_constants::EVerticalAlign,

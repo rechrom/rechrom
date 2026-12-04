@@ -1,11 +1,8 @@
 #![allow(non_snake_case)]
 
-use foundation::style_constants::EPositionTryOrder;
-use foundation::{
-    kIndefiniteSize, ClearCollectionScope, DynamicTo, EPosition, GCedHeapHashSet, HeapHashMap,
-    HeapVector, IsParallelWritingMode, LayoutUnit, Member, PhysicalSize, RuntimeEnabledFeatures,
-    TextDirection, To, Visitor, WritingDirectionMode, WritingMode,
-};
+use style_values::style_constants::EPositionTryOrder;
+use foundation::{kIndefiniteSize, ClearCollectionScope, DynamicTo, GCedHeapHashSet, HeapHashMap, HeapVector, IsParallelWritingMode, LayoutUnit, Member, PhysicalSize, RuntimeEnabledFeatures, TextDirection, To, Visitor, WritingDirectionMode, WritingMode};
+use style_values::{EPosition};
 use layout_base::block_break_token::BlockBreakToken;
 use layout_base::box_fragment_builder::BoxFragmentBuilder;
 use layout_base::fragment_builder::FragmentBuilder;

@@ -160,7 +160,7 @@ fn SvgTextDecorationObject<'a>(
         } else {
             ancestor.StyleRef()
         };
-        if style.GetTextDecorationLine() != foundation::TextDecorationLine::kNone {
+        if style.GetTextDecorationLine() != style_values::TextDecorationLine::kNone {
             return Some(ancestor);
         }
         result = ancestor.Parent();

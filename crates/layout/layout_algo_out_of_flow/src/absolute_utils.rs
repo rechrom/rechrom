@@ -1,11 +1,9 @@
 #![allow(non_snake_case, non_camel_case_types)]
 
 use crate::oof_dimensions::LogicalOofDimensions;
-use foundation::{
-    kIndefiniteSize, CalcSizeKeywordBehavior, EOverflow, IsParallelWritingMode, LayoutUnit, Length,
-    LogicalToLogical, MinimumValueForLength, PhysicalSize, PhysicalToLogical,
-    RuntimeEnabledFeatures, WritingDirectionMode,
-};
+use foundation::{kIndefiniteSize, IsParallelWritingMode, LayoutUnit, LogicalToLogical, PhysicalSize, PhysicalToLogical, RuntimeEnabledFeatures, WritingDirectionMode};
+use style_values::{EOverflow};
+use foundation::{CalcSizeKeywordBehavior, Length, MinimumValueForLength};
 use layout_base::block_break_token::BlockBreakToken;
 use layout_base::internal::block_node::BlockNode;
 use layout_base::internal::constraint_space::{AutoSizeBehavior, ConstraintSpace};

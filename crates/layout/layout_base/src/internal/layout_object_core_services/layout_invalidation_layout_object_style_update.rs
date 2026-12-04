@@ -371,7 +371,7 @@ impl layout_style::style::visual_invalidation_diff::VisualInvalidationDiffContex
     }
     fn NativePropertiesEqual(
         &self,
-        _properties: &[foundation::CSSPropertyID],
+        _properties: &[style_values::CSSPropertyID],
         _current: &ComputedStyle,
         _other: &ComputedStyle,
     ) -> bool {
@@ -402,7 +402,7 @@ impl layout_style::style::visual_invalidation_diff::VisualInvalidationDiffContex
 // subsequences must be recorded again as well.
 fn painted_output_invisible(style: &ComputedStyle) -> bool {
     if style.HasNonInitialBackdropFilter()
-        || style.HasWillChangeProperty(foundation::CSSPropertyID::kOpacity)
+        || style.HasWillChangeProperty(style_values::CSSPropertyID::kOpacity)
         || style.HasCurrentOpacityAnimation()
     {
         return false;

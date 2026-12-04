@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use foundation::ETextDecorationSkipInk;
+use style_values::ETextDecorationSkipInk;
 use paint_input_types::layout_input::{
     BorderLineStyle, FontSmoothing, FontVariation, Offset, PaintPathCommand, Size,
     TextDecorationStyle, TransformMatrix, WritingMode,

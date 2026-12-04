@@ -1,10 +1,7 @@
 #![allow(non_snake_case)]
 
-use foundation::{
-    kIndefiniteSize, AtomicString, DynamicTo, EBoxDecorationBreak, EBreakBetween, EBreakInside,
-    EClear, LayoutUnit, MakeGarbageCollected, Member, PhysicalOffset, PhysicalSize, To, Visitor,
-    WritingDirectionMode,
-};
+use foundation::{kIndefiniteSize, AtomicString, DynamicTo, LayoutUnit, MakeGarbageCollected, Member, PhysicalOffset, PhysicalSize, To, Visitor, WritingDirectionMode};
+use style_values::{EBoxDecorationBreak, EBreakBetween, EBreakInside, EClear};
 use crate::block_break_token::BlockBreakToken;
 use crate::box_fragment_builder::BoxFragmentBuilder;
 use crate::break_token::BreakToken;

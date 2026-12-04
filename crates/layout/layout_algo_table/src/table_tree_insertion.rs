@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 use crate::layout_table::LayoutTable;
-use foundation::EDisplay;
+use style_values::EDisplay;
 use layout_base::internal::layout_object::LayoutObject;
 // cpp: layoutng_table/table_tree_insertion.cc:10-26
 fn RequiresAnonymousTableWrappers(parent: &LayoutObject, child: &LayoutObject) -> bool {

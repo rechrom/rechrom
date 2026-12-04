@@ -2,7 +2,8 @@
 //! Neutral data projection of ContainerQuerySet/ConditionalExpNode/media bounds.
 //! No condition text parser or document-owned registry lives in CSSOM.
 #![allow(non_camel_case_types)]
-use foundation::{AtomicString, CSSValueID};
+use foundation::{AtomicString};
+use style_values::{CSSValueID};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CSSContainerNumber(u64);
 impl CSSContainerNumber {

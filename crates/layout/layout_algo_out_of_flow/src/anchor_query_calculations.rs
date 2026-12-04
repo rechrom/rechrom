@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use foundation::style_values::css::css_anchor_query_enums::{CSSAnchorSizeValue, CSSAnchorValue};
+use style_values::css::css_anchor_query_enums::{CSSAnchorSizeValue, CSSAnchorValue};
 use foundation::{
     IsHorizontalWritingMode, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize,
     WritingDirectionMode, WritingMode,

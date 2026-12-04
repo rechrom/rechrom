@@ -7,7 +7,8 @@ impl foundation::Traceable for ListStyleTypeData {
 }
 
 use super::forward::{CSSSymbolsValue, CounterStyle};
-use foundation::{AtomicString, MakeGarbageCollected, Member, TreeScope, Visitor, WeakMember};
+use foundation::{AtomicString, MakeGarbageCollected, Member, Visitor, WeakMember};
+use style_values::{TreeScope};
 
 // cpp: layoutng_style/style/list_style_type_data.h:29
 #[allow(non_camel_case_types)]

@@ -85,11 +85,10 @@ use crate::parser::css_parser_token_stream::{BlockGuard, CSSParserTokenStream};
 use crate::parser::css_tokenizer::CSSTokenizer;
 use crate::properties::css_property::{CSSProperty, Flags};
 use foundation::Length;
-use foundation::{
-     AtomicString, CSSBitset, CSSPropertyID, ConvertToCSSPropertyID, EOverflow, EPosition,
-    EScrollbarWidth, WritingDirectionMode, WritingMode,
-};
-use foundation::{CSSValueID, String, StringView};
+use foundation::{AtomicString, WritingDirectionMode, WritingMode};
+use style_values::{CSSBitset, CSSPropertyID, ConvertToCSSPropertyID, EOverflow, EPosition, EScrollbarWidth};
+use foundation::{String, StringView};
+use style_values::{CSSValueID};
 use layout_style::style::appearance::AppearanceValue;
 use std::cell::RefCell;
 use std::collections::HashMap;

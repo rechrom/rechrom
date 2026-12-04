@@ -5,10 +5,8 @@
 
 use super::box_reflection::BoxReflection;
 use super::shadow_data::ShadowData;
-use foundation::{
-    
-    Length, LengthPoint, String, Traceable, Visitor,
-};
+use foundation::{String, Traceable, Visitor};
+use foundation::{Length, LengthPoint};
 use gfx::{Point, Size};
 use std::ops::Deref;
 

@@ -29,7 +29,7 @@ pub fn EnclosingLinkEventParentOrSelf(
 pub trait SelectionStartNode {
     fn LockedAncestorPreventingPaint(&self) -> bool;
     fn IsEditable(&self) -> bool;
-    fn LayoutSelectionStyle(&self) -> Option<(foundation::EUserSelect, foundation::EUserDrag)>;
+    fn LayoutSelectionStyle(&self) -> Option<(style_values::EUserSelect, style_values::EUserDrag)>;
     fn FlatTreeParentForSelection(&self) -> Option<Box<dyn SelectionStartNode + '_>>;
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,13 +50,13 @@ pub fn CanStartSelectionAfterLayoutTreeUpdate(node: &dyn SelectionStartNode) -> 
         return true;
     }
     if let Some((user_select, user_drag)) = node.LayoutSelectionStyle() {
-        if user_select == foundation::EUserSelect::kNone {
+        if user_select == style_values::EUserSelect::kNone {
             return false;
         }
-        if user_drag != foundation::EUserDrag::kElement
+        if user_drag != style_values::EUserDrag::kElement
             && matches!(
                 user_select,
-                foundation::EUserSelect::kText | foundation::EUserSelect::kAll
+                style_values::EUserSelect::kText | style_values::EUserSelect::kAll
             )
         {
             return true;

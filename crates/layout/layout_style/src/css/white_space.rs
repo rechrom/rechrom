@@ -1,6 +1,6 @@
 // cpp: layoutng_style/css/white_space.h:11
 // Pending connection to //src/foundation:style_values_api.
-use foundation::{TextWrapMode, TextWrapStyle};
+use style_values::{TextWrapMode, TextWrapStyle};
 // ComputedStyle::IsCollapsibleWhiteSpace, computed_style.h:2275-2284.
 pub fn IsCollapsibleWhiteSpace(character: u16, collapse: WhiteSpaceCollapse) -> bool {
     match character {

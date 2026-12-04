@@ -1,7 +1,8 @@
 //! EditingStyle retains its opaque declaration and the original HTML tag
 //! identities. CSS property algebra remains in Style. Source editing_style.cc:
 //! 782-791,2317-2337; delete_selection_command.cc:417-483.
-use foundation::{CSSPropertyID as P, CSSValueID as V, QualifiedName};
+use foundation::{QualifiedName};
+use style_values::{CSSPropertyID as P, CSSValueID as V};
 
 #[derive(Clone)]
 pub struct EditingStyle<D: Clone> {

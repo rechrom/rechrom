@@ -12,11 +12,8 @@ use font_engine::shaping::ShapeResultView;
 use font_engine::shaping::TextSpacingTrim;
 use text_break::character::Character;
 use text_break::unicode_category::Category;
-use foundation::{
-    kNotFound, unicode, ERubyAlign, ERubyOverhang, ETextAlign, HeapVector, IsLtr, LayoutUnit,
-    MakeGarbageCollected, RubyPosition, RuntimeEnabledFeatures, String, StringView,
-    TextEmphasisMark, To, ToLineWritingMode, Traceable, Visitor, WritingDirectionMode, WtfSizeT,
-};
+use foundation::{kNotFound, unicode, HeapVector, IsLtr, LayoutUnit, MakeGarbageCollected, RuntimeEnabledFeatures, String, StringView, To, ToLineWritingMode, Traceable, Visitor, WritingDirectionMode, WtfSizeT};
+use style_values::{ERubyAlign, ERubyOverhang, ETextAlign, RubyPosition, TextEmphasisMark};
 use layout_base::internal::inline_item::{InlineItem, InlineItemType, InlineItems};
 use layout_base::internal::inline_item_result::{InlineItemResult, InlineItemResults};
 use layout_base::internal::used_font::UsedFont;

@@ -9,7 +9,7 @@ use crate::core::editing::commands::style_commands::{
 impl StructuralCommand {
     pub(crate) fn CreateCommandStyle(
         &self,
-        properties: Vec<(foundation::CSSPropertyID, StylePropertyValue)>,
+        properties: Vec<(style_values::CSSPropertyID, StylePropertyValue)>,
     ) -> EditResult<Option<NativeEditingStyle>> {
         let properties = properties
             .into_iter()
@@ -64,8 +64,8 @@ impl StructuralCommand {
     pub(crate) fn ToggleCommandList(
         &self,
         selected: NativeEditingStyle,
-        property: foundation::CSSPropertyID,
-        value: foundation::CSSValueID,
+        property: style_values::CSSPropertyID,
+        value: style_values::CSSValueID,
     ) -> EditResult<(NativeEditingStyle, bool)> {
         match self.replacement_apply_style_query(Op::ToggleList {
             declaration: selected.declaration,

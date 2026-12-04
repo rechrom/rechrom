@@ -3,7 +3,7 @@
 #![allow(non_snake_case)]
 use super::*;
 use font_engine::shaping::TextSpacingTrim;
-use foundation::{ETextAutospace, ETextBoxTrim};
+use style_values::{ETextAutospace, ETextBoxTrim};
 use layout_style::style::{
     text_box_edge::{TextBoxEdge, TextBoxEdgeType as Edge},
     text_decoration_inset::TextDecorationInset,

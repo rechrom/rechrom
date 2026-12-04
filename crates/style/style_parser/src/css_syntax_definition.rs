@@ -16,7 +16,8 @@ use crate::{
         ConsumeColor, ConsumeMath, ParsePropertyTokens, PropertyParseErrorKind, VariableTokenReplay,
     },
 };
-use foundation::{CSSPropertyID, String};
+use foundation::{String};
+use style_values::{CSSPropertyID};
 use std::rc::Rc;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CSSSyntaxDefinition {

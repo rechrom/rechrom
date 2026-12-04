@@ -21,7 +21,7 @@
 // Source: third_party/blink/renderer/core/layout/pointer_events_hit_rules.cc:1-127
 
 use super::hit_test_request::HitTestRequest;
-use foundation::EPointerEvents;
+use style_values::EPointerEvents;
 
 // Source: pointer_events_hit_rules.h:34-38
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

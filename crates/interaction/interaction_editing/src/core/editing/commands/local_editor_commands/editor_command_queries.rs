@@ -4,7 +4,7 @@ use crate::core::editing::local_frame_selection::{CompositionTextQuery as Q, Com
 use cssom::editing_style::{
     ApplyStyleOperation as Op, ApplyStyleResult as Out, EditingStylePropertyValue,
 };
-use foundation::{CSSPropertyID as P, CSSValueID as V};
+use style_values::{CSSPropertyID as P, CSSValueID as V};
 use crate::core::editing::{
     commands::{
         editor_command_table::*,

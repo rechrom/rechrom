@@ -2,35 +2,10 @@ use std::cell::Cell;
 
 use super::scroll_snap_data::cc;
 use font_engine::description::Font;
-use foundation::{
-    AtomicString, BlendMode, Color, DynamicRangeLimit, DynamicRangeLimitKind,
-    EAlignmentBaseline, EAspectRatioType, EBackfaceVisibility, EBaselineSource, EBlockEllipsis,
-    EBorderCollapse, EBorderStyle, EBoxAlignment, EBoxDecorationBreak, EBoxDirection, EBoxOrient,
-    EBoxPack, EBoxSizing, EBreakBetween, EBreakInside, EBufferedRendering, ECaptionSide,
-    ECaretAnimation, ECaretShape, EClear, EColorInterpolation, EColorRendering, EColumnFill,
-    EColumnSpan, EColumnWrap, EContentVisibility, EContinue, ECursor, EDisplay, EDominantBaseline,
-    EDraggableRegionMode, EEmptyCells, EFieldSizing, EFlexDirection, EFloat, EForcedColorAdjust,
-    EFrameSizing, EGridLanesPack, EImageRendering, EInlineBlockBaselineEdge, EInsideLink,
-    EInteractivity, EInternalOverscrollContainer, EInternalOverscrollPosition, EInternalUnbounded,
-    EInterpolateSize, EIsolation, EListStylePosition, EMaskType, EMathShift, EMathStyle,
-    EMaxContentSizing, EObjectFit, EOrder, EOriginTrialTestProperty, EOverflow, EOverflowAnchor,
-    EOverflowWrap, EOverlay, EOverscrollBehavior, EOverscrollContainerType, EPageMarginSafety,
-    EPointerEvents, EPosition, EPositionTryOrder, EPrintColorAdjust, EReadingFlow, EResize,
-    ERubyAlign, ERubyOverhang, ERuleOverlap, EScrollAxisLock, EScrollInitialTarget,
-    EScrollSnapStop, EScrollTargetGroup, EScrollbarWidth, EShapeRendering, ESpeak, ETableLayout,
-    ETextAlign, ETextAlignLast, ETextAnchor, ETextAutospace, ETextBoxTrim, ETextCombine,
-    ETextDecorationSkipInk, ETextDecorationStyle, ETextOrientation, ETextSecurity, ETextTransform,
-    ETransformBox, ETransformStyle3D, EUserDrag, EUserModify, EUserSelect, EVectorEffect,
-    EViewTransitionScope, EVisibility, EWordBreak, EmptyTransformOperations, GCedHeapHashSet,
-    HangingPunctuation, HashSet, Hyphens, ImageAnimationEnum, Length, LengthBox, LengthPoint,
-    LengthSize, LineBreak, LineCap, LineJoin, MakeGarbageCollected, Member, PhysicalOffset,
-    QuotesData, RespectImageOrientationEnum, RubyPosition, RuleBreak, RuleVisibilityItems,
-    ScopedCSSNameList, ScopedRefPtr, String, StyleAspectRatio, StyleInitialLetter, TabSize,
-    TextDecorationLine, TextDecorationSkipSpaces, TextDecorationThickness, TextDirection,
-    TextEmphasisFill, TextEmphasisMark, TextJustify, TextWrapMode, TextWrapStyle, TouchAction,
-    TraceIfNeeded, TransformOperations, UnicodeBidi, Vector, Visitor, WeakMember, WindRule,
-    WritingMode,
-};
+use foundation::{AtomicString, BlendMode, Color, DynamicRangeLimit, DynamicRangeLimitKind, GCedHeapHashSet, HangingPunctuation, HashSet, ImageAnimationEnum, LineCap, LineJoin, MakeGarbageCollected, Member, PhysicalOffset, RespectImageOrientationEnum, ScopedRefPtr, String, TabSize, TextDirection, TextJustify, TouchAction, TraceIfNeeded, UnicodeBidi, Vector, Visitor, WeakMember, WindRule, WritingMode};
+use style_values::{ETextTransform, TextDecorationLine, TextDecorationSkipSpaces};
+use style_values::{EAlignmentBaseline, EAspectRatioType, EBackfaceVisibility, EBaselineSource, EBlockEllipsis, EBorderCollapse, EBorderStyle, EBoxAlignment, EBoxDecorationBreak, EBoxDirection, EBoxOrient, EBoxPack, EBoxSizing, EBreakBetween, EBreakInside, EBufferedRendering, ECaptionSide, ECaretAnimation, ECaretShape, EClear, EColorInterpolation, EColorRendering, EColumnFill, EColumnSpan, EColumnWrap, EContentVisibility, EContinue, ECursor, EDisplay, EDominantBaseline, EDraggableRegionMode, EEmptyCells, EFieldSizing, EFlexDirection, EFloat, EForcedColorAdjust, EFrameSizing, EGridLanesPack, EImageRendering, EInlineBlockBaselineEdge, EInsideLink, EInteractivity, EInternalOverscrollContainer, EInternalOverscrollPosition, EInternalUnbounded, EInterpolateSize, EIsolation, EListStylePosition, EMaskType, EMathShift, EMathStyle, EMaxContentSizing, EObjectFit, EOrder, EOriginTrialTestProperty, EOverflow, EOverflowAnchor, EOverflowWrap, EOverlay, EOverscrollBehavior, EOverscrollContainerType, EPageMarginSafety, EPointerEvents, EPosition, EPositionTryOrder, EPrintColorAdjust, EReadingFlow, EResize, ERubyAlign, ERubyOverhang, ERuleOverlap, EScrollAxisLock, EScrollInitialTarget, EScrollSnapStop, EScrollTargetGroup, EScrollbarWidth, EShapeRendering, ESpeak, ETableLayout, ETextAlign, ETextAlignLast, ETextAnchor, ETextAutospace, ETextBoxTrim, ETextCombine, ETextDecorationSkipInk, ETextDecorationStyle, ETextOrientation, ETextSecurity, ETransformBox, ETransformStyle3D, EUserDrag, EUserModify, EUserSelect, EVectorEffect, EViewTransitionScope, EVisibility, EWordBreak, Hyphens, LineBreak, QuotesData, RubyPosition, RuleBreak, RuleVisibilityItems, ScopedCSSNameList, StyleAspectRatio, StyleInitialLetter, TextDecorationThickness, TextEmphasisFill, TextEmphasisMark, TextWrapMode, TextWrapStyle};
+use foundation::{EmptyTransformOperations, Length, LengthBox, LengthPoint, LengthSize, TransformOperations};
 
 use super::forward::{
     CSSAnimationData, CSSTransitionData, RotateTransformOperation, ScaleTransformOperation,
@@ -9195,7 +9170,7 @@ impl ComputedStyleBuilderBase {
             &self.access_.misc_2_data_,
         );
         unsafe { &mut *inner }.flow_tolerance_ =
-            FlowTolerance::from_keyword(foundation::CSSValueID::kNormal);
+            FlowTolerance::from_keyword(style_values::CSSValueID::kNormal);
     }
     // cpp: layoutng_style/style/computed_style_base.h:12995-12997
     pub fn GetFont(&self) -> *mut Font {
@@ -11154,7 +11129,7 @@ impl ComputedStyleBuilderBase {
             &self.access_.forced_colors_data_,
         );
         unsafe { &mut *inner }.internal_forced_background_color_ =
-            StyleColor::from_keyword(foundation::CSSValueID::kCanvas);
+            StyleColor::from_keyword(style_values::CSSValueID::kCanvas);
     }
     // cpp: layoutng_style/style/computed_style_base.h:14184-14187
     pub fn SetInternalForcedBorderColor(&mut self, value: &StyleColor) {
@@ -11227,7 +11202,7 @@ impl ComputedStyleBuilderBase {
             &self.access_.inherited_forced_colors_data_,
         );
         unsafe { &mut *inner }.internal_forced_color_ =
-            StyleColor::from_keyword(foundation::CSSValueID::kCanvastext);
+            StyleColor::from_keyword(style_values::CSSValueID::kCanvastext);
     }
     // cpp: layoutng_style/style/computed_style_base.h:14220-14223
     pub fn SetInternalForcedOutlineColor(&mut self, value: &StyleColor) {
@@ -11304,7 +11279,7 @@ impl ComputedStyleBuilderBase {
             &self.access_.inherited_forced_colors_data_,
         );
         unsafe { &mut *inner }.internal_forced_visited_color_ =
-            StyleColor::from_keyword(foundation::CSSValueID::kCanvastext);
+            StyleColor::from_keyword(style_values::CSSValueID::kCanvastext);
     }
 }
 // cpp: foundation/style_values/style/computed_style_base_constants.h:415-419

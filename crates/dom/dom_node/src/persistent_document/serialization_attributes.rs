@@ -4,7 +4,7 @@
 //! styled_markup_serializer.cc:278-304. Parse once per original attribute
 //! mutation, in the DOM owner; serialization borrows/clones canonical values.
 use super::*;
-use foundation::{CSSPropertyID, CSSValueID};
+use style_values::{CSSPropertyID, CSSValueID};
 use style_parser::{
     css_parser_context::{CSSParserContext, SecureContextMode},
     css_values::{self, Value},

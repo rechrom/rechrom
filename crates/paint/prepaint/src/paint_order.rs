@@ -2,7 +2,7 @@
 
 use layout::result::FragmentKind;
 use layout::result::FragmentPaintData;
-use foundation::EPosition;
+use style_values::EPosition;
 use layout::object::LayoutObject;
 use layout::values::NodeKind;
 use layout_style::style::computed_style::ComputedStyle;
@@ -32,7 +32,7 @@ fn HasLayerGroupingStyle(style: &ComputedStyle) -> bool {
         || style.HasBoxReflect()
         || style.HasBackdropFilter()
         || style.GetBlendMode() != foundation::BlendMode::kNormal
-        || style.Isolation() == foundation::EIsolation::kIsolate
+        || style.Isolation() == style_values::EIsolation::kIsolate
         || style.ClipPath().is_some()
         || style.MaskLayers().AnyLayerHasImage()
         || !style.MaskBoxImage().GetImage().is_null()

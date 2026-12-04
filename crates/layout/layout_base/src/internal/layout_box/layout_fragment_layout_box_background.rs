@@ -4,10 +4,8 @@
 
 use super::super::scroll_types::IncludeScrollbarsInRect;
 use super::*;
-use foundation::{
-    BlendMode, CompositeOperator, EBorderStyle, EObjectFit, EVisibility,
-    RuntimeEnabledFeatures,
-};
+use foundation::{BlendMode, CompositeOperator, RuntimeEnabledFeatures};
+use style_values::{EBorderStyle, EObjectFit, EVisibility};
 use layout_geometry::geometry::physical_rect::PhysicalRectExt;
 use layout_style::style::computed_style_constants::{
     EFillAttachment, EFillBox, EFillRepeat, EnclosingFillBox, IsSpecialClipFillBox,

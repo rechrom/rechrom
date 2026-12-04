@@ -106,13 +106,13 @@ pub enum WebDXFeature {
 
 #[derive(Default)]
 pub struct UseCounter {
-    css: std::rc::Rc<foundation::css_use_counter::CSSUseCounter>,
+    css: std::rc::Rc<style_values::css_use_counter::CSSUseCounter>,
     counted_features: std::cell::RefCell<HashSet<WebFeature>>,
     counted_webdx_features: std::cell::RefCell<HashSet<WebDXFeature>>,
 }
 
 impl UseCounter {
-    pub fn CSS(&self) -> std::rc::Rc<foundation::css_use_counter::CSSUseCounter> {
+    pub fn CSS(&self) -> std::rc::Rc<style_values::css_use_counter::CSSUseCounter> {
         self.css.clone()
     }
     pub fn CountWebDX(&self, feature: WebDXFeature) {

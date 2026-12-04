@@ -1,9 +1,8 @@
 #![allow(non_snake_case)]
 
-use foundation::{
-    kIndefiniteSize, EPosition, LayoutUnit, Length, MinimumValueForLength, WritingDirectionMode,
-    WritingMode,
-};
+use foundation::{kIndefiniteSize, LayoutUnit, WritingDirectionMode, WritingMode};
+use style_values::{EPosition};
+use foundation::{Length, MinimumValueForLength};
 use crate::physical_box_fragment::PhysicalBoxFragment;
 use layout_geometry::geometry::logical_offset::LogicalOffset;
 use layout_geometry::geometry::logical_size::{LogicalSize, ToPhysicalSize};

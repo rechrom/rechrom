@@ -6,7 +6,8 @@
 
 #![allow(non_snake_case)]
 
-use foundation::{AtomicString, CSSPropertyID, CSSValueID};
+use foundation::{AtomicString};
+use style_values::{CSSPropertyID, CSSValueID};
 use style_model::css_property_name::CSSPropertyName;
 use style_model::css_property_names::{IsPropertyAlias, ResolveCSSPropertyID};
 use style_model::properties::css_property::CSSProperty;

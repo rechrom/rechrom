@@ -4,10 +4,9 @@
 
 use text_break::character::Character;
 use font_engine::description::FontHeight;
-use foundation::{
-    kNotFound, EOrder, ETextTransform, HeapVector, IsA, MakeGarbageCollected, Member, String,
-    StringBuilder, StringView, TextDirection, TextEmphasisMark, To, UChar, UnicodeBidi, Visitor,
-};
+use foundation::{kNotFound, HeapVector, IsA, MakeGarbageCollected, Member, String, StringBuilder, StringView, TextDirection, To, UChar, UnicodeBidi, Visitor};
+use style_values::{ETextTransform};
+use style_values::{EOrder, TextEmphasisMark};
 use layout_base::internal::inline_item::{CollapseType, InlineItem, InlineItemType, InlineItems};
 use layout_base::internal::inline_node_data::InlineNodeData;
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;

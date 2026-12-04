@@ -2,10 +2,7 @@
 //! Source: core/style/basic_shapes.cc:49-370; style_path.cc:53-63.
 //! The sink performs native Path primitives, including conic arcs. No shape,
 //! Style, SVG byte-stream or resource graph is flattened at this boundary.
-use foundation::{
-    
-    FloatValueForLength,
-};
+use foundation::{FloatValueForLength};
 use gfx::{PointF, RectF};
 use layout_style::style::{basic_shapes::*, style_path::StylePath};
 

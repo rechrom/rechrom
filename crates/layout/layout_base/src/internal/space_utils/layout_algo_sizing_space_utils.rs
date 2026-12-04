@@ -1,8 +1,7 @@
 #![allow(non_snake_case)]
 
-use foundation::{
-    EBoxSizing, IsParallelWritingMode, LayoutUnit, RuntimeEnabledFeatures,
-};
+use foundation::{IsParallelWritingMode, LayoutUnit, RuntimeEnabledFeatures};
+use style_values::{EBoxSizing};
 use crate::box_fragment_builder::BoxFragmentBuilder;
 use layout_geometry::geometry::bfc_offset::BfcOffset;
 use layout_style::style::computed_style::ComputedStyle;

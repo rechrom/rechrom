@@ -4,10 +4,8 @@ use std::cell::{Cell, RefCell, UnsafeCell};
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
-use foundation::{
-     DynamicTo, EAspectRatioType, InterpolationQuality, LayoutRatioFromSizeF, LayoutUnit,
-    PhysicalOffset, PhysicalRect, PhysicalSize, ToFlooredSize, ToRoundedSize,
-};
+use foundation::{DynamicTo, InterpolationQuality, LayoutRatioFromSizeF, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize, ToFlooredSize, ToRoundedSize};
+use style_values::{EAspectRatioType};
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::computed_style_initial_values::ComputedStyleInitialValues;
 use layout_style::style::natural_sizing_info::{

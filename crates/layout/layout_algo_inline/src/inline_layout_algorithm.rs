@@ -6,7 +6,7 @@ use font_engine::shaping::HarfBuzzShaper;
 use font_engine::shaping::ShapeResultView;
 use text_break::character::Character;
 use font_engine::{description::{FontBaseline, FontHeight}, shaping::ShapeResult};
-use foundation::style_constants::{EBlockEllipsis, EFloat, ETextAlign, TextWrapStyle};
+use style_values::style_constants::{EBlockEllipsis, EFloat, ETextAlign, TextWrapStyle};
 use foundation::{
     kIndefiniteSize, ClearCollectionScope, IsFlippedLinesWritingMode, IsLtr, LayoutUnit,
     MarginStrut, Member, RuntimeEnabledFeatures, String, TextDirection, To, WritingDirectionMode,
@@ -1205,7 +1205,7 @@ impl InlineLayoutAlgorithm {
             let block_end_offset_without_clearance = bfc_offset.block_offset;
             let clear_type =
                 unsafe { &*item.Style() }.ClearWithContainingStyle(self.base_.node_.Style());
-            if clear_type != foundation::EClear::kNone {
+            if clear_type != style_values::EClear::kNone {
                 let clearance = self
                     .base_
                     .container_builder_
@@ -1297,7 +1297,7 @@ impl InlineLayoutAlgorithm {
 
         if context.ItemsBuilder().Size() == 0 {
             let clear_type = if self.base_.node_.HasInitialLetterBox() {
-                foundation::EClear::kBoth
+                style_values::EClear::kBoth
             } else {
                 self.base_
                     .node_

@@ -30,7 +30,7 @@ fn box_style(width: Option<f64>, height: Option<f64>) -> &'static ComputedStyle 
                 let _heap = foundation::LayoutHeapScope::new();
                 let initial = unsafe { &*ComputedStyle::GetInitialStyleSingleton() };
                 let mut builder = ComputedStyleBuilder::from_style(initial);
-                builder.SetDisplay(foundation::EDisplay::kBlock);
+                builder.SetDisplay(style_values::EDisplay::kBlock);
                 if let Some(width) = width {
                     builder.SetWidth(&foundation::Length::Fixed(width));
                 }

@@ -1,4 +1,5 @@
-use foundation::{CSSPropertyID as P, CSSValueID as V, EPositionTryOrder, String};
+use foundation::{String};
+use style_values::{CSSPropertyID as P, CSSValueID as V, EPositionTryOrder};
 use layout_style::style::{
     computed_style::{ComputedStyle, ComputedStyleBuilder},
     computed_style_constants::{PositionVisibility, TryTactic},

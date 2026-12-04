@@ -316,7 +316,7 @@ impl PageMouseFrameGeometry {
         );
         let nearest = matches!(
             facts.image_rendering,
-            foundation::EImageRendering::kPixelated | foundation::EImageRendering::kCrispEdges
+            style_values::EImageRendering::kPixelated | style_values::EImageRendering::kCrispEdges
         );
         let bitmap = if let image_resource::PaintImageContent::Document(document) = &image.content {
             let key = image

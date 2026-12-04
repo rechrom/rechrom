@@ -4,9 +4,8 @@ const _: () = assert!(std::mem::size_of::<GridRange>() == 7 * std::mem::size_of:
 
 // Compiled once in base beside the shared header's owning types.
 use crate::internal::grid_track_collection::*;
-use foundation::{
-    kIndefiniteSize, LayoutUnit, Length, MakeGarbageCollected, MinimumValueForLength,
-};
+use foundation::{kIndefiniteSize, LayoutUnit, MakeGarbageCollected};
+use foundation::{Length, MinimumValueForLength};
 use layout_geometry::geometry::box_strut::BoxStrut;
 use layout_style::style::{
     grid_enums::GridTrackSizingDirection::{self, *},

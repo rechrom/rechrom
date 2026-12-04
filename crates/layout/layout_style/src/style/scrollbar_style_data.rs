@@ -1,4 +1,4 @@
-use foundation::EScrollbarWidth;
+use style_values::EScrollbarWidth;
 
 use super::computed_style::ComputedStyle;
 

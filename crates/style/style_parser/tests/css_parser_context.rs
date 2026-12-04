@@ -5,8 +5,9 @@ use layout_base as _;
 // the mock-platform tests deleted in 26e0dee6.
 // cpp: third_party/blink/renderer/core/css/parser/css_parser_context.cc
 
-use foundation::css_use_counter::{CSSParserFeature, CSSUseCounter};
-use foundation::{CSSPropertyID, String};
+use style_values::css_use_counter::{CSSParserFeature, CSSUseCounter};
+use foundation::{String};
+use style_values::{CSSPropertyID};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::AtomicBool;

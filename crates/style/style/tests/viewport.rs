@@ -1,4 +1,6 @@
-use foundation::{CSSPropertyID as P, Length, String as CSSString};
+use foundation::{String as CSSString};
+use style_values::{CSSPropertyID as P};
+use foundation::{Length};
 use layout_style::style::{
     computed_style::{ComputedStyle, ComputedStyleBuilder},
     page_size_type::PageSizeType,

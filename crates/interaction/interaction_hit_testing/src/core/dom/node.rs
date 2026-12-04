@@ -523,7 +523,7 @@ impl crate::core::dom::node_hit_test::SelectionStartNode for SelectionStartNodeF
     fn IsEditable(&self) -> bool {
         self.context.IsEditable(self.node)
     }
-    fn LayoutSelectionStyle(&self) -> Option<(foundation::EUserSelect, foundation::EUserDrag)> {
+    fn LayoutSelectionStyle(&self) -> Option<(style_values::EUserSelect, style_values::EUserDrag)> {
         self.context.Layout(self.layout.as_ref()).map(|layout| {
             (
                 layout.object.StyleRef().UsedUserSelect(),

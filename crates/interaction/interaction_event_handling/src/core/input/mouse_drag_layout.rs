@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use crate::core::frame::local_frame_view::LocalFrameView;
 use dom::persistent_document::DOMImageResourceContent;
-use foundation::{ EUserDrag};
+use style_values::{EUserDrag};
 use interaction_default::core::page::drag_controller::DragLayoutCursor;
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;

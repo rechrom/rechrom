@@ -10,7 +10,7 @@ impl LayoutNode<'_> {
     }
     pub fn HasBlockCaretTextOverride(&self) -> bool {
         foundation::RuntimeEnabledFeatures::CSSCaretColorWithOptionalSecondValueEnabled()
-            && self.object.StyleRef().CaretShape() == foundation::ECaretShape::kBlock
+            && self.object.StyleRef().CaretShape() == style_values::ECaretShape::kBlock
             && !self.object.StyleRef().IsCaretTextColorAuto()
     }
 
@@ -165,7 +165,7 @@ impl LayoutNode<'_> {
         let container = unsafe { container.as_ref() }?;
         Some((
             container as *const _ as usize as u64,
-            container.StyleRef().Display() == foundation::EDisplay::kInlineBlock,
+            container.StyleRef().Display() == style_values::EDisplay::kInlineBlock,
         ))
     }
 
@@ -435,7 +435,7 @@ impl LayoutNode<'_> {
         crate::EditingCaretFacts {
             direction: self.object.StyleRef().Direction(),
             used_user_modify: self.object.StyleRef().UsedUserModify(),
-            visible: self.object.StyleRef().Visibility() == foundation::EVisibility::kVisible,
+            visible: self.object.StyleRef().Visibility() == style_values::EVisibility::kVisible,
             blocked_by_display_lock: self.object.HasLockedAncestorPreventingPaint(),
             writing_mode: self.object.StyleRef().GetWritingMode(),
             is_text: self.object.IsText(),
@@ -495,20 +495,20 @@ impl LayoutNode<'_> {
                 .is_some_and(|offset| text.IsBeforeNonCollapsedCharacter(offset)),
             is_after_non_collapsed_character: offset
                 .is_some_and(|offset| text.IsAfterNonCollapsedCharacter(offset)),
-            visible: object.StyleRef().Visibility() == foundation::EVisibility::kVisible,
+            visible: object.StyleRef().Visibility() == style_values::EVisibility::kVisible,
             blocked_by_display_lock: object.HasLockedAncestorPreventingPaint(),
             writing_mode: object.StyleRef().GetWritingMode(),
         })
     }
     pub fn EditingIsRendered(&self) -> bool {
-        self.object.StyleRef().Visibility() == foundation::EVisibility::kVisible
+        self.object.StyleRef().Visibility() == style_values::EVisibility::kVisible
             && !self.object.HasLockedAncestorPreventingPaint()
     }
     pub fn EditingCanHaveChildren(&self) -> bool {self.object.CanHaveChildren()}
     /// Source node.cc:2038-2063: live LayoutObject selection-start facts.
     pub fn EditingSelectionStartFacts(
         &self,
-    ) -> (bool, foundation::EUserSelect, foundation::EUserDrag) {
+    ) -> (bool, style_values::EUserSelect, style_values::EUserDrag) {
         (
             self.object.HasLockedAncestorPreventingPaint(),
             self.object.StyleRef().UsedUserSelect(),
@@ -611,13 +611,13 @@ impl LayoutNode<'_> {
     fn InsertionCaretShape(&self) -> crate::internal::caret_rect::CaretShape {
         use crate::internal::caret_rect::CaretShape;
         let style = self.object.StyleRef();
-        if style.UsedUserModify() == foundation::EUserModify::kReadOnly {
+        if style.UsedUserModify() == style_values::EUserModify::kReadOnly {
             return CaretShape::kBar;
         }
         match style.CaretShape() {
-            foundation::ECaretShape::kAuto | foundation::ECaretShape::kBar => CaretShape::kBar,
-            foundation::ECaretShape::kBlock => CaretShape::kBlock,
-            foundation::ECaretShape::kUnderscore => CaretShape::kUnderscore,
+            style_values::ECaretShape::kAuto | style_values::ECaretShape::kBar => CaretShape::kBar,
+            style_values::ECaretShape::kBlock => CaretShape::kBlock,
+            style_values::ECaretShape::kUnderscore => CaretShape::kUnderscore,
         }
     }
 
@@ -684,7 +684,7 @@ impl LayoutNode<'_> {
             Default::default(),
         ) {
             let shape = if caret.cursor.Current().Style().UsedUserModify()
-                == foundation::EUserModify::kReadOnly
+                == style_values::EUserModify::kReadOnly
             {
                 crate::internal::caret_rect::CaretShape::kBar
             } else {
@@ -812,7 +812,7 @@ impl LayoutNode<'_> {
             })
         {
             let shape = if caret.cursor.Current().Style().UsedUserModify()
-                == foundation::EUserModify::kReadOnly
+                == style_values::EUserModify::kReadOnly
             {
                 crate::internal::caret_rect::CaretShape::kBar
             } else {

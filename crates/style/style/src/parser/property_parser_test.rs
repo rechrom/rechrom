@@ -4,7 +4,7 @@ mod tests {
     use crate::parser::css_parser_mode::CSSParserMode;
     use crate::media_queries::MediaValuesCachedData;
     use style_resolve::style_builder::Apply;
-    use foundation::CSSPropertyID;
+    use style_values::CSSPropertyID;
     use layout_style::style::{
         computed_style::{ComputedStyle, ComputedStyleBuilder},
         computed_style_constants::{

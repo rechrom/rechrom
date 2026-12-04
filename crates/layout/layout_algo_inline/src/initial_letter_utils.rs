@@ -3,7 +3,8 @@
 
 use font_engine::shaping::ShapeResultView;
 use font_engine::description::FontHeight;
-use foundation::{EFloat, ETextOrientation, LayoutUnit, To};
+use foundation::{LayoutUnit, To};
+use style_values::{EFloat, ETextOrientation};
 use crate::logical_fragment::LogicalFragment;
 use crate::logical_line_item::LogicalLineItems;
 use crate::physical_box_fragment::PhysicalBoxFragment;

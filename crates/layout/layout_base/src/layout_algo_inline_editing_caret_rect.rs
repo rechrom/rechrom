@@ -6,10 +6,8 @@ use crate::internal::caret_rect::CaretShape;
 use crate::layout_algo_inline_editing_caret::{InlineCaretPosition, InlineCaretPositionType};
 use font_engine::shaping::ComputeTextWidth;
 use text_break::character_break_iterator::LengthOfGraphemeCluster;
-use foundation::{
-    DynamicTo, ETextAlign, IsFlippedLinesWritingMode, LayoutUnit, PhysicalRect, TextDirection,
-    WritingDirectionMode, WritingMode,
-};
+use foundation::{DynamicTo, IsFlippedLinesWritingMode, LayoutUnit, PhysicalRect, TextDirection, WritingDirectionMode, WritingMode};
+use style_values::{ETextAlign};
 use layout_geometry::geometry::logical_rect::LogicalRect;
 use layout_geometry::geometry::writing_mode_converter::WritingModeConverter;
 

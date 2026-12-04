@@ -51,7 +51,8 @@
 //! defined in this crate (css_values and siblings). Untranslated
 //! subclasses are the uninhabited UnavailableCSSValue.
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
-use foundation::{HashInt, HashInts, Length, LengthType, String};
+use foundation::{HashInt, HashInts, String};
+use foundation::{Length, LengthType};
 use std::rc::Rc;
 
 // cpp: third_party/blink/renderer/core/css/css_value.h:285-401

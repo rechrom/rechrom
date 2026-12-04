@@ -12,7 +12,7 @@ use foundation::{DynamicTo, Persistent, PhysicalOffset, };
 /// ancestry/coordinate owner. Paint reads its own FirstFragment offset/slots.
 pub struct NativeDragResourceImageFacts {
     pub resource_id: Option<u64>,
-    pub image_rendering: foundation::EImageRendering,
+    pub image_rendering: style_values::EImageRendering,
     pub respect_orientation: bool,
 }
 pub struct NativeDragNodeImageGeometry {
@@ -78,7 +78,7 @@ impl NativeMouseCoordinateLayout {
         }
         self.object().DOMNodeHandle().map(dom_node::Node::Id)
     }
-    pub fn UserDrag(&self) -> foundation::EUserDrag {
+    pub fn UserDrag(&self) -> style_values::EUserDrag {
         self.object().StyleRef().UserDrag()
     }
     pub fn IsImage(&self) -> bool {

@@ -129,7 +129,7 @@ pub fn QueryMouseSelectionGeometry(
         Q::Misspelled{position,owner,focused,page_default}=>V::Boolean(crate::core::editing::selection_hit_test::HitTestResultIsMisspelled(&MouseSpellCheckingContext{context:ctx.Dom(),focused},&ctx,owner.SourceController(),&SourcePosition(position).position,page_default)),
         Q::MarkerGroup{position,owner}=>V::Bounds(owner.SourceController().FirstMarkerGroupAroundPosition(&ctx,&flat(position).position,crate::core::editing::markers::document_marker_controller::MarkerTypes::Misspelling()).and_then(|g|g.Bounds(&ctx.Dom())).and_then(|(a,b)|Some((NativePosition(&a,TextAffinity::Downstream)?,NativePosition(&b,TextAffinity::Downstream)?)))),
         Q::Annotation{position,owner,has_inner_node,has_frame}=>V::Annotation(crate::core::editing::selection_hit_test::AnnotationAtHitPosition(&ctx.Dom(),&ctx,owner.SourceController(),has_inner_node,has_frame,&SourcePosition(position).position)),
-        Q::NodeDraggable(n)=>V::Boolean(ctx.Layout(&n).is_some_and(|n|n.EditingSelectionStartFacts().2==foundation::EUserDrag::kElement)),
+        Q::NodeDraggable(n)=>V::Boolean(ctx.Layout(&n).is_some_and(|n|n.EditingSelectionStartFacts().2==style_values::EUserDrag::kElement)),
         Q::AdjustBidi(a,b)=> {
             let (a,b)=crate::core::editing::bidi_adjustment::AdjustForRangeSelection(&ctx,&flat(a),&flat(b));
             V::Selection(Some(DOMSelection {anchor:native(&a,TextAffinity::Downstream)?.position,focus:native(&b,TextAffinity::Downstream)?.position,affinity:EditingTextAffinity::Downstream}))

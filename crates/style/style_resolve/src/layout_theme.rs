@@ -4,7 +4,7 @@
 //! forced-colors adjustment.
 #![allow(non_snake_case)]
 
-use foundation::CSSValueID;
+use style_values::CSSValueID;
 use layout_style::css::style_color::StyleColor;
 use layout_style::style::color_scheme::mojom::blink::ColorScheme;
 
@@ -110,7 +110,7 @@ pub fn ResolveSystemColor(
 use crate::style_resolver_state::SupportsBaseAppearance;
 use dom::persistent_document::{DOMInputType, DOMNamespace};
 use dom::Document;
-use foundation::{EDisplay, EInlineBlockBaselineEdge};
+use style_values::{EDisplay, EInlineBlockBaselineEdge};
 use layout_style::style::appearance::AppearanceValue;
 use layout_style::style::computed_style::ComputedStyleBuilder;
 use layout_style::style::computed_style_initial_values::ComputedStyleInitialValues;

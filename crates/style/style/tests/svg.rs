@@ -1,4 +1,6 @@
-use foundation::{CSSPropertyID as P, CSSValueID, Length, String as CSSString};
+use foundation::{String as CSSString};
+use style_values::{CSSPropertyID as P, CSSValueID};
+use foundation::{Length};
 use layout_style::style::{
     computed_style::ComputedStyle, computed_style_constants::EPaintOrder, svg_paint::SVGPaintType,
 };

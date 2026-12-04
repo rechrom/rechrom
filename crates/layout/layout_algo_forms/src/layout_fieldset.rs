@@ -2,7 +2,8 @@
 
 use std::ops::{Deref, DerefMut};
 
-use foundation::{EDisplay, LayoutUnit, To, Traceable, Visitor};
+use foundation::{LayoutUnit, To, Traceable, Visitor};
+use style_values::{EDisplay};
 use layout_base::internal::block_node::BlockNode;
 use layout_base::internal::layout_block::LayoutBlock;
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;

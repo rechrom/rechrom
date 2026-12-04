@@ -9,10 +9,10 @@
 #![allow(non_snake_case)]
 
 
-use foundation::{
-     ETextDecorationSkipInk, ETextDecorationStyle, FloatValueForLength, LayoutUnit,
-    PhysicalRect, TextDecorationLine, TextDecorationThickness,
-};
+use foundation::{LayoutUnit, PhysicalRect};
+use ::style_values::{TextDecorationLine};
+use ::style_values::{ETextDecorationSkipInk, ETextDecorationStyle, TextDecorationThickness};
+use foundation::{FloatValueForLength};
 use layout::result::SvgTextDecorationSource;
 use layout_style::style::applied_text_decoration::AppliedTextDecoration;
 use layout_style::style::computed_style::ComputedStyle;
@@ -1008,7 +1008,9 @@ fn TextPaintSize(node: PaintObject<'_, '_>) -> Size {
 
 #[cfg(test)]
 mod tests {
-    use foundation::{CSSValueID, LayoutUnit, Length, PhysicalRect, TextDecorationThickness};
+    use foundation::{LayoutUnit, PhysicalRect};
+use ::style_values::{CSSValueID, TextDecorationThickness};
+use foundation::{Length};
     use paint_input_types::layout_input::{Offset, PaintShadow};
     use paint_input_types::layout_input_types::Color;
 

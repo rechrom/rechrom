@@ -58,7 +58,7 @@ pub(super) fn refresh_fragment_scroll_paint_properties(fragment: &mut FragmentPa
         let object = fragment.paint.SourceObjectPointer();
         if !object.is_null() {
             let source = unsafe { &*object };
-            sticky = source.StyleRef().GetPosition() == foundation::EPosition::kSticky;
+            sticky = source.StyleRef().GetPosition() == style_values::EPosition::kSticky;
             // PaintLayerScrollableArea::UpdateScrollOffset and
             // InvalidatePaintForStickyDescendants set NeedsPaintPropertyUpdate on
             // the scroller and its sticky descendants

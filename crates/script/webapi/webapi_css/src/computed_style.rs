@@ -55,13 +55,13 @@ pub fn GetPropertyValue(
                 && unsafe { resolved.computed_style_owner.Get().as_ref() }.is_none_or(|style| {
                     !matches!(
                         style.Display(),
-                        foundation::EDisplay::kNone | foundation::EDisplay::kContents
+                        style_values::EDisplay::kNone | style_values::EDisplay::kContents
                     )
                 });
             (
                 has_box,
                 unsafe { resolved.computed_style_owner.Get().as_ref() }
-                    .is_some_and(|style| style.BoxSizing() == foundation::EBoxSizing::kBorderBox),
+                    .is_some_and(|style| style.BoxSizing() == style_values::EBoxSizing::kBorderBox),
             )
         };
         if has_box {
@@ -184,50 +184,50 @@ pub fn GetPropertyValue(
             "none"
         } else {
             match s.Display() {
-                foundation::EDisplay::kInline => "inline",
-                foundation::EDisplay::kBlock => "block",
-                foundation::EDisplay::kListItem
-                | foundation::EDisplay::kInlineListItem
-                | foundation::EDisplay::kFlowRootListItem
-                | foundation::EDisplay::kInlineFlowRootListItem => "list-item",
-                foundation::EDisplay::kInlineBlock => "inline-block",
-                foundation::EDisplay::kTable => "table",
-                foundation::EDisplay::kInlineTable => "inline-table",
-                foundation::EDisplay::kTableRowGroup => "table-row-group",
-                foundation::EDisplay::kTableHeaderGroup => "table-header-group",
-                foundation::EDisplay::kTableFooterGroup => "table-footer-group",
-                foundation::EDisplay::kTableRow => "table-row",
-                foundation::EDisplay::kTableColumnGroup => "table-column-group",
-                foundation::EDisplay::kTableColumn => "table-column",
-                foundation::EDisplay::kTableCell => "table-cell",
-                foundation::EDisplay::kTableCaption => "table-caption",
-                foundation::EDisplay::kWebkitBox | foundation::EDisplay::kFlex => "flex",
-                foundation::EDisplay::kWebkitInlineBox | foundation::EDisplay::kInlineFlex => {
+                style_values::EDisplay::kInline => "inline",
+                style_values::EDisplay::kBlock => "block",
+                style_values::EDisplay::kListItem
+                | style_values::EDisplay::kInlineListItem
+                | style_values::EDisplay::kFlowRootListItem
+                | style_values::EDisplay::kInlineFlowRootListItem => "list-item",
+                style_values::EDisplay::kInlineBlock => "inline-block",
+                style_values::EDisplay::kTable => "table",
+                style_values::EDisplay::kInlineTable => "inline-table",
+                style_values::EDisplay::kTableRowGroup => "table-row-group",
+                style_values::EDisplay::kTableHeaderGroup => "table-header-group",
+                style_values::EDisplay::kTableFooterGroup => "table-footer-group",
+                style_values::EDisplay::kTableRow => "table-row",
+                style_values::EDisplay::kTableColumnGroup => "table-column-group",
+                style_values::EDisplay::kTableColumn => "table-column",
+                style_values::EDisplay::kTableCell => "table-cell",
+                style_values::EDisplay::kTableCaption => "table-caption",
+                style_values::EDisplay::kWebkitBox | style_values::EDisplay::kFlex => "flex",
+                style_values::EDisplay::kWebkitInlineBox | style_values::EDisplay::kInlineFlex => {
                     "inline-flex"
                 }
-                foundation::EDisplay::kGrid => "grid",
-                foundation::EDisplay::kInlineGrid => "inline-grid",
-                foundation::EDisplay::kFlowRoot => "flow-root",
-                foundation::EDisplay::kMath => "math",
-                foundation::EDisplay::kBlockMath => "block math",
-                foundation::EDisplay::kRuby => "ruby",
-                foundation::EDisplay::kBlockRuby => "block ruby",
-                foundation::EDisplay::kRubyText => "ruby-text",
-                foundation::EDisplay::kGridLanes => "grid-lanes",
-                foundation::EDisplay::kInlineGridLanes => "inline grid-lanes",
-                foundation::EDisplay::kLayoutCustom => "block",
-                foundation::EDisplay::kInlineLayoutCustom => "inline",
-                foundation::EDisplay::kContents => "contents",
-                foundation::EDisplay::kNone => "none",
+                style_values::EDisplay::kGrid => "grid",
+                style_values::EDisplay::kInlineGrid => "inline-grid",
+                style_values::EDisplay::kFlowRoot => "flow-root",
+                style_values::EDisplay::kMath => "math",
+                style_values::EDisplay::kBlockMath => "block math",
+                style_values::EDisplay::kRuby => "ruby",
+                style_values::EDisplay::kBlockRuby => "block ruby",
+                style_values::EDisplay::kRubyText => "ruby-text",
+                style_values::EDisplay::kGridLanes => "grid-lanes",
+                style_values::EDisplay::kInlineGridLanes => "inline grid-lanes",
+                style_values::EDisplay::kLayoutCustom => "block",
+                style_values::EDisplay::kInlineLayoutCustom => "inline",
+                style_values::EDisplay::kContents => "contents",
+                style_values::EDisplay::kNone => "none",
             }
         }
         .into(),
         "position" => match s.GetPosition() {
-            foundation::EPosition::kStatic => "static",
-            foundation::EPosition::kRelative => "relative",
-            foundation::EPosition::kAbsolute => "absolute",
-            foundation::EPosition::kFixed => "fixed",
-            foundation::EPosition::kSticky => "sticky",
+            style_values::EPosition::kStatic => "static",
+            style_values::EPosition::kRelative => "relative",
+            style_values::EPosition::kAbsolute => "absolute",
+            style_values::EPosition::kFixed => "fixed",
+            style_values::EPosition::kSticky => "sticky",
         }
         .into(),
         "direction" => if s.Direction() == foundation::TextDirection::kRtl {
@@ -237,12 +237,12 @@ pub fn GetPropertyValue(
         }
         .into(),
         "visibility" => match s.Visibility() {
-            foundation::style_constants::EVisibility::kVisible => "visible",
-            foundation::style_constants::EVisibility::kHidden => "hidden",
-            foundation::style_constants::EVisibility::kCollapse => "collapse",
+            style_values::style_constants::EVisibility::kVisible => "visible",
+            style_values::style_constants::EVisibility::kHidden => "hidden",
+            style_values::style_constants::EVisibility::kCollapse => "collapse",
         }
         .into(),
-        "box-sizing" => if s.BoxSizing() == foundation::EBoxSizing::kBorderBox {
+        "box-sizing" => if s.BoxSizing() == style_values::EBoxSizing::kBorderBox {
             "border-box"
         } else {
             "content-box"
@@ -270,27 +270,27 @@ pub fn GetPropertyValue(
         // string makes them freeze the wrappers at their `left` fallback
         // even though Layout used the parent's centered alignment.
         "text-align" => match s.GetTextAlign() {
-            foundation::ETextAlign::kStart => "start",
-            foundation::ETextAlign::kEnd => "end",
-            foundation::ETextAlign::kLeft => "left",
-            foundation::ETextAlign::kRight => "right",
-            foundation::ETextAlign::kCenter => "center",
-            foundation::ETextAlign::kJustify => "justify",
-            foundation::ETextAlign::kMatchParent => "match-parent",
-            foundation::ETextAlign::kWebkitLeft => "-webkit-left",
-            foundation::ETextAlign::kWebkitRight => "-webkit-right",
-            foundation::ETextAlign::kWebkitCenter => "-webkit-center",
+            style_values::ETextAlign::kStart => "start",
+            style_values::ETextAlign::kEnd => "end",
+            style_values::ETextAlign::kLeft => "left",
+            style_values::ETextAlign::kRight => "right",
+            style_values::ETextAlign::kCenter => "center",
+            style_values::ETextAlign::kJustify => "justify",
+            style_values::ETextAlign::kMatchParent => "match-parent",
+            style_values::ETextAlign::kWebkitLeft => "-webkit-left",
+            style_values::ETextAlign::kWebkitRight => "-webkit-right",
+            style_values::ETextAlign::kWebkitCenter => "-webkit-center",
         }
         .into(),
         "text-align-last" => match s.TextAlignLast() {
-            foundation::ETextAlignLast::kAuto => "auto",
-            foundation::ETextAlignLast::kStart => "start",
-            foundation::ETextAlignLast::kEnd => "end",
-            foundation::ETextAlignLast::kLeft => "left",
-            foundation::ETextAlignLast::kRight => "right",
-            foundation::ETextAlignLast::kCenter => "center",
-            foundation::ETextAlignLast::kJustify => "justify",
-            foundation::ETextAlignLast::kMatchParent => "match-parent",
+            style_values::ETextAlignLast::kAuto => "auto",
+            style_values::ETextAlignLast::kStart => "start",
+            style_values::ETextAlignLast::kEnd => "end",
+            style_values::ETextAlignLast::kLeft => "left",
+            style_values::ETextAlignLast::kRight => "right",
+            style_values::ETextAlignLast::kCenter => "center",
+            style_values::ETextAlignLast::kJustify => "justify",
+            style_values::ETextAlignLast::kMatchParent => "match-parent",
         }
         .into(),
         "width" | "height" => metric.map(px).unwrap_or_else(|| {

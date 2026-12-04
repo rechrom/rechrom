@@ -1,4 +1,5 @@
-use foundation::{Color, EBorderStyle};
+use foundation::{Color};
+use style_values::{EBorderStyle};
 
 // cpp: layoutng_style/style/border_edge.h:16-56
 pub struct BorderEdge {

@@ -6,7 +6,8 @@ use crate::{
 };
 use font_engine::description::FontBaseline;
 use foundation::LayoutUnit;
-use foundation::{kIndefiniteSize, HashMap, LengthType, MinimumValueForLength, WritingMode};
+use foundation::{kIndefiniteSize, HashMap, WritingMode};
+use foundation::{LengthType, MinimumValueForLength};
 use layout_base::internal::grid_item::GridItemData;
 use layout_base::internal::grid_track_collection::GridLayoutTrackCollection;
 use layout_base::logical_box_fragment::LogicalBoxFragment;

@@ -1,6 +1,5 @@
-use foundation::{
-    CSSBitset, MakeGarbageCollected, Member, ThreadAffinity, ThreadingTrait, Visitor,
-};
+use foundation::{MakeGarbageCollected, Member, ThreadAffinity, ThreadingTrait, Visitor};
+use style_values::{CSSBitset};
 
 use super::computed_style::ComputedStyle;
 

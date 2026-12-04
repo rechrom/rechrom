@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+style_values = { path = "../../base/style_values" }
 gfx = { path = "../../base/gfx" }
 # PrePaint's committed FragmentData and PaintLayer order through
 # paint::queries::PaintQuery, and the PaintArtifact's wheel hit-test regions.

@@ -2,7 +2,8 @@
 //! Canonical viewport/page fields and explicit FontBuilder/shape owner boundaries.
 #![allow(non_snake_case)]
 use super::*;
-use foundation::{AtomicString, LengthBox, Member};
+use foundation::{AtomicString, Member};
+use foundation::{LengthBox};
 use layout_style::style::page_size_type::PageSizeType;
 
 pub(super) fn IsProperty(id: CSSPropertyID) -> bool {

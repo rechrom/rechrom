@@ -1,9 +1,8 @@
 use std::cell::OnceCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use foundation::{
-    LayoutUnit, Length, LengthBox, MakeGarbageCollected, Member, Persistent, Visitor,
-};
+use foundation::{LayoutUnit, MakeGarbageCollected, Member, Persistent, Visitor};
+use foundation::{Length, LengthBox};
 
 use super::border_image_length::BorderImageLength;
 use super::border_image_length_box::BorderImageLengthBox;

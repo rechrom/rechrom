@@ -6,13 +6,9 @@ use font_engine::description::FontBaseline;
 use font_engine::description::FontHeight;
 use font_engine::shaping::ShapeResultView;
 use font_engine::description::Font;
-use foundation::{
-    DynamicTo, EAlignmentBaseline, EBoxDecorationBreak, EDominantBaseline,
-    GCedHeapVector, HeapVector, IsFlippedLinesWritingMode, IsRtl, LayoutUnit, MakeGarbageCollected,
-    Member, PaintInvalidationReason, RubyPosition, RuntimeEnabledFeatures, TextDirection,
-    TextEmphasisMark, To, Traceable, UnsupportedLayout, ValueForLength, ValuesEquivalent, Visitor,
-    WritingDirectionMode, WtfSizeT,
-};
+use foundation::{DynamicTo, GCedHeapVector, HeapVector, IsFlippedLinesWritingMode, IsRtl, LayoutUnit, MakeGarbageCollected, Member, PaintInvalidationReason, RuntimeEnabledFeatures, TextDirection, To, Traceable, UnsupportedLayout, ValuesEquivalent, Visitor, WritingDirectionMode, WtfSizeT};
+use style_values::{EAlignmentBaseline, EBoxDecorationBreak, EDominantBaseline, RubyPosition, TextEmphasisMark};
+use foundation::{ValueForLength};
 use crate::box_fragment_builder::BoxFragmentBuilder;
 use crate::layout_result::LayoutResult;
 use crate::logical_line_item::{LogicalLineItem, LogicalLineItems};

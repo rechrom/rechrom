@@ -42,7 +42,7 @@ impl ObjectPaintInvalidator {
             && !invalidation.previous_visibility_visible
             && !fragment
                 .Style()
-                .is_some_and(|style| style.Visibility() == foundation::EVisibility::kVisible)
+                .is_some_and(|style| style.Visibility() == style_values::EVisibility::kVisible)
         {
             return PaintInvalidationReason::kNone;
         }

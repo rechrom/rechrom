@@ -47,7 +47,8 @@ use crate::style_rule::{RuleType, StyleRule, StyleRuleBase};
 use crate::style_rule_import::CSSUrlRequestModifiers;
 use crate::style_rule_keyframe::KeyframeOffset;
 use crate::style_sheet_contents::StyleSheetContents;
-use foundation::{AtomicString, CSSPropertyID, CSSValueID, Member, String, StringView};
+use foundation::{AtomicString, Member, String, StringView};
+use style_values::{CSSPropertyID, CSSValueID};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 

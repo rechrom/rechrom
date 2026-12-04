@@ -8,13 +8,9 @@ use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 
 use super::algorithm_forward::CustomLayoutChild;
-use foundation::{
-     kIndefiniteSize, DynamicTo, EColumnSpan, EOverflow, EPosition, EReadingFlow,
-    GCedHeapHashSet, GCedHeapVector, HeapVector, InfiniteIntRect, LayoutUnit, LogicalToPhysical,
-    MakeGarbageCollected, Member, OverlayScrollbarClipBehavior, PhysicalOffset, PhysicalRect,
-    PhysicalSize, ScopedCSSName, TextDirection, To, TransformAccumulation, TransformState,
-    ValueForLength, Vector, WritingDirectionMode, WritingMode,
-};
+use foundation::{kIndefiniteSize, DynamicTo, GCedHeapHashSet, GCedHeapVector, HeapVector, InfiniteIntRect, LayoutUnit, LogicalToPhysical, MakeGarbageCollected, Member, OverlayScrollbarClipBehavior, PhysicalOffset, PhysicalRect, PhysicalSize, TextDirection, To, TransformAccumulation, TransformState, Vector, WritingDirectionMode, WritingMode};
+use style_values::{EColumnSpan, EOverflow, EPosition, EReadingFlow, ScopedCSSName};
+use foundation::{ValueForLength};
 use graphics_types::graphics::paint::display_item_client_types::RasterEffectOutset;
 use graphics_types::graphics::visual_rect_flags::{VisualRectFlag, VisualRectFlags};
 use crate::block_break_token::BlockBreakToken;
@@ -608,8 +604,8 @@ impl LayoutBox {
             }
             if !matches!(
                 object.StyleRef().OverscrollBehaviorX(),
-                foundation::style_constants::EOverscrollBehavior::kAuto
-                    | foundation::style_constants::EOverscrollBehavior::kChain
+                style_values::style_constants::EOverscrollBehavior::kAuto
+                    | style_values::style_constants::EOverscrollBehavior::kChain
             ) {
                 break;
             }

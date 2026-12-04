@@ -6,10 +6,8 @@ use crate::{
     css_property_names::{FindProperty, ResolveCSSPropertyID},
     css_values::ListSeparator,
 };
-use foundation::{
-    AtomicString, CSSBitset, HangingPunctuation, MakeGarbageCollected, Member,
-    RespectImageOrientationEnum, TouchAction,
-};
+use foundation::{AtomicString, HangingPunctuation, MakeGarbageCollected, Member, RespectImageOrientationEnum, TouchAction};
+use style_values::{CSSBitset};
 use layout_style::style::{
     appearance::AppearanceValue, computed_style_constants::EMarginTrim,
     style_will_change_data::StyleWillChangeData,

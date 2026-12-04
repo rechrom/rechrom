@@ -1,9 +1,7 @@
 #![allow(non_snake_case)]
 
-use foundation::{
-    EBlockEllipsis, LayoutUnit, MakeGarbageCollected, MarginStrut, Member, RuntimeEnabledFeatures,
-    Visitor,
-};
+use foundation::{LayoutUnit, MakeGarbageCollected, MarginStrut, Member, RuntimeEnabledFeatures, Visitor};
+use style_values::{EBlockEllipsis};
 
 use super::super::layout_object::LayoutObject;
 use super::super::min_max_sizes::MinMaxSizes;

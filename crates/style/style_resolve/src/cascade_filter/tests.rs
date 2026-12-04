@@ -5,7 +5,7 @@
 // cpp: third_party/blink/renderer/core/css/resolver/cascade_filter_test.cc
 
 use super::*;
-use foundation::CSSPropertyID;
+use style_values::CSSPropertyID;
 
 fn property(id: CSSPropertyID) -> &'static CSSProperty {
     CSSProperty::Get(id)

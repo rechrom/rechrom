@@ -1,4 +1,5 @@
-use foundation::{DisplayAdjustmentContext, EBoxOrient, EContinue, EDisplay, EFloat, EPosition};
+use foundation::{DisplayAdjustmentContext};
+use style_values::{EBoxOrient, EContinue, EDisplay, EFloat, EPosition};
 
 use super::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use super::computed_style_constants::PseudoId;

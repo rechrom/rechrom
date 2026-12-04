@@ -6,7 +6,8 @@ use font_engine::description::{
     FontSynthesisWeight, FontVariantEmoji, FontVariantPosition, Kerning, FontSizeAdjustMetric as Metric, NumericFigure,
     NumericFraction, NumericSpacing, OpticalSizing, Ordinal, SlashedZero,
 };
-use foundation::{AtomicString, CSSPropertyID as P, CSSValueID as V, String as BlinkString};
+use foundation::{AtomicString, String as BlinkString};
+use style_values::{CSSPropertyID as P, CSSValueID as V};
 use layout_style::style::computed_style::ComputedStyle;
 use std::rc::Rc;
 use style_model::css_primitive_value::UnitType;

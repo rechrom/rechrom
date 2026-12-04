@@ -4,7 +4,8 @@
 //! TreeScope/HasTreeScopedReference remain external, never fake snapshot owners.
 #![allow(non_snake_case)]
 use super::*;
-use foundation::{HeapVector, MakeGarbageCollected, Member, ScopedCSSNameList};
+use foundation::{HeapVector, MakeGarbageCollected, Member};
+use style_values::{ScopedCSSNameList};
 use layout_style::style::{
     style_view_transition_group::StyleViewTransitionGroup,
     style_view_transition_name::StyleViewTransitionName,

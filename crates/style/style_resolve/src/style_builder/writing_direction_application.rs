@@ -65,9 +65,9 @@ pub(super) fn Apply(
         FontOrientation::kHorizontal
     } else {
         match b.GetTextOrientation() {
-            foundation::ETextOrientation::kMixed => FontOrientation::kVerticalMixed,
-            foundation::ETextOrientation::kUpright => FontOrientation::kVerticalUpright,
-            foundation::ETextOrientation::kSideways => FontOrientation::kVerticalRotated,
+            style_values::ETextOrientation::kMixed => FontOrientation::kVerticalMixed,
+            style_values::ETextOrientation::kUpright => FontOrientation::kVerticalUpright,
+            style_values::ETextOrientation::kSideways => FontOrientation::kVerticalRotated,
             _ => return Err(LonghandApplicationError::Unsupported(id)),
         }
     };

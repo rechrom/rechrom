@@ -3,7 +3,7 @@
 // the same immutable Chromium tables. Grammar and source-location metadata stay
 // in style_parser.
 #![allow(non_snake_case)]
-use foundation::CSSPropertyID;
+use style_values::CSSPropertyID;
 
 pub fn UnresolvedPropertyIDFromInteger(value: i32) -> CSSPropertyID {
     match value {
@@ -126,7 +126,7 @@ pub fn UnresolvedPropertyIDFromInteger(value: i32) -> CSSPropertyID {
         823 => CSSPropertyID::kAliasGridColumnGap,
         824 => CSSPropertyID::kAliasGridRowGap,
         825 => CSSPropertyID::kAliasGridGap,
-        _ => foundation::ConvertToCSSPropertyID(value),
+        _ => style_values::ConvertToCSSPropertyID(value),
     }
 }
 

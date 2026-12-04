@@ -6,7 +6,7 @@ use crate::{
     properties::longhand_dispatch::LonghandApplicationError,
     selector_document::SelectorQueryError,
 };
-use foundation::CSSPropertyID;
+use style_values::CSSPropertyID;
 use std::fmt;
 
 #[derive(Debug)]

@@ -7,7 +7,7 @@ use crate::{
     css_property_names::{kNotKnownExposedPropertyBit, FindProperty, GetPropertyName},
     properties::css_property::CSSProperty,
 };
-use foundation::CSSPropertyID as P;
+use style_values::CSSPropertyID as P;
 pub fn IsComputablePropertyWebExposed(id: P) -> Option<bool> {
     if CSSProperty::Get(id).IsInternal() {
         return Some(false);

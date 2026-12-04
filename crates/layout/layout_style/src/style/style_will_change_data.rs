@@ -1,4 +1,5 @@
-use foundation::{AtomicString, CSSBitset, Vector, Visitor};
+use foundation::{AtomicString, Vector, Visitor};
+use style_values::{CSSBitset};
 
 // cpp: layoutng_style/style/style_will_change_data.h:18-51
 /// Immutable after construction, matching the C++ const data members.

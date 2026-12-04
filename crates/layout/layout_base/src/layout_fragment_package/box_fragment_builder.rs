@@ -1,11 +1,7 @@
 use std::ops::{Deref, DerefMut};
 
-use foundation::{
-    kIndefiniteSize, AtomicString, DynamicTo, EBoxDecorationBreak, EBreakBetween, EPosition,
-    ETextBoxTrim, HeapVector, LayoutUnit, MakeGarbageCollected, MarginStrut, Member,
-    PhysicalToLogical, RuntimeEnabledFeatures, ScopedRefPtr, To, ToLineWritingMode,
-    WritingDirectionMode, WritingMode,
-};
+use foundation::{kIndefiniteSize, AtomicString, DynamicTo, HeapVector, LayoutUnit, MakeGarbageCollected, MarginStrut, Member, PhysicalToLogical, RuntimeEnabledFeatures, ScopedRefPtr, To, ToLineWritingMode, WritingDirectionMode, WritingMode};
+use style_values::{EBoxDecorationBreak, EBreakBetween, EPosition, ETextBoxTrim};
 use crate::internal::block_node::BlockNode;
 use crate::internal::break_appeal::{kBreakAppealPerfect, BreakAppeal};
 use crate::internal::column_spanner_path::ColumnSpannerPath;

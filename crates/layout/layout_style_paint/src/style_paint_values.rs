@@ -4,10 +4,9 @@ pub mod clip_path_values;
 
 use std::sync::Arc;
 
-use foundation::{
-    BlendMode, EBorderStyle, EShapeRendering, EVectorEffect, Length, LineCap, LineJoin,
-    TransformOperationType, TranslateTransformOperation, WindRule,
-};
+use foundation::{BlendMode, LineCap, LineJoin, TransformOperationType, WindRule};
+use style_values::{EBorderStyle, EShapeRendering, EVectorEffect};
+use foundation::{Length, TranslateTransformOperation};
 use layout_style::style::{
     border_image_length::BorderImageLength,
     computed_style::ComputedStyle,
@@ -1565,7 +1564,7 @@ mod tests {
         let _heap = foundation::LayoutHeapScope::new();
         let initial = unsafe { &*ComputedStyle::GetInitialStyleSingleton() };
         let mut builder = ComputedStyleBuilder::from_style(initial);
-        builder.SetInsideLink(foundation::EInsideLink::kInsideVisitedLink);
+        builder.SetInsideLink(style_values::EInsideLink::kInsideVisitedLink);
         builder.SetFillPaintOwned(SVGPaint::from_color(foundation::Color::FromRGBA(
             255, 0, 0, 64,
         )));

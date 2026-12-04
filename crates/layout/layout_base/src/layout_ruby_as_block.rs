@@ -3,7 +3,8 @@
 
 use std::ops::{Deref, DerefMut};
 
-use foundation::{EDisplay, MakeGarbageCollected, Traceable, Visitor};
+use foundation::{MakeGarbageCollected, Traceable, Visitor};
+use style_values::{EDisplay};
 use crate::internal::layout_block_flow::LayoutBlockFlow;
 use crate::internal::layout_inline::LayoutInline;
 use crate::internal::layout_object::{LayoutObject, StyleChangeContext};

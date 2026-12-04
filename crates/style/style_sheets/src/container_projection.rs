@@ -13,7 +13,8 @@ use crate::{
 };
 use ::cssom as cssom_crate;
 use cssom_crate::*;
-use foundation::{AtomicString, CSSPropertyID, String, StringView};
+use foundation::{AtomicString, String, StringView};
+use style_values::{CSSPropertyID};
 use std::rc::Rc;
 pub fn ProjectContainerUnit(u: UnitType) -> CSSContainerUnit {
     match u {
@@ -386,12 +387,12 @@ fn ProjectValue(v: &values::Value) -> Result<CSSContainerOperand, CSSContainerUn
                 values::ListSeparator::Slash => CSSContainerListSeparator::Slash,
             },
         ),
-        CSSValuePayload::kInitialClass(_) => Identifier(foundation::CSSValueID::kInitial),
-        CSSValuePayload::kInheritedClass(_) => Identifier(foundation::CSSValueID::kInherit),
-        CSSValuePayload::kUnsetClass(_) => Identifier(foundation::CSSValueID::kUnset),
-        CSSValuePayload::kRevertClass(_) => Identifier(foundation::CSSValueID::kRevert),
-        CSSValuePayload::kRevertLayerClass(_) => Identifier(foundation::CSSValueID::kRevertLayer),
-        CSSValuePayload::kRevertRuleClass(_) => Identifier(foundation::CSSValueID::kRevertRule),
+        CSSValuePayload::kInitialClass(_) => Identifier(style_values::CSSValueID::kInitial),
+        CSSValuePayload::kInheritedClass(_) => Identifier(style_values::CSSValueID::kInherit),
+        CSSValuePayload::kUnsetClass(_) => Identifier(style_values::CSSValueID::kUnset),
+        CSSValuePayload::kRevertClass(_) => Identifier(style_values::CSSValueID::kRevert),
+        CSSValuePayload::kRevertLayerClass(_) => Identifier(style_values::CSSValueID::kRevertLayer),
+        CSSValuePayload::kRevertRuleClass(_) => Identifier(style_values::CSSValueID::kRevertRule),
         _ => return Err(CSSContainerUnsupportedReason::ValueClass),
     })
 }

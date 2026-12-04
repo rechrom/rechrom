@@ -1,4 +1,5 @@
-use foundation::{CSSPropertyID as P, String};
+use foundation::{String};
+use style_values::{CSSPropertyID as P};
 use layout_style::style::computed_style::ComputedStyle;
 use style::{
     media_queries::MediaValuesCachedData,
@@ -100,7 +101,7 @@ fn math_depth_parent_auto_add_integer_math_and_computed_style_clamp() {
     let _heap = foundation::LayoutHeapScope::new();
     let v = parse(P::kMathDepth, "add(calc(-1.5))");
     assert!(
-        matches!(v[0].Value().Payload(),style::css_value::CSSValuePayload::kFunctionClass(f) if f.function_id==foundation::CSSValueID::kAdd&&f.arguments.values.len()==1)
+        matches!(v[0].Value().Payload(),style::css_value::CSSValuePayload::kFunctionClass(f) if f.function_id==style_values::CSSValueID::kAdd&&f.arguments.values.len()==1)
     );
     let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=p style='math-style:compact;math-depth:5'><div id=a style='math-depth:auto-add'></div><div id=b style='math-depth:add(2)'></div><div id=m style='math-depth:add(calc(-1.5))'></div><div id=c style='math-depth:inherit'></div><div id=u style='math-depth:unset'></div><div id=i style='math-depth:initial'></div><div id=hi style='math-depth:add(999999999999999999999)'></div><div id=lo style='math-depth:add(-999999999999999999999)'></div></div><div id=normal style='math-style:normal;math-depth:3'><div id=owncompact style='math-style:compact;math-depth:auto-add'></div></div><div id=calc style='math-depth:calc(2.5)'></div><div id=literalhi style='math-depth:999999999999999999999'></div><div id=literaIlo style='math-depth:-999999999999999999999'></div>",

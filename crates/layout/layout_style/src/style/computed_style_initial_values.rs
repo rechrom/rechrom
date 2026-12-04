@@ -75,6 +75,7 @@ use crate::css::style_color::StyleColor;
 use crate::css::white_space::*;
 use foundation::keywords;
 use foundation::*;
+use style_values::*;
 use std::cell::OnceCell;
 
 // cpp: layoutng_style/style/computed_style_initial_values.h:43-48

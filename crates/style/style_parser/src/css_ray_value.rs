@@ -5,7 +5,8 @@ use crate::{
     css_value::{CSSValuePayload, CSSValueRandom, CSSValueSubclass},
     css_values::Value,
 };
-use foundation::{CSSValueID, String};
+use foundation::{String};
+use style_values::{CSSValueID};
 use std::rc::Rc;
 pub struct CSSRayValue {
     pub angle: Rc<Value>,

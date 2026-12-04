@@ -1,4 +1,5 @@
-use foundation::{CSSPropertyID, ECursor, String, WindRule};
+use foundation::{String, WindRule};
+use style_values::{CSSPropertyID, ECursor};
 use layout_style::style::{
     basic_shapes::{
         BasicShapeCircle, BasicShapeEllipse, BasicShapePolygon, BasicShapeWithCenterAndRadii,

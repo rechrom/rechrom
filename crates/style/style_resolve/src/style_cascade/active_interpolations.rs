@@ -99,7 +99,7 @@ impl ActiveInterpolationsMap {
     /// retained effect affects a known property. The production boundary owns
     /// sampled property stacks rather than AnimationEffect objects, so the
     /// equivalent query is over these canonical CSSPropertyName keys.
-    pub fn Affects(&self, property: foundation::CSSPropertyID) -> bool {
+    pub fn Affects(&self, property: style_values::CSSPropertyID) -> bool {
         self.entries.iter().any(|(name, _)| name.Id() == property)
     }
 }

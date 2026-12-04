@@ -1,5 +1,6 @@
 use font_engine::description::{BasePaletteValueType, FontPalette, KeywordPaletteName as K};
-use foundation::{CSSPropertyID as P, CSSValueID as V, String};
+use foundation::{String};
+use style_values::{CSSPropertyID as P, CSSValueID as V};
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use style::{
     media_queries::MediaValuesCachedData,

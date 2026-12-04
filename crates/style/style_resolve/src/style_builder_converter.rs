@@ -25,7 +25,9 @@
 // The generic StyleBuilderConverter*Backend converters had no implementation
 // and were removed; only the backend-free conversions shared with the
 // production builder (style_builder) remain here.
-use foundation::{AtomicString, CSSValueID, LayoutUnit, Length};
+use foundation::{AtomicString, LayoutUnit};
+use style_values::{CSSValueID};
+use foundation::{Length};
 use layout_style::style::{
     computed_grid_track_list::ComputedGridTrackList,
     grid_lanes_direction::{GridLanesDirection, GridLanesOrientation},

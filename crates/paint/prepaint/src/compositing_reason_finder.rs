@@ -7,7 +7,7 @@ use foundation::{CompositingReason, CompositingReasonCombos, CompositingReasons}
 use layout::result::FragmentKind;
 use layout::object::{LayoutBox, LayoutObject};
 use layout::result::FragmentPaintData;
-use foundation::CSSPropertyID;
+use style_values::CSSPropertyID;
 use layout::values::NodeKind;
 use layout_style::style::computed_style::ComputedStyle;
 use paint_artifact::paint_property_tree::PaintPropertyRole;
@@ -391,7 +391,7 @@ impl CompositingReasonFinder {
         }
         if fragment.Style().is_some_and(|style| {
             style.HasWillChangeScrollPosition()
-                || style.BackfaceVisibility() == foundation::EBackfaceVisibility::kHidden
+                || style.BackfaceVisibility() == style_values::EBackfaceVisibility::kHidden
         }) {
             return true;
         }

@@ -390,7 +390,7 @@ fn BlendMode(style: &ComputedStyle) -> PaintBlendMode {
 
 fn HasBlend(style: &ComputedStyle) -> bool {
     BlendMode(style) != PaintBlendMode::kNormal
-        || style.Isolation() == foundation::EIsolation::kIsolate
+        || style.Isolation() == style_values::EIsolation::kIsolate
 }
 
 fn ContentFilters(style: &ComputedStyle) -> Result<Vec<PaintFilterOperation>, PatternContentError> {
@@ -504,8 +504,8 @@ fn ContentMask(
         let content_units = units("maskContentUnits", SvgMaskUnits::kUserSpaceOnUse)?;
         let mode = RenderStyle(target).map_or(PaintMaskMode::kLuminance, |style| {
             match style.MaskType() {
-                foundation::EMaskType::kAlpha => PaintMaskMode::kAlpha,
-                foundation::EMaskType::kLuminance => PaintMaskMode::kLuminance,
+                style_values::EMaskType::kAlpha => PaintMaskMode::kAlpha,
+                style_values::EMaskType::kLuminance => PaintMaskMode::kLuminance,
             }
         });
         Some(SvgMaskGraph {
@@ -787,7 +787,7 @@ fn AppendContent(
     }
     stamp.Element(node);
     let style = RenderStyle(node);
-    if style.is_some_and(|style| style.Display() == foundation::EDisplay::kNone) {
+    if style.is_some_and(|style| style.Display() == style_values::EDisplay::kNone) {
         return Ok(());
     }
     let local_transform = node
@@ -860,7 +860,7 @@ fn AppendContent(
         let Some(style) = style else {
             return Ok(());
         };
-        if style.Visibility() != foundation::EVisibility::kVisible {
+        if style.Visibility() != style_values::EVisibility::kVisible {
             return Ok(());
         }
         let layers = PushEffects(output, style, node, resolving, stamp)?;
@@ -879,7 +879,7 @@ fn AppendContent(
         "image" => {
             // SVGImagePainter::Paint.
             let style = style.ok_or(PatternContentError::ImageResourceLifecycle)?;
-            if style.Visibility() != foundation::EVisibility::kVisible {
+            if style.Visibility() != style_values::EVisibility::kVisible {
                 return Ok(());
             }
             let href = Reference(node).ok_or(PatternContentError::ImageResourceLifecycle)?;
@@ -941,8 +941,8 @@ fn AppendContent(
     }
     // SVGContainerPainter::Paint, and the text content of a text element.
     if let Some(style) = style {
-        if !instance_root && style.Display() == foundation::EDisplay::kNone
-            || style.Visibility() != foundation::EVisibility::kVisible
+        if !instance_root && style.Display() == style_values::EDisplay::kNone
+            || style.Visibility() != style_values::EVisibility::kVisible
         {
             return Ok(());
         }
@@ -973,8 +973,8 @@ fn AppendContent(
                 }
             };
             let anchor = match style.TextAnchor() {
-                foundation::ETextAnchor::kMiddle => SvgClipTextAnchor::kMiddle,
-                foundation::ETextAnchor::kEnd => SvgClipTextAnchor::kEnd,
+                style_values::ETextAnchor::kMiddle => SvgClipTextAnchor::kMiddle,
+                style_values::ETextAnchor::kEnd => SvgClipTextAnchor::kEnd,
                 _ => SvgClipTextAnchor::kStart,
             };
             let text = SvgClipText {

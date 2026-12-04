@@ -8,10 +8,9 @@ use crate::{
     computed_style_utils as utils,
     css_values::{self as values, Value},
 };
-use foundation::{
-    CSSPropertyID as P, CSSValueID as V, EDisplay, EFloat, ETextAlign, ETextDecorationStyle,
-    ETextTransform, IsLtr, TextWrapMode, UnicodeBidi,
-};
+use foundation::{IsLtr, UnicodeBidi};
+use style_values::{ETextTransform};
+use style_values::{CSSPropertyID as P, CSSValueID as V, EDisplay, EFloat, ETextAlign, ETextDecorationStyle, TextWrapMode};
 use layout_style::{
     css::{style_color::StyleColor, white_space::WhiteSpaceCollapse},
     style::{computed_style::ComputedStyle, computed_style_constants::EVerticalAlign},
@@ -62,21 +61,21 @@ pub fn CSSValueFromComputedStyle(
     let property = crate::longhand_dispatch::ResolvePhysical(property, style.GetWritingDirection());
     Ok(match property {
         P::kBackfaceVisibility => Ident(
-            if style.BackfaceVisibility() == foundation::EBackfaceVisibility::kHidden {
+            if style.BackfaceVisibility() == style_values::EBackfaceVisibility::kHidden {
                 V::kHidden
             } else {
                 V::kVisible
             },
         ),
         P::kBorderCollapse => Ident(
-            if style.BorderCollapse() == foundation::EBorderCollapse::kCollapse {
+            if style.BorderCollapse() == style_values::EBorderCollapse::kCollapse {
                 V::kCollapse
             } else {
                 V::kSeparate
             },
         ),
         P::kBoxSizing => Ident(
-            if style.BoxSizing() == foundation::EBoxSizing::kContentBox {
+            if style.BoxSizing() == style_values::EBoxSizing::kContentBox {
                 V::kContentBox
             } else {
                 V::kBorderBox
@@ -175,16 +174,16 @@ pub fn CSSValueFromComputedStyle(
         // longhands_custom.cc:164-220,337-362,7475-7497; identical
         // helpers serve the justify family (cc:6126-6168).
         P::kPosition => Ident(match style.PositionForComputedValue() {
-            foundation::EPosition::kStatic => V::kStatic,
-            foundation::EPosition::kRelative => V::kRelative,
-            foundation::EPosition::kAbsolute => V::kAbsolute,
-            foundation::EPosition::kFixed => V::kFixed,
-            foundation::EPosition::kSticky => V::kSticky,
+            style_values::EPosition::kStatic => V::kStatic,
+            style_values::EPosition::kRelative => V::kRelative,
+            style_values::EPosition::kAbsolute => V::kAbsolute,
+            style_values::EPosition::kFixed => V::kFixed,
+            style_values::EPosition::kSticky => V::kSticky,
         }),
         P::kScrollbarWidth => Ident(match style.UsedScrollbarWidth() {
-            foundation::EScrollbarWidth::kAuto => V::kAuto,
-            foundation::EScrollbarWidth::kThin => V::kThin,
-            foundation::EScrollbarWidth::kNone => V::kNone,
+            style_values::EScrollbarWidth::kAuto => V::kAuto,
+            style_values::EScrollbarWidth::kThin => V::kThin,
+            style_values::EScrollbarWidth::kNone => V::kNone,
         }),
         P::kScrollBehavior => {
             use layout_style::style::scroll_enums::mojom::ScrollBehavior as S;

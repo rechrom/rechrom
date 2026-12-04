@@ -1,4 +1,5 @@
-use foundation::{CSSPropertyID as P, CSSValueID as V, ETextAlign, String, TextDirection};
+use foundation::{String, TextDirection};
+use style_values::{CSSPropertyID as P, CSSValueID as V, ETextAlign};
 use layout_style::style::{
     computed_style::{ComputedStyle, ComputedStyleBuilder},
     computed_style_initial_values::ComputedStyleInitialValues,

@@ -1,7 +1,8 @@
 //! Canonical computed shape() segments.
 //! Source: core/style/style_shape.h:32-186; style_shape.cc:28-38.
 use super::basic_shapes::{BasicShape, ShapeType};
-use foundation::{ Length, LengthPoint, LengthSize, Path, Traceable, Visitor, WindRule};
+use foundation::{Path, Traceable, Visitor, WindRule};
+use foundation::{Length, LengthPoint, LengthSize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlPointOrigin {
     SegmentStart,

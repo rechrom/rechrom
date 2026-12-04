@@ -30,7 +30,7 @@ impl LayoutObject {
     /// The LayoutBoxModelObject of a `position: sticky` object, or null.
     #[inline]
     fn StickyBoxModel(&self) -> Option<&LayoutBoxModelObject> {
-        if self.StyleRef().GetPosition() != foundation::EPosition::kSticky {
+        if self.StyleRef().GetPosition() != style_values::EPosition::kSticky {
             return None;
         }
         unsafe {

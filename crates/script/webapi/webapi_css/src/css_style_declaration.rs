@@ -110,7 +110,7 @@ pub fn CssPropertyInfo(name: &str) -> Option<Rc<CSSNamedProperty>> {
         .map(|property| {
             Rc::new(CSSNamedProperty {
                 id: style::CSSOMPropertyID(&property)
-                    .filter(|id| *id != foundation::CSSPropertyID::kVariable),
+                    .filter(|id| *id != style_values::CSSPropertyID::kVariable),
                 name: property,
             })
         });
@@ -122,7 +122,7 @@ pub fn CssPropertyInfo(name: &str) -> Option<Rc<CSSNamedProperty>> {
 /// to a known property, its unresolved CSSPropertyID.
 pub struct CSSNamedProperty {
     pub name: String,
-    pub id: Option<foundation::CSSPropertyID>,
+    pub id: Option<style_values::CSSPropertyID>,
 }
 
 /// The property a CSSOM inline-style write names: the CSSOM name of

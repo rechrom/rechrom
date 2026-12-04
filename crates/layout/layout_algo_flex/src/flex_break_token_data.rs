@@ -1,8 +1,7 @@
 #![allow(non_snake_case)]
 
-use foundation::{
-    DowncastFrom, EBreakBetween, HeapVector, LayoutUnit, Member, Traceable, Visitor, WtfSizeT,
-};
+use foundation::{DowncastFrom, HeapVector, LayoutUnit, Member, Traceable, Visitor, WtfSizeT};
+use style_values::{EBreakBetween};
 use layout_base::break_token_algorithm_data::{
     BreakTokenAlgorithmData, BreakTokenAlgorithmDataType, BreakTokenAlgorithmDataVirtual,
 };

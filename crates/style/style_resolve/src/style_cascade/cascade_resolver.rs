@@ -14,7 +14,7 @@ use crate::cascade_origin::CascadeOrigin;
 use crate::css_property_name::CSSPropertyName;
 use crate::properties::css_property::{CSSProperty, Flags};
 use crate::style_resolver_state::ResolverValue;
-use foundation::CSSPropertyID;
+use style_values::CSSPropertyID;
 use std::rc::Rc;
 
 #[derive(Default)]

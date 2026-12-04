@@ -8,10 +8,9 @@ use crate::css_numeric_literal_value::CSSNumericLiteralValue;
 use crate::css_primitive_value::UnitType;
 use crate::css_value::*;
 use crate::css_value_keywords::GetCSSValueName;
-use foundation::{
-    AddFloatToHash, AddIntToHash, CSSPropertyID, CSSValueID, Color, ColorSpace, HashInt, HashInts,
-    HueInterpolationMethod, Length, LengthType, String,
-};
+use foundation::{AddFloatToHash, AddIntToHash, Color, ColorSpace, HashInt, HashInts, HueInterpolationMethod, String};
+use style_values::{CSSPropertyID, CSSValueID};
+use foundation::{Length, LengthType};
 use std::rc::Rc;
 use crate::css_property_value_set::{CSSPropertyValueSet, MutableCSSPropertyValueSet};
 
@@ -494,7 +493,7 @@ pub struct CSSCustomIdentValue {
     pub property: CSSPropertyID,
     // CSSCustomIdentValue(const ScopedCSSName&) preserves the original weak
     // TreeScope identity. It does not populate a parsed name with a new scope.
-    pub tree_scope: foundation::WeakMember<foundation::TreeScope>,
+    pub tree_scope: foundation::WeakMember<style_values::TreeScope>,
 }
 impl CSSValueSubclass for CSSCustomIdentValue {
     fn CustomCSSText(&self) -> String {
@@ -548,7 +547,7 @@ pub fn custom_ident(name: &String, property: CSSPropertyID) -> Rc<Value> {
     Rc::new(value)
 }
 /// CSSCustomIdentValue(const ScopedCSSName&), css_custom_ident_value.cc:36-39.
-pub fn scoped_custom_ident(name: &foundation::ScopedCSSName) -> Rc<Value> {
+pub fn scoped_custom_ident(name: &style_values::ScopedCSSName) -> Rc<Value> {
     Rc::new(Value::new(CSSValuePayload::kCustomIdentClass(
         CSSCustomIdentValue {
             name: name.GetName().clone(),

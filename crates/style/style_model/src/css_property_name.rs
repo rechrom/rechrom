@@ -6,7 +6,8 @@
 // cpp: third_party/blink/renderer/core/css/css_property_name.cc:25-48
 
 use crate::css_property_names::GetPropertyNameAtomicString;
-use foundation::{kLastUnresolvedCSSProperty, AtomicString, CSSPropertyID};
+use foundation::{AtomicString};
+use style_values::{kLastUnresolvedCSSProperty, CSSPropertyID};
 use std::hash::{Hash, Hasher};
 
 // Represents the name of any valid CSS property, including custom properties.

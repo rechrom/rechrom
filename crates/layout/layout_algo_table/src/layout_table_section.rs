@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 use crate::{layout_table::LayoutTable, layout_table_row::LayoutTableRow};
-use foundation::{EDisplay, MakeGarbageCollected, To, Traceable, Visitor};
+use foundation::{MakeGarbageCollected, To, Traceable, Visitor};
+use style_values::{EDisplay};
 use layout_base::internal::{
     layout_block::LayoutBlock,
     layout_box::LayoutBox,

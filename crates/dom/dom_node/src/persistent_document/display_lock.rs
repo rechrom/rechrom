@@ -6,7 +6,8 @@
 #![allow(non_snake_case)]
 use super::editing_node::DOMNodeClass;
 use super::{DOMNamespace, DOMNodeType, PersistentDocument};
-use foundation::{EContentVisibility, Persistent};
+use foundation::{Persistent};
+use style_values::{EContentVisibility};
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use std::cell::RefMut;
 use std::collections::HashSet;
@@ -837,7 +838,7 @@ impl PersistentDocument {
     // Source: display_lock_context.cc:1021-1095. Dynamic class identity comes
     // from Node's allocation owner; this never guesses lock state from a tag.
     fn DisplayLockStyleRequiresForceUnlock(&self, element: usize, style: &ComputedStyle) -> bool {
-        use foundation::EDisplay;
+        use style_values::EDisplay;
         if style.Display() == EDisplay::kContents
             || !style.ContainsStyle()
             || !style.ContainsLayout()

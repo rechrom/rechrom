@@ -194,8 +194,8 @@ impl PagePointerScrollControlOwners {
             }
             if owner.mac_animation.borrow().is_none() {
                 let (expanded, unexpanded) = match owner.native().CSSScrollbarWidth() {
-                    foundation::EScrollbarWidth::kNone => (0, 0),
-                    foundation::EScrollbarWidth::kThin => (14, 10),
+                    style_values::EScrollbarWidth::kNone => (0, 0),
+                    style_values::EScrollbarWidth::kThin => (14, 10),
                     _ => (16, 12),
                 };
                 *owner.mac_animation.borrow_mut() = Some(animation::MacScrollbarAnimation::new(expanded, unexpanded, foundation::scrollbar_theme_settings::ScrollbarThemeSettings::ScrollbarAnimationsEnabled()));

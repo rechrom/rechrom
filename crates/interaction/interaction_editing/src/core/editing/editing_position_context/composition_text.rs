@@ -519,7 +519,7 @@ impl<'a> EditingPositionContext<'a> {
         self.Index(node)
             .and_then(|i| self.document.ResolvedStyleFor(i))
             .and_then(|style| style.ComputedStyle())
-            .is_some_and(|style| style.Display() == foundation::EDisplay::kContents)
+            .is_some_and(|style| style.Display() == style_values::EDisplay::kContents)
     }
     pub fn LockedInclusiveAncestorPreventingLayout(&self, node: &u64) -> bool {
         let Some(mut index) = self.Index(node) else {
@@ -1384,7 +1384,7 @@ pub fn QueryCompositionText(
                 special_element: html_element && (link || facts.display_table || facts.is_floating),
                 list_item: layout.EditingIsListItem(),
                 richly_editable: layout.EditingCaretFacts().used_user_modify
-                    == foundation::EUserModify::kReadWrite,
+                    == style_values::EUserModify::kReadWrite,
                 insignificant_text: facts.text.as_ref().is_some_and(|text| {
                     !text.has_inline_fragments && text.resolved_text_length == 0
                 }),

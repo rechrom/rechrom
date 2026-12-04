@@ -4,10 +4,11 @@
 #![allow(non_snake_case)]
 use crate::css_value::CSSValuePayload;
 use crate::css_values::Value;
-use foundation::css_property_id::{
+use style_values::css_property_id::{
     kIntFirstCSSProperty, kIntLastCSSProperty, kNumCSSPropertyIDs, IsCSSPropertyIDWithName,
 };
-use foundation::{CSSPropertyID as Id, CSSValueID, String};
+use foundation::{String};
+use style_values::{CSSPropertyID as Id, CSSValueID};
 use std::{collections::HashSet, rc::Rc};
 use crate::css_property_value::CSSPropertyValue;
 use crate::css_property_value_set::CSSPropertyValueSet;
@@ -105,7 +106,7 @@ impl<'a> CSSPropertyValueSetForSerializer<'a> {
         if self.InSet(index) {
             return PropertyValue::FromProperty(self.set.PropertyAt(index - ALL_COUNT));
         }
-        let id = foundation::ConvertToCSSPropertyID(index as i32 + kIntFirstCSSProperty);
+        let id = style_values::ConvertToCSSPropertyID(index as i32 + kIntFirstCSSProperty);
         let all = self.set.PropertyAt(self.all_index as usize);
         PropertyValue {
             name: CSSPropertyName::new(id),
@@ -139,7 +140,7 @@ impl<'a> CSSPropertyValueSetForSerializer<'a> {
                 self.used[id as usize]
             };
         }
-        let id = foundation::ConvertToCSSPropertyID(index as i32 + kIntFirstCSSProperty);
+        let id = style_values::ConvertToCSSPropertyID(index as i32 + kIntFirstCSSProperty);
         if CSSProperty::Get(id).IsShorthand() || id == Id::kAll || !crate::css_property_value::IsAffectedByAll(id) {
             return false;
         }
@@ -320,7 +321,7 @@ impl<'a> StylePropertySerializer<'a> {
         assert!(
             !shorthand.properties.is_empty()
                 && shorthand.properties.len()
-                    <= foundation::css_property_id::kMaxShorthandExpansion
+                    <= style_values::css_property_id::kMaxShorthandExpansion
         );
         let mut longhands = Vec::with_capacity(shorthand.properties.len());
         let mut important = false;

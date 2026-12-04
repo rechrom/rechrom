@@ -263,9 +263,9 @@ impl AutoscrollLayout for PageAutoscrollLayout {
         self.Query(|s| {
             let (x, y, bx, by) = s.PropagationFacts();
             if horizontal {
-                !x || bx == foundation::style_constants::EOverscrollBehavior::kAuto
+                !x || bx == style_values::style_constants::EOverscrollBehavior::kAuto
             } else {
-                !y || by == foundation::style_constants::EOverscrollBehavior::kAuto
+                !y || by == style_values::style_constants::EOverscrollBehavior::kAuto
             }
         })
         .unwrap_or(false)

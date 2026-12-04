@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 
-use foundation::{EBorderStyle, HeapVector, LayoutUnit, Member, Vector, Visitor};
+use foundation::{HeapVector, LayoutUnit, Member, Vector, Visitor};
+use style_values::{EBorderStyle};
 use layout_geometry::geometry::box_strut::BoxStrut;
 use layout_style::style::computed_style::ComputedStyle;
 

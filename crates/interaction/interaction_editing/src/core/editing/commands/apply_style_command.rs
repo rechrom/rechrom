@@ -13,7 +13,8 @@ use crate::core::editing::{
     position::{Position, PositionDOM, PositionTree},
     text_offset_mapping::{self, NextNode, NextSkippingChildren},
 };
-use foundation::{CSSPropertyID as P, CSSValueID as V, QualifiedName, TextDirection};
+use foundation::{QualifiedName, TextDirection};
+use style_values::{CSSPropertyID as P, CSSValueID as V};
 use std::cmp::Ordering;
 #[derive(Clone, Copy)]
 pub enum StyleExtraction {

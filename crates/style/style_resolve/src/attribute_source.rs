@@ -72,7 +72,7 @@ mod tests {
             },
         },
     };
-    use foundation::CSSPropertyID;
+    use style_values::CSSPropertyID;
     use std::rc::Rc;
     use crate::custom_properties::VariableResolutionError;
     use dom::persistent_document::{DOMAttribute, DOMNamespace};

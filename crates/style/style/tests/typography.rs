@@ -1,7 +1,5 @@
-use foundation::{
-    CSSPropertyID as P, ERubyOverhang, RubyPosition, String, TextEmphasisFill as F,
-    TextEmphasisMark as M,
-};
+use foundation::{String};
+use style_values::{CSSPropertyID as P, ERubyOverhang, RubyPosition, TextEmphasisFill as F, TextEmphasisMark as M};
 use layout_style::style::{
     computed_style::{ComputedStyle, ComputedStyleBuilder},
     computed_style_constants::TextEmphasisPosition as E,
@@ -85,7 +83,7 @@ fn emphasis_custom_keyword_position_inheritance_and_shorthand_reset() {
         .IsInitialValue());
     let pos = parse(P::kTextEmphasisPosition, "left over");
     assert!(
-        matches!(pos[0].Value().Payload(),CSSValuePayload::kValueListClass(l) if matches!(l.values[0].Payload(),CSSValuePayload::kIdentifierClass(k) if k.0==foundation::CSSValueID::kOver))
+        matches!(pos[0].Value().Payload(),CSSValuePayload::kValueListClass(l) if matches!(l.values[0].Payload(),CSSValuePayload::kIdentifierClass(k) if k.0==style_values::CSSValueID::kOver))
     );
 }
 #[test]
@@ -197,8 +195,8 @@ fn typography_invalid_values_and_stable_exposure() {
             P::kTextEmphasisStyle,
             values::list(
                 vec![
-                    values::identifier(foundation::CSSValueID::kOpen),
-                    values::identifier(foundation::CSSValueID::kFilled),
+                    values::identifier(style_values::CSSValueID::kOpen),
+                    values::identifier(style_values::CSSValueID::kFilled),
                 ],
                 values::ListSeparator::Space,
             ),
@@ -219,7 +217,7 @@ fn typography_invalid_values_and_stable_exposure() {
         P::kTextDecorationSkipSpaces,
         &mut b,
         None,
-        &values::wide(foundation::CSSValueID::kInitial).unwrap(),
+        &values::wide(style_values::CSSValueID::kInitial).unwrap(),
         16.0,
         &media
     )

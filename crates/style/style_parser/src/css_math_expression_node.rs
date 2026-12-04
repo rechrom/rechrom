@@ -6,7 +6,7 @@ use crate::{
     css_parser_token_stream::{BlockGuard, CSSParserTokenStream, TokenStreamTokenizer},
     css_primitive_value::UnitType,
 };
-use foundation::CSSValueID;
+use style_values::CSSValueID;
 pub use layout_style::css::css_math_expression_node::*;
 // cpp: css_math_expression_node.cc:4708-4781,4839-4902,5069-5270.
 pub fn ConsumeMathFunction<T: TokenStreamTokenizer>(

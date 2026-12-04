@@ -1,7 +1,8 @@
 #![allow(non_snake_case)]
 #![allow(non_upper_case_globals)]
 
-use foundation::{EDisplay, HeapVector, LayoutUnit, Vector, Visitor};
+use foundation::{HeapVector, LayoutUnit, Vector, Visitor};
+use style_values::{EDisplay};
 use layout_geometry::geometry::box_strut::BoxStrut;
 
 use super::super::block_node::BlockNode;

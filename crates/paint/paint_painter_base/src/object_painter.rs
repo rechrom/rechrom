@@ -19,8 +19,8 @@ pub fn GetHitTestOpaqueness(fragment: &FragmentPaintData) -> PaintHitTestOpaquen
     }
     let has_border_radius = match fragment.Style() {
         Some(style) => {
-            if style.Visibility() != foundation::EVisibility::kVisible
-                || style.PointerEvents() == foundation::EPointerEvents::kNone
+            if style.Visibility() != style_values::EVisibility::kVisible
+                || style.PointerEvents() == style_values::EPointerEvents::kNone
             {
                 return PaintHitTestOpaqueness::Transparent;
             }

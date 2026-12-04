@@ -325,7 +325,7 @@ impl<'a> ElementFocusability<'a> {
         if self.layout.HasLayoutObject(self.document.Node(index).Id()) {
             return true;
         }
-        if style.Display() == foundation::EDisplay::kContents
+        if style.Display() == style_values::EDisplay::kContents
             && foundation::RuntimeEnabledFeatures::DisplayContentsFocusableEnabled()
         {
             return true;

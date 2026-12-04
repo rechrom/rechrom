@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+style_values = { path = "../../base/style_values" }
 font_engine = { path = "../../text/font_engine" }
 foundation = { path = "../../base" }
 layout_base = { path = "../layout_base" }

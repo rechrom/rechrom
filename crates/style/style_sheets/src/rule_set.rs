@@ -394,7 +394,7 @@ fn CloneRule(
 pub(crate) fn FunctionDeclarationValues(
     rule: &crate::style_rule_function_declarations::StyleRuleFunctionDeclarations,
 ) -> Vec<(String, Rc<CSSVariableData>)> {
-    use foundation::CSSPropertyID;
+    use style_values::CSSPropertyID;
     use crate::css_property_value::CSSPropertyValue;
     use crate::css_property_value_set::CSSPropertyValueSetRuleHandle;
     use crate::css_value::CSSValuePayload;

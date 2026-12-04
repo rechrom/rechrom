@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 
-use foundation::{MakeGarbageCollected, Member, ScopedCSSName};
+use foundation::{MakeGarbageCollected, Member};
+use style_values::{ScopedCSSName};
 
 use super::super::naming_scope::NamingScope;
 

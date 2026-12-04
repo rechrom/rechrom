@@ -1,7 +1,5 @@
-use foundation::{
-    CSSPropertyID as P, CSSValueID as V, Color, EBorderStyle as S, EBreakBetween as B,
-    EBreakInside as I, EInsideLink, String,
-};
+use foundation::{Color, String};
+use style_values::{CSSPropertyID as P, CSSValueID as V, EBorderStyle as S, EBreakBetween as B, EBreakInside as I, EInsideLink};
 use layout_style::{
     css::style_color::StyleColor,
     style::computed_style::{ComputedStyle, ComputedStyleBuilder},

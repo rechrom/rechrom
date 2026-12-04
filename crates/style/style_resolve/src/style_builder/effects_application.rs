@@ -2,7 +2,9 @@
 //! Chromium visual-effect application against real computed style style owners.
 #![allow(non_snake_case)]
 use super::*;
-use foundation::{ECursor, LengthPoint, LengthSize, MakeGarbageCollected, Member};
+use foundation::{MakeGarbageCollected, Member};
+use style_values::{ECursor};
+use foundation::{LengthPoint, LengthSize};
 use layout_style::style::{
     basic_shapes::{
         BasicShape, BasicShapeCircle, BasicShapeEllipse, BasicShapeInset, BasicShapePolygon,

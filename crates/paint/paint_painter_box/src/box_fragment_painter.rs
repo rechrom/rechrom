@@ -248,7 +248,7 @@ fn TextColorForWhiteBackground(color: Color) -> Color {
 /// fragment.Style()) (box_painter_base.cc).
 fn ShouldForceWhiteBackgroundForPrintEconomy(fragment: &FragmentPaintData) -> bool {
     fragment.paint.IsPrinting()
-        && FragmentStyle(fragment).PrintColorAdjust() == foundation::EPrintColorAdjust::kEconomy
+        && FragmentStyle(fragment).PrintColorAdjust() == ::style_values::EPrintColorAdjust::kEconomy
         && !fragment.paint.ShouldPrintBackgrounds()
 }
 
@@ -1095,7 +1095,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 || paint_info.IsPaintingBackgroundInContentsSpace()
                 || fragment.paint.EffectiveAllowedTouchAction() != foundation::TouchAction::kAuto
                 || fragment.paint.InsideBlockingWheelEventHandler()
-                || FragmentStyle(fragment).PointerEvents() == foundation::EPointerEvents::kNone
+                || FragmentStyle(fragment).PointerEvents() == ::style_values::EPointerEvents::kNone
                 || self
                     .context
                     .borrow()
@@ -1705,7 +1705,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             .expect("backplate owner has a fragment");
         // box_fragment_painter.cc:1966-1999 reads PhysicalFragment().Style().
         let style = FragmentStyle(fragment);
-        if style.ForcedColorAdjust() != foundation::EForcedColorAdjust::kAuto
+        if style.ForcedColorAdjust() != ::style_values::EForcedColorAdjust::kAuto
             || !StyleIsVisible(style)
         {
             return;
@@ -4428,7 +4428,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 return None;
             }
             if fragment.paint.TextControlHost().is_some()
-                || (FragmentStyle(fragment).UsedUserSelect() == foundation::EUserSelect::kNone)
+                || (FragmentStyle(fragment).UsedUserSelect() == ::style_values::EUserSelect::kNone)
             {
                 return None;
             }
@@ -4489,7 +4489,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                     range_rect(selected, selects_soft_line_break).map(|rect| (state, rect))
                 });
                 let document = (fragment.paint.TextControlHost().is_none()
-                    && !(FragmentStyle(fragment).UsedUserSelect() == foundation::EUserSelect::kNone))
+                    && !(FragmentStyle(fragment).UsedUserSelect() == ::style_values::EUserSelect::kNone))
                 .then(|| self.context.borrow().document_selection)
                 .flatten()
                 .and_then(|selection| {

@@ -1,9 +1,5 @@
-use foundation::{
-     kIndefiniteSize, DynamicTo, EPosition, EScrollInitialTarget, GCedHeapVector, HeapHashMap,
-    HeapVector, LayoutUnit, MakeGarbageCollected, MarginStrut, Member, PhysicalOffset,
-    RuntimeEnabledFeatures, String, StringBuilder, TextDirection, To, TransformState,
-    WritingDirectionMode, WritingMode,
-};
+use foundation::{kIndefiniteSize, DynamicTo, GCedHeapVector, HeapHashMap, HeapVector, LayoutUnit, MakeGarbageCollected, MarginStrut, Member, PhysicalOffset, RuntimeEnabledFeatures, String, StringBuilder, TextDirection, To, TransformState, WritingDirectionMode, WritingMode};
+use style_values::{EPosition, EScrollInitialTarget};
 use crate::internal::anchor_map::{AnchorMap, AnchorMapSetOptions};
 use crate::internal::anchor_scope::ToAnchorScopedName;
 use crate::internal::block_node::BlockNode;

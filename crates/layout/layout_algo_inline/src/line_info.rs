@@ -3,10 +3,8 @@
 
 use font_engine::shaping::AdjustMidCluster;
 use text_break::character::Character;
-use foundation::{
-    ERubyAlign, ETextAlign, ETextAlignLast, HeapVector, LayoutUnit, Member, String, TextDirection,
-    Traceable, Visitor, WtfSizeT,
-};
+use foundation::{HeapVector, LayoutUnit, Member, String, TextDirection, Traceable, Visitor, WtfSizeT};
+use style_values::{ERubyAlign, ETextAlign, ETextAlignLast};
 use crate::inline_break_token::InlineBreakToken;
 use crate::inline_items_data::InlineItemsData;
 use crate::layout_result::EStatus;

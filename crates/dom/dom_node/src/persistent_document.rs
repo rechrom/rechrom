@@ -10489,7 +10489,7 @@ impl PersistentDocument {
                     })
         })
     }
-    pub fn CSSUseCounter(&self) -> Rc<foundation::css_use_counter::CSSUseCounter> {
+    pub fn CSSUseCounter(&self) -> Rc<style_values::css_use_counter::CSSUseCounter> {
         self.use_counter.CSS()
     }
     pub fn CountWebDX(&self, feature: crate::use_counter::WebDXFeature) {

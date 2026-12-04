@@ -408,7 +408,7 @@ impl PersistentDocument {
                 .as_ref()
                 .and_then(|style| style.ComputedStyle())
             {
-                return style.UsedUserModify() != foundation::EUserModify::kReadOnly;
+                return style.UsedUserModify() != style_values::EUserModify::kReadOnly;
             }
             if owner.FindAttribute("inert").is_some() {
                 return false;

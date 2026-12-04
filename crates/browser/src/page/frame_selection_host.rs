@@ -652,8 +652,8 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         &self,
         declaration: cssom::CSSInlineStyle,
         originals: &[(
-            foundation::CSSPropertyID,
-            foundation::CSSValueID,
+            style_values::CSSPropertyID,
+            style_values::CSSValueID,
             foundation::QualifiedName,
         )],
     ) -> Result<
