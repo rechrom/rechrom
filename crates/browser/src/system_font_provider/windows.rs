@@ -6,8 +6,9 @@
 //! OpenFace and rendered by the Fontations typeface.
 //!
 //! The system menu/small-caption/status fonts are read as ui/gfx/win/
-//! system_fonts_win.cc does and stored in FontCache's Windows statics, which
-//! WebViewImpl::SetRendererPreferences fills in Chromium.
+//! system_fonts_win.cc does into the typed SystemFontSettings, the renderer
+//! preferences the Page sends to FontEngine as Chromium's
+//! WebViewImpl::UpdateFontRenderingFromRendererPrefs fills FontCache.
 //!
 //! Like the Fontconfig and CoreText hosts, the system interfaces are declared
 //! here directly; the vtable slots follow the Windows SDK dwrite*.h headers.
@@ -507,7 +508,7 @@ fn Generic(generic: &str) -> String {
         "math" => "Cambria Math".into(),
         "emoji" => "Segoe UI Emoji".into(),
         "system-ui" | "-apple-system" | "BlinkMacSystemFont" => {
-            font_engine::fonts::font_cache_win::SystemFontFamily()
+            super::PlatformSystemFontSettings().SystemFontFamily().to_owned()
         }
         other => other.into(),
     }
@@ -976,13 +977,25 @@ unsafe fn GetFontFromLOGFONT(logfont: &LOGFONTW) -> (String, i32) {
     }
 }
 
-/// Reads the NONCLIENTMETRICS fonts as SystemFonts::Initialize does and
-/// stores the menu, small-caption and status fonts in FontCache, as
-/// RenderViewHostImpl's GetFontInfo and WebViewImpl::SetRendererPreferences
-/// carry them in Chromium.
-pub(super) fn InitializeSystemFontMetrics() {
-    static INITIALIZED: std::sync::Once = std::sync::Once::new();
-    INITIALIZED.call_once(|| unsafe {
+/// RenderViewHostImpl::GetPlatformSpecificPrefs (render_view_host_impl.cc:
+/// 250-264): the menu, small-caption and status fonts read from
+/// NONCLIENTMETRICS as gfx::win::SystemFonts::Initialize does, plus the
+/// should_antialias_text / subpixel_rendering preferences from
+/// gfx::GetFontRenderParams. The Page sends the value to its FontEngine
+/// (WebViewImpl::UpdateFontRenderingFromRendererPrefs) and to Raster.
+pub(super) fn QuerySystemFontSettings() -> font_engine::system::SystemFontSettings {
+    use font_engine::system::{SystemFontMetrics, SystemFontSettings};
+    let mut settings = SystemFontSettings::default();
+    unsafe {
+        // Renderer preferences should_antialias_text and subpixel_rendering
+        // from gfx::GetFontRenderParams, applied by WebViewImpl.
+        let params = QueryFontRenderParams();
+        settings.antialiased_text_enabled = params.antialiasing;
+        settings.lcd_text_enabled = params.subpixel_rendering;
+        // FontCache's EnsureMinimumFontHeightIfNeeded reads GetACP in the
+        // renderer; FontEngine makes no platform query, so it travels here.
+        settings.ansi_code_page = GetACP();
+
         let mut metrics: NONCLIENTMETRICSW = std::mem::zeroed();
         metrics.cbSize = std::mem::size_of::<NONCLIENTMETRICSW>() as u32;
         if SystemParametersInfoW(
@@ -992,7 +1005,7 @@ pub(super) fn InitializeSystemFontMetrics() {
             0,
         ) == 0
         {
-            return;
+            return settings;
         }
         // Factor out system DPI scale that Windows will include in reported
         // font sizes (SystemFonts::GetSystemScale).
@@ -1006,23 +1019,17 @@ pub(super) fn InitializeSystemFontMetrics() {
             let mut logfont = *logfont;
             AdjustLOGFONT(font_scale, &mut logfont);
             logfont.lfHeight = AdjustFontSize(logfont.lfHeight, 0);
-            GetFontFromLOGFONT(&logfont)
+            let (family_name, height) = GetFontFromLOGFONT(&logfont);
+            SystemFontMetrics {
+                family_name,
+                height,
+            }
         };
-        use font_engine::fonts::font_cache_win as font_cache;
-        font_cache::SetAnsiCodePage(GetACP());
-        let (family, height) = font(&metrics.lfMenuFont);
-        font_cache::SetMenuFontMetrics(&family, height);
-        let (family, height) = font(&metrics.lfSmCaptionFont);
-        font_cache::SetSmallCaptionFontMetrics(&family, height);
-        let (family, height) = font(&metrics.lfStatusFont);
-        font_cache::SetStatusFontMetrics(&family, height);
-
-        // Renderer preferences should_antialias_text and subpixel_rendering
-        // from gfx::GetFontRenderParams, applied by WebViewImpl.
-        let params = QueryFontRenderParams();
-        font_cache::SetAntialiasedTextEnabled(params.antialiasing);
-        font_cache::SetLCDTextEnabled(params.subpixel_rendering);
-    });
+        settings.menu_font = font(&metrics.lfMenuFont);
+        settings.small_caption_font = font(&metrics.lfSmCaptionFont);
+        settings.status_font = font(&metrics.lfStatusFont);
+    }
+    settings
 }
 
 // --- ui/gfx/font_render_params_win.cc ---------------------------------------
@@ -1140,8 +1147,8 @@ mod tests {
             arial.first(),
         );
         assert_eq!(fallback.len(), 1, "Thai fallback");
-        InitializeSystemFontMetrics();
-        assert!(!font_engine::fonts::font_cache_win::MenuFontFamily().is_empty());
-        assert!(font_engine::fonts::font_cache_win::MenuFontHeight() > 0);
+        let settings = QuerySystemFontSettings();
+        assert!(!settings.MenuFontFamily().is_empty());
+        assert!(settings.MenuFontHeight() > 0);
     }
 }

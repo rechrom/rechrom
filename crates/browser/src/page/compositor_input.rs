@@ -246,7 +246,11 @@ pub fn EmbedderCompositorConfig(
 pub(super) fn NewPageRasterEngine() -> RasterEngine {
     static NEXT_COMMAND_BUFFER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let command_buffer = NEXT_COMMAND_BUFFER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    RasterEngine::new(command_buffer, 64 * 1024 * 1024)
+    RasterEngine::new(
+        command_buffer,
+        64 * 1024 * 1024,
+        crate::system_font_provider::PlatformFontRenderSettings(),
+    )
 }
 
 pub(super) fn CompositorServicesFor(

@@ -11,12 +11,23 @@ use gfx::geometry::{SizeF, Vector2dF};
 use viz_common::shared_image_format::{SharedImageFormat, SinglePlaneFormat};
 use std::collections::BTreeMap;
 
-pub struct Canvas2DRasterBackendFactory;
+pub struct Canvas2DRasterBackendFactory {
+    font_render_settings: FontRenderSettings,
+}
+impl Canvas2DRasterBackendFactory {
+    /// The system text rendering settings element-image replay uses.
+    pub fn new(font_render_settings: FontRenderSettings) -> Self {
+        Self {
+            font_render_settings,
+        }
+    }
+}
 struct Canvas2DRasterBackend {
     width: u32,
     height: u32,
     alpha: bool,
     pixels: Vec<u8>,
+    font_render_settings: FontRenderSettings,
 }
 impl Canvas2DBackendFactory for Canvas2DRasterBackendFactory {
     fn Create(&self, width: u32, height: u32, alpha: bool) -> Option<Box<dyn Canvas2DBackend>> {
@@ -25,6 +36,7 @@ impl Canvas2DBackendFactory for Canvas2DRasterBackendFactory {
             height: 0,
             alpha,
             pixels: Vec::new(),
+            font_render_settings: self.font_render_settings,
         };
         backend.Reshape(width, height).ok()?;
         Some(Box::new(backend))
@@ -66,7 +78,7 @@ impl Canvas2DBackend for Canvas2DRasterBackend {
         )
         .map_err(|e| raster_error("Canvas2D target failed", e))?;
         for command in commands {
-            replay_element(command, &mut target)?;
+            replay_element(command, &mut target, self.font_render_settings)?;
         }
         target
             .finish()
@@ -143,7 +155,11 @@ impl CpuImageProvider<SkRegion> for CanvasImageProvider<'_> {
         }
     }
 }
-fn replay_element(command: &Canvas2DCommand, target: &mut RasterTarget<'_>) -> io::Result<()> {
+fn replay_element(
+    command: &Canvas2DCommand,
+    target: &mut RasterTarget<'_>,
+    font_render_settings: FontRenderSettings,
+) -> io::Result<()> {
     let resolved = command
         .draw
         .record
@@ -205,7 +221,8 @@ fn replay_element(command: &Canvas2DCommand, target: &mut RasterTarget<'_>) -> i
         // The prefix belongs to ContentLayerClientImpl's record, after the
         // source crop clip and before its original operations.
         target.translate(source.offset.x(), source.offset.y());
-        let mut replay = TranslatedCanvas::new(target, false, 1.);
+        let mut replay = TranslatedCanvas::new(target, false, 1.)
+            .with_font_render_settings(font_render_settings);
         replay.canvas_snapshots = Some(&resolved.replacements);
         let mut provider = CanvasImageProvider {
             frames: command.draw.animated_image_frame_index_map.as_deref(),

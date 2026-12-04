@@ -4,7 +4,7 @@ use raster::RasterEngine;
 
 #[test]
 fn translated_ui_source_image_draws_into_real_surface() {
-    let engine = RasterEngine::new(71, 1024 * 1024);
+    let engine = RasterEngine::new(71, 1024 * 1024, raster::FontRenderSettings::default());
     let source_info = engine.MakeN32Premul(Size::new(1, 1));
     let source_pixels = [17, 43, 91, 255];
     let mut bitmap = engine.NewSourceBitmap();

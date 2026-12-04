@@ -148,6 +148,13 @@ impl style::resolver::style_builder::FontMetricsResolver for StyleFontMetricsRes
         }
     }
 
+    fn SystemFontSettings(
+        &self,
+    ) -> Option<std::sync::Arc<font_engine::system::SystemFontSettings>> {
+        let engine = self.state.borrow().engine.clone();
+        Some(engine.with_mut(|engine| engine.SystemFontSettings().clone()))
+    }
+
     fn WillUseFont(&self, description: &font_engine::FontDescription) {
         let engine = self.state.borrow().engine.clone();
         let result = engine.with_mut(|engine| {

@@ -95,6 +95,14 @@ pub trait FontMetricsResolver {
         direction: foundation::TextDirection,
         directional_override: bool,
     ) -> font_engine::FontCompute<f32>;
+    /// FontCache's system font settings (font_cache.h:173-211), which
+    /// LayoutThemeFontProviderWin reads for the system font keywords. The
+    /// retained FontEngine shares its owner; None means no embedder settings.
+    fn SystemFontSettings(
+        &self,
+    ) -> Option<std::sync::Arc<font_engine::system::SystemFontSettings>> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Default)]

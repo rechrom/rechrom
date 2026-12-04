@@ -92,9 +92,19 @@ pub struct TranslatedSoftwareRenderer {
     pending_clear: Option<(Rect, bool)>,
     frame_target: Option<RenderTarget>,
     direct_root_pass: Option<RenderPassId>,
+    // The system text rendering settings PictureDrawQuad replay configures its
+    // glyph strikes with (FontCache::AntialiasedTextEnabled / LcdTextEnabled).
+    font_render_settings: raster::FontRenderSettings,
 }
 
 impl TranslatedSoftwareRenderer {
+    /// The embedding supplies the same text rendering settings it gives the
+    /// Page's RasterEngine, so Picture quads replay text as tiles do.
+    pub fn WithFontRenderSettings(mut self, settings: raster::FontRenderSettings) -> Self {
+        self.font_render_settings = settings;
+        self
+    }
+
     fn CanPartialSwap(&self) -> bool {
         true
     }
@@ -455,6 +465,7 @@ impl TranslatedSoftwareRenderer {
         let current_rect = self.current_rect;
         let scissor = self.scissor_rect;
         let settings = self.settings.clone();
+        let font_render_settings = self.font_render_settings;
         target.save();
         let draw_result = (|| -> io::Result<()> {
             if let Some(scissor) = scissor {
@@ -534,7 +545,7 @@ impl TranslatedSoftwareRenderer {
                     self.update.render_pass_quads += 1;
                 }
                 QuadMaterial::Picture { .. } => {
-                    Self::DrawPictureQuad(target, quad, shared)?;
+                    Self::DrawPictureQuad(target, quad, shared, font_render_settings)?;
                     self.update.picture_quads += 1;
                 }
                 QuadMaterial::SharedElement { .. } => {
@@ -1331,6 +1342,7 @@ impl TranslatedSoftwareRenderer {
         target: &mut RasterTarget<'_>,
         quad: &DrawQuad,
         shared: &SharedQuadState,
+        font_render_settings: raster::FontRenderSettings,
     ) -> io::Result<()> {
         let QuadMaterial::Picture {
             content_rect,
@@ -1381,6 +1393,7 @@ impl TranslatedSoftwareRenderer {
                 raster_inducing_scroll_offsets,
                 shared.opacity,
                 target,
+                font_render_settings,
             )
         })();
         let restore_result = target

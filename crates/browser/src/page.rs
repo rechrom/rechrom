@@ -2018,6 +2018,14 @@ impl PageState {
                 constraints.fonts.iter().cloned().collect(),
             ))
             .expect("initial font catalog mutation");
+        // WebViewImpl::UpdateFontRenderingFromRendererPrefs
+        // (web_view_impl.cc:3647-3668) stores the renderer preferences' system
+        // fonts and text rendering in FontCache before the document styles.
+        font_engine
+            .ApplyMutation(font_engine::FontMutation::SystemSettingsChanged(
+                crate::system_font_provider::PlatformSystemFontSettings().clone(),
+            ))
+            .expect("system font settings mutation");
         font_engine.SetQueryCollector(constraints.font_queries.clone());
         let font_engine = font_engine::FontEngineHandle::new(font_engine);
         constraints.font_engine = Some(font_engine.clone());

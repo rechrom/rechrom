@@ -305,7 +305,8 @@ pub(super) fn RasterDragImage(
         target.scale(scale, scale);
         if let Some(buffer) = record.buffer() {
             let mut receiver = TranslatedCanvas::new(&mut target, false, 1.)
-                .with_typeface_cache(&backend.typeface_cache);
+                .with_typeface_cache(&backend.typeface_cache)
+                .with_font_render_settings(backend.font_render_settings);
             receiver.canvas_snapshots = Some(snapshots);
             let mut provider = canvas_2d::CanvasImageProvider {
                 frames: None,
