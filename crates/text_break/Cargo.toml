@@ -10,6 +10,8 @@ edition = "2021"
 foundation = { path = "../foundation" }
 icu_bidi = { path = "../icu_bidi" }
 icu_properties = "2.3"
+# LayoutLocale caches hb_language (layout_locale.cc:62-66).
+harfrust = "0.16.0"
 
 [lib]
 path = "src/lib.rs"

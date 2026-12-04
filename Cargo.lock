@@ -4905,6 +4905,7 @@ name = "text_break"
 version = "0.0.1"
 dependencies = [
  "foundation",
+ "harfrust",
  "icu_bidi",
  "icu_properties",
 ]
