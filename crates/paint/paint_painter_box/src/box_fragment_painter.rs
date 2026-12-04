@@ -5983,8 +5983,8 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         // resource query, not merely the presence of a retained resource id.
         // A failed, evicted or malformed frame therefore takes Chromium's
         // missing-image placeholder branch as well.
-        let Some((id, image)) = style
-            .style
+        let Some((id, image)) = fragment
+            .DocumentStyleResources()
             .image_resource_id
             .and_then(|id| FindAvailableReplacedImage(self.node, id).map(|image| (id, image)))
         else {

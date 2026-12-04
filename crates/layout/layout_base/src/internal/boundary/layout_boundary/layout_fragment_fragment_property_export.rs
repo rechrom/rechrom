@@ -891,9 +891,8 @@ pub(crate) fn LiveFocusedImageMapArea(
             coordinates: coordinates.to_vec(),
             has_outline: source.HasOutline(),
             outline_style_is_auto: source.OutlineStyleIsAuto(),
-            outline_color: crate::internal::boundary::paint_style_export::StyleColor(
-                source,
-                source.OutlineColor(),
+            outline_color: layout_style_paint::style_paint_values::ColorValue(
+                source.ResolvedColor(source.OutlineColor(), None),
             ),
             effective_zoom: source.EffectiveZoom(),
         })
