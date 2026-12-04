@@ -470,8 +470,8 @@ fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
             SvgClipGeometry::kRect { width, .. } => width.value,
             _ => panic!("expected rectangle"),
         };
-        assert_eq!(width(own_clip), 10.0);
-        assert_eq!(width(inherited_clip), 40.0);
+        assert_eq!(width(&own_clip), 10.0);
+        assert_eq!(width(&inherited_clip), 40.0);
     });
 }
 

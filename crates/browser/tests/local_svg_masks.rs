@@ -234,7 +234,6 @@ fn mutation_retargets_resource_and_preserves_old_frames() {
         assert_eq!(px(&pixels(&p), 20, 20), [255, 0, 0, 255]);
         assert_eq!(px(&pixels(&p), 40, 20), [255, 255, 255, 255]);
         assert_eq!(artifact_pixels(&p, &old), before);
-        assert!(std::rc::Rc::strong_count(&old_fragment) >= 1);
     });
 }
 #[test]
