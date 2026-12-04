@@ -377,8 +377,28 @@ impl LayoutSVGShape {
             width
         }
     }
-    // cpp: svg_shape_painter.cc:256-280. Query the same retained positions,
-    // native resources and source cycle owner at Paint time.
+    /// The LayoutSVGResourceMarker each `marker-*` reference names, indexed
+    /// by MarkerType (start, mid, end): GetSVGResourceAsType<
+    /// LayoutSVGResourceMarker>(*client, style.Marker*Resource()) over the
+    /// live TreeScope, as LayoutSVGShape::UpdateMarkerBounds and
+    /// SVGShapePainter::PaintMarkers read them.
+    fn MarkerResources(
+        &self,
+    ) -> [Option<&crate::layout_svg_resource_marker::LayoutSVGResourceMarker>; 3] {
+        use layout_base::internal::svg_resource_hooks::SvgMarkerSlot;
+        let object: &LayoutObject = self;
+        [SvgMarkerSlot::kStart, SvgMarkerSlot::kMid, SvgMarkerSlot::kEnd]
+            .map(|slot| crate::svg_resources::GetMarker(object, slot))
+    }
+    fn MarkerIndex(position: &crate::svg_marker_data::MarkerPosition) -> usize {
+        match position.kind {
+            crate::svg_marker_data::MarkerType::Start => 0,
+            crate::svg_marker_data::MarkerType::Mid => 1,
+            crate::svg_marker_data::MarkerType::End => 2,
+        }
+    }
+    // cpp: svg_shape_painter.cc:256-280. Query the same retained positions
+    // and the live marker resources at Paint time.
     /// Each painted marker with its LayoutSVGResourceMarker, which
     /// SVGShapePainter::PaintMarker paints (svg_shape_painter.cc:282-323).
     pub(crate) fn MarkerPaints(
@@ -387,75 +407,38 @@ impl LayoutSVGShape {
         if self.marker_positions.is_empty() {
             return Vec::new();
         }
-        layout_base::internal::layout_pass_scope::LayoutPassScope::WithSVGResourceTree(|tree| {
-            let style = self.StyleRef();
-            let markers = [
-                crate::svg_resources::ResolveMarker(tree, self, style.MarkerStartResource()),
-                crate::svg_resources::ResolveMarker(tree, self, style.MarkerMidResource()),
-                crate::svg_resources::ResolveMarker(tree, self, style.MarkerEndResource()),
-            ];
-            let width = self.StrokeWidthForMarkerUnits();
-            self.marker_positions.iter().filter_map(|position| {
-                let index = match position.kind {
-                    crate::svg_marker_data::MarkerType::Start => 0,
-                    crate::svg_marker_data::MarkerType::Mid => 1,
-                    crate::svg_marker_data::MarkerType::End => 2,
-                };
-                let marker = markers[index].filter(|marker| marker.ShouldPaint())?;
-                let object: &LayoutObject = marker;
-                let client = unsafe { &*(object as *const LayoutObject as *const
-                    foundation::graphics_types::graphics::paint::display_item_client::DisplayItemClient) };
-                let viewport = marker.Viewport();
-                Some((layout_base::internal::paint_input::SvgMarkerPaint {
-                    resource_client_id: client.Id() as u64,
-                    transform: crate::svg_viewport::Matrix(marker.MarkerTransformation(position, width)),
-                    viewport_clip: matches!(marker.StyleRef().OverflowX(), foundation::EOverflow::kHidden | foundation::EOverflow::kClip | foundation::EOverflow::kScroll).then(||
-                        layout_base::fragment_tree::FragmentPaintRect {
-                            offset: layout_base::internal::layout_input::Offset {x: viewport.x() as f64,y:viewport.y() as f64},
-                            size: layout_base::internal::layout_input::Size {width:viewport.width() as f64,height:viewport.height() as f64},
-                        }),
-                }, object as *const LayoutObject))
-            }).collect()
-        }).expect("SVG marker Paint borrows the native resource tree query scope")
+        let markers = self.MarkerResources();
+        let width = self.StrokeWidthForMarkerUnits();
+        self.marker_positions.iter().filter_map(|position| {
+            let marker = markers[Self::MarkerIndex(position)].filter(|marker| marker.ShouldPaint())?;
+            let object: &LayoutObject = marker;
+            let client = unsafe { &*(object as *const LayoutObject as *const
+                foundation::graphics_types::graphics::paint::display_item_client::DisplayItemClient) };
+            let viewport = marker.Viewport();
+            Some((layout_base::internal::paint_input::SvgMarkerPaint {
+                resource_client_id: client.Id() as u64,
+                transform: crate::svg_viewport::Matrix(marker.MarkerTransformation(position, width)),
+                viewport_clip: matches!(marker.StyleRef().OverflowX(), foundation::EOverflow::kHidden | foundation::EOverflow::kClip | foundation::EOverflow::kScroll).then(||
+                    layout_base::fragment_tree::FragmentPaintRect {
+                        offset: layout_base::internal::layout_input::Offset {x: viewport.x() as f64,y:viewport.y() as f64},
+                        size: layout_base::internal::layout_input::Size {width:viewport.width() as f64,height:viewport.height() as f64},
+                    }),
+            }, object as *const LayoutObject))
+        }).collect()
     }
     fn UpdateMarkerBounds(&mut self) {
         self.marker_bounds = Default::default();
         if self.marker_positions.is_empty() || self.IsShapeEmpty() {
             return;
         }
-        let bounds =
-            layout_base::internal::layout_pass_scope::LayoutPassScope::WithSVGResourceTree(
-                |tree| {
-                    let style = self.StyleRef();
-                    let markers = [
-                        crate::svg_resources::ResolveMarker(
-                            tree,
-                            self,
-                            style.MarkerStartResource(),
-                        ),
-                        crate::svg_resources::ResolveMarker(tree, self, style.MarkerMidResource()),
-                        crate::svg_resources::ResolveMarker(tree, self, style.MarkerEndResource()),
-                    ];
-                    let mut bounds = gfx::RectF::default();
-                    let width = self.StrokeWidthForMarkerUnits();
-                    for position in &self.marker_positions {
-                        let index = match position.kind {
-                            crate::svg_marker_data::MarkerType::Start => 0,
-                            crate::svg_marker_data::MarkerType::Mid => 1,
-                            crate::svg_marker_data::MarkerType::End => 2,
-                        };
-                        if let Some(marker) = markers[index] {
-                            bounds.Union(
-                                marker.MarkerBoundaries(
-                                    &marker.MarkerTransformation(position, width),
-                                ),
-                            );
-                        }
-                    }
-                    bounds
-                },
-            )
-            .expect("SVG marker bounds borrow the native resource tree scope");
+        let markers = self.MarkerResources();
+        let mut bounds = gfx::RectF::default();
+        let width = self.StrokeWidthForMarkerUnits();
+        for position in &self.marker_positions {
+            if let Some(marker) = markers[Self::MarkerIndex(position)] {
+                bounds.Union(marker.MarkerBoundaries(&marker.MarkerTransformation(position, width)));
+            }
+        }
         self.marker_bounds = bounds;
     }
     fn UpdateShapeFromElement(&mut self) {
@@ -555,4 +538,8 @@ pub fn SvgShapeStyleDidChange(
     {
         shape.stroke_path_cache.get_mut().take();
     }
+    // LayoutSVGModelObject::StyleDidChange (layout_svg_model_object.cc:
+    // 198-199): a shape inside a clipPath / mask / pattern drops its
+    // resource's cached content.
+    crate::layout_svg_resource_container::StyleChanged(flow, difference);
 }

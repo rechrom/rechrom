@@ -239,4 +239,29 @@ pub fn SvgContainerStyleDidChange(
             flow.SetNeedsPaintPropertyUpdate();
         }
     }
+    // The resource classes' StyleDidChange overrides
+    // (layout_svg_resource_container.cc:196-208,
+    // layout_svg_resource_clipper.cc:311-320).
+    {
+        let object: &LayoutObject = flow;
+        match object.RuntimeClass() {
+            LayoutObjectClass::SvgResourceClipper => crate::layout_svg_resource_container::Downcast::<
+                crate::layout_svg_resource_clipper::LayoutSVGResourceClipper,
+            >(object)
+            .StyleDidChange(difference, old_style.is_null()),
+            LayoutObjectClass::SvgResourceMasker => crate::layout_svg_resource_container::Downcast::<
+                crate::layout_svg_resource_masker::LayoutSVGResourceMasker,
+            >(object)
+            .StyleDidChange(old_style, new_style),
+            _ if object.IsSVGResourceContainer() => crate::layout_svg_resource_container::Downcast::<
+                crate::layout_svg_resource_container::LayoutSVGResourceContainer,
+            >(object)
+            .ResourceStyleDidChange(old_style.is_null()),
+            _ => {}
+        }
+    }
+    // LayoutSVGModelObject::StyleDidChange (layout_svg_model_object.cc:
+    // 198-199): `if (diff.HasDifference())
+    // LayoutSVGResourceContainer::StyleChanged(*this, diff)`.
+    crate::layout_svg_resource_container::StyleChanged(flow, difference);
 }

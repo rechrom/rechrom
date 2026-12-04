@@ -272,7 +272,10 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
         let inline_size = decoration_rect.InlineSize().ToDouble();
         let block_size = decoration_rect.BlockSize().ToDouble();
         // The SVG decorating object (text_painter.cc:743-787): its live style
-        // supplies the decorations, fill, stroke and paint order.
+        // supplies the decorations, fill, stroke and paint order. Its `url()`
+        // paint servers are still the document-resolved copies: the source
+        // does not yet expose the decorating LayoutObject's SVGResources
+        // (`SvgResourceAccess`), so LD round 2 moves them with that access.
         let svg_decoration: Option<SvgTextDecorationSource<'_>> =
             fragment.paint.SvgTextDecorationSource(style);
         let decoration_style: &ComputedStyle = svg_decoration.map_or(style, |source| source.style);

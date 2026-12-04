@@ -284,6 +284,18 @@ pub fn Register(registry: &mut LayoutRegistry) {
         clip_path_content: |client, reference, reference_box| {
             crate::svg_resources::GetClipper(client, reference)?.ClipContent(reference_box)
         },
+        clip_path_resource: |client, reference| {
+            crate::svg_resources::GetClipper(client, reference).map_or(std::ptr::null(), |clipper| {
+                let object: &LayoutObject = clipper;
+                object as *const LayoutObject
+            })
+        },
+        mask_resource: |client, mask| {
+            crate::svg_resources::GetMasker(client, mask).map_or(std::ptr::null(), |masker| {
+                let object: &LayoutObject = masker;
+                object as *const LayoutObject
+            })
+        },
         mask_content: |client, mask, reference_box| {
             crate::svg_resources::GetMasker(client, mask)?.CreatePaintRecord(client, reference_box)
         },

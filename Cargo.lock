@@ -2733,6 +2733,8 @@ dependencies = [
  "layout_base",
  "layout_geometry",
  "layout_style",
+ "layout_style_paint",
+ "paint_input_types",
 ]
 
 [[package]]

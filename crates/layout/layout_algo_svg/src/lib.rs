@@ -37,7 +37,11 @@ pub mod layout_svg_resource_radial_gradient;
 
 pub mod svg_resources;
 
+mod svg_clip_content;
+
 pub mod svg_effect_bounds;
+
+mod svg_filter_builder;
 
 mod svg_marker_data;
 

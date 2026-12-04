@@ -4071,8 +4071,19 @@ fn ResolveMaskLayers(
 // The live-style form PrePaint uses: `mask_images` are the object's mask
 // layers this update already resolved (empty without a mask image).
 pub fn MaskAdjustedOpacityForStyle(style: &ComputedStyle, mask_images: &[PaintMaskLayer]) -> f32 {
+    if MaskSuppressesOpacity(style, mask_images) {
+        0.0
+    } else {
+        style.Opacity()
+    }
+}
+
+/// Whether the resolved mask layers suppress the element (a loading mask
+/// image, or only invalid ones under backdrop-filter); see
+/// `MaskAdjustedOpacityForStyle`.
+pub(crate) fn MaskSuppressesOpacity(style: &ComputedStyle, mask_images: &[PaintMaskLayer]) -> bool {
     if mask_images.is_empty() {
-        return style.Opacity();
+        return false;
     }
     let any_loading = mask_images
         .iter()
@@ -4080,23 +4091,33 @@ pub fn MaskAdjustedOpacityForStyle(style: &ComputedStyle, mask_images: &[PaintMa
     let all_invalid = mask_images
         .iter()
         .all(|layer| layer.image_state != PaintMaskImageState::kReady);
-    if any_loading || (style.HasBackdropFilter() && all_invalid) {
-        0.0
-    } else {
-        style.Opacity()
-    }
+    any_loading || (style.HasBackdropFilter() && all_invalid)
 }
 
-/// `MaskAdjustedOpacityForStyle` for a caller that has not resolved the mask
-/// layers. A style without a mask image (the common case, and every
-/// scroll-only or opacity-only direct update of one) reads only
-/// `Opacity()`.
-pub(crate) fn MaskAdjustedOpacityOf(fragment: &FragmentPaintData, style: &ComputedStyle) -> f32 {
+/// `MaskAdjustedOpacityForStyle` for a caller outside a property update. A
+/// style without a mask image (the common case, and every scroll-only or
+/// opacity-only direct update of one) reads only `Opacity()`. A masked
+/// occurrence reads the suppression its last property update stored on its
+/// FragmentData (`data`), as the Effect node it built holds that opacity;
+/// the mask layers and their SVG resources are not rebound here. Only an
+/// occurrence no update has written resolves them.
+pub(crate) fn MaskAdjustedOpacityOf(
+    fragment: &FragmentPaintData,
+    style: &ComputedStyle,
+    data: Option<&PrePaintFragmentData>,
+) -> f32 {
     if !style.MaskLayers().AnyLayerHasImage() {
         return style.Opacity();
     }
+    if let Some(data) = data.filter(|data| data.WasWalked()) {
+        return if data.MaskSuppressesOpacity() {
+            0.0
+        } else {
+            style.Opacity()
+        };
+    }
     // The mask image load states, with local SVG masks bound to the
-    // document's LayoutSVGResourceMasker (FragmentPaintData::MaskLayers).
+    // LayoutSVGResourceMasker (FragmentPaintData::MaskLayers).
     MaskAdjustedOpacityForStyle(style, &fragment.MaskLayers())
 }
 
@@ -6007,7 +6028,11 @@ impl PrePaintTreeWalk {
                 ctx.inherited.blocking_wheel_event_handler_changed;
             base.opacity = ctx.inherited.opacity
                 * match SourceStyle(&fragment).filter(|_| fragment.ViewEstablishesPaintState()) {
-                    Some(style) => MaskAdjustedOpacityOf(&fragment, style),
+                    Some(style) => MaskAdjustedOpacityOf(
+                        &fragment,
+                        style,
+                        cursor.PrePaintData::<PrePaintFragmentData>(),
+                    ),
                     None => 1.0,
                 };
             if ctx.inherited.root {
@@ -7764,7 +7789,7 @@ impl PrePaintTreeWalk {
                         rejection = 3;
                         break;
                     }
-                    let opacity = MaskAdjustedOpacityOf(fragment, style);
+                    let opacity = MaskAdjustedOpacityOf(fragment, style, Some(data));
                     let change = paint_artifact::property_cell::with_access(|access| {
                         current.ComputeOpacityChange(access, opacity, Self::OPACITY_ANIMATION)
                     });

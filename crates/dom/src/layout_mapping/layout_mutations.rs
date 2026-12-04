@@ -276,7 +276,6 @@ impl DOMLayoutMutations for DOM {
             resolved_resources.svg_pattern_content_target,
             &resolved_resources.svg_fill_server,
             &resolved_resources.svg_stroke_server,
-            &resolved_resources.svg_markers,
             &replaced_image_shader,
         );
         receive(document, LayoutMutation::PaintStyle {
@@ -432,7 +431,6 @@ fn EmitSetStyleWithTextChildren(
         resolved_resources.svg_pattern_content_target,
         &resolved_resources.svg_fill_server,
         &resolved_resources.svg_stroke_server,
-        &resolved_resources.svg_markers,
         &replaced_image_shader,
     );
     if !receive(document, LayoutMutation::SetStyle {

@@ -942,7 +942,6 @@ pub struct StyleResourceData {
     pub svg_pattern_content_target: Option<u64>,
     pub svg_fill_server: Option<super::paint_input::SvgPaintServer>,
     pub svg_stroke_server: Option<super::paint_input::SvgPaintServer>,
-    pub svg_markers: std::sync::Arc<[super::paint_input::SvgMarkerInstance]>,
     pub replaced_image_shader: Option<std::sync::Arc<super::paint_input::PaintShader>>,
 }
 
