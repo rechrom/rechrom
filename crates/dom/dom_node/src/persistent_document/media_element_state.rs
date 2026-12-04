@@ -1,7 +1,7 @@
 //! HTMLMediaElement's single DOM state owner. Source h:845-950; paused/muted
 //! read/mutations cc:2915-2930,3434-3458 at the fixed Chromium revision.
 use super::*;
-use foundation::media_element::*;
+use crate::media_element::*;
 use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug)]
@@ -29,7 +29,7 @@ pub trait DOMMediaSourceHandle {
 /// MediaSourceAttachment's existing identity, distinct from srcObject's handle.
 pub trait DOMMediaSourceAttachment {
     fn OnElementTimeUpdated(&self, current_time: f64);
-    fn Seekable(&self) -> foundation::web_time_ranges::WebTimeRanges;
+    fn Seekable(&self) -> crate::web_time_ranges::WebTimeRanges;
     fn StartAttachingToMediaElement(&self, element: crate::Node) -> bool;
     fn Close(&self);
     fn OnElementError(&self);
@@ -94,7 +94,7 @@ pub struct HTMLMediaElementState {
     pub official_playback_position_needs_update: Cell<bool>,
     pub default_playback_start_position: Cell<f64>,
     pub fragment_end_time: Cell<f64>,
-    pub played_time_ranges: RefCell<foundation::web_time_ranges::WebTimeRanges>,
+    pub played_time_ranges: RefCell<crate::web_time_ranges::WebTimeRanges>,
     pub show_poster: Cell<bool>,
     pub was_always_muted: Cell<bool>,
     pub ignore_preload_none: Cell<bool>,
@@ -318,9 +318,9 @@ impl PersistentDocument {
 /// URL's parsed components; no DOM URL is reparsed by context-menu assembly.
 pub fn MediaDownloadFactsForURL(
     url: &url::Url,
-) -> foundation::media_element::MediaDownloadURLFacts {
+) -> crate::media_element::MediaDownloadURLFacts {
     let is_local_file = url.scheme() == "file";
-    foundation::media_element::MediaDownloadURLFacts {
+    crate::media_element::MediaDownloadURLFacts {
         is_local_file,
         is_content_scheme: url.scheme() == "content",
         is_hls: (is_local_file || matches!(url.scheme(), "http" | "https"))

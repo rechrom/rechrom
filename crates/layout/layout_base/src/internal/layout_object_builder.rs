@@ -187,7 +187,7 @@ struct AttachmentChildren {
 
 pub struct LayoutObjectTreeStorage {
     detached_elements: std::rc::Rc<std::cell::RefCell<Vec<u64>>>,
-    detached_parent: Option<foundation::layout_detach::LayoutDetachedParent>,
+    detached_parent: Option<crate::layout_detach::LayoutDetachedParent>,
     fonts: Box<dyn FontResolver>,
     factories: LayoutObjectFactorySet,
     // Canonical allocation roots, indexed for removal by the exact retired
@@ -385,7 +385,7 @@ impl LayoutObjectTree {
     }
     pub(crate) fn TakeDetachedParent(
         &mut self,
-    ) -> Option<foundation::layout_detach::LayoutDetachedParent> {
+    ) -> Option<crate::layout_detach::LayoutDetachedParent> {
         unsafe { &mut *self.storage_ }.detached_parent.take()
     }
     pub(crate) fn TakeDetachedElements(&mut self) -> Vec<u64> {

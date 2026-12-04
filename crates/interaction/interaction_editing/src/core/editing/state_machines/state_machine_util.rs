@@ -4,12 +4,12 @@
 // core/editing/state_machines/state_machine_util.cc:16-123.
 use text_break::unicode_category::Category;
 use foundation::{
-    emoji_property_data::{kEmojiRanges, HasEmojiProperty},
-    grapheme_break_property_data::{
-        GraphemeBreakProperty, GraphemeProperty as G, IsExtendedPictographic,
-    },
     unicode::kLetter_Other,
 };
+use text_break::emoji_property_data::{kEmojiRanges, HasEmojiProperty};
+use text_break::grapheme_break_property_data::{
+        GraphemeBreakProperty, GraphemeProperty as G, IsExtendedPictographic,
+    };
 pub(super) fn IsLead(unit: u16) -> bool {
     (0xd800..=0xdbff).contains(&unit)
 }

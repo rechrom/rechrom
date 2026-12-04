@@ -5,6 +5,7 @@
 //! DOM and editing name these values and algorithms directly.
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
+pub mod unicode_data;
 pub mod bidi_paragraph;
 pub mod character;
 pub mod character_break_iterator;

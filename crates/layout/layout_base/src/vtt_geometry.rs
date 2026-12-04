@@ -1,5 +1,5 @@
 //! Small borrowed-layout query values consumed by WebVTT cue positioning.
-use crate::{LayoutUnit, PhysicalRect, PhysicalSize};
+use foundation::{LayoutUnit, PhysicalRect, PhysicalSize};
 /// Valid only for one caller-held resident LayoutOutput lease.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VTTLayoutObjectId(pub usize);

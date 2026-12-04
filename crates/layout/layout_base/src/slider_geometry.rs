@@ -3,7 +3,7 @@
 // Source: core/html/forms/slider_thumb_element.cc:105-137.
 // One point query over the canonical resident input/track/thumb LayoutBoxes.
 // Values keep LayoutUnit precision; this packet retains no layout tree/model.
-use crate::{LayoutUnit, PhysicalOffset, PhysicalSize};
+use foundation::{LayoutUnit, PhysicalOffset, PhysicalSize};
 #[derive(Clone, Copy)]
 pub struct SliderTrackGeometry {
     pub point_in_track: PhysicalOffset,
@@ -20,7 +20,7 @@ pub struct SliderTrackGeometry {
 // Scalar facts read from the same resident host/container ComputedStyle owner.
 #[derive(Clone, Copy)]
 pub struct SliderStyleFacts {
-    pub host_appearance: Option<crate::AppearanceValue>,
+    pub host_appearance: Option<foundation::AppearanceValue>,
     pub host_has_rotate_or_rotate_z: bool,
     pub container_horizontal: Option<bool>,
 }

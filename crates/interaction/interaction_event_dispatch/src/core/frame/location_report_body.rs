@@ -19,6 +19,6 @@ impl ReportLocation {
 // existing source string rather than constructing a second location owner.
 pub(super) fn IsExtensionSource(source_file: &str) -> bool {
     url::Url::parse(source_file).is_ok_and(|url| {
-        foundation::common_scheme_registry::CommonSchemeRegistry::IsExtensionScheme(url.scheme())
+        crate::common_scheme_registry::CommonSchemeRegistry::IsExtensionScheme(url.scheme())
     })
 }

@@ -1,4 +1,5 @@
 #![allow(non_snake_case)]
+pub mod file_path;
 pub mod file;
 pub mod file_list;
 pub use file::File;

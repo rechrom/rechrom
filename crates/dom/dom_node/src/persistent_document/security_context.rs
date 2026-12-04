@@ -19,7 +19,7 @@ pub struct SecurityOriginTuple {
 #[derive(Clone, Debug)]
 pub struct SecurityOriginSchemeRegistry {
     data: std::sync::Arc<SecurityOriginSchemeRegistryData>,
-    access_list: std::sync::Arc<foundation::origin_access_list::OriginAccessList>,
+    access_list: std::sync::Arc<crate::origin_access_list::OriginAccessList>,
 }
 #[derive(Clone, Debug)]
 struct SecurityOriginSchemeRegistryData {
@@ -34,7 +34,7 @@ struct SecurityOriginSchemeRegistryData {
 impl Default for SecurityOriginSchemeRegistry {
     fn default() -> Self {
         Self {
-            access_list: foundation::origin_access_list::OriginAccessList::Global(),
+            access_list: crate::origin_access_list::OriginAccessList::Global(),
             data: std::sync::Arc::new(SecurityOriginSchemeRegistryData {
                 standard: ["http", "https", "ws", "wss", "ftp", "file"]
                     .map(str::to_owned)
@@ -581,7 +581,7 @@ impl SecurityOrigin {
                     .registry
                     .access_list
                     .CheckAccessState(&self.Key(), &target)
-                    == foundation::origin_access_list::AccessState::Allowed
+                    == crate::origin_access_list::AccessState::Allowed
         })
     }
     /// SecurityOrigin.cc:448-473. Preserve display isolation and local-resource
@@ -602,7 +602,7 @@ impl SecurityOrigin {
                 self.registry
                     .access_list
                     .CheckAccessState(&self.Key(), &target)
-                    == foundation::origin_access_list::AccessState::Allowed
+                    == crate::origin_access_list::AccessState::Allowed
             })
         };
         if self.registry.data.display_isolated.contains(url.scheme()) {
@@ -754,7 +754,7 @@ impl SecurityOrigin {
 impl SecurityOriginSchemeRegistry {
     pub fn OriginAccessList(
         &self,
-    ) -> &std::sync::Arc<foundation::origin_access_list::OriginAccessList> {
+    ) -> &std::sync::Arc<crate::origin_access_list::OriginAccessList> {
         &self.access_list
     }
 }

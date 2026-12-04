@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+interaction_scrolling = { path = "../interaction_scrolling" }
 # ClipboardCommands' PNG paste builds Blink's data: image markup
 # (clipboard_utilities.cc PNGToImageMarkup).
 base64 = "0.22"

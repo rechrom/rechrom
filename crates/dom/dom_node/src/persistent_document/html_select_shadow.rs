@@ -88,8 +88,8 @@ impl PersistentDocument {
     pub fn SelectContentNodeKind(
         &self,
         node: usize,
-    ) -> foundation::select_content_types::SelectContentNodeKind {
-        use foundation::select_content_types::SelectContentNodeKind as K;
+    ) -> crate::select_content_types::SelectContentNodeKind {
+        use crate::select_content_types::SelectContentNodeKind as K;
         // CDATASection retains the Text node type and is distinguished by its
         // dynamic DOMNodeClass, exactly like Chromium's Text subclass.
         if self.arena[node].node_type == DOMNodeType::kText {

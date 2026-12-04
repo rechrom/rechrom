@@ -801,7 +801,7 @@ impl LayoutEngine {
     }
     pub fn TakeDetachedLayoutParent(
         &mut self,
-    ) -> Option<foundation::layout_detach::LayoutDetachedParent> {
+    ) -> Option<crate::layout_detach::LayoutDetachedParent> {
         self.tree_
             .as_mut()
             .and_then(|tree| tree.TakeDetachedParent())
@@ -809,9 +809,9 @@ impl LayoutEngine {
     pub fn LayoutDetachParentFlags(
         &self,
         node: u64,
-    ) -> Option<foundation::layout_detach::LayoutDetachParentFlags> {
+    ) -> Option<crate::layout_detach::LayoutDetachParentFlags> {
         let object = self.tree_.as_ref()?.GetLayoutObjectForNode(node)?;
-        Some(foundation::layout_detach::LayoutDetachParentFlags {
+        Some(crate::layout_detach::LayoutDetachParentFlags {
             whitespace_children_may_change: object.WhitespaceChildrenMayChange(),
             was_notified_of_subtree_change: object.WasNotifiedOfSubtreeChange(),
         })
@@ -819,7 +819,7 @@ impl LayoutEngine {
     pub fn ApplyLayoutDetachParentMutation(
         &mut self,
         node: u64,
-        update: foundation::layout_detach::LayoutDetachParentMutation,
+        update: crate::layout_detach::LayoutDetachParentMutation,
     ) -> Option<bool> {
         let _scope = self.NativeScrollPassScope();
         let object = self.tree_.as_mut()?.GetLayoutObjectForNodeMut(node)?;

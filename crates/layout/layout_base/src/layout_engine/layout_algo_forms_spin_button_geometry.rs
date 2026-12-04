@@ -7,7 +7,7 @@ impl LayoutEngine {
         &self,
         node_id: u64,
         absolute: foundation::gfx::PointF,
-    ) -> Option<foundation::spin_button_geometry::SpinButtonGeometry> {
+    ) -> Option<crate::spin_button_geometry::SpinButtonGeometry> {
         let _scope = self.NativeScrollPassScope();
         let object = self.tree_.as_ref()?.OutputNode(node_id)?;
         let box_ = DynamicTo::<LayoutBox>(object as *const LayoutObject as *mut LayoutObject);
@@ -25,7 +25,7 @@ impl LayoutEngine {
             },
             |style| style.GetWritingDirection(),
         );
-        Some(foundation::spin_button_geometry::SpinButtonGeometry {
+        Some(crate::spin_button_geometry::SpinButtonGeometry {
             local: foundation::gfx::point_conversions::ToRoundedPoint(local),
             size: box_.StitchedSize(),
             line_over: direction.LineOver(),

@@ -129,7 +129,7 @@ pub fn VerticalScrollDistance(
     if !overflow_scrollable && !editable {
         return 0;
     }
-    foundation::scroll_utils::CalculatePageStep(padding_height.min(visible_height))
+    interaction_scrolling::cc::input::scroll_utils::CalculatePageStep(padding_height.min(visible_height))
 }
 pub fn PageMovementSelectionOptions(
     alter: A,

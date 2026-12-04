@@ -5,7 +5,8 @@ use super::*;
 use crate::internal::{
     layout_box_model_object::LayoutBoxModelObject, map_coordinates_flags::MapCoordinatesFlags,
 };
-use foundation::{slider_geometry::SliderTrackGeometry, PhysicalOffset};
+use crate::slider_geometry::SliderTrackGeometry;
+use foundation::PhysicalOffset;
 impl LayoutEngine {
     /// A synchronous prepared-geometry query. Each id resolves to its resident
     /// native LayoutObject; coordinate conversion uses the same transform path
@@ -83,7 +84,7 @@ impl LayoutEngine {
         &self,
         host_id: u64,
         container_id: u64,
-    ) -> foundation::slider_geometry::SliderStyleFacts {
+    ) -> crate::slider_geometry::SliderStyleFacts {
         let _scope = self.NativeScrollPassScope();
         let host = self
             .tree_
@@ -109,7 +110,7 @@ impl LayoutEngine {
         let container_horizontal = container
             .and_then(|container| unsafe { container.Style().as_ref() })
             .map(|style| style.IsHorizontalWritingMode());
-        foundation::slider_geometry::SliderStyleFacts {
+        crate::slider_geometry::SliderStyleFacts {
             host_appearance,
             host_has_rotate_or_rotate_z,
             container_horizontal,

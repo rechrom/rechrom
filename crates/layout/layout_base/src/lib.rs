@@ -13,6 +13,11 @@
 // Chromium identifiers (methods, enum variants, kConstants) keep their source spelling.
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
+pub mod layout_detach;
+pub mod vtt_geometry;
+pub mod spatial_navigation;
+pub mod spin_button_geometry;
+pub mod slider_geometry;
 pub use foundation::UnsupportedLayout;
 
 // `shared_api`, `internal_headers`, `nodes`, `shared_runtime`, boundary, and

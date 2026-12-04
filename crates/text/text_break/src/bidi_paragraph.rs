@@ -151,7 +151,7 @@ impl BidiParagraph {
                     i += 1;
                 }
             }
-            let bidi_class = foundation::unicode_data::BidiClass(ch);
+            let bidi_class = crate::unicode_data::BidiClass(ch);
             match bidi_class {
                 U_LEFT_TO_RIGHT => return Some(TextDirection::kLtr),
                 U_RIGHT_TO_LEFT | U_RIGHT_TO_LEFT_ARABIC => return Some(TextDirection::kRtl),

@@ -32,8 +32,8 @@ pub(super) struct UserActionElements {
     focused_element_change_observers:
         std::cell::RefCell<HashMap<usize, std::rc::Rc<dyn FocusedElementChangeObserver>>>,
     had_keyboard_event: bool,
-    accessibility_always_show_focus: foundation::shared_value::SharedValue<bool>,
-    focus_without_user_activation_policy_allowed: foundation::shared_value::SharedValue<bool>,
+    accessibility_always_show_focus: crate::shared_value::SharedValue<bool>,
+    focus_without_user_activation_policy_allowed: crate::shared_value::SharedValue<bool>,
 }
 
 impl Default for UserActionElements {
@@ -49,7 +49,7 @@ impl Default for UserActionElements {
             accessibility_always_show_focus: Default::default(),
             // permissions_policy_features.json5:346-350, EnableForAll.
             focus_without_user_activation_policy_allowed:
-                foundation::shared_value::SharedValue::new(true),
+                crate::shared_value::SharedValue::new(true),
         }
     }
 }
@@ -112,7 +112,7 @@ impl PersistentDocument {
     /// Policy parsing/updates must write this owner, never a Page-side mirror.
     pub fn FocusWithoutUserActivationPolicyOwner(
         &self,
-    ) -> foundation::shared_value::SharedValue<bool> {
+    ) -> crate::shared_value::SharedValue<bool> {
         self.user_action_elements
             .focus_without_user_activation_policy_allowed
             .clone()
@@ -166,7 +166,7 @@ impl PersistentDocument {
     }
     pub fn SetAccessibilityAlwaysShowFocusOwner(
         &mut self,
-        owner: foundation::shared_value::SharedValue<bool>,
+        owner: crate::shared_value::SharedValue<bool>,
     ) {
         self.user_action_elements.accessibility_always_show_focus = owner;
     }

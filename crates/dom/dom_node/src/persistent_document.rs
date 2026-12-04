@@ -1337,7 +1337,7 @@ pub struct PersistentDocument {
     is_for_markup_sanitization: bool,
     pub(super) base_url: crate::document_base_url::DocumentBaseURL,
     navigation_document_token: Rc<crate::navigation_tokens::DocumentTokenOwner>,
-    fragment_directive: Rc<foundation::fragment_directive::FragmentDirective>,
+    fragment_directive: Rc<crate::fragment_directive::FragmentDirective>,
     document_speculation_rules: RefCell<Option<Rc<dyn DocumentSpeculationRules>>>,
     form_state_drops_referenced_file_paths: Cell<bool>,
     // Document owns the actual tracker Rc; Any only avoids a DOM -> default dependency.
@@ -2363,7 +2363,7 @@ impl PersistentDocument {
         self.document_url = url;
         self.UpdateBaseURL();
     }
-    pub fn FragmentDirectiveState(&self) -> Rc<foundation::fragment_directive::FragmentDirective> {
+    pub fn FragmentDirectiveState(&self) -> Rc<crate::fragment_directive::FragmentDirective> {
         self.fragment_directive.clone()
     }
 

@@ -611,7 +611,7 @@ impl ScrollableArea for FrameScrollableArea {
             ScrollDirectionPhysical::kScrollLeft => foundation::PhysicalDirection::kLeft,
             ScrollDirectionPhysical::kScrollRight => foundation::PhysicalDirection::kRight,
         };
-        let line_step = foundation::scroll_utils::kPixelsPerLineStep as f32;
+        let line_step = crate::cc::input::scroll_utils::kPixelsPerLineStep as f32;
         let animation = self.owner.SnapAnimationState(&self.area);
         let Some((handled, plan)) = self.owner.WithUserScroll(&self.area, |source| {
             source.PlanSnapForUserScroll(kind, direction, line_step, animation)

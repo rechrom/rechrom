@@ -4,10 +4,10 @@
 // state_machine_util.h:25-32; editing_utilities.cc:716-728,761-774.
 pub use super::state_machines::text_segmentation_machine_state::TextSegmentationMachineState;
 use foundation::{
-    emoji_property_data::{kEmojiModifierBaseRanges, kEmojiRanges, HasEmojiProperty},
-    grapheme_break_property_data::IsExtendedPictographic,
     unicode::{CombiningClass, IsVariationSelector},
 };
+use text_break::emoji_property_data::{kEmojiModifierBaseRanges, kEmojiRanges, HasEmojiProperty};
+use text_break::grapheme_break_property_data::IsExtendedPictographic;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
     Start,

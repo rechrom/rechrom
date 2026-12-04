@@ -71,7 +71,7 @@ pub fn PrepareAccessibilityCoordinates(
         if zoom > 1.0 {
             value += if value < 0.0 { -0.5 } else { 0.5 };
         }
-        foundation::numeric_conversion::RoundForImpreciseConversionI32((value / zoom) as f64) as f64
+        crate::numeric_conversion::RoundForImpreciseConversionI32((value / zoom) as f64) as f64
     };
     Ok(AccessibilityCoordinates::Prepared {
         screen_x: adjust(screen_center.x()),

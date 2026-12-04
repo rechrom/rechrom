@@ -11,7 +11,7 @@ impl LayoutObject {
     pub fn DestroyAndCleanupAnonymousWrappers(
         &mut self,
         performing_reattach: bool,
-    ) -> Option<foundation::layout_detach::LayoutDetachedParent> {
+    ) -> Option<crate::layout_detach::LayoutDetachedParent> {
         self.CheckIsNotDestroyed();
         let mut destroy_root = self as *mut LayoutObject;
         let mut parent = self.Parent();
@@ -32,7 +32,7 @@ impl LayoutObject {
             while unsafe { &*parent }.IsAnonymous() {
                 parent = unsafe { &*parent }.Parent();
             }
-            Some(foundation::layout_detach::LayoutDetachedParent {
+            Some(crate::layout_detach::LayoutDetachedParent {
                 element: unsafe { &*parent }
                     .GetNode()
                     .filter(|node| node.IsElementNode())

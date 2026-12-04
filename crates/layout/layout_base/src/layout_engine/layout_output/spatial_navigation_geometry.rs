@@ -10,7 +10,7 @@ use crate::internal::{
     map_coordinates_flags::{MapCoordinatesFlags, MapCoordinatesMode},
 };
 use foundation::graphics_types::graphics::visual_rect_flags::VisualRectFlags;
-use foundation::spatial_navigation::SpatialNavigationDirection;
+use crate::spatial_navigation::SpatialNavigationDirection;
 use foundation::{gfx, DynamicTo, LayoutUnit, PhysicalRect, Vector};
 use layout_geometry::geometry::physical_rect::PhysicalRectExt;
 impl LayoutNode<'_> {

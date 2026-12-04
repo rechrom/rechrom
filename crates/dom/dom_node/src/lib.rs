@@ -8,6 +8,12 @@
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 // Test linkage to the real Layout providers of layout_style's link-time
 // symbols (a dev-dependency only; production code names no Layout package).
+pub mod fragment_directive;
+pub mod web_time_ranges;
+pub mod origin_access_list;
+pub mod shared_value;
+pub mod media_element;
+pub mod select_content_types;
 #[cfg(test)]
 extern crate layout as _;
 pub mod user_interaction_state;

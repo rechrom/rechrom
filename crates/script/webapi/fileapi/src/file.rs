@@ -75,7 +75,7 @@ impl File {
         bytes: Arc<[u8]>,
     ) -> Arc<Self> {
         let name = if display_name.is_empty() {
-            foundation::file_path::BaseName(&path)
+            crate::file_path::BaseName(&path)
         } else {
             display_name
         };
@@ -305,7 +305,7 @@ impl File {
         let relative = decode(&state[*index + 2])?;
         *index += 3;
         let name = if relative.is_empty() && name.is_empty() {
-            foundation::file_path::BaseName(&path)
+            crate::file_path::BaseName(&path)
         } else {
             name
         };

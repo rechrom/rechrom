@@ -291,7 +291,7 @@ fn IsBreakableSpaceOrOtherSeparator(character: u16) -> bool {
 // ICU's U_WHITE_SPACE_NEUTRAL value is 9.
 // cpp: layoutng_inline/line_breaker.cc:205-207
 fn IsBidiTrailingSpace(character: u16) -> bool {
-    foundation::unicode_data::BidiClass(u32::from(character)) == 9
+    text_break::unicode_data::BidiClass(u32::from(character)) == 9
 }
 
 fn IsAllBreakableSpaces(text: &String, start: u32, end: u32) -> bool {
