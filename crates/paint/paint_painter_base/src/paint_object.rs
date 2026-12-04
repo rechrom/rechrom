@@ -396,6 +396,25 @@ impl<'n, 'f> PaintObject<'n, 'f> {
         }
     }
 
+    /// FragmentData::PaintOffset() (fragment_data.h:32-38): the offset in
+    /// the LOCAL border box property space, the space CullRectUpdater stores
+    /// FragmentData::GetCullRect / GetContentsCullRect in. Cull tests of a
+    /// layer's visual rects (PaintLayerPainter::FirstFragmentVisualRect,
+    /// ContentsVisualRect) move by this offset, never the flat one.
+    pub fn LocalPaintOffset(self) -> Offset {
+        let Some(data) = self.data else {
+            return self.fixture.map_or_else(Offset::default, |node| Offset {
+                x: node.paint_offset.x + node.paint_snap_offset.x,
+                y: node.paint_offset.y + node.paint_snap_offset.y,
+            });
+        };
+        let local = data.PaintOffset();
+        Offset {
+            x: local.left.ToDouble(),
+            y: local.top.ToDouble(),
+        }
+    }
+
     pub fn PixelSnappedRect(self, rect: &PaintRect) -> PaintRect {
         PixelSnappedRectInPropertySpace(rect, self.paint_snap_offset(), self.pixel_snap_scale())
     }
