@@ -235,20 +235,26 @@ fn page_settles_system_font_requests_before_publishing_glyphs() {
         }
         assert!(!page.IsLoading());
         let frame = page.CurrentFrame().expect("settled font/layout frame");
-        fn collect(
-            node: &layout::result::FragmentPaintData,
+        // TextFragmentPainter reads the glyphs from the resident FragmentItem's
+        // ShapeResult and the faces from the document's paint resources.
+        fn collect_from(
+            node: layout::result::PaintFragmentCursor<'_>,
             fonts: &mut Vec<SharedFontBytes>,
         ) {
-            for run in &node.paint.glyph_runs {
-                if let Some(resources) = &node.resources {
+            if let (Some(runs), Some(resources)) = (node.PaintGlyphRuns(), node.DocumentResources())
+            {
+                for run in runs.iter() {
                     if let Some(face) = resources.fonts.get(run.font_face_index as usize) {
                         fonts.push(face.bytes.clone());
                     }
                 }
             }
-            for child in &node.children {
-                collect(child, fonts);
+            for child in node.Children() {
+                collect_from(child, fonts);
             }
+        }
+        fn collect(handle: &layout::result::LayoutResultHandle, fonts: &mut Vec<SharedFontBytes>) {
+            collect_from(layout::result::PaintFragmentCursor::FromHandle(handle), fonts);
         }
         let mut selected = Vec::new();
         collect(&frame.fragments, &mut selected);

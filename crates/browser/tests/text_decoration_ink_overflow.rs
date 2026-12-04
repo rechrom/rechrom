@@ -88,11 +88,14 @@ fn thick_offset_underline_expands_source_text_ink_overflow() {
             find_text(PaintFragmentCursor::FromHandle(&frame.fragments)).expect("text fragment");
         let text = text.PaintData();
         assert!(text
-            .paint
-            .style
-            .applied_text_decorations
+            .Style()
+            .expect("text fragment reads its live ComputedStyle")
+            .AppliedTextDecorations()
             .iter()
-            .any(|decoration| decoration.underline));
+            .any(|decoration| {
+                (decoration.Lines() & foundation::TextDecorationLine::kUnderline)
+                    != foundation::TextDecorationLine::kNone
+            }));
         let overflow = text
             .paint
             .self_ink_overflow

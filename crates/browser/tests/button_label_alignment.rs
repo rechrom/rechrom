@@ -5,7 +5,10 @@ use support::test_thread;
 
 use browser::page::Page;
 use foundation::ETextAlign;
-use layout::{result::FragmentPaintData, values::{FontFace, NodeKind, Offset}};
+use layout::{
+    result::{FragmentPaintData, PaintFragmentCursor},
+    values::{FontFace, NodeKind, Offset},
+};
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
@@ -95,19 +98,19 @@ fn fixture(author_color: bool) -> Page {
 }
 
 fn find_fragment<'a>(
-    node: &'a FragmentPaintData,
+    node: PaintFragmentCursor<'a>,
     parent: Offset,
-    predicate: &impl Fn(&FragmentPaintData) -> bool,
-) -> Option<(&'a FragmentPaintData, Offset)> {
+    predicate: &dyn Fn(&FragmentPaintData) -> bool,
+) -> Option<(PaintFragmentCursor<'a>, Offset)> {
+    let data = node.PaintData();
     let absolute = Offset {
-        x: parent.x + node.offset.x,
-        y: parent.y + node.offset.y,
+        x: parent.x + data.offset.x,
+        y: parent.y + data.offset.y,
     };
-    if predicate(node) {
+    if predicate(data) {
         return Some((node, absolute));
     }
-    node.children
-        .iter()
+    node.Children()
         .find_map(|child| find_fragment(child, absolute, predicate))
 }
 
@@ -130,14 +133,17 @@ fn assert_label_alignment(page: &Page, name: &str, align: ETextAlign) {
     );
     let id = document.Node(index).Id();
     let frame = page.CurrentFrame().unwrap();
-    let (control, origin) = find_fragment(&frame.fragments, Offset::default(), &|fragment| {
-        fragment.node_id == id
-    })
+    let (control, origin) = find_fragment(
+        PaintFragmentCursor::FromHandle(&frame.fragments),
+        Offset::default(),
+        &|fragment| fragment.node_id == id,
+    )
     .unwrap();
     let (label, label_origin) = find_fragment(control, Offset::default(), &|fragment| {
         fragment.paint.SourceKind() == NodeKind::kText
     })
     .unwrap();
+    let (control, label) = (control.PaintData(), label.PaintData());
     // label_origin includes the control's offset, so remove that offset to
     // compare positions in the control's own content box. Padding/border=0.
     let actual = label_origin.x - control.offset.x;

@@ -5,7 +5,7 @@ use support::test_thread;
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::{
-    result::FragmentPaintData,
+    result::{FragmentPaintData, PaintFragmentCursor},
     values::FontFace,
     testing::{LayoutObject, LayoutObjectFactoryScope},
 };
@@ -118,19 +118,25 @@ fn native<'a>(page: &'a Page, name: &str) -> &'a LayoutObject {
     panic!("missing native layout object {name}")
 }
 
-fn find_fragment(node: &FragmentPaintData, wanted: u64) -> Option<&FragmentPaintData> {
-    if node.node_id == wanted {
+fn find_fragment(node: PaintFragmentCursor<'_>, wanted: u64) -> Option<PaintFragmentCursor<'_>> {
+    if node.PaintData().node_id == wanted {
         Some(node)
     } else {
-        node.children
-            .iter()
+        node.Children()
             .find_map(|child| find_fragment(child, wanted))
     }
 }
 
+fn fragment_cursor<'a>(page: &'a Page, name: &str) -> PaintFragmentCursor<'a> {
+    find_fragment(
+        PaintFragmentCursor::FromHandle(&page.CurrentFrame().unwrap().fragments),
+        id(page, name),
+    )
+    .unwrap_or_else(|| panic!("missing published fragment {name}"))
+}
+
 fn fragment<'a>(page: &'a Page, name: &str) -> &'a FragmentPaintData {
-    find_fragment(&page.CurrentFrame().unwrap().fragments, id(page, name))
-        .unwrap_or_else(|| panic!("missing published fragment {name}"))
+    fragment_cursor(page, name).PaintData()
 }
 
 fn set_attribute(page: &mut Page, name: &str, attribute: &str, value: &str) {
@@ -189,7 +195,7 @@ fn hidden_svg_source_kinds_keep_descendant_layout_and_empty_visual_geometry() {
             let fragment = fragment(&page, name);
             assert!(fragment.paint.svg_hidden_container);
             assert_eq!(fragment.paint.SourceKind(), expected);
-            assert!(!fragment.children.is_empty());
+            assert!(fragment_cursor(&page, name).Children().next().is_some());
         }
         for name in ["definition", "clip-shape"] {
             let object = native(&page, name);

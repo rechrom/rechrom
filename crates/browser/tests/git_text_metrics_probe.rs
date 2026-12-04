@@ -207,14 +207,17 @@ fn git_text_metrics_probe() {
             );
             let mut transform = Some(chunk.properties.transform.clone());
             while let Some(node) = transform {
-                eprintln!(
-                    "  CHUNK_TRANSFORM id={} tx={} ty={} reasons={:?}",
-                    node.id,
-                    node.matrix.values[12],
-                    node.matrix.values[13],
-                    node.direct_compositing_reasons,
-                );
-                transform = node.parent.clone();
+                transform = paint::artifact::property_cell::with_access(|access| {
+                    let state = node.state(access);
+                    eprintln!(
+                        "  CHUNK_TRANSFORM id={} tx={} ty={} reasons={:?}",
+                        node.id,
+                        state.matrix.values[12],
+                        state.matrix.values[13],
+                        state.direct_compositing_reasons,
+                    );
+                    state.parent.clone()
+                });
             }
         }
     }
@@ -289,14 +292,17 @@ fn git_text_metrics_probe() {
                 .expect("headline glyph paint chunk");
             let mut transform = Some(chunk.properties.transform.clone());
             while let Some(node) = transform {
-                eprintln!(
-                    "  TRANSFORM id={} tx={} ty={} reasons={:?}",
-                    node.id,
-                    node.matrix.values[12],
-                    node.matrix.values[13],
-                    node.direct_compositing_reasons,
-                );
-                transform = node.parent.clone();
+                transform = paint::artifact::property_cell::with_access(|access| {
+                    let state = node.state(access);
+                    eprintln!(
+                        "  TRANSFORM id={} tx={} ty={} reasons={:?}",
+                        node.id,
+                        state.matrix.values[12],
+                        state.matrix.values[13],
+                        state.direct_compositing_reasons,
+                    );
+                    state.parent.clone()
+                });
             }
         }
     }

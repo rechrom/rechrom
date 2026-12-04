@@ -375,7 +375,8 @@ fn html_box_publishes_region_capture_and_tracked_subrects() {
         assert_eq!(fragment_tracking.len(), 1);
         assert_eq!(fragment_tracking[0].feature, 7);
         assert_eq!(fragment_tracking[0].id, tracked_id);
-        let artifact = &page.CurrentPaintArtifact().unwrap();
+        let current = page.CurrentPaintArtifact().unwrap();
+        let artifact = &*current;
         let access = paint::artifact::artifact_access();
         let regions = artifact
             .chunks.get(&access)
@@ -463,6 +464,7 @@ fn html_box_publishes_region_capture_and_tracked_subrects() {
                 && metadata.tracked_element_rects.is_none())));
 
         drop(access);
+        drop(current);
         assert!(page.ClearTrackedElementSubRect(node_id, 7));
         for _ in 0..20 {
             page.RunTask().unwrap();
