@@ -10,3 +10,6 @@ font_engine = { path = "../../font_engine" }
 layout_base = { path = "../layout_base" }
 layout_geometry = { path = "../layout_geometry" }
 layout_style = { path = "../layout_style" }
+# Shared roots the clip and mask content builders name (svg_clip_content.rs).
+layout_style_paint = { path = "../layout_style_paint" }
+paint_input_types = { path = "../paint_input_types" }

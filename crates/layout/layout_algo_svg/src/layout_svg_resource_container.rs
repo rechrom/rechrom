@@ -354,6 +354,39 @@ impl LayoutSVGResourceContainer {
     }
 }
 
+/// IsLayoutObjectOfResourceContainer (layout_svg_resource_container.cc:
+/// 388-396).
+fn IsLayoutObjectOfResourceContainer(object: &LayoutObject) -> bool {
+    let mut current = object as *const LayoutObject;
+    while let Some(object) = unsafe { current.as_ref() } {
+        if object.IsSVGResourceContainer() {
+            return true;
+        }
+        current = object.Parent();
+    }
+    false
+}
+
+/// LayoutSVGResourceContainer::StyleChanged
+/// (layout_svg_resource_container.cc:398-405), called from
+/// LayoutSVGModelObject::StyleDidChange (layout_svg_model_object.cc:179-199)
+/// for an attached object whose style has a difference: the resource
+/// containing `object` drops its cached content and invalidates its clients.
+pub(crate) fn StyleChanged(
+    object: &mut LayoutObject,
+    diff: layout_style::style::style_difference::StyleDifference,
+) {
+    if object.Parent().is_null() || !diff.HasDifference() {
+        return;
+    }
+    // If this LayoutObject is the child of a resource container and it
+    // requires repainting because of changes to CSS properties such as
+    // 'visibility', upgrade to invalidate layout.
+    let needs_layout =
+        diff.NeedsNormalPaintInvalidation() && IsLayoutObjectOfResourceContainer(object);
+    crate::svg_resources::MarkForLayoutAndParentResourceInvalidation(object, needs_layout);
+}
+
 /// The resource classes are `#[repr(C)]` with their base first, as each
 /// asserts; `object.RuntimeClass()` selected the class.
 pub(crate) fn Downcast<T>(object: &LayoutObject) -> &T {

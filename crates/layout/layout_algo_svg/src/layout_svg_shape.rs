@@ -555,4 +555,8 @@ pub fn SvgShapeStyleDidChange(
     {
         shape.stroke_path_cache.get_mut().take();
     }
+    // LayoutSVGModelObject::StyleDidChange (layout_svg_model_object.cc:
+    // 198-199): a shape inside a clipPath / mask / pattern drops its
+    // resource's cached content.
+    crate::layout_svg_resource_container::StyleChanged(flow, difference);
 }
