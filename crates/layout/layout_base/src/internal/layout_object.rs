@@ -502,8 +502,13 @@ pub enum LayoutObjectClass {
     SvgHiddenContainer,
     SvgResourceClipper,
     SvgResourceMasker,
-    SvgResourcePaintServer,
-    SvgResourceAuxiliary,
+    // One tag per most-derived Chromium resource class
+    // (core/layout/svg/layout_svg_resource_*.h).
+    SvgResourceLinearGradient,
+    SvgResourceRadialGradient,
+    SvgResourcePattern,
+    SvgResourceFilter,
+    SvgResourceMarker,
     SvgViewportContainer,
     SvgShape,
     SvgRoot,
@@ -520,6 +525,17 @@ pub enum LayoutObjectClass {
 }
 
 impl LayoutObjectClass {
+    /// LayoutSVGResourceContainer::IsSVGPaintServer over the most-derived
+    /// class (core/layout/svg/layout_svg_resource_container.h:65-71).
+    pub fn IsSVGPaintServer(self) -> bool {
+        matches!(
+            self,
+            Self::SvgResourceLinearGradient
+                | Self::SvgResourceRadialGradient
+                | Self::SvgResourcePattern
+        )
+    }
+
     pub fn IsTableClass(self) -> bool {
         matches!(
             self,

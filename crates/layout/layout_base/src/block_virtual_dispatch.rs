@@ -113,8 +113,11 @@ pub extern "Rust" fn DispatchLayoutObjectIsBox(object: *const LayoutObject) -> b
             | LayoutObjectClass::SvgViewportContainer
             | LayoutObjectClass::SvgHiddenContainer
             | LayoutObjectClass::SvgResourceMasker
-            | LayoutObjectClass::SvgResourcePaintServer
-            | LayoutObjectClass::SvgResourceAuxiliary
+            | LayoutObjectClass::SvgResourceLinearGradient
+            | LayoutObjectClass::SvgResourceRadialGradient
+            | LayoutObjectClass::SvgResourcePattern
+            | LayoutObjectClass::SvgResourceFilter
+            | LayoutObjectClass::SvgResourceMarker
             | LayoutObjectClass::SvgResourceClipper
             | LayoutObjectClass::SvgForeignObject
             | LayoutObjectClass::SvgShape
@@ -160,8 +163,11 @@ pub extern "Rust" fn DispatchLayoutObjectIsLayoutBlock(object: *const LayoutObje
             | LayoutObjectClass::SvgViewportContainer
             | LayoutObjectClass::SvgHiddenContainer
             | LayoutObjectClass::SvgResourceMasker
-            | LayoutObjectClass::SvgResourcePaintServer
-            | LayoutObjectClass::SvgResourceAuxiliary
+            | LayoutObjectClass::SvgResourceLinearGradient
+            | LayoutObjectClass::SvgResourceRadialGradient
+            | LayoutObjectClass::SvgResourcePattern
+            | LayoutObjectClass::SvgResourceFilter
+            | LayoutObjectClass::SvgResourceMarker
             | LayoutObjectClass::SvgResourceClipper
             | LayoutObjectClass::SvgForeignObject
             | LayoutObjectClass::SvgShape
@@ -188,8 +194,11 @@ pub extern "Rust" fn DispatchLayoutObjectIsLayoutBlockFlow(object: *const Layout
             | LayoutObjectClass::SvgViewportContainer
             | LayoutObjectClass::SvgHiddenContainer
             | LayoutObjectClass::SvgResourceMasker
-            | LayoutObjectClass::SvgResourcePaintServer
-            | LayoutObjectClass::SvgResourceAuxiliary
+            | LayoutObjectClass::SvgResourceLinearGradient
+            | LayoutObjectClass::SvgResourceRadialGradient
+            | LayoutObjectClass::SvgResourcePattern
+            | LayoutObjectClass::SvgResourceFilter
+            | LayoutObjectClass::SvgResourceMarker
             | LayoutObjectClass::SvgResourceClipper
             | LayoutObjectClass::SvgForeignObject
             | LayoutObjectClass::SvgShape
@@ -511,8 +520,11 @@ pub extern "Rust" fn DispatchLayoutObjectIsSVG(object: *const LayoutObject) -> b
             | LayoutObjectClass::SvgViewportContainer
             | LayoutObjectClass::SvgHiddenContainer
             | LayoutObjectClass::SvgResourceMasker
-            | LayoutObjectClass::SvgResourcePaintServer
-            | LayoutObjectClass::SvgResourceAuxiliary
+            | LayoutObjectClass::SvgResourceLinearGradient
+            | LayoutObjectClass::SvgResourceRadialGradient
+            | LayoutObjectClass::SvgResourcePattern
+            | LayoutObjectClass::SvgResourceFilter
+            | LayoutObjectClass::SvgResourceMarker
             | LayoutObjectClass::SvgResourceClipper
             | LayoutObjectClass::SvgShape
             | LayoutObjectClass::SvgRoot
@@ -532,8 +544,11 @@ pub extern "Rust" fn DispatchLayoutObjectIsSVGContainer(object: *const LayoutObj
             | LayoutObjectClass::SvgViewportContainer
             | LayoutObjectClass::SvgHiddenContainer
             | LayoutObjectClass::SvgResourceMasker
-            | LayoutObjectClass::SvgResourcePaintServer
-            | LayoutObjectClass::SvgResourceAuxiliary
+            | LayoutObjectClass::SvgResourceLinearGradient
+            | LayoutObjectClass::SvgResourceRadialGradient
+            | LayoutObjectClass::SvgResourcePattern
+            | LayoutObjectClass::SvgResourceFilter
+            | LayoutObjectClass::SvgResourceMarker
             | LayoutObjectClass::SvgResourceClipper
             | LayoutObjectClass::SvgForeignObject
     )
@@ -546,8 +561,11 @@ pub extern "Rust" fn DispatchLayoutObjectIsSVGHiddenContainer(object: *const Lay
         class(object),
         LayoutObjectClass::SvgHiddenContainer
             | LayoutObjectClass::SvgResourceMasker
-            | LayoutObjectClass::SvgResourcePaintServer
-            | LayoutObjectClass::SvgResourceAuxiliary
+            | LayoutObjectClass::SvgResourceLinearGradient
+            | LayoutObjectClass::SvgResourceRadialGradient
+            | LayoutObjectClass::SvgResourcePattern
+            | LayoutObjectClass::SvgResourceFilter
+            | LayoutObjectClass::SvgResourceMarker
             | LayoutObjectClass::SvgResourceClipper
     )
 }
@@ -559,8 +577,11 @@ pub extern "Rust" fn DispatchLayoutObjectIsSVGResourceContainer(
         class(object),
         LayoutObjectClass::SvgResourceClipper
             | LayoutObjectClass::SvgResourceMasker
-            | LayoutObjectClass::SvgResourcePaintServer
-            | LayoutObjectClass::SvgResourceAuxiliary
+            | LayoutObjectClass::SvgResourceLinearGradient
+            | LayoutObjectClass::SvgResourceRadialGradient
+            | LayoutObjectClass::SvgResourcePattern
+            | LayoutObjectClass::SvgResourceFilter
+            | LayoutObjectClass::SvgResourceMarker
     )
 }
 
@@ -609,8 +630,11 @@ pub extern "Rust" fn DispatchLayoutObjectLocalToSVGParentTransform(
             | LayoutObjectClass::SvgViewportContainer
             | LayoutObjectClass::SvgHiddenContainer
             | LayoutObjectClass::SvgResourceMasker
-            | LayoutObjectClass::SvgResourcePaintServer
-            | LayoutObjectClass::SvgResourceAuxiliary
+            | LayoutObjectClass::SvgResourceLinearGradient
+            | LayoutObjectClass::SvgResourceRadialGradient
+            | LayoutObjectClass::SvgResourcePattern
+            | LayoutObjectClass::SvgResourceFilter
+            | LayoutObjectClass::SvgResourceMarker
             | LayoutObjectClass::SvgResourceClipper
             | LayoutObjectClass::SvgForeignObject
             | LayoutObjectClass::SvgRoot
@@ -745,8 +769,11 @@ pub extern "Rust" fn DispatchLayoutObjectIsChildAllowed(
         | LayoutObjectClass::SvgViewportContainer
         | LayoutObjectClass::SvgHiddenContainer
         | LayoutObjectClass::SvgResourceMasker
-        | LayoutObjectClass::SvgResourcePaintServer
-        | LayoutObjectClass::SvgResourceAuxiliary
+        | LayoutObjectClass::SvgResourceLinearGradient
+        | LayoutObjectClass::SvgResourceRadialGradient
+        | LayoutObjectClass::SvgResourcePattern
+        | LayoutObjectClass::SvgResourceFilter
+        | LayoutObjectClass::SvgResourceMarker
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgInline
@@ -856,8 +883,11 @@ pub extern "Rust" fn DispatchLayoutObjectIsEligibleForPaintOrLayoutContainment(
             | LayoutObjectClass::SvgViewportContainer
             | LayoutObjectClass::SvgHiddenContainer
             | LayoutObjectClass::SvgResourceMasker
-            | LayoutObjectClass::SvgResourcePaintServer
-            | LayoutObjectClass::SvgResourceAuxiliary
+            | LayoutObjectClass::SvgResourceLinearGradient
+            | LayoutObjectClass::SvgResourceRadialGradient
+            | LayoutObjectClass::SvgResourcePattern
+            | LayoutObjectClass::SvgResourceFilter
+            | LayoutObjectClass::SvgResourceMarker
             | LayoutObjectClass::SvgResourceClipper
             | LayoutObjectClass::SvgForeignObject
             | LayoutObjectClass::SvgShape
@@ -885,8 +915,11 @@ pub extern "Rust" fn DispatchLayoutObjectIsInitialLetterBox(object: *const Layou
         | LayoutObjectClass::SvgViewportContainer
         | LayoutObjectClass::SvgHiddenContainer
         | LayoutObjectClass::SvgResourceMasker
-        | LayoutObjectClass::SvgResourcePaintServer
-        | LayoutObjectClass::SvgResourceAuxiliary
+        | LayoutObjectClass::SvgResourceLinearGradient
+        | LayoutObjectClass::SvgResourceRadialGradient
+        | LayoutObjectClass::SvgResourcePattern
+        | LayoutObjectClass::SvgResourceFilter
+        | LayoutObjectClass::SvgResourceMarker
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
@@ -925,8 +958,11 @@ pub extern "Rust" fn DispatchLayoutObjectIsValidColumnSpannerInTree(
         | LayoutObjectClass::SvgViewportContainer
         | LayoutObjectClass::SvgHiddenContainer
         | LayoutObjectClass::SvgResourceMasker
-        | LayoutObjectClass::SvgResourcePaintServer
-        | LayoutObjectClass::SvgResourceAuxiliary
+        | LayoutObjectClass::SvgResourceLinearGradient
+        | LayoutObjectClass::SvgResourceRadialGradient
+        | LayoutObjectClass::SvgResourcePattern
+        | LayoutObjectClass::SvgResourceFilter
+        | LayoutObjectClass::SvgResourceMarker
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
@@ -994,8 +1030,11 @@ pub extern "Rust" fn DispatchLayoutObjectAddChild(
         | LayoutObjectClass::SvgViewportContainer
         | LayoutObjectClass::SvgHiddenContainer
         | LayoutObjectClass::SvgResourceMasker
-        | LayoutObjectClass::SvgResourcePaintServer
-        | LayoutObjectClass::SvgResourceAuxiliary
+        | LayoutObjectClass::SvgResourceLinearGradient
+        | LayoutObjectClass::SvgResourceRadialGradient
+        | LayoutObjectClass::SvgResourcePattern
+        | LayoutObjectClass::SvgResourceFilter
+        | LayoutObjectClass::SvgResourceMarker
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject => {
             let objects = LayoutObjectFactoryScope::Objects();
@@ -1091,8 +1130,11 @@ pub extern "Rust" fn DispatchLayoutObjectVirtualChildren(
         | LayoutObjectClass::SvgViewportContainer
         | LayoutObjectClass::SvgHiddenContainer
         | LayoutObjectClass::SvgResourceMasker
-        | LayoutObjectClass::SvgResourcePaintServer
-        | LayoutObjectClass::SvgResourceAuxiliary
+        | LayoutObjectClass::SvgResourceLinearGradient
+        | LayoutObjectClass::SvgResourceRadialGradient
+        | LayoutObjectClass::SvgResourcePattern
+        | LayoutObjectClass::SvgResourceFilter
+        | LayoutObjectClass::SvgResourceMarker
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
@@ -1147,8 +1189,11 @@ pub extern "Rust" fn DispatchLayoutObjectGetName(object: *const LayoutObject) ->
         LayoutObjectClass::SvgHiddenContainer => "LayoutSVGHiddenContainer",
         LayoutObjectClass::SvgResourceClipper => "LayoutSVGResourceClipper",
         LayoutObjectClass::SvgResourceMasker => "LayoutSVGResourceMasker",
-        LayoutObjectClass::SvgResourcePaintServer => "LayoutSVGResourcePaintServer",
-        LayoutObjectClass::SvgResourceAuxiliary => "LayoutSVGResourceAuxiliary",
+        LayoutObjectClass::SvgResourceLinearGradient => "LayoutSVGResourceLinearGradient",
+        LayoutObjectClass::SvgResourceRadialGradient => "LayoutSVGResourceRadialGradient",
+        LayoutObjectClass::SvgResourcePattern => "LayoutSVGResourcePattern",
+        LayoutObjectClass::SvgResourceFilter => "LayoutSVGResourceFilter",
+        LayoutObjectClass::SvgResourceMarker => "LayoutSVGResourceMarker",
         LayoutObjectClass::SvgViewportContainer => "LayoutSVGViewportContainer",
         LayoutObjectClass::SvgForeignObject => "LayoutSVGForeignObject",
         LayoutObjectClass::SvgShape => "LayoutSVGShape",
@@ -1203,8 +1248,11 @@ pub extern "Rust" fn DispatchLayoutBlockFlowCreatesNewFormattingContext(
             | LayoutObjectClass::SvgViewportContainer
             | LayoutObjectClass::SvgHiddenContainer
             | LayoutObjectClass::SvgResourceMasker
-            | LayoutObjectClass::SvgResourcePaintServer
-            | LayoutObjectClass::SvgResourceAuxiliary
+            | LayoutObjectClass::SvgResourceLinearGradient
+            | LayoutObjectClass::SvgResourceRadialGradient
+            | LayoutObjectClass::SvgResourcePattern
+            | LayoutObjectClass::SvgResourceFilter
+            | LayoutObjectClass::SvgResourceMarker
             | LayoutObjectClass::SvgResourceClipper
             | LayoutObjectClass::SvgForeignObject
             | LayoutObjectClass::SvgShape
@@ -1240,8 +1288,11 @@ pub extern "Rust" fn LayoutBoxCreatesNewFormattingContextProvider(box_: &LayoutB
         | LayoutObjectClass::SvgViewportContainer
         | LayoutObjectClass::SvgHiddenContainer
         | LayoutObjectClass::SvgResourceMasker
-        | LayoutObjectClass::SvgResourcePaintServer
-        | LayoutObjectClass::SvgResourceAuxiliary
+        | LayoutObjectClass::SvgResourceLinearGradient
+        | LayoutObjectClass::SvgResourceRadialGradient
+        | LayoutObjectClass::SvgResourcePattern
+        | LayoutObjectClass::SvgResourceFilter
+        | LayoutObjectClass::SvgResourceMarker
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
@@ -1280,8 +1331,11 @@ pub extern "Rust" fn LayoutBoxIsFragmentationContextRootProvider(box_: &LayoutBo
         | LayoutObjectClass::SvgViewportContainer
         | LayoutObjectClass::SvgHiddenContainer
         | LayoutObjectClass::SvgResourceMasker
-        | LayoutObjectClass::SvgResourcePaintServer
-        | LayoutObjectClass::SvgResourceAuxiliary
+        | LayoutObjectClass::SvgResourceLinearGradient
+        | LayoutObjectClass::SvgResourceRadialGradient
+        | LayoutObjectClass::SvgResourcePattern
+        | LayoutObjectClass::SvgResourceFilter
+        | LayoutObjectClass::SvgResourceMarker
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
@@ -1424,8 +1478,11 @@ fn IsLayoutBlockClass(runtime_class: LayoutObjectClass) -> bool {
             | LayoutObjectClass::SvgViewportContainer
             | LayoutObjectClass::SvgHiddenContainer
             | LayoutObjectClass::SvgResourceMasker
-            | LayoutObjectClass::SvgResourcePaintServer
-            | LayoutObjectClass::SvgResourceAuxiliary
+            | LayoutObjectClass::SvgResourceLinearGradient
+            | LayoutObjectClass::SvgResourceRadialGradient
+            | LayoutObjectClass::SvgResourcePattern
+            | LayoutObjectClass::SvgResourceFilter
+            | LayoutObjectClass::SvgResourceMarker
             | LayoutObjectClass::SvgResourceClipper
             | LayoutObjectClass::SvgForeignObject
             | LayoutObjectClass::SvgShape
@@ -1835,8 +1892,11 @@ pub extern "Rust" fn DispatchLayoutObjectStyleDidChange(
         | LayoutObjectClass::SvgViewportContainer
         | LayoutObjectClass::SvgHiddenContainer
         | LayoutObjectClass::SvgResourceMasker
-        | LayoutObjectClass::SvgResourcePaintServer
-        | LayoutObjectClass::SvgResourceAuxiliary
+        | LayoutObjectClass::SvgResourceLinearGradient
+        | LayoutObjectClass::SvgResourceRadialGradient
+        | LayoutObjectClass::SvgResourcePattern
+        | LayoutObjectClass::SvgResourceFilter
+        | LayoutObjectClass::SvgResourceMarker
         | LayoutObjectClass::SvgResourceClipper => {
             let factories = LayoutObjectFactoryScope::Objects();
             let update = unsafe { factories.as_ref() }
@@ -1951,8 +2011,11 @@ pub extern "Rust" fn DispatchLayoutObjectWillBeDestroyed(object: *mut LayoutObje
         | LayoutObjectClass::SvgViewportContainer
         | LayoutObjectClass::SvgHiddenContainer
         | LayoutObjectClass::SvgResourceMasker
-        | LayoutObjectClass::SvgResourcePaintServer
-        | LayoutObjectClass::SvgResourceAuxiliary
+        | LayoutObjectClass::SvgResourceLinearGradient
+        | LayoutObjectClass::SvgResourceRadialGradient
+        | LayoutObjectClass::SvgResourcePattern
+        | LayoutObjectClass::SvgResourceFilter
+        | LayoutObjectClass::SvgResourceMarker
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
@@ -2025,8 +2088,11 @@ pub extern "Rust" fn DispatchLayoutObjectRemoveChild(
         | LayoutObjectClass::SvgViewportContainer
         | LayoutObjectClass::SvgHiddenContainer
         | LayoutObjectClass::SvgResourceMasker
-        | LayoutObjectClass::SvgResourcePaintServer
-        | LayoutObjectClass::SvgResourceAuxiliary
+        | LayoutObjectClass::SvgResourceLinearGradient
+        | LayoutObjectClass::SvgResourceRadialGradient
+        | LayoutObjectClass::SvgResourcePattern
+        | LayoutObjectClass::SvgResourceFilter
+        | LayoutObjectClass::SvgResourceMarker
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
@@ -2066,8 +2132,11 @@ pub extern "Rust" fn DispatchLayoutBoxModelObjectCanMergeWith(
         | LayoutObjectClass::SvgViewportContainer
         | LayoutObjectClass::SvgHiddenContainer
         | LayoutObjectClass::SvgResourceMasker
-        | LayoutObjectClass::SvgResourcePaintServer
-        | LayoutObjectClass::SvgResourceAuxiliary
+        | LayoutObjectClass::SvgResourceLinearGradient
+        | LayoutObjectClass::SvgResourceRadialGradient
+        | LayoutObjectClass::SvgResourcePattern
+        | LayoutObjectClass::SvgResourceFilter
+        | LayoutObjectClass::SvgResourceMarker
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
@@ -2108,8 +2177,11 @@ pub extern "Rust" fn LayoutBoxCreateAnonymousBoxWithSameTypeAsProvider(
         | LayoutObjectClass::SvgViewportContainer
         | LayoutObjectClass::SvgHiddenContainer
         | LayoutObjectClass::SvgResourceMasker
-        | LayoutObjectClass::SvgResourcePaintServer
-        | LayoutObjectClass::SvgResourceAuxiliary
+        | LayoutObjectClass::SvgResourceLinearGradient
+        | LayoutObjectClass::SvgResourceRadialGradient
+        | LayoutObjectClass::SvgResourcePattern
+        | LayoutObjectClass::SvgResourceFilter
+        | LayoutObjectClass::SvgResourceMarker
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
@@ -2219,8 +2291,11 @@ fn is_box_class(class: LayoutObjectClass) -> bool {
             | LayoutObjectClass::SvgViewportContainer
             | LayoutObjectClass::SvgHiddenContainer
             | LayoutObjectClass::SvgResourceMasker
-            | LayoutObjectClass::SvgResourcePaintServer
-            | LayoutObjectClass::SvgResourceAuxiliary
+            | LayoutObjectClass::SvgResourceLinearGradient
+            | LayoutObjectClass::SvgResourceRadialGradient
+            | LayoutObjectClass::SvgResourcePattern
+            | LayoutObjectClass::SvgResourceFilter
+            | LayoutObjectClass::SvgResourceMarker
             | LayoutObjectClass::SvgResourceClipper
             | LayoutObjectClass::SvgForeignObject
             | LayoutObjectClass::SvgShape
@@ -2264,8 +2339,11 @@ pub extern "Rust" fn DispatchLayoutBoxModelUpdateFromStyle(object: *mut LayoutBo
         | LayoutObjectClass::SvgViewportContainer
         | LayoutObjectClass::SvgHiddenContainer
         | LayoutObjectClass::SvgResourceMasker
-        | LayoutObjectClass::SvgResourcePaintServer
-        | LayoutObjectClass::SvgResourceAuxiliary
+        | LayoutObjectClass::SvgResourceLinearGradient
+        | LayoutObjectClass::SvgResourceRadialGradient
+        | LayoutObjectClass::SvgResourcePattern
+        | LayoutObjectClass::SvgResourceFilter
+        | LayoutObjectClass::SvgResourceMarker
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
@@ -2447,8 +2525,11 @@ pub extern "Rust" fn DispatchLayoutObjectRespectsCSSOverflow(object: &LayoutObje
         | LayoutObjectClass::SvgViewportContainer
         | LayoutObjectClass::SvgHiddenContainer
         | LayoutObjectClass::SvgResourceMasker
-        | LayoutObjectClass::SvgResourcePaintServer
-        | LayoutObjectClass::SvgResourceAuxiliary
+        | LayoutObjectClass::SvgResourceLinearGradient
+        | LayoutObjectClass::SvgResourceRadialGradient
+        | LayoutObjectClass::SvgResourcePattern
+        | LayoutObjectClass::SvgResourceFilter
+        | LayoutObjectClass::SvgResourceMarker
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
         | LayoutObjectClass::SvgShape
@@ -2600,8 +2681,11 @@ pub extern "Rust" fn DispatchLayoutObjectQuadsInAncestorInternal(
         }
         LayoutObjectClass::SvgHiddenContainer
         | LayoutObjectClass::SvgResourceMasker
-        | LayoutObjectClass::SvgResourcePaintServer
-        | LayoutObjectClass::SvgResourceAuxiliary
+        | LayoutObjectClass::SvgResourceLinearGradient
+        | LayoutObjectClass::SvgResourceRadialGradient
+        | LayoutObjectClass::SvgResourcePattern
+        | LayoutObjectClass::SvgResourceFilter
+        | LayoutObjectClass::SvgResourceMarker
         | LayoutObjectClass::SvgResourceClipper => {
             // Source: core/layout/svg/layout_svg_hidden_container.h:57-62.
         }

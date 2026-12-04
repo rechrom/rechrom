@@ -237,6 +237,9 @@ pub type StitchedRowGapIndex = fn(
 #[derive(Clone, Copy, Default)]
 pub struct LayoutObjectFactorySet {
     pub svg_context_reference_box: Option<fn(&LayoutObject) -> foundation::gfx::RectF>,
+    /// SVG resource access (SVGResources, LayoutSVGResource* classes) for base
+    /// readers that cannot name the SVG package; see `svg_resource_hooks`.
+    pub svg_resources: Option<super::svg_resource_hooks::SvgResourceHooks>,
     /// Each painted marker with its LayoutSVGResourceMarker (svg_shape_painter.cc:256-280).
     pub svg_marker_paints:
         Option<fn(&LayoutObject) -> Vec<(super::paint_input::SvgMarkerPaint, *const LayoutObject)>>,
@@ -347,6 +350,10 @@ impl LayoutObjectFactorySet {
                     && self.svg_inline_text_scaled_font.is_some()
                     && self.svg_inline_text_scaling_factor.is_some(),
                 "the SVG factory requires svg_root_children and the SVG inline text font overrides"
+            );
+            assert!(
+                self.svg_resources.is_some(),
+                "the SVG factory requires the svg_resources hooks"
             );
         }
     }

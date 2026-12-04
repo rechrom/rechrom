@@ -39,6 +39,8 @@ pub use crate::boundary_types::{
 pub use crate::layout_result_handle::LayoutResultHandle;
 
 pub mod paint_resource_usage;
+// Live SVG resource access (phase LD); replaces DocumentStyleResources().
+pub mod svg_resource_access;
 // Live LayoutObject methods PrePaint and hit testing read (LC3-B).
 mod layout_object_paint_facts;
 

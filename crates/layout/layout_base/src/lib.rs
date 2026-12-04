@@ -268,6 +268,7 @@ pub mod internal {
     pub mod svg_character_data;
     pub mod svg_inline_node_data;
     pub mod svg_layout_info;
+    pub mod svg_resource_hooks;
     pub mod svg_length_adjust_type;
     pub mod svg_text_attributes_request;
     pub mod table_borders;

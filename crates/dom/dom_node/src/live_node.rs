@@ -680,6 +680,33 @@ impl<'a> LiveNode<'a> {
         crate::svg_element_layout::SVGPathLength(self.Data())
     }
 
+    /// The OriginatingTreeScope an SVG resource reference of this element
+    /// resolves in (SVGTreeScopedResources of the element's TreeScope; a use
+    /// instance resolves in its corresponding element's scope).
+    pub fn SVGResourceScope(
+        self,
+    ) -> layout_style::style::reference_clip_path_operation::SvgClipResourceScope {
+        self.document.SVGResourceScope(self.index)
+    }
+
+    /// LocalSVGResource::Target (core/svg/svg_resource.cc:215-226,
+    /// SVGURIReference::ObserveTarget): `TreeScope::getElementById(id)` in
+    /// `scope`, read live. None when `scope` names another Document, the
+    /// scope root is gone or no element has the id.
+    pub fn SVGResourceTarget(
+        self,
+        scope: layout_style::style::reference_clip_path_operation::SvgClipResourceScope,
+        id: &str,
+    ) -> Option<LiveNode<'a>> {
+        if scope.document_id != self.document.ArenaId() {
+            return None;
+        }
+        let root = self.document.FindNodeById(scope.tree_scope_id)?;
+        self.document
+            .FindElementByIdInTreeScope(root, id)
+            .map(|index| self.document.LiveNodeAt(index))
+    }
+
     /// SVGPatternElement's PatternAttributes::PatternContentElement (with
     /// href inheritance) as Style resolved it: the content element's node id.
     pub fn SVGPatternContentTarget(self) -> Option<u64> {
