@@ -5,7 +5,7 @@ pub mod http_request;
 pub mod http_transport_options;
 mod local_network_access;
 mod proxy_connector;
-pub use foundation::network_address_space::IPAddressSpace;
+pub use weborigin::network_address_space::IPAddressSpace;
 mod referrer_policy;
 mod request_trace;
 mod static_get;

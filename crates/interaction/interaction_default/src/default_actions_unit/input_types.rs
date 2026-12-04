@@ -320,7 +320,7 @@ pub fn SubmitForm(
         if ReadNode(&c.document, form, |document, _, _| {
             document
                 .SecurityContext()
-                .IsSandboxed(foundation::security::SandboxFlags::FORMS)
+                .IsSandboxed(weborigin::security::SandboxFlags::FORMS)
         })
         .unwrap_or(true)
         {
@@ -390,7 +390,7 @@ pub fn SubmitForm(
     if ReadNode(&c.document, form, |document, _, _| {
         document
             .SecurityContext()
-            .IsSandboxed(foundation::security::SandboxFlags::FORMS)
+            .IsSandboxed(weborigin::security::SandboxFlags::FORMS)
     })
     .unwrap_or(true)
     {

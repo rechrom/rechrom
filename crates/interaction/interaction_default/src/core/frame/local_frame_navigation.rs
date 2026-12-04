@@ -5,7 +5,7 @@
 //! LocalFrame::CanNavigate over canonical FrameTree and SecurityOrigin owners.
 //! The embedding resolves the target and lends live frame/security facts; this
 //! source helper owns the security decision and emits its ordered diagnostics.
-use foundation::security::{
+use weborigin::security::{
     CanAccessSecurityOrigin, DomainAndRegistry, OriginKey, SandboxFlags, SecurityOriginOwner,
 };
 use std::rc::Rc;

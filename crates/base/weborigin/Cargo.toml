@@ -1,0 +1,13 @@
+[package]
+name = "weborigin"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# Blink platform/weborigin values (SecurityOrigin, ReferrerPolicy, the
+# security and scheme policy) and the network and Content Security Policy
+# values they are named with. A value root several engines name: Loader,
+# DOM, Interaction and the script bindings.
+[dependencies]
+foundation = { path = ".." }
+url = "2"

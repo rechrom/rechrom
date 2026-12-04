@@ -32,6 +32,8 @@ enum Root {
 const ROOTS: &[(&str, Root)] = &[
     ("foundation", Root::Base),
     ("foundation_base", Root::Base),
+    // Blink platform/weborigin and its network / CSP values (crates/base/weborigin).
+    ("weborigin", Root::Value),
     // ui/gfx values (crates/base/gfx): geometry, transform facets,
     // colour spaces, SkColor4f. cc, Viz and the renderer all name them
     // (components/viz and cc depend on //ui/gfx).

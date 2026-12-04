@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+weborigin = { path = "../../base/weborigin" }
 image_decoders = { path = "../image_decoders" }
 executor = { path = "../../base/executor" }
 web_font = { path = "../../text/web_font" }

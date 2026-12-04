@@ -8,6 +8,7 @@ members = [
     "crates/script/quickjs",
     "crates/script/quickjs_tools",
     "crates/base",
+    "crates/base/weborigin",
     "crates/base/base",
     "crates/base/gfx",
     "crates/text/font_engine",

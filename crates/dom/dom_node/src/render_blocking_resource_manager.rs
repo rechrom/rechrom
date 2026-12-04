@@ -184,7 +184,7 @@ impl RenderBlockingElementLinkMap {
             return Vec::new();
         }
         let escaped =
-            foundation::url_escape::EncodeWithUrlEscapeSequences(&String::from_utf16_lossy(id))
+            weborigin::url_escape::EncodeWithUrlEscapeSequences(&String::from_utf16_lossy(id))
                 .encode_utf16()
                 .collect::<Vec<_>>();
         let mut emptied = Vec::new();

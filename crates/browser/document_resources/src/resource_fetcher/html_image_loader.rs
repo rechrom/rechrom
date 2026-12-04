@@ -348,9 +348,9 @@ impl DocumentResourceFetcher {
                     || n.Parent()
                         .is_some_and(|parent| d.Node(parent).IsHTMLElement("picture"))
                 {
-                    foundation::content_security_policy::CSPRequestContext::ImageSet
+                    weborigin::content_security_policy::CSPRequestContext::ImageSet
                 } else {
-                    foundation::content_security_policy::CSPRequestContext::Image
+                    weborigin::content_security_policy::CSPRequestContext::Image
                 },
                 match d.SecurityContext().Origin().Tuple() {
                     Some(origin) => loader::network::FetchOrigin::Tuple {

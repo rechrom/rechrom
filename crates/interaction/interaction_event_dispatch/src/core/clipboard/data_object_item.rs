@@ -308,7 +308,7 @@ impl DragDataFile {
                     .map(str::to_owned)
             })
             .map(|component| {
-                foundation::url_escape::DecodeUrlEscapeSequencesUtf8OrIsomorphic(&component)
+                weborigin::url_escape::DecodeUrlEscapeSequencesUtf8OrIsomorphic(&component)
             })
             .unwrap_or_default();
         Arc::new(Self {

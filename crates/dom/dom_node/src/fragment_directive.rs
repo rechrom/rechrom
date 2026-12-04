@@ -23,7 +23,7 @@ pub struct TextFragmentSelector<T = String> {
 impl TextFragmentSelector {
     pub fn FromTextDirective(directive: &str) -> Option<Self> {
         debug_assert!(!directive.contains('&'));
-        if foundation::url_escape::HasInvalidUrlEscapeSequences(directive) {
+        if weborigin::url_escape::HasInvalidUrlEscapeSequences(directive) {
             return None;
         }
         let mut terms: Vec<_> = directive.split(',').collect();
@@ -61,7 +61,7 @@ impl TextFragmentSelector {
         } else {
             ""
         };
-        let decode = foundation::url_escape::DecodeUrlEscapeSequencesUtf8;
+        let decode = weborigin::url_escape::DecodeUrlEscapeSequencesUtf8;
         Some(Self {
             kind: if terms.len() == 2 {
                 SelectorType::Range
@@ -76,7 +76,7 @@ impl TextFragmentSelector {
     }
     pub fn ToString(&self) -> String {
         let escape =
-            |s: &str| foundation::url_escape::EncodeWithUrlEscapeSequences(s).replace('-', "%2D");
+            |s: &str| weborigin::url_escape::EncodeWithUrlEscapeSequences(s).replace('-', "%2D");
         let mut result = String::new();
         if !self.prefix.is_empty() {
             result.push_str(&escape(&self.prefix));

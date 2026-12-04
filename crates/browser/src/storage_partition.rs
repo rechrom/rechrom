@@ -36,8 +36,8 @@ pub(crate) struct BrowserNetworkPermissionSettings {
     entries: std::sync::RwLock<
         std::collections::HashMap<
             (
-                foundation::security::OriginKey,
-                foundation::security::OriginKey,
+                weborigin::security::OriginKey,
+                weborigin::security::OriginKey,
                 u8,
             ),
             loader::document_loader::RawLocalNetworkPermissionStatus,
@@ -47,8 +47,8 @@ pub(crate) struct BrowserNetworkPermissionSettings {
 impl BrowserNetworkPermissionSettings {
     pub(crate) fn Get(
         &self,
-        requesting: &foundation::security::OriginKey,
-        embedding: &foundation::security::OriginKey,
+        requesting: &weborigin::security::OriginKey,
+        embedding: &weborigin::security::OriginKey,
         permission: loader::document_loader::RawLocalNetworkPermission,
     ) -> loader::document_loader::RawLocalNetworkPermissionStatus {
         self.entries
@@ -60,8 +60,8 @@ impl BrowserNetworkPermissionSettings {
     }
     pub(crate) fn Set(
         &self,
-        requesting: foundation::security::OriginKey,
-        embedding: foundation::security::OriginKey,
+        requesting: weborigin::security::OriginKey,
+        embedding: weborigin::security::OriginKey,
         permission: loader::document_loader::RawLocalNetworkPermission,
         status: loader::document_loader::RawLocalNetworkPermissionStatus,
     ) {

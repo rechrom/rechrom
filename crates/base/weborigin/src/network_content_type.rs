@@ -3,7 +3,7 @@
 //! mime_type_from_url.cc:35-49, Chromium revision 6c1d401f.
 fn strip(text: &str) -> &str {
     text.trim_matches(|c: char| {
-        (c as u32) <= u16::MAX as u32 && crate::unicode::IsSpaceOrNewline(c as u16)
+        (c as u32) <= u16::MAX as u32 && foundation::unicode::IsSpaceOrNewline(c as u16)
     })
 }
 pub struct ContentType {
@@ -64,7 +64,7 @@ pub fn MimeTypeFromDataURL(url: &str) -> std::string::String {
         return std::string::String::new();
     };
     if index > 5 {
-        crate::String::from(&url[5..index]).DeprecatedLower().Utf8()
+        foundation::String::from(&url[5..index]).DeprecatedLower().Utf8()
     } else {
         "text/plain".into()
     }

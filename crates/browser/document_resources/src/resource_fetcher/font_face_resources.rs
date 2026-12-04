@@ -8,7 +8,7 @@ use dom::font_loading::{
     FontFace as DOMFontFace, FontFaceError, FontFaceLoadSource, FontFaceLoadStatus,
     FontLoadingDocument,
 };
-use foundation::content_security_policy::{CSPRequestContext, CSPWorld};
+use weborigin::content_security_policy::{CSPRequestContext, CSPWorld};
 use foundation::{AtomicString, String as BlinkString, StringView};
 use style_parser::{
     at_rule_descriptors::{AsAtRuleDescriptorID, AtRuleDescriptorID as D},

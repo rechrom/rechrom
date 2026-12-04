@@ -684,7 +684,7 @@ impl LocalFrameDomain {
             .collect();
         for token in tokens {
             if let Some(document) = self.Document(token) {
-                let accessible = foundation::security::CanAccessSecurityOrigin(
+                let accessible = weborigin::security::CanAccessSecurityOrigin(
                     source_origin.as_ref(),
                     document
                         .borrow()

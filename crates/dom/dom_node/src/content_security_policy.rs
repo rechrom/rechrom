@@ -13,7 +13,7 @@ use base64::{
     engine::{GeneralPurpose, GeneralPurposeConfig},
     Engine as _,
 };
-use foundation::content_security_policy::*;
+use weborigin::content_security_policy::*;
 use sha2::{Digest, Sha256, Sha384, Sha512};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -71,7 +71,7 @@ struct Policy {
     reporting_api: bool,
     upgrade_insecure_requests: bool,
     block_all_mixed_content: bool,
-    sandbox: foundation::security::SandboxFlags,
+    sandbox: weborigin::security::SandboxFlags,
 }
 #[derive(Clone, Default)]
 struct CompiledPolicies {
@@ -791,7 +791,7 @@ fn parse_policy(
         reporting_api: false,
         upgrade_insecure_requests: false,
         block_all_mixed_content: false,
-        sandbox: foundation::security::SandboxFlags::default(),
+        sandbox: weborigin::security::SandboxFlags::default(),
     };
     let mut seen = HashSet::new();
     let mut report_uri = None;
@@ -878,7 +878,7 @@ fn parse_policy(
             }
             "sandbox" => {
                 if disposition == CSPHeaderType::Enforce {
-                    let (flags, invalid) = foundation::security::ParseSandboxPolicy(value);
+                    let (flags, invalid) = weborigin::security::ParseSandboxPolicy(value);
                     policy.sandbox = flags;
                     if !invalid.is_empty() {
                         error(errors,header,format!("Error while parsing the 'sandbox' Content Security Policy directive: '{}' {} invalid sandbox {}.",invalid.join("', '"),if invalid.len()>1{"are"}else{"is an"},if invalid.len()>1{"flags"}else{"flag"}));
@@ -1658,9 +1658,9 @@ fn prepare_delivery(state: &CompiledPolicies, violation: CSPViolation) -> Vec<CS
 impl DocumentContentSecurityPolicy {
     /// ContentSecurityPolicy::GetSandboxMask h:473-475; EnforceSandboxFlags cc:1211-1214, ApplyPolicySideEffects
     /// cc:506-520. Report-only policy never contributes execution restrictions.
-    pub fn SandboxMask(&self) -> foundation::security::SandboxFlags {
+    pub fn SandboxMask(&self) -> weborigin::security::SandboxFlags {
         let state = self.compiled.read().expect("Document CSP owner");
-        foundation::security::SandboxFlags(
+        weborigin::security::SandboxFlags(
             state
                 .main
                 .iter()
@@ -1677,8 +1677,8 @@ pub(crate) struct PermissionsOriginPattern(Source);
 impl PermissionsOriginPattern {
     /// OriginWithPossibleWildcards::FromOrigin, source.cc:27-35. Serialize the
     /// original immutable url::Origin value, then reuse this same CSP parser.
-    pub(crate) fn FromOrigin(origin: &foundation::security::OriginKey) -> Option<Self> {
-        let foundation::security::OriginKey::Tuple { scheme, host, port } = origin else {
+    pub(crate) fn FromOrigin(origin: &weborigin::security::OriginKey) -> Option<Self> {
+        let weborigin::security::OriginKey::Tuple { scheme, host, port } = origin else {
             return None;
         };
         let host = if host.contains(':') {
@@ -1704,8 +1704,8 @@ impl PermissionsOriginPattern {
         source.path.clear();
         Some(Self(source))
     }
-    pub(crate) fn Matches(&self, origin: &foundation::security::OriginKey) -> bool {
-        let foundation::security::OriginKey::Tuple { scheme, host, port } = origin else {
+    pub(crate) fn Matches(&self, origin: &weborigin::security::OriginKey) -> bool {
+        let weborigin::security::OriginKey::Tuple { scheme, host, port } = origin else {
             return false;
         };
         let source = &self.0;

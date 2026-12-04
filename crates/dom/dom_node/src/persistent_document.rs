@@ -2301,7 +2301,7 @@ impl PersistentDocument {
     /// network service; never inferred from the Document URL or root element.
     pub fn SetResponseAddressSpace(
         &mut self,
-        space: foundation::network_address_space::IPAddressSpace,
+        space: weborigin::network_address_space::IPAddressSpace,
     ) {
         self.security_context.SetAddressSpace(space);
     }
@@ -2328,8 +2328,8 @@ impl PersistentDocument {
     pub fn ApplyResponsePolicySandbox(&mut self) {
         let flags = self.content_security_policy.SandboxMask();
         let old = self.security_context.SandboxFlags();
-        if flags.Contains(foundation::security::SandboxFlags::ORIGIN)
-            && !old.Contains(foundation::security::SandboxFlags::ORIGIN)
+        if flags.Contains(weborigin::security::SandboxFlags::ORIGIN)
+            && !old.Contains(weborigin::security::SandboxFlags::ORIGIN)
         {
             let trustworthy = self.security_context.Origin().IsPotentiallyTrustworthy();
             let origin = self.security_context.Origin().DeriveNewOpaqueOrigin();
@@ -2347,7 +2347,7 @@ impl PersistentDocument {
                 .BindSecurityOrigin(self.security_context.Origin());
         }
         self.security_context
-            .SetSandboxFlags(foundation::security::SandboxFlags(old.0 | flags.0));
+            .SetSandboxFlags(weborigin::security::SandboxFlags(old.0 | flags.0));
     }
     pub fn SetDocumentURL(&mut self, url: String) {
         let url = if url.is_empty() {

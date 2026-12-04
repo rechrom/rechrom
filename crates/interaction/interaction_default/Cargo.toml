@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+weborigin = { path = "../../base/weborigin" }
 gfx = { path = "../../base/gfx" }
 intersection_observer = { path = "../../script/webapi/intersection_observer" }
 resize_observer = { path = "../../script/webapi/resize_observer" }

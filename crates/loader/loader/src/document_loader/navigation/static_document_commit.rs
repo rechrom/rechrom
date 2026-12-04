@@ -12,7 +12,7 @@ pub struct StaticDocumentCommit {
     navigation: Rc<DocumentLoaderNavigationState>,
     previous_history_item: Option<Rc<HistoryItemOwner>>,
     previous_origin: Rc<SecurityOrigin>,
-    storage_key: foundation::security::StorageKey,
+    storage_key: weborigin::security::StorageKey,
     body: Arc<[u8]>,
     cloned_http_status: i64,
     security: dom::persistent_document::JavaScriptURLDocumentSecurity,
@@ -207,7 +207,7 @@ impl StaticDocumentCommit {
     pub fn PreviousOrigin(&self) -> &Rc<SecurityOrigin> {
         &self.previous_origin
     }
-    pub fn StorageKey(&self) -> &foundation::security::StorageKey {
+    pub fn StorageKey(&self) -> &weborigin::security::StorageKey {
         &self.storage_key
     }
     pub fn Body(&self) -> Arc<[u8]> {

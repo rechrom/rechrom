@@ -219,8 +219,8 @@ impl ResourceFetcher {
 
     pub fn ReferrerPolicyReadHandle(
         &self,
-    ) -> foundation::referrer_policy::ReferrerPolicyReadHandle {
-        foundation::referrer_policy::ReferrerPolicyReadHandle::FromOwner(
+    ) -> weborigin::referrer_policy::ReferrerPolicyReadHandle {
+        weborigin::referrer_policy::ReferrerPolicyReadHandle::FromOwner(
             &self.document_referrer_policy,
         )
     }
@@ -288,11 +288,11 @@ impl ResourceFetcher {
                     (request.destination, fetch.context),
                     (
                         loader_network::RequestDestination::kImage,
-                        foundation::content_security_policy::CSPRequestContext::Image
-                            | foundation::content_security_policy::CSPRequestContext::ImageSet
+                        weborigin::content_security_policy::CSPRequestContext::Image
+                            | weborigin::content_security_policy::CSPRequestContext::ImageSet
                     ) | (
                         loader_network::RequestDestination::kFont,
-                        foundation::content_security_policy::CSPRequestContext::Font
+                        weborigin::content_security_policy::CSPRequestContext::Font
                     )
                 )
         }) {

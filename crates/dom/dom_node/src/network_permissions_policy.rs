@@ -9,7 +9,7 @@ use crate::permissions_policy_features::{
 use crate::{
     content_security_policy::PermissionsOriginPattern, persistent_document::SecurityOrigin,
 };
-use foundation::security::OriginKey;
+use weborigin::security::OriginKey;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -23,7 +23,7 @@ pub enum PolicyMessageLevel {
 pub struct PolicyParsingMessage {
     pub level: PolicyMessageLevel,
     pub message: String,
-    pub location: foundation::content_security_policy::CSPSourceLocation,
+    pub location: weborigin::content_security_policy::CSPSourceLocation,
 }
 #[derive(Clone)]
 struct Allowlist {
@@ -48,7 +48,7 @@ fn message(messages: &mut Vec<PolicyParsingMessage>, level: PolicyMessageLevel, 
     messages.push(PolicyParsingMessage {
         level,
         message,
-        location: foundation::content_security_policy::CSPSourceLocation::Unknown,
+        location: weborigin::content_security_policy::CSPSourceLocation::Unknown,
     });
 }
 impl NetworkPermissionsPolicy {
@@ -141,7 +141,7 @@ impl NetworkPermissionsPolicy {
         *self.declarations.borrow_mut() = declarations;
         for message in &mut messages {
             message.location =
-                foundation::content_security_policy::CSPSourceLocation::ResponseHeader {
+                weborigin::content_security_policy::CSPSourceLocation::ResponseHeader {
                     url: response_url.to_owned(),
                 };
         }
@@ -468,11 +468,11 @@ impl crate::persistent_document::PersistentDocument {
         &self,
         node: usize,
         url: &crate::document_base_url::DocumentURLValue,
-        sandbox: foundation::security::SandboxFlags,
+        sandbox: weborigin::security::SandboxFlags,
     ) -> Rc<ParsedPermissionsPolicy> {
         let origin = self.SecurityContext().Origin();
         let registry = Rc::new(origin.SchemeRegistryForRequests());
-        let src_origin = if sandbox.Contains(foundation::security::SandboxFlags::ORIGIN) {
+        let src_origin = if sandbox.Contains(weborigin::security::SandboxFlags::ORIGIN) {
             SecurityOrigin::CreateUniqueOpaque(registry)
         } else {
             let inherits = url.IsEmpty()

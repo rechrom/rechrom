@@ -14,7 +14,7 @@ use javascript::javascript_runtime::JavaScriptFunction;
 use webapi_bindings::idl::{DOMString, FromHostResult, IDLException, IDLResult};
 use crate::wrapper_store::{FetchBindingsHost, NativeFromValue};
 #[allow(unused_imports)]
-use foundation::content_security_policy::{CSPRequestPolicy, CSPSourceLocation, CSPWorld};
+use weborigin::content_security_policy::{CSPRequestPolicy, CSPSourceLocation, CSPWorld};
 use interaction::script::{ScriptNativeObject, Value};
 use javascript::javascript_runtime::{
     HostObjectRef, HostObjectTraceChange as C, HostResult, HostValue, JavaScriptExceptionKind,

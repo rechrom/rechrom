@@ -62,7 +62,7 @@ impl FrameOwnerLoadingClient for PageFrameOwnerLoadingClient {
                         can_execute_scripts: document.ScriptingEnabled()
                             && !document
                                 .SecurityContext()
-                                .IsSandboxed(foundation::security::SandboxFlags::SCRIPTS),
+                                .IsSandboxed(weborigin::security::SandboxFlags::SCRIPTS),
                     })
                 })
         };

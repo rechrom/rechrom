@@ -55,7 +55,7 @@ pub struct NavigationInitiator {
 pub use interaction_event_dispatch::bindings::script_invocation::ScriptSourceLocation as NavigationSourceLocation;
 pub use interaction_event_dispatch::core::fileapi::blob_url_registry::BlobURLToken;
 pub trait FrameLoadRequestEnvironment {
-    fn InitiatorSecurityOriginOwner(&self) -> Rc<dyn foundation::security::SecurityOriginOwner>;
+    fn InitiatorSecurityOriginOwner(&self) -> Rc<dyn weborigin::security::SecurityOriginOwner>;
     fn Now(&self) -> TimeTicks;
     fn CurrentInputStartTime(&self) -> Option<TimeTicks>;
     fn BaseURL(&self) -> String;
@@ -94,7 +94,7 @@ pub enum ClientNavigationReason {
 }
 pub struct FrameLoadRequest {
     pub resource: Rc<ResourceRequest>,
-    initiator_security_origin_owner: Rc<dyn foundation::security::SecurityOriginOwner>,
+    initiator_security_origin_owner: Rc<dyn weborigin::security::SecurityOriginOwner>,
     pub initiator: NavigationInitiator,
     pub creation_time: TimeTicks,
     pub requestor_base_url: String,
@@ -118,8 +118,8 @@ pub struct FrameLoadRequest {
 impl FrameLoadRequest {
     /// Source: core/page/frame_tree.cc:222-249. User navigation modifiers
     /// override target attributes; sandboxed synthetic modifiers do not.
-    pub fn NavigationUsesCurrentFrame(&self, sandbox: foundation::security::SandboxFlags) -> bool {
-        use foundation::security::SandboxFlags;
+    pub fn NavigationUsesCurrentFrame(&self, sandbox: weborigin::security::SandboxFlags) -> bool {
+        use weborigin::security::SandboxFlags;
         if self.navigation_policy.get() != NavigationPolicy::kNavigationPolicyCurrentTab
             && self.triggering_event_info.get() == TriggeringEventInfo::Untrusted
             && (sandbox.Contains(SandboxFlags::POPUPS)
@@ -194,7 +194,7 @@ impl FrameLoadRequest {
     }
     pub fn InitiatorSecurityOriginOwner(
         &self,
-    ) -> Rc<dyn foundation::security::SecurityOriginOwner> {
+    ) -> Rc<dyn weborigin::security::SecurityOriginOwner> {
         self.initiator_security_origin_owner.clone()
     }
     fn Environment(&self) -> Rc<dyn FrameLoadRequestEnvironment> {

@@ -1,7 +1,7 @@
 //! Fetch's immutable request-head values at the network-service boundary.
 //! Chromium services/network/public/cpp/resource_request.h; FetchParameters;
 //! KeepAliveURLLoader cc:150-159,1337-1389 (browser migration is enabled).
-use foundation::content_security_policy::{
+use weborigin::content_security_policy::{
     CSPRequestContext, CSPRequestPolicy, CSPViolation, CSPWorld,
 };
 use std::sync::{

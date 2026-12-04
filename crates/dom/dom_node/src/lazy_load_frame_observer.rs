@@ -9,9 +9,9 @@ use navigation_history::FrameLoadType;
 /// LazyLoadFrameObserver.cc:30-52; Settings.json5:1067-1095. The embedding
 /// supplies NetworkStateNotifier's measured effective type (initially Unknown).
 pub fn IntersectionParams(
-    connection: foundation::network_connection_type::WebEffectiveConnectionType,
+    connection: weborigin::network_connection_type::WebEffectiveConnectionType,
 ) -> intersection_observer::IntersectionObserverParams {
-    use foundation::network_connection_type::WebEffectiveConnectionType as E;
+    use weborigin::network_connection_type::WebEffectiveConnectionType as E;
     let margin = match connection {
         E::Unknown => 4000,
         E::Offline | E::Slow2G => 8000,

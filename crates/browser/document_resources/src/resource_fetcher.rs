@@ -304,7 +304,7 @@ impl DocumentResourceFetcher {
     /// meta-referrer producers update this ResourceFetcher owner in place.
     pub fn ReferrerPolicyReadHandle(
         &self,
-    ) -> foundation::referrer_policy::ReferrerPolicyReadHandle {
+    ) -> weborigin::referrer_policy::ReferrerPolicyReadHandle {
         self.engine.ReferrerPolicyReadHandle()
     }
     pub fn ReferrerPolicy(&self) -> ReferrerPolicy {

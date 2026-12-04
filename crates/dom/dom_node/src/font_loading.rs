@@ -86,7 +86,7 @@ pub enum FontLoadingEffect {
 static NEXT_FACE: AtomicU64 = AtomicU64::new(1);
 pub struct FontFace {
     owner: FontFaceOwner,
-    world: foundation::content_security_policy::CSPWorld,
+    world: weborigin::content_security_policy::CSPWorld,
     context: Weak<FontLoadingDocument>,
     family: RefCell<AtomicString>,
     descriptors: RefCell<HashMap<u16, Rc<Value>>>,
@@ -99,7 +99,7 @@ impl FontFace {
     pub fn new(
         context: &Rc<FontLoadingDocument>,
         family: AtomicString,
-        world: foundation::content_security_policy::CSPWorld,
+        world: weborigin::content_security_policy::CSPWorld,
     ) -> Rc<Self> {
         let face = Rc::new(Self {
             owner: FontFaceOwner(NEXT_FACE.fetch_add(1, Ordering::Relaxed)),
@@ -118,7 +118,7 @@ impl FontFace {
             .insert(face.owner, Rc::downgrade(&face));
         face
     }
-    pub fn World(&self) -> foundation::content_security_policy::CSPWorld {
+    pub fn World(&self) -> weborigin::content_security_policy::CSPWorld {
         self.world
     }
     pub fn Context(&self) -> Option<Rc<FontLoadingDocument>> {
@@ -610,7 +610,7 @@ impl FontFace {
         context: &Rc<FontLoadingDocument>,
         family: AtomicString,
         descriptors: &[(D, BlinkString)],
-        world: foundation::content_security_policy::CSPWorld,
+        world: weborigin::content_security_policy::CSPWorld,
         parser: &style_parser::css_parser_context::CSSParserContext,
     ) -> Rc<Self> {
         let face = Self::new(context, family, world);
@@ -670,7 +670,7 @@ impl FontFace {
         let face = Self::new(
             context,
             AtomicString::from_utf16(&units),
-            foundation::content_security_policy::CSPWorld::Main,
+            weborigin::content_security_policy::CSPWorld::Main,
         );
         for (id, value) in &compiled.0 {
             face.InitializeDescriptor(*id, value.clone());

@@ -58,7 +58,7 @@ pub struct DOMWrapperWorld {
     pub identity: u64,
     pub world_id: i32,
 }
-pub use foundation::referrer_policy::ReferrerPolicy as CSSReferrerPolicy;
+pub use weborigin::referrer_policy::ReferrerPolicy as CSSReferrerPolicy;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Referrer {
     pub referrer: foundation::String,

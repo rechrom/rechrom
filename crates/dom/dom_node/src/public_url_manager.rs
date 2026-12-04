@@ -2,7 +2,7 @@
 //! platform/blob/blob_url.cc:43-65, blob_url_null_origin_map.cc:42-66.
 use crate::persistent_document::SecurityOrigin;
 use fileapi::blob_url_registry::{BlobData, BlobURLRegistry, BlobURLToken};
-use foundation::security::{OriginKey, StorageKey};
+use weborigin::security::{OriginKey, StorageKey};
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,

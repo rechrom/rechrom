@@ -667,7 +667,7 @@ pub(crate) async fn fetch_response(
         if let Some(fetch) = &request.fetch {
             // FetchContext::CanRequest and KeepAliveURLLoader's retained
             // PolicyContainer check each redirect without a DOM callback.
-            use foundation::content_security_policy::{
+            use weborigin::content_security_policy::{
                 CSPCheckHeaderType, CSPRedirectStatus, CSPReportingDisposition, CSPRequest,
             };
             if redirects != 0 {
@@ -689,7 +689,7 @@ pub(crate) async fn fetch_response(
                     url_before_redirects: &request.url,
                     context: fetch.context,
                     world: if fetch.keepalive {
-                        foundation::content_security_policy::CSPWorld::Main
+                        weborigin::content_security_policy::CSPWorld::Main
                     } else {
                         fetch.world
                     },
@@ -733,7 +733,7 @@ pub(crate) async fn fetch_response(
                             prepared.block_all_mixed_content,
                         )
                     } else {
-                        crate::fetch_policy::CheckRawMixedContent(fetch.security.as_ref(),fetch.policy.as_ref(),url.as_str(),&request.url,fetch.context,foundation::content_security_policy::CSPRedirectStatus::FollowedRedirect,prepared.block_all_mixed_content)
+                        crate::fetch_policy::CheckRawMixedContent(fetch.security.as_ref(),fetch.policy.as_ref(),url.as_str(),&request.url,fetch.context,weborigin::content_security_policy::CSPRedirectStatus::FollowedRedirect,prepared.block_all_mixed_content)
                     };
                     if let Some(effect) = mixed.effect {
                         fetch

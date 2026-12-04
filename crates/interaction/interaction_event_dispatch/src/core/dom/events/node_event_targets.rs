@@ -70,13 +70,13 @@ impl EventTarget for DomEventTarget {
         let view: crate::core::events::ui_event::AbstractViewRef = self.self_.upgrade()?;
         Some(view)
     }
-    fn SecurityOriginOwner(&self) -> Option<Rc<dyn foundation::security::SecurityOriginOwner>> {
+    fn SecurityOriginOwner(&self) -> Option<Rc<dyn weborigin::security::SecurityOriginOwner>> {
         let node = self.node?;
         let owner = self._document.as_ref()?.borrow();
         let document = owner.GetDocument();
         (document.ArenaId() == node.ArenaId()).then(|| {
             document.SecurityContext().Origin().clone()
-                as Rc<dyn foundation::security::SecurityOriginOwner>
+                as Rc<dyn weborigin::security::SecurityOriginOwner>
         })
     }
     fn ToNode(&self) -> Option<dom::Node> {

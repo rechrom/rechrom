@@ -1081,7 +1081,7 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
         let Some(origin) = element.SecurityOriginOwner() else {
             return false;
         };
-        foundation::security::CanAccessSecurityOrigin(
+        weborigin::security::CanAccessSecurityOrigin(
             self.Document()
                 .borrow()
                 .GetDocument()
@@ -1747,7 +1747,7 @@ impl NavigationWindowEnvironment {
     }
 }
 impl FrameLoadRequestEnvironment for NavigationWindowEnvironment {
-    fn InitiatorSecurityOriginOwner(&self) -> Rc<dyn foundation::security::SecurityOriginOwner> {
+    fn InitiatorSecurityOriginOwner(&self) -> Rc<dyn weborigin::security::SecurityOriginOwner> {
         self.Document()
             .borrow()
             .GetDocument()

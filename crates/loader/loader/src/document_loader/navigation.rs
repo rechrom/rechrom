@@ -55,7 +55,7 @@ pub struct SameDocumentNavigationParams {
     pub state: Option<Rc<dyn SerializedScriptValue>>,
     pub load_type: FrameLoadType,
     pub fire_popstate: bool,
-    pub initiator_origin: Option<Rc<dyn foundation::security::SecurityOriginOwner>>,
+    pub initiator_origin: Option<Rc<dyn weborigin::security::SecurityOriginOwner>>,
     pub is_browser_initiated: bool,
     pub is_synchronously_committed: bool,
     pub has_ua_visual_transition: bool,
@@ -649,14 +649,14 @@ impl SameDocumentCommit {
             *owner.http_method.borrow_mut() = "GET".into();
             *owner.http_body.borrow_mut() = None;
         }
-        let initiator: &dyn foundation::security::SecurityOriginOwner = self
+        let initiator: &dyn weborigin::security::SecurityOriginOwner = self
             .params
             .initiator_origin
             .as_deref()
             .unwrap_or(self.facts.document_origin.as_ref());
         let http_family = url::Url::parse(&self.params.new_url)
             .is_ok_and(|url| matches!(url.scheme(), "http" | "https"));
-        let trusted = foundation::security::IsSameSecurityOrigin(
+        let trusted = weborigin::security::IsSameSecurityOrigin(
             initiator,
             self.facts.document_origin.as_ref(),
         ) && http_family;

@@ -57,7 +57,7 @@ impl PersistentDocument {
                 return Some(anchor);
             }
         }
-        let name = foundation::url_escape::DecodeUrlEscapeSequencesUtf8(fragment);
+        let name = weborigin::url_escape::DecodeUrlEscapeSequencesUtf8(fragment);
         if let Some(anchor) = self.FindAnchorWithName(&name) {
             return Some(anchor);
         }

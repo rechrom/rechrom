@@ -300,6 +300,7 @@ dependencies = [
  "viz_common",
  "web_font",
  "webapi",
+ "weborigin",
 ]
 
 [[package]]
@@ -1027,6 +1028,7 @@ dependencies = [
  "style",
  "style_parser",
  "url",
+ "weborigin",
 ]
 
 [[package]]
@@ -1073,6 +1075,7 @@ dependencies = [
  "style_parser",
  "text_break",
  "url",
+ "weborigin",
 ]
 
 [[package]]
@@ -1293,6 +1296,7 @@ version = "0.0.1"
 dependencies = [
  "encoding_rs",
  "foundation",
+ "weborigin",
 ]
 
 [[package]]
@@ -1406,7 +1410,6 @@ dependencies = [
  "gfx",
  "icu_bidi",
  "smallvec",
- "url",
 ]
 
 [[package]]
@@ -2235,6 +2238,7 @@ dependencies = [
  "navigation_history",
  "resize_observer",
  "url",
+ "weborigin",
 ]
 
 [[package]]
@@ -2270,6 +2274,7 @@ dependencies = [
  "interaction_input",
  "navigation_history",
  "url",
+ "weborigin",
 ]
 
 [[package]]
@@ -2871,6 +2876,7 @@ dependencies = [
  "loader_network",
  "navigation_history",
  "url",
+ "weborigin",
 ]
 
 [[package]]
@@ -2884,6 +2890,7 @@ dependencies = [
  "image_resource",
  "loader_network",
  "web_font",
+ "weborigin",
 ]
 
 [[package]]
@@ -2911,6 +2918,7 @@ dependencies = [
  "tokio-rustls",
  "tower-service",
  "url",
+ "weborigin",
  "webpki-roots",
 ]
 
@@ -4769,6 +4777,7 @@ dependencies = [
  "style_resolve",
  "style_sheets",
  "url",
+ "weborigin",
 ]
 
 [[package]]
@@ -4815,6 +4824,7 @@ dependencies = [
  "layout_style",
  "style_model",
  "url",
+ "weborigin",
 ]
 
 [[package]]
@@ -4859,6 +4869,7 @@ dependencies = [
  "style_model",
  "style_parser",
  "url",
+ "weborigin",
 ]
 
 [[package]]
@@ -5478,6 +5489,7 @@ dependencies = [
  "webapi_webgl",
  "webapi_webgpu",
  "webapi_window",
+ "weborigin",
 ]
 
 [[package]]
@@ -5526,6 +5538,7 @@ dependencies = [
  "style",
  "webapi_bindings",
  "webidl_codegen",
+ "weborigin",
 ]
 
 [[package]]
@@ -5573,6 +5586,7 @@ dependencies = [
  "url",
  "webapi_bindings",
  "webidl_codegen",
+ "weborigin",
 ]
 
 [[package]]
@@ -5643,6 +5657,14 @@ name = "webidl_codegen"
 version = "0.0.1"
 dependencies = [
  "weedle2",
+]
+
+[[package]]
+name = "weborigin"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "url",
 ]
 
 [[package]]

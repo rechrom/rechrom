@@ -2,7 +2,7 @@
 //! fetch owner. Source ping_loader.cc:132-169; raw_resource.cc:65-72;
 //! resource_fetcher.cc:2755-2828. No image admission or image completion path.
 use super::DocumentResourceFetcher;
-use foundation::content_security_policy::{
+use weborigin::content_security_policy::{
     CSPRequestContext, CSPRequestPolicy, CSPViolation, CSPWorld,
 };
 use std::sync::{atomic::AtomicBool, Arc, Mutex};
@@ -180,7 +180,7 @@ impl DocumentResourceFetcher {
     /// The original Document/reporting owner consumes them on its next turn.
     pub fn TakeRawResourcePolicyDeliveryEffects(
         &self,
-    ) -> Vec<foundation::content_security_policy::CSPDeliveryEffect> {
+    ) -> Vec<weborigin::content_security_policy::CSPDeliveryEffect> {
         self.TakeRawResourcePolicyViolations()
             .into_iter()
             .flat_map(|violation| self.raw_fetch.policy.PrepareViolationDelivery(violation))
@@ -239,7 +239,7 @@ impl DocumentResourceFetcher {
         requestor_origin: FetchOrigin,
         world: CSPWorld,
     ) -> Result<(), &'static str> {
-        use foundation::content_security_policy::{
+        use weborigin::content_security_policy::{
             CSPCheckHeaderType, CSPRedirectStatus, CSPReportingDisposition, CSPRequest,
         };
         let policy = self.raw_fetch.policy.Snapshot();

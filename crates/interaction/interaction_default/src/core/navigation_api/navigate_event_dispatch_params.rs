@@ -23,7 +23,7 @@ pub struct NavigateEventDispatchParams {
     pub frame_load_type: FrameLoadType,
     pub involvement: UserNavigationInvolvement,
     pub source_element: RefCell<Option<EventTargetRef>>,
-    pub initiator_origin: Option<Rc<dyn foundation::security::SecurityOriginOwner>>,
+    pub initiator_origin: Option<Rc<dyn weborigin::security::SecurityOriginOwner>>,
     pub state_object: Option<Rc<dyn SerializedScriptValue>>,
     pub destination_item: Option<Rc<HistoryItem>>,
     pub is_browser_initiated: bool,

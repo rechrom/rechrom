@@ -51,7 +51,7 @@ pub(crate) struct LocalFrameDomain {
     pub(super) intersection_error: RefCell<Option<FrameOwnerLoadError>>,
     pub(super) intersection_deadline: Cell<Option<std::time::Instant>>,
     pub(super) effective_connection_type:
-        Cell<foundation::network_connection_type::WebEffectiveConnectionType>,
+        Cell<weborigin::network_connection_type::WebEffectiveConnectionType>,
     pub(super) loading_wake: RefCell<Option<loader::network::URLWakeCallback>>,
 }
 /// The Frame tree survives a root Document swap. Its current assembly root
@@ -866,7 +866,7 @@ impl LocalFrameDomain {
             intersection_error: Default::default(),
             intersection_deadline: Cell::new(None),
             effective_connection_type: Cell::new(
-                foundation::network_connection_type::WebEffectiveConnectionType::Unknown,
+                weborigin::network_connection_type::WebEffectiveConnectionType::Unknown,
             ),
             loading_wake: Default::default(),
             first_child: Cell::new(None),

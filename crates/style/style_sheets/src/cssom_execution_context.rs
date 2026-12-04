@@ -21,7 +21,7 @@ pub struct DocumentCSSOMSource {
     detached: std::cell::Cell<bool>,
     retained: std::cell::RefCell<Option<DocumentCSSOMOwner>>,
     referrer_policy:
-        std::cell::RefCell<Option<foundation::referrer_policy::ReferrerPolicyReadHandle>>,
+        std::cell::RefCell<Option<weborigin::referrer_policy::ReferrerPolicyReadHandle>>,
 }
 pub struct DocumentCSSOMOwner {
     identity: dom::Node,
@@ -178,7 +178,7 @@ impl DocumentCSSOMSource {
     /// or a second copy of the execution-context referrer policy.
     pub fn BindReferrerPolicy(
         &self,
-        policy: foundation::referrer_policy::ReferrerPolicyReadHandle,
+        policy: weborigin::referrer_policy::ReferrerPolicyReadHandle,
     ) {
         assert!(
             !self.detached.get(),

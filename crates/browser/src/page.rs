@@ -28,7 +28,7 @@ use dom::{
     dom_mutation::DOMMutationType, persistent_document::DOMNodeType, Document,
     UserInteractionState, DOM,
 };
-use foundation::content_security_policy::CSPRequestPolicy;
+use weborigin::content_security_policy::CSPRequestPolicy;
 use foundation::LifecycleInvalidation;
 use image_decoders::image_decoder::ImageDecoder;
 use image_resource::DocumentImageDecoder;

@@ -332,7 +332,7 @@ impl DragDataObject {
                                         (String::new(), String::new(), String::new())
                                     } else {
                                         let escaped =
-                                            foundation::url_escape::EncodeWithUrlEscapeSequences(
+                                            weborigin::url_escape::EncodeWithUrlEscapeSequences(
                                                 file.name(),
                                             );
                                         let url =
@@ -342,7 +342,7 @@ impl DragDataObject {
                                             .path_segments()
                                             .and_then(|mut segments| segments.next_back())
                                             .unwrap_or("");
-                                        let filename = foundation::url_escape::
+                                        let filename = weborigin::url_escape::
                                         DecodeUrlEscapeSequencesUtf8OrIsomorphic(last_component);
                                         let quoted =
                                             file.name().replace('\\', "\\\\").replace('"', "\\\"");

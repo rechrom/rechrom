@@ -293,7 +293,7 @@ impl NavigationWindowEnvironment {
     }
 }
 impl FrameLoadRequestEnvironment for NativeAnchorNavigationHost {
-    fn InitiatorSecurityOriginOwner(&self) -> Rc<dyn foundation::security::SecurityOriginOwner> {
+    fn InitiatorSecurityOriginOwner(&self) -> Rc<dyn weborigin::security::SecurityOriginOwner> {
         self.Document()
             .borrow()
             .GetDocument()
@@ -348,7 +348,7 @@ impl FrameLoadRequestEnvironment for NativeAnchorNavigationHost {
         let Some(origin) = manager.OriginForURL(url) else {
             return false;
         };
-        let differs = &foundation::security::SchemefulSite::FromOrigin(&origin)
+        let differs = &weborigin::security::SchemefulSite::FromOrigin(&origin)
             != manager.StorageKey().TopLevelSite();
         differs
     }
@@ -725,7 +725,7 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
             .borrow()
             .GetDocument()
             .SecurityContext()
-            .IsSandboxed(foundation::security::SandboxFlags::DOWNLOADS)
+            .IsSandboxed(weborigin::security::SandboxFlags::DOWNLOADS)
     }
     fn RequestorOrigin(&self) -> RequestorOrigin {
         RequestorOriginFor(
@@ -825,11 +825,11 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
             ResourceURLRequest(&request),
             document_resources::RawResourceFetchOptions {
                 security,
-                context: foundation::content_security_policy::CSPRequestContext::Ping,
+                context: weborigin::content_security_policy::CSPRequestContext::Ping,
                 world: invocation
                     .filter(|i| i.WorldId() != 0)
-                    .map_or(foundation::content_security_policy::CSPWorld::Main, |i| {
-                        foundation::content_security_policy::CSPWorld::Isolated(i.WorldIdentity())
+                    .map_or(weborigin::content_security_policy::CSPWorld::Main, |i| {
+                        weborigin::content_security_policy::CSPWorld::Isolated(i.WorldIdentity())
                     }),
                 requestor_origin,
                 mode: loader::network::FetchMode::NoCors,
@@ -864,7 +864,7 @@ impl interaction::embedder::navigation::LocalFrameNavigationContext
     fn IsInSamePage(&self, a: &u64, b: &u64) -> bool {
         self.domain.Document(*a).is_some() && self.domain.Document(*b).is_some()
     }
-    fn SecurityOrigin(&self, frame: &u64) -> Rc<dyn foundation::security::SecurityOriginOwner> {
+    fn SecurityOrigin(&self, frame: &u64) -> Rc<dyn weborigin::security::SecurityOriginOwner> {
         self.domain
             .Document(*frame)
             .expect("live target Frame")
@@ -883,7 +883,7 @@ impl interaction::embedder::navigation::LocalFrameNavigationContext
     fn IsInFencedFrameTree(&self) -> bool {
         false
     }
-    fn SandboxFlags(&self) -> foundation::security::SandboxFlags {
+    fn SandboxFlags(&self) -> weborigin::security::SandboxFlags {
         self.host
             .Document()
             .borrow()

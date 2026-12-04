@@ -150,7 +150,7 @@ pub trait EventTarget {
     fn Kind(&self) -> EventTargetKind;
     /// Node/Window binding checks read the original execution context's
     /// immutable origin owner. Other EventTargets have no document origin.
-    fn SecurityOriginOwner(&self) -> Option<Rc<dyn foundation::security::SecurityOriginOwner>> {
+    fn SecurityOriginOwner(&self) -> Option<Rc<dyn weborigin::security::SecurityOriginOwner>> {
         None
     }
     /// EventTarget::ToNode (event_target.h:145; event_target.cc:394-396):

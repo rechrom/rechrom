@@ -312,8 +312,8 @@ pub struct SecurityContext {
     origin: Rc<SecurityOrigin>,
     mode: SecureContextMode,
     explanation: SecureContextExplanation,
-    address_space: foundation::network_address_space::IPAddressSpace,
-    sandbox_flags: foundation::security::SandboxFlags,
+    address_space: weborigin::network_address_space::IPAddressSpace,
+    sandbox_flags: weborigin::security::SandboxFlags,
     public_urls: Rc<crate::public_url_manager::PublicURLManager>,
     has_insecure_ancestor: bool,
     can_navigate_top_without_user_gesture: Cell<bool>,
@@ -329,8 +329,8 @@ impl SecurityContext {
         parent: &Self,
         policy: &crate::frame_owner_loading::FrameOwnerPolicy,
     ) -> Self {
-        let sandbox = foundation::security::SandboxFlags(parent.sandbox_flags.0 | policy.sandbox.0);
-        let origin = if sandbox.Contains(foundation::security::SandboxFlags::ORIGIN) {
+        let sandbox = weborigin::security::SandboxFlags(parent.sandbox_flags.0 | policy.sandbox.0);
+        let origin = if sandbox.Contains(weborigin::security::SandboxFlags::ORIGIN) {
             let origin = parent.origin.DeriveNewOpaqueOrigin();
             if parent.origin.IsPotentiallyTrustworthy() {
                 origin.SetOpaqueOriginIsPotentiallyTrustworthy(true);
@@ -365,14 +365,14 @@ impl SecurityContext {
         Self {
             public_urls: crate::public_url_manager::PublicURLManager::new(
                 origin.clone(),
-                foundation::security::StorageKey::CreateFirstParty(origin.Key()),
+                weborigin::security::StorageKey::CreateFirstParty(origin.Key()),
                 std::sync::Arc::new(fileapi::blob_url_registry::BlobURLRegistry::default()),
             ),
             origin,
             mode: SecureContextMode::Insecure,
             explanation: SecureContextExplanation::InsecureScheme,
-            address_space: foundation::network_address_space::IPAddressSpace::Unknown,
-            sandbox_flags: foundation::security::SandboxFlags::default(),
+            address_space: weborigin::network_address_space::IPAddressSpace::Unknown,
+            sandbox_flags: weborigin::security::SandboxFlags::default(),
             has_insecure_ancestor: false,
             can_navigate_top_without_user_gesture: Cell::new(true),
             network_permissions_policy: network_policy,
@@ -425,14 +425,14 @@ impl SecurityContext {
         Self {
             public_urls: crate::public_url_manager::PublicURLManager::new(
                 origin.clone(),
-                foundation::security::StorageKey::CreateFirstParty(origin.Key()),
+                weborigin::security::StorageKey::CreateFirstParty(origin.Key()),
                 registry,
             ),
             origin,
             mode,
             explanation,
-            address_space: foundation::network_address_space::IPAddressSpace::Unknown,
-            sandbox_flags: foundation::security::SandboxFlags::default(),
+            address_space: weborigin::network_address_space::IPAddressSpace::Unknown,
+            sandbox_flags: weborigin::security::SandboxFlags::default(),
             has_insecure_ancestor,
             can_navigate_top_without_user_gesture: Cell::new(true),
             network_permissions_policy: network_policy,
@@ -449,12 +449,12 @@ impl SecurityContext {
     pub fn SetCanNavigateTopWithoutUserGesture(&self, allowed: bool) {
         self.can_navigate_top_without_user_gesture.set(allowed);
     }
-    pub fn AddressSpace(&self) -> foundation::network_address_space::IPAddressSpace {
+    pub fn AddressSpace(&self) -> weborigin::network_address_space::IPAddressSpace {
         self.address_space
     }
     pub(crate) fn SetAddressSpace(
         &mut self,
-        space: foundation::network_address_space::IPAddressSpace,
+        space: weborigin::network_address_space::IPAddressSpace,
     ) {
         self.address_space = space;
     }
@@ -548,26 +548,26 @@ impl ExecutionContextIsolation {
 
 impl SecurityOrigin {
     /// SecurityOrigin::ToUrlOrigin, cc:295-309: pure immutable boundary identity.
-    pub fn Key(&self) -> foundation::security::OriginKey {
+    pub fn Key(&self) -> weborigin::security::OriginKey {
         match &self.identity {
-            OriginIdentity::Tuple(t) => foundation::security::OriginKey::Tuple {
+            OriginIdentity::Tuple(t) => weborigin::security::OriginKey::Tuple {
                 scheme: t.scheme.clone(),
                 host: t.host.clone(),
                 port: t.port,
             },
-            OriginIdentity::Opaque(n) => foundation::security::OriginKey::Opaque(*n),
+            OriginIdentity::Opaque(n) => weborigin::security::OriginKey::Opaque(*n),
         }
     }
     /// Only the *destination* is parsed, as SecurityOrigin::CanRequest does at
     /// cc:418-432. The current Document origin always comes from this owner.
-    pub fn URLKey(&self, url: &str) -> Option<foundation::security::OriginKey> {
+    pub fn URLKey(&self, url: &str) -> Option<weborigin::security::OriginKey> {
         let target = SecurityOrigin::CreateForNavigation(url, None, self.registry.clone());
         (!target.IsOpaque()).then(|| target.Key())
     }
     pub fn CanRequest(
         &self,
         url: &str,
-        registered_blob_origin: Option<&foundation::security::OriginKey>,
+        registered_blob_origin: Option<&weborigin::security::OriginKey>,
     ) -> bool {
         if self.universal_access.get() {
             return true;
@@ -589,7 +589,7 @@ impl SecurityOrigin {
     pub fn CanDisplay(
         &self,
         url: &url::Url,
-        registered_blob_origin: Option<&foundation::security::OriginKey>,
+        registered_blob_origin: Option<&weborigin::security::OriginKey>,
     ) -> bool {
         if self.universal_access.get() || url.scheme() == "data" {
             return true;
@@ -619,20 +619,20 @@ impl SecurityOrigin {
     pub fn CanReadContent(
         &self,
         url: &str,
-        registered_blob_origin: Option<&foundation::security::OriginKey>,
+        registered_blob_origin: Option<&weborigin::security::OriginKey>,
     ) -> bool {
         self.CanRequest(url, registered_blob_origin)
             || url::Url::parse(url).is_ok_and(|url| url.scheme() == "data")
     }
 }
 impl SecurityContext {
-    pub fn SandboxFlags(&self) -> foundation::security::SandboxFlags {
+    pub fn SandboxFlags(&self) -> weborigin::security::SandboxFlags {
         self.sandbox_flags
     }
-    pub fn IsSandboxed(&self, mask: foundation::security::SandboxFlags) -> bool {
+    pub fn IsSandboxed(&self, mask: weborigin::security::SandboxFlags) -> bool {
         self.sandbox_flags.Contains(mask)
     }
-    pub fn SetSandboxFlags(&mut self, flags: foundation::security::SandboxFlags) {
+    pub fn SetSandboxFlags(&mut self, flags: weborigin::security::SandboxFlags) {
         self.sandbox_flags = flags;
     }
     pub fn PublicURLManager(&self) -> &Rc<crate::public_url_manager::PublicURLManager> {
@@ -670,8 +670,8 @@ impl SecurityOrigin {
 }
 
 impl SecurityOrigin {
-    pub fn AccessFacts(&self) -> foundation::security::OriginAccess {
-        foundation::security::OriginAccess {
+    pub fn AccessFacts(&self) -> weborigin::security::OriginAccess {
+        weborigin::security::OriginAccess {
             origin: self.Key(),
             domain_override: self.domain_override.borrow().clone(),
             is_local: self.IsLocal(),
@@ -683,9 +683,9 @@ impl SecurityOrigin {
     }
 }
 impl SecurityContext {
-    pub fn DestinationOriginAccess(&self, url: &str) -> Option<foundation::security::OriginAccess> {
+    pub fn DestinationOriginAccess(&self, url: &str) -> Option<weborigin::security::OriginAccess> {
         if let Some(origin) = self.public_urls.OriginForURL(url) {
-            return Some(foundation::security::OriginAccess {
+            return Some(weborigin::security::OriginAccess {
                 origin,
                 domain_override: None,
                 is_local: false,
@@ -761,8 +761,8 @@ impl SecurityOriginSchemeRegistry {
 impl SecurityOrigin {
     pub fn ProtectedOriginForRequest(
         &self,
-    ) -> foundation::content_security_policy::CSPProtectedOrigin {
-        use foundation::content_security_policy::CSPProtectedOrigin;
+    ) -> weborigin::content_security_policy::CSPProtectedOrigin {
+        use weborigin::content_security_policy::CSPProtectedOrigin;
         let potentially_trustworthy = self.IsPotentiallyTrustworthy();
         match self.Tuple() {
             Some(tuple) => CSPProtectedOrigin::Tuple {
@@ -820,8 +820,8 @@ pub struct JavaScriptURLSecuritySnapshot {
     origin: Rc<SecurityOrigin>,
     mode: SecureContextMode,
     explanation: SecureContextExplanation,
-    address_space: foundation::network_address_space::IPAddressSpace,
-    sandbox_flags: foundation::security::SandboxFlags,
+    address_space: weborigin::network_address_space::IPAddressSpace,
+    sandbox_flags: weborigin::security::SandboxFlags,
     public_urls: Rc<crate::public_url_manager::PublicURLManager>,
     has_insecure_ancestor: bool,
     can_navigate_top_without_user_gesture: bool,
@@ -863,7 +863,7 @@ impl crate::persistent_document::PersistentDocument {
             SecurityContext::ForInitialChild(parent.SecurityContext(), policy)
         } else {
             let parent_context = parent.SecurityContext();
-            let sandbox = foundation::security::SandboxFlags(
+            let sandbox = weborigin::security::SandboxFlags(
                 parent_context.SandboxFlags().0 | policy.sandbox.0,
             );
             let mut origin = SecurityOrigin::CreateForNavigation(
@@ -871,7 +871,7 @@ impl crate::persistent_document::PersistentDocument {
                 None,
                 parent_context.Origin().registry.clone(),
             );
-            if sandbox.Contains(foundation::security::SandboxFlags::ORIGIN) {
+            if sandbox.Contains(weborigin::security::SandboxFlags::ORIGIN) {
                 let trustworthy = origin.IsPotentiallyTrustworthy();
                 origin = origin.DeriveNewOpaqueOrigin();
                 if trustworthy {
@@ -971,15 +971,15 @@ impl JavaScriptURLSecuritySnapshot {
     }
 }
 
-impl foundation::security::SecurityOriginOwner for SecurityOrigin {
-    fn SecurityOriginAccess(&self) -> foundation::security::OriginAccess {
+impl weborigin::security::SecurityOriginOwner for SecurityOrigin {
+    fn SecurityOriginAccess(&self) -> weborigin::security::OriginAccess {
         self.AccessFacts()
     }
     fn SecurityOriginIdentity(&self) -> usize {
         self as *const Self as usize
     }
-    fn SecurityOriginFacts(&self) -> foundation::security::SameOriginFacts {
-        foundation::security::SameOriginFacts {
+    fn SecurityOriginFacts(&self) -> weborigin::security::SameOriginFacts {
+        weborigin::security::SameOriginFacts {
             origin: self.Key(),
             is_local: self.IsLocal(),
             blocks_local_access: self.block_local_access_from_local_origin.get(),

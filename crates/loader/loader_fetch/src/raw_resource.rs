@@ -2,7 +2,7 @@
 //! Chromium raw_resource.cc:65-72; resource_fetcher.cc:2755-2828,
 //! 2582-2612/2683-2687. Every native raw request owns its original transfer.
 use crate::{ResourceFetcher, ResourceLoadStatus, ResourceLoader};
-use foundation::content_security_policy::{
+use weborigin::content_security_policy::{
     CSPCheckHeaderType, CSPRedirectStatus, CSPReportingDisposition, CSPRequest,
 };
 use std::sync::Arc;
@@ -146,7 +146,7 @@ impl ResourceFetcher {
             && (fetch.keepalive
                 || !matches!(fetch.mode, FetchMode::SameOrigin | FetchMode::Cors)
                 || request.destination != loader_network::RequestDestination::kTrack
-                || fetch.context != foundation::content_security_policy::CSPRequestContext::Track)
+                || fetch.context != weborigin::content_security_policy::CSPRequestContext::Track)
         {
             return Err(RawResource::FailedWithRequest(
                 request,

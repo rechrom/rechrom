@@ -1,6 +1,6 @@
 //! Chromium services/network/public/cpp/cors/origin_access_entry.{h:38-99,cc:35-159}
 //! and origin_access_list.{h:33-145,cc:25-94,143-207}.
-use foundation::security::{DomainAndRegistry, OriginKey};
+use weborigin::security::{DomainAndRegistry, OriginKey};
 use std::{
     collections::HashMap,
     net::IpAddr,

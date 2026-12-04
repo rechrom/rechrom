@@ -61,7 +61,7 @@ impl DocumentStyleEngine {
         let context = self.CSSOMContextForElement(
             document,
             element,
-            foundation::referrer_policy::ReferrerPolicy::default(),
+            weborigin::referrer_policy::ReferrerPolicy::default(),
             None,
         );
         let parsed = Rc::new(crate::parsed_style_sheet::ParseStyleSheetWithContext(

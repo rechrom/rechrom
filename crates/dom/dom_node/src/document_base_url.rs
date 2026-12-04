@@ -5,7 +5,7 @@ use crate::{
     persistent_document::{DOMNamespace, PersistentDocument},
     WebFeature,
 };
-use foundation::content_security_policy::*;
+use weborigin::content_security_policy::*;
 use std::{ops::Deref, rc::Rc};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentURLValue {

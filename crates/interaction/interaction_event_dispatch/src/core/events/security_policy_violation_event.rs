@@ -4,7 +4,7 @@ use crate::core::dom::events::{
     event::{Event, EventClock, EventInterface},
     event_init::EventInit,
 };
-pub use foundation::content_security_policy::CSPViolationEventData as SecurityPolicyViolationEventData;
+pub use weborigin::content_security_policy::CSPViolationEventData as SecurityPolicyViolationEventData;
 use std::ops::{Deref, DerefMut};
 pub struct SecurityPolicyViolationEvent {
     event: Event,

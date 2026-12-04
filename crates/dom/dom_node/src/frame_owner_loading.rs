@@ -11,7 +11,7 @@ use crate::{
     document_policy::DocumentPolicyFeatureState,
     persistent_document::{PersistentDocument},
 };
-use foundation::security::SandboxFlags;
+use weborigin::security::SandboxFlags;
 use navigation_history::{FrameLoadType, ReferrerPolicy};
 use std::{
     cell::{Cell, RefCell},
@@ -497,7 +497,7 @@ impl PersistentDocument {
             .AttributeValueUTF16("name")
             .unwrap_or_default();
         let sandbox = attribute("sandbox").map_or(SandboxFlags::default(), |value| {
-            foundation::security::ParseSandboxPolicy(&value).0
+            weborigin::security::ParseSandboxPolicy(&value).0
         });
         let referrer = referrer_policy(attribute("referrerpolicy").as_deref());
         // DoesParentAllowLazyLoadingChildren, cc:101-113. The current DOM
@@ -618,7 +618,7 @@ impl PersistentDocument {
                         .new_value
                         .as_deref()
                         .map_or(SandboxFlags::default(), |value| {
-                            foundation::security::ParseSandboxPolicy(value).0
+                            weborigin::security::ParseSandboxPolicy(value).0
                         }),
                 );
                 self.NotifyFrameOwnerLoading(FrameOwnerLoadNotification::UpdatePolicy(owner));

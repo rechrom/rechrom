@@ -29,7 +29,7 @@ use crate::idl::CSSStyleDeclarationImpl;
 /// slot (`DOMBindingsHost::cssom_document`).
 pub type CSSOMDocument = (
     Rc<style::DocumentCSSOMSource>,
-    foundation::referrer_policy::ReferrerPolicyReadHandle,
+    weborigin::referrer_policy::ReferrerPolicyReadHandle,
 );
 
 /// The current main-world CSSOM world value the facade's ScriptInvocation

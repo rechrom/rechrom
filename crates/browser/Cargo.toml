@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+weborigin = { path = "../base/weborigin" }
 gfx = { path = "../base/gfx" }
 serde_json = "1"
 intersection_observer = { path = "../script/webapi/intersection_observer" }

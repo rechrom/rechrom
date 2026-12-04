@@ -7,7 +7,7 @@
 //! Input contains two original frame facts and explicit optional capabilities;
 //! no Document, Frame tree or engine callback is retained by network requests.
 #![allow(non_snake_case)]
-use foundation::content_security_policy::{
+use weborigin::content_security_policy::{
     CSPProtectedOrigin, CSPRedirectStatus, CSPRequestContext, CSPRequestPolicy,
 };
 use std::{
@@ -37,7 +37,7 @@ pub trait RawFetchContentSettingsClient: Send + Sync {
         request: &RawMixedContentRequest<'_>,
     ) -> bool;
 }
-pub use foundation::network_address_space::IPAddressSpace as RawFetchAddressSpace;
+pub use weborigin::network_address_space::IPAddressSpace as RawFetchAddressSpace;
 mod local_network_access;
 pub use local_network_access::*;
 pub struct RawMixedContentRequest<'a> {

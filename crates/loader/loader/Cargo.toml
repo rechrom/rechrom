@@ -8,6 +8,7 @@ edition = "2021"
 # Script execution and the parser's script/style host are injected through
 # `ScriptHost`; the assembly-side implementation is `script_loading`.
 [dependencies]
+weborigin = { path = "../../base/weborigin" }
 navigation_history = { path = "../../base/navigation_history" }
 browser_tracing = { path = "../../base/tracing" }
 dom = { path = "../../dom" }

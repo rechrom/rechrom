@@ -1,7 +1,7 @@
 //! Chromium storage/browser/blob/blob_url_registry.{h:100-166,cc:97-243};
 //! blob_url_store_impl.cc:40-83,125-166,204-248. Immutable Blob backing is
 //! retained by token leases even after revoke, exactly like the source remote.
-use foundation::security::{OriginKey, StorageKey};
+use weborigin::security::{OriginKey, StorageKey};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},

@@ -95,7 +95,7 @@ pub struct DOMBindingsHost {
     /// route the current Document/world; parser decisions remain inside Style.
     pub cssom_document: Option<(
         Rc<style::DocumentCSSOMSource>,
-        foundation::referrer_policy::ReferrerPolicyReadHandle,
+        weborigin::referrer_policy::ReferrerPolicyReadHandle,
     )>,
     pub submit_form: Option<webapi_html::doors::SubmitFormHandler>,
     /// The animation area's door (`webapi_animation::doors`): the
