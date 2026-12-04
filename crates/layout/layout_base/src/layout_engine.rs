@@ -142,24 +142,35 @@ pub enum LayoutMutation<'a> {
     /// transaction; [`LayoutTreeUpdate`] carries those operations under their
     /// Blink names.
     TreeUpdate(&'a mut dyn FnMut(&mut LayoutTreeUpdate<'_>)),
-    NodeInput {
+    /// Element::RecalcOwnStyle / Text::RecalcTextStyle -> LayoutObject::SetStyle
+    /// (core/dom/element.cc, core/dom/text.cc, core/layout/layout_object.cc:
+    /// 2991-3030): the element's new ComputedStyle, borrowed from its DOM
+    /// owner, installed on its resident LayoutObjects and the LayoutTexts that
+    /// take it, with the document resource bindings Blink keeps beside the
+    /// style. `retain_layout_result` names the paint-only lifecycle
+    /// (LocalFrameView::UpdateLifecyclePhases without layout): only a
+    /// StyleDifference that keeps geometry is admitted, on the resident
+    /// result.
+    SetStyle {
         node_id: u64,
         style: &'a StyleComputedStyle,
         resources: &'a crate::style_projection::StyleResourceBindings<'a>,
-        element: Option<crate::internal::layout_input::ElementData>,
+        retain_layout_result: bool,
+    },
+    /// LayoutObject::UpdateFromElement (core/layout/layout_object.h, the
+    /// LayoutImage / LayoutVideo / form-control overrides) with the
+    /// Element::AttributeChanged / resource-observer layout invalidation
+    /// (SetNeedsLayoutAndIntrinsicWidthsRecalcAndFullPaintInvalidation(
+    /// kAttributeChanged)): element state the LayoutObject reads from its
+    /// node changed without a ComputedStyle change.
+    UpdateFromElement {
+        node_id: u64,
     },
     PaintStyle {
         node_id: u64,
         style: &'a StyleComputedStyle,
         resources: &'a crate::style_projection::StyleResourceBindings<'a>,
         clip_resource_version: crate::internal::paint_input::SvgClipResourceVersion,
-    },
-    /// Complete local paint-only input, including source theme metadata.
-    PaintInput {
-        node_id: u64,
-        style: &'a StyleComputedStyle,
-        resources: &'a crate::style_projection::StyleResourceBindings<'a>,
-        element: Option<crate::internal::layout_input::ElementData>,
     },
     ScrollOffset {
         node_id: u64,
@@ -168,11 +179,6 @@ pub enum LayoutMutation<'a> {
     },
     Editing {
         node_id: u64,
-    },
-    /// DOM editing metadata changed without changing layout geometry.
-    EditingNodeFacts {
-        node_id: u64,
-        facts: crate::EditingNodeFacts,
     },
     /// Selection/caret range paint changed while layout geometry stayed valid.
     SelectionPaint {
@@ -333,7 +339,8 @@ pub enum PrePaintInputUpdate {
     /// without running layout: a paint-only style change at LayoutClean, or
     /// the last provisional pass once the font fallback queue is empty.
     Document,
-    /// The pending local paint inputs (`LayoutMutation::PaintInput`), on the
+    /// The pending paint-only SetStyle inputs (`LayoutMutation::SetStyle` with
+    /// `retain_layout_result`), on the
     /// resident FragmentData sidecars.
     PendingNodes,
     /// Animated paint-only styles (`LayoutMutation::PaintStyle`) were
@@ -458,19 +465,6 @@ impl LayoutEngine {
         }
     }
 
-    /// A clean resident tree may prove that an attribute changed no geometry.
-    /// Uses the same canonical style and metadata admission as paint updates,
-    /// without changing source objects or fragment-local paint/resource data.
-    pub fn GeometryInputMatches(
-        &self,
-        id: u64,
-        style: &StyleComputedStyle,
-        resources: &crate::style_projection::StyleResourceBindings<'_>,
-        element: &Option<crate::internal::layout_input::ElementData>,
-    ) -> bool {
-        self.geometry_input_matches(id, style, resources, element)
-    }
-
     /// Apply input changes without running layout. Chromium synchronization
     /// preserves client identities and invalidates layout exactly as before.
     pub fn ApplyMutation(&mut self, mutation: LayoutMutation<'_>) -> bool {
@@ -546,16 +540,12 @@ impl LayoutEngine {
     /// HTMLMediaElement::UpdateLayoutObject -> LayoutVideo::UpdateFromElement.
     /// This updates only the existing native object; no attachment or secondary
     /// geometry model is created for an element with no LayoutObject.
-    pub fn UpdateVideoFromElement(
-        &mut self,
-        node_id: u64,
-        state: crate::internal::layout_input::VideoLayoutState,
-    ) -> Option<VideoLayoutUpdate> {
+    pub fn UpdateVideoFromElement(&mut self, node_id: u64) -> Option<VideoLayoutUpdate> {
         let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
         let Some(object) = self
             .tree_
             .as_mut()
-            .and_then(|tree| tree.UpdateVideoLayoutState(node_id, state))
+            .and_then(|tree| tree.UpdateVideoLayoutState(node_id))
         else {
             return None;
         };

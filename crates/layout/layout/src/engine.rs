@@ -177,15 +177,23 @@ fn MutationInvalidation(mutation: &LayoutMutation<'_>) -> LifecycleInvalidation 
         // DetachLayoutTree, all as LayoutTreeUpdate operations. Attachment
         // leaves layout dirty.
         LayoutMutation::TreeUpdate(_) => LifecycleInvalidation::LAYOUT,
-        // LayoutObject::SetStyle with a layout StyleDifference
-        // (layout_object.cc).
-        LayoutMutation::NodeInput { .. } => LifecycleInvalidation::LAYOUT,
+        // Element::RecalcOwnStyle -> LayoutObject::SetStyle with a layout
+        // StyleDifference (layout_object.cc).
+        LayoutMutation::SetStyle {
+            retain_layout_result: false,
+            ..
+        } => LifecycleInvalidation::LAYOUT,
         // LayoutObject::SetStyle with a paint-only StyleDifference ->
         // SetShouldDoFullPaintInvalidation / SetNeedsPaintPropertyUpdate
         // (layout_object.cc).
-        LayoutMutation::PaintStyle { .. } | LayoutMutation::PaintInput { .. } => {
-            LifecycleInvalidation::PAINT
-        }
+        LayoutMutation::PaintStyle { .. }
+        | LayoutMutation::SetStyle {
+            retain_layout_result: true,
+            ..
+        } => LifecycleInvalidation::PAINT,
+        // LayoutObject::UpdateFromElement / Element::AttributeChanged ->
+        // SetNeedsLayoutAndIntrinsicWidthsRecalcAndFullPaintInvalidation.
+        LayoutMutation::UpdateFromElement { .. } => LifecycleInvalidation::LAYOUT,
         // ScrollableArea::SetScrollOffset ->
         // PaintLayerScrollableArea::UpdateScrollOffset
         // (paint_layer_scrollable_area.cc).
@@ -193,12 +201,9 @@ fn MutationInvalidation(mutation: &LayoutMutation<'_>) -> LifecycleInvalidation 
         // TextControlElement / editing text change ->
         // LayoutObject::SetNeedsLayoutAndIntrinsicWidthsRecalc.
         LayoutMutation::Editing { .. } => LifecycleInvalidation::LAYOUT,
-        // Editing metadata the LayoutObject reads (Node::CanStartSelection,
-        // IsEditable) changed without geometry; the next frame repaints
-        // carets and selection.
-        LayoutMutation::EditingNodeFacts { .. } | LayoutMutation::EditingState(_) => {
-            LifecycleInvalidation::VISUAL_UPDATE
-        }
+        // FrameSelection / LayoutSelection owner installation; the next frame
+        // repaints carets and selection.
+        LayoutMutation::EditingState(_) => LifecycleInvalidation::VISUAL_UPDATE,
         // LayoutSelection::SetSelectionStatus ->
         // LayoutObject::SetShouldInvalidateSelection (layout_selection.cc).
         LayoutMutation::SelectionPaint { .. } => LifecycleInvalidation::PAINT,
@@ -243,10 +248,6 @@ fn MutationInvalidation(mutation: &LayoutMutation<'_>) -> LifecycleInvalidation 
             // LayoutText::MomentarilyRevealLastTypedCharacter -> SetText.
             | SelectionMutation::MomentarilyRevealLastTypedCharacterIfSecure { .. } => {
                 LifecycleInvalidation::LAYOUT
-            }
-            // Editing facts the focused LayoutObject reads; caret repaint.
-            SelectionMutation::UpdateEditingNodeFactsForFocus { .. } => {
-                LifecycleInvalidation::VISUAL_UPDATE
             }
         },
         // ScrollableArea::FadeOverlayScrollbarsTimerFired /

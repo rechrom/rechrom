@@ -520,28 +520,6 @@ impl LayoutEngine {
 }
 
 impl LayoutEngine {
-    /// Synchronize Element::SetHasFocusWithinUpToAncestor's DOM-owned editing
-    /// input onto the same resident native Node before snap-area focus data is
-    /// recomputed. This is a boundary update, not a copied interaction tree.
-    pub fn UpdateEditingNodeFactsForFocus(
-        &mut self,
-        node_id: u64,
-        facts: crate::EditingNodeFacts,
-    ) -> bool {
-        let _scope = self.NativeScrollPassScope();
-        let Some(object) = self
-            .GetLayoutTreeMut()
-            .and_then(|tree| tree.GetLayoutObjectForNodeMut(node_id))
-        else {
-            return false;
-        };
-        let Some(node) = (unsafe { object.GetNode().as_mut() }) else {
-            return false;
-        };
-        node.SetInputEditingFacts(facts);
-        true
-    }
-
     pub fn UpdatePendingSnapData(&mut self) {
         let Some(tree) = self.GetLayoutTree() else {
             return;
