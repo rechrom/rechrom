@@ -143,6 +143,7 @@ impl FontQueryCollector {
     pub fn Push(&self, query: SystemFontQuery) {
         let mut queries = self.0.lock().expect("font query outbox poisoned");
         if !queries.queries.contains(&query) {
+            crate::engine::trace::SystemQueryCollected(&query, 0.);
             queries.queries.push(query);
         }
     }
@@ -265,6 +266,7 @@ impl FontQueryCollector {
             }
         }
         if needs_request && !state.queries.contains(query) {
+            crate::engine::trace::SystemQueryCollected(query, 1.);
             state.queries.push(query.clone());
         }
         limit
