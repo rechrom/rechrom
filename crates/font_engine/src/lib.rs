@@ -5,8 +5,9 @@
 //! Outside code names only the root doors and the topics:
 //! - root: `FontEngine` (doors `Apply`, `Query`, `Shape`, `GetMetrics`,
 //!   `MeasureTextForStyle`, `ResolveFont`, `ResolvedFaces`,
-//!   `PrepareSystemQuery`), `FontEngineQuery`, `FontEngineHandle`,
-//!   `FontCompute`, `FontPending`, `FontError`;
+//!   `PrepareSystemQuery`, `TakeMetrics`), `FontEngineQuery`,
+//!   `FontEngineHandle`, `FontEngineMetrics`, `FontCompute`, `FontPending`,
+//!   `FontError`;
 //! - `mutation`: the `Apply` inputs;
 //! - `shaping`: the shaping outputs Layout reads;
 //! - `description`: FontDescription, Font and the font value types;
@@ -25,7 +26,8 @@ pub mod system;
 pub mod testing;
 
 pub use engine::{
-    FontCompute, FontEngine, FontEngineHandle, FontEngineQuery, FontError, FontPending,
+    FontCompute, FontEngine, FontEngineHandle, FontEngineMetrics, FontEngineQuery, FontError,
+    FontPending,
 };
 
 pub(crate) mod clip_text_outline;
