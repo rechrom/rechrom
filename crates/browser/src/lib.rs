@@ -1,7 +1,6 @@
 #![allow(non_snake_case, non_upper_case_globals)]
 
 use layout::result::LayoutResultHandle;
-#[cfg(test)]
 use layout::values::{ConstraintSpace, OverscrollType, Size, ViewportGeometry};
 use layout::values::{ControlThemeMetrics, IntSize, ScrollbarThemeMetrics};
 use layout::LayoutRegistry;
