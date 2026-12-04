@@ -46,7 +46,7 @@ impl LayoutSVGViewportContainer {
         // To<SVGSVGElement>(GetNode())'s x/y/width/height SVGLengths, with
         // SVGViewportContainerElement's initial values (0, 0, 100%, 100%).
         let node = self
-            .GetDOMNode()
+            .GetNode()
             .filter(|node| node.IsSVGElement() && node.LocalName() == "svg")
             .expect("nested SVG viewport requires geometry input");
         let length = |name: &str, initial: SvgViewportLength| {

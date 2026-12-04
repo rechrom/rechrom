@@ -389,7 +389,10 @@ impl LayoutInputReplaced {
     // cpp: core/layout/layout_image.cc:208-221
     pub fn UpdateNaturalDimensionsFromElementInput(&self) {
         self.CheckIsNotDestroyed();
-        let element = DynamicTo::<Element>(self.GetNode());
+        // The element's image natural size is carried only by the node
+        // mirror's ElementData (no live DOM reader yet), so this reads the
+        // mirror until the image facts move onto the real element.
+        let element = DynamicTo::<Element>(self.GetNodeMetadata());
         assert!(!element.is_null());
         let mut sizing_info = PhysicalNaturalSizingInfo::None();
         if let Some(data) = unsafe { &*element }.InputElementData().as_ref() {
@@ -471,7 +474,7 @@ impl LayoutInputReplaced {
         // (`CachedImage()->IsLoaded()`), as ImageChanged gates it; read on
         // the real element under the Document lease.
         let loaded = self
-            .GetDOMNode()
+            .GetNode()
             .filter(|node| node.IsElementNode())
             .and_then(|node| node.GetDocument().ImageLoaderLayoutUpdate(node.Index()))
             .and_then(|update| update.content)
@@ -605,7 +608,7 @@ impl LayoutMedia {
             return false;
         }
         assert!(child.DOMNodeHandle().is_some());
-        let Some(element) = child.GetDOMNode().filter(|node| node.IsElementNode()) else {
+        let Some(element) = child.GetNode().filter(|node| node.IsElementNode()) else {
             return false;
         };
         // The child's media-element class (IsA<MediaControls>,
@@ -657,7 +660,7 @@ impl LayoutVideo {
         self.CheckIsNotDestroyed();
         // HTMLVideoElement's player and poster facts, read live on the real
         // element under the Document lease.
-        let element = self.GetDOMNode().expect("LayoutVideo has its HTMLVideoElement");
+        let element = self.GetNode().expect("LayoutVideo has its HTMLVideoElement");
         element
             .GetDocument()
             .VideoLayoutStateForElement(element.Index())

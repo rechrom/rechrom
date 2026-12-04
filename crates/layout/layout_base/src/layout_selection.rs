@@ -133,7 +133,7 @@ fn ObjectForNode(tree: &LayoutObjectTree, id: u64) -> *mut LayoutObject {
         return std::ptr::null_mut();
     };
     // Node::GetLayoutObject (node.h) of the object's node.
-    let Some(node) = object.GetDOMNode() else {
+    let Some(node) = object.GetNode() else {
         return std::ptr::null_mut();
     };
     LayoutObjectFromNode(node)
@@ -240,7 +240,7 @@ fn SetSelectionStateIfNeeded(object: *mut LayoutObject, state: SelectionState) {
     }
 }
 fn TextOffset(object: &LayoutObject, boundary: &EditingPosition, start: bool) -> Option<u32> {
-    let node = object.GetDOMNode()?;
+    let node = object.GetNode()?;
     if !node.IsTextNode() {
         return None;
     }
@@ -263,7 +263,7 @@ fn PaintOffset(object: &LayoutObject, offset: Option<u32>, start: bool) -> Optio
     #[cfg(feature = "translation_in_progress")]
     {
         let text = unsafe { &*(object as *const LayoutObject).cast::<LayoutText>() };
-        let node = object.GetDOMNode()?;
+        let node = object.GetNode()?;
         let position = if node.IsTextNode() {
             EditingPosition::new(node.Id(), offset? as usize)
         } else {
@@ -318,7 +318,7 @@ impl LayoutSelection {
             return 0..0;
         }
         let node_length = fragment.and_then(|f| f.node_length).or_else(|| {
-            let node = text.GetDOMNode()?;
+            let node = text.GetNode()?;
             node.IsTextNode().then(|| node.DataUTF16().len() as u32)
         });
         let Some(length) = node_length else {
@@ -598,7 +598,7 @@ impl LayoutSelection {
                 let object = ObjectForNode(tree, node);
                 if !object.is_null()
                     && unsafe { &*object }
-                        .GetDOMNode()
+                        .GetNode()
                         .is_some_and(|node| node.IsTextNode())
                 {
                     InvalidateNode(tree, node, &mut paint_objects);
@@ -624,7 +624,7 @@ impl LayoutSelection {
         }
         VisitSelectedInclusiveDescendantsOf(tree.RootMut(), &mut |object| {
             let owner = unsafe { &*object };
-            if let Some(node) = owner.GetDOMNode() {
+            if let Some(node) = owner.GetNode() {
                 if node.IsElementNode()
                     && owner
                         .StyleRef()

@@ -717,7 +717,7 @@ impl PageDocumentFontInputs {
 struct PagePaintLifecycle(Rc<dom::document_lifecycle::DocumentLifecycle>);
 /// Lease `document` to Layout for a synchronous read outside the Layout and
 /// Paint doors (hit testing, geometry, scroll and selection queries over
-/// `LayoutEngine::Query` / `GetLayoutResult`), so LayoutObject::GetDOMNode
+/// `LayoutEngine::Query` / `GetLayoutResult`), so LayoutObject::GetNode
 /// reads the live node as Blink's LayoutObject::GetNode does on the
 /// document's sequence. None while a caller up the stack is changing the DOM.
 /// Keep the returned lease for the read only: the DOM stays borrowed.

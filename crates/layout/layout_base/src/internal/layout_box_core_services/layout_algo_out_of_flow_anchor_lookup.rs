@@ -72,7 +72,7 @@ pub fn LayoutBoxAcceptableImplicitAnchor(box_: &LayoutBox) -> *const LayoutObjec
     // DynamicTo<Element>(GetNode())->ImplicitAnchorElement(), over the live
     // DOM, and its GetLayoutObject().
     let Some(anchor_element) = box_
-        .GetDOMNode()
+        .GetNode()
         .filter(|node| node.IsElementNode())
         .and_then(super::super::layout_object::ImplicitAnchorElement)
     else {

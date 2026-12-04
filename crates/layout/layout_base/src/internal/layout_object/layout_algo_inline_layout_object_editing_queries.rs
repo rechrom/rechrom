@@ -99,12 +99,12 @@ fn LayoutObjectCreatePositionWithAffinityProvider(
     offset: i32,
     affinity: TextAffinity,
 ) -> PositionWithAffinity {
-    let Some(node) = (unsafe { object.NonPseudoNode().as_ref() }) else {
+    let Some(node) = object.NonPseudoDOMNodeHandle() else {
         return object.FindPosition();
     };
     debug_assert!(offset >= 0);
     PositionWithAffinity {
-        position: crate::EditingPosition::new(node.InputId(), offset as usize),
+        position: crate::EditingPosition::new(node.Id(), offset as usize),
         affinity,
     }
 }
@@ -114,32 +114,32 @@ fn LayoutObjectCreatePositionWithAffinityDefaultProvider(
 ) -> PositionWithAffinity {
     LayoutObjectCreatePositionWithAffinityProvider(object, offset, TextAffinity::Downstream)
 }
-fn FirstForNode(node: &Node) -> PositionWithAffinity {
-    let facts = node.InputEditingFacts();
+fn FirstForNode(node: dom_node::LiveNode<'_>) -> PositionWithAffinity {
+    let facts = node.EditingNodeFacts();
     PositionWithAffinity {
         position: if facts.ignores_content {
             crate::EditingPosition::WithAnchor(
-                node.InputId(),
+                node.Id(),
                 0,
                 crate::EditingPositionAnchorType::BeforeAnchor,
             )
         } else {
-            crate::EditingPosition::new(node.InputId(), 0)
+            crate::EditingPosition::new(node.Id(), 0)
         },
         affinity: TextAffinity::Downstream,
     }
 }
-fn LastForNode(node: &Node) -> PositionWithAffinity {
-    let facts = node.InputEditingFacts();
+fn LastForNode(node: dom_node::LiveNode<'_>) -> PositionWithAffinity {
+    let facts = node.EditingNodeFacts();
     PositionWithAffinity {
-        position: if facts.ignores_content && !node.parentNode().is_null() {
+        position: if facts.ignores_content && node.parentNode().is_some() {
             crate::EditingPosition::WithAnchor(
-                node.InputId(),
+                node.Id(),
                 0,
                 crate::EditingPositionAnchorType::AfterAnchor,
             )
         } else {
-            crate::EditingPosition::new(node.InputId(), facts.last_offset)
+            crate::EditingPosition::new(node.Id(), facts.last_offset)
         },
         affinity: TextAffinity::Downstream,
     }
@@ -150,7 +150,7 @@ fn LayoutObjectFindPositionProvider(object: &LayoutObject) -> PositionWithAffini
     while let Some(parent) = unsafe { (&*child).Parent().as_ref() } {
         let mut next = unsafe { &*child }.NextInPreOrder(parent);
         while let Some(candidate) = unsafe { next.as_ref() } {
-            if let Some(node) = unsafe { candidate.NonPseudoNode().as_ref() } {
+            if let Some(node) = candidate.NonPseudoDOMNode() {
                 return FirstForNode(node);
             }
             next = candidate.NextInPreOrder(parent);
@@ -160,12 +160,12 @@ fn LayoutObjectFindPositionProvider(object: &LayoutObject) -> PositionWithAffini
             if std::ptr::eq(candidate, parent) {
                 break;
             }
-            if let Some(node) = unsafe { candidate.NonPseudoNode().as_ref() } {
+            if let Some(node) = candidate.NonPseudoDOMNode() {
                 return LastForNode(node);
             }
             previous = candidate.PreviousInPreOrderDefault();
         }
-        if let Some(node) = unsafe { parent.NonPseudoNode().as_ref() } {
+        if let Some(node) = parent.NonPseudoDOMNode() {
             return FirstForNode(node);
         }
         child = parent;
@@ -173,12 +173,12 @@ fn LayoutObjectFindPositionProvider(object: &LayoutObject) -> PositionWithAffini
     PositionWithAffinity::default()
 }
 fn LayoutObjectFirstPositionInOrBeforeThisProvider(object: &LayoutObject) -> PositionWithAffinity {
-    unsafe { object.NonPseudoNode().as_ref() }
+    object.NonPseudoDOMNode()
         .map(FirstForNode)
         .unwrap_or_else(|| object.FindPosition())
 }
 fn LayoutObjectLastPositionInOrAfterThisProvider(object: &LayoutObject) -> PositionWithAffinity {
-    unsafe { object.NonPseudoNode().as_ref() }
+    object.NonPseudoDOMNode()
         .map(LastForNode)
         .unwrap_or_else(|| object.FindPosition())
 }
@@ -192,9 +192,9 @@ fn NeighborPosition(
     object: &LayoutObject,
     anchor: crate::EditingPositionAnchorType,
 ) -> PositionWithAffinity {
-    unsafe { object.NonPseudoNode().as_ref() }
+    object.NonPseudoDOMNodeHandle()
         .map(|node| PositionWithAffinity {
-            position: crate::EditingPosition::WithAnchor(node.InputId(), 0, anchor),
+            position: crate::EditingPosition::WithAnchor(node.Id(), 0, anchor),
             affinity: TextAffinity::Downstream,
         })
         .unwrap_or_else(|| object.FindPosition())

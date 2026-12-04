@@ -4,7 +4,6 @@ use foundation::{To, Traceable, Visitor};
 use layout_base::internal::{
     layout_block_flow::LayoutBlockFlow,
     layout_box::LayoutBox,
-    layout_node_metadata::Element,
     layout_object::{LayoutObject, LayoutObjectClass, StyleChangeContext},
 };
 use layout_style::style::{computed_style::ComputedStyle, style_difference::StyleDifference};

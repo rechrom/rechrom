@@ -124,7 +124,7 @@ impl NativeAutoscrollSource<'_> {
     }
     pub fn IsDocumentNode(&self) -> bool {
         self.Object()
-            .GetDOMNode()
+            .GetNode()
             .is_some_and(|node| node.IsDocumentNode())
     }
     pub fn Parent(&self) -> Option<NativeAutoscrollLayout> {
@@ -294,7 +294,7 @@ impl NativeAutoscrollSource<'_> {
     }
     pub fn LogicalScrollNodeFacts(&self) -> Option<NativeLogicalScrollNodeFacts> {
         let object = self.Object();
-        let node = object.GetDOMNode()?;
+        let node = object.GetNode()?;
         Some(NativeLogicalScrollNodeFacts {
             node_id: node.Id(),
             is_element: node.IsElementNode(),
@@ -304,7 +304,7 @@ impl NativeAutoscrollSource<'_> {
     }
     /// Node::GetLayoutBox on the same retained native Node.
     pub fn LogicalLayoutBox(&self) -> Option<NativeAutoscrollLayout> {
-        let node = self.Object().GetDOMNode()?;
+        let node = self.Object().GetNode()?;
         NativeAutoscrollLayout::FromObject(
             DynamicTo::<LayoutBox>(crate::internal::layout_object::LayoutObjectFromNode(node))
                 .cast(),
@@ -312,7 +312,7 @@ impl NativeAutoscrollSource<'_> {
     }
     /// LayoutBox::GetNode resolved back to that Node's original LayoutObject.
     pub fn LogicalNode(&self) -> Option<NativeAutoscrollLayout> {
-        let node = self.Box()?.GetDOMNode()?;
+        let node = self.Box()?.GetNode()?;
         NativeAutoscrollLayout::FromObject(crate::internal::layout_object::LayoutObjectFromNode(
             node,
         ))
@@ -356,7 +356,7 @@ impl NativeAutoscrollSource<'_> {
         if box_.IsGlobalRootScroller() {
             return Some(NativeLogicalScrollingArea::RootFrame);
         }
-        if box_.GetDOMNode().is_some_and(|node| node.IsElementNode()) {
+        if box_.GetNode().is_some_and(|node| node.IsElementNode()) {
             if let Some(content) = self.LayoutBoxForScrolling() {
                 let content = unsafe { &*DynamicTo::<LayoutBox>(content.object.Get()) };
                 return NativeLogicalScrollArea::FromPointer(content.GetScrollableArea())

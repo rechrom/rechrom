@@ -1683,7 +1683,7 @@ pub fn CanPaintMultipleFragmentsForObject(object: &LayoutObject) -> bool {
     }
     // `element->IsFormControlElement()` on the real element.
     !box_
-        .GetDOMNode()
+        .GetNode()
         .is_some_and(|element| element.IsElementNode() && element.IsFormControlElement())
 }
 

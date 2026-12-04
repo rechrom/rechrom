@@ -38,7 +38,7 @@ impl LayoutListItem {
     // cpp: layoutng_list/layout_list_item.h:27-31
     // To<Element>(GetNode())->PseudoElementLayoutObject(kPseudoIdMarker).
     pub fn Marker(&self) -> *mut LayoutObject {
-        crate::list_marker::MarkerLayoutObject(self.GetDOMNode())
+        crate::list_marker::MarkerLayoutObject(self.GetNode())
     }
 
     // cpp: layoutng_list/layout_list_item.cc:17-20
@@ -99,7 +99,7 @@ impl LayoutListItem {
     // cpp: layoutng_list/layout_list_item.h:25-25
     // cpp: layoutng_list/layout_list_item.cc:61-64
     pub fn Value(&self) -> i32 {
-        self.ordinal.Value(self.GetDOMNode())
+        self.ordinal.Value(self.GetNode())
     }
 
     // cpp: layoutng_list/layout_list_item.h:38-38

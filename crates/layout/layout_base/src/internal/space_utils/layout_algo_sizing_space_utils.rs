@@ -106,7 +106,7 @@ pub fn ShouldBlockContainerChildStretchAutoInlineSize(child: &BlockNode) -> bool
     // `DynamicTo<HTMLElement>(child.GetDOMNode())` that is a button, input,
     // select or textarea, read on the real element under the Document lease.
     let element = unsafe { &*child.GetLayoutBox() }
-        .GetDOMNode()
+        .GetNode()
         .filter(|node| node.IsAnyHTMLElement());
     if let Some(element) = element {
         if ["button", "input", "select", "textarea"]

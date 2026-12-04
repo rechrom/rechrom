@@ -24,7 +24,7 @@ pub fn LayoutMediaComputePanelWidth(
     }
     // `media_element->IsFullscreen()` (Fullscreen::IsFullscreenElement) on
     // the real element under the Document lease.
-    if this.GetDOMNode().is_some_and(|element| {
+    if this.GetNode().is_some_and(|element| {
         element.IsMediaElement() && element.GetDocument().FullscreenFlag(element.Index())
     }) {
         return media_rect.size.width;

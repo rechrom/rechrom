@@ -67,7 +67,7 @@ impl LayoutSVGResourceClipper {
         // To<SVGClipPathElement>(GetNode())->clipPathUnits()->CurrentEnumValue()
         // == kSvgUnitTypeObjectboundingbox.
         let node = self
-            .GetDOMNode()
+            .GetNode()
             .filter(|node| node.IsSVGElement() && node.LocalName() == "clipPath")
             .expect("clipper requires SVGClipPathElement metadata");
         node.FastGetAttribute("clipPathUnits") == Some("objectBoundingBox")

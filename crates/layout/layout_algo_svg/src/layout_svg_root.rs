@@ -129,7 +129,7 @@ impl LayoutSVGRoot {
     // cpp: layoutng_svg/svg_layout_objects.cc:79-103
     pub fn GetNaturalDimensions(&self) -> PhysicalNaturalSizingInfo {
         // To<SVGSVGElement>(GetNode()) intrinsic width/height and viewBox.
-        let node = self.GetDOMNode();
+        let node = self.GetNode();
         debug_assert!(node.is_some_and(|node| node.IsElementNode()));
         let mut result = PhysicalNaturalSizingInfo::None();
         let Some(data) = node.and_then(|node| node.SVGNaturalSizing()) else {
@@ -200,7 +200,7 @@ impl LayoutSVGRoot {
         );
         // To<SVGSVGElement>(GetNode())->CurrentTranslate().
         let translate = self
-            .GetDOMNode()
+            .GetNode()
             .filter(|node| node.IsSVGElement() && node.LocalName() == "svg")
             .map_or([0.; 2], |node| node.SVGCurrentTranslate());
         // LayoutSVGRoot::BuildLocalToBorderBoxTransform, cc:434-454.

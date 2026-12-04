@@ -340,7 +340,7 @@ fn IsFlexibleBoxWithSingleChildElement(layout_object: &LayoutObject) -> bool {
     if !RuntimeEnabledFeatures::UsePositionForPointInFlexibleBoxWithSingleChildElementEnabled() {
         return false;
     }
-    let Some(node) = layout_object.GetDOMNode() else {
+    let Some(node) = layout_object.GetNode() else {
         return false;
     };
     if !layout_object.IsFlexibleBox() || !node.IsContainerNode() {
@@ -562,7 +562,7 @@ impl PhysicalBoxFragment {
         let layout_object = self.GetLayoutObject();
         // IsA<HTMLAnchorElement>(GetNode).
         let is_anchor = unsafe { layout_object.as_ref() }
-            .and_then(LayoutObject::GetDOMNode)
+            .and_then(LayoutObject::GetNode)
             .is_some_and(|node| node.IsHTMLElement("a"));
         let outline_type = if ShouldIncludeBlockInkOverflow(outline_type) && is_anchor {
             OutlineType::kIncludeBlockInkOverflowForAnchor

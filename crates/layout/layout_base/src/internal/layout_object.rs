@@ -613,10 +613,10 @@ pub struct LayoutObject {
     // Blink `Member<Node> node_` (layout_object.h): the real DOM node this
     // object stands for, bound under the Document lease when the
     // LayoutTreeBuilder attaches it. None for anonymous objects and for
-    // generated children with no DOM node. Read through `GetDOMNode()`.
+    // generated children with no DOM node. Read through `GetNode()`.
     node_: Option<dom_node::Node>,
-    // The private node mirror (layout_node_metadata), read through
-    // `GetNode()` until LB-3 deletes it.
+    // The private node mirror (layout_node_metadata), read only through
+    // `GetNodeMetadata()` by the mirror plumbing until it is deleted.
     node_metadata_: Member<Node>,
     // The LayoutTreeBuilder's classification of the node this object was
     // created for (the factory's choice of LayoutObject subclass), fixed at
@@ -624,6 +624,10 @@ pub struct LayoutObject {
     // object always keeps its kind: the builder replaces the object when the
     // kind changes.
     source_kind_: Option<NodeKind>,
+    // LayoutObjectCreation::style_generated, fixed at creation: the object
+    // renders style-generated content (Blink LayoutObject::IsStyleGenerated:
+    // no node, or a PseudoElement node).
+    is_style_generated_: bool,
     // Blink's virtual IsOfType identities that the element's
     // CreateLayoutObject fixes (LayoutBR, LayoutImage, LayoutMedia,
     // LayoutVideo, LayoutHTMLCanvas, LayoutIFrame, LayoutEmbeddedObject),
@@ -1349,16 +1353,6 @@ impl LayoutObject {
         unsafe { DispatchLayoutObjectIsInitialLetterBox(self) }
     }
 
-    // cpp: layoutng/internal/layout_object.h:1682-1689,1726-1752
-    pub fn NonPseudoNode(&self) -> *mut Node {
-        self.CheckIsNotDestroyed();
-        if self.IsPseudoElement() {
-            std::ptr::null_mut()
-        } else {
-            self.GetNode()
-        }
-    }
-
     // cpp: core/layout/layout_object.h ClearNode (`node_ = nullptr`).
     pub fn ClearNode(&mut self) {
         self.CheckIsNotDestroyed();
@@ -1367,13 +1361,13 @@ impl LayoutObject {
     }
 
     /// LayoutObject::NonPseudoNode (layout_object.h:1726-1752) over the real
-    /// DOM node; see [`Self::GetDOMNode`].
+    /// DOM node; see [`Self::GetNode`].
     pub fn NonPseudoDOMNode(&self) -> Option<dom_node::LiveNode<'_>> {
         self.CheckIsNotDestroyed();
         if self.IsPseudoElement() {
             None
         } else {
-            self.GetDOMNode()
+            self.GetNode()
         }
     }
 
@@ -1773,6 +1767,21 @@ impl LayoutObject {
         self.InputOwnerForLayout().InputViewportDefiningElement()
     }
 
+    /// `GetNode() == GetDocument().ViewportDefiningElement()`: this object's
+    /// real node is the document's viewport-defining element. The element
+    /// itself is still the document input the builder computes
+    /// ([`Self::ViewportDefiningElementForLayout`]); it is matched by its
+    /// node id.
+    pub fn IsViewportDefiningElementForLayout(&self) -> bool {
+        self.CheckIsNotDestroyed();
+        let element = self.ViewportDefiningElementForLayout();
+        if element.is_null() {
+            return false;
+        }
+        let viewport_id = unsafe { &*element.cast::<Node>() }.InputId();
+        self.DOMNodeHandle().is_some_and(|node| node.Id() == viewport_id)
+    }
+
     // cpp: layoutng/internal/layout_node_data.cc:134-137
     pub fn IsPrintingForLayout(&self) -> bool {
         self.CheckIsNotDestroyed();
@@ -1819,7 +1828,7 @@ impl LayoutObject {
     // Document lease.
     pub fn IsBody(&self) -> bool {
         self.CheckIsNotDestroyed();
-        self.GetDOMNode()
+        self.GetNode()
             .is_some_and(|node| node.IsHTMLBodyElement())
     }
 
@@ -2355,6 +2364,8 @@ impl LayoutObject {
             // Set by the builder right after the factory creates the object
             // (SetSourceKind).
             source_kind_: None,
+            // Set by the builder with the kind (SetIsStyleGenerated).
+            is_style_generated_: false,
             // Set when the object binds to its element (BindDOMNode).
             type_tags_: Cell::new(LayoutObjectTypeTags::default()),
             anonymous_input_owner_: Member::default(),
@@ -2432,7 +2443,7 @@ impl LayoutObject {
     pub fn Destroy(&mut self) {
         self.CheckIsNotDestroyed();
         let detached =
-            unsafe { self.GetNode().as_ref() }.and_then(|node| node.LayoutDetachNotification(self));
+            unsafe { self.GetNodeMetadata().as_ref() }.and_then(|node| node.LayoutDetachNotification(self));
         debug_assert!(
             ALLOW_DESTROYING_IN_FINALIZER.load(Ordering::Relaxed) != 0
                 || !IsLayoutHeapSweepingOnOwningThread()
@@ -2633,8 +2644,11 @@ impl LayoutObject {
         self.GetOverflowClipAxes() == kOverflowClipBothAxis
     }
 
-    // cpp: layoutng/internal/layout_object.h:1677-1680
-    pub fn GetNode(&self) -> *mut Node {
+    /// The private node mirror (layout_node_metadata) the builder still
+    /// attaches beside `node_`, for the mirror plumbing (construction, paint
+    /// export, document input) until the mirror is deleted. Element facts
+    /// are read on the real node through [`Self::GetNode`].
+    pub fn GetNodeMetadata(&self) -> *mut Node {
         self.CheckIsNotDestroyed();
         if self.IsAnonymous() {
             std::ptr::null_mut()
@@ -2648,9 +2662,8 @@ impl LayoutObject {
     /// through the Document leased to the current Layout door (Apply, the
     /// TreeUpdate transaction, Update). None for anonymous objects, outside
     /// a lease, or when the node is gone. The LiveNode must not outlive the
-    /// door call (crate::layout_engine::document_lease). LB-3 renames this
-    /// `GetNode` when the mirror accessor above is deleted.
-    pub fn GetDOMNode(&self) -> Option<dom_node::LiveNode<'_>> {
+    /// door call (crate::layout_engine::document_lease).
+    pub fn GetNode(&self) -> Option<dom_node::LiveNode<'_>> {
         self.CheckIsNotDestroyed();
         if self.IsAnonymous() {
             return None;
@@ -2690,7 +2703,7 @@ impl LayoutObject {
     }
 
     /// Attach the private node mirror (layout_node_metadata) the builder
-    /// still keeps beside the real node for the remaining `GetNode()`
+    /// still keeps beside the real node for the remaining `GetNodeMetadata()`
     /// readers; it goes when the mirror is deleted. The builder creates every
     /// attached object for a source node, including generated content the
     /// DOM keeps no node for, so a mirror marks the object non-anonymous, as
@@ -2739,6 +2752,17 @@ impl LayoutObject {
     /// object (`LayoutObjectCreation::kind`, the factory's subclass choice).
     pub(crate) fn SetSourceKind(&mut self, kind: NodeKind) {
         self.source_kind_ = Some(kind);
+    }
+
+    /// Record `LayoutObjectCreation::style_generated` when the builder
+    /// creates the object; read by [`Self::IsStyleGenerated`].
+    pub(crate) fn SetIsStyleGenerated(&mut self, style_generated: bool) {
+        self.is_style_generated_ = style_generated;
+    }
+
+    /// The creation-time style-generated fact.
+    pub(crate) fn IsStyleGeneratedAtCreation(&self) -> bool {
+        self.is_style_generated_
     }
 
     /// Node::SetLayoutObject(nullptr) (node.cc DetachLayoutTree) when the
@@ -3904,7 +3928,7 @@ impl LayoutObject {
     // cpp: core/layout/layout_object.h IsHR: `IsA<HTMLHRElement>(GetNode())`.
     pub fn IsHR(&self) -> bool {
         self.CheckIsNotDestroyed();
-        self.GetDOMNode()
+        self.GetNode()
             .is_some_and(|node| node.IsHTMLElement("hr"))
     }
 

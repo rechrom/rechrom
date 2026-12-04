@@ -56,14 +56,14 @@ pub(super) fn ExportRetainedPaintStyle(object: *const LayoutObject) -> RetainedP
         // (core/paint/text_combine_painter.cc:35-48).
         let parent = unsafe { &*text_combine }.Parent();
         let parent_style = unsafe { &*parent }.StyleRef();
-        let parent_image_resource_id = unsafe { (*parent).GetNode().as_ref() }
+        let parent_image_resource_id = unsafe { (*parent).GetNodeMetadata().as_ref() }
             .and_then(|node| node.InputStyleResources().image_resource_id);
         output.style = crate::internal::boundary::paint_style_export::ExportStyle(
             parent_style,
             parent_image_resource_id,
         );
     }
-    let Some(source) = (unsafe { (*object).GetNode().as_ref() }) else {
+    let Some(source) = (unsafe { (*object).GetNodeMetadata().as_ref() }) else {
         return output;
     };
     let style_resources = EffectiveStyleResources(object, source, std::ptr::null());
@@ -113,7 +113,7 @@ fn EffectiveStyleResources<'a>(
     }
     let mut current = object;
     while let Some(candidate) = unsafe { current.as_ref() } {
-        if let Some(candidate_node) = unsafe { candidate.GetNode().as_ref() } {
+        if let Some(candidate_node) = unsafe { candidate.GetNodeMetadata().as_ref() } {
             if std::ptr::eq(candidate_node.InputFirstLineStyle(), effective_style) {
                 // SAFETY: the Node outlives this paint export like `node`.
                 let candidate_node = unsafe { &*(candidate_node as *const Node) };
@@ -139,7 +139,7 @@ pub(crate) fn LiveStyleResources(
     object: &LayoutObject,
     effective_style: *const StyleComputedStyle,
 ) -> Option<&crate::internal::layout_input::StyleResourceData> {
-    let node = unsafe { object.GetNode().as_ref() }?;
+    let node = unsafe { object.GetNodeMetadata().as_ref() }?;
     Some(EffectiveStyleResources(object, node, effective_style))
 }
 
@@ -236,7 +236,7 @@ pub(crate) fn LiveSvgTextDecorationSource<'a>(
             ancestor.StyleRef()
         };
         if style.GetTextDecorationLine() != TextDecorationLine::kNone {
-            let node = ancestor.GetNode();
+            let node = ancestor.GetNodeMetadata();
             if node.is_null() {
                 return None;
             }
@@ -289,7 +289,7 @@ pub(super) fn ExportProperties(
         // cpp: core/paint/text_combine_painter.cc:35-48
         let parent = text_combine.Parent();
         let parent_style = unsafe { &*parent }.StyleRef();
-        let parent_image_resource_id = unsafe { (*parent).GetNode().as_ref() }
+        let parent_image_resource_id = unsafe { (*parent).GetNodeMetadata().as_ref() }
             .and_then(|node| node.InputStyleResources().image_resource_id);
         output.style = if purpose == LayoutUpdateKind::Paint {
             crate::internal::boundary::paint_style_export::ExportStyle(
@@ -303,7 +303,7 @@ pub(super) fn ExportProperties(
     }
     let layout_box = DynamicTo::<LayoutBox>(object);
     // Only objects with a Node carry source paint inputs.
-    let Some(source) = (unsafe { (*object).GetNode().as_ref() }) else {
+    let Some(source) = (unsafe { (*object).GetNodeMetadata().as_ref() }) else {
         return output;
     };
     let style_resources = EffectiveStyleResources(object, source, effective_style);
@@ -437,7 +437,7 @@ fn FindSvgResourceObject(
     let mut current = root;
     while !current.is_null() {
         let candidate = unsafe { &*current };
-        let node = candidate.GetNode();
+        let node = candidate.GetNodeMetadata();
         if !node.is_null()
             && unsafe { &*node }.InputId() == target
             && unsafe { &*node }.InputKind() == kind
@@ -729,7 +729,7 @@ pub(crate) fn LiveReplacedLocalSelectionVisualRect(
 
 /// `DynamicTo<Element>(GetNode)` over the real DOM node.
 fn LiveElement(object: &LayoutObject) -> Option<dom_node::LiveNode<'_>> {
-    object.GetDOMNode().filter(|node| node.IsElementNode())
+    object.GetNode().filter(|node| node.IsElementNode())
 }
 
 /// Element::GetRegionCaptureCropId(), read as PaintController's
@@ -752,7 +752,7 @@ pub(crate) fn LiveTrackedElementSubRects(
 // source Node; ExportProperties exported no such facts for it either.
 
 fn LiveSourceNode(object: &LayoutObject) -> Option<&Node> {
-    unsafe { object.GetNode().as_ref() }
+    unsafe { object.GetNodeMetadata().as_ref() }
 }
 
 fn LiveElementInputData(
@@ -781,7 +781,7 @@ pub(crate) fn LiveSourceKind(object: &LayoutObject) -> Option<NodeKind> {
 pub(crate) fn LiveImageDecodingMode(
     object: &LayoutObject,
 ) -> Option<image_resource::ImageDecodingMode> {
-    let node = object.GetDOMNode()?;
+    let node = object.GetNode()?;
     let is_image_element = node.IsHTMLImageElement()
         || (node.IsHTMLElement("input")
             && node.InputType() == Some(dom_node::persistent_document::DOMInputType::kImage));
@@ -805,7 +805,7 @@ pub(crate) fn LiveImageDecodingMode(
 pub(crate) fn LiveVideoFrameResourceId(
     object: &LayoutObject,
 ) -> Option<Option<image_resource::ImageId>> {
-    let node = object.GetDOMNode()?;
+    let node = object.GetNode()?;
     Some(
         node.IsVideoElement()
             .then(|| node.GetDocument().VideoFrameMetadataFor(node.Id()))
@@ -833,7 +833,7 @@ pub(crate) fn LiveSvgViewBoxIsEmpty(object: &LayoutObject) -> Option<bool> {
 /// ancestor that is an <input>, <button>, <select> or <textarea>), walking
 /// out of UA shadow trees as EnclosingTextControl does.
 pub(crate) fn LiveTextControlHost(object: &LayoutObject) -> Option<Option<u64>> {
-    let mut ancestor = Some(object.GetDOMNode()?);
+    let mut ancestor = Some(object.GetNode()?);
     while let Some(node) = ancestor {
         if node.IsAnyHTMLElement()
             && matches!(node.LocalName(), "input" | "button" | "select" | "textarea")

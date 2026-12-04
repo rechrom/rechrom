@@ -298,7 +298,7 @@ impl PaintLayerScrollableArea {
         old: &cc::TargetSnapAreaElementIds,
     ) -> Result<(), NativeSnapError> {
         let pseudo = container
-            .GetDOMNode()
+            .GetNode()
             .ok_or(NativeSnapError::OverscrollAreaOrigin)?;
         let origin = pseudo
             .UltimateOriginatingElement()

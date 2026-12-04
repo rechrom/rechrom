@@ -93,10 +93,13 @@ impl LayoutNode<'_> {
         let text = if first_letter {
             let fragment = fragment.expect("source remaining first-letter fragment");
             assert!(fragment.IsRemainingTextLayoutObject());
-            let pseudo = unsafe { fragment.GetFirstLetterPseudoElement().as_ref() }
+            let pseudo = fragment
+                .GetFirstLetterPseudoElement()
                 .expect("source first-letter pseudo owner");
-            let layout = unsafe { pseudo.GetLayoutObject().as_ref() }
-                .expect("source first-letter LayoutObject");
+            let layout = unsafe {
+                crate::internal::layout_object::LayoutObjectForNode(pseudo).as_ref()
+            }
+            .expect("source first-letter LayoutObject");
             unsafe { DynamicTo::<LayoutText>(layout.SlowFirstChild()).as_ref() }
                 .expect("source first-letter LayoutText")
         } else {

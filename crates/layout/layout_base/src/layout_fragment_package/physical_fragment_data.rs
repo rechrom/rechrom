@@ -1,7 +1,6 @@
 use foundation::{DynamicTo, RuntimeEnabledFeatures, To};
 use layout_style::style::scroll_snap_data::cc;
 use crate::internal::layout_box_model_object::PaintLayer;
-use crate::internal::layout_node_metadata::Node;
 use crate::internal::hit_test_phase::HitTestPhase;
 use crate::internal::layout_box::LayoutBox;
 use crate::internal::layout_box_model_object::LayoutBoxModelObject;
@@ -147,53 +146,14 @@ impl PhysicalFragment {
             .EffectiveStyle(self.GetStyleVariant())
     }
 
-    // cpp: layoutng_fragment_tree/physical_fragment.h:300
-    // cpp: layoutng_fragment_tree/physical_fragment_data.cc:85-87
-    pub fn GetNode(&self) -> *mut Node {
-        if self.IsCSSBox() {
-            self.layout_object_for_data().GetNode()
-        } else {
-            std::ptr::null_mut()
-        }
-    }
-
     /// PhysicalFragment::GetNode (physical_fragment.h:300,
     /// physical_fragment_data.cc:85-87) over the real DOM node:
     /// `IsCSSBox() ? layout_object_->GetNode : nullptr`.
-    pub fn GetDOMNode(&self) -> Option<dom_node::LiveNode<'_>> {
+    pub fn GetNode(&self) -> Option<dom_node::LiveNode<'_>> {
         if self.IsCSSBox() {
-            self.layout_object_for_data().GetDOMNode()
+            self.layout_object_for_data().GetNode()
         } else {
             None
-        }
-    }
-
-    // cpp: layoutng_fragment_tree/physical_fragment.h:301
-    // cpp: layoutng_fragment_tree/physical_fragment_data.cc:89-91
-    pub fn GeneratingNode(&self) -> *mut Node {
-        if self.IsCSSBox() {
-            self.layout_object_for_data().GeneratingNode()
-        } else {
-            std::ptr::null_mut()
-        }
-    }
-
-    // cpp: layoutng_fragment_tree/physical_fragment.h:304
-    // cpp: layoutng_fragment_tree/physical_fragment_data.cc:93-97
-    pub fn NodeForHitTest(&self) -> *mut Node {
-        if self.IsFragmentainerBox() {
-            return std::ptr::null_mut();
-        }
-        self.layout_object_for_data().NodeForHitTest()
-    }
-
-    // cpp: layoutng_fragment_tree/physical_fragment.h:306
-    // cpp: layoutng_fragment_tree/physical_fragment_data.cc:99-101
-    pub fn NonPseudoNode(&self) -> *mut Node {
-        if self.IsCSSBox() {
-            self.layout_object_for_data().NonPseudoNode()
-        } else {
-            std::ptr::null_mut()
         }
     }
 

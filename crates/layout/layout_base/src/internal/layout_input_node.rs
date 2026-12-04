@@ -147,7 +147,7 @@ impl LayoutInputNode {
         // UA shadow host, read on the real element under the Document lease.
         self.IsBlock()
             && unsafe { &*self.GetLayoutBox() }
-                .GetDOMNode()
+                .GetNode()
                 .is_some_and(|element| {
                     element.IsElementNode()
                         && element.IsInUserAgentShadowRoot()
@@ -172,7 +172,7 @@ impl LayoutInputNode {
             // LayoutListItem::Marker(): `GetNode()->GetPseudoElement(
             // kPseudoIdMarker)->GetLayoutObject()` on the real element.
             let marker = box_
-                .GetDOMNode()
+                .GetNode()
                 .filter(|item| item.IsElementNode())
                 .and_then(|item| {
                     item.GetPseudoElement(

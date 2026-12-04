@@ -68,7 +68,7 @@ impl SvgEffectBoundsCache {
                 rect.bottom().max(reference.bottom()) - top,
             ),
         );
-        let node = unsafe { &*object.GetNode() };
+        let node = unsafe { &*object.GetNodeMetadata() };
         let graphs = &node.InputStyleResources().svg_filter_graphs;
         let viewport = crate::svg_viewport::ResolveViewport(object);
         let viewport = PaintRect {

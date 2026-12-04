@@ -176,7 +176,7 @@ impl LayoutObject {
         {
             return None;
         }
-        let node = self.GetDOMNode()?;
+        let node = self.GetNode()?;
         if !node.IsElementNode()
             || !foundation::RuntimeEnabledFeatures::ElementCanvasTransformEnabled()
         {

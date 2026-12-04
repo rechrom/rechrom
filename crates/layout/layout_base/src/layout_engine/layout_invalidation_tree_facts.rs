@@ -43,7 +43,7 @@ pub(super) fn collect_layout_tree_facts(
         facts.has_floating_object |= current.IsFloating();
         // HTMLFormControlElement::IsFormControlElement on the object's node.
         facts.has_form_control |= current
-            .GetDOMNode()
+            .GetNode()
             .is_some_and(|node| node.IsFormControlElement());
         facts.contains_annotations |= current.IsInlineRubyText()
             || current.StyleRef().GetTextEmphasisMark() != TextEmphasisMark::kNone;

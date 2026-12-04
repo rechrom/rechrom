@@ -8,7 +8,6 @@ use graphics_types::graphics::paint::display_item_client::DisplayItemClient;
 use crate::internal::inline_item::InlineItem;
 use crate::internal::layout_block_flow::LayoutBlockFlow;
 use crate::internal::layout_inline::LayoutInline;
-use crate::internal::layout_node_metadata::Node;
 use crate::internal::layout_object::LayoutObject;
 use crate::internal::layout_text::LayoutText;
 use crate::internal::style_variant::{StyleVariant, UsesFirstLineStyle};
@@ -498,20 +497,10 @@ impl InlineCursorPosition {
         )
     }
 
-    // cpp: layoutng_fragment_tree/inline_cursor.cc:396-415
-    pub fn GetNode(&self) -> *const Node {
-        let object = self.GetLayoutObject();
-        if object.is_null() {
-            std::ptr::null()
-        } else {
-            unsafe { &*object }.GetNode()
-        }
-    }
-
     /// InlineCursorPosition::GetNode (inline_cursor.cc:396-415) over the
-    /// real DOM node (see LayoutObject::GetDOMNode).
-    pub fn GetDOMNode(&self) -> Option<dom_node::LiveNode<'_>> {
-        unsafe { self.GetLayoutObject().as_ref() }?.GetDOMNode()
+    /// real DOM node (see LayoutObject::GetNode).
+    pub fn GetNode(&self) -> Option<dom_node::LiveNode<'_>> {
+        unsafe { self.GetLayoutObject().as_ref() }?.GetNode()
     }
 
     pub fn ObjectBoundingBox(&self, cursor: &InlineCursor) -> gfx::RectF {

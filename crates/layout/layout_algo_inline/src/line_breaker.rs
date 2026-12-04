@@ -1281,7 +1281,7 @@ impl LineBreaker {
             let layout_object = unsafe { &*range.layout_object.Get() };
             // To<SVGTextContentElement>(layout_object.GetNode())->lengthAdjust().
             if layout_object
-                .GetDOMNode()
+                .GetNode()
                 .is_some_and(|element| element.SVGLengthAdjustIsSpacingAndGlyphs())
             {
                 continue;

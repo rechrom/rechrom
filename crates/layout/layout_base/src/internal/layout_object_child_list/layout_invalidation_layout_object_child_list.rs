@@ -77,7 +77,7 @@ impl LayoutObjectChildList {
     pub fn DestroyLeftoverChildren(&mut self) {
         while !self.FirstChild().is_null() {
             let child = self.FirstChild();
-            let child_node = unsafe { &*child }.GetNode();
+            let child_node = unsafe { &*child }.GetNodeMetadata();
             if !child_node.is_null() {
                 unsafe { &mut *child_node }.SetLayoutObject(std::ptr::null_mut());
             }

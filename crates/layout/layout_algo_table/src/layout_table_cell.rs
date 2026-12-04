@@ -9,7 +9,6 @@ use layout_base::internal::{
     layout_block_flow::LayoutBlockFlow,
     layout_box::LayoutBox,
     layout_invalidation_reason,
-    layout_node_metadata::Element,
     layout_object::{LayoutObject, LayoutObjectClass, StyleChangeContext},
 };
 use layout_geometry::geometry::box_strut::{BoxStrut, PhysicalBoxStrut};
@@ -231,7 +230,7 @@ impl LayoutTableCell {
     fn ParseColSpanFromDOM(&self) -> u32 {
         self.CheckIsNotDestroyed();
         let span = self
-            .GetDOMNode()
+            .GetNode()
             .and_then(|node| node.colSpan())
             .unwrap_or(kDefaultColSpan);
         assert!(span >= kMinColSpan && span <= kMaxColSpan);
@@ -241,7 +240,7 @@ impl LayoutTableCell {
     fn ParseRowSpanFromDOM(&self) -> u32 {
         self.CheckIsNotDestroyed();
         let span = self
-            .GetDOMNode()
+            .GetNode()
             .and_then(|node| node.rowSpan())
             .unwrap_or(kDefaultRowSpan);
         assert!(span <= kMaxRowSpan);

@@ -32,7 +32,7 @@ impl LayoutBoxModelObject {
         // The element's used canvas transform (drawElementImage layout
         // subtree), read on the real element under the Document lease.
         let canvas_transform = self
-            .GetDOMNode()
+            .GetNode()
             .filter(|node| node.IsElementNode())
             .and_then(|element| {
                 element
@@ -100,7 +100,7 @@ impl LayoutObject {
     pub fn HasTransform(&self) -> bool {
         self.CheckIsNotDestroyed();
         if self.IsBoxModelObject() {
-            if self.GetDOMNode().is_some_and(|element| {
+            if self.GetNode().is_some_and(|element| {
                 element.IsElementNode()
                     && element
                         .GetDocument()

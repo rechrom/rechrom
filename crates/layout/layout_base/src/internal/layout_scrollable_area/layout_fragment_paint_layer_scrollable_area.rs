@@ -113,13 +113,13 @@ fn ResolveScrollbarModes(box_: &LayoutBox) -> (ScrollbarMode, ScrollbarMode) {
 // shares the document element's node storage, so retain the source type
 // distinction before applying the viewport-defining-element identity test.
 fn CanHaveOverflowScrollbars(box_: &LayoutBox) -> bool {
-    box_.IsLayoutView() || box_.ViewportDefiningElementForLayout() as *mut Node != box_.GetNode()
+    box_.IsLayoutView() || box_.ViewportDefiningElementForLayout() as *mut Node != box_.GetNodeMetadata()
 }
 
 // Source: core/paint/paint_layer_scrollable_area.cc:1149-1169, reading the
 // real node (`GetLayoutBox()->GetNode()`) under the Document lease.
 fn ElementForScrollStart<'a>(box_: &'a LayoutBox) -> Option<dom_node::LiveNode<'a>> {
-    let node = box_.GetDOMNode();
+    let node = box_.GetNode();
     if let Some(element) = node.filter(|node| node.IsElementNode()) {
         return Some(element);
     }
@@ -127,7 +127,7 @@ fn ElementForScrollStart<'a>(box_: &'a LayoutBox) -> Option<dom_node::LiveNode<'
     let parent = box_.Parent();
     if node.is_none() && !parent.is_null() && unsafe { &*parent }.IsFieldset() {
         return unsafe { &*parent }
-            .GetDOMNode()
+            .GetNode()
             .filter(|node| node.IsElementNode());
     }
 
@@ -137,7 +137,7 @@ fn ElementForScrollStart<'a>(box_: &'a LayoutBox) -> Option<dom_node::LiveNode<'
         while !object.is_null() {
             let current = unsafe { &*object };
             if current.IsDocumentElement() {
-                return current.GetDOMNode().filter(|node| node.IsElementNode());
+                return current.GetNode().filter(|node| node.IsElementNode());
             }
             object = current.NextInPreOrder(root);
         }
@@ -180,7 +180,7 @@ fn ScrollbarStyleSource(box_: &LayoutBox) -> *mut LayoutObject {
         let mut document_element = std::ptr::null_mut();
         while !object.is_null() {
             let current = unsafe { &*object };
-            let element = current.GetDOMNode().filter(|node| node.IsElementNode());
+            let element = current.GetNode().filter(|node| node.IsElementNode());
             let has_custom_style = HasCustomScrollbarStyleFor(current.StyleRef(), element);
             if current.IsBody() && current.IsBox() && has_custom_style {
                 return object;
@@ -364,7 +364,7 @@ impl PaintLayerScrollableArea {
         // element's ElementRareData under the Document lease. This area is
         // the offset's only owner from here on; the Document keeps no copy.
         if let Some(data) = box_
-            .GetDOMNode()
+            .GetNode()
             .filter(|node| node.IsElementNode())
             .and_then(|node| node.GetElementRareData())
         {
@@ -549,7 +549,7 @@ impl PaintLayerScrollableArea {
         // The same reads on the real node under the Document lease:
         // IsA<HTMLSelectElement>(node), then EnclosingTextControl(node) being
         // an HTMLInputElement (the UA shadow host of its inner editor).
-        if let Some(node) = box_.GetDOMNode() {
+        if let Some(node) = box_.GetNode() {
             if node.IsHTMLElement("select") {
                 return true;
             }
@@ -1231,7 +1231,7 @@ impl PaintLayerScrollableArea {
         if !self.InResizeMode() || !box_.CanResize() {
             return None;
         }
-        assert!(box_.GetDOMNode().map_or(true, |node| node.IsElementNode()));
+        assert!(box_.GetNode().map_or(true, |node| node.IsElementNode()));
         let zoom = box_.StyleRef().EffectiveZoom();
         let mut current = box_.StitchedSize();
         current.ScaleFloat(1.0 / zoom);
@@ -2468,7 +2468,7 @@ impl PaintLayerScrollableArea {
         let box_ = unsafe { &*self.GetLayoutBox() };
         let style_source = ScrollbarStyleSource(box_);
         let element = unsafe { &*style_source }
-            .GetDOMNode()
+            .GetNode()
             .filter(|node| node.IsElementNode());
         let is_custom = HasCustomScrollbarStyleFor(unsafe { &*style_source }.StyleRef(), element);
         let is_overlay = box_.ScrollbarThemeForLayout().uses_overlay_scrollbars && !is_custom;
@@ -2579,7 +2579,7 @@ impl PaintLayerScrollableArea {
         // `element->SetSavedLayerScrollOffset(scroll_offset_)` on the real
         // element's ElementRareData under the Document lease.
         if let Some(node) = unsafe { &*self.GetLayoutBox() }
-            .GetDOMNode()
+            .GetNode()
             .filter(|node| node.IsElementNode())
         {
             if self.scroll_offset_ != ScrollOffset::default() || node.GetElementRareData().is_some() {

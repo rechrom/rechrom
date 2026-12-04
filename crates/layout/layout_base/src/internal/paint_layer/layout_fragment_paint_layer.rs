@@ -28,7 +28,6 @@ use super::super::layout_block::LayoutBlock;
 use super::super::layout_box::LayoutBox;
 use super::super::layout_box_model_object::{LayoutBoxModelObject, PaintLayerType};
 use super::super::layout_inline::LayoutInline;
-use super::super::layout_node_metadata::Node;
 use super::super::map_coordinates_flags::MapCoordinatesMode;
 use super::paint_layer_stacking_node::PaintLayerStackingNode;
 
@@ -345,12 +344,13 @@ impl PaintLayer {
     }
 
     // Source: core/paint/paint_layer.cc:1118-1124 and paint_layer.h:379.
-    pub fn EnclosingNode(&self) -> *mut Node {
+    // The real node handle (Blink `Node*` identity), readable without a
+    // Document lease.
+    pub fn EnclosingNode(&self) -> dom_node::Node {
         let mut object = self.GetLayoutObject() as *const LayoutBoxModelObject as *mut LayoutObject;
         while !object.is_null() {
             let current = unsafe { &*object };
-            let node = current.GetNode();
-            if !node.is_null() {
+            if let Some(node) = current.DOMNodeHandle() {
                 return node;
             }
             object = current.Parent();

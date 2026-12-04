@@ -73,8 +73,8 @@ fn objects_body() {
         ids: &BTreeMap<u64, String>,
         objects: &mut BTreeMap<String, *mut LayoutObject>,
     ) {
-        if let Some(n) = unsafe { o.GetNode().as_ref() } {
-            if let Some(id) = ids.get(&n.InputId()) {
+        if let Some(n) = o.DOMNodeHandle() {
+            if let Some(id) = ids.get(&n.Id()) {
                 objects.insert(id.clone(), (o as *const LayoutObject).cast_mut());
             }
         }
@@ -119,7 +119,7 @@ fn objects_body() {
         ] {
             write!(out, "\t{}", b as u8).unwrap();
         }
-        let n = unsafe { o.GetNode().as_ref() };
+        let n = unsafe { o.GetNodeMetadata().as_ref() };
         write!(
             out,
             "\t{}\t{}",
@@ -195,7 +195,7 @@ fn objects_body() {
             let mut it = grouped.begin();
             while !it.Equals(&grouped.end()) {
                 let section = it.Dereference();
-                let n = unsafe { &*section.GetLayoutBox() }.GetNode();
+                let n = unsafe { &*section.GetLayoutBox() }.GetNodeMetadata();
                 let n = unsafe { n.as_ref() };
                 write!(
                     out,

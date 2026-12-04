@@ -5,7 +5,6 @@ use layout_style::style::computed_style::ComputedStyle;
 
 use super::layout_box::LayoutBox;
 use super::layout_input_node::LayoutInputNode;
-use super::layout_node_metadata::Node;
 use super::layout_object::LayoutObject;
 use super::layout_pass_scope::LayoutPassScope;
 
@@ -179,7 +178,7 @@ impl LayoutInputNode {
         // `input->FormControlType() == FormControlType::kInputRange` on the
         // real element under the Document lease.
         self.box_ref()
-            .GetDOMNode()
+            .GetNode()
             .is_some_and(|input| input.InputType() == Some(dom_node::DOMInputType::kRange))
     }
     // cpp: layoutng/internal/layout_input_node_data.cc:115-121
@@ -187,7 +186,7 @@ impl LayoutInputNode {
         // `IsA<SliderThumbElement>(element) && element->IsInUserAgentShadowRoot()`:
         // the range input's UA shadow thumb part, on the real element.
         self.IsBlock()
-            && self.box_ref().GetDOMNode().is_some_and(|element| {
+            && self.box_ref().GetNode().is_some_and(|element| {
                 element.IsElementNode()
                     && element.ShadowPseudoId() == Some("-webkit-slider-thumb")
                     && element.IsInUserAgentShadowRoot()
@@ -246,12 +245,10 @@ impl LayoutInputNode {
         self.IsBlock() && self.box_ref().CreatesNewFormattingContext()
     }
     // cpp: layoutng/internal/layout_input_node_data.cc:163
-    pub fn GetDOMNode(&self) -> *mut Node {
+    // LayoutInputNode::GetDOMNode (layout_input_node.h): `box_->GetNode()`,
+    // the real node under the Document lease.
+    pub fn GetDOMNode(&self) -> Option<dom_node::LiveNode<'_>> {
         self.box_ref().GetNode()
-    }
-    // cpp: layoutng/internal/layout_input_node_data.cc:165
-    pub fn EnclosingDOMNode(&self) -> *mut Node {
-        self.box_ref().EnclosingNode()
     }
     // cpp: layoutng/internal/layout_input_node_data.cc:167
     pub fn Style(&self) -> &ComputedStyle {

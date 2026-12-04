@@ -46,7 +46,7 @@ impl LayoutBox {
         if intrinsic_length.HasAuto() {
             // `auto* element = DynamicTo<Element>(GetNode());` and its
             // DisplayLockContext::IsLocked, on the real element.
-            let element = self.GetDOMNode().filter(|node| node.IsElementNode());
+            let element = self.GetNode().filter(|node| node.IsElementNode());
             let is_locked = element
                 .and_then(|element| element.DisplayLockContentState())
                 .is_some_and(|state| state.is_locked);
@@ -78,7 +78,7 @@ impl LayoutBox {
         if intrinsic_length.HasAuto() {
             // `auto* element = DynamicTo<Element>(GetNode());` and its
             // DisplayLockContext::IsLocked, on the real element.
-            let element = self.GetDOMNode().filter(|node| node.IsElementNode());
+            let element = self.GetNode().filter(|node| node.IsElementNode());
             let is_locked = element
                 .and_then(|element| element.DisplayLockContentState())
                 .is_some_and(|state| state.is_locked);

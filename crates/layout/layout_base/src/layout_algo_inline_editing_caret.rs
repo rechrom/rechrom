@@ -27,7 +27,7 @@ impl InlineCaretPosition {
         }
         match self.position_type {
             InlineCaretPositionType::BeforeBox | InlineCaretPositionType::AfterBox => {
-                let Some(node) = self.cursor.Current().GetDOMNode() else {
+                let Some(node) = self.cursor.Current().GetNode() else {
                     return PositionWithAffinity::default();
                 };
                 let before = self.position_type == InlineCaretPositionType::BeforeBox;

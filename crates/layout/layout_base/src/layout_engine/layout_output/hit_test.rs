@@ -120,7 +120,7 @@ impl<'a> NativeHitTestCursor<'a> {
     /// of whether overflow is currently clipped by this LayoutObject.
     pub fn IsReplacedElementRespectingCSSOverflow(self) -> bool {
         self.object
-            .GetDOMNode()
+            .GetNode()
             .is_some_and(|element| element.IsReplacedElementRespectingCSSOverflow())
     }
     pub fn HasSelfPaintingLayer(self) -> bool {
@@ -154,7 +154,7 @@ impl<'a> NativeHitTestCursor<'a> {
     /// Source layout_embedded_content.cc:222,236: the original GetNode owner,
     /// independently of NodeForHitTest's result retargeting.
     pub fn EmbeddedContentOwnerNode(self) -> Option<dom_node::LiveNode<'a>> {
-        self.object.GetDOMNode()
+        self.object.GetNode()
     }
     /// Source layout_embedded_content.cc:176-191.
     pub fn PointOverResizer(self, point: PhysicalOffset, touch: bool) -> bool {
@@ -256,7 +256,7 @@ impl<'a> NativeHitTestCursor<'a> {
         dom_node::LiveNode<'a>,
         Option<dom_node::LiveNode<'a>>,
     ) {
-        let node = self.object.GetDOMNode().expect("native text control node");
+        let node = self.object.GetNode().expect("native text control node");
         // TextControlElement::InnerEditorElement and
         // LayoutTextControlSingleLine::ContainerElement on the host.
         let editor = node
@@ -269,7 +269,7 @@ impl<'a> NativeHitTestCursor<'a> {
     /// admission, using the same native coordinate-conversion owner.
     pub fn InnerEditorOffset(self) -> Option<PhysicalOffset> {
         use crate::internal::map_coordinates_flags::MapCoordinatesFlags;
-        let host = self.object.GetDOMNode().expect("native text control");
+        let host = self.object.GetNode().expect("native text control");
         let editor = host.TextControlInnerEditorElement().expect("native inner editor");
         let object =
             unsafe { crate::internal::layout_object::LayoutObjectFromNode(editor).as_ref() }?;
