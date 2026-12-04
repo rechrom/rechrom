@@ -32,6 +32,32 @@ pub fn LayoutObjectFromNode(node: LiveNode<'_>) -> *mut LayoutObject {
     object
 }
 
+/// `node->GetLayoutObject()` over a node handle held in a core/layout
+/// container (Blink's `Member<Element>`): resolved through the leased
+/// Document, null outside a lease or when the node has no LayoutObject.
+pub fn LayoutObjectForNode(node: dom_node::Node) -> *mut LayoutObject {
+    crate::layout_engine::document_lease::LeasedNode(node)
+        .map_or(std::ptr::null_mut(), LayoutObjectFromNode)
+}
+
+/// Element::ImplicitAnchorElement (element.cc): for an HTMLElement, its
+/// HTMLElement::implicitAnchor(), the invoker the PopoverData recorded when
+/// the popover was shown (html_element.cc ShowPopoverInternal ->
+/// SetImplicitAnchor). None for any other node.
+pub fn ImplicitAnchorElement(element: LiveNode<'_>) -> Option<dom_node::Node> {
+    if !element.IsAnyHTMLElement() {
+        return None;
+    }
+    let document = element.GetDocument();
+    let anchor_id = document
+        .PopupLifecycleState()
+        .popovers
+        .get(&element.Id())?
+        .implicit_anchor?;
+    let index = document.FindNodeById(anchor_id)?;
+    Some(document.NodeHandle(index))
+}
+
 /// Element::GetOutOfFlowData (element.cc).
 pub fn GetOutOfFlowData(element: LiveNode<'_>) -> *mut OutOfFlowData {
     element

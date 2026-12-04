@@ -1,13 +1,13 @@
 #![allow(non_snake_case)]
 
 use crate::internal::layout_box::LayoutBox;
-use crate::internal::layout_node_metadata::Element;
-use foundation::{GCedHeapHashSet, Member};
+use crate::internal::anchor_map::DisplayLockElementSet;
+
 
 // cpp: layoutng_out_of_flow/out_of_flow_element_data.cc:41-47
 pub extern "Rust" fn LayoutBoxDisplayLocksAffectedByAnchorsProvider(
     box_: &LayoutBox,
-) -> *const GCedHeapHashSet<Member<Element>> {
+) -> *const DisplayLockElementSet {
     box_.GetLayoutResults()
         .first()
         .map_or(std::ptr::null(), |result| {

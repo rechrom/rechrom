@@ -9,7 +9,7 @@ use foundation::{
 use layout_base::block_break_token::BlockBreakToken;
 use layout_base::box_fragment_builder::BoxFragmentBuilder;
 use layout_base::fragment_builder::FragmentBuilder;
-use layout_base::internal::anchor_map::AnchorMap;
+use layout_base::internal::anchor_map::{AnchorElement, AnchorMap, DisplayLockElementSet};
 use layout_base::internal::anchor_scope::ToAnchorScopedName;
 use layout_base::internal::block_node::BlockNode;
 use layout_base::internal::break_appeal::BreakAppeal;
@@ -31,8 +31,8 @@ use layout_base::internal::inline_containing_block_utils::{
 };
 use layout_base::internal::layout_algorithm::LayoutAlgorithmParams;
 use layout_base::internal::layout_box::LayoutBox;
-use layout_base::internal::layout_node_metadata::Element;
-use layout_base::internal::layout_object::LayoutObject;
+
+use layout_base::internal::layout_object::{ImplicitAnchorElement, LayoutObject, LayoutObjectForNode};
 use layout_base::internal::layout_pass_scope::LayoutPassScope;
 use layout_base::internal::layout_view::LayoutView;
 use layout_base::internal::length_utils::{
@@ -389,20 +389,19 @@ fn GetPositionAnchorElement(
     node: &BlockNode,
     style: &ComputedStyle,
     anchor_map: *const AnchorMap,
-) -> *const Element {
+) -> Option<AnchorElement> {
     if anchor_map.is_null() {
-        return std::ptr::null();
+        return None;
     }
     let default_anchor_data = style.GetDefaultAnchorData();
     match default_anchor_data.GetType() {
-        StylePositionAnchorType::kNone => std::ptr::null(),
+        StylePositionAnchorType::kNone => None,
         StylePositionAnchorType::kAuto => {
-            let element = DynamicTo::<Element>(node.GetDOMNode());
-            if element.is_null() {
-                std::ptr::null()
-            } else {
-                unsafe { &*element }.ImplicitAnchorElement()
-            }
+            // DynamicTo<Element>(node.GetDOMNode())->ImplicitAnchorElement().
+            unsafe { &*node.GetLayoutBox() }
+                .GetDOMNode()
+                .filter(|node| node.IsElementNode())
+                .and_then(ImplicitAnchorElement)
         }
         StylePositionAnchorType::kName => {
             let anchored_box = unsafe { &*node.GetLayoutBox() };
@@ -417,10 +416,10 @@ fn GetPositionAnchorElement(
                 ToAnchorScopedName(default_anchor_data.GetName(), anchored_box),
             );
             if reference.is_null() {
-                std::ptr::null()
+                None
             } else {
                 debug_assert!(!unsafe { &*reference }.GetLayoutObject().is_null());
-                unsafe { &*reference }.GetElement()
+                Some(unsafe { &*reference }.GetElement())
             }
         }
         StylePositionAnchorType::kNormal => unreachable!("normal default anchor data"),
@@ -634,7 +633,7 @@ pub struct OffsetInfo {
     pub needs_scroll_adjustment_in_x: bool,
     pub needs_scroll_adjustment_in_y: bool,
     pub overflows_containing_block: bool,
-    pub display_locks_affected_by_anchors: Member<GCedHeapHashSet<Member<Element>>>,
+    pub display_locks_affected_by_anchors: Member<DisplayLockElementSet>,
 }
 
 impl OffsetInfo {
@@ -777,15 +776,14 @@ impl OutOfFlowLayoutPart {
         candidate: &BlockNode,
         is_inside_fragmentation_context: bool,
     ) -> AnchorEvaluatorImpl {
-        let mut implicit_anchor: *const LayoutObject = std::ptr::null();
         let candidate_layout_box = unsafe { &*candidate.GetLayoutBox() };
-        let element = DynamicTo::<Element>(candidate_layout_box.GetNode());
-        if !element.is_null() {
-            let implicit_anchor_element = unsafe { &*element }.ImplicitAnchorElement();
-            if !implicit_anchor_element.is_null() {
-                implicit_anchor = unsafe { &*implicit_anchor_element }.GetLayoutObject();
-            }
-        }
+        // DynamicTo<Element>(GetNode())->ImplicitAnchorElement()->
+        // GetLayoutObject(), over the live DOM.
+        let implicit_anchor: *const LayoutObject = candidate_layout_box
+            .GetDOMNode()
+            .filter(|node| node.IsElementNode())
+            .and_then(ImplicitAnchorElement)
+            .map_or(std::ptr::null(), |anchor| LayoutObjectForNode(anchor).cast_const());
 
         let builder = unsafe { &*self.container_builder_ };
         let mut container_size = builder.SizeForAnchorQueries();
@@ -937,7 +935,7 @@ impl OutOfFlowLayoutPart {
                 if !offsets.is_null() {
                     let offset = unsafe { &*offsets }
                         .GetOffset(
-                            non_overflowing_range.anchor_element.Get(),
+                            non_overflowing_range.anchor_element,
                             layout_base::internal::css::out_of_flow_data::RememberedScrollOffsetType::kRangeAdjustment,
                             anchor_evaluator.NeedsScrollAdjustmentInX(),
                             anchor_evaluator.NeedsScrollAdjustmentInY(),
@@ -1312,12 +1310,11 @@ impl OutOfFlowLayoutPart {
             );
             out_non_overflowing_range.containing_block_range =
                 scroll_range.ToPhysical(candidate_writing_direction);
-            out_non_overflowing_range.anchor_element = Member::from_ptr(GetPositionAnchorElement(
+            out_non_overflowing_range.anchor_element = GetPositionAnchorElement(
                 &node_info.node,
                 candidate_style,
                 anchor_evaluator.GetAnchorMap(),
-            )
-                as *mut Element);
+            );
             if overflows_imcb {
                 return None;
             }

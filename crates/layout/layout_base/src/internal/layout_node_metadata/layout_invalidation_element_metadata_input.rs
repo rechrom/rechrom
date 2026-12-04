@@ -25,8 +25,6 @@ impl Element {
             used_canvas_transform_: None,
             saved_layer_scroll_offset_: ScrollOffset::default(),
             timeline_trigger_names_: Vec::new(),
-            anchor_scroll_data_: Member::default(),
-            out_of_flow_data_: Member::default(),
             active_transform_animations_: 0,
             may_be_implicit_anchor_: false,
             last_painted_image_id_: std::cell::Cell::new(image_resource::PaintImageId::INVALID),

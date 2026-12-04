@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
 use foundation::{
-    gfx, DynamicTo, GCedHeapHashSet, HeapHashMap, MakeGarbageCollected, Member, PhysicalOffset,
+    gfx, GCedHeapHashSet, HeapHashMap, MakeGarbageCollected, Member, PhysicalOffset,
     PhysicalRect, PhysicalSize, TransformState, Visitor,
 };
 use crate::physical_fragment::PhysicalFragment;
@@ -9,9 +9,17 @@ use crate::physical_fragment::PhysicalFragment;
 use super::super::anchor_map_services::anchor_map_internal::HasRunningTransformAnimation;
 use super::super::anchor_scope::AnchorScopedName;
 use super::super::layout_box::LayoutBox;
-use super::super::layout_node_metadata::Element;
-use super::super::layout_object::LayoutObject;
+use super::super::layout_object::{LayoutObject, LayoutObjectForNode};
 use super::super::transform_utils::UpdateTransformState;
+
+/// Blink's `Member<Element>` in the anchor containers: the real DOM node
+/// (`dom_node::Node`, Blink's `Element*` identity). Every key and value names
+/// an element; the handle is the node identity the LayoutObject binds.
+pub type AnchorElement = dom_node::Node;
+
+/// `GCedHeapHashSet<Member<Element>>` (anchor_map.h display_locks_,
+/// out_of_flow_layout_part.h display_locks_affected_by_anchors).
+pub type DisplayLockElementSet = GCedHeapHashSet<AnchorElement>;
 
 mod layout_algo_out_of_flow_anchor_map_operations;
 use layout_algo_out_of_flow_anchor_map_operations::{
@@ -29,9 +37,9 @@ pub enum AnchorMapSetOptions {
 // cpp: layoutng/internal/anchor_map.h:39-93
 pub struct PhysicalAnchorReference {
     transform_state_: TransformState,
-    element_: Member<Element>,
+    element_: AnchorElement,
     next_: Member<PhysicalAnchorReference>,
-    display_locks_: Member<GCedHeapHashSet<Member<Element>>>,
+    display_locks_: Member<DisplayLockElementSet>,
     is_out_of_flow_: bool,
     has_running_transform_animation_: bool,
 }
@@ -40,15 +48,15 @@ pub struct PhysicalAnchorReference {
 impl PhysicalAnchorReference {
     // cpp: layoutng/internal/anchor_map.h:42-51
     pub fn new(
-        element: &Element,
+        element: AnchorElement,
         transform_state: &TransformState,
         is_out_of_flow: bool,
         has_running_transform_animation: bool,
-        display_locks: *mut GCedHeapHashSet<Member<Element>>,
+        display_locks: *mut DisplayLockElementSet,
     ) -> Self {
         Self {
             transform_state_: transform_state.clone(),
-            element_: Member::from_ptr(element as *const Element as *mut Element),
+            element_: element,
             next_: Member::default(),
             display_locks_: Member::from_ptr(display_locks),
             is_out_of_flow_: is_out_of_flow,
@@ -59,7 +67,6 @@ impl PhysicalAnchorReference {
     // cpp: layoutng/internal/anchor_map.h:53
     // cpp: layoutng/internal/anchor_map.cc:17-21
     pub fn Trace(&self, visitor: &mut Visitor) {
-        visitor.Trace(&self.element_);
         visitor.Trace(&self.next_);
         visitor.Trace(&self.display_locks_);
     }
@@ -72,11 +79,9 @@ impl PhysicalAnchorReference {
 
     // cpp: layoutng/internal/anchor_map.h:58
     // cpp: layoutng/internal/anchor_map_services.cc:12-14
+    // (`element_->GetLayoutObject()`, read through the leased Document).
     pub fn GetLayoutObject(&self) -> *mut LayoutObject {
-        unsafe { &*self.element_.Get() }
-            .container
-            .node
-            .GetLayoutObject()
+        LayoutObjectForNode(self.element_)
     }
 
     // cpp: layoutng/internal/anchor_map.h:60-63
@@ -96,13 +101,13 @@ impl PhysicalAnchorReference {
     }
 
     // cpp: layoutng/internal/anchor_map.h:70-75
-    pub fn GetElement(&self) -> &Element {
-        unsafe { &*self.element_.Get() }
+    pub fn GetElement(&self) -> AnchorElement {
+        self.element_
     }
     pub fn Next(&self) -> *mut PhysicalAnchorReference {
         self.next_.Get()
     }
-    pub fn GetDisplayLocks(&self) -> &Member<GCedHeapHashSet<Member<Element>>> {
+    pub fn GetDisplayLocks(&self) -> &Member<DisplayLockElementSet> {
         &self.display_locks_
     }
     pub fn IsOutOfFlow(&self) -> bool {
@@ -115,13 +120,14 @@ impl PhysicalAnchorReference {
     }
 }
 
-// The two arms are pointers, just as in the source variant. Keeping the
-// discriminant avoids treating a scoped name as an implicit element key.
+// The two arms name an object, just as in the source variant (a scoped-name
+// pointer, or the element). Keeping the discriminant avoids treating a
+// scoped name as an implicit element key.
 // cpp: layoutng/internal/anchor_map.h:95
 #[derive(Clone, Copy)]
 pub enum AnchorKey {
     Named(*const AnchorScopedName),
-    Implicit(*const Element),
+    Implicit(AnchorElement),
 }
 
 impl From<*const AnchorScopedName> for AnchorKey {
@@ -134,13 +140,8 @@ impl From<*mut AnchorScopedName> for AnchorKey {
         Self::Named(value)
     }
 }
-impl From<*const Element> for AnchorKey {
-    fn from(value: *const Element) -> Self {
-        Self::Implicit(value)
-    }
-}
-impl From<*mut Element> for AnchorKey {
-    fn from(value: *mut Element) -> Self {
+impl From<AnchorElement> for AnchorKey {
+    fn from(value: AnchorElement) -> Self {
         Self::Implicit(value)
     }
 }
@@ -151,7 +152,7 @@ impl From<&AnchorKey> for AnchorKey {
 }
 
 type NamedAnchorMap = HeapHashMap<Member<AnchorScopedName>, Member<PhysicalAnchorReference>>;
-type ImplicitAnchorMap = HeapHashMap<Member<Element>, Member<PhysicalAnchorReference>>;
+type ImplicitAnchorMap = HeapHashMap<AnchorElement, Member<PhysicalAnchorReference>>;
 
 // cpp: layoutng/internal/anchor_map.h:123-127
 pub struct AddResult {
@@ -191,7 +192,7 @@ impl AnchorMap {
                 .map_or(std::ptr::null(), |reference| reference.Get()),
             AnchorKey::Implicit(element) => self
                 .implicit_anchors_
-                .get(&Member::from_ptr(element as *mut Element))
+                .get(&element)
                 .map_or(std::ptr::null(), |reference| reference.Get()),
         }
     }
@@ -220,10 +221,7 @@ impl AnchorMap {
                 }
             }
             AnchorKey::Implicit(element) => {
-                let (stored_value, is_new_entry) = match self
-                    .implicit_anchors_
-                    .entry(Member::from_ptr(element as *mut Element))
-                {
+                let (stored_value, is_new_entry) = match self.implicit_anchors_.entry(element) {
                     std::collections::hash_map::Entry::Vacant(entry) => {
                         (entry.insert(Member::from_ptr(reference)), true)
                     }
@@ -283,18 +281,21 @@ impl AnchorMap {
         object: &LayoutObject,
         transform_state: &TransformState,
         options: AnchorMapSetOptions,
-        element_for_display_lock: *mut Element,
+        element_for_display_lock: Option<AnchorElement>,
     ) {
         let mut display_locks = std::ptr::null_mut();
-        if !element_for_display_lock.is_null() {
-            display_locks = MakeGarbageCollected(GCedHeapHashSet::default());
-            unsafe { &mut *display_locks }.insert(Member::from_ptr(element_for_display_lock));
+        if let Some(element_for_display_lock) = element_for_display_lock {
+            display_locks = MakeGarbageCollected(DisplayLockElementSet::default());
+            unsafe { &mut *display_locks }.insert(element_for_display_lock);
         }
-        let node = object.GetNode();
-        let element = DynamicTo::<Element>(node);
-        assert!(!element.is_null());
+        // To<Element>(object.GetNode()): an anchor is always an element (or
+        // PseudoElement). A generated object the DOM holds no node for
+        // cannot be named by an anchor key.
+        let Some(element) = object.DOMNodeHandle() else {
+            return;
+        };
         let reference = MakeGarbageCollected(PhysicalAnchorReference::new(
-            unsafe { &*element },
+            element,
             transform_state,
             options == AnchorMapSetOptions::kOutOfFlow,
             HasRunningTransformAnimation(object),
@@ -318,7 +319,7 @@ impl AnchorMap {
         container_object: &LayoutObject,
         container_size: PhysicalSize,
         options: AnchorMapSetOptions,
-        element_for_display_lock: *mut Element,
+        element_for_display_lock: Option<AnchorElement>,
     ) {
         AnchorMapSetFromChild(
             self,

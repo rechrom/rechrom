@@ -1,10 +1,11 @@
-use super::super::layout_node_metadata::Element;
-use foundation::{Member, Visitor, WritingDirectionMode};
+use foundation::{Visitor, WritingDirectionMode};
 use layout_geometry::geometry::axis::{kPhysicalAxesNone, PhysicalAxes};
 
+// Blink `Member<Element> element_` is the real DOM element (dom_node::Node
+// identity); None only for a default-constructed area.
 #[derive(Clone)]
 pub struct SnapArea {
-    element_: Member<Element>,
+    element_: Option<dom_node::Node>,
     consumed_axes_: PhysicalAxes,
     pending_axes_: PhysicalAxes,
     writing_direction_mode_: Option<WritingDirectionMode>,
@@ -13,7 +14,7 @@ pub struct SnapArea {
 impl Default for SnapArea {
     fn default() -> Self {
         Self {
-            element_: Member::default(),
+            element_: None,
             consumed_axes_: kPhysicalAxesNone,
             pending_axes_: kPhysicalAxesNone,
             writing_direction_mode_: None,
@@ -23,33 +24,33 @@ impl Default for SnapArea {
 
 #[allow(non_snake_case)]
 impl SnapArea {
-    pub fn from_element(element: *mut Element) -> Self {
+    pub fn from_element(element: dom_node::Node) -> Self {
         Self {
-            element_: Member::from_ptr(element),
+            element_: Some(element),
             ..Self::default()
         }
     }
 
     pub fn new(
-        element: *mut Element,
+        element: Option<dom_node::Node>,
         consumed: PhysicalAxes,
         pending: PhysicalAxes,
         writing_direction_mode: Option<WritingDirectionMode>,
     ) -> Self {
         Self {
-            element_: Member::from_ptr(element),
+            element_: element,
             consumed_axes_: consumed,
             pending_axes_: pending,
             writing_direction_mode_: writing_direction_mode,
         }
     }
 
-    pub fn GetElementIfConsumed(&self) -> *mut Element {
+    pub fn GetElementIfConsumed(&self) -> Option<dom_node::Node> {
         assert!(self.Resolved());
         if self.consumed_axes_ != kPhysicalAxesNone {
-            self.element_.Get()
+            self.element_
         } else {
-            std::ptr::null_mut()
+            None
         }
     }
 
@@ -57,8 +58,8 @@ impl SnapArea {
         !self.Resolved() || self.pending_axes_ != kPhysicalAxesNone
     }
 
-    pub fn GetElement(&self) -> *mut Element {
-        self.element_.Get()
+    pub fn GetElement(&self) -> Option<dom_node::Node> {
+        self.element_
     }
 
     pub fn ConsumedAxes(&self) -> PhysicalAxes {
@@ -79,14 +80,13 @@ impl SnapArea {
         self.writing_direction_mode_
     }
 
-    pub fn Trace(&self, visitor: &mut Visitor) {
-        visitor.Trace(&self.element_);
-    }
+    // The element handle carries no layout-heap edge.
+    pub fn Trace(&self, _visitor: &mut Visitor) {}
 }
 
 impl PartialEq for SnapArea {
     fn eq(&self, other: &Self) -> bool {
-        self.element_.Get() == other.element_.Get()
+        self.element_ == other.element_
             && self.consumed_axes_ == other.consumed_axes_
             && self.pending_axes_ == other.pending_axes_
             && self.writing_direction_mode_ == other.writing_direction_mode_

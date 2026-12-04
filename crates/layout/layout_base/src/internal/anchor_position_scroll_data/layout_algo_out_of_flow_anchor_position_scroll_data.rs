@@ -2,22 +2,40 @@
 
 use foundation::{
     gfx, CompositorElementId, CompositorElementIdFromUniqueObjectId, CompositorElementIdNamespace,
-    GCedHeapVector, HeapHashSet, LayoutUnit, Member, PhysicalOffset, RuntimeEnabledFeatures,
-    Visitor, WeakMember,
+    DynamicTo, GCedHeapVector, HeapHashSet, LayoutUnit, PhysicalOffset, RuntimeEnabledFeatures,
+    Visitor,
 };
 use layout_style::style::style_position_anchor::Type as StylePositionAnchorType;
 
+use super::super::anchor_map::AnchorElement;
 use super::super::anchor_scroll_services::{
     AnchorViewportUsesTransformOverscroll, ReadAnchorScrollContainerState,
 };
-use super::super::css::out_of_flow_data::RememberedScrollOffsetType;
+use super::super::css::out_of_flow_data::{OutOfFlowData, RememberedScrollOffsetType};
 use super::super::layout_box::LayoutBox;
 use super::super::layout_box_model_object::LayoutBoxModelObject;
-use super::super::layout_node_metadata::{Element, Node};
-use super::super::layout_object::LayoutObject;
+use super::super::layout_object::{
+    GetElementAnchorPositionScrollData, GetElementOutOfFlowData, LayoutObject,
+    LayoutObjectForNode,
+};
 use super::super::map_coordinates_flags::{MapCoordinatesFlags, MapCoordinatesMode};
 use super::super::node_rare_data_field::NodeRareDataField;
 use super::super::non_overflowing_scroll_range::NonOverflowingScrollRange;
+
+// The anchored element and the anchors are the real DOM elements
+// (dom_node::Node identity); their LayoutObject and ElementRareData are read
+// through the leased Document, as Blink reads them through the Element.
+
+/// `element->GetOutOfFlowData()` over the element handle.
+fn ElementOutOfFlowData(element: AnchorElement) -> *mut OutOfFlowData {
+    crate::layout_engine::document_lease::LeasedNode(element)
+        .map_or(std::ptr::null_mut(), GetElementOutOfFlowData)
+}
+
+/// `element->GetLayoutBox()` over the element handle.
+fn ElementLayoutBox(element: AnchorElement) -> *mut LayoutBox {
+    DynamicTo::<LayoutBox>(LayoutObjectForNode(element))
+}
 
 // cpp: layoutng/internal/anchor_position_scroll_data.cc:46-61
 fn PositionAnchorObject(box_: &LayoutBox) -> *const LayoutObject {
@@ -67,7 +85,7 @@ fn ContainerIgnoreLayoutViewForFixedPos(object: &LayoutObject) -> *const LayoutB
 
 // cpp: layoutng/internal/anchor_position_scroll_data.h:119-178
 pub struct AdjustmentData {
-    pub anchor_element: Member<Element>,
+    pub anchor_element: Option<AnchorElement>,
     pub adjustment_container_ids: Vec<CompositorElementId>,
     pub accumulated_adjustment: PhysicalOffset,
     pub accumulated_range_adjustment_offset: PhysicalOffset,
@@ -82,7 +100,7 @@ pub struct AdjustmentData {
 impl Default for AdjustmentData {
     fn default() -> Self {
         Self {
-            anchor_element: Member::default(),
+            anchor_element: None,
             adjustment_container_ids: Vec::new(),
             accumulated_adjustment: PhysicalOffset::default(),
             accumulated_range_adjustment_offset: PhysicalOffset::default(),
@@ -98,9 +116,8 @@ impl Default for AdjustmentData {
 
 impl AdjustmentData {
     // cpp: layoutng/internal/anchor_position_scroll_data.h:164-164
-    pub fn Trace(&self, visitor: &mut Visitor) {
-        visitor.Trace(&self.anchor_element);
-    }
+    // The element handle carries no layout-heap edge.
+    pub fn Trace(&self, _visitor: &mut Visitor) {}
 
     // cpp: layoutng/internal/anchor_position_scroll_data.h:166-177
     pub fn TotalOffset(&self) -> PhysicalOffset {
@@ -133,26 +150,25 @@ pub enum SnapshotDiff {
 // cpp: layoutng/internal/anchor_position_scroll_data.h:50-205
 pub struct AnchorPositionScrollData {
     rare_data_: NodeRareDataField,
-    anchored_element_: Member<Element>,
+    anchored_element_: AnchorElement,
     default_anchor_adjustment_data_: AdjustmentData,
-    dependent_anchors_: HeapHashSet<WeakMember<Node>>,
+    dependent_anchors_: HeapHashSet<AnchorElement>,
 }
 
 impl AnchorPositionScrollData {
     // cpp: layoutng/internal/anchor_position_scroll_data.cc:95-100
-    pub fn new(anchored_element: *mut Element) -> Self {
-        assert!(!anchored_element.is_null());
+    pub fn new(anchored_element: AnchorElement) -> Self {
         Self {
             rare_data_: NodeRareDataField,
-            anchored_element_: Member::from_ptr(anchored_element),
+            anchored_element_: anchored_element,
             default_anchor_adjustment_data_: AdjustmentData::default(),
             dependent_anchors_: HeapHashSet::default(),
         }
     }
 
     // cpp: layoutng/internal/anchor_position_scroll_data.h:57-83
-    pub fn AnchoredElement(&self) -> *mut Element {
-        self.anchored_element_.Get()
+    pub fn AnchoredElement(&self) -> AnchorElement {
+        self.anchored_element_
     }
     pub fn NeedsScrollAdjustment(&self) -> bool {
         !self
@@ -207,21 +223,21 @@ impl AnchorPositionScrollData {
     }
 
     // cpp: layoutng/internal/anchor_position_scroll_data.h:184-184
-    pub fn AddDependentAnchor(&mut self, node: *const Node) {
-        self.dependent_anchors_
-            .insert(WeakMember::from_ptr(node as *mut Node));
+    pub fn AddDependentAnchor(&mut self, node: AnchorElement) {
+        self.dependent_anchors_.insert(node);
     }
 
     // cpp: layoutng/internal/anchor_position_scroll_data.cc:102-104
     pub fn IsActive(&self) -> bool {
-        let anchored_element = self.anchored_element_.Get();
-        unsafe { &*anchored_element }.GetAnchorPositionScrollData()
-            == self as *const Self as *mut Self
+        crate::layout_engine::document_lease::LeasedNode(self.anchored_element_)
+            .is_some_and(|element| {
+                GetElementAnchorPositionScrollData(element) == self as *const Self as *mut Self
+            })
     }
 
     // cpp: layoutng/internal/anchor_position_scroll_data.cc:106-123
     pub fn GetFilteredRememberedOffset(&self, kind: RememberedScrollOffsetType) -> PhysicalOffset {
-        let out_of_flow_data = unsafe { &*self.anchored_element_.Get() }.GetOutOfFlowData();
+        let out_of_flow_data = ElementOutOfFlowData(self.anchored_element_);
         let offsets = if out_of_flow_data.is_null() {
             std::ptr::null()
         } else {
@@ -232,7 +248,7 @@ impl AnchorPositionScrollData {
         }
         unsafe { &*offsets }
             .GetOffset(
-                self.default_anchor_adjustment_data_.anchor_element.Get(),
+                self.default_anchor_adjustment_data_.anchor_element,
                 kind,
                 self.NeedsScrollAdjustmentInX(),
                 self.NeedsScrollAdjustmentInY(),
@@ -251,7 +267,7 @@ impl AnchorPositionScrollData {
     // cpp: layoutng/internal/anchor_position_scroll_data.cc:136-251
     #[inline(never)]
     pub fn ComputeAdjustmentContainersData(
-        anchored_element: *const Element,
+        anchored_element: AnchorElement,
         anchor: &LayoutObject,
     ) -> AdjustmentData {
         let mut result = AdjustmentData::default();
@@ -265,15 +281,10 @@ impl AnchorPositionScrollData {
             box_.HasScrollableOverflow()
         };
 
-        let anchored_layout_object = unsafe { &*anchored_element }
-            .container
-            .node
-            .GetLayoutObject();
+        let anchored_layout_object = LayoutObjectForNode(anchored_element);
         assert!(!anchored_layout_object.is_null());
-        let anchor_node = anchor.GetNode();
-        assert!(!anchor_node.is_null() && unsafe { &*anchor_node }.IsElementNode());
-        let anchor_element = anchor_node.cast::<Element>();
-        result.anchor_element = Member::from_ptr(anchor_element);
+        // To<Element>(anchor.GetNode()).
+        result.anchor_element = anchor.DOMNodeHandle();
         let bounding_container =
             ContainerIgnoreLayoutViewForFixedPos(unsafe { &*anchored_layout_object });
 
@@ -345,7 +356,7 @@ impl AnchorPositionScrollData {
                 if !data.is_null() {
                     let data = unsafe { &mut *data };
                     result.has_chained_anchor = true;
-                    data.AddDependentAnchor(anchored_element.cast::<Node>());
+                    data.AddDependentAnchor(anchored_element);
                     if data.NeedsScrollAdjustment() {
                         result.adjustment_container_ids.push(
                             CompositorElementIdFromUniqueObjectId(
@@ -369,8 +380,8 @@ impl AnchorPositionScrollData {
 
     // cpp: layoutng/internal/anchor_position_scroll_data.cc:253-288
     pub fn ComputeDefaultAnchorAdjustmentData(&self) -> AdjustmentData {
-        let anchored_element = self.anchored_element_.Get();
-        let layout_box = unsafe { &*anchored_element }.container.node.GetLayoutBox();
+        let anchored_element = self.anchored_element_;
+        let layout_box = ElementLayoutBox(anchored_element);
         let (mut needs_x, mut needs_y) =
             CheckHasDefaultAnchorReferences(layout_box.cast::<LayoutObject>());
         if !needs_x && !needs_y {
@@ -407,8 +418,8 @@ impl AnchorPositionScrollData {
         debug_assert!(self.IsActive());
         let new_adjustment_data = self.ComputeDefaultAnchorAdjustmentData();
         let mut diff = SnapshotDiff::kNone;
-        if self.default_anchor_adjustment_data_.anchor_element.Get()
-            != new_adjustment_data.anchor_element.Get()
+        if self.default_anchor_adjustment_data_.anchor_element
+            != new_adjustment_data.anchor_element
             || self.AdjustmentContainerIds() != new_adjustment_data.adjustment_container_ids
             || !self.IsFallbackPositionValid(&new_adjustment_data)
         {
@@ -434,27 +445,17 @@ impl AnchorPositionScrollData {
     // cpp: layoutng/internal/anchor_position_scroll_data.cc:324-358
     #[inline(never)]
     pub fn IsFallbackPositionValid(&self, new_adjustment_data: &AdjustmentData) -> bool {
-        let anchored_object = unsafe { &*self.anchored_element_.Get() }
-            .container
-            .node
-            .GetLayoutObject();
+        let anchored_object = LayoutObjectForNode(self.anchored_element_);
         let ranges = GetNonOverflowingScrollRanges(anchored_object);
         if ranges.is_null() || unsafe { &*ranges }.is_empty() {
             return true;
         }
+        let element_object = |element: Option<AnchorElement>| {
+            element.map_or(std::ptr::null_mut(), LayoutObjectForNode)
+        };
         for range in unsafe { &*ranges } {
-            let range_element = new_adjustment_data.anchor_element.Get();
-            let new_element = range.anchor_element.Get();
-            let range_object = if range_element.is_null() {
-                std::ptr::null_mut()
-            } else {
-                unsafe { &*range_element }.container.node.GetLayoutObject()
-            };
-            let new_object = if new_element.is_null() {
-                std::ptr::null_mut()
-            } else {
-                unsafe { &*new_element }.container.node.GetLayoutObject()
-            };
+            let range_object = element_object(new_adjustment_data.anchor_element);
+            let new_object = element_object(range.anchor_element);
             if new_object != range_object {
                 return false;
             } else if range.Contains(
@@ -497,10 +498,7 @@ impl AnchorPositionScrollData {
             return;
         }
         self.InvalidateLayoutDependents();
-        let positioned_box = unsafe { &*self.anchored_element_.Get() }
-            .container
-            .node
-            .GetLayoutBox();
+        let positioned_box = ElementLayoutBox(self.anchored_element_);
         assert!(!positioned_box.is_null());
         let anchor_default_object = PositionAnchorObject(unsafe { &*positioned_box });
         let positioned_container = ContainerIgnoreLayoutViewForFixedPos(unsafe {
@@ -526,10 +524,9 @@ impl AnchorPositionScrollData {
         if !self.IsActive() {
             return;
         }
-        let anchored_element = unsafe { &*self.anchored_element_.Get() };
-        let layout_object = anchored_element.container.node.GetLayoutObject();
+        let layout_object = LayoutObjectForNode(self.anchored_element_);
         assert!(!layout_object.is_null());
-        let out_of_flow_data = anchored_element.GetOutOfFlowData();
+        let out_of_flow_data = ElementOutOfFlowData(self.anchored_element_);
         if !out_of_flow_data.is_null() {
             unsafe { &mut *out_of_flow_data }.ClearRememberedScrollOffsets();
         }
@@ -538,9 +535,7 @@ impl AnchorPositionScrollData {
         };
         unsafe { &mut *layout_object }.SetNeedsLayoutAndFullPaintInvalidation(reason);
         for dependent in self.dependent_anchors_.iter() {
-            let node = dependent.Get();
-            assert!(!node.is_null());
-            let box_ = unsafe { &*node }.GetLayoutBox();
+            let box_ = ElementLayoutBox(*dependent);
             if !box_.is_null() {
                 let data = unsafe { &*box_ }.GetAnchorPositionScrollData();
                 if !data.is_null() {
@@ -553,9 +548,7 @@ impl AnchorPositionScrollData {
 
     // cpp: layoutng/internal/anchor_position_scroll_data.cc:434-439
     pub fn Trace(&self, visitor: &mut Visitor) {
-        visitor.Trace(&self.anchored_element_);
         self.default_anchor_adjustment_data_.Trace(visitor);
-        visitor.Trace(&self.dependent_anchors_);
         self.rare_data_.Trace(visitor);
     }
 }

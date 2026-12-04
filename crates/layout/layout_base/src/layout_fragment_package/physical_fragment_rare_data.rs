@@ -6,7 +6,7 @@ use foundation::{
 };
 use crate::internal::frame_set_layout_data::FrameSetLayoutData;
 use crate::internal::mathml_paint_info::MathMLPaintInfo;
-use crate::internal::layout_node_metadata::Node;
+
 use crate::internal::gap::gap_geometry::GapGeometry;
 use crate::internal::table_borders::TableBorders;
 use crate::internal::table_fragment_data::{
@@ -260,7 +260,7 @@ pub struct PhysicalFragmentRareData {
     pub(crate) table_collapsed_borders_: Member<TableBorders>,
     pub(crate) table_column_geometries_: Member<GCedTableColumnGeometries>,
     pub(crate) mathml_paint_info_: Member<MathMLPaintInfo>,
-    pub(crate) reading_flow_nodes_: Member<GCedHeapVector<Member<Node>>>,
+    pub(crate) reading_flow_nodes_: Member<GCedHeapVector<dom_node::Node>>,
     pub(crate) gap_geometry_: Member<GapGeometry>,
 }
 
@@ -296,7 +296,7 @@ impl PhysicalFragmentRareData {
         let reading_flow_nodes = if builder.reading_flow_nodes_.is_empty() {
             Member::default()
         } else {
-            let nodes: GCedHeapVector<Member<Node>> =
+            let nodes: GCedHeapVector<dom_node::Node> =
                 builder.reading_flow_nodes_.iter().cloned().collect();
             Member::from_ptr(MakeGarbageCollected(nodes))
         };

@@ -109,3 +109,27 @@ impl PersistentDocument {
         (self.Node(index).Type() == DOMNodeType::kElement).then(|| Element(self.NodeHandle(index)))
     }
 }
+
+// Blink holds `Member<Node>` / `Member<Element>` in the core/layout
+// containers keyed by node (AnchorMap, snap areas, named triggers, reading
+// flow nodes, display locks). A handle carries no layout-heap edge: the
+// Document arena owns the node and never reuses its id, so a stale key can
+// only miss. Tracing it is a no-op and it is always a live set entry.
+impl foundation::Traceable for Node {
+    fn Trace(&self, _visitor: &mut foundation::Visitor<'_>) {}
+}
+impl foundation::heap_hash_containers::StrongHeapMapKey for Node {}
+impl foundation::heap_hash_containers::HeapSetEntry for Node {
+    fn is_live(&self) -> bool {
+        true
+    }
+}
+impl foundation::Traceable for Element {
+    fn Trace(&self, _visitor: &mut foundation::Visitor<'_>) {}
+}
+impl foundation::heap_hash_containers::StrongHeapMapKey for Element {}
+impl foundation::heap_hash_containers::HeapSetEntry for Element {
+    fn is_live(&self) -> bool {
+        true
+    }
+}

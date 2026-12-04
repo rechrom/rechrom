@@ -45,7 +45,7 @@ use super::hit_test_phase::HitTestPhase;
 use super::layout_block::LayoutBlock;
 use super::layout_box::LayoutBox;
 use super::layout_box_model_object::{LayoutBoxModelObject, PaintLayer};
-use super::layout_input::{CompatibilityMode, ViewportGeometry};
+use super::layout_input::{CompatibilityMode, NodeKind, ViewportGeometry};
 use super::layout_input_types::ControlThemeMetrics;
 use super::layout_node_metadata::{Element, Node};
 use super::layout_object_child_list::LayoutObjectChildList;
@@ -112,7 +112,8 @@ mod layout_invalidation_layout_object_display_lock;
 mod layout_object_dom_node;
 pub use layout_object_dom_node::{
     GetAnchorPositionScrollData as GetElementAnchorPositionScrollData,
-    GetOutOfFlowData as GetElementOutOfFlowData, LayoutObjectFromNode,
+    GetOutOfFlowData as GetElementOutOfFlowData, ImplicitAnchorElement, LayoutObjectForNode,
+    LayoutObjectFromNode,
     SetAnchorPositionScrollData as SetElementAnchorPositionScrollData,
     SetOutOfFlowData as SetElementOutOfFlowData,
 };
@@ -533,6 +534,70 @@ impl LayoutObjectClass {
     }
 }
 
+/// The element-type identities Blink's LayoutObject subclasses answer
+/// through virtual `IsOfType` methods (layout_object.h IsBR, IsLayoutImage,
+/// IsMedia, IsVideo, IsCanvas, IsLayoutIFrame, IsEmbeddedObject). Rechrom
+/// shares one Rust class for several of them (LayoutBR with LayoutText,
+/// LayoutImage / LayoutMedia / LayoutVideo / LayoutHTMLCanvas /
+/// LayoutEmbeddedContent with LayoutReplaced), so the element's
+/// CreateLayoutObject choice is recorded here once, when the object is bound
+/// to its element (`LayoutObject::BindDOMNode` / `SetDOMNode`), and the
+/// virtual dispatch reads it without a DOM lookup.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LayoutObjectTypeTags(u8);
+
+#[allow(non_upper_case_globals)]
+impl LayoutObjectTypeTags {
+    /// HTMLBRElement::CreateLayoutObject -> LayoutBR.
+    pub const kBR: u8 = 1 << 0;
+    /// HTMLImageElement, or HTMLInputElement of type image
+    /// (ImageInputType::CreateLayoutObject) -> LayoutImage.
+    pub const kImageElement: u8 = 1 << 1;
+    /// HTMLMediaElement::CreateLayoutObject -> LayoutMedia.
+    pub const kMedia: u8 = 1 << 2;
+    /// HTMLVideoElement::CreateLayoutObject -> LayoutVideo.
+    pub const kVideo: u8 = 1 << 3;
+    /// HTMLCanvasElement::CreateLayoutObject -> LayoutHTMLCanvas.
+    pub const kCanvas: u8 = 1 << 4;
+    /// HTMLFrameElementBase / HTMLFencedFrameElement -> LayoutIFrame.
+    pub const kFrame: u8 = 1 << 5;
+    /// HTMLPlugInElement (embed, object) -> LayoutEmbeddedObject.
+    pub const kEmbeddedObject: u8 = 1 << 6;
+
+    /// The tags the element's CreateLayoutObject implies.
+    pub fn FromNode(node: dom_node::LiveNode<'_>) -> Self {
+        if !node.IsAnyHTMLElement() {
+            return Self::default();
+        }
+        let mut tags = 0;
+        match node.LocalName() {
+            "br" => tags |= Self::kBR,
+            "img" => tags |= Self::kImageElement,
+            "input"
+                if node.InputType()
+                    == Some(dom_node::persistent_document::DOMInputType::kImage) =>
+            {
+                tags |= Self::kImageElement
+            }
+            "canvas" => tags |= Self::kCanvas,
+            "frame" | "iframe" | "fencedframe" => tags |= Self::kFrame,
+            "embed" | "object" => tags |= Self::kEmbeddedObject,
+            _ => {}
+        }
+        if node.IsMediaElement() {
+            tags |= Self::kMedia;
+        }
+        if node.IsVideoElement() {
+            tags |= Self::kVideo;
+        }
+        Self(tags)
+    }
+
+    pub fn Has(self, tag: u8) -> bool {
+        self.0 & tag != 0
+    }
+}
+
 #[repr(C)]
 pub struct LayoutObject {
     display_item_client_: DisplayItemClient,
@@ -553,6 +618,17 @@ pub struct LayoutObject {
     // The private node mirror (layout_node_metadata), read through
     // `GetNode()` until LB-3 deletes it.
     node_metadata_: Member<Node>,
+    // The LayoutTreeBuilder's classification of the node this object was
+    // created for (the factory's choice of LayoutObject subclass), fixed at
+    // creation; None for an object created without a node. A retained
+    // object always keeps its kind: the builder replaces the object when the
+    // kind changes.
+    source_kind_: Option<NodeKind>,
+    // Blink's virtual IsOfType identities that the element's
+    // CreateLayoutObject fixes (LayoutBR, LayoutImage, LayoutMedia,
+    // LayoutVideo, LayoutHTMLCanvas, LayoutIFrame, LayoutEmbeddedObject),
+    // set from the element when the object is bound to it.
+    type_tags_: Cell<LayoutObjectTypeTags>,
     anonymous_input_owner_: Member<Node>,
     parent_: Member<LayoutObject>,
     previous_: Member<LayoutObject>,
@@ -2272,6 +2348,9 @@ impl LayoutObject {
             style_: Member::default(),
             node_: None,
             node_metadata_: Member::from_ptr(node),
+            // The factory's classification of the node it creates for.
+            source_kind_: unsafe { node.as_ref() }.map(Node::InputKind),
+            type_tags_: Cell::new(LayoutObjectTypeTags::default()),
             anonymous_input_owner_: Member::default(),
             parent_: Member::default(),
             previous_: Member::default(),
@@ -2610,6 +2689,7 @@ impl LayoutObject {
         if !self.IsAnonymous() {
             node.LayoutObjectSlot()
                 .Set(self as *mut Self as *mut ());
+            self.type_tags_.set(LayoutObjectTypeTags::FromNode(node));
         }
     }
 
@@ -2624,7 +2704,34 @@ impl LayoutObject {
         if let Some(node) = crate::layout_engine::document_lease::LeasedNode(node) {
             node.LayoutObjectSlot()
                 .Set(self as *mut Self as *mut ());
+            self.type_tags_.set(LayoutObjectTypeTags::FromNode(node));
         }
+    }
+
+    /// The element-type identities fixed when the object was bound to its
+    /// element ([`LayoutObjectTypeTags`]); the virtual IsOfType dispatch
+    /// reads them instead of the DOM.
+    pub fn TypeTags(&self) -> LayoutObjectTypeTags {
+        self.CheckIsNotDestroyed();
+        self.type_tags_.get()
+    }
+
+    /// The LayoutTreeBuilder's classification of this object's node, fixed
+    /// at creation (the factory's subclass choice). None for an anonymous
+    /// object, as `GetNode()` is null for it.
+    pub fn SourceKind(&self) -> Option<NodeKind> {
+        self.CheckIsNotDestroyed();
+        if self.IsAnonymous() {
+            None
+        } else {
+            self.source_kind_
+        }
+    }
+
+    /// The factory's classification for an object a factory creates without
+    /// a node mirror (LB-3 construction from the real node).
+    pub(crate) fn SetSourceKind(&mut self, kind: NodeKind) {
+        self.source_kind_ = Some(kind);
     }
 
     /// Node::SetLayoutObject(nullptr) (node.cc DetachLayoutTree) when the

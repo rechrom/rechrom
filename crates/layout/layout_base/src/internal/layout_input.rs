@@ -1391,6 +1391,9 @@ pub use dom_node::node_layout_facts::{ContentLockState, MediaChildKind, VideoLay
 // the SVG element values the layout_algo_* packages read from it; they
 // name no DOM package themselves.
 pub use dom_node::live_node::LiveNode;
+// Blink's `Node*` / `Member<Node>` identity, as the layout_algo_* packages
+// store it in their containers (reading-flow nodes, anchor keys).
+pub use dom_node::Node as DOMNode;
 pub use dom_node::persistent_document::{DOMAutofillState, DOMInputType, SVGUseInstanceStatus};
 pub use dom_node::svg_element_layout::{
     SVGMarkerOrientValue, SVGNaturalSizing, SVGTextPathGeometry, SVGViewportLengthValue,

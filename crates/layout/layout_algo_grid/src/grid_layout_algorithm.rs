@@ -2367,10 +2367,12 @@ impl GridLayoutAlgorithm {
                 (item.SetIndices(first).begin, item.SetIndices(second).begin)
             });
         }
+        // `grid_item->node.GetDOMNode()`: the real DOM node of the item's
+        // LayoutBox (None for an anonymous item).
         for pointer in reordered {
-            let dom = unsafe { &*pointer }.node.GetDOMNode();
-            if !dom.is_null() {
-                nodes.push(Member::from_ptr(dom));
+            let box_ = unsafe { &*pointer }.node.GetLayoutBox();
+            if let Some(dom) = unsafe { box_.as_ref() }.and_then(|box_| box_.DOMNodeHandle()) {
+                nodes.push(dom);
             }
         }
         self.container_builder_.SetReadingFlowNodes(nodes.into());

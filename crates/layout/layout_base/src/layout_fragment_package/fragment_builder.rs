@@ -16,7 +16,6 @@ use crate::internal::layout_box::LayoutBox;
 use crate::internal::layout_box_model_object::LayoutBoxModelObject;
 use crate::internal::layout_inline::LayoutInline;
 use crate::internal::layout_input_node::LayoutInputNode;
-use crate::internal::layout_node_metadata::Element;
 use crate::internal::layout_object::LayoutObject;
 use crate::internal::layout_object_tree::IndexCache;
 use crate::internal::oof_positioned_node::{
@@ -339,19 +338,16 @@ impl FragmentBuilder {
         options: AnchorMapSetOptions,
         out_anchor_map: &mut *mut AnchorMap,
     ) {
-        let mut context: *mut Element = std::ptr::null_mut();
-        // Element::GetDisplayLockContext on the child's element, read live.
-        if let Some(display_lock) = child
-            .GetDOMNode()
-            .filter(|node| node.IsElementNode())
-            .and_then(|element| element.DisplayLockContentState())
-        {
-            if display_lock.is_locked {
-                return;
+        let mut context: Option<dom_node::Node> = None;
+        // Element::GetDisplayLockContext on the child's element, read live;
+        // the AnchorMap names the context by its element.
+        if let Some(element) = child.GetDOMNode().filter(|node| node.IsElementNode()) {
+            if let Some(display_lock) = element.DisplayLockContentState() {
+                if display_lock.is_locked {
+                    return;
+                }
+                context = Some(element.Handle());
             }
-            // The AnchorMap still names the context by the node mirror's
-            // Element identity until its key type moves to the DOM node.
-            context = DynamicTo::<Element>(child.GetNode());
         }
         let physical_container_size =
             ToPhysicalSize(container_logical_size, writing_direction.GetWritingMode());
@@ -390,8 +386,13 @@ impl FragmentBuilder {
                 }
             }
             if child.IsImplicitAnchor() {
+                // To<Element>(child.GetNode()): IsImplicitAnchor proved it.
+                let element = child
+                    .GetDOMNode()
+                    .expect("an implicit anchor has an Element node")
+                    .Handle();
                 Self::EnsureAnchorMap(out_anchor_map).Set(
-                    To::<Element>(child.GetNode()),
+                    element,
                     unsafe { &*child.GetLayoutObject() },
                     &transform_state,
                     options,
@@ -1285,10 +1286,19 @@ impl FragmentBuilder {
         }
         let (writing_direction_mode, pending_axes) = if !snap_area.Resolved() {
             let direction = self.GetWritingDirection();
-            let element = unsafe { &*snap_area.GetElement() };
+            // snap_area.GetElement()->ComputedStyleRef(): the ComputedStyle
+            // owner the element's LayoutBox shares.
+            let element = snap_area
+                .GetElement()
+                .and_then(crate::layout_engine::document_lease::LeasedNode)
+                .expect("an unresolved snap area names a live element");
+            let style = element.GetComputedStyle().unwrap_or_else(|| {
+                unsafe { &*crate::internal::layout_object::LayoutObjectFromNode(element) }
+                    .StyleRef()
+            });
             (
                 Some(direction),
-                GetScrollSnapAlignAxes(&element.ComputedStyleRef().GetScrollSnapAlign(), direction),
+                GetScrollSnapAlignAxes(&style.GetScrollSnapAlign(), direction),
             )
         } else {
             (
@@ -1312,10 +1322,11 @@ impl FragmentBuilder {
         if child.IsSnapArea() {
             let box_fragment = unsafe { &*To::<PhysicalBoxFragment>(child as *const _) };
             if box_fragment.GetBreakToken().is_null() {
-                let node = unsafe { &*child.GetLayoutObject() }.GetNode();
-                let element = To::<Element>(node);
-                resolved_child_snap_areas
-                    .push(self.ResolveSnapArea(&SnapArea::from_element(element)));
+                // To<Element>(child.GetLayoutObject()->GetNode()).
+                if let Some(element) = unsafe { &*child.GetLayoutObject() }.DOMNodeHandle() {
+                    resolved_child_snap_areas
+                        .push(self.ResolveSnapArea(&SnapArea::from_element(element)));
+                }
             }
         }
         for item in child.SnapAreas() {
@@ -1327,16 +1338,20 @@ impl FragmentBuilder {
             return;
         }
 
-        let new_element = resolved_child_snap_areas[0].GetElement();
-        let new_box = unsafe { &*new_element }.GetLayoutBox();
+        // Element::GetLayoutBox() over the live node.
+        let element_box = |element: Option<dom_node::Node>| -> *mut LayoutBox {
+            DynamicTo::<LayoutBox>(
+                element.map_or(std::ptr::null_mut(), crate::internal::layout_object::LayoutObjectForNode),
+            )
+        };
+        let new_box = element_box(resolved_child_snap_areas[0].GetElement());
         let snap_areas = self.EnsureSnapAreas();
         let insertion_pos = if new_box.is_null() {
             snap_areas.len()
         } else {
             let mut position = 0;
             for i in (1..=snap_areas.len()).rev() {
-                let existing = snap_areas[i - 1].GetElement();
-                let existing_box = unsafe { &*existing }.GetLayoutBox();
+                let existing_box = element_box(snap_areas[i - 1].GetElement());
                 if !existing_box.is_null()
                     && unsafe { &*existing_box }.IsBeforeInPreOrderDefault(unsafe { &*new_box })
                 {
@@ -1909,52 +1924,55 @@ impl FragmentBuilder {
 
     // cpp: layoutng_fragment_tree/fragment_builder.h:546-547
     // cpp: layoutng_fragment_tree/fragment_builder.cc:1170-1200
-    fn SetNamedTrigger(&mut self, name: &TriggerScopedName, owner: *const Element) {
+    fn SetNamedTrigger(&mut self, name: &TriggerScopedName, owner: dom_node::Node) {
         let named_triggers = self.EnsureNamedTriggers();
         let key = Member::from_ptr(name as *const TriggerScopedName as *mut TriggerScopedName);
-        let Some(existing) = named_triggers.get(&key) else {
-            named_triggers.Set(key, Member::from_ptr(owner as *mut Element));
+        let Some(existing) = named_triggers.get(&key).copied() else {
+            named_triggers.Set(key, owner);
             return;
         };
-        if existing.Get() == owner as *mut Element {
+        if existing == owner {
             return;
         }
-        debug_assert!(!owner.is_null());
-        let owner_object = unsafe { &*owner }.GetLayoutObject();
+        // owner->GetLayoutObject() / existing->GetLayoutObject().
+        let owner_object = crate::internal::layout_object::LayoutObjectForNode(owner);
         debug_assert!(!owner_object.is_null());
-        let existing_owner = existing.Get();
-        debug_assert!(!existing_owner.is_null());
-        let existing_object = unsafe { &*existing_owner }.GetLayoutObject();
+        let existing_object = crate::internal::layout_object::LayoutObjectForNode(existing);
         debug_assert!(!existing_object.is_null());
+        if owner_object.is_null() || existing_object.is_null() {
+            return;
+        }
         if unsafe { &*existing_object }.IsBeforeInPreOrderDefault(unsafe { &*owner_object }) {
-            named_triggers.Set(key, Member::from_ptr(owner as *mut Element));
-            let updated = named_triggers
-                .get(&key)
-                .expect("named trigger remains present");
-            debug_assert_eq!(unsafe { &*updated.Get() }.GetLayoutObject(), owner_object);
+            named_triggers.Set(key, owner);
         }
     }
 
     // cpp: layoutng_fragment_tree/fragment_builder.h:544
     // cpp: layoutng_fragment_tree/fragment_builder.cc:1202-1227
+    // The child's element is the real DOM element; its trigger names are the
+    // timeline-trigger-name list of the ComputedStyle it shares with the
+    // child's LayoutObject.
     fn PropagateNamedTriggers(&mut self, child: &PhysicalFragment) {
-        let child_element = DynamicTo::<Element>(child.GetNode());
+        let child_element = child.GetDOMNode().filter(|node| node.IsElementNode());
         let descendant_names = child.NamedTriggers();
-        if child_element.is_null() && descendant_names.is_null() {
+        if child_element.is_none() && descendant_names.is_null() {
             return;
         }
-        if !child_element.is_null() {
-            for name in unsafe { &*child_element }.InputTimelineTriggerNames() {
-                let name = name.Get();
-                if !name.is_null() {
-                    let scoped = ToTriggerScopedName(unsafe { &*name }, unsafe { &*child_element });
-                    self.SetNamedTrigger(unsafe { &*scoped }, child_element);
+        if let Some(child_element) = child_element {
+            let animations = child.Style().Animations().Get();
+            if let Some(animations) = unsafe { animations.as_ref() } {
+                for name in animations.TimelineTriggerNameList() {
+                    let name = name.Get();
+                    if !name.is_null() {
+                        let scoped = ToTriggerScopedName(unsafe { &*name }, child_element);
+                        self.SetNamedTrigger(unsafe { &*scoped }, child_element.Handle());
+                    }
                 }
             }
         }
         if !descendant_names.is_null() {
             for (key, value) in unsafe { &*descendant_names }.iter() {
-                self.SetNamedTrigger(unsafe { &*key.Get() }, value.Get());
+                self.SetNamedTrigger(unsafe { &*key.Get() }, *value);
             }
         }
     }
