@@ -11,12 +11,12 @@ use text_break::character::Character;
 use text_break::hyphenation::Hyphenation;
 use text_break::text_break_iterator::{BreakSpaceType, LazyLineBreakIterator};
 
-// C++'s pure virtual Shape has no body in this package. A backend supplied by
-// the derived owner preserves virtual dispatch without inventing shaping.
-// cpp: font_engine/fonts/shaping/shaping_line_breaker.h:93-95
-pub trait ShapeLineBackend {
-    fn Shape(&self, start: u32, end: u32, options: ShapeOptions) -> *const ShapeResult;
-}
+// C++'s pure virtual Shape (platform/fonts/shaping/shaping_line_breaker.h
+// :93-95) has one override, ShapingLineBreakerImpl in
+// core/layout/inline/line_breaker.cc, which calls LineBreaker::ShapeText.
+// The derived class lives in Layout, above this crate, so the override is
+// the one function the constructor takes.
+pub type ShapeFn<'a> = dyn Fn(u32, u32, ShapeOptions) -> *const ShapeResult + 'a;
 
 // cpp: font_engine/fonts/shaping/shaping_line_breaker.h:47-63
 #[derive(Clone, Copy, Debug, Default)]
@@ -119,7 +119,7 @@ pub struct ShapingLineBreaker<'a> {
     break_iterator_: &'a LazyLineBreakIterator,
     hyphenation_: Option<&'a Hyphenation>,
     font_: &'a Font,
-    backend_: &'a dyn ShapeLineBackend,
+    shape_: &'a ShapeFn<'a>,
     line_start_: u32,
     dont_reshape_end_if_at_space_: bool,
     no_result_if_overflow_: bool,
@@ -134,14 +134,14 @@ impl<'a> ShapingLineBreaker<'a> {
         break_iterator: &'a LazyLineBreakIterator,
         hyphenation: Option<&'a Hyphenation>,
         font: &'a Font,
-        backend: &'a dyn ShapeLineBackend,
+        shape: &'a ShapeFn<'a>,
     ) -> Self {
         Self {
             result_: result,
             break_iterator_: break_iterator,
             hyphenation_: hyphenation,
             font_: font,
-            backend_: backend,
+            shape_: shape,
             line_start_: 0,
             dont_reshape_end_if_at_space_: false,
             no_result_if_overflow_: false,
@@ -381,7 +381,7 @@ impl<'a> ShapingLineBreaker<'a> {
             let first_safe_position = self
                 .result_
                 .CachedPositionForOffset(first_safe.offset - range_start);
-            line_start_result = self.backend_.Shape(
+            line_start_result = (self.shape_)(
                 start,
                 first_safe.offset,
                 ShapeOptions {
@@ -419,7 +419,7 @@ impl<'a> ShapingLineBreaker<'a> {
                 last_safe = self
                     .result_
                     .CachedPreviousSafeToBreakOffset(candidate_break);
-                line_end_result = self.backend_.Shape(
+                line_end_result = (self.shape_)(
                     last_safe,
                     adjusted_candidate_break,
                     ShapeOptions {
@@ -558,7 +558,7 @@ impl<'a> ShapingLineBreaker<'a> {
             debug_assert_ne!(first_safe.offset, start);
             self.SetBreakOpportunity(break_opportunity, result_out);
             CheckBreakOffset(result_out.break_offset, start, range_end);
-            return ShapeResultView::CreateFromResult(self.backend_.Shape(
+            return ShapeResultView::CreateFromResult((self.shape_)(
                 start,
                 break_opportunity.offset,
                 ShapeOptions {
@@ -595,7 +595,7 @@ impl<'a> ShapingLineBreaker<'a> {
                 }
                 debug_assert!(break_opportunity.offset <= range_end);
                 if result_out.is_overflow {
-                    line_end_result = self.backend_.Shape(
+                    line_end_result = (self.shape_)(
                         last_safe,
                         break_opportunity.offset,
                         ShapeOptions::default(),
@@ -605,7 +605,7 @@ impl<'a> ShapingLineBreaker<'a> {
                 let safe_position = self
                     .result_
                     .CachedPositionForOffset(last_safe - range_start);
-                line_end_result = self.backend_.Shape(
+                line_end_result = (self.shape_)(
                     last_safe,
                     break_opportunity.offset,
                     ShapeOptions::default(),
@@ -753,9 +753,9 @@ impl<'a> ShapingLineBreaker<'a> {
                 ..ShapeOptions::default()
             };
             if first_safe.offset >= end {
-                return ShapeResultView::CreateFromResult(self.backend_.Shape(start, end, options));
+                return ShapeResultView::CreateFromResult((self.shape_)(start, end, options));
             }
-            line_start_result = self.backend_.Shape(start, first_safe.offset, options);
+            line_start_result = (self.shape_)(start, first_safe.offset, options);
         }
         let text = self.GetText();
         let (last_safe, line_end_result) = if self.dont_reshape_end_if_at_space_
@@ -766,7 +766,7 @@ impl<'a> ShapingLineBreaker<'a> {
             let last_safe = self.result_.CachedPreviousSafeToBreakOffset(end);
             debug_assert!(last_safe >= first_safe.offset);
             let line_end_result = if last_safe != end {
-                self.backend_.Shape(last_safe, end, ShapeOptions::default())
+                (self.shape_)(last_safe, end, ShapeOptions::default())
             } else {
                 std::ptr::null()
             };

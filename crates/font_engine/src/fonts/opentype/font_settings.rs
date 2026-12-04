@@ -82,13 +82,15 @@ impl<T> FontSettings<T> {
     }
 }
 
-impl<T: Copy + FontSettingTag> FontSettings<T> {
-    pub fn FindPair(&self, tag: u32, found_pair: Option<&mut T>) -> bool {
+// FontSettings<T> is only instantiated over FontTagValuePair (font_settings.h
+// :111-145), so FindPair reads the pair's tag directly.
+impl<V: Copy> FontSettings<FontTagValuePair<V>> {
+    pub fn FindPair(&self, tag: u32, found_pair: Option<&mut FontTagValuePair<V>>) -> bool {
         let Some(found_pair) = found_pair else {
             return false;
         };
         for pair in &self.list {
-            if pair.tag() == tag {
+            if pair.Tag() == tag {
                 *found_pair = *pair;
                 return true;
             }
@@ -100,16 +102,6 @@ impl<T: Copy + FontSettingTag> FontSettings<T> {
 impl<T: PartialEq> PartialEq for FontSettings<T> {
     fn eq(&self, other: &Self) -> bool {
         self.list == other.list
-    }
-}
-
-pub trait FontSettingTag {
-    fn tag(&self) -> u32;
-}
-
-impl<T> FontSettingTag for FontTagValuePair<T> {
-    fn tag(&self) -> u32 {
-        self.tag
     }
 }
 

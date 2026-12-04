@@ -1,4 +1,5 @@
-//! Chromium hyphenation, text-transform, and phrase-break environment.
+//! Chromium text-transform environment. Hyphenation and phrase breaking are
+//! text_break resolvers over the layout input's embedder providers.
 //!
 //! These callbacks feed inline shaping and line breaking. Keeping them in
 //! `layout_algo_inline` makes provider and validation costs directly visible
@@ -7,82 +8,6 @@
 #![allow(non_snake_case)]
 
 use super::*;
-
-// cpp: layoutng/internal/boundary/layout_boundary.cc:413-426
-#[inline(never)]
-fn ProviderLastHyphenLocation(
-    provider: &dyn HyphenationProvider,
-    locale: &str,
-    word: &[u16],
-    before_index: u32,
-) -> u32 {
-    let result = provider.LastHyphenLocation(locale, word, before_index as usize);
-    if result > word.len() || (result != 0 && result >= before_index as usize) {
-        panic!("HyphenationProvider returned an invalid UTF-16 boundary");
-    }
-    result as u32
-}
-
-// cpp: layoutng/internal/boundary/layout_boundary.cc:407-431
-struct ProviderHyphenation {
-    provider_: Arc<dyn HyphenationProvider>,
-    locale_: String,
-}
-
-impl ProviderHyphenation {
-    fn new(provider: Arc<dyn HyphenationProvider>, locale: String) -> Self {
-        Self {
-            provider_: provider,
-            locale_: locale,
-        }
-    }
-}
-
-impl HyphenationBackend for ProviderHyphenation {
-    fn LastHyphenLocation(&self, word: &BlinkString, before_index: u32) -> u32 {
-        let characters: Vec<u16> = word.encode_utf16().collect();
-        ProviderLastHyphenLocation(
-            self.provider_.as_ref(),
-            &self.locale_,
-            &characters,
-            before_index,
-        )
-    }
-}
-
-// cpp: layoutng/internal/boundary/layout_boundary.cc:433-458
-pub(super) struct InputHyphenationResolver {
-    provider_: Option<Arc<dyn HyphenationProvider>>,
-    dictionaries_: HashMap<String, Arc<Hyphenation>>,
-}
-
-impl InputHyphenationResolver {
-    pub(super) fn new(provider: Option<Arc<dyn HyphenationProvider>>) -> Self {
-        Self {
-            provider_: provider,
-            dictionaries_: HashMap::new(),
-        }
-    }
-}
-
-impl HyphenationResolver for InputHyphenationResolver {
-    fn Resolve(&mut self, locale: &AtomicString) -> *mut Hyphenation {
-        let Some(provider) = self.provider_.as_ref() else {
-            return std::ptr::null_mut();
-        };
-        let key = locale.Utf8();
-        if let Some(dictionary) = self.dictionaries_.get(&key) {
-            return Arc::as_ptr(dictionary) as *mut Hyphenation;
-        }
-        // The font_engine base retains this backend and owns the inherited
-        // hyphenation limits and virtual-default algorithms.
-        let backend = Arc::new(ProviderHyphenation::new(Arc::clone(provider), key.clone()));
-        let dictionary = Arc::new(Hyphenation::new_with_backend(backend));
-        let result = Arc::as_ptr(&dictionary) as *mut Hyphenation;
-        self.dictionaries_.insert(key, dictionary);
-        result
-    }
-}
 
 // cpp: layoutng/internal/boundary/layout_boundary.cc:472-497
 #[inline(never)]
@@ -155,66 +80,5 @@ impl TextTransformResolver for InputTextTransformResolver {
             },
         );
         BlinkString::from_utf16(&output)
-    }
-}
-
-// cpp: layoutng/internal/boundary/layout_boundary.cc:516-534
-#[inline(never)]
-fn NextPhraseBreak(
-    provider: Option<&dyn PhraseBreakProvider>,
-    locale: &str,
-    text: &[u16],
-    from_index: u32,
-    range_end: u32,
-) -> u32 {
-    let Some(provider) = provider else {
-        panic!("word-break:auto-phrase requires ConstraintSpace.phrase_break");
-    };
-    if from_index > range_end || range_end as usize > text.len() {
-        panic!("Invalid source phrase-break range");
-    }
-    let result = provider.NextBreakLocation(locale, text, from_index as usize, range_end as usize);
-    if result < from_index as usize
-        || result > range_end as usize
-        || (result > 0
-            && result < text.len()
-            && (0xdc00..=0xdfff).contains(&text[result])
-            && (0xd800..=0xdbff).contains(&text[result - 1]))
-    {
-        panic!("PhraseBreakProvider returned an invalid UTF-16 boundary");
-    }
-    result as u32
-}
-
-// cpp: layoutng/internal/boundary/layout_boundary.cc:505-515
-// cpp: layoutng/internal/boundary/layout_boundary.cc:535-539
-pub(super) struct InputPhraseBreakResolver {
-    provider_: Option<Arc<dyn PhraseBreakProvider>>,
-}
-
-impl InputPhraseBreakResolver {
-    pub(super) fn new(provider: Option<Arc<dyn PhraseBreakProvider>>) -> Self {
-        Self {
-            provider_: provider,
-        }
-    }
-}
-
-impl PhraseBreakResolver for InputPhraseBreakResolver {
-    fn NextBreak(
-        &self,
-        locale: &AtomicString,
-        text: &BlinkString,
-        from_index: u32,
-        range_end: u32,
-    ) -> u32 {
-        let input: Vec<u16> = text.Span16().unwrap_or_default().to_vec();
-        NextPhraseBreak(
-            self.provider_.as_deref(),
-            &locale.Utf8(),
-            &input,
-            from_index,
-            range_end,
-        )
     }
 }

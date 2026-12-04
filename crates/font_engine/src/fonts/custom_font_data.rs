@@ -1,30 +1,31 @@
-// C++: font_engine/fonts/custom_font_data.h. The virtual interface becomes a
-// trait. A concrete zero-state base instance preserves the C++ class's
-// instantiable default behavior; derived font resources implement the trait.
+// C++: platform/fonts/custom_font_data.h (Chromium
+// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15). Chromium's subclasses
+// (CSSCustomFontData, BinaryDataFontFaceSource's data) belong to the CSS
+// font-face loader, which Rechrom drives through `web_fonts` instead; no
+// subclass exists here, so the base class is a concrete value with its
+// default answers.
 use foundation::{Traceable, Visitor};
 
-// cpp: font_engine/fonts/custom_font_data.h:32-47
-pub trait CustomFontData: Traceable {
-    fn BeginLoadIfNeeded(&self) {}
-    fn IsLoading(&self) -> bool {
+// cpp: platform/fonts/custom_font_data.h:32-47
+#[derive(Default)]
+pub struct CustomFontData;
+
+impl CustomFontData {
+    pub fn BeginLoadIfNeeded(&self) {}
+    pub fn IsLoading(&self) -> bool {
         false
     }
-    fn IsLoadingFallback(&self) -> bool {
+    pub fn IsLoadingFallback(&self) -> bool {
         false
     }
-    fn ShouldSkipDrawing(&self) -> bool {
+    pub fn ShouldSkipDrawing(&self) -> bool {
         false
     }
-    fn IsPendingDataUrl(&self) -> bool {
+    pub fn IsPendingDataUrl(&self) -> bool {
         false
     }
 }
 
-#[derive(Default)]
-pub struct BasicCustomFontData;
-
-impl Traceable for BasicCustomFontData {
+impl Traceable for CustomFontData {
     fn Trace(&self, _visitor: &mut Visitor<'_>) {}
 }
-
-impl CustomFontData for BasicCustomFontData {}

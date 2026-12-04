@@ -59,9 +59,9 @@ struct LayoutEnvironmentStorage {
     // order and retain stable boxes under each external scope.
     text_and_images: InputTextAndImageScopes,
     phrase_break_scope: PhraseBreakResolverScope<'static>,
-    phrase_break: Box<InputPhraseBreakResolver>,
+    phrase_break: Box<PhraseBreakResolver>,
     hyphenation_scope: HyphenationResolverScope<'static>,
-    hyphenation: Box<InputHyphenationResolver>,
+    hyphenation: Box<HyphenationResolver>,
     font_binding: FontBinding,
 }
 
@@ -69,11 +69,11 @@ impl LayoutEnvironmentStorage {
     // cpp: layoutng/internal/boundary/layout_boundary.cc:2496-2505
     fn new(root: &mut LayoutObject, space: &ConstraintSpace) -> Self {
         let font_binding = FontBinding::new(root, space);
-        let mut hyphenation = Box::new(InputHyphenationResolver::new(space.hyphenation.clone()));
-        let hyphenation_ptr = hyphenation.as_mut() as *mut dyn HyphenationResolver;
+        let mut hyphenation = Box::new(HyphenationResolver::new(space.hyphenation.clone()));
+        let hyphenation_ptr = hyphenation.as_mut() as *mut HyphenationResolver;
         let hyphenation_scope = unsafe { HyphenationResolverScope::new_from_raw(hyphenation_ptr) };
-        let mut phrase_break = Box::new(InputPhraseBreakResolver::new(space.phrase_break.clone()));
-        let phrase_break_ptr = phrase_break.as_mut() as *mut dyn PhraseBreakResolver;
+        let mut phrase_break = Box::new(PhraseBreakResolver::new(space.phrase_break.clone()));
+        let phrase_break_ptr = phrase_break.as_mut() as *mut PhraseBreakResolver;
         let phrase_break_scope =
             unsafe { PhraseBreakResolverScope::new_from_raw(phrase_break_ptr) };
         let text_and_images = InputTextAndImageScopes::new(space);

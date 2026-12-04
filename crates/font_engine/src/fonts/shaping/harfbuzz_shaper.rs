@@ -30,7 +30,7 @@ use text_break::character::Character;
 use text_break::character_break_iterator::CharacterBreakIterator;
 use crate::text::implementation::harfrust_shaper::{shape_utf16, Utf16Run};
 use text_break::layout_locale::LayoutLocale;
-use crate::text_shaper::TextDirection as ShapingDirection;
+use crate::text::implementation::harfrust_shaper::TextDirection as ShapingDirection;
 
 const HB_DIRECTION_LTR: i32 = 4;
 const HB_DIRECTION_TTB: i32 = 6;
@@ -1026,7 +1026,7 @@ impl HarfBuzzShaper {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fonts::font::FontFallbackSource;
+    use crate::resolver::ResolvedFontSource;
     use crate::fonts::font_backend::{
         FontBackend, FontBackendGlyphMetrics, FontBackendMetrics, FontVariation,
     };
@@ -1038,8 +1038,6 @@ mod tests {
     use crate::text::implementation::opentype_font::OpenTypeFont;
     use crate::text::implementation::harfrust_shaper::Utf16Glyph;
     use foundation::LayoutHeapScope;
-    use std::cell::RefCell;
-    use std::rc::Rc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
@@ -1225,10 +1223,7 @@ mod tests {
             (clusters[0].start, clusters[0].end, clusters[0].missing),
             (0, 11, true)
         );
-        let source = Rc::new(RecordingSource {
-            data: primary,
-            missing: RefCell::new(vec![]),
-        });
+        let source = ResolvedFontSource::ForTesting(primary, 1);
         let font = Font::new_with_lazy_fallbacks(
             FontDescription::default(),
             source.clone(),
@@ -1237,7 +1232,7 @@ mod tests {
             1,
         );
         shape(&font, "👩‍👩‍👧‍👦", TextDirection::kLtr);
-        assert_eq!(source.missing.borrow().as_slice(), &[text]);
+        assert_eq!(source.ReportedMissingForTesting().as_slice(), &[text]);
     }
 
     #[test]
@@ -1361,27 +1356,11 @@ mod tests {
         assert!(clusters[0].missing);
     }
 
-    struct RecordingSource {
-        data: *const SimpleFontData,
-        missing: RefCell<Vec<Vec<u16>>>,
-    }
-    impl FontFallbackSource for RecordingSource {
-        fn FontDataAt(&self, _: usize) -> *const SimpleFontData {
-            self.data
-        }
-        fn ReportMissing(&self, text: &[u16], _: FontFallbackPriority) {
-            self.missing.borrow_mut().push(text.to_vec());
-        }
-    }
-
     #[test]
     fn unmatched_variation_restarts_with_base_and_preserves_utf16_indices() {
         let _heap = LayoutHeapScope::new();
         let primary = face('A' as u32, vec![]);
-        let source = Rc::new(RecordingSource {
-            data: primary,
-            missing: RefCell::new(vec![]),
-        });
+        let source = ResolvedFontSource::ForTesting(primary, 1);
         let font = Font::new_with_lazy_fallbacks(
             FontDescription::default(),
             source.clone(),
@@ -1396,7 +1375,7 @@ mod tests {
             .data_
             .iter()
             .all(|glyph| glyph.glyph() != 0)));
-        assert_eq!(source.missing.borrow().as_slice(), &[vec![0x30, 0xfe00]]);
+        assert_eq!(source.ReportedMissingForTesting().as_slice(), &[vec![0x30, 0xfe00]]);
     }
 
     #[test]
@@ -1455,10 +1434,7 @@ mod tests {
             vec![],
         ));
         let primary = SimpleFontData::Create(platform);
-        let source = Rc::new(RecordingSource {
-            data: primary,
-            missing: RefCell::new(vec![]),
-        });
+        let source = ResolvedFontSource::ForTesting(primary, 1);
         let font = Font::new_with_lazy_fallbacks(
             FontDescription::default(),
             source.clone(),
@@ -1471,7 +1447,7 @@ mod tests {
         assert_eq!(result.runs_.len(), 1);
         let run = unsafe { &*result.runs_[0].Get() };
         assert_eq!(run.glyph_data_[0].glyph(), 3);
-        assert!(source.missing.borrow().is_empty());
+        assert!(source.ReportedMissingForTesting().is_empty());
     }
 
     #[test]
@@ -1498,10 +1474,7 @@ mod tests {
     fn private_use_and_ignorables_do_not_request_platform_fallback() {
         let _heap = LayoutHeapScope::new();
         let primary = face('A' as u32, vec![]);
-        let source = Rc::new(RecordingSource {
-            data: primary,
-            missing: RefCell::new(vec![]),
-        });
+        let source = ResolvedFontSource::ForTesting(primary, 1);
         let font = Font::new_with_lazy_fallbacks(
             FontDescription::default(),
             source.clone(),
@@ -1510,17 +1483,14 @@ mod tests {
             1,
         );
         let _ = shape(&font, "\u{e000}\u{200d}\u{10ffff}", TextDirection::kLtr);
-        assert!(source.missing.borrow().is_empty());
+        assert!(source.ReportedMissingForTesting().is_empty());
     }
 
     #[test]
     fn supplementary_missing_cluster_is_reported_as_a_surrogate_pair() {
         let _heap = LayoutHeapScope::new();
         let primary = face('A' as u32, vec![]);
-        let source = Rc::new(RecordingSource {
-            data: primary,
-            missing: RefCell::new(vec![]),
-        });
+        let source = ResolvedFontSource::ForTesting(primary, 1);
         let font = Font::new_with_lazy_fallbacks(
             FontDescription::default(),
             source.clone(),
@@ -1533,6 +1503,6 @@ mod tests {
         );
         let result = unsafe { &*shape(&font, "\u{1f600}", TextDirection::kLtr) };
         assert_eq!(result.NumCharacters(), 2);
-        assert_eq!(source.missing.borrow().as_slice(), &[vec![0xd83d, 0xde00]]);
+        assert_eq!(source.ReportedMissingForTesting().as_slice(), &[vec![0xd83d, 0xde00]]);
     }
 }
