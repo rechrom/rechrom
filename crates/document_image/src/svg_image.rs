@@ -448,7 +448,6 @@ impl SVGImageDecoder {
         style_engine
             .Update(&mut document)
             .map_err(|error| io::Error::other(error.to_string()))?;
-        document.UpdateSVGResources();
         // The isolated pipeline has completed parsing and all of its inline
         // sheets/resources here. It owns no pending asynchronous load requests.
         // Source: isolated_svg_document_host.cc:213-216.
@@ -580,7 +579,6 @@ impl SVGDocumentAnimation {
         self.style_engine
             .Update(&mut self.document)
             .map_err(|error| io::Error::other(error.to_string()))?;
-        self.document.UpdateSVGResources();
         self.document
             .EmitConstraints(&self.constraints, |document, mutation| {
                 self.engine.Apply(document, mutation);

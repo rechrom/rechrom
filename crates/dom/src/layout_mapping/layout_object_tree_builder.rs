@@ -413,34 +413,3 @@ pub(super) fn first_letter_length(
     }
     length
 }
-
-// cpp: dom_to_layout/layout_object_tree_builder.cc:1167-1206
-
-// cpp: SVGResources::UpdateEffects and StyleMaskSourceImage resource clients.
-// These are resource bindings, not CSS inputs. Ordinary elements must not
-// acquire the entire document's resource snapshot (or copy their style) just
-// because some other element refers to an SVG resource. Keep the fixture-only
-// path without a canonical source style conservative.
-
-pub(super) fn needs_svg_filter_resources(
-    style: &layout_style::style::computed_style::ComputedStyle,
-) -> bool {
-    style.Filter().HasReferenceFilter() || style.BackdropFilter().HasReferenceFilter()
-}
-
-pub(super) fn svg_clip_resource_binding(
-    style: &layout_style::style::computed_style::ComputedStyle,
-    snapshot: &std::sync::Arc<layout::values::SvgClipResourceSnapshot>,
-    scope: layout_style::style::reference_clip_path_operation::SvgClipResourceScope,
-) -> layout::values::SvgClipResourceBinding {
-    // Every native element retains its document/tree-scope resource identity.
-    // Resource definitions need the generation even without their own IRI
-    // properties, because source cycle caching belongs to the target owner.
-    let _ = style;
-    // This is a resource binding, not a second representation of clip-path.
-    // Chromium ComputedStyle remains the sole owner of the actual operation.
-    layout::values::SvgClipResourceBinding {
-        snapshot: std::sync::Arc::clone(snapshot),
-        scope,
-    }
-}
