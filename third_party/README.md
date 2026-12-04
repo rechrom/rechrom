@@ -10,7 +10,7 @@ License file SHA-256:
 `368cca1106be99d39ecd32a38d8305585d802a475effb66380b91ffc9bcf709b`
 
 The standardized sequence table in
-`crates/font_engine/src/text/native/variation_sequence_data.rs` is derived
+`crates/text_break/src/variation_sequence_data.rs` is derived
 from that revision's
 `third_party/blink/renderer/platform/text/character_variation_sequences.cc`:
 

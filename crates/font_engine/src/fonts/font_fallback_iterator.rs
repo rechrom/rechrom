@@ -14,7 +14,7 @@ use super::font_fallback_priority::{
     IsTextPresentationEmoji,
 };
 use super::simple_font_data::SimpleFontData;
-use crate::text::implementation::character::Character;
+use text_break::character::Character;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FallbackStage {

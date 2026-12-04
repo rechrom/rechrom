@@ -445,7 +445,7 @@ impl ResolvedFontSource {
         priority: crate::FontFallbackPriority,
         queries: &FontQueryCollector,
     ) -> Option<SystemFontQuery> {
-        use crate::text::implementation::character::Character;
+        use text_break::character::Character;
         let mut meaningful = false;
         for character in char::decode_utf16(text.iter().copied()) {
             let character = character.unwrap_or(char::REPLACEMENT_CHARACTER) as i32;

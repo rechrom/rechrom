@@ -20,6 +20,7 @@ cssom = { path = "../../cssom" }
 
 foundation = { path = "../../foundation" }
 font_engine = { path = "../../font_engine" }
+text_break = { path = "../../text_break" }
 
 # The resident Layout reads of Blink editing (EditingPositionContext) go
 # through the Layout facade, as interaction_scrolling's do.
