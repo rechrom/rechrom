@@ -1,16 +1,10 @@
 //! Chromium ComputedStyleUtils.cc:1075-1103,1226-1503,1514-1522;
 //! longhands_custom.cc:4432-4487,4587-4700,4754-4830.
 use crate::css_values::{self as values, Value};
-use font_engine::fonts::{
-    font_description::{
-        FontSynthesisSmallCaps, FontSynthesisStyle, FontSynthesisWeight, FontVariantPosition,
-        Kerning,
-    },
-    font_optical_sizing::OpticalSizing,
-    font_size_adjust::{FontSizeAdjust, Metric},
-    font_variant_east_asian::*,
-    font_variant_emoji::FontVariantEmoji,
-    font_variant_numeric::*,
+use font_engine::description::{
+    EastAsianForm, EastAsianWidth, FontSizeAdjust, FontSynthesisSmallCaps, FontSynthesisStyle,
+    FontSynthesisWeight, FontVariantEmoji, FontVariantPosition, Kerning, Metric, NumericFigure,
+    NumericFraction, NumericSpacing, OpticalSizing, Ordinal, SlashedZero,
 };
 use foundation::{AtomicString, CSSPropertyID as P, CSSValueID as V, String as BlinkString};
 use layout_style::style::computed_style::ComputedStyle;

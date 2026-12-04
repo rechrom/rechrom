@@ -2,7 +2,10 @@
 
 #![allow(non_snake_case)]
 
-use font_engine::{Font, FontBaseline, SimpleFontData, TextFragmentPaintInfo};
+use font_engine::{
+    description::{Font, FontBaseline, SimpleFontData},
+    shaping::TextFragmentPaintInfo,
+};
 use foundation::{gfx, LayoutUnit, Member, Visitor};
 
 // cpp: layoutng/internal/used_font.h:28-34

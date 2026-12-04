@@ -3,17 +3,20 @@
 // source-mapped. Shared assembly and external font interfaces remain pending.
 #![allow(non_snake_case)]
 
-use font_engine::fonts::font_description::FontDescription;
-use font_engine::fonts::font_width_variant::FontWidthVariant;
-use font_engine::fonts::shaping::ng_shape_cache::{ShapeCacheKey, ShaperResult};
-use font_engine::fonts::shaping::shape_options::ShapeOptions;
-use font_engine::fonts::shaping::shape_result::ShapeRange;
-use font_engine::fonts::shaping::text_spacing_trim::ShouldTrimStartOfParagraph;
+use font_engine::description::FontDescription;
+use font_engine::description::FontWidthVariant;
+use font_engine::shaping::{ShapeCacheKey, ShaperResult};
+use font_engine::shaping::ShapeOptions;
+use font_engine::shaping::ShapeRange;
+use font_engine::shaping::ShouldTrimStartOfParagraph;
 use font_engine::text::implementation::bidi_paragraph::BidiParagraph;
 use font_engine::text::implementation::character::Character;
 use font_engine::{
-    Font, FontFallbackPriority, FontOrientation, HarfBuzzShaper, RenderOrientation, RunSegmenter,
-    RunSegmenterRange, ShapeResult, ShapeResultSpacing,
+    description::{Font, FontOrientation},
+    shaping::{
+        FontFallbackPriority, HarfBuzzShaper, RenderOrientation, RunSegmenter, RunSegmenterRange,
+        ShapeResult, ShapeResultSpacing,
+    },
 };
 use foundation::blink_geometry::geometry::{InlineLayoutUnit, TextRunLayoutUnit};
 use foundation::style_constants::{EClear, EFloat};

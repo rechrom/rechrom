@@ -4,7 +4,7 @@
 use crate::inline_cursor::InlineCursor;
 use crate::internal::caret_rect::CaretShape;
 use crate::layout_algo_inline_editing_caret::{InlineCaretPosition, InlineCaretPositionType};
-use font_engine::fonts::shaping::text_width::ComputeTextWidth;
+use font_engine::shaping::ComputeTextWidth;
 use font_engine::text::implementation::character_break_iterator::LengthOfGraphemeCluster;
 use foundation::{
     DynamicTo, ETextAlign, IsFlippedLinesWritingMode, LayoutUnit, PhysicalRect, TextDirection,

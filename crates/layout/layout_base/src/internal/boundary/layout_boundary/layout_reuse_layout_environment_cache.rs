@@ -53,7 +53,7 @@ impl ReusableLayoutEnvironment {
             font_binding_revision: input
                 .font_queries
                 .as_ref()
-                .map_or(0, font_engine::FontQueryCollector::BindingRevision),
+                .map_or(0, font_engine::system::FontQueryCollector::BindingRevision),
         }
     }
 
@@ -76,7 +76,7 @@ impl ReusableLayoutEnvironment {
                 == space
                     .font_queries
                     .as_ref()
-                    .map_or(0, font_engine::FontQueryCollector::BindingRevision)
+                    .map_or(0, font_engine::system::FontQueryCollector::BindingRevision)
             && same_provider(&self.snapshot.hyphenation, &space.hyphenation)
             && same_provider(&self.snapshot.phrase_break, &space.phrase_break)
             && same_provider(&self.snapshot.text_transform, &space.text_transform)

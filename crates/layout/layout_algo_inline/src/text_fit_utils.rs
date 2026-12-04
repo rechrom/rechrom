@@ -2,13 +2,13 @@
 // bodies are source-mapped here; shared inline assembly remains pending.
 #![allow(non_snake_case)]
 
-use font_engine::fonts::font_description::FontDescription;
-use font_engine::fonts::shaping::shape_options::ShapeOptions;
-use font_engine::fonts::shaping::shape_result::{OffsetWithSpacing, ShapeResult};
-use font_engine::fonts::shaping::shape_result_view::ShapeResultView;
-use font_engine::fonts::shaping::text_spacing_trim::ShouldTrimStartOfParagraph;
+use font_engine::description::FontDescription;
+use font_engine::shaping::ShapeOptions;
+use font_engine::shaping::{OffsetWithSpacing, ShapeResult};
+use font_engine::shaping::ShapeResultView;
+use font_engine::shaping::ShouldTrimStartOfParagraph;
 use font_engine::text::implementation::character::Character;
-use font_engine::{Font, HarfBuzzShaper, ShapeResultSpacing};
+use font_engine::{description::Font, shaping::{HarfBuzzShaper, ShapeResultSpacing}};
 use foundation::{
     DynamicTo, LayoutUnit, Length, MakeGarbageCollected, Member, RuntimeEnabledFeatures,
     WritingMode,

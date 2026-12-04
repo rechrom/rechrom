@@ -19,7 +19,7 @@ pub use canvas_resource::CanvasPaintResource;
 // cpp: layoutng_fragment_tree/fragment_tree.h:12-17
 #[derive(Clone, PartialEq)]
 pub struct PaintResources {
-    pub fonts: font_engine::FontFaceCatalog,
+    pub fonts: font_engine::description::FontFaceCatalog,
     /// Shared with the publishing ConstraintSpace: each publication takes a
     /// reference, never a copy of the catalog.
     pub images: Arc<[image_resource::PaintImage]>,
@@ -45,7 +45,7 @@ pub struct PaintResources {
 impl Default for PaintResources {
     fn default() -> Self {
         Self {
-            fonts: font_engine::FontFaceCatalog::default(),
+            fonts: font_engine::description::FontFaceCatalog::default(),
             images: Default::default(),
             canvases: Default::default(),
             device_pixel_ratio: 1.0,

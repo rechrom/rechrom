@@ -303,7 +303,7 @@ mod z_index_adjustment_tests {
 // LayoutTheme system colors (layout_theme.rs) of the document.
 use crate::layout_theme::{ResolveSystemColor, SystemColorContext};
 use crate::media_queries::{MediaValuesCachedData, PreferredColorScheme};
-use font_engine::FontVariantEmoji;
+use font_engine::description::FontVariantEmoji;
 use foundation::{AtomicString, EForcedColorAdjust, Member, Vector};
 use layout_style::style::color_scheme::mojom::blink::ColorScheme;
 use layout_style::style::computed_style_initial_values::ComputedStyleInitialValues;

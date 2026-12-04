@@ -1,7 +1,7 @@
 use std::cell::Cell;
 
 use super::scroll_snap_data::cc;
-use font_engine::Font;
+use font_engine::description::Font;
 use foundation::gfx;
 use foundation::{
     AtomicString, BlendMode, Color, DynamicRangeLimit, DynamicRangeLimitKind,

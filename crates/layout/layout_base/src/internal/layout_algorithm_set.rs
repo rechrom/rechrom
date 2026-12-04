@@ -1,4 +1,4 @@
-use font_engine::Font;
+use font_engine::description::Font;
 use foundation::{
     AtomicString, HeapVector, LayoutUnit, Length, Member, PhysicalRect, PhysicalSize, WritingMode,
 };

@@ -1,6 +1,6 @@
 //! Fragment-owned retained MathML paint payload.
 
-use font_engine::ShapeResultView;
+use font_engine::shaping::ShapeResultView;
 use foundation::{LayoutUnit, Member, Visitor};
 use layout_geometry::geometry::box_strut::BoxStrut;
 

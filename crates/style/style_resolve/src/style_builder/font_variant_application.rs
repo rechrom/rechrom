@@ -2,9 +2,11 @@
 //! FontBuilder converters applied to the existing computed style FontDescription.
 #![allow(non_snake_case)]
 use super::*;
-use font_engine::fonts::{
-    font_description::*, font_size_adjust::*, font_variant_alternates::FontVariantAlternates,
-    font_variant_east_asian::*, font_variant_numeric::*,
+use font_engine::description::{
+    EastAsianForm, EastAsianWidth, FontDescription, FontSizeAdjust,
+    FontSizeAdjustValueType as ValueType, FontVariantAlternates, FontVariantCaps,
+    FontVariantEastAsian, FontVariantNumeric, FontVariantPosition, LigaturesState, Metric,
+    NumericFigure, NumericFraction, NumericSpacing, Ordinal, SlashedZero, VariantLigatures,
 };
 use CSSPropertyID::*;
 use CSSValueID::*;
@@ -235,7 +237,7 @@ pub(super) fn Apply(
             d.SetVariantPosition(value);
         }
         kFontVariantEmoji => {
-            use font_engine::fonts::font_variant_emoji::FontVariantEmoji::*;
+            use font_engine::description::FontVariantEmoji::*;
             let value = if inherited {
                 p.unwrap().VariantEmoji()
             } else if initial {

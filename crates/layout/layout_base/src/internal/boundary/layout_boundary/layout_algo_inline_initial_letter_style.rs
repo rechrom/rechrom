@@ -50,7 +50,7 @@ pub(super) fn InitialLetterTextStyle(
     }
     let description = box_style.GetFontDescription();
     let mut families = Vec::new();
-    let mut family: *const font_engine::FontFamily = description.Family();
+    let mut family: *const font_engine::description::FontFamily = description.Family();
     while !family.is_null() && !unsafe { &*family }.FamilyName().IsNull() {
         let current = unsafe { &*family };
         families.push(current.FamilyName().Utf8());

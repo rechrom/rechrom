@@ -957,7 +957,7 @@ fn AppendContent(
             let style = style.ok_or(PatternContentError::TextRequiresShaping)?;
             let font = style.GetFontDescription();
             let mut font_families = Vec::new();
-            let mut family = font.Family() as *const font_engine::FontFamily;
+            let mut family = font.Family() as *const font_engine::description::FontFamily;
             while let Some(current) = unsafe { family.as_ref() } {
                 if !current.FamilyName().empty() {
                     font_families.push(current.FamilyName().Utf8());

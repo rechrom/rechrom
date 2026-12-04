@@ -1,7 +1,7 @@
 use std::fmt;
 use std::ops::{Index, IndexMut};
 
-use font_engine::{Font, FontHeight, ShapeResultView};
+use font_engine::{description::{Font, FontHeight}, shaping::ShapeResultView};
 use foundation::{
     DirectionFromLevel, DynamicTo, HeapVector, LayoutUnit, Member, StrCat, String,
     TextDirection, Visitor, WritingDirectionMode, WritingMode,

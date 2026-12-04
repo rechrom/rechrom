@@ -1,4 +1,4 @@
-use font_engine::{Font, FontBaseline, FontHeight};
+use font_engine::description::{Font, FontBaseline, FontHeight};
 use foundation::{EDominantBaseline, LayoutUnit, Length, MinimumValueForLength};
 
 use super::computed_style::{ComputedStyle, ComputedStyleBuilder};

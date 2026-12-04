@@ -1,4 +1,4 @@
-use font_engine::FontHeight;
+use font_engine::description::FontHeight;
 use foundation::{
     HeapVector, LayoutUnit, MakeGarbageCollectedDefault, Member, Visitor,
 };

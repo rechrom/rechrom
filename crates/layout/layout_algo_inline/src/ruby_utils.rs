@@ -3,13 +3,13 @@
 // kerning interfaces remain cross-package dependencies.
 #![allow(non_snake_case)]
 
-use font_engine::fonts::font_baseline::FontBaseline;
-use font_engine::fonts::font_height::FontHeight;
-use font_engine::fonts::shaping::han_kerning::HanKerning;
-use font_engine::fonts::shaping::shape_result::ShapeResult;
-use font_engine::fonts::shaping::shape_result_types::AdjustMidCluster;
-use font_engine::fonts::shaping::shape_result_view::ShapeResultView;
-use font_engine::fonts::shaping::text_spacing_trim::TextSpacingTrim;
+use font_engine::description::FontBaseline;
+use font_engine::description::FontHeight;
+use font_engine::shaping::HanKerning;
+use font_engine::shaping::ShapeResult;
+use font_engine::shaping::AdjustMidCluster;
+use font_engine::shaping::ShapeResultView;
+use font_engine::shaping::TextSpacingTrim;
 use font_engine::text::implementation::character::Character;
 use font_engine::text::implementation::unicode_category::Category;
 use foundation::{
@@ -176,7 +176,7 @@ fn CodePointAtOrZero(text: &StringView, index: u32) -> i32 {
 // cpp: layoutng_inline/ruby_utils.cc:146-165
 fn IsFullWidthGlyph(
     text_shape_result: &ShapeResult,
-    font: &font_engine::fonts::simple_font_data::SimpleFontData,
+    font: &font_engine::description::SimpleFontData,
     text_content: &String,
     text_offset: u32,
 ) -> bool {

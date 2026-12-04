@@ -103,7 +103,7 @@ fn resources_equal_for_usage(a: &PaintResources, b: &PaintResources, usage: u8) 
             || (fonts.len() == b.fonts.len()
                 && (fonts.ptr_eq(&b.fonts)
                     || fonts.iter().zip(b.fonts.iter()).all(|(a, b)| {
-                        font_engine::SharedFontBytes::ptr_eq(&a.bytes, &b.bytes) && a == b
+                        font_engine::embedder::SharedFontBytes::ptr_eq(&a.bytes, &b.bytes) && a == b
                     }))))
         && (usage & RESOURCE_IMAGES == 0
             || (images.len() == b.images.len()

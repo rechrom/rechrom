@@ -5,7 +5,7 @@
 
 use std::ops::{Deref, DerefMut};
 
-use font_engine::FontHeight;
+use font_engine::description::FontHeight;
 use foundation::{
     IsLtr, LayoutUnit, MakeGarbageCollected, TextDirection, To, ToLineWritingMode,
     WritingDirectionMode,

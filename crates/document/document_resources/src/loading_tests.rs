@@ -462,10 +462,10 @@ fn font_fallback_progresses_one_poll_pass_at_a_time_and_keeps_failure_callbacks(
         .unwrap();
     fetcher.PrepareFontFaces();
     assert!(!fetcher.HasPendingFonts());
-    let mut description = font_engine::FontDescription::default();
-    description.SetFamily(&font_engine::SharedFontFamily::Create(
+    let mut description = font_engine::description::FontDescription::default();
+    description.SetFamily(&font_engine::description::SharedFontFamily::Create(
         foundation::AtomicString::FromUtf8(b"X"),
-        font_engine::FontFamilyType::kFamilyName,
+        font_engine::description::FontFamilyType::kFamilyName,
         None,
     ));
     constraints

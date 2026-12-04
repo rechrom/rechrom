@@ -2,8 +2,8 @@
 // interface are owned by //src/layoutng/internal/layout_text_combine.h.
 #![allow(non_snake_case)]
 
-use font_engine::fonts::font_orientation::IsVerticalBaseline;
-use font_engine::{Font, FontOrientation};
+use font_engine::description::IsVerticalBaseline;
+use font_engine::description::{Font, FontOrientation};
 use foundation::String;
 use foundation::{
     EDisplay, LayoutUnit, MakeGarbageCollected, PhysicalOffset, PhysicalRect, PhysicalSize,

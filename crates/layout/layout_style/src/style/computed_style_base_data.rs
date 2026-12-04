@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use font_engine::Font;
+use font_engine::description::Font;
 use foundation::gfx;
 use foundation::{
     g_null_atom, keywords, AtomicString, CSSValueID, Color, DynamicRangeLimit,

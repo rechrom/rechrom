@@ -1,10 +1,11 @@
 use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 
-use font_engine::{
+use font_engine::description::{
     Font, FontDescription, FontHeight, FontPalette, FontSelectionValue, FontSizeAdjust,
-    FontVariantEmoji, LayoutLocale,
+    FontVariantEmoji,
 };
+use text_break::layout_locale::LayoutLocale;
 use foundation::{
     g_null_atom, AtomicString, BlendMode, CSSBitset, CSSPropertyID, Color, EAspectRatioType,
     EBorderCollapse, EBorderStyle, EBoxDirection, EBoxOrient, EBoxSizing, EClear,

@@ -2,10 +2,10 @@
 // inline_box_state.cc are pending in this same package.
 #![allow(non_snake_case)]
 
-use font_engine::fonts::font_baseline::FontBaseline;
-use font_engine::fonts::font_height::FontHeight;
-use font_engine::fonts::shaping::shape_result_view::ShapeResultView;
-use font_engine::Font;
+use font_engine::description::FontBaseline;
+use font_engine::description::FontHeight;
+use font_engine::shaping::ShapeResultView;
+use font_engine::description::Font;
 use foundation::{
     AtomicString, DynamicTo, EAlignmentBaseline, EBoxDecorationBreak, EDominantBaseline,
     GCedHeapVector, HeapVector, IsFlippedLinesWritingMode, IsRtl, LayoutUnit, MakeGarbageCollected,

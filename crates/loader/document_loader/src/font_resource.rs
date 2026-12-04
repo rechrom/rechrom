@@ -25,7 +25,7 @@ pub struct FontResource {
     encoded: RefCell<Option<Vec<u8>>>,
     decode_requested: Cell<bool>,
     decode: RefCell<Option<decode::DecodeJob<Vec<u8>>>>,
-    decoded: RefCell<Option<Result<font_engine::SharedFontBytes, String>>>,
+    decoded: RefCell<Option<Result<font_engine::embedder::SharedFontBytes, String>>>,
     observers: RefCell<HashMap<u64, Weak<dyn FontResourceFinishObserver>>>,
 }
 impl FontResource {
@@ -57,7 +57,7 @@ impl FontResource {
     pub fn NetworkFailed(&self) -> bool {
         self.network_error.borrow().is_some()
     }
-    pub fn Decoded(&self) -> Option<Result<font_engine::SharedFontBytes, String>> {
+    pub fn Decoded(&self) -> Option<Result<font_engine::embedder::SharedFontBytes, String>> {
         self.decoded.borrow().clone()
     }
     pub fn RequestDecode(&self) {
@@ -139,7 +139,7 @@ impl FontResource {
                 self.decode.borrow_mut().take();
                 *self.decoded.borrow_mut() = Some(
                     result
-                        .and_then(font_engine::AcceptDecodedWebFont)
+                        .and_then(font_engine::mutation::AcceptDecodedWebFont)
                         .map(Into::into)
                         .map_err(|error| error.to_string()),
                 );

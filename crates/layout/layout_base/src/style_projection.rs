@@ -308,7 +308,7 @@ pub fn ProjectListMarkerImage(
             |primary| {
                 primary
                     .GetFontMetrics()
-                    .FixedAscent(font_engine::FontBaseline::kAlphabeticBaseline)
+                    .FixedAscent(font_engine::description::FontBaseline::kAlphabeticBaseline)
                     .ToFloat()
                     / 2.0
             },

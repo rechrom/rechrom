@@ -683,7 +683,7 @@ pub(crate) struct LayoutObjectAttachment {
         Option<std::sync::Arc<super::layout_input::StyleResourceData>>,
     // The Font last resolved for this object's style, and whether it is still
     // current (a style replacement clears it; PrepareTree rebinds).
-    pub(crate) bound_font: Member<font_engine::fonts::font::Font>,
+    pub(crate) bound_font: Member<font_engine::description::Font>,
     pub(crate) font_binding_clean: bool,
     pub(crate) hit_test_node_owner: Option<u64>,
     // The id the LayoutTreeBuilder attached this object under (the DOM node

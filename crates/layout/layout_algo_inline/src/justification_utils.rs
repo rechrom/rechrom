@@ -2,8 +2,8 @@
 // integration awaits completion of the layoutng_inline package.
 #![allow(non_snake_case)]
 
-use font_engine::fonts::shaping::shape_result_spacing::{ExpansionSetup, ShapeResultSpacing};
-use font_engine::fonts::shaping::shape_result_view::ShapeResultView;
+use font_engine::shaping::{ExpansionSetup, ShapeResultSpacing};
+use font_engine::shaping::ShapeResultView;
 use foundation::blink_geometry::geometry::TextRunLayoutUnit;
 use foundation::{IsRtl, LayoutUnit, StringView, TextDirection, TextJustify};
 use crate::logical_line_item::LogicalLineItem;

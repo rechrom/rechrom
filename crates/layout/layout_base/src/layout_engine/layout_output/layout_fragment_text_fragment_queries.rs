@@ -47,7 +47,7 @@ pub(super) fn text_next_character_width(
     cursor: PaintFragmentCursor<'_>,
     offset: u32,
 ) -> Option<f64> {
-    use font_engine::fonts::shaping::text_width::ComputeTextWidth;
+    use font_engine::shaping::ComputeTextWidth;
     use font_engine::text::implementation::character_break_iterator::LengthOfGraphemeCluster;
 
     let FragmentCursor::Inline { item, items, .. } = cursor.Cursor() else {

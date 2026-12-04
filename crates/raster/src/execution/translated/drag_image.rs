@@ -351,7 +351,7 @@ pub(super) fn RasterLinkDragImage(
     cache: &TypefaceCache,
     size: (i32, i32),
     scale: f32,
-    text: &[((f32, f32), font_engine::plain_text_painter::PlainTextPaint)],
+    text: &[((f32, f32), font_engine::embedder::PlainTextPaint)],
 ) -> io::Result<Option<image_resource::ImmutableImageBitmap>> {
     let w = (size.0 as f32 * scale).floor() as u32;
     let h = (size.1 as f32 * scale).floor() as u32;

@@ -3,7 +3,7 @@
 //! metadata is queried here; files are opened separately by OpenFace.
 
 use super::HostFace;
-use font_engine::{FontPresentation, FontVariation, SystemFontQuery};
+use font_engine::{description::FontVariation, system::{FontPresentation, SystemFontQuery}};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::OnceLock;
 

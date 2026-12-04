@@ -1,7 +1,7 @@
 // C++: layoutng_inline/line_utils.h and layoutng_inline/line_utils.cc.
 #![allow(non_snake_case)]
 
-use font_engine::fonts::font_height::FontHeight;
+use font_engine::description::FontHeight;
 use foundation::{EPosition, LayoutUnit};
 use layout_base::internal::constraint_space::ConstraintSpace;
 use layout_base::internal::relative_utils::ComputeRelativeOffset;

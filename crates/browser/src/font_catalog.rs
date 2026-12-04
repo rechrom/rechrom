@@ -5,7 +5,7 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::sync::OnceLock;
 
-use font_engine::SharedFontBytes;
+use font_engine::embedder::SharedFontBytes;
 #[cfg(test)]
 use layout::values::{FontFace, FontFallbackRole};
 #[cfg(all(test, not(target_os = "linux")))]

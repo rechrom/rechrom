@@ -27,7 +27,7 @@ fn parse(id: P, text: &str) -> Vec<values::PropertyValue> {
     )
     .unwrap()
 }
-use font_engine::fonts::font_description::{
+use font_engine::description::{
     FontSynthesisSmallCaps as C, FontSynthesisStyle as S, FontSynthesisWeight as W,
 };
 #[test]

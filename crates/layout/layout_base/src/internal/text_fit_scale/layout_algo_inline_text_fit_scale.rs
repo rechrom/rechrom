@@ -1,6 +1,6 @@
 //! Inline-algorithm text-fit scaling state.
 
-use font_engine::Font;
+use font_engine::description::Font;
 use foundation::{Member, Visitor};
 
 // cpp: layoutng/internal/text_fit_scale.h:15-22

@@ -4,7 +4,7 @@ use crate::{
     grid_track_sizing_algorithm::{GridTrackSizingAlgorithm, SizingConstraint},
     layout_grid::LayoutGrid,
 };
-use font_engine::FontBaseline;
+use font_engine::description::FontBaseline;
 use foundation::LayoutUnit;
 use foundation::{kIndefiniteSize, HashMap, LengthType, MinimumValueForLength, WritingMode};
 use layout_base::internal::grid_item::GridItemData;

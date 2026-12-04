@@ -1,5 +1,5 @@
 //! Canonical feature-values ownership through Style's retained document lifecycle.
-use font_engine::fonts::font_description::FontDescription;
+use font_engine::description::FontDescription;
 use foundation::Persistent;
 use layout_style::style::computed_style::ComputedStyle;
 use style::{media_queries::MediaValuesCachedData, StyleEngine};

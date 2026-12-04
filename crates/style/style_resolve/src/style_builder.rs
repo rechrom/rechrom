@@ -80,17 +80,17 @@ pub trait FontMetricsResolver {
     /// Mirrors CSSFontSelector::WillUseFontData at Style's package boundary.
     /// Implementations may record a pure cache miss, but must not perform
     /// platform discovery or I/O from Style.
-    fn WillUseFont(&self, _description: &font_engine::FontDescription) {}
+    fn WillUseFont(&self, _description: &font_engine::description::FontDescription) {}
 
     fn Metrics(
         &self,
-        description: &font_engine::FontDescription,
-    ) -> Option<font_engine::FontMetrics>;
+        description: &font_engine::description::FontDescription,
+    ) -> Option<font_engine::description::FontMetrics>;
     /// core/layout/text_utils.cc14-24. The same retained FontEngine computes
     /// the source width and queues pure misses for Page to complete.
     fn TextWidth(
         &self,
-        description: &font_engine::FontDescription,
+        description: &font_engine::description::FontDescription,
         text: &[u16],
         direction: foundation::TextDirection,
         directional_override: bool,
@@ -1123,7 +1123,7 @@ fn PixelsForStyle(
     };
     let factor = match unit {
         UnitType::kExs => current_metrics()
-            .filter(font_engine::FontMetrics::HasXHeight)
+            .filter(font_engine::description::FontMetrics::HasXHeight)
             .map_or(builder.GetFontDescription().ComputedSize() / 2.0, |m| {
                 m.XHeight()
             }),
@@ -1918,8 +1918,8 @@ fn ApplyWithPropertyContext(
 }
 
 fn FontRelativeMetrics(
-    description: &font_engine::FontDescription,
-    metrics: Option<font_engine::FontMetrics>,
+    description: &font_engine::description::FontDescription,
+    metrics: Option<font_engine::description::FontMetrics>,
     scale: f32,
 ) -> crate::media_queries::media_values_cached::FontRelativeLengthMetrics {
     let size = description.ComputedSize();
@@ -2867,7 +2867,7 @@ fn ApplyFont(
         // cpp: generated longhands.cc:381-389,445-453;
         // style_builder_converter.cc:580-608,645-666; font_builder.h:138-144.
         CSSPropertyID::kFontKerning => {
-            use font_engine::fonts::font_description::Kerning;
+            use font_engine::description::Kerning;
             let kerning = if inherit && !initial {
                 p.unwrap().GetKerning()
             } else if initial {
@@ -2886,7 +2886,7 @@ fn ApplyFont(
             d.SetKerning(kerning);
         }
         CSSPropertyID::kFontOpticalSizing => {
-            use font_engine::fonts::font_optical_sizing::OpticalSizing;
+            use font_engine::description::OpticalSizing;
             let sizing = if inherit && !initial {
                 p.unwrap().FontOpticalSizing()
             } else if initial {
@@ -2905,7 +2905,12 @@ fn ApplyFont(
         }
         // cpp: generated longhands.cc:579-587; converter.cc:1032-1090.
         CSSPropertyID::kFontStretch => {
-            use font_engine::fonts::font_selection_types::*;
+            use font_engine::description::{
+                kCondensedWidthValue, kExpandedWidthValue, kExtraCondensedWidthValue,
+                kExtraExpandedWidthValue, kNormalWidthValue, kSemiCondensedWidthValue,
+                kSemiExpandedWidthValue, kUltraCondensedWidthValue, kUltraExpandedWidthValue,
+                FontSelectionValue,
+            };
             let stretch = if inherit && !initial {
                 p.unwrap().Stretch()
             } else if initial {
@@ -2946,10 +2951,10 @@ fn ConvertFontFeatureSettings(
     id: CSSPropertyID,
     value: &Value,
 ) -> std::result::Result<
-    font_engine::fonts::opentype::font_settings::FontFeatureSettings,
+    font_engine::description::FontFeatureSettings,
     LonghandApplicationError,
 > {
-    use font_engine::fonts::opentype::font_settings::*;
+    use font_engine::description::{AtomicStringToFourByteTag, FontFeature, FontSettings};
     let mut settings = FontSettings::default();
     if matches!(value.Payload(), CSSValuePayload::kIdentifierClass(i) if i.0 == CSSValueID::kNormal)
     {
@@ -2986,10 +2991,10 @@ fn ConvertFontVariationSettings(
     id: CSSPropertyID,
     value: &Value,
 ) -> std::result::Result<
-    font_engine::fonts::opentype::font_settings::FontVariationSettings,
+    font_engine::description::FontVariationSettings,
     LonghandApplicationError,
 > {
-    use font_engine::fonts::opentype::font_settings::*;
+    use font_engine::description::{AtomicStringToFourByteTag, FontSettings, FontVariationAxis};
     let CSSValuePayload::kValueListClass(list) = value.Payload() else {
         return Err(LonghandApplicationError::InvalidValue(id));
     };
@@ -3024,7 +3029,7 @@ fn ConvertFontVariationSettings(
 // admitted while the description-only font is present.
 pub fn StageFontDescription(
     builder: &mut ComputedStyleBuilder,
-    description: &font_engine::FontDescription,
+    description: &font_engine::description::FontDescription,
 ) {
     // FontBuilder marks language override dirty independently of the source's
     // FontDescription equality, which does not compare language_override_.
@@ -3035,7 +3040,7 @@ pub fn StageFontDescription(
         || builder.GetFontDescription().GetFontPalette() != description.GetFontPalette()
     {
         builder.SetFont(foundation::Member::from_ptr(
-            foundation::MakeGarbageCollected(font_engine::Font::new(description.clone())),
+            foundation::MakeGarbageCollected(font_engine::description::Font::new(description.clone())),
         ));
     }
 }
@@ -3047,12 +3052,12 @@ pub fn StageFontDescription(
 // expressing the standard setting as the generic serif family.  The macOS,
 // Linux and future Windows hosts resolve it to their platform default without
 // putting a platform font name in Style or LayoutNG.
-pub fn SetInitialStandardFontFamily(description: &mut font_engine::FontDescription) {
+pub fn SetInitialStandardFontFamily(description: &mut font_engine::description::FontDescription) {
     description
-        .SetGenericFamily(font_engine::fonts::font_description::GenericFamilyType::kStandardFamily);
-    description.SetFamily(&font_engine::FontFamily::new(
+        .SetGenericFamily(font_engine::description::GenericFamilyType::kStandardFamily);
+    description.SetFamily(&font_engine::description::FontFamily::new(
         foundation::AtomicString::from_str("serif"),
-        font_engine::FontFamilyType::kGenericFamily,
+        font_engine::description::FontFamilyType::kGenericFamily,
         None,
     ));
 }
@@ -3727,7 +3732,7 @@ mod font_settings_production_tests {
     }
     #[test]
     fn opentype_font_settings_reach_computed_style_style_preserve_last_tags_and_inherit() {
-        use font_engine::fonts::{font_description::Kerning, font_optical_sizing::OpticalSizing};
+        use font_engine::description::{Kerning, OpticalSizing};
         let _heap = foundation::LayoutHeapScope::new();
         let initial = unsafe { &*ComputedStyle::GetInitialStyleSingleton() };
         let mut builder = ComputedStyleBuilder::from_style(initial);

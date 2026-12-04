@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
 use super::super::algorithm_forward::InlineItemResultRubyColumn;
-use font_engine::ShapeResultView;
+use font_engine::shaping::ShapeResultView;
 use foundation::{HeapVector, LayoutUnit, Member, Visitor};
 use crate::layout_result::LayoutResult;
 use layout_geometry::geometry::box_strut::LineBoxStrut;

@@ -2,13 +2,13 @@
 // child truncation algorithms remain in this source-owned module.
 #![allow(non_snake_case)]
 
-use font_engine::fonts::shaping::shape_result::ShapeResult;
-use font_engine::fonts::shaping::shape_result_types::AdjustMidCluster;
-use font_engine::fonts::shaping::shape_result_view::ShapeResultView;
-use font_engine::fonts::simple_font_data::SimpleFontData;
+use font_engine::shaping::ShapeResult;
+use font_engine::shaping::AdjustMidCluster;
+use font_engine::shaping::ShapeResultView;
+use font_engine::description::SimpleFontData;
 use font_engine::text::implementation::bidi_paragraph::BidiParagraph;
 use font_engine::text::implementation::character::Character;
-use font_engine::{FontHeight, HarfBuzzShaper};
+use font_engine::{description::FontHeight, shaping::HarfBuzzShaper};
 use foundation::{
     DirectionFromLevel, IsLtr, IsRtl, LayoutUnit, Member, RuntimeEnabledFeatures, String,
     TextDirection, To, Visitor,

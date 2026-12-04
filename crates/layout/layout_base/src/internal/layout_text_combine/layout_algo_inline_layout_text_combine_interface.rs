@@ -2,7 +2,7 @@
 
 use std::ops::{Deref, DerefMut};
 
-use font_engine::Font;
+use font_engine::description::Font;
 use foundation::{
     IsHorizontalTypographicMode, Member, PhysicalOffset, PhysicalRect, PhysicalSize, String,
     Visitor, WritingMode,

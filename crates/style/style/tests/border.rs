@@ -238,7 +238,7 @@ fn logical_border_wide_keywords_and_writing_direction_inherit_computed_style_sta
     assert_eq!(c.GetWritingMode(), WritingMode::kVerticalRl);
     assert_eq!(
         c.GetFontDescription().Orientation(),
-        font_engine::fonts::font_orientation::FontOrientation::kVerticalMixed
+        font_engine::description::FontOrientation::kVerticalMixed
     );
     assert_eq!(
         (
@@ -254,7 +254,7 @@ fn logical_border_wide_keywords_and_writing_direction_inherit_computed_style_sta
     assert_eq!(i.GetWritingMode(), WritingMode::kHorizontalTb);
     assert_eq!(
         i.GetFontDescription().Orientation(),
-        font_engine::fonts::font_orientation::FontOrientation::kHorizontal
+        font_engine::description::FontOrientation::kHorizontal
     );
     assert_eq!(*i.SpecifiedBorderTopWidth(), 3);
     assert_eq!(i.BorderTopStyle(), EBorderStyle::kNone);

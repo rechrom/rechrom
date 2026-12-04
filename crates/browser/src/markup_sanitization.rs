@@ -15,11 +15,11 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
         // dimensions to unsanitized selectors and viewport-dependent CSS.
         let mut constraints = crate::CreateBrowserConstraints(800, 600);
         let mut fonts = font_engine::FontEngine::new(
-            font_engine::FontContextVersion::default(),
+            font_engine::mutation::FontContextVersion::default(),
             constraints.font_backend_factory.clone(),
         );
         fonts
-            .ApplyMutation(font_engine::FontMutation::SetFaces(
+            .Apply(font_engine::mutation::FontMutation::SetFaces(
                 constraints.fonts.iter().cloned().collect(),
             ))
             .expect("staging font catalog");

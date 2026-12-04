@@ -1,6 +1,6 @@
 // cpp: layoutng_style/style/font_size_style.h:8-10
 // Pending font_engine:api and foundation:blink_geometry_api connections.
-use font_engine::Font;
+use font_engine::description::Font;
 use foundation::Length;
 
 // cpp: layoutng_style/style/font_size_style.h:14-26

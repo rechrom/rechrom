@@ -1,4 +1,4 @@
-use font_engine::{FontBackendFactory, FontVariation};
+use font_engine::{description::FontVariation, embedder::FontBackendFactory};
 use raster::SkiaFontBackendFactory;
 
 const OPSZ: u32 = u32::from_be_bytes(*b"opsz");
@@ -19,7 +19,7 @@ fn variations(values: &[(u32, f32)]) -> Vec<FontVariation> {
 fn mona_sans_variable_axes_change_dpr2_metrics() {
     let bytes = include_bytes!("../../../work/MonaSansVF-wdth-wght-opsz-7a868ff47c93bd97.woff2");
     let factory = SkiaFontBackendFactory::default();
-    let bytes = font_engine::SharedFontBytes::from(bytes.as_slice());
+    let bytes = font_engine::embedder::SharedFontBytes::from(bytes.as_slice());
     let cases = [
         ("defaults", variations(&[])),
         ("wght440", variations(&[(WGHT, 440.0)])),

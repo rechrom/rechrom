@@ -60,7 +60,7 @@ pub(super) fn Apply(
     // computed per value, and the computed style font description is staged here.
     b.SetWritingMode(mode);
     // cpp: font_builder.cc:597-604; computed style.cc:3115-3130.
-    use font_engine::fonts::font_orientation::FontOrientation;
+    use font_engine::description::FontOrientation;
     let orientation = if foundation::IsHorizontalTypographicMode(mode) {
         FontOrientation::kHorizontal
     } else {

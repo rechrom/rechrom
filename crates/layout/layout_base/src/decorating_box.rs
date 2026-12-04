@@ -96,7 +96,7 @@ impl DecoratingBox {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use font_engine::Font;
+    use font_engine::description::Font;
     use foundation::{LayoutHeapScope, LayoutUnit, MakeGarbageCollected};
 
     #[test]

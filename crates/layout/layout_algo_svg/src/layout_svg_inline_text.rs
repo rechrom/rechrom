@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 
-use font_engine::{Font, TextRenderingMode};
+use font_engine::description::{Font, TextRenderingMode};
 use foundation::{
     DowncastFrom, MakeGarbageCollected, Member, String as BlinkString, Traceable,
     UnsupportedLayout, Visitor, WritingMode,
@@ -132,7 +132,7 @@ impl LayoutSVGInlineText {
         let description = style.GetFontDescription();
         let factor = *scaling_factor as f64;
         let mut families = Vec::new();
-        let mut family: *const font_engine::FontFamily = description.Family();
+        let mut family: *const font_engine::description::FontFamily = description.Family();
         while !family.is_null() && !unsafe { &*family }.FamilyName().IsNull() {
             let current = unsafe { &*family };
             families.push(current.FamilyName().Utf8());

@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 
-use font_engine::FontBaseline;
+use font_engine::description::FontBaseline;
 use foundation::{
     kIndefiniteSize, DynamicTo, EBlockEllipsis, EBreakBetween, EClear, EFloat, EOverflow,
     ETextAlign, IsHorizontalWritingMode, IsParallelWritingMode, IsRtl, LayoutUnit, Length,
