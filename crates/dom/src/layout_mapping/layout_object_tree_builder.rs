@@ -1,11 +1,9 @@
-use crate::persistent_document::{DOMNamespace, DOMNode};
+use crate::persistent_document::{DOMInputType, DOMNamespace, DOMNode};
 use font_engine::text::implementation::character_break_iterator::LengthOfGraphemeCluster;
 use font_engine::text::implementation::unicode_category::Category;
 use foundation::{unicode, StringView};
-use layout::values::FormControlType;
-use layout::values::{ComputedStyle, Display, ElementData, ExtendedStyle, FrameDimension, FrameDimensionType, MathTokenKind, NodeKind, SvgLengthAdjust, SvgTextPathData, SvgUseData, SvgViewBoxData, SvgViewportData, SvgViewportLength, WhiteSpace};
+use layout::values::{ComputedStyle, Display, ExtendedStyle, FrameDimension, FrameDimensionType, NodeKind, WhiteSpace};
 use layout::object::LayoutObject;
-use layout_style::style::appearance::AppearanceValue;
 
 // The attribute parsing and SVG shape geometry shared with Style's resource
 // readers live with the node tree in `dom_node`.
@@ -99,88 +97,6 @@ pub(super) fn svg_text_path_layout_needed(
     }
 }
 
-// cpp: SVGLength::SetValueAsString and SVGViewportContainerElement's initial
-// lengths at the same Chromium revision. Do not use strtod's permissive
-// numeric prefix here: it accepts non-CSS values such as hexadecimal numbers,
-// and stripping an unknown unit would change the authored viewport geometry.
-// This adapter deliberately supports only numeric user units, percentages,
-// and CSS absolute lengths. Other syntax remains explicitly unsupported.
-fn svg_viewport_length(value: &str) -> SvgViewportLength {
-    let value = value.trim_matches(|c: char| c.is_ascii_whitespace());
-    let bytes = value.as_bytes();
-    let mut cursor = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
-    let integer_start = cursor;
-    while bytes.get(cursor).is_some_and(u8::is_ascii_digit) {
-        cursor += 1;
-    }
-    let mut has_digits = cursor > integer_start;
-    if bytes.get(cursor) == Some(&b'.') && bytes.get(cursor + 1).is_some_and(u8::is_ascii_digit) {
-        cursor += 1;
-        while bytes.get(cursor).is_some_and(u8::is_ascii_digit) {
-            cursor += 1;
-        }
-        has_digits = true;
-    }
-    if !has_digits {
-        return SvgViewportLength::kUnsupported;
-    }
-    if matches!(bytes.get(cursor), Some(b'e' | b'E')) {
-        let exponent_start = cursor;
-        cursor += 1;
-        if matches!(bytes.get(cursor), Some(b'+' | b'-')) {
-            cursor += 1;
-        }
-        let digits_start = cursor;
-        while bytes.get(cursor).is_some_and(u8::is_ascii_digit) {
-            cursor += 1;
-        }
-        if cursor == digits_start {
-            cursor = exponent_start;
-        }
-    }
-    let Ok(number) = value[..cursor].parse::<f64>() else {
-        return SvgViewportLength::kUnsupported;
-    };
-    if !number.is_finite() {
-        return SvgViewportLength::kUnsupported;
-    }
-    let unit = value[cursor..].to_ascii_lowercase();
-    if unit == "%" {
-        return SvgViewportLength::kPercentage(number);
-    }
-    let scale = match unit.as_str() {
-        "" | "px" => 1.0,
-        "in" => 96.0,
-        "cm" => 96.0 / 2.54,
-        "mm" => 96.0 / 25.4,
-        "q" => 96.0 / 101.6,
-        "pt" => 96.0 / 72.0,
-        "pc" => 16.0,
-        _ => return SvgViewportLength::kUnsupported,
-    };
-    let resolved = number * scale;
-    if resolved.is_finite() {
-        SvgViewportLength::kUserUnits(resolved)
-    } else {
-        SvgViewportLength::kUnsupported
-    }
-}
-
-pub(super) fn element_metadata_svg_viewport(node: &DOMNode, data: &mut ElementData) {
-    let initial = SvgViewportData::default();
-    let length = |name, fallback| attribute(node, name).map_or(fallback, svg_viewport_length);
-    data.svg_viewport = Some(SvgViewportData {
-        x: length("x", initial.x),
-        y: length("y", initial.y),
-        width: length("width", initial.width),
-        height: length("height", initial.height),
-    });
-    // An inner SVG is a viewport container, not a replaced element with
-    // intrinsic sizing. Its viewBox is retained independently below.
-    data.natural_width = None;
-    data.natural_height = None;
-    data.natural_aspect_ratio = None;
-}
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:780-806
 pub(super) fn list_marker_style(item: &ComputedStyle) -> ComputedStyle {
@@ -364,289 +280,35 @@ pub(super) fn range_value_ratio_from_control_value(
 // The live value is supplied by Document::ControlValue in C++; its translated
 // dom owner will provide this argument when that package is connected.
 
-// cpp: dom_to_layout/layout_object_tree_builder.cc:706-775
-pub(super) fn apply_control_appearance(element: &ElementData, style: &mut ComputedStyle) {
-    let Some(control_type) = element.form_control_type else {
-        return;
-    };
-    let appearance = match control_type {
-        FormControlType::kInputCheckbox => AppearanceValue::kCheckbox,
-        FormControlType::kInputRadio => AppearanceValue::kRadio,
-        FormControlType::kInputRange => AppearanceValue::kSliderHorizontal,
-        FormControlType::kInputSearch => AppearanceValue::kSearchField,
-        FormControlType::kTextArea => AppearanceValue::kTextArea,
-        FormControlType::kSelectOne => AppearanceValue::kMenulist,
-        FormControlType::kSelectMultiple => AppearanceValue::kListbox,
-        FormControlType::kButtonButton
-        | FormControlType::kButtonSubmit
-        | FormControlType::kButtonReset
-        | FormControlType::kButtonPopover
-        | FormControlType::kInputButton
-        | FormControlType::kInputSubmit
-        | FormControlType::kInputReset => AppearanceValue::kButton,
-        FormControlType::kInputText
-        | FormControlType::kInputEmail
-        | FormControlType::kInputPassword
-        | FormControlType::kInputTelephone
-        | FormControlType::kInputUrl
-        | FormControlType::kInputNumber => AppearanceValue::kTextField,
-        _ => AppearanceValue::kNone,
-    };
-    if appearance == AppearanceValue::kNone {
-        return;
-    }
-    let extra = std::sync::Arc::make_mut(style.extended.get_or_insert_with(Default::default));
-    let author_box = extra.has_author_background || extra.has_author_border;
-    let author_box_or_shadow = author_box || !style.paint.box_shadows.is_empty();
-    let suppress_layout_object = (matches!(
-        appearance,
-        AppearanceValue::kButton
-            | AppearanceValue::kPushButton
-            | AppearanceValue::kSquareButton
-            | AppearanceValue::kProgressBar
-            | AppearanceValue::kMeter
-    ) && author_box)
-        || (matches!(
-            appearance,
-            AppearanceValue::kMenulist
-                | AppearanceValue::kSearchField
-                | AppearanceValue::kTextArea
-                | AppearanceValue::kTextField
-        ) && author_box_or_shadow);
-    if suppress_layout_object {
-        return;
-    }
-    if extra.effective_appearance == AppearanceValue::kNone {
-        extra.effective_appearance = appearance;
-    }
-}
 
-// cpp: dom_to_layout/layout_object_tree_builder.cc:358-371
-pub(super) fn is_single_line_text_control(control_type: FormControlType) -> bool {
-    matches!(
-        control_type,
-        FormControlType::kInputText
-            | FormControlType::kInputEmail
-            | FormControlType::kInputPassword
-            | FormControlType::kInputSearch
-            | FormControlType::kInputTelephone
-            | FormControlType::kInputUrl
-            | FormControlType::kInputNumber
-    )
-}
 
-// The namespace branch is selected by DOMNode::Namespace in C++. The
-// cpp: dom_to_layout/layout_object_tree_builder.cc:260-300
-
-// cpp: dom_to_layout/layout_object_tree_builder.cc:376-504
-pub(super) fn element_metadata_svg(
-    node: &DOMNode,
-    text_path: Option<SvgTextPathData>,
-    data: &mut ElementData,
-) {
-    data.svg_path_element = node.Name() == "path";
-    if node.Name() == "marker" {
-        use layout::values::{SvgMarkerData, SvgMarkerOrient};
-        let angle = |value: &str| {
-            let value = value.trim_end_matches(|c: char| c.is_ascii_whitespace());
-            let (number, multiplier) = if let Some(n) = value.strip_suffix("deg") {
-                (n, 1.)
-            } else if let Some(n) = value.strip_suffix("grad") {
-                (n, 0.9)
-            } else if let Some(n) = value.strip_suffix("rad") {
-                (n, 180. / std::f32::consts::PI)
-            } else if let Some(n) = value.strip_suffix("turn") {
-                (n, 360.)
-            } else {
-                (value, 1.)
-            };
-            if number.len() != value.len()
-                && number
-                    .as_bytes()
-                    .last()
-                    .is_some_and(u8::is_ascii_whitespace)
-            {
-                return 0.;
-            }
-            number
-                .trim_start_matches(|c: char| c.is_ascii_whitespace())
-                .parse::<f32>()
-                .ok()
-                .filter(|n| n.is_finite())
-                .map_or(0., |n| n * multiplier)
-        };
-        let orient = match attribute(node, "orient").unwrap_or("0") {
-            "auto" => SvgMarkerOrient::Auto,
-            "auto-start-reverse" => SvgMarkerOrient::AutoStartReverse,
-            other => SvgMarkerOrient::Angle(angle(other)),
-        };
-        data.svg_marker = Some(SvgMarkerData {
-            lengths: node.SVGMarkerLengthValues(),
-            container_sizes: node.SVGLengthContainerSizes(),
-            stroke_width_units: attribute(node, "markerUnits") != Some("userSpaceOnUse"),
-            orient,
-        });
-    }
-    data.svg_path_length = attribute(node, "pathLength")
-        .and_then(|s| {
-            s.trim_matches(|c: char| c.is_ascii_whitespace())
-                .parse::<f32>()
-                .ok()
-        })
-        .filter(|v| v.is_finite() && *v >= 0.);
-    if node.Name() == "clipPath" {
-        data.svg_clip_path_object_bounding_box =
-            Some(attribute(node, "clipPathUnits") == Some("objectBoundingBox"));
-    }
-
-    if node.Name() == "use" {
-        data.svg_use = Some(SvgUseData::UnbuiltInstance);
-    }
-
-    // cpp: dom_to_layout/layout_object_tree_builder.cc:379-410
-    if matches!(node.Name(), "svg" | "marker") {
-        // LayoutSVGRoot::UnscaledNaturalSizingInfo reads SVGSVGElement's
-        // intrinsic width/height independently from the viewBox. A viewBox
-        // supplies only an aspect ratio; absolute width/height attributes
-        // supply the replaced element's natural size.
-        let intrinsic_length = |name| {
-            let value = attribute(node, name)?.trim();
-            let (number, consumed) = parse_c_double_prefix(value)?;
-            let unit = value[consumed..].trim();
-            (number.is_finite()
-                && number >= 0.0
-                && (unit.is_empty() || unit.eq_ignore_ascii_case("px")))
-            .then_some(number)
-        };
-        data.natural_width = intrinsic_length("width");
-        data.natural_height = intrinsic_length("height");
-        let view_box = svg_number_list(node, "viewBox");
-        // SVGFitToViewBox::HasValidViewBox retains zero dimensions. An empty
-        // valid viewBox disables painting; it is not equivalent to absence.
-        if view_box.len() == 4 && view_box[2] >= 0.0 && view_box[3] >= 0.0 {
-            let mut resolved = SvgViewBoxData {
-                x: view_box[0],
-                y: view_box[1],
-                width: view_box[2],
-                height: view_box[3],
-                ..SvgViewBoxData::default()
-            };
-            if let Some(aspect_ratio) = attribute(node, "preserveAspectRatio") {
-                let parts: Vec<&str> = aspect_ratio.split_ascii_whitespace().collect();
-                let mut index = usize::from(parts.first() == Some(&"defer"));
-                if index < parts.len() {
-                    let align = parts[index];
-                    index += 1;
-                    if align == "none" {
-                        resolved.preserve_none = true;
-                    } else {
-                        let bytes = align.as_bytes();
-                        if bytes.len() == 8 && bytes[0] == b'x' && bytes[4] == b'Y' {
-                            let horizontal = &bytes[1..4];
-                            let vertical = &bytes[5..8];
-                            if horizontal == b"Min" {
-                                resolved.align_x = -1;
-                            } else if horizontal == b"Max" {
-                                resolved.align_x = 1;
-                            }
-                            if vertical == b"Min" {
-                                resolved.align_y = -1;
-                            } else if vertical == b"Max" {
-                                resolved.align_y = 1;
-                            }
-                        }
-                    }
-                    if index < parts.len() && parts[index] == "slice" {
-                        resolved.slice = true;
-                    }
-                }
-            }
-            data.svg_view_box = Some(resolved);
-            if view_box[2] > 0.0 && view_box[3] > 0.0 {
-                data.natural_aspect_ratio = Some(view_box[2] / view_box[3]);
-            }
-        }
-        if let (Some(width), Some(height)) = (data.natural_width, data.natural_height) {
-            if width > 0.0 && height > 0.0 {
-                data.natural_aspect_ratio = Some(width / height);
-            }
-        }
-    }
-
-    if node.Name() == "marker" {
-        data.natural_width = None;
-        data.natural_height = None;
-        data.natural_aspect_ratio = None;
-    }
-
-    // cpp: dom_to_layout/layout_object_tree_builder.cc:444-474
-    dom_node::layout_mapping::svg_shape_data::UpdateSVGShapeData(node, &mut data.svg_shape);
-
-    if node.Name() == "textPath" {
-        data.svg_text_path = text_path;
-    }
-
-    // cpp: dom_to_layout/layout_object_tree_builder.cc:483-497
-    if matches!(node.Name(), "text" | "tspan" | "textPath") {
-        data.svg_x = svg_number_list(node, "x");
-        data.svg_y = svg_number_list(node, "y");
-        data.svg_dx = svg_number_list(node, "dx");
-        data.svg_dy = svg_number_list(node, "dy");
-        data.svg_rotate = svg_number_list(node, "rotate");
-        data.svg_text_length = finite_attribute_number(node, "textLength");
-        if let Some(adjust) = attribute(node, "lengthAdjust") {
-            data.svg_length_adjust = if lower_ascii(adjust) == "spacingandglyphs" {
-                SvgLengthAdjust::kSpacingAndGlyphs
-            } else {
-                SvgLengthAdjust::kSpacing
-            };
-        }
-    }
-}
-
-// cpp: dom_to_layout/layout_object_tree_builder.cc:376-504
-
-// cpp: dom_to_layout/layout_object_tree_builder.cc:633-703
-
-// cpp: dom_to_layout/layout_object_tree_builder.cc:498-503
-pub(super) fn element_metadata_mathml(node: &DOMNode, data: &mut ElementData) {
-    data.math_token_kind = match node.Name() {
-        "mn" => MathTokenKind::kNumber,
-        "mtext" => MathTokenKind::kText,
-        "ms" => MathTokenKind::kString,
-        _ => MathTokenKind::kIdentifier,
-    };
-}
-
-// The Rust DOM currently has no live control-value or persistent interaction-state
-// owner. This maps the source's HTML attribute and registered-image branches;
-// the other branches remain recorded as unconnected dependencies.
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:657-680
-// This is the HTML branch only. The Rust DOM does not yet carry the C++
-// namespace identity needed to select this branch for every element.
+// The HTML branch of Element::CreateLayoutObject's class choice, read on the
+// element: HTMLImageElement / ImageInputType select ordinary HTMLElement
+// layout while their fallback content is active.
 pub(super) fn element_kind_html(
-    node: &DOMNode,
-    element: &ElementData,
+    document: &crate::Document,
+    index: usize,
     style: &ComputedStyle,
     source: Option<&layout_style::style::computed_style::ComputedStyle>,
 ) -> NodeKind {
+    let node = document.Node(index);
+    let image_input =
+        node.Name() == "input" && document.InputType(index) == Some(DOMInputType::kImage);
     match node.Name() {
         "br" => return NodeKind::kLineBreak,
         "wbr" => return NodeKind::kWordBreak,
-        "img" if element.html_image_uses_fallback => {}
+        "img" if document.HTMLImageUsesFallbackContent(index) => {}
         "img" | "canvas" | "video" | "audio" | "iframe" | "fencedframe" | "embed" | "object" => {
             return NodeKind::kReplaced;
         }
         "fieldset" => return NodeKind::kFieldset,
         "legend" => return NodeKind::kLegend,
-        "input"
-            if element.form_control_type == Some(FormControlType::kInputImage)
-                && !element.input_image_use_fallback =>
-        {
+        "input" if image_input && !document.ImageInputHasFallbackContent(index) => {
             return NodeKind::kReplaced;
         }
-        "input" if element.form_control_type == Some(FormControlType::kInputImage) => {}
+        "input" if image_input => {}
         "input" | "button" | "select" | "textarea" => return NodeKind::kFormControl,
         "frameset" => return NodeKind::kFrameSet,
         "frame" => return NodeKind::kFrame,
@@ -851,98 +513,5 @@ pub(super) fn svg_clip_resource_binding(
     layout::values::SvgClipResourceBinding {
         snapshot: std::sync::Arc::clone(snapshot),
         scope,
-    }
-}
-
-#[cfg(test)]
-mod svg_text_path_tests {
-    use super::*;
-
-    // A real SVG element in a live document; the metadata readers take the
-    // DOMNode exactly as LayoutTreeBuilder hands it to them.
-    fn svg_element(
-        document: &mut crate::Document,
-        tag: &str,
-        attributes: Vec<(&str, &str)>,
-    ) -> usize {
-        document.CreateElement(
-            DOMNamespace::kSVG,
-            tag.into(),
-            attributes
-                .into_iter()
-                .map(|(name, value)| crate::persistent_document::DOMAttribute {
-                    local_name: name.into(),
-                    value: value.into(),
-                    ..Default::default()
-                })
-                .collect(),
-        )
-    }
-
-    #[test]
-    fn svg_viewport_lengths_preserve_units_and_reject_numeric_prefixes() {
-        use SvgViewportLength::{kPercentage, kUnsupported, kUserUnits};
-        for (input, expected) in [
-            ("0", kUserUnits(0.0)),
-            ("-12.5", kUserUnits(-12.5)),
-            (" +.5e2PX ", kUserUnits(50.0)),
-            ("-25%", kPercentage(-25.0)),
-            ("1in", kUserUnits(96.0)),
-            ("2.54cm", kUserUnits(96.0)),
-            ("25.4mm", kUserUnits(96.0)),
-            ("101.6Q", kUserUnits(96.0)),
-            ("72pt", kUserUnits(96.0)),
-            ("6pc", kUserUnits(96.0)),
-            ("1em", kUnsupported),
-            ("1ex", kUnsupported),
-            ("1vw", kUnsupported),
-            ("calc(50% - 1px)", kUnsupported),
-            ("12nonsense", kUnsupported),
-            ("12 px", kUnsupported),
-            ("12% trailing", kUnsupported),
-            ("0x10", kUnsupported),
-            ("NaN", kUnsupported),
-            ("inf", kUnsupported),
-            ("1e999", kUnsupported),
-            ("", kUnsupported),
-        ] {
-            assert_eq!(svg_viewport_length(input), expected, "{input}");
-        }
-    }
-
-    #[test]
-    fn svg_viewport_defaults_and_valid_empty_viewboxes_are_preserved() {
-        let mut owner = crate::DOM::new();
-        let document = owner.GetDocumentMut();
-        let node = svg_element(document, "svg", vec![]);
-        let mut data = ElementData::default();
-        element_metadata_svg_viewport(document.Node(node), &mut data);
-        assert_eq!(data.svg_viewport, Some(SvgViewportData::default()));
-        for view_box in ["0 0 0 100", "0 0 100 0", "0 0 0 0"] {
-            let node = svg_element(
-                document,
-                "svg",
-                vec![
-                    ("viewBox", view_box),
-                    ("preserveAspectRatio", "xMaxYMin slice"),
-                ],
-            );
-            let mut data = ElementData::default();
-            element_metadata_svg(document.Node(node), None, &mut data);
-            let view = data
-                .svg_view_box
-                .expect("a zero dimension remains a valid viewBox");
-            assert!(view.width == 0.0 || view.height == 0.0);
-            assert_eq!(view.align_x, 1);
-            assert_eq!(view.align_y, -1);
-            assert!(view.slice);
-            assert_eq!(data.natural_aspect_ratio, None);
-        }
-        for view_box in ["0 0 -1 100", "0 0 100 -1", "0 0 NaN 100", "0 0 100"] {
-            let node = svg_element(document, "svg", vec![("viewBox", view_box)]);
-            let mut data = ElementData::default();
-            element_metadata_svg(document.Node(node), None, &mut data);
-            assert!(data.svg_view_box.is_none(), "{view_box}");
-        }
     }
 }
