@@ -2,6 +2,7 @@ mod support;
 use support::test_thread;
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
+use layout::result::{LayoutResultHandle, PaintFragmentCursor};
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 struct Response(Option<URLResponse>);
@@ -34,23 +35,14 @@ fn id(page: &Page, name: &str) -> u64 {
         })
         .unwrap()
 }
-fn fragment<'a>(
-    root: &'a layout::result::FragmentPaintData,
-    id: u64,
-) -> &'a layout::result::FragmentPaintData {
-    if root.node_id == id {
-        return root;
-    }
-    root.children.iter().find_map(|c| find(c, id)).unwrap()
+fn fragment(root: &LayoutResultHandle, id: u64) -> PaintFragmentCursor<'_> {
+    find(PaintFragmentCursor::FromHandle(root), id).unwrap()
 }
-fn find(
-    root: &layout::result::FragmentPaintData,
-    id: u64,
-) -> Option<&layout::result::FragmentPaintData> {
-    if root.node_id == id {
+fn find(root: PaintFragmentCursor<'_>, id: u64) -> Option<PaintFragmentCursor<'_>> {
+    if root.ViewNodeId() == id {
         Some(root)
     } else {
-        root.children.iter().find_map(|c| find(c, id))
+        root.Children().find_map(|c| find(c, id))
     }
 }
 #[test]
@@ -79,9 +71,9 @@ fn content_box_publication_recalculates_rules_before_page_paint() {
         let container = id(&page, "container");
         let target = id(&page, "target");
         let frame = page.CurrentFrame().unwrap();
-        assert_eq!(fragment(&frame.fragments, container).size.width, 290.0);
-        assert_eq!(fragment(&frame.fragments, target).size.width, 11.0);
-        assert_eq!(fragment(&frame.fragments, target).size.height, 37.0);
+        assert_eq!(fragment(&frame.fragments, container).ViewSize().width, 290.0);
+        assert_eq!(fragment(&frame.fragments, target).ViewSize().width, 11.0);
+        assert_eq!(fragment(&frame.fragments, target).ViewSize().height, 37.0);
         let sizes = page.GetLayoutEngine().Query().ContainerQuerySizes();
         assert_eq!(
             sizes.iter().find(|s| s.node_id == container).unwrap().width,
@@ -96,8 +88,8 @@ fn content_box_publication_recalculates_rules_before_page_paint() {
         })
         .unwrap();
         let frame = page.CurrentFrame().unwrap();
-        assert_eq!(fragment(&frame.fragments, target).size.width, 91.0);
-        assert_eq!(fragment(&frame.fragments, target).size.height, 10.0);
+        assert_eq!(fragment(&frame.fragments, target).ViewSize().width, 91.0);
+        assert_eq!(fragment(&frame.fragments, target).ViewSize().height, 10.0);
         assert_eq!(
             page.GetLayoutEngine()
                 .Query().ContainerQuerySizes()
@@ -116,7 +108,7 @@ fn content_box_publication_recalculates_rules_before_page_paint() {
         })
         .unwrap();
         let frame = page.CurrentFrame().unwrap();
-        assert_eq!(fragment(&frame.fragments, target).size.width, 11.0);
-        assert_eq!(fragment(&frame.fragments, target).size.height, 37.0);
+        assert_eq!(fragment(&frame.fragments, target).ViewSize().width, 11.0);
+        assert_eq!(fragment(&frame.fragments, target).ViewSize().height, 37.0);
     });
 }

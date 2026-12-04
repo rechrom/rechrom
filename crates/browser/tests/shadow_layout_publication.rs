@@ -6,7 +6,7 @@ use support::test_thread;
 
 use browser::page::{Page, ScriptEnvironment};
 use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
-use layout::result::FragmentPaintData;
+use layout::result::{LayoutResultHandle, PaintFragmentCursor};
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
@@ -130,24 +130,26 @@ fn id(page: &Page, name: &str) -> u64 {
         .unwrap_or_else(|| panic!("missing native DOM node {name}"))
 }
 
-fn find(root: &FragmentPaintData, id: u64) -> Option<&FragmentPaintData> {
-    if root.node_id == id {
-        Some(root)
-    } else {
-        root.children.iter().find_map(|child| find(child, id))
+fn find(root: &LayoutResultHandle, id: u64) -> Option<PaintFragmentCursor<'_>> {
+    fn visit(node: PaintFragmentCursor<'_>, id: u64) -> Option<PaintFragmentCursor<'_>> {
+        if node.ViewNodeId() == id {
+            Some(node)
+        } else {
+            node.Children().find_map(|child| visit(child, id))
+        }
     }
+    visit(PaintFragmentCursor::FromHandle(root), id)
 }
 
-fn count(root: &FragmentPaintData, id: u64) -> usize {
-    usize::from(root.node_id == id)
-        + root
-            .children
-            .iter()
-            .map(|child| count(child, id))
-            .sum::<usize>()
+fn count(root: &LayoutResultHandle, id: u64) -> usize {
+    fn visit(node: PaintFragmentCursor<'_>, id: u64) -> usize {
+        usize::from(node.ViewNodeId() == id)
+            + node.Children().map(|child| visit(child, id)).sum::<usize>()
+    }
+    visit(PaintFragmentCursor::FromHandle(root), id)
 }
 
-// Inline owners can legitimately have no separate FragmentPaintData. Inspect the
+// Inline owners can legitimately have no separate paint fragment. Inspect the
 // retained native tree when checking uniqueness of the file status span.
 fn layout_object_count(page: &Page, id: u64) -> usize {
     use layout::testing::{LayoutObject, LayoutObjectFactoryScope};
@@ -167,22 +169,22 @@ fn layout_object_count(page: &Page, id: u64) -> usize {
     count
 }
 
-fn published<'a>(page: &'a Page, name: &str) -> &'a FragmentPaintData {
+fn published<'a>(page: &'a Page, name: &str) -> PaintFragmentCursor<'a> {
     find(&page.CurrentFrame().unwrap().fragments, id(page, name))
         .unwrap_or_else(|| panic!("native DOM node {name} has no published layout fragment"))
 }
 
 /// The fragment's live `color`, resolved (sRGB components and alpha).
-fn text_color(fragment: &FragmentPaintData) -> (f32, f32, f32, f32) {
-    let style = fragment.Style().expect("a published fragment has a live style");
+fn text_color(fragment: PaintFragmentCursor<'_>) -> (f32, f32, f32, f32) {
+    let style = fragment.Style();
     let color = style.ResolvedColor(style.Color(), None);
     let (red, green, blue) = color.ToSRGB();
     (red, green, blue, color.Alpha())
 }
 
 /// The fragment's live `background-color`, resolved.
-fn background_color(fragment: &FragmentPaintData) -> (f32, f32, f32, f32) {
-    let style = fragment.Style().expect("a published fragment has a live style");
+fn background_color(fragment: PaintFragmentCursor<'_>) -> (f32, f32, f32, f32) {
+    let style = fragment.Style();
     let color = style.ResolvedColor(style.BackgroundColor(), None);
     let (red, green, blue) = color.ToSRGB();
     (red, green, blue, color.Alpha())
@@ -212,8 +214,8 @@ fn open_and_closed_nested_shadow_buttons_publish_source_fragments() {
         );
         for mode in ["open", "closed"] {
             let button = published(&page, &format!("{mode}-button"));
-            assert_eq!(button.size.width, 120.0);
-            assert_eq!(button.size.height, 30.0);
+            assert_eq!(button.ViewSize().width, 120.0);
+            assert_eq!(button.ViewSize().height, 30.0);
             assert_eq!(
                 count(
                     &page.CurrentFrame().unwrap().fragments,
@@ -221,7 +223,7 @@ fn open_and_closed_nested_shadow_buttons_publish_source_fragments() {
                 ),
                 1
             );
-            assert!(published(&page, &format!("{mode}-host")).size.width >= 120.0);
+            assert!(published(&page, &format!("{mode}-host")).ViewSize().width >= 120.0);
         }
         evaluate(
             &mut page,
@@ -249,14 +251,14 @@ fn attaching_empty_shadow_root_detaches_previously_published_light_subtree() {
         );
         let light_id = id(&page, "light");
         let old = page.CurrentFrame().unwrap().fragments.clone();
-        assert_eq!(find(&old, light_id).unwrap().size.width, 80.0);
+        assert_eq!(find(&old, light_id).unwrap().ViewSize().width, 80.0);
         evaluate(&mut page, "var root = host.attachShadow({mode:'open'});");
         assert!(
             find(&page.CurrentFrame().unwrap().fragments, light_id).is_none(),
             "attaching even an empty root must evict the old light subtree"
         );
         assert_eq!(
-            find(&old, light_id).unwrap().size.width,
+            find(&old, light_id).unwrap().ViewSize().width,
             80.0,
             "published old fragments remain immutable after attachment"
         );
@@ -268,7 +270,7 @@ fn attaching_empty_shadow_root_detaches_previously_published_light_subtree() {
         "#,
         );
         let shadow_id = id(&page, "shadow");
-        assert_eq!(published(&page, "shadow").size.width, 70.0);
+        assert_eq!(published(&page, "shadow").ViewSize().width, 70.0);
         evaluate(&mut page, "root.removeChild(shadow);");
         assert!(find(&page.CurrentFrame().unwrap().fragments, shadow_id).is_none());
         assert!(find(&page.CurrentFrame().unwrap().fragments, light_id).is_none());
@@ -330,7 +332,7 @@ fn slots_publish_only_assigned_or_fallback_children_and_keep_slot_boxes() {
             ("empty-slot", 150.0),
         ] {
             assert_eq!(
-                published(&page, name).size.width,
+                published(&page, name).ViewSize().width,
                 width,
                 "a styled slot remains a layout owner rather than being flattened away"
             );
@@ -554,7 +556,7 @@ fn shadow_style_width_and_text_mutations_preserve_older_published_frames() {
         let old_items = old_artifact.items.as_ref().clone();
         let old_box_paint = published(&page, "box").paint.clone();
         let old_box_background = background_color(published(&page, "box"));
-        let old_box_size = published(&page, "box").size;
+        let old_box_size = published(&page, "box").ViewSize();
         let old_glyphs = glyph_ids(published(&page, "box"));
         assert!(!old_glyphs.is_empty());
         let box_client = published(&page, "box").paint.DisplayItemClientId();
@@ -569,7 +571,7 @@ fn shadow_style_width_and_text_mutations_preserve_older_published_frames() {
             "box.style.backgroundColor = 'blue'; box.style.color = 'green';",
         );
         assert_eq!(
-            published(&page, "box").size,
+            published(&page, "box").ViewSize(),
             old_box_size,
             "paint-only shadow mutations preserve geometry"
         );
@@ -601,7 +603,7 @@ fn shadow_style_width_and_text_mutations_preserve_older_published_frames() {
             box.firstChild.textContent = 'beta';
         "#,
         );
-        assert_eq!(published(&page, "box").size.width, 160.0);
+        assert_eq!(published(&page, "box").ViewSize().width, 160.0);
         assert_ne!(
             glyph_ids(published(&page, "box")),
             old_glyphs,
@@ -612,7 +614,7 @@ fn shadow_style_width_and_text_mutations_preserve_older_published_frames() {
             old_glyphs,
             "old text glyphs stay immutable"
         );
-        assert_eq!(find(&old_fragments, box_id).unwrap().size.width, 80.0);
+        assert_eq!(find(&old_fragments, box_id).unwrap().ViewSize().width, 80.0);
         assert!(find(&old_fragments, box_id).unwrap().paint == old_box_paint);
         assert!(old_artifact.items.as_ref() == &old_items);
         assert_eq!(
@@ -628,20 +630,17 @@ fn shadow_style_width_and_text_mutations_preserve_older_published_frames() {
             sequence,
             "no-op script does not republish"
         );
-        assert!(Rc::ptr_eq(
-            &page.CurrentFrame().unwrap().fragments,
-            &retained
-        ));
+        assert!(page.CurrentFrame().unwrap().fragments.PtrEq(&retained));
         evaluate(&mut page, "host.style.display = 'none';");
         assert!(find(&page.CurrentFrame().unwrap().fragments, box_id).is_none());
         evaluate(&mut page, "host.style.display = 'block';");
-        assert_eq!(published(&page, "box").size.width, 160.0);
+        assert_eq!(published(&page, "box").ViewSize().width, 160.0);
         evaluate(
             &mut page,
             "host.style.display = 'contents'; near(rect(box)[2], 160, 'display contents keeps shadow child');",
         );
         assert!(find(&page.CurrentFrame().unwrap().fragments, id(&page, "host")).is_none());
-        assert_eq!(published(&page, "box").size.width, 160.0);
+        assert_eq!(published(&page, "box").ViewSize().width, 160.0);
         evaluate(
             &mut page,
             "document.body.removeChild(host); near(rect(box)[2], 0, 'detached shadow subtree');",
@@ -651,17 +650,35 @@ fn shadow_style_width_and_text_mutations_preserve_older_published_frames() {
             &mut page,
             "document.body.appendChild(host); near(rect(box)[2], 160, 'reattached shadow subtree');",
         );
-        assert_eq!(published(&page, "box").size.width, 160.0);
-        assert_eq!(find(&old_fragments, box_id).unwrap().size.width, 80.0);
+        assert_eq!(published(&page, "box").ViewSize().width, 160.0);
+        assert_eq!(find(&old_fragments, box_id).unwrap().ViewSize().width, 80.0);
     });
 }
 
-fn glyph_ids(root: &FragmentPaintData) -> Vec<u32> {
-    root.paint
-        .glyph_runs
-        .iter()
-        .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.id))
-        .chain(root.children.iter().flat_map(glyph_ids))
+/// The fragment's own live glyph ids (TextFragmentPainter's ShapeResult
+/// view), without descendants.
+fn own_glyph_ids(fragment: PaintFragmentCursor<'_>) -> Vec<u32> {
+    fragment
+        .PaintGlyphRuns()
+        .map(|runs| {
+            runs.iter()
+                .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.id))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn own_font_sizes(fragment: PaintFragmentCursor<'_>) -> Vec<f64> {
+    fragment
+        .PaintGlyphRuns()
+        .map(|runs| runs.iter().map(|run| run.font_size).collect())
+        .unwrap_or_default()
+}
+
+fn glyph_ids(root: PaintFragmentCursor<'_>) -> Vec<u32> {
+    own_glyph_ids(root)
+        .into_iter()
+        .chain(root.Children().flat_map(glyph_ids))
         .collect()
 }
 
@@ -705,8 +722,8 @@ fn ua_control_attachment_owners_remain_single_and_stable_with_author_shadow() {
             .map(|name| {
                 let fragment = published(&page, name);
                 (
-                    fragment.node_id,
-                    fragment.size,
+                    fragment.ViewNodeId(),
+                    fragment.ViewSize(),
                     fragment.paint.DisplayItemClientId(),
                 )
             })
@@ -764,7 +781,7 @@ fn ua_control_attachment_owners_remain_single_and_stable_with_author_shadow() {
             for (name, &(node_id, size, client)) in names.iter().zip(&original) {
                 let fragment = published(&page, name);
                 assert_eq!(count(fragments, node_id), 1, "one control box for {name}");
-                assert_eq!(fragment.size, size, "stable {name} control dimensions");
+                assert_eq!(fragment.ViewSize(), size, "stable {name} control dimensions");
                 assert_eq!(
                     fragment.paint.DisplayItemClientId(), client,
                     "stable {name} layout owner"
@@ -792,7 +809,7 @@ fn ua_control_attachment_owners_remain_single_and_stable_with_author_shadow() {
             "#,
             );
         }
-        assert_eq!(published(&page, "author-box").size.width, 90.0);
+        assert_eq!(published(&page, "author-box").ViewSize().width, 90.0);
     });
 }
 
@@ -815,18 +832,9 @@ fn slot_first_letter_uses_the_active_assigned_or_fallback_text() {
         let first_letter_id = id(&page, "slot") | (1 << 45);
         let old = page.CurrentFrame().unwrap().fragments.clone();
         let active = find(&old, first_letter_id).expect("slot first-letter is published");
-        let active_glyphs: Vec<_> = active
-            .paint
-            .glyph_runs
-            .iter()
-            .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.id))
-            .collect();
+        let active_glyphs = own_glyph_ids(active);
         assert_eq!(active_glyphs.len(), 1, "one active first-letter glyph");
-        assert!(active
-            .paint
-            .glyph_runs
-            .iter()
-            .all(|run| run.font_size == 32.0));
+        assert!(own_font_sizes(active).iter().all(|size| *size == 32.0));
         assert!(
             find(&old, id(&page, "fallback")).is_none(),
             "inactive fallback is excluded"
@@ -834,34 +842,19 @@ fn slot_first_letter_uses_the_active_assigned_or_fallback_text() {
         evaluate(&mut page, "host.removeChild(assigned);");
         let fallback = find(&page.CurrentFrame().unwrap().fragments, first_letter_id)
             .expect("fallback first-letter is published");
-        let fallback_glyphs: Vec<_> = fallback
-            .paint
-            .glyph_runs
-            .iter()
-            .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.id))
-            .collect();
+        let fallback_glyphs = own_glyph_ids(fallback);
         assert_eq!(fallback_glyphs.len(), 1);
         assert_ne!(
             fallback_glyphs, active_glyphs,
             "active A changes to fallback Z"
         );
-        assert!(fallback
-            .paint
-            .glyph_runs
-            .iter()
-            .all(|run| run.font_size == 32.0));
+        assert!(own_font_sizes(fallback).iter().all(|size| *size == 32.0));
         assert!(find(
             &page.CurrentFrame().unwrap().fragments,
             id(&page, "fallback")
         )
         .is_some());
-        let held_glyphs: Vec<_> = find(&old, first_letter_id)
-            .unwrap()
-            .paint
-            .glyph_runs
-            .iter()
-            .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.id))
-            .collect();
+        let held_glyphs = own_glyph_ids(find(&old, first_letter_id).unwrap());
         assert_eq!(
             held_glyphs, active_glyphs,
             "old first-letter snapshot stays immutable"
@@ -939,6 +932,6 @@ fn meter_ua_selector_collaborator_diagnostic() {
     test_thread::run(|| {
         let mut page = fixture();
         evaluate(&mut page, "element('meter', 'meter', 'width:100px;height:20px', document.body).setAttribute('value', '0.4');");
-        assert!(published(&page, "meter").size.width > 0.0);
+        assert!(published(&page, "meter").ViewSize().width > 0.0);
     });
 }

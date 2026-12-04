@@ -5,7 +5,7 @@ use support::test_thread;
 
 use layout::{
     LayoutEngine,
-    result::FragmentPaintData,
+    result::{LayoutResultHandle, PaintFragmentCursor},
     values::{ConstraintSpace, NodeKind, StyleResourceBindings},
     testing::{LayoutObject, LayoutObjectTree, StyleResourceData},
     mutation::{LayoutMutation, LayoutTreeBuilder, LayoutTreeUpdate},
@@ -88,17 +88,45 @@ fn new_engine(space: &ConstraintSpace) -> LayoutEngine {
     engine
 }
 
-fn geometry(fragment: &FragmentPaintData, out: &mut Vec<(u64, f64, f64, f64, f64)>) {
-    out.push((
-        fragment.node_id,
-        fragment.offset.x,
-        fragment.offset.y,
-        fragment.size.width,
-        fragment.size.height,
-    ));
-    for child in &fragment.children {
-        geometry(child, out);
+fn geometry(handle: &LayoutResultHandle, out: &mut Vec<(u64, f64, f64, f64, f64)>) {
+    fn visit(fragment: PaintFragmentCursor<'_>, out: &mut Vec<(u64, f64, f64, f64, f64)>) {
+        let offset = fragment.ViewOffsetInContainer();
+        let size = fragment.ViewSize();
+        // Read the node through the fragment's LayoutObject: these fixtures
+        // lay out without a Paint lifecycle, so no paint sidecar is bound.
+        let node_id = fragment
+            .ViewLayoutObject()
+            .and_then(|object| object.DOMNodeHandle())
+            .map_or(0, |node| node.Id());
+        out.push((node_id, offset.x, offset.y, size.width, size.height));
+        for child in fragment.Children() {
+            visit(child, out);
+        }
     }
+    visit(PaintFragmentCursor::FromHandle(handle), out);
+}
+
+/// Paints the engine's resident result through a fresh PaintEngine's
+/// lifecycle door (Until::Paint) and rasterizes the committed artifact.
+fn paint_pixels(engine: &LayoutEngine, owner: &dom::DOM) -> Vec<u8> {
+    let layout = engine
+        .GetLayoutResult()
+        .expect("successful layout has fragments");
+    let _svg_resources = engine.Pointer().SVGResourceQueryScope();
+    let mut paint = paint::PaintEngine::new();
+    let update = paint.Update(
+        paint::PaintUpdateInput {
+            layout: &layout,
+            dom: owner.GetDocument(),
+            frames: None,
+            editing: Default::default(),
+            lifecycle: None,
+            document: None,
+        },
+        paint::Until::Paint,
+    );
+    let output = update.output.expect("Until::Paint commits the recording");
+    browser::paint_artifact_raster::RasterizePaintArtifactTransparent(output.Artifact(), 320, 240)
 }
 
 fn layout_geometry(engine: &mut LayoutEngine) -> Vec<(u64, f64, f64, f64, f64)> {
@@ -107,7 +135,7 @@ fn layout_geometry(engine: &mut LayoutEngine) -> Vec<(u64, f64, f64, f64, f64)> 
         .GetLayoutResult()
         .expect("successful layout has fragments");
     let mut result = Vec::new();
-    geometry(&fragment, &mut result);
+    geometry(fragment.Handle(), &mut result);
     result
 }
 
@@ -200,7 +228,7 @@ fn retained_style_inputs_survive_dom_replacement_and_collection() {
                 .GetDocument()
                 .ResolvedStyleFor(html)
                 .unwrap()
-                .style
+                .computed_style_owner
                 .Get();
             old = foundation::WeakPersistent::from_ptr(canonical);
             assert_ne!(
@@ -222,7 +250,7 @@ fn retained_style_inputs_survive_dom_replacement_and_collection() {
                     .GetDocument()
                     .ResolvedStyleFor(html)
                     .unwrap()
-                    .style
+                    .computed_style_owner
                     .Get(),
                 old.Get(),
                 "DOM must have replaced the canonical style before GC"
@@ -406,16 +434,11 @@ fn complete_dom_projection_matches_fresh_after_input_changes() {
             geometry(&actual, &mut actual_geometry);
             geometry(&fresh, &mut fresh_geometry);
             assert_eq!(actual_geometry, fresh_geometry, "step {step}");
-            {
-                let pixels = |fragment: &FragmentPaintData| {
-                    browser::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                        &paint::testing::Paint(fragment),
-                        320,
-                        240,
-                    )
-                };
-                assert_eq!(pixels(&actual), pixels(&fresh), "paint step {step}");
-            }
+            assert_eq!(
+                paint_pixels(&engine, &owner),
+                paint_pixels(&fresh_engine, &owner),
+                "paint step {step}"
+            );
         }
     });
 }
