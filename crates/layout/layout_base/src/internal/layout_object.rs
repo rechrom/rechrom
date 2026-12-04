@@ -2253,14 +2253,18 @@ impl LayoutObject {
         MutableForPainting::new(self)
     }
 
-    // This is the abstract base constructor used by concrete layout classes.
+    // This is the abstract base constructor used by concrete layout classes:
+    // Blink's `LayoutObject::LayoutObject(Node* node)` (layout_object.cc:
+    // `node_(node)`, `bitfields_(node)` marking a null node anonymous).
+    // `node` is the real DOM node the LayoutTreeBuilder creates the object
+    // for; None constructs an anonymous object.
     // cpp: layoutng/internal/layout_object_fragment_data.cc:35-43
-    pub(crate) fn new_base(node: *mut Node) -> Self {
+    pub(crate) fn new_base(node: Option<dom_node::Node>) -> Self {
         let fragment = MakeGarbageCollected(FragmentDataList::default());
         #[cfg(debug_assertions)]
         unsafe { &mut *fragment }.SetIsFirst();
         let mut bitfields = LayoutObjectBitfields::default();
-        bitfields.is_anonymous_ = node.is_null();
+        bitfields.is_anonymous_ = node.is_none();
         Self {
             display_item_client_: DisplayItemClient::default(),
             image_resource_observer_: ImageResourceObserver::new_for_derived(
@@ -2270,8 +2274,8 @@ impl LayoutObject {
             factory_set_: LayoutObjectFactoryScope::Objects(),
             bitfields_: bitfields,
             style_: Member::default(),
-            node_: None,
-            node_metadata_: Member::from_ptr(node),
+            node_: node,
+            node_metadata_: Member::default(),
             anonymous_input_owner_: Member::default(),
             parent_: Member::default(),
             previous_: Member::default(),
@@ -2586,31 +2590,32 @@ impl LayoutObject {
 
     /// LayoutTreeBuilder::CreateLayoutObject's binding
     /// (core/dom/layout_tree_builder.cc: `node_->SetLayoutObject(new_layout_object)`
-    /// with the object constructed over `node_`): bind `node_` to the DOM node
-    /// the attachment named and point Node::layout_object_ at this object.
-    /// Runs under the TreeUpdate lease; the attachment key is the mirror's
-    /// DOM node id, and ids the DOM does not own (generated children) bind no
-    /// node.
+    /// with the object constructed over `node_`): point Node::layout_object_
+    /// at this object. The constructor (`new_base`) set `node_` to the node
+    /// the attachment created the object for; generated children the DOM
+    /// keeps no node for carry none. Runs under the TreeUpdate lease.
     pub(crate) fn BindDOMNode(&mut self) {
-        let metadata = self.node_metadata_.Get();
-        let Some(document) = crate::layout_engine::document_lease::LeasedDocument() else {
-            return;
-        };
-        if metadata.is_null() {
-            self.node_ = None;
+        if self.IsAnonymous() {
             return;
         }
-        let id = unsafe { &*metadata }.InputId();
-        let Some(index) = document.FindNodeById(id) else {
-            self.node_ = None;
-            return;
-        };
-        let node = document.LiveNodeAt(index);
-        self.node_ = Some(node.Handle());
-        if !self.IsAnonymous() {
+        if let Some(node) = self
+            .node_
+            .and_then(crate::layout_engine::document_lease::LeasedNode)
+        {
             node.LayoutObjectSlot()
                 .Set(self as *mut Self as *mut ());
         }
+    }
+
+    /// Attach the private node mirror (layout_node_metadata) the builder
+    /// still keeps beside the real node for the remaining `GetNode()`
+    /// readers; it goes when the mirror is deleted. The builder creates every
+    /// attached object for a source node, including generated content the
+    /// DOM keeps no node for, so a mirror marks the object non-anonymous, as
+    /// it did when the mirror was the constructor argument.
+    pub(crate) fn SetNodeMetadataForTreeUpdate(&mut self, metadata: *mut Node) {
+        self.node_metadata_ = Member::from_ptr(metadata);
+        self.bitfields_.is_anonymous_ = metadata.is_null() && self.node_.is_none();
     }
 
     /// LayoutTreeBuilder's explicit form of [`Self::BindDOMNode`]: bind
@@ -4005,7 +4010,7 @@ mod mutable_for_painting_tests {
     #[test]
     fn local_paint_invalidation_sets_only_the_source_inline_bits() {
         let _heap = foundation::LayoutHeapScope::new();
-        let mut object = LayoutObject::new_base(std::ptr::null_mut());
+        let mut object = LayoutObject::new_base(None);
         object
             .bitfields_
             .should_check_layout_for_paint_invalidation_ = false;

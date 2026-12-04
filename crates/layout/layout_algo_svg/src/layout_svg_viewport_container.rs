@@ -8,7 +8,6 @@ use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 use foundation::{gfx, Traceable, Visitor};
 use layout_base::fragment_tree::SvgViewportGeometry;
 use layout_base::internal::layout_input::SvgViewportLength;
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use layout_base::internal::svg_layout_info::{SVGLayoutInfo, SVGLayoutResult};
 use std::ops::{Deref, DerefMut};
@@ -21,7 +20,7 @@ pub struct LayoutSVGViewportContainer {
     local_to_parent_transform: AffineTransform,
 }
 impl LayoutSVGViewportContainer {
-    pub fn new(element: *mut Element) -> Self {
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
         let container = LayoutSVGGroup::new(element);
         container.SetRuntimeClass(LayoutObjectClass::SvgViewportContainer);
         Self {

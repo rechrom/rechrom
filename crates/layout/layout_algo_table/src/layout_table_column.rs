@@ -72,8 +72,8 @@ pub struct SynthesizedFragment<'a> {
 }
 impl LayoutTableColumn {
     // cpp: layoutng_table/layout_table_column.cc:57-59
-    pub fn new(element: *mut Element) -> Self {
-        let base = LayoutBox::new(element.cast());
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
+        let base = LayoutBox::new(element);
         base.SetRuntimeClass(LayoutObjectClass::TableColumn);
         let mut column = Self {
             base,

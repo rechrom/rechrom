@@ -3,7 +3,6 @@
 use std::ops::{Deref, DerefMut};
 
 use foundation::{Traceable, Visitor};
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use layout_style::style::computed_style::ComputedStyle;
 
@@ -101,7 +100,7 @@ impl LayoutSVGForeignObject {
     }
 
     // cpp: layoutng_svg/layout_svg_foreign_object.cc:5-6
-    pub fn new(element: *mut Element) -> Self {
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
         let group = LayoutSVGGroup::new(element);
         group.SetRuntimeClass(LayoutObjectClass::SvgForeignObject);
         Self {

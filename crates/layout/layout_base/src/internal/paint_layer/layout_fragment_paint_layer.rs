@@ -1833,7 +1833,7 @@ mod tests {
         };
 
         let _heap = foundation::LayoutHeapScope::new();
-        let mut owner = Box::new(LayoutBoxModelObject::new(std::ptr::null_mut()));
+        let mut owner = Box::new(LayoutBoxModelObject::new(None));
         let mut layer = layer_for(&mut owner);
         let position = LogicalStaticPosition::new(
             LogicalOffset::new(
@@ -1857,7 +1857,7 @@ mod tests {
     #[test]
     fn subsequence_caching_policy_follows_atomic_stacking() {
         let _heap = foundation::LayoutHeapScope::new();
-        let mut block = Box::new(LayoutBlock::new(std::ptr::null_mut()));
+        let mut block = Box::new(LayoutBlock::new(None));
         block.SetStyleInternal(unsafe {
             &*layout_style::style::computed_style::ComputedStyle::GetInitialStyleSingleton()
         });
@@ -1882,7 +1882,7 @@ mod tests {
     #[test]
     fn backdrop_filter_reference_box_uses_the_source_box_border_box() {
         let _heap = foundation::LayoutHeapScope::new();
-        let mut block = Box::new(LayoutBlock::new(std::ptr::null_mut()));
+        let mut block = Box::new(LayoutBlock::new(None));
         let box_model = (&mut *block as *mut LayoutBlock).cast::<LayoutBoxModelObject>();
         let mut layer = layer_for(unsafe { &mut *box_model });
 
@@ -1903,8 +1903,8 @@ mod tests {
     #[test]
     fn containing_layer_is_derived_from_the_source_layout_parent() {
         let _heap = foundation::LayoutHeapScope::new();
-        let mut parent = Box::new(LayoutBoxModelObject::new(std::ptr::null_mut()));
-        let mut child = Box::new(LayoutBoxModelObject::new(std::ptr::null_mut()));
+        let mut parent = Box::new(LayoutBoxModelObject::new(None));
+        let mut child = Box::new(LayoutBoxModelObject::new(None));
         child.SetParent(&mut *parent as *mut LayoutBoxModelObject as *mut LayoutObject);
 
         let mut parent_layer = layer_for(&mut parent);
@@ -2000,8 +2000,8 @@ mod tests {
     #[test]
     fn descendant_dependent_flags_follow_the_source_layer_tree() {
         let _heap = foundation::LayoutHeapScope::new();
-        let mut parent = Box::new(LayoutBlock::new(std::ptr::null_mut()));
-        let mut child = Box::new(LayoutBlock::new(std::ptr::null_mut()));
+        let mut parent = Box::new(LayoutBlock::new(None));
+        let mut child = Box::new(LayoutBlock::new(None));
         let parent_object = (&mut *parent as *mut LayoutBlock).cast::<LayoutObject>();
         let child_object = (&mut *child as *mut LayoutBlock).cast::<LayoutObject>();
         unsafe { &mut *parent.VirtualChildren() }
@@ -2062,9 +2062,9 @@ mod tests {
     #[test]
     fn three_d_descendant_status_crosses_non_stacking_layer_subtrees() {
         let _heap = foundation::LayoutHeapScope::new();
-        let mut parent = Box::new(LayoutBlock::new(std::ptr::null_mut()));
-        let mut bridge = Box::new(LayoutBlock::new(std::ptr::null_mut()));
-        let mut transformed = Box::new(LayoutBlock::new(std::ptr::null_mut()));
+        let mut parent = Box::new(LayoutBlock::new(None));
+        let mut bridge = Box::new(LayoutBlock::new(None));
+        let mut transformed = Box::new(LayoutBlock::new(None));
         let parent_object = (&mut *parent as *mut LayoutBlock).cast::<LayoutObject>();
         let bridge_object = (&mut *bridge as *mut LayoutBlock).cast::<LayoutObject>();
         let transformed_object = (&mut *transformed as *mut LayoutBlock).cast::<LayoutObject>();
@@ -2130,9 +2130,9 @@ mod tests {
         use layout_geometry::geometry::overflow_clip_axes::kOverflowClipBothAxis;
 
         let _heap = foundation::LayoutHeapScope::new();
-        let mut parent = Box::new(LayoutBlock::new(std::ptr::null_mut()));
-        let mut bridge = Box::new(LayoutBlock::new(std::ptr::null_mut()));
-        let mut child = Box::new(LayoutBlock::new(std::ptr::null_mut()));
+        let mut parent = Box::new(LayoutBlock::new(None));
+        let mut bridge = Box::new(LayoutBlock::new(None));
+        let mut child = Box::new(LayoutBlock::new(None));
         let parent_object = (&mut *parent as *mut LayoutBlock).cast::<LayoutObject>();
         let bridge_object = (&mut *bridge as *mut LayoutBlock).cast::<LayoutObject>();
         let child_object = (&mut *child as *mut LayoutBlock).cast::<LayoutObject>();

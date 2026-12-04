@@ -28,7 +28,6 @@ use super::layout_box_layout::ShouldIncludeScrollbarGutter;
 use super::layout_box_model_object::{LayoutBoxModelObject, PaintLayerType};
 use super::layout_input_node::MinMaxSizesFloatInput;
 use super::layout_invalidation_reason;
-use super::layout_node_metadata::ContainerNode;
 use super::layout_object::{
     BoxQuadType, HitTestLocation, HitTestResult, LayoutObject, MarkingBehavior, PositionedState,
 };
@@ -233,8 +232,9 @@ impl DerefMut for LayoutView {
 
 impl LayoutView {
     // cpp: layoutng/internal/layout_view_layout.cc:22-33
-    pub fn new(input_root: *mut ContainerNode) -> Self {
-        assert!(!input_root.is_null());
+    pub fn new(input_root: Option<dom_node::Node>) -> Self {
+        // The LayoutView is created for the Document node (layout_view.cc);
+        // outside a Document lease (DOM-free layout) it has none.
         let mut view = Self {
             base_: LayoutBlockFlow::new(input_root),
             frame_view_pending_property_updates_: Default::default(),

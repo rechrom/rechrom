@@ -21,7 +21,7 @@ use super::super::layout_block::LayoutBlock;
 use super::super::layout_box::LayoutBox;
 use super::super::layout_box_model_object::LayoutBoxModelObject;
 use super::super::layout_invalidation_reason;
-use super::super::layout_node_metadata::{ContainerNode, Node};
+use super::super::layout_node_metadata::Node;
 use super::super::layout_object::{LayoutObject, StyleChangeContext};
 use super::super::layout_pass_scope::LayoutObjectFactoryScope;
 use super::super::outline_info::LayoutOutlineInfo;
@@ -160,7 +160,7 @@ impl LayoutBlockFlow {
     // During this C++ base constructor the virtual AllowsInlineChildren call
     // resolves to LayoutBlockFlow, not to any later-derived class.
     // cpp: layoutng/internal/layout_block_flow.cc:126-130
-    pub fn new(node: *mut ContainerNode) -> Self {
+    pub fn new(node: Option<dom_node::Node>) -> Self {
         let mut flow = Self {
             block_: LayoutBlock::new(node),
             inline_node_data_: Member::default(),
@@ -190,7 +190,7 @@ impl LayoutBlockFlow {
         input_owner: &LayoutObject,
         style: &ComputedStyle,
     ) -> *mut LayoutBlockFlow {
-        let flow = MakeGarbageCollected(Self::new(std::ptr::null_mut()));
+        let flow = MakeGarbageCollected(Self::new(None));
         unsafe { &mut *flow }.SetInputOwnerForAnonymous(input_owner);
         unsafe { &mut *flow }.SetStyle(style as *const ComputedStyle);
         flow

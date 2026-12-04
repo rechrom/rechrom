@@ -15,7 +15,7 @@ use layout_base::internal::inline_node::InlineNode;
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;
 use layout_base::internal::layout_inline::LayoutInline;
 use layout_base::internal::layout_input_node::MinMaxSizesFloatInput;
-use layout_base::internal::layout_node_metadata::{Element, Node, Text};
+use layout_base::internal::layout_object_factory_set::LayoutObjectCreation;
 use layout_base::internal::layout_object::LayoutObject;
 use layout_base::internal::layout_text::LayoutText;
 use layout_base::internal::layout_text_combine::LayoutTextCombine;
@@ -58,34 +58,38 @@ fn MeasureInline(
 }
 
 // cpp: layoutng_inline/assembly.cc:38-42
-fn CreateBlockRubyObject(node: &mut Node, _style: &ComputedStyle) -> *mut LayoutObject {
-    MakeGarbageCollected(LayoutRubyAsBlock::new(To::<Element>(&mut *node))) as *mut LayoutObject
+fn CreateBlockRubyObject(
+    creation: &LayoutObjectCreation<'_>,
+    _style: &ComputedStyle,
+) -> *mut LayoutObject {
+    MakeGarbageCollected(LayoutRubyAsBlock::new(creation.node)) as *mut LayoutObject
 }
 
 // cpp: layoutng_inline/assembly.cc:44-48
-fn CreateInlineObject(node: &mut Node, _style: &ComputedStyle) -> *mut LayoutObject {
-    MakeGarbageCollected(LayoutInline::new(To::<Element>(&mut *node))) as *mut LayoutObject
+fn CreateInlineObject(creation: &LayoutObjectCreation<'_>, _style: &ComputedStyle) -> *mut LayoutObject {
+    MakeGarbageCollected(LayoutInline::new(creation.node)) as *mut LayoutObject
 }
 
 // cpp: layoutng_inline/assembly.cc:50-54
-fn CreateLineBreakObject(node: &mut Node, _style: &ComputedStyle) -> *mut LayoutObject {
-    let element = To::<Element>(&mut *node);
-    MakeGarbageCollected(LayoutBR::new(unsafe { &mut *element })) as *mut LayoutObject
+fn CreateLineBreakObject(
+    creation: &LayoutObjectCreation<'_>,
+    _style: &ComputedStyle,
+) -> *mut LayoutObject {
+    MakeGarbageCollected(LayoutBR::new(creation.node)) as *mut LayoutObject
 }
 
 // cpp: layoutng_inline/assembly.cc:56-60
-fn CreateTextObject(node: &mut Node, _style: &ComputedStyle) -> *mut LayoutObject {
-    let text = To::<Text>(&mut *node);
-    MakeGarbageCollected(LayoutText::new(
-        text.cast::<Node>(),
-        unsafe { &*text }.data().clone(),
-    )) as *mut LayoutObject
+// Text::CreateTextLayoutObject: `LayoutText(this, data())`.
+fn CreateTextObject(creation: &LayoutObjectCreation<'_>, _style: &ComputedStyle) -> *mut LayoutObject {
+    MakeGarbageCollected(LayoutText::new(creation.node, creation.text.clone())) as *mut LayoutObject
 }
 
 // cpp: layoutng_inline/assembly.cc:62-66
-fn CreateWordBreakObject(node: &mut Node, _style: &ComputedStyle) -> *mut LayoutObject {
-    let element = To::<Element>(&mut *node);
-    MakeGarbageCollected(LayoutWordBreak::new(unsafe { &mut *element })) as *mut LayoutObject
+fn CreateWordBreakObject(
+    creation: &LayoutObjectCreation<'_>,
+    _style: &ComputedStyle,
+) -> *mut LayoutObject {
+    MakeGarbageCollected(LayoutWordBreak::new(creation.node)) as *mut LayoutObject
 }
 
 // cpp: layoutng_inline/assembly.cc:68-79

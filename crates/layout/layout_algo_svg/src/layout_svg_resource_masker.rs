@@ -12,7 +12,7 @@ pub struct LayoutSVGResourceMasker {
     resource: LayoutSVGResourceContainer,
 }
 impl LayoutSVGResourceMasker {
-    pub fn new(element: *mut Element) -> Self {
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
         let resource = LayoutSVGResourceContainer::new(element);
         resource.SetRuntimeClass(LayoutObjectClass::SvgResourceMasker);
         Self { resource }

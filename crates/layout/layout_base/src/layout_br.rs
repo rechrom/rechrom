@@ -3,7 +3,6 @@
 #![allow(non_snake_case)]
 
 use foundation::{String, Traceable, Visitor};
-use crate::internal::layout_node_metadata::{Element, Node};
 use crate::internal::layout_text::LayoutText;
 use std::ops::{Deref, DerefMut};
 
@@ -31,9 +30,9 @@ impl DerefMut for LayoutBR {
 impl LayoutBR {
     // cpp: layoutng_inline/layout_br.h:16
     // cpp: layoutng_inline/layout_br.cc:9-9
-    pub fn new(node: &mut Element) -> Self {
+    pub fn new(node: Option<dom_node::Node>) -> Self {
         Self {
-            text_: LayoutText::new(node as *mut Element as *mut Node, String::from("\n")),
+            text_: LayoutText::new(node, String::from("\n")),
         }
     }
 

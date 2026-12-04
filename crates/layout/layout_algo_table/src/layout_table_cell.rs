@@ -41,8 +41,8 @@ pub struct LayoutTableCell {
 }
 impl LayoutTableCell {
     // cpp: layoutng_table/layout_table_cell.cc:32-47
-    pub fn new(element: *mut Element) -> Self {
-        let base = LayoutBlockFlow::new(element.cast());
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
+        let base = LayoutBlockFlow::new(element);
         base.SetRuntimeClass(LayoutObjectClass::TableCell);
         let mut cell = Self {
             base,
@@ -60,7 +60,7 @@ impl LayoutTableCell {
             parent.StyleRef().AppliedTextDecorationData(),
         );
         parent.UpdateAnonymousChildStyle(std::ptr::null(), &mut builder);
-        let object = MakeGarbageCollected(Self::new(std::ptr::null_mut()));
+        let object = MakeGarbageCollected(Self::new(None));
         unsafe { &mut *object }.SetInputOwnerForAnonymous(parent);
         unsafe { &mut *object }.SetStyle(builder.TakeStyle());
         object

@@ -16,7 +16,7 @@ pub struct LayoutSVGResourcePaintServer {
     pattern: bool,
 }
 impl LayoutSVGResourcePaintServer {
-    pub fn new(element: *mut Element, pattern: bool) -> Self {
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>, pattern: bool) -> Self {
         let resource = LayoutSVGResourceContainer::new(element);
         resource.SetRuntimeClass(LayoutObjectClass::SvgResourcePaintServer);
         Self { resource, pattern }

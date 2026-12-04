@@ -8,7 +8,6 @@ use layout_base::internal::constraint_space_builder::ConstraintSpaceBuilder;
 use layout_base::internal::layout_block::LayoutBlock;
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;
 use layout_base::internal::layout_box::LayoutBox;
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use layout_base::internal::svg_layout_info::{SVGLayoutInfo, SVGLayoutResult};
 use layout_geometry::geometry::logical_size::LogicalSize;
@@ -24,8 +23,8 @@ pub struct LayoutSVGText {
 
 impl LayoutSVGText {
     // cpp: layoutng_svg/svg_layout_objects.cc:105-105
-    pub fn new(element: *mut Element) -> Self {
-        let flow = LayoutBlockFlow::new(element.cast());
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
+        let flow = LayoutBlockFlow::new(element);
         flow.SetRuntimeClass(LayoutObjectClass::SvgText);
         Self {
             flow,
