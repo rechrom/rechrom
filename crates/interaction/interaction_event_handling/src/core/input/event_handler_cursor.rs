@@ -137,56 +137,9 @@ pub enum CursorType {
     kNorthWestSouthEastNoResize,
 }
 
-// Source: core/css/css_properties.json5:3393-3407,5446-5452.
-// Generated ECursor/EResize values, without a Layout engine dependency.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ECursor {
-    kAuto,
-    kDefault,
-    kNone,
-    kContextMenu,
-    kHelp,
-    kPointer,
-    kProgress,
-    kWait,
-    kCell,
-    kCrosshair,
-    kText,
-    kVerticalText,
-    kAlias,
-    kCopy,
-    kMove,
-    kNoDrop,
-    kNotAllowed,
-    kEResize,
-    kNResize,
-    kNeResize,
-    kNwResize,
-    kSResize,
-    kSeResize,
-    kSwResize,
-    kWResize,
-    kEwResize,
-    kNsResize,
-    kNeswResize,
-    kNwseResize,
-    kColResize,
-    kRowResize,
-    kAllScroll,
-    kZoomIn,
-    kZoomOut,
-    kGrab,
-    kGrabbing,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EResize {
-    kNone,
-    kBoth,
-    kHorizontal,
-    kVertical,
-    kBlock,
-    kInline,
-}
+// Source: core/css/css_properties.json5:3393-3407,5446-5452. The generated
+// ECursor/EResize values are ComputedStyle's, in foundation (no Layout dependency).
+use foundation::{ECursor, EResize};
 
 // Source: ui/base/cursor/cursor.h:66-104; cursor.cc:38-61,92-108.
 // A bitmap reference retains the existing immutable resource. Pixel reads borrow

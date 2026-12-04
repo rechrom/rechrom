@@ -21,7 +21,6 @@ use interaction_hit_testing::core::{
     dom::node_hit_test,
     layout::hit_test_result::{HitTestNode as Node, HitTestResult},
 };
-use layout::values::ECursor as StyleCursor;
 use layout::queries::hit_test::{LayoutBox, LayoutBoxModelObject, LayoutObject};
 use layout_style::style::{
     computed_style::ComputedStyle, cursor_data::CursorData as StyleCursorData,
@@ -292,49 +291,8 @@ impl CursorStyleOwner for CursorScrollableArea {
         self.node.Context().diagnostics.clone()
     }
 }
-fn SourceCursor(style: &ComputedStyle) -> source::ECursor {
-    SourceCursorValue(style.Cursor())
-}
-fn SourceCursorValue(cursor: StyleCursor) -> source::ECursor {
-    use source::ECursor as Cursor;
-    match cursor {
-        StyleCursor::kAuto => Cursor::kAuto,
-        StyleCursor::kDefault => Cursor::kDefault,
-        StyleCursor::kNone => Cursor::kNone,
-        StyleCursor::kContextMenu => Cursor::kContextMenu,
-        StyleCursor::kHelp => Cursor::kHelp,
-        StyleCursor::kPointer => Cursor::kPointer,
-        StyleCursor::kProgress => Cursor::kProgress,
-        StyleCursor::kWait => Cursor::kWait,
-        StyleCursor::kCell => Cursor::kCell,
-        StyleCursor::kCrosshair => Cursor::kCrosshair,
-        StyleCursor::kText => Cursor::kText,
-        StyleCursor::kVerticalText => Cursor::kVerticalText,
-        StyleCursor::kAlias => Cursor::kAlias,
-        StyleCursor::kCopy => Cursor::kCopy,
-        StyleCursor::kMove => Cursor::kMove,
-        StyleCursor::kNoDrop => Cursor::kNoDrop,
-        StyleCursor::kNotAllowed => Cursor::kNotAllowed,
-        StyleCursor::kEResize => Cursor::kEResize,
-        StyleCursor::kNResize => Cursor::kNResize,
-        StyleCursor::kNeResize => Cursor::kNeResize,
-        StyleCursor::kNwResize => Cursor::kNwResize,
-        StyleCursor::kSResize => Cursor::kSResize,
-        StyleCursor::kSeResize => Cursor::kSeResize,
-        StyleCursor::kSwResize => Cursor::kSwResize,
-        StyleCursor::kWResize => Cursor::kWResize,
-        StyleCursor::kEwResize => Cursor::kEwResize,
-        StyleCursor::kNsResize => Cursor::kNsResize,
-        StyleCursor::kNeswResize => Cursor::kNeswResize,
-        StyleCursor::kNwseResize => Cursor::kNwseResize,
-        StyleCursor::kColResize => Cursor::kColResize,
-        StyleCursor::kRowResize => Cursor::kRowResize,
-        StyleCursor::kAllScroll => Cursor::kAllScroll,
-        StyleCursor::kZoomIn => Cursor::kZoomIn,
-        StyleCursor::kZoomOut => Cursor::kZoomOut,
-        StyleCursor::kGrab => Cursor::kGrab,
-        StyleCursor::kGrabbing => Cursor::kGrabbing,
-    }
+fn SourceCursor(style: &ComputedStyle) -> foundation::ECursor {
+    style.Cursor()
 }
 // One CursorComputedStyle per CursorStyleOwner.
 macro_rules! impl_cursor_computed_style {
@@ -354,25 +312,17 @@ impl CursorComputedStyle for $T {
                 .map(move |cursor| CursorData::new(cursor, gap.clone())),
         ))
     }
-    fn Cursor(&self) -> source::ECursor {
+    fn Cursor(&self) -> foundation::ECursor {
         self.WithCompiledStyle(SourceCursor)
-            .unwrap_or(source::ECursor::kAuto)
+            .unwrap_or(foundation::ECursor::kAuto)
     }
     fn IsHorizontalWritingMode(&self) -> bool {
         self.WithCompiledStyle(|style| style.IsHorizontalWritingMode())
             .unwrap_or(true)
     }
-    fn UsedResize(&self) -> source::EResize {
-        use foundation::EResize as Native;
-        self.WithCompiledStyle(|style| match style.UsedResize() {
-            Native::kNone => source::EResize::kNone,
-            Native::kBoth => source::EResize::kBoth,
-            Native::kHorizontal => source::EResize::kHorizontal,
-            Native::kVertical => source::EResize::kVertical,
-            Native::kBlock => source::EResize::kBlock,
-            Native::kInline => source::EResize::kInline,
-        })
-        .unwrap_or(source::EResize::kNone)
+    fn UsedResize(&self) -> foundation::EResize {
+        self.WithCompiledStyle(|style| style.UsedResize())
+            .unwrap_or(foundation::EResize::kNone)
     }
     fn ColorSchemeFlagsIsNormal(&self) -> bool {
         self.WithCompiledStyle(|style| style.ColorSchemeFlagsIsNormal())
