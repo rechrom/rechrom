@@ -3,7 +3,10 @@ mod support;
 use support::test_thread;
 
 use browser::page::Page;
-use layout::{result::FragmentPaintData, values::{FontFace, Offset}};
+use layout::{
+    result::{FragmentPaintData, LayoutResultHandle, PaintFragmentCursor},
+    values::{FontFace, Offset},
+};
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
@@ -78,20 +81,27 @@ fn fixture(css: &str, children: &str) -> Page {
 }
 
 fn find_fragment<'a>(
-    node: &'a FragmentPaintData,
+    handle: &'a LayoutResultHandle,
     parent: Offset,
     predicate: &impl Fn(&FragmentPaintData) -> bool,
 ) -> Option<(&'a FragmentPaintData, Offset)> {
-    let absolute = Offset {
-        x: parent.x + node.offset.x,
-        y: parent.y + node.offset.y,
-    };
-    if predicate(node) {
-        return Some((node, absolute));
+    fn visit<'a>(
+        node: PaintFragmentCursor<'a>,
+        parent: Offset,
+        predicate: &dyn Fn(&FragmentPaintData) -> bool,
+    ) -> Option<(&'a FragmentPaintData, Offset)> {
+        let data = node.PaintData();
+        let absolute = Offset {
+            x: parent.x + data.offset.x,
+            y: parent.y + data.offset.y,
+        };
+        if predicate(data) {
+            return Some((data, absolute));
+        }
+        node.Children()
+            .find_map(|child| visit(child, absolute, predicate))
     }
-    node.children
-        .iter()
-        .find_map(|child| find_fragment(child, absolute, predicate))
+    visit(PaintFragmentCursor::FromHandle(handle), parent, predicate)
 }
 
 fn item(page: &Page, name: &str) -> (Offset, layout::values::Size) {

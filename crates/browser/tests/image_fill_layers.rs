@@ -528,20 +528,24 @@ fn svg_reflection_mask_container_is_requested_before_resource_snapshot() {
         // this regression covers its resource request and exact publication.
         let artifact = &page.CurrentPaintArtifact().unwrap();
         for chunk in artifact.chunks.get(&paint::artifact::artifact_access()) {
-            for layer in chunk.properties.effect.filters.reflection_mask_layers() {
-                if let (Some(image), Some(key)) =
-                    (&layer.image, &layer.document_image_container_key)
-                {
-                    let image_resource::PaintImageContent::Document(content) = &image.content
-                    else {
-                        panic!()
-                    };
-                    assert!(
-                        content.exact_record_for(key).is_some(),
-                        "reflection retains the fulfilled snapshot"
-                    );
+            paint::artifact::property_cell::with_access(|access| {
+                let effect = chunk.properties.effect.state(access);
+                for layer in effect.filters.reflection_mask_layers() {
+                    if let (Some(image), Some(key)) =
+                        (&layer.image, &layer.document_image_container_key)
+                    {
+                        let image_resource::PaintImageContent::Document(content) =
+                            &image.content
+                        else {
+                            panic!()
+                        };
+                        assert!(
+                            content.exact_record_for(key).is_some(),
+                            "reflection retains the fulfilled snapshot"
+                        );
+                    }
                 }
-            }
+            });
         }
     });
 }

@@ -118,7 +118,7 @@ fn render(page: &Page, label: &str) -> Vec<u32> {
                     >(&variant.record)
                     .unwrap();
                     dump_artifact(
-                        &record.artifact,
+                        paint::artifact::DocumentRecordArtifact(record).unwrap(),
                         &dir.join(format!("{label}-document-{i}.txt")),
                     );
                     std::fs::write(
@@ -135,7 +135,7 @@ fn render(page: &Page, label: &str) -> Vec<u32> {
     }
     result
 }
-fn dump_artifact(a: &std::sync::Arc<PaintArtifact>, path: &std::path::Path) {
+fn dump_artifact(a: &PaintArtifact, path: &std::path::Path) {
     use std::fmt::Write;
     let mut dump = String::new();
     for (i, c) in a.chunks.get(&paint::artifact::artifact_access()).iter().enumerate() {

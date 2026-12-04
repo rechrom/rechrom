@@ -143,6 +143,7 @@ fn scroll_offset_y(page: &Page, id: u64) -> f64 {
     visit(PaintFragmentCursor::FromHandle(&frame.fragments), id)
         .unwrap()
         .PaintData()
+        .paint
         .ScrollOffset()
         .y
 }
@@ -285,33 +286,39 @@ fn sticky_constraint_reaches_the_paint_property_scroll_owner() {
         </style><body><div id=scroller><div id=sticky></div><div id=spacer></div></div>"#,
         );
         let artifact = &page.CurrentPaintArtifact().unwrap();
-        let sticky = artifact
-            .chunks.get(&paint::artifact::artifact_access())
-            .iter()
-            .find_map(|chunk| {
-                let mut transform = Some(&chunk.properties.transform);
+        let artifact_access = paint::artifact::artifact_access();
+        let chunks = artifact.chunks.get(&artifact_access);
+        let (found_vertical, found_horizontal) =
+            paint::artifact::property_cell::with_access(|access| {
+                let sticky = chunks
+                    .iter()
+                    .find_map(|chunk| {
+                        let mut transform = Some(&chunk.properties.transform);
+                        while let Some(node) = transform {
+                            if node.state(access).sticky_constraint.is_some() {
+                                return Some(node.clone());
+                            }
+                            transform = node.state(access).parent.as_ref();
+                        }
+                        None
+                    })
+                    .expect("sticky translation property");
+                let constraint = sticky.state(access).sticky_constraint.unwrap();
+                let vertical_owner = constraint.vertical.unwrap().scroll_container_client_id;
+                let horizontal_owner = constraint.horizontal.unwrap().scroll_container_client_id;
+                let mut found_vertical = false;
+                let mut found_horizontal = false;
+                let mut transform = sticky.state(access).parent.clone();
                 while let Some(node) = transform {
-                    if node.sticky_constraint.is_some() {
-                        return Some(node.clone());
+                    if let Some(scroll) = &node.state(access).scroll {
+                        let owner = scroll.state(access).owner_client_id;
+                        found_vertical |= owner == vertical_owner;
+                        found_horizontal |= owner == horizontal_owner;
                     }
-                    transform = node.parent.as_ref();
+                    transform = node.state(access).parent.clone();
                 }
-                None
-            })
-            .expect("sticky translation property");
-        let constraint = sticky.sticky_constraint.unwrap();
-        let vertical_owner = constraint.vertical.unwrap().scroll_container_client_id;
-        let horizontal_owner = constraint.horizontal.unwrap().scroll_container_client_id;
-        let mut found_vertical = false;
-        let mut found_horizontal = false;
-        let mut transform = sticky.parent.as_ref();
-        while let Some(node) = transform {
-            if let Some(scroll) = &node.scroll {
-                found_vertical |= scroll.owner_client_id == vertical_owner;
-                found_horizontal |= scroll.owner_client_id == horizontal_owner;
-            }
-            transform = node.parent.as_ref();
-        }
+                (found_vertical, found_horizontal)
+            });
         assert!(found_vertical && found_horizontal);
     });
 }

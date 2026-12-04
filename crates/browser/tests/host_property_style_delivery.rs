@@ -8,7 +8,7 @@ use browser::page::{Page, PageClient, ScriptEnvironment};
 use javascript::{
     javascript_runtime::JavaScriptException, quickjs_javascript_runtime::QuickJsJavaScriptRuntime,
 };
-use layout::result::FragmentPaintData;
+use layout::result::{FragmentPaintData, LayoutResultHandle, PaintFragmentCursor};
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
@@ -127,12 +127,15 @@ fn id(page: &Page, name: &str) -> u64 {
         .unwrap_or_else(|| panic!("missing native DOM node {name}"))
 }
 
-fn find(root: &FragmentPaintData, id: u64) -> Option<&FragmentPaintData> {
-    if root.node_id == id {
-        Some(root)
-    } else {
-        root.children.iter().find_map(|child| find(child, id))
+fn find(handle: &LayoutResultHandle, id: u64) -> Option<&FragmentPaintData> {
+    fn visit(node: PaintFragmentCursor<'_>, id: u64) -> Option<PaintFragmentCursor<'_>> {
+        if node.PaintData().node_id == id {
+            Some(node)
+        } else {
+            node.Children().find_map(|child| visit(child, id))
+        }
     }
+    visit(PaintFragmentCursor::FromHandle(handle), id).map(PaintFragmentCursor::PaintData)
 }
 
 fn assert_control_state(page: &Page, control_id: u64, checked: bool, value: &str) {

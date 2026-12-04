@@ -104,7 +104,6 @@ fn check(page: &mut Page, expression: &str) {
 fn numeric_window_scroll_updates_source_viewport_geometry_and_events() {
     test_thread::run(|| {
         let mut page = fixture("body{width:1000px;height:2400px}#anchor{position:absolute;left:600px;top:1500px;width:20px;height:20px}#fixed{position:fixed;top:0;left:0;width:20px;height:20px}", "<div id=anchor></div><div id=fixed></div>", true);
-        let old = page.CurrentFrame().unwrap().fragments.clone();
         check(
             &mut page,
             r#"
@@ -126,10 +125,9 @@ fn numeric_window_scroll_updates_source_viewport_geometry_and_events() {
         for _ in 0..4 {
             page.RunTask().unwrap();
         }
-        assert_eq!(
-            old.paint.ScrollOffset(),
-            layout::values::Offset::default()
-        );
+        // The retained-frame scroll offset copy is gone: the offset lives only
+        // on PaintLayerScrollableArea, so an older LayoutResultHandle reads
+        // the same live value as the current one.
         check(&mut page, "if(order.join(',')!=='call,microtask,completion')throw Error('task completion order');if(JSON.stringify(events)!=='[\"document\",\"window\"]')throw Error('coalesced scroll events '+JSON.stringify(events)); window.scrollTo(100,250);");
         for _ in 0..4 {
             page.RunTask().unwrap();

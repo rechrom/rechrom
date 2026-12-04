@@ -6,7 +6,7 @@ use support::test_thread;
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::{
-    result::FragmentPaintData,
+    result::{FragmentPaintData, LayoutResultHandle, PaintFragmentCursor},
     values::{FontFace, TransformMatrix},
     testing::{LayoutObject, LayoutObjectFactoryScope},
 };
@@ -121,14 +121,15 @@ fn native<'a>(page: &'a Page, name: &str) -> &'a LayoutObject {
     panic!("missing native layout object {name}")
 }
 
-fn find_fragment(node: &FragmentPaintData, wanted: u64) -> Option<&FragmentPaintData> {
-    if node.node_id == wanted {
-        Some(node)
-    } else {
-        node.children
-            .iter()
-            .find_map(|child| find_fragment(child, wanted))
+fn find_fragment(handle: &LayoutResultHandle, wanted: u64) -> Option<&FragmentPaintData> {
+    fn find(node: PaintFragmentCursor<'_>, wanted: u64) -> Option<PaintFragmentCursor<'_>> {
+        if node.PaintData().node_id == wanted {
+            Some(node)
+        } else {
+            node.Children().find_map(|child| find(child, wanted))
+        }
     }
+    find(PaintFragmentCursor::FromHandle(handle), wanted).map(PaintFragmentCursor::PaintData)
 }
 
 fn fragment<'a>(page: &'a Page, name: &str) -> &'a FragmentPaintData {
@@ -444,8 +445,9 @@ fn fetched_svg_image_publishes_a_nested_viewport_record() {
             paint::artifact::DocumentPaintArtifactRecord,
         >(record)
         .expect("SVG PaintArtifact record");
-        let shape = record
-            .artifact
+        let recording = paint::artifact::DocumentRecordArtifact(record)
+            .expect("SVG record keeps its producing PaintArtifact");
+        let shape = recording
             .items
             .iter()
             .find(|item| {
@@ -455,7 +457,7 @@ fn fetched_svg_image_publishes_a_nested_viewport_record() {
                     && item.color.blue == 0.
             })
             .expect("nested red rectangle is recorded");
-        let draws = rectangle_draws(&record.artifact, shape.node_id, true);
+        let draws = rectangle_draws(recording, shape.node_id, true);
         assert_eq!(draws.len(), 1);
         assert_rect(draws[0], rect(20., 10., 20., 10.));
     });

@@ -519,9 +519,11 @@ fn layout_image_style_changes_follow_replaced_lifecycle() {
         input.ClearNeedsLayoutWithoutPaintInvalidation();
         input.ClearIntrinsicLogicalWidthsDirty();
         let object: &LayoutObject = input;
-        object
-            .GetMutableForPainting()
-            .ClearNeedsPaintPropertyUpdateForTesting();
+        // ClearNeedsPaintPropertyUpdateForTesting is DCHECK-only
+        // (layout_object.h:3021-3023); PrePaint's ClearPaintFlags clears the
+        // same bit in every build.
+        object.GetMutableForPainting().ClearPaintFlags();
+        assert!(!input.NeedsPaintPropertyUpdate());
         let mut oriented = ComputedStyleBuilder::from_style(input.StyleRef());
         oriented.SetImageOrientation(RespectImageOrientationEnum::kDoNotRespectImageOrientation);
         input.SetStyle(oriented.TakeStyle());

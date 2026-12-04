@@ -214,16 +214,19 @@ fn root_sticky_fixed_and_clipped_pixels_follow_scroll_and_return() {
                 let mut node = Some(chunk.properties.transform.clone());
                 while let Some(transform) = node {
                     transforms.insert(transform.id, transform.clone());
-                    node = transform.parent.clone();
+                    node = paint::artifact::property_cell::with_access(|access| {
+                        transform.state(access).parent.clone()
+                    });
                 }
             }
             let mut checked = 0;
             for transform in transforms.values() {
-                if let Some(axis) = transform
-                    .sticky_constraint
-                    .and_then(|constraint| constraint.vertical)
-                {
-                    assert_eq!(transform.matrix.values[13], axis.current_sticky_offset);
+                let (sticky, ty) = paint::artifact::property_cell::with_access(|access| {
+                    let state = transform.state(access);
+                    (state.sticky_constraint, state.matrix.values[13])
+                });
+                if let Some(axis) = sticky.and_then(|constraint| constraint.vertical) {
+                    assert_eq!(ty, axis.current_sticky_offset);
                     checked += 1;
                 }
             }
