@@ -1223,7 +1223,7 @@ impl LoaderHost for FrameLoaderHost {
     }
 }
 /// A child frame's resource host. Its fetcher runs the same owner methods as
-/// the local root's (crates/document/document_resources); the child only
+/// the local root's (crates/loader/document_resources); the child only
 /// schedules its own Document's rendering (Document::ScheduleVisualUpdate)
 /// through the local root.
 impl document_resources::DocumentResourceHost for FrameDocumentLoader {

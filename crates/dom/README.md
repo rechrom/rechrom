@@ -78,7 +78,7 @@ include imports and comments and are meant for sizing, not exactness.
 
 | Handle | Defined | Carries | Uses | Replacement |
 |---|---|---|---|---|
-| `DOMOwnerHandle` | `dom/dom_node/src/persistent_document.rs` (now alias of `dom::Node`) | arena id + node id | 250 in 63 files: dom 150, browser 33, interaction_event_dispatch 10, interaction_default 10, webapi_events 9, style 8, document_loader 7, interaction 7, html 4, loader 3. R2-C3: none left in `crates/webapi` or Interaction's `EventListenerInterest` | `dom::Node` (rename only) |
+| `DOMOwnerHandle` | `dom/dom_node/src/persistent_document.rs` (now alias of `dom::Node`) | arena id + node id | 250 in 63 files: dom 150, browser 33, interaction_event_dispatch 10, interaction_default 10, webapi_events 9, style 8, document_loader 7, interaction 7, html 4, loader 3. R2-C3: none left in `crates/script/webapi` or Interaction's `EventListenerInterest` | `dom::Node` (rename only) |
 | bare `u64` node id + arena lookup | `PersistentDocument::FindNodeById` (`persistent_document.rs` ~9725) | node id only; arena implied by whichever owner the caller holds | `FindNodeById` 602 in 188 files: dom 166, browser 86, interaction_editing 74, interaction_default 61, interaction_focus 43, webapi_dom 38, interaction 24, webapi_html 20, style 19, webapi 16 | `dom::Node` / `Element` + `Index(&doc)` at engine boundaries; arena-internal code keeps `usize` indices |
 | `NodeHandle(index)` / `RootHandle()` / `NodeDocumentHandle(index)` | `persistent_document.rs` | produce `DOMOwnerHandle` | 91 / 260 / 30 (browser 71 `RootHandle`, interaction_editing 47, dom 43, style 19, interaction_event_dispatch 14, html 13) | stay; return `dom::Node` |
 | `TargetIdentity { owner: DOMOwnerHandle, id }` | `interaction_event_dispatch/src/core/dom/events/node_event_targets.rs:39` | document root handle + node id (0 = Window) | 14, 1 file | `dom::Node` (window keyed separately) |
@@ -163,7 +163,7 @@ as `LayoutSVGResourceClipper` / `LayoutSVGResourceMasker` read `Element` +
    document-focus door take `dom::Node` / `dom::Element`. A node
    wrapper's `HostObjectId` is still its node id in the Window's arena,
    so the unwrap (`FindNodeById(id)` then `NodeHandle` / `ElementHandle`)
-   stays at each binding entry (87 `FindNodeById` in `crates/webapi`)
+   stays at each binding entry (87 `FindNodeById` in `crates/script/webapi`)
    until the runtime keys node wrappers by `dom::Node`.
 6. **Layout / browser**: `LayoutObject::GetNode()` returns `dom::Node`
    instead of the `InputId` u64; browser call sites follow each engine.

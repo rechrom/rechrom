@@ -4,21 +4,21 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-intersection_observer = { path = "../../webapi/intersection_observer" }
-resize_observer = { path = "../../webapi/resize_observer" }
+intersection_observer = { path = "../../script/webapi/intersection_observer" }
+resize_observer = { path = "../../script/webapi/resize_observer" }
 scroll_snap = { path = "../../compositor/scroll_snap" }
-browser_tracing = { path = "../../tracing" }
-foundation = { path = "../../foundation" }
-font_engine = { path = "../../font_engine" }
-text_break = { path = "../../text_break" }
+browser_tracing = { path = "../../base/tracing" }
+foundation = { path = "../../base" }
+font_engine = { path = "../../text/font_engine" }
+text_break = { path = "../../text/text_break" }
 layout_geometry = { path = "../layout_geometry" }
 layout_style = { path = "../layout_style" }
 paint_input_types = { path = "../paint_input_types" }
 # Pure ComputedStyle -> paint-value projection shared with Style.
-layout_style_paint = { path = "../../layout/layout_style_paint" }
-icu_bidi = { path = "../../icu_bidi" }
-cssom = { path = "../../cssom" }
-image_resource = { path = "../../image_resource" }
+layout_style_paint = { path = "../layout_style_paint" }
+icu_bidi = { path = "../../base/icu_bidi" }
+cssom = { path = "../../dom/cssom" }
+image_resource = { path = "../../loader/image_resource" }
 # Skia path value service for motion-path sampling (paint_skia::motion_path;
 # Blink core/style/computed_style.cc CalculatePointAndTangentOnBasicShape).
 paint_skia = { path = "../../paint/paint_skia" }

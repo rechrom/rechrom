@@ -1,0 +1,13 @@
+[package]
+name = "cssom"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+foundation = { path = "../../base" }
+
+[dev-dependencies]
+css_parser = { path = "../css_parser", features = ["tokenizer"] }
+
+[lib]
+path = "src/lib.rs"

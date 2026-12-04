@@ -239,9 +239,9 @@ fn layout_image_opaque_foreground_matches_loaded_pixels_and_style_coverage() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();
         let opaque =
-            include_bytes!("../../image_decoder/tests/fixtures/avif-source/paris_icc_exif_xmp.png");
+            include_bytes!("../../loader/image_decoder/tests/fixtures/avif-source/paris_icc_exif_xmp.png");
         let alpha =
-            include_bytes!("../../image_decoder/tests/fixtures/avif-source/alpha-libyuv.png");
+            include_bytes!("../../loader/image_decoder/tests/fixtures/avif-source/alpha-libyuv.png");
 
         let page = fixture(opaque, "");
         assert!(image_box(&page).ComputeBackgroundIsKnownToBeObscured());
@@ -280,9 +280,9 @@ fn paint_skips_only_a_layout_image_background_known_to_be_obscured() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();
         let opaque =
-            include_bytes!("../../image_decoder/tests/fixtures/avif-source/paris_icc_exif_xmp.png");
+            include_bytes!("../../loader/image_decoder/tests/fixtures/avif-source/paris_icc_exif_xmp.png");
         let alpha =
-            include_bytes!("../../image_decoder/tests/fixtures/avif-source/alpha-libyuv.png");
+            include_bytes!("../../loader/image_decoder/tests/fixtures/avif-source/alpha-libyuv.png");
 
         let opaque_page = fixture(opaque, "");
         assert!(image_box(&opaque_page).ComputeBackgroundIsKnownToBeObscured());
@@ -325,7 +325,7 @@ fn layout_image_replaced_content_matches_object_fit_position_and_clip_contract()
         let registry = browser::CreateLayoutRegistry();
         let _factories = LayoutObjectFactoryScope::new(&registry.objects);
         let image =
-            include_bytes!("../../image_decoder/tests/fixtures/avif-source/paris_icc_exif_xmp.png");
+            include_bytes!("../../loader/image_decoder/tests/fixtures/avif-source/paris_icc_exif_xmp.png");
 
         let page = fixture(image, "");
         assert_replaced_rect(&page, [0.0, 0.0, 80.0, 80.0]);
@@ -477,7 +477,7 @@ fn layout_image_style_changes_follow_replaced_lifecycle() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();
         let image =
-            include_bytes!("../../image_decoder/tests/fixtures/avif-source/paris_icc_exif_xmp.png");
+            include_bytes!("../../loader/image_decoder/tests/fixtures/avif-source/paris_icc_exif_xmp.png");
 
         let page = fixture(image, "");
         let registry = browser::CreateLayoutRegistry();
@@ -538,7 +538,7 @@ fn layout_image_visual_overflow_matches_replaced_effect_geometry() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();
         let image =
-            include_bytes!("../../image_decoder/tests/fixtures/avif-source/paris_icc_exif_xmp.png");
+            include_bytes!("../../loader/image_decoder/tests/fixtures/avif-source/paris_icc_exif_xmp.png");
         let registry = browser::CreateLayoutRegistry();
         let _factories = LayoutObjectFactoryScope::new(&registry.objects);
 

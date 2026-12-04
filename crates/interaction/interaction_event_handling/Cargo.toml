@@ -5,7 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
-foundation = { path = "../../foundation" }
+foundation = { path = "../../base" }
 dom = { path = "../../dom" }
 # EventHandler's drag image, scroll-corner and fragment queries go through the
 # Layout facade's borrowed views.
@@ -17,9 +17,9 @@ interaction_focus = { path = "../interaction_focus" }
 interaction_editing = { path = "../interaction_editing" }
 interaction_default = { path = "../interaction_default" }
 interaction_scrolling = { path = "../interaction_scrolling" }
-image_resource = { path = "../../image_resource" }
+image_resource = { path = "../../loader/image_resource" }
 # SelectCursor reads the hit LayoutObject's ComputedStyle cursor list and
 # each cursor's StyleImage (event_handler.cc:573-844; cursor_data.h).
 layout_style = { path = "../../layout/layout_style" }
 # MouseFrameGeometry::EnumerateDroppedDirectory names the dropped File.
-fileapi = { path = "../../webapi/fileapi" }
+fileapi = { path = "../../script/webapi/fileapi" }

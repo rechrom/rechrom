@@ -1,0 +1,8 @@
+[package]
+name = "canvas_record"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+canvas_resource = { path = "../canvas_resource" }
+foundation = { path = "../../../base" }

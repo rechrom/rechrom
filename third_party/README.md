@@ -10,7 +10,7 @@ License file SHA-256:
 `368cca1106be99d39ecd32a38d8305585d802a475effb66380b91ffc9bcf709b`
 
 The standardized sequence table in
-`crates/text_break/src/variation_sequence_data.rs` is derived
+`crates/text/text_break/src/variation_sequence_data.rs` is derived
 from that revision's
 `third_party/blink/renderer/platform/text/character_variation_sequences.cc`:
 
@@ -87,7 +87,7 @@ The SVG geometry producer and Paint validity repair follow Chromium revision
 `6c1d401fcca5e1b0030563a90c2f2bba168e0c15` and its DEPS-pinned Skia revision
 `cacf77bdba7ba7df8ea7236d7e14b08c658ff368`.
 `NOTICE.chromium-svg-empty-contours` preserves source-specific notices;
-the Skia BSD license is retained unchanged in `crates/skia/LICENSE`.
+the Skia BSD license is retained unchanged in `crates/base/skia/LICENSE`.
 
 ## DOM template primitives
 

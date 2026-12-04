@@ -14,7 +14,7 @@ publish = false
 # Document and Element focus code reads the live DOM arena
 # (core/dom/document.rs, core/dom/element.rs).
 dom = { path = "../../dom" }
-foundation = { path = "../../foundation" }
+foundation = { path = "../../base" }
 interaction_event_dispatch = { path = "../interaction_event_dispatch" }
 # Focus navigation reads resident Layout facts and the grid focusgroup's
 # LayoutTable cursors through the `layout` facade only.

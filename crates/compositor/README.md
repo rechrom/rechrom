@@ -62,7 +62,7 @@ and `tools/crate_ladder` `compositor_three_doors`):
   `raster` service implements them), `cc_base` (cc/base: MathUtil, Region,
   the subnormal-float scope; `compositor_tree` re-exports it). They depend
   only on each other and on value crates (including `gfx`, the ui/gfx values
-  under `crates/foundation/gfx`, and `viz_common`, the components/viz/common
+  under `crates/base/gfx`, and `viz_common`, the components/viz/common
   frame values under `crates/viz/`); Layerize and crates outside this family
   may use them. Viz and the renderer name only `cc_base` among them, as
   components/viz/service depends on //cc/base; the raster service names

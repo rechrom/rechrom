@@ -6,4 +6,4 @@ publish = false
 
 [dependencies]
 # ui/gfx geometry values (re-exported as `geometry` and `source_geometry`).
-gfx = { path = "../../foundation/gfx" }
+gfx = { path = "../../base/gfx" }

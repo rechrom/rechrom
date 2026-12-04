@@ -4211,7 +4211,7 @@ impl PageState {
 }
 
 /// The local root's resource host: its fetcher's owners already changed in
-/// place (crates/document/document_resources); Page merges the invalidation
+/// place (crates/loader/document_resources); Page merges the invalidation
 /// and routes the frames its compositor and paint engine hold.
 impl document_resources::DocumentResourceHost for PageState {
     fn InvalidateLifecycle(&self, invalidation: foundation::LifecycleInvalidation) {

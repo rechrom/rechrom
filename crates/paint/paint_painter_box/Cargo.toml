@@ -8,9 +8,9 @@ edition = "2021"
 # PainterRegistry entries (`registration::Register`); names no other
 # painter family.
 [dependencies]
-browser_tracing = { path = "../../tracing" }
-foundation = { path = "../../foundation" }
-image_resource = { path = "../../image_resource" }
+browser_tracing = { path = "../../base/tracing" }
+foundation = { path = "../../base" }
+image_resource = { path = "../../loader/image_resource" }
 layout = { path = "../../layout/layout" }
 layout_style = { path = "../../layout/layout_style" }
 layout_style_paint = { path = "../../layout/layout_style_paint" }

@@ -8,7 +8,7 @@ edition = "2021"
 # the `paint_artifact` geometry values. A value root: Paint, paint_skia and
 # Interaction name it; it names only value roots.
 [dependencies]
-foundation = { path = "../../foundation" }
+foundation = { path = "../../base" }
 layout_geometry = { path = "../../layout/layout_geometry" }
 layout_style = { path = "../../layout/layout_style" }
 paint_artifact = { path = "../paint_artifact" }

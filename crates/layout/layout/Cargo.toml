@@ -7,9 +7,9 @@ edition = "2021"
 # engines depend on this crate only; the core engine, its translated
 # algorithms and the base crate stay private Layout packages.
 [dependencies]
-foundation = { path = "../../foundation" }
-image_resource = { path = "../../image_resource" }
-intersection_observer = { path = "../../webapi/intersection_observer" }
+foundation = { path = "../../base" }
+image_resource = { path = "../../loader/image_resource" }
+intersection_observer = { path = "../../script/webapi/intersection_observer" }
 scroll_snap = { path = "../../compositor/scroll_snap" }
 # Consumers already compile Layout with the in-progress editing/inline
 # surface (dom, interaction, html); the facade exposes that same surface.

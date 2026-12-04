@@ -1,0 +1,404 @@
+// The Web IDL runtime of the generated bindings (webidl_codegen emit_js;
+// Blink platform/bindings/idl_member_installer.cc and the conversion
+// helpers of bindings/core/v8): the realm's host entry points, receiver
+// brand checks, interface / attribute / operation / iterable installers and
+// the ECMAScript-to-IDL conversions the generated members call. At the top
+// of the DOM bootstrap's scope, before every generated installation
+// (`ComposeDOMBootstrap`), which ends with `idlCompleteBootstrap`.
+// `install` / `wrap` are the realm runtime's native registration functions
+// (javascript's InstallInterfacePrototype / RegisterBindingFunction on the
+// global host). `idlMember(interface, index, kind)` creates a generated
+// member's own native function (javascript's BindingMember: Blink's
+// generated per-member V8 callbacks), called as `member(receiver, ...)`;
+// the generated members make every host call through one, so no member
+// name crosses per call. The other host entries are the realm's own
+// algorithms: the brand check, native getter creation, the fetch() load
+// and the [HTMLConstructor] step.
+const install = __idlInstall, wrap = __idlRegister, idlMember = __idlMember;
+const hostHasInterface = __domHasInterface, hostCreateGetter = __domCreateGetter;
+const hostFetchStart = __fetchStart, hostHTMLConstruct = __htmlConstruct;
+// `idlMember`'s kinds (javascript's HostBindingKind::FromIndex).
+const IDL_SETTER = 0, IDL_OPERATION = 1, IDL_STATIC = 2, IDL_CONSTRUCTOR = 3,
+  IDL_FACTORY = 4, IDL_STRINGIFIER = 5, IDL_ITERATE = 6, IDL_HANDLER_GET = 7,
+  IDL_HANDLER_SET = 8;
+wrap('__callEventHandler',function(callback,event){if(callback.call(this,event)===false)event.preventDefault();});
+// v8::JSON::Parse / Stringify: the realm's intrinsic JSON functions,
+// captured before author script can replace them (Body.json,
+// Response.json, XMLHttpRequest's json response).
+wrap('__jsonParse',JSON.parse);
+wrap('__jsonStringify',JSON.stringify);
+// Blink's IDLMemberInstaller installs ordinary members on interface prototypes.
+// Let the engine choose own/author/native descriptors, then validate the native
+// declaring-interface brand of the actual receiver. Never infer it from `instanceof`.
+const attributeString = String, attributeTypeError = TypeError;
+// Blink's generated bindings read an immutable native wrapper type tag in the
+// same call frame. Rechrom's equivalent tag lives behind the host boundary, so
+// retain successful checks by interface instead of crossing that boundary for
+// every method and setter on the same wrapper. Only positive results are
+// cached: author objects and proxies still take the native validation path on
+// every attempted invocation, and changing a prototype never grants a brand.
+const interfaceBrands = new Map();
+function hasInterface(receiver, name) {
+  if ((typeof receiver !== 'object' || receiver === null) && typeof receiver !== 'function') return false;
+  let branded = interfaceBrands.get(name);
+  if (branded?.has(receiver)) return true;
+  if (!hostHasInterface(receiver, name)) return false;
+  if (!branded) interfaceBrands.set(name, branded = new WeakSet());
+  branded.add(receiver);
+  return true;
+}
+function requireInterface(receiver, name) {
+  if (!hasInterface(receiver, name)) throw new attributeTypeError('Illegal invocation');
+}
+function attributeDOMString(value) {
+  if (typeof value === 'symbol') throw new attributeTypeError('Cannot convert a Symbol to DOMString');
+  return attributeString(value);
+}
+const nullToEmptyString = value => value === null ? '' : attributeDOMString(value);
+const nullableString = value => value == null ? '' : attributeDOMString(value);
+// WebIDL runtime of the generated bindings (crates/script/webapi/webidl_codegen
+// emit_js; Blink platform/bindings/idl_member_installer.cc and the
+// conversion helpers of bindings/core/v8). Called while the generated
+// installation above runs and from its members.
+function idlInterface(cls, name, length, global) {
+  Object.defineProperty(cls, 'length', {value:length, configurable:true});
+  if (global) Object.defineProperty(globalThis, name, {value:cls, writable:true, configurable:true});
+  Object.defineProperty(cls.prototype, Symbol.toStringTag, {value:name, configurable:true});
+  install(name, cls.prototype);
+}
+// A namespace object (Web IDL 3.13; css.idl's CSS): an ordinary object
+// (its [[Prototype]] is %Object.prototype%) with the namespace's class
+// string, a writable, configurable, non-enumerable global property.
+function idlNamespace(object, name) {
+  Object.defineProperty(object, Symbol.toStringTag, {value:name, configurable:true});
+  Object.defineProperty(globalThis, name, {value:object, writable:true, configurable:true});
+}
+// A promise-returning operation's exception becomes a rejected promise
+// (Web IDL 3.7.7; Blink's ExceptionToRejectPromiseScope), through the
+// realm's intrinsic Promise.reject.
+const idlRejected = Promise.reject.bind(Promise);
+function idlConstants(cls, entries) {
+  for (const [name, value] of entries) {
+    Object.defineProperty(cls, name, {value, enumerable:true});
+    Object.defineProperty(cls.prototype, name, {value, enumerable:true});
+  }
+}
+// [LegacyUnforgeable] members are non-configurable. Host wrappers are
+// created natively without a script hook, so they stay on the prototype.
+function idlAttribute(prototype, interfaceName, member, lenient, setter, unforgeable) {
+  const descriptor = {configurable:!unforgeable, enumerable:true,
+    get: hostCreateGetter(interfaceName, member, lenient)};
+  if (setter) {
+    Object.defineProperty(setter, 'name', {value:'set ' + member, configurable:true});
+    descriptor.set = setter;
+  }
+  Object.defineProperty(prototype, member, descriptor);
+}
+// An EventHandler attribute (Blink bind_gen attribute.py `is_event_handler`:
+// EventTarget::GetAttributeEventListener / SetAttributeEventListener with
+// the attribute name minus `on`) at registration index `index`: its two
+// member functions. The host converts the value (a function installs a
+// JSEventHandler, anything else clears it).
+function idlEventHandler(target, interfaceName, member, index, lenient, isGlobal) {
+  const getHandler = idlMember(interfaceName, index, IDL_HANDLER_GET);
+  const setHandler = idlMember(interfaceName, index, IDL_HANDLER_SET);
+  const get = isGlobal
+    ? function() { idlGlobalReceiver(this); return getHandler(globalThis); }
+    : function() {
+        if (lenient && !hasInterface(this, interfaceName)) return undefined;
+        requireInterface(this, interfaceName);
+        return getHandler(this);
+      };
+  const set = isGlobal
+    ? function(value) { idlGlobalReceiver(this); setHandler(globalThis, value); }
+    : function(value) {
+        if (lenient && !hasInterface(this, interfaceName)) return;
+        requireInterface(this, interfaceName);
+        setHandler(this, value);
+      };
+  Object.defineProperty(get, 'name', {value:'get ' + member, configurable:true});
+  Object.defineProperty(set, 'name', {value:'set ' + member, configurable:true});
+  Object.defineProperty(target, member, {configurable:true, enumerable:true, get, set});
+}
+function idlOperation(target, member, length, method, unforgeable) {
+  Object.defineProperties(method, {name:{value:member, configurable:true}, length:{value:length, configurable:true}});
+  Object.defineProperty(target, member, {configurable:!unforgeable, enumerable:true, writable:!unforgeable, value:method});
+}
+// A regular member of the [Global] interface (Window): its receiver is the
+// global object itself; an undefined or null this value selects it (Web IDL
+// 3.7.6 / 3.7.7 "If thisValue is null or undefined, set O to the realm's
+// global object").
+function idlGlobalReceiver(receiver) {
+  if (receiver != null && receiver !== globalThis) throw new TypeError('Illegal invocation');
+}
+// Web IDL 3.7.9 iterable declarations (Blink bind_gen make_iterable and
+// bindings/core/v8/iterable.h): entries / keys / values / forEach /
+// @@iterator on the interface prototype and a "<Name> Iterator" prototype
+// (whose [[Prototype]] is %IteratorPrototype%). next() asks the native for
+// the item at the iterator's index of the current values to iterate over:
+// a [key, value] pair, the value of a value iterator, or null at the end.
+// Called while the generated installation runs, so it reads only what is
+// already initialized.
+function idlIterable(prototype, name, pair) {
+  const iterate = idlMember(name, 0, IDL_ITERATE);
+  const iteratorPrototype = Object.create(Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())));
+  const states = new WeakMap();
+  const create = (target, kind) => {
+    const iterator = Object.create(iteratorPrototype);
+    states.set(iterator, {target, kind, index: 0});
+    return iterator;
+  };
+  const next = function next() {
+    const state = states.get(this);
+    if (state === undefined) throw new TypeError('Illegal invocation');
+    if (state.target === null) return {value: undefined, done: true};
+    const item = iterate(state.target, state.index);
+    if (item == null) { state.target = null; return {value: undefined, done: true}; }
+    state.index++;
+    if (!pair) return {value: state.kind === 'key' ? state.index - 1 : state.kind === 'entry' ? [state.index - 1, item] : item, done: false};
+    return {value: state.kind === 'key' ? item[0] : state.kind === 'value' ? item[1] : [item[0], item[1]], done: false};
+  };
+  Object.defineProperty(iteratorPrototype, 'next', {value: next, writable: true, enumerable: true, configurable: true});
+  Object.defineProperty(iteratorPrototype, Symbol.toStringTag, {value: name + ' Iterator', configurable: true});
+  const method = (member, kind) => {
+    const f = {[member]() { requireInterface(this, name); return create(this, kind); }}[member];
+    Object.defineProperty(f, 'length', {value: 0, configurable: true});
+    Object.defineProperty(prototype, member, {value: f, writable: true, enumerable: true, configurable: true});
+    return f;
+  };
+  const entries = method('entries', 'entry');
+  method('keys', 'key');
+  method('values', 'value');
+  const forEach = {forEach(callback, thisArg = undefined) {
+    requireInterface(this, name);
+    if (typeof callback !== 'function')
+      throw new TypeError("Failed to execute 'forEach' on '" + name + "': The callback provided as parameter 1 is not a function.");
+    for (let index = 0; ; index++) {
+      const item = iterate(this, index);
+      if (item == null) return;
+      if (pair) Reflect.apply(callback, thisArg, [item[1], item[0], this]);
+      else Reflect.apply(callback, thisArg, [item, index, this]);
+    }
+  }}.forEach;
+  Object.defineProperty(forEach, 'length', {value: 1, configurable: true});
+  Object.defineProperty(prototype, 'forEach', {value: forEach, writable: true, enumerable: true, configurable: true});
+  Object.defineProperty(prototype, Symbol.iterator, {value: pair ? entries : prototype.values, writable: true, configurable: true});
+}
+// A value iterator over an indexed property getter: %Array.prototype%'s
+// entries / keys / values / forEach, and values as @@iterator.
+function idlArrayIterable(prototype) {
+  for (const member of ['entries', 'keys', 'values', 'forEach'])
+    Object.defineProperty(prototype, member, {value: Array.prototype[member], writable: true, enumerable: true, configurable: true});
+  Object.defineProperty(prototype, Symbol.iterator, {value: Array.prototype.values, writable: true, configurable: true});
+}
+// The structured wire (webidl_codegen Wire::Structured,
+// webapi_bindings::idl::WireStructured): a converted value appends
+// `0, value`; a sequence (Web IDL 3.2.27) `1, count, items...`; a record
+// (3.2.28: the enumerable own properties in [[OwnPropertyKeys]] order)
+// `2, count, key, value...`.
+function idlSequenceFlat(value, convert, message, out) {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) throw new TypeError(message);
+  const method = value[Symbol.iterator];
+  if (typeof method !== 'function') throw new TypeError(message);
+  const at = out.length;
+  out.push(1, 0);
+  const iterator = Reflect.apply(method, value, []);
+  let count = 0;
+  for (let step = iterator.next(); !step.done; step = iterator.next()) { convert(step.value, out); count++; }
+  out[at + 1] = count;
+}
+function idlRecordFlat(value, convertKey, convert, message, out) {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) throw new TypeError(message);
+  const at = out.length;
+  out.push(2, 0);
+  let count = 0;
+  for (const key of Reflect.ownKeys(value)) {
+    const descriptor = Reflect.getOwnPropertyDescriptor(value, key);
+    if (descriptor === undefined || !descriptor.enumerable) continue;
+    out.push(convertKey(key));
+    convert(value[key], out);
+    count++;
+  }
+  out[at + 1] = count;
+}
+// Web IDL 3.2.24 steps 12-13: an object with @@iterator converts to the
+// union's sequence member, any other object to its record member.
+function idlUnionFlat(value, sequence, record, other, out) {
+  if (value !== null && (typeof value === 'object' || typeof value === 'function')) {
+    if (sequence !== null && value[Symbol.iterator] !== undefined) return sequence(value, out);
+    if (record !== null) return record(value, out);
+  }
+  other(value, out);
+}
+function idlArity(count, required, prefix) {
+  if (count < required)
+    throw new attributeTypeError(prefix + required + ' argument' + (required === 1 ? '' : 's') +
+                                 ' required, but only ' + count + ' present.');
+}
+// ExceptionState::ThrowDOMException crosses as an {exceptionName, message}
+// record (webapi_bindings::dom_exception).
+function idlRaise(result) {
+  if (result !== null && typeof result === 'object' && typeof result.exceptionName === 'string')
+    throw new DOMException(result.message, result.exceptionName);
+  return result;
+}
+function idlDOMString(value) {
+  if (typeof value === 'symbol') throw new attributeTypeError('Cannot convert a Symbol value to a string');
+  return attributeString(value);
+}
+function idlInterfaceValue(value, name, message) {
+  if (!hasInterface(value, name)) throw new attributeTypeError(message);
+  return value;
+}
+function idlCallback(value, message) {
+  if (typeof value !== 'function') throw new attributeTypeError(message);
+  return value;
+}
+// A callback interface value (Blink V8 callback interfaces,
+// callback_interface_base.cc): a callable object is invoked itself (with the
+// callback this value); any other object's `operation` is looked up each time
+// it is called and invoked with the object as this. The host holds one
+// function per object and operation, so the same object always names the
+// same registration (EventTarget.removeEventListener).
+const callbackInterfaceFunctions = new WeakMap();
+function idlCallbackInterface(value, operation, message) {
+  if (typeof value === 'function') return value;
+  if (typeof value !== 'object' || value === null) throw new attributeTypeError(message);
+  let functions = callbackInterfaceFunctions.get(value);
+  if (!functions) callbackInterfaceFunctions.set(value, functions = new Map());
+  let call = functions.get(operation);
+  if (!call) {
+    call = function(...args) {
+      const method = value[operation];
+      if (typeof method !== 'function')
+        throw new attributeTypeError("The '" + operation + "' property of the callback interface is not callable.");
+      return Reflect.apply(method, value, args);
+    };
+    functions.set(operation, call);
+  }
+  return call;
+}
+function idlObject(value, message) {
+  if ((typeof value !== 'object' || value === null) && typeof value !== 'function') throw new attributeTypeError(message);
+  return value;
+}
+function idlThrow(message) { throw new attributeTypeError(message); }
+// Once every area's interfaces are installed: the host's captures of the
+// realm's original generated members it calls by name (Blink calls the
+// same C++ methods directly), so author replacements of the prototypes'
+// members never reach native callers.
+function idlCompleteBootstrap() {
+  const target = EventTarget.prototype;
+  // MediaQueryList.addListener / removeListener (addDeprecatedListener)
+  // and the host's listener registration.
+  wrap('__eventTargetAddListener', target.addEventListener);
+  wrap('__eventTargetRemoveListener', target.removeEventListener);
+  wrap('addEventListener', target.addEventListener);
+  wrap('removeEventListener', target.removeEventListener);
+  wrap('dispatchEvent', target.dispatchEvent);
+  for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent']) {
+    const method = target[name];
+    wrap('__window_' + name, (...args) => Reflect.apply(method, globalThis, args));
+  }
+  // fetch() invokes the initial value of Request as constructor with its
+  // input and init (global_fetch.cc:79-85); the facade starts the load of
+  // that Request (`__fetchStart`) and returns its promise.
+  const InitialRequest = Request;
+  wrap('__fetchRequest', function(input, init) {
+    return hostFetchStart(new InitialRequest(input, init));
+  });
+  // Fullscreen's change and error events (fullscreen.cc:522-542 FireEvent:
+  // bubbles and composed, at the element when it is connected, else at its
+  // document), fired by the facade's Window task before it settles
+  // requestFullscreen / exitFullscreen's promise.
+  const dispatch = target.dispatchEvent, InitialEvent = Event;
+  const connected = Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected').get;
+  const ownerDocument = Object.getOwnPropertyDescriptor(Node.prototype, 'ownerDocument').get;
+  wrap('__fireFullscreenEvent', function(element, type) {
+    const at = Reflect.apply(connected, element, []) ? element : Reflect.apply(ownerDocument, element, []);
+    Reflect.apply(dispatch, at, [new InitialEvent(type, {bubbles: true, composed: true})]);
+  });
+  // Performance::now is the realm global host's native number operation
+  // (V8Performance::NowOperationCallback: no host dispatch).
+  Object.defineProperty(Performance.prototype, 'now',
+      {value: __performanceNow, writable: true, enumerable: true, configurable: true});
+}
+// [HTMLConstructor] (Blink V8HTMLConstructor::HtmlConstructor,
+// v8_html_constructor.cc:25-167): the generated HTML element interfaces'
+// constructors. The Window's CustomElementRegistry finds NewTarget's
+// definition, takes the element from its construction stack (an upgrade)
+// or creates it (`new`) and answers it with its prototype, set here.
+const idlSetPrototypeOf = Object.setPrototypeOf;
+function constructHTMLElement(newTarget, activeInterface, tag) {
+  const [element, prototype] = hostHTMLConstruct(newTarget, activeInterface, tag);
+  idlSetPrototypeOf(element, prototype);
+  return element;
+}
+// Web IDL 3.2.27 sequence<T>: iterate the object's @@iterator and convert
+// each value. The converted values cross as the remaining host arguments.
+function idlSequence(value, convert, message) {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) throw new attributeTypeError(message);
+  const method = value[Symbol.iterator];
+  if (typeof method !== 'function') throw new attributeTypeError(message);
+  const iterator = method.call(value), result = [];
+  for (let step = iterator.next(); !step.done; step = iterator.next()) result.push(convert(step.value));
+  return result;
+}
+// Buffer source conversions (Blink NativeValueTraits<DOMArrayBuffer>,
+// <[AllowShared] DOMArrayBufferView> and the typed arrays; Web IDL 3.2.26).
+// Brands are the internal slots, read through the intrinsic accessors
+// captured here, never through author-reachable prototypes. The bytes cross
+// as a copied ArrayBuffer (HostValue::Bytes).
+const bufferByteLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get;
+const sharedBufferByteLength = typeof SharedArrayBuffer === 'function'
+  ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength').get : null;
+const typedArrayName = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag).get;
+const dataViewByteLength = Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength').get;
+const isArrayBufferView = ArrayBuffer.isView;
+const ByteView = Uint8Array;
+const typedArrayConstructors = {Int8Array, Uint8Array, Uint8ClampedArray, Int16Array,
+  Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array};
+function idlHasSlot(getter, value) {
+  if (getter === null || value === null || typeof value !== 'object') return false;
+  try { getter.call(value); return true; } catch { return false; }
+}
+function idlIsBufferSource(value, type) {
+  const buffer = idlHasSlot(bufferByteLength, value) || idlHasSlot(sharedBufferByteLength, value);
+  if (type === 'ArrayBuffer') return buffer;
+  if (type === 'BufferSource') return buffer || isArrayBufferView(value);
+  if (type === 'ArrayBufferView') return isArrayBufferView(value);
+  if (type === 'DataView') return idlHasSlot(dataViewByteLength, value);
+  return isArrayBufferView(value) && typedArrayName.call(value) === type;
+}
+// A buffer view of a [ViewReference] operation (Crypto.getRandomValues,
+// TextEncoder.encodeInto): the brand check, then the view itself crosses
+// so the implementation fills it in place.
+function idlBufferView(value, type, message) {
+  if (!idlIsBufferSource(value, type)) throw new attributeTypeError(message);
+  return value;
+}
+function idlBufferSource(value, type, message) {
+  if (!idlIsBufferSource(value, type)) throw new attributeTypeError(message);
+  if (!isArrayBufferView(value)) return new ByteView(value).slice().buffer;
+  return new ByteView(value.buffer, value.byteOffset, value.byteLength).slice().buffer;
+}
+// A [PassAsSpan] (TypedArray or sequence<T>) union (WebGL Float32List):
+// the typed array itself, or the sequence (an object with @@iterator,
+// Web IDL 3.2.20) converted element by element into that typed array.
+function idlSpan(value, type, message) {
+  if (isArrayBufferView(value) && typedArrayName.call(value) === type)
+    return new ByteView(value.buffer, value.byteOffset, value.byteLength).slice().buffer;
+  if ((typeof value !== 'object' || value === null) && typeof value !== 'function')
+    throw new attributeTypeError(message);
+  const method = value[Symbol.iterator];
+  if (typeof method !== 'function') throw new attributeTypeError(message);
+  const iterator = Reflect.apply(method, value, []);
+  const elements = [];
+  for (;;) {
+    const step = iterator.next();
+    if (step.done) break;
+    elements.push(+step.value);
+  }
+  return new typedArrayConstructors[type](elements).buffer;
+}

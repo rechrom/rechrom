@@ -1,0 +1,75 @@
+//! Backward edges from the fetch area to the Page, injected by the facade
+//! (crates/script/webapi/README.md "Doors only for backward edges").
+
+use crate::xml_http_request::XMLHttpRequest;
+use interaction::abort::CancellableAbortTask;
+use interaction::events::EventTarget;
+use javascript::javascript_runtime::JavaScriptHostRuntime;
+use std::rc::{Rc, Weak};
+use xhr_transport::{XMLHttpRequestData, XMLHttpResponseData};
+
+/// Posts an AbortSignal.timeout() task through the Window's task runner
+/// (Blink abort_signal.cc AbortSignal::Timeout posts a delayed task on its
+/// ExecutionContext). Arguments: delay in milliseconds, whether the timer nesting level is
+/// high, and the task, which runs with the turn's active host runtime. The
+/// returned token cancels the posted task.
+pub type AbortTaskScheduler = Rc<
+    dyn Fn(
+        u64,
+        bool,
+        Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>,
+    ) -> Rc<dyn CancellableAbortTask>,
+>;
+
+/// The loader transport XMLHttpRequest and fetch() start requests on
+/// (core/loader/threadable_loader.cc); the embedding supplies it.
+pub use xhr_transport::XMLHttpRequestTransport;
+
+/// A native XMLHttpRequest's ThreadableLoader (core/loader/
+/// threadable_loader.cc) on the Window: the facade implements it over the
+/// Window's `xml_http_request::XMLHttpRequestLoader` (whose transport is
+/// the embedding's) and its networking task source.
+pub trait XMLHttpRequestLoaderHost {
+    /// ThreadableLoader::Start of an asynchronous request with
+    /// SetTimeout(`timeout_ms`, 0: none). The completion reaches `client`
+    /// from the Window's networking task as
+    /// `XMLHttpRequest::DidFinishLoading` / `DidFail` / `DidTimeout`, with
+    /// the returned loader id. Never calls back synchronously.
+    fn Start(
+        &self,
+        client: Weak<XMLHttpRequest>,
+        request: XMLHttpRequestData,
+        timeout_ms: u32,
+    ) -> u64;
+    /// ThreadableLoader::SetTimeout of in-flight loader `id`, measured from
+    /// its start (XMLHttpRequest::setTimeout).
+    fn SetTimeout(&self, id: u64, timeout_ms: u32);
+    /// ThreadableLoader::Cancel: the completion is dropped.
+    fn Cancel(&self, id: u64);
+    /// kRequestSynchronously: block until the response, no task runs and
+    /// no event is dispatched meanwhile (xml_http_request.cc:1097-1159).
+    fn LoadSynchronously(&self, request: XMLHttpRequestData) -> Result<XMLHttpResponseData, String>;
+}
+
+/// ProgressEvent::Create's values (core/events/progress_event.cc).
+#[derive(Clone, Copy, Debug)]
+pub struct XMLHttpRequestProgress {
+    pub length_computable: bool,
+    pub loaded: u64,
+    pub total: u64,
+}
+
+/// Dispatches an XMLHttpRequest event at the request's or its upload's
+/// EventTarget (XMLHttpRequestProgressEventThrottle / EventTarget::
+/// DispatchEvent), synchronously, in the current script invocation: the
+/// facade's listener invocation. `progress` is None for `readystatechange`
+/// (a plain Event). The native state is not borrowed while listeners run;
+/// they may reenter open() / send() / abort().
+pub trait XMLHttpRequestEventDispatcher {
+    fn DispatchEvent(
+        &self,
+        target: &Rc<EventTarget>,
+        event_type: &'static str,
+        progress: Option<XMLHttpRequestProgress>,
+    );
+}

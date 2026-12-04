@@ -1,0 +1,58 @@
+[package]
+name = "webapi"
+version = "0.0.1"
+edition = "2021"
+
+[features]
+default = []
+# A verified real-GPU vertical slice used by focused tests. Production keeps
+# WebGL feature detection false until the minimum WebGL1 API is complete.
+webgl_vertical_slice = ["webapi_webgl/webgl_vertical_slice"]
+
+[dependencies]
+style = { path = "../../../style/style" }
+browser_tracing = { path = "../../../base/tracing" }
+foundation = { path = "../../../base" }
+interaction = { path = "../../../interaction/interaction" }
+navigation_history = { path = "../../../loader/navigation_history" }
+fileapi = { path = "../fileapi" }
+javascript = { path = "../../javascript" }
+webapi_bindings = { path = "../webapi_bindings" }
+# Blink core/dom/events + core/events bindings (crates/script/webapi/README.md).
+webapi_events = { path = "../webapi_events" }
+# Blink core/frame area: Window, Location, History, timers, rAF, Performance.
+webapi_window = { path = "../webapi_window" }
+# Blink core/fetch, core/xmlhttprequest, AbortSignal, Navigation API and
+# Trusted Types bindings (crates/script/webapi/README.md).
+webapi_fetch = { path = "../webapi_fetch" }
+webapi_dom = { path = "../webapi_dom" }
+# Blink core/html area: HTMLElement members, forms and constraint
+# validation, images, dialog / popover, CloseWatcher, FormData.
+webapi_html = { path = "../webapi_html" }
+# Blink core/css bindings: CSSStyleDeclaration, CSSStyleSheet, SelectorQuery,
+# FontFaceSet (crates/script/webapi/README.md).
+webapi_css = { path = "../webapi_css" }
+dom = { path = "../../../dom" }
+xhr_transport = { path = "../../../loader/xhr_transport" }
+getrandom = "0.4"
+# Platform Path value services (Blink platform/geometry/path.cc
+# Path::length for SVGGeometryElement.getTotalLength).
+paint_skia = { path = "../../../paint/paint_skia" }
+canvas = { path = "../../../graphics/canvas" }
+# Blink modules/canvas, modules/webgl and modules/webgpu bindings
+# (crates/script/webapi/README.md).
+webapi_canvas = { path = "../webapi_canvas" }
+webapi_webgl = { path = "../webapi_webgl" }
+webapi_webgpu = { path = "../webapi_webgpu" }
+# Blink core/animation bindings (group 9c).
+webapi_animation = { path = "../webapi_animation" }
+cssom = { path = "../../../dom/cssom" }
+
+[dev-dependencies]
+html = { path = "../../../loader/html" }
+http_transport = { path = "../../../loader/http_transport" }
+# Unit tests build Layout input values and ComputedStyle owners directly;
+# tests/svg_path_skia_reference.rs compares the DOM path parser with Skia.
+layout = { path = "../../../layout/layout" }
+layout_style = { path = "../../../layout/layout_style" }
+skia = { path = "../../../base/skia" }

@@ -56,9 +56,9 @@ fn render(avif: bool, scale: f64, background: &str) -> Vec<u32> {
     let calls = Rc::new(Cell::new(0));
     let requests = Rc::new(Cell::new(0));
     let encoded = if avif {
-        include_bytes!("../../image_decoder/tests/fixtures/avif-source/alpha.avif").as_slice()
+        include_bytes!("../../loader/image_decoder/tests/fixtures/avif-source/alpha.avif").as_slice()
     } else {
-        include_bytes!("../../image_decoder/tests/fixtures/avif-source/alpha-libyuv.png").as_slice()
+        include_bytes!("../../loader/image_decoder/tests/fixtures/avif-source/alpha-libyuv.png").as_slice()
     };
     let markup=format!("<!doctype html><style>body{{margin:0;background:{background}}}img{{display:block;position:absolute;left:17.5px;top:9.25px;width:93px;height:87px}}</style><img src='fixture.image'>");
     let registry = browser::CreateLayoutRegistry();

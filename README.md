@@ -83,8 +83,8 @@ All platforms use the internal Rust Skia software renderer. Text shaping uses
 HarfRust, the HarfBuzz project's Rust port, with `read-fonts` for OpenType
 tables and metrics. The ICU4C APIs Blink calls (bidi, break iteration,
 properties, case mapping, collation search, IDNA, spoof checks and date/time
-symbols) are provided by `crates/icu_bidi` on ICU4X, with the Unicode UTS #39
-security data vendored in `crates/icu_bidi/data`. No build needs system
+symbols) are provided by `crates/base/icu_bidi` on ICU4X, with the Unicode UTS #39
+security data vendored in `crates/base/icu_bidi/data`. No build needs system
 HarfBuzz or ICU, a sibling source checkout or a C++ Skia library. On macOS the
 translated Rust scaler calls Apple's system CoreText/CoreGraphics APIs
 directly; that platform FFI is not a C++ Skia bridge. macOS needs Xcode
@@ -135,20 +135,20 @@ cargo build -p browser
 ```text
 apps/rechrom/       desktop browser shell
 crates/browser/     public engine integration crate
-crates/document/    document ownership, HTML parsing, and navigation history
+crates/browser/document/    document ownership, HTML parsing, and navigation history
 crates/dom/         DOM ownership and mutation routing
-crates/webapi/      script-facing APIs, observers, and File API
-crates/gpu/         WebGL and (future) WebGPU engines and GPU backends
+crates/script/webapi/      script-facing APIs, observers, and File API
+crates/graphics/gpu/         WebGL and (future) WebGPU engines and GPU backends
 crates/loader/      navigation, parsing feed, resources, fetch policy, network (see crates/loader/README.md)
 crates/style/       style parsing, resolution, and ComputedStyle ownership
 crates/layout/layoutng_*/  layout algorithms and fragment output
 crates/paint/       pre-paint state and PaintArtifact generation
 crates/compositor/  retained layers, tiling, raster scheduling, and CompositorFrame output
-crates/raster/      RasterEngine, command vocabulary, and private backend
-crates/skia/        source-aligned Rust Skia raster implementation
-crates/renderer/    composition contracts
-crates/renderer_skia/ software Viz renderer implementation
-crates/devtools/    local Performance protocol and UI
+crates/graphics/raster/      RasterEngine, command vocabulary, and private backend
+crates/base/skia/        source-aligned Rust Skia raster implementation
+crates/viz/renderer/    composition contracts
+crates/viz/renderer_skia/ software Viz renderer implementation
+crates/browser/devtools/    local Performance protocol and UI
 vendor/             patched and pinned third-party dependencies
 ```
 

@@ -4,8 +4,8 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-browser_tracing = { path = "../../tracing" }
-foundation = { path = "../../foundation" }
+browser_tracing = { path = "../../base/tracing" }
+foundation = { path = "../../base" }
 layout_base = { path = "../layout_base" }
 layout_algo_block = { path = "../layout_algo_block", features = ["block_only_host"] }
 layout_geometry = { path = "../layout_geometry" }
@@ -13,7 +13,7 @@ layout_style = { path = "../layout_style" }
 
 [dev-dependencies]
 dom = { path = "../../dom" }
-html = { path = "../../document/html" }
-cssom = { path = "../../cssom" }
+html = { path = "../../loader/html" }
+cssom = { path = "../../dom/cssom" }
 style = { path = "../../style/style" }
 layout_algo_replaced = { path = "../layout_algo_replaced" }

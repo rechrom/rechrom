@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 scroll_animation = { path = "../../compositor/scroll_animation" }
 scroll_snap = { path = "../../compositor/scroll_snap" }
-foundation = { path = "../../foundation" }
+foundation = { path = "../../base" }
 dom = { path = "../../dom" }
 layout = { path = "../../layout/layout" }
 layout_style = { path = "../../layout/layout_style" }

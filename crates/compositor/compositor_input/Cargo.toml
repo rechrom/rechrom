@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 scroll_snap = { path = "../scroll_snap" }
 scroll_animation = { path = "../scroll_animation" }
-browser_tracing = { path = "../../tracing" }
+browser_tracing = { path = "../../base/tracing" }
 compositor_animation = { path = "../compositor_animation" }
 compositor_tree = { path = "../compositor_tree" }
 compositor_values = { path = "../compositor_values" }

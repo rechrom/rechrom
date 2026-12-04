@@ -32,7 +32,7 @@ enum Root {
 const ROOTS: &[(&str, Root)] = &[
     ("foundation", Root::Base),
     ("foundation_base", Root::Base),
-    // ui/gfx values (crates/foundation/gfx): geometry, transform facets,
+    // ui/gfx values (crates/base/gfx): geometry, transform facets,
     // colour spaces, SkColor4f. cc, Viz and the renderer all name them
     // (components/viz and cc depend on //ui/gfx).
     ("gfx", Root::Base),
@@ -53,7 +53,7 @@ const ROOTS: &[(&str, Root)] = &[
     ("image_decoder", Root::Platform),
     ("image_resource", Root::Platform),
     ("web_font", Root::Platform),
-    // Canvas values Paint, cc and Viz name (crates/canvas/README.md): the
+    // Canvas values Paint, cc and Viz name (crates/graphics/canvas/README.md): the
     // frame resource / pixel snapshot and the child-record read lease.
     ("canvas_resource", Root::Platform),
     ("canvas_record", Root::Platform),
@@ -297,7 +297,7 @@ const ENGINES: &[Engine] = &[
         // Page's DOMBindingsHost door as foundation values, and platform
         // Path services come from the paint_skia value root.
         //
-        // crates/webapi/README.md. `webapi_bindings` (Blink bindings/core/v8
+        // crates/script/webapi/README.md. `webapi_bindings` (Blink bindings/core/v8
         // helpers) names no engine besides `javascript`
         // (`webapi_bindings_names_no_engine`). Area packages (Blink module
         // slices: `webapi_window` is core/frame, `webapi_events` core/dom/events
@@ -334,7 +334,7 @@ const ENGINES: &[Engine] = &[
             "interaction",
             "javascript",
             "xhr_transport",
-            // WebGL context state and validation (crates/gpu/README.md):
+            // WebGL context state and validation (crates/graphics/gpu/README.md):
             // Blink modules/webgl, below the `webapi_webgl` bindings.
             "webgl",
             // HTMLCanvasElement context ownership, below the
@@ -346,7 +346,7 @@ const ENGINES: &[Engine] = &[
             "animation",
         ],
     },
-    // GPU engines (crates/gpu/README.md): Blink modules/webgl and
+    // GPU engines (crates/graphics/gpu/README.md): Blink modules/webgl and
     // modules/webgpu context state and validation over the GLES2 command
     // buffer client (`gpu_webgl`) and, later, the Dawn wire client. They
     // name only platform roots (canvas values); no JS/IDL.
@@ -384,7 +384,7 @@ const ENGINES: &[Engine] = &[
         uses: &["cssom"],
     },
     // Canvas: core/html/canvas, modules/canvas/canvas2d and the canvas
-    // frame/record publication (crates/canvas/README.md). It names no
+    // frame/record publication (crates/graphics/canvas/README.md). It names no
     // other engine; in particular never `webapi` or `javascript`.
     Engine {
         name: "canvas",
@@ -843,7 +843,7 @@ fn one_node_handle() {
 /// (Blink bindings/core/v8 helpers). Every WebAPI area builds on it, so it
 /// names only roots and the `javascript` embedding API, never a document
 /// engine (`dom`, `style`, `layout`, `paint`, `interaction`, ...)
-/// (crates/webapi/README.md).
+/// (crates/script/webapi/README.md).
 #[test]
 fn webapi_bindings_names_no_engine() {
     let tiers = tiers();
@@ -862,7 +862,7 @@ fn webapi_bindings_names_no_engine() {
 /// vertical slices by Blink module: each names `webapi_bindings`, roots and
 /// its upstream engines, never the `webapi` facade or another area. Shared
 /// needs move to `webapi_bindings` or a value root; cross-area wiring
-/// happens in the facade (crates/webapi/README.md).
+/// happens in the facade (crates/script/webapi/README.md).
 #[test]
 fn webapi_areas_never_name_areas() {
     let graph = graph();
@@ -933,7 +933,7 @@ fn is_webapi_crate(name: &str) -> bool {
 /// (`JavaScriptHostBindings`, `JavaScriptHostRuntime`) and `webapi`
 /// implements them. `webapi_bindings` and the area packages name
 /// `javascript` for its HostValue / HostResult types; the edge never points
-/// back (crates/webapi/README.md, "`javascript` names no `webapi`").
+/// back (crates/script/webapi/README.md, "`javascript` names no `webapi`").
 #[test]
 fn javascript_names_no_webapi() {
     let graph = graph();
@@ -947,7 +947,7 @@ fn javascript_names_no_webapi() {
 
 /// Canvas and the GPU engines own context state and validation over plain
 /// typed arguments; script values, dictionaries and exceptions are WebAPI's
-/// (crates/canvas/README.md, crates/gpu/README.md). Their packages name no
+/// (crates/graphics/canvas/README.md, crates/graphics/gpu/README.md). Their packages name no
 /// `webapi*` crate and no `javascript` package.
 #[test]
 fn canvas_and_gpu_name_no_script() {
@@ -2681,7 +2681,7 @@ const FONT_FACADE: &str = "font_engine";
 /// are font_engine internals; others reach them through the `system` topic.
 const FONT_PLATFORM_SUFFIXES: &[&str] = &["_win", "_mac", "_linux", "_android", "_fuchsia", "_ios", "_apple"];
 
-/// Whether `font_engine::<segment>` may be named outside `crates/font_engine`.
+/// Whether `font_engine::<segment>` may be named outside `crates/text/font_engine`.
 fn font_item_allowed(segment: &str, in_test: bool) -> bool {
     FONT_DOORS.contains(&segment) || FONT_TOPICS.contains(&segment) || (in_test && segment == "testing")
 }
@@ -2713,7 +2713,7 @@ fn link_symbols(file: &Path) -> (Vec<(usize, String)>, Vec<usize>) {
 
 /// The font engine's doors (AGENTS.md 1.4 font_engine):
 ///
-/// (a) outside `crates/font_engine`, Rust source names the `font_engine`
+/// (a) outside `crates/text/font_engine`, Rust source names the `font_engine`
 ///     facade only through `FONT_DOORS` and `FONT_TOPICS`, and
 ///     `font_engine::testing` from test code (the rules of
 ///     `layout_three_doors`);
@@ -2723,14 +2723,14 @@ fn link_symbols(file: &Path) -> (Vec<(usize, String)>, Vec<usize>) {
 ///     the doors, or an injected embedder service), and no outside
 ///     `extern "Rust"` block declares a symbol either of them exports;
 /// (c) font_engine's per-platform modules (`font_cache_win`, ...) are named
-///     only inside `crates/font_engine`;
+///     only inside `crates/text/font_engine`;
 /// (d) `font_engine` and `text_break` are Platform roots; `text_break`
 ///     (platform/text, below platform/fonts) names only Base roots and
 ///     `font_engine` names Base roots and `text_break`.
 #[test]
 fn font_engine_three_doors() {
-    let font_dir = normalize(&root().join("crates/font_engine"));
-    let text_break_dir = normalize(&root().join("crates/text_break"));
+    let font_dir = normalize(&root().join("crates/text/font_engine"));
+    let text_break_dir = normalize(&root().join("crates/text/text_break"));
     let tiers = tiers();
     let mut violations = Vec::new();
 
@@ -2851,7 +2851,7 @@ fn font_engine_three_doors() {
     }
     if !found.is_empty() {
         violations.push(format!(
-            "outside crates/font_engine, name the font_engine facade only through its doors \
+            "outside crates/text/font_engine, name the font_engine facade only through its doors \
              (font_engine::{{{}}}) and topics (font_engine::{{{}}}::..; font_engine::testing only in tests):",
             FONT_DOORS.join(", "),
             FONT_TOPICS.join(", ")

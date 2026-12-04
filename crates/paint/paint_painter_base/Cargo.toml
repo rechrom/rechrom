@@ -7,7 +7,7 @@ edition = "2021"
 # context, ScopedPaintState, the PainterRegistry) shared by the painter
 # families and the paint walk.
 [dependencies]
-foundation = { path = "../../foundation" }
+foundation = { path = "../../base" }
 layout = { path = "../../layout/layout" }
 layout_style = { path = "../../layout/layout_style" }
 layout_style_paint = { path = "../../layout/layout_style_paint" }

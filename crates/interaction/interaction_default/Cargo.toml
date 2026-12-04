@@ -5,10 +5,10 @@ edition = "2021"
 publish = false
 
 [dependencies]
-intersection_observer = { path = "../../webapi/intersection_observer" }
-resize_observer = { path = "../../webapi/resize_observer" }
+intersection_observer = { path = "../../script/webapi/intersection_observer" }
+resize_observer = { path = "../../script/webapi/resize_observer" }
 url = "2"
-navigation_history = { path = "../../document/navigation_history" }
+navigation_history = { path = "../../loader/navigation_history" }
 interaction_event_dispatch = { path = "../interaction_event_dispatch" }
 interaction_focus = { path = "../interaction_focus" }
 interaction_input = { path = "../interaction_input" }
@@ -20,13 +20,13 @@ interaction_hit_testing = { path = "../interaction_hit_testing" }
 # outputs leave through the frame's OutputUnit handle.
 dom = { path = "../../dom" }
 interaction_output = { path = "../interaction_output" }
-fileapi = { path = "../../webapi/fileapi" }
+fileapi = { path = "../../script/webapi/fileapi" }
 
-foundation = { path = "../../foundation" }
-font_engine = { path = "../../font_engine" }
+foundation = { path = "../../base" }
+font_engine = { path = "../../text/font_engine" }
 layout_style = { path = "../../layout/layout_style" }
 layout_geometry = { path = "../../layout/layout_geometry" }
-image_resource = { path = "../../image_resource" }
+image_resource = { path = "../../loader/image_resource" }
 
 [dev-dependencies]
-icu_bidi = { path = "../../icu_bidi" }
+icu_bidi = { path = "../../base/icu_bidi" }

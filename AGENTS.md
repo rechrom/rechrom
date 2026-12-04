@@ -53,6 +53,26 @@ URL / input
   -> host render target / display
 ```
 
+`crates/` has one folder per row of this pipeline plus the side engines, so
+the tree reads like the architecture. Moving a package between folders never
+renames its crate. An engine folder holds only that engine's packages
+(`tools/crate_ladder` checks `style`, `layout`, `paint`, `layerize`,
+`compositor` and `interaction` this way).
+
+| Folder | Packages |
+|---|---|
+| `base/` | `foundation` (with `base`, `gfx`), `browser_tracing`, `executor`, `skia`, `icu_bidi` |
+| `loader/` | Loader packages, `html`, `document_resources`, `navigation_history`, `image_decoder`, `image_resource` |
+| `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
+| `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
+| `viz/` | `viz`, `viz_common`, `renderer`, `renderer_skia` |
+| `interaction/` | Interaction packages |
+| `animation/` | core/animation |
+| `text/` | `font_engine`, `text_break`, `web_font` |
+| `script/` | `javascript`, `quickjs`, `quickjs_tools`, `webapi/*` |
+| `graphics/` | `raster`, `canvas/*`, `gpu/*` |
+| `browser/` | the assembly: `browser`, `url_formatter`, `document`, `document_image`, `event_loop`, `devtools` |
+
 `browser::Page` is the assembly root. It owns the document-side engines,
 routes their mutations and effects in this order, and passes each engine's
 typed resident output to the next boundary. Page contains lifecycle
@@ -238,7 +258,7 @@ geometry, sticky and overscroll values; Paint, Raster,
 Compositor and Style name them without depending on Layout), `layout_style_paint`
 (pure ComputedStyle -> paint-value projection and style-based scrollbar
 thickness; Style calls it for SVG paint servers, generated-image content and
-viewport units), `foundation` (shared base types, in `crates/foundation`).
+viewport units), `foundation` (shared base types, in `crates/base`).
 Everything under `crates/layout/` is one engine: its public surface is the
 `layout` facade plus these shared roots; all other `crates/layout` packages are
 internal.
@@ -547,7 +567,7 @@ scheduling. The frame values are the value root `viz_common`
 transferable/returned resources and shared-image values, CopyOutputRequest,
 LatencyInfo); cc fills them, Viz and the renderer read them. The ui/gfx
 values they carry (geometry, the gfx::Transform facets, colour spaces,
-SkColor4f) come from the base root `gfx` (`crates/foundation/gfx`). Viz and
+SkColor4f) come from the base root `gfx` (`crates/base/gfx`). Viz and
 the renderer name no cc package except `cc_base` (cc/base MathUtil and
 Region), as components/viz/service depends on //cc/base; viz values that
 still sit in a cc shared root (surface ids, SharedImageFormat, SkBlendMode,
@@ -622,7 +642,7 @@ swap/present are host responsibilities.
   binding call; output is script-visible values and typed DOM/CSSOM/resource
   effects. The runtime owns no rendering lifecycle, Layout, Paint or
   presentation, defines the host traits and names no `webapi` crate. WebAPI
-  lives in `crates/webapi/` (see its README): the `webapi` facade
+  lives in `crates/script/webapi/` (see its README): the `webapi` facade
   (`WebApiEngine`, one per window, implements the runtime's host traits and
   takes `WebApiMutation` / emits `WebApiEffect`) over area packages,
   vertical slices by Blink module (`webapi_dom`, `_events`, `_html`,
@@ -635,12 +655,12 @@ swap/present are host responsibilities.
   internal package. Its `doors.rs` holds only the backward edges to Page
   (UpdateStyleAndLayoutForNode, navigation, tasks, focus, scroll), injected
   through the facade. File API values and native Intersection/Resize
-  Observer mechanisms are dependency-root packages under `crates/webapi/`;
+  Observer mechanisms are dependency-root packages under `crates/script/webapi/`;
   DOM, Layout, Interaction and the facade may depend on their narrow values
   without depending on the `webapi` facade. The script-free context engines
-  `canvas` (`crates/canvas/`) and GPU (`crates/gpu/`) are side engines below
+  `canvas` (`crates/graphics/canvas/`) and GPU (`crates/graphics/gpu/`) are side engines below
   the areas.
-- **GPU engines** (`crates/gpu/`, see its README): `webgl` (Blink
+- **GPU engines** (`crates/graphics/gpu/`, see its README): `webgl` (Blink
   modules/webgl context state and validation) over `gpu_webgl` (the
   GLES2Interface command-buffer client and its platform backends), and the
   reserved `webgpu` facade. They own context state, validation and backends,
@@ -674,14 +694,14 @@ swap/present are host responsibilities.
   Blink call between platform/fonts and core is a direct call through these
   doors or an injected embedder service (FontSelector is a constructor
   argument), never a link-time `extern "Rust"` / `#[no_mangle]` symbol.
-  Outside `crates/font_engine` code names only the root items (`FontEngine`,
+  Outside `crates/text/font_engine` code names only the root items (`FontEngine`,
   `FontEngineHandle`, `FontEngineQuery`, `FontEngineMetrics`,
   `FontCompute`, `FontPending`, `FontError`) and the topics
   `font_engine::{mutation, shaping, description, system, embedder}`
   (`font_engine::testing` in tests); per-platform modules
   (`font_cache_win`, ...) stay internal and are reached through `system`.
   Trace category: `font_engine` (shape, metrics, fallback and system-query
-  counters). Below it, `text_break` (`crates/text_break`, Blink
+  counters). Below it, `text_break` (`crates/text/text_break`, Blink
   platform/text: break iterators, bidi paragraphs, character properties,
   hyphenation, LayoutLocale and their Unicode tables) is a Platform root
   naming only Base roots; font_engine, Layout, DOM and editing name it
@@ -700,7 +720,7 @@ swap/present are host responsibilities.
   is element state plus injected context factories, hosts and backends;
   output is immutable frames and child records shared by `Arc`. Names no
   other engine (never `webapi` or `javascript`); see
-  `crates/canvas/README.md`.
+  `crates/graphics/canvas/README.md`.
 - **`raster`**: input is raster work selected by Compositor (moved, records
   shared by `Arc`); output is raster resources and typed completions. Owns the
   backend-neutral raster-command vocabulary, Skia replay (typefaces through

@@ -4,8 +4,8 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-browser_tracing = { path = "../../tracing" }
-foundation = { path = "../../foundation" }
+browser_tracing = { path = "../../base/tracing" }
+foundation = { path = "../../base" }
 layout_geometry = { path = "../layout_geometry" }
 layout_base = { path = "../layout_base" }
 layout_style = { path = "../layout_style" }

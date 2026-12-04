@@ -4,16 +4,16 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-fileapi = { path = "../../webapi/fileapi" }
+fileapi = { path = "../../script/webapi/fileapi" }
 getrandom = "0.4"
-navigation_history = { path = "../../document/navigation_history" }
+navigation_history = { path = "../navigation_history" }
 fetch_policy = { path = "../fetch_policy" }
 url = "2"
-browser_tracing = { path = "../../tracing" }
-foundation = { path = "../../foundation" }
+browser_tracing = { path = "../../base/tracing" }
+foundation = { path = "../../base" }
 url_loader = { path = "../url_loader" }
 resource = { path = "../resource" }
 decode = { path = "../decode" }
-html = { path = "../../document/html" }
+html = { path = "../html" }
 dom = { path = "../../dom" }
-font_engine = { path = "../../font_engine" }
+font_engine = { path = "../../text/font_engine" }

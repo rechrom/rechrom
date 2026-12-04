@@ -5,11 +5,11 @@ edition = "2021"
 
 [dependencies]
 fetch_policy = { path = "../fetch_policy" }
-foundation = { path = "../../foundation" }
-browser_tracing = { path = "../../tracing" }
+foundation = { path = "../../base" }
+browser_tracing = { path = "../../base/tracing" }
 url_loader = { path = "../url_loader" }
 decode = { path = "../decode" }
-image_resource = { path = "../../image_resource" }
+image_resource = { path = "../image_resource" }
 
 [dev-dependencies]
-image_decoder = { path = "../../image_decoder" }
+image_decoder = { path = "../image_decoder" }

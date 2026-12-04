@@ -1,0 +1,17 @@
+[package]
+name = "css_parser"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+foundation = { path = "../../base" }
+paint_input_types = { path = "../../layout/paint_input_types", optional = true }
+
+[features]
+tokenizer = []
+# The colour parser names only paint_input_types values; this crate is its only
+# compile unit. DOM and WebAPI (presentation-attribute and CSS.supports colour
+# checks) name it directly; Layout never parses CSS.
+color_parser = ["dep:paint_input_types"]
+layoutng_values = ["color_parser", "tokenizer"]
+translation_in_progress = ["tokenizer", "layoutng_values"]

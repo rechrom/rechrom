@@ -1,0 +1,26 @@
+[package]
+name = "document_resources"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+browser_tracing = { path = "../../base/tracing" }
+cssom = { path = "../../dom/cssom" }
+decode = { path = "../decode" }
+document_loader = { path = "../document_loader" }
+dom = { path = "../../dom" }
+fetch_policy = { path = "../fetch_policy" }
+font_engine = { path = "../../text/font_engine" }
+foundation = { path = "../../base" }
+html = { path = "../html" }
+image_resource = { path = "../image_resource" }
+javascript = { path = "../../script/javascript" }
+layout = { path = "../../layout/layout" }
+resource = { path = "../resource" }
+style = { path = "../../style/style" }
+style_parser = { path = "../../style/style_parser" }
+url = "2"
+url_loader = { path = "../url_loader" }
+
+[dev-dependencies]
+image_decoder = { path = "../image_decoder" }

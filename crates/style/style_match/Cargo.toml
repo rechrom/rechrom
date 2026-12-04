@@ -4,14 +4,14 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-browser_tracing = { path = "../../tracing" }
-cssom = { path = "../../cssom" }
+browser_tracing = { path = "../../base/tracing" }
+cssom = { path = "../../dom/cssom" }
 # SelectorChecker, SelectorQuery and SelectorFilter read the live DOM directly,
 # as Blink's read Element. dom depends on no style_* crate but style_parser.
 # The node tree below Layout (`dom_node`), named `dom` in source; Style no
 # longer sits above Layout through the LayoutTreeBuilder host.
 dom = { package = "dom_node", path = "../../dom/dom_node" }
-foundation = { path = "../../foundation" }
+foundation = { path = "../../base" }
 layout_style = { path = "../../layout/layout_style" }
 style_model = { path = "../style_model" }
 style_parser = { path = "../style_parser" }

@@ -16,9 +16,9 @@ paint_shape = { path = "../../paint/paint_shape" }
 # OffsetMapping, and PhysicalBoxFragment editing queries through the Layout
 # facade, which compiles the same production assembly as Browser.
 layout = { path = "../../layout/layout" }
-foundation = { path = "../../foundation" }
+foundation = { path = "../../base" }
 dom = { path = "../../dom" }
-cssom = { path = "../../cssom" }
+cssom = { path = "../../dom/cssom" }
 interaction_default = { path = "../interaction_default" }
 interaction_editing = { path = "../interaction_editing" }
 interaction_event_dispatch = { path = "../interaction_event_dispatch" }
@@ -29,14 +29,14 @@ interaction_scrolling = { path = "../interaction_scrolling" }
 interaction_output = { path = "../interaction_output" }
 interaction_event_handling = { path = "../interaction_event_handling" }
 layout_style = { path = "../../layout/layout_style" }
-image_resource = { path = "../../image_resource" }
-font_engine = { path = "../../font_engine" }
-text_break = { path = "../../text_break" }
+image_resource = { path = "../../loader/image_resource" }
+font_engine = { path = "../../text/font_engine" }
+text_break = { path = "../../text/text_break" }
 
-html = { path = "../../document/html" }
+html = { path = "../../loader/html" }
 
-navigation_history = { path = "../../document/navigation_history" }
-fileapi = { path = "../../webapi/fileapi" }
+navigation_history = { path = "../../loader/navigation_history" }
+fileapi = { path = "../../script/webapi/fileapi" }
 
 url = "2"
 base64 = "0.22"

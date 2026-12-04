@@ -1364,7 +1364,7 @@
               2518
             ]
           ],
-          "rust": "crates/paint/paint_record/src/box_border_painter.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_model/src/contoured_border_geometry.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/paint/paint_record/src/box_border_painter.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_model/src/contoured_border_geometry.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "edge/style predicates, pixel-snapped border rects, solid and bleed-adjusted fast paths, line/dash recording, stable inset/outset color calculation, double/groove/ridge geometry, border-area masking, per-side miter selection, curved border recording, outsets and border-role automatic darkening are translated into backend-neutral PaintOps; the caller remains BoxFragmentPainter as in Chromium"
         },
         {
@@ -3484,7 +3484,7 @@
               1823
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/persistent_tree_builder.rs; crates/layoutng/layoutng/src/internal/layout_input.rs; crates/layoutng/layout_invalidation/src/element_data_equivalence.rs; crates/layoutng/layoutng/src/internal/layout_node_metadata.rs; crates/layoutng/layoutng/src/internal/layout_object.rs; crates/layoutng/layout_fragment/src/boundary_types.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/paint/paint_record/src/display_item_cache_skipper.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/table_painters.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/box_border_painter.rs; crates/paint/prepaint/src/background_geometry.rs; crates/paint/paint_record/src/svg_mask_painter.rs; crates/paint/paint_model/src/contoured_border_geometry.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/persistent_tree_builder.rs; crates/layoutng/layoutng/src/internal/layout_input.rs; crates/layoutng/layout_invalidation/src/element_data_equivalence.rs; crates/layoutng/layoutng/src/internal/layout_node_metadata.rs; crates/layoutng/layoutng/src/internal/layout_object.rs; crates/layoutng/layout_fragment/src/boundary_types.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/paint/paint_record/src/display_item_cache_skipper.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/table_painters.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/box_border_painter.rs; crates/paint/prepaint/src/background_geometry.rs; crates/paint/paint_record/src/svg_mask_painter.rs; crates/paint/paint_model/src/contoured_border_geometry.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "ordinary FillLayer ordering/occlusion, rounded border geometry, side-aware outer and inset shadows, background tile geometry, bleed avoidance, local/fixed attachment, color/image recording, text and border-area clipping, SVG/CSS mask recording, border-image and ordinary border painting are carried by the typed Layout -> PrePaint -> paint_record -> raster chain; PaintOps replace GraphicsContext implementation calls without changing package ownership. ForceDark background and box-shadow colors use Chromium's brightness classifiers and Bradford-adapted sRGB/LAB lightness inversion, including its #121212 gray adjustment. Print-economy background rewriting retains printing, computed print-color-adjust and the host should-print-backgrounds setting, removes every authored image, and paints opaque white only for an authored color or bottom-layer image. Forced-colors mode suppresses inline background images when forced-color-adjust remains auto so they cannot cover the backplate. Background image admission retains StyleImage::CanRender and rejects tainted cross-origin bitmap pixels for privacy-preserving PaintInfo while keeping the bottom color paintable. Single-tile, repeated and fast-bottom-layer image draws share the source ImageClassifierHelper destination/source classification and carry its raster dark-mode decision to the backend. Paint-under-invalidation checking disables decoration cache reuse for delayed full invalidation, media sliders and actual indeterminate progress elements, preserving the source cache-skip scope and uncacheable replacement record."
         },
         {
@@ -5570,7 +5570,7 @@
               278
             ]
           ],
-          "rust": "crates/browser/src/page.rs; crates/browser/src/persistent_layout.rs; crates/dom/src/persistent_document.rs; crates/dom/src/layout_mapping/persistent_tree_builder.rs; crates/http_transport/src/referrer_policy.rs; crates/url_loader/src/lib.rs; crates/resource/src/engine.rs; crates/document_loader/src/resource_fetcher.rs; crates/image_resource/src/lib.rs; crates/layoutng/layoutng/src/internal/layout_input.rs; crates/layoutng/layout_invalidation/src/element_data_equivalence.rs; crates/layoutng/layout_invalidation/src/managed_input_admission.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/retained_paint_refresh.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/display_item.rs; crates/paint/src/paint_engine.rs; crates/raster/src/raster_commands/commands.rs; crates/raster/src/convert.rs; crates/raster/src/native/translated.rs; crates/compositor/src/runtime/paint/record.rs; crates/compositor/src/runtime/paint/image_values.rs; crates/compositor/src/runtime/paint/discardable.rs",
+          "rust": "crates/browser/src/page.rs; crates/browser/src/persistent_layout.rs; crates/dom/src/persistent_document.rs; crates/dom/src/layout_mapping/persistent_tree_builder.rs; crates/http_transport/src/referrer_policy.rs; crates/url_loader/src/lib.rs; crates/resource/src/engine.rs; crates/document_loader/src/resource_fetcher.rs; crates/loader/image_resource/src/lib.rs; crates/layoutng/layoutng/src/internal/layout_input.rs; crates/layoutng/layout_invalidation/src/element_data_equivalence.rs; crates/layoutng/layout_invalidation/src/managed_input_admission.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/retained_paint_refresh.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/display_item.rs; crates/paint/src/paint_engine.rs; crates/graphics/raster/src/raster_commands/commands.rs; crates/graphics/raster/src/convert.rs; crates/graphics/raster/src/native/translated.rs; crates/compositor/src/runtime/paint/record.rs; crates/compositor/src/runtime/paint/image_values.rs; crates/compositor/src/runtime/paint/discardable.rs",
           "note": "ImagePainter's entry point delegates the common LayoutReplaced paint pass and contributes its replaced foreground and HTML image-map focus ring at the preserved paint_record boundary. Browser/Style performs Chromium's required EnsureComputedStyle for the focused display:none area; DOM resolves its map and the first associated image in document order, including name/id/usemap mutation ownership. Typed LayoutImage input carries the area shape, parsed coordinates, outline facts, color and zoom through retained layout_fragment and PrePaint without Paint querying DOM. paint_record builds default, rect, circle and even-odd polygon paths, clips to the pixel-snapped image content box, records kImageAreaFocusRing, and raster applies the platform corner path effect. Layout exports the resolved ReplacedContentRect, clipping policy and native LayoutImage identity; paint_record consumes that native rectangle, pixel-snaps it, maps a clipped destination back into oriented source coordinates and records the image with the resolved interpolation quality. ImagePainter's HasImage decision is a validated paint-time resource query: a missing, failed, evicted or malformed frame takes Chromium's half-pixel-inset one-pixel light-gray placeholder branch with border-role automatic darkening without confusing other replaced elements for images, while the preserved kSelectionDragImage phase returns before manufacturing that placeholder. URL loading compares the document origin with the response's redirect-final origin and retains ImageResourceContent::IsCorsSameOrigin provenance on the immutable PaintImage; privacy-preserving PaintInfo suppresses tainted cross-origin pixels. The supported image request model is no-CORS; successful crossorigin/Access-Control-Allow-Origin requests remain outside the current loader contract. Missing native geometry is rejected instead of triggering a Paint-side object-fit reconstruction. Document-backed SVG images consume FragmentData's local cull rect and use it only when fully contained by the enclosing visual rect; bitmap images retain the full rect. The retained layout_fragment payload owns LayoutImage's last painted rect and HTML image's last painted PaintImage id; prepaint carries both across replacement fragments with the same native client. The decoding attribute is typed at DOM projection, an unspecified content transition is forced to synchronous decode exactly at the final image paint, and the use-site mode reaches cc discardable-image analysis instead of being collapsed to a fixed value. The immutable paint-pass resource snapshot lets HasImage and GetImage share the same validated frame; absent or invalid image dimensions never panic. Chromium corrects an oriented source rect back to storage space before DrawImage; Rechrom preserves the same coordinates by orienting immutable pixels at the raster boundary before source-rect sampling. The DevTools PaintImage event is emitted at the final DrawImage boundary. Diagnostic under-invalidation paint rejects cached drawings globally and marks a freshly recorded possibly-animated image uncacheable for the guard lifetime. Forced-dark image classification reaches the raster decode bit for icon/separator content. Paint timing and CSS image-node animation branches remain unclaimed."
         },
         {
@@ -6617,7 +6617,7 @@
               567
             ]
           ],
-          "rust": "crates/layoutng/layoutng_style/src/style/filter_operation.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/style_effect_projection.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/cc/paint/filter_operation.rs; crates/paint/paint_model/src/cc/paint/render_surface_filters.rs; crates/paint/paint_record/src/display_item.rs; crates/paint/paint_record/src/paint_context.rs; crates/raster/src/raster_commands/commands.rs; crates/raster/src/native/translated.rs; crates/raster/src/svg_filter_graph.rs",
+          "rust": "crates/layoutng/layoutng_style/src/style/filter_operation.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/style_effect_projection.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/cc/paint/filter_operation.rs; crates/paint/paint_model/src/cc/paint/render_surface_filters.rs; crates/paint/paint_record/src/display_item.rs; crates/paint/paint_record/src/paint_context.rs; crates/graphics/raster/src/raster_commands/commands.rs; crates/graphics/raster/src/native/translated.rs; crates/graphics/raster/src/svg_filter_graph.rs",
           "note": "the exact Blink grayscale, sepia, luminance-to-alpha and generic 4x5 color matrices, the CSS scalar component-transfer operations, blur, drop shadow, box reflection, ordered effect chaining, and resolved SVG reference graph are retained in the canonical Effect value and executed by Raster. Canvas ConvolveMatrix, ComponentTransfer and Turbulence retain their source class payloads through the Layout/Paint boundary and execute as immutable cc reference graphs: invalid convolution parameters render transparent black, kernels are reversed, zero divisors use the source sum fallback, component LUTs keep Chromium double math, and turbulence keeps negative-frequency fallback, nine-octave cap and the zero-sized stitch tile produced by the shorthand Filter's unassigned primitive subregion. Invalid generic matrix arity uses FEColorMatrix's identity fallback. Reference-box, optional viewport size and zoom inputs remain attached to that value; the canvas CTM is deliberately left for Skia's parameter-to-layer mapping instead of being baked into the SVG graph a second time. Native resource mutation is replaced by an immutable resolved graph; invalid resources, empty regions and empty graphs append no operation, while unsupported resolved primitives stay typed blockers. SVG primitive results retain their current sRGB/linearRGB interpolation space and origin-taint state across reference and shorthand operations; each reference filter captures its incoming taint and the ordered chain converts to sRGB only at its final tail. Box-reflection bitmap and gradient mask layers replay through the Chromium-sized mask buffer and SrcIn/flip/SrcOver graph; document PaintRecord masks and the oversized RecordPaintFilter fallback remain explicit unsupported paths. Drop-shadow currentColor dependence is retained independently of its resolved color"
         },
         {
@@ -6681,7 +6681,7 @@
               79
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/cc/paint/filter_operation.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/raster/src/native/translated.rs; crates/raster/src/svg_filter_graph.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/cc/paint/filter_operation.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/graphics/raster/src/native/translated.rs; crates/graphics/raster/src/svg_filter_graph.rs",
           "note": "the builder inputs and three behavior surfaces are split across the preserved package boundaries: Layout exports already-resolved style/resource values, PrePaint owns reference geometry and canonical Effect publication, Paint owns the immutable filter value, and Raster executes it. Shorthand scale, currentColor, color scheme, SVG fill/stroke paint, and the explicit inherited input_tainted seed are retained before the immutable canonical value is published"
         },
         {
@@ -12130,7 +12130,7 @@
               340
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/prepaint/src/background_geometry.rs; crates/paint/prepaint/src/paint_shader_resolver.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_model/src/boundary.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/svg_mask_painter.rs; crates/paint/paint_record/src/scoped_svg_paint_state.rs; crates/raster/src/raster_commands/commands.rs; crates/raster/src/execution/translated.rs; crates/compositor/src/runtime/paint/record.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/prepaint/src/background_geometry.rs; crates/paint/prepaint/src/paint_shader_resolver.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_model/src/boundary.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/svg_mask_painter.rs; crates/paint/paint_record/src/scoped_svg_paint_state.rs; crates/graphics/raster/src/raster_commands/commands.rs; crates/graphics/raster/src/execution/translated.rs; crates/compositor/src/runtime/paint/record.rs",
           "note": "native style preserves every SVG mask origin/clip keyword and typed resource; PrePaint resolves SVG reference/painting boxes, oriented intrinsic/generated-image tile geometry, content transforms, resource regions and MaskClip bounds; SVGMaskPainter records the cacheable kSVGMask item after content and carries forced-dark plus dynamic-range image settings; raster replays reverse-order composition, optional clipping, image orientation, luminance conversion, bitmap dark-mode filtering, generated-gradient stop filtering and SVG records. Exact unavailable SVG container/path stroke-box geometry is rejected instead of approximated."
         },
         {
@@ -12188,7 +12188,7 @@
               43
             ]
           ],
-          "rust": "crates/paint/paint_record/src/svg_mask_painter.rs; crates/paint/paint_record/src/scoped_svg_paint_state.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/paint_shader_resolver.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/paint/paint_record/src/svg_mask_painter.rs; crates/paint/paint_record/src/scoped_svg_paint_state.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/paint_shader_resolver.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the dedicated SVGMaskPainter owns SVG mask recording; immutable PrePaint mask resources implement layer validation, resource bounds and SVG resource painting, and raster implements layer composition"
         },
         {
@@ -20199,7 +20199,7 @@
               686
             ]
           ],
-          "rust": "crates/layout/layout_fragment/src/text_decoration_info.rs; crates/layoutng/layoutng/src/internal/layout_theme.rs; crates/layoutng/layoutng/src/internal/text_decoration_offset.rs; crates/font_engine/src/fonts/font_description.rs; crates/font_engine/src/text/native/layout_locale.rs; crates/layoutng/layoutng_assembly/src/lib.rs",
+          "rust": "crates/layout/layout_fragment/src/text_decoration_info.rs; crates/layoutng/layoutng/src/internal/layout_theme.rs; crates/layoutng/layoutng/src/internal/text_decoration_offset.rs; crates/text/font_engine/src/fonts/font_description.rs; crates/text/font_engine/src/text/native/layout_locale.rs; crates/layoutng/layoutng_assembly/src/lib.rs",
           "note": "underline-position resolution, fragment adjacency/run metrics, exact style/decorating-box resolution, inset semantics and its runtime-feature invariant, underline/overline/line-through/spelling/grammar geometry, platform marker/highlight/selection/applied line-color precedence, Android native-spellcheck FeatureList state, platform thickness and highlight override; real LayoutTheme, UsedFont and TextDecorationOffset methods are linked once at the existing reciprocal assembly boundary"
         },
         {
@@ -20874,7 +20874,7 @@
               185
             ]
           ],
-          "rust": "crates/http_transport/src/http_request.rs; crates/http_transport/src/http_stream.rs; crates/url_loader/src/url_loader.rs; crates/url_loader/src/stream.rs; crates/url_loader/src/http.rs; crates/document_loader/src/resource_fetcher.rs; crates/image_resource/src/lib.rs; crates/dom/src/image_resource.rs; crates/dom/src/persistent_document.rs; crates/dom/src/layout_mapping/persistent_tree_builder.rs; crates/layoutng/layout_algo_replaced/src/assembly.rs; crates/layoutng/layout_algo_replaced/src/layout_replaced_interface.rs; crates/browser/tests/responsive_images.rs",
+          "rust": "crates/http_transport/src/http_request.rs; crates/http_transport/src/http_stream.rs; crates/url_loader/src/url_loader.rs; crates/url_loader/src/stream.rs; crates/url_loader/src/http.rs; crates/document_loader/src/resource_fetcher.rs; crates/loader/image_resource/src/lib.rs; crates/dom/src/image_resource.rs; crates/dom/src/persistent_document.rs; crates/dom/src/layout_mapping/persistent_tree_builder.rs; crates/layoutng/layout_algo_replaced/src/assembly.rs; crates/layoutng/layout_algo_replaced/src/layout_replaced_interface.rs; crates/browser/tests/responsive_images.rs",
           "note": "HTTP parses only a positive finite Content-DPR response value and carries it through URL loading, decode, immutable PaintImage and the DOM resource catalog. HTML image projection applies its inverse after resource completion, ahead of srcset candidate density and decoder resolution, and the retained LayoutImage member is refreshed through the existing replaced-package callback."
         },
         {
@@ -21638,7 +21638,7 @@
               88
             ]
           ],
-          "rust": "crates/layoutng/layoutng_style/src/style/filter_operations.rs; crates/layoutng/layoutng_style/src/style/filter_operation.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/layoutng/layoutng_style/src/style/filter_operations.rs; crates/layoutng/layoutng_style/src/style/filter_operation.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the exact three-pass box-blur kernel-size formula and rectangle outsets back CSS blur/drop-shadow bounds; constructor values, filter scaling, decal tile mode and Skia blur graph are retained through canonical Paint and executed by Raster"
         },
         {
@@ -21670,7 +21670,7 @@
               83
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layoutng_style/src/style/filter_operation.rs; crates/layoutng/layoutng_style/src/style/filter_operations.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layoutng_style/src/style/filter_operation.rs; crates/layoutng/layoutng_style/src/style/filter_operations.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "constructor values, anisotropic source fields, scaled offset/sigma, resolved color-opacity multiplication, source-union bounds, draw-shadow-and-foreground mode and Skia filter chaining remain ordered across Style, DOM, Layout, Paint and Raster for both CSS and SVG drop shadows"
         },
         {
@@ -21806,7 +21806,7 @@
               32
             ]
           ],
-          "rust": "crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/cc/paint/filter_operation.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/cc/paint/filter_operation.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the filter-effect owner retains the resolved BoxReflection, maps bounds with its reflection matrix, and builds the executable mask/flip/composite graph from the preceding input"
         },
         {
@@ -21902,7 +21902,7 @@
               168
             ]
           ],
-          "rust": "crates/paint/paint_model/src/property_filter_operations.rs; crates/raster/src/reflection_mask.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/paint/paint_model/src/property_filter_operations.rs; crates/graphics/raster/src/reflection_mask.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "SourceGraphic and named SVG results retain their actual sRGB/linearRGB interpolation space through the immutable Raster graph, conversions are inserted only at space boundaries, and the full filter chain converts back to sRGB at its tail. Arithmetic composite nodes retain distinct validated and unvalidated immutable Skia variants, so arithmetic consumers preserve invalid premultiplied intermediates while ordinary consumers and the graph output select the validated variant. Resolved nine-piece bitmap/gradient reflection-mask layers raster into the same bounded premultiplied buffer under the 50MB threshold, then use the same SrcIn crop, reflection matrix and final SrcOver composition; an empty authored mask uses the unmasked input"
         },
         {
@@ -21956,7 +21956,7 @@
               57
             ]
           ],
-          "rust": "crates/raster/src/native/translated.rs",
+          "rust": "crates/graphics/raster/src/native/translated.rs",
           "note": "the Raster-owned builder consumes typed filter graphs, interpolation-space transitions, retained BoxReflection operations and preceding image-filter inputs without changing package ownership"
         },
         {
@@ -21996,7 +21996,7 @@
               161
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the immutable graph retains signed target coordinates and raw order/kernel/divisor/bias/edge/preserveAlpha values; Paint applies the exact valid-parameter MapEffect target offset and kernel-size expansion to forward bounds, while Raster repeats the ParametersValid size, kernel-area and target checks, computes the zero-divisor sum fallback, reverses the kernel, maps edge modes and builds the cropped Skia MatrixConvolution"
         },
         {
@@ -22044,7 +22044,7 @@
               234
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the DOM graph parser preserves Chromium's SVG-number-pair then clamped/truncating positive-integer order contract, 3x3 invalid fallback, duplicate default/invalid edge mode, explicit none edge mode, signed unclamped target coordinates, zero divisor sentinel and immutable kernel/bias/preserveAlpha inputs; the reflected but render-inert kernelUnitLength is deliberately absent, and Raster performs effect validation and default-divisor computation"
         },
         {
@@ -22466,7 +22466,7 @@
               71
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/raster/src/svg_filter_graph.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/graphics/raster/src/svg_filter_graph.rs",
           "note": "in, in2 and result retain their exact untrimmed string value; only Blink's four exact built-in names are represented specially, while BackgroundImage/BackgroundAlpha remain ordinary named inputs and use LastEffect fallback"
         },
         {
@@ -22524,7 +22524,7 @@
               381
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/raster/src/svg_filter_graph.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/graphics/raster/src/svg_filter_graph.rs",
           "note": "filter-specific initial percentages, specified-versus-omitted ownership, malformed reset, negative numeric retention, CSS number syntax, percentage/unitless/px/absolute-unit conversion and LayoutUnit-range clamping are retained through the existing fixed-or-percentage graph value"
         },
         {
@@ -22598,7 +22598,7 @@
               70
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/raster/src/svg_filter_graph.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/graphics/raster/src/svg_filter_graph.rs",
           "note": "filter x/y minus-ten-percent and width/height 120-percent initials, objectBoundingBox filterUnits and userSpaceOnUse primitiveUnits defaults, invalid enumeration fallback and immutable region publication are retained"
         },
         {
@@ -22652,7 +22652,7 @@
               303
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "feImage mirrors the exact preserveAspectRatio token grammar, default/invalid reset, all nine alignments plus none, meet/slice state, and TransformRect behavior: meet adjusts the destination rectangle while slice crops and aligns the source rectangle"
         },
         {
@@ -22710,7 +22710,7 @@
               115
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the five transfer types, identity fallback for invalid type names, table/slope/intercept/amplitude/exponent/offset defaults and immutable function value extraction are retained across DOM graph publication and Raster replay"
         },
         {
@@ -22746,7 +22746,7 @@
               26
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the concrete feFuncR runtime identity selects the red component-transfer slot"
         },
         {
@@ -22778,7 +22778,7 @@
               26
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the concrete feFuncG runtime identity selects the green component-transfer slot"
         },
         {
@@ -22810,7 +22810,7 @@
               26
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the concrete feFuncB runtime identity selects the blue component-transfer slot"
         },
         {
@@ -22842,7 +22842,7 @@
               26
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the concrete feFuncA runtime identity selects the alpha component-transfer slot"
         },
         {
@@ -22878,7 +22878,7 @@
               88
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "input ownership, identity defaults, exact SVG-runtime-type filtering, ordered last-wins R/G/B/A child selection and four-function effect construction are retained in the immutable primitive graph"
         },
         {
@@ -22922,7 +22922,7 @@
               167
             ]
           ],
-          "rust": "crates/paint/paint_model/src/svg_filter_geometry.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/paint/paint_model/src/svg_filter_geometry.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "identity/table/discrete/linear/gamma LUT construction follows Chromium's double-precision formulas, byte-domain clamp and truncating uint8 conversion; the exact alpha-intercept AffectsTransparentPixels threshold, channel order, identity initialization, forward FilterEffect bounds, input graph and primitive crop are retained"
         },
         {
@@ -22958,7 +22958,7 @@
               108
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the four-value type enumeration, matrix missing/invalid fallback, transactional SVG number-list values, input lookup and immutable effect construction are retained across DOM graph publication and Raster replay"
         },
         {
@@ -23006,7 +23006,7 @@
               159
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the 20-coefficient matrix, exact saturate/hue-rotate/luminance coefficients, identity fallback for every wrong value-list arity, alpha-additive AffectsTransparentPixels predicate, one-input construction, operating color space, forward FilterEffect bounds and primitive crop are retained in the immutable Paint geometry/render graph and native Skia color-filter node"
         },
         {
@@ -23074,7 +23074,7 @@
               52
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "direct children are filtered by the SVG feMergeNode runtime type rather than tag text alone, then every exact input is retained in document order through the immutable primitive and native merge filter"
         },
         {
@@ -23106,7 +23106,7 @@
               47
             ]
           ],
-          "rust": "crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "all merge inputs, their document order, each input's operating-space conversion and the resolved primitive crop are retained in the native Skia merge node"
         },
         {
@@ -23142,7 +23142,7 @@
               75
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "zero dx/dy defaults, exact input lookup and immutable offset construction are retained from DOM parsing through anisotropically scaled native Raster replay"
         },
         {
@@ -23186,7 +23186,7 @@
               69
             ]
           ],
-          "rust": "crates/paint/paint_model/src/svg_filter_geometry.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/paint/paint_model/src/svg_filter_geometry.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "dx/dy ownership, horizontal and vertical filter scaling, exact MapEffect translation, input operating-space conversion, forward bounds and the resolved primitive crop are retained from Paint geometry through the native Skia offset node"
         },
         {
@@ -23226,7 +23226,7 @@
               141
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "all seven operators including Chromium's post-SVG-1.1 lighter value, over missing/invalid fallback, zero arithmetic coefficients and ordered two-input effect construction are retained across the existing package boundaries"
         },
         {
@@ -23270,7 +23270,7 @@
               200
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "over/in/out/atop/xor/lighter map exactly to their Skia modes, arithmetic retains all four coefficients and both premultiplied-validation variants, coefficient-sensitive MapInputs and k4 AffectsTransparentPixels produce Blink's forward bounds, and input order, operating color space and primitive crop reach the native filter unchanged"
         },
         {
@@ -23314,7 +23314,7 @@
               169
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "standard x/y/width/height/result defaults, malformed-but-specified initial-value overrides, unitless/percentage/px/absolute-unit lengths, per-primitive interpolation space, input-subregion union and standard-input/filter-region special cases, feTile default region, explicit overrides and immutable primitive publication are retained across DOM, Paint and Raster; rectangle construction, partial field replacement and union use gfx::RectF/SizeF float rounding and rounded-down-edge compensation"
         },
         {
@@ -23358,7 +23358,7 @@
               63
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "input identity, LastEffect fallback and the one-input tile effect are retained in the immutable graph and render command"
         },
         {
@@ -23398,7 +23398,7 @@
               56
             ]
           ],
-          "rust": "crates/paint/paint_model/src/svg_filter_geometry.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/paint/paint_model/src/svg_filter_geometry.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "MapInputs returns the absolute primitive bounds independently of its argument; source-input/filter-region selection, named input primitive subregion selection, independent destination primitive subregion, device scaling and input ownership then reach Skia as the exact source/destination tile rectangles"
         },
         {
@@ -23434,7 +23434,7 @@
               94
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "one-or-two stdDeviation parsing/defaults, non-negative clamping, input selection and the unconditional decal blur are retained; the unrelated proposed edgeMode extension is deliberately absent just as in Chromium"
         },
         {
@@ -23474,7 +23474,7 @@
               147
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the complete sixteen-value SVG blend enumeration, normal missing/invalid fallback, two-input graph order and exact Skia blend-mode selection are retained across DOM parsing, the immutable layout graph and Raster replay"
         },
         {
@@ -23514,7 +23514,7 @@
               53
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "all sixteen blend modes, foreground/background input order, operating-space conversion and the resolved primitive crop are retained in the native Skia blend node"
         },
         {
@@ -23554,7 +23554,7 @@
               128
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "operator enumeration with erode missing/invalid fallback, one-or-two radius parsing, input lookup and immutable morphology construction retain both scaled radii as floating-point values through native Skia replay"
         },
         {
@@ -23598,7 +23598,7 @@
               99
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "non-negative float radii, horizontal/vertical filter scaling, exact MapEffect outsets for forward bounds, erode/dilate choice, input ownership and primitive crop are preserved in the immutable Paint geometry/render command and translated Skia graph"
         },
         {
@@ -23642,7 +23642,7 @@
               239
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the exact four built-ins (SourceGraphic, SourceAlpha, FillPaint and StrokePaint), untrimmed named input lookup, SourceGraphic fallback, fill/stroke values, inherited interpolation space, exact IsFilterEffect membership and direct-child primitive build order, built-in result-name collision behavior, per-input/primitive origin-taint propagation and LastEffect selection are retained across the immutable DOM graph, canonical Paint operation and Raster replay; filter href remains a reflected DOM attribute and deliberately does not synthesize render inheritance that this Chromium BuildGraph does not implement"
         },
         {
@@ -23694,7 +23694,7 @@
               163
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "immutable effect inputs, exact MapInputs -> MapEffect -> ApplyBounds forward traversal, primitive/filter bounds, crop behavior, operating-space color adaptation, input-origin taint and transparent-black fallbacks are represented directly in the Paint geometry graph and native Skia image-filter construction; local primitive/filter intersection is completed before Filter::Scale and every bounds operation preserves gfx::RectF float semantics"
         },
         {
@@ -23746,7 +23746,7 @@
               74
             ]
           ],
-          "rust": "crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "reference box, filter region, forward and reverse local/absolute device scaling, primitive-unit scaling, resolved 3D points, SourceGraphic and LastEffect ownership remain explicit immutable graph and replay inputs"
         },
         {
@@ -23794,7 +23794,7 @@
               92
             ]
           ],
-          "rust": "crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "filter coordinate construction, forward and inverse uniform Filter::Scale mapping, horizontal/vertical scalar mapping, object-bbox 3D point origin/RMS-z resolution and LastEffect publication are retained with Chromium's float evaluation order; regression coverage verifies local-to-absolute and absolute-to-local rectangle scaling, a non-zero box origin, user-space points without an invented viewport translation, verbatim lighting surfaceScale, and deferral of the canvas CTM to Skia"
         },
         {
@@ -23838,7 +23838,7 @@
               128
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "channel selection, the first-input-only MapInputs rule and anisotropic half-scale MapEffect outsets produce Blink's forward bounds; native pixel construction separately preserves Chromium's documented horizontal-only Skia displacement scale, two-input construction, operating-space conversion and primitive crop, while an origin-tainted displacement input returns the color input unchanged"
         },
         {
@@ -23878,7 +23878,7 @@
               130
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the R/G/B/A channel enumeration, A missing/invalid channel fallback, zero scale default and ordered two-input construction are retained through origin-taint propagation and native displacement replay"
         },
         {
@@ -23918,7 +23918,7 @@
               132
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "constructor defaults, exact input lookup, non-negative anisotropic sigma, dx/dy, computed flood color-opacity, currentColor origin taint and direct drop-shadow primitive identity cross the existing DOM-to-Layout-to-Paint-to-Raster graph unchanged"
         },
         {
@@ -23976,7 +23976,7 @@
               76
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "computed flood color/opacity and currentColor dependence are published as one input-free primitive; Paint Model propagates its origin taint, the effect remains fixed in sRGB regardless of color-interpolation-filters, and Raster creates the cropped solid-color shader filter"
         },
         {
@@ -24020,7 +24020,7 @@
               53
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the input-free flood value, color/opacity ownership, fixed-sRGB SetOperatingInterpolationSpace override and native filter construction contract are retained across the immutable graph boundary"
         },
         {
@@ -24064,7 +24064,7 @@
               70
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "flood color and clamped opacity are combined once, the effect starts and remains in sRGB, and the input-free solid color is bounded by the resolved primitive crop"
         },
         {
@@ -24108,7 +24108,7 @@
               186
             ]
           ],
-          "rust": "crates/browser/src/page.rs; crates/dom/src/lib.rs; crates/dom/src/image_resource.rs; crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/image_resource/src/lib.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/browser/src/page.rs; crates/dom/src/lib.rs; crates/dom/src/image_resource.rs; crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/loader/image_resource/src/lib.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "external bitmap identity, dimensions/pixels, complete preserveAspectRatio parsing, exact local-IRI SVGElement resolution, external-versus-local FEImage selection and ImageResourceContent CORS state reach the immutable primitive; missing/non-SVG local targets and failed external images remain transparent black, resolved local SVG subtrees stay explicitly distinct rather than being replaced with a nested image href, and FEImage output remains fixed in sRGB"
         },
         {
@@ -24190,7 +24190,7 @@
               75
             ]
           ],
-          "rust": "crates/dom/src/image_resource.rs; crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/image_resource.rs; crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the external image owner, resource selection, filter-effect identity, preserveAspectRatio value, native construction and fixed-sRGB operating-space override are retained across DOM resources and Raster"
         },
         {
@@ -24260,7 +24260,7 @@
               146
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the immutable graph preserves turbulence/fractalNoise with turbulence invalid fallback, stitch/noStitch with noStitch invalid fallback, paired base frequencies, strict signed-integer octave parsing including literal-empty zero and initial-one invalid fallback, seed and source defaults; Raster resets both frequencies when either is negative, applies zoom-only inverse frequency scaling and caps only the upper octave bound at nine"
         },
         {
@@ -24304,7 +24304,7 @@
               159
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "input, computed lighting color and its currentColor origin-taint bit, surfaceScale, raw diffuseConstant and the first SVG-runtime-typed light child cross the immutable graph boundary; Chromium does not pass the reflected kernelUnitLength into the effect, Paint Model propagates taint, and Raster owns nonnegative constant normalization and native diffuse-light construction"
         },
         {
@@ -24352,7 +24352,7 @@
               172
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "input, computed lighting color and its currentColor origin-taint bit, surfaceScale, raw specularConstant/exponent and the first SVG-runtime-typed light child cross the immutable graph boundary; Chromium does not pass the reflected kernelUnitLength into the effect, Paint Model propagates taint, and Raster owns constant/exponent normalization and native specular-light construction"
         },
         {
@@ -24392,7 +24392,7 @@
               35
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the SVG-only distant-light runtime identity and azimuth/elevation source construction reach the derived native direction vector"
         },
         {
@@ -24424,7 +24424,7 @@
               34
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the SVG-only point-light runtime identity and Filter::Resolve3dPoint position construction are retained, including reference-box origin and z scaling"
         },
         {
@@ -24456,7 +24456,7 @@
               38
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the SVG-only spot-light runtime identity, resolved position and pointsAt coordinates, falloff exponent and limiting cone angle reach the native light unchanged"
         },
         {
@@ -24492,7 +24492,7 @@
               136
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "the first SVG-runtime-typed distant/point/spot light child, all ten light attributes and their defaults are retained; same-named foreign-namespace children are ignored, graph lowering resolves point and target coordinates through filter primitive units, and Raster derives distant direction and applies the native spot cone rule without clamping the light's own falloff exponent"
         },
         {
@@ -24532,7 +24532,7 @@
               150
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "type, nonnegative base frequencies, zoom-only inverse frequency scaling, saturated truncating primitive stitch size, seed, crop and the nine-octave cap feed Skia's native fractal-noise/turbulence shader image filter"
         },
         {
@@ -24572,7 +24572,7 @@
               149
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "diffuse/specular selection (including the source rule that a non-positive specular constant selects zero-constant diffuse material), operating-space light color, surface scale, constants, shininess and distant/point/spot geometry build the corresponding native Skia lighting image filter; point/spot coordinates and distant-light trigonometry preserve Chromium's float evaluation order, and absent light sources produce transparent black"
         },
         {
@@ -24612,7 +24612,7 @@
               56
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "diffuse lighting identity, color/surface/light ownership and non-negative diffuse-constant clamping are retained in the immutable native lighting node"
         },
         {
@@ -24652,7 +24652,7 @@
               72
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/raster/src/raster_commands/filter_graph.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/graphics/raster/src/raster_commands/filter_graph.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "specular lighting identity, color/surface/light ownership, non-negative specular-constant clamping and inclusive 1..128 shininess clamping are retained in the immutable native lighting node"
         },
         {
@@ -24712,7 +24712,7 @@
               301
             ]
           ],
-          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/raster/src/svg_filter_graph.rs; crates/raster/src/native/translated.rs",
+          "rust": "crates/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/graphics/raster/src/svg_filter_graph.rs; crates/graphics/raster/src/native/translated.rs",
           "note": "external and local-subtree effect identities, resolved bitmap frames, stable-feature EXIF orientation (including oriented dimensions/pixels), fixed-sRGB output, all preserveAspectRatio mappings, primitive/filter-region cropping, exact ImagePaintFilter kHigh sampling (Mitchell for strict two-axis enlargement, linear plus linear mipmaps otherwise) and transparent-black missing/failure behavior are retained; resolved local subtrees remain typed and explicitly unsupported at their missing PaintRecord boundary rather than being substituted with an external bitmap"
         },
         {
@@ -24786,7 +24786,7 @@
               137
             ]
           ],
-          "rust": "crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/raster/src/svg_filter_graph.rs",
+          "rust": "crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/svg_filter_geometry.rs; crates/graphics/raster/src/svg_filter_graph.rs",
           "note": "SVG lengths are converted before rectangle resolution; objectBoundingBox rectangles use the unzoomed filter reference box and add its origin, while userSpaceOnUse absolute coordinates remain origin-free and percentages use only the separately exported viewport size. Resolution uses Chromium's float multiply/divide order, then Filter::Scale is applied to the completed local rectangle; a missing resource-owned fallback viewport is rejected instead of being replaced by reference geometry"
         }
       ]
@@ -25708,7 +25708,7 @@
               115
             ]
           ],
-          "rust": "crates/browser/src/page.rs; crates/dom/src/persistent_document.rs; crates/dom/src/layout_mapping/persistent_tree_builder.rs; crates/document_loader/src/resource_fetcher.rs; crates/image_decoder/src/video_frame_decoder.rs; crates/image_decoder/src/macos_video_frame_decoder.m; crates/image_resource/src/lib.rs; crates/layoutng/layoutng/src/internal/layout_object_factory_set.rs; crates/layoutng/layout_algo_replaced/src/assembly.rs; crates/layoutng/layout_algo_replaced/src/layout_replaced.rs; crates/layoutng/layout_invalidation/src/managed_object_update.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/retained_paint_refresh.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/video_painter.rs",
+          "rust": "crates/browser/src/page.rs; crates/dom/src/persistent_document.rs; crates/dom/src/layout_mapping/persistent_tree_builder.rs; crates/document_loader/src/resource_fetcher.rs; crates/loader/image_decoder/src/video_frame_decoder.rs; crates/loader/image_decoder/src/macos_video_frame_decoder.m; crates/loader/image_resource/src/lib.rs; crates/layoutng/layoutng/src/internal/layout_object_factory_set.rs; crates/layoutng/layout_algo_replaced/src/assembly.rs; crates/layoutng/layout_algo_replaced/src/layout_replaced.rs; crates/layoutng/layout_invalidation/src/managed_object_update.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/retained_paint_refresh.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/video_painter.rs",
       "note": "The foreground and selection-drag-image admission, privacy-preserving current-frame origin gate, source-owned replaced-content geometry, pixel snapping, empty-rectangle rejection, drawing-cache admission, PaintController image-painted signal, content-box visual bounds, DrawingRecorder lifetime and current software-frame recording follow VideoPainter without crossing the existing package boundaries. ResourceFetcher and the platform decoder publish an immutable typed video PaintImage; DOM and LayoutVideo carry its stable identity and natural dimensions through retained fragments; ordinary foreground paint consumes the resident media layer, sizes it, marks it drawable/hit-testable and records kForeignLayerVideo, while printing/capture uses the software path."
         },
         {
@@ -25898,7 +25898,7 @@
               463
             ]
           ],
-          "rust": "crates/layoutng/layoutng/src/internal/layout_input.rs; crates/layoutng/layout_fragment/src/global_paint_export.rs; crates/document_image/src/svg_image.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs",
+          "rust": "crates/layoutng/layoutng/src/internal/layout_input.rs; crates/layoutng/layout_fragment/src/global_paint_export.rs; crates/browser/document_image/src/svg_image.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs",
           "note": "The ordinary LayoutView path records the host-provided root backdrop and CSS canvas background with cached stable document display-item identities, exact exported BackgroundRect geometry and viewport/document-union geometry. It reconstructs the document element's LocalBorderBoxProperties with its retained PreTransform, compares that state with LayoutView ContentsProperties, emits a separate RootBackdrop only when they differ, suppresses a redundant background isolation effect when the document effect already supplies it, and GeometryMapper-remaps the canvas plus transformed image origin into the document-element state while ignoring its CSS transform. It honors PaintInfo's skip-background admission, preserves custom RGBA base colors, suppresses only the ordinary white base while printing, applies Settings' clear-document policy as source replacement through Raster, paints selected root/body color and image layers, and positions ordinary non-fixed layers from the exported document-element paint offset, stitched size, border and padding. It retains the IgnorePaintTimingScope-aware first-painted signal when the composited root color differs from the host base color, applies background-role automatic darkening, splits fixed from scrolling layers, isolates non-normal blends, gates root hit-test metadata on Chromium's special touch/wheel/pointer/chunk conditions, selects the scrolling-background client for contents-space metadata, and emits root region-capture/tracked-element plus scroll hit-test data. Paginated roots suppress their own canvas, while each page container paints its @page style over the page clip, falls back to the base color when no root positioning box is renderable, and positions images from the page-border child plus document-root offset. The document-kind input applies root background transfer only to HTML/XHTML-class documents and keeps isolated SVG document roots local. Exact Chromium-only branches remain listed separately."
         },
         {
@@ -26064,7 +26064,7 @@
             [23, 176],
             [180, 244]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/prepaint/src/nine_piece_image_grid.rs; crates/paint/paint_record/src/nine_piece_image_painter.rs; crates/raster/src/raster_commands/commands.rs; crates/raster/src/execution/translated.rs; crates/compositor/src/runtime/paint/record.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/prepaint/src/nine_piece_image_grid.rs; crates/paint/paint_record/src/nine_piece_image_painter.rs; crates/graphics/raster/src/raster_commands/commands.rs; crates/graphics/raster/src/execution/translated.rs; crates/compositor/src/runtime/paint/record.rs",
           "note": "the Rust boundary preserves StyleImage loaded/renderable state, forced image orientation, native and CSS image sizes, resolution scale, slice/width/outset/rule data, generated shaders and dynamic-range limit; painting pixel-snaps the destination grid, retains side filtering, computes identical stretch/repeat/round/space tile parameters, and records oriented image draws or generated-image pieces while preserving Chromium's pending-image fallback semantics"
         },
         {
@@ -26418,7 +26418,7 @@
             [17, 61],
             [65, 74]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/display_item.rs; crates/paint/paint_record/src/text_decoration_painter.rs; crates/raster/src/execution/translated.rs; crates/compositor/src/runtime/paint/lowering.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/display_item.rs; crates/paint/paint_record/src/text_decoration_painter.rs; crates/graphics/raster/src/execution/translated.rs; crates/compositor/src/runtime/paint/lowering.rs",
           "note": "Layout resolves each text-shadow color and retains its offset and CSS blur radius. Paint skips fully transparent shadows, validates geometry, reverses effective branches into CSS paint order and records the complete opaque-black decoration batch once inside a scoped shadow-only filter layer. Raster converts radius to Chromium's sigma = radius / 2, creates DropShadowOnly branches, merges them before compositing, restores the layer and then replays the ordinary foreground batch. Overlapping double and wavy decoration shapes therefore share one source alpha exactly as in ScopedTextShadowPainter."
         },
         {
@@ -26444,7 +26444,7 @@
             [21, 28],
             [29, 58]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_record/src/display_item.rs; crates/paint/paint_record/src/text_decoration_painter.rs; crates/raster/src/execution/translated.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/paint_record/src/display_item.rs; crates/paint/paint_record/src/text_decoration_painter.rs; crates/graphics/raster/src/execution/translated.rs",
           "note": "The Paint record carries the scoped shadow-only layer explicitly: a save-layer item owns the effective filter branches, one shadow-phase decoration batch supplies its source alpha, and a matching restore closes the layer before the always-present foreground phase. No layer is emitted when every authored shadow is transparent."
         },
         {
@@ -26950,7 +26950,7 @@
             [15, 53],
             [58, 102]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/table_painters.rs; crates/paint/paint_record/src/display_item.rs; crates/raster/src/raster_commands/commands.rs; crates/raster/src/convert.rs; crates/raster/src/execution/translated.rs; crates/compositor/src/runtime/paint/record.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/table_painters.rs; crates/paint/paint_record/src/display_item.rs; crates/graphics/raster/src/raster_commands/commands.rs; crates/graphics/raster/src/convert.rs; crates/graphics/raster/src/execution/translated.rs; crates/compositor/src/runtime/paint/record.rs",
           "note": "Paint classifies icon, separator and photo images in enclosing-pixel space after removing only LayoutZoomFactor from the destination, leaves intrinsic source geometry unscaled, gates the result on ComputedStyle::ForceDark, and preserves the optional element role. Replaced images plus box and table background images carry the admitted icon/separator result through DisplayItem and DrawCommand into CpuDrawImage::use_dark_mode for the compositor decode cache. SVG document sizing implements the same feature-gated 64-pixel threshold with an explicit policy input."
         },
         {
@@ -27244,7 +27244,7 @@
             [163, 172],
             [173, 192]
           ],
-          "rust": "crates/style/style/src/svg_paint_server.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/prepaint/src/paint_shader_resolver.rs; crates/paint/paint_record/src/svg_shape_painter.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/text_decoration_painter.rs; crates/raster/src/execution/translated.rs",
+          "rust": "crates/style/style/src/svg_paint_server.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/prepaint/src/paint_shader_resolver.rs; crates/paint/paint_record/src/svg_shape_painter.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/text_decoration_painter.rs; crates/graphics/raster/src/execution/translated.rs",
           "note": "Document-owned SVG resource resolution, fill/stroke admission, context-fill/context-stroke substitution, fallback colors, opacity, gradient/pattern shader application and reference-box selection are frozen into immutable style/fragment inputs. Resource shaders retain whether their source element belongs to an HTML canvas fallback subtree; privacy-preserving shape, glyph and text-decoration paints reject outside resources, use the authored solid fallback, and recursively sanitize nested pattern/mask graphs before Raster. Resource shaders carry no separate solid-color modulation and quantize their common fill/stroke opacity through an eight-bit alpha channel, while solid fallbacks retain float opacity. Solid fill/stroke and context paint colors use the consuming style's visited state, replace only RGB from the visited paint, retain unvisited alpha for history privacy, and then apply the consuming fill/stroke opacity. Marker context paint servers now pre-multiply the inverse accumulated marker and descendant transform, matching ResolveContextTransform instead of transforming the context shader twice. SVG gradient uses retain the client AutoDarkMode state and combine it with the referenced gradient resource's ForceDark state before Raster applies Chromium's background-role LAB filter to every stop; patterns deliberately ignore that flag like LayoutSVGResourcePattern. Local SVG-mask primitives retain color-interpolation: linearRGB through the immutable graph, and Raster installs Chromium's per-draw sRGB-to-linear color filter for both solid colors and resource shaders."
         },
         {
@@ -27842,7 +27842,7 @@
             [38, 38],
             [41, 56]
           ],
-          "rust": "crates/layoutng/layoutng/src/internal/layout_input.rs; crates/layoutng/layout_fragment/src/global_paint_export.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/document_image/src/svg_image.rs; crates/paint/paint_record/src/box_fragment_painter.rs",
+          "rust": "crates/layoutng/layoutng/src/internal/layout_input.rs; crates/layoutng/layout_fragment/src/global_paint_export.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/browser/document_image/src/svg_image.rs; crates/paint/paint_record/src/box_fragment_painter.rs",
           "note": "The resident root fragment replaces the explicit ViewPainter instance. Root backdrop and transferred canvas-background recording, their property-state split, source display-item identity, LayoutView geometry lookup and viewport/scrollable BackgroundRect calculation are implemented by BoxFragmentPainter over layout-exported document-global facts; the explicit document-kind input implements ShouldApplyRootBackgroundBehavior."
         },
         {
@@ -28069,7 +28069,7 @@
             [1027, 1057],
             [1058, 1069]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/outline_geometry.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/raster/src/execution/translated.rs",
+          "rust": "crates/layoutng/layout_fragment/src/outline_geometry.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/graphics/raster/src/execution/translated.rs",
           "note": "The supported rectangular subset preserves Chromium's zoom-adjusted focus-ring width/offset used for ink overflow, per-axis negative outline-offset clamp, union of expanded outline rectangles, exact exported OutlineInfo width/offset, inline-continuation aggregation, one outline recording scope, ordinary single/multi-rectangle solid and double rings and background-role automatic darkening. Single rectangles also preserve resolved border radii and the rounded dashed/dotted side clips; generic image-map focus paths preserve the auto-style guard, source color, zoomed width, corner effect and automatic darkening. Layout's OutlineOutsetExtent is a direct translation for normal and auto outlines. This mapping does not claim the unsupported style/focus/border-shape branches listed below."
         },
         {

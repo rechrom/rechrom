@@ -4,8 +4,8 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-foundation = { path = "../../foundation" }
-font_engine = { path = "../../font_engine" }
+foundation = { path = "../../base" }
+font_engine = { path = "../../text/font_engine" }
 layout_base = { path = "../layout_base" }
 # block_inline_layout.rs (Chromium layoutng_block/block_inline_layout.cc)
 # drives the inline child contexts; only with `inline_extension`.
@@ -15,7 +15,7 @@ layout_style = { path = "../layout_style" }
 
 [dev-dependencies]
 paint = { path = "../../paint" }
-raster = { path = "../../raster" }
+raster = { path = "../../graphics/raster" }
 
 [features]
 default = []

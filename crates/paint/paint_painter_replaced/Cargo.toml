@@ -7,7 +7,7 @@ edition = "2021"
 # VideoPainter, FrameSetPainter). Registers its PainterRegistry entries
 # (`registration::Register`); names no other painter family.
 [dependencies]
-foundation = { path = "../../foundation" }
+foundation = { path = "../../base" }
 layout = { path = "../../layout/layout" }
 # ComputedStyle colors resolve to paint colors (ColorValue).
 layout_style_paint = { path = "../../layout/layout_style_paint" }
@@ -17,8 +17,8 @@ paint_painter_base = { path = "../paint_painter_base" }
 
 [dev-dependencies]
 # HTMLCanvasPainter tests paint a canvas frame resource.
-canvas = { path = "../../canvas" }
+canvas = { path = "../../graphics/canvas" }
 # VideoPainter tests paint a poster image.
-image_resource = { path = "../../image_resource" }
+image_resource = { path = "../../loader/image_resource" }
 # The painter tests build PrePaint fixture nodes.
 prepaint = { path = "../prepaint" }

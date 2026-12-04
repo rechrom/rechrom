@@ -16,12 +16,12 @@ chromeos = []
 scroll_snap = { path = "../scroll_snap" }
 # ui/gfx values (re-exported as color4f, color_space, axis_transform2d,
 # overlay_transform, unguessable_token).
-gfx = { path = "../../foundation/gfx" }
+gfx = { path = "../../base/gfx" }
 scroll_animation = { path = "../scroll_animation" }
 compositor_tree = { path = "../compositor_tree" }
 # cc/animation CubicBezier, used by PageScaleAnimation.
 compositor_animation = { path = "../compositor_animation" }
 # gfx::Transform arithmetic (foundation) and the PaintModel geometry-mapper
 # and FloatClipRect facets gfx::Transform implements.
-foundation = { path = "../../foundation" }
+foundation = { path = "../../base" }
 paint_artifact = { path = "../../paint/paint_artifact" }

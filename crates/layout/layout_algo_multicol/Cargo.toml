@@ -4,7 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-foundation = { path = "../../foundation" }
+foundation = { path = "../../base" }
 layout_base = { path = "../layout_base" }
 layout_algo_block = { path = "../layout_algo_block" }
 layout_geometry = { path = "../layout_geometry" }

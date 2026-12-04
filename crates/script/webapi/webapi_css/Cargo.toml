@@ -1,0 +1,29 @@
+[package]
+name = "webapi_css"
+version = "0.0.1"
+edition = "2021"
+
+# WebAPI area package for Blink core/css: CSSStyleDeclaration (inline and
+# computed), CSSStyleSheet / CSSRuleList / adoptedStyleSheets, CSS.supports,
+# FontFaceSet status, SelectorQuery and the sampled-animation declaration
+# parse. It reads and mutates the upstream `dom`, `cssom` and `style`
+# engines directly and names only `webapi_bindings`, the `javascript`
+# embedding API and value roots, never the `webapi` facade or another
+# `webapi_*` area (crates/script/webapi/README.md).
+[dependencies]
+javascript = { path = "../../javascript" }
+webapi_bindings = { path = "../webapi_bindings" }
+dom = { path = "../../../dom" }
+cssom = { path = "../../../dom/cssom" }
+# ComputedStyle values, CSSOM declaration parsing/serialization, the
+# CSSOM execution context and Style's SelectorQuery service.
+style = { path = "../../../style/style" }
+css_parser = { path = "../../../dom/css_parser", features = ["tokenizer", "color_parser"] }
+foundation = { path = "../../../base" }
+browser_tracing = { path = "../../../base/tracing" }
+
+# idl/ holds Chromium's pinned .idl files (third_party/blink/renderer/core/css
+# at 6c1d401f); build.rs generates their Impl traits, dispatch functions and
+# registration entries into OUT_DIR.
+[build-dependencies]
+webidl_codegen = { path = "../webidl_codegen" }

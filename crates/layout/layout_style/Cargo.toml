@@ -4,10 +4,10 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-foundation = { path = "../../foundation" }
-font_engine = { path = "../../font_engine" }
-text_break = { path = "../../text_break" }
-image_resource = { path = "../../image_resource" }
+foundation = { path = "../../base" }
+font_engine = { path = "../../text/font_engine" }
+text_break = { path = "../../text/text_break" }
+image_resource = { path = "../../loader/image_resource" }
 layout_geometry = { path = "../layout_geometry" }
 
 [lib]

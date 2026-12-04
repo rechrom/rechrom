@@ -19,33 +19,33 @@ chromeos = []
 webgl_vertical_slice = ["browser/webgl_vertical_slice"]
 
 [dev-dependencies]
-foundation = { path = "../../crates/foundation" }
+foundation = { path = "../../crates/base" }
 
 [dependencies]
-icu_bidi = { path = "../../crates/icu_bidi" }
-fileapi = { path = "../../crates/webapi/fileapi" }
+icu_bidi = { path = "../../crates/base/icu_bidi" }
+fileapi = { path = "../../crates/script/webapi/fileapi" }
 bytemuck = "1.24"
-executor = { path = "../../crates/executor" }
-browser_tracing = { path = "../../crates/tracing" }
-event_loop = { path = "../../crates/event_loop" }
-devtools = { path = "../../crates/devtools" }
-foundation = { path = "../../crates/foundation" }
+executor = { path = "../../crates/base/executor" }
+browser_tracing = { path = "../../crates/base/tracing" }
+event_loop = { path = "../../crates/browser/event_loop" }
+devtools = { path = "../../crates/browser/devtools" }
+foundation = { path = "../../crates/base" }
 paint = { path = "../../crates/paint" }
 browser = { path = "../../crates/browser" }
 net_filename = { path = "../../crates/loader/net_filename" }
-navigation_history = { path = "../../crates/document/navigation_history" }
+navigation_history = { path = "../../crates/loader/navigation_history" }
 compositor = { path = "../../crates/compositor" }
-renderer_skia = { path = "../../crates/renderer_skia" }
-renderer = { path = "../../crates/renderer" }
+renderer_skia = { path = "../../crates/viz/renderer_skia" }
+renderer = { path = "../../crates/viz/renderer" }
 viz = { path = "../../crates/viz" }
 interaction = { path = "../../crates/interaction/interaction" }
 dom = { path = "../../crates/dom" }
-image_decoder = { path = "../../crates/image_decoder" }
-document_image = { path = "../../crates/document_image" }
-image_resource = { path = "../../crates/image_resource" }
+image_decoder = { path = "../../crates/loader/image_decoder" }
+document_image = { path = "../../crates/browser/document_image" }
+image_resource = { path = "../../crates/loader/image_resource" }
 url_loader = { path = "../../crates/loader/url_loader" }
 xhr_transport = { path = "../../crates/loader/xhr_transport" }
-javascript = { path = "../../crates/javascript" }
+javascript = { path = "../../crates/script/javascript" }
 layout = { path = "../../crates/layout/layout" }
 url = "2.5"
 serde_json = "1"

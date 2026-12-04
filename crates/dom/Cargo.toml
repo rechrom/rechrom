@@ -8,16 +8,16 @@ edition = "2021"
 # Layout's ConstraintSpace image catalog.
 [dependencies]
 dom_node = { path = "dom_node" }
-browser_tracing = { path = "../tracing" }
-canvas = { path = "../canvas" }
-cssom = { path = "../cssom" }
+browser_tracing = { path = "../base/tracing" }
+canvas = { path = "../graphics/canvas" }
+cssom = { path = "cssom" }
 layout = { path = "../layout/layout" }
-font_engine = { path = "../font_engine" }
-text_break = { path = "../text_break" }
-foundation = { path = "../foundation" }
-image_resource = { path = "../image_resource" }
+font_engine = { path = "../text/font_engine" }
+text_break = { path = "../text/text_break" }
+foundation = { path = "../base" }
+image_resource = { path = "../loader/image_resource" }
 layout_style = { path = "../layout/layout_style" }
 
 [dev-dependencies]
-html = { path = "../document/html" }
+html = { path = "../loader/html" }
 style = { path = "../style/style" }

@@ -1,0 +1,28 @@
+[package]
+name = "webapi_events"
+version = "0.0.1"
+edition = "2021"
+
+# Blink core/dom/events + core/events bindings: Event wrappers, EventTarget
+# listener records and listener invocation (crates/script/webapi/README.md). An
+# area package: it names `webapi_bindings`, its upstream engines (`dom` and
+# the `interaction` facade, whose `dispatch` module is the translated
+# interaction_event_dispatch Event/EventTarget and whose `core` module holds
+# interaction_event_handling's EventHandlerRegistry) and value roots, never
+# `webapi` or another webapi_* area.
+[dependencies]
+javascript = { path = "../../javascript" }
+webapi_bindings = { path = "../webapi_bindings" }
+dom = { path = "../../../dom" }
+interaction = { path = "../../../interaction/interaction" }
+# DataTransfer.setDragImage's zoomed location (gfx::ScaleToRoundedPoint).
+foundation = { path = "../../../base" }
+# The Window ScriptState invocation's SerializedScriptValue (`window_invocation`).
+navigation_history = { path = "../../../loader/navigation_history" }
+
+# idl/ holds Chromium's pinned .idl files (third_party/blink/renderer/core/
+# dom/events, core/events and core/timing at 6c1d401f); build.rs generates
+# their Impl traits, dispatch functions, dictionaries and registration
+# entries into OUT_DIR.
+[build-dependencies]
+webidl_codegen = { path = "../webidl_codegen" }

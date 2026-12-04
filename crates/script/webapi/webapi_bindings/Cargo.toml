@@ -1,0 +1,12 @@
+[package]
+name = "webapi_bindings"
+version = "0.0.1"
+edition = "2021"
+
+# Blink bindings/core/v8 helpers: the shared JS <-> IDL runtime layer of the
+# WebAPI engine. It names only the `javascript` embedding API and value
+# roots, never a document engine (crates/script/webapi/README.md).
+[dependencies]
+javascript = { path = "../../javascript" }
+# WHATWG URL parsing behind `url_record` (shared by Location, History and URL).
+url = "2.5.8"

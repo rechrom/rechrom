@@ -115,7 +115,7 @@ Why the pieces sit where they do:
 names only Loader packages, `dom` (the parser target, boundary 1) and value
 or platform roots (`navigation_history`, `fileapi`, `font_engine`). The
 document-side resource clients that used to live in it are the assembly
-crate `crates/document/document_resources`:
+crate `crates/loader/document_resources`:
 
 | Client | Chromium | Why it is not in the Loader |
 |---|---|---|

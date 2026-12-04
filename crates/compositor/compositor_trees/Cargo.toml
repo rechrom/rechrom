@@ -16,7 +16,7 @@ chromeos = ["compositor_values/chromeos", "compositor_layers/chromeos"]
 
 [dependencies]
 scroll_animation = { path = "../scroll_animation" }
-browser_tracing = { path = "../../tracing" }
+browser_tracing = { path = "../../base/tracing" }
 layerize_commit = { path = "../../layerize/layerize_commit" }
 compositor_layers = { path = "../compositor_layers" }
 compositor_tree = { path = "../compositor_tree" }
@@ -32,4 +32,4 @@ viz_common = { path = "../../viz/viz_common" }
 cc_raster = { path = "../cc_raster" }
 cc_paint = { path = "../cc_paint" }
 paint_artifact = { path = "../../paint/paint_artifact" }
-skia = { path = "../../skia" }
+skia = { path = "../../base/skia" }

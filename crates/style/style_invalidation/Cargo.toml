@@ -4,11 +4,11 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-browser_tracing = { path = "../../tracing" }
+browser_tracing = { path = "../../base/tracing" }
 # The node tree below Layout (`dom_node`), named `dom` in source; Style no
 # longer sits above Layout through the LayoutTreeBuilder host.
 dom = { package = "dom_node", path = "../../dom/dom_node" }
-foundation = { path = "../../foundation" }
+foundation = { path = "../../base" }
 style_model = { path = "../style_model" }
 
 [dev-dependencies]

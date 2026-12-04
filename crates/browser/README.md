@@ -22,7 +22,7 @@ then set Page's own flags. It is deleted (C4, below); the ladder test
 - Invalidation detail stays in the owner's own dirty state, as Blink's
   Document / StyleEngine / LayoutObject / ScrollableArea mark it.
 - The only value returned to Page is `foundation::LifecycleInvalidation`
-  (crates/foundation/src/lifecycle_invalidation.rs). Page merges it into its
+  (crates/base/src/lifecycle_invalidation.rs). Page merges it into its
   lifecycle flags; it never re-derives the owner's decision.
 - An `Apply(XMutation)` exists per engine only at the Page boundary for
   external inputs (resources, viewport, scroll, animation tick), as a thin
@@ -64,7 +64,7 @@ memory cache and font catalog that Layout reads).
 
 `PageMutation` / `ResourceMutation` names outside `crates/page_mutation`:
 
-- Production (crates/browser, crates/document/document_resources, apps):
+- Production (crates/browser, crates/loader/document_resources, apps):
   `DOMMutation` 8, `ScrollMutation` 6, `InteractionStateMutation` 2,
   `CSSOMMutation` 2, `ViewportMutation` 2, `AnimationTick` 2,
   `ResourceMutation::*` 33 (ImageResourceReady 3, PlatformImageResourceReady

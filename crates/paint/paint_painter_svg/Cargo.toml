@@ -8,7 +8,7 @@ edition = "2021"
 # ScopedSVGPaintState). Registers its PainterRegistry entries
 # (`registration::Register`); names no other painter family.
 [dependencies]
-foundation = { path = "../../foundation" }
+foundation = { path = "../../base" }
 layout = { path = "../../layout/layout" }
 # The painted fragment's live ComputedStyle (`PaintObject::Style()`), read
 # with its SVG getters as Chromium's SVG painters do.

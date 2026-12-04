@@ -7,15 +7,15 @@ publish = false
 # cc/paint: recorded paint values shared by Blink paint conversion (layerize),
 # the cc impl side, raster and viz (PictureDrawQuad's DisplayItemList).
 [dependencies]
-canvas_record = { path = "../../canvas/canvas_record" }
-canvas_resource = { path = "../../canvas/canvas_resource" }
+canvas_record = { path = "../../graphics/canvas/canvas_record" }
+canvas_resource = { path = "../../graphics/canvas/canvas_resource" }
 compositor_animation = { path = "../compositor_animation" }
 compositor_tree = { path = "../compositor_tree" }
 compositor_values = { path = "../compositor_values" }
-foundation = { path = "../../foundation" }
-image_resource = { path = "../../image_resource" }
+foundation = { path = "../../base" }
+image_resource = { path = "../../loader/image_resource" }
 paint_input_types = { path = "../../layout/paint_input_types" }
 paint_artifact = { path = "../../paint/paint_artifact" }
 paint_skia = { path = "../../paint/paint_skia" }
 scroll_animation = { path = "../scroll_animation" }
-skia = { path = "../../skia" }
+skia = { path = "../../base/skia" }

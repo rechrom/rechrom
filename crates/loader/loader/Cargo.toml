@@ -8,8 +8,8 @@ edition = "2021"
 # Script execution and the parser's script/style host are injected through
 # `ScriptHost`; the assembly-side implementation is `script_loading`.
 [dependencies]
-navigation_history = { path = "../../document/navigation_history" }
-browser_tracing = { path = "../../tracing" }
+navigation_history = { path = "../navigation_history" }
+browser_tracing = { path = "../../base/tracing" }
 document_loader = { path = "../document_loader" }
 dom = { path = "../../dom" }
 resource = { path = "../resource" }

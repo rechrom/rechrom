@@ -4,17 +4,17 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-browser_tracing = { path = "../../tracing" }
+browser_tracing = { path = "../../base/tracing" }
 # ContainerQueryEvaluator, ElementRuleCollector and StyleResolver read the live
 # DOM directly, as Blink's read Element. dom/cssom depend on no style_* crate
 # but style_parser.
-cssom = { path = "../../cssom" }
+cssom = { path = "../../dom/cssom" }
 # The node tree below Layout (`dom_node`), named `dom` in source; Style no
 # longer sits above Layout through the LayoutTreeBuilder host.
 dom = { package = "dom_node", path = "../../dom/dom_node" }
-font_engine = { path = "../../font_engine" }
-text_break = { path = "../../text_break" }
-foundation = { path = "../../foundation" }
+font_engine = { path = "../../text/font_engine" }
+text_break = { path = "../../text/text_break" }
+foundation = { path = "../../base" }
 layout_style = { path = "../../layout/layout_style" }
 layout_style_paint = { path = "../../layout/layout_style_paint" }
 paint_input_types = { path = "../../layout/paint_input_types" }
@@ -25,4 +25,4 @@ style_sheets = { path = "../style_sheets" }
 url = "2"
 
 [dev-dependencies]
-html = { path = "../../document/html" }
+html = { path = "../../loader/html" }

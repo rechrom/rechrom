@@ -4,8 +4,8 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-browser_tracing = { path = "../../tracing" }
-executor = { path = "../../executor" }
-image_decoder = { path = "../../image_decoder" }
-image_resource = { path = "../../image_resource" }
-web_font = { path = "../../web_font" }
+browser_tracing = { path = "../../base/tracing" }
+executor = { path = "../../base/executor" }
+image_decoder = { path = "../image_decoder" }
+image_resource = { path = "../image_resource" }
+web_font = { path = "../../text/web_font" }

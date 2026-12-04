@@ -5,8 +5,8 @@ edition = "2021"
 
 [dependencies]
 fetch_policy = { path = "../fetch_policy" }
-foundation = { path = "../../foundation" }
-browser_tracing = { path = "../../tracing" }
+foundation = { path = "../../base" }
+browser_tracing = { path = "../../base/tracing" }
 base64 = "0.22"
 bytes = "1"
 brotli = "8"

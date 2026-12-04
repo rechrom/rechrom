@@ -9,24 +9,24 @@ edition = "2021"
 # name the real node. The `dom` crate above Layout re-exports it and hosts
 # LayoutTreeBuilder.
 [dependencies]
-navigation_history = { path = "../../document/navigation_history" }
-intersection_observer = { path = "../../webapi/intersection_observer" }
-resize_observer = { path = "../../webapi/resize_observer" }
+navigation_history = { path = "../../loader/navigation_history" }
+intersection_observer = { path = "../../script/webapi/intersection_observer" }
+resize_observer = { path = "../../script/webapi/resize_observer" }
 getrandom = "0.4"
 base64 = "0.22"
 sha2 = "0.10"
 # Chromium net/http structured-header parser wrapper uses this exact RFC parser.
 sfv = "=0.15.0"
-fileapi = { path = "../../webapi/fileapi" }
-canvas = { path = "../../canvas" }
-browser_tracing = { path = "../../tracing" }
-cssom = { path = "../../cssom" }
+fileapi = { path = "../../script/webapi/fileapi" }
+canvas = { path = "../../graphics/canvas" }
+browser_tracing = { path = "../../base/tracing" }
+cssom = { path = "../cssom" }
 
-css_parser = { path = "../../css_parser", features = ["tokenizer", "color_parser"] }
-font_engine = { path = "../../font_engine" }
-text_break = { path = "../../text_break" }
-foundation = { path = "../../foundation" }
-image_resource = { path = "../../image_resource" }
+css_parser = { path = "../css_parser", features = ["tokenizer", "color_parser"] }
+font_engine = { path = "../../text/font_engine" }
+text_break = { path = "../../text/text_break" }
+foundation = { path = "../../base" }
+image_resource = { path = "../../loader/image_resource" }
 layout_style = { path = "../../layout/layout_style" }
 # Plain paint and SVG resource values (paths, shapes, clip/mask/filter graphs,
 # tracked-element rects) the DOM owners store; never layout_base.

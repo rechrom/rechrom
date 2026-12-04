@@ -23,7 +23,7 @@ scroll_animation = { path = "../compositor/scroll_animation" }
 # The PaintArtifact handoff (boundary 5).
 paint = { path = "../paint" }
 paint_artifact = { path = "../paint/paint_artifact" }
-foundation = { path = "../foundation" }
+foundation = { path = "../base" }
 # canvas::CanvasRecordReadLease, implemented by the canvas child raster input.
-canvas = { path = "../canvas" }
-browser_tracing = { path = "../tracing" }
+canvas = { path = "../graphics/canvas" }
+browser_tracing = { path = "../base/tracing" }
