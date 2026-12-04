@@ -92,7 +92,7 @@ fn rebind_font(
 #[inline(never)]
 fn rebind_targeted_font(object: *mut LayoutObject) -> bool {
     let current = unsafe { &mut *object };
-    let node = current.GetNode();
+    let node = current.GetNodeMetadata();
     debug_assert!(!node.is_null());
     let previous_font = unsafe { &*node }.InputBoundFont();
     // The style update already carried the element's bound platform Font
@@ -171,7 +171,7 @@ fn rebind_fonts_from_constraint_space(root: &mut LayoutObject, only_dirty: bool)
                 unsafe { &mut *flow }.ClearInlineNodeData();
             }
         }
-        let node = current.GetNode();
+        let node = current.GetNodeMetadata();
         // A parent's resolved font can change even when the child's source
         // style is unchanged (for example relative MathML font sizes).
         let inherited_font_changed = rebound.contains(&current.Parent());
@@ -271,7 +271,7 @@ fn rebind_fonts_from_constraint_space(root: &mut LayoutObject, only_dirty: bool)
     object = root_ptr;
     while !object.is_null() {
         let current = unsafe { &mut *object };
-        if current.GetNode().is_null() {
+        if current.GetNodeMetadata().is_null() {
             let owner = current.InputOwnerForLayout();
             let owner_object = owner.GetLayoutObject();
             if !owner_object.is_null() {
@@ -311,7 +311,7 @@ pub(super) fn prepare_layout_object_tree(
     if !root.Parent().is_null() {
         panic!("Layout input must reference the tree root");
     }
-    let root_node = root.GetNode();
+    let root_node = root.GetNodeMetadata();
     if root_node.is_null() {
         panic!("Layout root requires standalone metadata");
     }
@@ -360,7 +360,7 @@ pub(super) fn prepare_layout_object_tree(
         let mut object = root_ptr;
         while !object.is_null() {
             let current = unsafe { &*object };
-            let node = current.GetNode();
+            let node = current.GetNodeMetadata();
             if !node.is_null() {
                 has_first_line_styles |= !unsafe { &*node }.InputFirstLineStyle().is_null();
             }

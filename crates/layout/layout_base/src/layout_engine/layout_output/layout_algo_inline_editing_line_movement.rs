@@ -115,7 +115,7 @@ fn PositionForPoint(
         let object = object.unwrap();
         // IsEditable(*GetNode), read live.
         let editable = object
-            .GetDOMNode()
+            .GetNode()
             .is_some_and(|node| node.EditingNodeFacts().is_editable);
         if only_editable && !editable {
             cursor.MoveToNext();
@@ -146,7 +146,7 @@ fn PositionForPoint(
     let Some((cursor, _)) = closest else {
         return PositionWithAffinity::default();
     };
-    let Some(node) = cursor.Current().GetDOMNode() else {
+    let Some(node) = cursor.Current().GetNode() else {
         return PositionWithAffinity::default();
     };
     // EditingIgnoresContent(*node).

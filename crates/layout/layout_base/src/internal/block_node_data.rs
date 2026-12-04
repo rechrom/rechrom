@@ -12,21 +12,20 @@ impl BlockNode {
         // `IsA<MathMLTableCellElement>(GetDOMNode())`: MathML `<mtd>`, on the
         // real element under the Document lease.
         unsafe { &*self.GetLayoutBox() }
-            .GetDOMNode()
+            .GetNode()
             .is_some_and(|element| {
                 element.IsMathMLElement() && element.LocalName() == "mtd"
             })
     }
 
     // cpp: layoutng/internal/block_node_data.cc:19-25
+    // `To<HTMLInputElement>(GetDOMNode()->OwnerShadowHost())->RatioValue()`
+    // on the real thumb's range-input host.
     pub fn SliderThumbValueRatio(&self) -> f64 {
-        let node = self.GetDOMNode();
-        let host = unsafe { &*node }.OwnerShadowHost();
-        assert!(!host.is_null());
-        let data = unsafe { &*host }.InputElementData();
-        data.as_ref()
-            .and_then(|data| data.range_value_ratio)
-            .expect("slider thumb host must carry a range value ratio")
+        self.GetDOMNode()
+            .and_then(|node| node.OwnerShadowHost())
+            .expect("slider thumb lives in its range input's UA shadow root")
+            .RatioValue()
     }
 
     // cpp: layoutng/internal/block_node_data.cc:28

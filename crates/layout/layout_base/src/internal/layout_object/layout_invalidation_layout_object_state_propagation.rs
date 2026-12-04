@@ -41,12 +41,11 @@ pub(super) fn LayoutObjectSetScrollAnchorDisablingStyleChangedOnAncestor(
 ) {
     object.CheckIsNotDestroyed();
     let mut ancestor = object.Parent();
-    let viewport_defining_element = object.ViewportDefiningElementForLayout();
     while !ancestor.is_null() {
         let block = DynamicTo::<LayoutBlock>(ancestor);
         if !block.is_null()
             && (unsafe { &*block }.IsScrollContainer()
-                || unsafe { &*block }.GetNode() == viewport_defining_element as *mut Node)
+                || unsafe { &*block }.IsViewportDefiningElementForLayout())
         {
             unsafe { &mut *block }.SetScrollAnchorDisablingStyleChanged(true);
             return;

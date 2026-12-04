@@ -1488,7 +1488,7 @@ impl<'a> PaintFragmentCursor<'a> {
         if !object.IsSVGContainer() && !object.IsSVGHiddenContainer() {
             return false;
         }
-        object.GetDOMNode().is_some_and(|node| {
+        object.GetNode().is_some_and(|node| {
             node.HasTagName(dom_node::persistent_document::DOMNamespace::kSVG, "use")
         })
     }

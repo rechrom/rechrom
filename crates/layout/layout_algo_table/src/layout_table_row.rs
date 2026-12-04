@@ -7,7 +7,6 @@ use foundation::{EDisplay, MakeGarbageCollected, To, Traceable, Visitor};
 use layout_base::internal::{
     layout_block::LayoutBlock,
     layout_box::LayoutBox,
-    layout_node_metadata::Element,
     layout_object::{LayoutObject, LayoutObjectClass, StyleChangeContext},
 };
 use layout_style::style::{

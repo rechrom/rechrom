@@ -341,7 +341,7 @@ impl FragmentBuilder {
         let mut context: Option<dom_node::Node> = None;
         // Element::GetDisplayLockContext on the child's element, read live;
         // the AnchorMap names the context by its element.
-        if let Some(element) = child.GetDOMNode().filter(|node| node.IsElementNode()) {
+        if let Some(element) = child.GetNode().filter(|node| node.IsElementNode()) {
             if let Some(display_lock) = element.DisplayLockContentState() {
                 if display_lock.is_locked {
                     return;
@@ -388,7 +388,7 @@ impl FragmentBuilder {
             if child.IsImplicitAnchor() {
                 // To<Element>(child.GetNode()): IsImplicitAnchor proved it.
                 let element = child
-                    .GetDOMNode()
+                    .GetNode()
                     .expect("an implicit anchor has an Element node")
                     .Handle();
                 Self::EnsureAnchorMap(out_anchor_map).Set(
@@ -1953,7 +1953,7 @@ impl FragmentBuilder {
     // timeline-trigger-name list of the ComputedStyle it shares with the
     // child's LayoutObject.
     fn PropagateNamedTriggers(&mut self, child: &PhysicalFragment) {
-        let child_element = child.GetDOMNode().filter(|node| node.IsElementNode());
+        let child_element = child.GetNode().filter(|node| node.IsElementNode());
         let descendant_names = child.NamedTriggers();
         if child_element.is_none() && descendant_names.is_null() {
             return;

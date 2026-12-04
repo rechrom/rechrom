@@ -1016,7 +1016,7 @@ impl<MappingBuilder: InlineItemsMappingMode> InlineItemsBuilderTemplate<MappingB
                         debug_assert_eq!(i, current_box.item_index as usize);
                         // !IsA<HTMLAreaElement>(item.GetLayoutObject()->GetNode()).
                         let is_area = unsafe { &*item.GetLayoutObject() }
-                            .GetDOMNode()
+                            .GetNode()
                             .is_some_and(|node| node.IsHTMLElement("area"));
                         if !is_area {
                             item.SetShouldCreateBoxFragment();

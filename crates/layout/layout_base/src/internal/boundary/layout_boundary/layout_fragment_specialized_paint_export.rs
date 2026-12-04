@@ -90,7 +90,7 @@ pub(crate) fn ExportTablePaintData(
             }
             // The column's DOM node (LayoutObject::GetNode); anonymous
             // columns have none and are skipped.
-            let node = unsafe { &*column_box }.GetNode();
+            let node = unsafe { &*column_box }.GetNodeMetadata();
             if node.is_null() {
                 continue;
             }

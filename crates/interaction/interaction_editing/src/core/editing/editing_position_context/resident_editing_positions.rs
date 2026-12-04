@@ -19,7 +19,7 @@ pub fn QueryPositionForPoint(
     ui_locale: &std::ffi::CStr,
 ) -> Option<HitTestPositionData> {
     // The hit object's real DOM node (LayoutObject::GetNode).
-    let native = layout.PositionForNativeNode(object.GetDOMNode()?, point, options)?;
+    let native = layout.PositionForNativeNode(object.GetNode()?, point, options)?;
     let adjusted = super::AdjustResidentPointPosition(
         document, layout, native, ui_locale,
     )?;

@@ -299,7 +299,7 @@ pub(super) fn update_node_input(
     }
     if !relations_changed {
         for change in &objects {
-            let node = unsafe { &*change.object }.GetNode();
+            let node = unsafe { &*change.object }.GetNodeMetadata();
             if !node.is_null() {
                 unsafe { &mut *node }.seal_input_tree();
             }

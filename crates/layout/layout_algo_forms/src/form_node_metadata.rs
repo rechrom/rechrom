@@ -170,7 +170,7 @@ fn TraceInput(input: &HTMLInputElement, visitor: &mut Visitor) {
 // form_node_metadata.cc:76-108 (GetSizeWithDecoration,
 // FileNoFileLabelForLayout, LayoutValueRatio, ShouldApplyMiddleEllipsis) read
 // the projected ElementData; their Layout callers now read the live
-// HTMLInputElement through LayoutObject::GetDOMNode (control_intrinsic_size,
+// HTMLInputElement through LayoutObject::GetNode (control_intrinsic_size,
 // file_upload_intrinsic_size, layout_algo_inline's line truncation).
 
 // cpp: layoutng_forms/form_node_metadata.cc:109-116

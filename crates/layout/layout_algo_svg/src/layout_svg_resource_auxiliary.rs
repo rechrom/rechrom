@@ -5,7 +5,6 @@
 use crate::layout_svg_resource_clipper::LayoutSVGResourceContainer;
 use foundation::{Traceable, Visitor};
 use layout_base::internal::{
-    layout_node_metadata::Element,
     layout_object::{LayoutObject, LayoutObjectClass},
 };
 use layout_style::style::computed_style::ComputedStyle;
@@ -41,7 +40,7 @@ impl LayoutSVGResourceAuxiliary {
             SVGMarkerOrientValue, SvgMarkerData, SvgMarkerOrient,
         };
         let node = self
-            .GetDOMNode()
+            .GetNode()
             .filter(|node| node.IsSVGElement() && node.LocalName() == "marker")
             .expect("native SVGMarkerElement owns its animated marker data");
         SvgMarkerData {

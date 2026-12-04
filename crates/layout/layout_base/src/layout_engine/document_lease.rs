@@ -30,8 +30,8 @@
 //! the current door attaches). Leases may close in any order.
 //!
 //! Contract: a [`LiveNode`] obtained under a lease (`LayoutObject::
-//! GetDOMNode`) is valid only while that lease is open; it must not be
-//! stored. Outside a lease `GetDOMNode` answers None.
+//! GetNode`) is valid only while that lease is open; it must not be
+//! stored. Outside a lease `GetNode` answers None.
 
 use dom_node::{LiveNode, Node, PersistentDocument};
 use std::cell::{Ref, RefCell};

@@ -79,7 +79,7 @@ impl LayoutObject {
         // The control's FormControlType on the real element under the
         // Document lease: every HTMLButtonElement type (button, submit, reset,
         // popover), or an input of type button, image, reset or submit.
-        let Some(control) = self.GetDOMNode().filter(|node| node.IsElementNode()) else {
+        let Some(control) = self.GetNode().filter(|node| node.IsElementNode()) else {
             return false;
         };
         control.IsHTMLElement("button")
@@ -124,7 +124,7 @@ impl LayoutObject {
     /// The document's body element (`GetDocument().body() == GetNode()`),
     /// never placed in the top layer by LayoutTreeBuilder.
     fn IsBodyOfDocument(&self) -> bool {
-        self.GetDOMNode().is_some_and(|node| node.IsDocumentBody())
+        self.GetNode().is_some_and(|node| node.IsDocumentBody())
     }
 
     // cpp: layoutng/internal/layout_object_core_services.cc:402-408
@@ -145,22 +145,47 @@ impl LayoutObject {
         self.CheckIsNotDestroyed();
         let mut result = StringBuilder::default();
         result.Append(self.GetName());
-        let node = self.GetNode();
-        if !node.is_null() {
-            let debug_name = unsafe { &*node }.InputDebugName();
-            if !debug_name.is_empty() {
-                result.Append(" ");
-                result.Append(debug_name);
+        // `if (const Node* node = GetNode()) { result.Append(' ');
+        // result.Append(node->DebugName()); }` on the real node, read under
+        // the Document lease. Element::DebugName (element.cc) is the
+        // DebugNodeName plus its id and class attributes; other nodes
+        // print their nodeName.
+        if let Some(node) = self.GetNode() {
+            result.Append(" ");
+            if node.IsElementNode() {
+                if node.IsAnyHTMLElement() {
+                    result.Append(&node.LocalName().to_ascii_uppercase());
+                } else {
+                    result.Append(node.LocalName());
+                }
+                if let Some(id) = node.FastGetAttribute("id") {
+                    result.Append(" id='");
+                    result.Append(id);
+                    result.Append("'");
+                }
+                if let Some(class) = node.FastGetAttribute("class") {
+                    result.Append(" class='");
+                    result.Append(class);
+                    result.Append("'");
+                }
+            } else if node.IsTextNode() {
+                result.Append("#text");
+            } else if node.IsDocumentNode() {
+                result.Append("#document");
             }
         }
         result.ToString()
     }
 
     // cpp: layoutng/internal/layout_object_core_services.cc:501-505
+    // (core/layout/layout_object.cc:561-568). Blink answers `!node ||
+    // node->IsPseudoElement()`; the LayoutTreeBuilder decided that fact when
+    // it created this object (LayoutObjectCreation::style_generated:
+    // ImageContentData / generated ::marker content), so it is read from
+    // the creation record instead of the node.
     pub fn IsStyleGenerated(&self) -> bool {
         self.CheckIsNotDestroyed();
-        let node = self.GetNode();
-        !node.is_null() && unsafe { &*node }.InputIsStyleGenerated()
+        self.IsStyleGeneratedAtCreation()
     }
 
     // cpp: layoutng/internal/layout_object_core_services.cc:507-511

@@ -399,7 +399,7 @@ fn GetPositionAnchorElement(
         StylePositionAnchorType::kAuto => {
             // DynamicTo<Element>(node.GetDOMNode())->ImplicitAnchorElement().
             unsafe { &*node.GetLayoutBox() }
-                .GetDOMNode()
+                .GetNode()
                 .filter(|node| node.IsElementNode())
                 .and_then(ImplicitAnchorElement)
         }
@@ -780,7 +780,7 @@ impl OutOfFlowLayoutPart {
         // DynamicTo<Element>(GetNode())->ImplicitAnchorElement()->
         // GetLayoutObject(), over the live DOM.
         let implicit_anchor: *const LayoutObject = candidate_layout_box
-            .GetDOMNode()
+            .GetNode()
             .filter(|node| node.IsElementNode())
             .and_then(ImplicitAnchorElement)
             .map_or(std::ptr::null(), |anchor| LayoutObjectForNode(anchor).cast_const());
@@ -886,7 +886,7 @@ impl OutOfFlowLayoutPart {
         // DynamicTo<Element>(node.GetDOMNode())->GetOutOfFlowData(), kept on
         // the element's ElementRareData.
         let element = unsafe { &*node_info.node.GetLayoutBox() }
-            .GetDOMNode()
+            .GetNode()
             .filter(|node| node.IsElementNode());
         let oof_data: *const layout_base::internal::css::out_of_flow_data::OutOfFlowData =
             element.map_or(std::ptr::null(), |element| {

@@ -80,7 +80,7 @@ impl SvgTextLayoutAttributesBuilder {
     // cpp: layoutng_svg/svg_text_layout_attributes_builder.cc:18-142
     pub fn Build(&mut self, text: &BlinkString, items: &InlineItems) {
         let root_data = PositioningInput::FromNode(
-            unsafe { &*self.block_flow }.GetDOMNode(),
+            unsafe { &*self.block_flow }.GetNode(),
             "SVG text metadata is missing",
         );
         let mut scopes = vec![PositioningScope {
@@ -106,7 +106,7 @@ impl SvgTextLayoutAttributesBuilder {
                 }
                 if unsafe { &*object }.IsSVGTSpan() || unsafe { &*object }.IsSVGTextPath() {
                     let scope_data = PositioningInput::FromNode(
-                        unsafe { &*object }.GetDOMNode(),
+                        unsafe { &*object }.GetNode(),
                         "SVG positioning metadata is missing",
                     );
                     scopes.push(PositioningScope {

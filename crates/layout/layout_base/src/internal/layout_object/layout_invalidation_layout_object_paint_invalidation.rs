@@ -34,7 +34,7 @@ impl LayoutObject {
             }
             Some(foundation::layout_detach::LayoutDetachedParent {
                 element: unsafe { &*parent }
-                    .GetDOMNode()
+                    .GetNode()
                     .filter(|node| node.IsElementNode())
                     .map(|node| node.Id()),
             })

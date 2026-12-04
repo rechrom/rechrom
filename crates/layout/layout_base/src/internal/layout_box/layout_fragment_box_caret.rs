@@ -16,7 +16,7 @@ pub(super) fn LayoutBoxLocalCaretRectProvider(
     let caret_size = LogicalSize::new(owner.BarCaretWidth(), height);
     // `!EditingIgnoresContent(*node) && !IsDisplayInsideTable(node)` on the
     // real node under the Document lease (editing_utilities.cc).
-    let apply_border_padding = owner.GetDOMNode().is_some_and(|node| {
+    let apply_border_padding = owner.GetNode().is_some_and(|node| {
         !node.EditingIgnoresContent() && !node.IsHTMLElement("table")
     });
     let direction = owner.StyleRef().GetWritingDirection();

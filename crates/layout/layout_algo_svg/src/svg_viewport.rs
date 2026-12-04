@@ -21,7 +21,7 @@ pub(crate) fn Unsupported(reason: &'static str) -> ! {
 
 pub(crate) fn ViewBox(object: &LayoutObject) -> Option<SvgViewBoxData> {
     // SVGSVGElement::CurrentViewBox / SVGMarkerElement viewBox of GetNode().
-    object.GetDOMNode().and_then(|node| node.SVGViewBox())
+    object.GetNode().and_then(|node| node.SVGViewBox())
 }
 
 // core/svg/svg_length_functions.cc:44-70. A nested viewport's own lengths

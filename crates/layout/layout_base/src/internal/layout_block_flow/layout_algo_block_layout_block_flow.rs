@@ -21,7 +21,6 @@ use super::super::layout_block::LayoutBlock;
 use super::super::layout_box::LayoutBox;
 use super::super::layout_box_model_object::LayoutBoxModelObject;
 use super::super::layout_invalidation_reason;
-use super::super::layout_node_metadata::Node;
 use super::super::layout_object::{LayoutObject, StyleChangeContext};
 use super::super::layout_pass_scope::LayoutObjectFactoryScope;
 use super::super::outline_info::LayoutOutlineInfo;
@@ -92,7 +91,6 @@ unsafe extern "Rust" {
     fn LayoutBlockFlowShouldMoveCaretToHorizontalBoundaryWhenPastTopOrBottom(
         flow: *const LayoutBlockFlow,
     ) -> bool;
-    fn LayoutBlockFlowNodeForHitTest(flow: *const LayoutBlockFlow) -> *mut Node;
 }
 
 // cpp: layoutng/internal/layout_block_flow.h:61-65
@@ -299,7 +297,7 @@ impl LayoutBlockFlow {
         if self.IsMathML() {
             return false;
         }
-        if self.GetDOMNode().is_some_and(|node| node.IsHTMLImageElement()) {
+        if self.GetNode().is_some_and(|node| node.IsHTMLImageElement()) {
             return false;
         }
         true
@@ -437,12 +435,6 @@ impl LayoutBlockFlow {
     pub fn ShouldMoveCaretToHorizontalBoundaryWhenPastTopOrBottom(&self) -> bool {
         self.CheckIsNotDestroyed();
         unsafe { LayoutBlockFlowShouldMoveCaretToHorizontalBoundaryWhenPastTopOrBottom(self) }
-    }
-
-    // cpp: layoutng/internal/layout_block_flow.h:143-143
-    pub fn NodeForHitTest(&self) -> *mut Node {
-        self.CheckIsNotDestroyed();
-        unsafe { LayoutBlockFlowNodeForHitTest(self) }
     }
 
     // cpp: layoutng/internal/layout_block_flow.h:145-148

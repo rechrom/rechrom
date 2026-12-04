@@ -67,7 +67,7 @@ impl<'a> NativeHitTestCursor<'a> {
     /// The already built native instance root owns the direct shape/text.
     pub fn SvgIsUse(self) -> bool {
         // IsA<SVGUseElement>(GetNode).
-        self.object.GetDOMNode().is_some_and(|node| {
+        self.object.GetNode().is_some_and(|node| {
             node.HasTagName(dom_node::persistent_document::DOMNamespace::kSVG, "use")
         })
     }

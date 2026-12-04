@@ -14,7 +14,6 @@ use crate::internal::ink_overflow::{InkOverflow, InkOverflowType};
 use crate::internal::inline_item::InlineItem;
 use crate::internal::layout_block_flow::LayoutBlockFlow;
 use crate::internal::layout_box::LayoutBox;
-use crate::internal::layout_node_metadata::Node;
 use crate::internal::layout_object::LayoutObject;
 use crate::internal::layout_text::LayoutText;
 use crate::internal::style_variant::StyleVariant;
@@ -842,18 +841,10 @@ impl FragmentItem {
         unsafe { &*self.GetLayoutObject() }.EffectiveStyle(self.GetStyleVariant())
     }
 
-    pub fn GetNode(&self) -> *mut Node {
-        unsafe { &*self.GetLayoutObject() }.GetNode()
-    }
-
     /// FragmentItem::GetNode (fragment_item.h:212-237) over the real DOM
-    /// node: `GetLayoutObject()->GetNode` (see LayoutObject::GetDOMNode).
-    pub fn GetDOMNode(&self) -> Option<dom_node::LiveNode<'_>> {
-        unsafe { &*self.GetLayoutObject() }.GetDOMNode()
-    }
-
-    pub fn NodeForHitTest(&self) -> *mut Node {
-        unsafe { &*self.GetLayoutObject() }.NodeForHitTest()
+    /// node: `GetLayoutObject()->GetNode` (see LayoutObject::GetNode).
+    pub fn GetNode(&self) -> Option<dom_node::LiveNode<'_>> {
+        unsafe { &*self.GetLayoutObject() }.GetNode()
     }
 
     // cpp: layoutng_fragment_tree/fragment_item.h:225-228

@@ -642,10 +642,10 @@ impl TableLayoutAlgorithm {
         self.base
             .container_builder_
             .SetFragmentsTotalBlockSize(size);
-        // table_layout_algorithm.cc: a MathML <mtable> GetDOMNode() takes
+        // table_layout_algorithm.cc: a MathML <mtable> GetNode() takes
         // the MathML table baseline.
         let is_math_table = unsafe { &*node.GetLayoutBox() }
-            .GetDOMNode()
+            .GetNode()
             .is_some_and(|dom| dom.IsMathMLElement() && dom.LocalName() == "mtable");
         if is_math_table {
             let algorithms = LayoutPassScope::Algorithms();

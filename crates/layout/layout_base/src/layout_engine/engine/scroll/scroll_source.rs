@@ -440,7 +440,7 @@ impl NativeScrollSource<'_> {
         // native text-field owner retains its actual InnerEditorElement.
         if object.IsTextField() {
             let host = object
-                .GetDOMNode()
+                .GetNode()
                 .expect("native text field retains its source TextControlElement");
             if let Some(editor) = host.TextControlInnerEditorElement() {
                 // Node::GetLayoutBox (node.h).
@@ -535,7 +535,7 @@ impl LayoutEngine {
         else {
             return false;
         };
-        let Some(node) = (unsafe { object.GetNode().as_mut() }) else {
+        let Some(node) = (unsafe { object.GetNodeMetadata().as_mut() }) else {
             return false;
         };
         node.SetInputEditingFacts(facts);

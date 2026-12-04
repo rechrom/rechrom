@@ -259,7 +259,7 @@ impl SvgTextLayoutAlgorithm {
         // To<SVGTextContentElement>(object.GetNode()): textLength and
         // lengthAdjust.
         let element = object
-            .GetDOMNode()
+            .GetNode()
             .filter(|node| node.IsElementNode())
             .expect("SVG text metadata is missing");
         let length = element.SVGTextLength().expect("SVG textLength is missing");

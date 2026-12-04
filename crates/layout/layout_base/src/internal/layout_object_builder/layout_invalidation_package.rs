@@ -36,7 +36,7 @@ pub(super) fn place(
         }
         return;
     }
-    let parent_node = unsafe { &*parent }.GetNode().cast::<ContainerNode>();
+    let parent_node = unsafe { &*parent }.GetNodeMetadata().cast::<ContainerNode>();
     let previous = storage
         .last_child
         .get(&parent)
@@ -106,7 +106,7 @@ pub(super) fn update_subtree(
         || unsafe { &*record.object }.WasDestroyedForTreeUpdate()
         || unsafe { &*record.object }.Parent() != parent
         || unsafe { &*parent }.IsAnonymous()
-        || unsafe { &*(*parent).GetNode() }.InputId() != parent_id
+        || unsafe { &*(*parent).GetNodeMetadata() }.InputId() != parent_id
     {
         return false;
     }
@@ -136,14 +136,14 @@ pub(super) fn update_subtree(
         .iter()
         .map(|key| storage.managed[key].node)
         .collect::<Vec<_>>();
-    let parent_node = unsafe { &*parent }.GetNode();
+    let parent_node = unsafe { &*parent }.GetNodeMetadata();
     let mut index = storage.input_index.take().unwrap();
     assert!(storage.pending.is_empty());
     storage.updating = true;
     storage.occurrences.clear();
     storage.last_child.clear();
     storage.last_child.insert(parent, previous);
-    unsafe { &mut *(*parent).GetNode() }.UnsealForTreeUpdate();
+    unsafe { &mut *(*parent).GetNodeMetadata() }.UnsealForTreeUpdate();
     storage.attached_keys.clear();
     storage.stats = LayoutTreeUpdateStats::default();
     let prepare_trace =

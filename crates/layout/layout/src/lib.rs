@@ -77,7 +77,7 @@ pub mod lifecycle {
     pub use layout_base::layout_engine::{LayoutEngineError, PrePaintInputUpdate, ScrollLayoutUpdate};
     // The Document the doors take, and the lease Paint's Update and the
     // synchronous readers over `Query` / `GetLayoutResult` open so
-    // LayoutObject::GetDOMNode reads the live node (Blink's GetNode on the
+    // LayoutObject::GetNode reads the live node (Blink's GetNode on the
     // document's sequence). Read by paint, browser and document_image.
     pub use layout_base::layout_engine::{
         DocumentLease, HasDocumentLease, HeldDocumentLease, LayoutDocument,

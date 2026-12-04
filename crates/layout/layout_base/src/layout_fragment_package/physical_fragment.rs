@@ -968,7 +968,7 @@ impl PhysicalFragment {
     // cpp: layoutng_fragment_tree/physical_fragment.cc:446-451
     pub fn IsTextControlContainer(&self) -> bool {
         // The text control host's container element is this fragment's node.
-        let Some(node) = self.GetDOMNode() else {
+        let Some(node) = self.GetNode() else {
             return false;
         };
         node.OwnerShadowHost()
@@ -980,7 +980,7 @@ impl PhysicalFragment {
     // cpp: layoutng_fragment_tree/physical_fragment.cc:453-458
     pub fn IsTextControlPlaceholder(&self) -> bool {
         // TextControlElement::PlaceholderElement() == GetNode.
-        let Some(node) = self.GetDOMNode() else {
+        let Some(node) = self.GetNode() else {
             return false;
         };
         node.OwnerShadowHost()
@@ -1018,7 +1018,7 @@ impl PhysicalFragment {
     // cpp: layoutng_fragment_tree/physical_fragment.h:372
     // cpp: layoutng_fragment_tree/physical_fragment.cc:605-610
     pub fn IsImplicitAnchor(&self) -> bool {
-        self.GetDOMNode()
+        self.GetNode()
             .is_some_and(|element| element.IsElementNode() && element.MayBeImplicitAnchor())
     }
 

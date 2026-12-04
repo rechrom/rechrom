@@ -79,7 +79,7 @@ impl ReplacedLayoutAlgorithm {
             let mut width = rect.size.width;
             // IsA<MediaControlsElement>(child.GetDOMNode()).
             let element = unsafe { &*child.GetLayoutBox() }
-                .GetDOMNode()
+                .GetNode()
                 .filter(|node| node.IsElementNode());
             assert!(element.is_some(), "native media child is an element");
             if element.and_then(|element| element.MediaChildKind())

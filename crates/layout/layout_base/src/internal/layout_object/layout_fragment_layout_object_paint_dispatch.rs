@@ -80,7 +80,7 @@ impl LayoutObject {
         }
         // The real node under the Document lease; generated content (no DOM
         // node of its own) never draws as a canvas element.
-        let node = self.GetDOMNode()?;
+        let node = self.GetNode()?;
         if !self.CanvasDrawElementEnabledForLayout() {
             return None;
         }

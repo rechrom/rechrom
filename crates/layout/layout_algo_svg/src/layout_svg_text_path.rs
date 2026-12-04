@@ -135,7 +135,7 @@ impl LayoutSVGTextPath {
     pub fn LayoutPath(&self) -> Option<PathPositionMapper> {
         // To<SVGTextPathElement>(*GetNode()): its target path, startOffset
         // and side.
-        let node = self.inline.ModelObjectForInline().GetDOMNode();
+        let node = self.inline.ModelObjectForInline().GetNode();
         debug_assert!(node.is_some_and(|node| node.IsElementNode()));
         let node = node?;
         if !(node.IsSVGElement() && node.LocalName() == "textPath") {

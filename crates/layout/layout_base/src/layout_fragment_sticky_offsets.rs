@@ -153,7 +153,7 @@ pub(crate) fn update_sticky_offsets(
             if !area.is_null() {
                 scroll_position = unsafe { &*area }.ScrollPosition();
             } else if unsafe { &*scroll_container }.IsLayoutView() {
-                let source = unsafe { &*scroll_container }.GetNode();
+                let source = unsafe { &*scroll_container }.GetNodeMetadata();
                 if !source.is_null() && unsafe { &*source }.IsElementNode() {
                     if let Some(data) = unsafe { &*(source as *const Element) }.InputElementData() {
                         scroll_position = gfx::PointF::new(

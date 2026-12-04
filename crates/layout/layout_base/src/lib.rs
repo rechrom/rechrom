@@ -241,7 +241,6 @@ pub mod internal {
         pub use layout_fragment_outline_info::*;
     }
     pub mod outline_rect_collector;
-    pub mod outline_utils;
     pub mod overflow_model;
     pub mod pagination_utils;
     pub mod paint_input;
