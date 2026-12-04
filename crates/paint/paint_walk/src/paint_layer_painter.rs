@@ -172,7 +172,13 @@ fn CullAdmission(
     // Source: PaintLayerPainter::FirstFragmentVisualRect(). Layout exports
     // the local virtual overflow; apply this PrePaint pass's FragmentData
     // paint offset here, after property-tree construction, as Chromium does.
-    let paint_offset = layer.FlatPaintOffset();
+    // The cull rect is in the LOCAL border box property space
+    // (CullRectUpdater), so the rect moves by FragmentData::PaintOffset(),
+    // not the flat replay offset: with the flat one every layer whose flat
+    // and property origins differ (under a transform, or since the flat
+    // space stops at each ScrollTranslation) failed Contains and stayed
+    // kMayBeClippedByCullRect, so each cull move repainted it.
+    let paint_offset = layer.LocalPaintOffset();
     visual_rect.x += paint_offset.x;
     visual_rect.y += paint_offset.y;
     let self_intersects = Intersects(self_cull_rect, visual_rect);

@@ -6213,7 +6213,23 @@ impl PrePaintTreeWalk {
                 // An embedded frame's LayoutView has no previous context of
                 // its owner's to compare with.
                 context_changed: is_local_frame || children_context_changed,
-                old_parent_contents_cull: old_children_contents_cull,
+                // The previous cull a child without stored rects inherited
+                // is the one the parent handed it. ContextForChild hands an
+                // SVG hidden container the infinite resource context
+                // (paint_property_tree_builder.cc:4519-4532), never the
+                // parent's contents cull: Chromium gives no cull rect to
+                // anything under it (cull_rect_updater.cc:293-294) and paints
+                // it only as a resource with an infinite cull
+                // (SVGObjectPainter::PaintResourceSubtree). Comparing it with
+                // the parent's finite contents cull reported a cull change,
+                // and a repaint, on every visit of the hidden subtree.
+                old_parent_contents_cull: if !is_local_frame
+                    && child.GetLayoutObject().is_some_and(LayoutObject::IsSVGHiddenContainer)
+                {
+                    Some(None)
+                } else {
+                    old_children_contents_cull
+                },
                 auto_dark_mode_paused: child_auto_dark_mode_paused,
                 leading_svg_matrix,
             };

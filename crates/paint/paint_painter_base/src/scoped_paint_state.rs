@@ -60,11 +60,16 @@ fn LocalCullRect(local_cull_rect: Option<PaintRect>) -> CullRect {
 }
 
 /// Source: `paint_layer_painter.cc:192-208`.
+///
+/// In the local border box space of the contents cull rect it is tested
+/// against (`contents_visual_rect.Move(fragment.PaintOffset())`), so it
+/// moves by the LOCAL paint offset; the flat replay offset differs from it
+/// by the flat-to-property delta and would misplace the rect.
 #[doc(hidden)]
 pub fn ContentsVisualRect(node: PaintObject<'_, '_>) -> Option<PaintRect> {
     let fragment = node.Fragment()?;
     let mut contents = FragmentRect(fragment.paint.PaintLayerContentsVisualRect()?);
-    let paint_offset = node.FlatPaintOffset();
+    let paint_offset = node.LocalPaintOffset();
     contents.x += paint_offset.x;
     contents.y += paint_offset.y;
     if fragment.paint.SvgViewBox().is_some() {
