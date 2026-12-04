@@ -1192,10 +1192,17 @@ pub struct LayoutHeapScope {
 }
 
 impl LayoutHeapScope {
+    // Report the scope's opener when a finalizer re-enters the heap during
+    // a collection (the iteration profile carries no symbols).
+    #[track_caller]
     pub fn new() -> Self {
+        let caller = std::panic::Location::caller();
         HEAP.with(|heap| {
             let mut heap = heap.borrow_mut();
-            assert!(!heap.collecting, "cannot enter a scope during collection");
+            assert!(
+                !heap.collecting,
+                "cannot enter a scope during collection (opened at {caller})"
+            );
             heap.scopes += 1;
         });
         Self {

@@ -290,7 +290,12 @@ impl Drop for LayoutObjectTree {
     // cpp: layoutng/internal/boundary/layout_boundary.cc:2376-2376
     fn drop(&mut self) {
         if !self.storage_.is_null() {
-            let _heap_scope = LayoutHeapScope::new();
+            // A tree owned by a garbage-collected object (an SVG image's
+            // document, for one) is dropped by that object's finalizer while
+            // the heap sweeps. The sweep is already the active heap context and
+            // forbids opening a scope; only a mutator-side drop opens one.
+            let _heap_scope = (!foundation::IsLayoutHeapSweepingOnOwningThread())
+                .then(LayoutHeapScope::new);
             unsafe { drop(Box::from_raw(self.storage_)) };
             self.storage_ = std::ptr::null_mut();
         }
