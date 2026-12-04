@@ -3,13 +3,9 @@
 use std::ops::{Deref, DerefMut};
 
 use foundation::Member;
-use layout_style::style::computed_style::ComputedStyle;
 
 use super::super::form_control_types::{AutofillState, FormControlType};
-use super::super::layout_input::NodeConstructionData;
-use super::super::layout_node_metadata::{
-    Element, ElementMetadataError, ElementType, Node, NodeDowncast,
-};
+use super::super::layout_node_metadata::{Element, ElementType, Node, NodeDowncast};
 
 // Every form metadata subclass embeds its C++ public base as its first field.
 // cpp: layoutng/internal/form_node_metadata.h:15-163
@@ -125,15 +121,6 @@ pub struct HTMLElement {
 }
 
 impl HTMLElement {
-    pub fn new(
-        input: &NodeConstructionData,
-        style: *const ComputedStyle,
-    ) -> Result<Self, ElementMetadataError> {
-        let mut element = Element::new(input, style)?;
-        element.set_runtime_identity(ElementType::kHTMLElement, false);
-        Ok(Self { element })
-    }
-
     pub fn IsHTMLElement(&self) -> bool {
         true
     }
@@ -156,15 +143,6 @@ pub struct HTMLAreaElement {
     pub html: HTMLElement,
 }
 impl HTMLAreaElement {
-    pub fn new(
-        input: &NodeConstructionData,
-        style: *const ComputedStyle,
-    ) -> Result<Self, ElementMetadataError> {
-        let mut html = HTMLElement::new(input, style)?;
-        html.element
-            .set_runtime_identity(ElementType::kHTMLAreaElement, false);
-        Ok(Self { html })
-    }
     pub fn GetElementType(&self) -> ElementType {
         ElementType::kHTMLAreaElement
     }
@@ -176,15 +154,6 @@ pub struct HTMLImageElement {
     pub html: HTMLElement,
 }
 impl HTMLImageElement {
-    pub fn new(
-        input: &NodeConstructionData,
-        style: *const ComputedStyle,
-    ) -> Result<Self, ElementMetadataError> {
-        let mut html = HTMLElement::new(input, style)?;
-        html.element
-            .set_runtime_identity(ElementType::kHTMLImageElement, false);
-        Ok(Self { html })
-    }
     pub fn GetElementType(&self) -> ElementType {
         ElementType::kHTMLImageElement
     }

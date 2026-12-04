@@ -1,19 +1,16 @@
 //! Invalidation-owned retained LayoutObject admission and update transaction.
 
 use super::*;
-use crate::internal::layout_object::MarkingBehavior;
+use foundation::Member;
 
-fn canonical_text_input(
-    style: &StyleComputedStyle,
-    resources: &crate::internal::layout_input::StyleResourceData,
-) -> ComputedStyle {
+fn canonical_text_input(style: &StyleComputedStyle, resources: &StyleResourceData) -> ComputedStyle {
     let bindings = crate::style_projection::StyleResourceBindings::FromData(resources);
     crate::style_projection::BorrowComputedStyle(style, &bindings, resources.image_resource_id)
 }
 
 fn compact_retained_style(
     style: *const StyleComputedStyle,
-    resources: &crate::internal::layout_input::StyleResourceData,
+    resources: &StyleResourceData,
 ) -> Arc<ComputedStyle> {
     if style.is_null() {
         return Arc::new(ComputedStyle::default());
@@ -30,7 +27,6 @@ impl LayoutObjectTreeStorage {
         id: u64,
         kind: NodeKind,
         style: &ComputedStyle,
-        element: Option<ElementData>,
         debug_name: String,
         text: String,
         explicit_text_style: *const ComputedStyle,
@@ -45,7 +41,6 @@ impl LayoutObjectTreeStorage {
             id,
             kind,
             style,
-            element,
             debug_name,
             text,
             explicit_text_style,
@@ -71,15 +66,10 @@ impl LayoutObjectTreeStorage {
         id: u64,
         kind: NodeKind,
         style: &ComputedStyle,
-        element: Option<ElementData>,
-        debug_name: String,
         text: String,
         explicit_text_style: *const ComputedStyle,
         existing_key: InputKey,
-        style_owner: (
-            &Arc<ComputedStyle>,
-            &Arc<crate::internal::layout_input::StyleResourceData>,
-        ),
+        style_owner: (&Arc<ComputedStyle>, &Arc<StyleResourceData>),
     ) -> *mut LayoutObject {
         create_managed_object(
             self,
@@ -87,8 +77,7 @@ impl LayoutObjectTreeStorage {
             id,
             kind,
             style,
-            element,
-            debug_name,
+            String::new(),
             text,
             explicit_text_style,
             false,
@@ -110,7 +99,6 @@ fn create_managed_object(
     id: u64,
     kind: NodeKind,
     style: &ComputedStyle,
-    element: Option<ElementData>,
     debug_name: String,
     text: String,
     explicit_text_style: *const ComputedStyle,
@@ -118,25 +106,27 @@ fn create_managed_object(
     source_text_style: *const ComputedStyle,
     first_line_style: *const ComputedStyle,
     existing_key: Option<InputKey>,
-    style_owner: Option<(
-        &Arc<ComputedStyle>,
-        &Arc<crate::internal::layout_input::StyleResourceData>,
-    )>,
+    style_owner: Option<(&Arc<ComputedStyle>, &Arc<StyleResourceData>)>,
 ) -> *mut LayoutObject {
     // CompleteUpdate installs these scopes once for the complete
-    // attachment transaction. Compatible NodeInput updates are local and
+    // attachment transaction. Compatible SetStyle updates are local and
     // retain standalone scopes here.
     let _heap_scope = (!storage.updating).then(LayoutHeapScope::new);
     if existing_key.is_none() {
         storage.input_index.take();
     }
+    // Text::RecalcTextStyle / LayoutText: a LayoutText without its own style
+    // takes its LayoutTreeBuilder parent's style and resource bindings.
     let inherited_text_input =
         (kind == NodeKind::kText && explicit_text_style.is_null()).then(|| {
             assert!(!parent.is_null(), "LayoutText cannot be the layout root");
-            let parent_node = unsafe { &*parent }.GetNode();
+            let parent_object = unsafe { &*parent };
+            let default_resources = StyleResourceData::default();
             canonical_text_input(
-                unsafe { &*parent }.StyleRef(),
-                unsafe { &*parent_node }.InputStyleResources(),
+                parent_object.StyleRef(),
+                parent_object
+                    .AttachedStyleResources()
+                    .unwrap_or(&default_resources),
             )
         });
     let effective = if kind == NodeKind::kText {
@@ -173,12 +163,19 @@ fn create_managed_object(
         *occurrence += 1;
         key
     });
+    // Element::CreateLayoutObject's class choice beyond `kind`, read from the
+    // real node under the TreeUpdate lease.
+    let identity = if style_generated || kind == NodeKind::kText {
+        ElementLayoutIdentity::default()
+    } else {
+        ElementLayoutIdentity::OfId(id)
+    };
     let mut previous = storage.pending.remove(&key);
     let reattach = storage.reattach.contains(&id);
     // ImageLoader::UpdateLayoutObject keeps the previous completed resource
     // while a replacement is pending. Read the resident LayoutImageResource
     // before rebuilding the retained input so a pending DOM candidate cannot
-    // erase the image id, intrinsic size or opacity used by Paint.
+    // erase the image id used by Paint.
     let resident_image_facts = previous.as_ref().and_then(|old| {
         let object = unsafe { &*old.object };
         if object.WasDestroyedForTreeUpdate() {
@@ -207,15 +204,13 @@ fn create_managed_object(
             && old.input.style_generated == style_generated
             && old.input.style.as_ref() == source
             && old.input.text == text
-            && old.input.element == element
-            && old.input.debug_name == key.3.as_ref()
+            && old.input.identity == identity
             && old.input.first_line_style.as_deref() == first_line
             && old.effective_style.as_ref() == effective
         {
             let object = old.object;
-            let node = old.node;
             if place {
-                storage.Place(parent, object, node);
+                storage.Place(parent, object);
             }
             storage.stats.reused += 1;
             if storage.partial_index.is_some() {
@@ -234,7 +229,7 @@ fn create_managed_object(
         (!storage.updating).then(|| LayoutObjectFactoryScope::new(&storage.factories));
     // cpp: core/layout/layout_object.cc:2991-2995, layout_object.h:3518-3522.
     // LayoutObject::SetStyle retains the style pointer it is given. When the
-    // caller already owns the envelope (a NodeInput restyle), share that
+    // caller already owns the envelope (a SetStyle restyle), share that
     // owner instead of copying it into a second allocation.
     let owned_style = |candidate: &ComputedStyle| {
         style_owner
@@ -254,7 +249,6 @@ fn create_managed_object(
     } else {
         owned_style(style).unwrap_or_else(|| Arc::new(style.clone()))
     };
-    let projected_image_resource_id = source_style.paint.image_resource_id;
     let resident_image_resource_id = resident_image_facts
         .as_ref()
         .and_then(|facts| facts.metadata.map(|metadata| metadata.id));
@@ -266,9 +260,7 @@ fn create_managed_object(
         let mut resources = style_owner
             .filter(|&(owner, _)| Arc::ptr_eq(owner, style))
             .map(|(_, resources)| Arc::clone(resources))
-            .unwrap_or_else(|| {
-                Arc::new(crate::internal::layout_input::StyleResourceData::FromLegacyInput(style))
-            });
+            .unwrap_or_else(|| Arc::new(StyleResourceData::FromLegacyInput(style)));
         if has_resident_image_facts && resources.image_resource_id != resident_image_resource_id {
             Arc::make_mut(&mut resources).image_resource_id = resident_image_resource_id;
         }
@@ -280,64 +272,32 @@ fn create_managed_object(
     } else {
         resources_of(&source_style)
     };
-    let mut element = element;
-    if let (Some(data), Some(facts)) = (element.as_mut(), resident_image_facts.as_ref()) {
-        data.image_resource_is_loaded = facts.metadata.is_some();
-        data.image_resource_error = facts.error;
-        data.image_resource_known_to_be_opaque = facts
-            .metadata
-            .is_some_and(|metadata| metadata.known_to_be_opaque);
-        if let Some(metadata) = facts.metadata {
-            let use_projected_ratio = projected_image_resource_id == Some(metadata.id);
-            if !use_projected_ratio {
-                data.image_device_pixel_ratio = facts.device_pixel_ratio as f64;
-            }
-            let respect_orientation = !source_style.style.is_null()
-                && unsafe { &*source_style.style }.ImageOrientation()
-                    == foundation::RespectImageOrientationEnum::kRespectImageOrientation;
-            let (width, height) = metadata.NaturalSize(respect_orientation);
-            let ratio = data.image_device_pixel_ratio;
-            data.natural_width = Some(width * ratio);
-            data.natural_height = Some(height * ratio);
-            data.natural_aspect_ratio = (height > 0.0).then_some(width / height);
-        } else if facts.error {
-            if let Some(old) = previous.as_ref().and_then(|old| old.input.element.as_ref()) {
-                data.natural_width = old.natural_width;
-                data.natural_height = old.natural_height;
-                data.natural_aspect_ratio = old.natural_aspect_ratio;
-                data.image_device_pixel_ratio = old.image_device_pixel_ratio;
-            }
-        }
-    }
-    let mut input = NodeConstructionData {
+    let mut input = AttachmentInput {
         id,
         kind,
         style_generated,
         computed_style: input_style.style,
         style: input_style,
         resources: input_resources,
-        element,
-        debug_name: key.3.to_string(),
         text,
         first_line_computed_style: std::ptr::null(),
         first_line_style: None,
         first_line_resources: None,
+        identity,
     };
-    let descriptor = NodeConstructionData {
+    let descriptor = AttachmentInput {
         id,
         kind,
         style_generated,
         computed_style: source_style.style,
         style: source_style,
         resources: source_resources,
-        element: input.element.clone(),
-        debug_name: input.debug_name.clone(),
         text: input.text.clone(),
         first_line_computed_style: first_line.map_or(std::ptr::null(), |style| style.style),
         first_line_style: first_line.cloned().map(Arc::new),
-        first_line_resources: first_line.map(|style| {
-            Arc::new(crate::internal::layout_input::StyleResourceData::FromLegacyInput(style))
-        }),
+        first_line_resources: first_line
+            .map(|style| Arc::new(StyleResourceData::FromLegacyInput(style))),
+        identity,
     };
     if let Some(old) = &previous {
         let compatible = if targeted_style_update {
@@ -353,41 +313,24 @@ fn create_managed_object(
         if reattach || unsafe { &*old.object }.WasDestroyedForTreeUpdate() || !compatible {
             if !unsafe { &*old.object }.WasDestroyedForTreeUpdate() {
                 unsafe { &mut *old.object }.Destroy();
-                // Node::DetachLayoutTree clears the native LayoutObject alias
-                // immediately after destroying it.  Keep that ordering here:
-                // UA shadow relations (notably a text control's inner editor)
-                // may retain the Node through the rest of this transaction,
-                // but must never observe the retired LayoutObject.
-                unsafe { &mut *old.node }.SetLayoutObject(std::ptr::null_mut());
-                unsafe { &mut *old.node }.DetachForTreeUpdate();
             }
+            // Node::DetachLayoutTree: the retired object leaves its
+            // attachment position immediately; the replacement is placed
+            // in its stead below.
+            layout_invalidation_package::unlink_attachment(storage, old.object);
             if old.object == storage.root.Get() {
                 storage.root = Persistent::from_ptr(std::ptr::null_mut());
             }
             storage.stats.removed += 1;
             // Keep the old allocation rooted until the transaction's
             // destruction phase has completed, including unwind cleanup.
-            storage.retired.push((old.object, old.node));
+            storage.retired.push(old.object);
             previous = None;
         }
     }
-    let natural_size_change_is_paint_only = previous.as_ref().is_some_and(|old| {
-        LayoutImageNaturalSizeChangeIsPaintOnly(
-            old.object,
-            &descriptor.element,
-            &old.input.element,
-            descriptor.computed_style,
-        )
-    });
-    let natural_size_changed = previous.as_ref().is_some_and(|old| {
-        LayoutImageNaturalSizeChanged(old.object, &descriptor.element, &old.input.element)
-    });
-    let same_non_style_inputs = previous.as_ref().is_some_and(|old| {
-        NonStyleInputsEqual(&descriptor, &old.input, natural_size_change_is_paint_only)
-    });
-    let control_paint_state_changed = previous
+    let same_non_style_inputs = previous
         .as_ref()
-        .is_some_and(|old| ControlPaintStateChanged(&descriptor.element, &old.input.element));
+        .is_some_and(|old| NonStyleInputsEqual(&descriptor, &old.input));
     // Source SVGResources client notification. The native marker drawing now
     // borrows the resource subtree, so its cache invalidation follows resource
     // identity/generation instead of comparing a flattened primitive payload.
@@ -397,17 +340,6 @@ fn create_managed_object(
             && old.input.resources.svg_clip_resources.snapshot.version
                 != descriptor.resources.svg_clip_resources.snapshot.version
     });
-    let image_paint_state_changed = previous
-        .as_ref()
-        .is_some_and(|old| ImagePaintStateChanged(&descriptor.element, &old.input.element));
-    let image_notification = if previous.is_some() {
-        natural_size_changed || image_paint_state_changed
-    } else {
-        descriptor
-            .element
-            .as_ref()
-            .is_some_and(|element| element.image_resource_is_loaded || element.image_resource_error)
-    };
     // cpp: core/layout/layout_object.cc:2991-3030 (LayoutObject::SetStyle)
     // computes VisualInvalidationDiff once per style replacement. The retained
     // source and effective envelopes are one owner for every element (and a
@@ -421,14 +353,16 @@ fn create_managed_object(
                 || old.effective_style.LayoutEquivalent(&effective_style))
     });
     let context = layout_algo_block_fragmentation_context::fragmentation_context(parent);
-    let prepare_style = |data: &NodeConstructionData,
-                             parent_style: *const StyleComputedStyle,
-                             parent_kind: NodeKind| {
+    let debug_name: &str = key.3.as_ref();
+    let prepare_style = |style: &ComputedStyle,
+                         parent_style: *const StyleComputedStyle,
+                         parent_kind: NodeKind| {
         // SAFETY: Create runs on one thread, and the TLS scope is restored
         // before the boxed resolver can be moved or destroyed.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             PrepareStyle(
-                data,
+                style,
+                kind,
                 unsafe { &mut *fonts },
                 context,
                 parent_style,
@@ -441,7 +375,7 @@ fn create_managed_object(
                 if let Some(invalid) = error.downcast_ref::<InvalidLayoutInput>() {
                     let mut detail = String::new();
                     if invalid.to_string() == "Invalid layout input: width" {
-                        if let Some(extra) = data.style.extended.as_ref() {
+                        if let Some(extra) = style.extended.as_ref() {
                             let value = |number: Option<f64>| {
                                 number.map_or_else(
                                     || "none".to_string(),
@@ -450,64 +384,51 @@ fn create_managed_object(
                             };
                             detail = format!(
                                 " [px={}, percent={}, calculated={}, sizing={}]",
-                                value(data.style.width),
+                                value(style.width),
                                 value(extra.width_percent),
                                 extra.width_calculated as u8,
                                 extra.width_sizing as u32,
                             );
                         }
                     }
-                    panic!("Invalid style for {}: {invalid}{detail}", data.debug_name);
+                    panic!("Invalid style for {debug_name}: {invalid}{detail}");
                 }
                 std::panic::resume_unwind(error)
             }
         }
     };
-    let parent_kind = if parent.is_null() {
-        NodeKind::kBox
-    } else {
-        let parent_node = unsafe { &*parent }.GetNode();
-        if parent_node.is_null() {
-            NodeKind::kBox
-        } else {
-            unsafe { &*parent_node }.InputKind()
-        }
-    };
+    // LayoutTreeBuilder's parent classification (the parent LayoutObject's
+    // node kind); the root and anonymous parents count as blocks.
+    let parent_kind = unsafe { parent.as_ref() }
+        .and_then(LayoutObject::SourceKind)
+        .unwrap_or(NodeKind::kBox);
     // A paint-only style change retains geometry, not the old style object.
     // Blink's LayoutObject::SetStyle installs the new ComputedStyle even
     // when StyleDifference does not require layout; Paint then observes
-    // updated StyleImage/effect/color data through StyleRef().  Keeping the
-    // previous pointer here made the Rust projection current while the
-    // resident LayoutObject and fragment-local paint data stayed one revision behind.
-    // PrepareStyle returns StyleEngine's canonical source pointer
-    // when one is present, so this does not translate the projection back
-    // into a second style.
+    // updated StyleImage/effect/color data through StyleRef().
+    // PrepareStyle returns StyleEngine's canonical source pointer when one
+    // is present, so this does not translate the projection back into a
+    // second style.
     //
     // cpp: core/dom/text.cc Text::RecalcTextStyle -> LayoutText::SetStyle.
     // A LayoutText's style is its explicit text style or the canonical input
     // inherited from its parent. `effective` is exactly that style and
     // `effective_style` already owns it, so the text input shares that owner
     // rather than copying (or re-deriving from the parent) a second one.
-    let bind_effective_text_style = |input: &mut NodeConstructionData| {
+    let bind_effective_text_style = |input: &mut AttachmentInput| {
         if !Arc::ptr_eq(&input.style, &effective_style) {
             input.style = Arc::clone(&effective_style);
             input.resources = resources_of(&effective_style);
         }
     };
+    let parent_style = unsafe { parent.as_ref() }
+        .map_or(std::ptr::null(), |parent| parent.StyleRef() as *const StyleComputedStyle);
     let layout_style = if paint_only {
         if kind == NodeKind::kText {
             bind_effective_text_style(&mut input);
             input.computed_style = input.style.style;
         }
-        prepare_style(
-            &input,
-            if parent.is_null() {
-                std::ptr::null()
-            } else {
-                unsafe { &*parent }.StyleRef()
-            },
-            parent_kind,
-        )
+        prepare_style(&*input.style, parent_style, parent_kind)
     } else if kind == NodeKind::kText {
         if parent.is_null() {
             panic!("LayoutText cannot be the layout root");
@@ -515,18 +436,13 @@ fn create_managed_object(
         bind_effective_text_style(&mut input);
         if !explicit_text_style.is_null() {
             input.computed_style = input.style.style;
-            prepare_style(&input, unsafe { &*parent }.StyleRef(), parent_kind)
+            prepare_style(&*input.style, parent_style, parent_kind)
         } else {
-            input.computed_style = unsafe { &*parent }.StyleRef();
-            unsafe { &*parent }.StyleRef() as *const StyleComputedStyle
+            input.computed_style = parent_style;
+            parent_style
         }
     } else {
-        let parent_style = if parent.is_null() {
-            std::ptr::null()
-        } else {
-            unsafe { &*parent }.StyleRef() as *const StyleComputedStyle
-        };
-        prepare_style(&input, parent_style, parent_kind)
+        prepare_style(&*input.style, parent_style, parent_kind)
     };
     // A geometry-only style change (width, inset, ...) keeps the element's
     // font request: retain its resolved platform Font as Chromium's
@@ -567,22 +483,19 @@ fn create_managed_object(
             .clone()
             .expect("descriptor retains the first-line resources");
         input.first_line_style = Some(Arc::clone(&first_line_owner));
-        input.first_line_resources = Some(Arc::clone(&first_line_resources));
+        input.first_line_resources = Some(first_line_resources);
         input.first_line_computed_style = first_line_owner.style;
-        let mut first_line_input = input.clone();
-        first_line_input.computed_style = first_line_owner.style;
-        first_line_input.style = first_line_owner;
-        first_line_input.resources = first_line_resources;
+        // LayoutObject::FirstLineStyle of the LayoutTreeBuilder parent: its
+        // attached ::first-line style, else its style.
         let mut parent_first_line_style = std::ptr::null();
-        if !parent.is_null() {
-            let parent_node = unsafe { &*parent }.GetNode();
-            parent_first_line_style = unsafe { &*parent_node }.InputFirstLineStyle();
+        if let Some(parent_object) = unsafe { parent.as_ref() } {
+            parent_first_line_style = parent_object.AttachedFirstLineStyle();
             if parent_first_line_style.is_null() {
-                parent_first_line_style = unsafe { &*parent }.StyleRef();
+                parent_first_line_style = parent_object.StyleRef();
             }
         }
         layout_first_line_style =
-            prepare_style(&first_line_input, parent_first_line_style, parent_kind);
+            prepare_style(&*first_line_owner, parent_first_line_style, parent_kind);
     }
     if kind == NodeKind::kText && !source_text_style.is_null() {
         // `source` is this source text style; the descriptor owns it and its
@@ -591,93 +504,23 @@ fn create_managed_object(
         input.resources = Arc::clone(&descriptor.resources);
         input.computed_style = input.style.style;
     }
-    let old_font_dirty = previous
-        .as_ref()
-        .is_some_and(|old| unsafe { &*old.node }.NeedsInputFontBinding());
-    // Targeted NodeInput restyles only: attribute the retained metadata
-    // refresh and LayoutObject::SetStyle separately. Full attachment
-    // transactions create no per-node spans here.
-    let metadata_trace = targeted_style_update
-        .then(|| browser_tracing::span("layout", "layout_invalidation.NodeInput.Metadata"));
+    let old_font_binding_clean = previous.as_ref().is_some_and(|old| {
+        unsafe { &*old.object }
+            .Attachment()
+            .is_some_and(|attachment| attachment.font_binding_clean)
+    });
     // Text::data() of a newly attached text node: LayoutText takes the same
     // string the node holds (Text::CreateTextLayoutObject).
-    let mut created_text: Option<BlinkString> = None;
-    let metadata_node: *mut Node = if let Some(old) = &previous {
-        if kind == NodeKind::kText {
-            unsafe { &mut *old.node }.UpdateInputData(&input);
-            // Style/resource updates still refresh live metadata, but an
-            // unchanged text payload already owns the same source string.
-            if old.input.text != input.text {
-                unsafe { &mut *old.node.cast::<TextNode>() }
-                    .SetDataForTreeUpdate(BlinkString::FromUtf8(input.text.as_bytes()));
-            }
-        } else {
-            unsafe {
-                &mut *old
-                    .node
-                    .cast::<crate::internal::layout_node_metadata::Element>()
-            }
-            .UpdateElementInput(&input);
-        }
-        unsafe { &mut *old.node }.SetComputedStyle(layout_style);
-        old.node
-    } else if kind == NodeKind::kText {
-        let text = BlinkString::FromUtf8(input.text.as_bytes());
-        if text.IsNull() {
-            panic!("LayoutText must contain valid UTF-8");
-        }
-        created_text = Some(text.clone());
-        MakeGarbageCollected(
-            TextNode::new(&input, layout_style, text).unwrap_or_else(|error| panic!("{error:?}")),
-        ) as *mut Node
-    } else {
-        CreateElementMetadata(&input, layout_style, &storage.factories).unwrap_or_else(|error| {
-            panic!(
-                "{error:?}; node_id={}; kind={:?}; debug_name={}; replaced={:?}",
-                input.id,
-                input.kind,
-                input.debug_name,
-                input.element.as_ref().map(|data| (
-                    data.natural_width,
-                    data.natural_height,
-                    data.natural_aspect_ratio,
-                    data.image_device_pixel_ratio,
-                    data.replaced_respects_css_overflow,
-                ))
-            )
-        }) as *mut Node
-    };
-    if (paint_only || font_request_retained) && !old_font_dirty {
-        unsafe { &mut *metadata_node }.ClearInputFontBinding();
-    }
-    unsafe { &mut *metadata_node }.SetInputFirstLineStyle(layout_first_line_style);
-    unsafe { &mut *metadata_node }.SetLayoutDetachSink(storage.detached_elements.clone());
-    if previous.is_none() && !parent.is_null() {
-        let parent_node = unsafe { &*parent }.GetNode().cast::<ContainerNode>();
-        unsafe { &mut *parent_node }
-            .AppendChild(unsafe { &mut *metadata_node })
-            .unwrap_or_else(|error| panic!("{error:?}"));
-    }
-    NodeMetadataRelations::AttachIncrementalRelations(unsafe { &mut *metadata_node })
-        .unwrap_or_else(|error| panic!("{error:?}"));
-    drop(metadata_trace);
     let object = if let Some(old) = &previous {
         storage.stats.updated += 1;
         if kind == NodeKind::kText && old.input.text != input.text {
             unsafe { &mut *DynamicTo::<LayoutText>(old.object) }
                 .ForceSetText(BlinkString::FromUtf8(input.text.as_bytes()));
         }
-        // Colors, source control flags and scroll offsets affect paint.
-        // Retain geometry while updating metadata; other inputs remain conservative.
-        if natural_size_changed && !natural_size_change_is_paint_only {
-            unsafe { &mut *old.object }
-                .SetNeedsLayoutAndIntrinsicWidthsRecalcAndFullPaintInvalidation(
-                    &raw const crate::internal::layout_invalidation_reason::kSizeChanged,
-                );
-        } else if !paint_only {
-            // `paint_only` is exactly same_non_style_inputs && both
-            // LayoutEquivalent results for this same `old`; reuse it rather
-            // than diffing the same two ComputedStyles again.
+        // `paint_only` is exactly same_non_style_inputs && both
+        // LayoutEquivalent results for this same `old`; reuse it rather than
+        // diffing the same two ComputedStyles again.
+        if !paint_only {
             unsafe { &mut *old.object }.SetNeedsLayoutAndIntrinsicWidthsRecalc(
                 &raw const crate::internal::layout_invalidation_reason::kStyleChange,
             );
@@ -685,6 +528,15 @@ fn create_managed_object(
         old.object
     } else {
         storage.stats.created += 1;
+        let layout_text = if kind == NodeKind::kText {
+            let text = BlinkString::FromUtf8(input.text.as_bytes());
+            if text.IsNull() {
+                panic!("LayoutText must contain valid UTF-8");
+            }
+            text
+        } else {
+            BlinkString::default()
+        };
         // LayoutTreeBuilder::CreateLayoutObject over the real DOM node the
         // attachment names (`id`), read under the TreeUpdate Document lease;
         // ids the DOM does not own (generated children) have no node.
@@ -695,7 +547,6 @@ fn create_managed_object(
                     .map(|index| document.LiveNodeAt(index).Handle())
             },
         );
-        let layout_text = created_text.unwrap_or_default();
         let created = CreateLayoutObject(
             &crate::internal::layout_object_factory_set::LayoutObjectCreation {
                 node: dom_node,
@@ -707,33 +558,53 @@ fn create_managed_object(
             unsafe { &*layout_style },
             &storage.factories,
         );
-        unsafe { &mut *created }.SetNodeMetadataForTreeUpdate(metadata_node);
+        // Every builder-created object stands for a source node (generated
+        // content for its PseudoElement), so it is not anonymous.
+        unsafe { &mut *created }.SetIsAttachedForTreeUpdate();
         // The factory's classification, fixed on the object at creation.
         unsafe { &mut *created }.SetSourceKind(kind);
         created
     };
-    // Node::layout_object_ is established by Blink's layout-tree attachment
-    // before StyleDidChange may create PaintLayer and its scrollable area.
-    // Keeping the alias null until after SetStyle made the root Node unable to
-    // resolve its LayoutView during PaintLayerScrollableArea registration.
-    unsafe { &mut *metadata_node }.SetLayoutObject(object);
+    {
+        // The attachment inputs beside the ComputedStyle. Installed before
+        // SetStyle: StyleDidChange may read the first-line style and resource
+        // bindings (PaintLayer, SVG resources).
+        let attachment = unsafe { &mut *object }.AttachmentMut();
+        attachment.style_resources = Arc::clone(&input.resources);
+        attachment.first_line_style = Member::from_ptr(layout_first_line_style.cast_mut());
+        attachment.first_line_style_resources = input.first_line_resources.clone();
+        // A retained font request keeps its resolved Font; any other style
+        // replacement is rebound by the next PrepareTree.
+        attachment.font_binding_clean =
+            (paint_only || font_request_retained) && old_font_binding_clean;
+        // Element::DetachLayoutTree's identity notification belongs to an
+        // element's own LayoutObject.
+        attachment.detach_sink = (kind != NodeKind::kText && !style_generated)
+            .then(|| storage.detached_elements.clone());
+    }
     // The same LayoutTreeBuilder step over the real DOM node: point
     // Node::layout_object_ at the object constructed over it, under the
-    // TreeUpdate Document lease.
+    // TreeUpdate Document lease, before StyleDidChange may create PaintLayer
+    // and its scrollable area.
     unsafe { &mut *object }.BindDOMNode();
     let set_style_trace = targeted_style_update
         .then(|| browser_tracing::span("layout", "layout_invalidation.NodeInput.SetStyle"));
     unsafe { &mut *object }.SetStyle(layout_style);
     drop(set_style_trace);
     if unsafe { &*object }.IsLayoutImage() {
-        let ratio = descriptor
-            .element
-            .as_ref()
-            .map_or(1.0, |element| element.image_device_pixel_ratio);
-        let resource_error = descriptor
-            .element
-            .as_ref()
-            .is_some_and(|element| element.image_resource_error);
+        // LayoutImage::UpdateAfterLayout's ImageDevicePixelRatio and error
+        // state come from its LayoutImageResource.
+        let query = storage
+            .factories
+            .replaced_image_resource_facts
+            .expect("LayoutImageResource facts query is not installed");
+        let facts =
+            query(unsafe { &*object.cast::<crate::internal::layout_replaced::LayoutReplaced>() });
+        let ratio = if facts.metadata.is_some() && facts.device_pixel_ratio > 0.0 {
+            facts.device_pixel_ratio as f64
+        } else {
+            1.0
+        };
         let update = storage
             .factories
             .replaced_image_state_updater
@@ -741,8 +612,12 @@ fn create_managed_object(
         update(
             unsafe { &mut *object.cast::<crate::internal::layout_replaced::LayoutReplaced>() },
             ratio,
-            resource_error,
+            facts.error,
         );
+        if previous.is_none() && (facts.metadata.is_some() || facts.error) {
+            unsafe { &*object.cast::<crate::internal::layout_replaced::LayoutInputReplaced>() }
+                .IncrementVisuallyNonEmptyPixelCountIfNeeded();
+        }
     }
     if unsafe { &*object }.IsVideo() {
         // Source: core/layout/layout_video.cc:165-173. UpdateFromElement
@@ -758,39 +633,6 @@ fn create_managed_object(
         unsafe { &mut *object }.SetShouldDoFullPaintInvalidationWithoutLayoutChange(
             foundation::PaintInvalidationReason::kSVGResource,
         );
-    }
-    if natural_size_changed {
-        unsafe { &mut *object }.SetNeedsPaintPropertyUpdate();
-    }
-    if natural_size_change_is_paint_only {
-        let object = unsafe { &mut *object };
-        object.SetIntrinsicLogicalWidthsDirty(MarkingBehavior::kMarkContainerChain);
-        object.SetShouldDoFullPaintInvalidationWithoutLayoutChange(
-            foundation::PaintInvalidationReason::kImage,
-        );
-    }
-    if image_paint_state_changed {
-        let object = unsafe { &mut *object };
-        object.SetShouldDoFullPaintInvalidationWithoutLayoutChange(
-            foundation::PaintInvalidationReason::kImage,
-        );
-        // cpp: core/layout/layout_image.cc:288-290. Managed input refresh is
-        // the defer-capable resource notification boundary in this assembly.
-        if object.IsLayoutImage()
-            && input
-                .element
-                .as_ref()
-                .is_some_and(|element| element.image_resource_maybe_animated)
-        {
-            object.SetShouldDelayFullPaintInvalidation();
-        }
-    } else if control_paint_state_changed {
-        unsafe { &mut *object }.SetShouldDoFullPaintInvalidationWithoutLayoutChange(
-            foundation::PaintInvalidationReason::kStyle,
-        );
-    }
-    if let Some(element) = input.element.as_ref() {
-        unsafe { &mut *metadata_node }.UpdateInputScrollOffset(element.scroll_offset);
     }
     if kind != NodeKind::kText {
         let establishes_fixed_container = unsafe { input.computed_style.as_ref() }.map_or_else(
@@ -813,9 +655,6 @@ fn create_managed_object(
         }
     }
     if previous.is_none() {
-        storage
-            .metadata
-            .insert(metadata_node, Persistent::from_ptr(metadata_node));
         storage.objects.insert(object, Persistent::from_ptr(object));
     }
     let effective_computed_style = if effective_style.style.is_null() {
@@ -853,8 +692,7 @@ fn create_managed_object(
     let retained_effective_style = if source_is_effective && !effective_style.style.is_null() {
         Arc::clone(&retained_input.style)
     } else {
-        let mut effective_resources =
-            crate::internal::layout_input::StyleResourceData::FromLegacyInput(&effective_style);
+        let mut effective_resources = StyleResourceData::FromLegacyInput(&effective_style);
         if resident_image_facts.is_some() {
             effective_resources.image_resource_id = resident_image_resource_id;
         }
@@ -862,7 +700,6 @@ fn create_managed_object(
     };
     let record = ManagedObject {
         object,
-        node: metadata_node,
         parent,
         input_style_roots: RetainInputStyles(&retained_input, effective_computed_style),
         input: retained_input,
@@ -880,11 +717,7 @@ fn create_managed_object(
     }
     storage.managed.insert(key, record);
     if place {
-        storage.Place(parent, object, metadata_node);
-    }
-    if image_notification && unsafe { &*object }.IsLayoutImage() {
-        unsafe { &*object.cast::<crate::internal::layout_replaced::LayoutInputReplaced>() }
-            .IncrementVisuallyNonEmptyPixelCountIfNeeded();
+        storage.Place(parent, object);
     }
     if !parent.is_null() {
         let layout_inline = DynamicTo::<LayoutInline>(object);
@@ -895,7 +728,9 @@ fn create_managed_object(
             let view = unsafe { &*layout_inline }.View();
             unsafe { &mut *view }.SetContainsAnnotations();
         }
-        if !layout_inline.is_null() && RequiresPaintBackedInlineFragment(&input) {
+        if !layout_inline.is_null()
+            && RequiresPaintBackedInlineFragment(&input.style, input.first_line_style.as_deref())
+        {
             unsafe { &mut *layout_inline }.SetIsInLayoutNGInlineFormattingContext(true);
             unsafe { &mut *layout_inline }.SetShouldCreateBoxFragmentDefault();
         }

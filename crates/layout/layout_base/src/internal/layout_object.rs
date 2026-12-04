@@ -629,7 +629,12 @@ pub struct LayoutObject {
     // LayoutVideo, LayoutHTMLCanvas, LayoutIFrame, LayoutEmbeddedObject),
     // set from the element when the object is bound to it.
     type_tags_: Cell<LayoutObjectTypeTags>,
-    anonymous_input_owner_: Member<Node>,
+    anonymous_layout_owner_: Member<LayoutObject>,
+    // The LayoutTreeBuilder's attachment inputs beside the ComputedStyle
+    // (document resource bindings, first-line style, font binding, the
+    // detach notification); None for anonymous objects. See
+    // [`LayoutObjectAttachment`].
+    attachment_: Option<Box<LayoutObjectAttachment>>,
     parent_: Member<LayoutObject>,
     previous_: Member<LayoutObject>,
     next_: Member<LayoutObject>,
@@ -644,6 +649,106 @@ pub struct LayoutObject {
     logical_tree_order_: Cell<u64>,
     #[cfg(debug_assertions)]
     is_destroyed_: bool,
+}
+
+/// What the DOM's LayoutTreeBuilder hands a LayoutObject besides its
+/// ComputedStyle (core/dom/layout_tree_builder.cc CreateLayoutObject): the
+/// document resource client edges Blink keeps outside ComputedStyle
+/// (SVGResources, LayoutImageResource), the element's ::first-line style, the
+/// resolved platform Font binding Rechrom completes before layout, the
+/// generated-content hit-test owner and Element::DetachLayoutTree's identity
+/// notification. The tree root also carries the frame's
+/// [`DocumentLayoutFacts`] and the reusable font environment.
+#[derive(Default)]
+pub(crate) struct LayoutObjectAttachment {
+    pub(crate) style_resources: std::sync::Arc<super::layout_input::StyleResourceData>,
+    pub(crate) first_line_style: Member<ComputedStyle>,
+    pub(crate) first_line_style_resources:
+        Option<std::sync::Arc<super::layout_input::StyleResourceData>>,
+    // The Font last resolved for this object's style, and whether it is still
+    // current (a style replacement clears it; PrepareTree rebinds).
+    pub(crate) bound_font: Member<font_engine::fonts::font::Font>,
+    pub(crate) font_binding_clean: bool,
+    pub(crate) hit_test_node_owner: Option<u64>,
+    pub(crate) detach_sink: Option<std::rc::Rc<std::cell::RefCell<Vec<u64>>>>,
+    pub(crate) document_facts: Option<Box<DocumentLayoutFacts>>,
+    pub(crate) reusable_layout_environment:
+        Option<std::sync::Arc<super::boundary::layout_boundary::ReusableLayoutEnvironment>>,
+}
+
+impl LayoutObjectAttachment {
+    fn Trace(&self, visitor: &mut Visitor) {
+        visitor.Trace(&self.first_line_style);
+        visitor.Trace(&self.bound_font);
+    }
+}
+
+/// The Document / Settings / LocalFrameView facts layout reads through
+/// GetDocument() and GetFrameView() in Blink (compatibility mode, printing,
+/// viewport, scrollbar and control themes, ...), installed on the root
+/// before each layout from the ConstraintSpace.
+#[derive(Clone)]
+pub struct DocumentLayoutFacts {
+    pub compatibility_mode: CompatibilityMode,
+    pub printing: bool,
+    pub should_print_backgrounds: bool,
+    /// ViewPainter::ShouldApplyRootBackgroundBehavior (view_painter.cc:461-463).
+    pub should_apply_root_background_behavior: bool,
+    pub paginated: bool,
+    pub fragmentainer_block_size: Option<f64>,
+    pub vertical_scroll_enforced: bool,
+    pub fullscreen_element_blocks_layout_view_scroll: bool,
+    pub device_pixel_ratio: f64,
+    pub canvas_draw_element_enabled: bool,
+    pub prefer_non_composited_scrolling_enabled: bool,
+    /// Layout-zoom coordinates: the ConstraintSpace's CSS-pixel viewport
+    /// scaled once by LayoutZoomFactor.
+    pub viewport: Option<ViewportGeometry>,
+    pub media_panel_page: Option<super::layout_input::MediaPanelPageFacts>,
+    pub minimum_font_physical_size: Option<f32>,
+    pub scrollbar_theme: Option<ScrollbarThemeMetrics>,
+    pub control_theme: ControlThemeMetrics,
+    /// StyleEngine::UsesFirstLineRules: some attached element has a
+    /// ::first-line style.
+    pub has_first_line_styles: bool,
+    /// The facts were installed (the tree was prepared for layout).
+    pub prepared: bool,
+}
+
+impl DocumentLayoutFacts {
+    /// The facts before the first PrepareTree installs the frame's.
+    pub fn Initial() -> &'static DocumentLayoutFacts {
+        thread_local! {
+            static INITIAL: &'static DocumentLayoutFacts =
+                Box::leak(Box::new(DocumentLayoutFacts::default()));
+        }
+        INITIAL.with(|facts| *facts)
+    }
+}
+
+impl Default for DocumentLayoutFacts {
+    fn default() -> Self {
+        Self {
+            compatibility_mode: CompatibilityMode::kStandards,
+            printing: false,
+            should_print_backgrounds: false,
+            should_apply_root_background_behavior: true,
+            paginated: false,
+            fragmentainer_block_size: None,
+            vertical_scroll_enforced: false,
+            fullscreen_element_blocks_layout_view_scroll: false,
+            device_pixel_ratio: 1.0,
+            canvas_draw_element_enabled: false,
+            prefer_non_composited_scrolling_enabled: false,
+            viewport: None,
+            media_panel_page: None,
+            minimum_font_physical_size: None,
+            scrollbar_theme: None,
+            control_theme: ControlThemeMetrics::default(),
+            has_first_line_styles: false,
+            prepared: false,
+        }
+    }
 }
 
 // cpp: layoutng/internal/layout_object.h:3935-3939
@@ -1674,9 +1779,6 @@ impl LayoutObject {
         if !self.node_metadata_.Get().is_null() {
             return unsafe { &*self.node_metadata_.Get() };
         }
-        if !self.anonymous_input_owner_.Get().is_null() {
-            return unsafe { &*self.anonymous_input_owner_.Get() };
-        }
         let parent = self.Parent();
         assert!(!parent.is_null());
         unsafe { &*parent }.InputOwnerForLayout()
@@ -1702,67 +1804,75 @@ impl LayoutObject {
     }
 
     // cpp: layoutng/internal/layout_node_data.cc:78-83
+    // An anonymous object created before it joins the tree reads the frame's
+    // facts through the object it was created for (Blink: the anonymous
+    // object's `node_` is the Document).
     pub fn SetInputOwnerForAnonymous(&mut self, parent: &LayoutObject) {
         self.CheckIsNotDestroyed();
         assert!(self.IsAnonymous());
-        assert!(self.node_metadata_.Get().is_null());
-        self.anonymous_input_owner_ =
-            Member::from_ptr(parent.InputOwnerForLayout() as *const Node as *mut Node);
+        self.anonymous_layout_owner_ =
+            Member::from_ptr(parent as *const LayoutObject as *mut LayoutObject);
+    }
+
+    /// The frame facts installed on the tree root (see
+    /// [`Self::DocumentLayoutFacts`]), reached through the creating object
+    /// for an anonymous object that has not joined the tree yet.
+    fn FrameLayoutFacts(&self) -> &DocumentLayoutFacts {
+        if self.Parent().is_null() && self.attachment_.is_none() {
+            if let Some(owner) = unsafe { self.anonymous_layout_owner_.Get().as_ref() } {
+                return owner.DocumentLayoutFacts();
+            }
+        }
+        self.DocumentLayoutFacts()
     }
 
     // cpp: layoutng/internal/layout_node_data.cc:85-89
     pub fn HasPreparedLayoutInput(&self) -> bool {
         self.CheckIsNotDestroyed();
-        if self.node_metadata_.Get().is_null()
-            && self.anonymous_input_owner_.Get().is_null()
-            && self.Parent().is_null()
-        {
-            return false;
-        }
-        self.InputOwnerForLayout().InputTreeIsSealed()
+        self.FrameLayoutFacts().prepared
     }
 
     // cpp: layoutng/internal/layout_node_data.cc:91-94
     pub fn HasFirstLineStylesForLayout(&self) -> bool {
         self.CheckIsNotDestroyed();
-        self.InputOwnerForLayout().InputHasFirstLineStyles()
+        self.FrameLayoutFacts().has_first_line_styles
     }
 
     // cpp: layoutng/internal/layout_node_data.cc:96-99
     pub fn InQuirksModeForLayout(&self) -> bool {
         self.CheckIsNotDestroyed();
-        self.InputOwnerForLayout().InputCompatibilityMode() == CompatibilityMode::kQuirks
+        self.FrameLayoutFacts().compatibility_mode == CompatibilityMode::kQuirks
     }
 
     // cpp: layoutng/internal/layout_node_data.cc:101-104
     pub fn InLineHeightQuirksModeForLayout(&self) -> bool {
         self.CheckIsNotDestroyed();
-        self.InputOwnerForLayout().InputLineHeightQuirksMode()
+        self.FrameLayoutFacts().compatibility_mode != CompatibilityMode::kStandards
     }
 
     // cpp: layoutng/internal/layout_node_data.cc:106-109
     pub fn MinimumFontPhysicalSizeForLayout(&self) -> Option<f32> {
         self.CheckIsNotDestroyed();
-        self.InputOwnerForLayout().InputMinimumFontPhysicalSize()
+        self.FrameLayoutFacts().minimum_font_physical_size
     }
 
     // cpp: layoutng/internal/layout_node_data.cc:111-114
     pub fn DevicePixelRatioForLayout(&self) -> f64 {
         self.CheckIsNotDestroyed();
-        self.InputOwnerForLayout().InputDevicePixelRatio()
+        self.FrameLayoutFacts().device_pixel_ratio
     }
 
     // cpp: layoutng/internal/layout_node_data.cc:116-119
     pub fn CanvasDrawElementEnabledForLayout(&self) -> bool {
         self.CheckIsNotDestroyed();
-        self.InputOwnerForLayout().InputCanvasDrawElementEnabled()
+        self.FrameLayoutFacts().canvas_draw_element_enabled
     }
 
     // cpp: layoutng/internal/layout_node_data.cc:121-127
     pub fn ViewportGeometryForLayout(&self) -> &ViewportGeometry {
         self.CheckIsNotDestroyed();
-        self.InputOwnerForLayout()
-            .InputViewport()
+        self.FrameLayoutFacts()
+            .viewport
             .as_ref()
             .expect("LayoutView scroll geometry requires viewport input")
     }
@@ -1776,12 +1886,12 @@ impl LayoutObject {
     // cpp: layoutng/internal/layout_node_data.cc:134-137
     pub fn IsPrintingForLayout(&self) -> bool {
         self.CheckIsNotDestroyed();
-        self.InputOwnerForLayout().InputPrinting()
+        self.FrameLayoutFacts().printing
     }
 
     pub fn ShouldPrintBackgroundsForLayout(&self) -> bool {
         self.CheckIsNotDestroyed();
-        self.InputOwnerForLayout().InputShouldPrintBackgrounds()
+        self.FrameLayoutFacts().should_print_backgrounds
     }
 
     /// ViewPainter::ShouldApplyRootBackgroundBehavior(document)
@@ -1789,19 +1899,19 @@ impl LayoutObject {
     /// ConstraintSpace fact; false for isolated SVG document images.
     pub fn ShouldApplyRootBackgroundBehaviorForLayout(&self) -> bool {
         self.CheckIsNotDestroyed();
-        self.InputOwnerForLayout().InputShouldApplyRootBackgroundBehavior()
+        self.FrameLayoutFacts().should_apply_root_background_behavior
     }
 
     // cpp: layoutng/internal/layout_node_data.cc:139-142
     pub fn ScrollbarThemeForLayout(&self) -> &ScrollbarThemeMetrics {
         self.CheckIsNotDestroyed();
-        RequireScrollbarTheme(self.InputOwnerForLayout().InputScrollbarTheme())
+        RequireScrollbarTheme(&self.FrameLayoutFacts().scrollbar_theme)
     }
 
     // cpp: layoutng/internal/layout_node_data.cc:144-147
     pub fn ControlThemeForLayout(&self) -> &ControlThemeMetrics {
         self.CheckIsNotDestroyed();
-        self.InputOwnerForLayout().InputControlTheme()
+        &self.FrameLayoutFacts().control_theme
     }
 
     // cpp: core/layout/layout_object.h IsDocumentElement:
@@ -1827,7 +1937,10 @@ impl LayoutObject {
     pub fn Trace(&self, visitor: &mut Visitor) {
         visitor.Trace(&self.style_);
         visitor.Trace(&self.node_metadata_);
-        visitor.Trace(&self.anonymous_input_owner_);
+        visitor.Trace(&self.anonymous_layout_owner_);
+        if let Some(attachment) = self.attachment_.as_deref() {
+            attachment.Trace(visitor);
+        }
         visitor.Trace(&self.parent_);
         visitor.Trace(&self.previous_);
         visitor.Trace(&self.next_);
@@ -2357,7 +2470,8 @@ impl LayoutObject {
             source_kind_: None,
             // Set when the object binds to its element (BindDOMNode).
             type_tags_: Cell::new(LayoutObjectTypeTags::default()),
-            anonymous_input_owner_: Member::default(),
+            anonymous_layout_owner_: Member::default(),
+            attachment_: None,
             parent_: Member::default(),
             previous_: Member::default(),
             next_: Member::default(),
@@ -2431,8 +2545,14 @@ impl LayoutObject {
     // cpp: layoutng/internal/layout_object_fragment_data.cc:89-102
     pub fn Destroy(&mut self) {
         self.CheckIsNotDestroyed();
-        let detached =
-            unsafe { self.GetNode().as_ref() }.and_then(|node| node.LayoutDetachNotification(self));
+        // Element::DetachLayoutTree's identity notification: only an
+        // element's own (non-generated) LayoutObject carries a sink.
+        let detached = self.attachment_.as_deref().and_then(|attachment| {
+            attachment
+                .detach_sink
+                .clone()
+                .zip(self.node_.map(dom_node::Node::Id))
+        });
         debug_assert!(
             ALLOW_DESTROYING_IN_FINALIZER.load(Ordering::Relaxed) != 0
                 || !IsLayoutHeapSweepingOnOwningThread()
@@ -2689,15 +2809,81 @@ impl LayoutObject {
         }
     }
 
-    /// Attach the private node mirror (layout_node_metadata) the builder
-    /// still keeps beside the real node for the remaining `GetNode()`
-    /// readers; it goes when the mirror is deleted. The builder creates every
-    /// attached object for a source node, including generated content the
-    /// DOM keeps no node for, so a mirror marks the object non-anonymous, as
-    /// it did when the mirror was the constructor argument.
-    pub(crate) fn SetNodeMetadataForTreeUpdate(&mut self, metadata: *mut Node) {
-        self.node_metadata_ = Member::from_ptr(metadata);
-        self.bitfields_.is_anonymous_ = metadata.is_null() && self.node_.is_none();
+    /// The LayoutTreeBuilder creates every attached object for a source
+    /// node, including generated content (a PseudoElement's box and its
+    /// ContentData children) the DOM arena keeps no node for. Blink gives
+    /// those objects their PseudoElement as `node_`, so they are not
+    /// anonymous (layout_object.cc `bitfields_(node)`); mark them the same.
+    pub(crate) fn SetIsAttachedForTreeUpdate(&mut self) {
+        self.bitfields_.is_anonymous_ = false;
+    }
+
+    /// The builder's attachment inputs, created on first use.
+    pub(crate) fn AttachmentMut(&mut self) -> &mut LayoutObjectAttachment {
+        self.attachment_.get_or_insert_with(Default::default)
+    }
+
+    pub(crate) fn Attachment(&self) -> Option<&LayoutObjectAttachment> {
+        self.attachment_.as_deref()
+    }
+
+    /// The document resource bindings (image resource, SVG filter, clip,
+    /// mask, paint-server and marker resources) the LayoutTreeBuilder bound
+    /// with this object's ComputedStyle: Blink keeps these as client edges
+    /// outside ComputedStyle (SVGResources, LayoutImageResource). None for
+    /// anonymous objects.
+    pub fn AttachedStyleResources(&self) -> Option<&super::layout_input::StyleResourceData> {
+        self.CheckIsNotDestroyed();
+        self.attachment_
+            .as_deref()
+            .map(|attachment| attachment.style_resources.as_ref())
+    }
+
+    /// The ::first-line ComputedStyle the LayoutTreeBuilder attached with
+    /// this element (Blink caches it on the element's style,
+    /// ComputedStyle::GetCachedPseudoElementStyle(kPseudoIdFirstLine)).
+    /// Null when the element has none.
+    pub fn AttachedFirstLineStyle(&self) -> *const ComputedStyle {
+        self.attachment_
+            .as_deref()
+            .map_or(std::ptr::null(), |attachment| attachment.first_line_style.Get())
+    }
+
+    /// The resource bindings of [`Self::AttachedFirstLineStyle`].
+    pub fn AttachedFirstLineStyleResources(
+        &self,
+    ) -> Option<&std::sync::Arc<super::layout_input::StyleResourceData>> {
+        self.attachment_
+            .as_deref()
+            .and_then(|attachment| attachment.first_line_style_resources.as_ref())
+    }
+
+    /// The generated PseudoElement owner a generated content object hit
+    /// tests as (LayoutObject::NodeForHitTest, layout_object.cc:4547-4590).
+    pub fn HitTestNodeOwner(&self) -> Option<u64> {
+        self.attachment_
+            .as_deref()
+            .and_then(|attachment| attachment.hit_test_node_owner)
+    }
+
+    /// Document / LocalFrameView / Settings facts of the frame this object
+    /// lays out in, installed on the tree root before each layout
+    /// (layout_invalidation_prepare_tree). Every object reaches them through
+    /// its root, as Blink reaches them through GetDocument() / GetFrameView().
+    pub fn DocumentLayoutFacts(&self) -> &DocumentLayoutFacts {
+        let mut object: *const LayoutObject = self;
+        loop {
+            let current = unsafe { &*object };
+            let parent = current.Parent();
+            if parent.is_null() {
+                return current
+                    .attachment_
+                    .as_deref()
+                    .and_then(|attachment| attachment.document_facts.as_deref())
+                    .unwrap_or_else(|| DocumentLayoutFacts::Initial());
+            }
+            object = parent;
+        }
     }
 
     /// LayoutTreeBuilder's explicit form of [`Self::BindDOMNode`]: bind

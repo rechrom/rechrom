@@ -39,16 +39,15 @@ pub(crate) fn ComputedStyleRequiresPaintBackedInlineFragment(style: &StyleComput
 }
 
 #[inline(never)]
-pub(crate) fn RequiresPaintBackedInlineFragment(source: &NodeConstructionData) -> bool {
-    let standard = unsafe { source.computed_style.as_ref() }.map_or_else(
-        || ProjectedStyleRequiresPaintBackedInlineFragment(&source.style),
-        ComputedStyleRequiresPaintBackedInlineFragment,
-    );
-    let first_line = source.first_line_style.as_ref().is_some_and(|style| {
-        unsafe { source.first_line_computed_style.as_ref() }.map_or_else(
+pub(crate) fn RequiresPaintBackedInlineFragment(
+    style: &ComputedStyle,
+    first_line_style: Option<&ComputedStyle>,
+) -> bool {
+    let requires = |style: &ComputedStyle| {
+        unsafe { style.style.as_ref() }.map_or_else(
             || ProjectedStyleRequiresPaintBackedInlineFragment(style),
             ComputedStyleRequiresPaintBackedInlineFragment,
         )
-    });
-    standard || first_line
+    };
+    requires(style) || first_line_style.is_some_and(requires)
 }

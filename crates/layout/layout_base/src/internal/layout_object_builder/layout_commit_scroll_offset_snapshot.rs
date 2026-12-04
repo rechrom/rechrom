@@ -3,37 +3,15 @@
 
 use super::*;
 
-/// Keep the extracted retained input descriptor on the same value as Blink's
-/// resident ScrollableArea after layout-time clamping or scroll anchoring.
-///
-/// Chromium has one live owner here: `PaintLayerScrollableArea`.  Rechrom's
-/// `ManagedObject::input` is only the next incremental-attachment descriptor,
-/// but leaving its pre-layout value intact makes a later style update write an
-/// obsolete offset back into that owner.  Commit the scalar after all native
-/// layout scroll adjustments, before either fragments or Page can observe the
-/// result.
+/// Chromium has one live scroll-offset owner: the element's
+/// `PaintLayerScrollableArea`. The retained attachment inputs carry no
+/// offset, so nothing is committed back after layout-time clamping or
+/// scroll anchoring.
 #[inline(never)]
-pub(super) fn commit_resident_scroll_offsets(tree: &mut LayoutObjectTree) {
-    let storage = unsafe { &mut *tree.storage_ };
-    for record in storage.managed.values_mut() {
-        if record.input.style_generated {
-            continue;
-        }
-        let Some(input) = record.input.element.as_mut() else {
-            continue;
-        };
-        let element = foundation::DynamicTo::<crate::internal::layout_node_metadata::Element>(
-            record.node,
-        );
-        let Some(data) = (unsafe { element.as_ref() })
-            .and_then(|element| element.InputElementData().as_ref())
-        else {
-            continue;
-        };
-        input.scroll_offset = data.scroll_offset;
-    }
-}
+pub(super) fn commit_resident_scroll_offsets(_tree: &mut LayoutObjectTree) {}
 
+/// The scroll offsets of the attached elements' own scrollable areas
+/// (PaintLayerScrollableArea::GetScrollOffset), by node id.
 #[inline(never)]
 pub(super) fn output_scroll_offsets(
     tree: &LayoutObjectTree,
@@ -43,14 +21,23 @@ pub(super) fn output_scroll_offsets(
         .managed
         .values()
         .filter_map(|record| {
-            if record.input.style_generated {
+            if record.input.style_generated || record.input.kind == NodeKind::kText {
                 return None;
             }
-            let element = foundation::DynamicTo::<crate::internal::layout_node_metadata::Element>(
-                record.node,
-            );
-            let data = unsafe { element.as_ref() }?.InputElementData().as_ref()?;
-            Some((record.input.id, data.scroll_offset))
+            let object = unsafe { &*record.object };
+            if object.WasDestroyedForTreeUpdate() {
+                return None;
+            }
+            let box_ = DynamicTo::<crate::internal::layout_box::LayoutBox>(record.object);
+            let area = unsafe { box_.as_ref() }?.GetScrollableArea();
+            let offset = unsafe { area.as_ref() }?.GetScrollOffset();
+            Some((
+                record.input.id,
+                crate::internal::layout_input::Offset {
+                    x: offset.x() as f64,
+                    y: offset.y() as f64,
+                },
+            ))
         })
         .collect()
 }

@@ -142,12 +142,10 @@ pub(super) fn invalidate_document_image_clients(
     while !object.is_null() {
         let current = unsafe { &*object };
         let next = current.NextInPreOrder(root);
-        let node = current.GetNode();
         let replaced = current.IsLayoutReplaced()
-            && !node.is_null()
-            && unsafe { &*node }
-                .InputStyleResources()
-                .image_resource_id
+            && current
+                .AttachedStyleResources()
+                .and_then(|resources| resources.image_resource_id)
                 .is_some_and(|id| document_ids.contains(&id));
         let changed =
             notify_image_changed(root, object, &|image| image.IsDocumentImage(), replaced);
@@ -315,16 +313,14 @@ fn notify_resource_image_clients(
         }
         return false;
     }
-    let node = current.GetNode();
+    let attached_resources = current.AttachedStyleResources();
     // LayoutImage / LayoutSVGImage observe their LayoutImageResource; a list
     // marker image's resource is its list-style-image.
     // Source: core/layout/layout_image.cc:139-194;
     //         core/layout/svg/layout_svg_image.cc:249-262.
-    let content = !node.is_null()
-        && (current.IsLayoutReplaced() || current.IsSVGImage())
-        && unsafe { &*node }
-            .InputStyleResources()
-            .image_resource_id
+    let content = (current.IsLayoutReplaced() || current.IsSVGImage())
+        && attached_resources
+            .and_then(|resources| resources.image_resource_id)
             .is_some_and(|id| images.contains(&id));
     // Rechrom has no separate LayoutListMarkerImage class (its dispatch is
     // untranslated); the list marker object carries the list-style-image
@@ -345,7 +341,7 @@ fn notify_resource_image_clients(
             changed = true;
         }
     }
-    if !node.is_null() {
+    if let Some(resources) = attached_resources {
         // An image inside an SVG resource container (pattern content, mask
         // content, feImage) reaches the container through
         // LayoutSVGImage::ImageChanged ->
@@ -357,7 +353,6 @@ fn notify_resource_image_clients(
         // (core/layout/svg/svg_resources.cc:279-318). Rechrom's resolved SVG
         // resource bindings carry no per-container image observer, so a
         // changed image reaches every client referencing such a container.
-        let resources = unsafe { &*node }.InputStyleResources();
         if resources.svg_fill_server.is_some()
             || resources.svg_stroke_server.is_some()
             || resources.svg_pattern_content_target.is_some()

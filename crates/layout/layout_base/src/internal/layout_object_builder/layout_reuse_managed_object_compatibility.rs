@@ -7,7 +7,7 @@ impl LayoutObjectTreeStorage {
     pub(super) fn Compatible(
         old: &ManagedObject,
         parent: *mut LayoutObject,
-        input: &NodeConstructionData,
+        input: &AttachmentInput,
         effective: &ComputedStyle,
     ) -> bool {
         managed_object_compatible(old, parent, input, effective)
@@ -17,18 +17,23 @@ impl LayoutObjectTreeStorage {
     pub(super) fn StyleUpdateCompatible(
         old: &ManagedObject,
         parent: *mut LayoutObject,
-        input: &NodeConstructionData,
+        input: &AttachmentInput,
         effective: &ComputedStyle,
     ) -> bool {
         managed_style_update_compatible(old, parent, input, effective)
     }
 }
 
+// Element::CreateLayoutObject chooses the LayoutObject class from the
+// element (its `kind` and [`ElementLayoutIdentity`]) and the style's display,
+// initial-letter and timeline-trigger facts; a change of any of them
+// reattaches the element (ComputedStyle::NeedsReattachLayoutTree,
+// core/style/computed_style.cc).
 #[inline(never)]
 fn object_kind_compatible(
     old: &ManagedObject,
     parent: *mut LayoutObject,
-    input: &NodeConstructionData,
+    input: &AttachmentInput,
     effective: &ComputedStyle,
 ) -> bool {
     let canonical_kind_compatible =
@@ -73,42 +78,15 @@ fn object_kind_compatible(
         };
     old.parent == parent
         && old.input.kind == input.kind
+        && old.input.identity == input.identity
         && canonical_kind_compatible
-        && old
-            .input
-            .element
-            .as_ref()
-            .and_then(|element| element.form_control_type)
-            == input
-                .element
-                .as_ref()
-                .and_then(|element| element.form_control_type)
-        && old.input.element.as_ref().map(|element| {
-            (
-                element.html_image,
-                element.image_map_area,
-                element.first_letter_pseudo,
-                element.text_control_inner_editor,
-                element.text_control_spin_button,
-                element.select_uses_menu_list,
-            )
-        }) == input.element.as_ref().map(|element| {
-            (
-                element.html_image,
-                element.image_map_area,
-                element.first_letter_pseudo,
-                element.text_control_inner_editor,
-                element.text_control_spin_button,
-                element.select_uses_menu_list,
-            )
-        })
 }
 
 #[inline(never)]
 fn managed_object_compatible(
     old: &ManagedObject,
     parent: *mut LayoutObject,
-    input: &NodeConstructionData,
+    input: &AttachmentInput,
     effective: &ComputedStyle,
 ) -> bool {
     if !object_kind_compatible(old, parent, input, effective) {
@@ -135,7 +113,7 @@ fn managed_object_compatible(
 fn managed_style_update_compatible(
     old: &ManagedObject,
     parent: *mut LayoutObject,
-    input: &NodeConstructionData,
+    input: &AttachmentInput,
     effective: &ComputedStyle,
 ) -> bool {
     if !object_kind_compatible(old, parent, input, effective) {

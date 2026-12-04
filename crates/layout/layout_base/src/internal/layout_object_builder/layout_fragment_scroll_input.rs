@@ -1,10 +1,35 @@
 //! Chromium scroll-input mutation for retained fragment paint state.
 //!
 //! Included by `layout_object_builder` at the reciprocal assembly boundary.
-//! The id-to-record fan-out and node metadata synchronization are fragment
+//! The id-to-record fan-out and scrollable-area synchronization are fragment
 //! input work, so their samples should not accrue to the generic tree facade.
 
 use super::*;
+
+/// PaintLayerScrollableArea::FromNode (core/paint/paint_layer_scrollable_area.cc:
+/// 188-191) for the element's own LayoutObject.
+fn own_scrollable_area(
+    object: *mut LayoutObject,
+) -> *mut crate::internal::layout_scrollable_area::PaintLayerScrollableArea {
+    let box_ = DynamicTo::<crate::internal::layout_box::LayoutBox>(object);
+    if box_.is_null() {
+        std::ptr::null_mut()
+    } else {
+        unsafe { &*box_ }.GetScrollableArea()
+    }
+}
+
+/// The element's own objects that take scroll input (not generated content
+/// or text).
+fn element_records(storage: &LayoutObjectTreeStorage, id: u64) -> Vec<*mut LayoutObject> {
+    storage
+        .InputKeys(id)
+        .iter()
+        .filter_map(|key| storage.managed.get(key))
+        .filter(|record| !record.input.style_generated && record.input.kind != NodeKind::kText)
+        .map(|record| record.object)
+        .collect()
+}
 
 #[inline(never)]
 pub(super) fn update_scroll_offset(
@@ -15,40 +40,45 @@ pub(super) fn update_scroll_offset(
 ) -> bool {
     let storage = unsafe { &mut *tree.storage_ };
     assert!(!storage.updating);
-    let mut found = false;
-    for key in storage.InputKeys(id).to_vec() {
-        let record = storage.managed.get_mut(&key).unwrap();
-        if let Some(element) = record.input.element.as_mut() {
-            let mut area =
-                crate::internal::layout_scrollable_area::PaintLayerScrollableArea::FromNode(
-                    unsafe { &*record.node },
-                );
-            // The document element represents the viewport scroll owner in
-            // DOM/Page mutations, while Blink stores that ScrollableArea on
-            // the ancestor LayoutView. Resolve that existing native owner by
-            // reference instead of introducing a second root-scroll model.
-            let mut object = unsafe { &*record.node }.GetLayoutObject();
-            while area.is_null() && !object.is_null() {
-                let box_model = DynamicTo::<
-                    crate::internal::layout_box_model_object::LayoutBoxModelObject,
-                >(object);
-                if !box_model.is_null() {
-                    area = unsafe { &*box_model }.GetScrollableArea();
-                }
-                object = unsafe { &*object }.Parent();
+    let objects = element_records(storage, id);
+    for &object in &objects {
+        // The document element represents the viewport scroll owner in
+        // DOM/Page mutations, while Blink stores that ScrollableArea on
+        // the ancestor LayoutView. Resolve that existing native owner by
+        // reference instead of introducing a second root-scroll model.
+        let mut area = own_scrollable_area(object);
+        let mut ancestor = object;
+        while area.is_null() && !ancestor.is_null() {
+            let box_model = DynamicTo::<
+                crate::internal::layout_box_model_object::LayoutBoxModelObject,
+            >(ancestor);
+            if !box_model.is_null() {
+                area = unsafe { &*box_model }.GetScrollableArea();
             }
-            if !area.is_null() {
-                // This function is entered only for an explicit scroll
-                // mutation. Clear the previous anchor before any layout can
-                // compare geometry against that obsolete user-scroll basis.
-                unsafe { &mut *area }.ClearScrollAnchorForExplicitScroll();
+            ancestor = unsafe { &*ancestor }.Parent();
+        }
+        if !area.is_null() {
+            // This function is entered only for an explicit scroll
+            // mutation. Clear the previous anchor before any layout can
+            // compare geometry against that obsolete user-scroll basis.
+            unsafe { &mut *area }.ClearScrollAnchorForExplicitScroll();
+        }
+        // ScrollableArea::SetScrollOffset on the element's own area; the
+        // resident area, not SavedLayerScrollOffset, owns live offsets.
+        let own = own_scrollable_area(object);
+        if !own.is_null() {
+            let target = crate::internal::scroll_types::ScrollOffset::new(
+                offset.x as f32,
+                offset.y as f32,
+            );
+            let changed = unsafe { &*own }.GetScrollOffset() != target;
+            unsafe { &mut *own }.UpdateScrollOffset(target, scroll_type);
+            if changed {
+                unsafe { &mut *object }.SetNeedsPaintPropertyUpdate();
             }
-            element.scroll_offset = offset;
-            unsafe { &mut *record.node }.UpdateInputScrollOffsetWithType(offset, scroll_type);
-            found = true;
         }
     }
-    found
+    !objects.is_empty()
 }
 
 // Source: core/page/scrolling/scrolling_coordinator.cc:88-100 and
@@ -63,15 +93,8 @@ pub(super) fn update_scrollbars_hidden_if_overlay(
     let storage = unsafe { &mut *tree.storage_ };
     assert!(!storage.updating);
     let mut changed = false;
-    for key in storage.InputKeys(id).to_vec() {
-        let record = storage.managed.get_mut(&key).unwrap();
-        if record.input.element.is_none() {
-            continue;
-        }
-        let area =
-            crate::internal::layout_scrollable_area::PaintLayerScrollableArea::FromNode(unsafe {
-                &*record.node
-            });
+    for object in element_records(storage, id) {
+        let area = own_scrollable_area(object);
         if !area.is_null() {
             changed |= unsafe { &mut *area }.SetScrollbarsHiddenIfOverlayFromOwner(hidden);
         }
