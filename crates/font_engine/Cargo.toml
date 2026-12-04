@@ -4,6 +4,8 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+# The `font_engine` trace category and its FontEngine.* spans (AGENTS.md 1.3).
+browser_tracing = { path = "../tracing" }
 foundation = { path = "../foundation" }
 icu_bidi = { path = "../icu_bidi" }
 # Chromium platform/fonts depends on platform/text.

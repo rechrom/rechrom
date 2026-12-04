@@ -118,6 +118,37 @@ impl<'a> FontFallbackIterator<'a> {
         Some(candidate)
     }
 
+    /// Counts the face handed to the shaper and, while recording, emits its
+    /// FontEngine.FallbackChain.Candidate instant (requested families →
+    /// chosen face for this text).
+    #[inline]
+    fn TraceCandidate(
+        &self,
+        candidate: *const SimpleFontData,
+        text: &[u16],
+        stage: FallbackStage,
+    ) {
+        use crate::engine::trace;
+        trace::Add(trace::Counter::FallbackCandidates, 1);
+        if browser_tracing::enabled() {
+            let stage = match stage {
+                FallbackStage::FontGroupFonts => 0.,
+                FallbackStage::FallbackPriorityFonts => 1.,
+                FallbackStage::SystemFonts => 2.,
+                FallbackStage::LastResort => 3.,
+                FallbackStage::FirstCandidateForNotdefGlyph => 4.,
+                FallbackStage::OutOfLuck => 5.,
+            };
+            trace::FallbackCandidate(
+                self.font,
+                candidate,
+                text,
+                stage,
+                self.group_index.saturating_sub(1),
+            );
+        }
+    }
+
     fn RangeContributes(&mut self, candidate: *const SimpleFontData, hints: &[u32]) -> bool {
         let data = unsafe { &*candidate };
         let ranges = &data.PlatformData().unicode_ranges_;
@@ -251,6 +282,8 @@ impl<'a> FontFallbackIterator<'a> {
             .map(|character| character.unwrap_or(char::REPLACEMENT_CHARACTER) as u32)
             .collect();
         loop {
+            // The stage this candidate comes from, for FontEngine.FallbackChain.
+            let traced_stage = self.stage;
             let candidate = match self.stage {
                 FallbackStage::OutOfLuck => return None,
                 FallbackStage::FontGroupFonts => {
@@ -311,13 +344,18 @@ impl<'a> FontFallbackIterator<'a> {
                 }
                 FallbackStage::FirstCandidateForNotdefGlyph => {
                     self.stage = FallbackStage::OutOfLuck;
-                    return self.first_candidate.or_else(|| {
+                    let candidate = self.first_candidate.or_else(|| {
                         let primary = self.font.PrimaryFont();
                         (!primary.is_null()).then_some(primary)
                     });
+                    if let Some(candidate) = candidate {
+                        self.TraceCandidate(candidate, text, traced_stage);
+                    }
+                    return candidate;
                 }
             };
             if let Some(candidate) = self.Unique(candidate) {
+                self.TraceCandidate(candidate, text, traced_stage);
                 return Some(candidate);
             }
         }
