@@ -1,25 +1,24 @@
 use crate::{grid_layout_algorithm::GridLayoutAlgorithm, layout_grid::LayoutGrid};
-use foundation::{MakeGarbageCollected, To};
+use foundation::MakeGarbageCollected;
 use layout_base::{
     internal::{
         algorithm_entry::LayoutAlgorithmEntryFor,
         layout_block::LayoutBlock,
         layout_box::LayoutBox,
-        layout_node_metadata::{Element, Node},
         layout_object::LayoutObject,
-        layout_object_factory_set::GridObjectVirtuals,
+        layout_object_factory_set::{GridObjectVirtuals, LayoutObjectCreation},
     },
     layout_registry::LayoutRegistry,
 };
 use layout_style::style::computed_style::ComputedStyle;
 
 // cpp: layoutng_grid/assembly.cc:10-12
-fn CreateGridObject(node: &mut Node, _style: &ComputedStyle) -> *mut LayoutObject {
-    MakeGarbageCollected(LayoutGrid::new(To::<Element>(node))).cast()
+fn CreateGridObject(creation: &LayoutObjectCreation<'_>, _style: &ComputedStyle) -> *mut LayoutObject {
+    MakeGarbageCollected(LayoutGrid::new(creation.node)).cast()
 }
 // cpp: layoutng_grid/assembly.cc:13-15
 fn CreateAnonymousGridObject() -> *mut LayoutBlock {
-    MakeGarbageCollected(LayoutGrid::new(std::ptr::null_mut())).cast()
+    MakeGarbageCollected(LayoutGrid::new(None)).cast()
 }
 // LayoutGrid's overrides of LayoutObject/LayoutBox virtuals. Base dispatches
 // them through the factory set each LayoutGrid was created with.

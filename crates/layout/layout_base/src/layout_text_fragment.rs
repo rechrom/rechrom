@@ -84,7 +84,7 @@ impl DerefMut for LayoutTextFragment {
 impl LayoutTextFragment {
     // cpp: layoutng_inline/layout_text_fragment.h:42-47
     // cpp: layoutng_inline/layout_text_fragment_layout.cc:17-29
-    pub fn new(node: *mut Node, text: &String, start_offset: i32, length: i32) -> Self {
+    pub fn new(node: Option<dom_node::Node>, text: &String, start_offset: i32, length: i32) -> Self {
         let fragment_text = deprecated_substring(text, start_offset as u32, length as u32);
         let mut layout_text = LayoutText::new(node, fragment_text);
         layout_text.SetIsTextFragmentForDerived();
@@ -98,7 +98,7 @@ impl LayoutTextFragment {
         }
     }
     // cpp: layoutng_inline/layout_text_fragment_layout.cc:35-41
-    pub fn Create(node: *mut Node, text: &String, start_offset: i32, length: i32) -> *mut Self {
+    pub fn Create(node: Option<dom_node::Node>, text: &String, start_offset: i32, length: i32) -> *mut Self {
         MakeGarbageCollected(Self::new(node, text, start_offset, length))
     }
     // cpp: layoutng_inline/layout_text_fragment.h:54-57

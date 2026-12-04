@@ -8,7 +8,6 @@ use layout_base::internal::fragmentation_utils::FindPreviousBreakToken;
 use layout_base::internal::gap::gap_geometry::GapGeometry;
 use layout_base::internal::layout_block::LayoutBlock;
 use layout_base::internal::layout_invalidation_reason;
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use layout_base::physical_box_fragment::PhysicalBoxFragment;
 use layout_style::style::computed_style::ComputedStyle;
@@ -24,8 +23,8 @@ pub struct LayoutFlexibleBox {
 
 impl LayoutFlexibleBox {
     // cpp: layoutng_flex/layout_flexible_box.cc:16
-    pub fn new(element: *mut Element) -> Self {
-        let block = LayoutBlock::new(element.cast());
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
+        let block = LayoutBlock::new(element);
         block.SetRuntimeClass(LayoutObjectClass::FlexibleBox);
         Self { block }
     }

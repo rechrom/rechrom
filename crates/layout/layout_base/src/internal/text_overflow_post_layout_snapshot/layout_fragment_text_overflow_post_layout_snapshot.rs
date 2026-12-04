@@ -115,7 +115,7 @@ mod tests {
     #[test]
     fn snapshot_changes_only_when_inline_scroll_state_toggles() {
         let _heap = LayoutHeapScope::new();
-        let mut box_ = LayoutBox::new(std::ptr::null_mut());
+        let mut box_ = LayoutBox::new(None);
         box_.SetIsHorizontalWritingMode(true);
         let mut area = PaintLayerScrollableArea::new(&mut box_);
         let snapshot = TextOverflowPostLayoutSnapshot::new(&mut area);

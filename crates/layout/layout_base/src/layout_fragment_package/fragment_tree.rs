@@ -102,6 +102,8 @@ pub use crate::boundary_types::{
 pub use crate::layout_result_handle::LayoutResultHandle;
 
 pub mod paint_resource_usage;
+// Live LayoutObject methods PrePaint and hit testing read (LC3-B).
+mod layout_object_paint_facts;
 
 pub use foundation::graphics_types::graphics::paint::display_item_client_types::RasterEffectOutset;
 use foundation::{LayoutOffset as Offset, LayoutSize as Size};
@@ -3326,31 +3328,7 @@ impl PaintProperties {
     /// Source NeedsElementCanvasTransform, paint_property_tree_builder.cc:592-608.
     /// The identity node is required even before an element transform is set.
     pub fn ElementCanvasTransformInput(&self) -> Option<(Option<usize>, TransformMatrix)> {
-        let object = self.SourceObject()?;
-        if object.IsText()
-            || object.IsSVGChild()
-            || !object.IsBoxModelObject()
-            || !object.IsInCanvasSubtree()
-        {
-            return None;
-        }
-        let node = object.GetDOMNode()?;
-        if !node.IsElementNode()
-            || !foundation::RuntimeEnabledFeatures::ElementCanvasTransformEnabled()
-        {
-            return None;
-        }
-        let canvas = object.CanvasForDrawingLayoutObjectInfo()?;
-        let matrix = node
-            .UsedCanvasTransform()
-            .map_or_else(
-                || foundation::gfx::Transform::default().GetColMajor(),
-                |m| m.GetColMajor(),
-            );
-        Some((
-            (!canvas.is_null()).then_some(canvas as usize),
-            TransformMatrix { values: matrix },
-        ))
+        self.SourceObject()?.ElementCanvasTransformInput()
     }
     pub fn CanvasLayoutObjectIdentity(&self) -> Option<usize> {
         let object = self.SourceObject()?;
@@ -3999,12 +3977,7 @@ impl PaintProperties {
     /// StickyPositionOffset (PaintPropertyTreeBuilder::UpdateStickyTranslation).
     pub fn StickyOffset(&self) -> Offset {
         match self.SourceObject() {
-            Some(object) => {
-                crate::internal::boundary::layout_boundary::LiveStickyPaintProperties(
-                    object as *const LayoutObject,
-                )
-                .0
-            }
+            Some(object) => object.StickyPaintOffset(),
             None => self.sticky_offset,
         }
     }
@@ -4012,12 +3985,7 @@ impl PaintProperties {
     /// The compositor's sticky constraint basis from the same sticky update.
     pub fn StickyConstraint(&self) -> Option<StickyPositionPaintData> {
         match self.SourceObject() {
-            Some(object) => {
-                crate::internal::boundary::layout_boundary::LiveStickyPaintProperties(
-                    object as *const LayoutObject,
-                )
-                .1
-            }
+            Some(object) => object.StickyPaintConstraint(),
             None => self.sticky_constraint.clone(),
         }
     }

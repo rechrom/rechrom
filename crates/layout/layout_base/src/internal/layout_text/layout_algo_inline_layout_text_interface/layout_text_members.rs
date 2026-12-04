@@ -13,7 +13,6 @@ use crate::inline_cursor::InlineCursor;
 use crate::inline_items_data::InlineItemsData;
 use crate::internal::inline_item_span::InlineItemSpan;
 use crate::internal::layout_invalidation_reason;
-use crate::internal::layout_node_metadata::Node;
 use crate::internal::layout_object::{LayoutObject, StyleChangeContext};
 use crate::internal::layout_text::LayoutText;
 use crate::internal::layout_text_combine::LayoutTextCombine;
@@ -52,7 +51,7 @@ pub fn layout_text_is_selected(this: &LayoutText) -> bool {
 }
 
 // cpp: layoutng_inline/layout_text.cc:31-41
-pub fn LayoutTextNew(node: *mut Node, text: String) -> LayoutText {
+pub fn LayoutTextNew(node: Option<dom_node::Node>, text: String) -> LayoutText {
     LayoutText::new_base_for_inline(node, text)
 }
 

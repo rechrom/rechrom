@@ -7,7 +7,6 @@ use layout_base::internal::block_node::BlockNode;
 use layout_base::internal::layout_block::LayoutBlock;
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;
 use layout_base::internal::layout_box::LayoutBox;
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use layout_style::style::computed_style::ComputedStyleBuilder;
 
@@ -36,8 +35,8 @@ pub struct LayoutFieldset {
 impl LayoutFieldset {
     // cpp: layoutng_forms/layout_fieldset.h:15-15
     // cpp: layoutng_forms/layout_fieldset.cc:21-23
-    pub fn new(element: *mut Element) -> Self {
-        let mut flow = LayoutBlockFlow::new(element.cast());
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
+        let mut flow = LayoutBlockFlow::new(element);
         flow.SetRuntimeClass(LayoutObjectClass::Fieldset);
         flow.SetChildrenInline(false);
         Self { flow }

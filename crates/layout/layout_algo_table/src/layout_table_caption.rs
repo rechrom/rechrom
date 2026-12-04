@@ -16,8 +16,8 @@ pub struct LayoutTableCaption {
 }
 impl LayoutTableCaption {
     // cpp: layoutng_table/layout_table_caption.cc:12-39
-    pub fn new(element: *mut Element) -> Self {
-        let base = LayoutBlockFlow::new(element.cast());
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
+        let base = LayoutBlockFlow::new(element);
         base.SetRuntimeClass(LayoutObjectClass::TableCaption);
         Self { base }
     }

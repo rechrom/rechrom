@@ -599,6 +599,9 @@ fn create_managed_object(
     // transactions create no per-node spans here.
     let metadata_trace = targeted_style_update
         .then(|| browser_tracing::span("layout", "layout_invalidation.NodeInput.Metadata"));
+    // Text::data() of a newly attached text node: LayoutText takes the same
+    // string the node holds (Text::CreateTextLayoutObject).
+    let mut created_text: Option<BlinkString> = None;
     let metadata_node: *mut Node = if let Some(old) = &previous {
         if kind == NodeKind::kText {
             unsafe { &mut *old.node }.UpdateInputData(&input);
@@ -623,6 +626,7 @@ fn create_managed_object(
         if text.IsNull() {
             panic!("LayoutText must contain valid UTF-8");
         }
+        created_text = Some(text.clone());
         MakeGarbageCollected(
             TextNode::new(&input, layout_style, text).unwrap_or_else(|error| panic!("{error:?}")),
         ) as *mut Node
@@ -681,20 +685,39 @@ fn create_managed_object(
         old.object
     } else {
         storage.stats.created += 1;
-        CreateLayoutObject(
-            unsafe { &mut *metadata_node },
+        // LayoutTreeBuilder::CreateLayoutObject over the real DOM node the
+        // attachment names (`id`), read under the TreeUpdate Document lease;
+        // ids the DOM does not own (generated children) have no node.
+        let dom_node = crate::layout_engine::document_lease::LeasedDocument().and_then(
+            |document| {
+                document
+                    .FindNodeById(id)
+                    .map(|index| document.LiveNodeAt(index).Handle())
+            },
+        );
+        let layout_text = created_text.unwrap_or_default();
+        let created = CreateLayoutObject(
+            &crate::internal::layout_object_factory_set::LayoutObjectCreation {
+                node: dom_node,
+                kind,
+                style_generated,
+                text: &layout_text,
+                parent,
+            },
             unsafe { &*layout_style },
             &storage.factories,
-        )
+        );
+        unsafe { &mut *created }.SetNodeMetadataForTreeUpdate(metadata_node);
+        created
     };
     // Node::layout_object_ is established by Blink's layout-tree attachment
     // before StyleDidChange may create PaintLayer and its scrollable area.
     // Keeping the alias null until after SetStyle made the root Node unable to
     // resolve its LayoutView during PaintLayerScrollableArea registration.
     unsafe { &mut *metadata_node }.SetLayoutObject(object);
-    // The same LayoutTreeBuilder step over the real DOM node: bind
-    // LayoutObject::node_ and Node::layout_object_ under the TreeUpdate
-    // Document lease.
+    // The same LayoutTreeBuilder step over the real DOM node: point
+    // Node::layout_object_ at the object constructed over it, under the
+    // TreeUpdate Document lease.
     unsafe { &mut *object }.BindDOMNode();
     let set_style_trace = targeted_style_update
         .then(|| browser_tracing::span("layout", "layout_invalidation.NodeInput.SetStyle"));

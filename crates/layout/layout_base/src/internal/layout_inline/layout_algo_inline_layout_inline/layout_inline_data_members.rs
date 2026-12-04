@@ -3,10 +3,9 @@
 
 use foundation::Visitor;
 use crate::internal::layout_inline::LayoutInline;
-use crate::internal::layout_node_metadata::Element;
 
 // cpp: layoutng_inline/layout_inline_data.cc:14-16
-pub fn LayoutInlineNew(element: *mut Element) -> LayoutInline {
+pub fn LayoutInlineNew(element: Option<dom_node::Node>) -> LayoutInline {
     let mut result = LayoutInline::new_base_for_inline(element);
     result.SetChildrenInline(true);
     result

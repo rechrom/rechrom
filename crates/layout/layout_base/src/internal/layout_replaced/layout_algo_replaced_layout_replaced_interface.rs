@@ -52,7 +52,7 @@ impl LayoutReplaced {
 
     // cpp: core/layout/layout_replaced.h:48-49
     // This base is abstract in C++; only derived constructors call it.
-    pub fn new(element: *mut Element) -> Self {
+    pub fn new(element: Option<dom_node::Node>) -> Self {
         core_impl::LayoutReplacedNew(element)
     }
 
@@ -319,10 +319,9 @@ const _: () = assert!(std::mem::offset_of!(LayoutInputReplaced, replaced_) == 0)
 impl LayoutInputReplaced {
     // cpp: core/layout/layout_image.h:49-49
     // cpp: core/layout/layout_image.cc:52-52
-    pub fn new(element: *mut Element) -> Self {
-        let element = unsafe { &*element };
+    pub fn new(element: Option<dom_node::Node>) -> Self {
         Self {
-            replaced_: LayoutReplaced::new(element as *const Element as *mut Element),
+            replaced_: LayoutReplaced::new(element),
             image_resource_: RefCell::new(LayoutImageResource::new()),
             natural_dimensions_: RefCell::new(PhysicalNaturalSizingInfo::None()),
             // layout_image.cc:52 `image_device_pixel_ratio_(1.0f)`; the
@@ -330,7 +329,10 @@ impl LayoutInputReplaced {
             // (SetImageDevicePixelRatio, as HTMLImageElement::AttachLayoutTree
             // does).
             image_device_pixel_ratio_: Cell::new(1.0),
-            is_generated_content_: Cell::new(element.InputIsStyleGenerated()),
+            // layout_image.h `is_generated_content_ = false`; generated
+            // content sets it through SetIsGeneratedContent right after
+            // construction (ImageContentData::CreateLayoutObject).
+            is_generated_content_: Cell::new(false),
             did_increment_visually_non_empty_pixel_count_: Cell::new(false),
             cached_resource_priority_: Cell::new(None),
             cached_speculative_decode_size_: Cell::new(gfx::Size::default()),
@@ -570,7 +572,7 @@ pub struct LayoutMedia {
     children_: UnsafeCell<super::super::layout_object_child_list::LayoutObjectChildList>,
 }
 impl LayoutMedia {
-    pub fn new(element: *mut Element) -> Self {
+    pub fn new(element: Option<dom_node::Node>) -> Self {
         Self {
             image_: LayoutInputReplaced::new(element),
             children_: UnsafeCell::new(Default::default()),
@@ -645,7 +647,7 @@ pub struct LayoutVideo {
     natural_dimensions_: RefCell<PhysicalNaturalSizingInfo>,
 }
 impl LayoutVideo {
-    pub fn new(element: *mut Element) -> Self {
+    pub fn new(element: Option<dom_node::Node>) -> Self {
         Self {
             media_: LayoutMedia::new(element),
             natural_dimensions_: RefCell::new(PhysicalNaturalSizingInfo::None()),

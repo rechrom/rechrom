@@ -14,7 +14,6 @@ use crate::internal::hit_test_phase::HitTestPhase;
 use crate::internal::layout_box::LayoutBox;
 use crate::internal::layout_box_model_object::LayoutBoxModelObject;
 use crate::internal::layout_invalidation_reason;
-use crate::internal::layout_node_metadata::Element;
 use crate::internal::layout_object::{
     HitTestLocation, HitTestResult, LayoutObject, LayoutObjectClass, StyleChangeContext,
 };
@@ -47,8 +46,8 @@ pub fn LayoutReplacedDefaultHeight() -> i32 {
 }
 
 // cpp: core/layout/layout_replaced.cc:70-70
-pub fn LayoutReplacedNew(element: *mut Element) -> LayoutReplaced {
-    let box_ = LayoutBox::new(unsafe { &mut (*element).container });
+pub fn LayoutReplacedNew(element: Option<dom_node::Node>) -> LayoutReplaced {
+    let box_ = LayoutBox::new(element);
     box_.SetRuntimeClass(LayoutObjectClass::Replaced);
     LayoutReplaced::FromLayoutBox(box_)
 }

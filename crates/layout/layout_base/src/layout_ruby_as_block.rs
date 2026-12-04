@@ -6,7 +6,6 @@ use std::ops::{Deref, DerefMut};
 use foundation::{EDisplay, MakeGarbageCollected, Traceable, Visitor};
 use crate::internal::layout_block_flow::LayoutBlockFlow;
 use crate::internal::layout_inline::LayoutInline;
-use crate::internal::layout_node_metadata::Element;
 use crate::internal::layout_object::{LayoutObject, StyleChangeContext};
 use layout_style::style::anonymous_style::CreateAnonymousStyleBuilderWithDisplay;
 use layout_style::style::computed_style::ComputedStyle;
@@ -29,9 +28,9 @@ impl foundation::DowncastFrom<LayoutObject> for LayoutRubyAsBlock {
 
 impl LayoutRubyAsBlock {
     // cpp: layoutng_inline/layout_ruby_as_block.cc:12-15
-    pub fn new(element: *mut Element) -> Self {
+    pub fn new(element: Option<dom_node::Node>) -> Self {
         Self {
-            block_flow_: LayoutBlockFlow::new(element.cast()),
+            block_flow_: LayoutBlockFlow::new(element),
         }
     }
 
@@ -52,7 +51,7 @@ impl LayoutRubyAsBlock {
         let mut inline_ruby = self.FirstChild();
         if inline_ruby.is_null() {
             inline_ruby =
-                MakeGarbageCollected(LayoutInline::new(std::ptr::null_mut())) as *mut LayoutObject;
+                MakeGarbageCollected(LayoutInline::new(None)) as *mut LayoutObject;
             unsafe { &mut *inline_ruby }.SetInputOwnerForAnonymous(self);
             let mut style_builder = CreateAnonymousStyleBuilderWithDisplay(
                 self.StyleRef(),

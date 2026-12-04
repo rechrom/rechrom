@@ -4,7 +4,6 @@ use std::ops::{Deref, DerefMut};
 
 use foundation::{Traceable, Visitor};
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use layout_base::internal::svg_layout_info::{SVGLayoutInfo, SVGLayoutResult};
 use layout_style::style::computed_style::ComputedStyle;
@@ -20,8 +19,8 @@ pub struct LayoutSVGGroup {
 
 impl LayoutSVGGroup {
     // cpp: layoutng_svg/layout_svg_group.cc:11-11
-    pub fn new(element: *mut Element) -> Self {
-        let flow = LayoutBlockFlow::new(element.cast());
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
+        let flow = LayoutBlockFlow::new(element);
         flow.SetRuntimeClass(LayoutObjectClass::SvgGroup);
         Self {
             flow,

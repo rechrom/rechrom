@@ -5,7 +5,6 @@ use std::ops::{Deref, DerefMut};
 use foundation::{gfx, DowncastFrom, Traceable, Visitor};
 use layout_base::internal::layout_inline::LayoutInline;
 use layout_base::internal::layout_input::SvgTextPathData;
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use layout_style::style::computed_style::ComputedStyle;
 
@@ -125,7 +124,7 @@ pub struct LayoutSVGTextPath {
 
 impl LayoutSVGTextPath {
     // cpp: layoutng_svg/layout_svg_text_path.cc:73-76
-    pub fn new(element: *mut Element) -> Self {
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
         let mut inline = LayoutInline::new(element);
         inline.SetRuntimeClass(LayoutObjectClass::SvgTextPath);
         inline.SetAlwaysCreateLineBoxes(true);

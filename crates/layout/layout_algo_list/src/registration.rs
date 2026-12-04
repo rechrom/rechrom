@@ -1,8 +1,8 @@
 #![allow(non_snake_case)]
 
-use foundation::{AtomicString, EListStylePosition, LayoutUnit, MakeGarbageCollected, To};
+use foundation::{AtomicString, EListStylePosition, LayoutUnit, MakeGarbageCollected};
 use layout_base::internal::layout_input::NodeKind;
-use layout_base::internal::layout_node_metadata::{Element, Node};
+use layout_base::internal::layout_object_factory_set::LayoutObjectCreation;
 use layout_base::internal::layout_object::LayoutObject;
 use layout_base::layout_registry::LayoutRegistry;
 use layout_style::style::computed_style::ComputedStyle;
@@ -58,21 +58,24 @@ fn OutsideMarkerInlineOffset(object: &LayoutObject, marker_inline_size: LayoutUn
 }
 
 // cpp: layoutng_list/assembly.cc:48-71
-fn CreateListObject(node: &mut Node, _style: &ComputedStyle) -> *mut LayoutObject {
+fn CreateListObject(creation: &LayoutObjectCreation<'_>, _style: &ComputedStyle) -> *mut LayoutObject {
     let _trace = browser_tracing::span("layout", "layout_algo_list.CreateObject");
-    let element = To::<Element>(&mut *node);
-    if node.InputKind() == NodeKind::kListMarker {
-        let parent = node.parentElement();
-        let marker = if !parent.is_null()
-            && unsafe { &*parent }.ComputedStyleRef().ListStylePosition()
-                == EListStylePosition::kInside
+    let element = creation.node;
+    if creation.kind == NodeKind::kListMarker {
+        // MarkerPseudoElement::CreateLayoutObject reads the list item's
+        // style (`parentElement()->ComputedStyleRef()`), the style of the
+        // LayoutObject the marker attaches under.
+        let parent = unsafe { creation.parent.as_ref() };
+        let marker = if parent
+            .is_some_and(|parent| parent.StyleRef().ListStylePosition() == EListStylePosition::kInside)
         {
             MakeGarbageCollected(LayoutInsideListMarker::new(element)) as *mut LayoutObject
         } else {
             MakeGarbageCollected(LayoutOutsideListMarker::new(element)) as *mut LayoutObject
         };
-        if node.InputIsStyleGenerated() {
-            let list_style_type = unsafe { &*parent }.ComputedStyleRef().ListStyleType().Get();
+        if creation.style_generated {
+            let parent = parent.expect("a generated list marker attaches under its list item");
+            let list_style_type = parent.StyleRef().ListStyleType().Get();
             let symbol = unsafe { list_style_type.as_ref() }.is_some_and(|style| {
                 style.IsCounterStyle()
                     && matches!(

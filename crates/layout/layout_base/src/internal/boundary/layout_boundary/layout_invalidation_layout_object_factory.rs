@@ -2,91 +2,104 @@
 //!
 //! The factory dispatch is part of the update transaction: it materializes
 //! invalidated nodes and keeps creation cost under an invalidation symbol.
+//! It creates the object over the real DOM node it is handed
+//! (`LayoutObjectCreation::node`) and reads element facts from the DOM under
+//! the TreeUpdate lease, as Blink's `LayoutObject::CreateObject(Element*,
+//! const ComputedStyle&)` and the `Element::CreateLayoutObject` overrides do.
 
 #![allow(non_snake_case)]
 
 use super::*;
+use crate::internal::layout_object_factory_set::LayoutObjectCreation;
 
 // cpp: layoutng/internal/boundary/layout_boundary.cc:567-693
 #[inline(never)]
 pub(crate) fn CreateLayoutObject(
-    node: &mut Node,
+    creation: &LayoutObjectCreation<'_>,
     style: &StyleComputedStyle,
     factories: &LayoutObjectFactorySet,
 ) -> *mut LayoutObject {
-    let require = |factory: Option<LayoutObjectFactory>, capability: &str, node: &mut Node| {
+    let require = |factory: Option<LayoutObjectFactory>, capability: &str| {
         let Some(factory) = factory else {
             panic!("{capability} layout module is not installed");
         };
-        let object = factory(node, style);
+        let object = factory(creation, style);
         if object.is_null() {
             panic!("{capability} layout factory rejected its selected node");
         }
         object
     };
 
-    if node.IsTextNode() {
-        let mut ancestor = node.parentNode();
-        while !ancestor.is_null() {
-            if unsafe { &*ancestor }.node.InputKind() == NodeKind::kSvgText {
-                return require(factories.svg, "svg", node);
+    if creation.kind == NodeKind::kText {
+        // Text::CreateTextLayoutObject: a LayoutSVGInlineText inside SVG
+        // text content, otherwise a LayoutText. The SVG text ancestor is the
+        // LayoutSVGText the attachment already created above this text.
+        let mut ancestor = creation.parent;
+        while let Some(object) = unsafe { ancestor.as_ref() } {
+            if object.IsSVGText() {
+                return require(factories.svg, "svg");
             }
-            ancestor = unsafe { &*ancestor }.node.parentNode();
+            ancestor = object.Parent() as *const LayoutObject;
         }
-        return require(factories.inline_text, "inline", node);
+        return require(factories.inline_text, "inline");
     }
 
-    assert!(
-        node.IsElementNode(),
-        "CreateLayoutObject requires an element"
-    );
-    let element = node as *mut Node as *mut Element;
-    if node.parentNode().is_null() {
-        if node.InputKind() != NodeKind::kBox || style.Display() != EDisplay::kBlock {
+    let node = creation.node;
+    if creation.parent.is_null() {
+        if creation.kind != NodeKind::kBox || style.Display() != EDisplay::kBlock {
             panic!("Layout root must be a block box suitable for LayoutView");
         }
-        let container = unsafe { &mut (*element).container };
-        return MakeGarbageCollected(LayoutView::new(container)) as *mut LayoutObject;
+        return MakeGarbageCollected(LayoutView::new(node)) as *mut LayoutObject;
     }
     if style.StyleType() == PseudoId::kPseudoIdFirstLetter && !style.InitialLetter().IsNormal() {
-        let container = unsafe { &mut (*element).container };
-        return MakeGarbageCollected(LayoutBlockFlow::new(container)) as *mut LayoutObject;
+        return MakeGarbageCollected(LayoutBlockFlow::new(node)) as *mut LayoutObject;
     }
-    let element_data = unsafe { &*element }.InputElementData().as_ref();
+    let live = creation.LiveNode();
     // VTTCueBox::CreateLayoutObject (vtt_cue_box.cc142-153). Region cues
     // keep the ordinary HTMLDivElement path; other cues always construct the
     // standard block-flow selected by their original source owner.
-    if element_data.is_some_and(|data| data.vtt_cue_box_block_flow) {
-        let container = unsafe { &mut (*element).container };
-        return MakeGarbageCollected(LayoutBlockFlow::new(container)) as *mut LayoutObject;
+    if live.is_some_and(|node| {
+        node.GetDocument()
+            .VTTCueBoxForcesBlockFlowLayout(node.Index())
+    }) {
+        return MakeGarbageCollected(LayoutBlockFlow::new(node)) as *mut LayoutObject;
     }
-    if element_data.is_some_and(|data| data.text_control_inner_editor) {
-        return require(factories.forms, "forms", node);
+    // TextControlInnerEditorElement::CreateLayoutObject
+    // (text_control_inner_editor_element.cc): the inner editor element of a
+    // text control host.
+    if live.is_some_and(|node| {
+        node.GetDocument()
+            .TextControlInnerEditorHost(node.Index())
+            .is_some()
+    }) {
+        return require(factories.forms, "forms");
     }
-    match node.InputKind() {
-        NodeKind::kLineBreak => return require(factories.inline_line_break, "inline", node),
-        NodeKind::kWordBreak => return require(factories.inline_word_break, "inline", node),
-        NodeKind::kListMarker => return require(factories.list, "list", node),
+    match creation.kind {
+        NodeKind::kLineBreak => return require(factories.inline_line_break, "inline"),
+        NodeKind::kWordBreak => return require(factories.inline_word_break, "inline"),
+        NodeKind::kListMarker => return require(factories.list, "list"),
         NodeKind::kReplaced | NodeKind::kFrame => {
-            return require(factories.replaced, "replaced", node);
+            return require(factories.replaced, "replaced");
         }
         NodeKind::kFormControl => {
             let Some(factory) = factories.forms else {
                 panic!("forms layout module is not installed");
             };
-            let control = factory(node, style);
+            let control = factory(creation, style);
             if !control.is_null() {
                 return control;
             }
-            if element_data
-                .and_then(|data| data.select_uses_menu_list)
-                .unwrap_or(false)
-            {
-                return require(factories.flex, "flex", node);
+            // HTMLSelectElement::CreateLayoutObject: a menu-list select is a
+            // LayoutFlexibleBox (html_select_element.cc).
+            if live.is_some_and(|node| {
+                node.IsHTMLElement("select")
+                    && node.GetDocument().SelectUsesMenuList(node.Index())
+            }) {
+                return require(factories.flex, "flex");
             }
         }
-        NodeKind::kFieldset => return require(factories.forms, "forms", node),
-        NodeKind::kFrameSet => return require(factories.frameset, "frameset", node),
+        NodeKind::kFieldset => return require(factories.forms, "forms"),
+        NodeKind::kFrameSet => return require(factories.frameset, "frameset"),
         NodeKind::kSvgRoot
         | NodeKind::kSvgViewportContainer
         | NodeKind::kSvgGroup
@@ -102,20 +115,19 @@ pub(crate) fn CreateLayoutObject(
         | NodeKind::kSvgInline
         | NodeKind::kSvgTSpan
         | NodeKind::kSvgTextPath
-        | NodeKind::kSvgShape => return require(factories.svg, "svg", node),
+        | NodeKind::kSvgShape => return require(factories.svg, "svg"),
         _ => {}
     }
 
     match style.Display() {
         EDisplay::kInline | EDisplay::kRuby | EDisplay::kRubyText => {
-            require(factories.inline_box, "inline", node)
+            require(factories.inline_box, "inline")
         }
         EDisplay::kBlock | EDisplay::kFlowRoot | EDisplay::kInlineBlock => {
-            let container = unsafe { &mut (*element).container };
-            MakeGarbageCollected(LayoutBlockFlow::new(container)) as *mut LayoutObject
+            MakeGarbageCollected(LayoutBlockFlow::new(node)) as *mut LayoutObject
         }
         EDisplay::kListItem | EDisplay::kFlowRootListItem | EDisplay::kInlineFlowRootListItem => {
-            require(factories.list, "list", node)
+            require(factories.list, "list")
         }
         EDisplay::kTable
         | EDisplay::kInlineTable
@@ -126,13 +138,13 @@ pub(crate) fn CreateLayoutObject(
         | EDisplay::kTableColumnGroup
         | EDisplay::kTableColumn
         | EDisplay::kTableCell
-        | EDisplay::kTableCaption => require(factories.table, "table", node),
-        EDisplay::kFlex | EDisplay::kInlineFlex => require(factories.flex, "flex", node),
-        EDisplay::kGrid | EDisplay::kInlineGrid => require(factories.grid, "grid", node),
-        EDisplay::kGridLanes => require(factories.grid_lanes, "grid-lanes", node),
-        EDisplay::kMath | EDisplay::kBlockMath => require(factories.mathml, "mathml", node),
-        EDisplay::kBlockRuby => require(factories.block_ruby, "inline", node),
-        EDisplay::kLayoutCustom => require(factories.custom, "custom", node),
+        | EDisplay::kTableCaption => require(factories.table, "table"),
+        EDisplay::kFlex | EDisplay::kInlineFlex => require(factories.flex, "flex"),
+        EDisplay::kGrid | EDisplay::kInlineGrid => require(factories.grid, "grid"),
+        EDisplay::kGridLanes => require(factories.grid_lanes, "grid-lanes"),
+        EDisplay::kMath | EDisplay::kBlockMath => require(factories.mathml, "mathml"),
+        EDisplay::kBlockRuby => require(factories.block_ruby, "inline"),
+        EDisplay::kLayoutCustom => require(factories.custom, "custom"),
         _ => panic!("Display value has no standalone source object"),
     }
 }

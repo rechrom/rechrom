@@ -4,7 +4,6 @@ use std::ops::{Deref, DerefMut};
 
 use foundation::{Traceable, Visitor};
 use layout_base::internal::layout_inline::LayoutInline;
-use layout_base::internal::layout_node_metadata::Element;
 #[cfg(debug_assertions)]
 use layout_base::internal::layout_object::LayoutObject;
 use layout_base::internal::layout_object::LayoutObjectClass;
@@ -21,7 +20,7 @@ pub struct LayoutInsideListMarker {
 impl LayoutInsideListMarker {
     // cpp: layoutng_list/layout_inside_list_marker.h:18-18
     // cpp: layoutng_list/layout_inside_list_marker.cc:9-10
-    pub fn new(element: *mut Element) -> Self {
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
         let inline_ = LayoutInline::new(element);
         inline_.SetRuntimeClass(LayoutObjectClass::InsideListMarker);
         Self {

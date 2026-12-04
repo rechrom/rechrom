@@ -4,7 +4,6 @@ use std::ops::{Deref, DerefMut};
 
 use foundation::{Traceable, Visitor};
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
 
 use crate::list_marker::ListMarker;
@@ -19,8 +18,8 @@ pub struct LayoutOutsideListMarker {
 impl LayoutOutsideListMarker {
     // cpp: layoutng_list/layout_outside_list_marker.h:17-17
     // cpp: layoutng_list/layout_outside_list_marker.cc:12-13
-    pub fn new(element: *mut Element) -> Self {
-        let flow = LayoutBlockFlow::new(element.cast());
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
+        let flow = LayoutBlockFlow::new(element);
         flow.SetRuntimeClass(LayoutObjectClass::OutsideListMarker);
         Self {
             flow,

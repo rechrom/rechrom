@@ -30,7 +30,7 @@ use crate::internal::ink_overflow::{
 
 // cpp: layoutng_inline/layout_text_combine.cc:23-25
 pub fn LayoutTextCombineNew() -> LayoutTextCombine {
-    LayoutTextCombine::FromInlineBase(LayoutBlockFlow::new(std::ptr::null_mut()))
+    LayoutTextCombine::FromInlineBase(LayoutBlockFlow::new(None))
 }
 
 // cpp: layoutng_inline/layout_text_combine.cc:27-41

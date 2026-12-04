@@ -117,7 +117,7 @@ use self::layout_inline_data_members::{
 };
 #[cfg(not(feature = "translation_in_progress"))]
 unsafe extern "Rust" {
-    fn LayoutInlineNew(element: *mut Element) -> LayoutInline;
+    fn LayoutInlineNew(element: Option<dom_node::Node>) -> LayoutInline;
     fn LayoutInlineTrace(this: &LayoutInline, visitor: &mut Visitor);
     fn LayoutInlineClearFirstInlineFragmentItemIndex(this: &mut LayoutInline);
     fn LayoutInlineSetFirstInlineFragmentItemIndex(this: &mut LayoutInline, index: usize);
@@ -200,9 +200,9 @@ const _: () = assert!(std::mem::offset_of!(LayoutInline, model_object_) == 0);
 impl LayoutInline {
     // The constructor and field-mutating bodies belong to //src/layoutng_inline.
     // These accessors keep their storage in the source-owned //src/layoutng type.
-    pub fn new_base_for_inline(element: *mut Element) -> Self {
+    pub fn new_base_for_inline(element: Option<dom_node::Node>) -> Self {
         let result = Self {
-            model_object_: LayoutBoxModelObject::new(element.cast()),
+            model_object_: LayoutBoxModelObject::new(element),
             children_: LayoutObjectChildList::default(),
             first_fragment_item_index_: 0,
         };
@@ -222,7 +222,7 @@ impl LayoutInline {
     }
 
     // cpp: layoutng/internal/layout_inline.h:116-118
-    pub fn new(element: *mut Element) -> Self {
+    pub fn new(element: Option<dom_node::Node>) -> Self {
         unsafe { LayoutInlineNew(element) }
     }
     pub fn Trace(&self, visitor: &mut Visitor) {

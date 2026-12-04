@@ -22,8 +22,8 @@ pub struct LayoutTableRow {
 }
 impl LayoutTableRow {
     // cpp: layoutng_table/layout_table_row.cc:16-29
-    pub fn new(element: *mut Element) -> Self {
-        let base = LayoutBlock::new(element.cast());
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
+        let base = LayoutBlock::new(element);
         base.SetRuntimeClass(LayoutObjectClass::TableRow);
         Self { base }
     }
@@ -34,7 +34,7 @@ impl LayoutTableRow {
             parent.StyleRef().AppliedTextDecorationData(),
         );
         parent.UpdateAnonymousChildStyle(std::ptr::null(), &mut builder);
-        let object = MakeGarbageCollected(Self::new(std::ptr::null_mut()));
+        let object = MakeGarbageCollected(Self::new(None));
         unsafe { &mut *object }.SetInputOwnerForAnonymous(parent);
         unsafe { &mut *object }.SetStyle(builder.TakeStyle());
         object

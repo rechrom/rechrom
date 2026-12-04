@@ -139,7 +139,9 @@ impl BoxPaintInvalidator {
             {
                 if let (Some(old), Some(new)) = (
                     previous_geometry.map(|old| old.scrollable_overflow),
-                    fragment.paint.ScrollableOverflow(),
+                    fragment
+                        .GetLayoutObject()
+                        .and_then(LayoutObject::PaintScrollableOverflow),
                 ) {
                     if ShouldFullyInvalidateBackgroundOnScrollableOverflowChange(fragment, old, new)
                     {
@@ -391,11 +393,14 @@ pub(crate) fn PreviousGeometry(
                 size: StitchedSize(old),
                 content_box: FragmentPaintRect { offset, size },
                 self_visual_overflow: SelfVisualOverflow(old),
-                scrollable_overflow: old.paint.scrollable_overflow.unwrap_or(FragmentPaintRect {
-                    offset: Offset::default(),
-                    size: StitchedSize(old),
-                }),
-                replaced_content: old.paint.replaced_content.as_ref().map(|content| {
+                scrollable_overflow: old
+                    .GetLayoutObject()
+                    .and_then(LayoutObject::PaintScrollableOverflow)
+                    .unwrap_or(FragmentPaintRect {
+                        offset: Offset::default(),
+                        size: StitchedSize(old),
+                    }),
+                replaced_content: old.ViewReplacedContent().map(|content| {
                     FragmentPaintRect {
                         offset: content.offset,
                         size: content.size,
@@ -421,8 +426,8 @@ pub(crate) fn BoxGeometryMatchesPrevious(fragment: &FragmentPaintData) -> bool {
             == PhysicalContentBoxSignature(fragment)
         && previous.self_visual_overflow == SelfVisualOverflow(fragment)
         && fragment
-            .paint
-            .ScrollableOverflow()
+            .GetLayoutObject()
+            .and_then(LayoutObject::PaintScrollableOverflow)
             .is_none_or(|current| current == previous.scrollable_overflow)
         && fragment.ViewReplacedContent().is_none_or(|current| {
             previous.replaced_content
@@ -600,7 +605,9 @@ fn ViewRootGeometryMayInvalidate(
 fn HasEffectiveBackground(fragment: &FragmentPaintData) -> bool {
     fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutView)
         || (fragment.GetLayoutObject().is_some_and(|object| object.StyleRef().HasBackground())
-            && !fragment.paint.BackgroundTransfersToView())
+            && !fragment
+                .GetLayoutObject()
+                .is_some_and(LayoutObject::PaintBackgroundTransfersToView))
 }
 
 fn BackgroundUsesContentBox(fragment: &FragmentPaintData) -> bool {
@@ -610,11 +617,20 @@ fn BackgroundUsesContentBox(fragment: &FragmentPaintData) -> bool {
 }
 
 fn BackgroundPaintsInContentsSpace(fragment: &FragmentPaintData) -> bool {
-    HasEffectiveBackground(fragment) && fragment.paint.BackgroundPaintLocation().PaintsContents()
+    HasEffectiveBackground(fragment) && SourceBackgroundPaintLocation(fragment).PaintsContents()
 }
 
 fn BackgroundPaintsInBorderBoxSpace(fragment: &FragmentPaintData) -> bool {
-    HasEffectiveBackground(fragment) && fragment.paint.BackgroundPaintLocation().PaintsBorderBox()
+    HasEffectiveBackground(fragment) && SourceBackgroundPaintLocation(fragment).PaintsBorderBox()
+}
+
+/// LayoutBox::GetBackgroundPaintLocation() of the live source object;
+/// border-box space for objects that are not boxes.
+fn SourceBackgroundPaintLocation(fragment: &FragmentPaintData) -> layout::result::BackgroundPaintLocation {
+    fragment.GetLayoutObject().map_or(
+        layout::result::BackgroundPaintLocation::BorderBox,
+        LayoutObject::PaintBackgroundLocation,
+    )
 }
 
 fn BackgroundGeometryDependsOnScrollableOverflowRect(fragment: &FragmentPaintData) -> bool {

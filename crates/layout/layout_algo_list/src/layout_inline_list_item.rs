@@ -4,7 +4,6 @@ use std::ops::{Deref, DerefMut};
 
 use foundation::{Traceable, Visitor};
 use layout_base::internal::layout_inline::LayoutInline;
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::{
     LayoutObject, LayoutObjectClass, StyleChangeContext,
 };
@@ -24,7 +23,7 @@ pub struct LayoutInlineListItem {
 impl LayoutInlineListItem {
     // cpp: layoutng_list/layout_inline_list_item.h:16-16
     // cpp: layoutng_list/layout_inline_list_item.cc:13-18
-    pub fn new(element: *mut Element) -> Self {
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
         let mut inline_ = LayoutInline::new(element);
         inline_.SetRuntimeClass(LayoutObjectClass::InlineListItem);
         inline_.SetConsumesSubtreeChangeNotification();

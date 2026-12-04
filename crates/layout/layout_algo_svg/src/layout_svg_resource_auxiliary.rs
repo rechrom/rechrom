@@ -19,7 +19,7 @@ pub struct LayoutSVGResourceAuxiliary {
     is_in_layout: std::cell::Cell<bool>,
 }
 impl LayoutSVGResourceAuxiliary {
-    pub fn new(element: *mut Element, filter: bool) -> Self {
+    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>, filter: bool) -> Self {
         let resource = LayoutSVGResourceContainer::new(element);
         resource.SetRuntimeClass(LayoutObjectClass::SvgResourceAuxiliary);
         Self {
