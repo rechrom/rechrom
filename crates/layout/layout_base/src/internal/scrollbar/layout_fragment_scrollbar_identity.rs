@@ -8,6 +8,7 @@ use super::super::layout_object::LayoutObject;
 use super::super::layout_scrollable_area::PaintLayerScrollableArea;
 use super::super::scrollbar_orientation::ScrollbarOrientation;
 use foundation::graphics_types::graphics::paint::display_item_client::DisplayItemClient;
+use foundation::scrollbar_part::ScrollbarPart;
 use foundation::{gfx, EScrollbarWidth, Member, PaintInvalidationReason, Traceable, Visitor};
 use std::cell::Cell;
 
@@ -37,6 +38,13 @@ pub struct Scrollbar {
     // by ScrollbarDisplayItem::Paint / CreateOrReuseLayer
     // (scrollbar_display_item.cc:46-68,103-106).
     needs_update_display: Cell<bool>,
+    // Source: core/scroll/scrollbar.h:290-293 track_and_buttons_need_repaint_
+    // and thumb_needs_repaint_ (initially true): the parts
+    // SetNeedsPaintInvalidation marks (scrollbar.cc:858-871), read by
+    // ScrollbarLayerDelegate::TrackAndButtonsNeedRepaint / ThumbNeedsRepaint
+    // for PaintedScrollbarLayer.
+    track_and_buttons_need_repaint: Cell<bool>,
+    thumb_needs_repaint: Cell<bool>,
 }
 
 impl Scrollbar {
@@ -77,6 +85,8 @@ impl Scrollbar {
             custom: Cell::new(Member::default()),
             frame_rect: Cell::new(gfx::Rect::default()),
             needs_update_display: Cell::new(true),
+            track_and_buttons_need_repaint: Cell::new(true),
+            thumb_needs_repaint: Cell::new(true),
         }
     }
 
@@ -131,9 +141,17 @@ impl Scrollbar {
             return;
         }
         self.enabled.set(enabled);
-        // scrollbar.cc:744-755: SetNeedsPaintInvalidation, which marks the
-        // display update even for the kNoPart overlay-hide case.
-        self.needs_update_display.set(true);
+        // scrollbar.cc:744-755: parts repaint is skipped when hiding an
+        // overlay scrollbar; SetNeedsPaintInvalidation still marks the
+        // display update for that kNoPart case.
+        let skip_parts_repaint = self.IsOverlayScrollbar()
+            && unsafe { self.scrollable_area.Get().as_ref() }
+                .is_some_and(|area| area.ScrollbarsHiddenIfOverlay());
+        self.SetNeedsPaintInvalidation(if skip_parts_repaint {
+            ScrollbarPart::kNoPart as u32
+        } else {
+            ScrollbarPart::kAllParts as u32
+        });
         self.StyleChanged();
         self.client
             .Invalidate(PaintInvalidationReason::kScrollControl);
@@ -179,7 +197,7 @@ impl Scrollbar {
         }
         // Source: core/scroll/scrollbar.cc:114-123. Nine-patch repaint
         // elision is unavailable, so retain the source's conservative path.
-        self.needs_update_display.set(true);
+        self.SetNeedsPaintInvalidation(ScrollbarPart::kAllParts as u32);
         self.client
             .Invalidate(PaintInvalidationReason::kScrollControl);
         self.frame_rect.set(*rect);
@@ -229,11 +247,27 @@ impl Scrollbar {
         if position == self.current_pos {
             return;
         }
+        let old_position = self.current_pos;
         let old_thumb = self.ThemeGeometryAt(self.current_pos).thumb_position;
         self.current_pos = position;
-        // scrollbar.cc:189-192: SetNeedsPaintInvalidation(parts) marks the
-        // display update whatever parts the theme invalidates.
-        self.needs_update_display.set(true);
+        // scrollbar.cc:189-192: the theme names the parts a thumb move
+        // invalidates (kNoPart for the overlay and mac themes, only the
+        // buttons whose painting state flips for aura);
+        // SetNeedsPaintInvalidation marks the display update whatever parts
+        // it returns, so a thumb move alone never asks PaintedScrollbarLayer
+        // to re-raster its thumb.
+        let invalid_parts = self.PartsToInvalidateOnThumbPositionChange(old_position, position);
+        self.SetNeedsPaintInvalidation(invalid_parts);
+        // scrollable_area_->SetScrollbarNeedsPaintInvalidation (scrollbar.cc:
+        // 869-871) reaches PaintLayerScrollableArea::
+        // InvalidatePaintOfScrollbarIfNeeded (paint_layer_scrollable_area.cc:
+        // 3197-3268), which still invalidates a non-composited scrollbar's
+        // client. The recorded ScrollbarDisplayItem here carries its
+        // non-composited thumb drawing eagerly instead of painting the live
+        // scrollbar lazily (scrollbar_display_item.cc:44-71), so the client
+        // is re-recorded. Layerize keeps a composited scrollbar on the
+        // repaint fast path: the impl layer derives the thumb position from
+        // the scroll tree (scrollbar_layer_impl_base.cc), not from Paint.
         self.client
             .Invalidate(PaintInvalidationReason::kScrollControl);
         if self.PressedPart() == super::super::scrollbar_part::ScrollbarPart::kThumbPart
@@ -260,9 +294,9 @@ impl Scrollbar {
         }
         self.visible_size = visible_size;
         self.total_size = total_size;
-        // scrollbar.cc:207-220: SetNeedsPaintInvalidation(kThumbPart or
-        // kAllParts).
-        self.needs_update_display.set(true);
+        // scrollbar.cc:207-220: SetNeedsPaintInvalidation(kAllParts); the
+        // nine-patch kThumbPart branch is unavailable.
+        self.SetNeedsPaintInvalidation(ScrollbarPart::kAllParts as u32);
     }
 
     // Source: core/scroll/scrollbar.h NeedsUpdateDisplay /
@@ -276,9 +310,165 @@ impl Scrollbar {
         self.needs_update_display.set(false);
     }
 
+    // Source: core/scroll/scrollbar.h:174-181.
+    pub fn TrackAndButtonsNeedRepaint(&self) -> bool {
+        self.track_and_buttons_need_repaint.get()
+    }
+    pub fn ClearTrackAndButtonsNeedRepaint(&self) {
+        self.track_and_buttons_need_repaint.set(false);
+    }
+    pub fn ThumbNeedsRepaint(&self) -> bool {
+        self.thumb_needs_repaint.get()
+    }
+    pub fn ClearThumbNeedsRepaint(&self) {
+        self.thumb_needs_repaint.set(false);
+    }
+
+    // Source: core/scroll/scrollbar.cc:858-871 SetNeedsPaintInvalidation;
+    // `invalid_parts` is a ScrollbarPart mask. The ScrollableArea
+    // notification stays with each caller, which invalidates the retained
+    // client as before.
+    fn SetNeedsPaintInvalidation(&self, invalid_parts: u32) {
+        self.needs_update_display.set(true);
+        let invalid_parts = if self.ShouldRepaintAllPartsOnInvalidation() {
+            ScrollbarPart::kAllParts as u32
+        } else {
+            invalid_parts
+        };
+        if invalid_parts & !(ScrollbarPart::kThumbPart as u32) != 0 {
+            self.track_and_buttons_need_repaint.set(true);
+        }
+        if invalid_parts & ScrollbarPart::kThumbPart as u32 != 0 {
+            self.thumb_needs_repaint.set(true);
+        }
+    }
+
+    // Source: core/scroll/scrollbar.cc:147-154.
+    pub fn Maximum(&self) -> i32 {
+        let Some(area) = (unsafe { self.scrollable_area.Get().as_ref() }) else {
+            return 0;
+        };
+        let max_offset = area.MaximumScrollOffsetInt() - area.MinimumScrollOffsetInt();
+        if self.orientation == ScrollbarOrientation::kHorizontalScrollbar {
+            max_offset.x()
+        } else {
+            max_offset.y()
+        }
+    }
+
+    // The Page-owned ScrollbarTheme this scrollbar paints with
+    // (Scrollbar::GetTheme), selected from the theme inputs Layout already
+    // carries: CustomScrollbarTheme for a custom scrollbar,
+    // ScrollbarThemeMac for the macOS theme (scrollbar_theme_mac.cc:103-106),
+    // ScrollbarThemeOverlay for overlay scrollbars and ScrollbarThemeAura
+    // otherwise (scrollbar_theme_aura.cc:109-119).
+    fn ThemeKind(&self) -> ScrollbarThemeKind {
+        if self.IsCustomScrollbar() {
+            ScrollbarThemeKind::Custom
+        } else if self.theme_metrics.uses_macos_painted_scrollbars {
+            ScrollbarThemeKind::Mac
+        } else if self.theme_metrics.uses_overlay_scrollbars {
+            ScrollbarThemeKind::Overlay
+        } else {
+            ScrollbarThemeKind::Aura
+        }
+    }
+
+    // ScrollbarTheme::ShouldRepaintAllPartsOnInvalidation: true in the base
+    // (scrollbar_theme.h:58, kept by CustomScrollbarTheme), false for
+    // scrollbar_theme_aura.cc:383-386, scrollbar_theme_overlay.cc:65-67 and
+    // scrollbar_theme_mac.h:66.
+    pub fn ShouldRepaintAllPartsOnInvalidation(&self) -> bool {
+        matches!(self.ThemeKind(), ScrollbarThemeKind::Custom)
+    }
+
+    // ScrollbarTheme::PartsToInvalidateOnThumbPositionChange as a
+    // ScrollbarPart mask: kAllParts in the base (scrollbar_theme.h:100-105),
+    // kNoPart for scrollbar_theme_overlay.cc:69-74 and
+    // scrollbar_theme_mac.cc:140-146 (MacScrollbarAnimatorImpl invalidates
+    // parts itself), and the buttons whose painting params differ between
+    // the two positions for scrollbar_theme_aura.cc:388-401.
+    pub fn PartsToInvalidateOnThumbPositionChange(
+        &self,
+        old_position: f32,
+        new_position: f32,
+    ) -> u32 {
+        match self.ThemeKind() {
+            ScrollbarThemeKind::Custom => ScrollbarPart::kAllParts as u32,
+            ScrollbarThemeKind::Mac | ScrollbarThemeKind::Overlay => {
+                ScrollbarPart::kNoPart as u32
+            }
+            ScrollbarThemeKind::Aura => {
+                let mut invalid_parts = ScrollbarPart::kNoPart as u32;
+                for part in [
+                    ScrollbarPart::kBackButtonStartPart,
+                    ScrollbarPart::kForwardButtonEndPart,
+                ] {
+                    if self.AuraButtonPartPaintingState(old_position, part)
+                        != self.AuraButtonPartPaintingState(new_position, part)
+                    {
+                        invalid_parts |= part as u32;
+                    }
+                }
+                invalid_parts
+            }
+        }
+    }
+
+    // Source: scrollbar_theme_aura.cc:88-105 ButtonPartPaintingParams. The
+    // native part (arrow direction) is fixed per scrollbar and part, so only
+    // the state can differ between two positions.
+    fn AuraButtonPartPaintingState(&self, position: f32, part: ScrollbarPart) -> ScrollbarPartState {
+        let state = self.GetStateForPart(part);
+        let at_limit = if part == ScrollbarPart::kBackButtonStartPart {
+            position <= 0.0
+        } else {
+            position >= self.Maximum() as f32
+        };
+        if at_limit {
+            ScrollbarPartState::Disabled
+        } else {
+            state
+        }
+    }
+
+    // Source: core/scroll/scrollbar.cc:156-176 GetStateForPart. The Page's
+    // available hover types are not carried here; hover is treated as
+    // available, as on desktop.
+    fn GetStateForPart(&self, part: ScrollbarPart) -> ScrollbarPartState {
+        if !self.Enabled() {
+            ScrollbarPartState::Disabled
+        } else if part == self.pressed_part.get() {
+            ScrollbarPartState::Pressed
+        } else if part == self.hovered_part.get() {
+            ScrollbarPartState::Hover
+        } else {
+            ScrollbarPartState::Normal
+        }
+    }
+
     pub fn DisconnectFromScrollableArea(&mut self) {
         self.scrollable_area = Member::default();
     }
+}
+
+// The ScrollbarTheme subclasses represented in Rechrom (Scrollbar::GetTheme).
+#[derive(Clone, Copy)]
+enum ScrollbarThemeKind {
+    Custom,
+    Aura,
+    Overlay,
+    Mac,
+}
+
+// The WebThemeEngine::State values GetStateForPart returns
+// (kStateDisabled, kStateHover, kStateNormal, kStatePressed).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScrollbarPartState {
+    Disabled,
+    Hover,
+    Normal,
+    Pressed,
 }
 
 impl Traceable for Scrollbar {
@@ -363,7 +553,7 @@ impl Scrollbar {
         let invalidated =
             self.pressed_part.get() == super::super::scrollbar_part::ScrollbarPart::kNoPart;
         if invalidated {
-            self.InvalidatePaintForInput();
+            self.InvalidatePaintOfPartsForInput(self.hovered_part.get() as u32 | part as u32);
         }
         self.hovered_part.set(part);
         self.StyleChanged();
@@ -383,7 +573,9 @@ impl Scrollbar {
         let invalidated = previous != super::super::scrollbar_part::ScrollbarPart::kNoPart
             || self.HoveredPart() != super::super::scrollbar_part::ScrollbarPart::kNoPart;
         if invalidated {
-            self.InvalidatePaintForInput();
+            self.InvalidatePaintOfPartsForInput(
+                previous as u32 | self.HoveredPart() as u32 | part as u32,
+            );
         }
         if self.pressed_part.replace(part) != part {
             self.StyleChanged();
@@ -545,7 +737,13 @@ impl Scrollbar {
     /// Scrollbar::SetNeedsPaintInvalidation, scrollbar.cc:858-871. The retained
     /// Paint boundary caches the scrollbar's display item as one native client.
     pub fn InvalidatePaintForInput(&self) {
-        self.needs_update_display.set(true);
+        self.InvalidatePaintOfPartsForInput(ScrollbarPart::kAllParts as u32);
+    }
+
+    /// Scrollbar::SetNeedsPaintInvalidation(invalid_parts) from the hover and
+    /// pressed-part setters (scrollbar.cc:358-385).
+    fn InvalidatePaintOfPartsForInput(&self, invalid_parts: u32) {
+        self.SetNeedsPaintInvalidation(invalid_parts);
         self.client
             .Invalidate(PaintInvalidationReason::kScrollControl);
         if let Some(area) = unsafe { self.scrollable_area.Get().as_mut() } {

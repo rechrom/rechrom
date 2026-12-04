@@ -3,6 +3,7 @@ use crate::{
     cc::input::scrollbar::{Insets, Scrollbar as ScrollbarContract, ScrollbarOrientation},
 };
 use compositor_values::color4f::Color4f;
+use std::sync::Arc;
 
 /// The retained Blink ScrollbarDisplayItem inputs consumed by cc's native
 /// solid-color scrollbar layer. Geometry remains relative to the layer, as in
@@ -22,6 +23,8 @@ pub struct Scrollbar {
     uses_macos_painted_scrollbars: bool,
     minimum_thumb_length: i32,
     needs_update_display: bool,
+    thumb_needs_repaint: bool,
+    track_and_buttons_need_repaint: bool,
 }
 
 impl Scrollbar {
@@ -59,7 +62,26 @@ impl Scrollbar {
             uses_macos_painted_scrollbars: value.uses_macos_painted_scrollbars,
             minimum_thumb_length: value.minimum_thumb_length,
             needs_update_display: value.needs_update_display,
+            thumb_needs_repaint: value.thumb_needs_repaint,
+            track_and_buttons_need_repaint: value.track_and_buttons_need_repaint,
         }
+    }
+
+    /// The snapshot a full update hands a reused PaintedScrollbarLayer. The
+    /// live Blink adapter would keep a thumb repaint the layer has not yet
+    /// painted, and a changed painted thumb width or color reaches it as a
+    /// thumb invalidation (MacScrollbarAnimatorImpl / theme); carry both
+    /// into the replacement snapshot.
+    pub fn ReplacingSnapshot(&self, next: Arc<Self>) -> Arc<Self> {
+        let repaint = self.thumb_needs_repaint
+            || self.painted_thumb_width != next.painted_thumb_width
+            || self.thumb_color != next.thumb_color;
+        if !repaint || next.thumb_needs_repaint {
+            return next;
+        }
+        let mut updated = (*next).clone();
+        updated.thumb_needs_repaint = true;
+        Arc::new(updated)
     }
 
     /// Blink's cc::Scrollbar retains a live WebScrollbar adapter, so
@@ -75,7 +97,12 @@ impl Scrollbar {
         let mut updated = self.clone();
         updated.painted_opacity = opacity;
         updated.painted_thumb_width = thumb_width;
-        updated.needs_update_display |= needs_repaint || self.painted_thumb_width != thumb_width;
+        // MacScrollbarAnimatorImpl invalidates the thumb part
+        // (SetNeedsPaintInvalidation(kThumbPart)) when the animation changes
+        // its painted width or requests a repaint.
+        let repaint = needs_repaint || self.painted_thumb_width != thumb_width;
+        updated.needs_update_display |= repaint;
+        updated.thumb_needs_repaint |= repaint;
         updated
     }
 }
@@ -244,14 +271,18 @@ impl ScrollbarContract<ScrollbarCanvas> for Scrollbar {
     fn HasTickmarks(&self) -> bool {
         false
     }
+    // ScrollbarLayerDelegate::ThumbNeedsRepaint / ClearThumbNeedsRepaint /
+    // TrackAndButtonsNeedRepaint (scrollbar_layer_delegate.cc:132-146) read
+    // Blink Scrollbar's per-part flags, not NeedsUpdateDisplay: a thumb move
+    // marks the display update without asking for a thumb re-raster.
     fn ThumbNeedsRepaint(&self) -> bool {
-        self.needs_update_display
+        self.thumb_needs_repaint
     }
     fn ClearThumbNeedsRepaint(&mut self) {
-        self.needs_update_display = false;
+        self.thumb_needs_repaint = false;
     }
     fn TrackAndButtonsNeedRepaint(&self) -> bool {
-        false
+        self.track_and_buttons_need_repaint
     }
     fn PaintThumb(&mut self, canvas: &mut ScrollbarCanvas, _rect: &Rect) {
         if self.uses_macos_painted_scrollbars {
@@ -261,7 +292,8 @@ impl ScrollbarContract<ScrollbarCanvas> for Scrollbar {
                 self.painted_thumb_width,
             );
         }
-        self.needs_update_display = false;
+        // scrollbar_layer_delegate.cc:205-216.
+        self.thumb_needs_repaint = false;
     }
     fn PaintTrackAndButtons(&mut self, _canvas: &mut ScrollbarCanvas, _rect: &Rect) {}
     fn ThumbColor(&self) -> Color4f {

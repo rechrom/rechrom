@@ -807,9 +807,12 @@ impl PaintController {
                 item.MoveRecordFrom(&previous, position);
                 // A moved ScrollbarDisplayItem names the same Scrollbar, whose
                 // NeedsUpdateDisplay its first paint already consumed
-                // (scrollbar_display_item.cc:46-68).
+                // (scrollbar_display_item.cc:46-68), as were the part repaint
+                // flags its layer painted through.
                 if let Some(scrollbar) = item.scrollbar.as_mut() {
                     scrollbar.needs_update_display = false;
+                    scrollbar.thumb_needs_repaint = false;
+                    scrollbar.track_and_buttons_need_repaint = false;
                 }
                 // This item was moved from the cache, so its client is valid.
                 item.SetPaintInvalidationReason(if item.IsCacheable() {

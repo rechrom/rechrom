@@ -222,6 +222,7 @@ impl LayerObject for PaintedScrollbarLayer {
         {
             return false;
         }
+        let scrollbar = current.ReplacingSnapshot(scrollbar);
         drop(current);
         *self
             .scrollbar_
