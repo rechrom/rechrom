@@ -13,6 +13,7 @@ cssom = { path = "../../cssom" }
 # longer sits above Layout through the LayoutTreeBuilder host.
 dom = { package = "dom_node", path = "../../dom/dom_node" }
 font_engine = { path = "../../font_engine" }
+text_break = { path = "../../text_break" }
 foundation = { path = "../../foundation" }
 layout_style = { path = "../../layout/layout_style" }
 layout_style_paint = { path = "../../layout/layout_style_paint" }

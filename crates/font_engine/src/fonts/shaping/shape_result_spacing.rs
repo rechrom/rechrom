@@ -2,8 +2,8 @@
 
 use crate::fonts::font_description::FontDescription;
 // `Character` is supplied by third_party/blink/renderer/platform/text/character.h/.cc, pending translation.
-use crate::text::implementation::character::Character;
-use crate::text::implementation::justification_opportunity::JustificationContext;
+use text_break::character::Character;
+use text_break::justification_opportunity::JustificationContext;
 use foundation::blink_geometry::geometry::{InlineLayoutUnit, TextRunLayoutUnit};
 use foundation::{String, StringView, TextDirection, TextJustify};
 

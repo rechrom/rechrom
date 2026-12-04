@@ -11,6 +11,7 @@ members = [
     "crates/foundation/base",
     "crates/foundation/gfx",
     "crates/font_engine",
+    "crates/text_break",
     "crates/layout/layout_geometry",
     "crates/layout/layout_style",
     "crates/layout/paint_input_types",

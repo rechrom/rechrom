@@ -99,13 +99,13 @@ pub(super) fn Apply(
                 if source.is_null() {
                     None
                 } else {
-                    font_engine::LayoutLocale::GetShared(unsafe { &*source }.LocaleStringValue())
+                    text_break::layout_locale::LayoutLocale::GetShared(unsafe { &*source }.LocaleStringValue())
                 }
             } else {
                 let CSSValuePayload::kStringClass(text) = v.Payload() else {
                     return Err(LonghandApplicationError::InvalidValue(id));
                 };
-                font_engine::LayoutLocale::GetShared(&AtomicString::from_utf16(
+                text_break::layout_locale::LayoutLocale::GetShared(&AtomicString::from_utf16(
                     text.0.Span16().unwrap_or_default(),
                 ))
             };

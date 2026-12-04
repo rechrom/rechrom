@@ -45,6 +45,11 @@ const ROOTS: &[(&str, Root)] = &[
     // sit below core; their Rust packages are services every document
     // engine and value root may name.
     ("font_engine", Root::Platform),
+    // third_party/blink/renderer/platform/text: break iterators, bidi,
+    // character properties, hyphenation, LayoutLocale. platform/fonts
+    // depends on it, so it is a platform root (a Platform root may not
+    // name a Value root).
+    ("text_break", Root::Platform),
     ("image_decoder", Root::Platform),
     ("image_resource", Root::Platform),
     ("web_font", Root::Platform),
@@ -2397,7 +2402,7 @@ const LAYOUT_ALGO_EDGES: &[(&str, &str, &str)] = &[
 /// font_engine service Layout implements, not a Layout adapter layer.
 const LAYOUT_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
     // platform/text/hyphenation.h Hyphenation, which the layout environment
-    // supplies from the embedder's provider (font_engine hyphenation).
+    // supplies from the embedder's provider (text_break hyphenation).
     "HyphenationBackend",
     // platform/fonts/shaping/shaping_line_breaker.h ShapeCallback, which
     // LineBreaker implements (core/layout/inline/line_breaker.cc).

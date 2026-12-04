@@ -1,0 +1,15 @@
+[package]
+name = "text_break"
+version = "0.0.1"
+edition = "2021"
+
+# Chromium third_party/blink/renderer/platform/text: break iterators, bidi,
+# character properties, hyphenation and LayoutLocale. A platform root below
+# font_engine (platform/fonts depends on platform/text).
+[dependencies]
+foundation = { path = "../foundation" }
+icu_bidi = { path = "../icu_bidi" }
+icu_properties = "2.3"
+
+[lib]
+path = "src/lib.rs"
