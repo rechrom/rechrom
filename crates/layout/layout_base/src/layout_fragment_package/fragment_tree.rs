@@ -2715,14 +2715,6 @@ impl PaintProperties {
         };
     }
 
-    /// Hand-built fixture binding of a live, managed ComputedStyle.
-    pub fn BindSourceStyleForTesting(
-        &mut self,
-        style: &layout_style::style::computed_style::ComputedStyle,
-    ) {
-        self.BindSourceStyle(style);
-    }
-
     /// Whether the recorded effective style is exactly `style`. A slot whose
     /// owner has since received a different ComputedStyle must be rebound;
     /// its old style address may already be reused.

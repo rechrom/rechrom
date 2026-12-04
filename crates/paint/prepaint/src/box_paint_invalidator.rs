@@ -493,7 +493,7 @@ fn ComputeViewBackgroundInvalidation(
     let view_background = source.and_then(|cursor| {
         cursor
             .ViewBackgroundRootGeometry()
-            .filter(ViewRootGeometryMayInvalidate)
+            .filter(|root| ViewRootGeometryMayInvalidate(root))
             .and_then(|_| cursor.ViewBackground())
     });
     if let Some(new) = view_background.as_ref() {
