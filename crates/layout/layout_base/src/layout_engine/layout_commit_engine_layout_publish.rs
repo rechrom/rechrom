@@ -18,6 +18,7 @@ pub(super) fn begin_layout_output(
         engine.scroll_paint_index_spare_ = Some(index);
     }
     engine.pending_scroll_ids_.clear();
+    engine.scrolled_ids_.clear();
     engine.scroll_paint_index_replay_pending_ = false;
     let root = engine.RootPointer();
     let subtree_id = (purpose == LayoutUpdateKind::Paint)
@@ -56,6 +57,7 @@ fn run_layout_without_publication_impl(
         engine.scroll_paint_index_spare_ = Some(index);
     }
     engine.pending_scroll_ids_.clear();
+    engine.scrolled_ids_.clear();
     engine.scroll_paint_index_replay_pending_ = false;
     let root = engine.RootPointer();
     engine.fragments = None;

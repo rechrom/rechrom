@@ -13,7 +13,7 @@ use foundation::LifecycleInvalidation;
 use layout_base::layout_registry::LayoutRegistry;
 use layout_base::layout_engine::{
     DocumentLease, FormControlMutation, LayoutDocument, LayoutEngine as CoreLayoutEngine,
-    LayoutMutation, LayoutPaintOutput, PrePaintInputUpdate, ScrollLayoutUpdate, ScrollMutation,
+    LayoutMutation, LayoutPaintOutput, PrePaintInputUpdate, ScrollLayoutResult, ScrollMutation,
 };
 use layout_base::layout_selection::SelectionMutation;
 
@@ -86,9 +86,12 @@ pub enum Until {
     /// (PaintLayerScrollableArea::UpdateScrollOffset ->
     /// SetNeedsPaintPropertyUpdate; no LocalFrameView::UpdateLayout runs).
     /// Otherwise layout runs (LocalFrameView::UpdateLayout) and the resident
-    /// result is republished if the root LayoutResult changed. The outcome
-    /// is [`LayoutUpdateResult::scroll`]; `None` means the engine refused it.
-    /// Replaces `UpdateScrollLayout`.
+    /// result is republished if the root LayoutResult changed. The scrollers
+    /// are the ones whose resident PaintLayerScrollableArea took an offset
+    /// since the last publication; nothing replays their offsets. The
+    /// outcome is [`LayoutUpdateResult::scroll`]: its `update` is `None`
+    /// when the engine refused it, and its `fallback` names why the
+    /// retained-geometry path was not taken. Replaces `UpdateScrollLayout`.
     Scroll {
         offset_only: bool,
         refresh_cull_rect: bool,
@@ -102,10 +105,12 @@ pub struct LayoutUpdateResult {
     /// false means the resident result still describes the current inputs
     /// (LayoutView::UpdateLayout's clean early return). `Provisional`:
     /// always true. `FinishProvisional`: the settled result became current.
-    /// `Scroll`: the engine accepted the scroll update (`scroll.is_some()`).
+    /// `Scroll`: the engine accepted the scroll update (`scroll.update` is
+    /// `Some`).
     pub updated: bool,
-    /// `Until::Scroll` only: retained geometry or a refreshed layout.
-    pub scroll: Option<ScrollLayoutUpdate>,
+    /// `Until::Scroll` only: retained geometry or a refreshed layout, and
+    /// the fallback reason when the retained-geometry path was not taken.
+    pub scroll: Option<ScrollLayoutResult>,
 }
 
 impl LayoutUpdateResult {
@@ -282,8 +287,8 @@ impl LayoutEngine {
             } => {
                 let scroll = self.engine.UpdateScrollLayout(offset_only, refresh_cull_rect);
                 LayoutUpdateResult {
-                    updated: scroll.is_some(),
-                    scroll,
+                    updated: scroll.update.is_some(),
+                    scroll: Some(scroll),
                 }
             }
         }

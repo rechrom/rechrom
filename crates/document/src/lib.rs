@@ -46,11 +46,26 @@ pub struct ViewportMutation {
     pub size: Size,
 }
 
-/// The scroll offsets this document's ScrollableAreas took since the last
-/// lifecycle delivered them to Layout's resident areas.
+/// One scroller whose resident PaintLayerScrollableArea took a new offset
+/// since the last lifecycle. The offset itself lives only on that area
+/// (paint_layer_scrollable_area.h `scroll_offset_`), which already holds it;
+/// this entry is the lifecycle's "scroller is dirty" fact
+/// (SetNeedsPaintPropertyUpdate) and is never replayed into the area.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PendingScrollUpdate {
+    pub node_id: u64,
+    /// The area's offset before the first change in this batch, the origin
+    /// LocalFrameView keeps for its scroll events
+    /// (LocalFrameView::SetNeedsEnqueueScrollEvent,
+    /// core/frame/local_frame_view.cc).
+    pub before: Offset,
+}
+
+/// The scrollers this document's ScrollableAreas moved since the last
+/// lifecycle refreshed their paint properties.
 #[derive(Default)]
 pub struct PendingScrollUpdates {
-    pub updates: Vec<(u64, Offset, ScrollType)>,
+    pub updates: Vec<PendingScrollUpdate>,
     /// The offsets were reflected from the compositor
     /// (ScrollableArea::DidCompositorScroll): the impl tree already shows
     /// them, so the lifecycle need not re-record Paint to restate them.
@@ -61,11 +76,11 @@ pub struct PendingScrollUpdates {
 /// existing parser or Web API requires a shared arena reference.
 pub struct DocumentEngine {
     dom: Rc<RefCell<DOM>>,
-    /// Offsets taken through SetScrollOffset / DidCompositorScroll that the
-    /// next lifecycle still has to deliver to Layout's resident
-    /// ScrollableAreas (the paint-property half of
+    /// Scrollers whose resident area took an offset through SetScrollOffset /
+    /// DidCompositorScroll and whose paint properties the next lifecycle
+    /// still has to refresh (the paint-property half of
     /// PaintLayerScrollableArea::UpdateScrollOffset).
-    pending_scroll_updates: RefCell<Vec<(u64, Offset, ScrollType)>>,
+    pending_scroll_updates: RefCell<Vec<PendingScrollUpdate>>,
     // Ownership travels with the queued offsets and is cleared only when the
     // queue is consumed. An empty event flush therefore cannot turn a later
     // compositor batch into a main-thread Paint update.
@@ -215,18 +230,20 @@ impl DocumentEngine {
     /// is enqueued (EnqueueScrollEventIfNeeded ->
     /// Document::EnqueueScrollEventForNode) and the paint-property update
     /// waits for the next lifecycle. An unchanged offset changes nothing.
+    /// The area already took the offset and its scroll type; the queue keeps
+    /// only that the scroller is dirty.
     pub fn SetScrollOffset(
         &self,
         target_node_id: u64,
         before: Offset,
         offset: Offset,
-        scroll_type: ScrollType,
+        _scroll_type: ScrollType,
     ) -> LifecycleInvalidation {
         if !self.DidScroll(target_node_id, before, offset) {
             return LifecycleInvalidation::NONE;
         }
         self.compositor_scroll_updates.set(false);
-        self.QueueScrollUpdate(target_node_id, offset, scroll_type);
+        self.QueueScrollUpdate(target_node_id, before);
         LifecycleInvalidation::SCROLL_OFFSET
     }
 
@@ -242,7 +259,7 @@ impl DocumentEngine {
         offset: Offset,
     ) -> LifecycleInvalidation {
         self.DidScroll(target_node_id, before, offset);
-        self.QueueScrollUpdate(target_node_id, offset, ScrollType::kCompositor);
+        self.QueueScrollUpdate(target_node_id, before);
         self.compositor_scroll_updates.set(true);
         LifecycleInvalidation::SCROLL_OFFSET
     }
@@ -276,13 +293,15 @@ impl DocumentEngine {
         true
     }
 
-    fn QueueScrollUpdate(&self, target_node_id: u64, offset: Offset, scroll_type: ScrollType) {
+    /// Mark the scroller dirty for the next lifecycle; a scroller already
+    /// marked keeps the origin of its first change.
+    fn QueueScrollUpdate(&self, target_node_id: u64, before: Offset) {
         let mut updates = self.pending_scroll_updates.borrow_mut();
-        if let Some(update) = updates.iter_mut().find(|(id, _, _)| *id == target_node_id) {
-            update.1 = offset;
-            update.2 = scroll_type;
-        } else {
-            updates.push((target_node_id, offset, scroll_type));
+        if !updates.iter().any(|update| update.node_id == target_node_id) {
+            updates.push(PendingScrollUpdate {
+                node_id: target_node_id,
+                before,
+            });
         }
     }
 
@@ -294,8 +313,9 @@ impl DocumentEngine {
         self.pending_scroll_updates.borrow().len()
     }
 
-    /// The lifecycle delivers the queued offsets to Layout's resident
-    /// ScrollableAreas; the queue and its compositor ownership end here.
+    /// The lifecycle refreshes the dirty scrollers' paint properties on
+    /// Layout's resident result; the queue and its compositor ownership end
+    /// here.
     pub fn TakePendingScrollUpdates(&self) -> PendingScrollUpdates {
         PendingScrollUpdates {
             updates: std::mem::take(&mut *self.pending_scroll_updates.borrow_mut()),
@@ -303,13 +323,12 @@ impl DocumentEngine {
         }
     }
 
-    /// A synchronous geometry query adopted Layout's newer offset for
-    /// `node_id`: an older queued request must never restore the superseded
-    /// offset.
+    /// A layout already published `node_id`'s current offset (clamping or
+    /// anchoring moved its area): its paint properties are current.
     pub fn DropPendingScrollUpdate(&self, node_id: u64) {
         self.pending_scroll_updates
             .borrow_mut()
-            .retain(|(id, _, _)| *id != node_id);
+            .retain(|update| update.node_id != node_id);
     }
 
     /// Document::EnqueueScrollEventForNode (core/dom/document.cc): one

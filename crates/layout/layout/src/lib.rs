@@ -21,7 +21,7 @@
 //! | crate root | [`LayoutEngine`], [`LayoutRegistry`], [`CreateLayoutRegistry`], [`LayoutPlatformServices`] |
 //! | [`registry`] | the [`LayoutRegistry`] that Layout packages register their algorithms and factories into |
 //! | [`mutation`] | the `Apply` inputs: `LayoutMutation`, the tree builder's `LayoutTreeUpdate`, family commands |
-//! | [`lifecycle`] | lifecycle results and errors (`LayoutEngineError`, `ScrollLayoutUpdate`, `LayoutUpdateKind`) |
+//! | [`lifecycle`] | lifecycle results and errors (`LayoutEngineError`, `ScrollLayoutUpdate`, `ScrollLayoutResult`, `ScrollLayoutFallback`, `LayoutUpdateKind`) |
 //! | [`result`] | what Layout produces for Paint and Interaction: the retained `LayoutResultHandle`, the resident fragment tree, its cursors and borrowed `LayoutOutput`, and the fragment-local Paint sidecars |
 //! | [`queries`] | the borrowed query views (`event_registry`, `form_control`, `hit_test`, `paint_layer`, `pointer`, `resource`, `scroll`, `selection`) and the handles and sources they lend |
 //! | [`values`] | plain values crossing in either direction: DOM/Style-projected inputs, paint-input schema, editing positions and selection state, scroll values |
@@ -74,7 +74,10 @@ pub mod lifecycle {
     // Read by browser.
     pub use layout_base::layout_boundary_support::LayoutUpdateKind;
     // Read by browser and document_image.
-    pub use layout_base::layout_engine::{LayoutEngineError, PrePaintInputUpdate, ScrollLayoutUpdate};
+    pub use layout_base::layout_engine::{
+        LayoutEngineError, PrePaintInputUpdate, ScrollLayoutFallback, ScrollLayoutResult,
+        ScrollLayoutUpdate,
+    };
     // The Document the doors take, and the lease Paint's Update and the
     // synchronous readers over `Query` / `GetLayoutResult` open so
     // LayoutObject::GetNode reads the live node (Blink's GetNode on the
