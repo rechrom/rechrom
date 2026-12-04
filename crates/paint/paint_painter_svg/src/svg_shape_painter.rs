@@ -5,6 +5,7 @@
 // families are reached through the PainterRegistry.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use layout_style::style::computed_style::ComputedStyle;
 use paint_input_types::layout_input::{
@@ -38,8 +39,8 @@ use crate::PaintRect;
 struct ShapePaintStyle {
     fill: Option<Color>,
     stroke: Option<Color>,
-    fill_server: Option<SvgPaintServer>,
-    stroke_server: Option<SvgPaintServer>,
+    fill_server: Option<Arc<SvgPaintServer>>,
+    stroke_server: Option<Arc<SvgPaintServer>>,
     fill_server_reference_box: Option<SvgPaintServerReferenceBox>,
     fill_context_transform: Option<TransformMatrix>,
     stroke_server_reference_box: Option<SvgPaintServerReferenceBox>,
@@ -301,18 +302,13 @@ fn StrokeType(geometry: SvgShapeGeometry) -> DisplayItemType {
 // SVGObjectPainter::PreparePaint, the StrokeData of
 // SVGLayoutSupport::ApplyStrokeStyleToStrokeData, `style.FillRule()`,
 // HasNonScalingStroke and `should_anti_alias`, all read from the live style.
-// The `url()` paint servers are the document-resolved SVG resources of that
-// style (`FragmentPaintData::DocumentStyleResources`), borrowed until the resource
-// graphs move (phase LD).
-fn MainStyle(
-    style: &ComputedStyle,
-    paint_servers: layout::result::DocumentStyleResources<'_>,
-) -> ShapePaintStyle {
+// The `url()` paint servers are set by `ApplyPaintServers`.
+fn MainStyle(style: &ComputedStyle) -> ShapePaintStyle {
     ShapePaintStyle {
         fill: ResolvePaintColor(style, true),
         stroke: ResolvePaintColor(style, false),
-        fill_server: paint_servers.fill_server.cloned(),
-        stroke_server: paint_servers.stroke_server.cloned(),
+        fill_server: None,
+        stroke_server: None,
         fill_server_reference_box: None,
         fill_context_transform: None,
         stroke_server_reference_box: None,
@@ -329,12 +325,37 @@ fn MainStyle(
     }
 }
 
+// The shape's `url()` paint servers: its SVGResources paint servers
+// (SVGObjectPainter::PreparePaint → LayoutSVGResourcePaintServer::
+// ApplyShader over `layout_svg_shape_.ObjectBoundingBox()`), read through
+// `FragmentPaintData::SvgResources()` and shared by `Arc`; until a resource
+// class builds its shader, the document-resolved copy (phase LD round 1).
+fn ApplyPaintServers(
+    shape_style: &mut ShapePaintStyle,
+    style: &ComputedStyle,
+    fragment: &layout::result::FragmentPaintData,
+    shape: &SvgShapeData,
+) {
+    let object_bounding_box = PaintRect {
+        x: shape.bounds_offset.x,
+        y: shape.bounds_offset.y,
+        width: shape.bounds_width,
+        height: shape.bounds_height,
+    };
+    let server = |stroke| {
+        crate::svg_context_paints::SvgPaintServerFor(fragment, style, stroke, object_bounding_box)
+            .map(crate::svg_context_paints::SvgPaintServerRef::IntoShared)
+    };
+    shape_style.fill_server = server(false);
+    shape_style.stroke_server = server(true);
+}
+
 fn MarkerStyle(primitive: &SvgMarkerPrimitive) -> ShapePaintStyle {
     ShapePaintStyle {
         fill: primitive.fill,
         stroke: primitive.stroke,
-        fill_server: primitive.fill_server.clone(),
-        stroke_server: primitive.stroke_server.clone(),
+        fill_server: primitive.fill_server.clone().map(Arc::new),
+        stroke_server: primitive.stroke_server.clone().map(Arc::new),
         fill_server_reference_box: primitive.fill_server_reference_box.clone(),
         fill_context_transform: None,
         stroke_server_reference_box: primitive.stroke_server_reference_box.clone(),
@@ -408,10 +429,10 @@ fn BuildShapeItems(
     ValidateStyle(style);
     let server_allowed =
         |server: &SvgPaintServer| !privacy_preserving || server.is_in_canvas_subtree;
-    let has_fill = style.fill_server.as_ref().is_some_and(server_allowed)
+    let has_fill = style.fill_server.as_ref().is_some_and(|server| server_allowed(server))
         || style.fill.is_some_and(|fill| fill.alpha > 0.0);
     let has_stroke = style.stroke_width > 0.0
-        && (style.stroke_server.as_ref().is_some_and(server_allowed)
+        && (style.stroke_server.as_ref().is_some_and(|server| server_allowed(server))
             || style.stroke.is_some_and(|stroke| stroke.alpha > 0.0));
     if matches!(
         shape.geometry,
@@ -696,7 +717,7 @@ fn PaintNativeMarkers(node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) -> bo
             });
         let context_paints = crate::svg_context_paints::SvgContextPaints::New(
             node.Style(),
-            fragment.DocumentStyleResources(),
+            fragment,
             reference_box,
             info.GetSvgContextPaints(),
             transform,
@@ -906,10 +927,11 @@ impl<'n, 'f, 'c, 'o> SVGShapePainter<'n, 'f, 'c, 'o> {
         }
         // `const ComputedStyle& style = layout_svg_shape_.StyleRef();`
         let style = self.node.Style();
-        // The document-resolved `url()` paint servers of this style
-        // (SVGResources; resolved values until phase LD), borrowed.
+        // The document-resolved SVGResources of this style, read only for
+        // the marker fallback below (slice D removes it).
         let paint_servers = fragment.DocumentStyleResources();
-        let mut shape_style = MainStyle(style, paint_servers);
+        let mut shape_style = MainStyle(style);
+        ApplyPaintServers(&mut shape_style, style, fragment, shape);
         for stroke in [false, true] {
             if let Some(context) =
                 crate::svg_context_paints::ResolveFor(style, stroke, paint_info)
@@ -927,12 +949,12 @@ impl<'n, 'f, 'c, 'o> SVGShapePainter<'n, 'f, 'c, 'o> {
                 });
                 if stroke {
                     shape_style.stroke = context.color;
-                    shape_style.stroke_server = context.server;
+                    shape_style.stroke_server = context.server.map(Arc::new);
                     shape_style.stroke_server_reference_box = reference;
                     shape_style.stroke_context_transform = Some(context.transform);
                 } else {
                     shape_style.fill = context.color;
-                    shape_style.fill_server = context.server;
+                    shape_style.fill_server = context.server.map(Arc::new);
                     shape_style.fill_server_reference_box = reference;
                     shape_style.fill_context_transform = Some(context.transform);
                 }
@@ -959,7 +981,7 @@ impl<'n, 'f, 'c, 'o> SVGShapePainter<'n, 'f, 'c, 'o> {
             .then(|| SVGDrawingRecorder::for_phase(self.context, self.node, paint_info.phase));
         if paint_info.IsRenderingClipPathAsMaskImage() {
             // clip_flags.setColor(SK_ColorBLACK); FillShape(..., style.ClipRule()).
-            let mut clip_style = MainStyle(style, paint_servers);
+            let mut clip_style = MainStyle(style);
             clip_style.fill = Some(Color {
                 red: 0.0,
                 green: 0.0,
@@ -1058,12 +1080,12 @@ mod tests {
     // ComputedStyle: the SVG initial values (black fill, no stroke) with the
     // given fill paint and fill server. BuildShapeItems tests that never read
     // `PaintObject::Style()` build it directly; fixtures from the DOM builder
-    // use `MainStyle(node.Style(), ..)`.
+    // use `MainStyle(node.Style())`.
     fn FixtureShapeStyle(fill: Option<Color>, fill_server: Option<SvgPaintServer>) -> ShapePaintStyle {
         ShapePaintStyle {
             fill,
             stroke: None,
-            fill_server,
+            fill_server: fill_server.map(Arc::new),
             stroke_server: None,
             fill_server_reference_box: None,
             fill_context_transform: None,
