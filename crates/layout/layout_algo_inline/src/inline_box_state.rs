@@ -7,7 +7,7 @@ use font_engine::description::FontHeight;
 use font_engine::shaping::ShapeResultView;
 use font_engine::description::Font;
 use foundation::{
-    AtomicString, DynamicTo, EAlignmentBaseline, EBoxDecorationBreak, EDominantBaseline,
+    DynamicTo, EAlignmentBaseline, EBoxDecorationBreak, EDominantBaseline,
     GCedHeapVector, HeapVector, IsFlippedLinesWritingMode, IsRtl, LayoutUnit, MakeGarbageCollected,
     Member, PaintInvalidationReason, RubyPosition, RuntimeEnabledFeatures, TextDirection,
     TextEmphasisMark, To, Traceable, UnsupportedLayout, ValueForLength, ValuesEquivalent, Visitor,
@@ -344,8 +344,11 @@ impl InlineBoxState {
             return FontHeight::Empty();
         }
         let height = LayoutUnit::FromFloatRound(
-            unsafe { FontEmphasisMarkHeight(used_font.GetFont(), style.TextEmphasisMarkString()) }
-                .ToFloat()
+            font_engine::shaping::FontEmphasisMarkHeight(
+                used_font.GetFont(),
+                style.TextEmphasisMarkString(),
+            )
+            .ToFloat()
                 * used_font.ScalingFactor(),
         );
         debug_assert!(height >= LayoutUnit::default());
@@ -1726,9 +1729,3 @@ impl Traceable for LogicalRubyColumn {
 
 // cpp: layoutng_inline/inline_box_state.h:433-435
 // HeapVector owns its slots in Rust and drops moved-out values normally.
-
-// These declarations are implemented by inline_box_state.cc in this crate.
-unsafe extern "Rust" {
-    // Owned by font_engine/fonts/font_services.cc; that package must provide it.
-    fn FontEmphasisMarkHeight(font: &Font, mark: &AtomicString) -> LayoutUnit;
-}

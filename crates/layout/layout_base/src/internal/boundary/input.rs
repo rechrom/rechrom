@@ -52,7 +52,20 @@ thread_local! {
 // cpp: layoutng/internal/boundary/input.h:25-37
 pub struct FontResolverScope<'a> {
     previous_: Option<NonNull<dyn FontResolver>>,
+    // The same resolver is the pass's Blink FontSelector, so that
+    // Font(FontDescription, FontSelector*) resolves inside font_engine.
+    // Declared after `previous_`; both slots restore LIFO independently.
+    _selector_scope: font_engine::description::FontSelectorScope,
     resolver_lifetime_: PhantomData<&'a mut dyn FontResolver>,
+}
+
+fn InstallFontSelector(
+    resolver: NonNull<dyn FontResolver>,
+) -> font_engine::description::FontSelectorScope {
+    let selector: NonNull<dyn font_engine::description::FontSelector> = resolver;
+    // The caller's scope keeps the resolver alive and unmoved until this
+    // selector scope drops with it.
+    unsafe { font_engine::description::FontSelectorScope::new(selector) }
 }
 
 impl<'a> FontResolverScope<'a> {
@@ -70,6 +83,7 @@ impl<'a> FontResolverScope<'a> {
         let previous_ = CURRENT_FONT_RESOLVER.with(|current| current.replace(Some(resolver)));
         Self {
             previous_,
+            _selector_scope: InstallFontSelector(resolver),
             resolver_lifetime_: PhantomData,
         }
     }
@@ -85,6 +99,7 @@ impl<'a> FontResolverScope<'a> {
         let previous_ = CURRENT_FONT_RESOLVER.with(|current| current.replace(Some(resolver)));
         FontResolverScope {
             previous_,
+            _selector_scope: InstallFontSelector(resolver),
             resolver_lifetime_: PhantomData,
         }
     }

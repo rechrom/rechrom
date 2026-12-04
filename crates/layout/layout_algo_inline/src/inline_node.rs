@@ -3,7 +3,6 @@
 // source-mapped. Shared assembly and external font interfaces remain pending.
 #![allow(non_snake_case)]
 
-use font_engine::description::FontDescription;
 use font_engine::description::FontWidthVariant;
 use font_engine::shaping::{ShapeCacheKey, ShaperResult};
 use font_engine::shaping::ShapeOptions;
@@ -83,11 +82,6 @@ unsafe extern "Rust" {
     // cpp: foundation/blink_base/wtf/text/wtf_string.h:321-321
     // StringImpl storage width affects incremental shape reuse context.
     fn StringIs8BitForInline(text: &String) -> bool;
-    // cpp: font_engine/fonts/font_description.h:423-425
-    fn FontDescriptionSetWidthVariantForInline(
-        description: &mut FontDescription,
-        variant: FontWidthVariant,
-    );
 }
 
 // cpp: layoutng_inline/inline_node.cc:138-150
@@ -2552,7 +2546,8 @@ pub fn InlineNodeAdjustFontForTextCombineUprightAll(this: &InlineNode) {
         FontWidthVariant::kThirdWidth,
         FontWidthVariant::kQuarterWidth,
     ] {
-        unsafe { FontDescriptionSetWidthVariantForInline(&mut description, width_variant) };
+        // cpp: platform/fonts/font_description.h:423-425
+        description.SetWidthVariant(width_variant);
         let compressed_font =
             MakeGarbageCollected(Font::new_with_selector(description.clone(), font_selector));
         if unsafe { &*compressed_font }.PrimaryFont().is_null() {

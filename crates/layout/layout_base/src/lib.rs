@@ -28,7 +28,6 @@ pub mod internal {
     pub mod anchor_scroll_services;
     pub mod boundary {
         pub mod control_theme_validation;
-        pub mod font_from_selector;
         pub mod input;
         pub mod layout_boundary;
     }

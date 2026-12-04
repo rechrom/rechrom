@@ -11,7 +11,11 @@ pub use crate::fonts::font_description::{
     StyleSyntax, VariantLigatures,
 };
 /// The resolved Font (FontEngine::ResolveFont). Layout and Paint read it.
-pub use crate::fonts::font::{Font, FontSelector};
+pub use crate::fonts::font::Font;
+/// Blink's FontSelector, which `Font::new_with_selector` resolves through.
+/// The layout pass implements it on its font resolvers and installs the
+/// current one with `FontSelectorScope`.
+pub use crate::fonts::font_selector::{FontSelector, FontSelectorScope};
 /// font-family lists. Style builds them.
 pub use crate::fonts::font_family::{FontFamily, FontFamilyType, SharedFontFamily};
 /// Primary-font metrics. Style (font-relative units) and Layout read them.

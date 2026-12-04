@@ -44,6 +44,12 @@ impl SystemFontSession {
             provider: self.provider.clone(),
         }
     }
+    /// Drains the document sequence's FontEngineMetrics accumulated since the
+    /// previous frame (AGENTS.md 1.3). The Page calls it once per rendering
+    /// opportunity; a recording also receives `FontEngine.Metrics.*`.
+    pub(crate) fn TakeFontEngineMetrics(&self) -> font_engine::FontEngineMetrics {
+        self.engine.with_mut(|engine| engine.TakeMetrics())
+    }
     pub(crate) fn ContextVersion(&self) -> FontContextVersion {
         self.engine.with_mut(|engine| engine.Query().ContextVersion())
     }

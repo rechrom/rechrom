@@ -20,6 +20,7 @@ pub mod font_orientation;
 pub mod font_palette;
 pub mod font_platform_data;
 pub mod font_selection_types;
+pub(crate) mod font_selector;
 pub mod font_services;
 pub mod font_size_adjust;
 pub mod font_smoothing_mode;
