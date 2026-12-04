@@ -646,6 +646,16 @@ impl FontResolver {
 impl FontResolver {
     // cpp: layoutng/internal/boundary/layout_boundary.cc:202-361
     pub fn Resolve(&mut self, request: &FontRequest<'_>) -> &mut Font {
+        use crate::engine::trace;
+        // FontEngine.ResolveFont: one CSS font binding (FontBuilder +
+        // FontCache::GetFont); `cache_hit` marks a retained Font.
+        let mut trace_span = trace::Span("FontEngine.ResolveFont");
+        trace::Add(trace::Counter::ResolveFontCalls, 1);
+        if let Some(span) = &mut trace_span {
+            span.set("families", request.families.len() as f64);
+            span.set("size", request.size);
+            span.set("weight", request.weight);
+        }
         // Preserve the complete computed description produced by Style. The
         // old reconstruction from `default()` silently discarded translated
         // properties such as font-size-adjust and OpenType feature controls.
@@ -703,6 +713,10 @@ impl FontResolver {
         }
         let cache_description = description.clone();
         if let Some(font) = self.CachedFont(request, &cache_description) {
+            trace::Add(trace::Counter::ResolveFontCacheHits, 1);
+            if let Some(span) = &mut trace_span {
+                span.set("cache_hit", 1.);
+            }
             return unsafe { &mut *font };
         }
         let order = OrderFontFaces(
@@ -714,20 +728,6 @@ impl FontResolver {
         let primary_position = PrimaryFontPosition(&self.catalog.faces, &order.selections);
         let mut ordered_fonts = self.BuildResolvedFonts(request, &description, &order.selections);
         let mut primary_font = ordered_fonts.FontDataAt(primary_position);
-        if std::env::var_os("RECHROM_TRACE_FONT_BINDING").is_some() {
-            let face = &self.catalog.faces[order.selections[primary_position].face_index];
-            eprintln!(
-                "FONT_BIND families={:?} requested_weight={} italic={} size={} primary={} face_weight={} face_italic={} size_adjust={:?}",
-                request.families,
-                request.weight,
-                request.italic,
-                request.size,
-                face.family,
-                face.weight,
-                face.italic,
-                description.SizeAdjust(),
-            );
-        }
         if description.HasSizeAdjust() && description.ComputedSize() != 0.0 {
             let adjust = description.SizeAdjust();
             let aspect = FontAspectValue(unsafe { &*primary_font }, adjust.GetMetric());
@@ -759,12 +759,35 @@ impl FontResolver {
                 }
             }
         }
-        if std::env::var_os("RECHROM_TRACE_CONTROL_WIDTH").is_some() && request.size == 14.0 {
+        if let Some(span) = &mut trace_span {
+            // The binding a font bug usually needs: which face became primary
+            // for the requested family list, and why (weight, italic, size
+            // adjustment, variations). Formatted only while recording.
+            span.set("cache_hit", 0.);
+            span.set("faces", order.selections.len() as f64);
+            span.set("font_group_length", order.font_group_length as f64);
+            span.set("primary_position", primary_position as f64);
             let face = &self.catalog.faces[order.selections[primary_position].face_index];
-            eprintln!(
-                "RESOLVED_PRIMARY family={} variations={:?}",
-                face.family,
-                self.VariationsFor(primary_font)
+            let variations = self.VariationsFor(primary_font);
+            trace::Text(
+                "FontEngine.ResolveFont.Binding",
+                || {
+                    format!(
+                        "families={:?} locale={} requested_weight={} italic={} size={} primary={} ({}) face_weight={} face_italic={} size_adjust={:?} variations={:?}",
+                        request.families,
+                        request.language,
+                        request.weight,
+                        request.italic,
+                        request.size,
+                        face.family,
+                        trace::FaceName(primary_font),
+                        face.weight,
+                        face.italic,
+                        description.SizeAdjust(),
+                        variations,
+                    )
+                },
+                &[("faces", order.selections.len() as f64)],
             );
         }
         let fallback_metadata: Vec<FontFallbackMetadata> = order

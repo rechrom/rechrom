@@ -1378,6 +1378,7 @@ dependencies = [
 name = "font_engine"
 version = "0.0.1"
 dependencies = [
+ "browser_tracing",
  "foundation",
  "harfrust",
  "icu_bidi",
