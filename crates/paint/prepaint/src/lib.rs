@@ -73,6 +73,34 @@ pub const PRE_PAINT_SKIP_REJECT_FIELDS: [&str; 8] = [
     "no_data",
 ];
 
+/// Bits of `PrePaintUpdateStats::first_child_context_change_fields`: the
+/// child-context field groups whose change made a rebuilt object revisit its
+/// children (PrePaint.ChildContextChange). Origin covers the flat origin and
+/// paint space; transforms the flat transform list and SVG matrix; scroll
+/// the nearest scroll node; properties any current property node or id.
+pub const CHILD_CONTEXT_CHANGE_ORIGIN: u8 = 1 << 0;
+pub const CHILD_CONTEXT_CHANGE_CLIP: u8 = 1 << 1;
+pub const CHILD_CONTEXT_CHANGE_CULL: u8 = 1 << 2;
+pub const CHILD_CONTEXT_CHANGE_TRANSFORMS: u8 = 1 << 3;
+pub const CHILD_CONTEXT_CHANGE_SCROLL: u8 = 1 << 4;
+pub const CHILD_CONTEXT_CHANGE_PROPERTIES: u8 = 1 << 5;
+/// Another digest input (effect taint, canvas, flattening, subpixel delta,
+/// infinite cull, flex/grid items).
+pub const CHILD_CONTEXT_CHANGE_OTHER: u8 = 1 << 6;
+/// The object kept no previous child context to compare with.
+pub const CHILD_CONTEXT_CHANGE_UNKNOWN: u8 = 1 << 7;
+/// Trace field names of the CHILD_CONTEXT_CHANGE_* bits, in bit order.
+pub const CHILD_CONTEXT_CHANGE_FIELDS: [&str; 8] = [
+    "origin",
+    "clip",
+    "cull",
+    "transforms",
+    "scroll",
+    "properties",
+    "other",
+    "unknown",
+];
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PrePaintUpdateStats {
     /// Objects PaintPropertyTreeBuilder built (visited) this pass.
@@ -104,6 +132,13 @@ pub struct PrePaintUpdateStats {
     /// context, by the first failing condition group
     /// (PRE_PAINT_SKIP_REJECT_FIELDS).
     pub skip_rejects: [u32; 8],
+    /// Rebuilt objects whose children's context digest differs from their
+    /// last build's (the children are revisited rather than skipped).
+    pub child_context_changes: u32,
+    /// The DOM node id (ViewNodeId) of the first such object this pass.
+    pub first_child_context_change_node: u64,
+    /// Its changed field groups (CHILD_CONTEXT_CHANGE_* bits).
+    pub first_child_context_change_fields: u8,
     /// Walk self time by section, excluding child recursion. Recorded only
     /// while tracing is enabled.
     pub profile_admission_ns: u64,

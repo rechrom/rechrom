@@ -6,7 +6,9 @@
 
 use paint_artifact::{
     display_item_id::DisplayItemIdType,
-    geometry_mapper::{MapRectToRoot, MapRectWithTransforms, MultiplyTransforms},
+    geometry_mapper::{
+        FlatTransformsWithScroll, MapRectToRoot, MapRectWithTransforms, MultiplyTransforms,
+    },
     paint_property_tree::{
         ClipPaintPropertyNode, EffectPaintPropertyNode, PaintPropertyNodeStore, PaintPropertyOwner,
         PropertyTreeState, TransformPaintPropertyNode,
@@ -337,9 +339,15 @@ fn mask_outputs(nodes: &[CapturedOccurrence<'_>]) -> Option<BTreeMap<u64, PaintR
         let content_effect_id = paint_artifact::property_cell::with_access(|access| {
             mask_effect.Parent(access).map(|parent| parent.id)
         })?;
+        // The flat list stops at each object ScrollTranslation; the root
+        // output composes their live values.
+        let local_transform = node.data.LocalBorderBoxProperties().transform.clone();
         outputs.insert(
             content_effect_id,
-            MapRectToRoot(rect, &node.data.FlatReplay().transforms)?,
+            MapRectToRoot(
+                rect,
+                &FlatTransformsWithScroll(&node.data.FlatReplay().transforms, &local_transform),
+            )?,
         );
     }
     Some(outputs)
@@ -646,7 +654,17 @@ impl RetainedScrollPaintState {
                             Default::default(),
                         );
                         OverflowControlGeometry {
-                            transforms: data.FlatReplay().transforms.clone(),
+                            // Root mapping at capture: the flat list with
+                            // the live ancestor scroll offsets it excludes.
+                            transforms: match FlatTransformsWithScroll(
+                                &data.FlatReplay().transforms,
+                                &data.LocalBorderBoxProperties().transform,
+                            ) {
+                                std::borrow::Cow::Borrowed(_) => {
+                                    data.FlatReplay().transforms.clone()
+                                }
+                                std::borrow::Cow::Owned(list) => list.into(),
+                            },
                             phase: if should_paint_as_overlay {
                                 if object.is_self_painting_layer()
                                     || object.needs_reorder_overlay_overflow_controls()
@@ -1113,10 +1131,18 @@ pub fn TryUpdateScrollPropertiesWithPrePaint(
     // proofs below map the current (updated) nodes against the recorded world
     // values captured with the retained state; a rejection is followed by the
     // ordinary lifecycle, which computes these same values.
+    // The walk's flat child contexts carry the StickyTranslation values but no
+    // ScrollTranslation value (the flat replay space's scroll boundary,
+    // geometry_mapper::FlatScrollCorrection): a scroll-only update keeps them
+    // current, as Chromium's scroll keeps the descendants' FragmentData.
+    let changes_flat_values = updates
+        .iter()
+        .any(|update| update.ChangesFlatReplaySpace());
     let store = &mut prepaint.property_node_store;
     paint_artifact::property_cell::with_writer(|writer| store.ApplyRetainedScrollUpdate(writer, &updates));
-    // The ScrollTranslation values the walk's flat child contexts carry.
-    prepaint.PropertyValuesChangedOutsideWalk();
+    if changes_flat_values {
+        prepaint.PropertyValuesChangedOutsideWalk();
+    }
     drop(property_trace);
     let viewport_clip = prepaint.property_node_store.viewport_clip().cloned();
     let artifact_to_device_scale = fragments

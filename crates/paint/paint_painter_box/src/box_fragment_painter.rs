@@ -7812,6 +7812,9 @@ fn FixedBackgroundPositioningArea(node: PaintObject<'_, '_>) -> Option<PaintRect
     // GeometryMapper maps the viewport origin into the current transform
     // space. As in Chromium, the viewport size remains in LayoutZoomFactor
     // coordinates; the root transform subsequently affects the fixed image.
+    // The flat list stops at each object ScrollTranslation; the viewport
+    // origin is mapped through their live values, and the scroll anchor is
+    // read from the same live nodes (PaintObject::scroll_offset).
     let mapped_origin = MapRectWithTransforms(
         PaintRect {
             x: 0.0,
@@ -7819,7 +7822,7 @@ fn FixedBackgroundPositioningArea(node: PaintObject<'_, '_>) -> Option<PaintRect
             width: 0.0,
             height: 0.0,
         },
-        node.transforms(),
+        &node.transforms_with_scroll(),
         true,
     )?;
     Some(PaintRect {

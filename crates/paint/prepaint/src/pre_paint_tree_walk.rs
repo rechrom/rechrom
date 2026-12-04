@@ -201,6 +201,9 @@ fn TransformCompositorState(
         && fragment.paint.SourceKind() != NodeKind::kSvgRoot;
     value.is_frame_paint_offset_translation =
         role == PaintPropertyRole::PaintOffsetTranslation && fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutView);
+    // The flat replay space's scroll boundary (see
+    // geometry_mapper::FlatScrollCorrection).
+    value.is_scroll_translation = role == PaintPropertyRole::ScrollTranslation;
     let ns = match role {
         PaintPropertyRole::StickyTranslation => Some(Ns::kStickyTranslation),
         PaintPropertyRole::ElementCanvasTransform => Some(Ns::kElementCanvasTransform),
@@ -799,7 +802,6 @@ struct InheritedContext {
     cull: Option<PaintRect>,
     transforms: FlatTransforms,
     opacity: f32,
-    scroll: Offset,
     fixed_background_acts_as_scroll: bool,
     properties: PropertyTreeState,
     canvas_contents: Option<CanvasContentsContext>,
@@ -822,7 +824,6 @@ struct ChildContext {
     cull: Option<PaintRect>,
     transforms: FlatTransforms,
     opacity: f32,
-    scroll: Offset,
     fixed_background_acts_as_scroll: bool,
     properties: PropertyTreeState,
     canvas_contents: Option<CanvasContentsContext>,
@@ -846,16 +847,18 @@ struct ChildContext {
 /// paint offset from fragment_data_.PaintOffset(), the containing-block
 /// contexts). The nodes this context names are those same live nodes; the
 /// flat values beside them (origin, paint space, flat clip and cull, the
-/// flat transform list, scroll anchor, SVG matrix) are Rechrom's flat
+/// flat transform list, SVG matrix) are Rechrom's flat
 /// accumulation, which Chromium's context does not carry and which the
 /// children already store in their FlatReplayData. Reusing the advanced
 /// context therefore stands in for re-deriving it from the existing nodes.
 ///
 /// Valid while `generation` is the walk's `child_context_generation`: a
-/// property value changed in place outside a walk (a retained scroll, a
-/// composited animation update: PropertyValuesChangedOutsideWalk) or a
-/// change of the viewport nodes the root inherits bumps it, as such a change
-/// reaches the flat values and cull rects only through a build. The direct
+/// property value of the flat replay space changed in place outside a walk
+/// (a retained sticky update, a composited animation update:
+/// PropertyValuesChangedOutsideWalk) or a change of the viewport nodes the
+/// root inherits bumps it, as such a change reaches the flat values and cull
+/// rects only through a build. A ScrollTranslation value does not: the flat
+/// values stop at it (geometry_mapper::FlatScrollCorrection). The direct
 /// transform update keeps
 /// the contexts it rewrites current. Replacing LocalBorderBoxProperties
 /// outside a build drops it (PrePaintFragmentData).
@@ -1888,6 +1891,13 @@ impl PrePaintTreeWalk {
     /// snapshots, and the product is formed in the same order (parent world
     /// times own matrix), so results are bit-identical to the unmemoized
     /// root-first loop.
+    ///
+    /// The flat list excludes every object ScrollTranslation (the flat
+    /// replay space's scroll boundary, geometry_mapper::
+    /// FlatScrollCorrection), so the property world it is compared with
+    /// skips those nodes too: the delta stays the one the paired scroll
+    /// translations cancelled out of, and no scroll offset reaches a flat or
+    /// local paint offset.
     pub(crate) fn FlatToPropertySpaceOffsetMemo(
         &mut self,
         flat: &[TransformMatrix],
@@ -1904,13 +1914,22 @@ impl PrePaintTreeWalk {
         }
         let (parent, matrix) = paint_artifact::property_cell::with_access(|access| {
             let state = node.state(access);
-            (state.parent.clone(), state.matrix)
+            // An object ScrollTranslation is outside the flat replay space.
+            let matrix = if state.IsScrollTranslation() {
+                None
+            } else {
+                Some(state.matrix)
+            };
+            (state.parent.clone(), matrix)
         });
         let parent_world = match parent.as_ref() {
             Some(parent) => self.TransformWorld(parent),
             None => TransformMatrix::default(),
         };
-        let world = MultiplyTransforms(&parent_world, &matrix);
+        let world = match matrix {
+            Some(matrix) => MultiplyTransforms(&parent_world, &matrix),
+            None => parent_world,
+        };
         self.transform_world_memo.insert(key, (Arc::clone(node), world));
         world
     }
@@ -4442,7 +4461,7 @@ fn WalkedOwner(cursor: PaintFragmentCursor<'_>) -> (usize, usize) {
 /// enter by identity, as Chromium's PaintPropertyTreeBuilderFragmentContext
 /// names them: a node updated in place keeps it, and the children's
 /// FragmentData keeps naming the live node with its new value. The flat
-/// values (origin, paint space, clip, cull, transform list, scroll anchor,
+/// values (origin, paint space, clip, cull, transform list,
 /// SVG matrix) are Rechrom's flat accumulation, which the children store in
 /// their FlatReplayData and cull rects; they enter by value, so a subtree is
 /// revisited only as far as these values actually differ.
@@ -4491,7 +4510,6 @@ fn ChildContextDigest(context: &ChildContext) -> u64 {
     // The accumulated opacity is not hashed: no descendant stores a value
     // derived from it (its Effect nodes name the live ancestor effect), as
     // Chromium's context carries no opacity.
-    offset(h, context.scroll);
     context.fixed_background_acts_as_scroll.hash(h);
     state(h, &context.properties);
     // The two values the children's builders read from the current effect
@@ -4525,6 +4543,44 @@ fn ChildContextDigest(context: &ChildContext) -> u64 {
         }
     }
     hasher.finish()
+}
+
+/// Which ChildContextDigest field groups differ between the context a build
+/// handed its children last time and this time (crate::
+/// CHILD_CONTEXT_CHANGE_FIELDS bits), for PrePaint.ChildContextChange.
+fn ChildContextChangedFields(old: &ChildContext, new: &ChildContext) -> u8 {
+    let same_state = |a: &PropertyTreeState, b: &PropertyTreeState| {
+        a.transform_id == b.transform_id
+            && a.clip_id == b.clip_id
+            && a.effect_id == b.effect_id
+            && a.scroll_id == b.scroll_id
+            && Arc::ptr_eq(&a.nodes.transform, &b.nodes.transform)
+            && Arc::ptr_eq(&a.nodes.clip, &b.nodes.clip)
+            && Arc::ptr_eq(&a.nodes.effect, &b.nodes.effect)
+    };
+    let mut fields = 0;
+    if old.origin != new.origin || old.paint_space != new.paint_space {
+        fields |= crate::CHILD_CONTEXT_CHANGE_ORIGIN;
+    }
+    if old.clip != new.clip {
+        fields |= crate::CHILD_CONTEXT_CHANGE_CLIP;
+    }
+    if old.cull != new.cull {
+        fields |= crate::CHILD_CONTEXT_CHANGE_CULL;
+    }
+    if old.transforms[..] != new.transforms[..] || old.svg != new.svg {
+        fields |= crate::CHILD_CONTEXT_CHANGE_TRANSFORMS;
+    }
+    if old.properties.scroll_id != new.properties.scroll_id {
+        fields |= crate::CHILD_CONTEXT_CHANGE_SCROLL;
+    }
+    if !same_state(&old.properties, &new.properties) {
+        fields |= crate::CHILD_CONTEXT_CHANGE_PROPERTIES;
+    }
+    if fields == 0 {
+        fields = crate::CHILD_CONTEXT_CHANGE_OTHER;
+    }
+    fields
 }
 
 type InlineOutlineKey = (u64, u64);
@@ -4906,7 +4962,6 @@ fn WriteFlatReplayDataTo(node: &PaintTreeNode<'_>, data: &mut PrePaintFragmentDa
     if !Arc::ptr_eq(&flat.transforms, &node.transforms) {
         flat.transforms = node.transforms.clone();
     }
-    flat.scroll_offset = node.scroll_offset;
     flat.applies_transform = node.applies_transform;
     flat.fixed_background_acts_as_scroll = node.fixed_background_acts_as_scroll;
     flat.applies_root_clip = node.applies_root_clip;
@@ -5250,7 +5305,7 @@ impl PrePaintTreeWalk {
                 inherited.cull,
                 inherited.transforms.clone(),
                 inherited.opacity,
-                inherited.scroll,
+                Offset::default(),
                 inherited.fixed_background_acts_as_scroll,
                 inherited.properties.clone(),
                 inherited.canvas_contents.clone(),
@@ -5437,6 +5492,29 @@ impl PrePaintTreeWalk {
         let children_context_changed = previous
             .as_ref()
             .is_none_or(|previous| previous.record.child_context_digest != digest);
+        // Tracing (PrePaint.ChildContextChange): a rebuilt object whose
+        // children's context differs from the one its last build handed them
+        // revisits their subtree; record how many, the first such object and
+        // which flat field groups changed against the context kept on its
+        // FragmentData (still the last build's until FinishVisit).
+        if previous
+            .as_ref()
+            .is_some_and(|previous| previous.record.child_context_digest != digest)
+        {
+            self.stats.child_context_changes += 1;
+            if self.stats.child_context_changes == 1 {
+                self.stats.first_child_context_change_node = fragment.ViewNodeId();
+                self.stats.first_child_context_change_fields = cursor
+                    .PrePaintData::<PrePaintFragmentData>()
+                    .and_then(PrePaintFragmentData::CachedChildContext)
+                    .map_or(crate::CHILD_CONTEXT_CHANGE_UNKNOWN, |cached| {
+                        ChildContextChangedFields(
+                            &cached.context,
+                            &node.cache.as_ref().unwrap().children,
+                        )
+                    });
+            }
+        }
         let child_auto_dark_mode_paused = {
             let paint_offset = node.paint_offset;
             let paint_snap_offset = node.paint_snap_offset;
@@ -6281,7 +6359,6 @@ impl PrePaintTreeWalk {
             cull: base.cull,
             transforms: base.transforms.clone(),
             opacity: base.opacity,
-            scroll: Offset::default(),
             fixed_background_acts_as_scroll: false,
             properties,
             canvas_contents: None,
@@ -6369,7 +6446,6 @@ impl PrePaintTreeWalk {
                 cull: None,
                 transforms: FlatTransforms::default(),
                 opacity: 1.,
-                scroll: Offset::default(),
                 fixed_background_acts_as_scroll: false,
                 properties: PropertyTreeState::default(),
                 canvas_contents: None,
@@ -6400,7 +6476,6 @@ impl PrePaintTreeWalk {
                 cull: fixed.clip,
                 transforms: fixed.transforms.clone(),
                 opacity: base.opacity,
-                scroll: Offset::default(),
                 fixed_background_acts_as_scroll: base.fixed_background_acts_as_scroll,
                 properties,
                 canvas_contents: base.canvas_contents.clone(),
@@ -6428,7 +6503,6 @@ impl PrePaintTreeWalk {
             cull: base.cull,
             transforms: base.transforms.clone(),
             opacity: base.opacity,
-            scroll: base.scroll,
             fixed_background_acts_as_scroll: base.fixed_background_acts_as_scroll,
             properties,
             canvas_contents: base.canvas_contents.clone(),
@@ -6760,7 +6834,6 @@ impl PrePaintTreeWalk {
             cull: visible_root_cull,
             transforms: FlatTransforms::default(),
             opacity: 1.0,
-            scroll: Offset::default(),
             fixed_background_acts_as_scroll: false,
             properties,
             canvas_contents: None,
@@ -6919,10 +6992,14 @@ impl PrePaintTreeWalk {
         self.walked_once = true;
     }
 
-    /// A paint property value changed in place outside a walk (the retained
-    /// scroll update, a direct composited animation update). The flat values
-    /// of the child contexts kept on FragmentData (CachedChildContext) reach
-    /// such a value only through a build, so none of them stays current.
+    /// A paint property value of the flat replay space changed in place
+    /// outside a walk (a retained StickyTranslation update, a direct
+    /// composited animation update). The flat values of the child contexts
+    /// kept on FragmentData (CachedChildContext) reach such a value only
+    /// through a build, so none of them stays current. A scroll-only change
+    /// (an object ScrollTranslation updated in place) is not such a change:
+    /// no flat value includes it, as no Chromium FragmentData below a
+    /// scroller does (geometry_mapper::FlatScrollCorrection).
     pub fn PropertyValuesChangedOutsideWalk(&mut self) {
         self.child_context_generation = self.child_context_generation.wrapping_add(1);
     }

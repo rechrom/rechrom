@@ -84,7 +84,8 @@ fn PaintCaretWithState(
     }
     // The caret paints at the FragmentData PaintOffset, in the flat replay
     // space (FragmentPaintOffset) that the node's flat transform list maps
-    // to the root.
+    // to the root once the live scroll offsets it excludes are composed
+    // (PaintObject::transforms_with_scroll).
     let paint_offset = FragmentPaintOffset(node);
     let rect = PaintRect {
         x: (paint_offset.x + local.offset.x).round(),
@@ -103,7 +104,7 @@ fn PaintCaretWithState(
             .max(0.0),
     };
     if let Some(root_rect) = (!drag)
-        .then(|| MapRectToRoot(rect, node.transforms()))
+        .then(|| MapRectToRoot(rect, &node.transforms_with_scroll()))
         .flatten()
     {
         context.borrow_mut().SetCaretGeometry(CaretGeometry {

@@ -150,7 +150,7 @@ pub struct PrePaintWalkRecord {
 /// BeginGeometry / BeginEffects and the flat-space DrawingRecorder bounds)
 /// needs beside Chromium's FragmentData: the flat-to-property-space delta of
 /// the paint offset, the flat transform list and the object's own flat
-/// matrices, the flat scroll anchor, the walk root's frame clip, the
+/// matrices, the walk root's frame clip, the
 /// authored clip-path commands, the fixed-background viewport transform,
 /// the inline-continuation outline group and the resolved mask layers.
 /// Chromium paints in the local property space and has none of them.
@@ -173,12 +173,15 @@ pub struct FlatReplayData {
     /// Flat-to-property-space delta: local = flat + paint_snap_offset.
     pub paint_snap_offset: Offset,
     /// The flat accumulated clip of this occurrence (PaintLayerClipper's
-    /// background rect source for resident hit testing).
+    /// background rect source for resident hit testing), in the root space
+    /// of `transforms` (no scroll offset applied).
     pub clip: Option<PaintRect>,
     /// The accumulated flat transform list (root first), shared with the
-    /// PrePaint context that built it.
+    /// PrePaint context that built it. It holds no object ScrollTranslation:
+    /// the flat replay space stops at each scroller, whose scroll offset
+    /// lives only in its live node (geometry_mapper::FlatScrollCorrection
+    /// composes it for a reader of root coordinates).
     pub transforms: Arc<[TransformMatrix]>,
-    pub scroll_offset: Offset,
     /// Whether the flat replay opens the object's own transform scope.
     pub applies_transform: bool,
     pub fixed_background_acts_as_scroll: bool,

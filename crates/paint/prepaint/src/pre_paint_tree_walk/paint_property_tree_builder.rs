@@ -280,6 +280,8 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         parent_cull_rect: Option<PaintRect>,
         transforms: FlatTransforms,
         parent_opacity: f32,
+        // A fixture's flat scroll anchor (PaintTreeNode::scroll_offset); the
+        // walk passes zero, as no flat value carries a scroll offset.
         scroll_offset: Offset,
         inherited_fixed_background_acts_as_scroll: bool,
         parent_properties: PropertyTreeState,
@@ -333,7 +335,6 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             cull: parent_cull_rect,
             transforms: transforms.clone(),
             opacity: parent_opacity,
-            scroll: scroll_offset,
             fixed_background_acts_as_scroll: inherited_fixed_background_acts_as_scroll,
             properties: parent_properties.clone(),
             canvas_contents: canvas_contents.clone(),
@@ -1939,15 +1940,12 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             .map_or((Offset::default(), geometry_scroll), |scroll| {
                 (scroll.scroll_origin, scroll.scroll_position)
             });
+        // The children's flat origin, paint space, clip and transform list
+        // are in this scroller's scroll contents space: the scroll offset
+        // enters no flat value (no scroll anchor is accumulated either), so
+        // a scroll leaves the child context, and the descendants' FragmentData,
+        // unchanged (geometry_mapper::FlatScrollCorrection).
         let child_origin = node.absolute_offset;
-        let mut child_scroll = node.scroll_offset;
-        if fragment.ViewEstablishesPaintState()
-            && (geometry_scroll.x != 0.0 || geometry_scroll.y != 0.0)
-        {
-            let local_scroll = geometry_scroll;
-            child_scroll.x += local_scroll.x;
-            child_scroll.y += local_scroll.y;
-        }
         let children_are_flex_or_grid_items = fragment.paint.HasSource()
             && fragment.GetLayoutObject().is_some_and(|object| {
                 matches!(
@@ -2084,7 +2082,15 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 ),
             }));
             child_properties.transform_id = id;
-            child_transforms.push(TranslationTransform(-scroll_position.x, -scroll_position.y));
+            // The flat replay space's scroll boundary: as PaintOffsetTranslation
+            // resets the flat paint space, ScrollTranslation ends the flat
+            // transform list's reach. The node is updated in place
+            // (kChangedOnlySimpleValues) and the children's FragmentData stays
+            // in the scroll contents space, so a scroll forces no subtree
+            // update (paint_property_tree_builder.cc:3769-3827;
+            // pre_paint_tree_walk.cc NeedsTreeBuilderContextUpdate). Readers
+            // that need root coordinates compose the live node
+            // (geometry_mapper::FlatScrollCorrection).
         }
         node.cull_decision_inputs = crate::cull_rect_updater::CullRectDecisionInputs {
             has_filter_that_moves_pixels,
@@ -2191,7 +2197,6 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     FlatTransforms::from(child_transforms)
                 },
                 opacity: node.opacity,
-                scroll: child_scroll,
                 fixed_background_acts_as_scroll: node.fixed_background_acts_as_scroll,
                 canvas_contents: fragment
                     .paint

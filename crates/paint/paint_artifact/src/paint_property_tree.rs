@@ -290,6 +290,14 @@ pub struct TransformCompositorState {
     pub is_frame_paint_offset_translation: bool,
     pub is_for_svg_child: bool,
     pub anchor_position_scroll_data: Option<PaintAnchorPositionScrollData>,
+    /// Not Chromium: this node is an object's ScrollTranslation
+    /// (PaintPropertyRole::ScrollTranslation). Rechrom's flat replay space
+    /// stops at it: the flat transform list, flat paint offsets and flat
+    /// clips below it exclude its matrix, so the scroll offset lives only in
+    /// this live node, as in Chromium, where descendants' FragmentData is in
+    /// the scroll contents space (paint_property_tree_builder.cc:3769-3827).
+    /// See geometry_mapper::FlatScrollCorrection.
+    pub is_scroll_translation: bool,
 }
 impl Default for TransformCompositorState {
     fn default() -> Self {
@@ -302,6 +310,7 @@ impl Default for TransformCompositorState {
             is_frame_paint_offset_translation: false,
             is_for_svg_child: false,
             anchor_position_scroll_data: None,
+            is_scroll_translation: false,
         }
     }
 }
@@ -419,6 +428,7 @@ impl TransformPaintPropertyNode {
         GetCompositorElementId -> foundation::CompositorElementId;
         GetVisibleFrameElementId -> foundation::CompositorElementId;
         IsFramePaintOffsetTranslation -> bool;
+        IsScrollTranslation -> bool;
         DelegatesToParentForBackface -> bool;
         RenderingContextId -> u64;
         HasRenderingContext -> bool;
@@ -695,6 +705,10 @@ impl TransformPaintPropertyNodeState {
     }
     pub fn IsFramePaintOffsetTranslation(&self) -> bool {
         self.compositor.is_frame_paint_offset_translation
+    }
+    /// Not Chromium: see TransformCompositorState::is_scroll_translation.
+    pub fn IsScrollTranslation(&self) -> bool {
+        self.compositor.is_scroll_translation
     }
     pub fn DelegatesToParentForBackface(&self) -> bool {
         self.backface_visibility == PaintBackfaceVisibility::Inherited
@@ -2559,6 +2573,16 @@ pub struct RetainedScrollTranslationUpdate {
     sticky_constraint: Option<StickyPositionPaintData>,
 }
 
+impl RetainedScrollTranslationUpdate {
+    /// Whether the update changes a value of Rechrom's flat replay space. A
+    /// StickyTranslation matrix enters the flat transform list; an object's
+    /// ScrollTranslation (TransformCompositorState::is_scroll_translation)
+    /// lives only in its live node.
+    pub fn ChangesFlatReplaySpace(&self) -> bool {
+        crate::property_cell::with_access(|access| !self.node.IsScrollTranslation(access))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PaintPropertyNodeStore {
     next_id: u64,
@@ -3540,6 +3564,7 @@ fn transform_node_state_change(
         || a.compositor.is_frame_paint_offset_translation
             != b.compositor.is_frame_paint_offset_translation
         || a.compositor.is_for_svg_child != b.compositor.is_for_svg_child
+        || a.compositor.is_scroll_translation != b.compositor.is_scroll_translation
         || a.rendering_context_id != b.rendering_context_id
         || a.backface_visibility != b.backface_visibility
         || a.direct_compositing_reasons != b.direct_compositing_reasons

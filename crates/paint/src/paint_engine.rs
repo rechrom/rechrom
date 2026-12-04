@@ -400,6 +400,31 @@ fn WalkPrePaint(
         "PrePaint.SkipRejects",
         &rejects(prepaint::PRE_PAINT_SKIP_REJECT_FIELDS, stats.skip_rejects),
     );
+    // Why rebuilt objects revisited their children: the count of child
+    // context changes, the first changed object (its DOM node id) and which
+    // field groups of its children's context changed (1 per changed group).
+    {
+        let fields = stats.first_child_context_change_fields;
+        let mut values = [("", 0.0); 8];
+        values[0] = ("changes", stats.child_context_changes as f64);
+        values[1] = ("first_node", stats.first_child_context_change_node as f64);
+        // origin, clip, cull, transforms, scroll, properties; an instant
+        // keeps at most 8 fields, so "other" and "unknown" get their own.
+        for (index, name) in prepaint::CHILD_CONTEXT_CHANGE_FIELDS[..6].iter().enumerate() {
+            values[2 + index] = (*name, ((fields >> index) & 1) as f64);
+        }
+        browser_tracing::instant("prepaint", "PrePaint.ChildContextChange", &values);
+        if fields >> 6 != 0 {
+            browser_tracing::instant(
+                "prepaint",
+                "PrePaint.ChildContextChangeOther",
+                &[
+                    ("other", ((fields >> 6) & 1) as f64),
+                    ("unknown", ((fields >> 7) & 1) as f64),
+                ],
+            );
+        }
+    }
     let ms = |ns: u64| ns as f64 / 1e6;
     browser_tracing::instant(
         "prepaint",

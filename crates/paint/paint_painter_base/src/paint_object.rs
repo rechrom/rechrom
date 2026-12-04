@@ -40,6 +40,7 @@ use paint_artifact::paint_property_tree::{
 };
 use paint_artifact::property_cell::with_access;
 use paint_artifact::drawing_display_item::EnclosingRectInPropertySpace;
+use paint_artifact::geometry_mapper::{FlatScrollAnchor, FlatTransformsWithScroll};
 use paint_artifact::{DisplayMaskLayer, PaintResult};
 use prepaint::fragment_data::{FlatReplayData, FlatReplayRareData, PrePaintFragmentData};
 use prepaint::object_paint_properties::{ObjectPaintProperties, ObjectPaintPropertySlot};
@@ -923,6 +924,18 @@ impl<'n, 'f> PaintObject<'n, 'f> {
         };
         &flat.transforms[..]
     }
+    /// `transforms()` in its true root space: the flat list stops at each
+    /// object ScrollTranslation, so a reader of root coordinates composes
+    /// their live values through the occurrence's LocalBorderBoxProperties
+    /// transform (geometry_mapper::FlatScrollCorrection). A fixture without
+    /// FragmentData has no live nodes and keeps its flat list.
+    pub fn transforms_with_scroll(self) -> std::borrow::Cow<'n, [TransformMatrix]> {
+        let transforms = self.transforms();
+        match self.data.and_then(PrePaintFragmentData::LocalBorderBoxPropertiesRef) {
+            Some(state) => FlatTransformsWithScroll(transforms, &state.transform),
+            None => std::borrow::Cow::Borrowed(transforms),
+        }
+    }
     /// The object's own flat matrices, replayed as kConcat items.
     pub fn local_transforms(self) -> &'n [TransformMatrix] {
         if self.data.is_none() {
@@ -941,12 +954,16 @@ impl<'n, 'f> PaintObject<'n, 'f> {
         };
         flat.applies_transform
     }
-    /// The flat scroll anchor the fixed background positioning area adds.
+    /// The flat scroll anchor the fixed background positioning area adds:
+    /// the ScrollPositions of the object ScrollTranslation nodes above the
+    /// occurrence, read from the live nodes, as no flat value carries a
+    /// scroll offset (geometry_mapper::FlatScrollAnchor).
     pub fn scroll_offset(self) -> Offset {
-        let Some(flat) = self.Flat() else {
+        let Some(data) = self.data else {
             return self.fixture.map_or_else(Offset::default, |node| node.scroll_offset);
         };
-        flat.scroll_offset
+        data.LocalBorderBoxPropertiesRef()
+            .map_or_else(Offset::default, |state| FlatScrollAnchor(&state.transform))
     }
     /// CSS transforms on non-root ancestors make background-attachment:fixed
     /// behave as scroll.

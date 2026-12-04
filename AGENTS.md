@@ -338,7 +338,12 @@ outlive their former packages so traces stay comparable.
   never become another copy of Layout's geometry or fragment payload. Until
   recording moves to the local property space, FragmentData also carries
   Rechrom-only `FlatReplayData` and per-object cached child contexts for the
-  flat replay stream.
+  flat replay stream. The flat replay space stops at each object
+  ScrollTranslation, as Chromium's FragmentData lives in the scroll contents
+  space: no flat value (transform list, offsets, clips, child-context
+  digest) carries a scroll offset, so a scroll updates only the live node,
+  and a reader of root coordinates composes it
+  (`geometry_mapper::FlatScrollCorrection`).
 - Paint property nodes belong to the document sequence that built them.
   Their mutable members (change markers, cc node ids), the GeometryMapper
   cache generations and the root sentinels are sequence-confined

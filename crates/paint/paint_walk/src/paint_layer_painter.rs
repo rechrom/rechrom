@@ -452,10 +452,16 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
 
     fn InheritedClipInLayerSpace(&self, ancestor: PaintObject<'_, '_>) -> Option<PaintRect> {
         let local_clip = ancestor.local_clip()?;
-        let Some(root_clip) = MapRectToRoot(local_clip, ancestor.transforms()) else {
+        // The flat lists stop at each object ScrollTranslation; the ancestor
+        // and the layer may lie on either side of a scroller, so both compose
+        // the live scroll offsets (geometry_mapper::FlatScrollCorrection).
+        let Some(root_clip) = MapRectToRoot(local_clip, &ancestor.transforms_with_scroll()) else {
             return Some(PaintRect::default());
         };
-        Some(MapRectFromRoot(root_clip, self.LayerObject().transforms()).unwrap_or_default())
+        Some(
+            MapRectFromRoot(root_clip, &self.LayerObject().transforms_with_scroll())
+                .unwrap_or_default(),
+        )
     }
 
     /// The child layer occurrences PaintChildren paints (paint_layer_painter.cc:
