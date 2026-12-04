@@ -103,12 +103,13 @@ fn Gather<'a>(
         world
     };
     if fragment.ViewEstablishesPaintState() {
+        // The live source object's scroll offset (ScrollTranslation).
+        let scroll_offset = fragment
+            .GetLayoutObject()
+            .map_or(Offset::default(), LayoutObject::PaintScrollOffset);
         child_property_world = MultiplyTransforms(
             &child_property_world,
-            &TranslationTransform(
-                -fragment.paint.ScrollOffset().x,
-                -fragment.paint.ScrollOffset().y,
-            ),
+            &TranslationTransform(-scroll_offset.x, -scroll_offset.y),
         );
     }
     let index = nodes.len();

@@ -293,7 +293,13 @@ impl CompositingReasonFinder {
         if fragment.GetLayoutObject().is_some_and(LayoutObject::IsGlobalRootScroller) {
             reasons.Put(CompositingReason::kRootScroller);
         }
-        if fragment.paint.StickyConstraint().is_some() {
+        // CompositingReasonFinder::DirectReasonsForPaintProperties
+        // (compositing_reason_finder.cc): the sticky box's live
+        // StickyConstraints, without converting them.
+        if fragment
+            .GetLayoutObject()
+            .is_some_and(LayoutObject::HasStickyPaintConstraint)
+        {
             reasons.Put(CompositingReason::kStickyPosition);
         }
         if NeedsAnchorPositionScrollAdjustment(fragment) {

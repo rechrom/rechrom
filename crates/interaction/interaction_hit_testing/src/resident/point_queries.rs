@@ -116,14 +116,14 @@ fn LocalPoint(
     // Match ResolveFragmentGeometry's local paint-property order. Only the
     // paint-state owner contributes these transforms; text/line fragments can
     // borrow its style without establishing another transform node.
-    if fragment.ViewEstablishesPaintState()
-        && fragment.paint.HasSource()
-        && fragment.GetLayoutObject().is_some_and(|object| {
-            object.StyleRef().GetPosition() == foundation::EPosition::kSticky
-        })
-    {
-        point.x -= fragment.paint.StickyOffset().x;
-        point.y -= fragment.paint.StickyOffset().y;
+    if fragment.ViewEstablishesPaintState() && fragment.paint.HasSource() {
+        // LayoutBoxModelObject::StickyPositionOffset() of the live sticky
+        // box; zero for any other object.
+        if let Some(object) = fragment.GetLayoutObject() {
+            let sticky_offset = object.StickyPaintOffset();
+            point.x -= sticky_offset.x;
+            point.y -= sticky_offset.y;
+        }
     }
     // The transform comes from the fragment's live ComputedStyle
     // (PhysicalFragment::Style()), as PaintPropertyTreeBuilder reads it
@@ -155,8 +155,8 @@ fn LocalPoint(
     }
     if fragment.ViewEstablishesPaintState() {
         if let Some(transform) = fragment
-            .paint
-            .SvgShape()
+            .GetLayoutObject()
+            .and_then(LayoutObject::PaintSvgShape)
             .and_then(|shape| shape.local_transform.as_ref())
         {
             point = paint_artifact::geometry_mapper::MapPointWithTransform(point, transform, true)?;
