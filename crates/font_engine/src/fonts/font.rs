@@ -467,25 +467,6 @@ impl Traceable for Font {
     }
 }
 
-// cpp: font_engine/fonts/font_data.cc:46-59
-// The layoutng selector boundary calls this source-owned constructor.
-#[unsafe(no_mangle)]
-pub extern "Rust" fn FontNewFromResolvedData(
-    description: &FontDescription,
-    ordered_fonts: &[*const SimpleFontData],
-    primary_font: *const SimpleFontData,
-    fallback_metadata: &[FontFallbackMetadata],
-    font_group_length: usize,
-) -> Font {
-    Font::new_with_fallback_metadata(
-        description.clone(),
-        ordered_fonts,
-        primary_font,
-        fallback_metadata,
-        font_group_length,
-    )
-}
-
 unsafe extern "Rust" {
     fn FontNewWithSelector(description: FontDescription, selector: *mut FontSelector) -> Font;
 }
