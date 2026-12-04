@@ -33,7 +33,6 @@ pub struct StyleResourceBindings<'a> {
     pub(crate) svg_pattern_content_target: Option<u64>,
     pub(crate) svg_fill_server: &'a Option<crate::internal::paint_input::SvgPaintServer>,
     pub(crate) svg_stroke_server: &'a Option<crate::internal::paint_input::SvgPaintServer>,
-    pub(crate) svg_markers: &'a [crate::internal::paint_input::SvgMarkerInstance],
     pub(crate) replaced_image_shader:
         &'a Option<std::sync::Arc<crate::internal::paint_input::PaintShader>>,
 }
@@ -49,7 +48,6 @@ impl<'a> StyleResourceBindings<'a> {
             svg_pattern_content_target: resources.svg_pattern_content_target,
             svg_fill_server: &resources.svg_fill_server,
             svg_stroke_server: &resources.svg_stroke_server,
-            svg_markers: resources.svg_markers.as_ref(),
             replaced_image_shader: &resources.replaced_image_shader,
         }
     }
@@ -61,7 +59,6 @@ impl<'a> StyleResourceBindings<'a> {
         svg_pattern_content_target: Option<u64>,
         svg_fill_server: &'a Option<crate::internal::paint_input::SvgPaintServer>,
         svg_stroke_server: &'a Option<crate::internal::paint_input::SvgPaintServer>,
-        svg_markers: &'a [crate::internal::paint_input::SvgMarkerInstance],
         replaced_image_shader: &'a Option<
             std::sync::Arc<crate::internal::paint_input::PaintShader>,
         >,
@@ -73,7 +70,6 @@ impl<'a> StyleResourceBindings<'a> {
             svg_pattern_content_target,
             svg_fill_server,
             svg_stroke_server,
-            svg_markers,
             replaced_image_shader,
         }
     }
@@ -90,7 +86,6 @@ impl<'a> StyleResourceBindings<'a> {
             svg_pattern_content_target: self.svg_pattern_content_target,
             svg_fill_server: self.svg_fill_server.clone(),
             svg_stroke_server: self.svg_stroke_server.clone(),
-            svg_markers: self.svg_markers.to_vec().into(),
             replaced_image_shader: self.replaced_image_shader.clone(),
         }
     }
@@ -106,7 +101,6 @@ impl<'a> StyleResourceBindings<'a> {
             && self.svg_pattern_content_target == data.svg_pattern_content_target
             && *self.svg_fill_server == data.svg_fill_server
             && *self.svg_stroke_server == data.svg_stroke_server
-            && self.svg_markers == &*data.svg_markers
             && *self.replaced_image_shader == data.replaced_image_shader
     }
 }

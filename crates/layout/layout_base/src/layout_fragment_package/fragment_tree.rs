@@ -13,11 +13,14 @@
 //     `layout_style_paint::style_paint_values` and
 //     `layout_style_paint::visited_dependent_color`.
 //   - document resources paired with that style (image resource, SVG paint
-//     servers, markers, replaced-image shader, filter / clip / mask resource
+//     servers, replaced-image shader, filter / clip / mask resource
 //     graphs): FragmentPaintData::DocumentStyleResources(), ClipPath(),
 //     FilterOperations(), BackdropFilterOperations() and MaskLayers(),
-//     resolved from the source Node's resources when PrePaint reads them
-//     (resolved values until phase LD).
+//     bound when PrePaint updates the object's property nodes. Clip, mask
+//     and filter `url()` references read the live LayoutSVGResource*
+//     containers through the SvgResourceHooks and share their content by
+//     `Arc`; phase LD round 1 still falls back to the source Node's
+//     resolved resources while a container has not built its content.
 //   - the PrePaint-applied auto-dark pause (GraphicsContext state, not a
 //     ComputedStyle value): FragmentPaintData::AutoDarkModePaused().
 //   - object facts: PaintFragmentCursor::ViewLayoutObject() (`&LayoutObject`),
@@ -902,7 +905,7 @@ impl FragmentPaintData {
     }
 
     /// The document resources resolved for this occurrence's style (the
-    /// image resource, SVGResources' `url()` paint servers and markers, the
+    /// image resource, SVGResources' `url()` paint servers, the
     /// replaced-image shader; not ComputedStyle values), borrowed from the
     /// source Node's style resources that pair with `Style()` (its
     /// ::first-line resources for a first-line fragment), the same pairing
@@ -914,14 +917,12 @@ impl FragmentPaintData {
                 image_resource_id: resources.image_resource_id,
                 fill_server: resources.svg_fill_server.as_ref(),
                 stroke_server: resources.svg_stroke_server.as_ref(),
-                markers: &resources.svg_markers,
                 replaced_image_shader: resources.replaced_image_shader.as_deref(),
             },
             None => DocumentStyleResources {
                 image_resource_id: None,
                 fill_server: None,
                 stroke_server: None,
-                markers: &[],
                 replaced_image_shader: None,
             },
         }
@@ -946,16 +947,38 @@ impl FragmentPaintData {
     pub fn ClipPath(&self) -> Option<crate::internal::paint_input::ClipPathPaint> {
         let style = self.Style()?;
         let clip = layout_style_paint::style_paint_values::clip_path_values::ComputeClipPath(style)?;
-        match (self.GetLayoutObject(), self.SourceStyleResources()) {
-            (Some(object), Some(resources)) => {
-                crate::internal::boundary::layout_boundary::BindClipPathResource(
-                    object,
-                    clip,
-                    &resources.svg_clip_resources,
-                )
-            }
-            _ => Some(clip),
+        if clip.reference_url.is_none() {
+            return Some(clip);
         }
+        match self.GetLayoutObject() {
+            Some(object) => crate::internal::boundary::layout_boundary::BindClipPathResource(
+                object,
+                style,
+                clip,
+                self.SvgResourceReferenceBox(object),
+                self.SourceStyleResources()
+                    .map(|resources| &resources.svg_clip_resources),
+            ),
+            None => Some(clip),
+        }
+    }
+
+    /// The client reference box an SVG resource's content is resolved
+    /// against (SVGResources::ReferenceBoxForEffects for an SVG child, the
+    /// border box for a CSS box; ClipPathClipper::LocalReferenceBox).
+    fn SvgResourceReferenceBox(&self, object: &LayoutObject) -> foundation::gfx::RectF {
+        if object.IsSVG() && !object.IsSVGRoot() {
+            if let Some(query) =
+                unsafe { object.FactorySet().as_ref() }.and_then(|set| set.svg_context_reference_box)
+            {
+                return query(object);
+            }
+        }
+        let size = self.ViewSize();
+        foundation::gfx::RectF::new(
+            foundation::gfx::PointF::new(0.0, 0.0),
+            foundation::gfx::SizeF::new(size.width as f32, size.height as f32),
+        )
     }
 
     /// `PaintLayer::FilterOperationsIncludingReflection()`: `Style()`'s
@@ -978,14 +1001,38 @@ impl FragmentPaintData {
         }) {
             reflection.reflection_mask_image = self.BoxReflectionMaskImage(style, resources);
         }
-        if let Some(bindings) = self.SourceStyleResources() {
-            crate::internal::boundary::layout_boundary::BindFilterResources(
-                style,
-                &mut filters,
-                &bindings.svg_filter_graphs,
-            );
-        }
+        self.BindFilterResources(style, style.Filter(), &mut filters);
         filters
+    }
+
+    /// Binds each local `url()` filter of `filters` (converted from
+    /// `operations`) to the live LayoutSVGResourceFilter's client data, or,
+    /// until that is built (phase LD round 1), the document snapshot.
+    fn BindFilterResources(
+        &self,
+        style: &layout_style::style::computed_style::ComputedStyle,
+        operations: &layout_style::style::filter_operations::FilterOperations,
+        filters: &mut [crate::internal::paint_input::PaintFilterOperation],
+    ) {
+        if !filters.iter().any(|filter| {
+            filter.r#type == crate::internal::paint_input::PaintFilterType::kReference
+                && filter.reference_url.is_some()
+        }) {
+            return;
+        }
+        let object = self.GetLayoutObject();
+        let reference_box = object.map_or_else(foundation::gfx::RectF::default, |object| {
+            self.SvgResourceReferenceBox(object)
+        });
+        crate::internal::boundary::layout_boundary::BindFilterResources(
+            object,
+            style,
+            operations,
+            filters,
+            reference_box,
+            self.SourceStyleResources()
+                .map(|resources| &resources.svg_filter_graphs),
+        );
     }
 
     /// `Style()`'s `backdrop-filter` chain with each local `url()` reference
@@ -997,13 +1044,7 @@ impl FragmentPaintData {
         };
         let mut filters =
             layout_style_paint::style_paint_values::Filters(style, style.BackdropFilter());
-        if let Some(bindings) = self.SourceStyleResources() {
-            crate::internal::boundary::layout_boundary::BindFilterResources(
-                style,
-                &mut filters,
-                &bindings.svg_filter_graphs,
-            );
-        }
+        self.BindFilterResources(style, style.BackdropFilter(), &mut filters);
         filters
     }
 
@@ -1020,16 +1061,18 @@ impl FragmentPaintData {
         if !layers.iter().any(|layer| layer.svg_reference.is_some()) {
             return layers;
         }
-        match (self.GetLayoutObject(), self.SourceStyleResources()) {
-            (Some(object), Some(resources)) => {
+        match self.GetLayoutObject() {
+            Some(object) => {
                 crate::internal::boundary::layout_boundary::BindMaskResources(
                     object,
                     style,
                     &mut layers,
-                    &resources.svg_clip_resources,
+                    self.SvgResourceReferenceBox(object),
+                    self.SourceStyleResources()
+                        .map(|resources| &resources.svg_clip_resources),
                 );
             }
-            _ => {
+            None => {
                 for layer in &mut layers {
                     if layer.svg_reference.is_some() {
                         layer.image_state =
@@ -2657,8 +2700,6 @@ pub struct DocumentStyleResources<'a> {
     /// The resolved `fill: url()` / `stroke: url()` paint servers.
     pub fill_server: Option<&'a crate::internal::paint_input::SvgPaintServer>,
     pub stroke_server: Option<&'a crate::internal::paint_input::SvgPaintServer>,
-    /// The resolved `marker-*` resources (SVGResources markers).
-    pub markers: &'a [crate::internal::paint_input::SvgMarkerInstance],
     pub replaced_image_shader: Option<&'a crate::internal::paint_input::PaintShader>,
 }
 

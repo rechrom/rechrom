@@ -418,7 +418,22 @@ fn ResolveSvgMaskGeometry(
     object: [f64; 4],
     geometry_size: (f64, f64),
 ) {
+    let (clip, content_transform) = SvgMaskGeometry(resolved, object, geometry_size);
+    resolved.resolved_clip = Some(clip);
+    resolved.content_transform = content_transform;
+}
+
+/// The mask region and content transform of `graph` for a client whose
+/// object bounding box is `object`, read from the shared mask content
+/// without copying it (SVGMaskPainter / LayoutSVGResourceMasker
+/// ResourceBoundingBox and the maskContentUnits transform).
+fn SvgMaskGeometry(
+    graph: &paint_input_types::paint_input::SvgMaskGraph,
+    object: [f64; 4],
+    geometry_size: (f64, f64),
+) -> ([f64; 4], TransformMatrix) {
     use paint_input_types::paint_input::SvgMaskUnits;
+    let resolved = graph;
     let axis = |length: paint_input_types::paint_input::SvgClipLength,
                 origin: f64,
                 extent: f64,
@@ -439,8 +454,7 @@ fn ResolveSvgMaskGeometry(
     let y = axis(resolved.y, origin_y, basis_height, resolved.mask_units);
     let width = axis(resolved.width, 0.0, basis_width, resolved.mask_units);
     let height = axis(resolved.height, 0.0, basis_height, resolved.mask_units);
-    resolved.resolved_clip = Some([x, y, width.max(0.0), height.max(0.0)]);
-    resolved.content_transform = if resolved.content_units == SvgMaskUnits::kObjectBoundingBox {
+    let content_transform = if resolved.content_units == SvgMaskUnits::kObjectBoundingBox {
         let mut transform = ScaleTransform(object[2], object[3]);
         transform.values[12] = object[0];
         transform.values[13] = object[1];
@@ -448,6 +462,7 @@ fn ResolveSvgMaskGeometry(
     } else {
         TransformMatrix::default()
     };
+    ([x, y, width.max(0.0), height.max(0.0)], content_transform)
 }
 
 fn ResolvePatternMaskGeometry(
@@ -1770,9 +1785,10 @@ pub(crate) fn ResolveLocalSvgMask(
     resources: Option<&PaintResources>,
 ) -> (paint_artifact::PaintRect, Option<PaintShader>) {
     use paint_input_types::paint_input::SvgPatternData;
-    let mut resolved = graph.clone();
-    ResolveSvgMaskGeometry(
-        &mut resolved,
+    // The mask content is the LayoutSVGResourceMasker's, shared by `Arc`;
+    // only the client-specific region and content transform are derived.
+    let ([x, y, width, height], mask_content_transform) = SvgMaskGeometry(
+        graph,
         [
             (object.x - offset.x) / zoom,
             (object.y - offset.y) / zoom,
@@ -1781,7 +1797,6 @@ pub(crate) fn ResolveLocalSvgMask(
         ],
         (viewport.width, viewport.height),
     );
-    let [x, y, width, height] = resolved.resolved_clip.unwrap();
     let region = paint_artifact::PaintRect {
         x: offset.x + x * zoom,
         y: offset.y + y * zoom,
@@ -1797,7 +1812,7 @@ pub(crate) fn ResolveLocalSvgMask(
     );
     let content_transform = MultiplyTransforms(
         &TranslationTransform(-region.x, -region.y),
-        &MultiplyTransforms(&to_paint, &resolved.content_transform),
+        &MultiplyTransforms(&to_paint, &mask_content_transform),
     );
     let commands = ResolvePatternCommands(
         graph.commands.clone(),

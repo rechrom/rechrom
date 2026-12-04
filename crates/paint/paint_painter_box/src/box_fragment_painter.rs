@@ -4340,10 +4340,8 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         if !PaintsTextInPhase(phase) {
             return;
         }
-        // The text fragment's live style (fragment.Style()) and the SVG paint
-        // servers the document resolved for it (phase LD), borrowed.
+        // The text fragment's live style (fragment.Style()).
         let style = FragmentStyle(fragment);
-        let svg_servers = fragment.DocumentStyleResources();
         // HighlightPainter's ::selection layer style
         // (HighlightStyleUtils::HighlightPaintingStyle), each value read from
         // the live styles only while painting selected content.
@@ -4664,14 +4662,37 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         let svg_stroke = svg_stroke_context
             .as_ref()
             .map_or(style_values::SvgStroke(style), |paint| paint.color);
+        // The text's own `url()` paint servers (SVGObjectPainter::PreparePaint
+        // → LayoutSVGResourcePaintServer::ApplyShader), read through the
+        // fragment's SVGResources and shared by `Arc`; a context paint
+        // replaces them. Only SVG text paints with them.
+        let svg_object_bounding_box = svg.as_ref().map(|svg| PaintRect {
+            x: svg.visual_rect.offset.x,
+            y: svg.visual_rect.offset.y,
+            width: svg.visual_rect.size.width,
+            height: svg.visual_rect.size.height,
+        });
+        let own_svg_server = |stroke: bool, context: bool| {
+            if context {
+                return None;
+            }
+            crate::svg_context_paints::SvgPaintServerFor(
+                fragment,
+                style,
+                stroke,
+                svg_object_bounding_box?,
+            )
+        };
+        let svg_own_fill_server = own_svg_server(false, svg_fill_context.is_some());
+        let svg_own_stroke_server = own_svg_server(true, svg_stroke_context.is_some());
         let svg_fill_server = svg_fill_context
             .as_ref()
-            .map_or(svg_servers.fill_server, |paint| {
+            .map_or(svg_own_fill_server.as_deref(), |paint| {
                 paint.server.as_ref()
             });
         let svg_stroke_server = svg_stroke_context
             .as_ref()
-            .map_or(svg_servers.stroke_server, |paint| {
+            .map_or(svg_own_stroke_server.as_deref(), |paint| {
                 paint.server.as_ref()
             });
         let force_white_background = ShouldForceWhiteBackgroundForPrintEconomy(fragment);

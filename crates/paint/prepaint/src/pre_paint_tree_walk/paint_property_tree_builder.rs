@@ -111,6 +111,9 @@ pub(super) struct PaintPropertyTreeBuilder<'a> {
     // same `Arc`s into the occurrence's ObjectPaintProperties.
     own_key_start: usize,
     own_slot_nodes: Vec<(ObjectPaintPropertySlot, PaintPropertySlotNodeRef)>,
+    // The mask-image opacity suppression this build stored in its Effect
+    // node, written to the occurrence's FragmentData with the slots.
+    mask_suppresses_opacity: bool,
 }
 
 impl<'a> PaintPropertyTreeBuilder<'a> {
@@ -122,6 +125,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             source_cursor: None,
             own_key_start: 0,
             own_slot_nodes: Vec::new(),
+            mask_suppresses_opacity: false,
         }
     }
 
@@ -219,6 +223,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             foundation::LayoutUnit::FromDoubleRound(local_paint_offset.x),
             foundation::LayoutUnit::FromDoubleRound(local_paint_offset.y),
         ));
+        data.SetMaskSuppressesOpacity(self.mask_suppresses_opacity);
         // Source: paint_property_tree_builder.cc:4495-4516
         // InitPaintProperties (EnsurePaintProperties, or ClearPaintProperties
         // when the object needs none) and the per-node Update* / Clear*
@@ -459,6 +464,10 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             .filter(|_| establishes)
             .map(|style| StyleMaskLayers(fragment, style))
             .unwrap_or_default();
+        // Resolved once per property update and kept on the FragmentData
+        // (MaskAdjustedOpacityOf reads it outside an update).
+        self.mask_suppresses_opacity =
+            style.is_some_and(|style| MaskSuppressesOpacity(style, &authored_mask_images));
         node.opacity = parent_opacity
             * if establishes {
                 style.map_or(1.0, |style| {
