@@ -62,6 +62,7 @@ use super::layout_box_model_object::LayoutBoxModelObject;
 use super::layout_inline::LayoutInline;
 use super::layout_node_data::LayoutBoxRareData;
 use super::layout_node_metadata::{Element, Node};
+use super::anchor_map::DisplayLockElementSet;
 use super::layout_object::{
     BoxQuadType, HitTestLocation, HitTestResult, IncludeDescendants,
     LayoutObject, LayoutObjectClass, LocalRectForBoxQuad,
@@ -626,7 +627,7 @@ impl LayoutBox {
     // Chromium: core/layout/layout_box.cc:4693-4701. Read the canonical
     // fragment's retained order; do not bypass it through an unimplemented
     // embedding provider. A borrowed empty slice replaces the GC static vector.
-    pub fn ReadingFlowNodes(&self) -> &[Member<Node>] {
+    pub fn ReadingFlowNodes(&self) -> &[dom_node::Node] {
         self.CheckIsNotDestroyed();
         let fragment = self.GetPhysicalFragment(0);
         let Some(fragment) = (unsafe { fragment.as_ref() }) else {
@@ -663,7 +664,7 @@ impl LayoutBox {
         unsafe { LayoutBoxNonOverflowingScrollRangesProvider(self) }
     }
 
-    pub fn DisplayLocksAffectedByAnchors(&self) -> *const GCedHeapHashSet<Member<Element>> {
+    pub fn DisplayLocksAffectedByAnchors(&self) -> *const DisplayLockElementSet {
         unsafe { LayoutBoxDisplayLocksAffectedByAnchorsProvider(self) }
     }
 
@@ -1985,11 +1986,14 @@ impl LayoutBox {
     // cpp: layoutng/internal/layout_box_geometry.cc:706-712
     pub fn GetAnchorPositionScrollData(&self) -> *mut AnchorPositionScrollData {
         self.CheckIsNotDestroyed();
-        let element = DynamicTo::<Element>(self.GetNode());
-        if !element.is_null() {
-            return unsafe { &*element }.GetAnchorPositionScrollData();
-        }
-        std::ptr::null_mut()
+        // DynamicTo<Element>(GetNode())->GetAnchorPositionScrollData(): the
+        // element's ElementRareData slot, read through the leased Document.
+        self.GetDOMNode()
+            .filter(|node| node.IsElementNode())
+            .map_or(
+                std::ptr::null_mut(),
+                super::layout_object::GetElementAnchorPositionScrollData,
+            )
     }
 
     // cpp: layoutng/internal/layout_box_geometry.cc:714-720

@@ -14,10 +14,10 @@ use foundation::{
 };
 use layout_base::internal::anchor_map::{AnchorMap, PhysicalAnchorReference};
 use layout_base::internal::anchor_scope::ToAnchorScopedName;
-use layout_base::internal::css::out_of_flow_data::RememberedScrollOffsets;
+use layout_base::internal::css::out_of_flow_data::{RememberedScrollOffsets, ScrollOffsetPair};
 use layout_base::internal::grid_layout_data::GridLayoutData;
 use layout_base::internal::layout_box::LayoutBox;
-use layout_base::internal::layout_node_metadata::Element;
+use layout_base::internal::anchor_map::DisplayLockElementSet;
 use layout_base::internal::layout_object::LayoutObject;
 use layout_geometry::geometry::axis::PhysicalAxis;
 use layout_geometry::geometry::box_sides::PhysicalBoxSides;
@@ -111,7 +111,7 @@ pub struct AnchorEvaluatorImpl {
     needs_scroll_adjustment_in_x_: bool,
     needs_scroll_adjustment_in_y_: bool,
     did_resolve_anchor_with_running_transform_animation_: bool,
-    display_locks_affected_by_anchors_: *mut GCedHeapHashSet<Member<Element>>,
+    display_locks_affected_by_anchors_: *mut DisplayLockElementSet,
     remembered_scroll_offsets_: *const RememberedScrollOffsets,
     used_scroll_offsets_: *mut RememberedScrollOffsets,
 }
@@ -168,7 +168,7 @@ impl AnchorEvaluatorImpl {
     }
 
     // cpp: layoutng_out_of_flow/anchor_evaluator_impl.h:103-105
-    pub fn GetDisplayLocksAffectedByAnchors(&self) -> *mut GCedHeapHashSet<Member<Element>> {
+    pub fn GetDisplayLocksAffectedByAnchors(&self) -> *mut DisplayLockElementSet {
         self.display_locks_affected_by_anchors_
     }
 
@@ -322,7 +322,7 @@ impl AnchorEvaluatorImpl {
         if !display_locks.is_null() {
             if self.display_locks_affected_by_anchors_.is_null() {
                 self.display_locks_affected_by_anchors_ =
-                    MakeGarbageCollected(GCedHeapHashSet::<Member<Element>>::default());
+                    MakeGarbageCollected(DisplayLockElementSet::default());
             }
             for display_lock in unsafe { &*display_locks }.iter() {
                 unsafe { &mut *self.display_locks_affected_by_anchors_ }.insert(*display_lock);
@@ -465,13 +465,16 @@ impl AnchorEvaluatorImpl {
         match default_anchor_data.GetType() {
             StylePositionAnchorType::kNone => std::ptr::null(),
             StylePositionAnchorType::kAuto => {
-                if self.implicit_anchor_.is_null() {
+                // To<Element>(implicit_anchor_->GetNode()).
+                let Some(element) = (unsafe { self.implicit_anchor_.as_ref() })
+                    .and_then(LayoutObject::DOMNodeHandle)
+                else {
                     return std::ptr::null();
-                }
+                };
                 anchor_map.AnchorReference(
                     query_box,
                     self.query_box_actual_containing_block_,
-                    To::<Element>(unsafe { &*self.implicit_anchor_ }.GetNode()),
+                    element,
                 )
             }
             StylePositionAnchorType::kName => anchor_map.AnchorReference(
@@ -506,10 +509,18 @@ impl AnchorEvaluatorImpl {
             None
         }
         .unwrap_or_else(|| {
-            let anchored_element = To::<Element>(unsafe { &*self.query_box_ }.GetNode());
+            // To<Element>(query_box_->GetNode()).
+            let anchored_element = unsafe { &*self.query_box_ }.DOMNodeHandle();
             let anchor_object = anchor_reference.GetLayoutObject();
-            assert!(!anchored_element.is_null() && !anchor_object.is_null());
-            ComputeAnchorScrollOffsets(unsafe { &*anchored_element }, unsafe { &*anchor_object })
+            match (anchored_element, unsafe { anchor_object.as_ref() }) {
+                (Some(anchored_element), Some(anchor_object)) => {
+                    ComputeAnchorScrollOffsets(anchored_element, anchor_object)
+                }
+                _ => ScrollOffsetPair {
+                    scroll_offset_for_layout: PhysicalOffset::default(),
+                    scroll_offset_for_range_adjustment: PhysicalOffset::default(),
+                },
+            }
         });
 
         result.Move(&(-scroll_offsets.scroll_offset_for_layout));

@@ -19,7 +19,7 @@ use crate::internal::ink_overflow::{InkOverflow, InkOverflowType};
 use crate::internal::layout_block_flow::LayoutBlockFlow;
 use crate::internal::layout_box::LayoutBox;
 use crate::internal::layout_box_core_services::ApplyVisibleOverflowToClipRect;
-use crate::internal::layout_node_metadata::Node;
+
 use crate::internal::layout_object::{HitTestLocation, HitTestResult};
 use crate::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use crate::internal::layout_pass_scope::LayoutPassScope;
@@ -1550,7 +1550,7 @@ impl PhysicalBoxFragment {
     }
 
     // cpp: layoutng_fragment_tree/physical_box_fragment.h:106-111
-    pub fn ReadingFlowNodes(&self) -> *const GCedHeapVector<Member<Node>> {
+    pub fn ReadingFlowNodes(&self) -> *const GCedHeapVector<dom_node::Node> {
         let rare = unsafe { &*self.rare_data_.get() }.Get();
         if rare.is_null() {
             std::ptr::null()

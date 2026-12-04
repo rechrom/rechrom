@@ -708,6 +708,8 @@ fn create_managed_object(
             &storage.factories,
         );
         unsafe { &mut *created }.SetNodeMetadataForTreeUpdate(metadata_node);
+        // The factory's classification, fixed on the object at creation.
+        unsafe { &mut *created }.SetSourceKind(kind);
         created
     };
     // Node::layout_object_ is established by Blink's layout-tree attachment

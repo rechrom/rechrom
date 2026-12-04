@@ -768,8 +768,10 @@ fn LiveElementInputData(
     })
 }
 
+/// The source classification fixed on the LayoutObject at creation
+/// (`LayoutObject::SourceKind`); None for an anonymous object.
 pub(crate) fn LiveSourceKind(object: &LayoutObject) -> Option<NodeKind> {
-    LiveSourceNode(object).map(|node| node.InputKind())
+    object.SourceKind()
 }
 
 /// ImageElementBase::GetDecodingModeForPainting: the `decoding` attribute

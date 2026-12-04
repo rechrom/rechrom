@@ -144,19 +144,27 @@ fn GetPhysicalAlignment(
 }
 /// snap_coordinator.cc:304-367. Each source element is the native SnapArea's
 /// existing Member, not an independently looked-up or copied layout tree.
+/// The area is the real DOM element, read through the leased Document.
 fn CalculateSnapAreaData(
-    area: &Element,
+    area: dom_node::LiveNode<'_>,
     container: &LayoutBox,
     axes: PhysicalAxes,
     resolving: WritingDirectionMode,
 ) -> Result<cc::SnapAreaData, NativeSnapError> {
-    let style = unsafe { &*area.GetComputedStyle() };
     let mode = MapCoordinatesFlags::from_mode(MapCoordinatesMode::kTraverseDocumentBoundaries)
         | MapCoordinatesFlags::from_mode(MapCoordinatesMode::kIgnoreScrollOffset);
     let mut quads = foundation::Vector::<gfx::QuadF>::default();
-    let Some(box_) = (unsafe { area.GetLayoutBox().as_ref() }) else {
+    // area.GetLayoutBox().
+    let Some(box_) = (unsafe {
+        foundation::DynamicTo::<LayoutBox>(
+            crate::internal::layout_object::LayoutObjectFromNode(area),
+        )
+        .as_ref()
+    }) else {
         return Err(NativeSnapError::ColumnPseudoElementGeometry);
     };
+    // area.GetComputedStyle(): the ComputedStyle owner the LayoutBox shares.
+    let style = area.GetComputedStyle().unwrap_or_else(|| box_.StyleRef());
     box_.QuadsInAncestor(
         &mut quads,
         container as *const LayoutBox as *const LayoutBoxModelObject,
@@ -184,14 +192,14 @@ fn CalculateSnapAreaData(
     // compositor_element_id.cc:16-32,52-56. The namespace is retained verbatim;
     // remapping to cc's own namespace is reserved for cc-generated identities.
     let id = CompositorElementIdFromUniqueObjectId(
-        area.InputId(),
+        area.Id(),
         CompositorElementIdNamespace::kDOMNodeId,
     );
     Ok(cc::SnapAreaData::new(
         &align,
         &Rect(area_rect),
         style.ScrollSnapStop() == foundation::EScrollSnapStop::kAlways,
-        area.InputEditingFacts().has_focus_within,
+        area.EditingNodeFacts().has_focus_within,
         scroll_snap::ElementId::new(id.GetInternalValue()),
     ))
 }
@@ -250,7 +258,10 @@ impl PaintLayerScrollableArea {
         } else {
             for fragment in container.PhysicalFragments() {
                 for item in fragment.SnapAreas() {
-                    if let Some(area) = unsafe { item.GetElementIfConsumed().as_ref() } {
+                    if let Some(area) = item
+                        .GetElementIfConsumed()
+                        .and_then(crate::layout_engine::document_lease::LeasedNode)
+                    {
                         let area = CalculateSnapAreaData(
                             area,
                             container,
@@ -286,9 +297,11 @@ impl PaintLayerScrollableArea {
         targets: &mut cc::TargetSnapAreaElementIds,
         old: &cc::TargetSnapAreaElementIds,
     ) -> Result<(), NativeSnapError> {
-        let pseudo =
-            unsafe { container.GetNode().as_ref() }.ok_or(NativeSnapError::OverscrollAreaOrigin)?;
-        let origin = unsafe { pseudo.UltimateOriginatingElement().as_ref() }
+        let pseudo = container
+            .GetDOMNode()
+            .ok_or(NativeSnapError::OverscrollAreaOrigin)?;
+        let origin = pseudo
+            .UltimateOriginatingElement()
             .ok_or(NativeSnapError::OverscrollAreaOrigin)?;
         let rect = container.OverflowClipRect();
         let scroll_origin = container.ScrollOrigin();
@@ -302,7 +315,7 @@ impl PaintLayerScrollableArea {
             ),
             element_id: scroll_snap::ElementId::new(
                 CompositorElementIdFromUniqueObjectId(
-                    pseudo.InputId(),
+                    pseudo.Id(),
                     CompositorElementIdNamespace::kDOMNodeId,
                 )
                 .GetInternalValue(),
@@ -744,16 +757,19 @@ impl PaintLayerScrollableArea {
             .collect();
         for fragment in box_.PhysicalFragments() {
             for item in fragment.SnapAreas() {
-                if let Some(element) = unsafe { item.GetElementIfConsumed().as_ref() } {
+                if let Some(element) = item
+                    .GetElementIfConsumed()
+                    .and_then(crate::layout_engine::document_lease::LeasedNode)
+                {
                     let id = CompositorElementIdFromUniqueObjectId(
-                        element.InputId(),
+                        element.Id(),
                         CompositorElementIdNamespace::kDOMNodeId,
                     );
                     let id = scroll_snap::ElementId::new(id.GetInternalValue());
                     let index = *indices
                         .get(&id)
                         .expect("same source SnapArea belongs to snap data");
-                    data.UpdateSnapAreaFocus(index, element.InputEditingFacts().has_focus_within);
+                    data.UpdateSnapAreaFocus(index, element.EditingNodeFacts().has_focus_within);
                 }
             }
         }

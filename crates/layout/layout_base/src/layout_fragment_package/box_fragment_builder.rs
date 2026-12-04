@@ -24,7 +24,7 @@ use crate::internal::grid_layout_data::GridLayoutData;
 use crate::internal::inline_item_text_index::InlineItemTextIndex;
 use crate::internal::inline_node::InlineNode;
 use crate::internal::layout_input_node::LayoutInputNode;
-use crate::internal::layout_node_metadata::Node;
+
 use crate::internal::layout_object::LayoutObject;
 use crate::internal::layout_pass_scope::LayoutPassScope;
 use crate::internal::length_utils::CalculateChildAvailableSize;
@@ -125,7 +125,7 @@ pub struct BoxFragmentBuilder {
     pub(crate) grid_layout_data_: *const GridLayoutData,
     pub(crate) flex_layout_data_: *const DevtoolsFlexInfo,
     pub(crate) frame_set_layout_data_: Option<Box<FrameSetLayoutData>>,
-    pub(crate) reading_flow_nodes_: HeapVector<Member<Node>>,
+    pub(crate) reading_flow_nodes_: HeapVector<dom_node::Node>,
     pub(crate) sides_to_include_: LineLogicalBoxSides,
     pub(crate) custom_layout_data_: ScopedRefPtr<SerializedScriptValue>,
     pub(crate) mathml_paint_info_: *const MathMLPaintInfo,
@@ -915,7 +915,7 @@ impl BoxFragmentBuilder {
         self.frame_set_layout_data_ = Some(data);
     }
 
-    pub fn SetReadingFlowNodes(&mut self, nodes: HeapVector<Member<Node>>) {
+    pub fn SetReadingFlowNodes(&mut self, nodes: HeapVector<dom_node::Node>) {
         self.reading_flow_nodes_ = nodes;
     }
 

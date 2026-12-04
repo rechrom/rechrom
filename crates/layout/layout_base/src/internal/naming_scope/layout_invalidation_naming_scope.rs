@@ -5,26 +5,30 @@
 use std::hash::{Hash, Hasher};
 
 use foundation::{
-    AddIntToHash, AtomicString, GetHash, Member, ScopedCSSName, StyleNameScope, ValuesEquivalent,
-    Visitor,
+    AddIntToHash, AtomicString, HashInt64, Member, ScopedCSSName, StyleNameScope,
+    ValuesEquivalent, Visitor,
 };
 use layout_style::style::computed_style::ComputedStyle;
-
-use crate::internal::layout_node_metadata::Element;
 
 // cpp: layoutng/internal/naming_scope.h:36-70
 pub struct NamingScope {
     name_: Member<ScopedCSSName>,
-    scope_element_: Member<Element>,
+    // Blink `Member<const Element> scope_element_`: the real DOM element
+    // (dom_node::Node identity), or None for the document scope.
+    scope_element_: Option<dom_node::Node>,
 }
 
 impl NamingScope {
     // cpp: layoutng/internal/naming_scope.h:38-39
-    pub fn new(name: &ScopedCSSName, scope_element: *const Element) -> Self {
+    pub fn new(name: &ScopedCSSName, scope_element: Option<dom_node::Node>) -> Self {
         Self {
             name_: Member::from_ptr(name as *const ScopedCSSName as *mut ScopedCSSName),
-            scope_element_: Member::from_ptr(scope_element as *mut Element),
+            scope_element_: scope_element,
         }
+    }
+
+    pub fn GetScopeElement(&self) -> Option<dom_node::Node> {
+        self.scope_element_
     }
 
     // cpp: layoutng/internal/naming_scope.h:41-42
@@ -39,47 +43,51 @@ impl NamingScope {
     // cpp: layoutng/internal/naming_scope.h:49-53
     pub fn GetHash(&self) -> u32 {
         let mut hash = unsafe { &*self.name_.Get() }.GetHash();
-        AddIntToHash(&mut hash, GetHash(self.scope_element_.Get()));
+        // WTF::GetHash(scope_element_.Get()): the element's identity.
+        let element_hash = self.scope_element_.map_or(0, |element| {
+            let identity = element.Identity();
+            HashInt64(identity as u64 ^ (identity >> 64) as u64)
+        });
+        AddIntToHash(&mut hash, element_hash);
         hash
     }
 
     // cpp: layoutng/internal/naming_scope.cc:40-43
     pub fn Trace(&self, visitor: &mut Visitor) {
         visitor.Trace(&self.name_);
-        visitor.Trace(&self.scope_element_);
     }
 
-    // cpp: layoutng/internal/naming_scope.cc:45-69
+    // cpp: layoutng/internal/naming_scope.cc:45-69 over the live DOM: the
+    // inclusive flat-tree ancestor element (LayoutTreeBuilderTraversal::
+    // ParentElement) whose ComputedStyle scope covers `name`.
     #[inline(never)]
     pub fn FindScopeElement<F>(
         name: &ScopedCSSName,
-        start_element: &Element,
+        start_element: dom_node::LiveNode<'_>,
         get_scope: F,
-    ) -> *const Element
+    ) -> Option<dom_node::Node>
     where
         F: for<'a> Fn(&'a ComputedStyle) -> &'a StyleNameScope,
     {
-        let mut element = start_element as *const Element;
-        while !element.is_null() {
-            let node = unsafe { &(*element).container.node };
-            let style = node.GetComputedStyle();
-            if !style.is_null() {
-                let scope = get_scope(unsafe { &*style });
-                if IsWithinScope(name, scope) {
-                    return element;
+        let mut element = Some(start_element);
+        while let Some(current) = element {
+            if current.IsElementNode() {
+                if let Some(style) = current.GetComputedStyle() {
+                    if IsWithinScope(name, get_scope(style)) {
+                        return Some(current.Handle());
+                    }
                 }
             }
-            element = node.parentElement();
+            element = current.LayoutTreeBuilderParent();
         }
-        std::ptr::null()
+        None
     }
 }
 
 // cpp: layoutng/internal/naming_scope.h:44-47
 impl PartialEq for NamingScope {
     fn eq(&self, other: &Self) -> bool {
-        ValuesEquivalent(&self.name_, &other.name_)
-            && self.scope_element_.Get() == other.scope_element_.Get()
+        ValuesEquivalent(&self.name_, &other.name_) && self.scope_element_ == other.scope_element_
     }
 }
 

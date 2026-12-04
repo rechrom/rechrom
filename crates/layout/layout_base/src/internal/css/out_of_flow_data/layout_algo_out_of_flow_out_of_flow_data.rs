@@ -3,12 +3,12 @@
 #![allow(non_snake_case)]
 
 use cssom::css_property_value_set::CSSPropertyValueSet;
-use foundation::{LayoutUnit, Member, PhysicalOffset, Visitor, WeakHeapHashMap, WeakMember};
+use foundation::{LayoutUnit, Member, PhysicalOffset, Visitor};
 use layout_style::style::position_try_fallbacks::TryTacticList;
 
+use crate::internal::anchor_map::AnchorElement;
 use crate::internal::css::successful_position_fallback::SuccessfulPositionFallback;
 use crate::internal::layout_box::LayoutBox;
-use crate::internal::layout_node_metadata::Element;
 use crate::internal::node_rare_data_field::NodeRareDataField;
 
 // cpp: layoutng/internal/css/out_of_flow_data.h:21-21
@@ -26,31 +26,29 @@ pub struct ScrollOffsetPair {
 }
 
 // cpp: layoutng/internal/css/out_of_flow_data.h:42-90
+// `HeapHashMap<WeakMember<const Element>, ScrollOffsetPair>` keyed by the
+// real DOM element (dom_node::Node identity). A node id is never reused, so
+// an entry for a removed element can only miss, as a cleared weak key does.
 #[derive(Default)]
 pub struct RememberedScrollOffsets {
-    offsets_: WeakHeapHashMap<Element, ScrollOffsetPair>,
+    offsets_: std::collections::HashMap<AnchorElement, ScrollOffsetPair>,
 }
 
 impl RememberedScrollOffsets {
     // cpp: layoutng/internal/css/out_of_flow_data.h:47-55
-    pub fn GetOffsetsForAnchor(&self, anchor: *const Element) -> Option<ScrollOffsetPair> {
-        if anchor.is_null() {
-            return None;
-        }
-        self.offsets_
-            .get(&WeakMember::from_ptr(anchor as *mut Element))
-            .cloned()
+    pub fn GetOffsetsForAnchor(&self, anchor: AnchorElement) -> Option<ScrollOffsetPair> {
+        self.offsets_.get(&anchor).cloned()
     }
 
     // cpp: layoutng/internal/css/out_of_flow_data.h:56-75
     pub fn GetOffset(
         &self,
-        anchor: *const Element,
+        anchor: Option<AnchorElement>,
         kind: RememberedScrollOffsetType,
         needs_x: bool,
         needs_y: bool,
     ) -> Option<PhysicalOffset> {
-        let offsets = self.GetOffsetsForAnchor(anchor)?;
+        let offsets = self.GetOffsetsForAnchor(anchor?)?;
         let mut result = match kind {
             RememberedScrollOffsetType::kLayout => offsets.scroll_offset_for_layout,
             RememberedScrollOffsetType::kRangeAdjustment => {
@@ -67,17 +65,13 @@ impl RememberedScrollOffsets {
     }
 
     // cpp: layoutng/internal/css/out_of_flow_data.h:76-79
-    pub fn SetOffsetsForAnchor(&mut self, anchor: *const Element, offsets: &ScrollOffsetPair) {
-        self.offsets_.Set(
-            WeakMember::from_ptr(anchor as *mut Element),
-            offsets.clone(),
-        );
+    pub fn SetOffsetsForAnchor(&mut self, anchor: AnchorElement, offsets: &ScrollOffsetPair) {
+        self.offsets_.insert(anchor, offsets.clone());
     }
 
     // cpp: layoutng/internal/css/out_of_flow_data.h:85-85
-    pub fn Trace(&self, visitor: &mut Visitor) {
-        visitor.Trace(&self.offsets_);
-    }
+    // The element keys carry no layout-heap edge.
+    pub fn Trace(&self, _visitor: &mut Visitor) {}
 }
 
 // cpp: layoutng/internal/css/out_of_flow_data.h:81-83

@@ -2,7 +2,7 @@
 
 use std::ffi::c_void;
 
-use foundation::DynamicTo;
+use foundation::MakeGarbageCollected;
 use crate::inline_cursor::InlineCursor;
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::style_difference::StyleDifference;
@@ -10,9 +10,13 @@ use layout_style::style::style_position_anchor::Type as AnchorType;
 
 use crate::inline_paint_context::InlinePaintContext;
 
+use super::super::anchor_position_scroll_data::AnchorPositionScrollData;
 use super::super::layout_box_model_object::LayoutBoxModelObject;
-use super::super::layout_node_metadata::Element;
-use super::super::layout_object::{LayoutObject, StyleChangeContext};
+use super::super::layout_input::LiveNode;
+use super::super::layout_object::{
+    GetElementAnchorPositionScrollData, ImplicitAnchorElement, LayoutObject,
+    SetElementAnchorPositionScrollData, StyleChangeContext,
+};
 use super::super::loader::resource::image_resource_observer::CanDeferInvalidation;
 
 // C++'s unqualified call in LayoutBoxModelObject::StyleDidChange is virtual.
@@ -20,13 +24,13 @@ use super::super::loader::resource::image_resource_observer::CanDeferInvalidatio
 use crate::block_virtual_dispatch::DispatchLayoutBoxModelUpdateFromStyle;
 
 // cpp: layoutng/internal/layout_box_model_lifecycle.cc:18-37
-fn NeedsAnchorPositionScrollData(element: &Element, style: &ComputedStyle) -> bool {
+fn NeedsAnchorPositionScrollData(element: LiveNode<'_>, style: &ComputedStyle) -> bool {
     if !style.HasOutOfFlowPosition() {
         return false;
     }
     match style.GetDefaultAnchorData().GetType() {
         AnchorType::kNone => false,
-        AnchorType::kAuto => !element.ImplicitAnchorElement().is_null(),
+        AnchorType::kAuto => ImplicitAnchorElement(element).is_some(),
         AnchorType::kName => true,
         AnchorType::kNormal => std::process::abort(),
     }
@@ -97,12 +101,20 @@ impl LayoutBoxModelObject {
                 unsafe { &mut *scrollable_area }.UpdateAfterStyleChange(old_style);
             }
         }
-        let element = DynamicTo::<Element>(self.GetNode());
-        if !element.is_null() {
-            if NeedsAnchorPositionScrollData(unsafe { &*element }, new_style) {
-                unsafe { &mut *element }.EnsureAnchorPositionScrollData();
-            } else {
-                unsafe { &mut *element }.RemoveAnchorPositionScrollData();
+        // DynamicTo<Element>(GetNode()) is the real DOM element; its
+        // AnchorPositionScrollData lives on its ElementRareData.
+        if let Some(element) = self.GetDOMNode().filter(|node| node.IsElementNode()) {
+            if NeedsAnchorPositionScrollData(element, new_style) {
+                // Element::EnsureAnchorPositionScrollData (element.cc).
+                if GetElementAnchorPositionScrollData(element).is_null() {
+                    SetElementAnchorPositionScrollData(
+                        element,
+                        MakeGarbageCollected(AnchorPositionScrollData::new(element.Handle())),
+                    );
+                }
+            } else if !GetElementAnchorPositionScrollData(element).is_null() {
+                // Element::RemoveAnchorPositionScrollData (element.cc).
+                SetElementAnchorPositionScrollData(element, std::ptr::null_mut());
             }
         }
     }

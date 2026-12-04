@@ -69,17 +69,16 @@ pub fn LayoutBoxAcceptableImplicitAnchor(box_: &LayoutBox) -> *const LayoutObjec
     if !box_.IsOutOfFlowPositioned() {
         return std::ptr::null();
     }
-    let element = DynamicTo::<Element>(box_.GetNode());
-    let anchor_element = if element.is_null() {
-        std::ptr::null_mut()
-    } else {
-        unsafe { &*element }.container.node.ImplicitAnchorElement()
+    // DynamicTo<Element>(GetNode())->ImplicitAnchorElement(), over the live
+    // DOM, and its GetLayoutObject().
+    let Some(anchor_element) = box_
+        .GetDOMNode()
+        .filter(|node| node.IsElementNode())
+        .and_then(super::super::layout_object::ImplicitAnchorElement)
+    else {
+        return std::ptr::null();
     };
-    let anchor = if anchor_element.is_null() {
-        std::ptr::null_mut()
-    } else {
-        unsafe { &*anchor_element }.container.node.GetLayoutObject()
-    };
+    let anchor = super::super::layout_object::LayoutObjectForNode(anchor_element);
     if anchor.is_null() {
         return std::ptr::null();
     }

@@ -900,8 +900,6 @@ pub struct Element {
     used_canvas_transform_: Option<gfx::Transform>,
     saved_layer_scroll_offset_: ScrollOffset,
     timeline_trigger_names_: Vec<Member<ScopedCSSName>>,
-    anchor_scroll_data_: Member<super::anchor_position_scroll_data::AnchorPositionScrollData>,
-    out_of_flow_data_: Member<super::css::out_of_flow_data::OutOfFlowData>,
     active_transform_animations_: u8,
     may_be_implicit_anchor_: bool,
     // cpp: core/html/canvas/image_element_base.h (last_painted_image_id_).
@@ -1098,49 +1096,9 @@ impl Element {
         &self.timeline_trigger_names_
     }
 
-    // cpp: layoutng/internal/layout_node_metadata.h:223-227
-    pub fn GetAnchorPositionScrollData(
-        &self,
-    ) -> *mut super::anchor_position_scroll_data::AnchorPositionScrollData {
-        self.anchor_scroll_data_.Get()
-    }
-
-    // cpp: layoutng/internal/anchor_position_scroll_data.cc:32-36
-    pub fn EnsureAnchorPositionScrollData(
-        &mut self,
-    ) -> &mut super::anchor_position_scroll_data::AnchorPositionScrollData {
-        if self.anchor_scroll_data_.Get().is_null() {
-            let ptr = MakeGarbageCollected(
-                super::anchor_position_scroll_data::AnchorPositionScrollData::new(self),
-            );
-            self.anchor_scroll_data_ = Member::from_ptr(ptr);
-        }
-        unsafe { &mut *self.anchor_scroll_data_.Get() }
-    }
-    pub fn RemoveAnchorPositionScrollData(&mut self) {
-        self.anchor_scroll_data_ = Member::default();
-    }
-    pub fn GetOutOfFlowData(&self) -> *mut super::css::out_of_flow_data::OutOfFlowData {
-        self.out_of_flow_data_.Get()
-    }
-
-    // cpp: layoutng_out_of_flow/out_of_flow_element_data.cc:11-15
-    pub fn EnsureOutOfFlowData(&mut self) -> &mut super::css::out_of_flow_data::OutOfFlowData {
-        if self.out_of_flow_data_.Get().is_null() {
-            self.out_of_flow_data_ = Member::from_ptr(MakeGarbageCollected(
-                super::css::out_of_flow_data::OutOfFlowData::default(),
-            ));
-        }
-        unsafe { &mut *self.out_of_flow_data_.Get() }
-    }
-
-    // Keep the narrow write interface used by shared-assembly providers.
-    pub fn SetOutOfFlowDataForAssembly(
-        &mut self,
-        data: *mut super::css::out_of_flow_data::OutOfFlowData,
-    ) {
-        self.out_of_flow_data_ = Member::from_ptr(data);
-    }
+    // AnchorPositionScrollData and OutOfFlowData live on the real element's
+    // ElementRareData (layout_object::{Get,Set}Element{AnchorPositionScroll,
+    // OutOfFlow}Data).
 
     // cpp: layoutng/internal/layout_node_metadata.cc:482-493
     pub fn HasActiveTransformAnimation(&self, property: TransformAnimation) -> bool {
@@ -1162,8 +1120,6 @@ impl Element {
     // cpp: layoutng/internal/layout_node_metadata.cc:475-480
     pub fn Trace(&self, visitor: &mut Visitor) {
         self.container.Trace(visitor);
-        visitor.Trace(&self.anchor_scroll_data_);
-        visitor.Trace(&self.out_of_flow_data_);
         visitor.Trace(&self.timeline_trigger_names_);
     }
 }

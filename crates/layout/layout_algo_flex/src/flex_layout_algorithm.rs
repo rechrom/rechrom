@@ -40,7 +40,7 @@ use layout_base::internal::layout_algorithm::{
     LayoutAlgorithm, LayoutAlgorithmParams, RelayoutAlgorithm, RelayoutType,
 };
 use layout_base::internal::layout_input_node::{LayoutInputNode, MinMaxSizesFloatInput};
-use layout_base::internal::layout_node_metadata::Node;
+use layout_base::internal::layout_input::DOMNode;
 use layout_base::internal::layout_pass_scope::LayoutPassScope;
 use layout_base::internal::length_utils::{
     BlockSizeFromAspectRatio, CalculateChildPercentageSize, CalculateInitialFragmentGeometry,
@@ -87,15 +87,17 @@ use layout_geometry::geometry::logical_offset::LogicalOffset;
 
 // cpp: layoutng_flex/flex_layout_algorithm.cc:612-628
 fn AppendReadingFlowLine(
-    nodes: &mut HeapVector<Member<Node>>,
+    nodes: &mut HeapVector<DOMNode>,
     items: &HeapVector<FlexItem, 4>,
     line: &FlexLine,
     reverse_items: bool,
 ) {
+    // `item.ng_input_node.GetDOMNode()`: the real DOM node of the item's
+    // LayoutBox (None for an anonymous item).
     let mut append_item = |index: WtfSizeT| {
-        let node = items[index as usize].block_node.GetDOMNode();
-        if !node.is_null() {
-            nodes.push(Member::from_ptr(node));
+        let box_ = items[index as usize].block_node.GetLayoutBox();
+        if let Some(node) = unsafe { box_.as_ref() }.and_then(|box_| box_.DOMNodeHandle()) {
+            nodes.push(node);
         }
     };
     if reverse_items {
@@ -640,7 +642,7 @@ impl FlexLayoutAlgorithm {
         ) {
             return;
         }
-        let mut nodes: HeapVector<Member<Node>> = HeapVector::default();
+        let mut nodes: HeapVector<DOMNode> = HeapVector::default();
         nodes.reserve(self.flex_items_.len());
         let reverse_items = reading_flow == EReadingFlow::kFlexFlow && self.is_reverse_direction_;
         let reverse_lines = reading_flow == EReadingFlow::kFlexFlow && self.is_wrap_reverse_;

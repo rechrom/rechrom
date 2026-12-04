@@ -41,7 +41,7 @@ pub(super) fn AnchorMapEntries(map: &AnchorMap) -> std::vec::IntoIter<AnchorMapE
     }
     for (key, value) in map.implicit_anchors_.iter() {
         entries.push(AnchorMapEntry {
-            key: AnchorKey::Implicit(key.Get()),
+            key: AnchorKey::Implicit(*key),
             value: value.Get(),
         });
     }
@@ -132,7 +132,7 @@ pub(super) fn AnchorMapSetFromChild(
     container_object: &LayoutObject,
     container_size: PhysicalSize,
     options: AnchorMapSetOptions,
-    element_for_display_lock: *mut Element,
+    element_for_display_lock: Option<AnchorElement>,
 ) {
     let child_map = child.GetAnchorMap();
     debug_assert!(!child_map.is_null());
@@ -150,14 +150,14 @@ pub(super) fn AnchorMapSetFromChild(
             );
 
             let mut display_locks = std::ptr::null_mut();
-            if !current.GetDisplayLocks().Get().is_null() || !element_for_display_lock.is_null() {
-                display_locks = MakeGarbageCollected(GCedHeapHashSet::default());
+            if !current.GetDisplayLocks().Get().is_null() || element_for_display_lock.is_some() {
+                display_locks = MakeGarbageCollected(DisplayLockElementSet::default());
             }
             if !current.GetDisplayLocks().Get().is_null() {
                 unsafe { *display_locks = (&*current.GetDisplayLocks().Get()).clone() };
             }
-            if !element_for_display_lock.is_null() {
-                unsafe { &mut *display_locks }.insert(Member::from_ptr(element_for_display_lock));
+            if let Some(element_for_display_lock) = element_for_display_lock {
+                unsafe { &mut *display_locks }.insert(element_for_display_lock);
             }
             debug_assert!(!current.GetLayoutObject().is_null());
             let child_object = child.GetLayoutObject();

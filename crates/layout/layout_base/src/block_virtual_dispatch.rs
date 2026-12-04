@@ -9,7 +9,7 @@ use crate::internal::layout_block_flow::LayoutBlockFlow;
 use crate::internal::layout_box::LayoutBox;
 use crate::internal::layout_box_model_object::LayoutBoxModelObject;
 use crate::internal::layout_inline::LayoutInline;
-use crate::internal::layout_object::{LayoutObject, LayoutObjectClass};
+use crate::internal::layout_object::{LayoutObject, LayoutObjectClass, LayoutObjectTypeTags};
 use crate::internal::layout_object::{RecalcScrollableOverflowResult, StyleChangeContext};
 use crate::internal::layout_object_child_list::LayoutObjectChildList;
 use crate::internal::layout_object_factory_set::{GridObjectVirtuals, LayoutObjectFactorySet};
@@ -255,16 +255,16 @@ fn EmbeddedIdentity(
     }
     // LayoutTreeBuilder creates LayoutIFrame for HTMLFrameElementBase /
     // HTMLFencedFrameElement and LayoutEmbeddedObject for HTMLPlugInElement
-    // (html_iframe_element.cc, html_plugin_element.cc CreateLayoutObject).
+    // (html_iframe_element.cc, html_plugin_element.cc CreateLayoutObject);
+    // the creation-time type tag records the choice.
     use crate::internal::layout_input::EmbeddedContentKind;
-    let node = unsafe { &*object }.GetDOMNode()?;
-    if !node.IsAnyHTMLElement() {
-        return None;
-    }
-    match node.LocalName() {
-        "frame" | "iframe" | "fencedframe" => Some(EmbeddedContentKind::Frame),
-        "embed" | "object" => Some(EmbeddedContentKind::Object),
-        _ => None,
+    let tags = unsafe { &*object }.TypeTags();
+    if tags.Has(LayoutObjectTypeTags::kFrame) {
+        Some(EmbeddedContentKind::Frame)
+    } else if tags.Has(LayoutObjectTypeTags::kEmbeddedObject) {
+        Some(EmbeddedContentKind::Object)
+    } else {
+        None
     }
 }
 // Source layout_embedded_content.h:75-78, layout_iframe.h:48-51,
@@ -289,8 +289,8 @@ pub extern "Rust" fn DispatchLayoutObjectIsMedia(object: *const LayoutObject) ->
     }
     // HTMLMediaElement::CreateLayoutObject; generated content binds no node_.
     unsafe { &*object }
-        .GetDOMNode()
-        .is_some_and(|node| node.IsMediaElement())
+        .TypeTags()
+        .Has(LayoutObjectTypeTags::kMedia)
 }
 
 // cpp: core/layout/layout_video.h:83-85
@@ -300,8 +300,8 @@ pub extern "Rust" fn DispatchLayoutObjectIsVideo(object: *const LayoutObject) ->
     }
     // HTMLVideoElement::CreateLayoutObject.
     unsafe { &*object }
-        .GetDOMNode()
-        .is_some_and(|node| node.IsVideoElement())
+        .TypeTags()
+        .Has(LayoutObjectTypeTags::kVideo)
 }
 
 // Chromium creates LayoutImage for ordinary HTML images, image-submit
@@ -334,16 +334,12 @@ fn IsLayoutImage(object: *const LayoutObject) -> bool {
     if object.DOMNodeHandle().is_none() {
         return IsLayoutImageIdentity(runtime_class, true, false, false);
     }
-    let Some(node) = object.GetDOMNode() else {
-        return false;
-    };
-    IsLayoutImageIdentity(
-        runtime_class,
-        false,
-        node.IsHTMLImageElement(),
-        node.IsHTMLElement("input")
-            && node.InputType() == Some(dom_node::persistent_document::DOMInputType::kImage),
-    )
+    // HTMLImageElement / ImageInputType::CreateLayoutObject, recorded on the
+    // object at creation.
+    let image_element = object
+        .TypeTags()
+        .Has(LayoutObjectTypeTags::kImageElement);
+    IsLayoutImageIdentity(runtime_class, false, image_element, false)
 }
 
 pub extern "Rust" fn DispatchLayoutObjectIsLayoutImage(object: *const LayoutObject) -> bool {
@@ -410,8 +406,8 @@ pub extern "Rust" fn DispatchLayoutObjectIsCanvas(object: *const LayoutObject) -
     class(object);
     // HTMLCanvasElement::CreateLayoutObject.
     unsafe { &*object }
-        .GetDOMNode()
-        .is_some_and(|node| node.IsHTMLElement("canvas"))
+        .TypeTags()
+        .Has(LayoutObjectTypeTags::kCanvas)
 }
 
 // cpp: third_party/blink/renderer/core/layout/layout_object.h:2160-2161
@@ -676,8 +672,8 @@ pub extern "Rust" fn DispatchLayoutObjectIsBR(object: *const LayoutObject) -> bo
     }
     // HTMLBRElement::CreateLayoutObject creates LayoutBR.
     unsafe { &*object }
-        .GetDOMNode()
-        .is_some_and(|node| node.IsHTMLElement("br"))
+        .TypeTags()
+        .Has(LayoutObjectTypeTags::kBR)
 }
 
 // cpp: core/layout/layout_replaced.h:163-166

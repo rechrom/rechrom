@@ -18,7 +18,7 @@ use crate::internal::devtools_flex_info::DevtoolsFlexInfo;
 use crate::internal::early_break::EarlyBreak;
 use crate::internal::exclusions::exclusion_space::ExclusionSpace;
 use crate::internal::grid_layout_data::GridLayoutData;
-use crate::internal::layout_node_metadata::Element;
+use crate::internal::anchor_map::DisplayLockElementSet;
 use crate::internal::layout_object::LayoutObject;
 use crate::internal::non_overflowing_scroll_range::NonOverflowingScrollRange;
 use crate::internal::table_constraint_space_data::TableConstraintSpaceData;
@@ -245,7 +245,7 @@ pub struct LayoutResultRareData {
     pub block_end_annotation_space: LayoutUnit,
     pub lines_until_clamp: i32,
     pub line_clamp_after_layout_object: WeakMember<LayoutObject>,
-    pub display_locks_affected_by_anchors: Member<GCedHeapHashSet<Member<Element>>>,
+    pub display_locks_affected_by_anchors: Member<DisplayLockElementSet>,
     pub flex_layout_data_: Member<DevtoolsFlexInfo>,
     pub clearance_after_line_: LayoutUnit,
     pub trim_block_end_by_: LayoutUnit,
@@ -1264,7 +1264,7 @@ impl LayoutResult {
     }
 
     // cpp: layoutng_fragment_tree/layout_result.h:476-482
-    pub fn DisplayLocksAffectedByAnchors(&self) -> *const GCedHeapHashSet<Member<Element>> {
+    pub fn DisplayLocksAffectedByAnchors(&self) -> *const DisplayLockElementSet {
         self.rare().map_or(std::ptr::null(), |rare| {
             rare.display_locks_affected_by_anchors.Get()
         })
@@ -1306,7 +1306,7 @@ impl MutableForOutOfFlow<'_> {
     // cpp: layoutng_out_of_flow/out_of_flow_element_data.cc:49-55
     pub fn SetDisplayLocksAffectedByAnchors(
         &self,
-        display_locks: *mut GCedHeapHashSet<Member<Element>>,
+        display_locks: *mut DisplayLockElementSet,
     ) {
         let result = self.layout_result_;
         if !unsafe { &*result.rare_data_.get() }.Get().is_null() || !display_locks.is_null() {

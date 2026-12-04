@@ -2724,8 +2724,7 @@ impl LayoutNode<'_> {
         };
         box_.ReadingFlowNodes()
             .iter()
-            .filter_map(|node| unsafe { node.Get().as_ref() })
-            .map(|node| node.InputId())
+            .map(|node| node.Id())
             .collect()
     }
 }
