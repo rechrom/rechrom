@@ -113,10 +113,10 @@ fn IsTextControl(document: &dom::Document, node: u64) -> bool {
     })
 }
 fn IsEditable(document: &dom::Document, node: u64) -> bool {
-    foundation::editable::IsEditable(
+    dom_values::editable::IsEditable(
         &dom::persistent_document::DOMEditableFacts(document),
         node,
-        foundation::editable::EditableFeatures::default(),
+        dom_values::editable::EditableFeatures::default(),
     )
 }
 fn TreeScope(document: &dom::Document, node: u64) -> u64 {

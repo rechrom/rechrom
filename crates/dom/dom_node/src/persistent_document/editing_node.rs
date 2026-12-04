@@ -355,8 +355,8 @@ impl PersistentDocument {
     pub fn NativeArrowKeyClass(
         &self,
         node: usize,
-    ) -> foundation::focusgroup_flags::NativeArrowKeyClass {
-        use foundation::focusgroup_flags::NativeArrowKeyClass as C;
+    ) -> dom_values::focusgroup_flags::NativeArrowKeyClass {
+        use dom_values::focusgroup_flags::NativeArrowKeyClass as C;
         let owner = &self.arena[node];
         match owner.class {
             DOMNodeClass::HTMLInputElement | DOMNodeClass::MediaControlInput { .. } => C::Input,

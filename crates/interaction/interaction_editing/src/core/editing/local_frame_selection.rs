@@ -245,10 +245,10 @@ impl CanonicalSelectionOwner {
             let new_focus = selection.0.and_then(|value| value.focus.node_id);
             let new_focus_is_editable = new_focus.is_some_and(|node| {
                 let owner = self.document.borrow();
-                foundation::editable::IsEditable(
+                dom_values::editable::IsEditable(
                     &dom::persistent_document::DOMEditableFacts(owner.GetDocument()),
                     node,
-                    foundation::editable::EditableFeatures::default(),
+                    dom_values::editable::EditableFeatures::default(),
                 )
             });
             let new_style_owner = new_focus

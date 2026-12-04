@@ -113,7 +113,7 @@ pub trait ScopedEventListenerInvoker {
 pub trait ScriptForbiddenScope {}
 /// scheduler::TaskAttributionInfo, the state captured for an enqueued event
 /// (event_target.cc:1137-1148).
-pub type TaskAttributionState = foundation::task_attribution::TaskAttributionInfo;
+pub type TaskAttributionState = dom_values::task_attribution::TaskAttributionInfo;
 pub trait EventTargetHost {
     /// EventTarget.cc:1163-1167. The scope is provided by the actual executing
     /// Window's performance owner; dispatch never imports the default package.

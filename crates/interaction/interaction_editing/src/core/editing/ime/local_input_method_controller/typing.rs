@@ -299,7 +299,7 @@ impl Host<'_, '_> {
             fn RootEditableElement(&self, selection: &ImeTypingSelection) -> Option<u64> {
                 let owner = self.0.commands.document.borrow();
                 let document = owner.GetDocument();
-                foundation::editable::RootEditableElement(
+                dom_values::editable::RootEditableElement(
                     &dom::persistent_document::DOMEditableFacts(document),
                     selection.0.anchor.node_id?,
                     Default::default(),
@@ -499,7 +499,7 @@ impl History<'_, '_> {
     }
     pub(crate) fn RootEditableElement(&self, selection: &ImeTypingSelection) -> Option<u64> {
         let owner = self.0.document.borrow();
-        foundation::editable::RootEditableElement(
+        dom_values::editable::RootEditableElement(
             &dom::persistent_document::DOMEditableFacts(owner.GetDocument()),
             selection.0.anchor.node_id?,
             Default::default(),

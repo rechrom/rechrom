@@ -524,7 +524,7 @@ impl<S: InvocationStore> ScriptInvocation for ScriptStateInvocation<'_, '_, S> {
             location: message.location.map(location),
         }
     }
-    fn TaskAttributionTracker(&self) -> Option<Rc<foundation::task_attribution::TaskAttributionTracker>> {
+    fn TaskAttributionTracker(&self) -> Option<Rc<dom_values::task_attribution::TaskAttributionTracker>> {
         Some(self.0.runtime.borrow().TaskAttributionTracker())
     }
     fn IsInContext(&self) -> bool {

@@ -1,7 +1,7 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: core/html/anchor_element_utils.h:30-39; .cc:197-230.
 // Shared pure parser; canonical DOM anchor classes retain the result.
-pub use foundation::anchor_element_utils::ParseRelAttribute;
+pub use dom_values::anchor_element_utils::ParseRelAttribute;
 
 // Source .cc:43-97,120-194,233-277; PingLoader.cc:132-169.
 use crate::bindings::core::v8::script_promise::ScriptInvocation;

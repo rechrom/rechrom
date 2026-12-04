@@ -535,7 +535,7 @@ impl ScrollbarSource for NativePointerScrollbar {
     fn SetPaintArtifactCompositorNeedsUpdate(&self) {
         self.controls.ScrollbarPaintArtifactCompositorNeedsUpdate();
     }
-    fn InputState(&self) -> &foundation::scrollbar_input_state::ScrollbarInputState {
+    fn InputState(&self) -> &dom_values::scrollbar_input_state::ScrollbarInputState {
         self.native().InputState()
     }
     fn Connected(&self) -> bool {

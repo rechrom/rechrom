@@ -1,6 +1,6 @@
 //! Lifetime-bound queries over the resident native table owners.
 use super::*;
-use foundation::table_focusgroup::TableFocusgroupFacts;
+use dom_values::table_focusgroup::TableFocusgroupFacts;
 
 #[derive(Clone, Copy)]
 pub struct TableFocusgroupCursor<'a> {

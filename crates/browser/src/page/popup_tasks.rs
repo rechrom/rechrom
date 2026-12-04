@@ -4,7 +4,7 @@
 //! Interaction owns the task bodies; Page selects one due ordinary task and
 //! lends the current dispatcher only while that task runs.
 use super::*;
-use foundation::popup_types::PopupTaskId;
+use dom_values::popup_types::PopupTaskId;
 use interaction::embedder::event_handler::LocalFrameViewScrollableAreas;
 use interaction::{
     embedder::popup::{InstallPopupLifecycleServices, PointerDomError, PopupLifecycleServices},

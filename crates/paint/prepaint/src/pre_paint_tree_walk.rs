@@ -1077,7 +1077,7 @@ pub struct PrePaintTreeWalk {
     transform_world_memo: HashMap<usize, (Arc<TransformPaintPropertyNode>, TransformMatrix)>,
     pub stats: PrePaintUpdateStats,
     intersection_observation_state:
-        foundation::intersection_observation_state::IntersectionObservationState,
+        dom_values::intersection_observation_state::IntersectionObservationState,
     /// Visited objects whose paint flags this walk consumed. Chromium clears
     /// them once per object after WalkLayoutObject handled every fragment of
     /// it (pre_paint_tree_walk.cc:1584-1585); PrePaint reads the bits at each
@@ -5058,7 +5058,7 @@ fn ArtifactViewport(resources: Option<&PaintResources>) -> Option<PaintRect> {
 impl PrePaintTreeWalk {
     pub fn IntersectionObservationState(
         &self,
-    ) -> foundation::intersection_observation_state::IntersectionObservationState {
+    ) -> dom_values::intersection_observation_state::IntersectionObservationState {
         self.intersection_observation_state
     }
     /// The standalone LayoutView supplies the outer layout viewport. Paint's
@@ -5804,7 +5804,7 @@ impl PrePaintTreeWalk {
         // requires the next scroll/visibility observation.
         if client_reason != foundation::PaintInvalidationReason::kNone {
             self.intersection_observation_state = self.intersection_observation_state.max(
-                foundation::intersection_observation_state::IntersectionObservationState::ScrollAndVisibilityOnly,
+                dom_values::intersection_observation_state::IntersectionObservationState::ScrollAndVisibilityOnly,
             );
         }
         if invalidation.should_check_layout_for_paint_invalidation
@@ -5815,7 +5815,7 @@ impl PrePaintTreeWalk {
                 }))
         {
             self.intersection_observation_state =
-                foundation::intersection_observation_state::IntersectionObservationState::Desired;
+                dom_values::intersection_observation_state::IntersectionObservationState::Desired;
         }
     }
 
@@ -7468,7 +7468,7 @@ impl PrePaintTreeWalk {
         // 4873-4875.
         self.intersection_observation_state = self
             .intersection_observation_state
-            .max(foundation::intersection_observation_state::IntersectionObservationState::Desired);
+            .max(dom_values::intersection_observation_state::IntersectionObservationState::Desired);
         // FragmentData values outside the walk changed: the retained scroll
         // coverage captured from them is stale (PaintEngine).
         self.stats.post_walk = true;

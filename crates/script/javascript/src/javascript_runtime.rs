@@ -721,7 +721,7 @@ pub trait JavaScriptHostBindings {
     }
     fn BindTaskAttributionTracker(
         &mut self,
-        _tracker: Rc<foundation::task_attribution::TaskAttributionTracker>,
+        _tracker: Rc<dom_values::task_attribution::TaskAttributionTracker>,
     ) {
     }
     /// Window-owned objects (Location, Performance, etc.) stay in the global
@@ -962,7 +962,7 @@ pub trait JavaScriptHostRuntime {
     fn CallbackContext(&self) -> JavaScriptCallbackContext;
     fn IsExecutionTerminating(&self) -> bool;
     fn ExceptionMessage(&mut self, value: &HostValue) -> JavaScriptExceptionMessage;
-    fn TaskAttributionTracker(&self) -> Rc<foundation::task_attribution::TaskAttributionTracker>;
+    fn TaskAttributionTracker(&self) -> Rc<dom_values::task_attribution::TaskAttributionTracker>;
     fn IsInContext(&self) -> bool;
     fn EnterHostObjectNamespace(
         &mut self,

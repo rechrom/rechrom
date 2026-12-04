@@ -34,7 +34,7 @@ impl PageState {
 }
 struct OverlayTimer {
     generation: u64,
-    token: foundation::popup_types::PopupTaskId,
+    token: dom_values::popup_types::PopupTaskId,
     area: NativePointerResizeArea,
 }
 pub(super) struct PagePointerScrollControlsProvider {
@@ -293,7 +293,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         if let Some(state) = self.page.upgrade() {
             state
                 .popup_tasks
-                .Cancel(foundation::popup_types::PopupTaskId(token));
+                .Cancel(dom_values::popup_types::PopupTaskId(token));
         }
     }
     fn ScrollbarPointFromRootFrame(

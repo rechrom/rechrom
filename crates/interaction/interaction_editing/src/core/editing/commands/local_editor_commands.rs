@@ -374,7 +374,7 @@ impl<'d> dyn EditingEventDispatch + 'd {
         }
         let owner = self.Document().borrow();
         selection.anchor.node_id.is_some_and(|node| {
-            foundation::editable::IsEditable(
+            dom_values::editable::IsEditable(
                 &dom::persistent_document::DOMEditableFacts(owner.GetDocument()),
                 node,
                 Default::default(),
@@ -508,7 +508,7 @@ impl<'d> dyn EditingEventDispatch + 'd {
                     let editable = {
                         let owner = self.Document().borrow();
                         selection.anchor.node_id.is_some_and(|node| {
-                            foundation::editable::IsEditable(
+                            dom_values::editable::IsEditable(
                                 &dom::persistent_document::DOMEditableFacts(owner.GetDocument()),
                                 node,
                                 Default::default(),
@@ -873,7 +873,7 @@ impl<'d> dyn EditingEventDispatch + 'd {
                 };
                 step.and_then(|step| {
                     let owner = self.Document().borrow();
-                    foundation::editable::RootEditableElement(
+                    dom_values::editable::RootEditableElement(
                         &dom::persistent_document::DOMEditableFacts(owner.GetDocument()),
                         step.StartingSelection().0.anchor.node_id?,
                         Default::default(),

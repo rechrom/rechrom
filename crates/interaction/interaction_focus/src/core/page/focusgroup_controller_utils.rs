@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use foundation::focusgroup_flags::{FocusgroupBehavior, FocusgroupData, FocusgroupFlags};
+use dom_values::focusgroup_flags::{FocusgroupBehavior, FocusgroupData, FocusgroupFlags};
 
 use super::focus_navigation::{FocusNavigationNode as Node, FocusgroupSegment};
 use super::focus_navigation_owner::KeyboardFocusgroup;

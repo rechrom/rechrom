@@ -3,11 +3,8 @@
 //! Source: core/scroll/scrollbar.cc:306-357,386-429,655-737.
 use super::scroll_types::{ScrollDirectionPhysical, ToScrollDelta};
 pub use foundation::scrollbar_part::ScrollbarPart;
-use foundation::{
-    
-    scrollbar_input_state::ScrollbarInputState,
-    CompositorElementId,
-};
+use foundation::{CompositorElementId};
+use dom_values::{scrollbar_input_state::ScrollbarInputState};
 use gfx::{Point, Vector2dF};
 use interaction_input::{
     public::common::input::{

@@ -12,7 +12,7 @@ pub struct EventTiming {
     performance: Rc<WindowPerformance>,
     event: EventRef,
     entry: Rc<PerformanceEventTiming>,
-    task_scope: Option<foundation::task_attribution::TaskScope>,
+    task_scope: Option<dom_values::task_attribution::TaskScope>,
 }
 impl EventTiming {
     pub fn new(performance: Rc<WindowPerformance>, event: EventRef) -> Option<Self> {
@@ -28,7 +28,7 @@ impl EventTiming {
         // event_timing.cc: SoftNavigationHeuristics::MaybeCreateTaskScopeForEvent.
         // The soft-navigation heuristics are not connected (no heuristics owner
         // exists), so no task scope is created.
-        let task_scope: Option<foundation::task_attribution::TaskScope> = None;
+        let task_scope: Option<dom_values::task_attribution::TaskScope> = None;
         Some(Self {
             task_scope,
             performance,

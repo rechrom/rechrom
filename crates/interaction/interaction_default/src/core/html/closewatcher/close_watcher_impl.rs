@@ -2,7 +2,7 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: third_party/blink/renderer/core/html/closewatcher/close_watcher.cc
 use super::close_watcher::*;
-use foundation::popup_types::CloseWatcherId;
+use dom_values::popup_types::CloseWatcherId;
 use crate::default_actions_unit::popup_lifecycle::{PointerDomError, PopupLifecycle};
 use interaction_event_dispatch::core::dom::events::event::EventInterface;
 use interaction_event_dispatch::core::events::keyboard_event::KeyboardEventRef;

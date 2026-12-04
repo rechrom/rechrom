@@ -3,7 +3,7 @@
 // Source: html_element.cc:1938-2245,2260-2478,2498-2803.
 // PopupLifecycle provides atomic operations on the existing element/document
 // owner. Event calls and focus calls may reenter every function below.
-use foundation::popup_types::*;
+use dom_values::popup_types::*;
 use crate::default_actions_unit::popup_lifecycle::{PointerDomError, PopupLifecycle};
 
 // Source: html_element.cc:1295-1372. Re-read the live attribute after any

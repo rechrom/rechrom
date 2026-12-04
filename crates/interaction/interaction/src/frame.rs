@@ -1426,7 +1426,7 @@ impl<'a> Interaction<'a> {
     pub fn InvokeScriptCloseWatcher(
         &self,
         document: &InteractionDocument,
-        watcher: foundation::popup_types::CloseWatcherId,
+        watcher: dom_values::popup_types::CloseWatcherId,
         request: bool,
     ) -> Result<(), interaction_default::default_actions_unit::popup_lifecycle::PointerDomError> {
         self.Dispatcher(document, None).PopupLifecycle().InvokeScriptCloseWatcher(
@@ -1437,7 +1437,7 @@ impl<'a> Interaction<'a> {
     pub fn DestroyScriptCloseWatcher(
         &self,
         document: &InteractionDocument,
-        watcher: foundation::popup_types::CloseWatcherId,
+        watcher: dom_values::popup_types::CloseWatcherId,
     ) {
         self.Dispatcher(document, None).PopupLifecycle().DestroyScriptCloseWatcher(
             watcher,

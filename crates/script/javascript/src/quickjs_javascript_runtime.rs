@@ -128,7 +128,7 @@ struct State {
 #[derive(Default)]
 struct Hooks {
     wrappers: Rc<RefCell<host_namespaces::WrapperOrigins>>,
-    task_tracker: Option<Rc<foundation::task_attribution::TaskAttributionTracker>>,
+    task_tracker: Option<Rc<dom_values::task_attribution::TaskAttributionTracker>>,
     script_tool_invocation: Cell<Option<[u64; 2]>>,
     checkpoint_running: Cell<bool>,
     checkpoint_suppression: Cell<usize>,
@@ -3129,7 +3129,7 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
             location,
         }
     }
-    fn TaskAttributionTracker(&self) -> Rc<foundation::task_attribution::TaskAttributionTracker> {
+    fn TaskAttributionTracker(&self) -> Rc<dom_values::task_attribution::TaskAttributionTracker> {
         self.context.task_attribution_tracker()
     }
     fn IsInContext(&self) -> bool {

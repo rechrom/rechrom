@@ -11,8 +11,8 @@ pub fn NativeArrowKeyAxes(
     is_steppable: bool,
     is_radio: bool,
     base: &crate::core::page::focus_navigation_owner::NativeArrowKeyElement<'_, '_>,
-) -> foundation::focusgroup_flags::FocusgroupFlags {
-    use foundation::focusgroup_flags::FocusgroupFlags as F;
+) -> dom_values::focusgroup_flags::FocusgroupFlags {
+    use dom_values::focusgroup_flags::FocusgroupFlags as F;
     if is_text_field || is_steppable || is_radio {
         F::kInline | F::kBlock
     } else {

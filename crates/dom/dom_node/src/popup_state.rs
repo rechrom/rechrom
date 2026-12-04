@@ -4,7 +4,7 @@
 // closewatcher/close_watcher.h:36-119; document.h popover/dialog stack members.
 // Canonical DOM rare data. Interaction's source lifecycle mutates these exact
 // owners through narrow typed primitives, releasing DOM borrows before events.
-use foundation::popup_types::*;
+use dom_values::popup_types::*;
 use std::collections::{HashMap, HashSet};
 #[derive(Default)]
 pub struct PopoverData {

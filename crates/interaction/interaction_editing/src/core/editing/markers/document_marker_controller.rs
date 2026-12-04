@@ -254,7 +254,7 @@ impl MarkerList {
         &mut self,
         kind: MarkerType,
         text: &[u16],
-        marker_mutation: foundation::editing_marker_scope::MarkerMutationKind,
+        marker_mutation: dom_values::editing_marker_scope::MarkerMutationKind,
         offset: usize,
         old: usize,
         new: usize,
@@ -278,7 +278,7 @@ impl MarkerList {
                 // suggestion_marker_list_impl.cc:17-60,112-196.
                 if kind==MarkerType::Suggestion {
                     let (a,b)=(marker.StartOffset(),marker.EndOffset());
-                    let remove=if marker_mutation==foundation::editing_marker_scope::MarkerMutationKind::SuggestionReplacement{
+                    let remove=if marker_mutation==dom_values::editing_marker_scope::MarkerMutationKind::SuggestionReplacement{
                         a<offset+old && b>offset && !(a<=offset && b>=offset+old)
                     }else if offset<b && offset+old>a {true}
                     else if new>0 && offset==b {foundation::unicode::IsAlphanumeric(CodePointAt(text,offset) as i32)}
@@ -505,7 +505,7 @@ impl DocumentMarkerController<u64> {
         &self,
         node: &u64,
         text: &[u16],
-        marker_mutation: foundation::editing_marker_scope::MarkerMutationKind,
+        marker_mutation: dom_values::editing_marker_scope::MarkerMutationKind,
         offset: usize,
         old: usize,
         new: usize,

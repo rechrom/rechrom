@@ -49,14 +49,14 @@ impl NavigationHandler for Handler {
     ) -> Option<ScriptPromise> {
         let state = self.task_state.borrow().clone().and_then(|state| {
             state
-                .downcast::<foundation::task_attribution::TaskAttributionInfo>()
+                .downcast::<dom_values::task_attribution::TaskAttributionInfo>()
                 .ok()
         });
         let _task_scope = i.TaskAttributionTracker().and_then(|tracker| {
             tracker.SetCurrentTaskStateIfTopLevel(
                 state,
                 i.IsInContext(),
-                foundation::task_attribution::TaskScopeType::Callback,
+                dom_values::task_attribution::TaskScopeType::Callback,
             )
         });
         let receiver = i.NativeObjectValue(event.clone());

@@ -1210,15 +1210,15 @@ impl<'d> SelectorDocument<'d> {
         {
             return false;
         }
-        foundation::editable::IsEditable(
+        dom_values::editable::IsEditable(
             &dom::persistent_document::DOMEditableFacts(self.document),
             node.Id(),
-            foundation::editable::EditableFeatures::default(),
+            dom_values::editable::EditableFeatures::default(),
         )
     }
     /// cpp: Document::LastFocusType() == mojom::blink::FocusType::kMouse.
     pub fn LastFocusTypeIsMouse(&self, _e: &usize) -> bool {
-        self.document.LastFocusType() == foundation::FocusType::kMouse
+        self.document.LastFocusType() == dom_values::FocusType::kMouse
     }
 }
 

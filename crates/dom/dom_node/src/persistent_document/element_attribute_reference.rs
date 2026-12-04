@@ -49,7 +49,7 @@ impl PersistentDocument {
             .iter()
             .find(|a| a.namespace_uri.is_empty() && a.local_name == "rel")
             .map_or("", |a| a.value.as_str());
-        let parsed = foundation::anchor_element_utils::ParseRelAttribute(value);
+        let parsed = dom_values::anchor_element_utils::ParseRelAttribute(value);
         *self.arena[node]
             .class
             .AnchorLinkRelationsMut()
@@ -59,10 +59,10 @@ impl PersistentDocument {
         let class = self
             .FormControlClass(node)
             .filter(|kind| *kind != super::DOMFormControlClass::Object);
-        let root = foundation::editable::RootEditableElement(
+        let root = dom_values::editable::RootEditableElement(
             &super::DOMEditableFacts(self),
             self.Node(node).Id(),
-            foundation::editable::EditableFeatures::default(),
+            dom_values::editable::EditableFeatures::default(),
         )
         .and_then(|id| self.FindNodeById(id))
         .filter(|&root| self.Node(root).Namespace() == super::DOMNamespace::kHTML);

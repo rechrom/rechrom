@@ -3,7 +3,7 @@
 // Source: third_party/blink/renderer/core/html/closewatcher/close_watcher.h
 // DOM retains watcher identities and the one canonical stack. PopupLifecycle
 // lends only that stack's fields; no document or engine is passed backward.
-use foundation::popup_types::CloseWatcherId;
+use dom_values::popup_types::CloseWatcherId;
 
 #[derive(Clone, Copy)]
 pub enum AllowCancel {

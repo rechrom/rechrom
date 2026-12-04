@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+dom_values = { path = "../../base/dom_values" }
 style_values = { path = "../../base/style_values" }
 gfx = { path = "../../base/gfx" }
 scroll_animation = { path = "../../compositor/scroll_animation" }

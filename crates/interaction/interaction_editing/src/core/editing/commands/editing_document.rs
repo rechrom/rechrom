@@ -207,7 +207,7 @@ impl EditingDocument {
     /// IsEditable(node) (editing_utilities.cc).
     pub fn IsEditable(&self, node: &u64) -> bool {
         let owner = self.owner.borrow();
-        foundation::editable::IsEditable(
+        dom_values::editable::IsEditable(
             &dom::persistent_document::DOMEditableFacts(owner.GetDocument()),
             *node,
             Default::default(),
@@ -216,7 +216,7 @@ impl EditingDocument {
     /// RootEditableElement(node) (editing_utilities.cc).
     pub fn RootEditable(&self, node: u64) -> Option<u64> {
         let owner = self.owner.borrow();
-        foundation::editable::RootEditableElement(
+        dom_values::editable::RootEditableElement(
             &dom::persistent_document::DOMEditableFacts(owner.GetDocument()),
             node,
             Default::default(),

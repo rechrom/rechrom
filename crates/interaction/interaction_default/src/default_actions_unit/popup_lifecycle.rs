@@ -31,7 +31,7 @@ use crate::core::{
     html::popover_lifecycle,
 };
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use foundation::popup_types::*;
+use dom_values::popup_types::*;
 use interaction_event_dispatch::core::dom::events::event::{EventInterface, EventRef, EventTargetRef};
 use interaction_event_dispatch::core::dom::events::event_init::EventInit;
 use interaction_event_dispatch::core::events::interest_event::InterestEvent;
@@ -550,7 +550,7 @@ impl PopupLifecycle<'_> {
         params.r#type = FocusType::kScript;
         params.selection_behavior = selection_behavior;
         if prevent_scroll {
-            let options = foundation::FocusOptions {
+            let options = dom_values::FocusOptions {
                 prevent_scroll: true,
                 ..Default::default()
             };

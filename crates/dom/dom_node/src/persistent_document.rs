@@ -607,7 +607,7 @@ pub struct DOMNode {
     // HTMLOptionElement/HTMLOptGroupElement::owner_select_; updated before
     // post-insertion callbacks by the existing ContainerNode lifecycle walk.
     select_owner: Option<usize>,
-    edit_context: Option<Rc<dyn foundation::focus::ElementEditContextFocus>>,
+    edit_context: Option<Rc<dyn dom_values::focus::ElementEditContextFocus>>,
     display_lock_context: RefCell<Option<DisplayLockContext>>,
     scroll_marker_group_data: Option<Box<scroll_marker_group_data::ScrollMarkerGroupData>>,
     focusgroup: Option<Box<ElementFocusgroupData>>,
@@ -1380,7 +1380,7 @@ pub struct PersistentDocument {
     date_time_custom_styles: HashMap<u64, date_time_custom_style::DateTimeCustomStyleEntry>,
     canvas_child_records: RefCell<Option<std::sync::Arc<canvas::CanvasChildRecordPublication>>>,
     display_lock_document_state: RefCell<DisplayLockDocumentState>,
-    focusgroup_features: foundation::focusgroup_flags::FocusgroupFeatures,
+    focusgroup_features: dom_values::focusgroup_flags::FocusgroupFeatures,
     unload_started: std::cell::Cell<bool>,
     arena: Vec<DOMNode>,
     // cpp: TreeScope::elements_by_id_. Connected document and shadow tree
@@ -2949,7 +2949,7 @@ impl PersistentDocument {
         );
         let mut class = DOMNodeClass::Allocate(node_type, namespace, &name);
         if let Some(relations) = class.AnchorLinkRelationsMut() {
-            *relations = foundation::anchor_element_utils::ParseRelAttribute(
+            *relations = dom_values::anchor_element_utils::ParseRelAttribute(
                 attributes
                     .iter()
                     .find(|a| a.namespace_uri.is_empty() && a.local_name == "rel")
@@ -7924,7 +7924,7 @@ impl PersistentDocument {
                 .popovers
                 .get(&self.arena[element].id)
                 .is_some_and(|data| {
-                    data.popover_type != foundation::popup_types::PopoverValueType::None
+                    data.popover_type != dom_values::popup_types::PopoverValueType::None
                 })
     }
 
@@ -7936,7 +7936,7 @@ impl PersistentDocument {
                 .get(&self.arena[element].id)
                 .is_some_and(|data| {
                     data.visibility_state
-                        == foundation::popup_types::PopoverVisibilityState::Showing
+                        == dom_values::popup_types::PopoverVisibilityState::Showing
                 })
     }
 
@@ -8328,13 +8328,13 @@ impl PersistentDocument {
             .map(|attr| attr.value.as_str());
         let kind = match kind {
             Some(value) if value.is_empty() || value.eq_ignore_ascii_case("auto") => {
-                foundation::popup_types::PopoverValueType::Auto
+                dom_values::popup_types::PopoverValueType::Auto
             }
             Some(value) if value.eq_ignore_ascii_case("hint") => {
-                foundation::popup_types::PopoverValueType::Hint
+                dom_values::popup_types::PopoverValueType::Hint
             }
-            Some(_) => foundation::popup_types::PopoverValueType::Manual,
-            None => foundation::popup_types::PopoverValueType::None,
+            Some(_) => dom_values::popup_types::PopoverValueType::Manual,
+            None => dom_values::popup_types::PopoverValueType::None,
         };
         let data = self
             .popup_lifecycle_state
@@ -8342,7 +8342,7 @@ impl PersistentDocument {
             .entry(self.arena[element].id)
             .or_default();
         data.popover_type = kind;
-        data.visibility_state = foundation::popup_types::PopoverVisibilityState::Showing;
+        data.visibility_state = dom_values::popup_types::PopoverVisibilityState::Showing;
         self.open_popovers.insert(self.arena[element].id);
         self.InvalidateNodeStyle(element);
         self.style_state
@@ -8363,7 +8363,7 @@ impl PersistentDocument {
             .popovers
             .get_mut(&self.arena[element].id)
         {
-            data.visibility_state = foundation::popup_types::PopoverVisibilityState::Hidden;
+            data.visibility_state = dom_values::popup_types::PopoverVisibilityState::Hidden;
         }
         self.SetPopoverInvoker(element, None);
         self.RemoveFromTopLayerIfUnused(element);

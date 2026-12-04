@@ -4,7 +4,7 @@
 //! ElementRareData's canonical parsed value and last-focused weak identity.
 #![allow(non_snake_case)]
 use super::{DOMNamespace, DOMNodeType, PersistentDocument};
-use foundation::focusgroup_flags::{
+use dom_values::focusgroup_flags::{
     FocusgroupData, FocusgroupFeatures, FocusgroupFlags, ParseFocusgroup,
 };
 
@@ -204,7 +204,7 @@ impl PersistentDocument {
         let mut current = Some(focused);
         while let Some(node) = current {
             let data = self.FocusgroupData(node);
-            if data.behavior == foundation::focusgroup_flags::FocusgroupBehavior::kOptOut
+            if data.behavior == dom_values::focusgroup_flags::FocusgroupBehavior::kOptOut
                 || (self.IsInTopLayer(node) && !data.IsActualFocusgroup())
             {
                 return;
@@ -220,7 +220,7 @@ impl PersistentDocument {
         let mut ancestor = self.FlatTreeParentElement(focused);
         while let Some(node) = ancestor {
             let data = self.FocusgroupData(node);
-            if data.behavior == foundation::focusgroup_flags::FocusgroupBehavior::kOptOut {
+            if data.behavior == dom_values::focusgroup_flags::FocusgroupBehavior::kOptOut {
                 return;
             }
             if data.IsActualFocusgroup() {

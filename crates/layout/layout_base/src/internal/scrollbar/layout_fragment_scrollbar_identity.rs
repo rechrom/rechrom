@@ -30,7 +30,7 @@ pub struct Scrollbar {
     current_pos: f32,
     hovered_part: Cell<super::super::scrollbar_part::ScrollbarPart>,
     pressed_part: Cell<super::super::scrollbar_part::ScrollbarPart>,
-    input_state: foundation::scrollbar_input_state::ScrollbarInputState,
+    input_state: dom_values::scrollbar_input_state::ScrollbarInputState,
     custom_style_update_pending: Cell<bool>,
     custom: Cell<Member<super::super::custom_scrollbar::CustomScrollbar>>,
     frame_rect: Cell<gfx::Rect>,
@@ -283,7 +283,7 @@ impl Scrollbar {
         // cpp: CustomScrollbar::OffsetDidChange, custom_scrollbar.cc:372-375.
         self.PositionCustomScrollbarParts();
     }
-    pub fn InputState(&self) -> &foundation::scrollbar_input_state::ScrollbarInputState {
+    pub fn InputState(&self) -> &dom_values::scrollbar_input_state::ScrollbarInputState {
         &self.input_state
     }
 

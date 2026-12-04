@@ -4,7 +4,7 @@
 // (the native arrow-key virtual); interaction_default re-exports it.
 
 // Source: html_text_area_element.cc:893-896.
-pub fn NativeArrowKeyAxes() -> foundation::focusgroup_flags::FocusgroupFlags {
-    use foundation::focusgroup_flags::FocusgroupFlags as F;
+pub fn NativeArrowKeyAxes() -> dom_values::focusgroup_flags::FocusgroupFlags {
+    use dom_values::focusgroup_flags::FocusgroupFlags as F;
     F::kInline | F::kBlock
 }

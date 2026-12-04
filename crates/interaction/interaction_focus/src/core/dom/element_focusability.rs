@@ -205,10 +205,10 @@ impl<'a> ElementFocusability<'a> {
     }
 
     fn IsRootEditableElement(&self, index: usize) -> bool {
-        foundation::editable::IsRootEditableElement(
+        dom_values::editable::IsRootEditableElement(
             &dom::persistent_document::DOMEditableFacts(self.document),
             self.document.Node(index).Id(),
-            foundation::editable::EditableFeatures::default(),
+            dom_values::editable::EditableFeatures::default(),
         )
     }
 

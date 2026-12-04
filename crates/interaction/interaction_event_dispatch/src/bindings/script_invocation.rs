@@ -70,7 +70,7 @@ pub trait ScriptInvocation {
     fn ExceptionMessage(&self, value: &Value) -> ScriptExceptionMessage;
     fn TaskAttributionTracker(
         &self,
-    ) -> Option<Rc<foundation::task_attribution::TaskAttributionTracker>>;
+    ) -> Option<Rc<dom_values::task_attribution::TaskAttributionTracker>>;
     fn IsInContext(&self) -> bool;
     fn EventListenerInvoker(
         &self,
@@ -178,7 +178,7 @@ impl ScriptInvocation for NoScriptInvocation<'_> {
     }
     fn TaskAttributionTracker(
         &self,
-    ) -> Option<Rc<foundation::task_attribution::TaskAttributionTracker>> {
+    ) -> Option<Rc<dom_values::task_attribution::TaskAttributionTracker>> {
         None
     }
     fn IsInContext(&self) -> bool {

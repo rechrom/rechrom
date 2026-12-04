@@ -91,7 +91,7 @@ impl<'a> LayoutNode<'a> {
     }
 }
 
-pub use foundation::find_buffer::FindStyleFacts as EditingFindStyleFacts;
+pub use dom_values::find_buffer::FindStyleFacts as EditingFindStyleFacts;
 impl LayoutNode<'_> {
     pub fn EditingFindStyleFacts(&self) -> EditingFindStyleFacts {
         let style = self.object.StyleRef();

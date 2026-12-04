@@ -9,7 +9,7 @@
 
 use std::rc::Rc;
 
-use foundation::popup_types::CloseWatcherId;
+use dom_values::popup_types::CloseWatcherId;
 use interaction::close_watcher::NativeCloseWatcher;
 use interaction::forms::ValidationRequired;
 use interaction::events::EventTarget;

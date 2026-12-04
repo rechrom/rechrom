@@ -159,7 +159,7 @@ impl<'d> dyn EditingEventDispatch + 'd {
                 || !document
                     .FindNodeById(node)
                     .is_some_and(|node| document.IsConnectedToDocument(node))
-                || !foundation::editable::IsRichlyEditable(
+                || !dom_values::editable::IsRichlyEditable(
                     &dom::persistent_document::DOMEditableFacts(document),
                     node,
                     Default::default(),

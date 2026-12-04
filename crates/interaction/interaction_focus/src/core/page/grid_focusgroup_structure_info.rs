@@ -4,7 +4,7 @@
 // Source: third_party/blink/renderer/core/page/grid_focusgroup_structure_info.cc:20-486
 use super::focus_navigation::FocusNavigationNode as Node;
 use super::focus_navigation_owner::BorrowedGrid;
-use foundation::table_focusgroup::TableFocusgroupFacts as Facts;
+use dom_values::table_focusgroup::TableFocusgroupFacts as Facts;
 
 // The frame's native LayoutTable cursor (sections, rows and cells keep their
 // resident identities; only DOM node IDs cross back).
@@ -53,14 +53,14 @@ impl<'l, 'a> AutomaticGridFocusgroupStructureInfo<'l, 'a> {
         }
         debug_assert_eq!(
             layout.Behavior(root),
-            foundation::focusgroup_flags::FocusgroupBehavior::kGrid
+            dom_values::focusgroup_flags::FocusgroupBehavior::kGrid
         );
         Some(Self { layout, table })
     }
     pub fn Root(&self) -> Option<Node> {
         self.layout.Node(self.table)
     }
-    pub fn Behavior(&self) -> foundation::focusgroup_flags::FocusgroupBehavior {
+    pub fn Behavior(&self) -> dom_values::focusgroup_flags::FocusgroupBehavior {
         self.layout
             .Behavior(self.Root().expect("grid root Element"))
     }

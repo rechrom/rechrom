@@ -27,8 +27,8 @@ pub(super) struct UserActionElements {
     elements: HashMap<usize, ElementActions>,
     hover_element: Option<usize>,
     active_element: Option<usize>,
-    focus_options: Option<std::rc::Rc<foundation::FocusOptions>>,
-    last_focus_type: foundation::FocusType,
+    focus_options: Option<std::rc::Rc<dom_values::FocusOptions>>,
+    last_focus_type: dom_values::FocusType,
     focused_element_change_observers:
         std::cell::RefCell<HashMap<usize, std::rc::Rc<dyn FocusedElementChangeObserver>>>,
     had_keyboard_event: bool,
@@ -120,7 +120,7 @@ impl PersistentDocument {
     pub fn ElementEditContext(
         &self,
         element: usize,
-    ) -> Option<std::rc::Rc<dyn foundation::focus::ElementEditContextFocus>> {
+    ) -> Option<std::rc::Rc<dyn dom_values::focus::ElementEditContextFocus>> {
         self.arena[element].edit_context.clone()
     }
     /// Storage half of Element's rare-data EditContext attachment. The source
@@ -128,7 +128,7 @@ impl PersistentDocument {
     pub fn StoreElementEditContext(
         &mut self,
         element: usize,
-        owner: Option<std::rc::Rc<dyn foundation::focus::ElementEditContextFocus>>,
+        owner: Option<std::rc::Rc<dyn dom_values::focus::ElementEditContextFocus>>,
     ) {
         assert_eq!(self.arena[element].node_type, super::DOMNodeType::kElement);
         self.arena[element].edit_context = owner;
@@ -144,16 +144,16 @@ impl PersistentDocument {
             })
     }
 
-    pub fn GetFocusOptions(&self) -> Option<std::rc::Rc<foundation::FocusOptions>> {
+    pub fn GetFocusOptions(&self) -> Option<std::rc::Rc<dom_values::FocusOptions>> {
         self.user_action_elements.focus_options.clone()
     }
-    pub fn SetFocusOptions(&mut self, options: Option<std::rc::Rc<foundation::FocusOptions>>) {
+    pub fn SetFocusOptions(&mut self, options: Option<std::rc::Rc<dom_values::FocusOptions>>) {
         self.user_action_elements.focus_options = options;
     }
-    pub fn LastFocusType(&self) -> foundation::FocusType {
+    pub fn LastFocusType(&self) -> dom_values::FocusType {
         self.user_action_elements.last_focus_type
     }
-    pub fn SetLastFocusType(&mut self, focus_type: foundation::FocusType) {
+    pub fn SetLastFocusType(&mut self, focus_type: dom_values::FocusType) {
         self.user_action_elements.last_focus_type = focus_type;
     }
     pub fn HadKeyboardEvent(&self) -> bool {

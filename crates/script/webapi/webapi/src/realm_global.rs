@@ -376,7 +376,7 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
     }
     fn BindTaskAttributionTracker(
         &mut self,
-        tracker: Rc<foundation::task_attribution::TaskAttributionTracker>,
+        tracker: Rc<dom_values::task_attribution::TaskAttributionTracker>,
     ) {
         self.dom.borrow_mut().BindTaskAttributionTracker(tracker);
     }

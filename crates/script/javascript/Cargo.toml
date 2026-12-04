@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+dom_values = { path = "../../base/dom_values" }
 foundation = { path = "../../base" }
 executor = { path = "../../base/executor" }
 browser_tracing = { path = "../../base/tracing" }

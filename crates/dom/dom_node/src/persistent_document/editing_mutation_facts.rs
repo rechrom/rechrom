@@ -19,7 +19,7 @@ pub enum DocumentEditingMutation {
         old_length: usize,
         new_length: usize,
         text: Rc<[u16]>,
-        marker_mutation: foundation::editing_marker_scope::MarkerMutationKind,
+        marker_mutation: dom_values::editing_marker_scope::MarkerMutationKind,
     },
 }
 impl PersistentDocument {
@@ -50,7 +50,7 @@ impl PersistentDocument {
                 old_length,
                 new_length,
                 text: self.CharacterDataUTF16(node),
-                marker_mutation: foundation::editing_marker_scope::SuggestionMarkerReplacementScope::CurrentMutationKind(),
+                marker_mutation: dom_values::editing_marker_scope::SuggestionMarkerReplacementScope::CurrentMutationKind(),
             });
     }
 }
@@ -65,7 +65,7 @@ mod tests {
         document.TakeEditingMutations();
         let first_text = {
             let _replacement =
-                foundation::editing_marker_scope::SuggestionMarkerReplacementScope::new();
+                dom_values::editing_marker_scope::SuggestionMarkerReplacementScope::new();
             document.ReplaceDataUTF16(node, 3, 0, &[120]).unwrap();
             document.CharacterDataUTF16(node)
         };
@@ -88,11 +88,11 @@ mod tests {
         assert_eq!(second.as_ref(), &[98, 97, 100, 33]);
         assert_eq!(
             *first_kind,
-            foundation::editing_marker_scope::MarkerMutationKind::SuggestionReplacement
+            dom_values::editing_marker_scope::MarkerMutationKind::SuggestionReplacement
         );
         assert_eq!(
             *second_kind,
-            foundation::editing_marker_scope::MarkerMutationKind::Ordinary
+            dom_values::editing_marker_scope::MarkerMutationKind::Ordinary
         );
     }
 }

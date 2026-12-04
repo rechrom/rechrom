@@ -474,7 +474,7 @@ impl PageCompositionSelection {
                     .and_then(|selection| selection.anchor.node_id)
                     .is_some_and(|node| {
                         let owner = self.document.borrow();
-                        foundation::editable::IsEditable(
+                        dom_values::editable::IsEditable(
                             &dom::persistent_document::DOMEditableFacts(owner.GetDocument()),
                             node,
                             Default::default(),

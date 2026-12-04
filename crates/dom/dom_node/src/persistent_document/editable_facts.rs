@@ -1,6 +1,6 @@
 //! Live facts for the single shared Chromium editable-level query.
 use crate::persistent_document::PersistentDocument;
-use foundation::editable::{EditableDOM, UserModify};
+use dom_values::editable::{EditableDOM, UserModify};
 pub struct DOMEditableFacts<'a>(pub &'a PersistentDocument);
 impl EditableDOM for DOMEditableFacts<'_> {
     type Node = u64;

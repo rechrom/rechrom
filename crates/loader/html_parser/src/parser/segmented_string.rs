@@ -464,8 +464,8 @@ impl SegmentedString {
     pub fn CurrentLine(&self) -> OrdinalNumber {
         OrdinalNumber::FromZeroBasedInt(self.current_line_.get())
     }
-    pub fn CurrentLineHandle(&self) -> foundation::parser_source_line::ParserSourceLine {
-        foundation::parser_source_line::ParserSourceLine::Borrow(&self.current_line_)
+    pub fn CurrentLineHandle(&self) -> dom_values::parser_source_line::ParserSourceLine {
+        dom_values::parser_source_line::ParserSourceLine::Borrow(&self.current_line_)
     }
 
     // cpp: html/parser/segmented_string.h:335

@@ -423,7 +423,7 @@ impl ClipboardCommandsOwner<'_> {
             .into_iter()
             .all(|node| {
                 node.is_some_and(|node| {
-                    foundation::editable::IsEditable(&facts, node, Default::default())
+                    dom_values::editable::IsEditable(&facts, node, Default::default())
                 })
             })
     }

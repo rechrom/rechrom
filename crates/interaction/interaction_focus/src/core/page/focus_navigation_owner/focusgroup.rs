@@ -4,7 +4,7 @@
 //! focusgroup attributes are reparsed and no document/geometry tree is copied.
 
 use dom::{DOMInputType, Document};
-use foundation::focusgroup_flags::{FocusgroupData, FocusgroupFlags as Flags, NativeArrowKeyClass};
+use dom_values::focusgroup_flags::{FocusgroupData, FocusgroupFlags as Flags, NativeArrowKeyClass};
 use interaction_event_dispatch::core::events::keyboard_event::KeyboardEventRef;
 use layout::result::{LayoutOutput, TableFocusgroupCursor};
 
@@ -239,10 +239,10 @@ impl<'a> BorrowedGrid<'a> {
     pub fn Facts(
         &self,
         object: TableFocusgroupCursor<'a>,
-    ) -> Option<foundation::table_focusgroup::TableFocusgroupFacts<TableFocusgroupCursor<'a>>> {
+    ) -> Option<dom_values::table_focusgroup::TableFocusgroupFacts<TableFocusgroupCursor<'a>>> {
         object.Facts()
     }
-    pub fn Behavior(&self, node: Node) -> foundation::focusgroup_flags::FocusgroupBehavior {
+    pub fn Behavior(&self, node: Node) -> dom_values::focusgroup_flags::FocusgroupBehavior {
         self.document
             .FocusgroupData(
                 self.document

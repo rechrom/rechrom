@@ -1,7 +1,7 @@
 //! LocalFrameView's retained LayoutShiftTracker input owner and its document
 //! kInternalDefault timer. Chromium layout_shift_tracker.cc:708-788,900-909.
 use super::{local_frame::LocalFrameDomain, native_event_handler_host, popup_tasks, PageState};
-use foundation::popup_types::PopupTaskId;
+use dom_values::popup_types::PopupTaskId;
 use interaction::{
     embedder::timing::{LayoutShiftInputTimer, LayoutShiftInputTracker},
     input_events::web::WebInputEventPayload,

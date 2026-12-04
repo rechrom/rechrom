@@ -185,7 +185,7 @@ impl DocumentFocus {
     fn EditContext(
         &self,
         element: &Element,
-    ) -> Option<Rc<dyn foundation::focus::ElementEditContextFocus>> {
+    ) -> Option<Rc<dyn dom_values::focus::ElementEditContextFocus>> {
         ReadElement(&self.document, *element, |document, index| {
             document.ElementEditContext(index)
         })
@@ -480,10 +480,10 @@ impl DocumentFocus {
         // this is not an embedder veto or a second editing-focus policy.
         self.lifecycle.HasFrame()
             && ReadElement(&self.document, *element, |document, _| {
-                foundation::editable::RootEditableElement(
+                dom_values::editable::RootEditableElement(
                     &dom::persistent_document::DOMEditableFacts(document),
                     element.Id(),
-                    foundation::editable::EditableFeatures::default(),
+                    dom_values::editable::EditableFeatures::default(),
                 )
                 .is_some()
             })

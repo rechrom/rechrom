@@ -136,7 +136,7 @@ impl PersistentDocument {
                 .popovers
                 .entry(self.arena[element].id)
                 .or_default()
-                .popover_type = foundation::popup_types::PopoverValueType::Auto;
+                .popover_type = dom_values::popup_types::PopoverValueType::Auto;
         }
     }
     // HTMLInputElement::DataList, cc:2064-2075. Reflection retains the

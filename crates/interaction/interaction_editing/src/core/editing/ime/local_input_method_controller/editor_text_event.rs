@@ -166,9 +166,9 @@ impl TextSelection<'_> {
         let facts = dom::persistent_document::DOMEditableFacts(owner.GetDocument());
         selection.0.anchor.node_id.is_some_and(|id| {
             if rich {
-                foundation::editable::IsRichlyEditable(&facts, id, Default::default())
+                dom_values::editable::IsRichlyEditable(&facts, id, Default::default())
             } else {
-                foundation::editable::IsEditable(&facts, id, Default::default())
+                dom_values::editable::IsEditable(&facts, id, Default::default())
             }
         })
     }
@@ -263,7 +263,7 @@ impl TextSelection<'_> {
             .anchor
             .node_id
             .and_then(|id| {
-                foundation::editable::RootEditableElement(
+                dom_values::editable::RootEditableElement(
                     &dom::persistent_document::DOMEditableFacts(owner.GetDocument()),
                     id,
                     Default::default(),
@@ -341,7 +341,7 @@ impl TextCommands<'_> {
         let root = {
             let owner = self.commands.document.borrow();
             selection.0.anchor.node_id.and_then(|id| {
-                foundation::editable::RootEditableElement(
+                dom_values::editable::RootEditableElement(
                     &dom::persistent_document::DOMEditableFacts(owner.GetDocument()),
                     id,
                     Default::default(),

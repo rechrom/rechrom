@@ -2,7 +2,7 @@
 //! Class and rare-data reads stay on the original DOM element.
 use crate::persistent_document::DisplayLockActivationReason;
 use crate::persistent_document::{DOMNamespace, DOMNodeType, PersistentDocument};
-pub use foundation::find_buffer::{FindBufferNodeFacts, FindHTMLClass};
+pub use dom_values::find_buffer::{FindBufferNodeFacts, FindHTMLClass};
 impl PersistentDocument {
     pub fn FindBufferNodeFacts(&self, node: usize) -> FindBufferNodeFacts {
         let owner = self.Node(node);

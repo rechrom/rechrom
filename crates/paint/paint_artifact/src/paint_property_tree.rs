@@ -2605,7 +2605,7 @@ pub struct PaintPropertyNodeStore {
     compositor_update_cause: CompositorUpdateCause,
     /// Source PaintPropertyTreeBuilder.cc:4754-4763, effective local changes.
     pub intersection_observation_state:
-        foundation::intersection_observation_state::IntersectionObservationState,
+        dom_values::intersection_observation_state::IntersectionObservationState,
     /// VisualViewport::needs_paint_property_update_ (visual_viewport.h): the
     /// inputs the viewport nodes were last updated from, with those nodes.
     viewport_nodes: Option<(ViewportNodeInputs, ViewportNodes)>,
@@ -2749,7 +2749,7 @@ impl PaintPropertyNodeStore {
         change: PaintPropertyChangeType,
         desired_above: Option<PaintPropertyChangeType>,
     ) {
-        use foundation::intersection_observation_state::IntersectionObservationState;
+        use dom_values::intersection_observation_state::IntersectionObservationState;
         if change == PaintPropertyChangeType::Unchanged {
             return;
         }
@@ -2903,7 +2903,7 @@ impl PaintPropertyNodeStore {
     /// pass; artifacts that still reference a removed node keep it alive.
     /// The visual viewport's own nodes stay while the frame view lives.
     pub fn RetainLiveSlots(&mut self, live: impl Fn(&PaintPropertyKey) -> bool) {
-        use foundation::intersection_observation_state::IntersectionObservationState;
+        use dom_values::intersection_observation_state::IntersectionObservationState;
         let keep = |key: &PaintPropertyKey| {
             live(key)
                 || (key.owner == PaintPropertyOwner::Viewport

@@ -265,6 +265,7 @@ dependencies = [
  "document_image",
  "document_resources",
  "dom",
+ "dom_values",
  "event_loop",
  "executor",
  "fileapi",
@@ -1062,6 +1063,7 @@ dependencies = [
  "canvas",
  "css_parser",
  "cssom",
+ "dom_values",
  "fileapi",
  "font_engine",
  "foundation",
@@ -1081,6 +1083,13 @@ dependencies = [
  "text_break",
  "url",
  "weborigin",
+]
+
+[[package]]
+name = "dom_values"
+version = "0.0.1"
+dependencies = [
+ "gfx",
 ]
 
 [[package]]
@@ -1644,6 +1653,7 @@ name = "html_parser"
 version = "0.0.1"
 dependencies = [
  "dom",
+ "dom_values",
  "foundation",
  "layout",
  "xml",
@@ -2195,6 +2205,7 @@ dependencies = [
  "base64 0.22.1",
  "cssom",
  "dom",
+ "dom_values",
  "fileapi",
  "font_engine",
  "foundation",
@@ -2226,6 +2237,7 @@ name = "interaction_default"
 version = "0.0.1"
 dependencies = [
  "dom",
+ "dom_values",
  "fileapi",
  "font_engine",
  "foundation",
@@ -2255,6 +2267,7 @@ dependencies = [
  "base64 0.22.1",
  "cssom",
  "dom",
+ "dom_values",
  "font_engine",
  "foundation",
  "gfx",
@@ -2276,6 +2289,7 @@ version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
  "dom",
+ "dom_values",
  "fileapi",
  "foundation",
  "gfx",
@@ -2311,6 +2325,7 @@ name = "interaction_focus"
 version = "0.0.1"
 dependencies = [
  "dom",
+ "dom_values",
  "foundation",
  "interaction_event_dispatch",
  "layout",
@@ -2359,6 +2374,7 @@ name = "interaction_scrolling"
 version = "0.0.1"
 dependencies = [
  "dom",
+ "dom_values",
  "foundation",
  "gfx",
  "interaction_event_dispatch",
@@ -2402,6 +2418,7 @@ name = "javascript"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
+ "dom_values",
  "executor",
  "fixed_decimal",
  "foundation",
@@ -2743,6 +2760,7 @@ dependencies = [
  "browser_tracing",
  "cssom",
  "dom",
+ "dom_values",
  "foundation",
  "gfx",
  "html_parser",
@@ -2762,6 +2780,7 @@ dependencies = [
  "browser_tracing",
  "cssom",
  "dom_node",
+ "dom_values",
  "font_engine",
  "foundation",
  "gfx",
@@ -3487,6 +3506,7 @@ dependencies = [
  "browser_tracing",
  "canvas",
  "cc_paint",
+ "dom_values",
  "foundation",
  "image_resource",
  "layout",
@@ -3512,6 +3532,7 @@ name = "paint_artifact"
 version = "0.0.1"
 dependencies = [
  "canvas_record",
+ "dom_values",
  "foundation",
  "gfx",
  "image_resource",
@@ -3891,6 +3912,7 @@ name = "prepaint"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
+ "dom_values",
  "font_engine",
  "foundation",
  "gfx",
@@ -4837,6 +4859,7 @@ dependencies = [
  "browser_tracing",
  "cssom",
  "dom_node",
+ "dom_values",
  "foundation",
  "layout_style",
  "style_model",
@@ -5516,6 +5539,7 @@ dependencies = [
  "canvas",
  "cssom",
  "dom",
+ "dom_values",
  "fileapi",
  "foundation",
  "getrandom 0.4.3",
@@ -5614,6 +5638,7 @@ name = "webapi_events"
 version = "0.0.1"
 dependencies = [
  "dom",
+ "dom_values",
  "foundation",
  "gfx",
  "interaction",
@@ -5628,6 +5653,7 @@ name = "webapi_fetch"
 version = "0.0.1"
 dependencies = [
  "dom",
+ "dom_values",
  "encoding_rs",
  "foundation",
  "getrandom 0.4.3",
@@ -5646,6 +5672,7 @@ name = "webapi_html"
 version = "0.0.1"
 dependencies = [
  "dom",
+ "dom_values",
  "foundation",
  "interaction",
  "javascript",

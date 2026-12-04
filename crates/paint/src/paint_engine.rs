@@ -348,7 +348,7 @@ pub trait PaintLifecycleObserver {
     fn AdvanceTo(&self, phase: PaintLifecyclePhase);
     fn SetIntersectionObservationState(
         &self,
-        state: foundation::intersection_observation_state::IntersectionObservationState,
+        state: dom_values::intersection_observation_state::IntersectionObservationState,
     );
 }
 

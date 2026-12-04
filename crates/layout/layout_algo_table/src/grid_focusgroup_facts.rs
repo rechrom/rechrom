@@ -6,7 +6,8 @@ use crate::{
     layout_table::LayoutTable, layout_table_cell::LayoutTableCell,
     layout_table_row::LayoutTableRow, layout_table_section::LayoutTableSection,
 };
-use foundation::{table_focusgroup::TableFocusgroupFacts as Facts, To};
+use foundation::{To};
+use dom_values::{table_focusgroup::TableFocusgroupFacts as Facts};
 use layout_base::internal::layout_object::LayoutObject;
 fn Object<T>(pointer: *mut T) -> Option<*const LayoutObject> {
     (!pointer.is_null()).then_some(pointer.cast::<LayoutObject>() as *const LayoutObject)

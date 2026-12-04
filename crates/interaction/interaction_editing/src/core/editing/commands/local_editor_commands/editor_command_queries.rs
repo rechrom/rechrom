@@ -41,7 +41,7 @@ impl CommandQuery<'_> {
         Some(d.Node(d.DocumentElement()?).Id())
     }
     pub(crate) fn IsEditable(&self, node: u64) -> bool {
-        foundation::editable::IsEditable(
+        dom_values::editable::IsEditable(
             &dom::persistent_document::DOMEditableFacts(self.0.Document().borrow().GetDocument()),
             node,
             Default::default(),
@@ -97,7 +97,7 @@ impl CommandQuery<'_> {
             .is_some_and(|i| d.Node(i).IsHTMLElement(tag))
     }
     pub(crate) fn RootEditableElement(&self, node: u64) -> Option<u64> {
-        foundation::editable::RootEditableElement(
+        dom_values::editable::RootEditableElement(
             &dom::persistent_document::DOMEditableFacts(self.0.Document().borrow().GetDocument()),
             node,
             Default::default(),
@@ -194,7 +194,7 @@ impl CommandQuery<'_> {
     }
     pub(crate) fn HasEditableLayout(&self, node: u64) -> bool {
         self.0.FrameSelection().HasLayoutObject(node)
-            && foundation::editable::IsEditable(
+            && dom_values::editable::IsEditable(
                 &dom::persistent_document::DOMEditableFacts(self.0.Document().borrow().GetDocument()),
                 node,
                 Default::default(),

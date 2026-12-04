@@ -731,7 +731,7 @@ pub(crate) fn LeaseLayoutDocument(
 impl paint::PaintLifecycleObserver for PagePaintLifecycle {
     fn SetIntersectionObservationState(
         &self,
-        _: foundation::intersection_observation_state::IntersectionObservationState,
+        _: dom_values::intersection_observation_state::IntersectionObservationState,
     ) {
     }
     fn AdvanceTo(&self, phase: paint::PaintLifecyclePhase) {

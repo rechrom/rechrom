@@ -27,10 +27,10 @@ pub enum SelectionBehaviorOnFocus {
 pub fn IsRootEditableElement(dom: &DOMOwner, id: u64) -> bool {
     let owner = dom.borrow();
     let document = owner.GetDocument();
-    foundation::editable::IsRootEditableElement(
+    dom_values::editable::IsRootEditableElement(
         &dom::persistent_document::DOMEditableFacts(document),
         id,
-        foundation::editable::EditableFeatures::default(),
+        dom_values::editable::EditableFeatures::default(),
     )
 }
 
@@ -123,8 +123,8 @@ pub fn StoreFocusWithinUpToAncestor(
 // the live element; ComputedStyle remains retained by Element.
 pub fn NativeArrowKeyAxes(
     state: &crate::core::page::focus_navigation_owner::NativeArrowKeyElement<'_, '_>,
-) -> foundation::focusgroup_flags::FocusgroupFlags {
-    use foundation::focusgroup_flags::FocusgroupFlags as F;
+) -> dom_values::focusgroup_flags::FocusgroupFlags {
+    use dom_values::focusgroup_flags::FocusgroupFlags as F;
     let mut axes = F::kNone;
     if state.IsFocusable() {
         if state.ScrollsOverflowX() {

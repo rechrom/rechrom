@@ -461,7 +461,7 @@ impl GestureSelectionGeometry<FrameFlatSelection, PointerHitResult>
     }
     fn IsEditable(&self, n: &EventTargetRef) -> bool {
         self.NodeFact(n, |d, i| {
-            foundation::editable::IsEditable(
+            dom_values::editable::IsEditable(
                 &dom::persistent_document::DOMEditableFacts(d),
                 d.Node(i).Id(),
                 Default::default(),

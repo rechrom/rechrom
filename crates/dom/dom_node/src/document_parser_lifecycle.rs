@@ -20,7 +20,7 @@ pub struct DocumentParserLifecycle {
     document: Cell<Option<crate::Node>>,
     state: Cell<ParserState>,
     clients: RefCell<Vec<Rc<dyn DocumentParserClient>>>,
-    source_line: RefCell<Option<foundation::parser_source_line::ParserSourceLine>>,
+    source_line: RefCell<Option<dom_values::parser_source_line::ParserSourceLine>>,
     waiting_for_scripts: Cell<bool>,
     executing_script: Cell<u32>,
 }
@@ -44,7 +44,7 @@ impl DocumentParserLifecycle {
     pub fn IsParsing(&self) -> bool {
         self.state.get() == ParserState::Parsing
     }
-    pub fn BindSourceLine(&self, line: foundation::parser_source_line::ParserSourceLine) {
+    pub fn BindSourceLine(&self, line: dom_values::parser_source_line::ParserSourceLine) {
         let mut source_line = self.source_line.borrow_mut();
         if let Some(old) = &*source_line {
             assert!(old.SameOwner(&line), "same parser input line owner");

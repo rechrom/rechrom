@@ -1,7 +1,7 @@
 // Copyright The Chromium Authors. BSD license; see Chromium LICENSE.
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: element.cc:1930-2086,12865-13148.
-use foundation::popup_types::{InterestLostCancelable, InterestLostPopoverBehavior, InterestState};
+use dom_values::popup_types::{InterestLostCancelable, InterestLostPopoverBehavior, InterestState};
 use std::collections::HashSet;
 use crate::default_actions_unit::popup_lifecycle::{PointerDomError, PopupLifecycle};
 

@@ -1,0 +1,11 @@
+[package]
+name = "dom_values"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# Blink core/dom, core/html and core/editing values more than one engine
+# names (DOM, Interaction, Style, Layout, Loader, Paint, the script bindings).
+# A value root with no dependencies.
+[dependencies]
+gfx = { path = "../gfx" }

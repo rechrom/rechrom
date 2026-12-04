@@ -8,8 +8,8 @@
 // Source: html_element.cc:4163-4169.
 pub fn NativeArrowKeyAxes(
     state: &crate::core::page::focus_navigation_owner::NativeArrowKeyElement<'_, '_>,
-) -> foundation::focusgroup_flags::FocusgroupFlags {
-    use foundation::focusgroup_flags::FocusgroupFlags as F;
+) -> dom_values::focusgroup_flags::FocusgroupFlags {
+    use dom_values::focusgroup_flags::FocusgroupFlags as F;
     if state.IsContentEditableForBinding() {
         F::kInline | F::kBlock
     } else {

@@ -10,6 +10,7 @@ members = [
     "crates/base",
     "crates/base/weborigin",
     "crates/base/style_values",
+    "crates/base/dom_values",
     "crates/base/base",
     "crates/base/gfx",
     "crates/text/font_engine",

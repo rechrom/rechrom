@@ -59,7 +59,7 @@ impl XMLDocumentParserState {
             dom::document_parser_lifecycle::DocumentParserLifecycle::new(document.RootHandle());
         document.InstallDocumentParser(lifecycle.clone());
         let last_event_line = Rc::new(Cell::new(-1));
-        lifecycle.BindSourceLine(foundation::parser_source_line::ParserSourceLine::Borrow(
+        lifecycle.BindSourceLine(dom_values::parser_source_line::ParserSourceLine::Borrow(
             &last_event_line,
         ));
         Self {

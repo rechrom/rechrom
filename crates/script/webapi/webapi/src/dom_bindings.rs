@@ -209,7 +209,7 @@ pub struct DOMJavaScriptBindings {
     /// holds it weakly.
     _mutation_observer_host: Rc<dyn webapi_dom::mutation_observers::ScriptMutationObserverHost>,
     task_attribution_tracker:
-        Rc<std::cell::OnceCell<Rc<foundation::task_attribution::TaskAttributionTracker>>>,
+        Rc<std::cell::OnceCell<Rc<dom_values::task_attribution::TaskAttributionTracker>>>,
     host_graph: Rc<DOMHostGraph>,
     next_collection_id: Rc<Cell<HostObjectId>>,
     native_store: Rc<window_store::WindowWrapperStore>,
@@ -317,7 +317,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
     }
     fn BindTaskAttributionTracker(
         &mut self,
-        tracker: Rc<foundation::task_attribution::TaskAttributionTracker>,
+        tracker: Rc<dom_values::task_attribution::TaskAttributionTracker>,
     ) {
         if let Some(old) = self.task_attribution_tracker.get() {
             assert!(Rc::ptr_eq(old, &tracker), "same Window/VM task tracker");

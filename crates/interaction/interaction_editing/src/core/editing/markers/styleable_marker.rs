@@ -128,4 +128,4 @@ impl SuggestionMarker {
     }
 }
 // Same source scope owner is shared with the DOM neutral mutation-fact port.
-pub use foundation::editing_marker_scope::SuggestionMarkerReplacementScope;
+pub use dom_values::editing_marker_scope::SuggestionMarkerReplacementScope;

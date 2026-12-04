@@ -155,7 +155,7 @@ pub struct TableObjectVirtuals {
     pub focusgroup_facts: fn(
         &LayoutObject,
     ) -> Option<
-        foundation::table_focusgroup::TableFocusgroupFacts<*const LayoutObject>,
+        dom_values::table_focusgroup::TableFocusgroupFacts<*const LayoutObject>,
     >,
     pub quads_in_ancestor: ObjectQuadEnumerator,
     pub add_child: fn(&mut LayoutObject, *mut LayoutObject, *mut LayoutObject),

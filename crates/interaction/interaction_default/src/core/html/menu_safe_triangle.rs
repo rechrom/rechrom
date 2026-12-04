@@ -3,10 +3,7 @@
 // Source: menu_safe_triangle.h:38-137; .cc:25-391.
 // Geometry and deferred actions remain on the document's canonical rare owner;
 // the source algorithm lends each individual fact across the package boundary.
-use foundation::{
-    
-    popup_types::*,
-};
+use dom_values::{popup_types::*};
 use gfx::{PointF, QuadF};
 use crate::default_actions_unit::popup_lifecycle::{PointerDomError, PopupLifecycle};
 

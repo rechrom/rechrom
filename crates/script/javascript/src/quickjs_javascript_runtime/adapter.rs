@@ -562,7 +562,7 @@ struct CallbackState {
 // Values may cross those Contexts by identity; unrelated Agents stay isolated.
 struct AgentOwner {
     rt: *mut JSRuntime,
-    task_tracker: Rc<foundation::task_attribution::TaskAttributionTracker>,
+    task_tracker: Rc<dom_values::task_attribution::TaskAttributionTracker>,
 }
 impl Drop for AgentOwner {
     fn drop(&mut self) {
@@ -572,7 +572,7 @@ impl Drop for AgentOwner {
 struct EngineOwner {
     agent: Rc<AgentOwner>,
     callback_context: crate::javascript_runtime::JavaScriptCallbackContext,
-    task_tracker: Rc<foundation::task_attribution::TaskAttributionTracker>,
+    task_tracker: Rc<dom_values::task_attribution::TaskAttributionTracker>,
     rt: *mut JSRuntime,
     ctx: *mut JSContext,
     callbacks: *mut CallbackState,
@@ -994,7 +994,7 @@ impl Drop for Context {
 impl Context {
     pub(super) fn task_attribution_tracker(
         &self,
-    ) -> Rc<foundation::task_attribution::TaskAttributionTracker> {
+    ) -> Rc<dom_values::task_attribution::TaskAttributionTracker> {
         self.owner.task_tracker.clone()
     }
     pub(super) fn is_in_context(&self) -> bool {
@@ -1201,7 +1201,7 @@ impl Context {
             let slot = Rc::new(RefCell::new(None));
             let agent = Rc::new(AgentOwner {
                 rt,
-                task_tracker: foundation::task_attribution::TaskAttributionTracker::new(slot),
+                task_tracker: dom_values::task_attribution::TaskAttributionTracker::new(slot),
             });
             Self::in_agent(agent)
         }

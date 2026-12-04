@@ -130,7 +130,7 @@ pub(super) struct NavigationWindowEnvironment {
     previous_window: RefCell<Weak<Self>>,
     successor_window: RefCell<Weak<Self>>,
     previous_api: RefCell<Option<Rc<NavigationApi>>>,
-    task_tracker: RefCell<Option<Rc<foundation::task_attribution::TaskAttributionTracker>>>,
+    task_tracker: RefCell<Option<Rc<dom_values::task_attribution::TaskAttributionTracker>>>,
     target: Rc<EventTarget>,
     clock: Rc<dyn EventClock>,
     initialized: Cell<bool>,
@@ -1031,7 +1031,7 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
                 let _task_scope = if same_document {
                     request.task_state_id.and_then(|id| environment.task_tracker.borrow().clone().and_then(|tracker| {
                         let continuation = tracker.CommitSameDocumentNavigation(id.try_into().expect("TaskAttributionId is u32"));
-                        tracker.SetCurrentTaskStateIfTopLevel(continuation, invocation.IsInContext(), foundation::task_attribution::TaskScopeType::PopState)
+                        tracker.SetCurrentTaskStateIfTopLevel(continuation, invocation.IsInContext(), dom_values::task_attribution::TaskScopeType::PopState)
                     }))
                 } else { None };
                 let mut params = NavigateEventDispatchParams::new(item.URL(), if same_document { NavigateEventType::Fragment } else { NavigateEventType::CrossDocument }, FrameLoadType::BackForward);

@@ -11,7 +11,7 @@ use super::{
     },
     grid_focusgroup_structure_info::{GridQuery as Q, GridResult},
 };
-use foundation::focusgroup_flags::FocusgroupFlags as F;
+use dom_values::focusgroup_flags::FocusgroupFlags as F;
 use interaction_event_dispatch::core::events::keyboard_event::KeyboardEventRef;
 
 // The controller runs over the frame's keyboard focusgroup turn

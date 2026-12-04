@@ -94,7 +94,7 @@ impl DragCaret {
             return false;
         };
         let owner = self.document.borrow();
-        foundation::editable::IsRichlyEditable(
+        dom_values::editable::IsRichlyEditable(
             &dom::persistent_document::DOMEditableFacts(owner.GetDocument()),
             node,
             Default::default(),

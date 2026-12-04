@@ -161,10 +161,10 @@ impl Document {
     }
     pub fn HasRootEditableElement(&self, element: Element) -> bool {
         self.ReadElement(element, |document, _| {
-            foundation::editable::RootEditableElement(
+            dom_values::editable::RootEditableElement(
                 &dom::persistent_document::DOMEditableFacts(document),
                 element.Id(),
-                foundation::editable::EditableFeatures::default(),
+                dom_values::editable::EditableFeatures::default(),
             )
             .is_some()
         })

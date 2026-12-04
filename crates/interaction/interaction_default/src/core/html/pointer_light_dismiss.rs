@@ -3,7 +3,7 @@
 // Source: html_element.cc:3101-3189; html_dialog_element.cc:274-375.
 // The document retains the actual stacks and pointerdown identities. Every
 // lifecycle call releases the query borrow before invoking script.
-use foundation::popup_types::{
+use dom_values::popup_types::{
     ClosedByState, HidePopoverFocusBehavior, HidePopoverTransitionBehavior,
 };
 use crate::default_actions_unit::popup_lifecycle::{PointerDomError, PopupLifecycle};

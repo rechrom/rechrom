@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+dom_values = { path = "../../base/dom_values" }
 weborigin = { path = "../../base/weborigin" }
 gfx = { path = "../../base/gfx" }
 base64 = "0.22"

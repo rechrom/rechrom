@@ -3,7 +3,7 @@
 // Source: core/dom/document.cc:8672-8751. These methods operate on the same
 // canonical top_layer_elements and native pending-removal list as DOM queries.
 use super::*;
-use foundation::popup_types::{PopoverValueType, PopupTopLayerReason};
+use dom_values::popup_types::{PopoverValueType, PopupTopLayerReason};
 impl PersistentDocument {
     // ElementTraversal::Next within one TreeScope, HTMLCollection traversal.
     pub fn NextPopupCollectionElement(&self, root: usize, after: Option<usize>) -> Option<usize> {

@@ -5,4 +5,4 @@
 // Source: third_party/blink/public/mojom/input/focus_type.mojom:1-23
 
 // Source: focus_type.mojom:7-23
-pub use foundation::FocusType;
+pub use dom_values::FocusType;

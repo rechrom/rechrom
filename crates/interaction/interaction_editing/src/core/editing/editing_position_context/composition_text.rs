@@ -1121,7 +1121,7 @@ pub fn QueryCompositionText(
                 richly_editable: {
                     let mut node = *start.AnchorNode()?;
                     if context.IsDisplayInsideTable(&node) { node = PositionTree::Parent(&context, &node)?; }
-                    foundation::editable::IsRichlyEditable(&dom::persistent_document::DOMEditableFacts(document), node, Default::default())
+                    dom_values::editable::IsRichlyEditable(&dom::persistent_document::DOMEditableFacts(document), node, Default::default())
                 },
                 preserve_newlines,
                 enclosing_block_to_clone: block,
@@ -1368,7 +1368,7 @@ pub fn QueryCompositionText(
             let Some(layout) = layout.Node(node) else {
                 return Some(CompositionTextResult::StructuralNode(StructuralNodeFacts {
                     special_element: html_element && link,
-                    richly_editable: foundation::editable::IsRichlyEditable(
+                    richly_editable: dom_values::editable::IsRichlyEditable(
                         &dom::persistent_document::DOMEditableFacts(document),
                         node,
                         Default::default(),

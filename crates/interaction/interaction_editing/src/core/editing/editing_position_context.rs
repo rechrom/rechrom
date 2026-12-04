@@ -10,10 +10,8 @@
 pub use prepared_editing_geometry::PreparedEditingGeometry;
 use crate::core::editing::frame_selection::SelectionValue;
 use dom::{DOMBoundaryPoint, DOMFormControlClass, DOMNamespace, DOMNodeType, Document};
-use foundation::{
-    editable::{self, EditableFeatures},
-    LayoutUnit, TextDirection, WritingMode,
-};
+use foundation::{LayoutUnit, TextDirection, WritingMode};
+use dom_values::{editable::{self, EditableFeatures}};
 use crate::core::editing::{
     compare_positions,
     editing_behavior::EditingBehaviorType,

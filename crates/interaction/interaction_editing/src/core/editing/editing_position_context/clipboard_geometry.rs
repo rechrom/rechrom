@@ -96,7 +96,7 @@ pub fn QueryClipboardSelection(
         has_focus,
     };
     let richly_editable = visible.and_then(|s| s.anchor.node_id).is_some_and(|n| {
-        foundation::editable::IsRichlyEditable(
+        dom_values::editable::IsRichlyEditable(
             &dom::persistent_document::DOMEditableFacts(document),
             n,
             Default::default(),

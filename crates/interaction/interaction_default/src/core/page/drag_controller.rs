@@ -603,7 +603,7 @@ impl DragController {
         let richly = interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(element).filter(|_| {
             document
                 .ReadNode(element, |d, index| {
-                    foundation::editable::IsRichlyEditable(
+                    dom_values::editable::IsRichlyEditable(
                         &dom::persistent_document::DOMEditableFacts(d),
                         d.Node(index).Id(),
                         Default::default(),
