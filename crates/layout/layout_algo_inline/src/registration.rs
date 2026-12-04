@@ -132,12 +132,16 @@ fn TextFragmentSelectionFacts(
     text: &LayoutText,
 ) -> layout_base::internal::layout_object_factory_set::TextFragmentSelectionFacts {
     let fragment = unsafe { &*To::<crate::layout_text_fragment::LayoutTextFragment>(text) };
-    let node = unsafe { fragment.AssociatedTextNode().as_ref() };
+    // The associated real Text node: its LayoutObject's selection state
+    // (Node::GetLayoutObject) and its CharacterData length in UTF-16 units.
+    let node = fragment.AssociatedTextNode();
     let state = node
-        .and_then(|n| unsafe { n.GetLayoutObject().as_ref() })
+        .and_then(|n| unsafe {
+            layout_base::internal::layout_object::LayoutObjectFromNode(n).as_ref()
+        })
         .map_or(SelectionState::kNone, |o| o.GetSelectionState());
     layout_base::internal::layout_object_factory_set::TextFragmentSelectionFacts {
-        node_length: node.map(|n| n.length()),
+        node_length: node.map(|n| n.DataUTF16().len() as u32),
         state,
         start: fragment.Start(),
         length: fragment.FragmentLength(),

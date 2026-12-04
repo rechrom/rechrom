@@ -330,6 +330,34 @@ fn install_document_layout_facts(
         viewport.transition_snapshot_size = viewport.transition_snapshot_size.map(scaled);
         viewport
     });
+    let previous_viewport_defining_element = root
+        .Attachment()
+        .and_then(|attachment| attachment.document_facts.as_deref())
+        .and_then(|facts| facts.viewport_defining_element);
+    let viewport_defining_element = ViewportDefiningElement();
+    if previous_viewport_defining_element != viewport_defining_element {
+        // The former and new propagated owners change clipping and
+        // scrollable-area ownership even if their styles are unchanged.
+        let document_element = DocumentElement().map(|element| element.Handle());
+        for node in [
+            document_element,
+            previous_viewport_defining_element,
+            viewport_defining_element,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let box_ = DynamicTo::<LayoutBox>(crate::internal::layout_object::LayoutObjectForNode(
+                node,
+            ));
+            if let Some(box_) = unsafe { box_.as_mut() } {
+                box_.UpdateFromStyle();
+                let axes = box_.ComputeOverflowClipAxes();
+                box_.SetOverflowClipAxes(axes);
+                box_.SetNeedsLayoutAndIntrinsicWidthsRecalc(&raw const kStyleChange);
+            }
+        }
+    }
     root.AttachmentMut().document_facts = Some(Box::new(
         crate::internal::layout_object::DocumentLayoutFacts {
             compatibility_mode: input.compatibility_mode,
@@ -351,9 +379,56 @@ fn install_document_layout_facts(
             scrollbar_theme: input.scrollbar_theme,
             control_theme: input.control_theme,
             has_first_line_styles,
+            viewport_defining_element,
             prepared: true,
         },
     ));
+}
+
+/// Document::documentElement under the Document lease (an HTML document's
+/// <html>; the viewport-defining candidate).
+fn DocumentElement() -> Option<dom_node::LiveNode<'static>> {
+    let document = crate::layout_engine::document_lease::LeasedDocument()?;
+    let mut child = document.LiveNodeAt(document.Root()).firstChild();
+    while let Some(node) = child {
+        if node.IsElementNode() {
+            return node.IsHTMLElement("html").then_some(node);
+        }
+        child = node.nextSibling();
+    }
+    None
+}
+
+/// Document::ViewportDefiningElement (core/dom/document.cc): the document
+/// element, or its <body> when the root's overflow is visible along both
+/// axes and neither applies containment, so the body's overflow propagates
+/// to the viewport.
+fn ViewportDefiningElement() -> Option<dom_node::Node> {
+    let root_element = DocumentElement()?;
+    let mut child = root_element.firstChild();
+    let mut body = None;
+    while let Some(node) = child {
+        if node.IsHTMLElement("body") {
+            body = Some(node);
+            break;
+        }
+        child = node.nextSibling();
+    }
+    if let Some(body) = body {
+        let root_object = crate::internal::layout_object::LayoutObjectFromNode(root_element);
+        let body_object = crate::internal::layout_object::LayoutObjectFromNode(body);
+        if let (Some(root_object), Some(body_object)) =
+            (unsafe { root_object.as_ref() }, unsafe { body_object.as_ref() })
+        {
+            if root_object.StyleRef().IsOverflowVisibleAlongBothAxes()
+                && !root_object.ShouldApplyAnyContainment()
+                && !body_object.ShouldApplyAnyContainment()
+            {
+                return Some(body.Handle());
+            }
+        }
+    }
+    Some(root_element.Handle())
 }
 
 #[inline(never)]

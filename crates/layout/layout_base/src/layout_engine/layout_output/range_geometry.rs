@@ -104,7 +104,7 @@ impl LayoutNode<'_> {
         {
             let node = self
                 .object
-                .GetDOMNode()
+                .GetNode()
                 .expect("Range Text has its canonical Node");
             let first = unsafe { AssociatedLayoutObjectOfDefault(node, 0).as_ref() }
                 .expect("first-letter associated object");

@@ -90,20 +90,21 @@ pub(crate) fn ExportTablePaintData(
             }
             // The column's DOM node (LayoutObject::GetNode); anonymous
             // columns have none and are skipped.
-            let node = unsafe { &*column_box }.GetNode();
-            if node.is_null() {
+            let column = unsafe { &*column_box };
+            let (Some(node_id), Some(resources)) =
+                (column.SourceId(), column.AttachedStyleResources())
+            else {
                 continue;
-            }
-            let node = unsafe { &*node };
+            };
             data.columns.push(TablePaintColumn {
                 start_column: geometry.start_column as usize,
                 span: geometry.span as usize,
                 inline_offset: Number(geometry.inline_offset),
                 inline_size: Number(geometry.inline_size),
-                node_id: node.InputId(),
+                node_id,
                 style: crate::internal::boundary::paint_style_export::ExportStyleWithInputResources(
-                    unsafe { &*column_box }.StyleRef(),
-                    node.InputStyleResources(),
+                    column.StyleRef(),
+                    resources,
                 ),
             });
         }

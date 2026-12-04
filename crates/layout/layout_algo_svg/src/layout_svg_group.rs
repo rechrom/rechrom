@@ -107,7 +107,7 @@ impl LayoutSVGGroup {
         self.local_transform = crate::svg_viewport::LocalTransform(self);
         // IsA<SVGUseElement>(GetNode()) and its live instance status.
         let use_status = self
-            .GetDOMNode()
+            .GetNode()
             .filter(|node| node.IsSVGElement() && node.LocalName() == "use")
             .map(|node| node.SVGUseInstanceStatus());
         let mut relative = false;

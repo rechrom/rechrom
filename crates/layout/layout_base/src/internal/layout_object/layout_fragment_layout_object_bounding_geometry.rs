@@ -131,7 +131,7 @@ impl LayoutObject {
         // scroll marker follows Chromium's ordinary originating-element path.
         self.CheckIsNotDestroyed();
         if self.StyleRef().StyleType() == PseudoId::kPseudoIdScrollMarker {
-            let node = self.GetDOMNode().expect("scroll marker requires a node");
+            let node = self.GetNode().expect("scroll marker requires a node");
             let origin = node
                 .UltimateOriginatingElement()
                 .expect("scroll marker requires its ultimate originating element");

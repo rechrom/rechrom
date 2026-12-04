@@ -12,7 +12,6 @@ use layout_geometry::geometry::box_strut::PhysicalBoxStrut;
 
 use super::super::layout_box::LayoutBox;
 use super::super::layout_box_layout::{ShouldClampToContentBox, ShouldIncludeScrollbarGutter};
-use super::super::layout_node_metadata::Node;
 use super::super::scrollbar_orientation::ScrollbarOrientation;
 use super::super::scrollbar_theme_metrics::ScrollbarThemeThickness;
 
@@ -117,7 +116,7 @@ impl LayoutBox {
         // `StyleRef().HasCustomScrollbarStyle(DynamicTo<Element>(GetNode()))`:
         // ComputedStyle reads the element only for its null check, so the
         // real element's presence (under the Document lease) stands in for it.
-        let has_element = self.GetDOMNode().is_some_and(|node| node.IsElementNode());
+        let has_element = self.GetNode().is_some_and(|node| node.IsElementNode());
         if has_element
             && self.StyleRef().HasCustomScrollbarStyle(
                 std::ptr::NonNull::<layout_style::style::forward::Element>::dangling().as_ptr(),
@@ -158,7 +157,7 @@ impl LayoutBox {
                 )
                 && !self.UsesOverlayScrollbars()
                 && (self.IsLayoutView()
-                    || self.GetNode() != self.ViewportDefiningElementForLayout() as *mut Node)
+                    || !self.IsViewportDefiningElementForLayout())
         } else {
             let overflow = viewport_overflow(self.StyleRef().OverflowX());
             !self.StyleRef().IsHorizontalWritingMode()
@@ -168,7 +167,7 @@ impl LayoutBox {
                 )
                 && !self.UsesOverlayScrollbars()
                 && (self.IsLayoutView()
-                    || self.GetNode() != self.ViewportDefiningElementForLayout() as *mut Node)
+                    || !self.IsViewportDefiningElementForLayout())
         }
     }
 }

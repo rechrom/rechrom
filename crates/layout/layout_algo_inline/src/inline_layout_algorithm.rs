@@ -646,7 +646,7 @@ impl InlineLayoutAlgorithm {
             // HTMLInputElement::ShouldApplyMiddleEllipsis: a file input
             // GetNode() with at most one selected file.
             let middle_ellipsis = unsafe { &*self.base_.node_.GetLayoutBlockFlow() }
-                .GetDOMNode()
+                .GetNode()
                 .and_then(|node| node.files())
                 .is_some_and(|files| files.length() <= 1);
             if middle_ellipsis {

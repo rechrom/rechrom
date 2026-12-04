@@ -22,7 +22,6 @@ use super::super::hit_test_phase::HitTestPhase;
 use super::super::layout_block_flow::LayoutBlockFlow;
 use super::super::layout_box::LayoutBox;
 use super::super::layout_box_model_object::{LayoutBoxModelObject, PaintLayerType};
-use super::super::layout_node_metadata::Element;
 use super::super::layout_object::{
     BoxQuadType, DraggableRegionValue, HitTestLocation, HitTestResult, IncludeDescendants,
     LayoutObject, LocalRectForBoxQuad, PaintInfo, StyleChangeContext,
@@ -157,7 +156,6 @@ unsafe extern "Rust" {
         phase: HitTestPhase,
     ) -> bool;
     fn LayoutInlineLayerTypeRequired(this: &LayoutInline) -> PaintLayerType;
-    fn LayoutInlineOffsetPoint(this: &LayoutInline, element: *const Element) -> PhysicalOffset;
     fn LayoutInlineBoundingBoxRelativeToFirstFragment(this: &LayoutInline) -> PhysicalRect;
     fn LayoutInlineDirtyLinesFromChangedChild(this: &mut LayoutInline, child: *mut LayoutObject);
     fn LayoutInlineUpdateHitTestResult(
@@ -345,12 +343,6 @@ impl LayoutInline {
         self.CheckIsNotDestroyed();
         debug_assert!(std::ptr::eq(&self.children_, self.VirtualChildren()));
         self.children_.LastChild()
-    }
-
-    // cpp: layoutng/internal/layout_inline.h:138-141
-    pub fn GetNode(&self) -> *mut Element {
-        self.CheckIsNotDestroyed();
-        To::<Element>(self.model_object_.GetNode())
     }
 
     // cpp: layoutng/internal/layout_inline.h:165-174
@@ -573,9 +565,6 @@ impl LayoutInline {
     }
     fn LayerTypeRequired(&self) -> PaintLayerType {
         unsafe { LayoutInlineLayerTypeRequired(self) }
-    }
-    fn OffsetPoint(&self, element: *const Element) -> PhysicalOffset {
-        unsafe { LayoutInlineOffsetPoint(self, element) }
     }
     fn BoundingBoxRelativeToFirstFragment(&self) -> PhysicalRect {
         unsafe { LayoutInlineBoundingBoxRelativeToFirstFragment(self) }

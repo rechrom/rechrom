@@ -56,17 +56,18 @@ pub(super) fn ExportRetainedPaintStyle(object: *const LayoutObject) -> RetainedP
         // (core/paint/text_combine_painter.cc:35-48).
         let parent = unsafe { &*text_combine }.Parent();
         let parent_style = unsafe { &*parent }.StyleRef();
-        let parent_image_resource_id = unsafe { (*parent).GetNode().as_ref() }
-            .and_then(|node| node.InputStyleResources().image_resource_id);
+        let parent_image_resource_id = unsafe { &*parent }
+            .AttachedStyleResources()
+            .and_then(|resources| resources.image_resource_id);
         output.style = crate::internal::boundary::paint_style_export::ExportStyle(
             parent_style,
             parent_image_resource_id,
         );
     }
-    let Some(source) = (unsafe { (*object).GetNode().as_ref() }) else {
+    if unsafe { &*object }.Attachment().is_none() {
         return output;
-    };
-    let style_resources = EffectiveStyleResources(object, source, std::ptr::null());
+    }
+    let style_resources = EffectiveStyleResources(object, std::ptr::null());
     let layout_style = unsafe { &*object }.StyleRef();
     output.style = if layout_style.HasOffset() {
         ResolveFragmentPaintStyle(object, layout_style, style_resources, None)
@@ -97,34 +98,42 @@ pub(super) fn ExportRetainedPaintStyle(object: *const LayoutObject) -> RetainedP
     output
 }
 
-/// The StyleResourceData paired with `effective_style` for `object`, whose
-/// own Node is `node`: the object's own resources for its own style, and the
-/// ::first-line resources of the Node whose first-line style it is (the
+/// The StyleResourceData paired with `effective_style` for the attached
+/// `object`: the object's own resources for its own style, and the
+/// ::first-line resources of the object whose first-line style it is (the
 /// fragment's object or the ancestor whose ::first-line it inherits), the
 /// same pairing the Layout boundary's style index records.
 fn EffectiveStyleResources<'a>(
     object: *const LayoutObject,
-    node: &'a Node,
     effective_style: *const StyleComputedStyle,
 ) -> &'a crate::internal::layout_input::StyleResourceData {
-    let own = node.InputStyleResources();
+    // SAFETY: the attachment lives as long as the LayoutObject this paint
+    // export borrows.
+    let resources_of = |candidate: &LayoutObject| -> &'a crate::internal::layout_input::StyleResourceData {
+        unsafe {
+            &*(candidate
+                .AttachedStyleResources()
+                .expect("attached object has resource bindings")
+                as *const crate::internal::layout_input::StyleResourceData)
+        }
+    };
+    let own = resources_of(unsafe { &*object });
     if effective_style.is_null() {
         return own;
     }
     let mut current = object;
     while let Some(candidate) = unsafe { current.as_ref() } {
-        if let Some(candidate_node) = unsafe { candidate.GetNode().as_ref() } {
-            if std::ptr::eq(candidate_node.InputFirstLineStyle(), effective_style) {
-                // SAFETY: the Node outlives this paint export like `node`.
-                let candidate_node = unsafe { &*(candidate_node as *const Node) };
-                return candidate_node
-                    .InputFirstLineStyleResources()
-                    .as_deref()
-                    .unwrap_or_else(|| candidate_node.InputStyleResources());
+        if candidate.Attachment().is_some() {
+            if std::ptr::eq(candidate.AttachedFirstLineStyle(), effective_style) {
+                return candidate
+                    .AttachedFirstLineStyleResources()
+                    .map(|resources| unsafe {
+                        &*(resources.as_ref() as *const crate::internal::layout_input::StyleResourceData)
+                    })
+                    .unwrap_or_else(|| resources_of(candidate));
             }
             if std::ptr::eq(candidate.StyleRef() as *const StyleComputedStyle, effective_style) {
-                let candidate_node = unsafe { &*(candidate_node as *const Node) };
-                return candidate_node.InputStyleResources();
+                return resources_of(candidate);
             }
         }
         current = candidate.Parent() as *const LayoutObject;
@@ -139,8 +148,8 @@ pub(crate) fn LiveStyleResources(
     object: &LayoutObject,
     effective_style: *const StyleComputedStyle,
 ) -> Option<&crate::internal::layout_input::StyleResourceData> {
-    let node = unsafe { object.GetNode().as_ref() }?;
-    Some(EffectiveStyleResources(object, node, effective_style))
+    object.AttachedStyleResources()?;
+    Some(EffectiveStyleResources(object, effective_style))
 }
 
 // Source: core/paint/paint_property_tree_builder.cc:464-470. Compositor
@@ -236,22 +245,20 @@ pub(crate) fn LiveSvgTextDecorationSource<'a>(
             ancestor.StyleRef()
         };
         if style.GetTextDecorationLine() != TextDecorationLine::kNone {
-            let node = ancestor.GetNode();
-            if node.is_null() {
-                return None;
-            }
-            let node = unsafe { &*node };
+            let own_resources = ancestor.AttachedStyleResources()?;
             // The decorating node's document-resolved style resources; its
             // ::first-line variant carries its own resources when present
             // (the same pairing LayoutBoundaryCache::style_sources records).
             let first_line_resources = if use_first_line
-                && std::ptr::eq(style as *const StyleComputedStyle, node.InputFirstLineStyle())
-            {
-                node.InputFirstLineStyleResources().as_deref()
+                && std::ptr::eq(
+                    style as *const StyleComputedStyle,
+                    ancestor.AttachedFirstLineStyle(),
+                ) {
+                ancestor.AttachedFirstLineStyleResources().map(|resources| resources.as_ref())
             } else {
                 None
             };
-            let resources = first_line_resources.unwrap_or_else(|| node.InputStyleResources());
+            let resources = first_line_resources.unwrap_or(own_resources);
             return Some((style, resources));
         }
         result = ancestor.Parent();
@@ -289,8 +296,9 @@ pub(super) fn ExportProperties(
         // cpp: core/paint/text_combine_painter.cc:35-48
         let parent = text_combine.Parent();
         let parent_style = unsafe { &*parent }.StyleRef();
-        let parent_image_resource_id = unsafe { (*parent).GetNode().as_ref() }
-            .and_then(|node| node.InputStyleResources().image_resource_id);
+        let parent_image_resource_id = unsafe { &*parent }
+            .AttachedStyleResources()
+            .and_then(|resources| resources.image_resource_id);
         output.style = if purpose == LayoutUpdateKind::Paint {
             crate::internal::boundary::paint_style_export::ExportStyle(
                 parent_style,
@@ -303,10 +311,10 @@ pub(super) fn ExportProperties(
     }
     let layout_box = DynamicTo::<LayoutBox>(object);
     // Only objects with a Node carry source paint inputs.
-    let Some(source) = (unsafe { (*object).GetNode().as_ref() }) else {
+    if unsafe { &*object }.Attachment().is_none() {
         return output;
-    };
-    let style_resources = EffectiveStyleResources(object, source, effective_style);
+    }
+    let style_resources = EffectiveStyleResources(object, effective_style);
     output.logical_tree_order = unsafe { &*object }.LogicalTreeOrder();
     let layout_style = if effective_style.is_null() {
         unsafe { &*object }.StyleRef()
@@ -437,11 +445,7 @@ fn FindSvgResourceObject(
     let mut current = root;
     while !current.is_null() {
         let candidate = unsafe { &*current };
-        let node = candidate.GetNode();
-        if !node.is_null()
-            && unsafe { &*node }.InputId() == target
-            && unsafe { &*node }.InputKind() == kind
-        {
+        if candidate.SourceId() == Some(target) && candidate.SourceKind() == Some(kind) {
             return current;
         }
         current = candidate.NextInPreOrder(root);
@@ -729,7 +733,7 @@ pub(crate) fn LiveReplacedLocalSelectionVisualRect(
 
 /// `DynamicTo<Element>(GetNode)` over the real DOM node.
 fn LiveElement(object: &LayoutObject) -> Option<dom_node::LiveNode<'_>> {
-    object.GetDOMNode().filter(|node| node.IsElementNode())
+    object.GetNode().filter(|node| node.IsElementNode())
 }
 
 /// Element::GetRegionCaptureCropId(), read as PaintController's
@@ -751,21 +755,112 @@ pub(crate) fn LiveTrackedElementSubRects(
 // VideoPainter's HTMLVideoElement frame). `None` means the object has no
 // source Node; ExportProperties exported no such facts for it either.
 
-fn LiveSourceNode(object: &LayoutObject) -> Option<&Node> {
-    unsafe { object.GetNode().as_ref() }
+/// Whether the object stands for a source node the LayoutTreeBuilder
+/// attached (non-anonymous objects, including generated content).
+fn LiveSourceNode(object: &LayoutObject) -> Option<()> {
+    object.Attachment().map(|_| ())
 }
 
-fn LiveElementInputData(
-    object: &LayoutObject,
-) -> Option<Option<&crate::internal::layout_input::ElementData>> {
-    let node = LiveSourceNode(object)?;
-    Some(if node.IsElementNode() {
-        unsafe { &*(node as *const Node as *const Element) }
-            .InputElementData()
-            .as_ref()
-    } else {
-        None
-    })
+/// The object's real element, read under the Document lease: Some(None)
+/// for a source object that is not an element (text, generated content).
+fn LiveSourceElement(object: &LayoutObject) -> Option<Option<dom_node::LiveNode<'_>>> {
+    LiveSourceNode(object)?;
+    Some(object.GetNode().filter(|node| node.IsElementNode()))
+}
+
+/// HTMLFormControlElement::FormControlType
+/// (core/html/forms/html_form_control_element.h) of a real element.
+fn LiveFormControlType(
+    node: dom_node::LiveNode<'_>,
+) -> Option<crate::internal::form_control_types::FormControlType> {
+    use crate::internal::form_control_types::FormControlType as T;
+    use dom_node::DOMInputType as I;
+    if !node.IsAnyHTMLElement() {
+        return None;
+    }
+    match node.LocalName() {
+        "textarea" => Some(T::kTextArea),
+        "select" => Some(if node.FastHasAttribute("multiple") {
+            T::kSelectMultiple
+        } else {
+            T::kSelectOne
+        }),
+        "button" => Some(
+            match node
+                .FastGetAttribute("type")
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+            {
+                Some("reset") => T::kButtonReset,
+                Some("button") => T::kButtonButton,
+                _ => T::kButtonSubmit,
+            },
+        ),
+        "input" => node.InputType().map(|input_type| match input_type {
+            I::kButton => T::kInputButton,
+            I::kColor => T::kInputColor,
+            I::kFile => T::kInputFile,
+            I::kHidden => T::kInputHidden,
+            I::kImage => T::kInputImage,
+            I::kNumber => T::kInputNumber,
+            I::kRange => T::kInputRange,
+            I::kReset => T::kInputReset,
+            I::kSubmit => T::kInputSubmit,
+            I::kRadio => T::kInputRadio,
+            I::kCheckbox => T::kInputCheckbox,
+            I::kDate => T::kInputDate,
+            I::kDateTimeLocal => T::kInputDatetimeLocal,
+            I::kMonth => T::kInputMonth,
+            I::kTime => T::kInputTime,
+            I::kWeek => T::kInputWeek,
+            I::kEmail => T::kInputEmail,
+            I::kPassword => T::kInputPassword,
+            I::kSearch => T::kInputSearch,
+            I::kTelephone => T::kInputTelephone,
+            I::kURL => T::kInputUrl,
+            I::kText => T::kInputText,
+        }),
+        _ => None,
+    }
+}
+
+/// HTMLFormControlElement::IsDisabledFormControl
+/// (core/html/forms/html_form_control_element.cc): the element's own
+/// `disabled`, or a disabled fieldset ancestor unless the element is inside
+/// that fieldset's first legend.
+fn LiveIsDisabledFormControl(node: dom_node::LiveNode<'_>) -> bool {
+    if node.FastHasAttribute("disabled") {
+        return true;
+    }
+    let mut ancestor = node.parentNode();
+    while let Some(fieldset) = ancestor {
+        if fieldset.IsHTMLElement("fieldset") && fieldset.FastHasAttribute("disabled") {
+            let mut legend = fieldset.firstChild();
+            while let Some(child) = legend {
+                if child.IsHTMLElement("legend") {
+                    break;
+                }
+                legend = child.nextSibling();
+            }
+            let mut current = Some(node);
+            let mut inside_first_legend = false;
+            while let Some(candidate) = current {
+                if legend.is_some_and(|legend| legend.Index() == candidate.Index()) {
+                    inside_first_legend = true;
+                    break;
+                }
+                if candidate.Index() == fieldset.Index() {
+                    break;
+                }
+                current = candidate.parentNode();
+            }
+            if !inside_first_legend {
+                return true;
+            }
+        }
+        ancestor = fieldset.parentNode();
+    }
+    false
 }
 
 /// The source classification fixed on the LayoutObject at creation
@@ -781,7 +876,7 @@ pub(crate) fn LiveSourceKind(object: &LayoutObject) -> Option<NodeKind> {
 pub(crate) fn LiveImageDecodingMode(
     object: &LayoutObject,
 ) -> Option<image_resource::ImageDecodingMode> {
-    let node = object.GetDOMNode()?;
+    let node = object.GetNode()?;
     let is_image_element = node.IsHTMLImageElement()
         || (node.IsHTMLElement("input")
             && node.InputType() == Some(dom_node::persistent_document::DOMInputType::kImage));
@@ -805,7 +900,7 @@ pub(crate) fn LiveImageDecodingMode(
 pub(crate) fn LiveVideoFrameResourceId(
     object: &LayoutObject,
 ) -> Option<Option<image_resource::ImageId>> {
-    let node = object.GetDOMNode()?;
+    let node = object.GetNode()?;
     Some(
         node.IsVideoElement()
             .then(|| node.GetDocument().VideoFrameMetadataFor(node.Id()))
@@ -814,17 +909,46 @@ pub(crate) fn LiveVideoFrameResourceId(
     )
 }
 
+/// The focused HTMLAreaElement ImagePainter outlines on this image
+/// (ImagePainter::PaintAreaElementFocusRing, core/paint/image_painter.cc):
+/// the document's focused element when it is an area of this image's map
+/// with a potential path, with its geometry and outline style.
 pub(crate) fn LiveFocusedImageMapArea(
     object: &LayoutObject,
-) -> Option<Option<&crate::internal::layout_input::FocusedImageMapArea>> {
-    LiveElementInputData(object)
-        .map(|data| data.and_then(|data| data.focused_image_map_area.as_ref()))
+) -> Option<Option<crate::internal::layout_input::FocusedImageMapArea>> {
+    let Some(image) = LiveSourceElement(object)? else {
+        return Some(None);
+    };
+    let document = image.GetDocument();
+    Some(document.FocusedUserActionElements().find_map(|area| {
+        let area_node = document.LiveNodeAt(area);
+        let area_id = area_node.Id();
+        if !document.ImageMapAreaHasPotentialPath(area_id)
+            || document.ImageMapImageForAreaId(area_id) != Some(image.Id())
+        {
+            return None;
+        }
+        let source = area_node.GetComputedStyle()?;
+        let (shape, coordinates) = document.ImageMapAreaGeometry(area)?;
+        Some(crate::internal::layout_input::FocusedImageMapArea {
+            shape,
+            coordinates: coordinates.to_vec(),
+            has_outline: source.HasOutline(),
+            outline_style_is_auto: source.OutlineStyleIsAuto(),
+            outline_color: crate::internal::boundary::paint_style_export::StyleColor(
+                source,
+                source.OutlineColor(),
+            ),
+            effective_zoom: source.EffectiveZoom(),
+        })
+    }))
 }
 
 /// SVGViewportContainerElement::HasEmptyViewBox().
 pub(crate) fn LiveSvgViewBoxIsEmpty(object: &LayoutObject) -> Option<bool> {
-    LiveElementInputData(object).map(|data| {
-        data.and_then(|data| data.svg_view_box)
+    LiveSourceElement(object).map(|element| {
+        element
+            .and_then(|element| element.SVGViewBox())
             .is_some_and(|view_box| view_box.width <= 0.0 || view_box.height <= 0.0)
     })
 }
@@ -833,7 +957,7 @@ pub(crate) fn LiveSvgViewBoxIsEmpty(object: &LayoutObject) -> Option<bool> {
 /// ancestor that is an <input>, <button>, <select> or <textarea>), walking
 /// out of UA shadow trees as EnclosingTextControl does.
 pub(crate) fn LiveTextControlHost(object: &LayoutObject) -> Option<Option<u64>> {
-    let mut ancestor = Some(object.GetDOMNode()?);
+    let mut ancestor = Some(object.GetNode()?);
     while let Some(node) = ancestor {
         if node.IsAnyHTMLElement()
             && matches!(node.LocalName(), "input" | "button" | "select" | "textarea")
@@ -986,36 +1110,44 @@ pub(crate) fn LiveFormControl(
     object: &LayoutObject,
     layout_style: &StyleComputedStyle,
 ) -> Option<Arc<FormControlPaintData>> {
-    let element_data = LiveElementInputData(object)?;
+    // LayoutTheme's control-state reads (layout_theme.cc IsChecked,
+    // IsIndeterminate, IsEnabled, IsReadOnly, IsHovered, IsPressed,
+    // IsFocused) on the real HTML element.
+    let element = LiveSourceElement(object)?.filter(|element| element.IsAnyHTMLElement());
+    let focused = element.is_some_and(|element| {
+        element
+            .GetDocument()
+            .IsElementFocused(element.Index())
+    });
     let appearance = layout_style.EffectiveAppearance();
-    if appearance != AppearanceValue::kNone
-        || element_data.is_some_and(|element_data| element_data.control_focused)
-    {
+    if appearance != AppearanceValue::kNone || focused {
         let mut control = FormControlPaintData {
             appearance,
             ..FormControlPaintData::default()
         };
-        if let Some(element_data) = element_data {
-            control.r#type = element_data.form_control_type;
-            control.checked = element_data.control_checked;
-            control.indeterminate = element_data.control_indeterminate;
-            control.is_progress = element_data.control_is_progress;
-            control.disabled = element_data.control_disabled;
-            control.read_only = element_data.control_read_only;
-            control.hovered = element_data.control_hovered;
-            control.active = element_data.control_active;
-            control.focused = element_data.control_focused;
+        if let Some(element) = element {
+            let document = element.GetDocument();
+            let index = element.Index();
+            control.r#type = LiveFormControlType(element);
+            control.checked = document.ControlChecked(index);
+            control.indeterminate = document.ShouldAppearIndeterminate(index);
+            control.is_progress = element.IsHTMLElement("progress");
+            control.disabled = LiveIsDisabledFormControl(element);
+            control.read_only = element.FastHasAttribute("readonly");
+            control.hovered = document.IsElementHovered(index);
+            control.active = document.IsElementActive(index);
+            control.focused = focused;
             // OutlinePainter uses the computed outline, including the UA
             // :focus-visible rule; focus alone must not override outline:none
             // or add an auto ring alongside an author's non-auto outline.
-            control.auto_focus_ring = element_data.control_focused
+            control.auto_focus_ring = focused
                 && appearance == AppearanceValue::kNone
                 && layout_style.HasOutline()
                 && layout_style.OutlineStyleIsAuto();
-            control.autofilled = element_data.autofill_state != AutofillState::kNotFilled;
-            control.value_ratio = element_data
-                .control_value_ratio
-                .or(element_data.range_value_ratio);
+            control.autofilled = element.GetAutofillState() != dom_node::DOMAutofillState::kNotFilled;
+            control.value_ratio = (control.r#type
+                == Some(crate::internal::form_control_types::FormControlType::kInputRange))
+            .then(|| element.RatioValue());
         }
         if !layout_style.AccentColor().IsAutoColor() {
             control.accent_color = crate::internal::boundary::paint_style_export::StyleColor(
@@ -1029,26 +1161,23 @@ pub(crate) fn LiveFormControl(
     }
 }
 
-/// The scroll offset PaintPropertyTreeBuilder applies: the source element's
-/// current, already-clamped offset; generated scroll owners without a source
-/// Node read their own PaintLayerScrollableArea.
+/// The scroll offset PaintPropertyTreeBuilder applies
+/// (PaintPropertyTreeBuilder::UpdateScrollAndScrollTranslation,
+/// core/paint/paint_property_tree_builder.cc): the box's own
+/// PaintLayerScrollableArea::GetScrollOffset. The LayoutView's area owns
+/// the page's main scroll offset (layout_view.cc, paint_layer_scrollable_
+/// area.cc); a box without an area has none.
 pub(crate) fn LiveScrollOffset(object: &LayoutObject) -> Offset {
-    match LiveElementInputData(object) {
-        Some(Some(data)) => data.scroll_offset,
-        Some(None) => Offset::default(),
-        None => {
-            let layout_box = DynamicTo::<LayoutBox>(object as *const LayoutObject);
-            let area = unsafe { layout_box.as_ref() }
-                .map_or(std::ptr::null_mut(), |box_| box_.GetScrollableArea());
-            unsafe { area.as_ref() }.map_or(Offset::default(), |area| {
-                let current = area.GetScrollOffset();
-                Offset {
-                    x: current.x() as f64,
-                    y: current.y() as f64,
-                }
-            })
+    let layout_box = DynamicTo::<LayoutBox>(object as *const LayoutObject);
+    let area = unsafe { layout_box.as_ref() }
+        .map_or(std::ptr::null_mut(), |box_| box_.GetScrollableArea());
+    unsafe { area.as_ref() }.map_or(Offset::default(), |area| {
+        let current = area.GetScrollOffset();
+        Offset {
+            x: current.x() as f64,
+            y: current.y() as f64,
         }
-    }
+    })
 }
 
 /// TextCombinePainter's inputs for an anonymous LayoutTextCombine: the
@@ -1094,8 +1223,8 @@ pub(crate) fn LiveTextCombine(
 pub(crate) fn LiveSvgShape(
     object: &LayoutObject,
 ) -> Option<Option<&Arc<crate::internal::layout_input::SvgShapeData>>> {
-    let data = LiveElementInputData(object)?;
-    if data.is_none() || !object.IsSVGShape() {
+    let element = LiveSourceElement(object)?;
+    if element.is_none() || !object.IsSVGShape() {
         return Some(None);
     }
     Some(
@@ -1143,7 +1272,7 @@ pub(crate) fn LiveSvgPaintGeometry(
 pub(crate) fn LiveSvgViewBox(
     object: &LayoutObject,
 ) -> Option<Option<crate::internal::layout_input::SvgViewBoxData>> {
-    let data = LiveElementInputData(object)?;
+    let element = LiveSourceElement(object)?;
     if object.IsSVGChild() {
         if let Some(resolve) =
             crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
@@ -1157,7 +1286,7 @@ pub(crate) fn LiveSvgViewBox(
             }));
         }
     }
-    Some(data.and_then(|data| data.svg_view_box))
+    Some(element.and_then(|element| element.SVGViewBox()))
 }
 
 // Ink overflow read from the fragment itself, as Chromium's painters read

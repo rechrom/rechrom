@@ -74,7 +74,7 @@ impl LayoutInlineListItem {
     // cpp: layoutng_list/layout_inline_list_item.h:25-25
     // cpp: layoutng_list/layout_inline_list_item.cc:43-46
     pub fn Marker(&self) -> *mut LayoutObject {
-        crate::list_marker::MarkerLayoutObject(self.GetDOMNode())
+        crate::list_marker::MarkerLayoutObject(self.GetNode())
     }
 
     // cpp: layoutng_list/layout_inline_list_item.h:26-26
@@ -121,7 +121,7 @@ impl LayoutInlineListItem {
     // cpp: layoutng_list/layout_inline_list_item.h:22-22
     // cpp: layoutng_list/layout_inline_list_item.cc:82-85
     pub fn Value(&self) -> i32 {
-        self.ordinal_.Value(self.GetDOMNode())
+        self.ordinal_.Value(self.GetNode())
     }
 
     // cpp: layoutng_list/layout_inline_list_item.h:23-23

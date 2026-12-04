@@ -299,11 +299,14 @@ impl InteractionScrollOwner {
                 let Some((frame, runtime)) = self.ChildOwners() else {
                     return;
                 };
-                if runtime
-                    .document
-                    .ApplyScrollOffset(mutation.target_node_id, mutation.offset)
-                    .is_some()
-                {
+                // ScrollableArea::SetScrollOffset on the child document's
+                // resident PaintLayerScrollableArea, the offset's only owner.
+                let before = runtime.layout.borrow_mut().ScrollMut().SetScrollOffset(
+                    mutation.target_node_id,
+                    mutation.offset,
+                    mutation.scroll_type,
+                );
+                if before.is_some_and(|before| before != mutation.offset) {
                     runtime.document.borrow_mut().InvalidatePaint();
                     frame.MarkNavigationDirty();
                 }
@@ -614,15 +617,11 @@ impl LocalFrameDomain {
                     .ScrollMut()
                     .DidCompositorScroll(element, offset, source_type);
             if let Some(update) = update {
-                let target = update.target_node_id;
-                if runtime
-                    .document
-                    .ApplyScrollOffset(target, update.offset)
-                    .is_some()
-                {
+                // The child's resident area, the offset's only owner, moved.
+                if update.before != update.offset {
                     runtime.compositor_scroll_pending.set(true);
                 }
-                return Some(target);
+                return Some(update.target_node_id);
             }
         }
         None

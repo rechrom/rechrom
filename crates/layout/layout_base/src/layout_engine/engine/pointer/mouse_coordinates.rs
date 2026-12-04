@@ -103,9 +103,8 @@ impl NativeMouseCoordinateLayout {
             .then(|| NativeDragResourceImageFacts {
                 resource_id: self
                     .object()
-                    .InputOwnerForLayout()
-                    .InputStyleResources()
-                    .image_resource_id,
+                    .AttachedStyleResources()
+                    .and_then(|resources| resources.image_resource_id),
                 image_rendering: self.object().StyleRef().ImageRendering(),
                 respect_orientation: self.object().StyleRef().ImageOrientation()
                     == foundation::RespectImageOrientationEnum::kRespectImageOrientation,

@@ -138,7 +138,7 @@ impl ListMarker {
         // marker.GetNode()->parentNode()->GetLayoutObject(): the marker
         // PseudoElement's parentNode is its originating list item.
         let list_item = marker
-            .GetDOMNode()
+            .GetNode()
             .and_then(|node| node.parentNode())
             .map_or(std::ptr::null_mut(), LayoutObjectFromNode);
         debug_assert!(!list_item.is_null());

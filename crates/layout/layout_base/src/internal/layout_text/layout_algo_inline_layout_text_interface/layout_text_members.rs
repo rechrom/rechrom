@@ -38,11 +38,10 @@ fn selection_display_item_clients() -> &'static Mutex<SelectionDisplayItemClient
 pub fn layout_text_is_selected(this: &LayoutText) -> bool {
     if this.IsTextFragment() {
         let fragment = unsafe { &*(this as *const LayoutText).cast::<LayoutTextFragment>() };
-        let text = fragment.AssociatedTextNode();
-        if text.is_null() {
+        let Some(text) = fragment.AssociatedTextNode() else {
             return false;
-        }
-        let object = unsafe { &*text }.GetLayoutObject();
+        };
+        let object = crate::internal::layout_object::LayoutObjectFromNode(text);
         return !object.is_null()
             && unsafe { &*object }.GetSelectionState()
                 != crate::internal::selection_state::SelectionState::kNone;
@@ -217,7 +216,7 @@ pub fn LayoutTextOriginalText(this: &LayoutText) -> String {
     // `auto* text_node = DynamicTo<Text>(GetNode());
     // return text_node ? text_node->data() : String();` on the real node
     // under the Document lease.
-    match this.GetDOMNode().filter(|node| node.IsTextNode()) {
+    match this.GetNode().filter(|node| node.IsTextNode()) {
         Some(text_node) => String::from_utf16(text_node.DataUTF16()),
         None => String::default(),
     }

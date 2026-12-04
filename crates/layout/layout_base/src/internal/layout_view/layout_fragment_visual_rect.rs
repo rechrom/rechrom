@@ -26,8 +26,8 @@ impl LayoutView {
             return true;
         }
         let viewport = self
-            .InputOwnerForLayout()
-            .InputViewport()
+            .DocumentLayoutFacts()
+            .viewport
             .as_ref()
             .expect("native frame viewport required");
         if !viewport.is_main_frame {

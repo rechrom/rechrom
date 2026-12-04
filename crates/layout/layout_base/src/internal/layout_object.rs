@@ -613,10 +613,10 @@ pub struct LayoutObject {
     // Blink `Member<Node> node_` (layout_object.h): the real DOM node this
     // object stands for, bound under the Document lease when the
     // LayoutTreeBuilder attaches it. None for anonymous objects and for
-    // generated children with no DOM node. Read through `GetDOMNode()`.
+    // generated children with no DOM node. Read through `GetNode()`.
     node_: Option<dom_node::Node>,
-    // The private node mirror (layout_node_metadata), read through
-    // `GetNode()` until LB-3 deletes it.
+    // The private node mirror (layout_node_metadata), read only through
+    // `GetNodeMetadata()` by the mirror plumbing until it is deleted.
     node_metadata_: Member<Node>,
     // The LayoutTreeBuilder's classification of the node this object was
     // created for (the factory's choice of LayoutObject subclass), fixed at
@@ -624,6 +624,10 @@ pub struct LayoutObject {
     // object always keeps its kind: the builder replaces the object when the
     // kind changes.
     source_kind_: Option<NodeKind>,
+    // LayoutObjectCreation::style_generated, fixed at creation: the object
+    // renders style-generated content (Blink LayoutObject::IsStyleGenerated:
+    // no node, or a PseudoElement node).
+    is_style_generated_: bool,
     // Blink's virtual IsOfType identities that the element's
     // CreateLayoutObject fixes (LayoutBR, LayoutImage, LayoutMedia,
     // LayoutVideo, LayoutHTMLCanvas, LayoutIFrame, LayoutEmbeddedObject),
@@ -670,6 +674,11 @@ pub(crate) struct LayoutObjectAttachment {
     pub(crate) bound_font: Member<font_engine::fonts::font::Font>,
     pub(crate) font_binding_clean: bool,
     pub(crate) hit_test_node_owner: Option<u64>,
+    // The id the LayoutTreeBuilder attached this object under (the DOM node
+    // id, or the generated-content id of a pseudo part).
+    pub(crate) source_id: u64,
+    // The LayoutTreeBuilder's name for the attachment (diagnostics).
+    pub(crate) debug_name: Option<std::sync::Arc<str>>,
     pub(crate) detach_sink: Option<std::rc::Rc<std::cell::RefCell<Vec<u64>>>>,
     pub(crate) document_facts: Option<Box<DocumentLayoutFacts>>,
     pub(crate) reusable_layout_environment:
@@ -711,6 +720,10 @@ pub struct DocumentLayoutFacts {
     /// StyleEngine::UsesFirstLineRules: some attached element has a
     /// ::first-line style.
     pub has_first_line_styles: bool,
+    /// Document::ViewportDefiningElement (core/dom/document.cc): the
+    /// document element, or the body when the root's visible overflow lets
+    /// the body's propagate to the viewport.
+    pub viewport_defining_element: Option<dom_node::Node>,
     /// The facts were installed (the tree was prepared for layout).
     pub prepared: bool,
 }
@@ -746,6 +759,7 @@ impl Default for DocumentLayoutFacts {
             scrollbar_theme: None,
             control_theme: ControlThemeMetrics::default(),
             has_first_line_styles: false,
+            viewport_defining_element: None,
             prepared: false,
         }
     }
@@ -1454,16 +1468,6 @@ impl LayoutObject {
         unsafe { DispatchLayoutObjectIsInitialLetterBox(self) }
     }
 
-    // cpp: layoutng/internal/layout_object.h:1682-1689,1726-1752
-    pub fn NonPseudoNode(&self) -> *mut Node {
-        self.CheckIsNotDestroyed();
-        if self.IsPseudoElement() {
-            std::ptr::null_mut()
-        } else {
-            self.GetNode()
-        }
-    }
-
     // cpp: core/layout/layout_object.h ClearNode (`node_ = nullptr`).
     pub fn ClearNode(&mut self) {
         self.CheckIsNotDestroyed();
@@ -1472,13 +1476,13 @@ impl LayoutObject {
     }
 
     /// LayoutObject::NonPseudoNode (layout_object.h:1726-1752) over the real
-    /// DOM node; see [`Self::GetDOMNode`].
+    /// DOM node; see [`Self::GetNode`].
     pub fn NonPseudoDOMNode(&self) -> Option<dom_node::LiveNode<'_>> {
         self.CheckIsNotDestroyed();
         if self.IsPseudoElement() {
             None
         } else {
-            self.GetDOMNode()
+            self.GetNode()
         }
     }
 
@@ -1818,11 +1822,6 @@ impl LayoutObject {
     /// [`Self::DocumentLayoutFacts`]), reached through the creating object
     /// for an anonymous object that has not joined the tree yet.
     fn FrameLayoutFacts(&self) -> &DocumentLayoutFacts {
-        if self.Parent().is_null() && self.attachment_.is_none() {
-            if let Some(owner) = unsafe { self.anonymous_layout_owner_.Get().as_ref() } {
-                return owner.DocumentLayoutFacts();
-            }
-        }
         self.DocumentLayoutFacts()
     }
 
@@ -1878,9 +1877,21 @@ impl LayoutObject {
     }
 
     // cpp: layoutng/internal/layout_node_data.cc:129-132
-    pub fn ViewportDefiningElementForLayout(&self) -> *mut Element {
+    /// Document::ViewportDefiningElement (core/dom/document.cc), resolved by
+    /// PrepareTree on the real document and installed with the frame facts.
+    pub fn ViewportDefiningElementForLayout(&self) -> Option<dom_node::Node> {
         self.CheckIsNotDestroyed();
-        self.InputOwnerForLayout().InputViewportDefiningElement()
+        self.FrameLayoutFacts().viewport_defining_element
+    }
+
+    /// `GetNode() == GetDocument().ViewportDefiningElement()`: this object's
+    /// real node is the document's viewport-defining element.
+    pub fn IsViewportDefiningElementForLayout(&self) -> bool {
+        self.CheckIsNotDestroyed();
+        let Some(viewport) = self.ViewportDefiningElementForLayout() else {
+            return false;
+        };
+        self.DOMNodeHandle() == Some(viewport)
     }
 
     // cpp: layoutng/internal/layout_node_data.cc:134-137
@@ -1929,7 +1940,7 @@ impl LayoutObject {
     // Document lease.
     pub fn IsBody(&self) -> bool {
         self.CheckIsNotDestroyed();
-        self.GetDOMNode()
+        self.GetNode()
             .is_some_and(|node| node.IsHTMLBodyElement())
     }
 
@@ -2468,6 +2479,8 @@ impl LayoutObject {
             // Set by the builder right after the factory creates the object
             // (SetSourceKind).
             source_kind_: None,
+            // Set by the builder with the kind (SetIsStyleGenerated).
+            is_style_generated_: false,
             // Set when the object binds to its element (BindDOMNode).
             type_tags_: Cell::new(LayoutObjectTypeTags::default()),
             anonymous_layout_owner_: Member::default(),
@@ -2753,8 +2766,11 @@ impl LayoutObject {
         self.GetOverflowClipAxes() == kOverflowClipBothAxis
     }
 
-    // cpp: layoutng/internal/layout_object.h:1677-1680
-    pub fn GetNode(&self) -> *mut Node {
+    /// The private node mirror (layout_node_metadata) the builder still
+    /// attaches beside `node_`, for the mirror plumbing (construction, paint
+    /// export, document input) until the mirror is deleted. Element facts
+    /// are read on the real node through [`Self::GetNode`].
+    pub fn GetNodeMetadata(&self) -> *mut Node {
         self.CheckIsNotDestroyed();
         if self.IsAnonymous() {
             std::ptr::null_mut()
@@ -2768,9 +2784,8 @@ impl LayoutObject {
     /// through the Document leased to the current Layout door (Apply, the
     /// TreeUpdate transaction, Update). None for anonymous objects, outside
     /// a lease, or when the node is gone. The LiveNode must not outlive the
-    /// door call (crate::layout_engine::document_lease). LB-3 renames this
-    /// `GetNode` when the mirror accessor above is deleted.
-    pub fn GetDOMNode(&self) -> Option<dom_node::LiveNode<'_>> {
+    /// door call (crate::layout_engine::document_lease).
+    pub fn GetNode(&self) -> Option<dom_node::LiveNode<'_>> {
         self.CheckIsNotDestroyed();
         if self.IsAnonymous() {
             return None;
@@ -2858,6 +2873,22 @@ impl LayoutObject {
             .and_then(|attachment| attachment.first_line_style_resources.as_ref())
     }
 
+    /// The id the LayoutTreeBuilder attached this object under: its DOM
+    /// node's id, or the generated-content id of a pseudo part the DOM arena
+    /// keeps no node for. None for anonymous objects.
+    pub fn SourceId(&self) -> Option<u64> {
+        self.attachment_
+            .as_deref()
+            .map(|attachment| attachment.source_id)
+    }
+
+    /// The LayoutTreeBuilder's diagnostic name for this attachment.
+    pub fn AttachedDebugName(&self) -> Option<&str> {
+        self.attachment_
+            .as_deref()
+            .and_then(|attachment| attachment.debug_name.as_deref())
+    }
+
     /// The generated PseudoElement owner a generated content object hit
     /// tests as (LayoutObject::NodeForHitTest, layout_object.cc:4547-4590).
     pub fn HitTestNodeOwner(&self) -> Option<u64> {
@@ -2876,11 +2907,21 @@ impl LayoutObject {
             let current = unsafe { &*object };
             let parent = current.Parent();
             if parent.is_null() {
-                return current
+                if let Some(facts) = current
                     .attachment_
                     .as_deref()
                     .and_then(|attachment| attachment.document_facts.as_deref())
-                    .unwrap_or_else(|| DocumentLayoutFacts::Initial());
+                {
+                    return facts;
+                }
+                // An anonymous object created before it joins the tree reads
+                // the frame's facts through the object it was created for.
+                if let Some(owner) = unsafe { current.anonymous_layout_owner_.Get().as_ref() } {
+                    if !std::ptr::eq(owner, current) {
+                        return owner.DocumentLayoutFacts();
+                    }
+                }
+                return DocumentLayoutFacts::Initial();
             }
             object = parent;
         }
@@ -2925,6 +2966,17 @@ impl LayoutObject {
     /// object (`LayoutObjectCreation::kind`, the factory's subclass choice).
     pub(crate) fn SetSourceKind(&mut self, kind: NodeKind) {
         self.source_kind_ = Some(kind);
+    }
+
+    /// Record `LayoutObjectCreation::style_generated` when the builder
+    /// creates the object; read by [`Self::IsStyleGenerated`].
+    pub(crate) fn SetIsStyleGenerated(&mut self, style_generated: bool) {
+        self.is_style_generated_ = style_generated;
+    }
+
+    /// The creation-time style-generated fact.
+    pub(crate) fn IsStyleGeneratedAtCreation(&self) -> bool {
+        self.is_style_generated_
     }
 
     /// Node::SetLayoutObject(nullptr) (node.cc DetachLayoutTree) when the
@@ -4090,7 +4142,7 @@ impl LayoutObject {
     // cpp: core/layout/layout_object.h IsHR: `IsA<HTMLHRElement>(GetNode())`.
     pub fn IsHR(&self) -> bool {
         self.CheckIsNotDestroyed();
-        self.GetDOMNode()
+        self.GetNode()
             .is_some_and(|node| node.IsHTMLElement("hr"))
     }
 

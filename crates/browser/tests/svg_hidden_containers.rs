@@ -297,8 +297,10 @@ fn generated_pseudos_bind_only_referenced_clip_resources_in_the_originating_scop
             let mut bindings = std::collections::HashMap::new();
             let mut object = root as *const LayoutObject;
             while let Some(current) = unsafe { object.as_ref() } {
-                if let Some(node) = unsafe { current.GetNode().as_ref() } {
-                    bindings.insert(node.InputId(), node.InputStyle().svg_clip_resources.clone());
+                if let (Some(id), Some(resources)) =
+                    (current.SourceId(), current.AttachedStyleResources())
+                {
+                    bindings.insert(id, resources.svg_clip_resources.clone());
                 }
                 object = current.NextInPreOrder(root);
             }

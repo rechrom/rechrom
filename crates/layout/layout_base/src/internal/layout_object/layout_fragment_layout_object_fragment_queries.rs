@@ -25,49 +25,10 @@ impl LayoutObject {
         }
         self
     }
-    pub fn NodeForHitTest(&self) -> *mut Node {
-        // Source: core/layout/layout_object.cc:4547-4590. Generated content
-        // resolves through its existing anonymous LayoutObject ancestry.
-        self.CheckIsNotDestroyed();
-        let node = self.GetNode();
-        if !node.is_null() {
-            return node;
-        }
-        let mut parent = self.Parent();
-        let Some(parent_object) = (unsafe { parent.as_ref() }) else {
-            return std::ptr::null_mut();
-        };
-        if !matches!(
-            parent_object.StyleRef().StyleType(),
-            PseudoId::kPseudoIdAfter
-                | PseudoId::kPseudoIdBefore
-                | PseudoId::kPseudoIdFirstLetter
-                | PseudoId::kPseudoIdInterestButton
-                | PseudoId::kPseudoIdMarker
-                | PseudoId::kPseudoIdScrollButton
-                | PseudoId::kPseudoIdScrollButtonBlockStart
-                | PseudoId::kPseudoIdScrollButtonInlineStart
-                | PseudoId::kPseudoIdScrollButtonInlineEnd
-                | PseudoId::kPseudoIdScrollButtonBlockEnd
-                | PseudoId::kPseudoIdScrollMarker
-        ) {
-            return std::ptr::null_mut();
-        }
-        while let Some(object) = unsafe { parent.as_ref() } {
-            let node = object.GetNode();
-            if !node.is_null() {
-                return node;
-            }
-            parent = object.Parent();
-        }
-        std::ptr::null_mut()
-    }
-
     /// LayoutObject::NodeForHitTest (core/layout/layout_object.cc:4547-4590)
     /// as the real node handle: the object's own node, or for anonymous
     /// generated content of a pseudo-element the nearest ancestor's node.
-    /// Readable without a Document lease. Replaces [`Self::NodeForHitTest`]
-    /// when LB-3 removes the mirror.
+    /// Readable without a Document lease.
     pub fn DOMNodeForHitTest(&self) -> Option<dom_node::Node> {
         self.CheckIsNotDestroyed();
         if let Some(node) = self.DOMNodeHandle() {

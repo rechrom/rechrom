@@ -211,7 +211,7 @@ impl ShapeOutsideInfo {
         // The real node's ComputedStyle (Node::GetComputedStyle), the owner
         // the LayoutBox shares, under the Document lease.
         layout_box
-            .GetDOMNode()
+            .GetNode()
             .and_then(|node| node.GetComputedStyle())
             .is_some_and(|style| !style.ShapeOutside().is_null())
     }

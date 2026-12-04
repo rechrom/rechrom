@@ -8,7 +8,6 @@ use foundation::{
 };
 use icu_bidi::UBiDiLevel;
 use crate::internal::inline_item::{InlineItem, InlineItemType};
-use crate::internal::layout_node_metadata::Node;
 use crate::internal::inline_item_result::{InlineItemResult, OptionalPositionedFloat};
 use crate::internal::inline_item_text_index::InlineItemTextIndex;
 use crate::internal::layout_object::LayoutObject;
@@ -482,12 +481,10 @@ impl LogicalLineItem {
 
     // cpp: layoutng_fragment_tree/logical_line_item.h:214
     // cpp: layoutng_fragment_tree/logical_line_item.cc:78-82
-    pub fn GetNode(&self) -> *const Node {
-        let object = self.GetLayoutObject();
-        if !object.is_null() {
-            return unsafe { &*object }.GetNode();
-        }
-        std::ptr::null()
+    // `GetLayoutObject()->GetNode()` on the real node (see
+    // LayoutObject::GetNode).
+    pub fn GetNode(&self) -> Option<dom_node::LiveNode<'_>> {
+        unsafe { self.GetLayoutObject().as_ref() }?.GetNode()
     }
 
     // cpp: layoutng_fragment_tree/logical_line_item.h:215

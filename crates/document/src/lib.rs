@@ -21,14 +21,13 @@ use std::{
 // The typed DOM-mutation entry and its effect values live in DOM
 // (`dom::document_mutation`) so script bindings reach them without this
 // assembly-tier owner; re-exported for the Page callers that name them here.
-pub use dom::document_mutation::{
-    ConnectedSubtreeRequest, DocumentEffects, ResourceRequest, ScrollEffect,
-};
+pub use dom::document_mutation::{ConnectedSubtreeRequest, DocumentEffects, ResourceRequest};
 use foundation::LifecycleInvalidation;
 
 /// An external scroll offset for one scroller: the compositor's reflected
 /// offset, a ProgrammaticScrollAnimator tick or an Element.scrollTop write.
-/// It reaches the area only through `DocumentEngine::SetScrollOffset`.
+/// The Page applies it to Layout's resident PaintLayerScrollableArea, the
+/// offset's only owner, and records it with `DocumentEngine::SetScrollOffset`.
 #[derive(Clone, Default)]
 pub struct ScrollMutation {
     pub target_node_id: u64,
@@ -193,64 +192,88 @@ impl DocumentEngine {
         }
     }
 
-    /// Update the DOM-visible scroll state and return the semantic event
-    /// target. Lifecycle admission and compositor synchronization remain with
-    /// the Page which connects Document, Paint and Compositor.
-    pub fn ApplyScrollOffset(&self, target_node_id: u64, offset: Offset) -> Option<ScrollEffect> {
-        dom::document_mutation::ApplyScrollOffset(&self.dom, target_node_id, offset)
+    /// The node `target_node_id`'s scroll events fire at (the Document for
+    /// the viewport scroller); None for a node outside the document.
+    pub fn ScrollEventTarget(&self, target_node_id: u64) -> Option<u64> {
+        dom::document_mutation::ScrollEventTarget(&self.dom, target_node_id)
+    }
+
+    /// PaintLayerScrollableArea::EnqueueScrollEventIfNeeded
+    /// (core/paint/paint_layer_scrollable_area.cc) for a scroller whose
+    /// resident area Layout already moved: its scroll event, at the next
+    /// animation frame.
+    pub fn EnqueueScrollEventForScroller(&self, target_node_id: u64) {
+        if let Some(event_target) = self.ScrollEventTarget(target_node_id) {
+            self.EnqueueScrollEventForNode(event_target);
+        }
     }
 
     /// ScrollableArea::SetScrollOffset (core/scroll/scrollable_area.cc) ->
     /// PaintLayerScrollableArea::UpdateScrollOffset
-    /// (core/paint/paint_layer_scrollable_area.cc): the area takes the new
-    /// offset, enqueues its scroll event (EnqueueScrollEventIfNeeded ->
-    /// Document::EnqueueScrollEventForNode) and leaves its paint-property
-    /// update for the next lifecycle. An unchanged offset changes nothing.
+    /// (core/paint/paint_layer_scrollable_area.cc:427-509), after the Page
+    /// moved the resident area from `before` to `offset`: the scroll event
+    /// is enqueued (EnqueueScrollEventIfNeeded ->
+    /// Document::EnqueueScrollEventForNode) and the paint-property update
+    /// waits for the next lifecycle. An unchanged offset changes nothing.
     pub fn SetScrollOffset(
         &self,
         target_node_id: u64,
+        before: Offset,
         offset: Offset,
         scroll_type: ScrollType,
     ) -> LifecycleInvalidation {
-        let Some(effect) = self.UpdateScrollOffset(target_node_id, offset) else {
+        if !self.DidScroll(target_node_id, before, offset) {
             return LifecycleInvalidation::NONE;
-        };
+        }
         self.compositor_scroll_updates.set(false);
-        self.QueueScrollUpdate(effect.target_node_id, effect.offset, scroll_type);
+        self.QueueScrollUpdate(target_node_id, offset, scroll_type);
         LifecycleInvalidation::SCROLL_OFFSET
     }
 
     /// ScrollableArea::DidCompositorScroll (core/scroll/scrollable_area.cc)
-    /// for an area Layout already moved: the impl thread applied `offset`.
-    /// The DOM may already expose this value (for example after the input
-    /// transaction reflected its logical offset), in which case the scalar
-    /// write is a no-op; the compositor acknowledgement must still reach
-    /// the retained fragment/property state, so the update is queued either
-    /// way.
-    pub fn DidCompositorScroll(&self, target_node_id: u64, offset: Offset) -> LifecycleInvalidation {
-        self.UpdateScrollOffset(target_node_id, offset);
+    /// for an area Layout already moved from `before` to `offset`: the impl
+    /// thread applied `offset`. An unchanged offset fires no scroll event,
+    /// but the compositor acknowledgement must still reach the retained
+    /// fragment/property state, so the update is queued either way.
+    pub fn DidCompositorScroll(
+        &self,
+        target_node_id: u64,
+        before: Offset,
+        offset: Offset,
+    ) -> LifecycleInvalidation {
+        self.DidScroll(target_node_id, before, offset);
         self.QueueScrollUpdate(target_node_id, offset, ScrollType::kCompositor);
         self.compositor_scroll_updates.set(true);
         LifecycleInvalidation::SCROLL_OFFSET
     }
 
-    fn UpdateScrollOffset(&self, target_node_id: u64, offset: Offset) -> Option<ScrollEffect> {
-        let effect = self.ApplyScrollOffset(target_node_id, offset)?;
+    /// Whether the scroller moved; when it did, trace it and enqueue its
+    /// scroll event.
+    fn DidScroll(&self, target_node_id: u64, before: Offset, offset: Offset) -> bool {
+        if !offset.x.is_finite() || !offset.y.is_finite() {
+            dom::error::invalid_argument("invalid scroll mutation");
+        }
+        let Some(event_target) = self.ScrollEventTarget(target_node_id) else {
+            dom::error::invalid_argument("invalid scroll mutation");
+        };
+        if before == offset {
+            return false;
+        }
         browser_tracing::instant(
             "input",
             "ScrollApplied",
             &[
-                ("scroll_node", effect.target_node_id as f64),
-                ("before_x", effect.before.x),
-                ("before_y", effect.before.y),
-                ("offset_x", effect.offset.x),
-                ("offset_y", effect.offset.y),
-                ("delta_x", effect.offset.x - effect.before.x),
-                ("delta_y", effect.offset.y - effect.before.y),
+                ("scroll_node", target_node_id as f64),
+                ("before_x", before.x),
+                ("before_y", before.y),
+                ("offset_x", offset.x),
+                ("offset_y", offset.y),
+                ("delta_x", offset.x - before.x),
+                ("delta_y", offset.y - before.y),
             ],
         );
-        self.EnqueueScrollEventForNode(effect.event_target_node_id);
-        Some(effect)
+        self.EnqueueScrollEventForNode(event_target);
+        true
     }
 
     fn QueueScrollUpdate(&self, target_node_id: u64, offset: Offset, scroll_type: ScrollType) {
@@ -568,7 +591,7 @@ mod tests {
     }
 
     #[test]
-    fn scroll_mutation_updates_document_state_and_suppresses_noop() {
+    fn scroll_mutation_enqueues_event_and_suppresses_noop() {
         let engine = DocumentEngine::new();
         let node_id = {
             let mut owner = engine.borrow_mut();
@@ -578,19 +601,16 @@ mod tests {
             tree.Node(node).Id()
         };
         let offset = Offset { x: 3.0, y: 14.0 };
-        let effect = engine.ApplyScrollOffset(node_id, offset).unwrap();
-
-        assert_eq!(effect.target_node_id, node_id);
-        assert_eq!(effect.event_target_node_id, node_id);
-        assert_eq!(effect.before, Offset::default());
-        assert_eq!(effect.offset, offset);
-        let owner = engine.borrow();
-        let tree = owner.GetDocument();
+        assert_eq!(engine.ScrollEventTarget(node_id), Some(node_id));
         assert_eq!(
-            tree.ScrollOffsetFor(tree.FindNodeById(node_id).unwrap()),
-            offset
+            engine.SetScrollOffset(node_id, Offset::default(), offset, ScrollType::kProgrammatic),
+            LifecycleInvalidation::SCROLL_OFFSET
         );
-        drop(owner);
-        assert!(engine.ApplyScrollOffset(node_id, offset).is_none());
+        assert_eq!(engine.TakePendingScrollEvents(), vec![node_id]);
+        assert_eq!(
+            engine.SetScrollOffset(node_id, offset, offset, ScrollType::kProgrammatic),
+            LifecycleInvalidation::NONE
+        );
+        assert!(!engine.HasPendingScrollEvents());
     }
 }

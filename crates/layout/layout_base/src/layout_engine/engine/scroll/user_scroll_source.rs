@@ -373,10 +373,18 @@ impl NativeUserScrollSource<'_> {
             let target = area.ClampScrollOffset(&(current + scrollable_axis_delta));
             let consumed = target - current;
             let unused = (scrollable_axis_delta - consumed) + unscrollable_axis_delta;
-            unsafe { &mut *self.native.AreaPointer() }.UpdateScrollOffset(
-                target,
-                layout_style::style::scroll_enums::mojom::blink::ScrollType::kUser,
-            );
+            // ScrollAnimator::UserScroll -> ScrollOffsetChanged
+            // (scroll_animator.cc:93-160): the committed offset reaches the
+            // area through the frame's SetOffset effect, which the Page
+            // applies at once as ScrollableArea::SetScrollOffset and from
+            // which it enqueues the scroll event against the area's previous
+            // offset. An area without a node has no such route; it moves here.
+            if unsafe { &*area.GetLayoutBox() }.DOMNodeHandle().is_none() {
+                unsafe { &mut *self.native.AreaPointer() }.UpdateScrollOffset(
+                    target,
+                    layout_style::style::scroll_enums::mojom::blink::ScrollType::kUser,
+                );
+            }
             return NativeUserScrollPlan::Completed {
                 consumption: Self::Consumption(consumed, unused),
                 completion: if consumed.x() == 0.0 && consumed.y() == 0.0 {

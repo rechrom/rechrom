@@ -12,7 +12,7 @@
 //! LayoutObject::GetNode reaches the live node. The reader therefore holds a
 //! `layout::lifecycle::DocumentLease` (or `HeldDocumentLease`) over the
 //! Document it borrows for as long as it reads through the view or the
-//! values it returns; without one `LayoutObject::GetDOMNode` answers None.
+//! values it returns; without one `LayoutObject::GetNode` answers None.
 
 use std::rc::Rc;
 

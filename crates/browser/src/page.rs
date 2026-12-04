@@ -717,7 +717,7 @@ impl PageDocumentFontInputs {
 struct PagePaintLifecycle(Rc<dom::document_lifecycle::DocumentLifecycle>);
 /// Lease `document` to Layout for a synchronous read outside the Layout and
 /// Paint doors (hit testing, geometry, scroll and selection queries over
-/// `LayoutEngine::Query` / `GetLayoutResult`), so LayoutObject::GetDOMNode
+/// `LayoutEngine::Query` / `GetLayoutResult`), so LayoutObject::GetNode
 /// reads the live node as Blink's LayoutObject::GetNode does on the
 /// document's sequence. None while a caller up the stack is changing the DOM.
 /// Keep the returned lease for the read only: the DOM stays borrowed.
@@ -2270,8 +2270,9 @@ impl PageState {
     }
 
     /// Route Layout's source ScrollRectToVisible result back through the Page
-    /// owners. Layout has already mutated its resident ScrollableAreas; DOM
-    /// receives the final offsets and smooth requests retain the existing
+    /// owners. Layout has already moved its resident ScrollableAreas, the
+    /// offsets' only owners; each moved scroller's event is enqueued
+    /// (EnqueueScrollEventIfNeeded) and smooth requests retain the existing
     /// programmatic animator owner.
     fn ApplyNativeScrollResult(
         &self,
@@ -2279,13 +2280,7 @@ impl PageState {
     ) {
         let did_scroll = result.did_scroll;
         for update in result.offsets {
-            if let Some(effect) = self
-                .document
-                .ApplyScrollOffset(update.node_id, update.offset)
-            {
-                self.document
-                    .EnqueueScrollEventForNode(effect.event_target_node_id);
-            }
+            self.document.EnqueueScrollEventForScroller(update.node_id);
         }
         for request in result.programmatic_requests {
             let behavior = if request.behavior
@@ -3147,8 +3142,9 @@ impl PageState {
                 constructed_stylesheet.InvalidateStylePreservingGeometry();
             })),
             read_viewport_scroll: Some(Box::new(move || {
-                // Assembly only: Layout supplies its viewport range, DOM owns
-                // the latest offset, and canonical Style supplies scroll policy.
+                // Assembly only: Layout supplies its viewport range and the
+                // LayoutView's PaintLayerScrollableArea its offset (the
+                // offset's only owner); canonical Style supplies scroll policy.
                 viewport_scroll.EnsureLayoutOutput();
                 let _document_lease = LeaseLayoutDocument(&viewport_scroll.document);
                 let layout = viewport_scroll.layout_engine.borrow();
@@ -3166,7 +3162,10 @@ impl PageState {
                     .map(|resolved| unsafe { &*resolved.computed_style_owner.Get() })?;
                 Some(ViewportScrollState {
                     target_node_id: tree.Node(root).Id(),
-                    offset: tree.ScrollOffsetFor(root),
+                    offset: layout
+                        .Scroll()
+                        .ScrollOffset(tree.Node(root).Id())
+                        .unwrap_or_default(),
                     minimum: range.minimum,
                     maximum: range.maximum,
                     layout_zoom_factor: viewport_scroll.constraints.borrow().layout_zoom_factor,
@@ -3563,7 +3562,7 @@ impl PageState {
             }
             trace.set("mixed_scrolls_applied", applied_scrolls as f64);
             // The scroll offsets above reached their resident ScrollableAreas
-            // (an unapplied one stays queued as a per-node geometry input),
+            // (a node without one has no scroll offset to keep),
             // and the mutation that rejected the retained path carries its
             // own invalidation. Chromium runs layout over the same
             // LayoutObject tree here; it does not rebuild the tree.
@@ -3899,35 +3898,29 @@ impl PageState {
         ));
     }
 
-    // Layout owns clamping after overflow/scrollbar changes. Reflect only its
-    // final native values to Document and the existing scroll-event queue; this
-    // is not a new scroll request and must not invalidate the completed layout.
+    // Layout owns clamping after overflow/scrollbar changes and scroll
+    // anchoring, on its resident ScrollableAreas. LocalFrameView::
+    // EnqueueScrollEvents: enqueue the scroll events those changes queued
+    // (PaintLayerScrollableArea::UpdateScrollOffset, kClamping/kAnchoring);
+    // this is not a new scroll request and must not invalidate the completed
+    // layout.
     fn ReflectLayoutScrollOffsets(&self) -> bool {
-        let mut offsets = {
-            let _document_lease = LeaseLayoutDocument(&self.document);
-            let offsets = self
-                .layout_engine
-                .borrow()
-                .Query().Output()
-                .map_or_else(Vec::new, |output| output.ScrollOffsets());
-            offsets
-        };
-        offsets.retain(|(id, offset)| {
-            let owner = self.document.borrow();
-            let document = owner.GetDocument();
-            document.FindNodeById(*id).is_some_and(|index| {
-                document.Node(index).Type() == dom::persistent_document::DOMNodeType::kElement
-                    && document.ScrollOffsetFor(index) != *offset
-            })
-        });
-        for (node_id, offset) in offsets {
-            if let Some(effect) = self.document.ApplyScrollOffset(node_id, offset) {
-                // A synchronous geometry query can run before an older queued
-                // request reaches layout. Never restore that superseded offset.
-                self.document.DropPendingScrollUpdate(node_id);
-                self.document
-                    .EnqueueScrollEventForNode(effect.event_target_node_id);
+        let moved = self.layout_engine.borrow().Scroll().TakeScrollEventTargets();
+        for node_id in moved {
+            let is_element = {
+                let owner = self.document.borrow();
+                let document = owner.GetDocument();
+                document.FindNodeById(node_id).is_some_and(|index| {
+                    document.Node(index).Type() == dom::persistent_document::DOMNodeType::kElement
+                })
+            };
+            if !is_element {
+                continue;
             }
+            // A queued request that predates this layout already moved the
+            // area; never restore its superseded, unclamped offset.
+            self.document.DropPendingScrollUpdate(node_id);
+            self.document.EnqueueScrollEventForScroller(node_id);
         }
         // LocalFrameView.cc:2978 executes snap updates after converged
         // style/layout, before any Paint consumes this result. Instant scroll
@@ -4064,11 +4057,25 @@ impl PageState {
         self.ApplyInvalidation(invalidation);
     }
 
+    // ScrollableArea::SetScrollOffset (core/scroll/scrollable_area.cc): the
+    // resident PaintLayerScrollableArea, the offset's only owner (the
+    // LayoutView's for the document element), takes the offset now, so the
+    // caller's next read sees it; the Document enqueues the scroll event and
+    // keeps the paint-property update for the next lifecycle.
     fn SetScrollOffset(&self, m: document::ScrollMutation) {
         self.EndAnimationPaintBatch();
-        let invalidation =
-            self.document
-                .SetScrollOffset(m.target_node_id, m.offset, m.scroll_type);
+        let before = self
+            .layout_engine
+            .borrow_mut()
+            .ScrollMut()
+            .SetScrollOffset(m.target_node_id, m.offset, m.scroll_type)
+            .unwrap_or_default();
+        let invalidation = self.document.SetScrollOffset(
+            m.target_node_id,
+            before,
+            m.offset,
+            m.scroll_type,
+        );
         self.ApplyInvalidation(invalidation);
     }
 
@@ -4156,9 +4163,9 @@ impl PageState {
             .try_borrow()
             .ok()
             .map(|owner| owner.GetDocument().Lifecycle().clone());
-        // A scroll offset reaches Layout's resident ScrollableArea at the next
-        // layout update (ApplyPendingScrollUpdates), so it drops the published
-        // revision too.
+        // A scroll offset moved Layout's resident ScrollableArea in place; the
+        // geometry that depends on it (sticky offsets, anchoring) settles at
+        // the next layout update, so it drops the published revision too.
         if invalidation.layout || invalidation.scroll_offset {
             self.layout_revision.set(None);
             if let Some(lifecycle) = &lifecycle {
@@ -6966,36 +6973,16 @@ impl Page {
         let (sources, visible_images) = {
             let owner = self.state.document.borrow();
             let document = owner.GetDocument();
-            // ClientRects reflect the root scroll already committed to Layout,
-            // while Document can be one lifecycle ahead after an impl-thread or
-            // script scroll. Compare in the rects' coordinate space by applying
-            // only that uncommitted scroll delta.
-            let viewport_root = document
-                .Node(document.Root())
-                .Children()
-                .iter()
-                .copied()
-                .find(|&index| document.Node(index).IsHTMLElement("html"));
-            let document_viewport_origin =
-                viewport_root.map_or_else(Offset::default, |root| document.ScrollOffsetFor(root));
             let _document_lease = layout::lifecycle::DocumentLease::new(document);
             let layout = self.state.layout_engine.borrow();
             let Some(output) = layout.Query().Output() else {
                 return Ok(0);
             };
-            let layout_viewport_origin = viewport_root
-                .map(|root| document.Node(root).Id())
-                .and_then(|root_id| {
-                    output
-                        .ScrollOffsets()
-                        .into_iter()
-                        .find_map(|(id, offset)| (id == root_id).then_some(offset))
-                })
-                .unwrap_or_default();
-            let viewport_origin = Offset {
-                x: document_viewport_origin.x - layout_viewport_origin.x,
-                y: document_viewport_origin.y - layout_viewport_origin.y,
-            };
+            // ClientRects map through the LayoutView's PaintLayerScrollableArea,
+            // which holds the page's current scroll offset (script and
+            // impl-thread scrolls move it in place), so they are already in
+            // the viewport's coordinate space.
+            let viewport_origin = Offset::default();
             let mut sources = HashSet::new();
             let mut visible_images = Vec::new();
             let mut visibility = HashMap::new();

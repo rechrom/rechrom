@@ -282,6 +282,60 @@ impl<'a> LiveNode<'a> {
     pub fn InputType(self) -> Option<DOMInputType> {
         self.document.InputType(self.index)
     }
+    /// HTMLInputElement::RatioValue (html_input_element.cc) for a range
+    /// input: RangeInputType's StepRange::ProportionFromValue over the
+    /// clamped, step-aligned live value (range_input_type.cc,
+    /// step_range.cc). The min/max/step/value attributes are read live; the
+    /// live value is Document::ControlValue.
+    pub fn RatioValue(self) -> f64 {
+        let number = |name: &str| {
+            let value = self.FastGetAttribute(name)?;
+            if value.is_empty() {
+                return None;
+            }
+            let (number, _) =
+                crate::layout_mapping::svg_shape_data::parse_c_double_prefix(value)?;
+            number.is_finite().then_some(number)
+        };
+        let minimum_attribute = number("min");
+        let value_attribute = number("value");
+        let minimum = minimum_attribute.unwrap_or(0.0);
+        let maximum = minimum.max(number("max").unwrap_or(100.0));
+        if maximum == minimum {
+            return 0.0;
+        }
+        let mut value = value_attribute.unwrap_or(minimum + (maximum - minimum) / 2.0);
+        let live_value = self.document.ControlValue(self.index);
+        if !live_value.is_empty() {
+            if let Some((parsed, consumed)) =
+                crate::layout_mapping::svg_shape_data::parse_c_double_prefix(&live_value)
+            {
+                if consumed == live_value.len() && parsed.is_finite() {
+                    value = parsed;
+                }
+            }
+        }
+        value = value.clamp(minimum, maximum);
+        let any_step = self
+            .FastGetAttribute("step")
+            .is_some_and(|step| step.eq_ignore_ascii_case("any"));
+        let step = number("step").unwrap_or(1.0);
+        if !any_step && step > 0.0 {
+            let step_base = minimum_attribute.unwrap_or(value_attribute.unwrap_or(0.0));
+            let rounded = step_base + ((value - step_base) / step).round() * step;
+            let adjusted = if rounded > maximum {
+                rounded - step
+            } else if rounded < minimum {
+                rounded + step
+            } else {
+                rounded
+            };
+            if adjusted >= minimum && adjusted <= maximum {
+                value = adjusted;
+            }
+        }
+        ((value - minimum) / (maximum - minimum)).clamp(0.0, 1.0)
+    }
     pub fn IsHTMLImageElement(self) -> bool {
         self.IsHTMLElement("img")
     }
@@ -350,12 +404,6 @@ impl<'a> LiveNode<'a> {
             .PopupLifecycleState()
             .may_be_implicit_anchors
             .contains(&self.Id())
-    }
-
-    /// The element's scroll offset as the Document records it
-    /// (Element::scrollLeft / scrollTop state).
-    pub fn ScrollOffset(self) -> paint_input_types::layout_input::Offset {
-        self.document.ScrollOffsetFor(self.index)
     }
 
     /// The text control's inner container element

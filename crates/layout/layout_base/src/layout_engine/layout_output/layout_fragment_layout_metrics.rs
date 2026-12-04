@@ -156,6 +156,18 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
         MaximumScrollLeft => unzoom(scroll_range(node).maximum.x),
         MinimumScrollTop => unzoom(scroll_range(node).minimum.y),
         MaximumScrollTop => unzoom(scroll_range(node).maximum.y),
+        // The box's own PaintLayerScrollableArea owns the offset
+        // (Element::scrollLeft / scrollTop, element.cc:2678-2690, read it
+        // there); a box without one has none.
+        ScrollOffsetLeft | ScrollOffsetTop => unsafe { box_.GetScrollableArea().as_ref() }
+            .map_or(0., |area| {
+                let offset = area.GetScrollOffset();
+                f64::from(if matches!(metric, ScrollOffsetLeft) {
+                    offset.x()
+                } else {
+                    offset.y()
+                })
+            }),
     })
 }
 

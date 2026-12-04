@@ -47,7 +47,7 @@ pub fn ControlIntrinsicInlineSize(box_: &LayoutBox) -> LayoutUnit {
             .inline_size;
     }
     // DynamicTo<Element>(box.GetNode()).
-    let Some(element) = box_.GetDOMNode().filter(|node| node.IsElementNode()) else {
+    let Some(element) = box_.GetNode().filter(|node| node.IsElementNode()) else {
         return kIndefiniteSize;
     };
     let apply_fixed_size = ApplyControlFixedSize(box_.StyleRef(), Some(element));
@@ -81,7 +81,7 @@ pub fn ControlIntrinsicBlockSize(box_: &LayoutBox, children_have_geometry: bool)
         return ThemePartIntrinsicSize(box_.StyleRef(), box_.ControlThemeForLayout(), appearance)
             .block_size;
     }
-    let node = box_.GetDOMNode();
+    let node = box_.GetNode();
     if !ApplyControlFixedSize(box_.StyleRef(), node) {
         return kIndefiniteSize;
     }

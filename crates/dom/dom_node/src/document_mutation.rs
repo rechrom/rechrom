@@ -15,7 +15,6 @@ use crate::{
 };
 use cssom::CSSStyleSheet;
 use foundation::LifecycleInvalidation;
-use paint_input_types::layout_input::Offset;
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,14 +70,6 @@ pub fn ScheduleDocumentLifecycle(
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ScrollEffect {
-    pub target_node_id: u64,
-    pub event_target_node_id: u64,
-    pub before: Offset,
-    pub offset: Offset,
-}
-
 /// The streaming parser temporarily owns the same arena while the DOM
 /// facade holds an empty swap slot. Route that borrowed-arena case through
 /// the same document boundary without re-borrowing the facade.
@@ -99,39 +90,25 @@ pub fn AppendStyleSheetTo(
     }
 }
 
-/// Update the DOM-visible scroll state and return the semantic event
-/// target. Lifecycle admission and compositor synchronization remain with
-/// the Page which connects Document, Paint and Compositor.
-pub fn ApplyScrollOffset(
-    owner: &Rc<RefCell<DOM>>,
-    target_node_id: u64,
-    offset: Offset,
-) -> Option<ScrollEffect> {
-    if !offset.x.is_finite() || !offset.y.is_finite() {
-        crate::error::invalid_argument("invalid scroll mutation");
-    }
-    let mut owner = owner.borrow_mut();
+/// The node a scroll event for `target_node_id`'s ScrollableArea fires at
+/// (PaintLayerScrollableArea::EnqueueScrollEventIfNeeded ->
+/// Document::EnqueueScrollEventForNode, core/dom/document.cc): the Document
+/// for the viewport scroller, whose area the LayoutView owns, otherwise the
+/// scroller itself. None for a node that is not in the document. The offset
+/// itself lives only on Layout's PaintLayerScrollableArea
+/// (paint_layer_scrollable_area.h `scroll_offset_`); the Document records
+/// none.
+pub fn ScrollEventTarget(owner: &Rc<RefCell<DOM>>, target_node_id: u64) -> Option<u64> {
+    let owner = owner.borrow();
     let tree = owner.GetDocument();
-    let Some(target) = tree.FindNodeById(target_node_id) else {
-        crate::error::invalid_argument("invalid scroll mutation");
-    };
-    let before = tree.ScrollOffsetFor(target);
-    if before == offset {
-        return None;
-    }
-    let event_target_node_id =
+    let target = tree.FindNodeById(target_node_id)?;
+    Some(
         if tree.Node(target).IsHTMLElement("html") || tree.Node(target).IsHTMLElement("body") {
             tree.Node(tree.Root()).Id()
         } else {
             target_node_id
-        };
-    owner.GetDocumentMut().SetScrollOffset(target, offset);
-    Some(ScrollEffect {
-        target_node_id,
-        event_target_node_id,
-        before,
-        offset,
-    })
+        },
+    )
 }
 
 pub fn ApplyDOMMutation(

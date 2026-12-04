@@ -563,6 +563,7 @@ fn create_managed_object(
         unsafe { &mut *created }.SetIsAttachedForTreeUpdate();
         // The factory's classification, fixed on the object at creation.
         unsafe { &mut *created }.SetSourceKind(kind);
+        unsafe { &mut *created }.SetIsStyleGenerated(style_generated);
         created
     };
     {
@@ -570,6 +571,8 @@ fn create_managed_object(
         // SetStyle: StyleDidChange may read the first-line style and resource
         // bindings (PaintLayer, SVG resources).
         let attachment = unsafe { &mut *object }.AttachmentMut();
+        attachment.source_id = id;
+        attachment.debug_name = Some(Arc::clone(&key.3));
         attachment.style_resources = Arc::clone(&input.resources);
         attachment.first_line_style = Member::from_ptr(layout_first_line_style.cast_mut());
         attachment.first_line_style_resources = input.first_line_resources.clone();

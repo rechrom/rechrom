@@ -32,16 +32,13 @@ pub(crate) fn ensure_layout_boundary_object_index(
         // Topology mutations clear every cached pointer before rebuilding.
         cache.objects.push(object);
         let current = unsafe { &*object };
-        let node = current.GetNode();
-        if !node.is_null() {
+        if let Some(own_resources) = current.AttachedStyleResources() {
             source_objects.push(object);
-            let input_node = unsafe { &*node };
             logical_order += 1;
             let source = cache
                 .sources
                 .entry(object)
                 .or_insert(LayoutBoundarySourceEntry {
-                    node,
                     logical_tree_order: logical_order,
                 });
             // Publish the resident document-order position on the object
@@ -50,17 +47,16 @@ pub(crate) fn ensure_layout_boundary_object_index(
             current.SetLogicalTreeOrder(source.logical_tree_order);
             cache.style_sources.entry(current.StyleRef()).or_insert(
                 LayoutBoundaryStyleSourceEntry {
-                    resources: input_node.InputStyleResources(),
+                    resources: own_resources,
                 },
             );
-            let first_line_style = input_node.InputFirstLineStyle();
+            let first_line_style = current.AttachedFirstLineStyle();
             if !first_line_style.is_null() {
                 cache.style_sources.entry(first_line_style).or_insert(
                     LayoutBoundaryStyleSourceEntry {
-                        resources: input_node
-                            .InputFirstLineStyleResources()
-                            .as_deref()
-                            .unwrap_or_else(|| input_node.InputStyleResources()),
+                        resources: current
+                            .AttachedFirstLineStyleResources()
+                            .map_or(own_resources, |resources| resources.as_ref()),
                     },
                 );
             }

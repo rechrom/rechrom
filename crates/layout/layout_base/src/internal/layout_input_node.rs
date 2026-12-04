@@ -147,7 +147,7 @@ impl LayoutInputNode {
         // UA shadow host, read on the real element under the Document lease.
         self.IsBlock()
             && unsafe { &*self.GetLayoutBox() }
-                .GetDOMNode()
+                .GetNode()
                 .is_some_and(|element| {
                     element.IsElementNode()
                         && element.IsInUserAgentShadowRoot()
@@ -172,7 +172,7 @@ impl LayoutInputNode {
             // LayoutListItem::Marker(): `GetNode()->GetPseudoElement(
             // kPseudoIdMarker)->GetLayoutObject()` on the real element.
             let marker = box_
-                .GetDOMNode()
+                .GetNode()
                 .filter(|item| item.IsElementNode())
                 .and_then(|item| {
                     item.GetPseudoElement(
@@ -232,9 +232,9 @@ impl LayoutInputNode {
 
     // cpp: layoutng/internal/layout_input_node.cc:169-174
     pub fn InitialContainingBlockSize(&self) -> PhysicalSize {
-        let owner = unsafe { &*self.GetLayoutBox() }.InputOwnerForLayout();
-        let viewport = owner
-            .InputViewport()
+        let facts = unsafe { &*self.GetLayoutBox() }.DocumentLayoutFacts();
+        let viewport = facts
+            .viewport
             .as_ref()
             .expect("initial containing block requires viewport input");
         PhysicalSize::new(

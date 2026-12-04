@@ -220,8 +220,7 @@ fn LookupResource<'a>(
     url: &str,
     scope: Option<layout_style::style::reference_clip_path_operation::SvgClipResourceScope>,
 ) -> Option<&'a crate::layout_svg_resource_clipper::LayoutSVGResourceContainer> {
-    let node = unsafe { client.GetNode().as_ref() }?;
-    let binding = &node.InputStyleResources().svg_clip_resources;
+    let binding = &client.AttachedStyleResources()?.svg_clip_resources;
     let scope = scope.unwrap_or(binding.scope);
     if scope.document_id != binding.snapshot.version.document_id {
         return None;
@@ -281,8 +280,9 @@ fn ClientCycleStateWithIdentity(
     let client_id = ClientNodeId(client);
     // All clients observe the target's resource generation. Borrowing a
     // client's older style binding here could reset a live DFS mid-check.
-    let version = unsafe { &*resource.GetNode() }
-        .InputStyleResources()
+    let version = resource
+        .AttachedStyleResources()
+        .expect("an SVG resource container is attached by the LayoutTreeBuilder")
         .svg_clip_resources
         .snapshot
         .version;
@@ -297,7 +297,7 @@ fn ClientCycleStateWithIdentity(
 // client's GetNode()).
 fn ClientNodeId(client: &LayoutObject) -> u64 {
     client
-        .GetDOMNode()
+        .GetNode()
         .expect("SVG resource clients are element layout objects")
         .Id()
 }
@@ -310,8 +310,9 @@ fn SetClientCycleStateWithIdentity(
     let client_id = ClientNodeId(client);
     // All clients observe the target's resource generation. Borrowing a
     // client's older style binding here could reset a live DFS mid-check.
-    let version = unsafe { &*resource.GetNode() }
-        .InputStyleResources()
+    let version = resource
+        .AttachedStyleResources()
+        .expect("an SVG resource container is attached by the LayoutTreeBuilder")
         .svg_clip_resources
         .snapshot
         .version;
@@ -486,7 +487,7 @@ fn FindCycleFromSelf(
         }
         // The direct feImage children's TargetElement of the filter
         // element GetNode().
-        return root.GetDOMNode().is_some_and(|filter| {
+        return root.GetNode().is_some_and(|filter| {
             filter
                 .SVGFilterImageTargets()
                 .into_iter()
@@ -503,7 +504,7 @@ fn FindCycleFromSelf(
             // pattern.cc:115-124 uses the DOM-collected content element,
             // including href inheritance, then traverses its native descendants.
             let target = root
-                .GetDOMNode()
+                .GetNode()
                 .and_then(|pattern| pattern.SVGPatternContentTarget());
             return target
                 .and_then(|id| tree.GetLayoutObjectForNode(id))
@@ -600,7 +601,7 @@ pub(crate) fn FilterResourceTarget(
     if !filter.IsFilter() {
         return None;
     }
-    resource.GetDOMNode().map(|node| node.Id())
+    resource.GetNode().map(|node| node.Id())
 }
 // SVGResources::SupportsMarkers (svg_resources.cc): the client element is an
 // SVGPathElement, SVGLineElement, SVGPolylineElement or SVGPolygonElement.
@@ -608,7 +609,7 @@ fn HasMarkerClient(object: &LayoutObject) -> bool {
     if !object.IsSVGShape() {
         return false;
     }
-    object.GetDOMNode().is_some_and(|node| {
+    object.GetNode().is_some_and(|node| {
         node.IsSVGElement() && matches!(node.LocalName(), "path" | "line" | "polyline" | "polygon")
     })
 }
@@ -651,7 +652,7 @@ pub(crate) fn LayoutMarkerResourcesIfNeeded(
                 continue;
             };
             // marker->GetNode()->GetLayoutObject(): the mutable marker object.
-            let pointer = marker.GetDOMNode().map_or(
+            let pointer = marker.GetNode().map_or(
                 std::ptr::null_mut(),
                 layout_base::internal::layout_object::LayoutObjectFromNode,
             );

@@ -68,8 +68,10 @@ impl SvgEffectBoundsCache {
                 rect.bottom().max(reference.bottom()) - top,
             ),
         );
-        let node = unsafe { &*object.GetNode() };
-        let graphs = &node.InputStyleResources().svg_filter_graphs;
+        let resources = object
+            .AttachedStyleResources()
+            .expect("an SVG effect client is attached by the LayoutTreeBuilder");
+        let graphs = &resources.svg_filter_graphs;
         let viewport = crate::svg_viewport::ResolveViewport(object);
         let viewport = PaintRect {
             x: 0.,

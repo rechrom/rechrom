@@ -2505,7 +2505,7 @@ pub fn InlineNodeCheckConsistency(this: &InlineNode) {
 
 // cpp: layoutng_inline/inline_node.cc:2435-2443
 pub fn InlineNodeFontForTab(this: &InlineNode) -> *const Font {
-    // IsA<FirstLetterPseudoElement>(GetDOMNode()): the box is the
+    // IsA<FirstLetterPseudoElement>(GetNode()): the box is the
     // (non-anonymous) ::first-letter object, whose style is the pseudo's.
     let layout_box = unsafe { &*this.GetLayoutBlockFlow() };
     let is_first_letter = !layout_box.IsAnonymous()

@@ -3,7 +3,7 @@
 use std::ops::{Deref, DerefMut};
 
 use foundation::{
-    DynamicTo, EDisplay, EPosition, LayoutUnit, MakeGarbageCollected, MinimumValueForLength,
+    EDisplay, EPosition, LayoutUnit, MakeGarbageCollected, MinimumValueForLength,
     PhysicalOffset, PhysicalRect, RuntimeEnabledFeatures, To, UnsupportedLayout,
 };
 use layout_style::style::anonymous_style::CreateAnonymousStyleBuilderWithDisplay;
@@ -17,7 +17,6 @@ use super::super::hit_test_phase::HitTestPhase;
 use super::super::layout_block_flow::LayoutBlockFlow;
 use super::super::layout_box::LayoutBox;
 use super::super::layout_box_core_services::LayoutBoxRecalcScrollableOverflowNG;
-use super::super::layout_node_metadata::Element;
 use super::super::layout_object::{
     HitTestLocation, HitTestResult, LayoutObject, MarkingBehavior, PaintInfo,
     PaintInvalidatorContext, RecalcScrollableOverflowResult, StyleChangeContext,
@@ -126,10 +125,13 @@ impl LayoutBlock {
     // cpp: layoutng/internal/layout_block.cc:69-74
     pub fn RespectsCSSOverflow(&self) -> bool {
         self.CheckIsNotDestroyed();
-        let element = DynamicTo::<Element>(self.GetNode());
-        self.IsLayoutView()
-            || element.is_null()
-            || element != self.ViewportDefiningElementForLayout()
+        // `auto* element = DynamicTo<Element>(GetNode()); return
+        // IsLayoutView() || !element || element !=
+        // GetDocument().ViewportDefiningElement();` The viewport-defining
+        // element is always an element, so the identity test covers the
+        // non-element case; it reads the real node's identity without a
+        // Document lease.
+        self.IsLayoutView() || !self.IsViewportDefiningElementForLayout()
     }
 
     // cpp: layoutng/internal/layout_block.h:133-134
@@ -221,7 +223,7 @@ impl LayoutBlock {
         }
         // `GetNode() && IsRootEditableElement(*GetNode())` on the real node
         // under the Document lease.
-        if self.GetDOMNode().is_some_and(|node| node.IsRootEditableElement()) {
+        if self.GetNode().is_some_and(|node| node.IsRootEditableElement()) {
             return true;
         }
         self.FirstLineStyleRef().HasLineIfEmpty()
@@ -488,7 +490,7 @@ impl LayoutBlock {
         // Source: core/layout/layout_block.cc:501-504.
         self.IsInline()
             && !self.StitchedSize().IsEmpty()
-            && self.GetDOMNode().is_some_and(|node| node.EditingIgnoresContent())
+            && self.GetNode().is_some_and(|node| node.EditingIgnoresContent())
     }
 
     // This virtual override always returns the block's child-list member.

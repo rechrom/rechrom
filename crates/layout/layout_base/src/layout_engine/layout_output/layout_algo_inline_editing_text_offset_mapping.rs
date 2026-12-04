@@ -233,8 +233,8 @@ fn CreateInlineContentsFromBlockFlow(
         }
         if current.IsFloatingOrOutOfFlowPositioned()
             && current
-                .GetDOMNode()
-                .is_some_and(|node| NodeIsDescendantOf(node, target.GetDOMNode()))
+                .GetNode()
+                .is_some_and(|node| NodeIsDescendantOf(node, target.GetNode()))
         {
             last = first;
             break;

@@ -550,7 +550,7 @@ pub fn LayoutReplacedRespectsCSSOverflow(this: &LayoutReplaced) -> bool {
     this.CheckIsNotDestroyed();
     // `auto* element = DynamicTo<Element>(GetNode());
     // return element && element->IsReplacedElementRespectingCSSOverflow();`
-    this.GetDOMNode()
+    this.GetNode()
         .is_some_and(|node| node.IsReplacedElementRespectingCSSOverflow())
 }
 

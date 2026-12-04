@@ -12,7 +12,7 @@ fn Fragment(text: &LayoutText) -> Option<&LayoutTextFragment> {
 // LayoutTextFragment::AssociatedTextNode is the object's own node as a Text
 // (layout_text_fragment.cc:111-114); both read the real DOM node.
 fn AssociatedNode(text: &LayoutText) -> Option<dom_node::LiveNode<'_>> {
-    let node = text.GetDOMNode()?;
+    let node = text.GetNode()?;
     (Fragment(text).is_none() || node.IsTextNode()).then_some(node)
 }
 fn Mapping(text: &LayoutText) -> Option<&OffsetMapping> {
@@ -71,11 +71,11 @@ pub fn LayoutTextFragmentPositionForCaretOffset(
     fragment: &LayoutTextFragment,
     offset: u32,
 ) -> Position {
-    let Some(node) = (unsafe { fragment.AssociatedTextNode().as_ref() }) else {
+    let Some(node) = fragment.AssociatedTextNode() else {
         return Position::default();
     };
     Position::new(
-        node.InputId(),
+        node.Id(),
         (fragment.Start() + offset.min(fragment.FragmentLength())) as usize,
     )
 }
@@ -83,8 +83,8 @@ pub fn LayoutTextFragmentCaretOffsetForPosition(
     fragment: &LayoutTextFragment,
     position: &Position,
 ) -> Option<u32> {
-    let node = unsafe { fragment.AssociatedTextNode().as_ref() }?;
-    if position.node_id != Some(node.InputId()) {
+    let node = fragment.AssociatedTextNode()?;
+    if position.node_id != Some(node.Id()) {
         return None;
     }
     let offset = match position.anchor {

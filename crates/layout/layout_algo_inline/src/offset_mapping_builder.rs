@@ -15,7 +15,7 @@ use crate::offset_mapping::{
 // cpp: layoutng_inline/offset_mapping_builder.cc:17-26
 fn GetAssociatedStartOffset(layout_object: *const LayoutObject) -> u32 {
     let fragment = DynamicTo::<LayoutTextFragment>(layout_object);
-    if fragment.is_null() || unsafe { &*fragment }.AssociatedTextNode().is_null() {
+    if fragment.is_null() || unsafe { &*fragment }.AssociatedTextNode().is_none() {
         return 0;
     }
     unsafe { &*fragment }.Start()

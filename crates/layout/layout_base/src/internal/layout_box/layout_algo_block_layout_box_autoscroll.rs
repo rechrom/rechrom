@@ -284,7 +284,7 @@ pub(super) fn LayoutBoxScrollRectToVisibleWithMargin(
     margin: PhysicalBoxStrut,
 ) -> NativeScrollResult {
     let mut result = NativeScrollResult::default();
-    if box_.InputOwnerForLayout().InputViewport().is_none() {
+    if box_.DocumentLayoutFacts().viewport.is_none() {
         return result;
     }
     let original: *const LayoutBox = box_;
@@ -345,7 +345,7 @@ pub(super) fn LayoutBoxCalculateAutoscrollDirection(
 }
 pub(super) fn LayoutBoxAutoscrollScrollingBox(box_: &LayoutBox) -> Option<PhysicalRect> {
     box_.CheckIsNotDestroyed();
-    if box_.InputOwnerForLayout().InputViewport().is_none() {
+    if box_.DocumentLayoutFacts().viewport.is_none() {
         return None;
     }
     let mut quads = Vector::new();
@@ -424,7 +424,7 @@ pub(super) fn LayoutBoxFindAutoscrollableInFrame(
         }
         object = current.Parent();
         let is_document_node = current
-            .GetDOMNode()
+            .GetNode()
             .is_some_and(|node| node.IsDocumentNode());
         if object.is_null() && is_document_node {
             return (std::ptr::null_mut(), true);

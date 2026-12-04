@@ -320,8 +320,10 @@ impl DOMLayoutMutations for DOM {
         EmitSetStyleWithTextChildren(self, node_id, true, receive)
     }
 
-    /// Return whether a live DOM node was found and a scroll mutation emitted.
-    /// A receiver can separately inspect its source engine's application result.
+    /// Return whether a live DOM node was found and its resident
+    /// ScrollableArea took the scroll mutation. The offset lives only on
+    /// that PaintLayerScrollableArea (paint_layer_scrollable_area.h
+    /// `scroll_offset_`); the Document keeps no copy to replay later.
     fn EmitScrollOffset(
         &mut self,
         node_id: u64,
@@ -329,26 +331,14 @@ impl DOMLayoutMutations for DOM {
         scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType,
         mut receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
     ) -> bool {
-        if !self.SetScrollOffset(node_id, offset) {
+        if self.GetDocument().FindNodeById(node_id).is_none() {
             return false;
         }
-        let applied = receive(self.GetDocument(), LayoutMutation::ScrollOffset {
+        receive(self.GetDocument(), LayoutMutation::ScrollOffset {
             node_id,
             offset,
             scroll_type,
-        });
-        if applied {
-            // SetScrollOffset also records the generic NodeInput fallback used
-            // when no resident ScrollableArea accepts this mutation. Once the
-            // owning LayoutEngine has consumed the dedicated scroll mutation,
-            // retaining that fallback would replay the same offset on the next
-            // unrelated style lifecycle and spuriously dirty Layout.
-            self.GetDocumentMut()
-                .StyleStateMut()
-                .geometry_input_nodes
-                .remove(&node_id);
-        }
-        applied
+        })
     }
 
     fn EmitEditing(&self, node_id: u64, mut receive: impl FnMut(&Document, LayoutMutation<'_>)) -> bool {

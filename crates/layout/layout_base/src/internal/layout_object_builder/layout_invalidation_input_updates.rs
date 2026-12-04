@@ -328,7 +328,7 @@ fn notify_resource_image_clients(
     let marker = current.IsListMarker()
         && style_image_matches(current.StyleRef().ListStyleImage().Get(), &matches);
     let mut changed = notify_image_changed(root, object, &matches, content || marker);
-    if let Some(video) = current.GetDOMNode().filter(|node| node.IsVideoElement()) {
+    if let Some(video) = current.GetNode().filter(|node| node.IsVideoElement()) {
         // Source: core/html/media/html_media_element.cc:4142-4149
         // HTMLMediaElement::Repaint. A new video frame is a new catalog entry
         // named by the element's current frame resource.

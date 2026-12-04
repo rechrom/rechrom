@@ -1229,7 +1229,7 @@ impl FragmentPaintData {
         if let Some(element) = self
             .paint
             .SourceObject()
-            .and_then(LayoutObject::GetDOMNode)
+            .and_then(LayoutObject::GetNode)
             .filter(|node| node.IsElementNode())
         {
             return element
@@ -3885,7 +3885,7 @@ impl PaintProperties {
             .unwrap_or(self.video_frame_resource_id)
     }
 
-    pub fn FocusedImageMapArea(&self) -> Option<&FocusedImageMapArea> {
+    pub fn FocusedImageMapArea(&self) -> Option<FocusedImageMapArea> {
         self.SourceObject()
             .and_then(crate::internal::boundary::layout_boundary::LiveFocusedImageMapArea)
             .flatten()

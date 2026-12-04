@@ -17,7 +17,7 @@ pub fn ToAnchorScopedName(
     name: &ScopedCSSName,
     layout_object: &LayoutObject,
 ) -> *mut AnchorScopedName {
-    let scope_element = layout_object.GetDOMNode().and_then(|element| {
+    let scope_element = layout_object.GetNode().and_then(|element| {
         debug_assert!(element.IsElementNode());
         AnchorScopedName::FindScopeElement(name, element, |style| style.AnchorScope())
     });

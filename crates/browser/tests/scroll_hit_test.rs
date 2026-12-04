@@ -126,6 +126,27 @@ fn id(page: &Page, value: &str) -> u64 {
         .unwrap()
 }
 
+/// The scroll offset of `id`'s box, read from its PaintLayerScrollableArea
+/// (the offset's only owner) through the presented frame's fragments.
+fn scroll_offset_y(page: &Page, id: u64) -> f64 {
+    use layout::result::PaintFragmentCursor;
+    fn visit(node: PaintFragmentCursor<'_>, id: u64) -> Option<PaintFragmentCursor<'_>> {
+        if node.PaintData().node_id == id {
+            Some(node)
+        } else {
+            node.Children()
+                .into_iter()
+                .find_map(|child| visit(child, id))
+        }
+    }
+    let frame = page.CurrentFrame().unwrap();
+    visit(PaintFragmentCursor::FromHandle(&frame.fragments), id)
+        .unwrap()
+        .PaintData()
+        .ScrollOffset()
+        .y
+}
+
 #[test]
 fn root_scroll_hit_tests_visible_descendants() {
     test_thread::run(|| {
@@ -212,12 +233,7 @@ fn overflow_scroll_hit_tests_sticky_descendants_at_painted_offset() {
             ..Default::default()
         })
         .unwrap();
-        {
-            let owner = page.Document();
-            let document = owner.GetDocument();
-            let scroller = document.FindNodeById(scroller).unwrap();
-            assert_eq!(document.ScrollOffsetFor(scroller).y, 600.0);
-        }
+        assert_eq!(scroll_offset_y(&page, scroller), 600.0);
         let result = page
             .DispatchPointerClick(&InputEvent::Mouse(MouseEvent {
                 r#type: MouseEventType::kDown,
@@ -253,10 +269,7 @@ fn overflow_scroll_hit_test_scales_css_position_for_the_compositor() {
             ..Default::default()
         })
         .unwrap();
-        let owner = page.Document();
-        let document = owner.GetDocument();
-        let scroller = document.FindNodeById(scroller).unwrap();
-        assert_eq!(document.ScrollOffsetFor(scroller).y, 100.0);
+        assert_eq!(scroll_offset_y(&page, scroller), 100.0);
     });
 }
 

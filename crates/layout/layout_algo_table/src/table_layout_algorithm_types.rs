@@ -173,7 +173,7 @@ pub fn TableTypesCreateCellInlineConstraintFromTable(
         resolved_min = min_max_sizes().min_size.max(css_min.unwrap_or_default());
         // To<Element>(node.GetDOMNode())->FastHasAttribute(kNowrapAttr).
         let has_nowrap = unsafe { &*node.GetLayoutBox() }
-            .GetDOMNode()
+            .GetNode()
             .is_some_and(|dom| dom.IsElementNode() && dom.FastHasAttribute("nowrap"));
         if let Some(size) = css_size {
             if unsafe { &*node.GetLayoutBox() }.InQuirksModeForLayout() && has_nowrap {

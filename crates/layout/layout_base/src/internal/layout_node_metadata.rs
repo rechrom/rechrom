@@ -14,7 +14,6 @@ use layout_style::style::computed_style_constants::PseudoId;
 
 use super::layout_box::LayoutBox;
 use super::layout_object::LayoutObject;
-use super::scroll_types::ScrollOffset;
 
 mod layout_invalidation_node_metadata_tree;
 
@@ -346,7 +345,6 @@ pub struct Element {
     remembered_inline_size_: Option<LayoutUnit>,
     remembered_block_size_: Option<LayoutUnit>,
     used_canvas_transform_: Option<gfx::Transform>,
-    saved_layer_scroll_offset_: ScrollOffset,
     timeline_trigger_names_: Vec<Member<ScopedCSSName>>,
     active_transform_animations_: u8,
     may_be_implicit_anchor_: bool,
@@ -430,12 +428,6 @@ impl Element {
     }
 
     // cpp: layoutng/internal/layout_node_metadata.h:200-220
-    pub fn SavedLayerScrollOffset(&self) -> ScrollOffset {
-        self.saved_layer_scroll_offset_
-    }
-    pub fn SetSavedLayerScrollOffset(&mut self, offset: ScrollOffset) {
-        self.saved_layer_scroll_offset_ = offset;
-    }
     pub fn LastRememberedInlineSize(&self) -> Option<LayoutUnit> {
         self.remembered_inline_size_.clone()
     }

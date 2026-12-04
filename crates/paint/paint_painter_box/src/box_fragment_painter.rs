@@ -5681,7 +5681,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             return;
         }
         let path = ImageMapAreaPath(
-            area,
+            &area,
             PaintRect {
                 x: self.PaintOffset().x,
                 y: self.PaintOffset().y,

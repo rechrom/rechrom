@@ -18,7 +18,6 @@ use super::anchor_scope::ToAnchorScopedName;
 use super::layout_block::LayoutBlock;
 use super::layout_box::LayoutBox;
 use super::layout_inline::LayoutInline;
-use super::layout_node_metadata::Element;
 use super::layout_object::{LayoutObject, RecalcScrollableOverflowResult};
 use super::layout_pass_scope::LayoutPassScope;
 use super::scrollable_overflow_calculator::ScrollableOverflowCalculator;
@@ -110,7 +109,7 @@ pub fn LayoutBoxGetScrollMarkerGroup(box_: &mut LayoutBox) -> *mut LayoutBlock {
     }
     // `element->GetPseudoElement(kPseudoIdScrollMarkerGroupBefore)`, else the
     // After group, on the real element under the Document lease.
-    let Some(element) = box_.GetDOMNode().filter(|node| node.IsElementNode()) else {
+    let Some(element) = box_.GetNode().filter(|node| node.IsElementNode()) else {
         return std::ptr::null_mut();
     };
     use layout_style::style::computed_style_constants::PseudoId;

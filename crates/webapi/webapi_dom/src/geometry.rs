@@ -347,10 +347,11 @@ pub fn BoundingClientRect(read: Option<&mut ReadElementGeometry>, element: Optio
 /// the `scrollOffset` host call on the element at arena index `node` (its
 /// `dom::Element` names it to the doors) with an axis ("x" / "y") and,
 /// for a write, the new value. A read
-/// synchronously updates layout through the used-metric door before reading
-/// the canonical offset; a write clamps to the scroll range and goes
-/// through the Page's scroll door (or the DOM's offset without one). The
-/// result is the offset in CSS pixels of the element's zoom.
+/// synchronously updates layout through the used-metric door and reads the
+/// offset from the box's PaintLayerScrollableArea, its only owner; a write
+/// clamps to the scroll range and goes through the Page's scroll door
+/// (without one there is no scrollable area to move). The result is the
+/// offset in CSS pixels of the element's zoom.
 pub fn ElementScrollOffset(
     document: &std::cell::RefCell<dom::DOM>,
     node: usize,
@@ -362,20 +363,14 @@ pub fn ElementScrollOffset(
         return webapi_bindings::host_result::type_error("Invalid scroll axis");
     };
     // Element::scrollTop/scrollLeft synchronously update layout before
-    // reading its canonical offset (element.cc:2678-2690). The existing
+    // reading the scrollable area's offset (element.cc:2678-2690). The
     // native metric boundary performs that measurement/overflow clamp.
     let element = document.borrow().GetDocument().ElementHandle(node);
+    let mut offset = foundation::LayoutOffset::default();
     if let (Some(read), Some(element)) = (read_metric.as_deref_mut(), element) {
-        let _ = read(
-            element,
-            if axis == "x" {
-                "minimumScrollLeft"
-            } else {
-                "minimumScrollTop"
-            },
-        );
+        offset.x = read(element, "scrollOffsetLeft").unwrap_or(0.0);
+        offset.y = read(element, "scrollOffsetTop").unwrap_or(0.0);
     }
-    let mut offset = document.borrow().GetDocument().ScrollOffsetFor(node);
     let zoom = document
         .borrow()
         .GetDocument()
@@ -401,11 +396,6 @@ pub fn ElementScrollOffset(
         }
         if let (Some(write), Some(element)) = (write_scroll, element) {
             write(element, offset)
-        } else {
-            document
-                .borrow_mut()
-                .GetDocumentMut()
-                .SetScrollOffset(node, offset)
         }
     }
     webapi_bindings::host_result::value(HostValue::Number(if axis == "x" {
@@ -523,7 +513,12 @@ pub fn ScrollElementBox(
     if read_metric.is_some() && !scrollable(horizontal) && !scrollable(vertical) {
         return;
     }
-    let current = document.borrow().GetDocument().ScrollOffsetFor(node);
+    // The box's PaintLayerScrollableArea owns the current offset.
+    let mut current = foundation::LayoutOffset::default();
+    if let (Some(read), Some(element)) = (read_metric.as_deref_mut(), element) {
+        current.x = read(element, "scrollOffsetLeft").unwrap_or(0.0);
+        current.y = read(element, "scrollOffsetTop").unwrap_or(0.0);
+    }
     let zoom = document
         .borrow()
         .GetDocument()
@@ -551,10 +546,5 @@ pub fn ScrollElementBox(
     }
     if let (Some(write), Some(element)) = (write_scroll, element) {
         write(element, offset)
-    } else {
-        document
-            .borrow_mut()
-            .GetDocumentMut()
-            .SetScrollOffset(node, offset)
     }
 }

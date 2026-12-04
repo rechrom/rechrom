@@ -115,7 +115,7 @@ impl LayoutFieldset {
             // LayoutTreeBuilderTraversal::NextSibling(*before_child->GetNode())
             // ->GetLayoutObject().
             before_child = unsafe { &*before_child }
-                .GetDOMNode()
+                .GetNode()
                 .and_then(|node| node.LayoutTreeBuilderNextSibling())
                 .map_or(
                     std::ptr::null_mut(),

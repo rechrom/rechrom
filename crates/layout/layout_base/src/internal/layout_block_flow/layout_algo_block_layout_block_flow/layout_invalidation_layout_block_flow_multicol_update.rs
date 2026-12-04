@@ -12,7 +12,7 @@ pub(super) fn LayoutBlockFlowUpdateForMulticol(block: &mut LayoutBlockFlow) {
     if should_be_multicol {
         // `element->IsFormControlElement() && !IsA<HTMLButtonElement>(element)`
         // on the real element under the Document lease.
-        if block.GetDOMNode().is_some_and(|element| {
+        if block.GetNode().is_some_and(|element| {
             element.IsElementNode()
                 && element.IsFormControlElement()
                 && !element.IsHTMLElement("button")

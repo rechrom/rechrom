@@ -22,7 +22,7 @@ impl LayoutEngine {
             return false;
         };
         let first = unsafe { &*object }
-            .GetDOMNode()
+            .GetNode()
             .and_then(|node| unsafe { AssociatedLayoutObjectOfDefault(node, 0).as_ref() })
             .map(|object| object as *const LayoutObject as *mut LayoutObject);
         unsafe { &mut *object }
