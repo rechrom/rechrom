@@ -363,10 +363,7 @@ fn notify_resource_image_clients(
             );
             changed = true;
         }
-        if !resources.svg_filter_graphs.is_empty()
-            || resources.svg_mask_resource.is_some()
-            || !resources.svg_markers.is_empty()
-        {
+        if !resources.svg_filter_graphs.is_empty() || resources.svg_mask_resource.is_some() {
             unsafe { &mut *object }.SetShouldDoFullPaintInvalidation();
             changed = true;
         }

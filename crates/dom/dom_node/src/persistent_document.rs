@@ -1136,7 +1136,6 @@ pub struct ResolvedStyleResources {
         Option<std::sync::Arc<layout_style::css::svg_length_value::SVGMarkerLengthValues>>,
     pub svg_fill_server: Option<paint_input_types::paint_input::SvgPaintServer>,
     pub svg_stroke_server: Option<paint_input_types::paint_input::SvgPaintServer>,
-    pub svg_markers: Vec<paint_input_types::paint_input::SvgMarkerInstance>,
 }
 
 impl PartialEq for ResolvedNodeStyle {

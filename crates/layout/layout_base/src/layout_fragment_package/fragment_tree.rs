@@ -13,7 +13,7 @@
 //     `layout_style_paint::style_paint_values` and
 //     `layout_style_paint::visited_dependent_color`.
 //   - document resources paired with that style (image resource, SVG paint
-//     servers, markers, replaced-image shader, filter / clip / mask resource
+//     servers, replaced-image shader, filter / clip / mask resource
 //     graphs): FragmentPaintData::DocumentStyleResources(), ClipPath(),
 //     FilterOperations(), BackdropFilterOperations() and MaskLayers(),
 //     resolved from the source Node's resources when PrePaint reads them
@@ -902,7 +902,7 @@ impl FragmentPaintData {
     }
 
     /// The document resources resolved for this occurrence's style (the
-    /// image resource, SVGResources' `url()` paint servers and markers, the
+    /// image resource, SVGResources' `url()` paint servers, the
     /// replaced-image shader; not ComputedStyle values), borrowed from the
     /// source Node's style resources that pair with `Style()` (its
     /// ::first-line resources for a first-line fragment), the same pairing
@@ -914,14 +914,12 @@ impl FragmentPaintData {
                 image_resource_id: resources.image_resource_id,
                 fill_server: resources.svg_fill_server.as_ref(),
                 stroke_server: resources.svg_stroke_server.as_ref(),
-                markers: &resources.svg_markers,
                 replaced_image_shader: resources.replaced_image_shader.as_deref(),
             },
             None => DocumentStyleResources {
                 image_resource_id: None,
                 fill_server: None,
                 stroke_server: None,
-                markers: &[],
                 replaced_image_shader: None,
             },
         }
@@ -2657,8 +2655,6 @@ pub struct DocumentStyleResources<'a> {
     /// The resolved `fill: url()` / `stroke: url()` paint servers.
     pub fill_server: Option<&'a crate::internal::paint_input::SvgPaintServer>,
     pub stroke_server: Option<&'a crate::internal::paint_input::SvgPaintServer>,
-    /// The resolved `marker-*` resources (SVGResources markers).
-    pub markers: &'a [crate::internal::paint_input::SvgMarkerInstance],
     pub replaced_image_shader: Option<&'a crate::internal::paint_input::PaintShader>,
 }
 
