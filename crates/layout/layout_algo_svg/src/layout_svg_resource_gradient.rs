@@ -57,7 +57,6 @@ pub(crate) struct GradientAttributes {
 /// from them, with the inputs it was collected from. None `base`: the
 /// gradient paints nothing (no stops, invalid lengths).
 struct CollectedGradient {
-    stamp: ResourceInputStamp,
     base: Option<Arc<PaintShader>>,
 }
 
@@ -124,6 +123,9 @@ impl LayoutSVGResourceGradient {
         opacity: f32,
     ) -> Option<Arc<PaintShader>> {
         let key = SVGResourceClientKey::ForElement(client)?;
+        // layout_svg_resource_gradient.cc:153: a client consumed the
+        // gradient, so the next change notifies the clients again.
+        self.ClearInvalidationMask();
         self.EnsureAttributes();
         let opacity = QuantizedPaintServerOpacity(opacity);
         // ApplyShader enables dark-mode stop filtering only when the
@@ -162,24 +164,23 @@ impl LayoutSVGResourceGradient {
     // Attribute collection.
 
     /// The `should_collect_gradient_attributes_` check of GetGradientData
-    /// (cc:105-110): collect again when invalidated, or when an input the
-    /// last collection read changed (see `ResourceInputStamp`). Returns the
+    /// (cc:105-110): collect again only after RemoveAllClientsFromCache
+    /// dropped the attributes. Every routed SVG resource invalidation of
+    /// this gradient, its stops, its href chain or its viewport reaches
+    /// RemoveAllClientsFromCache; the collection registers the inputs it
+    /// read outside the element (`ResourceInputStamp`). Returns the
     /// collection generation.
     pub(crate) fn EnsureAttributes(&self) -> u64 {
         let Some(node) = self.GetNode() else {
             return self.AttributesGeneration();
         };
-        let current = self
-            .attributes
-            .borrow()
-            .as_ref()
-            .is_some_and(|collected| collected.stamp.IsCurrent(node));
-        if !current {
+        if self.attributes.borrow().is_none() {
             let mut trace = browser_tracing::span("layout", "LayoutSVGResourceGradient.Collect");
-            let mut stamp = ResourceInputStamp::default();
+            let mut stamp = ResourceInputStamp::new(node);
             let base = self.BuildGradientData(node, &mut stamp).map(Arc::new);
             trace.set("built", base.is_some() as u8 as f64);
-            *self.attributes.borrow_mut() = Some(CollectedGradient { stamp, base });
+            self.SetViewportDependence(stamp.viewport_dependent);
+            *self.attributes.borrow_mut() = Some(CollectedGradient { base });
             self.gradient_map.borrow_mut().clear();
             self.BumpAttributesGeneration();
         }
@@ -244,18 +245,6 @@ impl LayoutSVGResourceGradient {
                 break;
             }
             stamp.Element(node);
-            if node != start {
-                if let Some(object) = unsafe {
-                    layout_base::internal::layout_object::LayoutObjectFromNode(node).as_ref()
-                }
-                .filter(|object| object.RuntimeClass().IsSVGPaintServer())
-                {
-                    crate::layout_svg_resource_container::Downcast::<LayoutSVGResourcePaintServer>(
-                        object,
-                    )
-                    .AddHrefDependent(start.Handle());
-                }
-            }
             if output.spread.is_none() {
                 output.spread = node.FastGetAttribute("spreadMethod").map(|value| match value {
                     "reflect" => PaintSpreadMethod::kReflect,

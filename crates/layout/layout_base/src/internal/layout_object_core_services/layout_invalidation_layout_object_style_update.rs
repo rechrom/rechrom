@@ -448,6 +448,7 @@ pub(super) fn LayoutObjectSetStyleWithChanges(
         let old_style = object.StylePtr();
         object.SetStyleInternal(style);
         object.UpdateMaskImageObservers(old_style, style);
+        SVGResourceClientStyleDidChange(object, old_style);
         return;
     }
     let old_style = object.StylePtr();
@@ -517,6 +518,7 @@ pub(super) fn LayoutObjectSetStyleWithChanges(
             &context,
         );
     }
+    SVGResourceClientStyleDidChange(object, old_style);
     // Source: core/layout/layout_object.cc LayoutObject::SetStyle, the
     // `diff.needs_recompute_visual_overflow` branch after StyleDidChange
     // (skipped, like the rest of the tail, for an unparented object). An
@@ -595,4 +597,25 @@ pub(super) fn LayoutObjectSetStyleWithChanges(
             foundation::PaintInvalidationReason::kSubtree,
         );
     }
+}
+
+/// SVGResources::UpdateEffects / UpdatePaints / UpdateMarkers from the SVG
+/// classes' StyleDidChange (layout_svg_shape.cc, layout_svg_container.cc,
+/// layout_svg_text.cc, layout_svg_inline.cc, layout_svg_image.cc,
+/// layout_svg_foreign_object.cc) and PaintLayer::UpdateFilters /
+/// UpdateClipPath for every other element (paint_layer.cc:2340-2415), with
+/// the mask layers' StyleMaskSourceImage::AddClient: the element registers
+/// on the `(TreeScope, id)` resources its new style names and leaves those
+/// of its old style.
+fn SVGResourceClientStyleDidChange(object: &LayoutObject, old_style: *const ComputedStyle) {
+    if object.IsText() || object.IsAnonymous() {
+        return;
+    }
+    let Some(hooks) = crate::internal::svg_resource_hooks::SvgResourceHooksFor(object) else {
+        return;
+    };
+    let Some(new_style) = (unsafe { object.StylePtr().as_ref() }) else {
+        return;
+    };
+    (hooks.client_style_did_change)(object, old_style, new_style);
 }

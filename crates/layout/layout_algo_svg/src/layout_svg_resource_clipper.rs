@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use foundation::{Traceable, Visitor};
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
-use layout_base::internal::paint_input::{SvgClipPathGraph, SvgClipResourceVersion};
+use layout_base::internal::paint_input::SvgClipPathGraph;
 
 use crate::layout_svg_resource_container::{
     kClipCacheInvalidation, kPaintInvalidation, LayoutSVGResourceContainer,
@@ -24,9 +24,6 @@ pub struct LayoutSVGResourceClipper {
     // unresolved until PrePaint knows the reference viewport. Filled by
     // ClipContent after SVGResources::GetClipper ran FindCycle.
     cached_content: RefCell<Option<Arc<SvgClipPathGraph>>>,
-    // The document resource revision `cached_content` was built under (see
-    // svg_clip_content::ResourceRevision).
-    cached_revision: Cell<Option<SvgClipResourceVersion>>,
     // local_clip_bounds_ (clipper.h:85): empty until CalculateLocalClipBounds.
     local_clip_bounds: Cell<foundation::gfx::RectF>,
 }
@@ -37,7 +34,6 @@ impl LayoutSVGResourceClipper {
         Self {
             resource,
             cached_content: RefCell::new(None),
-            cached_revision: Cell::new(None),
             local_clip_bounds: Cell::new(foundation::gfx::RectF::default()),
         }
     }
@@ -76,7 +72,6 @@ impl LayoutSVGResourceClipper {
     /// layout_svg_resource_clipper.cc:122-129.
     pub fn RemoveAllClientsFromCache(&self) {
         self.cached_content.borrow_mut().take();
-        self.cached_revision.set(None);
         self.local_clip_bounds.set(foundation::gfx::RectF::default());
         self.MarkAllClientsForInvalidation(kClipCacheInvalidation | kPaintInvalidation);
     }
@@ -91,18 +86,25 @@ impl LayoutSVGResourceClipper {
         &self,
         _reference_box: foundation::gfx::RectF,
     ) -> Option<Arc<SvgClipPathGraph>> {
-        let object: &LayoutObject = self;
-        let revision = crate::svg_clip_content::ResourceRevision(object);
-        if self.cached_revision.get() == revision {
-            if let Some(content) = self.cached_content.borrow().as_ref() {
-                return Some(content.clone());
-            }
+        // The cache lives until RemoveAllClientsFromCache: the routed SVG
+        // resource invalidations of this clipPath, its children (attributes,
+        // style, text) and their use / textPath targets reach it
+        // (SVGClipPathElement::SvgAttributeChanged / ChildrenChanged ->
+        // InvalidateCache, svg_clip_path_element.cc:42-64;
+        // LayoutSVGResourceContainer::InvalidateAncestorChainResources).
+        if let Some(content) = self.cached_content.borrow().as_ref() {
+            return Some(content.clone());
         }
+        let object: &LayoutObject = self;
+        // The content is consumed: a later change must notify the clients
+        // again (completed_invalidations_mask_; Chromium clears it when the
+        // resource relayouts, layout_svg_resource_container.cc:79, which a
+        // DOM-routed change does not force here).
+        self.ClearInvalidationMask();
         // The build reads only this resource's children; no cache of this
         // clipper is borrowed while it runs.
         let content = Arc::new(crate::svg_clip_content::BuildClipContent(object));
         *self.cached_content.borrow_mut() = Some(content.clone());
-        self.cached_revision.set(revision);
         Some(content)
     }
 

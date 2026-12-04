@@ -206,7 +206,10 @@ pub(crate) fn PublishPaintDataWithEngine(
         state.paint_style_requires_export as u8 as f64,
     );
     trace.set("input_nodes", nodes.len() as f64);
+    // Pending SVG resource invalidations (Document::
+    // InvalidatePendingSVGResources) are delivered by EmitLayoutMutations.
     let targeted = !state.paint_style_requires_export
+        && !owner.GetDocument().HasPendingSVGResourceInvalidations()
         && area_images.is_empty()
         && !nodes.is_empty()
         && nodes.iter().all(|&id| {

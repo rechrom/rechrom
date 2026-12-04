@@ -6,20 +6,18 @@
 //! they build their display payloads from the live DOM: the SVG attribute
 //! parsers of their SVGAnimated* properties, the SVGLengthContext viewport
 //! walk, the href chain helpers of SVGURIReference, the incoming-reference
-//! set of SVGGradientElement::InvalidateDependentGradients /
-//! SVGPatternElement::InvalidateDependentPatterns, and the input stamp that
-//! stands in for the DOM -> Layout attribute notifications Rechrom does not
-//! route yet (see `ResourceInputStamp`).
+//! walk of SVGGradientElement::InvalidateDependentGradients /
+//! SVGPatternElement::InvalidateDependentPatterns, and the registration of
+//! every input a collection reads (see `ResourceInputStamp`).
 #![allow(non_snake_case)]
 use crate::layout_svg_resource_container::LayoutSVGResourceContainer;
 use foundation::{Traceable, Visitor};
 use layout_base::internal::layout_input::LiveNode;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
-use layout_base::internal::layout_object_factory_set::DOMNode;
 use layout_base::internal::paint_input::PaintShader;
 use layout_style::style::computed_style::ComputedStyle;
 use paint_input_types::layout_input::{Offset, SvgViewBoxData, TransformMatrix};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
@@ -29,16 +27,12 @@ type ResourceScope = layout_style::style::reference_clip_path_operation::SvgClip
 #[repr(C)]
 pub struct LayoutSVGResourcePaintServer {
     resource: LayoutSVGResourceContainer,
-    // SVGElement::incoming_references_ restricted to the href chain: the
-    // gradient (pattern) elements whose collected attributes read this one
-    // through `href` (SVGGradientElement::CollectCommonAttributes /
-    // SVGPatternElement::CollectPatternAttributes). Recorded when the
-    // dependent collects, as SVGURIReference::ObserveTarget registers it.
-    href_dependents: RefCell<HashSet<DOMNode>>,
     is_invalidating_dependents: Cell<bool>,
-    // Bumped whenever this server's collected attributes are rebuilt, so a
-    // pattern that embedded this server's shader can tell it went stale.
+    // Bumped whenever this server's collected attributes are rebuilt.
     attributes_generation: Cell<u64>,
+    // The last collection resolved a userSpaceOnUse length against its
+    // viewport.
+    viewport_dependent: Cell<bool>,
 }
 impl LayoutSVGResourcePaintServer {
     pub(crate) fn new(
@@ -50,9 +44,9 @@ impl LayoutSVGResourcePaintServer {
         resource.SetRuntimeClass(class);
         Self {
             resource,
-            href_dependents: Default::default(),
             is_invalidating_dependents: Cell::new(false),
             attributes_generation: Cell::new(0),
+            viewport_dependent: Cell::new(false),
         }
     }
 
@@ -106,32 +100,26 @@ impl LayoutSVGResourcePaintServer {
 
     // Incoming href references (SVGElement::NotifyIncomingReferences).
 
-    /// SVGURIReference::ObserveTarget for an href chain: `dependent` reads
-    /// this element's attributes when it collects its own.
-    pub(crate) fn AddHrefDependent(&self, dependent: DOMNode) {
-        self.href_dependents.borrow_mut().insert(dependent);
-    }
-
     /// SVGGradientElement::InvalidateDependentGradients /
     /// SVGPatternElement::InvalidateDependentPatterns
-    /// (svg_gradient_element.cc, svg_pattern_element.cc): every gradient
-    /// (pattern) that inherits attributes from this one through `href`
-    /// recollects, via InvalidateGradient / InvalidatePattern ->
-    /// LayoutSVGResourceContainer::InvalidateCache.
+    /// (svg_gradient_element.cc:140-146, svg_pattern_element.cc:162-168):
+    /// every paint server whose collection read this element (the href
+    /// chain, an embedded server) recollects, via InvalidateGradient /
+    /// InvalidatePattern -> LayoutSVGResourceContainer::InvalidateCache. The
+    /// references live on the DOM (SVGElement::AddReferenceTo), registered
+    /// by each collection (`ResourceInputStamp`).
     pub(crate) fn InvalidateDependentServers(&self) {
         if self.is_invalidating_dependents.replace(true) {
             // An href cycle reaches this server again.
             return;
         }
-        let dependents = self.href_dependents.borrow().iter().copied().collect::<Vec<_>>();
         if let Some(node) = self.GetNode() {
             let document = node.GetDocument();
-            for dependent in dependents {
-                let Some(live) = document.GetLiveNode(dependent) else {
-                    // The dependent element is gone.
-                    self.href_dependents.borrow_mut().remove(&dependent);
+            for dependent in document.SVGIncomingReferences(node.Id()) {
+                let Some(index) = document.FindNodeById(dependent) else {
                     continue;
                 };
+                let live = document.LiveNodeAt(index);
                 let Some(object) = (unsafe {
                     layout_base::internal::layout_object::LayoutObjectFromNode(live).as_ref()
                 }) else {
@@ -148,28 +136,23 @@ impl LayoutSVGResourcePaintServer {
         self.is_invalidating_dependents.set(false);
     }
 
+    /// Whether the last collection resolved a length against the
+    /// viewport (SVGLengthContext): the container's UpdateSVGLayout reports
+    /// viewport dependence, so a viewport change drops the cache
+    /// (layout_svg_resource_container.cc:84-89).
+    pub(crate) fn HasViewportDependence(&self) -> bool {
+        self.viewport_dependent.get()
+    }
+    pub(crate) fn SetViewportDependence(&self, dependent: bool) {
+        self.viewport_dependent.set(dependent);
+    }
+
     pub(crate) fn AttributesGeneration(&self) -> u64 {
         self.attributes_generation.get()
     }
     pub(crate) fn BumpAttributesGeneration(&self) {
         self.attributes_generation
             .set(self.attributes_generation.get().wrapping_add(1));
-    }
-
-    /// The generation of this server's collected attributes after
-    /// revalidating them (the most-derived EnsureAttributes).
-    pub(crate) fn ValidatedGeneration(&self) -> u64 {
-        let object: &LayoutObject = self;
-        match self.RuntimeClass() {
-            LayoutObjectClass::SvgResourcePattern => crate::layout_svg_resource_container::Downcast::<
-                crate::layout_svg_resource_pattern::LayoutSVGResourcePattern,
-            >(object)
-            .EnsureAttributes(),
-            _ => crate::layout_svg_resource_container::Downcast::<
-                crate::layout_svg_resource_gradient::LayoutSVGResourceGradient,
-            >(object)
-            .EnsureAttributes(),
-        }
     }
 }
 impl Deref for LayoutSVGResourcePaintServer {
@@ -196,86 +179,71 @@ impl foundation::DowncastFrom<LayoutObject> for LayoutSVGResourcePaintServer {
 const _: () = assert!(std::mem::offset_of!(LayoutSVGResourcePaintServer, resource) == 0);
 
 // ---------------------------------------------------------------------------
-// Input stamp.
+// Input registration.
 //
 // Chromium invalidates a paint server's collected attributes from the DOM:
 // SVGGradientElement::SvgAttributeChanged / ChildrenChanged,
 // SVGStopElement::DidRecalcStyle and SVGPatternElement::SvgAttributeChanged
 // call InvalidateGradient / InvalidatePattern ->
-// LayoutSVGResourceContainer::InvalidateCache. Rechrom's dom_node names no
-// Layout package and does not route those notifications to the resource
-// LayoutObject yet (no stop has a LayoutObject, and attribute changes reach
-// Layout only as UpdateFromElement layout invalidation). Until they are
-// routed, each collection records the live inputs it read: element
-// identity, attribute revision, ComputedStyle owner identity and children,
-// every href/IRI resolution, image resources and nested paint servers. The
-// cached attributes are reused while those inputs are unchanged, which is
-// exactly when Chromium's should_collect_*_attributes_ flag stays false.
-// Nothing is copied: the stamp holds identities and revisions only.
+// LayoutSVGResourceContainer::InvalidateCache, and an element the collection
+// reads outside the resource (an href chain, a use / textPath target, a
+// nested paint server) notifies it through SVGElement's incoming references
+// (AddReferenceTo / NotifyIncomingReferences, svg_element.cc:1040-1100) or
+// its IdTargetObserver (SVGURIReference::ObserveTarget). Those DOM
+// notifications reach this LayoutObject as routed SVG resource
+// invalidations (dom_node svg_tree_scope_resources); each collection
+// registers what it read here, so the cached attributes stay valid until
+// one of them arrives (should_collect_*_attributes_).
 
-#[derive(Clone, Debug, PartialEq)]
-enum StampEntry {
-    Element {
-        id: u64,
-        attributes: u64,
-        style: usize,
-        children: u64,
-    },
-    Target {
-        from: u64,
-        // None: `from`'s own OriginatingTreeScope.
-        scope: Option<ResourceScope>,
-        fragment: String,
-        target: Option<u64>,
-    },
-    Image {
-        source: String,
-        resource: Option<u64>,
-    },
-    Server {
-        id: u64,
-        generation: u64,
-    },
-}
-
-#[derive(Default, Debug)]
 pub(crate) struct ResourceInputStamp {
-    entries: Vec<StampEntry>,
-}
-
-fn Mix(hash: u64, value: u64) -> u64 {
-    (hash ^ value).wrapping_mul(0x0000_0100_0000_01b3)
-}
-
-fn ElementEntry(node: LiveNode<'_>) -> StampEntry {
-    let mut children = 0xcbf2_9ce4_8422_2325_u64;
-    let mut child = node.firstChild();
-    while let Some(current) = child {
-        children = Mix(children, current.Id());
-        if current.IsTextNode() {
-            for byte in current.data().bytes() {
-                children = Mix(children, u64::from(byte));
-            }
-        }
-        child = current.nextSibling();
-    }
-    StampEntry::Element {
-        id: node.Id(),
-        attributes: node.GetDocument().SelectorAttributeRevision(node.Index()),
-        style: node
-            .GetComputedStyle()
-            .map_or(0, |style| style as *const ComputedStyle as usize),
-        children,
-    }
+    // The resource element whose collection reads the inputs.
+    owner: Option<(usize, u64)>,
+    // The collection resolved a userSpaceOnUse length against its viewport
+    // (SVGLengthContext); a viewport change relayouts the container
+    // (LayoutSVGResourceContainer::UpdateSVGLayout).
+    pub(crate) viewport_dependent: bool,
 }
 
 impl ResourceInputStamp {
-    /// The element's attributes, style and children were read.
+    /// A collection for the resource element `owner`. Its previous outgoing
+    /// references are dropped first (SVGGradientElement::
+    /// ClearResourceReferences before BuildPendingResource,
+    /// svg_gradient_element.cc:76-90).
+    pub(crate) fn new(owner: LiveNode<'_>) -> Self {
+        owner.GetDocument().ClearSVGReferences(owner.Id());
+        Self {
+            owner: Some((owner.Index(), owner.Id())),
+            viewport_dependent: false,
+        }
+    }
+
+    /// Whether `node` is the owner or inside it: such changes reach the
+    /// owner through its ancestor chain, not through a reference.
+    fn IsOwnContent(&self, node: LiveNode<'_>) -> bool {
+        let Some((owner, _)) = self.owner else {
+            return true;
+        };
+        let mut current = Some(node);
+        while let Some(ancestor) = current {
+            if ancestor.Index() == owner {
+                return true;
+            }
+            current = ancestor.parentNode();
+        }
+        false
+    }
+
+    /// The element's attributes, style and children were read
+    /// (SVGElement::AddReferenceTo for an element outside the resource).
     pub(crate) fn Element(&mut self, node: LiveNode<'_>) {
-        self.entries.push(ElementEntry(node));
+        if self.IsOwnContent(node) {
+            return;
+        }
+        let (_, owner) = self.owner.expect("own content covers a stamp without owner");
+        node.GetDocument().AddSVGReference(owner, node.Id());
     }
     /// `from`'s IRI `fragment`, in `scope` (else `from`'s own tree scope),
-    /// resolved to `target`.
+    /// resolved to `target` (SVGURIReference::ObserveTarget).
     pub(crate) fn Target(
         &mut self,
         from: LiveNode<'_>,
@@ -283,62 +251,25 @@ impl ResourceInputStamp {
         fragment: &str,
         target: Option<LiveNode<'_>>,
     ) {
-        self.entries.push(StampEntry::Target {
-            from: from.Id(),
-            scope,
-            fragment: fragment.to_owned(),
-            target: target.map(|target| target.Id()),
-        });
+        let Some((_, owner)) = self.owner else {
+            return;
+        };
+        let scope = scope.unwrap_or_else(|| from.SVGResourceScope());
+        from.GetDocument()
+            .ObserveSVGResourceTarget(owner, scope, fragment);
+        if let Some(target) = target {
+            self.Element(target);
+        }
     }
-    /// The image resource for `source` was read.
-    pub(crate) fn Image(&mut self, source: &str, resource: Option<u64>) {
-        self.entries.push(StampEntry::Image {
-            source: source.to_owned(),
-            resource,
-        });
-    }
-    /// A nested paint server's collected attributes were embedded.
-    pub(crate) fn Server(&mut self, node: LiveNode<'_>, generation: u64) {
-        self.entries.push(StampEntry::Server {
-            id: node.Id(),
-            generation,
-        });
-    }
-
-    /// Whether every recorded input still reads the same in `context`'s
-    /// Document.
-    pub(crate) fn IsCurrent(&self, context: LiveNode<'_>) -> bool {
-        let document = context.GetDocument();
-        let find = |id: u64| document.FindNodeById(id).map(|index| document.LiveNodeAt(index));
-        self.entries.iter().all(|entry| match entry {
-            StampEntry::Element { id, .. } => {
-                find(*id).is_some_and(|node| ElementEntry(node) == *entry)
-            }
-            StampEntry::Target {
-                from,
-                scope,
-                fragment,
-                target,
-            } => find(*from).is_some_and(|node| {
-                node.SVGResourceTarget(scope.unwrap_or_else(|| node.SVGResourceScope()), fragment)
-                    .map(|target| target.Id())
-                    == *target
-            }),
-            StampEntry::Image { source, resource } => {
-                document.ImageResourceFor(source).map(|metadata| metadata.id) == *resource
-            }
-            StampEntry::Server { id, generation } => find(*id).is_some_and(|node| {
-                unsafe { layout_base::internal::layout_object::LayoutObjectFromNode(node).as_ref() }
-                    .filter(|object| object.RuntimeClass().IsSVGPaintServer())
-                    .is_some_and(|object| {
-                        crate::layout_svg_resource_container::Downcast::<
-                            LayoutSVGResourcePaintServer,
-                        >(object)
-                        .ValidatedGeneration()
-                            == *generation
-                    })
-            }),
-        })
+    /// The image resource for `source` was read. Its completion reaches the
+    /// owner through the image element (LayoutSVGImage::ImageChanged ->
+    /// MarkForLayoutAndParentResourceInvalidation).
+    pub(crate) fn Image(&mut self, _source: &str, _resource: Option<u64>) {}
+    /// A nested paint server's collected attributes were embedded
+    /// (InvalidateDependentGradients / InvalidateDependentPatterns reach the
+    /// owner through the incoming reference).
+    pub(crate) fn Server(&mut self, node: LiveNode<'_>, _generation: u64) {
+        self.Element(node);
     }
 }
 
@@ -558,7 +489,7 @@ pub(crate) fn ViewportFor(
     let mut current = node;
     loop {
         if IsSVGElementNamed(current, "svg") {
-            stamp.Element(current);
+            stamp.viewport_dependent = true;
             if let Some(value) = current.FastGetAttribute("viewBox") {
                 let values = value
                     .split(|character: char| character.is_ascii_whitespace() || character == ',')

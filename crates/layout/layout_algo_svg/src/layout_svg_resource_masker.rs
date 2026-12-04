@@ -6,8 +6,8 @@ use crate::layout_svg_resource_container::{
 };
 use foundation::{Traceable, Visitor};
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
-use layout_base::internal::paint_input::{SvgClipResourceVersion, SvgMaskGraph};
-use std::cell::{Cell, RefCell};
+use layout_base::internal::paint_input::SvgMaskGraph;
+use std::cell::RefCell;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 #[repr(C)]
@@ -17,9 +17,6 @@ pub struct LayoutSVGResourceMasker {
     // resource's children, shared with every client by `Arc`. Filled after
     // SVGResources::GetMasker ran FindCycle.
     cached_paint_record: RefCell<Option<Arc<SvgMaskGraph>>>,
-    // The document resource revision `cached_paint_record` was built under
-    // (see svg_clip_content::ResourceRevision).
-    cached_revision: Cell<Option<SvgClipResourceVersion>>,
 }
 impl LayoutSVGResourceMasker {
     pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
@@ -28,7 +25,6 @@ impl LayoutSVGResourceMasker {
         Self {
             resource,
             cached_paint_record: RefCell::new(None),
-            cached_revision: Cell::new(None),
         }
     }
     pub fn GetName(&self) -> &'static str {
@@ -38,7 +34,6 @@ impl LayoutSVGResourceMasker {
     /// layout_svg_resource_masker.cc:40-45.
     pub fn RemoveAllClientsFromCache(&self) {
         self.cached_paint_record.borrow_mut().take();
-        self.cached_revision.set(None);
         self.MarkAllClientsForInvalidation(kPaintPropertiesInvalidation | kPaintInvalidation);
     }
 
@@ -54,19 +49,23 @@ impl LayoutSVGResourceMasker {
         _client: &LayoutObject,
         _reference_box: foundation::gfx::RectF,
     ) -> Option<Arc<SvgMaskGraph>> {
-        let object: &LayoutObject = self;
-        let revision = crate::svg_clip_content::ResourceRevision(object);
-        if self.cached_revision.get() == revision {
-            if let Some(record) = self.cached_paint_record.borrow().as_ref() {
-                return Some(record.clone());
-            }
+        // The record lives until RemoveAllClientsFromCache: the routed SVG
+        // resource invalidations of this mask, its children and the paint
+        // servers they paint with reach it (SVGMaskElement::
+        // SvgAttributeChanged / ChildrenChanged -> InvalidateCache,
+        // svg_mask_element.cc:84-118).
+        if let Some(record) = self.cached_paint_record.borrow().as_ref() {
+            return Some(record.clone());
         }
+        let object: &LayoutObject = self;
+        // The record is consumed: a later change must notify the clients
+        // again (completed_invalidations_mask_).
+        self.ClearInvalidationMask();
         // Recording resolves the content's paint servers through their own
         // SVGResources (re-entering other resources' caches), so no cache of
         // this masker is borrowed while it runs.
         let record = Arc::new(crate::svg_clip_content::BuildMaskContent(object));
         *self.cached_paint_record.borrow_mut() = Some(record.clone());
-        self.cached_revision.set(revision);
         Some(record)
     }
 

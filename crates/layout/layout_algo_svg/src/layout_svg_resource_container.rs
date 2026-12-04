@@ -4,16 +4,16 @@
 //! core/layout/svg/layout_svg_resource_container.{h,cc} and the
 //! SVGResource client registry of core/svg/svg_resource.cc:38-56,112-123.
 //! Blink keeps the client set on the DOM-side SVGResource of the TreeScope;
-//! Rechrom keeps it on the resource LayoutObject that SVGResource::Target
-//! resolves to, keyed by the client element's DOM node (SVGResourceClient
-//! identity is its element), never by a stored borrow. All state is
+//! so does Rechrom (dom_node svg_tree_scope_resources, keyed by TreeScope
+//! and id, holding the client element's node: SVGResourceClient identity is
+//! its element). The container keeps the per-client cycle state and its
+//! caches, never a stored borrow. All state is
 //! sequence-confined (`Cell` / `RefCell`); a subclass runs `FindCycle`
 //! (through `SVGResources::Get*`) before it `borrow_mut`s a cache, because
 //! the cycle walk re-enters other resources' caches.
 #![allow(non_snake_case)]
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 
 use foundation::{Traceable, Visitor};
@@ -38,11 +38,11 @@ pub enum LayoutSVGResourceType {
 /// SVGResource's normal element client and ImageResourceObserver client have
 /// distinct identities. Multiple mask layers targeting the same resource share
 /// its observer client (svg_resource.cc:87-109, style_mask_source_image.cc:90-94).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ResourceClientKind {
-    Element,
-    ImageObserver,
-}
+/// The DOM's SVGTreeScopeResources names the same kinds.
+pub type ResourceClientKind = layout_base::internal::svg_resource_hooks::SVGResourceClientKind;
+
+/// The TreeScope a local resource `url()` resolves in.
+pub type ResourceScope = layout_style::style::reference_clip_path_operation::SvgClipResourceScope;
 
 /// SVGResourceClient identity: the client element's node and which of its
 /// clients (SVGElementResourceClient or the mask ImageResourceObserver
@@ -70,6 +70,13 @@ impl SVGResourceClientKey {
             kind: ResourceClientKind::ImageObserver,
         })
     }
+    /// The same client as the DOM registry names it.
+    pub fn ToDOM(self) -> layout_base::internal::svg_resource_hooks::SVGResourceClient {
+        layout_base::internal::svg_resource_hooks::SVGResourceClient {
+            node: self.node,
+            kind: self.kind,
+        }
+    }
 }
 
 /// LayoutSVGResourceContainer::InvalidationMode
@@ -94,8 +101,6 @@ pub struct LayoutSVGResourceContainer {
     // SVGResource::ClientEntry's cycle state remains with the native resource
     // identity. Document resource revision invalidates these cached results.
     pub(crate) client_cycle_cache: RefCell<crate::svg_resources::ResourceCycleCache>,
-    // SVGResource::clients_ (svg_resource.h): registration count per client.
-    clients: RefCell<HashMap<SVGResourceClientKey, u32>>,
     // completed_invalidations_mask_ / is_invalidating_
     // (layout_svg_resource_container.h:190-197).
     completed_invalidations_mask: Cell<InvalidationModeMask>,
@@ -107,7 +112,6 @@ impl LayoutSVGResourceContainer {
         Self {
             hidden: LayoutSVGHiddenContainer::new(element),
             client_cycle_cache: Default::default(),
-            clients: Default::default(),
             completed_invalidations_mask: Cell::new(0),
             is_invalidating: Cell::new(false),
         }
@@ -139,48 +143,25 @@ impl LayoutSVGResourceContainer {
         self.RuntimeClass().IsSVGPaintServer()
     }
 
-    // SVGResource client registry (core/svg/svg_resource.cc).
+    // SVGResource client bookkeeping (core/svg/svg_resource.cc). The client
+    // set lives on the Document's SVGTreeScopeResources, keyed by the id's
+    // TreeScope (dom_node svg_tree_scope_resources); the container keeps
+    // only the per-client cycle state and its caches.
 
-    /// SVGResource::AddClient (svg_resource.cc:38-44).
-    pub fn AddClient(&self, client: SVGResourceClientKey) {
-        *self.clients.borrow_mut().entry(client).or_insert(0) += 1;
-        // entry.cached_cycle_check = kNeedCheck.
+    /// SVGResource::AddClient's container half (svg_resource.cc:38-44),
+    /// after the client registered on the id: `entry.cached_cycle_check =
+    /// kNeedCheck` and `container->ClearInvalidationMask()`.
+    pub fn ClientAdded(&self, client: SVGResourceClientKey) {
         self.client_cycle_cache.borrow_mut().ResetClient(client);
         self.ClearInvalidationMask();
     }
 
-    /// SVGResource::RemoveClient (svg_resource.cc:46-56). A client resolved
-    /// to another target since it registered is not in this set; that miss
-    /// is tolerated (Blink's registry lives on the id, not the target).
-    pub fn RemoveClient(&self, client: SVGResourceClientKey) {
-        let removed = {
-            let mut clients = self.clients.borrow_mut();
-            let Some(count) = clients.get_mut(&client) else {
-                return;
-            };
-            *count -= 1;
-            if *count != 0 {
-                return;
-            }
-            clients.remove(&client);
-            true
-        };
-        if removed {
-            self.client_cycle_cache.borrow_mut().ForgetClient(client);
-            // The last instance of |client| was removed. Clear its entry in
-            // the resource's cache.
-            self.RemoveClientFromCache(client);
-        }
-    }
-
-    pub fn HasClient(&self, client: SVGResourceClientKey) -> bool {
-        self.clients.borrow().contains_key(&client)
-    }
-
-    /// The registered clients, copied out so invalidation can re-enter the
-    /// registry (SVGResource::NotifyContentChanged copies clients_.Keys()).
-    pub fn Clients(&self) -> Vec<SVGResourceClientKey> {
-        self.clients.borrow().keys().copied().collect()
+    /// SVGResource::RemoveClient's container half (svg_resource.cc:46-57):
+    /// the last instance of `client` was removed; clear its entry in the
+    /// resource's cache.
+    pub fn ClientRemoved(&self, client: SVGResourceClientKey) {
+        self.client_cycle_cache.borrow_mut().ForgetClient(client);
+        self.RemoveClientFromCache(client);
     }
 
     /// SVGResource::InvalidateCycleCache (svg_resource.cc:112-115).
@@ -188,24 +169,42 @@ impl LayoutSVGResourceContainer {
         self.client_cycle_cache.borrow_mut().ResetAll();
     }
 
-    /// SVGResource::NotifyContentChanged (svg_resource.cc:117-123).
-    pub fn NotifyContentChanged(&self) {
-        self.InvalidateCycleCache();
-        for client in self.Clients() {
-            let Some(object) = self.ClientLayoutObject(client) else {
-                continue;
-            };
-            crate::svg_resources::ResourceContentChanged(object, client.kind, self);
-        }
+    /// ResourceForContainer (layout_svg_resource_container.cc:38-44): the
+    /// TreeScope and id of this element's LocalSVGResource, in the
+    /// element's SVGResourceScope (a use instance maps to its corresponding
+    /// element's scope).
+    pub fn ResourceKey(&self) -> Option<(ResourceScope, String)> {
+        let node = self.GetNode()?;
+        let id = node.FastGetAttribute("id").filter(|id| !id.is_empty())?;
+        Some((node.SVGResourceScope(), id.to_owned()))
     }
 
-    /// The client's LayoutObject, read live from this resource's Document
-    /// (`element_->GetLayoutObject()`). None when the node or its object is
-    /// gone.
-    fn ClientLayoutObject(&self, client: SVGResourceClientKey) -> Option<&mut LayoutObject> {
-        let document = self.GetNode()?.GetDocument();
-        let node = document.GetLiveNode(client.node)?;
-        unsafe { layout_base::internal::layout_object::LayoutObjectFromNode(node).as_mut() }
+    /// SVGResource::NotifyContentChanged (svg_resource.cc:117-123) on this
+    /// element's resource: every client registered on the id runs
+    /// ResourceContentChanged.
+    pub fn NotifyContentChanged(&self) {
+        self.InvalidateCycleCache();
+        let Some(node) = self.GetNode() else {
+            return;
+        };
+        let Some((scope, id)) = self.ResourceKey() else {
+            return;
+        };
+        crate::svg_resources::NotifyResourceClients(node.GetDocument(), scope, &id, Some(self));
+    }
+
+    /// LocalSVGResource::NotifyContentChanged for a change Chromium sends
+    /// past the completed-invalidation mask (SVGFilterElement::
+    /// InvalidateFilterChain, svg_filter_element.cc:115-118), when this
+    /// element is the id's target; re-entry is cut as in
+    /// MarkAllClientsForInvalidation.
+    pub fn NotifyContentChangedIfActive(&self) {
+        if self.is_invalidating.get() || !self.IsActiveResource() {
+            return;
+        }
+        self.is_invalidating.set(true);
+        self.NotifyContentChanged();
+        self.is_invalidating.set(false);
     }
 
     /// `ResourceForContainer(*this)->Target() == GetElement()`
@@ -227,9 +226,22 @@ impl LayoutSVGResourceContainer {
 
     /// layout_svg_resource_container.cc:73-92.
     pub fn UpdateSVGLayout(&mut self, info: &SVGLayoutInfo) -> SVGLayoutResult {
-        debug_assert!(self.NeedsLayout());
+        // DCHECK(NeedsLayout()) does not hold here: Rechrom's
+        // SVGContentContainer::Layout (svg_container_layout.rs) visits every
+        // child, clean ones included.
         self.ClearInvalidationMask();
-        let result = self.hidden.UpdateSVGLayout(info);
+        let mut result = self.hidden.UpdateSVGLayout(info);
+        // A paint server whose collection resolved userSpaceOnUse lengths
+        // against the viewport depends on it (SVGGradientElement /
+        // SVGPatternElement::SelfHasRelativeLengths through
+        // SVGContentContainer's viewport-dependence bookkeeping).
+        if self.IsSVGPaintServer() {
+            let object: &LayoutObject = self;
+            result.has_viewport_dependence |= Downcast::<
+                crate::layout_svg_resource_paint_server::LayoutSVGResourcePaintServer,
+            >(object)
+            .HasViewportDependence();
+        }
         // Another object may reference this resource (e.g. a <rect>
         // referencing a clip-path), ensure that these clients have
         // paint-invalidation issued if we re-layout due to a viewport
@@ -242,8 +254,9 @@ impl LayoutSVGResourceContainer {
 
     /// layout_svg_resource_container.cc:174-187. Blink schedules the
     /// resource's invalidation on the Document
-    /// (Document::ScheduleSVGResourceInvalidation); the registry lives here,
-    /// so the clients are notified directly.
+    /// (Document::ScheduleSVGResourceInvalidation) because it runs inside
+    /// style recalc; here it runs inside a Layout door, so the clients
+    /// registered on the id are notified directly.
     pub fn InvalidateClientsIfActiveResource(&self) {
         if !self.IsActiveResource() {
             return;
@@ -351,6 +364,12 @@ impl LayoutSVGResourceContainer {
     pub fn ResourceWillBeDestroyed(&self) {
         // The resource is being torn down.
         self.InvalidateClientsIfActiveResource();
+        // SVGGradientElement / SVGPatternElement::ClearResourceReferences:
+        // the references the collection registered for this element go with
+        // its cached content.
+        if let Some(node) = self.GetNode() {
+            node.GetDocument().ClearSVGReferences(node.Id());
+        }
     }
 }
 

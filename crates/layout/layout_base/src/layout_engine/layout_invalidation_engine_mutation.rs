@@ -89,6 +89,9 @@ impl LayoutEngine {
                 return apply_selection_mutation(self, mutation);
             }
             LayoutMutation::Pointer(pointer) => return self.ApplyPointerMutation(pointer),
+            LayoutMutation::SVGResourceInvalidation(invalidation) => {
+                return apply_svg_resource_invalidation(self, invalidation);
+            }
             mutation => mutation,
         };
         // A cancelled/restarted timer has no source mutation. Reject it before
@@ -450,11 +453,53 @@ impl LayoutEngine {
             | LayoutMutation::InvalidateLayoutForFontUpdates
             | LayoutMutation::Scroll(_)
             | LayoutMutation::Selection(_)
-            | LayoutMutation::Pointer(_) => {
+            | LayoutMutation::Pointer(_)
+            | LayoutMutation::SVGResourceInvalidation(_) => {
                 unreachable!("Wave E command mutations return before bookkeeping")
             }
         }
     }
+}
+
+// Document::InvalidatePendingSVGResources (core/dom/document.cc:3279-3285):
+// the resource LayoutObject drops its caches and invalidates its clients in
+// place (paint invalidation, paint property updates, marker layout). The
+// resident result stays current unless a client now needs layout.
+fn apply_svg_resource_invalidation(
+    engine: &mut LayoutEngine,
+    invalidation: &crate::internal::svg_resource_hooks::SVGResourceInvalidation,
+) -> bool {
+    if engine.tree_.is_none() {
+        return false;
+    }
+    let Some(hooks) = engine.objects_.svg_resources else {
+        return false;
+    };
+    let Some(document) = crate::layout_engine::document_lease::LeasedDocument() else {
+        return false;
+    };
+    let applied = {
+        let _scope = crate::internal::layout_pass_scope::LayoutPassScope::new(
+            &engine.algorithms_,
+            &engine.objects_,
+        );
+        (hooks.resource_invalidation)(document, invalidation)
+    };
+    if !applied {
+        return false;
+    }
+    RefreshCompatiblePaintCache(&mut engine.boundary_cache_);
+    engine.tree_facts_ = None;
+    // The clients' dirty bits are read again by the next PrePaint visit.
+    PaintFragmentCursor::AdvancePrePaintInvalidationEpoch();
+    if engine
+        .tree_
+        .as_ref()
+        .is_some_and(|tree| tree.Root().NeedsLayout())
+    {
+        retain_invalidated_layout_result(engine);
+    }
+    true
 }
 
 // Wave E: selection. Exactly the former direct engine calls.

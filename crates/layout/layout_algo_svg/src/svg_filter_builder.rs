@@ -885,6 +885,28 @@ fn is_filter_effect(tag: &str) -> bool {
 // SVGFEImageElement::TargetElement: `TreeScope::getElementById(id)` in the
 // element's OriginatingTreeScope (a use instance resolves in its
 // corresponding element's scope).
+/// SVGFEImageElement::BuildPendingResource (svg_fe_image_element.cc):
+/// ObserveTarget for a local href and AddReferenceTo its target, so a change
+/// to the referenced element, or to which element has the id, invalidates
+/// this filter chain (InvalidateFilterPrimitiveParent).
+fn ObserveFEImageTarget(element: FilterElement<'_>) {
+    let Some(id) = attr(element, "href")
+        .or_else(|| attr(element, "xlink:href"))
+        .and_then(|href| href.strip_prefix('#'))
+        .filter(|id| !id.is_empty())
+    else {
+        return;
+    };
+    let document = element.0.GetDocument();
+    let index = element.0.Index();
+    let scope_element = document.CorrespondingSVGElement(index).unwrap_or(index);
+    let scope = document.LiveNodeAt(scope_element).SVGResourceScope();
+    document.ObserveSVGResourceTarget(element.0.Id(), scope, id);
+    if let Some(target) = find_id(element, id) {
+        document.AddSVGReference(element.0.Id(), target.0.Id());
+    }
+}
+
 fn find_id<'a>(source: FilterElement<'a>, id: &str) -> Option<FilterElement<'a>> {
     let document = source.0.GetDocument();
     let index = source.0.Index();
@@ -974,6 +996,9 @@ pub(crate) fn BuildFilterGraph(filter: LiveNode<'_>) -> SvgFilterGraph {
     for node in element.children() {
         if !node.is_svg() || !is_filter_effect(node.tag()) {
             continue;
+        }
+        if node.tag() == "feImage" {
+            ObserveFEImageTarget(node);
         }
         match primitive(node, filter_linear_rgb) {
             Ok(value) => graph.primitives.push(value),

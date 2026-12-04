@@ -2435,9 +2435,25 @@ impl LayoutObject {
         self.style_ = Member::from_ptr(style as *mut ComputedStyle);
     }
 
+    /// SVGResources::ClearEffects / ClearPaints / ClearMarkers and
+    /// PaintLayer's resource-info teardown (svg_resources.cc:133-205,
+    /// paint_layer.cc:225-243), plus LayoutSVGResourceContainer::
+    /// WillBeDestroyed for a resource (layout_svg_resource_container.cc:
+    /// 189-194), through the installed SVG resource hooks: the element
+    /// leaves the `(TreeScope, id)` resources its style names.
+    fn SVGResourceClientWillBeDestroyed(&self) {
+        if self.IsText() || self.IsAnonymous() || self.StylePtr().is_null() {
+            return;
+        }
+        if let Some(hooks) = crate::internal::svg_resource_hooks::SvgResourceHooksFor(self) {
+            (hooks.client_will_be_destroyed)(self);
+        }
+    }
+
     // cpp: layoutng/internal/layout_object.h:3366-3371
     pub fn ResetStyle(&mut self) {
         self.CheckIsNotDestroyed();
+        self.SVGResourceClientWillBeDestroyed();
         self.UpdateMaskImageObservers(self.StylePtr(), std::ptr::null());
         self.style_ = Member::default();
     }
@@ -2570,6 +2586,7 @@ impl LayoutObject {
         );
         // cpp: core/layout/layout_object.cc:4249-4252
         self.UpdateMaskImageObservers(self.StylePtr(), std::ptr::null());
+        self.SVGResourceClientWillBeDestroyed();
         self.bitfields_.being_destroyed_ = true;
         unsafe { DispatchLayoutObjectWillBeDestroyed(self) };
         // Element::DetachLayoutTree's subclass tail follows the native base

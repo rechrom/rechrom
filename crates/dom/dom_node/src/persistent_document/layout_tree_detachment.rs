@@ -98,32 +98,3 @@ impl PersistentDocument {
         self.lifecycle.ScheduleVisualUpdate();
     }
 }
-
-/// Source LocalSVGResource notification interface. There is no default
-/// implementation; the actual resource owner must register its original Rc.
-pub trait PendingSVGResourceInvalidation {
-    fn NotifyContentChanged(&self);
-}
-impl PersistentDocument {
-    pub fn QueueSVGResourceInvalidation(
-        &mut self,
-        resource: Rc<dyn PendingSVGResourceInvalidation>,
-    ) {
-        let identity = Rc::as_ptr(&resource).cast::<()>() as usize;
-        self.svg_resources_needing_invalidation
-            .entry(identity)
-            .or_insert(resource);
-    }
-    /// Document.cc3279-3285 swaps the live set before notifying clients. Page
-    /// releases the DOM borrow before invoking the original resource owners.
-    pub fn HasPendingSVGResourceInvalidations(&self) -> bool {
-        !self.svg_resources_needing_invalidation.is_empty()
-    }
-    pub fn TakePendingSVGResourceInvalidations(
-        &mut self,
-    ) -> Vec<Rc<dyn PendingSVGResourceInvalidation>> {
-        std::mem::take(&mut self.svg_resources_needing_invalidation)
-            .into_values()
-            .collect()
-    }
-}

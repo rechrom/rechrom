@@ -221,9 +221,6 @@ pub fn SvgContainerStyleDidChange(
     context: &layout_base::internal::layout_object::StyleChangeContext,
 ) {
     flow.StyleDidChange(difference, old_style, new_style, context);
-    // SVGResources::UpdateEffects (layout_svg_container.cc StyleDidChange):
-    // register the container as a client of the resources its style names.
-    crate::svg_resources::ClientStyleDidChange(flow, old_style, new_style);
     if !old_style.is_null() && difference.transform_changed() {
         flow.SetNeedsLayout(
             &raw const layout_base::internal::layout_invalidation_reason::kStyleChange,

@@ -258,6 +258,11 @@ fn MutationInvalidation(mutation: &LayoutMutation<'_>) -> LifecycleInvalidation 
         // ScrollableArea::FadeOverlayScrollbarsTimerFired /
         // PaintLayerScrollableArea::SetInResizeMode: scrollbar part repaint.
         LayoutMutation::Pointer(_) => LifecycleInvalidation::VISUAL_UPDATE,
+        // Document::InvalidatePendingSVGResources ->
+        // SVGResourceClient::ResourceContentChanged: client paint
+        // invalidation and paint property updates, layout for a marker
+        // client (svg_resources.cc:279-345).
+        LayoutMutation::SVGResourceInvalidation(_) => LifecycleInvalidation::LAYOUT,
     }
 }
 

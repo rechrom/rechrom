@@ -173,18 +173,23 @@ fn UpdateSvgObjectLayout(object: &mut LayoutObject, info: &SVGLayoutInfo) -> SVG
                 .UpdateSVGLayout(info)
         }
 
-        // Phase LD R0 keeps these on the hidden-container layout; the
-        // resource classes move to LayoutSVGResourceContainer::
-        // UpdateSVGLayout with their caches.
-        LayoutObjectClass::SvgHiddenContainer
-        | LayoutObjectClass::SvgResourceClipper
-        | LayoutObjectClass::SvgResourceMasker
-        | LayoutObjectClass::SvgResourceLinearGradient
-        | LayoutObjectClass::SvgResourceRadialGradient
-        | LayoutObjectClass::SvgResourcePattern => {
+        LayoutObjectClass::SvgHiddenContainer => {
             unsafe { &mut *(object as *mut LayoutObject).cast::<LayoutSVGHiddenContainer>() }
                 .UpdateSVGLayout(info)
         }
+        // LayoutSVGResourceContainer::UpdateSVGLayout
+        // (layout_svg_resource_container.cc:73-92): clears the completed
+        // invalidations and drops the caches on a viewport change the
+        // resource depends on.
+        LayoutObjectClass::SvgResourceClipper
+        | LayoutObjectClass::SvgResourceMasker
+        | LayoutObjectClass::SvgResourceLinearGradient
+        | LayoutObjectClass::SvgResourceRadialGradient
+        | LayoutObjectClass::SvgResourcePattern => unsafe {
+            &mut *(object as *mut LayoutObject)
+                .cast::<crate::layout_svg_resource_container::LayoutSVGResourceContainer>()
+        }
+        .UpdateSVGLayout(info),
         LayoutObjectClass::SvgViewportContainer => {
             unsafe { &mut *(object as *mut LayoutObject).cast::<LayoutSVGViewportContainer>() }
                 .UpdateSVGLayout(info)
@@ -281,6 +286,7 @@ pub fn Register(registry: &mut LayoutRegistry) {
     registry.objects.svg_resources = Some(SvgResourceHooks {
         client_style_did_change: crate::svg_resources::ClientStyleDidChange,
         client_will_be_destroyed: crate::svg_resources::ClientWillBeDestroyed,
+        resource_invalidation: crate::svg_resources::ApplySVGResourceInvalidation,
         clip_path_content: |client, reference, reference_box| {
             crate::svg_resources::GetClipper(client, reference)?.ClipContent(reference_box)
         },

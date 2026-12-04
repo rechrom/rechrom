@@ -27,7 +27,10 @@ impl DOM {
         let filters = svg_filter_graph::build_persistent(self.GetDocument());
         let changed = self.GetDocumentMut().PublishSVGResources(snapshot, filters);
         if changed {
-            self.GetDocumentMut().RequireLayoutTree("UpdateSVGResources");
+            // No whole-document layout-tree rebuild: the resource
+            // LayoutObjects invalidate only their own clients through the
+            // routed SVG resource invalidations (svg_tree_scope_resources).
+            // Phase LD round 2 deletes this catalog.
             // Resource clients can lie outside the local changed-style batch.
             // Refresh their bindings through the ordinary export lifecycle;
             // an unrelated element's empty binding cannot certify them.

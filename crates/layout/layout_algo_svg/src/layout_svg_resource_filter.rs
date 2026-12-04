@@ -62,11 +62,21 @@ impl LayoutSVGResourceFilter {
     }
 
     /// SVGFilterElement::PrimitiveAttributeChanged / InvalidateFilterChain
-    /// for this filter: the filter element or a primitive child changed an
-    /// attribute or computed style. Filter primitives have no LayoutObject
-    /// here, so their DOM owner reaches the filter's LayoutObject.
+    /// (svg_filter_element.cc:105-121) for this filter: the filter element,
+    /// a primitive or a primitive's child changed an attribute, its children
+    /// or its computed style. Filter primitives have no LayoutObject here,
+    /// so the DOM routes them to the filter (SVGFilterPrimitiveStandardAttributes::
+    /// Invalidate / PrimitiveAttributeChanged,
+    /// svg_filter_primitive_standard_attributes.cc:184-201). Chromium keeps
+    /// the built filter on each client and LocalSVGResource::
+    /// NotifyContentChanged / NotifyFilterPrimitiveChanged reach every
+    /// client directly; here the graph and the per-client data live on this
+    /// container, so both are dropped, then the clients are notified
+    /// without the completed-invalidation mask, as NotifyContentChanged is.
     pub fn PrimitiveAttributeChanged(&self) {
-        self.RemoveAllClientsFromCache();
+        self.graph.borrow_mut().take();
+        self.filter_data.borrow_mut().clear();
+        self.NotifyContentChangedIfActive();
     }
 
     /// The client-independent filter graph, built on first use.
@@ -103,6 +113,9 @@ impl LayoutSVGResourceFilter {
                 return Some(data.clone());
             }
         }
+        // The filter is consumed: a later change must notify the clients
+        // again (completed_invalidations_mask_).
+        self.ClearInvalidationMask();
         let graph = self.Graph()?;
         let data = if fill.is_none() && stroke.is_none() {
             graph

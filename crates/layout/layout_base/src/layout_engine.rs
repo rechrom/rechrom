@@ -202,6 +202,18 @@ pub enum LayoutMutation<'a> {
     /// Pointer scrollbar/resizer commands on a resident
     /// PaintLayerScrollableArea (scrollbar.cc, pointer_event_manager.cc).
     Pointer(crate::engine::pointer::pointer_scroll_controls::PointerMutation<'a>),
+    /// Document::InvalidatePendingSVGResources (core/dom/document.cc:
+    /// 3279-3285) for one entry the DOM scheduled, with the SVGElement
+    /// notifications Blink's DOM sends straight to a resource LayoutObject
+    /// (SVG{ClipPath,Mask,Gradient,Pattern}Element::SvgAttributeChanged /
+    /// ChildrenChanged -> LayoutSVGResourceContainer::InvalidateCache,
+    /// SVGStopElement::DidRecalcStyle, SVGFilterElement::
+    /// InvalidateFilterChain / PrimitiveAttributeChanged,
+    /// InvalidateAncestorChainResources) and LocalSVGResource::TargetChanged
+    /// (svg_resource.cc:217-228). Unlike `UpdateFromElement` it never marks
+    /// the resource for layout: InvalidateCache only drops the resource's
+    /// caches and invalidates its clients.
+    SVGResourceInvalidation(&'a crate::internal::svg_resource_hooks::SVGResourceInvalidation),
 }
 
 /// Scroll-family commands carried by [`LayoutMutation::Scroll`].

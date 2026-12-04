@@ -117,6 +117,7 @@ impl DOMLayoutMutations for DOM {
                     super::AttachLayoutTree(owner, interaction, update);
                 }
             }));
+            EmitPendingSVGResourceInvalidations(self, &mut receive);
             return;
         }
         // Paint impact remains pending until frame commit. Only unconsumed
@@ -237,6 +238,7 @@ impl DOMLayoutMutations for DOM {
             state.layout_style_nodes.clear();
             state.geometry_input_nodes.clear();
         }
+        EmitPendingSVGResourceInvalidations(self, &mut receive);
     }
 
     /// Emit the resolved style for one element whose animation sample contains
@@ -456,4 +458,26 @@ fn EmitSetStyleWithTextChildren(
         }
     }
     true
+}
+
+/// Document::InvalidatePendingSVGResources (core/dom/document.cc:3279-3285),
+/// run where Document::UpdateStyleAndLayoutTree runs it, after the layout
+/// tree is current (document.cc:2797): the DOM-recorded SVG resource
+/// invalidations, each delivered to the resource LayoutObject it names.
+fn EmitPendingSVGResourceInvalidations(
+    owner: &mut DOM,
+    receive: &mut impl FnMut(&Document, LayoutMutation<'_>) -> bool,
+) {
+    if !owner.GetDocument().HasPendingSVGResourceInvalidations() {
+        return;
+    }
+    let pending = owner.GetDocumentMut().TakePendingSVGResourceInvalidations();
+    let mut trace = browser_tracing::span("layout", "DOM.InvalidatePendingSVGResources");
+    trace.set("invalidations", pending.len() as f64);
+    let document = owner.GetDocument();
+    let mut applied = 0usize;
+    for invalidation in &pending {
+        applied += receive(document, LayoutMutation::SVGResourceInvalidation(invalidation)) as usize;
+    }
+    trace.set("applied", applied as f64);
 }

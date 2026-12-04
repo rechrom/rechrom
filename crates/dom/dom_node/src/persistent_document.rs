@@ -79,7 +79,11 @@ mod document_versions;
 pub use descendant_cursor::DOMInclusiveDescendantCursor;
 mod editing_mutation_facts;
 mod layout_tree_detachment;
-pub use layout_tree_detachment::{DocumentLayoutTreeDetachment, PendingSVGResourceInvalidation};
+pub use layout_tree_detachment::DocumentLayoutTreeDetachment;
+mod svg_tree_scope_resources;
+pub use svg_tree_scope_resources::{
+    SVGResourceClient, SVGResourceClientKind, SVGResourceInvalidation,
+};
 mod editing_node;
 mod pseudo_element_node;
 mod scroll_marker_group_data;
@@ -1434,7 +1438,9 @@ pub struct PersistentDocument {
     next_id: u64,
     editing_mutations: Vec<DocumentEditingMutation>,
     layout_tree_detachments: Vec<DocumentLayoutTreeDetachment>,
-    svg_resources_needing_invalidation: HashMap<usize, Rc<dyn PendingSVGResourceInvalidation>>,
+    // SVGTreeScopeResources of every TreeScope and
+    // Document::svg_resources_needing_invalidation_ (document.h).
+    svg_tree_scope_resources: svg_tree_scope_resources::SVGTreeScopeResources,
     dom_tree_version: std::cell::Cell<u64>,
     compatibility: CompatibilityMode,
     // cpp: Settings::GetTextAreasAreResizable. Resize::ApplyValue consumes
@@ -1729,7 +1735,7 @@ impl PersistentDocument {
             next_id: 1,
             editing_mutations: Vec::new(),
             layout_tree_detachments: Vec::new(),
-            svg_resources_needing_invalidation: HashMap::new(),
+            svg_tree_scope_resources: Default::default(),
             dom_tree_version: std::cell::Cell::new(0),
             execution_context_isolation: ExecutionContextIsolation::ForNonIsolatedAgentCluster(),
             navigation_security_initialized: false,
@@ -2155,6 +2161,21 @@ impl PersistentDocument {
         {
             self.BumpSVGResourceDOMRevision();
         }
+        if !self.IsConnectedToDocument(element) {
+            return;
+        }
+        if name == "id" {
+            // Element::AttributeChanged(id) -> TreeScope::RemoveElementById /
+            // AddElementById notifies the IdTargetObservers of both ids
+            // (LocalSVGResource::TargetChanged, svg_resource.cc:217-228).
+            self.SVGResourceTargetsMayHaveChanged();
+        } else if !matches!(name, "class" | "style") {
+            // SVGElement::AttributeChanged -> SvgAttributeChanged
+            // (svg_element.cc:713-739) and the resource element overrides:
+            // the element's resource, or its nearest resource ancestor.
+            // `class` and `style` reach it through style recalc.
+            self.InvalidateSVGResourcesFor(element, true);
+        }
     }
 
     // ElementData/Element's selector-filter inputs stay with the DOM owner.
@@ -2443,8 +2464,8 @@ impl PersistentDocument {
         // commands, so an equal catalog has no client to invalidate:
         // Chromium's SVGResourceClient fan-out runs per changed resource, and
         // an unrelated insertion must not become a whole-document layout-tree
-        // rebuild. Style changes inside a resource element take their own
-        // AffectsSVGResourceClients path.
+        // rebuild. Changes inside a resource element are routed to its
+        // LayoutObject (InvalidateSVGResourcesFor).
         if self
             .svg_clip_resources
             .as_ref()
@@ -5339,15 +5360,19 @@ impl PersistentDocument {
             .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
     }
     fn RecordLayoutGeometryChange(&mut self, node: usize) -> bool {
+        // SVG content inside a resource (its children, text, image loads)
+        // invalidates the resource and through it only the resource's
+        // clients (SVGElement::ChildrenChanged and the resource element
+        // overrides, LayoutSVGResourceContainer::
+        // MarkForLayoutAndParentResourceInvalidation). Stops and filter
+        // primitives have no rendered subtree, so this precedes the check.
+        self.InvalidateSVGResourcesFor(node, false);
         if !self.MayHaveRenderedSubtree(node) {
             return false;
         }
         self.style_state
             .layout_tree_roots
             .insert(self.arena[node].id);
-        if self.AffectsSVGResourceClients(node) {
-            self.RequireLayoutTree("RecordLayoutGeometryChange");
-        }
         self.style_state
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
@@ -5361,6 +5386,10 @@ impl PersistentDocument {
         self.CanvasFlatTreeChanged(node);
         if self.IsConnectedToDocument(node) {
             self.BumpSVGResourceDOMRevision();
+            // An inserted or removed subtree may carry ids
+            // (TreeScope::AddElementById / RemoveElementById ->
+            // IdTargetObserver -> LocalSVGResource::TargetChanged).
+            self.SVGResourceTargetsMayHaveChanged();
         }
         if self.RecordLayoutGeometryChange(node) {
             self.style_state
@@ -7040,9 +7069,6 @@ impl PersistentDocument {
             self.style_state
                 .layout_tree_roots
                 .insert(self.arena[element].id);
-            if self.AffectsSVGResourceClients(element) {
-                self.RequireLayoutTree("SetAttribute");
-            }
             self.style_state
                 .impact
                 .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
@@ -7492,9 +7518,6 @@ impl PersistentDocument {
             self.style_state
                 .layout_tree_roots
                 .insert(self.arena[element].id);
-            if self.AffectsSVGResourceClients(element) {
-                self.RequireLayoutTree("RemoveAttribute");
-            }
             self.style_state
                 .impact
                 .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
@@ -11278,39 +11301,12 @@ impl PersistentDocument {
         }
         false
     }
-    // LayoutSVGResourceContainer::StyleChanged/MarkForLayoutAndParentResourceInvalidation.
-    // These are the seven LayoutSVGResourceType owners. Ordinary SVG nodes
-    // still invalidate the resource catalog above (e.g. external clipPath use
-    // targets), but only resource owners require cross-branch client updates.
     /// Request a whole-document LayoutTreeBuilder transaction instead of the
     /// per-root subtree attachment. The `DOM.RequireLayoutTree` trace names
     /// the requesting site so full rebuilds remain attributable.
     pub(crate) fn RequireLayoutTree(&mut self, site: &'static str) {
         browser_tracing::instant_with_text("layout", "DOM.RequireLayoutTree", site, &[]);
         self.style_state.layout_inputs_require_tree = true;
-    }
-
-    fn AffectsSVGResourceClients(&self, node: usize) -> bool {
-        let mut current = Some(node);
-        while let Some(index) = current {
-            let element = self.Node(index);
-            if element.Namespace() == DOMNamespace::kSVG
-                && matches!(
-                    element.Name(),
-                    "clipPath"
-                        | "mask"
-                        | "filter"
-                        | "marker"
-                        | "linearGradient"
-                        | "radialGradient"
-                        | "pattern"
-                )
-            {
-                return true;
-            }
-            current = element.Parent();
-        }
-        false
     }
     pub fn SetResolvedStyle(&mut self, node: usize, style: ResolvedNodeStyle) {
         self.SetResolvedStyleInternal(node, style, None);
@@ -11389,8 +11385,14 @@ impl PersistentDocument {
                 .insert(self.arena[root].id);
         }
         self.style_state.paint_style_requires_export |= needs_visual_update && requires_export;
-        if needs_visual_update && self.AffectsSVGResourceClients(node) {
-            self.RequireLayoutTree("SetResolvedStyle");
+        if needs_visual_update {
+            // The style of SVG content inside a resource changed: a
+            // LayoutObject child runs LayoutSVGResourceContainer::StyleChanged
+            // (layout_svg_resource_container.cc:399-407), a stop its
+            // DidRecalcStyle (svg_stop_element.cc:68-73), a filter primitive
+            // PrimitiveAttributeChanged. Only the resource's clients are
+            // invalidated, never the whole layout tree.
+            self.InvalidateSVGResourcesFor(node, false);
         }
         self.resolved_style_revision = self.resolved_style_revision.saturating_add(1);
         if self.IsSVGResourceStyleNode(node) {
@@ -11502,9 +11504,7 @@ impl PersistentDocument {
                 .paint_style_nodes
                 .insert(self.arena[node].id);
         }
-        if self.AffectsSVGResourceClients(node) {
-            self.RequireLayoutTree("ClearResolvedStyle");
-        }
+        self.InvalidateSVGResourcesFor(node, false);
         self.style_state.paint_style_requires_export = true;
         self.RemoveResolvedStyle(node);
         self.UserActionElementDetached(node);

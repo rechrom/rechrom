@@ -28,6 +28,16 @@ use layout_style::style::style_mask_source_image::StyleMaskSourceImage;
 use super::layout_object::LayoutObject;
 use super::paint_input::{PaintShader, SvgClipPathGraph, SvgFilterGraph, SvgMaskGraph};
 
+/// The Document's SVGTreeScopeResources vocabulary (dom_node
+/// svg_tree_scope_resources): client identities registered on a
+/// `(TreeScope, id)` LocalSVGResource, and the pending invalidations the
+/// DOM routes to the resource LayoutObjects.
+pub use dom_node::persistent_document::{
+    SVGResourceClient, SVGResourceClientKind, SVGResourceInvalidation,
+};
+/// The Document that owns the SVGTreeScopeResources registry.
+pub use dom_node::PersistentDocument as SVGResourceDocument;
+
 /// Which `SVGPaint` of the client style a paint server is resolved for
 /// (ComputedStyle::FillPaint / StrokePaint).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -52,11 +62,23 @@ pub struct SvgResourceHooks {
     /// (svg_resources.cc): register the client with every resource its new
     /// style references and unregister it from the old style's resources
     /// (StyleSVGResource::AddClient / RemoveClient, core/svg/svg_resource.cc
-    /// 38-56). Called from the client's StyleDidChange.
+    /// 38-56), and PaintLayer::UpdateFilters / UpdateClipPath plus the mask
+    /// observers of StyleMaskSourceImage::AddClient for a non-SVG client.
+    /// Called from LayoutObject::SetStyle after StyleDidChange for every
+    /// element LayoutObject; registers on the id's `(TreeScope, id)`.
     pub client_style_did_change: fn(&LayoutObject, *const ComputedStyle, &ComputedStyle),
-    /// SVGResources::ClearEffects + ClearPaints + ClearMarkers, before the
-    /// client LayoutObject is destroyed.
+    /// SVGResources::ClearEffects + ClearPaints + ClearMarkers before the
+    /// client LayoutObject is destroyed or its style reset, and for a
+    /// resource container LayoutSVGResourceContainer::WillBeDestroyed
+    /// (layout_svg_resource_container.cc:189-194). Called from
+    /// LayoutObject::Destroy and ResetStyle.
     pub client_will_be_destroyed: fn(&LayoutObject),
+    /// Document::InvalidatePendingSVGResources (core/dom/document.cc:
+    /// 3279-3285) for one pending entry the DOM scheduled: the resource
+    /// LayoutObject's InvalidateCache / RemoveAllClientsFromCache /
+    /// PrimitiveAttributeChanged, or LocalSVGResource::TargetChanged. Returns
+    /// whether a LayoutObject took it.
+    pub resource_invalidation: fn(&SVGResourceDocument, &SVGResourceInvalidation) -> bool,
     /// LayoutSVGResourceClipper content for the client's `clip-path: url()`
     /// (GetSVGResourceAsType<LayoutSVGResourceClipper>, clipper.h:96-111),
     /// resolved against `reference_box`. None when the resource is missing,

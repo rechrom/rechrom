@@ -385,10 +385,17 @@ fn text_path(element: ContentElement<'_>) -> Result<Option<SvgClipTextPath>, Str
     let id = href
         .strip_prefix('#')
         .ok_or_else(|| "external SVG clip textPath IRI".to_owned())?;
+    // SVGTextPathElement::BuildPendingResource (svg_text_path_element.cc):
+    // ObserveTarget for the id and AddReferenceTo the target, so a change
+    // to the path or to which element has the id reaches this clipPath.
+    let document = element.node.GetDocument();
+    let scope = element.node.SVGResourceScope();
+    document.ObserveSVGResourceTarget(element.node.Id(), scope, id);
     let target = element
         .node
-        .SVGResourceTarget(element.node.SVGResourceScope(), id)
+        .SVGResourceTarget(scope, id)
         .ok_or_else(|| "missing SVG clip textPath target".to_owned())?;
+    document.AddSVGReference(element.node.Id(), target.Id());
     if !target.IsSVGElement() || target.LocalName() != "path" {
         return Err("SVG clip textPath target is not a path".into());
     }
@@ -1040,17 +1047,4 @@ pub(crate) fn BuildMaskContent(masker: &LayoutObject) -> SvgMaskGraph {
         Err(error) => graph.unsupported = Some(error),
     }
     graph
-}
-
-/// The document resource revision a cached content was built under. The
-/// DOM-side SVGElement::SvgAttributeChanged -> MarkForLayoutAndParentResource
-/// Invalidation path is not wired for resource children yet; the revision
-/// the document bumps for any resource-content attribute change stands in
-/// until round 2 removes the snapshot.
-pub(crate) fn ResourceRevision(
-    resource: &LayoutObject,
-) -> Option<paint_input_types::paint_input::SvgClipResourceVersion> {
-    resource
-        .AttachedStyleResources()
-        .map(|resources| resources.svg_clip_resources.snapshot.version)
 }

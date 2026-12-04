@@ -523,10 +523,6 @@ pub fn SvgShapeStyleDidChange(
     context: &layout_base::internal::layout_object::StyleChangeContext,
 ) {
     flow.StyleDidChange(difference, old, new, context);
-    // SVGResources::UpdateEffects / UpdatePaints / UpdateMarkers
-    // (layout_svg_shape.cc StyleDidChange): register the shape as a client of
-    // the resources its style names.
-    crate::svg_resources::ClientStyleDidChange(flow, old, new);
     let shape = unsafe { &mut *(flow as *mut LayoutBlockFlow).cast::<LayoutSVGShape>() };
     if difference.NeedsFullLayout()
         || unsafe { old.as_ref() }.is_some_and(|old| {

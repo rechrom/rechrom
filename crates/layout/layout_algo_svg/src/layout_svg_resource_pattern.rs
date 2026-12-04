@@ -39,7 +39,6 @@ use std::sync::Arc;
 /// opacity 1, with the inputs the collection and the content recording
 /// read. None `base`: the pattern paints nothing.
 struct CollectedPatternData {
-    stamp: ResourceInputStamp,
     base: Option<Arc<PaintShader>>,
 }
 
@@ -99,6 +98,9 @@ impl LayoutSVGResourcePattern {
         opacity: f32,
     ) -> Option<Arc<PaintShader>> {
         let key = SVGResourceClientKey::ForElement(client)?;
+        // layout_svg_resource_pattern.cc:193: a client consumed the
+        // pattern, so the next change notifies the clients again.
+        self.ClearInvalidationMask();
         self.EnsureAttributes();
         let opacity = QuantizedPaintServerOpacity(opacity);
         if let Some(entry) = self.pattern_map.borrow().get(&key) {
@@ -141,27 +143,27 @@ impl LayoutSVGResourcePattern {
     }
 
     /// The `should_collect_pattern_attributes_` check of PatternForClient
-    /// (cc:70-89): collect and record again when invalidated, or when an
-    /// input the last collection read changed (see `ResourceInputStamp`).
-    /// Returns the collection generation.
+    /// (cc:70-89): collect and record again only after
+    /// RemoveAllClientsFromCache dropped the attributes. The pattern's own
+    /// attributes and content, its href chain, the use / textPath / mask
+    /// targets and the paint servers its content records reach
+    /// RemoveAllClientsFromCache through the routed SVG resource
+    /// invalidations; the collection registers what it read outside the
+    /// element (`ResourceInputStamp`). Returns the collection generation.
     pub(crate) fn EnsureAttributes(&self) -> u64 {
         let Some(node) = self.GetNode() else {
             return self.AttributesGeneration();
         };
-        let current = self
-            .attributes
-            .borrow()
-            .as_ref()
-            .is_some_and(|collected| collected.stamp.IsCurrent(node));
-        if !current {
+        if self.attributes.borrow().is_none() {
             let mut trace = browser_tracing::span("layout", "LayoutSVGResourcePattern.Collect");
-            let mut stamp = ResourceInputStamp::default();
+            let mut stamp = ResourceInputStamp::new(node);
             let mut resolving = HashSet::from([node.Index()]);
             let base = self
                 .BuildPatternData(node, 1.0, &mut resolving, &mut stamp)
                 .map(Arc::new);
             trace.set("built", base.is_some() as u8 as f64);
-            *self.attributes.borrow_mut() = Some(CollectedPatternData { stamp, base });
+            self.SetViewportDependence(stamp.viewport_dependent);
+            *self.attributes.borrow_mut() = Some(CollectedPatternData { base });
             self.pattern_map.borrow_mut().clear();
             self.BumpAttributesGeneration();
         }
@@ -203,18 +205,6 @@ impl LayoutSVGResourcePattern {
                 return None;
             }
             stamp.Element(node);
-            if node != start {
-                if let Some(object) = unsafe {
-                    layout_base::internal::layout_object::LayoutObjectFromNode(node).as_ref()
-                }
-                .filter(|object| object.RuntimeClass().IsSVGPaintServer())
-                {
-                    crate::layout_svg_resource_container::Downcast::<LayoutSVGResourcePaintServer>(
-                        object,
-                    )
-                    .AddHrefDependent(start.Handle());
-                }
-            }
             if output.object_bounding_box.is_none() {
                 output.object_bounding_box = node
                     .FastGetAttribute("patternUnits")
