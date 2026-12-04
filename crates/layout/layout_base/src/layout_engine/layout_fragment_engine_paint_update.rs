@@ -40,6 +40,8 @@ impl LayoutEngine {
         }
         self.scroll_paint_index_replay_pending_ = true;
         self.pending_scroll_ids_.clear();
+        // The new publication carries every scroller's current offset.
+        self.scrolled_ids_.clear();
         self.published_result_stale_ = false;
         self.fragments = Some(fragments);
         self.output_kind = LayoutUpdateKind::Paint;
