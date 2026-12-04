@@ -5281,7 +5281,23 @@ impl PrePaintTreeWalk {
             node.local_transforms.insert(0, svg);
             node.applies_transform = true;
         }
-        let cull_repaint_result = old_previous_paint_result;
+        // Chromium keeps cull rects only on PaintLayers (cull_rect_updater.cc:
+        // 393-435) and gates the repaint on that layer's own
+        // PreviousPaintResult (cc:44-49). An object without a PaintLayer has
+        // no Chromium cull rect; Rechrom keeps flat-replay rects for it, whose
+        // recording can be incomplete only when its painting layer's was
+        // (PaintLayerPainter::Paint folds every painted descendant into that
+        // result, paint_layer_painter.cc:589-596). Defaulting such an object
+        // to kMayBeClippedByCullRect repainted its layer on every cull move.
+        let cull_repaint_result = if cursor.OwnPaintLayer().is_some() {
+            old_previous_paint_result
+        } else {
+            cursor
+                .PaintingLayer()
+                .map_or(paint_artifact::PaintResult::kMayBeClippedByCullRect, |layer| {
+                    layer.PreviousPaintResult()
+                })
+        };
         let cull_change_needs_repaint = CullRectChangeNeedsRepaint(
             cull_repaint_result,
             old_self_cull_rect,
