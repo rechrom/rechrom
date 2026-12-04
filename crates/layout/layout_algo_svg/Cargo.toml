@@ -10,3 +10,8 @@ font_engine = { path = "../../font_engine" }
 layout_base = { path = "../layout_base" }
 layout_geometry = { path = "../layout_geometry" }
 layout_style = { path = "../layout_style" }
+# Shared roots: the paint payload values the resource containers build
+# (LayoutSVGResourcePaintServer shaders, pattern records) and the pure
+# ComputedStyle -> paint-value projection their content recording reads.
+paint_input_types = { path = "../paint_input_types" }
+layout_style_paint = { path = "../layout_style_paint" }
