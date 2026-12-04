@@ -16,7 +16,6 @@ enum NodeInputRestyle {
     /// one `FieldInvalidationDiff` of this style replacement and drives the
     /// layout, font-retention and paint decisions.
     InPlace {
-        style: Arc<ComputedStyle>,
         resources: Arc<StyleResourceData>,
         field_diff: u64,
     },
@@ -41,7 +40,6 @@ fn in_place_restyle_admitted(
     !new_style.is_null()
         && !record.effective_computed_style.is_null()
         && !record.input.style_generated
-        && record.input.first_line_style.is_none()
         && !storage.reattach.contains(&record.input.id)
         && !object.WasDestroyedForTreeUpdate()
         && !object.IsLayoutImage()
@@ -52,7 +50,8 @@ fn in_place_restyle_admitted(
 pub(super) fn update_node_input(
     tree: &mut LayoutObjectTree,
     id: u64,
-    style: ComputedStyle,
+    style: &StyleComputedStyle,
+    resources: &StyleResourceBindings<'_>,
 ) -> Option<NodeInputUpdate> {
     let _heap = LayoutHeapScope::new();
     let storage = unsafe { &mut *tree.storage_ };
@@ -68,12 +67,10 @@ pub(super) fn update_node_input(
     // cpp: core/layout/layout_object.cc:2991-2995 (LayoutObject::SetStyle).
     // Element::RecalcOwnStyle hands every LayoutObject of the element the
     // same ComputedStyle, and Text::RecalcTextStyle gives its LayoutText the
-    // parent's style; neither copies it. The boundary's envelope becomes this
-    // restyle's one owner (moved, not cloned) and its resource projection is
-    // built once and shared with every retained input.
-    let new_style: *const StyleComputedStyle = style.style;
-    let shared_style = Arc::new(style);
-    let shared_resources = Arc::new(StyleResourceData::FromLegacyInput(&shared_style));
+    // parent's style; neither copies it. The restyle's resource projection
+    // is built once and shared with every retained input.
+    let new_style: *const StyleComputedStyle = style;
+    let shared_resources = Arc::new(resources.ToData(None));
     let mut inputs: Vec<(InputKey, NodeInputRestyle, NodeInputObjectUpdate)> = Vec::new();
     let has_first_line_styles = unsafe { storage.root.Get().as_ref() }
         .is_some_and(|root| root.DocumentLayoutFacts().has_first_line_styles);
@@ -93,7 +90,6 @@ pub(super) fn update_node_input(
             ElementLayoutIdentity::OfId(id)
         };
         if record.input.style_generated
-            || record.input.first_line_style.is_some()
             || unsafe { &*record.object }.IsSVG()
             || unsafe { &*record.object }.WasDestroyedForTreeUpdate()
             || record.input.identity != identity
@@ -102,22 +98,18 @@ pub(super) fn update_node_input(
         }
         // Resource bindings remain with their owner. A resource completion may
         // refresh this exact input; SVG graph ownership remains resident.
-        // Only a retained graph that differs from the restyle's needs an
-        // envelope of its own.
-        let retained_filter_graphs = &record.effective_style.paint.svg_filter_graphs;
-        let shared_filter_graphs = &shared_style.paint.svg_filter_graphs;
-        let (record_style, record_resources) = if Arc::ptr_eq(
-            retained_filter_graphs,
-            shared_filter_graphs,
-        ) || (retained_filter_graphs.is_empty() && shared_filter_graphs.is_empty())
+        // Only a retained graph that differs from the restyle's needs a
+        // projection of its own.
+        let retained_filter_graphs = &record.input.resources.svg_filter_graphs;
+        let shared_filter_graphs = &shared_resources.svg_filter_graphs;
+        let record_resources = if Arc::ptr_eq(retained_filter_graphs, shared_filter_graphs)
+            || (retained_filter_graphs.is_empty() && shared_filter_graphs.is_empty())
         {
-            (Arc::clone(&shared_style), Arc::clone(&shared_resources))
+            Arc::clone(&shared_resources)
         } else {
-            let mut own_style = (*shared_style).clone();
-            own_style.paint.svg_filter_graphs = Arc::clone(retained_filter_graphs);
-            let own_style = Arc::new(own_style);
-            let own_resources = Arc::new(StyleResourceData::FromLegacyInput(&own_style));
-            (own_style, own_resources)
+            let mut own_resources = (*shared_resources).clone();
+            own_resources.svg_filter_graphs = Arc::clone(retained_filter_graphs);
+            Arc::new(own_resources)
         };
         let restyle = if in_place_restyle_admitted(storage, record, new_style) {
             // The retained input already carries these attachment facts, so
@@ -126,7 +118,7 @@ pub(super) fn update_node_input(
                 record,
                 record.parent,
                 &record.input,
-                &record_style,
+                new_style,
             ) {
                 return None;
             }
@@ -135,32 +127,26 @@ pub(super) fn update_node_input(
                 unsafe { &*new_style },
             );
             NodeInputRestyle::InPlace {
-                style: record_style,
                 resources: record_resources,
                 field_diff,
             }
         } else {
             // The retained descriptor's scalar and text fields carry over; its
-            // style envelope and resources are replaced (first-line inputs
-            // were declined above).
+            // style and resources are replaced.
             let input = AttachmentInput {
                 id: record.input.id,
                 kind: record.input.kind,
                 style_generated: record.input.style_generated,
                 computed_style: new_style,
-                style: record_style,
                 resources: record_resources,
                 text: record.input.text.clone(),
-                first_line_computed_style: record.input.first_line_computed_style,
-                first_line_style: None,
-                first_line_resources: None,
                 identity,
             };
             if !LayoutObjectTreeStorage::StyleUpdateCompatible(
                 record,
                 record.parent,
                 &input,
-                &input.style,
+                new_style,
             ) {
                 return None;
             }
@@ -205,7 +191,7 @@ pub(super) fn update_node_input(
         for key in storage.ChildKeys(parent) {
             let record = &storage.managed[key];
             if record.input.kind == NodeKind::kText && !keys.contains(key) {
-                if record.input.style_generated || record.input.first_line_style.is_some() {
+                if record.input.style_generated {
                     return None;
                 }
                 let restyle = if in_place_restyle_admitted(storage, record, new_style)
@@ -213,10 +199,9 @@ pub(super) fn update_node_input(
                         record,
                         record.parent,
                         &record.input,
-                        &shared_style,
+                        new_style,
                     ) {
                     NodeInputRestyle::InPlace {
-                        style: Arc::clone(&shared_style),
                         resources: Arc::clone(&shared_resources),
                         field_diff: ComputedStyleBase::FieldInvalidationDiff(
                             unsafe { &*record.effective_computed_style },
@@ -225,7 +210,6 @@ pub(super) fn update_node_input(
                     }
                 } else {
                     let mut input = record.input.clone();
-                    input.style = Arc::clone(&shared_style);
                     input.computed_style = new_style;
                     input.resources = Arc::clone(&shared_resources);
                     NodeInputRestyle::Update {
@@ -252,27 +236,20 @@ pub(super) fn update_node_input(
         objects.push(object);
         match restyle {
             NodeInputRestyle::InPlace {
-                style,
                 resources,
                 field_diff,
-            } => restyle_in_place(storage, &key, style, resources, field_diff),
+            } => restyle_in_place(storage, &key, new_style, resources, field_diff),
             NodeInputRestyle::Update { parent, input } => {
                 let record = storage.managed.remove(&key).unwrap();
                 storage.pending.insert(key.clone(), record);
-                let text_style = if input.kind == NodeKind::kText {
-                    Arc::as_ptr(&input.style)
-                } else {
-                    std::ptr::null()
-                };
                 storage.CreateWithStyleOwner(
                     parent,
                     input.id,
                     input.kind,
-                    &input.style,
+                    input.computed_style,
+                    input.resources,
                     input.text,
-                    text_style,
                     key,
-                    (&input.style, &input.resources),
                 );
             }
         }
@@ -286,10 +263,10 @@ pub(super) fn update_node_input(
 /// LayoutObject::SetStyle for a retained object whose node, kind, parent and
 /// attachment inputs are unchanged (core/layout/layout_object.cc:2991-3030,
 /// StyleDidChange at :3120-3290). Nothing is recreated: the retained input
-/// takes the restyle's style owner, the LayoutObject takes the new
+/// takes the restyle's style and resources, the LayoutObject takes the new
 /// ComputedStyle, and the one field diff computed at admission decides
 ///   - needs layout (ComputedStyle::VisualInvalidationDiff layout stages, via
-///     the projected `LayoutEquivalent` owner),
+///     `AttachedStyleLayoutEquivalent`),
 ///   - whether the resolved Font is retained (FontBuilder keeps an unchanged
 ///     font description's Font, core/css/resolver/font_builder.cc), and
 ///   - SetStyle's own paint-invalidation / paint-property classification.
@@ -298,7 +275,7 @@ pub(super) fn update_node_input(
 fn restyle_in_place(
     storage: &mut LayoutObjectTreeStorage,
     key: &InputKey,
-    style: Arc<ComputedStyle>,
+    new_style: *const StyleComputedStyle,
     resources: Arc<StyleResourceData>,
     field_diff: u64,
 ) {
@@ -319,22 +296,17 @@ fn restyle_in_place(
     let object = record.object;
     let parent = record.parent;
     let kind = record.input.kind;
-    let new_style = style.style;
-    let old_style = record.effective_computed_style;
 
     // cpp: core/layout/layout_object.cc:3018-3020. One classification of this
-    // replacement: the projected layout comparison reuses the admission's
-    // FieldInvalidationDiff when it describes the same canonical pair.
-    let layout_equivalent_to = |old: &ComputedStyle| {
-        if old.style == old_style {
-            old.LayoutEquivalentWithFieldDiff(&style, field_diff)
-        } else {
-            old.LayoutEquivalent(&style)
-        }
-    };
-    let layout_equivalent = layout_equivalent_to(&*record.effective_style)
-        && (Arc::ptr_eq(&record.input.style, &record.effective_style)
-            || layout_equivalent_to(&*record.input.style));
+    // replacement: the layout comparison reuses the admission's
+    // FieldInvalidationDiff of the same canonical pair.
+    let layout_equivalent = AttachedStyleLayoutEquivalent(
+        record.effective_computed_style,
+        &record.input.resources,
+        new_style,
+        &resources,
+        Some(field_diff),
+    );
     let previous: *const StyleComputedStyle = unsafe { &*object }.StyleRef();
     // A paint-only or geometry-only change keeps the element's font request:
     // retain its resolved platform Font instead of re-resolving it and
@@ -350,18 +322,12 @@ fn restyle_in_place(
         new_style
     };
 
-    // The retained input shares the restyle's canonical envelope owner; no
-    // compacted copy or second resource projection is built.
+    // The retained input shares the restyle's style and resource owner; no
+    // second resource projection is built.
     record.input.computed_style = new_style;
-    record.input.style = Arc::clone(&style);
     record.input.resources = Arc::clone(&resources);
-    record.effective_style = style;
     record.effective_computed_style = new_style;
-    let roots = [
-        record.input.computed_style,
-        record.effective_computed_style,
-        record.input.first_line_computed_style,
-    ];
+    let roots = [record.input.computed_style, record.effective_computed_style];
     RefreshInputStyleRoots(&mut record.input_style_roots, roots);
 
     let metadata_trace =
@@ -377,10 +343,7 @@ fn restyle_in_place(
     }
     drop(metadata_trace);
     let paint_backed_inline = !DynamicTo::<LayoutInline>(object).is_null()
-        && RequiresPaintBackedInlineFragment(
-            &record.input.style,
-            record.input.first_line_style.as_deref(),
-        );
+        && ComputedStyleRequiresPaintBackedInlineFragment(unsafe { &*new_style });
 
     if !layout_equivalent {
         unsafe { &mut *object }.SetNeedsLayoutAndIntrinsicWidthsRecalc(

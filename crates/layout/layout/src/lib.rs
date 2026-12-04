@@ -211,9 +211,9 @@ pub mod values {
     // document_image, document_resources, dom, interaction, paint, prepaint,
     // the painter families, rechrom_app and tests.
     pub use layout_base::internal::layout_input::{
-        BoxDecorationBreak, CompatibilityMode, ComputedStyle, ConstraintSpace, ContentLockState,
+        BoxDecorationBreak, CompatibilityMode, ConstraintSpace, ContentLockState,
         Display, DocumentImageContainer, DocumentRole, EmbeddedContentKind,
-        ExtendedStyle, FloatSide, FocusedImageMapArea, FontFace, FontFallbackRole, FontUnicodeRange,
+        FloatSide, FocusedImageMapArea, FontFace, FontFallbackRole, FontUnicodeRange,
         FontVariation, FrameDimension, FrameDimensionType, ImageMapAreaShape, ListStyleType,
         MathTokenKind, MediaChildKind, NodeKind, Offset, Overflow, OverscrollType, PaintImage,
         PaintPathCommand, PaintPathVerb, Position, Size, SvgLengthAdjust, SvgMarkerData,
@@ -361,6 +361,7 @@ pub mod testing {
     // The base boundary steps of one layout pass, for fixtures that lay out
     // a subtree by hand.
     pub use layout_base::internal::boundary::input::PrepareConstraints;
+    pub use layout_base::internal::layout_input::StyleResourceData;
     pub use layout_base::internal::boundary::layout_boundary::{
         LayoutEnvironment, PrepareLayoutObjectTree, PublishLayoutResult,
     };
@@ -378,7 +379,6 @@ pub mod testing {
     pub use layout_base::internal::layout_replaced::{LayoutInputReplaced, LayoutReplaced};
     pub use layout_base::internal::layout_view::LayoutView;
     pub use layout_base::internal::layout_block_flow::text_overflow_members::LayoutBlockFlowShouldTruncateOverflowingTextFromInline;
-    pub use layout_base::internal::css_zoom::ZoomedStyle;
     pub use layout_base::style_projection::ProjectListMarkerImage;
 
     /// Install a LayoutObjectTree a fixture built directly, without a DOM

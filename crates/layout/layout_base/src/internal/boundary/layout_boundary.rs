@@ -79,7 +79,7 @@ use crate::internal::layout_box_model_object::LayoutBoxModelObject;
 use crate::internal::layout_font_resolver::{FontRequest, FontResolver};
 use crate::internal::layout_inline::LayoutInline;
 use crate::internal::layout_input::{
-    BorderLineStyle, ComputedStyle, ConstraintSpace, Edges,
+    BorderLineStyle, ConstraintSpace, Edges,
     FontSmoothing, FontVariation, HyphenationProvider,
     NodeKind, Offset, PaintImage, PhraseBreakProvider, Position, Size,
     TextTransform, TextTransformProvider,
@@ -187,7 +187,7 @@ pub(crate) use layout_fragment_global_paint_export::{
 };
 mod layout_fragment_inline_fragment_paint_policy;
 pub(crate) use layout_fragment_inline_fragment_paint_policy::{
-    ComputedStyleRequiresPaintBackedInlineFragment, RequiresPaintBackedInlineFragment,
+    ComputedStyleRequiresPaintBackedInlineFragment,
 };
 mod layout_fragment_scrollbar_thumb_geometry;
 use layout_fragment_scrollbar_thumb_geometry::SetScrollbarThumb;

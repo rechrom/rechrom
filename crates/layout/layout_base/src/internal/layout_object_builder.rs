@@ -1,15 +1,16 @@
 #![allow(non_snake_case)]
 
-use super::boundary::input::{FontResolverScope, InvalidLayoutInput, PrepareStyle};
+use super::boundary::input::FontResolverScope;
 use super::boundary::layout_boundary::{
-    ConstructionFontResolver, CreateLayoutObject, RequiresPaintBackedInlineFragment,
+    ComputedStyleRequiresPaintBackedInlineFragment, ConstructionFontResolver, CreateLayoutObject,
 };
-use super::constraint_space::FragmentationType;
 use super::layout_font_resolver::FontResolver;
 use super::layout_inline::LayoutInline;
 use super::layout_input::{
-    ComputedStyle, ConstraintSpace, NodeKind, StyleReferencesSvgResource, StyleResourceData,
+    AttachedStyleLayoutEquivalent, ConstraintSpace, NodeKind, StyleReferencesSvgResource,
+    StyleResourceData,
 };
+use crate::style_projection::StyleResourceBindings;
 use super::layout_object::{AllowDestroyingLayoutObjectInFinalizerScope, LayoutObject};
 use super::layout_object_factory_set::LayoutObjectFactorySet;
 use super::layout_pass_scope::LayoutObjectFactoryScope;
@@ -21,7 +22,6 @@ use foundation::{
 use layout_style::style::computed_style::ComputedStyle as StyleComputedStyle;
 use std::{collections::HashMap, sync::Arc};
 
-mod layout_algo_block_fragmentation_context;
 mod layout_algo_inline_collapsible_whitespace;
 mod layout_commit_output_node_lookup;
 mod layout_fragment_paint_input;
@@ -38,6 +38,7 @@ mod layout_reuse_paint_only_font_binding;
 use layout_invalidation_managed_input_admission::{
     NonStyleInputsEqual, RefreshInputStyleRoots, RetainInputStyles,
 };
+use layout_invalidation_managed_object_update::StyleResources;
 use layout_reuse_managed_input_index::BuildManagedInputIndex;
 use layout_reuse_paint_only_font_binding::{FontRequestInputsEqual, PreservePaintOnlyFontBinding};
 
@@ -68,15 +69,12 @@ struct AttachmentInput {
     id: u64,
     kind: NodeKind,
     style_generated: bool,
-    /// The canonical Chromium style shared by Element and LayoutObject.
+    /// The canonical Chromium style shared by Element and LayoutObject (a
+    /// LayoutText without its own style shares its parent's).
     computed_style: *const StyleComputedStyle,
-    /// The style envelope: the canonical pointer plus its resource bindings.
-    style: Arc<ComputedStyle>,
+    /// The document resource client edges Blink keeps beside the style.
     resources: Arc<StyleResourceData>,
     text: String,
-    first_line_computed_style: *const StyleComputedStyle,
-    first_line_style: Option<Arc<ComputedStyle>>,
-    first_line_resources: Option<Arc<StyleResourceData>>,
     /// The element facts that select its LayoutObject class beyond `kind`
     /// (see [`ElementLayoutIdentity`]).
     identity: ElementLayoutIdentity,
@@ -129,9 +127,7 @@ struct ManagedObject {
     object: *mut LayoutObject,
     parent: *mut LayoutObject,
     input: AttachmentInput,
-    effective_style: Arc<ComputedStyle>,
-    // Canonical Blink style installed on Node/LayoutObject. Keep its identity
-    // independent from the small resource envelope assembled at the boundary.
+    // Canonical Blink style installed on Node/LayoutObject.
     effective_computed_style: *const StyleComputedStyle,
     // These descriptors survive DOM style replacement and are read during the
     // next incremental comparison. LayoutObject::StyleRef can be a distinct
@@ -415,33 +411,34 @@ impl LayoutObjectTree {
         operation()
     }
 
+    // LayoutTreeBuilderForElement::CreateLayoutObject over the element's
+    // ComputedStyle (core/dom/layout_tree_builder.cc,
+    // core/layout/layout_object.cc:2991-2995 LayoutObject::SetStyle; Chromium
+    // 6c1d401fcca5e1b0030563a90c2f2bba168e0c15): the object retains the
+    // StyleEngine's style itself, with the document resource bindings and
+    // ImageLoader's image beside it.
     // cpp: layoutng/internal/layout_object_builder.h:30-35
     // cpp: layoutng/internal/boundary/layout_boundary.cc:2383-2392
     pub fn CreateRoot(
         &mut self,
         id: u64,
-        style: &ComputedStyle,
+        style: &StyleComputedStyle,
+        resources: &StyleResourceBindings<'_>,
+        image_resource_id: Option<u64>,
         debug_name: String,
-        first_line_style: *const ComputedStyle,
     ) -> &mut LayoutObject {
         let object = unsafe { &mut *self.storage_ }.Create(
             std::ptr::null_mut(),
             id,
             NodeKind::kBox,
             style,
+            StyleResources::Bindings(resources, image_resource_id),
             debug_name,
             String::new(),
-            std::ptr::null(),
             false,
-            std::ptr::null(),
-            first_line_style,
             None,
         );
         unsafe { &mut *object }
-    }
-
-    pub fn CreateRootDefault(&mut self, id: u64, style: &ComputedStyle) -> &mut LayoutObject {
-        self.CreateRoot(id, style, String::new(), std::ptr::null())
     }
 
     // cpp: layoutng/internal/layout_object_builder.h:39-47
@@ -450,11 +447,12 @@ impl LayoutObjectTree {
         &mut self,
         parent: &mut LayoutObject,
         id: u64,
-        style: &ComputedStyle,
+        style: &StyleComputedStyle,
+        resources: &StyleResourceBindings<'_>,
+        image_resource_id: Option<u64>,
         debug_name: String,
         kind: NodeKind,
         style_generated: bool,
-        first_line_style: *const ComputedStyle,
     ) -> &mut LayoutObject {
         if kind == NodeKind::kText || kind == NodeKind::kReplaced {
             panic!("AddBox requires a box-producing NodeKind");
@@ -464,32 +462,13 @@ impl LayoutObjectTree {
             id,
             kind,
             style,
+            StyleResources::Bindings(resources, image_resource_id),
             debug_name,
             String::new(),
-            std::ptr::null(),
             style_generated,
-            std::ptr::null(),
-            first_line_style,
             None,
         );
         unsafe { &mut *object }
-    }
-
-    pub fn AddBoxDefault(
-        &mut self,
-        parent: &mut LayoutObject,
-        id: u64,
-        style: &ComputedStyle,
-    ) -> &mut LayoutObject {
-        self.AddBox(
-            parent,
-            id,
-            style,
-            String::new(),
-            NodeKind::kBox,
-            false,
-            std::ptr::null(),
-        )
     }
 
     // cpp: layoutng/internal/layout_object_builder.h:49-55
@@ -498,7 +477,9 @@ impl LayoutObjectTree {
         &mut self,
         parent: &mut LayoutObject,
         id: u64,
-        style: &ComputedStyle,
+        style: &StyleComputedStyle,
+        resources: &StyleResourceBindings<'_>,
+        image_resource_id: Option<u64>,
         debug_name: String,
         kind: NodeKind,
     ) -> &mut LayoutObject {
@@ -510,12 +491,10 @@ impl LayoutObjectTree {
             id,
             kind,
             style,
+            StyleResources::Bindings(resources, image_resource_id),
             debug_name,
             String::new(),
-            std::ptr::null(),
             false,
-            std::ptr::null(),
-            std::ptr::null(),
             None,
         );
         unsafe { &mut *object }
@@ -531,7 +510,9 @@ impl LayoutObjectTree {
         &mut self,
         parent: &mut LayoutObject,
         id: u64,
-        style: &ComputedStyle,
+        style: &StyleComputedStyle,
+        resources: &StyleResourceBindings<'_>,
+        image_resource_id: Option<u64>,
         debug_name: String,
     ) -> &mut LayoutObject {
         let object = unsafe { &mut *self.storage_ }.Create(
@@ -539,26 +520,18 @@ impl LayoutObjectTree {
             id,
             NodeKind::kReplaced,
             style,
+            StyleResources::Bindings(resources, image_resource_id),
             debug_name,
             String::new(),
-            std::ptr::null(),
             true,
-            std::ptr::null(),
-            std::ptr::null(),
             None,
         );
         unsafe { &mut *object }
     }
 
-    pub fn AddReplacedDefault(
-        &mut self,
-        parent: &mut LayoutObject,
-        id: u64,
-        style: &ComputedStyle,
-    ) -> &mut LayoutObject {
-        self.AddReplaced(parent, id, style, String::new(), NodeKind::kReplaced)
-    }
-
+    /// LayoutTreeBuilderForText: a LayoutText with its own ComputedStyle, or,
+    /// for `style` None, its LayoutTreeBuilder parent's style and resource
+    /// bindings (Text::RecalcTextStyle, core/dom/text.cc).
     // cpp: layoutng/internal/layout_object_builder.h:61-67
     // cpp: layoutng/internal/boundary/layout_boundary.cc:2423-2433
     pub fn AddText(
@@ -567,41 +540,28 @@ impl LayoutObjectTree {
         id: u64,
         text: String,
         debug_name: String,
-        style: *const ComputedStyle,
+        style: Option<(&StyleComputedStyle, &StyleResourceBindings<'_>)>,
         style_generated: bool,
-        source_style: *const ComputedStyle,
     ) -> &mut LayoutObject {
+        let (style, resources) = match style {
+            Some((style, resources)) => (
+                style as *const StyleComputedStyle,
+                StyleResources::Bindings(resources, None),
+            ),
+            None => (std::ptr::null(), StyleResources::Inherited),
+        };
         let object = unsafe { &mut *self.storage_ }.Create(
             parent,
             id,
             NodeKind::kText,
-            &ComputedStyle::default(),
+            style,
+            resources,
             debug_name,
             text,
-            style,
             style_generated,
-            source_style,
-            std::ptr::null(),
             None,
         );
         unsafe { &mut *object }
-    }
-
-    pub fn AddTextDefault(
-        &mut self,
-        parent: &mut LayoutObject,
-        id: u64,
-        text: String,
-    ) -> &mut LayoutObject {
-        self.AddText(
-            parent,
-            id,
-            text,
-            String::new(),
-            std::ptr::null(),
-            false,
-            std::ptr::null(),
-        )
     }
 
     // cpp: layoutng/internal/layout_object_builder.h:69-71
@@ -735,9 +695,15 @@ impl LayoutObjectTree {
     /// diff, dirty bits from it); a change of attachment inputs reuses
     /// Create's implementation after proving the object class and attachment
     /// are unchanged. Complex generated sources keep the ordinary attachment
-    /// transaction (None). `style` becomes the restyle's shared envelope owner.
-    pub fn SetStyleForNode(&mut self, id: u64, style: ComputedStyle) -> Option<NodeInputUpdate> {
-        layout_invalidation_node_input::update_node_input(self, id, style)
+    /// transaction (None). `style` is shared by every restyled object, with
+    /// one resource projection of `resources`.
+    pub fn SetStyleForNode(
+        &mut self,
+        id: u64,
+        style: &StyleComputedStyle,
+        resources: &StyleResourceBindings<'_>,
+    ) -> Option<NodeInputUpdate> {
+        layout_invalidation_node_input::update_node_input(self, id, style, resources)
     }
 
     pub(crate) fn UpdateVideoLayoutState(

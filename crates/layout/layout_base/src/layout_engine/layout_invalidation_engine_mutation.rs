@@ -288,11 +288,10 @@ impl LayoutEngine {
                 let mut trace =
                     crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::NodeInput);
                 trace.set("node_id", node_id as f64);
-                let input = crate::style_projection::BorrowComputedStyle(style, resources, None);
                 let update = self
                     .tree_
                     .as_mut()
-                    .and_then(|tree| tree.SetStyleForNode(node_id, input));
+                    .and_then(|tree| tree.SetStyleForNode(node_id, style, resources));
                 if let Some(update) = update.as_ref() {
                     RefreshCompatibleNodeInputCache(&mut self.boundary_cache_, update);
                     self.tree_facts_ = None;

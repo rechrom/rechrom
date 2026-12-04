@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
 use crate::internal::{
-    layout_input::{ComputedStyle, NodeKind},
+    layout_input::NodeKind,
     layout_object::LayoutObject,
     layout_object_builder::LayoutObjectTree,
 };
@@ -198,14 +198,9 @@ impl<'a> LayoutTreeBuilder<'a> {
         self.tree.Reattach(node_ids);
     }
 
-    fn StyleInput(
-        style: &StyleComputedStyle,
-        resources: &crate::style_projection::StyleResourceBindings<'_>,
-        image_resource_id: Option<u64>,
-    ) -> ComputedStyle {
-        crate::style_projection::BorrowComputedStyle(style, resources, image_resource_id)
-    }
-
+    /// LayoutTreeBuilderForElement::CreateLayoutObject for the root: the
+    /// object takes `style` itself (LayoutObject::SetStyle,
+    /// core/layout/layout_object.cc:2991-2995).
     pub fn CreateRootFromStyle(
         &mut self,
         id: u64,
@@ -214,9 +209,8 @@ impl<'a> LayoutTreeBuilder<'a> {
         image_resource_id: Option<u64>,
         debug_name: String,
     ) -> &mut LayoutObject {
-        let input = Self::StyleInput(style, resources, image_resource_id);
         self.tree
-            .CreateRoot(id, &input, debug_name, std::ptr::null())
+            .CreateRoot(id, style, resources, image_resource_id, debug_name)
     }
 
     pub fn AddBoxFromStyle(
@@ -230,16 +224,16 @@ impl<'a> LayoutTreeBuilder<'a> {
         kind: NodeKind,
         style_generated: bool,
     ) -> &mut LayoutObject {
-        let input = Self::StyleInput(style, resources, image_resource_id);
         self.tree
             .AddBox(
                 parent,
                 id,
-                &input,
+                style,
+                resources,
+                image_resource_id,
                 debug_name,
                 kind,
                 style_generated,
-                std::ptr::null(),
             )
             .WithHitTestNodeOwner(self.hit_test_owner)
     }
@@ -254,9 +248,8 @@ impl<'a> LayoutTreeBuilder<'a> {
         debug_name: String,
         kind: NodeKind,
     ) -> &mut LayoutObject {
-        let input = Self::StyleInput(style, resources, image_resource_id);
         self.tree
-            .AddReplaced(parent, id, &input, debug_name, kind)
+            .AddReplaced(parent, id, style, resources, image_resource_id, debug_name, kind)
             .WithHitTestNodeOwner(self.hit_test_owner)
     }
 
@@ -269,12 +262,13 @@ impl<'a> LayoutTreeBuilder<'a> {
         image_resource_id: Option<u64>,
         debug_name: String,
     ) -> &mut LayoutObject {
-        let input = Self::StyleInput(style, resources, image_resource_id);
         self.tree
-            .AddGeneratedReplaced(parent, id, &input, debug_name)
+            .AddGeneratedReplaced(parent, id, style, resources, image_resource_id, debug_name)
             .WithHitTestNodeOwner(self.hit_test_owner)
     }
 
+    /// LayoutTreeBuilderForText with the text's own ComputedStyle; a style
+    /// that is the parent's own is taken from the parent.
     pub fn AddTextFromStyle(
         &mut self,
         parent: &mut LayoutObject,
@@ -285,31 +279,9 @@ impl<'a> LayoutTreeBuilder<'a> {
         resources: &crate::style_projection::StyleResourceBindings<'_>,
         style_generated: bool,
     ) -> &mut LayoutObject {
-        if std::ptr::eq(parent.StyleRef(), style) {
-            return self
-                .tree
-                .AddText(
-                    parent,
-                    id,
-                    text,
-                    debug_name,
-                    std::ptr::null(),
-                    style_generated,
-                    std::ptr::null(),
-                )
-                .WithHitTestNodeOwner(self.hit_test_owner);
-        }
-        let input = Self::StyleInput(style, resources, None);
+        let style = (!std::ptr::eq(parent.StyleRef(), style)).then_some((style, resources));
         self.tree
-            .AddText(
-                parent,
-                id,
-                text,
-                debug_name,
-                &input,
-                style_generated,
-                std::ptr::null(),
-            )
+            .AddText(parent, id, text, debug_name, style, style_generated)
             .WithHitTestNodeOwner(self.hit_test_owner)
     }
 
@@ -326,111 +298,19 @@ impl<'a> LayoutTreeBuilder<'a> {
         object.HandleSubtreeModifications();
     }
 
-    pub fn CreateRoot(
-        &mut self,
-        id: u64,
-        style: &ComputedStyle,
-        debug_name: String,
-        first_line_style: *const ComputedStyle,
-    ) -> &mut LayoutObject {
-        self.tree
-            .CreateRoot(id, style, debug_name, first_line_style)
-    }
-
-    pub fn CreateRootDefault(&mut self, id: u64, style: &ComputedStyle) -> &mut LayoutObject {
-        self.tree.CreateRootDefault(id, style)
-    }
-
-    pub fn AddBox(
-        &mut self,
-        parent: &mut LayoutObject,
-        id: u64,
-        style: &ComputedStyle,
-        debug_name: String,
-        kind: NodeKind,
-        style_generated: bool,
-        first_line_style: *const ComputedStyle,
-    ) -> &mut LayoutObject {
-        self.tree
-            .AddBox(
-                parent,
-                id,
-                style,
-                debug_name,
-                kind,
-                style_generated,
-                first_line_style,
-            )
-            .WithHitTestNodeOwner(self.hit_test_owner)
-    }
-
-    pub fn AddBoxDefault(
-        &mut self,
-        parent: &mut LayoutObject,
-        id: u64,
-        style: &ComputedStyle,
-    ) -> &mut LayoutObject {
-        self.tree
-            .AddBoxDefault(parent, id, style)
-            .WithHitTestNodeOwner(self.hit_test_owner)
-    }
-
-    pub fn AddReplaced(
-        &mut self,
-        parent: &mut LayoutObject,
-        id: u64,
-        style: &ComputedStyle,
-        debug_name: String,
-        kind: NodeKind,
-    ) -> &mut LayoutObject {
-        self.tree
-            .AddReplaced(parent, id, style, debug_name, kind)
-            .WithHitTestNodeOwner(self.hit_test_owner)
-    }
-
-    pub fn AddGeneratedReplaced(
-        &mut self,
-        parent: &mut LayoutObject,
-        id: u64,
-        style: &ComputedStyle,
-        debug_name: String,
-    ) -> &mut LayoutObject {
-        self.tree
-            .AddGeneratedReplaced(parent, id, style, debug_name)
-            .WithHitTestNodeOwner(self.hit_test_owner)
-    }
-
+    /// LayoutTreeBuilderForText for a LayoutText that takes its
+    /// LayoutTreeBuilder parent's style (Text::RecalcTextStyle,
+    /// core/dom/text.cc).
     pub fn AddText(
         &mut self,
         parent: &mut LayoutObject,
         id: u64,
         text: String,
         debug_name: String,
-        style: *const ComputedStyle,
         style_generated: bool,
-        source_style: *const ComputedStyle,
     ) -> &mut LayoutObject {
         self.tree
-            .AddText(
-                parent,
-                id,
-                text,
-                debug_name,
-                style,
-                style_generated,
-                source_style,
-            )
-            .WithHitTestNodeOwner(self.hit_test_owner)
-    }
-
-    pub fn AddTextDefault(
-        &mut self,
-        parent: &mut LayoutObject,
-        id: u64,
-        text: String,
-    ) -> &mut LayoutObject {
-        self.tree
-            .AddTextDefault(parent, id, text)
+            .AddText(parent, id, text, debug_name, None, style_generated)
             .WithHitTestNodeOwner(self.hit_test_owner)
     }
 
