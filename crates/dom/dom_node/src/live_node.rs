@@ -708,11 +708,35 @@ impl<'a> LiveNode<'a> {
     }
 
     /// SVGPatternElement's PatternAttributes::PatternContentElement (with
-    /// href inheritance) as Style resolved it: the content element's node id.
+    /// href inheritance), read live from the DOM: the content element's node
+    /// id. SVGPatternElement::CollectPatternAttributes
+    /// (svg_pattern_element.cc:194-260) walks the href chain in the
+    /// element's OriginatingTreeScope; the first pattern with children
+    /// supplies the content. A circular chain or a non-pattern target ends
+    /// the walk without content.
     pub fn SVGPatternContentTarget(self) -> Option<u64> {
-        self.document
-            .ResolvedStyleResourcesFor(self.index)
-            .svg_pattern_content_target
+        let mut current = self;
+        let mut visited = std::collections::HashSet::new();
+        loop {
+            if !visited.insert(current.index)
+                || !self
+                    .document
+                    .Node(current.index)
+                    .IsElement("pattern", DOMNamespace::kSVG)
+            {
+                return None;
+            }
+            if current.firstChild().is_some() {
+                return Some(current.Id());
+            }
+            let fragment = current
+                .FastGetAttribute("href")
+                .or_else(|| current.FastGetAttribute("xlink:href"))
+                .map(str::trim)
+                .and_then(|reference| reference.strip_prefix('#'))
+                .filter(|id| !id.is_empty())?;
+            current = current.SVGResourceTarget(current.SVGResourceScope(), fragment)?;
+        }
     }
 
     /// The SVG basic shape or path geometry of an SVGGeometryElement

@@ -1126,9 +1126,6 @@ pub struct ResolvedNodeStyle {
 
 #[derive(Clone, Default, PartialEq)]
 pub struct ResolvedStyleResources {
-    pub svg_mask_resource:
-        Option<std::sync::Arc<paint_input_types::paint_input::SvgMaskGraph>>,
-    pub svg_pattern_content_target: Option<u64>,
     // Source ContainerQueryEvaluator dimensions for SVG animated length units.
     // None means the embedding has not supplied a container-query environment;
     // Some(empty dimensions) means source selection found no eligible size.
@@ -1138,8 +1135,6 @@ pub struct ResolvedStyleResources {
     /// substitution. Layout borrows it without parser or custom-property data.
     pub svg_marker_resolved_lengths:
         Option<std::sync::Arc<layout_style::css::svg_length_value::SVGMarkerLengthValues>>,
-    pub svg_fill_server: Option<paint_input_types::paint_input::SvgPaintServer>,
-    pub svg_stroke_server: Option<paint_input_types::paint_input::SvgPaintServer>,
 }
 
 impl PartialEq for ResolvedNodeStyle {
@@ -1422,18 +1417,7 @@ pub struct PersistentDocument {
     pending_control_validity: BTreeSet<u64>,
     overscroll_document: OverscrollDocumentData,
     selector_filter_generation: u64,
-    // Local SVG resource identity/content is owned by this document. Frames
-    // retain immutable graph Arcs; style replacement never rewrites them.
-    svg_clip_resources:
-        Option<std::sync::Arc<paint_input_types::paint_input::SvgClipResourceSnapshot>>,
-    svg_clip_resource_inputs: Option<(u64, u64)>,
-    svg_filter_graphs:
-        std::sync::Arc<Vec<paint_input_types::paint_input::SvgFilterGraph>>,
     resolved_style_revision: u64,
-    // SVGResources tracks changes to resource definitions/descendants, rather
-    // than invalidating the catalog for an unrelated HTML color or hover edit.
-    svg_resource_dom_revision: u64,
-    svg_resource_style_revision: u64,
     root: usize,
     next_id: u64,
     editing_mutations: Vec<DocumentEditingMutation>,
@@ -1725,12 +1709,7 @@ impl PersistentDocument {
             pending_control_validity: BTreeSet::new(),
             overscroll_document: Default::default(),
             selector_filter_generation: 0,
-            svg_clip_resources: None,
-            svg_filter_graphs: std::sync::Arc::new(Vec::new()),
-            svg_clip_resource_inputs: None,
             resolved_style_revision: 0,
-            svg_resource_dom_revision: 0,
-            svg_resource_style_revision: 0,
             root: 0,
             next_id: 1,
             editing_mutations: Vec::new(),
@@ -2149,18 +2128,7 @@ impl PersistentDocument {
     }
 
     // cpp: LocalSVGResource::TargetChanged / SVGElement resource invalidation.
-    // Collection membership also changes for every ordinary HTML attribute.
-    // SVG resources depend on ID targets, connected topology, SVG contents and
-    // their computed style, not unrelated HTML class/style/value edits.
-    fn BumpSVGResourceDOMRevision(&mut self) {
-        self.svg_resource_dom_revision = self.svg_resource_dom_revision.saturating_add(1);
-    }
     fn InvalidateSVGAttribute(&mut self, element: usize, name: &str) {
-        if self.IsConnectedToDocument(element)
-            && (name == "id" || self.IsSVGResourceStyleNode(element))
-        {
-            self.BumpSVGResourceDOMRevision();
-        }
         if !self.IsConnectedToDocument(element) {
             return;
         }
@@ -2237,14 +2205,6 @@ impl PersistentDocument {
         }
     }
 
-    fn SVGResourceInputKey(&self) -> Option<(u64, u64)> {
-        (self.svg_resource_dom_revision != u64::MAX && self.svg_resource_style_revision != u64::MAX)
-            .then_some((
-                self.svg_resource_dom_revision,
-                self.svg_resource_style_revision,
-            ))
-    }
-
     /// Document's source parser profile, set by the sanitizer document constructor.
     pub fn IsForMarkupSanitization(&self) -> bool {
         self.is_for_markup_sanitization
@@ -2252,8 +2212,6 @@ impl PersistentDocument {
     pub fn SetIsForMarkupSanitization(&mut self) {
         self.is_for_markup_sanitization = true;
     }
-    /// A targeted style update may use the catalog only after the document's
-    /// current DOM and computed styles were observed by the resource lifecycle.
     pub fn DocumentURL(&self) -> &str {
         &self.document_url
     }
@@ -2409,84 +2367,6 @@ impl PersistentDocument {
         self.fragment_directive.clone()
     }
 
-    pub fn SVGResources(
-        &self,
-    ) -> Option<&std::sync::Arc<paint_input_types::paint_input::SvgClipResourceSnapshot>>
-    {
-        let inputs = self.SVGResourceInputKey()?;
-        (self.svg_clip_resource_inputs == Some(inputs))
-            .then_some(self.svg_clip_resources.as_ref())
-            .flatten()
-    }
-
-    pub fn SVGFilterGraphs(
-        &self,
-    ) -> Option<&std::sync::Arc<Vec<paint_input_types::paint_input::SvgFilterGraph>>>
-    {
-        self.SVGResources()?;
-        Some(&self.svg_filter_graphs)
-    }
-
-    pub(crate) fn PublishSVGResources(
-        &mut self,
-        mut snapshot: std::sync::Arc<
-            paint_input_types::paint_input::SvgClipResourceSnapshot,
-        >,
-        filters: std::sync::Arc<Vec<paint_input_types::paint_input::SvgFilterGraph>>,
-    ) -> bool {
-        // cpp: SVGFilterElement::PrimitiveAttributeChanged/InvalidateFilterChain.
-        // Filter content participates in the same document resource lifecycle;
-        // equal clip entries cannot hide a changed filter primitive or style.
-        let filters_changed = self.svg_filter_graphs != filters;
-        if filters_changed {
-            self.svg_filter_graphs = filters;
-        }
-        let inputs_changed = self.svg_clip_resource_inputs != self.SVGResourceInputKey();
-        self.svg_clip_resource_inputs = self.SVGResourceInputKey();
-        browser_tracing::instant(
-            "layout",
-            "DOM.PublishSVGResources",
-            &[
-                ("filters_changed", filters_changed as u8 as f64),
-                ("filters", self.svg_filter_graphs.len() as f64),
-                ("inputs_changed", inputs_changed as u8 as f64),
-                (
-                    "old_entries",
-                    self.svg_clip_resources
-                        .as_ref()
-                        .map_or(-1.0, |old| old.entries.len() as f64),
-                ),
-                ("new_entries", snapshot.entries.len() as f64),
-            ],
-        );
-        // A DOM revision only says the catalog must be re-derived. Entries
-        // carry each resource's resolved clip geometry and mask paint
-        // commands, so an equal catalog has no client to invalidate:
-        // Chromium's SVGResourceClient fan-out runs per changed resource, and
-        // an unrelated insertion must not become a whole-document layout-tree
-        // rebuild. Changes inside a resource element are routed to its
-        // LayoutObject (InvalidateSVGResourcesFor).
-        if self
-            .svg_clip_resources
-            .as_ref()
-            .is_some_and(|old| old.entries == snapshot.entries)
-        {
-            return filters_changed;
-        }
-        let revision = self.svg_clip_resources.as_ref().map_or(1, |old| {
-            old.version
-                .revision
-                .checked_add(1)
-                .expect("SVG resource revision exhausted")
-        });
-        std::sync::Arc::make_mut(&mut snapshot).version =
-            paint_input_types::paint_input::SvgClipResourceVersion {
-                document_id: self.arena_id,
-                revision,
-            };
-        self.svg_clip_resources = Some(snapshot);
-        true
-    }
     pub fn GetCompatibilityMode(&self) -> CompatibilityMode {
         self.compatibility
     }
@@ -3023,7 +2903,6 @@ impl PersistentDocument {
         // This escape hatch can replace the whole node, including its tag.
         self.form_observer_elements = None;
         self.BumpCollectionMembershipRevision();
-        self.BumpSVGResourceDOMRevision();
         self.selector_filter_generation = self.selector_filter_generation.saturating_add(1);
         self.InvalidateNodeStyle(index);
         self.MarkStyleElementTextDirty(index);
@@ -3209,9 +3088,6 @@ impl PersistentDocument {
         }
         let old_policy_owner_document = self.arena[node].OwnerDocumentNode();
         let owner_changed = self.arena[node].owner_document_handle != Some(owner);
-        if owner_changed && self.IsConnectedToDocument(node) {
-            self.BumpSVGResourceDOMRevision();
-        }
         self.arena[node].owner_document_handle = Some(owner);
         if owner_changed {
             if self.arena[node].IsHTMLElement("iframe") {
@@ -5385,7 +5261,6 @@ impl PersistentDocument {
     fn RecordFlatTreeChange(&mut self, node: usize) {
         self.CanvasFlatTreeChanged(node);
         if self.IsConnectedToDocument(node) {
-            self.BumpSVGResourceDOMRevision();
             // An inserted or removed subtree may carry ids
             // (TreeScope::AddElementById / RemoveElementById ->
             // IdTargetObserver -> LocalSVGResource::TargetChanged).
@@ -8271,9 +8146,6 @@ impl PersistentDocument {
 
     pub fn SetCorrespondingSVGElement(&mut self, element: usize, corresponding: Option<usize>) {
         self.BumpCollectionMembershipRevision();
-        if self.IsConnectedToDocument(element) {
-            self.BumpSVGResourceDOMRevision();
-        }
         self.InvalidateNodeStyle(element);
         let id = self.arena[element].id;
         if let Some(corresponding) = corresponding {
@@ -10943,9 +10815,6 @@ impl PersistentDocument {
         self.RecordFragmentAnchorContentChanged();
         self.OptionDidChangeTextContent(parent);
         self.BumpCollectionMembershipRevision();
-        if self.IsConnectedToDocument(parent) && self.IsSVGResourceStyleNode(parent) {
-            self.BumpSVGResourceDOMRevision();
-        }
         self.MarkStyleElementTextDirty(parent);
         self.SyncTextAreaDefaultValue(parent);
         if was_empty != is_empty || self.arena[parent].IsHTMLElement("textarea") {
@@ -11291,16 +11160,6 @@ impl PersistentDocument {
             })
             .collect()
     }
-    fn IsSVGResourceStyleNode(&self, node: usize) -> bool {
-        let mut current = Some(node);
-        while let Some(index) = current {
-            if self.arena[index].namespace == DOMNamespace::kSVG {
-                return true;
-            }
-            current = self.arena[index].parent;
-        }
-        false
-    }
     /// Request a whole-document LayoutTreeBuilder transaction instead of the
     /// per-root subtree attachment. The `DOM.RequireLayoutTree` trace names
     /// the requesting site so full rebuilds remain attributable.
@@ -11361,7 +11220,7 @@ impl PersistentDocument {
                 || !same_pseudo(&old.first_letter, &style.first_letter)
                 || !same_pseudo(&old.placeholder, &style.placeholder)
                 || !same_pseudo(&old.marker, &style.marker)
-        }) || self.IsSVGResourceStyleNode(node);
+        });
         self.style_state
             .layout_style_nodes
             .insert(self.arena[node].id);
@@ -11395,9 +11254,6 @@ impl PersistentDocument {
             self.InvalidateSVGResourcesFor(node, false);
         }
         self.resolved_style_revision = self.resolved_style_revision.saturating_add(1);
-        if self.IsSVGResourceStyleNode(node) {
-            self.svg_resource_style_revision = self.svg_resource_style_revision.saturating_add(1);
-        }
         let new_sources = style.referenced_style_image_sources.clone();
         let same_sources = self
             .ResolvedStyleFor(node)
@@ -11543,9 +11399,6 @@ impl PersistentDocument {
         // before the replacement is registered.
         self.arena[node].resolved_style.resources = Default::default();
         self.resolved_style_revision = self.resolved_style_revision.saturating_add(1);
-        if self.IsSVGResourceStyleNode(node) {
-            self.svg_resource_style_revision = self.svg_resource_style_revision.saturating_add(1);
-        }
     }
     fn RemoveResolvedStyle(&mut self, node: usize) {
         self.RecordEditingStyleChange(node);
@@ -11562,9 +11415,6 @@ impl PersistentDocument {
         };
         self.arena[node].resolved_style.resources = Default::default();
         self.resolved_style_revision = self.resolved_style_revision.saturating_add(1);
-        if self.IsSVGResourceStyleNode(node) {
-            self.svg_resource_style_revision = self.svg_resource_style_revision.saturating_add(1);
-        }
         for source in style.referenced_style_image_sources.iter() {
             if let Some(consumers) = self.style_image_consumers.get_mut(source) {
                 consumers.remove(&node);

@@ -134,7 +134,7 @@ windows.
 
 **DOM** (`dom_node`, `dom`, `cssom`): `dom_node` is the node tree below
 Layout and Style (the Document arena, `dom::Node` / `dom::Element`, DOM
-mutation, event paths, ranges, the DOM-owned SVG resource graphs and the
+mutation, event paths, ranges, the SVG shape geometry projections and the
 node facts a LayoutObject reads), so Style and `LayoutObject::GetNode` name
 the real node; it names no Layout package. `dom` sits above Layout,
 re-exports `dom_node` unchanged (every `dom::...` path still resolves) and

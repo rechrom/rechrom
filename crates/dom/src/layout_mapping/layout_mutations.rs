@@ -250,9 +250,6 @@ impl DOMLayoutMutations for DOM {
         mut receive: impl FnMut(&Document, LayoutMutation<'_>),
     ) -> bool {
         let document = self.GetDocument();
-        let Some(resources) = document.SVGResources() else {
-            return false;
-        };
         let Some(index) = document.FindNodeById(node_id) else {
             return false;
         };
@@ -263,28 +260,12 @@ impl DOMLayoutMutations for DOM {
         let Some(style) = (unsafe { style.as_ref() }) else {
             return false;
         };
-        let clip_resources = super::layout_object_tree_builder::svg_clip_resource_binding(
-            style,
-            resources,
-            document.SVGResourceScope(index),
-        );
-        let resolved_resources = document.ResolvedStyleResourcesFor(index);
-        let svg_filter_graphs = document.SVGFilterGraphs().unwrap();
         let replaced_image_shader = None;
-        let style_resources = layout::values::StyleResourceBindings::FromParts(
-            svg_filter_graphs,
-            &clip_resources,
-            &resolved_resources.svg_mask_resource,
-            resolved_resources.svg_pattern_content_target,
-            &resolved_resources.svg_fill_server,
-            &resolved_resources.svg_stroke_server,
-            &replaced_image_shader,
-        );
+        let style_resources = layout::values::StyleResourceBindings::FromParts(&replaced_image_shader);
         receive(document, LayoutMutation::PaintStyle {
             node_id,
             style,
             resources: &style_resources,
-            clip_resource_version: resources.version,
         });
         true
     }
@@ -397,9 +378,6 @@ fn EmitSetStyleWithTextChildren(
 ) -> bool {
     use crate::persistent_document::{DOMNamespace, DOMNodeType};
     let document = owner.GetDocument();
-    let Some(resources) = document.SVGResources() else {
-        return false;
-    };
     let Some(index) = document.FindNodeById(node_id) else {
         return false;
     };
@@ -418,23 +396,8 @@ fn EmitSetStyleWithTextChildren(
     let Some(style) = (unsafe { style.as_ref() }) else {
         return false;
     };
-    let clip_resources = super::layout_object_tree_builder::svg_clip_resource_binding(
-        style,
-        resources,
-        document.SVGResourceScope(index),
-    );
-    let resolved_resources = document.ResolvedStyleResourcesFor(index);
-    let svg_filter_graphs = document.SVGFilterGraphs().unwrap();
     let replaced_image_shader = None;
-    let style_resources = layout::values::StyleResourceBindings::FromParts(
-        svg_filter_graphs,
-        &clip_resources,
-        &resolved_resources.svg_mask_resource,
-        resolved_resources.svg_pattern_content_target,
-        &resolved_resources.svg_fill_server,
-        &resolved_resources.svg_stroke_server,
-        &replaced_image_shader,
-    );
+    let style_resources = layout::values::StyleResourceBindings::FromParts(&replaced_image_shader);
     if !receive(document, LayoutMutation::SetStyle {
         node_id,
         style,

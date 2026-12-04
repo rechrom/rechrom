@@ -3629,11 +3629,10 @@ impl PageState {
         let lifecycle = self.DocumentLifecycle();
         lifecycle.EnsureStateAtMost(dom::document_lifecycle::LifecycleState::StyleClean);
         lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::InStyleRecalc);
-        let mut svg_resources_changed = false;
         let mut font_style_retries = 0;
         loop {
             let style_complete;
-            svg_resources_changed |= {
+            {
                 let interaction = *self.interaction.borrow();
                 let mut style_engine = self.style_engine.borrow_mut();
                 let mut document = self.document.borrow_mut();
@@ -3688,11 +3687,8 @@ impl PageState {
                                 .InvalidateImageMapPaintOwnerForAreaId(area_id);
                         }
                     }
-                    document.UpdateSVGResources()
-                } else {
-                    false
                 }
-            };
+            }
 
             // Native HTML DidRecalcStyle runs after releasing the canonical
             // DOM/style borrows and before attachment. Its option observers
@@ -3727,14 +3723,6 @@ impl PageState {
                 .GetDocumentMut()
                 .InvalidateStylesForFontMetrics();
             trace.set("font_metric_style_invalidations", invalidated as f64);
-        }
-        if svg_resources_changed {
-            // Local SVG target/content changes invalidate consumers even when
-            // every consumer's canonical clip-path is unchanged. Revoke an
-            // animation-only paint proof before the retained-frame gate.
-            self.EndAnimationPaintBatch();
-            self.scroll_only.set(false);
-            self.dirty.set(true);
         }
         {
             let document = self.document.borrow();
