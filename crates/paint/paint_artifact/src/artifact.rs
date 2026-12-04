@@ -336,6 +336,10 @@ pub struct PaintRecording {
     /// `SetPaintArtifactCompositorNeedsUpdate` (property nodes changed beyond
     /// composited values). Lookup context, not part of artifact equality.
     pub property_tree_update_generation: u64,
+    /// Trace attribution of the bump that produced
+    /// `property_tree_update_generation` (the store's
+    /// `CompositorUpdateCause`); no decision reads it.
+    pub property_tree_update_cause: crate::paint_property_tree::CompositorUpdateCause,
     pub resources: Option<Arc<PaintResources>>,
     pub image_dependencies: Arc<ImageDependencyIndex>,
     /// Resource revision proof is a small sidecar. Image changes replace this

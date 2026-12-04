@@ -1599,12 +1599,15 @@ impl PaintEngine {
         trace.set("records_reused", result.is_ok() as u8 as f64);
         if result.is_ok() {
             let generation = self.pre_paint.property_node_store.CompositorUpdateGeneration();
+            let cause = self.pre_paint.property_node_store.CompositorUpdateCause();
             if let Some(artifact) = self
                 .persistent_data
                 .GetPaintArtifactMut()
                 .filter(|artifact| artifact.property_tree_update_generation != generation)
             {
-                Arc::make_mut(artifact).property_tree_update_generation = generation;
+                let artifact = Arc::make_mut(artifact);
+                artifact.property_tree_update_generation = generation;
+                artifact.property_tree_update_cause = cause;
             }
         }
         if let Ok(update) = &result {
@@ -1634,6 +1637,7 @@ impl PaintEngine {
         self.pending_updates_executed = false;
         let repainted = std::mem::take(&mut self.repainted_since_commit);
         let generation = self.pre_paint.property_node_store.CompositorUpdateGeneration();
+        let cause = self.pre_paint.property_node_store.CompositorUpdateCause();
         let current = self
             .persistent_data
             .GetPaintArtifactMut()
@@ -1649,6 +1653,7 @@ impl PaintEngine {
             let artifact = Arc::make_mut(current);
             let clients = crate::PaintController::ValidateForCommittedPaint(artifact);
             artifact.property_tree_update_generation = generation;
+            artifact.property_tree_update_cause = cause;
             clients
         } else {
             // LocalFrameView::SetPaintArtifactCompositorNeedsUpdate's typed
@@ -1657,7 +1662,9 @@ impl PaintEngine {
             // beyond composited values; the copy is the shallow artifact
             // header, every recording Arc stays shared.
             if current.property_tree_update_generation != generation {
-                Arc::make_mut(current).property_tree_update_generation = generation;
+                let current = Arc::make_mut(current);
+                current.property_tree_update_generation = generation;
+                current.property_tree_update_cause = cause;
             }
             std::collections::HashSet::new()
         };

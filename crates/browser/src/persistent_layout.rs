@@ -300,11 +300,14 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
     // CullRectUpdater refreshes it and forces repaint if the painted extent
     // changes. Rechrom culls while projecting native fragments, so request a
     // fresh projection from the unchanged LayoutResult at the same boundary.
+    // `walked` counts the visited fragments for the admission trace.
     fn changed_enough(
         node: PaintFragmentCursor<'_>,
         id: u64,
         offset: layout::values::Offset,
+        walked: &mut usize,
     ) -> bool {
+        *walked += 1;
         node.ViewNodeId() == id && paint::testing::CullRectUpdater::HasScrolledEnough(
                 &node,
                 node.DocumentResources().map(|resources| &**resources),
@@ -313,14 +316,22 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
             || node
                 .Children()
                 .into_iter()
-                .any(|child| changed_enough(child, id, offset))
+                .any(|child| changed_enough(child, id, offset, walked))
     }
-    fn contains(node: PaintFragmentCursor<'_>, id: u64) -> bool {
-        node.ViewNodeId() == id || node.Children().into_iter().any(|child| contains(child, id))
+    fn contains(node: PaintFragmentCursor<'_>, id: u64, walked: &mut usize) -> bool {
+        *walked += 1;
+        node.ViewNodeId() == id
+            || node.Children().into_iter().any(|child| contains(child, id, walked))
     }
     // Read the resident result (LayoutView::GetPhysicalFragment) only for
     // the admission below; the scroll update then runs on the same owner.
     let (refresh_cull_rect, all_resident) = {
+        // Scroll-investigation trace: the cost of this whole-tree admission.
+        let mut admission_trace =
+            browser_tracing::span("layout", "Page.CullRectAdmission");
+        let admission_start = admission_trace.is_recording().then(std::time::Instant::now);
+        let mut changed_enough_walked = 0usize;
+        let mut contains_walked = 0usize;
         let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         let result = engine.GetLayoutResult()?;
         let root = result.PaintCursor();
@@ -329,11 +340,23 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
         // wheel phase does not defer that decision until the gesture ends.
         let cull_rect_changed_enough = changes
             .iter()
-            .any(|&(id, offset, _)| changed_enough(root, id, offset));
-        (
-            cull_rect_changed_enough,
-            changes.iter().all(|&(id, _, _)| contains(root, id)),
-        )
+            .any(|&(id, offset, _)| changed_enough(root, id, offset, &mut changed_enough_walked));
+        let all_resident = changes
+            .iter()
+            .all(|&(id, _, _)| contains(root, id, &mut contains_walked));
+        if let Some(start) = admission_start {
+            admission_trace.set("changes", changes.len() as f64);
+            admission_trace.set("changed_enough_fragments", changed_enough_walked as f64);
+            admission_trace.set("contains_fragments", contains_walked as f64);
+            admission_trace.set(
+                "fragments_walked",
+                (changed_enough_walked + contains_walked) as f64,
+            );
+            admission_trace.set("changed_enough", cull_rect_changed_enough as u8 as f64);
+            admission_trace.set("all_resident", all_resident as u8 as f64);
+            admission_trace.set("elapsed_us", start.elapsed().as_secs_f64() * 1e6);
+        }
+        (cull_rect_changed_enough, all_resident)
     };
     let style_impact = owner.GetDocument().StyleState().impact;
     if style_impact.layout || style_impact.reattach || !all_resident {

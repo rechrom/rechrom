@@ -2110,7 +2110,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             node.self_cull_rect = None;
         } else {
             let expansion_ratio = crate::cull_rect_updater::ExpansionRatio(document_resources.map(|resources| &**resources));
-            let (self_cull_rect, _) = CullRectUpdater::ComputeFragmentCullRect(
+            let (self_cull_rect, self_expanded) = CullRectUpdater::ComputeFragmentCullRect(
                 parent_cull_rect,
                 old_self_cull_rect,
                 &self.walk.viewport_properties.nodes,
@@ -2119,7 +2119,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 expansion_ratio,
             );
             node.self_cull_rect = self_cull_rect;
-            let (contents_cull_rect, _) = CullRectUpdater::ComputeFragmentContentsCullRect(
+            let (contents_cull_rect, contents_expanded) = CullRectUpdater::ComputeFragmentContentsCullRect(
                 node.self_cull_rect,
                 old_contents_cull_rect,
                 &self.walk.viewport_properties.nodes,
@@ -2128,6 +2128,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 expansion_ratio,
             );
             node.cull_rect = contents_cull_rect;
+            node.cull_rect_expanded = (self_expanded, contents_expanded);
         }
         if let Some(svg) = svg_view_box {
             child_transforms.push(svg);
