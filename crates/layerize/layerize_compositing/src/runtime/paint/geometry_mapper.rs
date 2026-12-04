@@ -11,7 +11,7 @@ use crate::{
 };
 use paint_artifact::geometry_mapper_source::traits::FloatClipRectTransform;
 use paint_artifact::geometry_mapper_source::traits::GeometryMapperContext as _;
-use paint_artifact::geometry_mapper_source::traits::VisualRectFlags;
+use foundation::graphics_types::graphics::visual_rect_flags::VisualRectFlags;
 use paint_artifact::paint_property_tree;
 use std::sync::Arc;
 /// The context the translated GeometryMapper<C> runs over on the main

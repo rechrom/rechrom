@@ -633,14 +633,10 @@ impl ToSkia for paint_input_types::paint_input::PaintMaskComposite {
     }
 }
 impl ToSkia for paint_artifact::PaintRect {
+    // Paint and the raster commands carry the same PaintRect value.
     type Output = target::PaintRect;
     fn to_skia(&self) -> Self::Output {
-        target::PaintRect {
-            x: self.x.to_skia(),
-            y: self.y.to_skia(),
-            width: self.width.to_skia(),
-            height: self.height.to_skia(),
-        }
+        *self
     }
 }
 impl ToSkia for paint_artifact::paint_op::PaintOpType {

@@ -3,6 +3,8 @@
 //! compositor does not clone the property tree or implement another mapper.
 
 use crate::source_geometry::{RectF, Vector2dF};
+// Blink visual_rect_flags.h: one definition, in foundation.
+pub(crate) use foundation::graphics_types::graphics::visual_rect_flags::{VisualRectFlag, VisualRectFlags};
 /// Exact external gfx value primitives consumed by native FloatClipRect.
 pub trait FloatClipRectTransform {
     fn IsIdentityOr2dTranslation(&self) -> bool;
@@ -135,38 +137,6 @@ pub trait GeometryMapperContext {
     ) -> bool;
 }
 
-// Source: third_party/blink/renderer/platform/graphics/visual_rect_flags.h:12-56.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(i32)]
-pub enum VisualRectFlag {
-    kEdgeInclusive = 0,
-    kIgnoreFilters = 1,
-    kUseGeometryMapper = 2,
-    kDontApplyMainFrameOverflowClip = 3,
-    kIgnoreLocalClipPath = 4,
-    kApplyRemoteViewportTransform = 5,
-    kUsePreciseClipPath = 6,
-    kSkipAncestorAndViewportClips = 7,
-}
-impl crate::source_enum_set::EnumValue for VisualRectFlag {
-    fn to_integer(self) -> i32 {
-        self as i32
-    }
-    fn from_integer(value: i32) -> Self {
-        match value {
-            0 => Self::kEdgeInclusive,
-            1 => Self::kIgnoreFilters,
-            2 => Self::kUseGeometryMapper,
-            3 => Self::kDontApplyMainFrameOverflowClip,
-            4 => Self::kIgnoreLocalClipPath,
-            5 => Self::kApplyRemoteViewportTransform,
-            6 => Self::kUsePreciseClipPath,
-            7 => Self::kSkipAncestorAndViewportClips,
-            _ => panic!("invalid VisualRectFlag"),
-        }
-    }
-}
-pub type VisualRectFlags = crate::source_enum_set::EnumSet<VisualRectFlag, 0, 7>;
 
 /// Native gfx::Transform::MapRect overloads used by GeometryMapper's source
 /// Rect template. Integer identity preserves the original full i32 endpoints.

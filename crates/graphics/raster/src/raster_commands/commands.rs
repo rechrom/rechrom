@@ -532,13 +532,8 @@ pub enum PaintMaskComposite {
     kExclude,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct PaintRect {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-}
+// The raster commands carry Blink's PaintRect value itself (foundation).
+pub(crate) use foundation::paint_rect::PaintRect;
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

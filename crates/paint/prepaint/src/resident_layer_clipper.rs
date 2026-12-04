@@ -1,6 +1,7 @@
 //! Source PaintLayerClipper over canonical borrowed FragmentData.
 //! Source: core/paint/paint_layer_clipper.cc:97-276, clip_rect.cc:43-91.
 use crate::{pre_paint_tree_walk::PrePaintTreeWalk, resident_hit_test::ResidentPaintHitTest};
+use foundation::graphics_types::graphics::visual_rect_flags::VisualRectFlags;
 use foundation::{ OverlayScrollbarClipBehavior, PhysicalOffset, PhysicalRect};
 use layout::result::PaintFragmentCursor;
 use layout_geometry::geometry::physical_rect::PhysicalRectExt;
@@ -11,7 +12,7 @@ use paint_artifact::{
         native::{
             NativeEffectNode, NativeGeometryMapperContext, NativeGeometryState, NativeTransformNode,
         },
-        traits::{GeometryMapperState, VisualRectFlags},
+        traits::GeometryMapperState,
     },
     source_geometry::{RectF, Vector2dF},
 };
