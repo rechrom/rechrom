@@ -193,6 +193,10 @@ impl LayoutEngine {
         ) {
             return None;
         }
+        // SetNeedsPaintPropertyUpdate's lifecycle mark: the next scroll
+        // lifecycle refreshes this scroller's paint properties on the
+        // resident result (a scroll offset never invalidates layout).
+        self.scrolled_ids_.insert(target_node_id);
         Some(NativeCompositorScrollUpdate {
             target_node_id,
             before,
@@ -238,9 +242,18 @@ impl LayoutEngine {
             return None;
         }
         let before = self.ScrollOffsetForNode(node_id)?;
-        self.GetLayoutTreeMut()?
+        if !self
+            .GetLayoutTreeMut()?
             .UpdateScrollOffset(node_id, offset, scroll_type)
-            .then_some(before)
+        {
+            return None;
+        }
+        // SetNeedsPaintPropertyUpdate's lifecycle mark (see
+        // DidCompositorScroll); an unchanged offset marks nothing.
+        if before != offset {
+            self.scrolled_ids_.insert(node_id);
+        }
+        Some(before)
     }
 
     /// LocalFrameView::EnqueueScrollEvents (core/frame/local_frame_view.cc):
