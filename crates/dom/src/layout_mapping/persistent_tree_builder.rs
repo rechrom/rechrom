@@ -1897,7 +1897,6 @@ fn CreateLayoutView(
         None,
         &svg_fill_server,
         &svg_stroke_server,
-        &[],
         &replaced_image_shader,
     );
     let view = tree.CreateRootFromStyle(
