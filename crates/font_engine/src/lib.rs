@@ -24,7 +24,9 @@ pub mod system;
 #[doc(hidden)]
 pub mod testing;
 
-pub use engine::{FontCompute, FontEngine, FontEngineHandle, FontEngineQuery, FontError, FontPending};
+pub use engine::{
+    FontCompute, FontEngine, FontEngineHandle, FontEngineQuery, FontError, FontPending,
+};
 
 pub(crate) mod clip_text_outline;
 pub(crate) mod engine;
@@ -36,27 +38,19 @@ pub(crate) mod resolver;
 pub(crate) mod shared_font_bytes;
 pub(crate) mod string_truncator;
 pub(crate) mod system_fonts;
+pub(crate) mod text;
+pub(crate) mod text_shaper;
 mod web_fonts;
 
 // Crate-internal shorthands for the root paths the translated modules use.
 pub(crate) use engine::FontShapeRequest;
 pub(crate) use resolver::{FontFace, FontUnicodeRange};
+pub(crate) use shared_font_bytes::SharedFontBytes;
 pub(crate) use system_fonts::{FontQueryCollector, SystemFontFace, SystemFontFaceId};
+pub(crate) use text::implementation::opentype_font::{OpenTypeFont, OpenTypeVariation};
+pub(crate) use text_break::layout_locale::LayoutLocale;
+pub(crate) use text_shaper::TextDirection;
 pub(crate) use web_fonts::WebFontFace;
-pub use shared_font_bytes::SharedFontBytes;
-pub mod text;
-pub mod text_shaper;
-pub use text_break::word_break_iterator::{kTextBreakDone, WordBreakIterator};
-
-pub use text_break::hyphenation::{Hyphenation, HyphenationBackend};
-pub use text_break::hyphenation_services::{
-    CurrentHyphenationResolver, HyphenationResolver, HyphenationResolverScope,
-};
-pub use text_break::layout_locale::LayoutLocale;
-pub use text::implementation::opentype_font::{
-    FontMetric, GlyphExtents, OpenTypeFont, OpenTypeVariation,
-};
-pub use text_shaper::{ShapeRequest, ShapedGlyph, ShapedRun, TextDirection, TextShaper};
 
 pub(crate) use fonts::font::Font;
 pub(crate) use fonts::font_backend::{

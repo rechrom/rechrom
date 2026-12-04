@@ -11,8 +11,11 @@ pub use crate::fonts::font_backend::{
 /// Face bytes shared by `Arc` (or mapped). Browser's providers and Raster
 /// hold them.
 pub use crate::shared_font_bytes::SharedFontBytes;
-/// OpenType face parser. Raster and Paint read glyph outlines and metrics.
-pub use crate::OpenTypeFont;
+/// OpenType face parser and its metric values. Raster and Paint read glyph
+/// outlines and metrics; Layout's boundary reads `FontMetric`.
+pub use crate::text::implementation::opentype_font::{
+    FontMetric, GlyphExtents, OpenTypeFont, OpenTypeVariation,
+};
 /// Clip-text outline API (background-clip: text glyph outlines). Prepaint
 /// and Raster call it.
 pub use crate::clip_text_outline::{
@@ -39,7 +42,7 @@ pub fn AcceptDecodedWebFont(bytes: Vec<u8>) -> std::io::Result<std::sync::Arc<[u
     if bytes.is_empty() {
         return Err(std::io::Error::other("empty font resource"));
     }
-    let validated = std::panic::catch_unwind(|| crate::OpenTypeFont::new(&bytes, 0, 1.0, &[]));
+    let validated = std::panic::catch_unwind(|| OpenTypeFont::new(&bytes, 0, 1.0, &[]));
     match validated {
         Ok(_) => Ok(bytes.into()),
         Err(error) => {
