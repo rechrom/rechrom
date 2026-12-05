@@ -159,7 +159,7 @@ impl InlineItemSegment {
     }
 
     // cpp: layoutng/internal/inline_item_segment.h:56-68
-    pub const kScriptBits: u32 = u32::BITS - (icu_bidi::USCRIPT_CODE_LIMIT as u32).leading_zeros();
+    pub const kScriptBits: u32 = u32::BITS - (icu::USCRIPT_CODE_LIMIT as u32).leading_zeros();
     pub const kFontFallbackPriorityBits: u32 =
         u32::BITS - (FontFallbackPriority::kMaxEnumValue as u32).leading_zeros();
     pub const kRenderOrientationBits: u32 =

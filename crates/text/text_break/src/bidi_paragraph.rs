@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
 use foundation::{DirectionFromLevel, IsLtr, String, StringView, TextDirection};
-use icu_bidi::UBiDiLevel;
+use icu::UBiDiLevel;
 use std::ptr::NonNull;
 
 const UBIDI_LTR: UBiDiLevel = 0;
@@ -16,7 +16,7 @@ const K_LEFT_TO_RIGHT_OVERRIDE: u16 = 0x202D;
 const K_RIGHT_TO_LEFT_OVERRIDE: u16 = 0x202E;
 const K_POP_DIRECTIONAL_FORMATTING: u16 = 0x202C;
 
-use icu_bidi::ubidi_ffi as icu_api;
+use icu::ubidi_ffi as icu_api;
 
 // cpp: third_party/blink/renderer/platform/text/bidi_paragraph.h:74-90
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

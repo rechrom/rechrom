@@ -17,7 +17,7 @@ pub(crate) fn current() -> io::Result<InteractionTextSettings> {
     // Existing searchers retain their construction locale. Preference refresh
     // may update date formats, but changing the process UI language requires a
     // restart instead of mutating ICU underneath live workers.
-    icu_bidi::string_search::InitializeDefaultLocale(&ui_locale)?;
+    icu::string_search::InitializeDefaultLocale(&ui_locale)?;
     let temporal_locale = crate::temporal_input_locale::current(&ui_locale)?;
     Ok(InteractionTextSettings {
         editing_behavior: editing_behavior(),
@@ -56,7 +56,7 @@ pub(crate) fn initialize() -> io::Result<()> {
             ));
         }
     }
-    icu_bidi::string_search::InitializeDefaultLocale(&platform_locale()?)
+    icu::string_search::InitializeDefaultLocale(&platform_locale()?)
 }
 #[cfg(target_vendor = "apple")]
 fn platform_locale() -> io::Result<CString> {

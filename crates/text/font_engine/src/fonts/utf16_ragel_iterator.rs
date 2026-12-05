@@ -60,7 +60,7 @@ impl<'a> UTF16RagelIterator<'a> {
 
     // U16_GET preserves an unpaired surrogate as its code-unit value and
     // joins a valid pair even when `index` points to its trail unit.
-    // cpp: icu_bidi/unicode/utf16.h:201-214
+    // cpp: icu/unicode/utf16.h:201-214
     fn CodePointAt(&self, index: usize) -> i32 {
         let current = u32::from(self.buffer_[index]);
         if (0xD800..=0xDBFF).contains(&current) && index + 1 < self.buffer_.len() {
@@ -77,7 +77,7 @@ impl<'a> UTF16RagelIterator<'a> {
         current as i32
     }
 
-    // cpp: icu_bidi/unicode/utf16.h:433-438,643-647
+    // cpp: icu/unicode/utf16.h:433-438,643-647
     fn ForwardOne(&mut self) {
         assert!((self.cursor_ as usize) < self.buffer_.len());
         let first = self.buffer_[self.cursor_ as usize];

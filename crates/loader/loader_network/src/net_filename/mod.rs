@@ -5,7 +5,7 @@
 pub mod http_content_disposition;
 mod mime;
 use http_content_disposition::HttpContentDisposition;
-use icu_bidi::filename_unicode::{ConvertToUTF16, IsIllegalAnywhere, IsIllegalAtEnds};
+use icu::filename_unicode::{ConvertToUTF16, IsIllegalAnywhere, IsIllegalAtEnds};
 pub use mime::GetWellKnownMimeTypeFromExtension;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

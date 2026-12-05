@@ -24,7 +24,7 @@ foundation = { path = "../../crates/base" }
 [dependencies]
 gfx = { path = "../../crates/base/gfx" }
 loader = { path = "../../crates/loader/loader" }
-icu_bidi = { path = "../../crates/base/icu_bidi" }
+icu = { path = "../../crates/base/icu" }
 fileapi = { path = "../../crates/script/webapi/fileapi" }
 bytemuck = "1.24"
 executor = { path = "../../crates/base/executor" }

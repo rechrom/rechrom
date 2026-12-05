@@ -83,8 +83,8 @@ All platforms use the internal Rust Skia software renderer. Text shaping uses
 HarfRust, the HarfBuzz project's Rust port, with `read-fonts` for OpenType
 tables and metrics. The ICU4C APIs Blink calls (bidi, break iteration,
 properties, case mapping, collation search, IDNA, spoof checks and date/time
-symbols) are provided by `crates/base/icu_bidi` on ICU4X, with the Unicode UTS #39
-security data vendored in `crates/base/icu_bidi/data`. No build needs system
+symbols) are provided by `crates/base/icu` on ICU4X, with the Unicode UTS #39
+security data vendored in `crates/base/icu/data`. No build needs system
 HarfBuzz or ICU, a sibling source checkout or a C++ Skia library. On macOS the
 translated Rust scaler calls Apple's system CoreText/CoreGraphics APIs
 directly; that platform FFI is not a C++ Skia bridge. macOS needs Xcode

@@ -44,7 +44,7 @@ const ROOTS: &[(&str, Root)] = &[
     ("browser_tracing", Root::Base),
     ("executor", Root::Base),
     ("skia", Root::Base),
-    ("icu_bidi", Root::Base),
+    ("icu", Root::Base),
     ("xml", Root::Base),
     // third_party/blink/renderer/platform/{fonts,image-decoders,graphics}
     // sit below core; their Rust packages are services every document

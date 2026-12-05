@@ -28,7 +28,7 @@ const U_GC_L_MASK: u32 = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5);
 const U_GC_M_MASK: u32 = (1 << 6) | (1 << 7) | (1 << 8);
 const U_GC_N_MASK: u32 = (1 << 9) | (1 << 10) | (1 << 11);
 
-use icu_bidi::ubidi_ffi as icu_api;
+use icu::ubidi_ffi as icu_api;
 
 // cpp: third_party/blink/renderer/platform/text/text_break_iterator.cc:186-260
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

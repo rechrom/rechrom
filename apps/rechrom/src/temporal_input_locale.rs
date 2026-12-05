@@ -14,7 +14,7 @@ pub(crate) fn current(ui_locale: &CStr) -> io::Result<Option<TemporalInputLocale
 }
 #[cfg(all(not(target_vendor = "apple"), not(target_os = "windows")))]
 pub(crate) fn current(ui_locale: &CStr) -> io::Result<Option<TemporalInputLocaleData>> {
-    let data = icu_bidi::date_time_locale::current(ui_locale)?;
+    let data = icu::date_time_locale::current(ui_locale)?;
     Ok(Some(TemporalInputLocaleData {
         date_format: data.date_format,
         month_format: data.month_format,

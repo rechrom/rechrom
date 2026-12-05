@@ -6,7 +6,7 @@ use base64::{
     engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig},
     Engine,
 };
-use icu_bidi::filename_unicode::{ConvertToUTF16, ConvertToUtf8, ConvertToUtf8AndNormalize};
+use icu::filename_unicode::{ConvertToUTF16, ConvertToUtf8, ConvertToUtf8AndNormalize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DispositionType {
     #[default]

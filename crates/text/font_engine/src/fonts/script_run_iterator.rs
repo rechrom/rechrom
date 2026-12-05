@@ -5,7 +5,7 @@ use std::ffi::CStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-// Interface values from icu_bidi/unicode/uscript.h:63-115.
+// Interface values from icu/unicode/uscript.h:63-115.
 pub type UScriptCode = i32;
 const USCRIPT_INVALID_CODE: UScriptCode = -1;
 const USCRIPT_COMMON: UScriptCode = 0;
@@ -25,7 +25,7 @@ const U_EA_FULLWIDTH: i32 = 3;
 const U_EA_WIDE: i32 = 5;
 const K_LEFT_CORNER_BRACKET: i32 = 0x300C;
 
-use icu_bidi::ubidi_ffi as icu_api;
+use icu::ubidi_ffi as icu_api;
 
 // cpp: font_engine/fonts/shaping/harfbuzz_shaper.cc:273-281
 pub fn ScriptShortName(script: UScriptCode) -> Option<&'static str> {
@@ -346,7 +346,7 @@ impl<'a> ScriptRunIterator<'a> {
     const kMaxBrackets: usize = 32;
 
     // U16_NEXT leaves an unpaired surrogate as its code-unit value.
-    // cpp: icu_bidi/unicode/utf16.h:309-318
+    // cpp: icu/unicode/utf16.h:309-318
     fn NextCodePoint(text: &[u16], pos: &mut u32) -> i32 {
         let lead = u32::from(text[*pos as usize]);
         *pos += 1;

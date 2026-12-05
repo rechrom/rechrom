@@ -11,6 +11,6 @@ path = "src/lib.rs"
 gfx = { path = "gfx" }
 browser_tracing = { path = "tracing" }
 # Keep translated primitives independent of the higher-level interfaces here.
-icu_bidi = { path = "icu_bidi" }
+icu = { path = "icu" }
 smallvec = { version = "1.16.2", features = ["const_generics"] }
 

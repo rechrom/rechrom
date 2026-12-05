@@ -19,7 +19,7 @@ layout_style = { path = "../layout_style" }
 paint_input_types = { path = "../paint_input_types" }
 # Pure ComputedStyle -> paint-value projection shared with Style.
 layout_style_paint = { path = "../layout_style_paint" }
-icu_bidi = { path = "../../base/icu_bidi" }
+icu = { path = "../../base/icu" }
 cssom = { path = "../../dom/cssom" }
 image_resource = { path = "../../base/image_resource" }
 # Skia path value service for motion-path sampling (paint_skia::motion_path;

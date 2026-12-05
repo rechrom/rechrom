@@ -8,7 +8,7 @@ gfx = { path = "../../base/gfx" }
 # The `font_engine` trace category and its FontEngine.* spans (AGENTS.md 1.3).
 browser_tracing = { path = "../../base/tracing" }
 foundation = { path = "../../base" }
-icu_bidi = { path = "../../base/icu_bidi" }
+icu = { path = "../../base/icu" }
 # Chromium platform/fonts depends on platform/text.
 text_break = { path = "../text_break" }
 # HarfRust is the HarfBuzz project's Rust port; read-fonts is the exact

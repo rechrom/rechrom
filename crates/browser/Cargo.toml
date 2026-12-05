@@ -21,7 +21,7 @@ cc_paint = { path = "../compositor/cc_paint" }
 fileapi = { path = "../script/webapi/fileapi" }
 getrandom = "0.4"
 canvas = { path = "../graphics/canvas" }
-icu_bidi = { path = "../base/icu_bidi" }
+icu = { path = "../base/icu" }
 url_formatter = { path = "url_formatter" }
 resize_observer = { path = "../script/webapi/resize_observer" }
 event_loop = { path = "event_loop" }

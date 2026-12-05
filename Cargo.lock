@@ -274,7 +274,7 @@ dependencies = [
  "getrandom 0.4.3",
  "gfx",
  "html_parser",
- "icu_bidi",
+ "icu",
  "image_decoders",
  "image_resource",
  "interaction",
@@ -1371,7 +1371,7 @@ dependencies = [
  "foundation",
  "gfx",
  "harfrust",
- "icu_bidi",
+ "icu",
  "icu_properties",
  "libc",
  "read-fonts 0.47.0",
@@ -1421,7 +1421,7 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "gfx",
- "icu_bidi",
+ "icu",
  "smallvec",
 ]
 
@@ -1749,7 +1749,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "icu_bidi"
+name = "icu"
 version = "0.0.1"
 dependencies = [
  "encoding_rs",
@@ -2234,7 +2234,7 @@ dependencies = [
  "font_engine",
  "foundation",
  "gfx",
- "icu_bidi",
+ "icu",
  "image_resource",
  "interaction_editing",
  "interaction_event_dispatch",
@@ -2672,7 +2672,7 @@ dependencies = [
  "font_engine",
  "foundation",
  "gfx",
- "icu_bidi",
+ "icu",
  "layout_base",
  "layout_geometry",
  "layout_style",
@@ -2775,7 +2775,7 @@ dependencies = [
  "font_engine",
  "foundation",
  "gfx",
- "icu_bidi",
+ "icu",
  "image_resource",
  "intersection_observer",
  "layout_geometry",
@@ -2945,7 +2945,7 @@ dependencies = [
  "hyper",
  "hyper-rustls",
  "hyper-util",
- "icu_bidi",
+ "icu",
  "navigation_history",
  "percent-encoding",
  "rustls",
@@ -4166,7 +4166,7 @@ dependencies = [
  "fileapi",
  "foundation",
  "gfx",
- "icu_bidi",
+ "icu",
  "image_decoders",
  "image_resource",
  "interaction",
@@ -4982,7 +4982,7 @@ version = "0.0.1"
 dependencies = [
  "foundation",
  "harfrust",
- "icu_bidi",
+ "icu",
  "icu_properties",
 ]
 
@@ -5243,7 +5243,7 @@ dependencies = [
 name = "url_formatter"
 version = "0.0.1"
 dependencies = [
- "icu_bidi",
+ "icu",
 ]
 
 [[package]]

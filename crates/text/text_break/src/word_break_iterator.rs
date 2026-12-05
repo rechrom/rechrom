@@ -23,7 +23,7 @@
 // Source: platform/text/text_break_iterator_icu.cc:633-704,819-845.
 // The UI-language locale is supplied by its existing embedding owner, as in
 // CurrentTextBreakLocaleID; it is not inferred from the document's language.
-use icu_bidi::ubrk_ffi as icu;
+use icu::ubrk_ffi as icu;
 use std::{
     cell::RefCell,
     ffi::{CStr, CString},

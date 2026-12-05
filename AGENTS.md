@@ -61,7 +61,7 @@ renames its crate. An engine folder holds only that engine's packages
 
 | Folder | Packages |
 |---|---|
-| `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values` and `dom_values`, `browser_tracing`, `executor`, `skia`, `icu_bidi`, `image_resource`, `navigation_history` |
+| `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values` and `dom_values`, `browser_tracing`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history` |
 | `loader/` | `loader`, `html_parser`, `loader_fetch`, `loader_network`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |

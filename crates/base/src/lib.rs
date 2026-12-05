@@ -410,7 +410,7 @@ pub mod number_conversion;
 
 
 /// Platform-neutral ICU text-search kernel; DOM/FindBuffer policy stays Editing.
-pub use icu_bidi::text_search_icu;
+pub use icu::text_search_icu;
 
 
 

@@ -68,7 +68,7 @@ impl<'a> FontFallbackIterator<'a> {
     pub(crate) fn HasLikelyScript(character: u32) -> bool {
         let mut status = 0;
         let script =
-            unsafe { icu_bidi::ubidi_ffi::uscript_getScript(character as i32, &mut status) };
+            unsafe { icu::ubidi_ffi::uscript_getScript(character as i32, &mut status) };
         status <= 0 && script != 0 && script != 1
     }
 

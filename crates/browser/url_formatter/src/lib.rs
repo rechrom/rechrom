@@ -4,7 +4,7 @@
 pub mod idn_spoof_checker;
 pub mod skeleton_generator;
 mod top_domains;
-use icu_bidi::idna::{Idna, UIDNA_CHECK_BIDI};
+use icu::idna::{Idna, UIDNA_CHECK_BIDI};
 use idn_spoof_checker::{IDNSpoofChecker, IDNSpoofCheckerResult};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {

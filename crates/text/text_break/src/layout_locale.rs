@@ -23,7 +23,7 @@ pub enum LineBreakStrictness {
     kLoose,
 }
 
-// Raw values from icu_bidi/unicode/uscript.h. A typed UScriptCode connection
+// Raw values from icu/unicode/uscript.h. A typed UScriptCode connection
 // remains pending; the values are retained here only for source behavior.
 const USCRIPT_COMMON: i32 = 0;
 const USCRIPT_ARABIC: i32 = 2;

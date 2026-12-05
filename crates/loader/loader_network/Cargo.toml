@@ -25,7 +25,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"
 tower-service = "0.3"
 url = "2.5.8"
 webpki-roots = "1"
-icu_bidi = { path = "../../base/icu_bidi" }
+icu = { path = "../../base/icu" }
 
 [dev-dependencies]
 h2 = "0.4.19"

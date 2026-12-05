@@ -28,7 +28,7 @@ members = [
     "crates/layout/layout_algo_forms",
     "crates/layout/layout_algo_replaced",
     "crates/layout/layout_algo_svg",
-    "crates/base/icu_bidi",
+    "crates/base/icu",
     "crates/layout/layout_algo_inline",
     "crates/layout/layout_algo_list",
     "crates/layout/layout_algo_out_of_flow",

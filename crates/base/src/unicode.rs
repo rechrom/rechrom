@@ -2,7 +2,7 @@
 
 // cpp: foundation/blink_base/wtf/text/unicode.h:79-115
 // Values are ICU's U_MASK(UCharCategory), using the category numbers in
-// icu_bidi/unicode/uchar.h:836-896.
+// icu/unicode/uchar.h:836-896.
 pub type CharCategory = u32;
 pub const kNoCategory: CharCategory = 0;
 pub const kOther_NotAssigned: CharCategory = 1 << 0;
@@ -41,7 +41,7 @@ pub fn HasLineBreakingPropertyComplexContext(c: i32) -> bool {
     const UCHAR_LINE_BREAK: i32 = 0x1008;
     const U_LB_COMPLEX_CONTEXT: i32 = 24;
     unsafe {
-        icu_bidi::ubidi_ffi::u_getIntPropertyValue(c, UCHAR_LINE_BREAK) == U_LB_COMPLEX_CONTEXT
+        icu::ubidi_ffi::u_getIntPropertyValue(c, UCHAR_LINE_BREAK) == U_LB_COMPLEX_CONTEXT
     }
 }
 
@@ -52,26 +52,26 @@ pub fn IsSpaceOrNewline(c: u16) -> bool {
         // cpp: foundation/blink_base/wtf/text/ascii_ctype.h:102-104
         c <= b' ' as u16 && (c == b' ' as u16 || (0x09..=0x0d).contains(&c))
     } else {
-        unsafe { icu_bidi::ubidi_ffi::u_charDirection(c as i32) == 9 }
+        unsafe { icu::ubidi_ffi::u_charDirection(c as i32) == 9 }
     }
 }
 
 // WTF unicode.h categoryMask; ICU's canonical general-category provider.
 pub fn Category(code_point: i32) -> CharCategory {
-    1 << unsafe { icu_bidi::ubidi_ffi::u_charType(code_point) }
+    1 << unsafe { icu::ubidi_ffi::u_charType(code_point) }
 }
 
 // WTF unicode.h:141-143; ICU u_ispunct category mask.
 pub fn IsPunct(c: i32) -> bool {
-    matches!(unsafe { icu_bidi::ubidi_ffi::u_charType(c) }, 19..=23 | 28..=29)
+    matches!(unsafe { icu::ubidi_ffi::u_charType(c) }, 19..=23 | 28..=29)
 }
 
 // WTF unicode.h:137-139; string_impl.cc:987-1002.
 pub fn IsPrintableChar(c: i32) -> bool {
-    unsafe { icu_bidi::ubidi_ffi::u_isprint(c) != 0 }
+    unsafe { icu::ubidi_ffi::u_isprint(c) != 0 }
 }
 pub fn StartsWithIgnoringCaseAndAccents(text: &[u16], prefix: &[u16]) -> bool {
-    icu_bidi::string_search::StringSearchIgnoringCaseAndAccents(prefix, text)
+    icu::string_search::StringSearchIgnoringCaseAndAccents(prefix, text)
         .is_some_and(|(index, _)| index == 0)
 }
 
@@ -86,7 +86,7 @@ fn WordClass(character: char) -> WordBoundaryClass {
     // ICU UCharCategory values. Letters, combining marks and numbers form a
     // word; connector punctuation keeps identifiers such as `foo_bar`
     // together. Space separators form their own selection unit.
-    let category = unsafe { icu_bidi::ubidi_ffi::u_charType(character as i32) };
+    let category = unsafe { icu::ubidi_ffi::u_charType(character as i32) };
     if (1..=11).contains(&category) || category == 22 {
         WordBoundaryClass::Word
     } else if (12..=14).contains(&category) || character.is_whitespace() {
@@ -151,20 +151,20 @@ mod tests {
 
 // WTF unicode.h IsSymbol/IsAlphanumeric; ICU u_issymbol/u_isalnum category masks.
 pub fn IsSymbol(c: i32) -> bool {
-    matches!(unsafe { icu_bidi::ubidi_ffi::u_charType(c) }, 24..=27)
+    matches!(unsafe { icu::ubidi_ffi::u_charType(c) }, 24..=27)
 }
 pub fn IsAlphanumeric(c: i32) -> bool {
-    matches!(unsafe { icu_bidi::ubidi_ffi::u_charType(c) }, 1..=5 | 9)
+    matches!(unsafe { icu::ubidi_ffi::u_charType(c) }, 1..=5 | 9)
 }
 
 // CharacterBreakIterator::Pool and NumGraphemeClusters, source
 // platform/text/character_break_iterator.cc:40-72,156-178. Iterator state is
 // thread-local; the borrowed UTF16 span is detached before returning to pool.
-struct CharacterBreakIteratorPool(Vec<*mut icu_bidi::ubrk_ffi::UBreakIterator>);
+struct CharacterBreakIteratorPool(Vec<*mut icu::ubrk_ffi::UBreakIterator>);
 impl Drop for CharacterBreakIteratorPool {
     fn drop(&mut self) {
         for iterator in self.0.drain(..) {
-            unsafe { icu_bidi::ubrk_ffi::ubrk_close(iterator) };
+            unsafe { icu::ubrk_ffi::ubrk_close(iterator) };
         }
     }
 }
@@ -180,19 +180,19 @@ pub fn NumGraphemeClusters(text: &[u16], locale: &std::ffi::CStr) -> usize {
     let iterator = CHARACTER_BREAK_ITERATORS
         .with(|pool| pool.borrow_mut().0.pop())
         .unwrap_or_else(|| unsafe {
-            icu_bidi::ubrk_ffi::ubrk_open(0, locale.as_ptr(), std::ptr::null(), 0, &mut error)
+            icu::ubrk_ffi::ubrk_open(0, locale.as_ptr(), std::ptr::null(), 0, &mut error)
         });
     if iterator.is_null() {
         return text.len();
     }
     if error > 0 {
         unsafe {
-            icu_bidi::ubrk_ffi::ubrk_close(iterator);
+            icu::ubrk_ffi::ubrk_close(iterator);
         }
         return text.len();
     }
     unsafe {
-        icu_bidi::ubrk_ffi::ubrk_setText(
+        icu::ubrk_ffi::ubrk_setText(
             iterator,
             text.as_ptr(),
             i32::try_from(text.len()).expect("ICU UTF16 length fits i32"),
@@ -204,8 +204,8 @@ pub fn NumGraphemeClusters(text: &[u16], locale: &std::ffi::CStr) -> usize {
     } else {
         let mut count = 0;
         unsafe {
-            icu_bidi::ubrk_ffi::ubrk_first(iterator);
-            while icu_bidi::ubrk_ffi::ubrk_next(iterator) != icu_bidi::ubrk_ffi::UBRK_DONE {
+            icu::ubrk_ffi::ubrk_first(iterator);
+            while icu::ubrk_ffi::ubrk_next(iterator) != icu::ubrk_ffi::UBRK_DONE {
                 count += 1;
             }
         }
@@ -213,23 +213,23 @@ pub fn NumGraphemeClusters(text: &[u16], locale: &std::ffi::CStr) -> usize {
     };
     error = 0;
     unsafe {
-        icu_bidi::ubrk_ffi::ubrk_setText(iterator, std::ptr::null(), 0, &mut error);
+        icu::ubrk_ffi::ubrk_setText(iterator, std::ptr::null(), 0, &mut error);
     }
     CHARACTER_BREAK_ITERATORS.with(|pool| pool.borrow_mut().0.push(iterator));
     count
 }
 /// ICU UCharDirection values, preserving WTF::unicode::Direction.
 pub fn Direction(character: u16) -> i32 {
-    unsafe { icu_bidi::ubidi_ffi::u_charDirection(character as i32) }
+    unsafe { icu::ubidi_ffi::u_charDirection(character as i32) }
 }
 
 /// ICU UCHAR_VARIATION_SELECTOR=36, uchar.h. Preserve the original source
 /// property query; emoji classification separately borrows generated tables.
 pub fn IsVariationSelector(code_point: u32) -> bool {
-    unsafe { icu_bidi::ubidi_ffi::u_hasBinaryProperty(code_point as i32, 36) != 0 }
+    unsafe { icu::ubidi_ffi::u_hasBinaryProperty(code_point as i32, 36) != 0 }
 }
 pub fn CombiningClass(code_point: u32) -> u8 {
-    unsafe { icu_bidi::ubidi_ffi::u_getCombiningClass(code_point as i32) }
+    unsafe { icu::ubidi_ffi::u_getCombiningClass(code_point as i32) }
 }
 
 // Blink smart_replace_cf.cc:45-48,82-83 / smart_replace_icu.cc:58-65,99-105.
@@ -256,7 +256,7 @@ pub fn SmartReplaceIsWhitespaceOrNewline(character: u32) -> bool {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        unsafe { icu_bidi::ubidi_ffi::u_hasBinaryProperty(character as i32, 31) != 0 }
+        unsafe { icu::ubidi_ffi::u_hasBinaryProperty(character as i32, 31) != 0 }
     }
 }
 pub fn SmartReplaceIsPunctuation(character: u32) -> bool {

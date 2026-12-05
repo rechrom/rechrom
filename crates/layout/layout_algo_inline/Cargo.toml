@@ -13,7 +13,7 @@ browser_tracing = { path = "../../base/tracing" }
 foundation = { path = "../../base" }
 font_engine = { path = "../../text/font_engine" }
 text_break = { path = "../../text/text_break" }
-icu_bidi = { path = "../../base/icu_bidi" }
+icu = { path = "../../base/icu" }
 # Base. Its `translation_in_progress` feature compiles the inline-facing base
 # surface (OffsetMapping, LayoutTextFragment, LayoutText dispatch arms) that
 # the inline sources name; the facade already enables it for every build.

@@ -187,7 +187,7 @@ mod tests {
         // Match the embedding's pre-worker ICU initialization. C.UTF-8's
         // en_US_POSIX tailoring otherwise assigns case primary weights even
         // at UCOL_PRIMARY; a browser UI locale uses normal Unicode collation.
-        icu_bidi::string_search::InitializeDefaultLocale(c"").unwrap();
+        icu::string_search::InitializeDefaultLocale(c"").unwrap();
         let options = options(&["zero", "\u{a0}Éclair", "Echo", "École"]);
         let session = TypeAhead::new();
         let mode = kMatchPrefix | kCycleFirstChar;

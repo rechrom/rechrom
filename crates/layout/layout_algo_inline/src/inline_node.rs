@@ -1275,7 +1275,7 @@ pub fn InlineNodeSegmentScriptRuns(
             let range = RunSegmenterRange {
                 start: 0,
                 end: text_content.length(),
-                script: icu_bidi::USCRIPT_LATIN,
+                script: icu::USCRIPT_LATIN,
                 render_orientation: RenderOrientation::kOrientationKeep,
                 font_fallback_priority: FontFallbackPriority::kText,
             };

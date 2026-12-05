@@ -1,7 +1,7 @@
 //! Chromium skeleton_generator.cc:46-342, preserving source variant bounds,
 //! breadth-first enumeration, ICU rules and alternate U+04CF skeleton.
 use crate::Error;
-use icu_bidi::spoof::{FrozenUnicodeSet, SpoofChecker, Transliterator, UnicodeSet};
+use icu::spoof::{FrozenUnicodeSet, SpoofChecker, Transliterator, UnicodeSet};
 use std::{
     collections::{BTreeSet, VecDeque},
     sync::Mutex,

@@ -1,7 +1,7 @@
 //! Chromium idn_spoof_checker.cc:184-594,648-836.
 use crate::skeleton_generator::SkeletonGenerator;
 use crate::{Error, SkeletonType, TopDomainEntry};
-use icu_bidi::spoof::{FrozenUnicodeSet, Regex, SpoofChecker, UnicodeSet};
+use icu::spoof::{FrozenUnicodeSet, Regex, SpoofChecker, UnicodeSet};
 use std::cell::RefCell;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IDNSpoofCheckerResult {
