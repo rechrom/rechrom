@@ -1420,17 +1420,9 @@ name = "foundation"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "foundation_base",
  "gfx",
  "icu_bidi",
  "smallvec",
-]
-
-[[package]]
-name = "foundation_base"
-version = "0.1.0"
-dependencies = [
- "gfx",
 ]
 
 [[package]]
@@ -2358,7 +2350,6 @@ name = "interaction_input"
 version = "0.0.1"
 dependencies = [
  "foundation",
- "foundation_base",
  "gfx",
 ]
 

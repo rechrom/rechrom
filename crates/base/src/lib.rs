@@ -3,22 +3,21 @@
 // The internal base crate owns the translated foundation primitives.
 // This crate assembles the remaining interfaces required by LayoutNG without
 // introducing reverse dependencies into those primitives.
-pub use foundation_base::blink_geometry::geometry::color_channel_keyword::ColorChannelKeyword;
-pub use foundation_base::blink_geometry::geometry::path_types::{LineCap, LineJoin, WindRule};
-pub use foundation_base::blink_geometry::geometry::physical_size::AspectRatioFit;
-pub use foundation_base::blink_geometry::geometry::{
+pub use blink_geometry::geometry::color_channel_keyword::ColorChannelKeyword;
+pub use blink_geometry::geometry::path_types::{LineCap, LineJoin, WindRule};
+pub use blink_geometry::geometry::physical_size::AspectRatioFit;
+pub use blink_geometry::geometry::{
     layout_unit::{kIndefiniteSize, FloorToInt, SnapSizeToPixelAllowingZero},
     LayoutRatioFromSizeF, LayoutUnit, LogicalDirection, MarginStrut, PhysicalDirection,
     PhysicalOffset, PhysicalSize,
 };
-pub use foundation_base::layout_features::blink_features;
-pub use foundation_base::layout_features::runtime_enabled_features::RuntimeEnabledFeatures;
-pub use foundation_base::range_geometry;
-pub use foundation_base::text::primitives::east_asian_spacing_type::EastAsianSpacingType;
-pub use foundation_base::text::primitives::han_kerning_char_type::HanKerningCharType;
-pub use foundation_base::text::primitives::text_justify::TextJustify;
-pub use foundation_base::text::primitives::unicode_bidi::{IsIsolated, IsOverride, UnicodeBidi};
-pub use foundation_base::text::primitives::{
+pub use layout_features::blink_features;
+pub use layout_features::runtime_enabled_features::RuntimeEnabledFeatures;
+pub use text::primitives::east_asian_spacing_type::EastAsianSpacingType;
+pub use text::primitives::han_kerning_char_type::HanKerningCharType;
+pub use text::primitives::text_justify::TextJustify;
+pub use text::primitives::unicode_bidi::{IsIsolated, IsOverride, UnicodeBidi};
+pub use text::primitives::{
     text_direction::{DirectionFromLevel, IsLtr, IsRtl},
     writing_mode::{
         IsFlippedBlocksWritingMode, IsFlippedLinesWritingMode, IsHorizontalTypographicMode,
@@ -29,7 +28,7 @@ pub use foundation_base::text::primitives::{
     },
     TabSize, TabSizeValueType, TextDirection, WritingDirectionMode, WritingMode,
 };
-pub use foundation_base::unsupported_layout::UnsupportedLayout;
+pub use unsupported_layout::UnsupportedLayout;
 pub use path_forward::{Path, PointAndTangent};
 pub use physical_conversions::{ToFlooredPoint, ToFlooredSize, ToRoundedPoint, ToRoundedSize};
 pub use physical_rect::PhysicalRect;
@@ -40,6 +39,10 @@ pub const RULE_NONZERO: WindRule = WindRule::RULE_NONZERO;
 pub mod atomic_string;
 pub mod begin_frame;
 pub mod blink_geometry;
+pub mod layout_features;
+pub mod range_geometry;
+pub mod text;
+pub mod unsupported_layout;
 pub mod blink_string;
 pub mod canvas_child_paint_state;
 pub mod casting;

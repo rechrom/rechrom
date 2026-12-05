@@ -31,7 +31,6 @@ enum Root {
 
 const ROOTS: &[(&str, Root)] = &[
     ("foundation", Root::Base),
-    ("foundation_base", Root::Base),
     // Blink platform/weborigin and its network / CSP values (crates/base/weborigin).
     ("weborigin", Root::Value),
     // CSS and ComputedStyle values more than one engine names (crates/base/style_values).
@@ -2910,4 +2909,52 @@ fn loader_three_doors() {
         }
     }
     assert!(violations.is_empty(), "Loader doors (AGENTS.md 1.3 Loader):\n{}", violations.join("\n"));
+}
+
+/// foundation (crates/base) holds Blink platform/wtf and heap, and the Blink
+/// platform geometry and graphics values every tier names (LayoutUnit,
+/// PhysicalRect, Length and calc(), Color, TransformOperations). Values one
+/// engine owns live in that engine; values several engines above the platform
+/// share live in a named value root (weborigin, style_values, dom_values, gfx).
+/// A new foundation module needs a deliberate entry here.
+const FOUNDATION_MODULES: &[&str] = &[
+    "atomic_string", "begin_frame", "blink_geometry", "blink_string", 
+    "calculation_expression_node", "calculation_operator", "calculation_value", 
+    "canvas_child_paint_state", "casting", "clear_collection_scope", "color", 
+    "compositor_element_id", "cpp_ostream", "disallow_new_wrapper", 
+    "display_adjustment_context", "dynamic_range_limit", "evaluation_input", "gc_heap", 
+    "gc_member", "graphics_enums", "graphics_types", "hanging_punctuation", 
+    "hash_containers", "hash_functions", "heap_hash_containers", "heap_vector", 
+    "identity_hash", "image_animation_enum", "infinite_int_rect", "keywords", 
+    "language", "layout_boundary_geometry", "layout_boundary_style", 
+    "layout_boundary_transform", "layout_features", "layout_hit_test", "length", 
+    "length_box", "length_functions", "length_point", "length_size", 
+    "lifecycle_invalidation", "math_functions", "math_transform", "native_path", 
+    "nullable_utf16_string", "number_conversion", "overlay_scrollbar_clip_behavior", 
+    "overscroll", "paint_invalidation_reason", "paint_property_update_reason", 
+    "paint_rect", "path_forward", "physical_conversions", "physical_rect", 
+    "pod_interval_tree", "qualified_name", "range_geometry", "rapidhash", 
+    "resolved_underline_position", "scoped_refptr", "scrollbar_part", 
+    "scrollbar_theme_settings", "shape_path", "string_statics", "string_view", 
+    "svg_path_byte_stream", "text", "text_decoration_geometry", "text_offset_map", 
+    "text_position", "threading_traits", "touch_action", "transform_operation_type", 
+    "transform_operations", "unicode", "unique_object_id", "unsupported_layout", 
+    "values_equivalent", "vector_ext", "wtf_size_t", "wtf_uchar",
+];
+
+#[test]
+fn foundation_holds_only_base_values() {
+    let lib = std::fs::read_to_string(root().join("crates/base/src/lib.rs")).expect("read foundation lib.rs");
+    let mut found: Vec<String> = lib
+        .lines()
+        .filter_map(|line| line.strip_prefix("pub mod ").or_else(|| line.strip_prefix("mod ")))
+        .map(|rest| rest.trim_end_matches(';').trim().to_string())
+        .collect();
+    found.sort();
+    found.dedup();
+    let extra: Vec<_> = found.iter().filter(|m| !FOUNDATION_MODULES.contains(&m.as_str())).collect();
+    assert!(
+        extra.is_empty(),
+        "new foundation modules {extra:?}: move engine values to their engine or a named value root, or list them in FOUNDATION_MODULES"
+    );
 }
