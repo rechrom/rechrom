@@ -3216,3 +3216,115 @@ fn browser_reaches_frame_tree_through_accessor() {
          through PageState::FrameTree()"
     );
 }
+
+/// Frame code reaches the Page only through the frame API (page/frame_api.rs:
+/// LocalFrame::Page, ScheduleVisualUpdate, CurrentDocument, ...), not by
+/// naming PageState or upgrading a Page back-pointer. This ratchet holds each
+/// file's remaining count; it may only go down. Lower a file's entry when you
+/// remove uses; a file not listed must have none.
+#[test]
+fn browser_frame_code_page_access_only_goes_down() {
+    const ALLOWED: &[(&str, usize)] = &[
+    ("page/animations.rs", 1),
+    ("page/canvas_2d.rs", 2),
+    ("page/compositor_host.rs", 1),
+    ("page/compositor_input.rs", 2),
+    ("page/drag_image.rs", 4),
+    ("page/event_timing.rs", 3),
+    ("page/frame_events.rs", 2),
+    ("page/frame_loader.rs", 1),
+    ("page/frame_selection_host.rs", 1),
+    ("page/layout_shift_input.rs", 4),
+    ("page/local_frame.rs", 19),
+    ("page/local_frame_event_handler.rs", 5),
+    ("page/local_frame_focus.rs", 19),
+    ("page/local_frame_history.rs", 1),
+    ("page/local_frame_input.rs", 4),
+    ("page/local_frame_intersection.rs", 2),
+    ("page/local_frame_navigation.rs", 12),
+    ("page/local_frame_scroll.rs", 3),
+    ("page/local_frame_window.rs", 9),
+    ("page/main_compositor.rs", 2),
+    ("page/middle_click_autoscroll.rs", 2),
+    ("page/mouse_autoscroll.rs", 2),
+    ("page/native_event_handler_host.rs", 6),
+    ("page/navigation_api.rs", 5),
+    ("page/navigation_api/anchor_navigation.rs", 2),
+    ("page/opening.rs", 7),
+    ("page/page_scale.rs", 1),
+    ("page/pointer_geometry.rs", 3),
+    ("page/pointer_scroll_controls.rs", 8),
+    ("page/popup_tasks.rs", 9),
+    ("page/programmatic_scroll.rs", 3),
+    ("page/resident_editing_positions.rs", 1),
+    ("page/routing.rs", 1),
+    ("page/script_host.rs", 1),
+    ("page/scripting.rs", 1),
+    ("page/scripting/owners.rs", 9),
+    ("page/scroll.rs", 2),
+    ("page/select_control_host.rs", 2),
+    ("page/synchronous_presenter/absent.rs", 8),
+    ("page/synchronous_presenter/present.rs", 11),
+    ("page/validation_message.rs", 2),
+    ("page/web_animations.rs", 2),
+    ];
+    // The Page core may name PageState freely.
+    const CORE: &[&str] = &[
+        "page/lifecycle.rs",
+        "page/construction.rs",
+        "page/frame_api.rs",
+    ];
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("read browser src").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let src = root().join("crates/browser/src");
+    let mut files = Vec::new();
+    walk(&src.join("page"), &mut files);
+    let mut over = Vec::new();
+    for path in files {
+        let relative = path.strip_prefix(&src).unwrap().to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
+        if relative.contains("test")
+            || CORE.contains(&relative.as_str())
+            || relative.starts_with("page/lifecycle/")
+        {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("read source");
+        let count: usize = text
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .map(|line| {
+                let mut n = line.matches(".page.upgrade()").count();
+                let mut rest = line;
+                while let Some(i) = rest.find("PageState") {
+                    let before = rest[..i].chars().next_back();
+                    let after = rest[i + "PageState".len()..].chars().next();
+                    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+                    if !word(before) && !word(after) {
+                        n += 1;
+                    }
+                    rest = &rest[i + "PageState".len()..];
+                }
+                n
+            })
+            .sum();
+        let allowed = ALLOWED
+            .iter()
+            .find(|(file, _)| *file == relative)
+            .map_or(0, |(_, n)| *n);
+        if count > allowed {
+            over.push(format!("{relative}: {count} (allowed {allowed})"));
+        }
+    }
+    assert!(
+        over.is_empty(),
+        "frame code gained PageState / page-upgrade uses; reach the Page through the frame API (page/frame_api.rs): {over:?}"
+    );
+}

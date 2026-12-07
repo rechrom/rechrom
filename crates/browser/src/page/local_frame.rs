@@ -1240,6 +1240,9 @@ impl LocalFrame {
         Ok(runtime)
     }
     pub(super) fn InstallPreparedDocument(&self, runtime: Rc<FrameDocument>) {
+        if let Some(frame) = self.domain.upgrade().and_then(|tree| tree.Frame(self.state.Identity())) {
+            runtime.BindFrame(&frame);
+        }
         // DocumentLoader::ShouldReuseDefaultView is independent of whether
         // ScriptController has materialized a realm for this Window.
         let reuse_window = self.runtime.borrow().as_ref().is_none_or(|old| {

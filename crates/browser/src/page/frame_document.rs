@@ -25,6 +25,8 @@ pub(crate) struct FrameDocument {
     /// The frame's ResourceFetcher (FrameFetchContext), set when the
     /// Document connects its resources.
     pub(crate) resources: RefCell<Option<Rc<DocumentResourceFetcher>>>,
+    /// The LocalFrame this is the current Document of (bound at install).
+    pub(crate) frame: RefCell<Weak<super::local_frame::LocalFrame>>,
     /// The frame's ConstraintSpace (the main frame shares the Page's).
     pub(crate) constraints: Rc<RefCell<ConstraintSpace>>,
     /// Window credentialless (iframe credentialless attribute).
@@ -155,6 +157,7 @@ impl FrameDocument {
             blocking_wheel_registry_dirty: Cell::new(false),
             view,
             resources: RefCell::new(None),
+            frame: RefCell::new(Weak::new()),
             constraints,
             window_credentialless: false,
             loader: None,
@@ -288,5 +291,16 @@ impl<T> std::ops::Deref for CommittedDocumentOwner<T> {
         // replaced, until `ReleaseRetired`, whose contract excludes live
         // borrows; the returned reference is bounded by the borrow of `self`.
         unsafe { &*owner }
+    }
+}
+
+impl FrameDocument {
+    /// The LocalFrame this Document belongs to (Document::GetFrame).
+    pub(crate) fn Frame(&self) -> Option<Rc<super::local_frame::LocalFrame>> {
+        self.frame.borrow().upgrade()
+    }
+    /// LocalFrame::SetDocument: binds the frame this Document is installed in.
+    pub(crate) fn BindFrame(&self, frame: &Rc<super::local_frame::LocalFrame>) {
+        *self.frame.borrow_mut() = Rc::downgrade(frame);
     }
 }

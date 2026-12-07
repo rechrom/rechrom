@@ -514,6 +514,11 @@ impl PageState {
     /// The Page services the current main Document binds when it becomes
     /// the main frame's.
     fn InstallMainDocument(self: &Rc<Self>) {
+        // The main frame's current Document, as a child frame's runtime is.
+        let main_frame = self.FrameTree().main_frame.clone();
+        let document = self.main.Current();
+        document.BindFrame(&main_frame);
+        *main_frame.runtime.borrow_mut() = Some(document);
         // StyleEngine::StyleEngine: the new Document's StyleEngine binds its
         // CSSFontSelector and reads the frame's MediaValues and LayoutTheme.
         // The ConstraintSpace is the Page domain's live owner, which survives
