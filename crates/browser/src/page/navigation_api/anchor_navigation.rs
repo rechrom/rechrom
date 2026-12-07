@@ -275,23 +275,6 @@ impl super::super::local_frame::LocalFrameDomain {
         )
     }
 }
-impl NavigationWindowEnvironment {
-    pub(super) fn AnchorLoaderHost(&self) -> Rc<NativeAnchorNavigationHost> {
-        let domain = self
-            .page
-            .borrow()
-            .upgrade()
-            .and_then(|page| page.local_frames.get().cloned())
-            .expect("live Window FrameTree");
-        domain
-            .AnchorNavigationHost(
-                self.frame
-                    .upgrade()
-                    .map_or(domain.root, |frame| frame.state.Identity()),
-            )
-            .expect("Window Frame loader service")
-    }
-}
 impl FrameLoadRequestEnvironment for NativeAnchorNavigationHost {
     fn InitiatorSecurityOriginOwner(&self) -> Rc<dyn weborigin::security::SecurityOriginOwner> {
         self.Document()
