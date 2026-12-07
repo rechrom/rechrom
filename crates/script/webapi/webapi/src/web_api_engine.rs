@@ -359,6 +359,27 @@ impl WebApiEngine {
         self.window.borrow_mut().BindRuntime(realm);
     }
 
+    /// LocalWindowProxy::Initialize for a new window realm
+    /// (local_window_proxy.cc): binds the window's host-object namespace and
+    /// runtime, then evaluates the bootstrap IDL sources in the realm. The
+    /// bootstrap exceptions return in source order.
+    pub fn InstallWindowRealm(
+        &self,
+        runtime: &mut dyn JavaScriptRuntime,
+        realm: &JavaScriptRealm,
+    ) -> Result<Vec<JavaScriptException>, JavaScriptException> {
+        self.BindInitialHostObjectNamespace(runtime, realm)?;
+        self.BindRuntime(realm);
+        Ok(Self::BootstrapSources()
+            .iter()
+            .filter_map(|source| {
+                runtime
+                    .EvaluateBootstrap(realm, &source.source, &source.source_name)
+                    .exception
+            })
+            .collect())
+    }
+
     pub fn BindInitialHostObjectNamespace(
         &self,
         runtime: &mut dyn JavaScriptRuntime,

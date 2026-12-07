@@ -122,10 +122,6 @@ impl PageScripts {
         web_api.ApplyMutation(WebApiMutation::SetForcedColors(state.forced_colors.get()));
         let mut script = ScriptEngine::new(runtime, web_api.WindowBindings().clone());
         let realm = script.Realm().clone();
-        web_api
-            .BindInitialHostObjectNamespace(script.RuntimeMut(), &realm)
-            .unwrap_or_else(|error| std::panic::panic_any(error));
-        web_api.BindRuntime(script.Realm());
         let bootstrap_sources = WebApiEngine::BootstrapSources();
         let started = browser_tracing::profile_input()
             .then(std::time::Instant::now);
@@ -133,7 +129,9 @@ impl PageScripts {
             .iter()
             .map(|source| source.source.len())
             .sum::<usize>();
-        let bootstrap_errors = script.EvaluateBootstrap(&bootstrap_sources);
+        let bootstrap_errors = web_api
+            .InstallWindowRealm(script.RuntimeMut(), &realm)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         if let Some(start) = started {
             eprintln!(
                 "javascript-realm-profile phase=bootstrap bytes={} ms={:.3}",

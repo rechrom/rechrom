@@ -497,15 +497,13 @@ impl PageScripts {
         let mut script = self.script.borrow_mut();
         let old_realm = script.InstallNewWindow(prepared.next.web_api.RealmGlobalHost());
         let realm = script.Realm().clone();
-        prepared
+        prepared.next.document_executor.BindWeak(&realm);
+        prepared.next.interaction.BindRealm(&realm);
+        let bootstrap_errors = prepared
             .next
             .web_api
-            .BindInitialHostObjectNamespace(script.RuntimeMut(), &realm)
+            .InstallWindowRealm(script.RuntimeMut(), &realm)
             .unwrap_or_else(|error| std::panic::panic_any(error));
-        prepared.next.document_executor.BindWeak(script.Realm());
-        prepared.next.web_api.BindRuntime(script.Realm());
-        prepared.next.interaction.BindRealm(script.Realm());
-        let bootstrap_errors = script.EvaluateBootstrap(&WebApiEngine::BootstrapSources());
         Ok(InstalledPageWindow {
             prepared,
             old_realm,

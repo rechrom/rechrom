@@ -314,19 +314,11 @@ impl LocalFrameScriptFactory {
                 .RuntimeMut()
                 .CreateChildRealm(&parent, global)
                 .map_err(|error| io::Error::other(error.message))?;
-            web_api
-                .BindInitialHostObjectNamespace(script.RuntimeMut(), &realm)
+            let bootstrap_errors = web_api
+                .InstallWindowRealm(script.RuntimeMut(), &realm)
                 .map_err(|error| io::Error::other(error.message))?;
-            web_api.BindRuntime(&realm);
-            for source in WebApiEngine::BootstrapSources() {
-                let result = script.RuntimeMut().EvaluateBootstrap(
-                    &realm,
-                    &source.source,
-                    &source.source_name,
-                );
-                if let Some(error) = result.exception {
-                    return Err(io::Error::other(error.message));
-                }
+            if let Some(error) = bootstrap_errors.into_iter().next() {
+                return Err(io::Error::other(error.message));
             }
             realm
         };
