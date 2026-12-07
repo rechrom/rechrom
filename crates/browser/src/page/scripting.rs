@@ -151,6 +151,11 @@ impl PageScripts {
             true,
             None,
         );
+        // LocalDOMWindow::InstallNewDocument: the Document's element event
+        // tasks (frame_events) post to this Window.
+        state
+            .main
+            .BindEventWindow(&owners.web_api, &owners.interaction, client.clone());
         let factory = Rc::new(super::local_frame_navigation::LocalFrameScriptFactory::new(
             Rc::downgrade(&script),
             window_factory.xhr.clone(),
@@ -392,12 +397,13 @@ impl PageScripts {
         }
         self.Checkpoint();
     }
-    pub(super) fn DispatchImageEvent(&mut self, id: u64, loaded: bool) {
-        self.owners.state.QueueImageEvent(id, loaded);
+    pub(super) fn DispatchImageEvent(&mut self, id: u64, _: bool) {
+        self.owners.state.main.QueueImageEvent(id);
     }
     pub(super) fn DispatchStyleSheetEvent(&mut self, id: u64, signature: String, loaded: bool) {
         self.owners
             .state
+            .main
             .QueueStyleSheetEvent(id, signature, loaded);
     }
     pub(super) fn LoaderServices(&self) -> LoaderScriptServices {
@@ -428,28 +434,16 @@ impl PageScripts {
             })
         };
         self.flush_dynamic_scripts = Some(flush_dynamic_scripts.clone());
-        let weak_window = Rc::downgrade(self.owners.web_api.WindowBindings());
-        let weak_state = Rc::downgrade(&self.owners.state);
-        let weak_bindings = Rc::downgrade(self.owners.web_api.DOMBindings());
-        let engine = self.Engine();
         self.owners
             .web_api
             .SetTaskRegistrationFlusher(Rc::new(move || {
                 let _trace = browser_tracing::span("task", "Page.FlushTaskRegistrations");
                 flush_dynamic_scripts();
-                if let Some(window) = weak_window.upgrade() {
-                    if let (Some(state), Some(bindings)) =
-                        (weak_state.upgrade(), weak_bindings.upgrade())
-                    {
-                        EnqueueImageEventTasks(&state, &window, &bindings, &engine);
-                        EnqueueStyleSheetEventTasks(&state, &window, &bindings, &engine);
-                    }
-                }
             }));
     }
     #[cfg(test)]
     pub(super) fn DrainImageEventTasks(&mut self) {
-        while !self.owners.state.pending_image_events.borrow().is_empty() {
+        while self.owners.state.main.HasPendingImageEvents() {
             self.FlushTasks();
             let client = self.owners.state.client.clone();
             let mut script = self.script.borrow_mut();
@@ -462,24 +456,6 @@ impl PageScripts {
         }
     }
     pub(super) fn FlushTasks(&self) {
-        EnqueueSelectionchangeEventTasks(
-            &self.owners.state,
-            self.owners.web_api.WindowBindings(),
-            self.owners.web_api.DOMBindings(),
-            &self.Engine(),
-        );
-        EnqueueImageEventTasks(
-            &self.owners.state,
-            self.owners.web_api.WindowBindings(),
-            self.owners.web_api.DOMBindings(),
-            &self.Engine(),
-        );
-        EnqueueStyleSheetEventTasks(
-            &self.owners.state,
-            self.owners.web_api.WindowBindings(),
-            self.owners.web_api.DOMBindings(),
-            &self.Engine(),
-        );
         if let Some(flush) = &self.flush_dynamic_scripts {
             flush();
         }
@@ -749,8 +725,8 @@ impl PageScripts {
                                 .state
                                 .TryApplyDOMMutationInTurn(
                                     &mutation,
-                                    &mut |id, loaded| {
-                                        self.owners.state.QueueImageEvent(id, loaded);
+                                    &mut |id, _| {
+                                        self.owners.state.main.QueueImageEvent(id);
                                     },
                                     Some(&mut turn),
                                 )

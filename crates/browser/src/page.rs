@@ -12,14 +12,13 @@ mod main_compositor_effect;
 pub(crate) mod lifecycle;
 mod frame_document;
 mod frame_dom_host;
+mod frame_events;
 pub(crate) use frame_document::FrameDocument;
 mod document_images;
 mod tasks;
 mod loading;
 mod compositor_host;
 mod script_host;
-mod resources;
-use resources::{EnqueueImageEventTasks, EnqueueSelectionchangeEventTasks, EnqueueStyleSheetEventTasks};
 mod animations;
 mod construction;
 mod routing;
@@ -677,18 +676,6 @@ impl ScriptLoadClient for ScriptClient {
 
 #[cfg(test)]
 mod layout_output_tests;
-struct PendingImageEvent {
-    id: u64,
-    ticket: dom::persistent_document::HTMLImageLoaderEventTicket,
-    loaded: bool,
-    active: Rc<Cell<bool>>,
-}
-struct PendingStyleSheetEvent {
-    id: u64,
-    signature: String,
-    loaded: bool,
-    active: Rc<Cell<bool>>,
-}
 #[derive(Clone, Copy)]
 struct PendingTextOverflowLayoutInvalidation {
     document_identity: u128,
@@ -1109,11 +1096,6 @@ struct PageState {
     /// announces loader monitoring transitions; lifecycle visibility checks
     /// must not rediscover them with a document-wide geometry walk.
     lazy_image_nodes: RefCell<HashSet<u64>>,
-    image_events: RefCell<Vec<PendingImageEvent>>,
-    pending_image_events: RefCell<HashMap<u64, Rc<Cell<bool>>>>,
-    style_sheet_events: RefCell<Vec<PendingStyleSheetEvent>>,
-    pending_style_sheet_events: RefCell<HashMap<u64, Rc<Cell<bool>>>>,
-    selectionchange_event_targets: RefCell<Vec<u64>>,
     pending_text_overflow_layout_invalidations: RefCell<Vec<PendingTextOverflowLayoutInvalidation>>,
     scroll_finished_hover_dirty: Cell<bool>,
     dirty: Cell<bool>,
@@ -2721,8 +2703,8 @@ impl Drop for Page {
             .borrow()
             .GetDocument()
             .SetLifecycleActive(false);
-        self.state.CancelImageEvents();
-        self.state.CancelStyleSheetEvents();
+        self.state.main.CancelImageEvents();
+        self.state.main.CancelStyleSheetEvents();
         self.state.connected_resources.SetScriptPreparer(None);
     }
 }
@@ -2740,67 +2722,12 @@ impl DocumentResourceFetcherClient for ScopedResourceClient<'_> {
     fn Host(&self) -> &dyn DocumentResourceHost {
         &*self.state
     }
-    fn DispatchImageEvent(&mut self, id: u64, loaded: bool) {
-        self.state.QueueImageEvent(id, loaded);
+    fn DispatchImageEvent(&mut self, id: u64, _: bool) {
+        self.state.main.QueueImageEvent(id);
     }
     fn DispatchStyleSheetEvent(&mut self, id: u64, signature: String, loaded: bool) {
-        self.state.QueueStyleSheetEvent(id, signature, loaded);
+        self.state.main.QueueStyleSheetEvent(id, signature, loaded);
     }
-}
-// Source image_loader.cc DispatchPendingLoadEvent / DispatchPendingErrorEvent
-// and html_link_element.cc DispatchPendingEvent: DispatchEvent(*Event::Create(
-// kLoad or kError)), a plain Event that neither bubbles nor cancels.
-fn ResourceElementEvent(
-    engine: &::interaction::Interaction<'_>,
-    loaded: bool,
-) -> ::interaction::events::EventRef {
-    use ::interaction::events::{Event, EventRef};
-    let clock = engine.Query().EventClock();
-    EventRef::new(Event::CreateWithType(
-        if loaded { "load" } else { "error" },
-        clock.as_ref(),
-    ))
-}
-struct JavaScriptResourceClient<'a> {
-    state: Rc<PageState>,
-    bindings: Rc<RefCell<DOMJavaScriptBindings>>,
-    runtime: &'a mut dyn JavaScriptRuntime,
-    realm: &'a JavaScriptRealm,
-    engine: ::interaction::Interaction<'static>,
-}
-impl DocumentResourceFetcherClient for JavaScriptResourceClient<'_> {
-    fn HasJavaScript(&self) -> bool {
-        true
-    }
-    fn Host(&self) -> &dyn DocumentResourceHost {
-        &*self.state
-    }
-    fn DispatchImageEvent(&mut self, id: u64, loaded: bool) {
-        self.state.QueueImageEvent(id, loaded);
-    }
-    fn DispatchStyleSheetEvent(&mut self, id: u64, signature: String, loaded: bool) {
-        self.state.QueueStyleSheetEvent(id, signature, loaded);
-    }
-}
-
-
-
-
-// cpp: browser/browser.cc:702-734
-fn DispatchListeners(
-    state: &PageState,
-    bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
-    invocation: &EventListenerInvocation<'_>,
-    runtime: &mut dyn JavaScriptRuntime,
-    realm: &JavaScriptRealm,
-) -> ::interaction::events::EventListenerResult {
-    DOMJavaScriptBindings::DispatchEventListeners(
-        bindings,
-        invocation,
-        runtime,
-        realm,
-        &mut |error| state.client.borrow_mut().DidReportScriptError(error),
-    )
 }
 
 // cpp: browser/browser.cc:1859-1877

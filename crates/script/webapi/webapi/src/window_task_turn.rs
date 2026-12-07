@@ -121,8 +121,8 @@ impl WindowJavaScriptBindings {
             }
         }
         // FrameRequestCallbackCollection::ExecuteFrameCallbacks makes one V8
-        // call per callback; tasks the callbacks registered (image/stylesheet
-        // events, prepared scripts) only run after this rendering step, so
+        // call per callback; tasks the callbacks registered (prepared
+        // scripts; image and stylesheet events post their own tasks) only run after this rendering step, so
         // they are queued once for the whole collection, in the same order.
         let flusher = window.borrow().task_registration_flusher.clone();
         if let Some(flusher) = flusher {

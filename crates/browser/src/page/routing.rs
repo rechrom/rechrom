@@ -68,7 +68,7 @@ impl PageState {
                     continue;
                 }
             }
-            self.CancelImageEvent(node_id);
+            self.main.CancelImageEvent(node_id);
             resources
                 .UpdateHTMLImageLoader(
                     index,

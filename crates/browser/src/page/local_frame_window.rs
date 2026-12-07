@@ -19,7 +19,6 @@ pub(super) struct LocalFrameWindow {
     pub(super) interaction: Rc<crate::interaction_services::PageInteraction>,
     pub(super) navigation: Rc<super::navigation_api::NavigationWindowEnvironment>,
     pub(super) connected: Rc<document_resources::ConnectedResourceDiscovery>,
-    pending_events: Rc<Cell<usize>>,
     page: Weak<PageState>,
 }
 impl LocalFrameScriptFactory {
@@ -283,17 +282,23 @@ impl LocalFrameScriptFactory {
             credentialless: FrameCredentialless(frame),
             interaction,
             connected: connected.clone(),
-            pending_events: Rc::new(Cell::new(0)),
             page: frame
                 .domain
                 .upgrade()
                 .map_or_else(Weak::new, |domain| domain.page.Downgrade()),
         });
+        // LocalDOMWindow::InstallNewDocument: the Document's element event
+        // tasks (frame_events) post to this Window.
+        if let Some(page) = window.page.upgrade() {
+            runtime
+                .doc
+                .BindEventWindow(&window.web_api, &window.interaction, page.client.clone());
+        }
         let target = Rc::downgrade(frame);
         let original = runtime.doc.document.clone();
         let discovery = connected.clone();
         let resources = runtime.doc.Resources().expect("child frame ResourceFetcher");
-        let event_window = Rc::downgrade(&window);
+        let event_document = Rc::downgrade(&runtime.doc);
         window.web_api.DOMBindings().borrow_mut().SetScopedMutationEmitter(Rc::new(move |mutation, _| {
             let effects = original.ApplyDOMMutation(mutation)?;
             discovery.ProcessRenderBlockingMutations();
@@ -309,8 +314,8 @@ impl LocalFrameScriptFactory {
                     ResourceRequest::DiscoverConnectedSubtree(request) => {
                         let node = original.borrow().GetDocument().FindNodeById(request.root_node_id);
                         if let Some(node) = node {
-                            discovery.PrepareSubtree(node, request.prepare_scripts, &mut |id, loaded| {
-                                if let Some(window) = event_window.upgrade() { window.QueueImageEvent(id, loaded); }
+                            discovery.PrepareSubtree(node, request.prepare_scripts, &mut |id, _| {
+                                if let Some(doc) = event_document.upgrade() { doc.QueueImageEvent(id); }
                             }).unwrap_or_else(|error| std::panic::panic_any(error));
                         }
                     }
@@ -665,132 +670,6 @@ impl script_runner::window_proxy::WindowProxyTarget for FrameWindowProxyTarget {
 }
 use script_runner::window_proxy::CanAccess;
 
-impl LocalFrameWindow {
-    pub(super) fn PendingEvents(&self) -> usize {
-        self.pending_events.get()
-    }
-    pub(super) fn QueueImageEvent(&self, id: u64, loaded: bool) {
-        let ticket = {
-            let owner = self.document.borrow();
-            let doc = owner.GetDocument();
-            doc.FindNodeById(id)
-                .and_then(|node| doc.ExistingHTMLImageLoader(node))
-                .and_then(|loader| loader.TakeEventTicket())
-        };
-        let Some(ticket) = ticket else {
-            return;
-        };
-        if (ticket.event == dom::persistent_document::ImageLoaderEvent::Load) != loaded {
-            return;
-        }
-        let document = self.document.clone();
-        let bindings = self.web_api.DOMBindings().clone();
-        let engine = self.interaction.Engine().clone();
-        let page = self.page.clone();
-        let pending = self.pending_events.clone();
-        pending.set(pending.get() + 1);
-        self.web_api
-            .WindowBindings()
-            .borrow_mut()
-            .EnqueueTaskWithRuntime(
-                Box::new(move |runtime, realm| {
-                    pending.set(pending.get().saturating_sub(1));
-                    let delay = {
-                        let owner = document.borrow();
-                        let doc = owner.GetDocument();
-                        if doc
-                            .FindNodeById(id)
-                            .is_some_and(|node| doc.NodeHandle(node) == ticket.loader.Element())
-                        {
-                            ticket.loader.BeginEventDispatch(&ticket)
-                        } else {
-                            None
-                        }
-                    };
-                    let Some(_delay) = delay else {
-                        return;
-                    };
-                    let skip = {
-                        let owner = document.borrow();
-                        let doc = owner.GetDocument();
-                        doc.FindNodeById(id)
-                            .is_some_and(|node| doc.HTMLImageLoaderShouldSkipEventDispatch(node))
-                    };
-                    if !skip {
-                        DispatchDOMEvent(
-                            &document,
-                            &bindings,
-                            &engine,
-                            &page,
-                            id,
-                            if loaded {
-                                EventType::kLoad
-                            } else {
-                                EventType::kCustom
-                            },
-                            runtime,
-                            realm,
-                        );
-                    }
-                }),
-                None,
-            );
-    }
-    pub(super) fn QueueStyleSheetEvent(&self, id: u64, signature: String, loaded: bool) {
-        let document = self.document.clone();
-        let bindings = self.web_api.DOMBindings().clone();
-        let engine = self.interaction.Engine().clone();
-        let page = self.page.clone();
-        let pending = self.pending_events.clone();
-        pending.set(pending.get() + 1);
-        self.web_api
-            .WindowBindings()
-            .borrow_mut()
-            .EnqueueTaskWithRuntime(
-                Box::new(move |runtime, realm| {
-                    pending.set(pending.get().saturating_sub(1));
-                    let valid = {
-                        let owner = document.borrow();
-                        let doc = owner.GetDocument();
-                        doc.FindNodeById(id).is_some_and(|node| {
-                            let node = doc.Node(node);
-                            let attr = |name| {
-                                node.FindAttribute(name)
-                                    .map_or("", |attribute| attribute.value.as_str())
-                            };
-                            node.IsHTMLElement("link")
-                                && format!(
-                                    "{}\0{}\0{}\0{}\0{}\0{}",
-                                    attr("href"),
-                                    attr("rel"),
-                                    attr("type"),
-                                    node.FindAttribute("disabled").is_some(),
-                                    attr("title"),
-                                    attr("media")
-                                ) == signature
-                        })
-                    };
-                    if valid {
-                        DispatchDOMEvent(
-                            &document,
-                            &bindings,
-                            &engine,
-                            &page,
-                            id,
-                            if loaded {
-                                EventType::kLoad
-                            } else {
-                                EventType::kCustom
-                            },
-                            runtime,
-                            realm,
-                        );
-                    }
-                }),
-                None,
-            );
-    }
-}
 impl LocalFrameDomain {
     pub(super) fn QueueOwnerLoadEvent(
         &self,
@@ -1010,42 +889,6 @@ impl LocalFrameDomain {
             }
         }
         None
-    }
-}
-
-impl LocalFrameWindow {
-    pub(super) fn QueueSelectionchangeEvent(&self, target: u64) {
-        let document = self.document.clone();
-        let interaction = self.interaction.clone();
-        let engine = self.interaction.Engine().clone();
-        let page = self.page.clone();
-        self.web_api.WindowBindings().borrow_mut().EnqueueTaskWithRuntime(Box::new(move |runtime, realm| {
-            let connected = {
-                let mut owner = document.borrow_mut();
-                let document = owner.GetDocumentMut();
-                document.ClearScheduledSelectionchangeEvent(target);
-                document.IsActive() && document.FindNodeById(target).is_some()
-            };
-            if connected {
-                let runtime = RefCell::new(runtime);
-                let listeners = Rc::new(|invocation: &EventListenerInvocation<'_>, source_document: &interaction::mutation::InteractionDocument, _: &interaction::output::InteractionDOMMutationEmitter| {
-                    interaction.DispatchListeners(source_document, invocation, &mut **runtime.borrow_mut(), realm, &mut |error| { if let Some(page) = page.upgrade() { page.client.borrow_mut().DidReportScriptError(error); } })
-                });
-                // The compatibility Event's flags (bubbling, cancelable,
-                // composed) are kept until the Blink selectionchange creator
-                // is translated.
-                let event = {
-                    use interaction::events::{Event, EventInit, EventRef};
-                    let clock = engine.Query().EventClock();
-                    EventRef::new(Event::CreateWithInitializer(
-                        "selectionchange",
-                        &EventInit { bubbles: true, cancelable: true, composed: true },
-                        clock.as_ref(),
-                    ))
-                };
-                engine.WithScopedListeners(listeners).DispatchNativeDOMEvent(event, target, &document.Handle());
-            }
-        }), None);
     }
 }
 

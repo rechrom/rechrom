@@ -1164,9 +1164,9 @@ impl LoaderHost for FrameLoaderHost {
             completed,
             pending_image_events: self
                 .0
-                .window
+                .runtime
                 .get()
-                .is_some_and(|window| window.PendingEvents() != 0),
+                .is_some_and(|runtime| runtime.doc.HasPendingImageEvents()),
             pending_load_blocking_images: self.0.Resources().HasPendingLoadBlockingImages(),
         })
     }
@@ -1212,14 +1212,14 @@ impl document_resources::DocumentResourceFetcherClient for FrameResourceClient {
     fn Host(&self) -> &dyn document_resources::DocumentResourceHost {
         &*self.0
     }
-    fn DispatchImageEvent(&mut self, id: u64, loaded: bool) {
-        if let Some(window) = self.0.window.get() {
-            window.QueueImageEvent(id, loaded);
+    fn DispatchImageEvent(&mut self, id: u64, _: bool) {
+        if let Some(runtime) = self.0.runtime.get() {
+            runtime.doc.QueueImageEvent(id);
         }
     }
     fn DispatchStyleSheetEvent(&mut self, id: u64, signature: String, loaded: bool) {
-        if let Some(window) = self.0.window.get() {
-            window.QueueStyleSheetEvent(id, signature, loaded);
+        if let Some(runtime) = self.0.runtime.get() {
+            runtime.doc.QueueStyleSheetEvent(id, signature, loaded);
         }
     }
     fn HasJavaScript(&self) -> bool {

@@ -155,30 +155,27 @@ impl ResidentFrameSelectionHost {
                     return;
                 }
                 let selection = PageMouseFrameGeometry::CurrentSelection(&state);
-                let mut owner = state.main.document.borrow_mut();
-                let document = owner.GetDocumentMut();
-                if let Some(target) = interaction::embedder::editing::EnclosingTextControlForSelectionForFocus(
-                    document,
-                    selection,
-                ) {
-                    if document.MarkSelectionchangeEventScheduled(target) {
-                        state.selectionchange_event_targets.borrow_mut().push(target);
-                    }
+                let target = {
+                    let mut owner = state.main.document.borrow_mut();
+                    interaction::embedder::editing::EnclosingTextControlForSelectionForFocus(
+                        owner.GetDocumentMut(),
+                        selection,
+                    )
+                };
+                if let Some(target) = target {
+                    state.main.QueueSelectionchangeEvent(target);
                 }
             }
             E::ScheduleDocumentSelectionchange | E::EnqueueLegacyDocumentSelectionchange => {
                 if state.bindings.borrow().upgrade().is_none() {
                     return;
                 }
-                let mut owner = state.main.document.borrow_mut();
-                let document = owner.GetDocumentMut();
-                let target = document.Node(document.Root()).Id();
-                if document.MarkSelectionchangeEventScheduled(target) {
-                    state
-                        .selectionchange_event_targets
-                        .borrow_mut()
-                        .push(target);
-                }
+                let target = {
+                    let owner = state.main.document.borrow();
+                    let document = owner.GetDocument();
+                    document.Node(document.Root()).Id()
+                };
+                state.main.QueueSelectionchangeEvent(target);
             }
             E::ScheduleVisualUpdateForVisualOverflow
             | E::UpdateAppearance

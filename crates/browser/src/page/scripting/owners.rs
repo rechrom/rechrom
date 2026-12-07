@@ -621,6 +621,11 @@ impl PageScripts {
             ));
         state.PublishPreparedDocumentInputs();
         state.ConnectDOMBindings(next.web_api.DOMBindings());
+        // LocalDOMWindow::InstallNewDocument: the Document's element event
+        // tasks (frame_events) post to this Window.
+        state
+            .main
+            .BindEventWindow(&next.web_api, &next.interaction, state.client.clone());
         if let Some(factory) = state.local_frames.get().unwrap().script_factory.get() {
             factory.RebindRootWindow(
                 next.web_api.DOMBindings(),

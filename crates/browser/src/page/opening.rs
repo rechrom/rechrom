@@ -513,7 +513,7 @@ impl LoaderHost for PageLoaderHost<'_> {
         )?;
         Ok(LoaderResourceReport {
             completed,
-            pending_image_events: !self.state.pending_image_events.borrow().is_empty(),
+            pending_image_events: self.state.main.HasPendingImageEvents(),
             pending_load_blocking_images: self.resources.HasPendingLoadBlockingImages(),
         })
     }
@@ -555,7 +555,8 @@ impl PageLoaderHost<'_> {
         if let Some(resources) = previous_resources {
             resources.DetachDocumentFetchContext()?;
         }
-        previous.CancelImageEvents();
+        previous.main.CancelImageEvents();
+        previous.main.CancelStyleSheetEvents();
         previous.local_frames.get().unwrap().DetachChildren();
         let previous_interaction = previous.RootInteraction();
         if let Some(interaction) = previous_interaction {
@@ -703,7 +704,7 @@ impl PageLoaderHost<'_> {
                 .GetDocumentMut()
                 .InitializeSecurityContextForNavigation(origin, false);
         }
-        self.state.CancelImageEvents();
+        self.state.main.CancelImageEvents();
         self.state.InvalidateLayoutOutput();
         let media_state = self.state.clone();
         LoaderDocumentServices {

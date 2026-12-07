@@ -615,10 +615,10 @@ impl LocalFrame {
             } else {
                 Some(document.Node(document.Root()).Id())
             };
-            target.filter(|&target| document.MarkSelectionchangeEventScheduled(target))
+            target
         };
         if let Some(target) = target {
-            window.QueueSelectionchangeEvent(target);
+            runtime.doc.QueueSelectionchangeEvent(target);
         }
     }
     pub(super) fn SelectOwnerInParentIfFullySelected(&self, runtime: &Rc<LocalFrameRuntime>) {

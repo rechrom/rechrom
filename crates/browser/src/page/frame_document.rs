@@ -24,6 +24,9 @@ pub(crate) struct FrameDocument {
     /// The frame's ResourceFetcher (FrameFetchContext), set when the
     /// Document connects its resources.
     pub(crate) resources: RefCell<Option<Rc<DocumentResourceFetcher>>>,
+    /// The element event tasks the Document posts to its Window (ImageLoader,
+    /// HTMLLinkElement and selectionchange tasks; `frame_events`).
+    pub(crate) events: super::frame_events::FrameEventTasks,
 }
 
 impl FrameDocument {
@@ -42,6 +45,7 @@ impl FrameDocument {
             blocking_wheel_registry_dirty: Cell::new(false),
             view,
             resources: RefCell::new(None),
+            events: Default::default(),
         }
     }
     /// The frame's ResourceFetcher once connected.
