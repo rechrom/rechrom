@@ -90,7 +90,7 @@ impl Page {
         );
         let resources = opening::CreateRootDocumentResources(&state, resource_engine.clone());
         let script_client: Rc<RefCell<dyn ScriptLoadClient>> =
-            Rc::new(RefCell::new(ScriptClient(client, MainDocumentPage::new(&state))));
+            Rc::new(RefCell::new(ScriptClient(state.client.clone(), MainDocumentPage::new(&state))));
         let scripts = scripting.map(|environment| {
             Box::new(PageScripts::new(
                 state.clone(),
@@ -290,6 +290,9 @@ impl PageState {
             synchronous_presenter: RefCell::new(None),
             constraints,
             platform_fonts,
+            // The host's one object serves as the Page's ChromeClient and the
+            // main frame's LocalFrameClient (trait upcasts of the same owner).
+            chrome_client: client.clone(),
             client: client.clone(),
             should_paint_base_background_color: Rc::new(Cell::new(true)),
             base_background_color: Rc::new(Cell::new(Color {
@@ -535,11 +538,11 @@ impl PageState {
             .HitTesting()
             .SetCursorSink(Rc::new(move |cursor| {
                 if let Some(state) = cursor_state.upgrade() {
-                    state.client.borrow_mut().DidChangeCursor(cursor);
+                    state.chrome_client.borrow_mut().DidChangeCursor(cursor);
                 }
             }));
         // ChromeClientImpl: the engine's ChromeClient effects reach the
-        // embedder's PageClient as they are emitted.
+        // embedder's ChromeClient as they are emitted.
         let chrome_state = Rc::downgrade(self);
         self.interaction_engine.Current()
             .Output()

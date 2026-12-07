@@ -167,7 +167,7 @@ fn page_settles_system_font_requests_before_publishing_glyphs() {
             emergency: SharedFontBytes,
             text_frames: Rc<RefCell<usize>>,
         }
-        impl browser::page::PageClient for Client {
+        impl browser::page::ChromeClient for Client {
             fn DidEventHandlerChromeEffect(
                 &mut self,
                 effect: browser::page::EventHandlerChromeEffect,
@@ -192,6 +192,7 @@ fn page_settles_system_font_requests_before_publishing_glyphs() {
                 }
             }
         }
+        impl browser::page::LocalFrameClient for Client {}
         struct Injected {
             inner: BrowserSystemFontProvider,
             calls: Rc<RefCell<usize>>,

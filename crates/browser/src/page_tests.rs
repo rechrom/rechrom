@@ -1,4 +1,4 @@
-use crate::page::{Page, PageClient, PageFrame};
+use crate::page::{Page, ChromeClient, LocalFrameClient, PageFrame};
 use dom::Document;
 use image_decoders::skia_image_decoder::SkiaImageDecoder;
 use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
@@ -119,12 +119,9 @@ struct Client {
     trace: Rc<RefCell<Vec<String>>>,
     frames: Rc<RefCell<Vec<Vec<u8>>>>,
 }
-impl PageClient for Client {
+impl ChromeClient for Client {
     fn DidEventHandlerChromeEffect(&mut self, effect: crate::page::EventHandlerChromeEffect) {
         self.chrome.Apply(effect);
-    }
-    fn DidCommit(&mut self, url: &str) {
-        self.trace.borrow_mut().push(format!("commit\t{url}"));
     }
     fn DidPresentFrame(&mut self, frame: &PageFrame, artifact: &paint::artifact::PaintArtifact) {
         self.trace
@@ -137,6 +134,11 @@ impl PageClient for Client {
                 160,
                 96,
             ));
+    }
+}
+impl LocalFrameClient for Client {
+    fn DidCommit(&mut self, url: &str) {
+        self.trace.borrow_mut().push(format!("commit\t{url}"));
     }
     fn DidFinishLoad(&mut self) {
         self.trace.borrow_mut().push("finish".into());

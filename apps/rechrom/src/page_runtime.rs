@@ -15,7 +15,7 @@ use browser::page::{
     CompositorMainThreadEffect, CompositorWheelResult, PageChildCompositorFrame,
     PageReturnedResource,
 };
-use browser::page::{Page, PageClient};
+use browser::page::{Page, ChromeClient, LocalFrameClient};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use foundation::begin_frame::BeginFrameSource;
 use interaction::input_events::web::GestureTouchActionFilterHandle;
@@ -2328,7 +2328,7 @@ fn loading_wake_callback(wake: mpsc::Sender<Command>) -> loader::network::URLWak
     })
 }
 
-impl PageClient for Client {
+impl ChromeClient for Client {
     fn DidDispatchClick(&mut self, source_document: u128, target_node_id: u64) {
         if self.controls {
             let _ = self.document_sender.send(Command::ClickActivated {
@@ -2372,10 +2372,6 @@ impl PageClient for Client {
         }));
         true
     }
-
-    fn CaptureMouseEventsToWidget(&mut self, capture: bool) {
-        (self.events)(self.document, Event::CaptureMouseEventsToWidget(capture));
-    }
     fn StartSystemDrag(
         &self,
         request: interaction::embedder::drag::SystemDragRequest,
@@ -2394,6 +2390,52 @@ impl PageClient for Client {
             );
         }
         support
+    }
+    fn DidAutoscroll(
+        &mut self,
+        effect: interaction::embedder::event_handler::AutoscrollHostEffect,
+    ) {
+        (self.events)(self.document, Event::Autoscroll(effect));
+    }
+    fn DidChangeCursor(&mut self, cursor: interaction::output::Cursor) {
+        (self.events)(self.document, Event::CursorChanged(cursor));
+    }
+    fn AcceptsLoadDrops(&self) -> bool {
+        self.accepts_load_drops
+    }
+    fn DidRequestAuxiliaryNavigationTarget(
+        &mut self,
+        request: &browser::page::AuxiliaryNavigationTargetRequest,
+    ) {
+        (self.events)(
+            self.document,
+            Event::AuxiliaryNavigationTarget(request.clone()),
+        );
+    }
+    fn DidPresentFrame(
+        &mut self,
+        frame: &browser::page::PageFrame,
+        artifact: &browser::page::PaintArtifact,
+    ) {
+        browser_tracing::instant(
+            "paint",
+            "DocumentPaintArtifact",
+            &[
+                ("tab_id", self.document.0 as f64),
+                ("document_generation", self.document.1 as f64),
+                ("content_sequence", frame.sequence as f64),
+                (
+                    "content_recording_revision",
+                    artifact.recording_revision as f64,
+                ),
+                ("display_items", artifact.items.len() as f64),
+            ],
+        );
+    }
+}
+impl LocalFrameClient for Client {
+    fn CaptureMouseEventsToWidget(&mut self, capture: bool) {
+        (self.events)(self.document, Event::CaptureMouseEventsToWidget(capture));
     }
     fn ReadPrimarySelection(
         &self,
@@ -2423,32 +2465,11 @@ impl PageClient for Client {
         use interaction::embedder::editing::ClipboardHost;
         self.primary_clipboard.WriteClipboard(snapshot)
     }
-    fn DidAutoscroll(
-        &mut self,
-        effect: interaction::embedder::event_handler::AutoscrollHostEffect,
-    ) {
-        (self.events)(self.document, Event::Autoscroll(effect));
-    }
-    fn DidChangeCursor(&mut self, cursor: interaction::output::Cursor) {
-        (self.events)(self.document, Event::CursorChanged(cursor));
-    }
-    fn AcceptsLoadDrops(&self) -> bool {
-        self.accepts_load_drops
-    }
     fn DidRequestDropNavigation(&mut self, request: &browser::page::DropNavigationRequest) {
         (self.events)(self.document, Event::DropNavigate(request.clone()));
     }
     fn DidRequestNavigation(&mut self, request: &browser::page::NavigationRequest) {
         (self.events)(self.document, Event::Navigate(request.clone()));
-    }
-    fn DidRequestAuxiliaryNavigationTarget(
-        &mut self,
-        request: &browser::page::AuxiliaryNavigationTargetRequest,
-    ) {
-        (self.events)(
-            self.document,
-            Event::AuxiliaryNavigationTarget(request.clone()),
-        );
     }
     fn DidRequestHistoryNavigation(&mut self, delta: i32) {
         (self.events)(self.document, Event::HistoryNavigation(delta));
@@ -2484,26 +2505,6 @@ impl PageClient for Client {
         (self.events)(
             self.document,
             Event::ChildHistoryCommitted { item, load_type },
-        );
-    }
-    fn DidPresentFrame(
-        &mut self,
-        frame: &browser::page::PageFrame,
-        artifact: &browser::page::PaintArtifact,
-    ) {
-        browser_tracing::instant(
-            "paint",
-            "DocumentPaintArtifact",
-            &[
-                ("tab_id", self.document.0 as f64),
-                ("document_generation", self.document.1 as f64),
-                ("content_sequence", frame.sequence as f64),
-                (
-                    "content_recording_revision",
-                    artifact.recording_revision as f64,
-                ),
-                ("display_items", artifact.items.len() as f64),
-            ],
         );
     }
     fn DidFinishLoad(&mut self) {

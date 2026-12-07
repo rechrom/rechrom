@@ -168,7 +168,7 @@ impl SelectControlHost for FrameClient {
     }
     fn MultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]> {
         let page = self.BoundOwners().expect("live select locale owner").page;
-        let text = page.client.borrow().MultipleOptionsSelectedText(count);
+        let text = page.chrome_client.borrow().MultipleOptionsSelectedText(count);
         text
     }
 }
@@ -176,13 +176,13 @@ impl SelectControlHost for FrameClient {
 impl PageState {
     /// The embedder side of the OutputUnit (ChromeClientImpl,
     /// LocalFrameClientImpl and the AXObjectCache owner). The default
-    /// actions' outputs reach the PageClient's form, popup and accessibility
-    /// clients; every other ChromeClient effect goes to the PageClient as it
+    /// actions' outputs reach the host ChromeClient's form, popup and accessibility
+    /// clients; every other ChromeClient effect goes to the host ChromeClient as it
     /// did before.
     pub(super) fn ApplyChromeOutput(&self, effect: EventHandlerChromeEffect) {
         match effect {
             EventHandlerChromeEffect::DidChangeSelectionInSelectControl { document, select } => {
-                self.client
+                self.chrome_client
                     .borrow_mut()
                     .DidChangeSelectionInSelectControl(document, select);
             }
@@ -193,7 +193,7 @@ impl PageState {
             | EventHandlerChromeEffect::ControlAccessibility { .. }
             | EventHandlerChromeEffect::CancelActiveScriptTool { .. } => {}
             EventHandlerChromeEffect::DidResetFormElement { document, form } => {
-                self.client.borrow_mut().DidResetFormElement(document, form);
+                self.chrome_client.borrow_mut().DidResetFormElement(document, form);
             }
             EventHandlerChromeEffect::DidUpdateCurrentHistoryItem { .. } => {
                 self.SaveHistoryState();
@@ -207,7 +207,7 @@ impl PageState {
             EventHandlerChromeEffect::HideValidationMessage { document, anchor } => {
                 self.ApplyValidationMessageOutput(document, anchor, None)
             }
-            effect => self.client.borrow_mut().DidEventHandlerChromeEffect(effect),
+            effect => self.chrome_client.borrow_mut().DidEventHandlerChromeEffect(effect),
         }
     }
 }
