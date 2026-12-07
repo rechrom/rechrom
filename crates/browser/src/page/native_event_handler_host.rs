@@ -93,34 +93,27 @@ impl Drop for CurrentInputScope {
     }
 }
 
-pub(super) struct NativeEventHandlerHost {
-    domain: Weak<FrameTree>,
-    document: interaction::mutation::InteractionDocument,
+use super::local_frame_event_handler::EventHandlerFrameAt;
+
+/// The widget's frame tree; WebFrameWidgetImpl reaches its local root
+/// (Page::MainFrame) and its Page through it (LocalFrame::GetPage).
+fn WidgetTree(client: &FrameClient) -> Result<Rc<FrameTree>, InteractionError> {
+    client.Tree().ok_or(InteractionError::DetachedFrame)
 }
-impl NativeEventHandlerHost {
-    pub(super) fn new(domain: &Rc<FrameTree>, token: u64) -> Rc<Self> {
-        Rc::new(Self {
-            domain: Rc::downgrade(domain),
-            document: domain
-                .Document(token)
-                .expect("native host Document")
-                .Handle(),
-        })
+/// The widget's local root (Page::MainFrame).
+fn LocalRoot(client: &FrameClient) -> Result<Rc<LocalFrame>, InteractionError> {
+    Ok(WidgetTree(client)?.main_frame.clone())
+}
+fn RootViewExists(client: &FrameClient) -> bool {
+    client
+        .Tree()
+        .is_some_and(|domain| EventHandlerFrameAt::new(&domain, domain.root).View().is_some())
+}
+fn RootConversionView(client: &FrameClient) -> Result<InputConversionView, InteractionError> {
+    if !RootViewExists(client) {
+        return Err(InteractionError::DetachedFrame);
     }
-    fn Domain(&self) -> Result<Rc<FrameTree>, InteractionError> {
-        self.domain.upgrade().ok_or(InteractionError::DetachedFrame)
-    }
-    /// The widget's local root (Page::MainFrame); WebFrameWidgetImpl reaches
-    /// its Page through it (LocalFrame::GetPage).
-    fn LocalRoot(&self) -> Result<Rc<LocalFrame>, InteractionError> {
-        Ok(self.Domain()?.main_frame.clone())
-    }
-    fn FrameView(&self) -> Result<InputConversionView, InteractionError> {
-        if !self.HasRootView() {
-            return Err(InteractionError::DetachedFrame);
-        }
-        Ok(InputConversionView)
-    }
+    Ok(InputConversionView)
 }
 /// The current local root has no active VisualViewport or elastic overscroll.
 /// This is the same source state used by the frame scroll host. CSS zoom is not
@@ -140,12 +133,13 @@ impl LocalFrameView for InputConversionView {
         Default::default()
     }
 }
-impl InteractionHost for NativeEventHandlerHost {
+/// The widget half of the frame's client: every frame's client reaches the
+/// local root's widget (WebFrameWidgetImpl), as Blink's frames share their
+/// local root's FrameWidget.
+impl InteractionHost for FrameClient {
     fn HasLocalRoot(&self) -> bool {
-        self.domain.upgrade().is_some_and(|domain| {
-            super::local_frame_event_handler::NativeEventHandlerFrame::new(&domain, domain.root)
-                .IsAttached()
-        })
+        self.Tree()
+            .is_some_and(|domain| EventHandlerFrameAt::new(&domain, domain.root).IsAttached())
     }
     fn HandlePopupKeyEvent(
         &self,
@@ -172,9 +166,8 @@ impl InteractionHost for NativeEventHandlerHost {
         InteractionError,
     > {
         use interaction::embedder::event_handler::FocusedPluginKeyboardState;
-        let domain = self.Domain()?;
-        let root =
-            super::local_frame_event_handler::NativeEventHandlerFrame::new(&domain, domain.root);
+        let domain = WidgetTree(self)?;
+        let root = EventHandlerFrameAt::new(&domain, domain.root);
         let Some(token) = root
             .FocusedLocalFrameInWidgetIdentity()
             .and_then(|identity| domain.EventHandlerFrameToken(&identity))
@@ -209,7 +202,7 @@ impl InteractionHost for NativeEventHandlerHost {
                 .ok_or(InteractionError::DetachedFrame)?;
             document.NodeHandle(node)
         };
-        let page = self.LocalRoot()?.Page().ok_or(InteractionError::DetachedFrame)?;
+        let page = LocalRoot(self)?.Page().ok_or(InteractionError::DetachedFrame)?;
         let supports_keyboard_focus =
             match page.native_event_handler_host.plugins.LookupPlugin(owner) {
                 crate::plugin_registry::PluginInstanceLookup::Unsupported => None,
@@ -219,11 +212,7 @@ impl InteractionHost for NativeEventHandlerHost {
         })
     }
     fn HasRootView(&self) -> bool {
-        self.domain.upgrade().is_some_and(|domain| {
-            super::local_frame_event_handler::NativeEventHandlerFrame::new(&domain, domain.root)
-                .View()
-                .is_some()
-        })
+        RootViewExists(self)
     }
     fn EnterCurrentInputEvent(
         &self,
@@ -233,7 +222,7 @@ impl InteractionHost for NativeEventHandlerHost {
         Ok(Box::new(CurrentInputScope(previous)))
     }
     fn InputTimestamp(&self, input: &InputEvent) -> Result<TimeTicks, InteractionError> {
-        let page = self.LocalRoot()?.Page().ok_or(InteractionError::DetachedFrame)?;
+        let page = LocalRoot(self)?.Page().ok_or(InteractionError::DetachedFrame)?;
         let instant = match input {
             InputEvent::Touch(event) => event.timestamp,
             InputEvent::Key(event) => event.timestamp,
@@ -247,9 +236,9 @@ impl InteractionHost for NativeEventHandlerHost {
         Ok(timestamp)
     }
     fn NotifyInput(&self, event: &dyn WebInputEventPayload) -> Result<(), InteractionError> {
-        let domain = self.Domain()?;
-        let page = self.LocalRoot()?.Page().ok_or(InteractionError::DetachedFrame)?;
-        if self.HasRootView() {
+        let domain = WidgetTree(self)?;
+        let page = LocalRoot(self)?.Page().ok_or(InteractionError::DetachedFrame)?;
+        if RootViewExists(self) {
             let replace_tracker = page
                 .native_event_handler_host
                 .layout_shift_trackers
@@ -289,9 +278,9 @@ impl InteractionHost for NativeEventHandlerHost {
         Ok(())
     }
     fn TouchAccessibilityHover(&self, event: &WebMouseEvent) -> Result<(), InteractionError> {
-        let domain = self.Domain()?;
-        let page = self.LocalRoot()?.Page().ok_or(InteractionError::DetachedFrame)?;
-        let transformed = self.TransformMouseEvent(event)?;
+        let domain = WidgetTree(self)?;
+        let page = LocalRoot(self)?.Page().ok_or(InteractionError::DetachedFrame)?;
+        let transformed = InteractionHost::TransformMouseEvent(self, event)?;
         let point = transformed.PositionInRootFrame();
         let location =
             interaction::embedder::hit_test::HitTestLocation::FromPoint(
@@ -344,7 +333,7 @@ impl InteractionHost for NativeEventHandlerHost {
         event: &WebMouseEvent,
     ) -> Result<WebMouseEvent, InteractionError> {
         Ok(conversion::TransformWebMouseEvent(
-            Some(&self.FrameView()?),
+            Some(&RootConversionView(self)?),
             event,
         ))
     }
@@ -353,7 +342,7 @@ impl InteractionHost for NativeEventHandlerHost {
         event: &WebPointerEvent,
     ) -> Result<WebPointerEvent, InteractionError> {
         Ok(conversion::TransformWebPointerEvent(
-            Some(&self.FrameView()?),
+            Some(&RootConversionView(self)?),
             event,
         ))
     }
@@ -362,7 +351,7 @@ impl InteractionHost for NativeEventHandlerHost {
         event: &WebMouseWheelEvent,
     ) -> Result<WebMouseWheelEvent, InteractionError> {
         Ok(conversion::TransformWebMouseWheelEvent(
-            Some(&self.FrameView()?),
+            Some(&RootConversionView(self)?),
             event,
         ))
     }
@@ -370,7 +359,7 @@ impl InteractionHost for NativeEventHandlerHost {
         &self,
         event: &WebGestureEvent,
     ) -> Result<WebGestureEvent, InteractionError> {
-        let view = self.FrameView()?;
+        let view = RootConversionView(self)?;
         let mut event = event.clone();
         event.SetFrameScale(view.InputEventsScaleFactor());
         event.SetFrameTranslate(
@@ -391,11 +380,10 @@ use interaction::embedder::hit_test::HitTestLocation;
 
 /// Stable frame connections only. The native binder lends listener/manager
 /// projections synchronously and retains neither Page nor its mutable engines.
+/// Every frame leaf is the frame's one `FrameClient`, which resolves its
+/// frame per call and retains no scoped binding.
 pub(super) struct NativeEventHandlerEmbedding {
-    domain: Weak<FrameTree>,
-    token: u64,
-    frame: Rc<super::local_frame_event_handler::NativeEventHandlerFrame>,
-    host: Rc<NativeEventHandlerHost>,
+    client: Rc<FrameClient>,
     geometry: Rc<dyn PagePointerGeometry>,
     timers: Rc<dyn EventHandlerTaskRunner>,
 }
@@ -417,12 +405,12 @@ impl NativeEventHandlerEmbedding {
                     super::layout_shift_input::PageLayoutShiftInputTracker::new(domain, token),
                 );
         }
-        let geometry: Rc<dyn PagePointerGeometry> = if token == domain.root {
+        let frame = domain.FrameOrMain(token).expect("attached native Frame");
+        let geometry: Rc<dyn PagePointerGeometry> = if frame.IsMainFrame() {
             Rc::new(super::pointer_geometry::PagePointerGeometryProvider(
                 Rc::downgrade(&page),
             ))
         } else {
-            let frame = domain.Frame(token).expect("attached native child Frame");
             let runtime = frame
                 .runtime
                 .borrow()
@@ -431,54 +419,42 @@ impl NativeEventHandlerEmbedding {
             super::local_frame_input::ChildInputGeometry::new(&frame, &runtime)
         };
         Rc::new(Self {
-            domain: Rc::downgrade(domain),
-            token,
-            frame: super::local_frame_event_handler::NativeEventHandlerFrame::new(domain, token),
-            host: NativeEventHandlerHost::new(domain, token),
+            client: FrameClient::For(&frame),
             geometry,
             timers: super::popup_tasks::NativeEventHandlerTimerServices::new(domain, token),
         })
     }
     fn Domain(&self) -> Rc<FrameTree> {
-        self.domain.upgrade().expect("live EventHandler domain")
-    }
-    fn Chrome(&self) -> Rc<NativeEventHandlerChrome> {
-        Rc::new(NativeEventHandlerChrome {
-            domain: self.domain.clone(),
-            token: self.token,
-        })
+        self.client.Tree().expect("live EventHandler domain")
     }
 }
 impl PageEventHandlerEmbedding for NativeEventHandlerEmbedding {
     fn HitTestLifecycle(&self) -> Rc<dyn PageEventHandlerHitTestLifecycle> {
-        self.frame.clone()
+        self.client.clone()
     }
     fn Coordinates(&self) -> Rc<dyn PageEventHandlerCoordinates> {
-        self.frame.clone()
+        self.client.clone()
     }
     fn FrameDomain(&self) -> Rc<dyn PageEventHandlerFrameDomain> {
-        self.frame.clone()
+        self.client.clone()
     }
     fn FrameInputClient(&self) -> Rc<dyn PageEventHandlerFrameInputClient> {
-        self.frame.clone()
+        self.client.clone()
     }
     fn ChromeClient(&self) -> Rc<dyn PageEventHandlerChromeClient> {
-        self.Chrome()
+        self.client.clone()
     }
     fn CursorClient(&self) -> Rc<dyn PageEventHandlerCursorClient> {
-        self.Chrome()
+        self.client.clone()
     }
     fn MiddleClickAutoscrollFrame(
         &self,
     ) -> Option<Rc<dyn interaction::embedder::event_handler::AutoscrollFrame>>
     {
-        Some(super::middle_click_autoscroll::MiddleClickFrame::new(
-            &self.Domain(),
-            self.token,
-        ))
+        Some(self.client.clone())
     }
     fn Host(&self) -> Rc<dyn InteractionHost> {
-        self.host.clone()
+        self.client.clone()
     }
     fn Timers(&self) -> Rc<dyn EventHandlerTaskRunner> {
         self.timers.clone()
@@ -490,9 +466,8 @@ impl PageEventHandlerEmbedding for NativeEventHandlerEmbedding {
         scale
     }
     fn PageActive(&self) -> bool {
-        self.domain
-            .upgrade()
-            .and_then(|domain| domain.main_frame.Page())
+        self.client
+            .Page()
             .is_some_and(|page| page.page_focused.get())
     }
     fn CursorVisible(&self) -> Option<bool> {
@@ -501,184 +476,184 @@ impl PageEventHandlerEmbedding for NativeEventHandlerEmbedding {
         Some(true)
     }
     fn NativeFrameSource(&self, identity: &Rc<()>) -> Option<Rc<PageEventHandlerSource>> {
-        self.frame.NativeFrameSource(identity)
+        self.client.EventHandlerFrameAt()?.NativeFrameSource(identity)
     }
 }
 
-struct NativeEventHandlerChrome {
-    domain: Weak<FrameTree>,
-    token: u64,
+/// ChromeClient::... through the frame's Page (Frame::GetPage).
+fn ChromePage(frame: &EventHandlerFrameAt) -> Rc<PageState> {
+    frame
+        .domain
+        .main_frame
+        .Page()
+        .expect("live ChromeClient Page")
 }
-impl NativeEventHandlerChrome {
-    fn Domain(&self) -> Rc<FrameTree> {
-        self.domain.upgrade().expect("live ChromeClient domain")
-    }
-    fn Apply(&self, effect: EventHandlerChromeEffect) {
-        self.Domain()
-            .main_frame
-            .Page()
-            .expect("live ChromeClient Page")
-            .interaction_engine
-            .Output()
-            .EmitChromeEffect(effect);
-    }
-    // Element::DefaultToolTip and the form-control overrides. Validity and
-    // FileList remain with their existing owners; this computes no new state.
-    fn DefaultToolTip(&self, result: &interaction::embedder::event_handler::HitTestResult) -> Option<String> {
-        let id = result.InnerNode()?.Id();
-        let domain = self.Domain();
-        let identity =
-            super::local_frame_event_handler::NativeEventHandlerFrame::new(&domain, self.token)
-                .HitNodeFrameIdentity(result.InnerNode()?)?;
-        let token = domain.EventHandlerFrameToken(&identity)?;
-        let document = domain.Document(token)?;
-        let control = {
-            let owner = document.borrow();
-            let tree = owner.GetDocument();
-            let mut index = tree.FindNodeById(id)?;
-            if tree.Node(index).IsHTMLElement("option")
-                || tree.Node(index).IsHTMLElement("optgroup")
-            {
-                loop {
-                    index = tree.Node(index).Parent()?;
-                    if tree.Node(index).IsHTMLElement("select") {
-                        break;
-                    }
+fn ApplyChromeEffect(frame: &EventHandlerFrameAt, effect: EventHandlerChromeEffect) {
+    ChromePage(frame)
+        .interaction_engine
+        .Output()
+        .EmitChromeEffect(effect);
+}
+// Element::DefaultToolTip and the form-control overrides. Validity and
+// FileList remain with their existing owners; this computes no new state.
+fn DefaultToolTip(
+    frame: &EventHandlerFrameAt,
+    result: &interaction::embedder::event_handler::HitTestResult,
+) -> Option<String> {
+    let id = result.InnerNode()?.Id();
+    let domain = &frame.domain;
+    let identity = frame.HitNodeFrameIdentity(result.InnerNode()?)?;
+    let token = domain.EventHandlerFrameToken(&identity)?;
+    let document = domain.Document(token)?;
+    let control = {
+        let owner = document.borrow();
+        let tree = owner.GetDocument();
+        let mut index = tree.FindNodeById(id)?;
+        if tree.Node(index).IsHTMLElement("option")
+            || tree.Node(index).IsHTMLElement("optgroup")
+        {
+            loop {
+                index = tree.Node(index).Parent()?;
+                if tree.Node(index).IsHTMLElement("select") {
+                    break;
                 }
             }
-            let node = tree.Node(index);
-            if !(node.IsHTMLElement("input")
-                || node.IsHTMLElement("textarea")
-                || node.IsHTMLElement("select"))
-            {
-                return None;
-            }
-            if tree.InputType(index) == Some(dom::DOMInputType::kFile) {
-                let files = tree
-                    .InputFiles(index)
-                    .expect("file input retains canonical FileList");
-                return Some(if files.IsEmpty() {
-                    tree.InputFileNoFileLabel(index)
-                        .unwrap_or_else(|| tree.FileInputStatusText(index))
-                        .to_owned()
-                } else {
-                    (0..files.length())
-                        .map(|index| files.item(index).expect("admitted file").name().to_owned())
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                });
-            }
-            if (node.IsHTMLElement("textarea") && node.FindAttribute("novalidate").is_some())
-                || tree
-                    .FormOwner(index)
-                    .is_some_and(|form| tree.Node(form).FindAttribute("novalidate").is_some())
-            {
-                return None;
-            }
-            tree.Node(index).Id()
-        };
-        let engine = domain
-            .FocusInteraction(token)
-            .expect("tooltip control Interaction");
-        let validation = interaction::forms::ControlValidity(
-            &document.Handle(),
-            &engine.FormControlState(),
-            control,
-        )
-        .unwrap_or_else(|error| {
-            std::panic::panic_any(InteractionError::SourceInput(format!(
-                "default tooltip: {error:?}"
-            )))
-        });
-        Some(String::from_utf16_lossy(&validation.message))
+        }
+        let node = tree.Node(index);
+        if !(node.IsHTMLElement("input")
+            || node.IsHTMLElement("textarea")
+            || node.IsHTMLElement("select"))
+        {
+            return None;
+        }
+        if tree.InputType(index) == Some(dom::DOMInputType::kFile) {
+            let files = tree
+                .InputFiles(index)
+                .expect("file input retains canonical FileList");
+            return Some(if files.IsEmpty() {
+                tree.InputFileNoFileLabel(index)
+                    .unwrap_or_else(|| tree.FileInputStatusText(index))
+                    .to_owned()
+            } else {
+                (0..files.length())
+                    .map(|index| files.item(index).expect("admitted file").name().to_owned())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            });
+        }
+        if (node.IsHTMLElement("textarea") && node.FindAttribute("novalidate").is_some())
+            || tree
+                .FormOwner(index)
+                .is_some_and(|form| tree.Node(form).FindAttribute("novalidate").is_some())
+        {
+            return None;
+        }
+        tree.Node(index).Id()
+    };
+    let engine = domain
+        .FocusInteraction(token)
+        .expect("tooltip control Interaction");
+    let validation = interaction::forms::ControlValidity(
+        &document.Handle(),
+        &engine.FormControlState(),
+        control,
+    )
+    .unwrap_or_else(|error| {
+        std::panic::panic_any(InteractionError::SourceInput(format!(
+            "default tooltip: {error:?}"
+        )))
+    });
+    Some(String::from_utf16_lossy(&validation.message))
+}
+fn SelectNativeCursor(
+    frame: &EventHandlerFrameAt,
+    location: &HitTestLocation,
+    result: &interaction::embedder::hit_test::PointerHitResult,
+) {
+    let domain = &frame.domain;
+    let page = ChromePage(frame);
+    let identity = result
+        .InnerNode()
+        .and_then(|node| frame.HitNodeFrameIdentity(node));
+    let Some(token) = identity.and_then(|identity| domain.EventHandlerFrameToken(&identity))
+    else {
+        return;
+    };
+    let engine = domain
+        .FocusInteraction(token)
+        .expect("cursor target source Interaction");
+    let mut failures = Vec::new();
+    let cursor = page
+        .interaction_engine
+        .HitTesting()
+        .SelectAndSetCursorForHitTestResult(
+            &engine,
+            location,
+            result,
+            page.CursorScreenInfo()
+                .expect("native widget installs immutable cursor metrics before input"),
+            &mut failures,
+        );
+    for failure in failures {
+        eprintln!("rechrom-cursor-image-error\t{:?}", failure);
     }
-    fn SelectNativeCursor(
-        &self,
-        location: &HitTestLocation,
-        result: &interaction::embedder::hit_test::PointerHitResult,
-    ) {
-        let domain = self.Domain();
-        let page = domain.main_frame.Page().expect("live ChromeClient Page");
-        let frame =
-            super::local_frame_event_handler::NativeEventHandlerFrame::new(&domain, self.token);
-        let identity = result
-            .InnerNode()
-            .and_then(|node| frame.HitNodeFrameIdentity(node));
-        let Some(token) = identity.and_then(|identity| domain.EventHandlerFrameToken(&identity))
-        else {
-            return;
-        };
-        let engine = domain
-            .FocusInteraction(token)
-            .expect("cursor target source Interaction");
-        let mut failures = Vec::new();
-        let cursor = page
-            .interaction_engine
-            .HitTesting()
-            .SelectAndSetCursorForHitTestResult(
-                &engine,
-                location,
-                result,
-                page.CursorScreenInfo()
-                    .expect("native widget installs immutable cursor metrics before input"),
-                &mut failures,
-            );
-        for failure in failures {
-            eprintln!("rechrom-cursor-image-error\t{:?}", failure);
-        }
-        if let Err(error) = cursor {
-            std::panic::panic_any(InteractionError::SourceInput(format!(
-                "source cursor: {error:?}"
-            )));
-        }
+    if let Err(error) = cursor {
+        std::panic::panic_any(InteractionError::SourceInput(format!(
+            "source cursor: {error:?}"
+        )));
     }
 }
-impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
+impl PageEventHandlerChromeClient for FrameClient {
     fn WillDispatchPointerDown(&self, target: &EventTargetRef) {
-        let client = self.Domain()
-            .main_frame
-            .Page()
-            .expect("live ChromeClient Page")
+        let frame = self.EventHandlerFrame();
+        let client = ChromePage(&frame)
             .native_event_handler_host
             .autofill_clients
             .borrow()
-            .get(&self.token)
+            .get(&frame.token)
             .cloned();
         if let Some(client) = client {
             let node = target.ToNode().expect("pointerdown Node").Id();
-            client.WillDispatchPointerDown(self.token, node);
-            self.Apply(EventHandlerChromeEffect::WillDispatchPointerDown {
-                frame: self.token,
-                node,
-            });
+            client.WillDispatchPointerDown(frame.token, node);
+            ApplyChromeEffect(
+                &frame,
+                EventHandlerChromeEffect::WillDispatchPointerDown {
+                    frame: frame.token,
+                    node,
+                },
+            );
         }
     }
     fn DidDispatchMouseDown(&self, target: &EventTargetRef) {
-        let page = self.Domain().main_frame.Page().expect("live ChromeClient Page");
+        let frame = self.EventHandlerFrame();
+        let page = ChromePage(&frame);
         let autofill = page
             .native_event_handler_host
             .autofill_clients
             .borrow()
-            .get(&self.token)
+            .get(&frame.token)
             .cloned();
         let replay = page
             .native_event_handler_host
             .record_replay_clients
             .borrow()
-            .get(&self.token)
+            .get(&frame.token)
             .cloned();
         let node = target.ToNode().expect("mousedown Node").Id();
         if let Some(client) = &autofill {
-            client.DidDispatchMouseDown(self.token, node);
+            client.DidDispatchMouseDown(frame.token, node);
         }
         if let Some(client) = &replay {
-            client.DidDispatchMouseDown(self.token, node);
+            client.DidDispatchMouseDown(frame.token, node);
         }
         if autofill.is_some() || replay.is_some() {
-            self.Apply(EventHandlerChromeEffect::DidDispatchMouseDown {
-                frame: self.token,
-                node,
-            });
+            ApplyChromeEffect(
+                &frame,
+                EventHandlerChromeEffect::DidDispatchMouseDown {
+                    frame: frame.token,
+                    node,
+                },
+            );
         }
     }
     fn MouseDidMoveOverElement(
@@ -686,7 +661,8 @@ impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
         location: &HitTestLocation,
         result: &interaction::embedder::event_handler::HitTestResult,
     ) {
-        let page = self.Domain().main_frame.Page().expect("live ChromeClient Page");
+        let frame = self.EventHandlerFrame();
+        let page = ChromePage(&frame);
         let url = result
             .AbsoluteLinkURL()
             .map(|url| url.GetString().to_owned());
@@ -695,10 +671,10 @@ impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
                 .native_event_handler_host
                 .prescient_networking
                 .borrow()
-                .get(&self.token)
+                .get(&frame.token)
                 .cloned();
             if let Some(networking) = networking {
-                if networking.IsDNSPrefetchEnabled(self.token) {
+                if networking.IsDNSPrefetchEnabled(frame.token) {
                     networking.PrefetchDNS(url.as_deref());
                 }
             }
@@ -706,7 +682,7 @@ impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
         let mut direction = foundation::TextDirection::kLtr;
         let mut title = result.Title(&mut direction);
         if title.is_none() {
-            title = self.DefaultToolTip(result);
+            title = DefaultToolTip(&frame, result);
             direction = foundation::TextDirection::kLtr;
         }
         let modifiers = CURRENT_INPUT.with(|current| {
@@ -720,7 +696,7 @@ impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
             })
         });
         page.interaction_engine.Output().MouseDidMoveOverElement(
-            self.token,
+            frame.token,
             interaction::output::MouseOverFacts {
                 point: *location.Point(),
                 has_scrollbar: result.GetScrollbar().is_some(),
@@ -738,28 +714,26 @@ impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
         );
     }
     fn ClearToolTip(&self) {
-        self.Domain()
-            .main_frame
-            .Page()
-            .expect("live ChromeClient Page")
+        let frame = self.EventHandlerFrame();
+        ChromePage(&frame)
             .interaction_engine
             .Output()
-            .ClearToolTip(self.token);
+            .ClearToolTip(frame.token);
     }
 }
-impl PageEventHandlerCursorClient for NativeEventHandlerChrome {
+impl PageEventHandlerCursorClient for FrameClient {
     fn SelectAndSetCursor(&self, location: &HitTestLocation, result: &interaction::embedder::event_handler::HitTestResult) {
-        self.SelectNativeCursor(location, result);
+        SelectNativeCursor(&self.EventHandlerFrame(), location, result);
     }
     fn CursorUpdateTimerFired(&self) {
-        let domain = self.Domain();
-        let page = domain.main_frame.Page().expect("live ChromeClient Page");
+        let frame = self.EventHandlerFrame();
+        let domain = &frame.domain;
+        let page = ChromePage(&frame);
         if page.autoscroll_cursor_overridden.get() {
             return;
         }
-        let frame =
-            super::local_frame_event_handler::NativeEventHandlerFrame::new(&domain, domain.root);
-        if frame.View().is_none()
+        let root = EventHandlerFrameAt::new(domain, domain.root);
+        if root.View().is_none()
             || !domain.main_frame.CurrentDocument().is_some_and(|current| {
                 current.layout.borrow().Query().HasCompletedLayoutForHitTest()
             })
@@ -779,6 +753,6 @@ impl PageEventHandlerCursorClient for NativeEventHandlerChrome {
             .HitTest(location.clone(), interaction::embedder::hit_test::RequestType::kReadOnly as u32
                 | interaction::embedder::hit_test::RequestType::kAllowChildFrameContent as u32)
             .unwrap_or_else(|error| std::panic::panic_any(InteractionError::SourceInput(format!("cursor timer: {error:?}"))));
-        self.SelectNativeCursor(&location, &result.result);
+        SelectNativeCursor(&frame, &location, &result.result);
     }
 }
