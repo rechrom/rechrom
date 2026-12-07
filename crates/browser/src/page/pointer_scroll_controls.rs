@@ -9,21 +9,6 @@ use interaction::embedder::scroll::{ScrollbarGesture, ScrollbarThumbUse};
 use layout::mutation::{LayoutMutation, PointerMutation};
 use layout::{object::Scrollbar, queries::NativePointerResizeArea};
 impl PageState {
-    /// Document::UpdateStyleAndLayout for frame `token`'s Document, the main
-    /// frame's included (FrameTree::EnsureFocusLayout walks the
-    /// ancestors first); a failure reaches the PageClient.
-    pub(super) fn EnsureFrameLayout(&self, token: u64) {
-        let domain = self.FrameTree();
-        if token == domain.root {
-            // This Page is the local root: its own lifecycle, even while the
-            // frame tree publishes a replacement root owner.
-            self.EnsureLayoutOutput();
-            return;
-        }
-        if let Err(error) = domain.EnsureFocusLayout(token) {
-            self.client.borrow_mut().DidFail(&error.to_string());
-        }
-    }
     /// The scrollbar has no resident composited PaintedScrollbarLayer:
     /// Blink's ordinary targeted scrollbar paint invalidation, in the owning
     /// frame, then the pending compositor scroll offsets of that main frame.
@@ -488,7 +473,9 @@ impl PointerFrameState {
             .expect("prepared embedded owner coordinates")
     }
     fn EnsureLayoutOutput(&self) {
-        self.page.EnsureFrameLayout(self.identity);
+        // Document::UpdateStyleAndLayout for the frame's Document, its
+        // ancestors' first.
+        self.page.UpdateStyleAndLayoutForFrameOrFail(self.identity);
     }
     // The main frame's DOM mutations go through the Page's mutation path
     // (mutation observers, animation paint batch); a child's apply on its

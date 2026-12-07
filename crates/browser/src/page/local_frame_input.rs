@@ -240,7 +240,7 @@ impl MouseFrameGeometry for FrameClient {
             return false;
         };
         // Document::UpdateStyleAndLayout for the frame's Document.
-        page.EnsureFrameLayout(frame.state.Identity());
+        page.UpdateStyleAndLayoutForFrameOrFail(frame.state.Identity());
         let _document_lease = super::LeaseLayoutDocument(&doc.document);
         let layout = doc.layout.borrow();
         let Some(output) = layout.Query().Output() else {
@@ -477,7 +477,11 @@ impl FrameDocument {
             if !frame.IsCurrentRuntime(self) {
                 break;
             }
-            frame.EnsureFocusLayout(self);
+            // Document::UpdateStyleAndLayout for this Document, its
+            // ancestors' first.
+            if let Some(page) = frame.Page() {
+                page.UpdateStyleAndLayoutForFrameOrFail(frame.state.Identity());
+            }
             let document = self.document.Handle();
             let prepared = {
                 let layout = self.layout.borrow();

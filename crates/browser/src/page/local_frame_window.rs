@@ -193,17 +193,13 @@ impl LocalFrameScriptFactory {
             {
                 return Err(E::InvalidState("The form belongs to a retired Document."));
             }
-            let domain = frame.Tree().ok_or(E::InvalidState(
-                "The form's Frame domain is no longer active.",
-            ))?;
             let page = frame
                 .Page()
                 .ok_or(E::InvalidState("The form's Page is no longer active."))?;
-            page.EnsureLayoutOutput();
-            let children = domain
-                .PreparePaint(&page.main.Current().layout.borrow())
+            // Document::UpdateStyleAndLayout for the form's Document, its
+            // ancestors' first.
+            page.UpdateStyleAndLayoutForFrame(frame.state.Identity())
                 .map_err(|_| E::InvalidState("FormData child layout preparation failed."))?;
-            drop(children);
             let prepared = {
                 let layout = runtime.layout.borrow();
                 let output = layout
@@ -233,15 +229,13 @@ impl LocalFrameScriptFactory {
         let completion_runtime = Rc::downgrade(runtime);
         interaction.SetFormSubmissionTransaction(Rc::new(move |engine, document| {
             let (Some(frame), Some(runtime)) = (completion_frame.upgrade(), completion_runtime.upgrade()) else { return; };
-            let Some(domain) = frame.Tree() else { return; };
             let Some(page) = frame.Page() else { return; };
             loop {
                 let Some(submission) = pending_submissions.borrow_mut().pop_front() else { break; };
-                page.EnsureLayoutOutput();
-                let prepared_children = domain.PreparePaint(&page.main.Current().layout.borrow());
-                match prepared_children {
-                    Ok(children) => drop(children),
-                    Err(error) => { page.client.borrow_mut().DidFail(&error.to_string()); continue; }
+                // Document::UpdateStyleAndLayout for the form's Document, its
+                // ancestors' first.
+                if !page.UpdateStyleAndLayoutForFrameOrFail(frame.state.Identity()) {
+                    continue;
                 }
                 let prepared = {
                     let layout = runtime.layout.borrow();

@@ -267,45 +267,6 @@ impl FrameTree {
             point.y().round() as i32,
         ))
     }
-    pub(super) fn EnsureFocusLayout(&self, token: u64) -> io::Result<()> {
-        let page = self
-            .main_frame
-            .Page()
-            .ok_or_else(|| io::Error::other("detached local root"))?;
-        if token == self.root {
-            page.EnsureLayoutOutput();
-            return Ok(());
-        }
-        let frame = self
-            .Frame(token)
-            .ok_or_else(|| io::Error::other("detached LocalFrame"))?;
-        self.EnsureFocusLayout(frame.parent)?;
-        let runtime = frame
-            .runtime
-            .borrow()
-            .clone()
-            .ok_or_else(|| io::Error::other("detached child Document"))?;
-        let size = self
-            .WithParentLayout(&frame, |layout| {
-                layout
-                    .Query().Output()
-                    .and_then(|output| output.Node(frame.state.Owner()?.Id()))
-                    .and_then(|node| node.EmbeddedChildFrameSize())
-            })
-            .ok_or_else(|| io::Error::other("child frame owner has no LayoutObject"))?;
-        if let Some(interaction) = self.FocusInteraction(token) {
-            interaction::forms::RefreshControlValidity(
-                &runtime.document.Handle(),
-                &interaction.FormControlState(),
-            )
-            .map_err(|error| {
-                io::Error::other(format!(
-                    "child constraint-validation service required: {error:?}"
-                ))
-            })?;
-        }
-        runtime.UpdateFocusLayout(size, &page)
-    }
 }
 
 impl FrameClient {
@@ -356,14 +317,10 @@ impl super::frame_client::LocalFrameOwners {
     pub(super) fn MarkDirty(&self) {
         self.frame.ScheduleVisualUpdate();
     }
-    /// Document::UpdateStyleAndLayout for this frame. The main frame runs the
-    /// Page lifecycle; a child runs its own LocalFrameView under its parents'.
+    /// Document::UpdateStyleAndLayout for this frame's Document, its
+    /// ancestors' first; the same step for the main frame and an iframe.
     pub(super) fn EnsureLayoutOutput(&self) {
-        if self.is_main {
-            self.page.EnsureLayoutOutput();
-        } else {
-            self.frame.EnsureFocusLayout(&self.document);
-        }
+        self.page.UpdateStyleAndLayoutForFrameOrFail(self.Token());
     }
     /// The scroll result of a ScrollRectToVisible over this frame's Layout.
     pub(super) fn ApplyNativeScrollResult(&self, result: layout::values::NativeScrollResult) {
@@ -530,19 +487,6 @@ impl LocalFrame {
                 .as_ref()
                 .is_some_and(|current| Rc::ptr_eq(current, runtime))
     }
-    pub(super) fn EnsureFocusLayout(&self, runtime: &Rc<FrameDocument>) {
-        if !self.IsCurrentRuntime(runtime) {
-            return;
-        }
-        let Some(domain) = self.domain.upgrade() else {
-            return;
-        };
-        if let Err(error) = domain.EnsureFocusLayout(self.state.Identity()) {
-            if let Some(page) = self.Page() {
-                page.client.borrow_mut().DidFail(&error.to_string());
-            }
-        }
-    }
     pub(super) fn ApplyNativeScrollResult(
         &self,
         runtime: &Rc<FrameDocument>,
@@ -690,15 +634,9 @@ impl interaction::embedder::editing::FrameOwnerSelectionSource
         })
     }
     fn UpdateOwnerDocumentStyleAndLayout(&self, owner: &Self::Owner) -> bool {
-        match self.domain.EnsureFocusLayout(owner.token) {
-            Ok(()) => true,
-            Err(error) => {
-                if let Some(page) = self.frame.Page() {
-                    page.client.borrow_mut().DidFail(&error.to_string());
-                }
-                false
-            }
-        }
+        self.frame
+            .Page()
+            .is_some_and(|page| page.UpdateStyleAndLayoutForFrameOrFail(owner.token))
     }
     fn OwnerParentIsEditable(&self, owner: &Self::Owner) -> bool {
         let document = owner.document.borrow();
@@ -789,13 +727,17 @@ impl FrameDocument {
             environment.preferred_color_scheme,
             environment.forced_colors,
         );
-        let _ = crate::page::lifecycle::style_step::AttachStyleEnvironment(
+        let invalidation = crate::page::lifecycle::style_step::AttachStyleEnvironment(
             &mut self.style.borrow_mut(),
             &mut self.document.borrow_mut(),
             &self.constraints.borrow(),
             media,
             environment.main_document.StyleFontMetrics(),
         );
+        // The frame's next style update recalcs (PageState::UpdateFrameStyle).
+        if invalidation.style {
+            self.styles_resolved.set(false);
+        }
     }
     /// Document::MediaQueryAffectingValueChanged (core/dom/document.cc:1204-1211) for
     /// this frame's Document.
@@ -807,127 +749,15 @@ impl FrameDocument {
             environment.preferred_color_scheme,
             environment.forced_colors,
         );
-        let _ = crate::page::lifecycle::style_step::MediaQueryAffectingValueChanged(
+        let invalidation = crate::page::lifecycle::style_step::MediaQueryAffectingValueChanged(
             &mut self.style.borrow_mut(),
             &mut self.document.borrow_mut(),
             media,
         );
-    }
-    /// The child Document's style update: Document::UpdateStyleAndLayoutTree's
-    /// style half (document.cc:2630-2670), StyleEngine::Update over the frame's live
-    /// Document. The frame's MediaValues, native theme and the Page's shared
-    /// CSSFontSelector already reached its StyleEngine at their change points
-    /// (AttachStyleEnvironment, MediaQueryAffectingValueChanged). Returns
-    /// false while a font-relative metric is still pending
-    /// (DocumentStyleError::FontPending).
-    pub(super) fn UpdateStyle(
-        &self,
-        page: &PageState,
-        document: &mut dom::DOM,
-        constraints: &ConstraintSpace,
-    ) -> bool {
-        let mut style = self.style.borrow_mut();
-        page.main.Current().StyleFontMetrics().Update(constraints);
-        // ComputedStyle allocation stays on the owner thread's cppgc heap
-        // scope; see PageState::ResolveStyles.
-        let mut heap_scope = foundation::LayoutHeapScope::new();
-        let complete = match style.Update(document) {
-            Ok(_) => true,
-            Err(style::DocumentStyleError::FontPending) => false,
-            Err(error) => panic!("StyleEngine update failed: {error}"),
-        };
-        heap_scope.DeferCollection();
-        complete
-    }
-    pub(super) fn UpdateFocusLayout(
-        &self,
-        size: gfx::Size,
-        page: &PageState,
-    ) -> io::Result<()> {
-        let pending =
-            std::mem::take(&mut *self.pending_text_overflow_layout_invalidations.borrow_mut());
-        let invalidated = {
-            let mut layout = self.layout.borrow_mut();
-            let owner = self.document.borrow();
-            pending.into_iter().fold(false, |changed, node| {
-                layout.Apply(owner.GetDocument(), layout::mutation::LayoutMutation::Selection(
-                    layout::queries::selection::SelectionMutation::InvalidateTextOverflowLayoutForNode {
-                        node_id: node,
-                    },
-                ))
-                .layout
-                    || changed
-            })
-        };
-        let lifecycle = self.document.borrow().GetDocument().Lifecycle().clone();
-        let changed = self.view.size.replace(size) != size;
-        if changed {
-            lifecycle.ScheduleVisualUpdate();
+        // The frame's next style update recalcs (PageState::UpdateFrameStyle).
+        if invalidation.style {
+            self.styles_resolved.set(false);
         }
-        if invalidated {
-            lifecycle.ScheduleLayout();
-        }
-        let needs_update = invalidated
-            || changed
-            || !self.document.borrow().GetStyleImpact().IsEmpty()
-            || self.layout.borrow().Query().Output().is_none();
-        if needs_update {
-            let mut constraints = self.constraints.borrow_mut();
-            constraints.available_size = layout::values::Size {
-                width: size.width() as f64,
-                height: size.height() as f64,
-            };
-            constraints.viewport = Some(
-                layout::values::ViewportGeometry {
-                    size: layout::values::IntSize {
-                        width: size.width(),
-                        height: size.height(),
-                    },
-                    ..Default::default()
-                },
-            );
-            let mut document = self.document.borrow_mut();
-            // LocalFrameView::SetLayoutSizeInternal -> Document::
-            // MediaQueryAffectingValueChanged(kViewport): the frame size just
-            // written reaches the child StyleEngine's MediaValues
-            // (StyleEngine ignores an unchanged value).
-            let _ = crate::page::lifecycle::style_step::MediaQueryAffectingValueChanged(
-                &mut self.style.borrow_mut(),
-                &mut document,
-                crate::page::lifecycle::style_step::MediaValuesForLayout(
-                    &constraints,
-                    page.preferred_color_scheme.get(),
-                    page.forced_colors.get(),
-                ),
-            );
-            lifecycle.EnsureStateAtMost(dom::document_lifecycle::LifecycleState::StyleClean);
-            lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::InStyleRecalc);
-            if !self.UpdateStyle(page, &mut document, &constraints) {
-                return Err(io::Error::other("child document font preparation required"));
-            }
-            lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::StyleClean);
-            // SelectType's text/style lifecycle runs after the canonical
-            // Style/DOM loans and before Layout consumes those same owners.
-            drop(document);
-            dom::attribute_lifecycle::DrainAttributeLifecycle(&self.document.Handle());
-            let mut document = self.document.borrow_mut();
-            lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::InPerformLayout);
-            crate::page::lifecycle::layout_step::LayoutDocumentWithEngine(
-                &mut self.layout.borrow_mut(),
-                &mut document,
-                &self.interaction_state.borrow(),
-                &constraints,
-            );
-            lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::AfterPerformLayout);
-            lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::LayoutClean);
-            self.view.DidLayout();
-        }
-        if needs_update {
-            self.view
-                .revision
-                .set(self.view.revision.get().wrapping_add(1));
-        }
-        Ok(())
     }
 }
 

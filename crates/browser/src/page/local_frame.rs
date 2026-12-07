@@ -126,6 +126,21 @@ impl LocalFrameView {
     pub(super) fn DidLayout(&self) {
         self.first_layout.set(false);
     }
+    /// LocalFrameView::ShouldThrottleRendering for a child frame's view over
+    /// its Document `doc`: before its first layout, lifecycle updates wait
+    /// for the render-blocking resources (lifecycle_updates_throttled_);
+    /// a view that is throttled either way is neither laid out nor painted.
+    pub(super) fn ShouldSkipLifecycle(&self, doc: &FrameDocument) -> bool {
+        self.lifecycle_updates_throttled.set(
+            !self.DidFirstLayout()
+                && !doc
+                    .document
+                    .borrow()
+                    .GetDocument()
+                    .HaveRenderBlockingResourcesLoaded(),
+        );
+        !self.LifecycleUpdatesActive() || self.should_throttle.get()
+    }
     /// FrameView::UpdateViewportIntersection, frame_view.cc:125-168. The
     /// default feature parameters are distance_factor=DBL_MAX, time_ms=0;
     /// IOv2 always retains its distinct 30 DIP / 500 ms policy.
@@ -502,42 +517,42 @@ impl FrameTree {
             self.MapChildRect(&self.Frame(frame.parent).unwrap(), rect)
         }
     }
-    /// LocalFrameView updates the original child documents after the parent
-    /// layout has supplied their viewport geometry (local_frame_view.cc:4220-
-    /// 4254). Only source owners/receipts travel to the local-root Paint pass.
-    pub fn PreparePaint(
-        &self,
-        root: &layout::LayoutEngine,
-    ) -> io::Result<Vec<LocalFramePaint>> {
+    /// The non-throttled child LocalFrameViews the local-root Paint walks
+    /// (ForAllNonThrottledLocalFrameViews), in tree order, after the
+    /// lifecycle laid each one out (PageState::
+    /// UpdateChildFramesStyleAndLayout); this lays nothing out. Each view's
+    /// rect in its parent is updated on the way (FrameView::
+    /// UpdateViewportIntersection, local_frame_view.cc:4220-4254). Only
+    /// source owners travel to the Paint pass.
+    pub fn CollectPaintFrames(&self) -> io::Result<Vec<LocalFramePaint>> {
         let mut prepared = Vec::new();
-        self.PrepareChildren(self.root, root, None, &mut prepared)?;
+        self.CollectChildPaintFrames(self.root, None, &mut prepared)?;
         Ok(prepared)
     }
-    fn PrepareChildren(
+    fn CollectChildPaintFrames(
         &self,
         parent: u64,
-        parent_layout: &layout::LayoutEngine,
         parent_index: Option<usize>,
         prepared: &mut Vec<LocalFramePaint>,
     ) -> io::Result<()> {
+        let children = self.Children(parent);
+        if children.is_empty() {
+            return Ok(());
+        }
         // Frame::GetPage of the local root.
         let page = self
             .main_frame
             .Page()
             .ok_or_else(|| io::Error::other("local root detached"))?;
-        for frame in self.Children(parent) {
+        let parent_runtime = self
+            .FrameDocument(parent)
+            .ok_or_else(|| io::Error::other("child parent Document detached"))?;
+        let parent_layout = parent_runtime.layout.borrow();
+        for frame in children {
             let Some(runtime) = frame.runtime.borrow().clone() else {
                 continue;
             };
-            runtime.view.lifecycle_updates_throttled.set(
-                !runtime.view.DidFirstLayout()
-                    && !runtime
-                        .document
-                        .borrow()
-                        .GetDocument()
-                        .HaveRenderBlockingResourcesLoaded(),
-            );
-            if !runtime.view.LifecycleUpdatesActive() {
+            if runtime.view.ShouldSkipLifecycle(&runtime) {
                 continue;
             }
             let Some(owner) = frame.state.Owner() else {
@@ -545,27 +560,20 @@ impl FrameTree {
             };
             // The parent LayoutView's owner reads below run on the parent
             // document's sequence (LayoutObject::GetNode).
-            let parent_document_owner = self.Document(parent);
-            let parent_document_lease = parent_document_owner
-                .as_deref()
-                .and_then(super::LeaseLayoutDocument);
-            let Some(size) = parent_layout
+            let parent_document_lease = super::LeaseLayoutDocument(&parent_runtime.document);
+            if parent_layout
                 .Query().Output()
                 .and_then(|output| output.Node(owner.Id()))
                 .and_then(|node| node.EmbeddedChildFrameSize())
-            else {
-                continue;
-            };
-            if runtime.view.should_throttle.get() {
+                .is_none()
+            {
                 continue;
             }
             // FrameView owns the movement history. Use the same resident
             // IntersectionGeometry path as FrameView::UpdateViewportIntersection,
             // rather than substituting an embedded element's bounding box.
-            let parent_document = self
-                .Document(parent)
-                .ok_or_else(|| io::Error::other("child parent Document detached"))?;
-            let standardized_zoom = parent_document
+            let standardized_zoom = parent_runtime
+                .document
                 .borrow()
                 .GetDocument()
                 .StandardizedBrowserZoomEnabled();
@@ -598,18 +606,6 @@ impl FrameTree {
             runtime
                 .view
                 .UpdateRectInParent(rect, page.InteractionEventClock().Now().ToInternalValue());
-            if let Some(interaction) = self.FocusInteraction(frame.state.Identity()) {
-                interaction::forms::RefreshControlValidity(
-                    &runtime.document.Handle(),
-                    &interaction.FormControlState(),
-                )
-                .map_err(|error| {
-                    io::Error::other(format!(
-                        "child constraint-validation service required: {error:?}"
-                    ))
-                })?;
-            }
-            runtime.UpdateFocusLayout(size, &page)?;
             // The child LayoutView's root fragment stays resident; Paint
             // borrows it (PaintInputs). The blocking wheel registry marked
             // its LayoutObjects through LayoutMutation::EventRegistry, which
@@ -617,10 +613,8 @@ impl FrameTree {
             if runtime.layout.borrow().GetLayoutResult().is_none() {
                 return Err(io::Error::other("child LayoutView result required"));
             }
-            let parent_document = self
-                .Document(parent)
-                .ok_or_else(|| io::Error::other("child parent document detached"))?;
-            let is_cross_origin = !parent_document
+            let is_cross_origin = !parent_runtime
+                .document
                 .borrow()
                 .GetDocument()
                 .SecurityContext()
@@ -647,12 +641,7 @@ impl FrameTree {
                 )
                 .BlockingWheelTargets(),
             });
-            self.PrepareChildren(
-                frame.state.Identity(),
-                &runtime.layout.borrow(),
-                Some(index),
-                prepared,
-            )?;
+            self.CollectChildPaintFrames(frame.state.Identity(), Some(index), prepared)?;
         }
         Ok(())
     }
@@ -1100,8 +1089,8 @@ impl LocalFrame {
         // StyleEngine::StyleEngine: the child Document's StyleEngine binds the
         // Page's CSSFontSelector and reads this frame's MediaValues and
         // LayoutTheme (AttachStyleEnvironment). Later changes arrive at their
-        // writers (FrameDocument::UpdateFocusLayout's frame size, the
-        // Page's color-scheme / forced-colors setters).
+        // writers (PageState::UpdateFrameViewSize's frame size, the Page's
+        // color-scheme / forced-colors setters).
         if let Some(page) = self.Page() {
             let constraints = constraints.borrow();
             let _ = crate::page::lifecycle::style_step::AttachStyleEnvironment(

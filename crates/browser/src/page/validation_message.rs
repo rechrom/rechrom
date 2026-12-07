@@ -88,7 +88,7 @@ impl PageState {
         }
         // Focus/report ordering belongs to ListedElement. It has completed
         // before this output reaches Page.
-        if domain.EnsureFocusLayout(frame).is_err() {
+        if self.UpdateStyleAndLayoutForFrame(frame).is_err() {
             return;
         }
         let Some(anchor) = self.ValidationAnchor(frame, control) else {
