@@ -301,12 +301,7 @@ impl local_frame::LocalFrameDomain {
             if !active || !frame.IsCurrentRuntime(&runtime) {
                 continue;
             }
-            let window = frame
-                .navigation
-                .borrow()
-                .window
-                .clone()
-                .filter(|window| Rc::ptr_eq(&window.document, &runtime.document));
+            let window = runtime.Window();
             if let Some(window) = window {
                 let mut result = Ok(());
                 window.executor.WithRuntimeAndRealm(&mut |script, realm| {

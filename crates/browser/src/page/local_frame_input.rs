@@ -452,13 +452,7 @@ impl FrameDocument {
         frame: &Rc<LocalFrame>,
         engine: &interaction::Interaction<'_>,
     ) {
-        if frame
-            .navigation
-            .borrow()
-            .window
-            .as_ref()
-            .is_some_and(|window| Rc::ptr_eq(&window.document, &self.document))
-        {
+        if self.Window().is_some() {
             return;
         }
         let Some(owner) = self.frame_interaction.get() else {
@@ -697,7 +691,7 @@ impl LocalFrameDomain {
         let document = self.Document(token)?.Handle();
         let window = self
             .Frame(token)
-            .and_then(|frame| frame.navigation.borrow().window.clone())
+            .and_then(|frame| frame.DomWindow())
             .filter(|window| Rc::ptr_eq(&window.document.Handle(), &document));
         let owner = if token == self.root {
             self.script_factory
@@ -712,7 +706,7 @@ impl LocalFrameDomain {
         let script = self.script_factory.get()?.script.upgrade()?;
         let realm = window
             .as_ref()
-            .map(|window| window.realm.clone())
+            .and_then(|window| window.realm.clone())
             .unwrap_or_else(|| script.borrow().Realm().clone());
         let mut script = script.borrow_mut();
         let mut run = Some(run);
@@ -766,12 +760,7 @@ impl LocalFrameDomain {
             if owner.pending_submissions.borrow().is_empty() {
                 continue;
             }
-            let window = frame
-                .navigation
-                .borrow()
-                .window
-                .clone()
-                .filter(|window| Rc::ptr_eq(&window.document, &runtime.document));
+            let window = runtime.Window();
             if let Some(window) = window {
                 self.WithInputListeners(frame.state.Identity(), |engine, _| {
                     window.interaction.CompleteFormSubmissions(engine)

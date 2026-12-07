@@ -1092,7 +1092,7 @@ struct PageState {
         RefCell<Weak<interaction::embedder::event_handler::PageMouseAutoscroll>>,
     autoscroll_cursor_overridden: Cell<bool>,
     bindings: RefCell<Weak<RefCell<DOMJavaScriptBindings>>>,
-    connected_resources: document_resources::ConnectedResourceDiscovery,
+    connected_resources: Rc<document_resources::ConnectedResourceDiscovery>,
     /// LazyLoadMediaObserver's retained HTML image candidates. DocumentResourceFetcher
     /// announces loader monitoring transitions; lifecycle visibility checks
     /// must not rediscover them with a document-wide geometry walk.
@@ -2697,6 +2697,13 @@ impl Drop for Page {
         self.state.main.CancelImageEvents();
         self.state.main.CancelStyleSheetEvents();
         self.state.connected_resources.SetScriptPreparer(None);
+    }
+}
+impl Drop for PageState {
+    fn drop(&mut self) {
+        // The main Window's DOM host holds this FrameDocument; the Document
+        // leaves its Window with the PageState that owns it.
+        self.main.TakeWindow();
     }
 }
 

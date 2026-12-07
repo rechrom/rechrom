@@ -10,16 +10,37 @@ use javascript::javascript_runtime::{
 use javascript::script_engine::ScriptExecutorHandle;
 use webapi::dom_bindings::{FrameProperty, FramePropertyGetter};
 
-pub(super) struct LocalFrameWindow {
+/// One Document's LocalDOMWindow record (Blink LocalDOMWindow, reached as
+/// LocalFrame::DomWindow()): its WebAPI engine, script executor, realm,
+/// Document, interaction owner, navigation environment and
+/// connected-resource discovery. The main frame's Window and each child
+/// frame's Window are this record; it lives on its Document's
+/// `FrameDocument::window`.
+pub(super) struct FrameWindow {
     pub(super) web_api: WebApiEngine,
     pub(super) executor: ScriptExecutorHandle,
-    pub(super) realm: JavaScriptRealm,
+    /// A child Window holds its realm (ScriptController's child context).
+    /// The main frame's realm is the Agent ScriptEngine's main realm, which
+    /// its Document executor binds weakly; the record does not own it.
+    pub(super) realm: Option<JavaScriptRealm>,
     pub(super) document: Rc<DocumentEngine>,
-    credentialless: bool,
+    pub(super) credentialless: bool,
     pub(super) interaction: Rc<crate::interaction_services::PageInteraction>,
     pub(super) navigation: Rc<super::navigation_api::NavigationWindowEnvironment>,
     pub(super) connected: Rc<document_resources::ConnectedResourceDiscovery>,
-    page: Weak<PageState>,
+    pub(super) page: Weak<PageState>,
+}
+impl FrameWindow {
+    /// The realm a child Window owns (every child Window has one).
+    pub(super) fn ChildRealm(&self) -> &JavaScriptRealm {
+        self.realm.as_ref().expect("a child Window owns its realm")
+    }
+}
+impl LocalFrame {
+    /// LocalFrame::DomWindow(): the Window of the frame's current Document.
+    pub(super) fn DomWindow(&self) -> Option<Rc<FrameWindow>> {
+        self.runtime.borrow().as_ref().and_then(|runtime| runtime.Window())
+    }
 }
 impl LocalFrameScriptFactory {
     fn PrepareWindow(
@@ -112,7 +133,7 @@ impl LocalFrameScriptFactory {
         runtime: &Rc<FrameDocument>,
         web_api: WebApiEngine,
         realm: JavaScriptRealm,
-    ) -> Rc<LocalFrameWindow> {
+    ) -> Rc<FrameWindow> {
         let executor: ScriptExecutorHandle =
             javascript::script_engine::DocumentScriptExecutor::ForRealm(self.script.clone(), realm.clone());
         let owner = runtime
@@ -273,11 +294,11 @@ impl LocalFrameScriptFactory {
                 .WindowPerformanceTiming()
                 .and_then(|timing| timing.ExistingEventTimingSource()),
         );
-        let window = Rc::new(LocalFrameWindow {
+        let window = Rc::new(FrameWindow {
             navigation,
             web_api,
             executor,
-            realm,
+            realm: Some(realm),
             document: runtime.document.clone(),
             credentialless: FrameCredentialless(frame),
             interaction,
@@ -330,7 +351,7 @@ impl LocalFrameScriptFactory {
         &self,
         frame: &Rc<LocalFrame>,
         runtime: Rc<FrameDocument>,
-    ) -> io::Result<Rc<LocalFrameWindow>> {
+    ) -> io::Result<Rc<FrameWindow>> {
         let web_api = self.PrepareWindow(frame, &runtime, None);
         let script = self
             .script
@@ -358,8 +379,10 @@ impl LocalFrameScriptFactory {
         &self,
         frame: &Rc<LocalFrame>,
         runtime: Rc<FrameDocument>,
-    ) -> io::Result<Rc<LocalFrameWindow>> {
-        let previous = frame.navigation.borrow().window.clone();
+        // The Window of the Document this commit replaces, taken from its
+        // FrameDocument before the new Document was installed.
+        previous: Option<Rc<FrameWindow>>,
+    ) -> io::Result<Rc<FrameWindow>> {
         if let Some(previous) = &previous {
             let reuse = {
                 let old = previous.document.borrow();
@@ -389,16 +412,16 @@ impl LocalFrameScriptFactory {
                     .ok_or_else(|| io::Error::other("Page Agent destroyed"))?;
                 let mut script = script.borrow_mut();
                 web_api
-                    .PrepareHostObjectNamespaceForReuse(script.RuntimeMut(), &previous.realm)
+                    .PrepareHostObjectNamespaceForReuse(script.RuntimeMut(), previous.ChildRealm())
                     .map_err(|error| io::Error::other(error.message))?;
-                web_api.BindRuntime(&previous.realm);
+                web_api.BindRuntime(previous.ChildRealm());
                 previous
                     .web_api
                     .DOMBindings()
                     .borrow_mut()
                     .DisassociateWindowDocument();
-                web_api.PublishDocumentForReuse(script.RuntimeMut(), &previous.realm);
-                return Ok(self.FinishWindow(frame, &runtime, web_api, previous.realm.clone()));
+                web_api.PublishDocumentForReuse(script.RuntimeMut(), previous.ChildRealm());
+                return Ok(self.FinishWindow(frame, &runtime, web_api, previous.ChildRealm().clone()));
             }
             previous
                 .web_api
@@ -418,7 +441,7 @@ impl LocalFrameScriptFactory {
         frame: &Rc<LocalFrame>,
         runtime: Rc<FrameDocument>,
         host: &mut dyn JavaScriptHostRuntime,
-    ) -> Result<Rc<LocalFrameWindow>, JavaScriptException> {
+    ) -> Result<Rc<FrameWindow>, JavaScriptException> {
         let web_api = self.PrepareWindow(frame, &runtime, None);
         let realm = host.CreateChildRealm(web_api.RealmGlobalHost())?;
         let mut outcome = Ok(());
@@ -475,7 +498,7 @@ pub(super) fn FrameReader(
         let Some(frame) = domain.Frame(source.State().Identity()) else {
             return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "detached LocalFrame");
         };
-        let current_window = frame.navigation.borrow().window.clone();
+        let current_window = frame.DomWindow();
         let window = match current_window {
             Some(window) => window,
             None => {
@@ -491,7 +514,7 @@ pub(super) fn FrameReader(
                         "LocalFrame Document unavailable",
                     );
                 };
-                let window = match factory.CreateWindowInHost(&frame, runtime, host) {
+                let window = match factory.CreateWindowInHost(&frame, runtime.clone(), host) {
                     Ok(window) => window,
                     Err(error) => {
                         return HostResult {
@@ -500,7 +523,7 @@ pub(super) fn FrameReader(
                         };
                     }
                 };
-                frame.navigation.borrow_mut().window = Some(window.clone());
+                runtime.SetWindow(window.clone());
                 frame
                     .domain
                     .upgrade()
@@ -517,7 +540,7 @@ pub(super) fn FrameReader(
                 };
             }
             let mut result = HostResult::default();
-            if let Err(error) = host.WithRealm(&window.realm, &mut |host| {
+            if let Err(error) = host.WithRealm(window.ChildRealm(), &mut |host| {
                 let global = host.GlobalObject();
                 result = host.GetProperty(&global, "document");
             }) {
@@ -578,10 +601,10 @@ pub(super) fn WindowViewConverter(
             }
         }
         for frame in domain.frames.borrow().values() {
-            let navigation = frame.navigation.borrow();
-            let Some(window) = navigation.window.as_ref() else {
+            let Some(window) = frame.DomWindow() else {
                 continue;
             };
+            let navigation = frame.navigation.borrow();
             if navigation
                 .proxy
                 .as_ref()
@@ -590,7 +613,7 @@ pub(super) fn WindowViewConverter(
                 return window.interaction.WindowView();
             }
             let mut same = false;
-            host.WithRealm(&window.realm, &mut |host| {
+            host.WithRealm(window.ChildRealm(), &mut |host| {
                 let global = host.GlobalObject();
                 same = host.IsSameObject(value, &global);
             })
@@ -625,10 +648,10 @@ pub(super) fn WindowViewProjector(
             }
         }
         for frame in domain.frames.borrow().values() {
-            let navigation = frame.navigation.borrow();
-            let Some(window) = navigation.window.as_ref() else {
+            let Some(window) = frame.DomWindow() else {
                 continue;
             };
+            let navigation = frame.navigation.borrow();
             if window
                 .interaction
                 .WindowView()
@@ -660,12 +683,9 @@ impl script_runner::window_proxy::WindowProxyTarget for FrameWindowProxyTarget {
     fn CurrentWindow(&self) -> Result<(Rc<DocumentEngine>, JavaScriptRealm), &'static str> {
         let frame = self.0.upgrade().ok_or("detached WindowProxy")?;
         let window = frame
-            .navigation
-            .borrow()
-            .window
-            .clone()
+            .DomWindow()
             .ok_or("WindowProxy has no current Window")?;
-        Ok((window.document.clone(), window.realm.clone()))
+        Ok((window.document.clone(), window.ChildRealm().clone()))
     }
 }
 use script_runner::window_proxy::CanAccess;
@@ -698,7 +718,7 @@ impl LocalFrameDomain {
             let Some(parent) = self.Frame(frame.parent) else {
                 return;
             };
-            let Some(window) = parent.navigation.borrow().window.clone() else {
+            let Some(window) = parent.DomWindow() else {
                 return;
             };
             (
@@ -818,7 +838,7 @@ pub(super) fn FrameCredentialless(frame: &LocalFrame) -> bool {
     doc.FindNodeById(owner.Id())
         .is_some_and(|node| doc.Node(node).FindAttribute("credentialless").is_some())
 }
-impl LocalFrameWindow {
+impl FrameWindow {
     pub(super) fn RunTaskTurn(&self, milliseconds: f64) {
         self.executor.WithRuntimeAndRealm(&mut |runtime, realm| {
             self.web_api
@@ -849,10 +869,7 @@ impl LocalFrameDomain {
             .values()
             .filter_map(|frame| {
                 frame
-                    .navigation
-                    .borrow()
-                    .window
-                    .as_ref()
+                    .DomWindow()
                     .and_then(|window| window.web_api.NextTaskDeadline(now))
             })
             .min()
@@ -876,14 +893,9 @@ impl LocalFrameDomain {
             }
         }
         for frame in self.frames.borrow().values() {
-            let window = frame.navigation.borrow().window.clone();
-            if let Some(window) = window {
-                let current = frame
-                    .runtime
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|runtime| Rc::ptr_eq(&runtime.document, &window.document));
-                if current && window.interaction.OwnsDocument(document) {
+            // The Window of the frame's current Document.
+            if let Some(window) = frame.DomWindow() {
+                if window.interaction.OwnsDocument(document) {
                     return Some(window.interaction.clone());
                 }
             }

@@ -33,13 +33,14 @@ impl PageScripts {
         &self,
         item: Arc<navigation_history::HistoryItemSnapshot>,
     ) -> bool {
-        self.owners.navigation.TraverseToHistoryItem(item)
+        self.owners.window.navigation.TraverseToHistoryItem(item)
     }
     pub(super) fn TraverseToHistoryEntry(&self, key: &str) -> bool {
-        self.owners.navigation.TraverseToHistoryEntry(key)
+        self.owners.window.navigation.TraverseToHistoryEntry(key)
     }
     pub(super) fn HasPointerRawUpdateEventHandlers(&self) -> bool {
         self.owners
+            .window
             .web_api
             .EventListenerInterest()
             .HasPointerRawUpdateEventHandlers()
@@ -62,6 +63,7 @@ impl PageScripts {
         (
             self.script.borrow().MemoryDiagnostics(),
             self.owners
+                .window
                 .web_api
                 .DOMBindings()
                 .borrow()
@@ -70,6 +72,7 @@ impl PageScripts {
     }
     pub(super) fn HasBlockingWheelListener(&self) -> bool {
         self.owners
+            .window
             .web_api
             .DOMBindings()
             .borrow()
@@ -77,6 +80,7 @@ impl PageScripts {
     }
     pub(super) fn BlockingWheelListenerTargets(&self) -> Vec<u64> {
         self.owners
+            .window
             .web_api
             .DOMBindings()
             .borrow()
@@ -155,14 +159,14 @@ impl PageScripts {
         // tasks (frame_events) post to this Window.
         state
             .main
-            .BindEventWindow(&owners.web_api, &owners.interaction, client.clone());
+            .BindEventWindow(&owners.window.web_api, &owners.window.interaction, client.clone());
+        // The main Document's Window record (LocalFrame::DomWindow()).
+        state.main.SetWindow(owners.window.clone());
         let factory = Rc::new(super::local_frame_navigation::LocalFrameScriptFactory::new(
             Rc::downgrade(&script),
             window_factory.xhr.clone(),
             window_factory.user_agent.clone(),
-            owners.web_api.DOMBindings(),
-            owners.web_api.WindowBindings(),
-            &owners.interaction,
+            &owners.window,
         ));
         assert!(state
             .local_frames
@@ -183,20 +187,22 @@ impl PageScripts {
         self.owners.InteractionEnvironment()
     }
     pub(super) fn Engine(&self) -> ::interaction::Interaction<'static> {
-        self.owners.interaction.Engine().clone()
+        self.owners.window.interaction.Engine().clone()
     }
     pub(super) fn Executor(&self) -> javascript::script_engine::ScriptExecutorHandle {
-        self.owners.executor.clone()
+        self.owners.window.executor.clone()
     }
     pub(super) fn InitializeWindowNavigation(
         &self,
         loader: Rc<loader::document_loader::DocumentLoaderNavigationState>,
     ) {
         self.owners
+            .window
             .executor
             .WithRuntimeAndRealm(&mut |runtime, realm| {
                 let _ = runtime.WithHostRuntime(realm, &mut |host_runtime| {
                     self.owners
+                        .window
                         .navigation
                         .InitializeCommitted(loader.clone(), host_runtime);
                 });
@@ -204,21 +210,25 @@ impl PageScripts {
     }
     pub(super) fn SetURL(&self, url: String) {
         self.owners
+            .window
             .web_api
             .ApplyMutation(WebApiMutation::SetURL(url));
     }
     pub(super) fn SetPreferredColorScheme(&self, preference: PreferredColorScheme) {
         self.owners
+            .window
             .web_api
             .ApplyMutation(WebApiMutation::SetPreferredColorScheme(preference));
     }
     pub(super) fn SetForcedColors(&self, forced_colors: ForcedColors) {
         self.owners
+            .window
             .web_api
             .ApplyMutation(WebApiMutation::SetForcedColors(forced_colors));
     }
     pub(super) fn ResizeViewport(&self, width: f64, height: f64, effective_scale: f64) {
         self.owners
+            .window
             .web_api
             .ApplyMutation(WebApiMutation::SetViewport {
                 width,
@@ -234,7 +244,7 @@ impl PageScripts {
         let owners = self.owners.clone();
         let dispatched = super::frame_loader::DispatchWindowLoadEvent(
             &owners.state.main.document,
-            &owners.web_api,
+            &owners.window.web_api,
             &mut |event: LifecycleEventType| {
                 executor.WithRuntimeAndRealm(&mut |runtime, realm| {
                     scheduler.DispatchLifecycleEvent(
@@ -252,7 +262,7 @@ impl PageScripts {
         }
     }
     pub(super) fn DidPaint(&mut self) {
-        self.owners.interaction.DidPaint();
+        self.owners.window.interaction.DidPaint();
     }
     /// LocalFrameView::RunResizeObserverSteps -> NotifyResizeObservers
     /// (local_frame_view.cc:2242-2280, 2744-2763) for the root Window: the
@@ -264,7 +274,7 @@ impl PageScripts {
         let mut steps = webapi::dom_bindings::ResizeObserverSteps::Settled;
         let mut script = self.script.borrow_mut();
         let _ = script.RuntimeMut().WithHostRuntime(&realm, &mut |runtime| {
-            steps = owners.web_api.NotifyResizeObservers(runtime);
+            steps = owners.window.web_api.NotifyResizeObservers(runtime);
         });
         drop(script);
         if steps == webapi::dom_bindings::ResizeObserverSteps::Delivered {
@@ -275,11 +285,11 @@ impl PageScripts {
     /// LocalFrameView::PerformPostLayoutTasks -> FontFaceSetDocument::
     /// DidLayout (local_frame_view.cc:1894-1920) for the root Window.
     pub(super) fn FontFaceSetDidLayout(&self) {
-        self.owners.web_api.FontFaceSetDidLayout();
+        self.owners.window.web_api.FontFaceSetDidLayout();
     }
     /// LocalFrameView::ClearResizeObserverLimit for the root Window.
     pub(super) fn ClearResizeObserverLimit(&self) {
-        self.owners.web_api.ClearResizeObserverLimit();
+        self.owners.window.web_api.ClearResizeObserverLimit();
     }
     /// One IntersectionObserverController task of the frame domain
     /// (kInternalIntersectionObserver): the root Window's observer
@@ -294,6 +304,7 @@ impl PageScripts {
         let mut script = self.script.borrow_mut();
         let _ = script.RuntimeMut().WithHostRuntime(&realm, &mut |runtime| {
             owners
+                .window
                 .web_api
                 .WithObserverRuntime(runtime, || domain.RunIntersectionTask());
         });
@@ -355,7 +366,7 @@ impl PageScripts {
                 |invocation: &EventListenerInvocation<'_>,
                  source_document: &::interaction::mutation::InteractionDocument,
                  _: &::interaction::output::InteractionDOMMutationEmitter| {
-                    self.owners.interaction.DispatchListeners(
+                    self.owners.window.interaction.DispatchListeners(
                         source_document,
                         invocation,
                         &mut **runtime.borrow_mut(),
@@ -373,7 +384,7 @@ impl PageScripts {
             engine.WithScopedListeners(listeners).DispatchNativeDOMEvent(
                 event,
                 target,
-                &self.owners.document.Handle(),
+                &self.owners.window.document.Handle(),
             );
         }
         self.Checkpoint();
@@ -403,7 +414,7 @@ impl PageScripts {
                 Ok(())
             })));
         let flush_dynamic_scripts: Rc<dyn Fn()> = {
-            let weak_window = Rc::downgrade(self.owners.web_api.WindowBindings());
+            let weak_window = Rc::downgrade(self.owners.window.web_api.WindowBindings());
             let weak_dynamic = Rc::downgrade(&dynamic);
             let client = self.script_client.clone();
             Rc::new(move || {
@@ -416,6 +427,7 @@ impl PageScripts {
         };
         self.flush_dynamic_scripts = Some(flush_dynamic_scripts.clone());
         self.owners
+            .window
             .web_api
             .SetTaskRegistrationFlusher(Rc::new(move || {
                 let _trace = browser_tracing::span("task", "Page.FlushTaskRegistrations");
@@ -430,6 +442,7 @@ impl PageScripts {
             let mut script = self.script.borrow_mut();
             let (runtime, realm) = script.RuntimeAndRealm();
             self.owners
+                .window
                 .web_api
                 .RunTaskTurn(runtime, realm, 0.0, &mut |error| {
                     client.borrow_mut().DidReportScriptError(error)
@@ -443,6 +456,7 @@ impl PageScripts {
     }
     fn ScheduleCustomElementBackupReactions(&self) {
         self.owners
+            .window
             .web_api
             .DOMBindings()
             .borrow_mut()
@@ -462,7 +476,7 @@ impl PageScripts {
                 .borrow_mut()
                 .DidReportScriptError(&error);
         }
-        for error in self.owners.interaction.TakePendingExceptions() {
+        for error in self.owners.window.interaction.TakePendingExceptions() {
             self.script_client.borrow_mut().DidReportScriptError(&error);
         }
         self.FlushTasks();
@@ -507,20 +521,21 @@ impl PageScripts {
         source: Option<std::sync::Arc<dyn foundation::begin_frame::BeginFrameSource>>,
     ) {
         self.owners
+            .window
             .web_api
             .ApplyMutation(WebApiMutation::SetBeginFrameSource(source));
     }
     /// PendingAnimations::Update's promise notifications settle in a
     /// posted Window task (`webapi::WebApiEngine::PostAnimationNotifications`).
     pub(super) fn PostAnimationNotifications(&self) {
-        self.owners.web_api.PostAnimationNotifications();
+        self.owners.window.web_api.PostAnimationNotifications();
     }
     pub(super) fn HasPendingAnimationFrames(&self) -> bool {
-        self.owners.web_api.HasPendingAnimationFrames()
+        self.owners.window.web_api.HasPendingAnimationFrames()
     }
     pub(super) fn NextTaskDeadline(&self, now: std::time::Instant) -> Option<std::time::Instant> {
         [
-            self.owners.web_api.NextTaskDeadline(now),
+            self.owners.window.web_api.NextTaskDeadline(now),
             self.owners
                 .state
                 .local_frames
@@ -540,11 +555,12 @@ impl PageScripts {
         let mut script = self.script.borrow_mut();
         let (runtime, realm) = script.RuntimeAndRealm();
         self.owners
+            .window
             .web_api
             .RunAnimationFrameCallbacks(runtime, realm, frame_time, &mut |error| {
                 client.borrow_mut().DidReportScriptError(error)
             });
-        for error in self.owners.interaction.TakePendingExceptions() {
+        for error in self.owners.window.interaction.TakePendingExceptions() {
             self.script_client.borrow_mut().DidReportScriptError(&error);
         }
         self.FlushTasks();
@@ -579,6 +595,7 @@ impl PageScripts {
         let mut script = self.script.borrow_mut();
         let (runtime, realm) = script.RuntimeAndRealm();
         self.owners
+            .window
             .web_api
             .RunTaskTurn(runtime, realm, milliseconds, &mut |error| {
                 client.borrow_mut().DidReportScriptError(error)
@@ -625,7 +642,7 @@ impl PageScripts {
         &mut self,
         task: Rc<RefCell<Option<Box<dyn FnOnce()>>>>,
     ) -> io::Result<()> {
-        let interaction = self.owners.interaction.clone();
+        let interaction = self.owners.window.interaction.clone();
         let realm = self.script.borrow().Realm().clone();
         let mut script = self.script.borrow_mut();
         let invocation = script.RuntimeMut().WithHostRuntime(&realm, &mut |runtime| {
@@ -649,10 +666,10 @@ impl PageScripts {
     ) -> io::Result<
         Result<::interaction::output::InteractionResult, interaction::output::InteractionError>,
     > {
-        let interaction = self.owners.interaction.clone();
+        let interaction = self.owners.window.interaction.clone();
         let state = self.owners.state.clone();
         let root = state.local_frames.get().expect("Page LocalFrame domain").root;
-        let document = self.owners.document.Handle();
+        let document = self.owners.window.document.Handle();
         let realm = self.script.borrow().Realm().clone();
         let mut mutation = Some(mutation);
         let mut fragments = fragments;
@@ -692,6 +709,7 @@ impl PageScripts {
                     result = (|| {
                         if !self
                             .owners
+                            .window
                             .interaction
                             .ApplyPopupMutation(&mutation, runtime)
                             .map_err(|error| io::Error::other(error.to_string()))?
@@ -699,7 +717,7 @@ impl PageScripts {
                             // This invocation is the mutation's script turn:
                             // a removal's blur and focusout run in it.
                             let mut turn = crate::interaction_services::HostRuntimeFocusTurn {
-                                interaction: &self.owners.interaction,
+                                interaction: &self.owners.window.interaction,
                                 runtime: &mut *runtime,
                             };
                             self.owners
@@ -714,6 +732,7 @@ impl PageScripts {
                                 .unwrap_or_else(|error| std::panic::panic_any(error));
                         }
                         self.owners
+                            .window
                             .interaction
                             .DrainPopupLifecycle(runtime)
                             .map_err(|error| io::Error::other(error.to_string()))

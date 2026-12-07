@@ -92,6 +92,15 @@ pub(super) struct LocalFrame {
     pub(super) window_performance_timing:
         RefCell<Rc<webapi::realm_global::WindowPerformanceTiming>>,
 }
+impl Drop for LocalFrame {
+    fn drop(&mut self) {
+        // The Window's DOM host holds its FrameDocument; the frame's
+        // Document leaves its Window with the frame.
+        if let Some(runtime) = self.runtime.get_mut().take() {
+            runtime.TakeWindow();
+        }
+    }
+}
 /// LocalFrame's actual Document, FrameLoader and LocalFrameView owners. The
 /// local root alone owns PaintController/Compositor; children own native Layout.
 pub(super) struct LocalFrameView {
@@ -1289,6 +1298,9 @@ impl LocalFrame {
 
         let old = self.runtime.borrow_mut().take();
         if let Some(old) = old {
+            // The replaced Document leaves its Window (a navigation commit
+            // took it first to decide Window reuse).
+            old.TakeWindow();
             if let Some(domain) = self.domain.upgrade() {
                 for child in domain.Children(self.state.Identity()) {
                     child.DetachForRemove();

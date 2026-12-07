@@ -101,17 +101,8 @@ impl LocalFrameOwners {
     /// queue a selectionchange task at the Document or at the text control
     /// enclosing the selection, on the frame's Window.
     fn QueueSelectionchange(&self, text_control: bool) {
-        // Each frame queues only once its Window exists: the main frame's
-        // script bindings, a child's navigation Window over this Document.
-        let has_window = match &self.child {
-            Some((frame, runtime)) => frame
-                .navigation
-                .borrow()
-                .window
-                .as_ref()
-                .is_some_and(|window| Rc::ptr_eq(&window.document, &runtime.document)),
-            None => self.page.bindings.borrow().upgrade().is_some(),
-        };
+        // Each frame queues only once its Document's Window exists.
+        let has_window = self.Doc().Window().is_some();
         if !has_window {
             return;
         }

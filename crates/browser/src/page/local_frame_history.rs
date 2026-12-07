@@ -74,7 +74,7 @@ impl LocalFrameDomain {
             root.SetSessionHistoryState(state);
         }
         for frame in self.frames.borrow().values() {
-            if let Some(window) = frame.navigation.borrow().window.clone() {
+            if let Some(window) = frame.DomWindow() {
                 window.navigation.SetSessionHistoryState(state);
             }
         }
@@ -221,7 +221,7 @@ impl LocalFrameDomain {
             changed = true;
             frame.navigation.borrow_mut().pending_history_restore = Some(saved.item.clone());
             if current.DocumentSequenceNumber() == saved.item.document_sequence_number {
-                let window = frame.navigation.borrow().window.clone();
+                let window = frame.DomWindow();
                 if let Some(window) = window {
                     window.navigation.TraverseToHistoryItem(saved.item.clone());
                 } else {

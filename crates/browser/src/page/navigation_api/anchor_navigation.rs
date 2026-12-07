@@ -95,7 +95,7 @@ impl NativeAnchorNavigationHost {
             });
         }
         let frame = domain.Frame(self.token)?;
-        let window = frame.navigation.borrow().window.clone()?;
+        let window = frame.DomWindow()?;
         let navigation = window.navigation.clone();
         (navigation.Live() && Rc::ptr_eq(&navigation.Document(), &self.Document()))
             .then_some(navigation)

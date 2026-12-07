@@ -447,12 +447,7 @@ impl super::local_frame::LocalFrameDomain {
                 continue;
             }
             let targets = runtime.document.TakePendingScrollEvents();
-            let window = frame
-                .navigation
-                .borrow()
-                .window
-                .clone()
-                .filter(|window| Rc::ptr_eq(&window.document, &runtime.document));
+            let window = runtime.Window();
             let Some(window) = window else {
                 continue;
             };

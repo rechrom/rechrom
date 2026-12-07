@@ -141,12 +141,12 @@ impl webapi::dom_bindings::NativeDOMDocumentOwner for PageWindowDocumentOwners {
 /// Document-owner lease; no retired Page snapshots accumulate in the runtime.
 pub(super) struct PageWindowScriptSnapshot {
     pub(super) state: Rc<PageState>,
-    pub(super) document: Rc<document::DocumentEngine>,
-    pub(super) web_api: WebApiEngine,
+    /// The main frame's Window record (web_api, executor, Document,
+    /// interaction, navigation, connected resources): the record the main
+    /// FrameDocument publishes as its Window once this owner bundle is
+    /// published (PageScripts::new / PublishNewWindow).
+    pub(super) window: Rc<super::super::local_frame_window::FrameWindow>,
     pub(super) document_owners: Rc<PageWindowDocumentOwners>,
-    pub(super) interaction: Rc<PageInteraction>,
-    pub(super) navigation: Rc<super::super::navigation_api::NavigationWindowEnvironment>,
-    pub(super) executor: javascript::script_engine::ScriptExecutorHandle,
     document_executor: Rc<javascript::script_engine::DocumentScriptExecutor>,
     script: Weak<RefCell<ScriptEngine>>,
 }
@@ -335,30 +335,39 @@ impl PageWindowScriptSnapshot {
                 state.window_performance_timing.ExistingEventTimingSource(),
             )
         };
-        Rc::new(Self {
-            navigation,
-            state: state.clone(),
-            document,
+        // The main Window's realm stays the Agent ScriptEngine's (bound
+        // weakly by `document_executor`); the record holds none.
+        let window = Rc::new(super::super::local_frame_window::FrameWindow {
             web_api,
-            document_owners,
-            interaction,
             executor,
+            realm: None,
+            document,
+            credentialless: state.main.window_credentialless,
+            interaction,
+            navigation,
+            connected: state.connected_resources.clone(),
+            page: Rc::downgrade(state),
+        });
+        Rc::new(Self {
+            state: state.clone(),
+            window,
+            document_owners,
             document_executor,
             script: Rc::downgrade(script),
         })
     }
     pub(super) fn InteractionEnvironment(&self) -> PageScriptInteractionEnvironment {
         PageScriptInteractionEnvironment {
-            bindings: self.web_api.DOMBindings().clone(),
+            bindings: self.window.web_api.DOMBindings().clone(),
             script: self.script.upgrade().expect("live frame ScriptController"),
-            window: self.web_api.WindowBindings().clone(),
-            executor: self.executor.clone(),
+            window: self.window.web_api.WindowBindings().clone(),
+            executor: self.window.executor.clone(),
         }
     }
     pub(super) fn LoaderServices(&self) -> LoaderScriptServices {
         LoaderScriptServices {
-            bindings: self.web_api.DOMBindings().clone(),
-            pending_host_errors: Some(self.interaction.ExceptionSource()),
+            bindings: self.window.web_api.DOMBindings().clone(),
+            pending_host_errors: Some(self.window.interaction.ExceptionSource()),
         }
     }
 }
@@ -375,19 +384,19 @@ pub(in crate::page) struct InstalledPageWindow {
 }
 impl InstalledPageWindow {
     pub(in crate::page) fn Engine(&self) -> ::interaction::Interaction<'static> {
-        self.prepared.next.interaction.Engine().clone()
+        self.prepared.next.window.interaction.Engine().clone()
     }
     pub(in crate::page) fn InteractionEnvironment(&self) -> PageScriptInteractionEnvironment {
         self.prepared.next.InteractionEnvironment()
     }
     pub(in crate::page) fn Document(&self) -> Rc<document::DocumentEngine> {
-        self.prepared.next.document.clone()
+        self.prepared.next.window.document.clone()
     }
     pub(in crate::page) fn State(&self) -> Rc<PageState> {
         self.prepared.state.clone()
     }
     pub(in crate::page) fn Executor(&self) -> javascript::script_engine::ScriptExecutorHandle {
-        self.prepared.next.executor.clone()
+        self.prepared.next.window.executor.clone()
     }
     pub(in crate::page) fn LoaderServices(&self) -> LoaderScriptServices {
         self.prepared.next.LoaderServices()
@@ -415,7 +424,7 @@ impl PageScripts {
         state: Rc<PageState>,
     ) -> Result<PreparedPageWindow, PageWindowPublishError> {
         if state.main.document.borrow().GetDocument().RootHandle()
-            == self.owners.document.borrow().GetDocument().RootHandle()
+            == self.owners.window.document.borrow().GetDocument().RootHandle()
         {
             return Err(PageWindowPublishError::SameDocument);
         }
@@ -456,7 +465,7 @@ impl PageScripts {
             false,
             None,
         );
-        next.navigation.SetPreviousWindow(&self.owners.navigation);
+        next.window.navigation.SetPreviousWindow(&self.owners.window.navigation);
         Ok(PreparedPageWindow {
             expected: self.owners.clone(),
             next,
@@ -478,6 +487,7 @@ impl PageScripts {
         if choice.SourceDocument()
             != prepared
                 .expected
+                .window
                 .document
                 .borrow()
                 .GetDocument()
@@ -492,17 +502,19 @@ impl PageScripts {
         // Shutdown has already completed in FrameLoader; execution-context
         // destruction belongs only to this NewWindow branch.
         self.owners
+            .window
             .web_api
             .WindowBindings()
             .borrow_mut()
             .ResetForNewWindow();
         let mut script = self.script.borrow_mut();
-        let old_realm = script.InstallNewWindow(prepared.next.web_api.RealmGlobalHost());
+        let old_realm = script.InstallNewWindow(prepared.next.window.web_api.RealmGlobalHost());
         let realm = script.Realm().clone();
         prepared.next.document_executor.BindWeak(&realm);
-        prepared.next.interaction.BindRealm(&realm);
+        prepared.next.window.interaction.BindRealm(&realm);
         let bootstrap_errors = prepared
             .next
+            .window
             .web_api
             .InstallWindowRealm(script.RuntimeMut(), &realm)
             .unwrap_or_else(|error| std::panic::panic_any(error));
@@ -523,12 +535,12 @@ impl PageScripts {
     ) -> Result<InstalledPageWindow, PageWindowPublishError> {
         if choice.Disposition()
             != loader::document_loader::StaticDocumentWindowDisposition::ReuseInitialWindow
-            || choice.SourceDocument() != self.owners.document.borrow().GetDocument().RootHandle()
+            || choice.SourceDocument() != self.owners.window.document.borrow().GetDocument().RootHandle()
         {
             return Err(PageWindowPublishError::StaleWindow);
         }
         if state.main.document.borrow().GetDocument().RootHandle()
-            == self.owners.document.borrow().GetDocument().RootHandle()
+            == self.owners.window.document.borrow().GetDocument().RootHandle()
         {
             return Err(PageWindowPublishError::SameDocument);
         }
@@ -547,13 +559,13 @@ impl PageScripts {
             script
                 .RuntimeMut()
                 .WithHostRuntime(&realm, &mut |runtime| {
-                    self.owners.navigation.AbortForWindowReuse(runtime)
+                    self.owners.window.navigation.AbortForWindowReuse(runtime)
                 })
                 .unwrap_or_else(|error| std::panic::panic_any(error));
         }
         let web_api = self
             .window_factory
-            .CreateForReuse(&state, &self.owners.web_api);
+            .CreateForReuse(&state, &self.owners.window.web_api);
         let realm = {
             let mut script = self.script.borrow_mut();
             let realm = script.Realm().clone();
@@ -568,7 +580,7 @@ impl PageScripts {
             web_api,
             &self.script,
             true,
-            Some(self.owners.navigation.clone()),
+            Some(self.owners.window.navigation.clone()),
         );
         Ok(InstalledPageWindow {
             prepared: PreparedPageWindow {
@@ -598,11 +610,12 @@ impl PageScripts {
             state,
         } = installed.prepared;
         if state.main.document.borrow().GetDocument().RootHandle()
-            != next.document.borrow().GetDocument().RootHandle()
+            != next.window.document.borrow().GetDocument().RootHandle()
         {
             return Err(PageWindowPublishError::DocumentNotInstalled);
         }
         self.owners
+            .window
             .web_api
             .DOMBindings()
             .borrow_mut()
@@ -612,26 +625,26 @@ impl PageScripts {
         {
             let mut script = self.script.borrow_mut();
             let realm = script.Realm().clone();
-            next.web_api
+            next.window.web_api
                 .PublishDocumentForReuse(script.RuntimeMut(), &realm);
         }
-        next.web_api
+        next.window.web_api
             .ApplyMutation(WebApiMutation::SetBeginFrameSource(
                 state.begin_frame_source.borrow().clone(),
             ));
         state.PublishPreparedDocumentInputs();
-        state.ConnectDOMBindings(next.web_api.DOMBindings());
+        state.ConnectDOMBindings(next.window.web_api.DOMBindings());
+        // LocalDOMWindow::InstallNewDocument: the retired Document leaves its
+        // Window and the new main Document publishes this one.
+        self.owners.state.main.TakeWindow();
+        state.main.SetWindow(next.window.clone());
         // LocalDOMWindow::InstallNewDocument: the Document's element event
         // tasks (frame_events) post to this Window.
         state
             .main
-            .BindEventWindow(&next.web_api, &next.interaction, state.client.clone());
+            .BindEventWindow(&next.window.web_api, &next.window.interaction, state.client.clone());
         if let Some(factory) = state.local_frames.get().unwrap().script_factory.get() {
-            factory.RebindRootWindow(
-                next.web_api.DOMBindings(),
-                next.web_api.WindowBindings(),
-                &next.interaction,
-            );
+            factory.RebindRootWindow(&next.window);
         }
         self.flush_dynamic_scripts = None;
         let owners = std::mem::replace(&mut self.owners, next);

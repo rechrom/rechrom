@@ -70,15 +70,10 @@ impl InteractionScrollOwner {
                 return targets;
             }
             Self::Child { .. } => {
-                let Some((frame, runtime)) = self.ChildOwners() else {
+                let Some((_frame, runtime)) = self.ChildOwners() else {
                     return Arc::from([]);
                 };
-                let window = frame
-                    .navigation
-                    .borrow()
-                    .window
-                    .clone()
-                    .filter(|window| Rc::ptr_eq(&window.document, &runtime.document));
+                let window = runtime.Window();
                 let targets = window.map_or_else(Vec::new, |window| {
                     window
                         .web_api
@@ -521,12 +516,8 @@ impl LocalFrameDomain {
             let Some(runtime) = frame.runtime.borrow().clone() else {
                 return false;
             };
-            frame
-                .navigation
-                .borrow()
-                .window
-                .as_ref()
-                .filter(|window| Rc::ptr_eq(&window.document, &runtime.document))
+            runtime
+                .Window()
                 .is_some_and(|window| {
                     window
                         .web_api
@@ -544,12 +535,7 @@ impl LocalFrameDomain {
             let Some(runtime) = frame.runtime.borrow().clone() else {
                 continue;
             };
-            let window = frame
-                .navigation
-                .borrow()
-                .window
-                .clone()
-                .filter(|window| Rc::ptr_eq(&window.document, &runtime.document));
+            let window = runtime.Window();
             let Some(window) = window else { continue };
             let targets = window
                 .web_api

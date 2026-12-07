@@ -19,59 +19,43 @@ pub(super) struct LocalFrameScriptFactory {
     pub(super) script: Weak<RefCell<ScriptEngine>>,
     pub(super) xhr: Rc<RefCell<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestTransport>>>,
     pub(super) user_agent: String,
-    root: RefCell<RootWindowScriptBindings>,
-}
-struct RootWindowScriptBindings {
-    bindings: Weak<RefCell<DOMJavaScriptBindings>>,
-    window: Weak<RefCell<WindowJavaScriptBindings>>,
-    interaction: Weak<crate::interaction_services::PageInteraction>,
+    /// The main frame's Window record (the main FrameDocument's Window).
+    root: RefCell<Weak<super::local_frame_window::FrameWindow>>,
 }
 impl LocalFrameScriptFactory {
     pub(super) fn new(
         script: Weak<RefCell<ScriptEngine>>,
         xhr: Rc<RefCell<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestTransport>>>,
         user_agent: String,
-        bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
-        window: &Rc<RefCell<WindowJavaScriptBindings>>,
-        interaction: &Rc<crate::interaction_services::PageInteraction>,
+        root: &Rc<super::local_frame_window::FrameWindow>,
     ) -> Self {
         Self {
             script,
             xhr,
             user_agent,
-            root: RefCell::new(RootWindowScriptBindings {
-                bindings: Rc::downgrade(bindings),
-                window: Rc::downgrade(window),
-                interaction: Rc::downgrade(interaction),
-            }),
+            root: RefCell::new(Rc::downgrade(root)),
         }
     }
     // LocalDOMWindow::InstallNewDocument / LocalWindowProxyManager::UpdateDocument:
     // the Frame service survives navigation, but every access uses its current
     // Window and Document. These aliases borrow the published owners; they never
     // retain a second Window or a Document's state.
-    pub(super) fn RebindRootWindow(
-        &self,
-        bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
-        window: &Rc<RefCell<WindowJavaScriptBindings>>,
-        interaction: &Rc<crate::interaction_services::PageInteraction>,
-    ) {
-        *self.root.borrow_mut() = RootWindowScriptBindings {
-            bindings: Rc::downgrade(bindings),
-            window: Rc::downgrade(window),
-            interaction: Rc::downgrade(interaction),
-        };
+    pub(super) fn RebindRootWindow(&self, root: &Rc<super::local_frame_window::FrameWindow>) {
+        *self.root.borrow_mut() = Rc::downgrade(root);
+    }
+    fn RootWindow(&self) -> Option<Rc<super::local_frame_window::FrameWindow>> {
+        self.root.borrow().upgrade()
     }
     pub(super) fn RootDOMBindings(&self) -> Option<Rc<RefCell<DOMJavaScriptBindings>>> {
-        self.root.borrow().bindings.upgrade()
+        self.RootWindow().map(|root| root.web_api.DOMBindings().clone())
     }
     pub(super) fn RootWindowBindings(&self) -> Option<Rc<RefCell<WindowJavaScriptBindings>>> {
-        self.root.borrow().window.upgrade()
+        self.RootWindow().map(|root| root.web_api.WindowBindings().clone())
     }
     pub(super) fn RootInteraction(
         &self,
     ) -> Option<Rc<crate::interaction_services::PageInteraction>> {
-        self.root.borrow().interaction.upgrade()
+        self.RootWindow().map(|root| root.interaction.clone())
     }
 }
 #[derive(Default)]
@@ -82,7 +66,6 @@ pub(super) struct LocalFrameNavigation {
     parent_delay: Option<dom::load_event_delay_count::LoadEventDelayLease>,
     srcdoc: Rc<[u16]>,
     active: Option<Rc<FrameDocumentLoader>>,
-    pub(super) window: Option<Rc<super::local_frame_window::LocalFrameWindow>>,
     pub(super) proxy: Option<javascript::javascript_runtime::HostValue>,
 }
 /// One child navigation (Chromium's child-frame DocumentLoader). Its request
@@ -98,7 +81,7 @@ struct FrameDocumentLoader {
     resources: std::cell::OnceCell<Rc<DocumentResourceFetcher>>,
     constraints: Rc<RefCell<ConstraintSpace>>,
     engine: RefCell<LoaderEngine>,
-    window: std::cell::OnceCell<Rc<super::local_frame_window::LocalFrameWindow>>,
+    window: std::cell::OnceCell<Rc<super::local_frame_window::FrameWindow>>,
     script_executor: std::cell::OnceCell<Option<Rc<javascript::script_engine::DocumentScriptExecutor>>>,
     executor: std::cell::OnceCell<Option<ScriptExecutorHandle>>,
     client: Rc<RefCell<FrameLoadClient>>,
@@ -318,10 +301,7 @@ impl LocalFrameDomain {
                 .as_ref()
                 .and_then(|frame| {
                     frame
-                        .navigation
-                        .borrow()
-                        .window
-                        .as_ref()
+                        .DomWindow()
                         .map(|window| Rc::downgrade(window.web_api.WindowBindings()))
                 })
                 .unwrap_or_default()
@@ -512,7 +492,7 @@ impl LocalFrameDomain {
             let active = frame.navigation.borrow().active.clone();
             if let Some(active) = active {
                 active.Advance(milliseconds)?;
-            } else if let Some(window) = frame.navigation.borrow().window.clone() {
+            } else if let Some(window) = frame.DomWindow() {
                 window.RunTaskTurn(milliseconds);
             }
         }
@@ -654,7 +634,12 @@ impl LocalFrame {
         if let Some(active) = active {
             active.Cancel();
         }
-        if let Some(window) = self.navigation.borrow_mut().window.take() {
+        let window = self
+            .runtime
+            .borrow()
+            .clone()
+            .and_then(|runtime| runtime.TakeWindow());
+        if let Some(window) = window {
             window
                 .document
                 .borrow()
@@ -806,7 +791,7 @@ impl FrameDocumentLoader {
         }
         Ok(executor)
     }
-    fn Window(&self) -> &Rc<super::local_frame_window::LocalFrameWindow> {
+    fn Window(&self) -> &Rc<super::local_frame_window::FrameWindow> {
         self.window
             .get()
             .expect("Window installed before parser entry")
@@ -1072,15 +1057,22 @@ impl LoaderHost for FrameLoaderHost {
         for child in domain.Children(frame.state.Identity()) {
             child.DetachForRemove();
         }
+        // DocumentLoader::ShouldReuseDefaultView reads the replaced
+        // Document's Window; take it before the new Document is installed.
+        let previous = frame
+            .runtime
+            .borrow()
+            .clone()
+            .and_then(|runtime| runtime.TakeWindow());
         frame.InstallPreparedDocument(owner.Runtime().clone());
         if let Some(executor) = owner.ScriptExecutor() {
             let factory = domain.script_factory.get().expect("Frame Agent factory");
             let window = factory
-                .CreateNavigationWindow(&frame, owner.Runtime().clone())
+                .CreateNavigationWindow(&frame, owner.Runtime().clone(), previous)
                 .unwrap_or_else(|error| std::panic::panic_any(error));
-            executor.Commit(window.realm.clone());
+            executor.Commit(window.ChildRealm().clone());
             assert!(owner.window.set(window.clone()).is_ok());
-            frame.navigation.borrow_mut().window = Some(window);
+            owner.Runtime().SetWindow(window);
             domain.BindChildEventHandler(frame.state.Identity());
         }
         owner.committed.set(true);

@@ -248,7 +248,7 @@ impl PageState {
         let style_font_metrics = Rc::new(crate::page::lifecycle::style_step::StyleFontMetricsResolver::new(
             &constraints,
         ));
-        let connected_resources = document_resources::ConnectedResourceDiscovery::new(document.Handle());
+        let connected_resources = Rc::new(document_resources::ConnectedResourceDiscovery::new(document.Handle()));
         let preferred_color_scheme = if constraints.preferred_color_scheme == 1 {
             PreferredColorScheme::kDark
         } else {

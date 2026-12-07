@@ -1004,12 +1004,7 @@ impl FrameDocument {
                     }
                     interaction::output::InteractionOutput::StateMutation(mutation) => {
                         *runtime.interaction_state.borrow_mut() = mutation.state;
-                        if let Some(window) = frame
-                            .navigation
-                            .borrow()
-                            .window
-                            .clone()
-                            .filter(|window| Rc::ptr_eq(&window.document, &runtime.document))
+                        if let Some(window) = runtime.Window()
                         {
                             if let Ok(mut bindings) = window.web_api.DOMBindings().try_borrow_mut()
                             {

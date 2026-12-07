@@ -42,6 +42,12 @@ pub(crate) struct FrameDocument {
     /// The element event tasks the Document posts to its Window (ImageLoader,
     /// HTMLLinkElement and selectionchange tasks; `frame_events`).
     pub(crate) events: super::frame_events::FrameEventTasks,
+    /// The Document's LocalDOMWindow (Blink LocalFrame::DomWindow() for the
+    /// frame's current Document), for the main frame and every child frame.
+    /// Set when the Window is installed for this Document; taken when the
+    /// Document is replaced or its frame stops, since the Window's DOM host
+    /// holds this FrameDocument.
+    pub(super) window: RefCell<Option<Rc<super::local_frame_window::FrameWindow>>>,
 }
 
 impl FrameDocument {
@@ -72,7 +78,22 @@ impl FrameDocument {
             pending_text_overflow_layout_invalidations: Default::default(),
             positions: Default::default(),
             events: Default::default(),
+            window: Default::default(),
         }
+    }
+    /// The Document's Window, once installed.
+    pub(super) fn Window(&self) -> Option<Rc<super::local_frame_window::FrameWindow>> {
+        self.window.borrow().clone()
+    }
+    /// LocalDOMWindow::InstallNewDocument: `window` becomes this Document's
+    /// Window.
+    pub(super) fn SetWindow(&self, window: Rc<super::local_frame_window::FrameWindow>) {
+        *self.window.borrow_mut() = Some(window);
+    }
+    /// The Document leaves its Window (navigation commit, frame stop or
+    /// teardown).
+    pub(super) fn TakeWindow(&self) -> Option<Rc<super::local_frame_window::FrameWindow>> {
+        self.window.borrow_mut().take()
     }
     /// The frame's ResourceFetcher once connected.
     pub(crate) fn Resources(&self) -> Option<Rc<DocumentResourceFetcher>> {
