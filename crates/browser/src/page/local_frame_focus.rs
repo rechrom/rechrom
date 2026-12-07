@@ -825,7 +825,7 @@ impl FrameDocument {
             &mut self.document.borrow_mut(),
             &self.constraints.borrow(),
             media,
-            page.main.StyleFontMetrics(),
+            page.main.Current().StyleFontMetrics(),
         );
     }
     /// Document::MediaQueryAffectingValueChanged (core/dom/document.cc:1204-1211) for
@@ -853,7 +853,7 @@ impl FrameDocument {
         constraints: &ConstraintSpace,
     ) -> bool {
         let mut style = self.style.borrow_mut();
-        page.main.StyleFontMetrics().Update(constraints);
+        page.main.Current().StyleFontMetrics().Update(constraints);
         // ComputedStyle allocation stays on the owner thread's cppgc heap
         // scope; see PageState::ResolveStyles.
         let mut heap_scope = foundation::LayoutHeapScope::new();
@@ -1030,9 +1030,9 @@ impl FrameDocument {
         let page = frame
             .Page()
             .expect("LocalFrame interaction installs in a live Page");
-        page.interaction_engine
+        page.interaction_engine.Current()
             .AttachFrame(frame.state.Identity(), engine.clone());
-        page.interaction_engine
+        page.interaction_engine.Current()
             .DidBindDocument(frame.state.Identity(), false, &self.document.Handle());
         self.BindNativeInput(frame, &engine);
         if let Some(domain) = frame.domain.upgrade() {

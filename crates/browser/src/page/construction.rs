@@ -105,7 +105,7 @@ impl Page {
                 .map(|scripts| script_runner::LoaderScriptExecutor(scripts.Executor())),
         );
         loader_engine
-            .Apply(loader::LoaderMutation::BindDocument(state.main.document.Handle()))
+            .Apply(loader::LoaderMutation::BindDocument(state.main.Current().document.Handle()))
             .expect("binding the initial document cannot fail");
         state.InstallDocumentLoaderOwners(loader_engine.Query().DocumentOwners());
         let (interaction, form_controller) =
@@ -116,6 +116,8 @@ impl Page {
             form_controller,
             threads,
             begin_frame,
+            committed_main: state.main.Current(),
+            committed_interaction_engine: state.interaction_engine.Current(),
             state,
             interaction,
             loader_engine,
@@ -443,12 +445,12 @@ impl PageState {
         // transaction so animations cannot keep ticking against retired
         // property-tree element ids.
         let mut removals = self
-            .main
+            .main.Current()
             .pending_property_animation_removals
             .borrow()
             .clone();
         removals.extend(
-            self.main
+            self.main.Current()
                 .compositor_driven_animations
                 .borrow()
                 .values()
@@ -456,7 +458,7 @@ impl PageState {
         );
         let system_fonts = self.system_fonts.borrow().ForDocument(fonts.font_engine.clone());
         let interaction_engine =
-            interaction::InteractionEngine::ForNextDocument(&*self.interaction_engine);
+            interaction::InteractionEngine::ForNextDocument(&self.interaction_engine.Current());
         let main = Self::CreateMainFrameDocument(
             document,
             style_engine,
@@ -526,7 +528,7 @@ impl PageState {
         self.AttachStyleEnvironment();
         // WebFrameWidgetImpl::SetCursor: cursor changes reach the embedder.
         let cursor_state = Rc::downgrade(self);
-        self.interaction_engine
+        self.interaction_engine.Current()
             .HitTesting()
             .SetCursorSink(Rc::new(move |cursor| {
                 if let Some(state) = cursor_state.upgrade() {
@@ -536,7 +538,7 @@ impl PageState {
         // ChromeClientImpl: the engine's ChromeClient effects reach the
         // embedder's PageClient as they are emitted.
         let chrome_state = Rc::downgrade(self);
-        self.interaction_engine
+        self.interaction_engine.Current()
             .Output()
             .SetChromeEffectSink(Rc::new(move |effect| {
                 if let Some(state) = chrome_state.upgrade() {
@@ -548,11 +550,11 @@ impl PageState {
         self.InstallProgrammaticScroll();
         self.BindWindowEventTiming(
             self.FrameTree().root,
-            &self.main.document,
+            &self.main.Current().document,
             &self.MainWindowPerformanceTiming(),
         );
         dom::frame_owner_loading::BindFrameOwnerLoadingClient(
-            &self.main.document.Handle(),
+            &self.main.Current().document.Handle(),
             self.frame_owner_loading_client.get().unwrap(),
         );
         self.InstallPopupTaskServices();

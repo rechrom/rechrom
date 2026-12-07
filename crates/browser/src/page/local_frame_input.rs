@@ -797,7 +797,7 @@ impl FrameTree {
             .Document(token)
             .ok_or(interaction::output::InteractionError::DetachedFrame)?
             .Handle();
-        page.interaction_engine.Advance(
+        page.interaction_engine.Current().Advance(
             &token,
             mutation,
             interaction::mutation::TurnScope {

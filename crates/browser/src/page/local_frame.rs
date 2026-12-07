@@ -1012,7 +1012,7 @@ impl FrameTree {
             .borrow_mut()
             .remove(&frame.state.Identity());
         if let Some(page) = self.main_frame.Page() {
-            page.interaction_engine.DetachFrame(&frame.state.Identity());
+            page.interaction_engine.Current().DetachFrame(&frame.state.Identity());
         }
     }
 }
@@ -1021,7 +1021,7 @@ impl FrameTree {
     pub(super) fn FocusControllerOwner(
         &self,
     ) -> Option<Rc<interaction::embedder::focus::FocusController>> {
-        self.main_frame.Page()?.interaction_engine.Focus().Controller()
+        self.main_frame.Page()?.interaction_engine.Current().Focus().Controller()
     }
     fn ChildFrameRuntimes(&self) -> Vec<Rc<FrameDocument>> {
         self.frames
@@ -1116,7 +1116,7 @@ impl LocalFrame {
                     page.preferred_color_scheme.get(),
                     page.forced_colors.get(),
                 ),
-                page.main.StyleFontMetrics(),
+                page.main.Current().StyleFontMetrics(),
             );
         }
         let client = self.loading_client.get_or_init(|| {

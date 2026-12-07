@@ -26,9 +26,9 @@ impl PageState {
                 return;
             };
             if monitored {
-                state.main.lazy_image_nodes.borrow_mut().insert(node);
+                state.main.Current().lazy_image_nodes.borrow_mut().insert(node);
             } else {
-                state.main.lazy_image_nodes.borrow_mut().remove(&node);
+                state.main.Current().lazy_image_nodes.borrow_mut().remove(&node);
             }
         }));
         // Source: ImageLoader::UpdateLayoutObject and
@@ -43,7 +43,7 @@ impl PageState {
                 return;
             };
             let Some(result) = state
-                .main.layout
+                .main.Current().layout
                 .borrow_mut()
                 .Resources()
                 .UpdateHTMLImageResource(node, update)
@@ -57,13 +57,13 @@ impl PageState {
             }
             state.ScheduleVisualUpdate();
         }));
-        self.main.style
+        self.main.Current().style
             .borrow()
             .Query()
             .CSSOMSource()
             .BindReferrerPolicy(resources.ReferrerPolicyReadHandle());
-        self.main.connected_resources.SetResources(resources.clone());
-        *self.main.resources.borrow_mut() = Some(resources);
+        self.main.Current().connected_resources.SetResources(resources.clone());
+        *self.main.Current().resources.borrow_mut() = Some(resources);
     }
     pub(super) fn CreateWebApiDOMHost(self: &Rc<Self>) -> DOMBindingsHost {
         let domain = self.FrameTree();
@@ -91,9 +91,9 @@ impl PageState {
     }
 
     pub(super) fn ConnectDOMBindings(&self, bindings: &Rc<RefCell<DOMJavaScriptBindings>>) {
-        *self.main.bindings.borrow_mut() = Rc::downgrade(bindings);
-        self.main.blocking_wheel_targets.borrow_mut().take();
-        self.main.blocking_wheel_invalidation_bindings.set(0);
+        *self.main.Current().bindings.borrow_mut() = Rc::downgrade(bindings);
+        self.main.Current().blocking_wheel_targets.borrow_mut().take();
+        self.main.Current().blocking_wheel_invalidation_bindings.set(0);
         // The callback clears the cache of the main Document it was bound
         // for; only that Document may retain targets for these bindings.
         let page = MainDocumentPage::FromWeak(&self.FrameTree().page.Downgrade());
@@ -101,7 +101,7 @@ impl PageState {
         local_frame_scroll::InteractionScrollOwner::Root(page)
             .BindBlockingWheelInvalidation(&bindings.borrow());
         if reaches_self {
-            self.main.blocking_wheel_invalidation_bindings
+            self.main.Current().blocking_wheel_invalidation_bindings
                 .set(Rc::as_ptr(bindings) as *const () as usize);
         }
     }

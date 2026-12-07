@@ -31,12 +31,12 @@ impl PageState {
         let frames = self.FrameTree();
         let requested_main_frame = frames.InvalidateCompositorScrollbarElement(element) || {
             let target = {
-                let _document_lease = super::LeaseLayoutDocument(&self.main.document);
-                let target = self.main.layout.borrow().Query().CompositorScrollbarOwner(element);
+                let _document_lease = super::LeaseLayoutDocument(&self.main.Current().document);
+                let target = self.main.Current().layout.borrow().Query().CompositorScrollbarOwner(element);
                 target
             };
             let invalidated = target
-                .is_some_and(|target| self.main.document.borrow_mut().InvalidatePaintForNode(target));
+                .is_some_and(|target| self.main.Current().document.borrow_mut().InvalidatePaintForNode(target));
             if invalidated {
                 self.ScheduleFrame();
             }
@@ -269,7 +269,7 @@ impl PagePointerScrollControls for FrameClient {
                 .checked_add(1)
                 .expect("overlay timer generation");
             timers_owner.overlay_scrollbar_generation.set(generation);
-            let document = state.page.main.document.borrow().GetDocument().RootHandle();
+            let document = state.page.main.Current().document.borrow().GetDocument().RootHandle();
             let token = state.page.popup_tasks.Post(
                 document,
                 delay as f64 / 1_000_000.,
@@ -375,7 +375,7 @@ impl PagePointerScrollControls for FrameClient {
         // The frame's ScrollAnimators, kept by its ScrollingUnit entry.
         let target = state
             .page
-            .interaction_engine
+            .interaction_engine.Current()
             .Scrolling()
             .UserScrollAnimators(state.identity)
             .and_then(|animators| animators.Get(input.area_identity))
@@ -393,7 +393,7 @@ impl PagePointerScrollControls for FrameClient {
         task: ScrollbarTimerTask,
     ) -> io::Result<u64> {
         let state = PointerState(self);
-        let document = state.page.main.document.borrow().GetDocument().RootHandle();
+        let document = state.page.main.Current().document.borrow().GetDocument().RootHandle();
         Ok(state
             .page
             .popup_tasks

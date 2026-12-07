@@ -242,23 +242,21 @@ impl FrameDocument {
 
 /// An owner the main frame replaces when it commits a new Document (its
 /// FrameDocument, the Interaction engine serving that Document), held by the
-/// Page, which lives across those commits. Readers borrow the current owner
-/// for as long as they borrow the Page.
+/// PageState, which lives across those commits.
 ///
-/// A replaced owner is retired, not dropped: a reader up the stack may still
-/// borrow it while the commit runs inside its call (the loader commits from
-/// within the Page's own task). The Page releases retired owners once the
-/// commit has returned to it (`Page::DidInstallNewDocument`).
+/// Readers take the current owner as a strong reference (`Current`), so a
+/// reader up the stack keeps the owner it read alive while a commit inside
+/// its call replaces it (the loader commits from within the Page's own
+/// task); the replaced owner is dropped once its last such reader and the
+/// Page's committed reference (`Page::DidInstallNewDocument`) let go.
 pub(super) struct CommittedDocumentOwner<T> {
     current: RefCell<Rc<T>>,
-    retired: RefCell<Vec<Rc<T>>>,
 }
 
 impl<T> CommittedDocumentOwner<T> {
     pub(super) fn new(owner: Rc<T>) -> Self {
         Self {
             current: RefCell::new(owner),
-            retired: RefCell::new(Vec::new()),
         }
     }
     /// The current owner, shared.
@@ -273,31 +271,9 @@ impl<T> CommittedDocumentOwner<T> {
     pub(super) fn Is(&self, owner: &T) -> bool {
         std::ptr::eq(Rc::as_ptr(&self.current.borrow()), owner)
     }
-    /// Install `next`; the previous owner is retired and returned.
+    /// Install `next`; the previous owner is returned.
     pub(super) fn Replace(&self, next: Rc<T>) -> Rc<T> {
-        let previous = std::mem::replace(&mut *self.current.borrow_mut(), next);
-        self.retired.borrow_mut().push(previous.clone());
-        previous
-    }
-    /// Drop the retired owners.
-    ///
-    /// # Safety
-    /// No reference obtained through `Deref` from a replaced owner may still
-    /// be live: call only from a point no Page reader is up the stack of.
-    pub(super) unsafe fn ReleaseRetired(&self) {
-        let retired = std::mem::take(&mut *self.retired.borrow_mut());
-        drop(retired);
-    }
-}
-
-impl<T> std::ops::Deref for CommittedDocumentOwner<T> {
-    type Target = T;
-    fn deref(&self) -> &T {
-        let owner = Rc::as_ptr(&self.current.borrow());
-        // SAFETY: the allocation stays alive while it is current and, once
-        // replaced, until `ReleaseRetired`, whose contract excludes live
-        // borrows; the returned reference is bounded by the borrow of `self`.
-        unsafe { &*owner }
+        std::mem::replace(&mut *self.current.borrow_mut(), next)
     }
 }
 

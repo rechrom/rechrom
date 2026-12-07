@@ -193,8 +193,9 @@ impl Page {
             .frame
             .as_ref()
             .ok_or_else(|| io::Error::other("scroll hit test requires a frame"))?;
-        let _document_lease = super::LeaseLayoutDocument(&self.state.main.document);
-        let layout = self.state.main.layout.borrow();
+        let _document_lease = super::LeaseLayoutDocument(&self.state.main.Current().document);
+        let current_main = self.state.main.Current();
+        let layout = current_main.layout.borrow();
         let output = layout
             .Query().Output()
             .ok_or_else(|| io::Error::other("scroll hit test requires layout"))?;
@@ -214,7 +215,7 @@ impl Page {
                 Rc::downgrade(&self.state),
             )),
         };
-        let document = self.state.main.document.Handle();
+        let document = self.state.main.Current().document.Handle();
         match kind {
             WidgetPointQuery::ScrollContainer => {
                 QueryPreparedResidentScrollContainer(&document, point, query)
@@ -263,7 +264,7 @@ impl Page {
         if !offset.x.is_finite() || !offset.y.is_finite() {
             return Err(io::Error::other("nonfinite compositor scroll offset"));
         }
-        if !self.state.main.document.HasRenderableRoot() {
+        if !self.state.main.Current().document.HasRenderableRoot() {
             self.processed_compositor_scroll_sequence = sequence;
             return Ok(None);
         }
@@ -278,7 +279,7 @@ impl Page {
         // already the value ScrollingCoordinator must reflect. Multiplying it
         // again here made every main-thread commit reset the active tree to a
         // different offset, observed as a jump or rebound at DPR != 1.
-        let main = self.state.main.layout.borrow_mut().ScrollMut().DidCompositorScroll(
+        let main = self.state.main.Current().layout.borrow_mut().ScrollMut().DidCompositorScroll(
             native_element,
             offset,
             source_type,
@@ -296,7 +297,7 @@ impl Page {
         // the offset's only owner; the Document enqueues the scroll event and
         // queues the compositor acknowledgement for the retained
         // fragment/property state.
-        let invalidation = self.state.main.document.DidCompositorScroll(
+        let invalidation = self.state.main.Current().document.DidCompositorScroll(
             update.target_node_id,
             update.before,
             update.offset,
@@ -387,7 +388,7 @@ impl Page {
                 }
                 CompositorMainThreadEffect::CanvasChildPaintRecords(records) => {
                     self.state
-                        .main.document
+                        .main.Current().document
                         .borrow()
                         .GetDocument()
                         .PublishCanvasChildRecords(records);
@@ -484,16 +485,16 @@ impl Page {
                     }
                     let target = self
                         .state
-                        .main.layout
+                        .main.Current().layout
                         .borrow()
                         .Query().CompositorScrollArea(native_element)
                         .map(|area| area.target_node_id);
                     if target.is_some_and(|target| {
                         !self
                             .state
-                            .main.layout
+                            .main.Current().layout
                             .borrow_mut()
-                            .Apply(self.state.main.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Scroll(
+                            .Apply(self.state.main.Current().document.borrow().GetDocument(), layout::mutation::LayoutMutation::Scroll(
                                 layout::mutation::ScrollMutation::UpdateScrollbarsHiddenIfOverlay {
                                     node_id: target,
                                     hidden,
@@ -554,17 +555,17 @@ impl Page {
         }
         // ScrollingCoordinator ignores callbacks for deleted scroll owners.
         // Never force measurement before a replacement document has a root.
-        if !self.state.main.document.HasRenderableRoot() {
+        if !self.state.main.Current().document.HasRenderableRoot() {
             self.processed_compositor_scroll_sequence = sequence;
             return Ok(());
         }
         // Consume the resident committed output.  Pulling layout forward here
         // would put style recalculation and layout on the wheel dispatch path.
         let range = {
-            let _document_lease = super::LeaseLayoutDocument(&self.state.main.document);
+            let _document_lease = super::LeaseLayoutDocument(&self.state.main.Current().document);
             let range = self
                 .state
-                .main.layout
+                .main.Current().layout
                 .borrow()
                 .Query().Output()
                 .map(|output| output.Root())
@@ -577,7 +578,8 @@ impl Page {
             return Ok(());
         };
         let (target_node_id, accumulated) = {
-            let owner = self.state.main.document.borrow();
+            let current_main = self.state.main.Current();
+            let owner = current_main.document.borrow();
             let document = owner.GetDocument();
             let root = document
                 .Node(document.Root())
@@ -591,7 +593,7 @@ impl Page {
             // current scroll offset.
             let current = self
                 .state
-                .main.layout
+                .main.Current().layout
                 .borrow()
                 .Scroll()
                 .ScrollOffset(root_id)

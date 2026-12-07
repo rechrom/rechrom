@@ -63,7 +63,7 @@ impl ResidentEditingPositionQueries for FrameClient {
         if self.IsMainFrame() {
             let state = frame.Page().expect("live hit document");
             let selection = state
-                .interaction_engine
+                .interaction_engine.Current()
                 .Editing()
                 .FrameSelection(domain.root)
                 .expect("canonical frame selection");

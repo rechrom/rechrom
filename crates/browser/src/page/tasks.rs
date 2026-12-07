@@ -83,7 +83,7 @@ impl Page {
         drop(prologue_trace);
         let result = (|| {
             self.state
-                .main.document
+                .main.Current().document
                 .borrow()
                 .GetDocument()
                 .FireDueRenderBlockingTimers(std::time::Instant::now());
@@ -181,7 +181,7 @@ impl Page {
     pub fn NextTaskDeadline(&self, now: std::time::Instant) -> Option<std::time::Instant> {
         if !self
             .state
-            .main.pending_text_overflow_layout_invalidations
+            .main.Current().pending_text_overflow_layout_invalidations
             .borrow()
             .is_empty()
         {
@@ -193,11 +193,11 @@ impl Page {
             .and_then(|scripts| scripts.NextTaskDeadline(now));
         let render_blocking_deadline = self
             .state
-            .main.document
+            .main.Current().document
             .borrow()
             .GetDocument()
             .NextRenderBlockingTimerDeadline();
-        let caret_deadline = self.state.main.editing.caret.borrow().NextBlinkDeadline();
+        let caret_deadline = self.state.main.Current().editing.caret.borrow().NextBlinkDeadline();
         [
             script_deadline,
             self.NextGestureDeadline(now),

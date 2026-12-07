@@ -29,25 +29,25 @@ impl PageState {
         mutation_trace.set("node_id", m.target_node_id as f64);
         let result = {
             let _trace = browser_tracing::span("dom", "Page.DocumentApplyDOMMutation");
-            self.main.document.ApplyDOMMutationInTurn(m, turn)
+            self.main.Current().document.ApplyDOMMutationInTurn(m, turn)
         };
         {
             let _trace = browser_tracing::span("dom", "Page.ProcessRenderBlockingMutations");
-            self.main.connected_resources.ProcessRenderBlockingMutations();
+            self.main.Current().connected_resources.ProcessRenderBlockingMutations();
         }
         // Canonical CharacterData/Element removal supplements run even when
         // a throwing compound mutation already changed part of the DOM.
         let effect = result?;
         {
             let _trace = browser_tracing::span("dom", "Page.DrainAttributeLifecycle");
-            dom::attribute_lifecycle::DrainAttributeLifecycle(&self.main.document.Handle());
+            dom::attribute_lifecycle::DrainAttributeLifecycle(&self.main.Current().document.Handle());
         }
         self.ApplyInvalidation(effect.invalidation);
         self.DrainPopupLifecycleWithoutScript();
         // A changed image request cancels its queued event, even if src later
         // changes back to the same URL before the event task runs.
         for request in &effect.resource {
-            let Some(resources) = self.main.resources.borrow().as_ref().cloned() else {
+            let Some(resources) = self.main.Current().resources.borrow().as_ref().cloned() else {
                 continue;
             };
             if let ResourceRequest::LoadDeferredImage { node_id } = request {
@@ -59,7 +59,7 @@ impl PageState {
                 | ResourceRequest::ImageReferrerPolicyChanged { node_id, .. } => *node_id,
                 _ => continue,
             };
-            let Some(index) = ({ self.main.document.borrow().GetDocument().FindNodeById(node_id) })
+            let Some(index) = ({ self.main.Current().document.borrow().GetDocument().FindNodeById(node_id) })
             else {
                 continue;
             };
@@ -68,7 +68,7 @@ impl PageState {
                     continue;
                 }
             }
-            self.main.CancelImageEvent(node_id);
+            self.main.Current().CancelImageEvent(node_id);
             resources
                 .UpdateHTMLImageLoader(
                     index,
@@ -90,7 +90,7 @@ impl PageState {
             return Ok(());
         };
         let node = self
-            .main.document
+            .main.Current().document
             .borrow()
             .GetDocument()
             .FindNodeById(connected.root_node_id);
@@ -102,14 +102,14 @@ impl PageState {
                 // HTMLImageElement::ParseAttribute only updates the image
                 // request for source/request attributes. Styling an already
                 // loaded image must not post another load event.
-                self.main.connected_resources.PrepareNode(
+                self.main.Current().connected_resources.PrepareNode(
                     i,
                     connected.prepare_scripts,
                     connected.image_request,
                     dispatch_image,
                 )
             } else {
-                self.main.connected_resources.PrepareSubtree(
+                self.main.Current().connected_resources.PrepareSubtree(
                     i,
                     connected.prepare_scripts,
                     dispatch_image,
@@ -136,7 +136,7 @@ impl PageState {
 
     pub(super) fn ApplyAnimationOutput(&self, output: animation::AnimationOutput) {
         for mutation in output.document {
-            let effects = self.main.document.ApplyAnimationMutation(mutation);
+            let effects = self.main.Current().document.ApplyAnimationMutation(mutation);
             self.ApplyInvalidation(effects.invalidation);
         }
         // LocalFrameView::SetNeedsUpdateDeferredPaintProperties /
@@ -165,7 +165,7 @@ impl PageState {
         let begin_frame_sample =
             matches!(&mutation, animation::AnimationMutation::BeginFrame { .. });
         let output = self
-            .main.animation_engine
+            .main.Current().animation_engine
             .borrow_mut()
             .ApplyMutation(mutation)
             .unwrap_or_else(|_| {
@@ -177,7 +177,8 @@ impl PageState {
             trace.set("paint_mutations", output.paint.len() as f64);
             trace.set("requested_begin_frame", output.effects.len() as f64);
             if browser_tracing::enabled() {
-                let compositor_driven = self.main.compositor_driven_animations.borrow();
+                let current_main = self.main.Current();
+                let compositor_driven = current_main.compositor_driven_animations.borrow();
                 for mutation in &output.document {
                     if let animation::DocumentMutation::ApplyStyleBatch(samples) = mutation {
                         for sample in samples {
@@ -230,7 +231,7 @@ impl PageState {
             ::interaction::output::InteractionOutput::Effect(
                 ::interaction::output::InteractionEffect::MouseClickActivation { target_node_id },
             ) => {
-                let document = self.main.document.borrow().GetDocument().RootHandle().Identity();
+                let document = self.main.Current().document.borrow().GetDocument().RootHandle().Identity();
                 self.client
                     .borrow_mut()
                     .DidDispatchClick(document, target_node_id);
@@ -271,7 +272,7 @@ impl PageState {
             ::interaction::output::InteractionOutput::Effect(
                 ::interaction::output::InteractionEffect::PrepareFormSubmission(submission),
             ) => {
-                self.main.pending_form_submissions
+                self.main.Current().pending_form_submissions
                     .borrow_mut()
                     .push_back(submission);
             }
@@ -296,7 +297,7 @@ impl PageState {
                 },
             ) => {
                 let base = self
-                    .main.resources
+                    .main.Current().resources
                     .borrow()
                     .as_ref()
                     .map(|resources| resources.BaseURL())
@@ -328,12 +329,13 @@ impl PageState {
         use interaction::{
             fileapi::FormDataConstructionError as E, output::PrepareFormEntryListResult,
         };
-        if !Rc::ptr_eq(document, &self.main.document.Handle()) {
+        if !Rc::ptr_eq(document, &self.main.Current().document.Handle()) {
             return Err(E::InvalidState("The form belongs to a different Document."));
         }
         self.EnsureLayoutOutput();
         let prepared = {
-            let layout = self.main.layout.borrow();
+            let current_main = self.main.Current();
+            let layout = current_main.layout.borrow();
             let output = layout
                 .Query().Output()
                 .ok_or(E::InvalidState("FormData requires current form layout."))?;
@@ -365,12 +367,13 @@ impl PageState {
         document: &interaction::mutation::InteractionDocument,
     ) {
         loop {
-            let Some(submission) = self.main.pending_form_submissions.borrow_mut().pop_front() else {
+            let Some(submission) = self.main.Current().pending_form_submissions.borrow_mut().pop_front() else {
                 break;
             };
             self.EnsureLayoutOutput();
             let prepared = {
-                let layout = self.main.layout.borrow();
+                let current_main = self.main.Current();
+                let layout = current_main.layout.borrow();
                 layout.Query().Output().map(|output| {
                     interaction.ResumeFormSubmission(
                         document,

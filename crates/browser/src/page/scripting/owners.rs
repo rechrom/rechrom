@@ -68,7 +68,8 @@ impl PageWindowScriptFactory {
         let identity = document.borrow().GetDocument().RootHandle();
         Rc::new(move |effect: WebApiEffect| {
             let active = page.upgrade().filter(|page| {
-                let document = page.main.document.borrow();
+                let current_main = page.main.Current();
+                let document = current_main.document.borrow();
                 document.GetDocument().RootHandle() == identity && document.GetDocument().IsActive()
             });
             match effect {
@@ -100,7 +101,7 @@ impl PageWindowScriptFactory {
                 WebApiEffect::AnimationTick { monotonic_time_ms } => {
                     let _trace = browser_tracing::span("animation", "Page.AnimationFrameTick");
                     if let Some(page) = active {
-                        let last_time = page.main.animation_engine.borrow().LastTime();
+                        let last_time = page.main.Current().animation_engine.borrow().LastTime();
                         page.ApplyAnimationMutation(animation::AnimationMutation::Tick(
                             animation::AnimationTick {
                                 monotonic_time: (monotonic_time_ms / 1000.0).max(last_time),
@@ -181,7 +182,8 @@ impl PageWindowScriptSnapshot {
             .borrow_mut()
             .SetScopedMutationEmitter(Rc::new(move |mutation, runtime| {
                 let active = page.upgrade().filter(|page| {
-                    let current = page.main.document.borrow();
+                    let current_main = page.main.Current();
+                    let current = current_main.document.borrow();
                     current.GetDocument().RootHandle()
                         == original.borrow().GetDocument().RootHandle()
                         && current.GetDocument().IsActive()
@@ -202,7 +204,7 @@ impl PageWindowScriptSnapshot {
                         .map_err(super::super::popup_tasks::PopupMutationError)?;
                     return Ok(());
                 }
-                let resources = state.main.resources.borrow().clone();
+                let resources = state.main.Current().resources.borrow().clone();
                 let client = RefCell::new(ScopedResourceClient {
                     state: state.clone(),
                     runtime,
@@ -237,7 +239,8 @@ impl PageWindowScriptSnapshot {
             .borrow_mut()
             .SetCanvasDirtyHandler(Rc::new(move |_| {
                 if let Some(page) = page.upgrade().filter(|page| {
-                    let document = page.main.document.borrow();
+                    let current_main = page.main.Current();
+                    let document = current_main.document.borrow();
                     document.GetDocument().RootHandle() == identity
                         && document.GetDocument().IsActive()
                 }) {
@@ -250,10 +253,11 @@ impl PageWindowScriptSnapshot {
         let interaction = Rc::new(PageInteraction::InstallWithEmitter(
             document.Handle(),
             &bindings,
-            state.main.interaction_state.clone(),
+            state.main.Current().interaction_state.clone(),
             Some(Rc::new(move |output| {
                 let active = mutate.upgrade().filter(|page| {
-                    let current = page.main.document.borrow();
+                    let current_main = page.main.Current();
+                    let current = current_main.document.borrow();
                     current.GetDocument().RootHandle()
                         == original.borrow().GetDocument().RootHandle()
                         && current.GetDocument().IsActive()
@@ -267,7 +271,7 @@ impl PageWindowScriptSnapshot {
                         .unwrap_or_else(|error| std::panic::panic_any(error));
                 }
             })),
-            state.main.editing.selections.clone(),
+            state.main.Current().editing.selections.clone(),
             state.InteractionEventClock(),
         ));
         {
@@ -276,10 +280,10 @@ impl PageWindowScriptSnapshot {
             // or any binding can dispatch over it.
             let root = state.FrameTree().root;
             state
-                .interaction_engine
+                .interaction_engine.Current()
                 .AttachFrame(root, interaction.Engine().clone());
             state
-                .interaction_engine
+                .interaction_engine.Current()
                 .DidBindDocument(root, true, &document.Handle());
         }
         interaction.Engine().Bind(::interaction::mutation::InteractionBinding::WindowPerformance(
@@ -310,7 +314,7 @@ impl PageWindowScriptSnapshot {
         }));
         let client = state.client.clone();
         *popup_interaction.borrow_mut() = Rc::downgrade(&interaction);
-        *state.main.popup_interaction.borrow_mut() = Rc::downgrade(&interaction);
+        *state.main.Current().popup_interaction.borrow_mut() = Rc::downgrade(&interaction);
         interaction.SetScriptErrorReporter(Rc::new(move |error| {
             client.borrow_mut().DidReportScriptError(error)
         }));
@@ -350,10 +354,10 @@ impl PageWindowScriptSnapshot {
             executor,
             realm: None,
             document,
-            credentialless: state.main.window_credentialless,
+            credentialless: state.main.Current().window_credentialless,
             interaction,
             navigation,
-            connected: state.main.connected_resources.clone(),
+            connected: state.main.Current().connected_resources.clone(),
             frame: Rc::downgrade(&state.FrameTree().main_frame),
         });
         Rc::new(Self {
@@ -427,14 +431,14 @@ impl PageScripts {
         &self,
         state: Rc<PageState>,
     ) -> Result<PreparedPageWindow, PageWindowPublishError> {
-        if state.main.document.borrow().GetDocument().RootHandle()
+        if state.main.Current().document.borrow().GetDocument().RootHandle()
             == self.owners.window.document.borrow().GetDocument().RootHandle()
         {
             return Err(PageWindowPublishError::SameDocument);
         }
         let web_api = self.window_factory.Create(
             MainDocumentPage::new(&state),
-            &state.main.document,
+            &state.main.Current().document,
             state.CreateWebApiDOMHost(),
             state.MainWindowPerformanceTiming(),
         );
@@ -455,7 +459,7 @@ impl PageScripts {
         web_api.ApplyMutation(WebApiMutation::SetForcedColors(state.forced_colors.get()));
         web_api.ApplyMutation(WebApiMutation::SetURL(
             state
-                .main.document
+                .main.Current().document
                 .borrow()
                 .GetDocument()
                 .DocumentURL()
@@ -463,7 +467,7 @@ impl PageScripts {
         ));
         let next = PageWindowScriptSnapshot::Create(
             &state,
-            state.main.document.clone(),
+            state.main.Current().document.clone(),
             web_api,
             &self.script,
             false,
@@ -542,14 +546,14 @@ impl PageScripts {
         {
             return Err(PageWindowPublishError::StaleWindow);
         }
-        if state.main.document.borrow().GetDocument().RootHandle()
+        if state.main.Current().document.borrow().GetDocument().RootHandle()
             == self.owners.window.document.borrow().GetDocument().RootHandle()
         {
             return Err(PageWindowPublishError::SameDocument);
         }
         state.BindWindowEventTiming(
             state.FrameTree().root,
-            &state.main.document,
+            &state.main.Current().document,
             &state.MainWindowPerformanceTiming(),
         );
         {
@@ -564,7 +568,7 @@ impl PageScripts {
         }
         let web_api = self.window_factory.CreateForReuse(
             MainDocumentPage::new(&state),
-            &state.main.document,
+            &state.main.Current().document,
             state.CreateWebApiDOMHost(),
             &self.owners.window.web_api,
         );
@@ -578,7 +582,7 @@ impl PageScripts {
         };
         let next = PageWindowScriptSnapshot::Create(
             &state,
-            state.main.document.clone(),
+            state.main.Current().document.clone(),
             web_api,
             &self.script,
             true,
@@ -608,7 +612,7 @@ impl PageScripts {
         let PreparedPageWindow { expected: _, next } = installed.prepared;
         // The Page the new Window's owner bundle was prepared for.
         let state = next.state.clone();
-        if state.main.document.borrow().GetDocument().RootHandle()
+        if state.main.Current().document.borrow().GetDocument().RootHandle()
             != next.window.document.borrow().GetDocument().RootHandle()
         {
             return Err(PageWindowPublishError::DocumentNotInstalled);
@@ -636,11 +640,11 @@ impl PageScripts {
         // LocalDOMWindow::InstallNewDocument: the new main Document publishes
         // this Window (the retired Document left its Window when it stopped
         // being the main frame's, PageState::InstallPreparedMainDocument).
-        state.main.SetWindow(next.window.clone());
+        state.main.Current().SetWindow(next.window.clone());
         // LocalDOMWindow::InstallNewDocument: the Document's element event
         // tasks (frame_events) post to this Window.
         state
-            .main
+            .main.Current()
             .BindEventWindow(&next.window.web_api, &next.window.interaction, state.client.clone());
         if let Some(factory) = state.FrameTree().script_factory.get() {
             factory.RebindRootWindow(&next.window);

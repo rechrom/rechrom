@@ -46,7 +46,7 @@ impl Page {
         self.loader_engine.Apply(loader::LoaderMutation::PrepareForDocumentNavigation).expect("loader input cannot fail");
         self.loader_engine
             .Apply(loader::LoaderMutation::BindDocument(
-                self.state.main.document.Handle(),
+                self.state.main.Current().document.Handle(),
             ))?;
         self.loader_engine
             .Apply(loader::LoaderMutation::Open {
@@ -115,7 +115,7 @@ impl Page {
         if !self.loader_engine.Query().IsLoading() {
             return Ok(());
         }
-        let previous_document = self.state.main.document.clone();
+        let previous_document = self.state.main.Current().document.clone();
         let mut host = PageLoaderHost::new(
             &self.state,
             &mut self.resources,
@@ -125,7 +125,7 @@ impl Page {
             &mut self.script_client,
         );
         let result = AdvanceLoader(&mut self.loader_engine, &mut host);
-        if !Rc::ptr_eq(&previous_document, &self.state.main.document) {
+        if !Rc::ptr_eq(&previous_document, &self.state.main.Current().document) {
             self.DidInstallNewDocument();
         }
         result?;
@@ -135,14 +135,11 @@ impl Page {
     /// Frame-owned adapters carry no retained pointer into the old Document.
     /// Their next use binds the replacement's canonical Layout/Interaction.
     pub(super) fn DidInstallNewDocument(&mut self) {
-        // The commit has returned to the Page's own task: no reader of the
-        // replaced main FrameDocument or Interaction engine is up the stack.
-        // SAFETY: `&mut self` is this Page's task; the loader host that ran
-        // the commit has been dropped.
-        unsafe {
-            self.state.main.ReleaseRetired();
-            self.state.interaction_engine.ReleaseRetired();
-        }
+        // The commit has returned to the Page's own task: the Page's `&self`
+        // reads move to the new main FrameDocument and Interaction engine,
+        // releasing the Page's hold on the replaced ones.
+        self.committed_main = self.state.main.Current();
+        self.committed_interaction_engine = self.state.interaction_engine.Current();
         if let Some(frame) = self.frame.take() {
             self.previous_document_frame_sequence = frame.sequence;
         }
@@ -160,7 +157,8 @@ impl Page {
     pub(super) fn ProcessFontLoadingEffects(&mut self) {
         loop {
             let font_loading = {
-                let owner = self.state.main.document.borrow();
+                let current_main = self.state.main.Current();
+                let owner = current_main.document.borrow();
                 owner.GetDocument().FontLoading()
             };
             let effects = font_loading.TakeEffects();
@@ -206,14 +204,14 @@ impl Page {
         }
         if !self
             .state
-            .main.document
+            .main.Current().document
             .borrow()
             .GetDocument()
             .HaveRenderBlockingResourcesLoaded()
         {
             return false;
         }
-        self.state.main.document.HasRenderableRoot()
+        self.state.main.Current().document.HasRenderableRoot()
     }
     // cpp: browser/browser.cc:1646-1680
     pub(super) fn ParseDocument(
@@ -225,9 +223,9 @@ impl Page {
         self.loader_engine.Apply(loader::LoaderMutation::PrepareForDocumentNavigation).expect("loader input cannot fail");
         self.loader_engine
             .Apply(loader::LoaderMutation::BindDocument(
-                self.state.main.document.Handle(),
+                self.state.main.Current().document.Handle(),
             ))?;
-        let previous_document = self.state.main.document.clone();
+        let previous_document = self.state.main.Current().document.clone();
         let mut host = PageLoaderHost::new(
             &self.state,
             &mut self.resources,
@@ -253,7 +251,7 @@ impl Page {
                 )
                 .map(|_| ());
         }
-        if !Rc::ptr_eq(&previous_document, &self.state.main.document) {
+        if !Rc::ptr_eq(&previous_document, &self.state.main.Current().document) {
             self.DidInstallNewDocument();
         }
         result
