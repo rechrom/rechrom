@@ -371,9 +371,10 @@ impl LocalFrameFocusServices {
 }
 impl LocalFrameFocusOwners {
     fn Layout(&self) -> &RefCell<layout::LayoutEngine> {
-        self.child
+        &self.child
             .as_ref()
-            .map_or(&self.page.main.layout, |(_, runtime)| &runtime.doc.layout)
+            .map_or(&self.page.main, |(_, runtime)| &runtime.doc)
+            .layout
     }
 }
 impl LocalFrameFocusHost for LocalFrameFocusServices {
@@ -383,10 +384,11 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
         };
         // Focus navigation reads each LayoutObject's node on the document's
         // sequence (LayoutObject::GetNode).
-        let document = owners
+        let document = &owners
             .child
             .as_ref()
-            .map_or(&owners.page.main.document, |(_, runtime)| &runtime.doc.document);
+            .map_or(&owners.page.main, |(_, runtime)| &runtime.doc)
+            .document;
         let _document_lease = super::LeaseLayoutDocument(document);
         let layout = owners.Layout().borrow();
         read(&*layout);

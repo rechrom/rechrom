@@ -225,24 +225,28 @@ impl FrameSelectionOwners {
             })
     }
     fn Document(&self) -> &Rc<DocumentEngine> {
-        self.child
+        &self.child
             .as_ref()
-            .map_or(&self.page.main.document, |(_, runtime)| &runtime.doc.document)
+            .map_or(&self.page.main, |(_, runtime)| &runtime.doc)
+            .document
     }
     fn Layout(&self) -> &RefCell<layout::LayoutEngine> {
-        self.child
+        &self.child
             .as_ref()
-            .map_or(&self.page.main.layout, |(_, runtime)| &runtime.doc.layout)
+            .map_or(&self.page.main, |(_, runtime)| &runtime.doc)
+            .layout
     }
     fn Style(&self) -> &RefCell<style::StyleEngine> {
-        self.child
+        &self.child
             .as_ref()
-            .map_or(&self.page.main.style, |(_, runtime)| &runtime.doc.style)
+            .map_or(&self.page.main, |(_, runtime)| &runtime.doc)
+            .style
     }
     fn Editing(&self) -> &Rc<layout::values::LayoutEditingState> {
-        self.child
+        &self.child
             .as_ref()
-            .map_or(&self.page.main.editing, |(_, runtime)| &runtime.doc.editing)
+            .map_or(&self.page.main, |(_, runtime)| &runtime.doc)
+            .editing
     }
     fn EnsureLayoutOutput(&self) {
         if let Some((frame, runtime)) = &self.child {

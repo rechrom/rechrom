@@ -475,14 +475,16 @@ impl std::ops::Deref for PointerFrameState {
 }
 impl PointerFrameState {
     fn Layout(&self) -> &RefCell<layout::LayoutEngine> {
-        self.child
+        &self.child
             .as_ref()
-            .map_or(&self.page.main.layout, |(_, runtime)| &runtime.doc.layout)
+            .map_or(&self.page.main, |(_, runtime)| &runtime.doc)
+            .layout
     }
     fn Document(&self) -> &Rc<DocumentEngine> {
-        self.child
+        &self.child
             .as_ref()
-            .map_or(&self.page.main.document, |(_, runtime)| &runtime.doc.document)
+            .map_or(&self.page.main, |(_, runtime)| &runtime.doc)
+            .document
     }
     fn EnsureLayoutOutput(&self) {
         if let Some((frame, runtime)) = &self.child {
