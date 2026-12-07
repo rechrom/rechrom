@@ -1614,20 +1614,8 @@ impl FrameLoadRequestEnvironment for NavigationWindowEnvironment {
     fn HasTransientUserActivation(&self) -> bool {
         FrameLoadRequestEnvironment::HasTransientUserActivation(self.Host().FrameLoadRequestEnvironment().as_ref())
     }
-    fn RemoveDanglingMarkupInTargetEnabled(&self) -> bool {
-        FrameLoadRequestEnvironment::RemoveDanglingMarkupInTargetEnabled(self.Host().FrameLoadRequestEnvironment().as_ref())
-    }
-    fn TargetBlankImpliesNoOpener(&self) -> bool {
-        FrameLoadRequestEnvironment::TargetBlankImpliesNoOpener(self.Host().FrameLoadRequestEnvironment().as_ref())
-    }
-    fn RelOpenerBcgDependencyHintEnabled(&self) -> bool {
-        FrameLoadRequestEnvironment::RelOpenerBcgDependencyHintEnabled(self.Host().FrameLoadRequestEnvironment().as_ref())
-    }
     fn BlobURLSiteDiffersFromTopLevelSite(&self, url: &str) -> bool {
         FrameLoadRequestEnvironment::BlobURLSiteDiffersFromTopLevelSite(self.Host().FrameLoadRequestEnvironment().as_ref(), url)
-    }
-    fn EnforceNoopenerOnBlobURLNavigation(&self) -> bool {
-        FrameLoadRequestEnvironment::EnforceNoopenerOnBlobURLNavigation(self.Host().FrameLoadRequestEnvironment().as_ref())
     }
     fn BlobURLPartitioningDisabled(&self) -> bool {
         FrameLoadRequestEnvironment::BlobURLPartitioningDisabled(self.Host().FrameLoadRequestEnvironment().as_ref())
@@ -1638,9 +1626,6 @@ impl FrameLoadRequestEnvironment for NavigationWindowEnvironment {
         top_level: bool,
     ) -> Arc<interaction::embedder::events::BlobURLToken> {
         FrameLoadRequestEnvironment::ResolveBlobURLToken(self.Host().FrameLoadRequestEnvironment().as_ref(), url, top_level)
-    }
-    fn CountUse(&self, feature: &'static str) {
-        FrameLoadRequestEnvironment::CountUse(self.Host().FrameLoadRequestEnvironment().as_ref(), feature)
     }
     fn ReportPartitioningBlobURLIssue(&self, url: &str) {
         FrameLoadRequestEnvironment::ReportPartitioningBlobURLIssue(self.Host().FrameLoadRequestEnvironment().as_ref(), url)

@@ -13,7 +13,7 @@ use crate::core::loader::navigation_policy::{
     NavigationEventModifiers, NavigationPolicy, NavigationPolicyFromEvent,
 };
 use interaction_event_dispatch::core::{
-    dom::events::event::{EventRef, EventTargetRef},
+    dom::events::event::EventRef,
     events::keyboard_event::KeyboardEvent,
 };
 use interaction_input::base::time::time::TimeTicks;
@@ -49,37 +49,24 @@ pub trait AnchorNavigationTarget {
     }
 }
 
-/// LocalFrame's retained loader/navigation services. DOM facts and source
-/// hyperlink decisions stay in HTMLAnchorElementBase; the embedding supplies
-/// the live request, FrameTree, network and task owners at this small boundary.
-/// anchor_element_utils.cc reads the same LocalFrame / Document (download
-/// policy, referrer, pings), formerly `AnchorElementUtilsEnvironment`.
+/// LocalFrame's retained loader/navigation services: the leaves of
+/// HTMLAnchorElement::NavigateToHyperlink and anchor_element_utils.cc that
+/// need the frame tree, the DocumentLoader, the network or the frame's task
+/// runner. Document facts (URL completion, security context, ad and sandbox
+/// state), runtime features and use counters are read by the source helpers
+/// from the anchor's own Document (anchor_element_utils); the embedding
+/// supplies only these owners.
 // Kept: documented upward facet, the one anchor-navigation facet the browser
-// frame (NativeAnchorNavigationHost) implements.
+// frame (FrameClient) implements.
 pub trait AnchorNavigationHost {
     fn ServerMapContentPoint(
         &self,
         target: u64,
         absolute: &gfx::PointF,
     ) -> Option<(f32, f32, f32)>;
+    /// CurrentInputEvent::Get()'s navigation modifiers (navigation_policy.cc).
     fn CurrentInputNavigationModifiers(&self) -> Option<NavigationEventModifiers>;
-    fn NewTabModifierSetFromIsolatedWorld(&self) -> bool;
-    fn SendPings(
-        &self,
-        invocation: Option<&dyn ScriptInvocation>,
-        completed_url: &str,
-        ping_attribute: Option<&str>,
-    );
-    fn CanReadContent(&self, completed_url: &str) -> bool;
-    fn HandleDownloadAttribute(
-        &self,
-        invocation: Option<&dyn ScriptInvocation>,
-        source: EventTargetRef,
-        download: &str,
-        completed_url: &str,
-        is_trusted: bool,
-        request: Rc<ResourceRequest>,
-    );
+    /// The frame's task runner (html_anchor_element.cc:192-199 PostDelayedTask).
     fn PostDelayedNavigationTask(
         &self,
         task: Box<dyn FnOnce()>,
@@ -90,38 +77,29 @@ pub trait AnchorNavigationHost {
         invocation: Option<&dyn ScriptInvocation>,
         request: Rc<ResourceRequest>,
     ) -> Option<Rc<FrameLoadRequest>>;
+    /// FrameTree::FindOrCreateFrameForNavigation.
     fn FindOrCreateFrameForNavigation(
         &self,
         request: &Rc<FrameLoadRequest>,
         target: &str,
     ) -> AnchorNavigationLookup;
-    fn HrefTranslateEnabled(&self) -> bool;
     // anchor_element_utils.cc and PingLoader.
+    /// LocalFrame::HasTransientUserActivation.
     fn HasTransientUserActivation(&self) -> bool;
-    fn IsAdFrame(&self) -> bool;
-    fn IsAdScriptInStack(&self) -> bool;
-    fn SandboxedDownloads(&self) -> bool;
     fn RequestorOrigin(&self) -> RequestorOrigin;
+    /// The DocumentLoader's current history item referrer policy.
     fn DocumentReferrerPolicy(&self) -> ReferrerPolicy;
-    fn OutgoingReferrer(&self) -> String;
+    /// SecurityPolicy::GenerateReferrer over the network referrer policy.
     fn GenerateReferrer(&self, policy: ReferrerPolicy, url: &str, source: &str) -> String;
     fn NavigationApi(&self) -> &dyn AnchorNavigationApi;
+    /// LocalFrameClient::DownloadURL.
     fn DownloadURL(&self, request: Rc<ResourceRequest>);
-    fn HyperlinkAuditingEnabled(&self) -> bool;
-    fn HasArchive(&self) -> bool;
-    fn CompleteURL(&self, url: &str) -> String;
-    fn DocumentURL(&self) -> String;
-    fn IsHTTPFamily(&self, url: &str) -> bool;
-    fn IsHTTP(&self, url: &str) -> bool;
-    fn CanAccessPingOrigin(&self, url: &str) -> bool;
+    /// PingLoader::SendLinkAuditPing's keepalive fetch.
     fn FetchLinkAuditPing(
         &self,
         invocation: Option<&dyn ScriptInvocation>,
         request: Rc<ResourceRequest>,
     );
-    fn CountUse(&self, feature: &'static str);
-    fn CountDeprecation(&self, feature: &'static str);
-    fn DownloadAttributeTooLong(&self, length: usize);
 }
 pub struct HTMLAnchorElementBase {
     environment: Rc<AnchorEnvironment>,

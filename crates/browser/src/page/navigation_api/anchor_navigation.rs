@@ -1,7 +1,10 @@
 //! Native loader, FrameTree, network and task leaves for HTMLAnchorElement.
-//! Source hyperlink/download/ping policy remains in interaction. Browser
-//! routes the same FrameLoadRequest and resumes target creation only after the
-//! embedding has admitted the actual auxiliary context.
+//! Source hyperlink/download/ping policy, the anchor Document's facts
+//! (URL completion, security context, ad and sandbox state), runtime features
+//! and use counters stay in interaction (anchor_element_utils,
+//! frame_load_request). Browser routes the same FrameLoadRequest and resumes
+//! target creation only after the embedding has admitted the actual auxiliary
+//! context.
 use super::*;
 use super::super::frame_client::FrameClient;
 use super::super::local_frame::{FrameTree, LocalFrame};
@@ -13,7 +16,6 @@ use interaction::embedder::navigation::{
     NavigationPolicy,
     RequestContext,
     ResourceRequest,
-    anchor_element_utils::{self},
     html_anchor_element::*,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -141,28 +143,9 @@ impl FrameClient {
             .DocumentURL()
             .to_owned()
     }
-    fn AnchorComplete(&self, url: &str) -> Option<String> {
-        self.AnchorDocument()
-            .borrow()
-            .GetDocument()
-            .BaseURL()
-            .CompleteURL(url)
-            .map(|u| u.into())
-    }
     fn AnchorActive(&self) -> bool {
         self.AnchorEngine()
             .is_some_and(|e| e.Query().HasTransientUserActivation())
-    }
-    fn AnchorSameOrigin(&self, url: &str) -> bool {
-        let doc = self.AnchorDocument();
-        let doc = doc.borrow();
-        let origin = doc.GetDocument().SecurityContext().Origin();
-        let destination = dom::persistent_document::SecurityOrigin::CreateForNavigation(
-            url,
-            None,
-            Rc::new(origin.SchemeRegistryForRequests()),
-        );
-        origin.IsSameOriginWith(&destination)
     }
     fn AnchorLoader(&self) -> Rc<loader::document_loader::DocumentLoaderNavigationState> {
         // Rechrom ownership split: the main frame's DocumentLoader is the
@@ -329,15 +312,6 @@ impl FrameLoadRequestEnvironment for FrameClient {
     fn HasTransientUserActivation(&self) -> bool {
         self.AnchorActive()
     }
-    fn RemoveDanglingMarkupInTargetEnabled(&self) -> bool {
-        true
-    }
-    fn TargetBlankImpliesNoOpener(&self) -> bool {
-        true
-    }
-    fn RelOpenerBcgDependencyHintEnabled(&self) -> bool {
-        false
-    }
     fn BlobURLSiteDiffersFromTopLevelSite(&self, url: &str) -> bool {
         let document = self.AnchorDocument();
         let document = document.borrow();
@@ -348,9 +322,6 @@ impl FrameLoadRequestEnvironment for FrameClient {
         let differs = &weborigin::security::SchemefulSite::FromOrigin(&origin)
             != manager.StorageKey().TopLevelSite();
         differs
-    }
-    fn EnforceNoopenerOnBlobURLNavigation(&self) -> bool {
-        true
     }
     fn BlobURLPartitioningDisabled(&self) -> bool {
         self.AnchorDocument()
@@ -379,7 +350,6 @@ impl FrameLoadRequestEnvironment for FrameClient {
             )
             .0
     }
-    fn CountUse(&self, _feature: &'static str) {}
     fn ReportPartitioningBlobURLIssue(&self, url: &str) {
         browser_tracing::instant_with_text("navigation", "PartitioningBlobURLIssue", url, &[]);
     }
@@ -536,43 +506,6 @@ impl AnchorNavigationHost for FrameClient {
     fn CurrentInputNavigationModifiers(&self) -> Option<NavigationEventModifiers> {
         super::super::native_event_handler_host::CurrentInputNavigationModifiers()
     }
-    fn NewTabModifierSetFromIsolatedWorld(&self) -> bool {
-        interaction::events::UIEventWithKeyState::NewTabModifierSetFromIsolatedWorld()
-    }
-    fn SendPings(
-        &self,
-        invocation: Option<&dyn ScriptInvocation>,
-        completed_url: &str,
-        ping_attribute: Option<&str>,
-    ) {
-        anchor_element_utils::SendPings(self, invocation, completed_url, ping_attribute);
-    }
-    fn CanReadContent(&self, completed_url: &str) -> bool {
-        self.AnchorDocument()
-            .borrow()
-            .GetDocument()
-            .SecurityContext()
-            .CanReadContent(completed_url)
-    }
-    fn HandleDownloadAttribute(
-        &self,
-        invocation: Option<&dyn ScriptInvocation>,
-        source: EventTargetRef,
-        download: &str,
-        completed_url: &str,
-        is_trusted: bool,
-        request: Rc<ResourceRequest>,
-    ) {
-        anchor_element_utils::HandleDownloadAttributeWithInvocation(
-            invocation,
-            self,
-            source,
-            download,
-            completed_url,
-            is_trusted,
-            request,
-        );
-    }
     fn PostDelayedNavigationTask(
         &self,
         task: Box<dyn FnOnce()>,
@@ -707,24 +640,8 @@ impl AnchorNavigationHost for FrameClient {
             current: token == source,
         }))
     }
-    fn HrefTranslateEnabled(&self) -> bool {
-        false
-    }
     fn HasTransientUserActivation(&self) -> bool {
         self.AnchorActive()
-    }
-    fn IsAdFrame(&self) -> bool {
-        self.AnchorDocument().borrow().GetDocument().IsAdFrame()
-    }
-    fn IsAdScriptInStack(&self) -> bool {
-        false
-    }
-    fn SandboxedDownloads(&self) -> bool {
-        self.AnchorDocument()
-            .borrow()
-            .GetDocument()
-            .SecurityContext()
-            .IsSandboxed(weborigin::security::SandboxFlags::DOWNLOADS)
     }
     fn RequestorOrigin(&self) -> RequestorOrigin {
         RequestorOriginFor(
@@ -737,9 +654,6 @@ impl AnchorNavigationHost for FrameClient {
     }
     fn DocumentReferrerPolicy(&self) -> ReferrerPolicy {
         FrameLoadRequestEnvironment::DocumentReferrerPolicy(self)
-    }
-    fn OutgoingReferrer(&self) -> String {
-        self.AnchorURL()
     }
     fn GenerateReferrer(&self, policy: ReferrerPolicy, url: &str, source: &str) -> String {
         FrameLoadRequestEnvironment::GenerateReferrer(self, policy, url, source)
@@ -762,27 +676,6 @@ impl AnchorNavigationHost for FrameClient {
                 initiator: None, blob_url_token: None,
             }),
         });
-    }
-    fn HyperlinkAuditingEnabled(&self) -> bool {
-        true
-    }
-    fn HasArchive(&self) -> bool {
-        false
-    }
-    fn CompleteURL(&self, url: &str) -> String {
-        self.AnchorComplete(url).unwrap_or_default()
-    }
-    fn DocumentURL(&self) -> String {
-        self.AnchorURL()
-    }
-    fn IsHTTPFamily(&self, url: &str) -> bool {
-        url::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https"))
-    }
-    fn IsHTTP(&self, url: &str) -> bool {
-        url::Url::parse(url).is_ok_and(|u| u.scheme() == "http")
-    }
-    fn CanAccessPingOrigin(&self, url: &str) -> bool {
-        self.AnchorSameOrigin(url)
     }
     fn FetchLinkAuditPing(
         &self,
@@ -837,9 +730,6 @@ impl AnchorNavigationHost for FrameClient {
             },
         );
     }
-    fn CountUse(&self, _feature: &'static str) {}
-    fn CountDeprecation(&self, _feature: &'static str) {}
-    fn DownloadAttributeTooLong(&self, _length: usize) {}
 }
 struct NativeNavigationContext<'a> {
     host: &'a FrameClient,

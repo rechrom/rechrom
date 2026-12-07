@@ -5,7 +5,7 @@
 use super::*;
 use crate::core::{
     html::{
-        anchor_element_utils::{ParseRelAttribute, ReferrerPolicyForAttribute},
+        anchor_element_utils::{self, ParseRelAttribute, ReferrerPolicyForAttribute},
         html_anchor_element::*,
     },
     loader::{
@@ -197,7 +197,7 @@ impl AnchorEnvironment {
         self.Attribute("ping")
     }
     pub(crate) fn SendPings(&self, invocation: Option<&dyn ScriptInvocation>, url: &str, ping: Option<&str>) {
-        self.host.SendPings(invocation, url, ping);
+        anchor_element_utils::SendPings(self.host.as_ref(), &self.document, invocation, url, ping);
     }
     pub(crate) fn CreateResourceRequest(&self, url: &str) -> Rc<ResourceRequest> {
         ResourceRequest::new(url)
@@ -231,13 +231,13 @@ impl AnchorEnvironment {
         cfg!(target_os = "macos")
     }
     pub(crate) fn NewTabModifierSetFromIsolatedWorld(&self) -> bool {
-        self.host.NewTabModifierSetFromIsolatedWorld()
+        interaction_event_dispatch::core::events::ui_event_with_key_state::UIEventWithKeyState::NewTabModifierSetFromIsolatedWorld()
     }
     pub(crate) fn DownloadAttribute(&self) -> Option<String> {
         self.Attribute("download")
     }
     pub(crate) fn CanReadContent(&self, url: &str) -> bool {
-        self.host.CanReadContent(url)
+        anchor_element_utils::CanReadContent(&self.document, url)
     }
     pub(crate) fn HandleDownloadAttribute(
         &self,
@@ -247,8 +247,10 @@ impl AnchorEnvironment {
         trusted: bool,
         request: Rc<ResourceRequest>,
     ) {
-        self.host.HandleDownloadAttribute(
+        anchor_element_utils::HandleDownloadAttributeWithInvocation(
             invocation,
+            self.host.as_ref(),
+            &self.document,
             self.Target(),
             download,
             url,
@@ -291,8 +293,10 @@ impl AnchorEnvironment {
     ) -> AnchorNavigationLookup {
         self.host.FindOrCreateFrameForNavigation(request, target)
     }
+    /// RuntimeEnabledFeatures::HrefTranslateEnabled (origin trial, off by
+    /// default; html_anchor_element.cc:516).
     pub(crate) fn HrefTranslateEnabled(&self) -> bool {
-        self.host.HrefTranslateEnabled()
+        false
     }
     pub(crate) fn HrefTranslateAttribute(&self) -> Option<String> {
         self.Attribute("hreftranslate")

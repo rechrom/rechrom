@@ -63,16 +63,34 @@ pub trait FrameLoadRequestEnvironment {
     fn DocumentReferrerPolicy(&self) -> ReferrerPolicy;
     fn GenerateReferrer(&self, policy: ReferrerPolicy, url: &str, source: &str) -> String;
     fn HasTransientUserActivation(&self) -> bool;
-    fn RemoveDanglingMarkupInTargetEnabled(&self) -> bool;
-    fn TargetBlankImpliesNoOpener(&self) -> bool;
-    fn RelOpenerBcgDependencyHintEnabled(&self) -> bool;
     fn BlobURLSiteDiffersFromTopLevelSite(&self, url: &str) -> bool;
-    fn EnforceNoopenerOnBlobURLNavigation(&self) -> bool;
     fn BlobURLPartitioningDisabled(&self) -> bool;
     fn ResolveBlobURLToken(&self, url: &str, top_level: bool) -> std::sync::Arc<BlobURLToken>;
-    fn CountUse(&self, feature: &'static str);
     fn ReportPartitioningBlobURLIssue(&self, url: &str);
 }
+// The features FrameLoadRequest reads (runtime_enabled_features.json5 and
+// base::Feature defaults at the pinned revision). They are Blink state, not
+// embedder services.
+/// RuntimeEnabledFeatures::RemoveDanglingMarkupInTargetEnabled (stable).
+fn RemoveDanglingMarkupInTargetEnabled() -> bool {
+    true
+}
+/// RuntimeEnabledFeatures::TargetBlankImpliesNoOpenerEnabledWillBeRemoved
+/// (stable).
+fn TargetBlankImpliesNoOpener() -> bool {
+    true
+}
+/// RuntimeEnabledFeatures::RelOpenerBcgDependencyHintEnabled (experimental).
+fn RelOpenerBcgDependencyHintEnabled() -> bool {
+    false
+}
+/// features::kEnforceNoopenerOnBlobURLNavigation (enabled by default).
+fn EnforceNoopenerOnBlobURLNavigation() -> bool {
+    true
+}
+/// UseCounter::Count. Rechrom records no use counters yet; the calls keep the
+/// source order.
+fn CountUse(_feature: &'static str) {}
 /// Source mojom TriggeringEventInfo distinguishes absence from an untrusted
 /// event. A bool alone loses FormSubmission::Create's no-event branch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,16 +244,14 @@ impl FrameLoadRequest {
     }
     pub fn CleanNavigationTarget(&self, target: &str) -> String {
         if target.contains(['\n', '\r', '\t']) && target.contains('<') {
-            self.Environment().CountUse("DanglingMarkupInTarget");
+            CountUse("DanglingMarkupInTarget");
             if !target.ends_with('>') {
-                self.Environment()
-                    .CountUse("DanglingMarkupInTargetNotEndsWithGT");
+                CountUse("DanglingMarkupInTargetNotEndsWithGT");
                 if !target.ends_with('\n') {
-                    self.Environment()
-                        .CountUse("DanglingMarkupInTargetNotEndsWithNewLineOrGT");
+                    CountUse("DanglingMarkupInTargetNotEndsWithNewLineOrGT");
                 }
             }
-            if self.Environment().RemoveDanglingMarkupInTargetEnabled() {
+            if RemoveDanglingMarkupInTargetEnabled() {
                 return "_blank".into();
             }
         }
@@ -254,11 +270,11 @@ impl FrameLoadRequest {
         if relations & 0x40000 != 0
             || (target.eq_ignore_ascii_case("_blank")
                 && relations & 0x80000 == 0
-                && self.Environment().TargetBlankImpliesNoOpener())
+                && TargetBlankImpliesNoOpener())
         {
             self.noopener.set(true);
         }
-        if self.Environment().RelOpenerBcgDependencyHintEnabled()
+        if RelOpenerBcgDependencyHintEnabled()
             && relations & 0x80000 != 0
             && !self.noopener.get()
         {
@@ -270,13 +286,12 @@ impl FrameLoadRequest {
             return;
         }
         if self.Environment().BlobURLSiteDiffersFromTopLevelSite(url) {
-            if self.Environment().EnforceNoopenerOnBlobURLNavigation()
+            if EnforceNoopenerOnBlobURLNavigation()
                 && !self.Environment().BlobURLPartitioningDisabled()
             {
                 self.noopener.set(true);
             }
-            self.Environment()
-                .CountUse("CrossTopLevelSiteBlobURLNavigation");
+            CountUse("CrossTopLevelSiteBlobURLNavigation");
             self.Environment().ReportPartitioningBlobURLIssue(url);
         }
     }
