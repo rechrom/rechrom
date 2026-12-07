@@ -471,7 +471,7 @@ impl PageState {
     /// Any local frame's Document has a scroll event queued for the next
     /// rendering opportunity's scroll steps.
     pub(super) fn HasPendingScrollEvents(&self) -> bool {
-        self.main.document.HasPendingScrollEvents()
+        self.main.Current().document.HasPendingScrollEvents()
             || self
                 .FrameTree()
                 .ChildFramesHavePendingScrollEvents()

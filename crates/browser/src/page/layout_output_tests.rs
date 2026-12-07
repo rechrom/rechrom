@@ -21,11 +21,12 @@ fn constraints() -> ConstraintSpace {
 }
 fn state(html: &str) -> Rc<PageState> {
     let state = PageState::new(constraints(), Rc::new(RefCell::new(Client::default())));
-    *state.main.document.borrow_mut() = html_parser::html_parser::ParseHTML(html);
+    *state.main.Current().document.borrow_mut() = html_parser::html_parser::ParseHTML(html);
     state
 }
 fn id(state: &PageState, name: &str) -> u64 {
-    let owner = state.main.document.borrow();
+    let current_main = state.main.Current();
+    let owner = current_main.document.borrow();
     let document = owner.GetDocument();
     (0..document.NodeCount())
         .find_map(|i| {
@@ -40,7 +41,7 @@ fn id(state: &PageState, name: &str) -> u64 {
 fn geometry(state: &PageState, id: u64) -> Vec<PaintRect> {
     state.EnsureLayoutOutput();
     state
-        .main.layout
+        .main.Current().layout
         .borrow()
         .Query().Output()
         .unwrap()
@@ -58,7 +59,7 @@ fn geometry(state: &PageState, id: u64) -> Vec<PaintRect> {
 }
 fn held(state: &PageState) -> u64 {
     state.EnsureLayoutOutput();
-    state.main.layout_revision.get().unwrap()
+    state.main.Current().layout_revision.get().unwrap()
 }
 #[test]
 fn empty_animation_tick_same_scroll_same_interaction_and_failed_resource_keep_layout() {
@@ -78,7 +79,8 @@ fn empty_animation_tick_same_scroll_same_interaction_and_failed_resource_keep_la
             &mut |_, _| panic!("unexpected image callback"),
         );
         let (document_id, next_id) = {
-            let owner = state.main.document.borrow();
+            let current_main = state.main.Current();
+            let owner = current_main.document.borrow();
             (
                 owner.GetDocument().Node(owner.GetDocument().Root()).Id(),
                 owner.GetDocument().NextNodeId(),
@@ -190,7 +192,7 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
             scroll_type:
                 layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
         });
-        assert!(state.main.layout_revision.get().is_none());
+        assert!(state.main.Current().layout_revision.get().is_none());
         assert_eq!(geometry(&state, node)[0].y, y - 10.);
         state.TickAnimations(AnimationTick {
             monotonic_time: 1.,
@@ -202,7 +204,7 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
             }],
             ..Default::default()
         });
-        assert!(state.main.layout_revision.get().is_none());
+        assert!(state.main.Current().layout_revision.get().is_none());
         let _ = geometry(&state, node);
         state.ResizeLayoutViewport(ViewportMutation {
             size: Size {
@@ -210,7 +212,7 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
                 height: 200.,
             },
         });
-        assert!(state.main.layout_revision.get().is_none());
+        assert!(state.main.Current().layout_revision.get().is_none());
         let _ = geometry(&state, node);
         let font = state.constraints.borrow().fonts[0].clone();
         // FontFaceCache::Add of a loaded face, as the fetcher applies it.
@@ -230,17 +232,17 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
                 });
             }
         }
-        let invalidation = state.main.document.borrow_mut().FontsNeedUpdate();
+        let invalidation = state.main.Current().document.borrow_mut().FontsNeedUpdate();
         state.ApplyInvalidation(invalidation);
-        assert!(state.main.layout_revision.get().is_none());
+        assert!(state.main.Current().layout_revision.get().is_none());
         assert!(
-            !state.main.styles_resolved.get(),
+            !state.main.Current().styles_resolved.get(),
             "web-font completion must recompute font-relative ch/ex/cap/ic lengths"
         );
-        assert!(state.main.document.borrow().GetStyleImpact().layout);
+        assert!(state.main.Current().document.borrow().GetStyleImpact().layout);
         assert!(
             !state
-                .main.document
+                .main.Current().document
                 .borrow()
                 .GetDocument()
                 .StyleState()
@@ -248,9 +250,9 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
             "font completion invalidates text geometry without rebuilding the resident tree"
         );
         let _ = geometry(&state, node);
-        assert!(state.main.styles_resolved.get());
+        assert!(state.main.Current().styles_resolved.get());
         let invalidation = dom::image_resource::ImageNotifyFinished(
-            &mut state.main.document.borrow_mut(),
+            &mut state.main.Current().document.borrow_mut(),
             &mut state.constraints.borrow_mut(),
             "fixture.png".into(),
             PaintImage {
@@ -264,7 +266,7 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
             None,
         );
         state.ApplyInvalidation(invalidation);
-        assert!(state.main.layout_revision.get().is_none());
+        assert!(state.main.Current().layout_revision.get().is_none());
     });
 }
 struct NoNetwork;
@@ -290,7 +292,7 @@ fn completed_frame_retains_layout_output_without_a_second_measurement_layout() {
             None,
             None,
         );
-        *page.state.main.document.borrow_mut() = html_parser::html_parser::ParseHTML(
+        *page.state.main.Current().document.borrow_mut() = html_parser::html_parser::ParseHTML(
             "<html><body><div id=b style='width:40px;height:20px'></div></body></html>",
         );
         page.loader_engine.Apply(loader::LoaderMutation::AdoptDocument).unwrap();
@@ -301,7 +303,7 @@ fn completed_frame_retains_layout_output_without_a_second_measurement_layout() {
             .expect("completed frame")
             .fragments
             .clone();
-        assert!(page.state.main.layout.borrow().Query().Output().is_some());
+        assert!(page.state.main.Current().layout.borrow().Query().Output().is_some());
         let node = id(&page.state, "b");
         assert_eq!(geometry(&page.state, node)[0].width, 40.);
         // An effective CSSOM change must still invalidate the shared frame.
@@ -310,7 +312,7 @@ fn completed_frame_retains_layout_output_without_a_second_measurement_layout() {
                 style_sheet: style::ParseCSS("#b {width:42px!important}"),
                 base_url: "https://fixture.test/".into(),
             });
-        assert!(!page.state.main.styles_resolved.get());
+        assert!(!page.state.main.Current().styles_resolved.get());
         assert_eq!(geometry(&page.state, node)[0].width, 42.);
     });
 }
@@ -328,12 +330,12 @@ fn style_write_geometry_and_frame_share_source_layout_and_match_fresh_pixels() {
             None,
             None,
         );
-        *page.state.main.document.borrow_mut() = html_parser::html_parser::ParseHTML(
+        *page.state.main.Current().document.borrow_mut() = html_parser::html_parser::ParseHTML(
             "<html><body style='margin:0'><div id=b style='width:40px;height:20px;background:red'></div></body></html>",
         );
         page.loader_engine.Apply(loader::LoaderMutation::AdoptDocument).unwrap();
         page.UpdateFrameIfNeeded().unwrap();
-        assert_eq!(page.state.main.full_layout_lifecycles.get(), 1);
+        assert_eq!(page.state.main.Current().full_layout_lifecycles.get(), 1);
         let node = id(&page.state, "b");
         page.state.ApplyDOMMutation(
             &DOMMutation {
@@ -347,10 +349,10 @@ fn style_write_geometry_and_frame_share_source_layout_and_match_fresh_pixels() {
         );
         assert_eq!(geometry(&page.state, node)[0].width, 80.);
         let measured = held(&page.state);
-        assert_eq!(page.state.main.full_layout_lifecycles.get(), 2);
+        assert_eq!(page.state.main.Current().full_layout_lifecycles.get(), 2);
         page.UpdateFrameIfNeeded().unwrap();
         assert_eq!(
-            page.state.main.full_layout_lifecycles.get(),
+            page.state.main.Current().full_layout_lifecycles.get(),
             2,
             "the CSSOM query already updated native layout"
         );
@@ -400,7 +402,7 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
             None,
             None,
         );
-        *page.state.main.document.borrow_mut() = html_parser::html_parser::ParseHTML(
+        *page.state.main.Current().document.borrow_mut() = html_parser::html_parser::ParseHTML(
             "<html><body style='margin:0'><div id=b style='width:40px;height:20px;background:red;opacity:.3'></div></body></html>",
         );
         page.loader_engine.Apply(loader::LoaderMutation::AdoptDocument).unwrap();
@@ -422,14 +424,14 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
             assert_eq!(geometry(&page.state, node), before);
             assert_eq!(original, held(&page.state));
             assert_eq!(
-                page.state.main.full_layout_lifecycles.get(),
+                page.state.main.Current().full_layout_lifecycles.get(),
                 1,
                 "paint-only writes must not rebuild query geometry"
             );
         }
         page.UpdateFrameIfNeeded().unwrap();
         assert_eq!(
-            page.state.main.full_layout_lifecycles.get(),
+            page.state.main.Current().full_layout_lifecycles.get(),
             1,
             "paint-only style must export current paint without rerunning layout"
         );

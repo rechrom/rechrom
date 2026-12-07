@@ -165,6 +165,6 @@ impl super::PageState {
         &self,
         visit: impl FnOnce(&mut dyn FnMut(u32)),
     ) -> BTreeMap<u32, CanvasSnapshotReplacement> {
-        self.main.SnapshotCanvasCustomData(visit)
+        self.main.Current().SnapshotCanvasCustomData(visit)
     }
 }

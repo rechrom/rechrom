@@ -495,8 +495,10 @@ impl AnchorNavigationHost for FrameClient {
         } else {
             let page = self.Page()?;
             page.EnsureLayoutOutputForNode(target);
-            let _document_lease = crate::page::LeaseLayoutDocument(&page.main.document);
-            let layout = page.main.layout.borrow();
+            let lease_main = page.main.Current();
+            let _document_lease = crate::page::LeaseLayoutDocument(&lease_main.document);
+            let current_main = page.main.Current();
+            let layout = current_main.layout.borrow();
             layout
                 .Query().Output()?
                 .Node(target)?
@@ -534,7 +536,7 @@ impl AnchorNavigationHost for FrameClient {
             );
         } else if let Some(page) = self.Page() {
             page.popup_tasks.Post(
-                page.main.document.borrow().GetDocument().RootHandle(),
+                page.main.Current().document.borrow().GetDocument().RootHandle(),
                 0.5,
                 super::super::popup_tasks::PageInteractionTask::AnchorNavigation(task.clone()),
             );

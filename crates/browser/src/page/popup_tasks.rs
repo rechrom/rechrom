@@ -429,7 +429,7 @@ impl LocalFrameViewScrollableAreas for FrameClient {
         let Some(page) = frame.Page() else {
             return Vec::new();
         };
-        let animators = page.interaction_engine.Scrolling().UserScrollAnimators(frame.state.Identity());
+        let animators = page.interaction_engine.Current().Scrolling().UserScrollAnimators(frame.state.Identity());
         let areas = document.layout.borrow().Pointer().RegisteredScrollableAreas();
         areas
             .into_iter()
@@ -457,30 +457,30 @@ impl PageState {
         &self,
         mutation: &dom::dom_mutation::DOMMutation,
     ) -> Result<bool, dom::dom_mutation::DOMMutationError> {
-        if self.main.bindings.borrow().upgrade().is_some() {
+        if self.main.Current().bindings.borrow().upgrade().is_some() {
             return Ok(false);
         }
         let engine = self.RootInteraction();
         match engine {
             Some(engine) => engine
-                .ApplyPopupMutation(&self.main.document.Handle(), mutation)
+                .ApplyPopupMutation(&self.main.Current().document.Handle(), mutation)
                 .map_err(PopupMutationError),
             None => Ok(false),
         }
     }
     pub(super) fn DrainPopupLifecycleWithoutScript(&self) {
-        if self.main.bindings.borrow().upgrade().is_some() {
+        if self.main.Current().bindings.borrow().upgrade().is_some() {
             return;
         }
         let engine = self.RootInteraction();
         if let Some(engine) = engine {
             engine
-                .DrainPopupLifecycle(&self.main.document.Handle())
+                .DrainPopupLifecycle(&self.main.Current().document.Handle())
                 .unwrap_or_else(|error| std::panic::panic_any(error));
         }
     }
     pub(super) fn DrainPopupLifecycleWithRuntime(&self, runtime: &mut dyn JavaScriptHostRuntime) {
-        let interaction = self.main.popup_interaction.borrow().upgrade();
+        let interaction = self.main.Current().popup_interaction.borrow().upgrade();
         if let Some(interaction) = interaction {
             interaction
                 .DrainPopupLifecycle(runtime)
@@ -488,10 +488,10 @@ impl PageState {
         }
     }
     pub(super) fn InstallPopupTaskServices(self: &Rc<Self>) {
-        let identity = self.main.document.borrow().GetDocument().RootHandle();
+        let identity = self.main.Current().document.borrow().GetDocument().RootHandle();
         self.popup_tasks.RetainDocument(identity);
         if self
-            .main.document
+            .main.Current().document
             .borrow()
             .GetDocument()
             .PopupLifecycleState()
@@ -501,7 +501,7 @@ impl PageState {
             return;
         }
         InstallPopupLifecycleServices(
-            &self.main.document.Handle(),
+            &self.main.Current().document.Handle(),
             FrameClient::For(&self.FrameTree().main_frame),
         );
     }
@@ -522,7 +522,8 @@ impl Page {
                 return Ok(false);
             };
             let active = {
-                let owner = self.state.main.document.borrow();
+                let current_main = self.state.main.Current();
+                let owner = current_main.document.borrow();
                 owner.GetDocument().RootHandle() == task.document && owner.GetDocument().IsActive()
             };
             if !active {
@@ -587,8 +588,8 @@ impl Page {
                 scripts.RunInteractionTask(task.task)?;
             } else {
                 let root = self.state.FrameTree().root;
-                let document = self.state.main.document.Handle();
-                let engine = &self.state.interaction_engine;
+                let document = self.state.main.Current().document.Handle();
+                let engine = self.state.interaction_engine.Current();
                 let ran = task.task.AdvanceInteraction(&mut |mutation| {
                     engine.Advance(
                         &root,

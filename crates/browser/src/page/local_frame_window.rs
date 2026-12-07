@@ -207,7 +207,7 @@ impl LocalFrameScriptFactory {
                 .ok_or(E::InvalidState("The form's Page is no longer active."))?;
             page.EnsureLayoutOutput();
             let children = domain
-                .PreparePaint(&page.main.layout.borrow())
+                .PreparePaint(&page.main.Current().layout.borrow())
                 .map_err(|_| E::InvalidState("FormData child layout preparation failed."))?;
             drop(children);
             let prepared = {
@@ -244,7 +244,7 @@ impl LocalFrameScriptFactory {
             loop {
                 let Some(submission) = pending_submissions.borrow_mut().pop_front() else { break; };
                 page.EnsureLayoutOutput();
-                let prepared_children = domain.PreparePaint(&page.main.layout.borrow());
+                let prepared_children = domain.PreparePaint(&page.main.Current().layout.borrow());
                 match prepared_children {
                     Ok(children) => drop(children),
                     Err(error) => { page.client.borrow_mut().DidFail(&error.to_string()); continue; }

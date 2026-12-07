@@ -35,12 +35,12 @@ impl InteractionScrollOwner {
                 let Some(page) = page.upgrade() else {
                     return Arc::from([]);
                 };
-                let bindings = page.main.bindings.borrow().upgrade();
+                let bindings = page.main.Current().bindings.borrow().upgrade();
                 let bindings_key = bindings
                     .as_ref()
                     .map_or(0, |bindings| Rc::as_ptr(bindings) as *const () as usize);
-                let document_id = page.main.document.borrow().GetDocument().RootHandle().Id();
-                if let Some(cached) = page.main.blocking_wheel_targets.borrow().as_ref() {
+                let document_id = page.main.Current().document.borrow().GetDocument().RootHandle().Id();
+                if let Some(cached) = page.main.Current().blocking_wheel_targets.borrow().as_ref() {
                     if cached.bindings == bindings_key && cached.document == document_id {
                         return cached.targets.clone();
                     }
@@ -59,9 +59,9 @@ impl InteractionScrollOwner {
                 // Only bindings whose registry invalidation reaches this
                 // Page may retain their targets across frames.
                 if bindings_key != 0
-                    && page.main.blocking_wheel_invalidation_bindings.get() == bindings_key
+                    && page.main.Current().blocking_wheel_invalidation_bindings.get() == bindings_key
                 {
-                    *page.main.blocking_wheel_targets.borrow_mut() = Some(BlockingWheelTargetsCache {
+                    *page.main.Current().blocking_wheel_targets.borrow_mut() = Some(BlockingWheelTargetsCache {
                         bindings: bindings_key,
                         document: document_id,
                         targets: targets.clone(),
@@ -98,7 +98,7 @@ impl InteractionScrollOwner {
         let document_root = match self {
             Self::Root(page) => page
                 .upgrade()
-                .map(|page| page.main.document.borrow().GetDocument().RootHandle()),
+                .map(|page| page.main.Current().document.borrow().GetDocument().RootHandle()),
             Self::Child { runtime, .. } => runtime
                 .upgrade()
                 .map(|runtime| runtime.document.borrow().GetDocument().RootHandle()),
@@ -109,10 +109,10 @@ impl InteractionScrollOwner {
                 // EventHandlerRegistry::UpdateEventHandlerInternal changed the
                 // blocking wheel target set: the retained targets are stale.
                 if let Some(page) = page.upgrade() {
-                    page.main.blocking_wheel_targets.borrow_mut().take();
+                    page.main.Current().blocking_wheel_targets.borrow_mut().take();
                 }
                 if page.upgrade().is_none_or(|page| {
-                    Some(page.main.document.borrow().GetDocument().RootHandle()) != document_root
+                    Some(page.main.Current().document.borrow().GetDocument().RootHandle()) != document_root
                 }) {
                     return;
                 }
@@ -220,7 +220,7 @@ impl InteractionScrollOwner {
     /// The frame's ProgrammaticScrollAnimators, owned by the ScrollingUnit.
     pub(super) fn ProgrammaticAnimators(&self) -> Option<Rc<ProgrammaticScrollAnimatorRegistry>> {
         self.Page()?
-            .interaction_engine
+            .interaction_engine.Current()
             .Scrolling()
             .FrameAnimators(self.FrameIdentity()?)
     }
@@ -338,7 +338,7 @@ impl InteractionScrollOwner {
         let owners = self
             .Page()
             .expect("frame scroll owners assemble in a live Page")
-            .interaction_engine
+            .interaction_engine.Current()
             .Scrolling()
             .AssembleFrameScroll(
                 self.FrameIdentity().expect("live frame identity"),

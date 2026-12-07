@@ -186,7 +186,7 @@ impl NavigationPageHost for PageNavigationHost {
         if let Some(frame) = self.Frame() {
             frame.MarkNavigationDirty();
         } else if let Some(page) = self.Page() {
-            if let Some(resources) = page.main.resources.borrow().as_ref() {
+            if let Some(resources) = page.main.Current().resources.borrow().as_ref() {
                 resources.SetDocumentURL(url);
             }
         }
@@ -272,7 +272,7 @@ impl NavigationPageHost for PageNavigationHost {
         } else if let Some(page) = self.Page() {
             page.EnsureLayoutOutputForNode(target);
             let result = page
-                .main.layout
+                .main.Current().layout
                 .borrow_mut()
                 .ScrollMut()
                 .NativeScrollSource(target)
