@@ -33,16 +33,12 @@ pub(crate) struct LocalFrameDomain {
         interaction::embedder::navigation::FrameNavigationLifecycle,
     >,
     pub(super) frames: RefCell<HashMap<u64, Rc<LocalFrame>>>,
-    pub(super) root_view: Rc<LocalFrameView>,
-    pub(super) root_history_restore: RefCell<Option<Arc<navigation_history::HistoryItemSnapshot>>>,
+    /// The main frame: the root of the frame tree, a LocalFrame like its
+    /// children (Page::MainFrame). It is not in `frames`.
+    pub(super) main_frame: Rc<LocalFrame>,
     pub(super) session_entry_id: Cell<Option<i64>>,
     pub(super) session_history_state: Cell<navigation_history::SessionHistoryState>,
     pub(super) root_navigation: RefCell<Weak<super::navigation_api::NavigationWindowEnvironment>>,
-    pub(super) root_anchor_navigation: std::cell::OnceCell<
-        Rc<super::navigation_api::anchor_navigation::NativeAnchorNavigationHost>,
-    >,
-    first_child: Cell<Option<u64>>,
-    last_child: Cell<Option<u64>>,
     pub(super) dirty: Cell<bool>,
     pub(super) script_factory:
         std::cell::OnceCell<Rc<super::local_frame_navigation::LocalFrameScriptFactory>>,
@@ -832,20 +828,19 @@ impl LocalFrameDomain {
     }
 
     pub fn new(page: Weak<PageState>, main_frame_view: Rc<LocalFrameView>) -> Rc<Self> {
-        Rc::new(Self {
+        let root = NewFrameToken();
+        Rc::new_cyclic(|domain| Self {
+            main_frame: LocalFrame::MainFrame(root, domain.clone(), main_frame_view),
             page: LocalFramePageOwner(Rc::new(RefCell::new(page))),
-            root: NewFrameToken(),
+            root,
             focus_identity: Rc::new(()),
             focus_frames: Default::default(),
             form_state_tasks: Default::default(),
             navigation_lifecycle: Default::default(),
             frames: Default::default(),
-            root_view: main_frame_view,
-            root_history_restore: Default::default(),
             session_entry_id: Cell::new(None),
             session_history_state: Default::default(),
             root_navigation: Default::default(),
-            root_anchor_navigation: Default::default(),
             dirty: Cell::new(false),
             script_factory: Default::default(),
             intersection_tasks: Default::default(),
@@ -855,8 +850,6 @@ impl LocalFrameDomain {
                 weborigin::network_connection_type::WebEffectiveConnectionType::Unknown,
             ),
             loading_wake: Default::default(),
-            first_child: Cell::new(None),
-            last_child: Cell::new(None),
         })
     }
     pub fn Frame(&self, token: u64) -> Option<Rc<LocalFrame>> {
@@ -974,7 +967,7 @@ impl LocalFrameDomain {
         let parent = self.Frame(frame.parent);
         let (first, last) = parent
             .as_ref()
-            .map_or((&self.first_child, &self.last_child), |p| {
+            .map_or((&self.main_frame.first_child, &self.main_frame.last_child), |p| {
                 (&p.first_child, &p.last_child)
             });
         frame.previous.set(last.get());
@@ -1059,7 +1052,7 @@ impl LocalFrameDomain {
     }
     pub fn Children(&self, parent: u64) -> Vec<Rc<LocalFrame>> {
         let mut next = if parent == self.root {
-            self.first_child.get()
+            self.main_frame.first_child.get()
         } else {
             self.Frame(parent).and_then(|p| p.first_child.get())
         };
@@ -1074,7 +1067,7 @@ impl LocalFrameDomain {
         let parent = self.Frame(frame.parent);
         let (first, last) = parent
             .as_ref()
-            .map_or((&self.first_child, &self.last_child), |p| {
+            .map_or((&self.main_frame.first_child, &self.main_frame.last_child), |p| {
                 (&p.first_child, &p.last_child)
             });
         if let Some(previous) = frame.previous.get().and_then(|id| self.Frame(id)) {
@@ -1481,5 +1474,49 @@ impl LocalFrame {
             },
             &settings.ui_locale,
         )
+    }
+}
+
+impl LocalFrame {
+    /// Page::MainFrame: the root LocalFrame of the frame tree. It has no
+    /// parent and no owner element; its Document and engines are the
+    /// Page's main FrameDocument.
+    pub(super) fn MainFrame(
+        identity: u64,
+        domain: Weak<LocalFrameDomain>,
+        view: Rc<LocalFrameView>,
+    ) -> Rc<Self> {
+        let main_view = std::cell::OnceCell::new();
+        let _ = main_view.set(view);
+        Rc::new(Self {
+            state: ContentFrameState::new(identity, None),
+            domain,
+            parent: 0,
+            navigation_lifecycle: Default::default(),
+            owner_document: Weak::new(),
+            previous: Cell::new(None),
+            next: Cell::new(None),
+            first_child: Cell::new(None),
+            last_child: Cell::new(None),
+            name: RefCell::new(Rc::from(&[][..])),
+            unique_name: RefCell::new(Default::default()),
+            generation: Cell::new(1),
+            runtime: Default::default(),
+            pending_policy: RefCell::new(None),
+            loading_client: Default::default(),
+            navigation: Default::default(),
+            anchor_navigation: Default::default(),
+            view: main_view,
+            window_performance_timing: RefCell::new(Rc::new(
+                webapi::realm_global::WindowPerformanceTiming::new(),
+            )),
+        })
+    }
+}
+
+impl LocalFrameDomain {
+    /// The main frame's LocalFrameView.
+    pub(super) fn MainFrameView(&self) -> &Rc<LocalFrameView> {
+        self.main_frame.view.get().expect("main frame view")
     }
 }

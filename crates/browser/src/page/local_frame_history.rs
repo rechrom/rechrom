@@ -302,7 +302,7 @@ impl LocalFrameDomain {
             })
             .collect();
         let restore = if frame == self.root {
-            self.root_history_restore.borrow().clone()
+            self.main_frame.navigation.borrow().pending_history_restore.clone()
         } else {
             self.Frame(frame)
                 .and_then(|frame| frame.navigation.borrow().committed_history_restore.clone())
@@ -350,14 +350,14 @@ impl LocalFrameDomain {
                     .and_then(|metadata| metadata.history_item)
                     .and_then(|item| item.session_entry_id),
             );
-            *self.root_history_restore.borrow_mut() = snapshot;
+            self.main_frame.navigation.borrow_mut().pending_history_restore = snapshot;
         } else if let Some(frame) = self.Frame(frame) {
             frame.navigation.borrow_mut().committed_history_restore = snapshot;
         }
     }
     pub(super) fn MatchChildHistory(&self, frame: &LocalFrame) {
         let parent = if frame.parent == self.root {
-            self.root_history_restore.borrow().clone()
+            self.main_frame.navigation.borrow().pending_history_restore.clone()
         } else {
             self.Frame(frame.parent)
                 .and_then(|parent| parent.navigation.borrow().committed_history_restore.clone())
@@ -444,7 +444,7 @@ impl Page {
         self.state.SaveHistoryState();
         domain.session_entry_id.set(destination.session_entry_id);
         domain.SetMirrorHistoryState(state);
-        *domain.root_history_restore.borrow_mut() = Some(destination.clone());
+        domain.main_frame.navigation.borrow_mut().pending_history_restore = Some(destination.clone());
         let children_changed = domain.TraverseChildren(domain.root, &destination);
         if current.ItemSequenceNumber() != destination.item_sequence_number {
             if let Some(scripts) = self.scripts.as_ref() {

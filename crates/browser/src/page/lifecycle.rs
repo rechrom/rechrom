@@ -620,7 +620,7 @@ impl Page {
                 .local_frames
                 .get()
                 .unwrap()
-                .root_view
+                .MainFrameView()
                 .lifecycle_updates_throttled
                 .set(true);
             trace.set("rendering_ready", 0.0);
@@ -630,7 +630,7 @@ impl Page {
             .local_frames
             .get()
             .unwrap()
-            .root_view
+            .MainFrameView()
             .lifecycle_updates_throttled
             .set(false);
         trace.set("rendering_ready", 1.0);
@@ -1572,7 +1572,7 @@ impl PageState {
                         .AdvanceTo(dom::document_lifecycle::LifecycleState::AfterPerformLayout);
                     lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::LayoutClean);
                     if let Some(domain) = self.local_frames.get() {
-                        domain.root_view.DidLayout();
+                        domain.MainFrameView().DidLayout();
                     }
                     // Apply ready (including MemoryCache) font responses at
                     // the host boundary before exposing provisional layout.

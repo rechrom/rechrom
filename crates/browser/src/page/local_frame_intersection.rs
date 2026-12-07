@@ -66,7 +66,7 @@ impl IntersectionObserverEnvironment for FrameIntersectionEnvironment {
         self.needs_occlusion_tracking.set(true);
         if let Some(domain) = self.domain.upgrade() {
             if self.frame == domain.root {
-                domain.root_view.needs_occlusion_tracking.set(true);
+                domain.MainFrameView().needs_occlusion_tracking.set(true);
             } else if let Some(frame) = domain.Frame(self.frame) {
                 if let Some(runtime) = frame.runtime.borrow().as_ref() {
                     runtime.doc.view.needs_occlusion_tracking.set(true);

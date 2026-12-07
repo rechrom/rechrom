@@ -261,7 +261,7 @@ impl super::super::local_frame::LocalFrameDomain {
         self.Document(token)?;
         if token == self.root {
             return Some(
-                self.root_anchor_navigation
+                self.main_frame.anchor_navigation
                     .get_or_init(|| NativeAnchorNavigationHost::new(self, token))
                     .clone(),
             );
