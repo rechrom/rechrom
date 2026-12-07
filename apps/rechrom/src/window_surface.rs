@@ -604,11 +604,11 @@ impl<D: HasDisplayHandle, W: HasWindowHandle> WindowSurface<D, W> {
                     let mut damage = *damage;
                     damage.Intersect(bounds);
                     (!damage.IsEmpty()).then(|| softbuffer::Rect {
-                        x: damage.x as u32,
-                        y: damage.y as u32,
-                        width: NonZeroU32::new(damage.width as u32)
+                        x: damage.x() as u32,
+                        y: damage.y() as u32,
+                        width: NonZeroU32::new(damage.width() as u32)
                             .expect("non-empty damage width"),
-                        height: NonZeroU32::new(damage.height as u32)
+                        height: NonZeroU32::new(damage.height() as u32)
                             .expect("non-empty damage height"),
                     })
                 })
