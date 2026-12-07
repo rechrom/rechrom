@@ -440,19 +440,6 @@ impl LocalFrameRuntime {
             .owners
             .ScrollableContainerForNode(node_id)
     }
-    pub(super) fn UserScrollAnimationTarget(
-        &self,
-        area_identity: usize,
-    ) -> Option<gfx::Vector2dF> {
-        self.interaction_scroll
-            .borrow()
-            .as_ref()?
-            .owners
-            .Animators()
-            .Get(area_identity)?
-            .Snapshot()
-            .desired_target_offset
-    }
     pub(super) fn EnsureInteractionScrollOwners(
         self: &Rc<Self>,
         frame: &Rc<LocalFrame>,
