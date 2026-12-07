@@ -1,7 +1,7 @@
 //! Source Canvas2D factory assembly. The host lends the same DOM canvas owner
 //! and current Layout attachment; recorder and PaintOp decisions stay in their
 //! owning Canvas and Raster packages.
-use super::PageState;
+use super::{MainDocumentPage, PageState};
 use canvas::{
     canvas_2d::{Canvas2DContextFactory, Canvas2DHost},
     child_paint_record::{CanvasRecordWithSnapshots, CanvasSnapshotReplacement},
@@ -10,12 +10,14 @@ use canvas::{
 };
 use std::{
     collections::BTreeMap,
-    rc::{Rc, Weak},
+    rc::Rc,
     sync::Arc,
 };
 
 struct PageCanvas2DHost {
-    state: Weak<PageState>,
+    // The canvas's Document: a replaced main Document's canvas reaches no
+    // Page.
+    state: MainDocumentPage,
     canvas: canvas::CanvasElementIdentity,
     geometry: Rc<dom::persistent_document::DOMCanvasDrawElementGeometry>,
 }
@@ -137,7 +139,7 @@ impl PageState {
         );
         Some(Canvas2DContextFactory::new(
             Rc::new(PageCanvas2DHost {
-                state: Rc::downgrade(self),
+                state: MainDocumentPage::new(self),
                 canvas,
                 geometry,
             }),

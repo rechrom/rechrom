@@ -9,7 +9,7 @@ pub(super) struct ResidentSelectControlHost(InteractionScrollOwner);
 impl ResidentSelectControlHost {
     pub(super) fn Root(page: &Rc<PageState>, engine: &interaction::Interaction<'static>) {
         Self::Install(
-            InteractionScrollOwner::Root(Rc::downgrade(page)),
+            InteractionScrollOwner::Root(MainDocumentPage::new(page)),
             engine,
             &page.main,
         );

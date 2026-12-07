@@ -886,7 +886,7 @@ impl LocalFrameDomain {
         if let Some(page) = self.page.upgrade() {
             if Rc::ptr_eq(&page.main.document.Handle(), document) {
                 return page
-                    .popup_interaction
+                    .main.popup_interaction
                     .borrow()
                     .upgrade()
                     .filter(|owner| owner.OwnsDocument(document));

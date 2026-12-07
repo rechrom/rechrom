@@ -303,7 +303,7 @@ impl LocalFrameDomain {
                 .upgrade()
                 .ok_or(FrameOwnerLoadError::MissingClient)?;
             let clock = if frame == self.root {
-                page.window_performance_timing.clone()
+                page.MainDocument().window_performance_timing.clone()
             } else {
                 self.Frame(frame)
                     .and_then(|frame| frame.WindowPerformanceTiming())

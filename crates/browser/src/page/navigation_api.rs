@@ -135,7 +135,7 @@ pub(super) fn InstallNavigationWindow(
 
 /// The navigation host for the root document (the Page) or a child frame.
 pub(super) enum PageNavigationHost {
-    Root(Weak<PageState>),
+    Root(MainDocumentPage),
     Child(Weak<PageState>, Weak<super::local_frame::LocalFrame>),
 }
 
@@ -146,14 +146,15 @@ impl PageNavigationHost {
         frame: Weak<super::local_frame::LocalFrame>,
     ) -> Rc<dyn NavigationPageHost> {
         if frame.upgrade().is_none() {
-            Rc::new(Self::Root(page))
+            Rc::new(Self::Root(MainDocumentPage::FromWeak(&page)))
         } else {
             Rc::new(Self::Child(page, frame))
         }
     }
     fn Page(&self) -> Option<Rc<PageState>> {
         match self {
-            Self::Root(page) | Self::Child(page, _) => page.upgrade(),
+            Self::Root(page) => page.upgrade(),
+            Self::Child(page, _) => page.upgrade(),
         }
     }
     fn Frame(&self) -> Option<Rc<super::local_frame::LocalFrame>> {
@@ -240,7 +241,7 @@ impl NavigationPageHost for PageNavigationHost {
     fn WindowPerformanceTiming(&self) -> Option<Rc<webapi::realm_global::WindowPerformanceTiming>> {
         self.Frame()
             .and_then(|frame| frame.WindowPerformanceTiming())
-            .or_else(|| self.Page().map(|page| page.window_performance_timing.clone()))
+            .or_else(|| self.Page().map(|page| page.MainDocument().window_performance_timing.clone()))
     }
     fn SetIsLoading(&self, loading: bool) {
         if let Some(frame) = self.Frame() {

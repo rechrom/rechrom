@@ -142,7 +142,25 @@ impl Page {
     }
 }
 
-/// PageState construction.
+/// A main-frame Document's own font owners: its FontEngine, the
+/// CSSFontSelector over it and the inputs the Page publishes into the
+/// surviving ConstraintSpace once the Document is installed.
+struct MainDocumentFonts {
+    font_engine: font_engine::FontEngineHandle,
+    style_font_metrics: Rc<crate::page::lifecycle::style_step::StyleFontMetricsResolver>,
+    document_font_inputs: PageDocumentFontInputs,
+}
+
+/// The replacement main-frame Document a commit installs
+/// (`PageState::PrepareMainDocument`, then `InstallPreparedMainDocument`):
+/// built while the previous Document is still the main frame's.
+pub(super) struct PreparedMainDocument {
+    pub(super) main: Rc<FrameDocument>,
+    interaction_engine: interaction::InteractionEngine,
+    system_fonts: crate::page::lifecycle::font_step::SystemFontSession,
+}
+
+/// PageState construction and the main frame's Document commit.
 impl PageState {
     pub(super) fn WithEngines(
         document: Rc<DocumentEngine>,
@@ -164,44 +182,159 @@ impl PageState {
             document,
             layout_engine,
             paint_engine,
-            Some(compositor_executors),
+            compositor_executors,
             constraints,
             client,
-            None,
             Rc::new(webapi::realm_global::WindowPerformanceTiming::new()),
         )
     }
 
-    pub(super) fn ForNewDocument(
-        previous: &Rc<Self>,
-        document: Rc<DocumentEngine>,
-        timing: Rc<webapi::realm_global::WindowPerformanceTiming>,
-    ) -> Rc<Self> {
-        let mut constraints = previous.constraints.borrow().clone();
-        constraints.fonts = previous.platform_fonts.clone();
-        constraints.font_queries = Some(font_engine::system::FontQueryCollector::default());
-        Self::WithDocumentEngines(
-            document,
-            layout::LayoutEngine::new(&crate::CreateLayoutRegistry()),
-            paint::PaintEngine::new(),
-            None,
-            constraints,
-            previous.client.clone(),
-            Some(previous),
-            timing,
-        )
-    }
-
-    pub(super) fn WithDocumentEngines(
+    /// The Page with its initial main-frame Document.
+    fn WithDocumentEngines(
         document: Rc<DocumentEngine>,
         layout_engine: layout::LayoutEngine,
         paint_engine: paint::PaintEngine,
-        compositor_executors: Option<(Arc<dyn executor::Executor>, Arc<dyn executor::Executor>)>,
+        compositor_executors: (Arc<dyn executor::Executor>, Arc<dyn executor::Executor>),
         mut constraints: ConstraintSpace,
         client: Rc<RefCell<dyn PageClient>>,
-        previous: Option<&Rc<Self>>,
         window_performance_timing: Rc<webapi::realm_global::WindowPerformanceTiming>,
     ) -> Rc<Self> {
+        let platform_fonts = constraints.fonts.clone();
+        let (style_engine, fonts) = Self::PrepareMainDocumentEngines(
+            &document,
+            &mut constraints,
+            font_engine::mutation::FontContextVersion::default(),
+            false,
+        );
+        let preferred_color_scheme = if constraints.preferred_color_scheme == 1 {
+            PreferredColorScheme::kDark
+        } else {
+            PreferredColorScheme::kLight
+        };
+        let system_fonts = crate::page::lifecycle::font_step::SystemFontSession::with_engine(
+            fonts.font_engine.clone(),
+            Box::new(platform::system_font_provider::BrowserSystemFontProvider::default()),
+        );
+        let domain = Rc::new(PageDomainServices {
+            web_view_zoom: Default::default(),
+            native_event_handler_host: Default::default(),
+            native_file_reader: RefCell::new(None),
+            kill_ring: RefCell::new(None),
+            context_menu_widget_geometry: Cell::new(None),
+            frame_owner_loading_client: Default::default(),
+            local_frames: Default::default(),
+            main_frame_view: Rc::new(local_frame::LocalFrameView::new()),
+            visual_viewport_identity: foundation::NewUniqueObjectId(),
+            compositor_executor: Arc::new(PageCompositorExecutor::new(
+                compositor_executors.0.clone(),
+            )),
+            compositor_raster_executor: Arc::new(PageCompositorExecutor::new(
+                compositor_executors.1.clone(),
+            )),
+            raster_engine: compositor_input::NewPageRasterEngine(),
+            external_presentation: Cell::new(false),
+            proxy_main: Default::default(),
+            proxy_main_state: Default::default(),
+            layerize: Default::default(),
+            main_property_tree_features: Default::default(),
+            main_compositor_shut_down: Cell::new(false),
+            pending_main_compositor_visible: Cell::new(None),
+            main_compositor_mutated_outside_lifecycle: Cell::new(false),
+            in_main_compositor_frame: Cell::new(false),
+            main_compositor_effects: RefCell::new(Vec::new()),
+            compositor_task_runner: RefCell::new(CompositorTaskRunner::default()),
+            compositor_input_blocking_task_runner: RefCell::new(None),
+            compositor_local_surface_id: Cell::new(None),
+            compositor_surface_parameters: Cell::new(None),
+            compositor_page_scale: Cell::new((1.0, 1.0, 1.0)),
+            pushed_paint_artifact: RefCell::new(None),
+            compositor_input_scale: Cell::new(1.0),
+            video_surfaces: RefCell::new(HashMap::new()),
+            video_frame_token: Cell::new(0),
+            outbound_child_frames: RefCell::new(Default::default()),
+            synchronous_presenter: RefCell::new(None),
+            constraints: Rc::new(RefCell::new(constraints)),
+            platform_fonts,
+            client: client.clone(),
+            should_paint_base_background_color: Rc::new(Cell::new(true)),
+            base_background_color: Rc::new(Cell::new(Color {
+                red: 1.0,
+                green: 1.0,
+                blue: 1.0,
+                alpha: 1.0,
+            })),
+            should_clear_document_background: Rc::new(Cell::new(true)),
+            event_timing_widget: Default::default(),
+            external_compositor_clock: RefCell::new(None),
+            performance_visible: Cell::new(true),
+            performance_visibility_changed_at: Cell::new(None),
+            has_begin_frame_source: Rc::new(Cell::new(false)),
+            begin_frame_source: RefCell::new(None),
+            preferred_color_scheme: Rc::new(Cell::new(preferred_color_scheme)),
+            forced_colors: Rc::new(Cell::new(ForcedColors::kNone)),
+            page_focused: Cell::new(true),
+        });
+        // The first Document's EventHandlingUnit constructs the widget's
+        // MainThreadEventQueue over the embedding's input clock
+        // (WidgetBase::InitializeCompositing, widget_base.cc:264-269); a
+        // committed replacement Document keeps that widget's queue
+        // (PrepareMainDocument).
+        let interaction_engine =
+            interaction::InteractionEngine::ForWidget(domain.compositor_executor.clone());
+        let main = Self::CreateMainFrameDocument(
+            document,
+            style_engine,
+            layout_engine,
+            domain.main_frame_view.clone(),
+            domain.constraints.clone(),
+            fonts,
+            BTreeSet::new(),
+            window_performance_timing,
+        );
+        let state = Rc::new(Self {
+            domain,
+            validation_message: Default::default(),
+            validation_message_visibility: Default::default(),
+            popup_tasks: Default::default(),
+            interaction_engine: CommittedDocumentOwner::new(Rc::new(interaction_engine)),
+            main: CommittedDocumentOwner::new(main),
+            paint_engine: RefCell::new(paint_engine),
+            system_fonts: RefCell::new(system_fonts),
+            // Editing behavior and the UI locale are Page/embedder settings,
+            // not Document state; navigation keeps the live values.
+            interaction_text_settings: RefCell::new(None),
+            mouse_autoscroll: RefCell::new(Weak::new()),
+            autoscroll_cursor_overridden: Cell::new(false),
+            scroll_finished_hover_dirty: Cell::new(false),
+            dirty: Cell::new(true),
+            scroll_only: Cell::new(false),
+            paint_resources_dirty: Cell::new(false),
+            animation_begin_frame_requested: Cell::new(false),
+        });
+        // The Frame tree lives for the Page; main-frame navigations replace
+        // only the main frame's Document.
+        let domain = local_frame::LocalFrameDomain::new(Rc::downgrade(&state), state.main_frame_view.clone());
+        let frame_client: Rc<dyn dom::frame_owner_loading::FrameOwnerLoadingClient> =
+            Rc::new(frame_owner_loading::PageFrameOwnerLoadingClient {
+                domain: Rc::downgrade(&domain),
+                parent: domain.root,
+            });
+        assert!(state.local_frames.set(domain).is_ok());
+        assert!(state.frame_owner_loading_client.set(frame_client).is_ok());
+        state.InstallMainDocument();
+        state
+    }
+
+    /// The per-Document half of a main-frame Document's creation: the
+    /// Document binds its Window and becomes active, its StyleEngine is
+    /// created, and its FontEngine and CSSFontSelector are built over
+    /// `constraints`, which keeps the Document's font owner.
+    fn PrepareMainDocumentEngines(
+        document: &Rc<DocumentEngine>,
+        constraints: &mut ConstraintSpace,
+        font_context: font_engine::mutation::FontContextVersion,
+        replacing: bool,
+    ) -> (style::StyleEngine, MainDocumentFonts) {
         document
             .borrow()
             .GetDocument()
@@ -212,11 +345,8 @@ impl PageState {
         document.borrow_mut().GetDocumentMut().BindDOMWindow();
         document.borrow().GetDocument().SetLifecycleActive(true);
         let style_engine = style::StyleEngine::new(&document.borrow());
-        let platform_fonts = constraints.fonts.clone();
         let mut font_engine = font_engine::FontEngine::new(
-            previous.map_or_else(font_engine::mutation::FontContextVersion::default, |previous| {
-                previous.system_fonts.borrow().ContextVersion()
-            }),
+            font_context,
             constraints.font_backend_factory.clone(),
         );
         font_engine
@@ -246,179 +376,42 @@ impl PageState {
         let font_engine = font_engine::FontEngineHandle::new(font_engine);
         constraints.font_engine = Some(font_engine.clone());
         let style_font_metrics = Rc::new(crate::page::lifecycle::style_step::StyleFontMetricsResolver::new(
-            &constraints,
+            constraints,
         ));
-        let connected_resources = Rc::new(document_resources::ConnectedResourceDiscovery::new(document.Handle()));
-        let preferred_color_scheme = if constraints.preferred_color_scheme == 1 {
-            PreferredColorScheme::kDark
-        } else {
-            PreferredColorScheme::kLight
-        };
-        let document_font_inputs = PageDocumentFontInputs::Initial(&constraints);
-        let replacing = previous.is_some();
+        let document_font_inputs = PageDocumentFontInputs::Initial(constraints);
         document_font_inputs.pending.set(replacing);
-        // A navigation replaces the document-owned AnimationEngine while the
-        // Page-domain compositor intentionally survives. Carry the old
-        // KeyframeModel identities into the replacement document's first
-        // transaction so animations cannot keep ticking against retired
-        // property-tree element ids.
-        let mut pending_property_animation_removals = previous
-            .map(|previous| {
-                previous
-                    .pending_property_animation_removals
-                    .borrow()
-                    .clone()
-            })
-            .unwrap_or_default();
-        if let Some(previous) = previous {
-            pending_property_animation_removals.extend(
-                previous
-                    .compositor_driven_animations
-                    .borrow()
-                    .values()
-                    .map(|installed| installed.identity),
-            );
-        }
-        let system_fonts = previous.map_or_else(
-            || {
-                crate::page::lifecycle::font_step::SystemFontSession::with_engine(
-                    font_engine.clone(),
-                    Box::new(platform::system_font_provider::BrowserSystemFontProvider::default()),
-                )
+        (
+            style_engine,
+            MainDocumentFonts {
+                font_engine,
+                style_font_metrics,
+                document_font_inputs,
             },
-            |previous| {
-                previous
-                    .system_fonts
-                    .borrow()
-                    .ForDocument(font_engine.clone())
-            },
-        );
-        let domain = previous
-            .map(|previous| previous.domain.clone())
-            .unwrap_or_else(|| {
-                Rc::new(PageDomainServices {
-                    web_view_zoom: Default::default(),
-                    native_event_handler_host: Default::default(),
-                    native_file_reader: RefCell::new(None),
-                    kill_ring: RefCell::new(None),
-                    context_menu_widget_geometry: Cell::new(None),
-                    frame_owner_loading_client: Default::default(),
-                    local_frames: Default::default(),
-                    main_frame_view: Rc::new(local_frame::LocalFrameView::new()),
-                    visual_viewport_identity: foundation::NewUniqueObjectId(),
-                    compositor_executor: Arc::new(PageCompositorExecutor::new(
-                        compositor_executors
-                            .as_ref()
-                            .expect("initial Page compositor executors")
-                            .0
-                            .clone(),
-                    )),
-                    compositor_raster_executor: Arc::new(PageCompositorExecutor::new(
-                        compositor_executors
-                            .as_ref()
-                            .expect("initial Page compositor executors")
-                            .1
-                            .clone(),
-                    )),
-                    raster_engine: compositor_input::NewPageRasterEngine(),
-                    external_presentation: Cell::new(false),
-                    proxy_main: Default::default(),
-                    proxy_main_state: Default::default(),
-                    layerize: Default::default(),
-                    main_property_tree_features: Default::default(),
-                    main_compositor_shut_down: Cell::new(false),
-                    pending_main_compositor_visible: Cell::new(None),
-                    main_compositor_mutated_outside_lifecycle: Cell::new(false),
-                    in_main_compositor_frame: Cell::new(false),
-                    main_compositor_effects: RefCell::new(Vec::new()),
-                    compositor_task_runner: RefCell::new(CompositorTaskRunner::default()),
-                    compositor_input_blocking_task_runner: RefCell::new(None),
-                    compositor_local_surface_id: Cell::new(None),
-                    compositor_surface_parameters: Cell::new(None),
-                    compositor_page_scale: Cell::new((1.0, 1.0, 1.0)),
-                    pushed_paint_artifact: RefCell::new(None),
-                    compositor_input_scale: Cell::new(1.0),
-                    video_surfaces: RefCell::new(HashMap::new()),
-                    video_frame_token: Cell::new(0),
-                    outbound_child_frames: RefCell::new(Default::default()),
-                    synchronous_presenter: RefCell::new(None),
-                    constraints: Rc::new(RefCell::new(constraints)),
-                    platform_fonts,
-                    client: client.clone(),
-                    should_paint_base_background_color: Rc::new(Cell::new(true)),
-                    base_background_color: Rc::new(Cell::new(Color {
-                        red: 1.0,
-                        green: 1.0,
-                        blue: 1.0,
-                        alpha: 1.0,
-                    })),
-                    should_clear_document_background: Rc::new(Cell::new(true)),
-                    event_timing_widget: Default::default(),
-                    external_compositor_clock: RefCell::new(None),
-                    performance_visible: Cell::new(true),
-                    performance_visibility_changed_at: Cell::new(None),
-                    has_begin_frame_source: Rc::new(Cell::new(false)),
-                    begin_frame_source: RefCell::new(None),
-                    preferred_color_scheme: Rc::new(Cell::new(preferred_color_scheme)),
-                    forced_colors: Rc::new(Cell::new(ForcedColors::kNone)),
-                    page_focused: Cell::new(true),
-                })
-            });
-        // The first Document's EventHandlingUnit constructs the widget's
-        // MainThreadEventQueue over the embedding's input clock
-        // (WidgetBase::InitializeCompositing, widget_base.cc:264-269); a
-        // committed replacement Document keeps that widget's queue.
-        let interaction_engine = match previous {
-            Some(previous) => {
-                interaction::InteractionEngine::ForNextDocument(&previous.interaction_engine)
-            }
-            None => interaction::InteractionEngine::ForWidget(domain.compositor_executor.clone()),
-        };
-        let main_frame_view = domain.main_frame_view.clone();
-        let main_constraints = domain.constraints.clone();
-        let state = Rc::new(Self {
-            domain,
-            validation_message: Default::default(),
-            validation_message_visibility: Default::default(),
-            directory_drop_requests: RefCell::new(HashMap::new()),
-            popup_tasks: Default::default(),
-            pending_form_submissions: Default::default(),
-            popup_interaction: Default::default(),
-            interaction_engine,
-            main: Rc::new(FrameDocument::new(
-                document,
-                style_engine,
-                layout_engine,
-                main_frame_view,
-                main_constraints,
-            )),
-            style_font_metrics,
-            paint_engine: RefCell::new(paint_engine),
-            document_font_inputs,
-            system_fonts: RefCell::new(system_fonts),
-            // Editing behavior and the UI locale are Page/embedder settings,
-            // not Document state. Preserve the live values when navigation
-            // installs a replacement PageState.
-            interaction_text_settings: RefCell::new(
-                previous.and_then(|previous| previous.interaction_text_settings.borrow().clone()),
-            ),
-            blocking_wheel_targets: RefCell::new(None),
-            blocking_wheel_invalidation_bindings: Cell::new(0),
-            mouse_autoscroll: RefCell::new(Weak::new()),
-            autoscroll_cursor_overridden: Cell::new(false),
-            document_loader_owners: Default::default(),
-            bindings: RefCell::new(Weak::new()),
+        )
+    }
+
+    /// The main frame's FrameDocument for `document`, with a fresh
+    /// MainDocumentState.
+    fn CreateMainFrameDocument(
+        document: Rc<DocumentEngine>,
+        style_engine: style::StyleEngine,
+        layout_engine: layout::LayoutEngine,
+        view: Rc<local_frame::LocalFrameView>,
+        constraints: Rc<RefCell<ConstraintSpace>>,
+        fonts: MainDocumentFonts,
+        pending_property_animation_removals: BTreeSet<u64>,
+        window_performance_timing: Rc<webapi::realm_global::WindowPerformanceTiming>,
+    ) -> Rc<FrameDocument> {
+        let connected_resources =
+            Rc::new(document_resources::ConnectedResourceDiscovery::new(document.Handle()));
+        let main_document = MainDocumentState {
+            style_font_metrics: fonts.style_font_metrics,
+            document_font_inputs: fonts.document_font_inputs,
             connected_resources,
-            lazy_image_nodes: RefCell::new(HashSet::new()),
             pending_text_overflow_layout_invalidations: RefCell::new(Vec::new()),
-            scroll_finished_hover_dirty: Cell::new(false),
-            dirty: Cell::new(true),
-            scroll_only: Cell::new(false),
             styles_resolved: Cell::new(false),
             resource_references_dirty: Cell::new(ResourceReferenceDirty::ALL),
             discovered_style_image_revision: Cell::new(0),
-            paint_resources_dirty: Cell::new(false),
-            video_frame_resources: RefCell::new(HashMap::new()),
             layout_revision: Cell::new(None),
             #[cfg(test)]
             full_layout_lifecycles: Cell::new(0),
@@ -426,18 +419,116 @@ impl PageState {
             compositor_driven_animations: RefCell::new(BTreeMap::new()),
             pending_property_animation_replacements: RefCell::new(Vec::new()),
             pending_property_animation_removals: RefCell::new(pending_property_animation_removals),
-            animation_begin_frame_requested: Cell::new(false),
             window_performance_timing,
-        });
+        };
+        Rc::new(FrameDocument {
+            main_document: Some(Box::new(main_document)),
+            ..FrameDocument::new(document, style_engine, layout_engine, view, constraints)
+        })
+    }
+
+    /// DocumentLoader::CommitNavigation's new Document for the main frame,
+    /// built while the previous Document is still current: its engines and
+    /// FontEngine session, and the Interaction engine of the widget's next
+    /// Document.
+    pub(super) fn PrepareMainDocument(
+        &self,
+        document: Rc<DocumentEngine>,
+        timing: Rc<webapi::realm_global::WindowPerformanceTiming>,
+    ) -> PreparedMainDocument {
+        let layout_engine = layout::LayoutEngine::new(&crate::CreateLayoutRegistry());
+        let mut constraints = self.constraints.borrow().clone();
+        constraints.fonts = self.platform_fonts.clone();
+        constraints.font_queries = Some(font_engine::system::FontQueryCollector::default());
+        let (style_engine, fonts) = Self::PrepareMainDocumentEngines(
+            &document,
+            &mut constraints,
+            self.system_fonts.borrow().ContextVersion(),
+            true,
+        );
+        // A navigation replaces the document-owned AnimationEngine while the
+        // Page-domain compositor intentionally survives. Carry the old
+        // KeyframeModel identities into the replacement document's first
+        // transaction so animations cannot keep ticking against retired
+        // property-tree element ids.
+        let mut removals = self
+            .MainDocument()
+            .pending_property_animation_removals
+            .borrow()
+            .clone();
+        removals.extend(
+            self.MainDocument()
+                .compositor_driven_animations
+                .borrow()
+                .values()
+                .map(|installed| installed.identity),
+        );
+        let system_fonts = self.system_fonts.borrow().ForDocument(fonts.font_engine.clone());
+        let interaction_engine =
+            interaction::InteractionEngine::ForNextDocument(&*self.interaction_engine);
+        let main = Self::CreateMainFrameDocument(
+            document,
+            style_engine,
+            layout_engine,
+            self.main_frame_view.clone(),
+            self.constraints.clone(),
+            fonts,
+            removals,
+            timing,
+        );
+        PreparedMainDocument {
+            main,
+            interaction_engine,
+            system_fonts,
+        }
+    }
+
+    /// LocalFrame's Document replacement for the main frame: `prepared`
+    /// becomes the main frame's Document, served by its own Interaction
+    /// engine, FontEngine session and a fresh root PaintController; the
+    /// Page's per-Document UI state starts over. Returns the previous
+    /// FrameDocument, which the caller has already shut down.
+    pub(super) fn InstallPreparedMainDocument(
+        self: &Rc<Self>,
+        prepared: PreparedMainDocument,
+    ) -> Rc<FrameDocument> {
+        let PreparedMainDocument {
+            main,
+            interaction_engine,
+            system_fonts,
+        } = prepared;
+        let previous = self.main.Replace(main);
+        // The replaced Document leaves its Window (LocalDOMWindow::
+        // InstallNewDocument); the Window's DOM host holds that
+        // FrameDocument.
+        previous.TakeWindow();
+        self.interaction_engine.Replace(Rc::new(interaction_engine));
+        *self.system_fonts.borrow_mut() = system_fonts;
+        *self.paint_engine.borrow_mut() = paint::PaintEngine::new();
+        *self.validation_message.borrow_mut() = None;
+        *self.validation_message_visibility.borrow_mut() = None;
+        *self.mouse_autoscroll.borrow_mut() = Weak::new();
+        self.autoscroll_cursor_overridden.set(false);
+        self.scroll_finished_hover_dirty.set(false);
+        self.dirty.set(true);
+        self.scroll_only.set(false);
+        self.paint_resources_dirty.set(false);
+        self.animation_begin_frame_requested.set(false);
+        self.InstallMainDocument();
+        previous
+    }
+
+    /// The Page services the current main Document binds when it becomes
+    /// the main frame's.
+    fn InstallMainDocument(self: &Rc<Self>) {
         // StyleEngine::StyleEngine: the new Document's StyleEngine binds its
         // CSSFontSelector and reads the frame's MediaValues and LayoutTheme.
         // The ConstraintSpace is the Page domain's live owner, which survives
         // navigation.
-        state.AttachStyleEnvironment();
+        self.AttachStyleEnvironment();
         // WebFrameWidgetImpl::SetCursor: cursor changes reach the embedder.
-        let cursor_state = Rc::downgrade(&state);
-        state
-            .interaction_engine
+        let cursor_state = Rc::downgrade(self);
+        self.interaction_engine
             .HitTesting()
             .SetCursorSink(Rc::new(move |cursor| {
                 if let Some(state) = cursor_state.upgrade() {
@@ -446,39 +537,27 @@ impl PageState {
             }));
         // ChromeClientImpl: the engine's ChromeClient effects reach the
         // embedder's PageClient as they are emitted.
-        let chrome_state = Rc::downgrade(&state);
-        state
-            .interaction_engine
+        let chrome_state = Rc::downgrade(self);
+        self.interaction_engine
             .Output()
             .SetChromeEffectSink(Rc::new(move |effect| {
                 if let Some(state) = chrome_state.upgrade() {
                     state.ApplyChromeOutput(effect);
                 }
             }));
-        if !replacing {
-            let domain = local_frame::LocalFrameDomain::new(Rc::downgrade(&state), state.main_frame_view.clone());
-            let frame_client: Rc<dyn dom::frame_owner_loading::FrameOwnerLoadingClient> =
-                Rc::new(frame_owner_loading::PageFrameOwnerLoadingClient {
-                    domain: Rc::downgrade(&domain),
-                    parent: domain.root,
-                });
-            assert!(state.local_frames.set(domain).is_ok());
-            assert!(state.frame_owner_loading_client.set(frame_client).is_ok());
-        }
         // After the frame tree exists: the animators are keyed by the main
         // frame's identity.
-        state.InstallProgrammaticScroll();
-        state.BindWindowEventTiming(
-            state.local_frames.get().unwrap().root,
-            &state.main.document,
-            &state.window_performance_timing,
+        self.InstallProgrammaticScroll();
+        self.BindWindowEventTiming(
+            self.local_frames.get().unwrap().root,
+            &self.main.document,
+            &self.MainDocument().window_performance_timing,
         );
         dom::frame_owner_loading::BindFrameOwnerLoadingClient(
-            &state.main.document.Handle(),
-            state.frame_owner_loading_client.get().unwrap(),
+            &self.main.document.Handle(),
+            self.frame_owner_loading_client.get().unwrap(),
         );
-        state.InstallPopupTaskServices();
-        state
+        self.InstallPopupTaskServices();
     }
 
     #[cfg(test)]

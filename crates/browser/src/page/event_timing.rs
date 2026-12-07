@@ -133,7 +133,7 @@ impl PageState {
         &self,
         mut callback: impl FnMut(&Rc<WindowPerformance>),
     ) {
-        if let Some(performance) = self.window_performance_timing.ExistingEventTimingSource() {
+        if let Some(performance) = self.MainDocument().window_performance_timing.ExistingEventTimingSource() {
             callback(&performance);
         }
         if let Some(domain) = self.local_frames.get() {
@@ -153,7 +153,7 @@ impl Page {
     pub(crate) fn EventTimingDidCommit(&self, time: std::time::Instant) {
         let time = self.state.CompositorClock().InputTime(time);
         self.state
-            .window_performance_timing
+            .MainDocument().window_performance_timing
             .EventTimingSource()
             .SetCommitFinishTimeStampForPendingEvents(time);
     }

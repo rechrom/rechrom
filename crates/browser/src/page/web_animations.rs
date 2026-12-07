@@ -5,11 +5,13 @@
 //! Document as animation style (Element::SetNeedsAnimationStyleRecalc),
 //! with the next frame requested while an animation needs one.
 
-use super::PageState;
-use std::rc::{Rc, Weak};
+use super::{MainDocumentPage, PageState};
+use std::rc::Rc;
 
 pub(super) struct PageAnimationHost {
-    pub(super) state: Weak<PageState>,
+    /// The Document this door serves: a replaced main Document's door
+    /// does nothing.
+    pub(super) state: MainDocumentPage,
 }
 
 impl webapi::AnimationHost for PageAnimationHost {
@@ -22,9 +24,9 @@ impl webapi::AnimationHost for PageAnimationHost {
         };
         // AnimationClock::CurrentTime's dynamic update reads the Window's
         // clock (the DOMHighResTimeStamp of now).
-        let now = state.window_performance_timing.Now();
+        let now = state.MainDocument().window_performance_timing.Now();
         let output = state
-            .animation_engine
+            .MainDocument().animation_engine
             .borrow_mut()
             .RunScriptAnimations(now, operation);
         state.ApplyAnimationOutput(output);
@@ -55,7 +57,7 @@ impl PageState {
     /// The Document's AnimationEngine door.
     pub(super) fn WebAnimationHost(self: &Rc<Self>) -> Rc<dyn webapi::AnimationHost> {
         Rc::new(PageAnimationHost {
-            state: Rc::downgrade(self),
+            state: MainDocumentPage::new(self),
         })
     }
 }

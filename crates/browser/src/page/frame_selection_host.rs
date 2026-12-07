@@ -120,7 +120,7 @@ impl LocalFrameOwners {
             Some(document.Node(document.Root()).Id())
         };
         if let Some(target) = target {
-            doc.QueueSelectionchangeEvent(target);
+            self.DocOwner().QueueSelectionchangeEvent(target);
         }
     }
     /// FrameSelection's effects on the frame's own owners. Returns whether
@@ -171,7 +171,7 @@ impl LocalFrameOwners {
                             let document_identity =
                                 doc.document.borrow().GetDocument().RootHandle().Identity();
                             self.page
-                                .pending_text_overflow_layout_invalidations
+                                .MainDocument().pending_text_overflow_layout_invalidations
                                 .borrow_mut()
                                 .push(PendingTextOverflowLayoutInvalidation {
                                     document_identity,
@@ -193,7 +193,7 @@ impl LocalFrameOwners {
                         }
                     }
                     None => {
-                        if let Some(owners) = self.page.document_loader_owners.borrow().as_ref() {
+                        if let Some(owners) = self.page.main.document_loader_owners.borrow().as_ref() {
                             owners.initial_scroll.was_scrolled_by_user.set(true);
                         }
                     }

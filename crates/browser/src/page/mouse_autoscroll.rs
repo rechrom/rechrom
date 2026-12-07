@@ -16,7 +16,7 @@ impl AutoscrollStopServices for PageAutoscrollStop {
             .borrow_mut()
             .DidAutoscroll(AutoscrollHostEffect::AutoscrollSelectionActive(active));
         if !active {
-            if let Some(performance) = state.window_performance_timing.ExistingEventTimingSource() {
+            if let Some(performance) = state.MainDocument().window_performance_timing.ExistingEventTimingSource() {
                 performance.ResetAutoscroll();
             }
         }
@@ -265,7 +265,7 @@ impl local_frame::LocalFrameDomain {
     /// a child's names its current runtime.
     pub(super) fn ScrollOwner(&self, token: u64) -> Option<InteractionScrollOwner> {
         if token == self.root {
-            return Some(InteractionScrollOwner::Root(self.page.Downgrade()));
+            return Some(InteractionScrollOwner::Root(MainDocumentPage::FromWeak(&self.page.Downgrade())));
         }
         let frame = self.Frame(token)?;
         let runtime = frame.runtime.borrow().clone()?;

@@ -373,10 +373,16 @@ impl LocalFrameBinding {
 }
 impl LocalFrameOwners {
     /// The frame's Document and per-document engines.
-    pub(super) fn Doc(&self) -> &Rc<FrameDocument> {
+    pub(super) fn Doc(&self) -> &FrameDocument {
         self.child
             .as_ref()
-            .map_or(&self.page.main, |(_, runtime)| &runtime)
+            .map_or(&*self.page.main, |(_, runtime)| &**runtime)
+    }
+    /// The frame's FrameDocument, shared.
+    pub(super) fn DocOwner(&self) -> Rc<FrameDocument> {
+        self.child
+            .as_ref()
+            .map_or_else(|| self.page.main.Current(), |(_, runtime)| runtime.clone())
     }
     /// The frame's identity in the native FrameTree.
     pub(super) fn Token(&self) -> u64 {
@@ -838,7 +844,7 @@ impl FrameDocument {
             &mut self.document.borrow_mut(),
             &self.constraints.borrow(),
             media,
-            &page.style_font_metrics,
+            &page.MainDocument().style_font_metrics,
         );
     }
     /// Document::MediaQueryAffectingValueChanged (core/dom/document.cc:1204-1211) for
@@ -865,7 +871,7 @@ impl FrameDocument {
         constraints: &ConstraintSpace,
     ) -> bool {
         let mut style = self.style.borrow_mut();
-        page.style_font_metrics.Update(constraints);
+        page.MainDocument().style_font_metrics.Update(constraints);
         // ComputedStyle allocation stays on the owner thread's cppgc heap
         // scope; see PageState::ResolveStyles.
         let mut heap_scope = foundation::LayoutHeapScope::new();

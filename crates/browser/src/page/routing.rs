@@ -33,7 +33,7 @@ impl PageState {
         };
         {
             let _trace = browser_tracing::span("dom", "Page.ProcessRenderBlockingMutations");
-            self.connected_resources.ProcessRenderBlockingMutations();
+            self.MainDocument().connected_resources.ProcessRenderBlockingMutations();
         }
         // Canonical CharacterData/Element removal supplements run even when
         // a throwing compound mutation already changed part of the DOM.
@@ -102,14 +102,14 @@ impl PageState {
                 // HTMLImageElement::ParseAttribute only updates the image
                 // request for source/request attributes. Styling an already
                 // loaded image must not post another load event.
-                self.connected_resources.PrepareNode(
+                self.MainDocument().connected_resources.PrepareNode(
                     i,
                     connected.prepare_scripts,
                     connected.image_request,
                     dispatch_image,
                 )
             } else {
-                self.connected_resources.PrepareSubtree(
+                self.MainDocument().connected_resources.PrepareSubtree(
                     i,
                     connected.prepare_scripts,
                     dispatch_image,
@@ -165,7 +165,7 @@ impl PageState {
         let begin_frame_sample =
             matches!(&mutation, animation::AnimationMutation::BeginFrame { .. });
         let output = self
-            .animation_engine
+            .MainDocument().animation_engine
             .borrow_mut()
             .ApplyMutation(mutation)
             .unwrap_or_else(|_| {
@@ -177,7 +177,7 @@ impl PageState {
             trace.set("paint_mutations", output.paint.len() as f64);
             trace.set("requested_begin_frame", output.effects.len() as f64);
             if browser_tracing::enabled() {
-                let compositor_driven = self.compositor_driven_animations.borrow();
+                let compositor_driven = self.MainDocument().compositor_driven_animations.borrow();
                 for mutation in &output.document {
                     if let animation::DocumentMutation::ApplyStyleBatch(samples) = mutation {
                         for sample in samples {
@@ -273,7 +273,7 @@ impl PageState {
             ::interaction::output::InteractionOutput::Effect(
                 ::interaction::output::InteractionEffect::PrepareFormSubmission(submission),
             ) => {
-                self.pending_form_submissions
+                self.main.pending_form_submissions
                     .borrow_mut()
                     .push_back(submission);
             }
@@ -367,7 +367,7 @@ impl PageState {
         document: &interaction::mutation::InteractionDocument,
     ) {
         loop {
-            let Some(submission) = self.pending_form_submissions.borrow_mut().pop_front() else {
+            let Some(submission) = self.main.pending_form_submissions.borrow_mut().pop_front() else {
                 break;
             };
             self.EnsureLayoutOutput();

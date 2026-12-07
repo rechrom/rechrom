@@ -427,7 +427,7 @@ impl PageState {
         &self,
         mutation: &dom::dom_mutation::DOMMutation,
     ) -> Result<bool, dom::dom_mutation::DOMMutationError> {
-        if self.bindings.borrow().upgrade().is_some() {
+        if self.main.bindings.borrow().upgrade().is_some() {
             return Ok(false);
         }
         let engine = self.RootInteraction();
@@ -439,7 +439,7 @@ impl PageState {
         }
     }
     pub(super) fn DrainPopupLifecycleWithoutScript(&self) {
-        if self.bindings.borrow().upgrade().is_some() {
+        if self.main.bindings.borrow().upgrade().is_some() {
             return;
         }
         let engine = self.RootInteraction();
@@ -450,7 +450,7 @@ impl PageState {
         }
     }
     pub(super) fn DrainPopupLifecycleWithRuntime(&self, runtime: &mut dyn JavaScriptHostRuntime) {
-        let interaction = self.popup_interaction.borrow().upgrade();
+        let interaction = self.main.popup_interaction.borrow().upgrade();
         if let Some(interaction) = interaction {
             interaction
                 .DrainPopupLifecycle(runtime)

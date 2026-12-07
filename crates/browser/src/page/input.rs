@@ -546,7 +546,7 @@ impl Page {
         if let Some(controller) = &self.form_controller {
             controller.SetFileReader(reader.clone());
         }
-        if let Some(interaction) = self.state.popup_interaction.borrow().upgrade() {
+        if let Some(interaction) = self.state.main.popup_interaction.borrow().upgrade() {
             interaction.SetFormStateFileReader(reader.clone());
         }
         if let Some(domain) = self.state.local_frames.get() {
@@ -677,7 +677,7 @@ impl Page {
         // the same point and DOM version. Coalesce repeated cursor queries
         // from lifecycle and BeginFrame/Flush tails with the same proof here.
         // Pending mutations/uncertain styles cannot use an old hit result.
-        let query = if !self.state.dirty.get() && self.state.styles_resolved.get() {
+        let query = if !self.state.dirty.get() && self.state.MainDocument().styles_resolved.get() {
             let owner = self.state.main.document.borrow();
             let measurement_revision = owner.GetMeasurementGeometryRevision();
             let document = owner.GetDocument();
@@ -686,7 +686,7 @@ impl Page {
                 && !style.all_dirty
                 && style.changes.is_empty()
                 && style.dirty_style_elements.is_empty()
-                && self.state.layout_revision.get() == Some(measurement_revision)
+                && self.state.MainDocument().layout_revision.get() == Some(measurement_revision)
             {
                 document
                     .CollectionMembershipKey()
@@ -940,7 +940,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
             .RootHandle()
             .Identity();
         state
-            .directory_drop_requests
+            .main.directory_drop_requests
             .borrow_mut()
             .insert(target, request_id);
         let accepted =
@@ -954,7 +954,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
                     directory,
                 });
         if !accepted {
-            state.directory_drop_requests.borrow_mut().remove(&target);
+            state.main.directory_drop_requests.borrow_mut().remove(&target);
         }
         accepted
     }
@@ -1018,7 +1018,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
     ) -> Option<Rc<dyn interaction::embedder::event_handler::AutoscrollLayout>>
     {
         mouse_autoscroll::LayoutForNode(
-            local_frame_scroll::InteractionScrollOwner::Root(self.0.clone()),
+            local_frame_scroll::InteractionScrollOwner::Root(MainDocumentPage::FromWeak(&self.0)),
             node,
         )
     }

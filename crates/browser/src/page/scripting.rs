@@ -103,7 +103,7 @@ impl PageScripts {
             &state,
             &state.main.document,
             state.CreateWebApiDOMHost(),
-            state.window_performance_timing.clone(),
+            state.MainDocument().window_performance_timing.clone(),
         );
         state.ConnectDOMBindings(web_api.DOMBindings());
         {
@@ -390,12 +390,13 @@ impl PageScripts {
         self.Checkpoint();
     }
     pub(super) fn DispatchImageEvent(&mut self, id: u64, _: bool) {
-        self.owners.state.main.QueueImageEvent(id);
+        self.owners.state.main.Current().QueueImageEvent(id);
     }
     pub(super) fn DispatchStyleSheetEvent(&mut self, id: u64, signature: String, loaded: bool) {
         self.owners
             .state
             .main
+            .Current()
             .QueueStyleSheetEvent(id, signature, loaded);
     }
     pub(super) fn LoaderServices(&self) -> LoaderScriptServices {
@@ -406,7 +407,7 @@ impl PageScripts {
         let weak_prepare = Rc::downgrade(&dynamic);
         self.owners
             .state
-            .connected_resources
+            .MainDocument().connected_resources
             .SetScriptPreparer(Some(Rc::new(move |tree, node| {
                 if let Some(dynamic) = weak_prepare.upgrade() {
                     dynamic.PrepareConnectedScript(tree, node, true)?;
@@ -725,7 +726,7 @@ impl PageScripts {
                                 .TryApplyDOMMutationInTurn(
                                     &mutation,
                                     &mut |id, _| {
-                                        self.owners.state.main.QueueImageEvent(id);
+                                        self.owners.state.main.Current().QueueImageEvent(id);
                                     },
                                     Some(&mut turn),
                                 )

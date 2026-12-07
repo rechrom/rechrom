@@ -11,7 +11,7 @@ impl PageState {
         self.local_frames.get().expect("main frame tree").root
     }
     pub(super) fn InstallProgrammaticScroll(self: &Rc<Self>) {
-        let owner = InteractionScrollOwner::Root(Rc::downgrade(self));
+        let owner = InteractionScrollOwner::Root(MainDocumentPage::new(self));
         let effects = owner.ScrollEffects();
         self.interaction_engine
             .Scrolling()

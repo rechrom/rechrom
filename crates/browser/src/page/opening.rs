@@ -116,7 +116,7 @@ pub(super) fn InstallRootDocumentInteraction(
         interaction
     };
     interaction.Bind(interaction::mutation::InteractionBinding::WindowPerformance(
-        state.window_performance_timing.EventTimingSource(),
+        state.MainDocument().window_performance_timing.EventTimingSource(),
     ));
     let form_controller = if scripts.is_none() {
         let controller = interaction::embedder::forms::PageFormController::Install(
@@ -163,7 +163,7 @@ pub(super) fn InstallRootDocumentInteraction(
             }
         });
     lifecycle::LocalFrameView::Install(
-        lifecycle::LocalFrameView::Root(Rc::downgrade(&state)),
+        lifecycle::LocalFrameView::Root(MainDocumentPage::new(&state)),
         &state.DocumentLifecycle(),
     );
     let focus_services = local_frame_focus::LocalFrameFocusServices::Root(Rc::downgrade(&state));
@@ -241,7 +241,7 @@ pub(super) fn ResolvePageStylesAndLoadResources(
     let mut discovery = rendering_opportunity
         .then(|| {
             state
-                .resource_references_dirty
+                .MainDocument().resource_references_dirty
                 .replace(ResourceReferenceDirty::default())
         })
         .unwrap_or_default();
@@ -258,7 +258,7 @@ pub(super) fn ResolvePageStylesAndLoadResources(
             .borrow()
             .GetDocument()
             .StyleImageReferenceRevision();
-        if state.discovered_style_image_revision.replace(revision) != revision {
+        if state.MainDocument().discovered_style_image_revision.replace(revision) != revision {
             discovery.Insert(ResourceReferenceDirty(ResourceReferenceDirty::IMAGES));
         }
     }
@@ -360,7 +360,7 @@ pub(super) fn ResolvePageStylesAndLoadResources(
 /// Page-owned host for the main frame's `LoaderEngine`. It holds the Page
 /// fields a document commit replaces.
 pub(super) struct PageLoaderHost<'a> {
-    state: &'a mut Rc<PageState>,
+    state: &'a Rc<PageState>,
     resources: &'a mut Rc<DocumentResourceFetcher>,
     interaction: &'a mut interaction::Interaction<'static>,
     form_controller:
@@ -371,7 +371,7 @@ pub(super) struct PageLoaderHost<'a> {
 
 impl<'a> PageLoaderHost<'a> {
     pub(super) fn new(
-        state: &'a mut Rc<PageState>,
+        state: &'a Rc<PageState>,
         resources: &'a mut Rc<DocumentResourceFetcher>,
         interaction: &'a mut interaction::Interaction<'static>,
         form_controller: &'a mut Option<
@@ -532,61 +532,68 @@ impl LoaderHost for PageLoaderHost<'_> {
 }
 
 impl PageLoaderHost<'_> {
-    /// The Page half of InstallNewDocument for the Document the Loader created:
-    /// swap PageState, retire the previous document's engines, install the
-    /// selected Window and the new document's interaction owners.
+    /// The Page half of InstallNewDocument for the Document the Loader
+    /// created: prepare the main frame's replacement FrameDocument, retire
+    /// the previous Document's engines, install the replacement as the main
+    /// frame's Document, then the selected Window and the new Document's
+    /// interaction owners. The Page and its Frame tree survive.
     fn InitializeDocument(
         &mut self,
         created: &loader::NavigationDocument,
         resource_engine: Rc<ResourceFetcher>,
         owners: loader::LoaderDocumentOwners,
     ) -> io::Result<Option<loader::LoaderDocumentWindowInstallation>> {
-        let previous = self.state.clone();
+        let state = self.state.clone();
         let document = Rc::new(DocumentEngine::FromHandle(created.document.clone()));
         let choice = &created.window_choice;
         let timing = if created.ReusesInitialWindow() {
-            previous.window_performance_timing.clone()
+            state.MainDocument().window_performance_timing.clone()
         } else {
             Rc::new(webapi::realm_global::WindowPerformanceTiming::new())
         };
-        let state = PageState::ForNewDocument(&previous, document, timing);
-        state.InstallDocumentLoaderOwners(owners);
-        previous.HideValidationMessage();
-        let previous_resources = previous.main.resources.borrow().clone();
+        let prepared = state.PrepareMainDocument(document, timing);
+        *prepared.main.document_loader_owners.borrow_mut() = Some(owners);
+        // The previous Document is still the main frame's while it retires.
+        let previous = state.main.Current();
+        state.HideValidationMessage();
+        let previous_resources = previous.resources.borrow().clone();
         if let Some(resources) = previous_resources {
             resources.DetachDocumentFetchContext()?;
         }
-        previous.main.CancelImageEvents();
-        previous.main.CancelStyleSheetEvents();
-        previous.local_frames.get().unwrap().DetachChildren();
-        let previous_interaction = previous.RootInteraction();
+        previous.CancelImageEvents();
+        previous.CancelStyleSheetEvents();
+        state.local_frames.get().unwrap().DetachChildren();
+        let previous_interaction = state.RootInteraction();
         if let Some(interaction) = previous_interaction {
             interaction
                 .Apply(
                     interaction::mutation::InteractionMutation::CaptureMouseEventsToWidget(false),
-                    interaction::mutation::TurnScope::Document(&previous.main.document.Handle()),
+                    interaction::mutation::TurnScope::Document(&previous.document.Handle()),
                 )
                 .unwrap_or_else(|error| panic!("{error}"));
         }
         // Document::Shutdown detaches the resident LayoutObject tree before
         // disposing StyleEngine's resolver and selector owners. The Page
-        // domain survives navigation, but these document engines do not.
-        previous.ShutdownDocumentEngines();
+        // survives navigation, but these document engines do not.
+        PageState::ShutdownDocumentEngines(&previous);
         if choice.Disposition()
             == loader::document_loader::StaticDocumentWindowDisposition::ReuseInitialWindow
         {
             previous
-                .main.document
+                .document
                 .borrow()
                 .GetDocument()
                 .ShutdownForWindowReuse();
         } else {
             previous
-                .main.document
+                .document
                 .borrow()
                 .GetDocument()
                 .SetLifecycleActive(false);
         }
+        drop(previous);
+        // The replacement becomes the main frame's Document.
+        state.InstallPreparedMainDocument(prepared);
         let resources = CreateRootDocumentResources(&state, resource_engine);
         ResetRootDocumentInputForCommit(&state);
         let script_client: Rc<RefCell<dyn ScriptLoadClient>> = Rc::new(RefCell::new(ScriptClient(
@@ -616,22 +623,15 @@ impl PageLoaderHost<'_> {
         } else {
             state.PublishPreparedDocumentInputs();
         }
-        state
-            .local_frames
-            .get()
-            .unwrap()
-            .page
-            .Rebind(Rc::downgrade(&state));
-        // Surviving child frames now read this PageState's CSSFontSelector
-        // and media facts (before, their next style update compared and
-        // re-sent them).
+        // Surviving child frames read the new Document's CSSFontSelector and
+        // media facts (before, their next style update compared and re-sent
+        // them).
         state
             .local_frames
             .get()
             .unwrap()
             .ChildFramesAttachStyleEnvironment(&state);
         let (interaction, form_controller) = InstallRootDocumentInteraction(&state, self.scripts);
-        *self.state = state;
         *self.resources = resources;
         *self.script_client = script_client;
         *self.interaction = interaction;

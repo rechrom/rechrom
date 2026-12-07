@@ -92,7 +92,7 @@ impl PageWindowScriptFactory {
                 WebApiEffect::AnimationTick { monotonic_time_ms } => {
                     let _trace = browser_tracing::span("animation", "Page.AnimationFrameTick");
                     if let Some(page) = active {
-                        let last_time = page.animation_engine.borrow().LastTime();
+                        let last_time = page.MainDocument().animation_engine.borrow().LastTime();
                         page.ApplyAnimationMutation(animation::AnimationMutation::Tick(
                             animation::AnimationTick {
                                 monotonic_time: (monotonic_time_ms / 1000.0).max(last_time),
@@ -275,7 +275,7 @@ impl PageWindowScriptSnapshot {
                 .DidBindDocument(root, true, &document.Handle());
         }
         interaction.Engine().Bind(::interaction::mutation::InteractionBinding::WindowPerformance(
-            state.window_performance_timing.EventTimingSource(),
+            state.MainDocument().window_performance_timing.EventTimingSource(),
         ));
         interaction.BindFrameDomain(Rc::downgrade(state.local_frames.get().unwrap()));
         if initial {
@@ -302,7 +302,7 @@ impl PageWindowScriptSnapshot {
         }));
         let client = state.client.clone();
         *popup_interaction.borrow_mut() = Rc::downgrade(&interaction);
-        *state.popup_interaction.borrow_mut() = Rc::downgrade(&interaction);
+        *state.main.popup_interaction.borrow_mut() = Rc::downgrade(&interaction);
         interaction.SetScriptErrorReporter(Rc::new(move |error| {
             client.borrow_mut().DidReportScriptError(error)
         }));
@@ -318,11 +318,11 @@ impl PageWindowScriptSnapshot {
             let navigation_interaction: Rc<dyn super::super::navigation_api::NavigationInteraction> =
                 interaction.clone();
             navigation.Rebind(
-                Rc::new(super::super::navigation_api::PageNavigationHost::Root(Rc::downgrade(state))),
+                Rc::new(super::super::navigation_api::PageNavigationHost::Root(MainDocumentPage::new(state))),
                 &document,
                 &web_api,
                 &navigation_interaction,
-                state.window_performance_timing.ExistingEventTimingSource(),
+                state.MainDocument().window_performance_timing.ExistingEventTimingSource(),
             );
             navigation
         } else {
@@ -332,7 +332,7 @@ impl PageWindowScriptSnapshot {
                 &document,
                 &web_api,
                 &interaction,
-                state.window_performance_timing.ExistingEventTimingSource(),
+                state.MainDocument().window_performance_timing.ExistingEventTimingSource(),
             )
         };
         // The main Window's realm stays the Agent ScriptEngine's (bound
@@ -345,7 +345,7 @@ impl PageWindowScriptSnapshot {
             credentialless: state.main.window_credentialless,
             interaction,
             navigation,
-            connected: state.connected_resources.clone(),
+            connected: state.MainDocument().connected_resources.clone(),
             page: Rc::downgrade(state),
         });
         Rc::new(Self {
@@ -432,7 +432,7 @@ impl PageScripts {
             &state,
             &state.main.document,
             state.CreateWebApiDOMHost(),
-            state.window_performance_timing.clone(),
+            state.MainDocument().window_performance_timing.clone(),
         );
         {
             let constraints = state.constraints.borrow();
@@ -544,14 +544,10 @@ impl PageScripts {
         {
             return Err(PageWindowPublishError::SameDocument);
         }
-        assert!(Rc::ptr_eq(
-            &state.window_performance_timing,
-            &self.owners.state.window_performance_timing
-        ));
         state.BindWindowEventTiming(
             state.local_frames.get().unwrap().root,
             &state.main.document,
-            &state.window_performance_timing,
+            &state.MainDocument().window_performance_timing,
         );
         {
             let mut script = self.script.borrow_mut();
@@ -634,9 +630,9 @@ impl PageScripts {
             ));
         state.PublishPreparedDocumentInputs();
         state.ConnectDOMBindings(next.window.web_api.DOMBindings());
-        // LocalDOMWindow::InstallNewDocument: the retired Document leaves its
-        // Window and the new main Document publishes this one.
-        self.owners.state.main.TakeWindow();
+        // LocalDOMWindow::InstallNewDocument: the new main Document publishes
+        // this Window (the retired Document left its Window when it stopped
+        // being the main frame's, PageState::InstallPreparedMainDocument).
         state.main.SetWindow(next.window.clone());
         // LocalDOMWindow::InstallNewDocument: the Document's element event
         // tasks (frame_events) post to this Window.

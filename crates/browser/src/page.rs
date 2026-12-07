@@ -15,6 +15,7 @@ mod frame_dom_host;
 mod frame_events;
 mod frame_loader;
 pub(crate) use frame_document::FrameDocument;
+use frame_document::CommittedDocumentOwner;
 mod document_images;
 mod tasks;
 mod loading;
@@ -1057,62 +1058,58 @@ fn CompositorPropertyAnimationMutation(
     ))
 }
 
+/// The Page: what lives for the Page's lifetime (Blink Page, ChromeClient,
+/// the root LocalFrameView's paint and cc owners, page-level engines). A
+/// main-frame navigation replaces `main`, the main frame's FrameDocument,
+/// with the per-Document state it carries; the Page itself survives.
 struct PageState {
     domain: Rc<PageDomainServices>,
+    /// ValidationMessageClient (ChromeClient): the visible validation bubble.
     validation_message: RefCell<Option<validation_message::VisibleValidationMessage>>,
     validation_message_visibility: RefCell<Option<ValidationMessageVisibility>>,
-    directory_drop_requests: RefCell<HashMap<u64, u64>>,
-    // Continuations contain form identity/attributes only, never Interaction
-    // or borrowed fragments. The current Page transaction drains them.
-    pending_form_submissions: RefCell<std::collections::VecDeque<interaction::output::PreparedFormSubmission>>,
     popup_tasks: popup_tasks::PagePopupTasks,
-    popup_interaction: RefCell<Weak<PageInteraction>>,
     /// The Page's one interaction engine; frames attach as their documents
-    /// install (crates/interaction/README.md, step B2).
-    interaction_engine: interaction::InteractionEngine,
-    document_loader_owners: RefCell<Option<loader::LoaderDocumentOwners>>,
-    /// The main frame's Document and per-document engines.
-    main: Rc<FrameDocument>,
-    style_font_metrics: Rc<crate::page::lifecycle::style_step::StyleFontMetricsResolver>,
+    /// install (crates/interaction/README.md, step B2). A main-frame commit
+    /// replaces it with the engine of the widget's next Document
+    /// (InteractionEngine::ForNextDocument).
+    interaction_engine: CommittedDocumentOwner<interaction::InteractionEngine>,
+    /// The main frame's current Document and per-document engines and state.
+    main: CommittedDocumentOwner<FrameDocument>,
+    /// The root LocalFrameView's PaintController and PaintArtifactCompositor
+    /// inputs; a main-frame commit starts a new one.
     paint_engine: RefCell<paint::PaintEngine>,
-    document_font_inputs: PageDocumentFontInputs,
     system_fonts: RefCell<crate::page::lifecycle::font_step::SystemFontSession>,
     interaction_text_settings:
         RefCell<Option<interaction::embedder::hit_test::InteractionTextSettings>>,
-    /// The root frame's blocking wheel target identities, as Blink's
-    /// EventHandlerRegistry holds them between listener changes
-    /// (event_handler_registry.cc:128-170 updates only on add/remove).
-    /// Valid only for the bindings whose registry invalidation this Page
-    /// bound; the invalidation callback clears it.
-    blocking_wheel_targets: RefCell<Option<local_frame_scroll::BlockingWheelTargetsCache>>,
-    /// The bindings (by address) whose blocking-wheel invalidation callback
-    /// reaches this Page; 0 when none was bound.
-    blocking_wheel_invalidation_bindings: Cell<usize>,
+    /// Page::GetAutoscrollController's mouse autoscroll.
     mouse_autoscroll:
         RefCell<Weak<interaction::embedder::event_handler::PageMouseAutoscroll>>,
     autoscroll_cursor_overridden: Cell<bool>,
-    bindings: RefCell<Weak<RefCell<DOMJavaScriptBindings>>>,
-    connected_resources: Rc<document_resources::ConnectedResourceDiscovery>,
-    /// LazyLoadMediaObserver's retained HTML image candidates. DocumentResourceFetcher
-    /// announces loader monitoring transitions; lifecycle visibility checks
-    /// must not rediscover them with a document-wide geometry walk.
-    lazy_image_nodes: RefCell<HashSet<u64>>,
-    pending_text_overflow_layout_invalidations: RefCell<Vec<PendingTextOverflowLayoutInvalidation>>,
     scroll_finished_hover_dirty: Cell<bool>,
+    /// The widget needs a frame (ChromeClient::ScheduleAnimation).
     dirty: Cell<bool>,
     // Only offsets have changed since the last completed presentation.
     scroll_only: Cell<bool>,
+    // A stable image resource id published a new immutable content snapshot.
+    // This never means DOM, layout geometry or display-item recording changed.
+    paint_resources_dirty: Cell<bool>,
+    /// LayerTreeHost::SetNeedsAnimate for the next BeginFrame.
+    animation_begin_frame_requested: Cell<bool>,
+}
+
+/// The main frame's per-Document state the Page lifecycle drives (Blink
+/// Document, its CSSFontSelector, DocumentAnimations / DocumentTimeline,
+/// LocalDOMWindow's WindowPerformance and the LocalFrameView lifecycle
+/// caches). It lives on the main FrameDocument and is replaced with it.
+struct MainDocumentState {
+    style_font_metrics: Rc<crate::page::lifecycle::style_step::StyleFontMetricsResolver>,
+    document_font_inputs: PageDocumentFontInputs,
+    connected_resources: Rc<document_resources::ConnectedResourceDiscovery>,
+    pending_text_overflow_layout_invalidations: RefCell<Vec<PendingTextOverflowLayoutInvalidation>>,
     styles_resolved: Cell<bool>,
     resource_references_dirty: Cell<ResourceReferenceDirty>,
     // Document::StyleImageReferenceRevision last handed to image discovery.
     discovered_style_image_revision: Cell<u64>,
-    // A stable image resource id published a new immutable content snapshot.
-    // This never means DOM, layout geometry or display-item recording changed.
-    paint_resources_dirty: Cell<bool>,
-    /// HTMLVideoElement's original decoded planes. Layout and software Paint
-    /// continue to consume the separate PaintImage fallback; Browser retains
-    /// this producer value for VideoFrameSubmitter/compositor publication.
-    video_frame_resources: RefCell<HashMap<u64, image_resource::VideoFrameResource>>,
     layout_revision: Cell<Option<u64>>,
     #[cfg(test)]
     full_layout_lifecycles: Cell<usize>,
@@ -1123,8 +1120,52 @@ struct PageState {
     pending_property_animation_replacements:
         RefCell<Vec<layerize::commit::animation::PropertyAnimationMutation>>,
     pending_property_animation_removals: RefCell<BTreeSet<u64>>,
-    animation_begin_frame_requested: Cell<bool>,
     window_performance_timing: Rc<webapi::realm_global::WindowPerformanceTiming>,
+}
+
+/// The Page as one main-frame Document sees it: `upgrade` yields the Page
+/// only while that Document is still the main frame's. Holders bound to a
+/// main Document (its lifecycle's frame view, its Window's scroll and
+/// navigation hosts, its resource clients) keep acting on that Document
+/// alone after a navigation replaced it, as they did when each Document had
+/// its own PageState.
+#[derive(Clone)]
+pub(super) struct MainDocumentPage {
+    page: Weak<PageState>,
+    document: Weak<FrameDocument>,
+}
+
+impl MainDocumentPage {
+    /// The Page for its current main Document.
+    pub(super) fn new(page: &Rc<PageState>) -> Self {
+        Self {
+            page: Rc::downgrade(page),
+            document: page.main.Downgrade(),
+        }
+    }
+    /// The Page for its current main Document, if the Page is alive.
+    pub(super) fn FromWeak(page: &Weak<PageState>) -> Self {
+        match page.upgrade() {
+            Some(page) => Self::new(&page),
+            None => Self {
+                page: page.clone(),
+                document: Weak::new(),
+            },
+        }
+    }
+    pub(super) fn upgrade(&self) -> Option<Rc<PageState>> {
+        let page = self.page.upgrade()?;
+        let document = self.document.upgrade()?;
+        page.main.Is(&document).then_some(page)
+    }
+    /// 1 while the Document is still the Page's main Document, else 0.
+    pub(super) fn strong_count(&self) -> usize {
+        usize::from(self.upgrade().is_some())
+    }
+    /// The Page's address (the main frame's identity).
+    pub(super) fn as_ptr(&self) -> *const PageState {
+        self.page.as_ptr()
+    }
 }
 impl std::ops::Deref for PageState {
     type Target = PageDomainServices;
@@ -1187,13 +1228,18 @@ impl PageState {
         let root = self.local_frames.get()?.root;
         self.interaction_engine.Frame(&root)
     }
-    /// Document::Shutdown releases the resident Layout/Style graph before the
-    /// Document lifecycle and Window execution context are retired. Root
-    /// navigation keeps PageDomainServices alive, so relying on PageState's
-    /// eventual Rc destruction leaves resolver-owned cycles from the old
-    /// document detached from every live root but still allocated.
-    fn ShutdownDocumentEngines(&self) {
-        if self.main.style.borrow().Query().IsDetached() {
+    /// The main frame's current per-Document state.
+    fn MainDocument(&self) -> &MainDocumentState {
+        self.main.MainDocument()
+    }
+    /// Document::Shutdown releases the resident Layout/Style graph of the
+    /// main frame's Document `main` before the Document lifecycle and Window
+    /// execution context are retired. Root navigation keeps the Page alive,
+    /// so relying on the FrameDocument's eventual Rc destruction leaves
+    /// resolver-owned cycles from the old document detached from every live
+    /// root but still allocated.
+    fn ShutdownDocumentEngines(main: &FrameDocument) {
+        if main.style.borrow().Query().IsDetached() {
             return;
         }
         // Each destroyed LayoutObject stops the Page's AutoscrollController
@@ -1203,8 +1249,8 @@ impl PageState {
             let mut heap = foundation::LayoutHeapScope::new();
             heap.DeferCollection();
             {
-                let document = self.main.document.borrow();
-                let mut layout = self.main.layout.borrow_mut();
+                let document = main.document.borrow();
+                let mut layout = main.layout.borrow_mut();
                 crate::page::lifecycle::layout_step::DetachDocumentLayoutTreeWithEngine(
                     &mut layout,
                     &document,
@@ -1212,8 +1258,8 @@ impl PageState {
             }
             // cpp: core/dom/document.cc:3315-3478 Document::Shutdown -> StyleEngine
             // ::DidDetach (core/css/style_engine.cc:1058-1081). The Document is retired; no lifecycle follows.
-            let _ = self.main.style.borrow_mut().Apply(
-                &mut self.main.document.borrow_mut(),
+            let _ = main.style.borrow_mut().Apply(
+                &mut main.document.borrow_mut(),
                 style::mutation::StyleMutation::Detach,
             );
         }
@@ -1237,14 +1283,14 @@ impl PageState {
     }
 
     pub(super) fn PublishPreparedDocumentInputs(&self) {
-        if self.document_font_inputs.pending.replace(false) {
+        if self.MainDocument().document_font_inputs.pending.replace(false) {
             let mut constraints = self.constraints.borrow_mut();
             constraints.images = Default::default();
             constraints.canvases = Default::default();
             constraints.fullscreen_element_blocks_layout_view_scroll = false;
-            constraints.font_engine = Some(self.document_font_inputs.engine.clone());
-            constraints.font_queries = self.document_font_inputs.queries.clone();
-            constraints.fonts = self.document_font_inputs.faces.clone();
+            constraints.font_engine = Some(self.MainDocument().document_font_inputs.engine.clone());
+            constraints.font_queries = self.MainDocument().document_font_inputs.queries.clone();
+            constraints.fonts = self.MainDocument().document_font_inputs.faces.clone();
         }
     }
     fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
@@ -1267,11 +1313,11 @@ impl PageState {
         lifecycle.AdvanceTo(PaintClean);
     }
     pub(super) fn InstallDocumentLoaderOwners(&self, owners: loader::LoaderDocumentOwners) {
-        *self.document_loader_owners.borrow_mut() = Some(owners);
+        *self.main.document_loader_owners.borrow_mut() = Some(owners);
     }
 
     pub(super) fn DocumentLoaderOwners(&self) -> loader::LoaderDocumentOwners {
-        self.document_loader_owners
+        self.main.document_loader_owners
             .borrow()
             .clone()
             .expect("Page installs its current DocumentLoader owners before interaction assembly")
@@ -1348,7 +1394,7 @@ impl PageState {
     /// source invalidation walk remains in Layout.
     fn RunTextOverflowLayoutInvalidationTasks(&self) {
         let pending =
-            std::mem::take(&mut *self.pending_text_overflow_layout_invalidations.borrow_mut());
+            std::mem::take(&mut *self.MainDocument().pending_text_overflow_layout_invalidations.borrow_mut());
         if pending.is_empty() {
             return;
         }
@@ -1382,14 +1428,14 @@ impl PageState {
     }
     fn InvalidateStylePreservingGeometryWithResources(&self, resources: ResourceReferenceDirty) {
         self.DocumentLifecycle().ScheduleVisualUpdate();
-        self.styles_resolved.set(false);
+        self.MainDocument().styles_resolved.set(false);
         self.MarkResourceReferencesDirty(resources);
         self.ScheduleVisualUpdate();
     }
     fn MarkResourceReferencesDirty(&self, resources: ResourceReferenceDirty) {
-        let mut dirty = self.resource_references_dirty.get();
+        let mut dirty = self.MainDocument().resource_references_dirty.get();
         dirty.Insert(resources);
-        self.resource_references_dirty.set(dirty);
+        self.MainDocument().resource_references_dirty.set(dirty);
     }
     /// Element::RecalcOwnStyle still installs a visually identical computed
     /// style on its LayoutObject. Chromium performs that owner update during
@@ -1401,7 +1447,7 @@ impl PageState {
             let owner = self.main.document.borrow();
             let state = owner.GetDocument().StyleState();
             (
-                self.styles_resolved.get()
+                self.MainDocument().styles_resolved.get()
                     && state.impact.IsEmpty()
                     && state.paint_style_nodes.is_empty()
                     && !state.layout_inputs_require_tree
@@ -1413,7 +1459,7 @@ impl PageState {
                 state.measurement_geometry_revision,
             )
         };
-        let revision_needs_certification = self.layout_revision.get() != Some(geometry_revision);
+        let revision_needs_certification = self.MainDocument().layout_revision.get() != Some(geometry_revision);
         if !geometry_can_remain_current || (!owner_updates && !revision_needs_certification) {
             return;
         }
@@ -1466,7 +1512,7 @@ impl PageState {
         self.EndAnimationPaintBatch();
         self.ApplyDOMMutation(m, &mut |_, _| {
             assert!(
-                self.bindings.borrow().upgrade().is_none(),
+                self.main.bindings.borrow().upgrade().is_none(),
                 "cached image event requires the Page runtime scope"
             );
         });
@@ -1486,7 +1532,7 @@ impl PageState {
             )
         };
         if !invalidation.is_empty() {
-            if let Some(bindings) = self.bindings.borrow().upgrade() {
+            if let Some(bindings) = self.main.bindings.borrow().upgrade() {
                 bindings
                     .borrow_mut()
                     .SetFocusedNode(m.state.focused_element.map(dom::Element::Id));
@@ -1565,7 +1611,7 @@ impl PageState {
             &mut self.main.document.borrow_mut(),
             &self.constraints.borrow(),
             media,
-            &self.style_font_metrics,
+            &self.MainDocument().style_font_metrics,
         );
     }
     /// Document::MediaQueryAffectingValueChanged (core/dom/document.cc:1204-1211).
@@ -1620,7 +1666,7 @@ impl PageState {
         // geometry that depends on it (sticky offsets, anchoring) settles at
         // the next layout update, so it drops the published revision too.
         if invalidation.layout || invalidation.scroll_offset {
-            self.layout_revision.set(None);
+            self.MainDocument().layout_revision.set(None);
             if let Some(lifecycle) = &lifecycle {
                 lifecycle.ScheduleLayout();
             }
@@ -1636,7 +1682,7 @@ impl PageState {
             if let Some(lifecycle) = &lifecycle {
                 lifecycle.ScheduleVisualUpdate();
             }
-            self.styles_resolved.set(false);
+            self.MainDocument().styles_resolved.set(false);
         }
         if invalidation.style || !references.IsEmpty() {
             self.MarkResourceReferencesDirty(references);
@@ -1680,7 +1726,7 @@ impl document_resources::DocumentResourceHost for PageState {
             layer: Some(foreign_layer),
         });
         self.ApplyInvalidation(invalidation);
-        self.video_frame_resources
+        self.main.video_frame_resources
             .borrow_mut()
             .insert(node_id, resource);
     }
@@ -1901,7 +1947,7 @@ impl Page {
         PageMemoryDiagnostics {
             loading: self.IsLoading(),
             dirty: self.state.dirty.get(),
-            styles_resolved: self.state.styles_resolved.get(),
+            styles_resolved: self.state.MainDocument().styles_resolved.get(),
             pending_scroll_updates: self.state.main.document.PendingScrollUpdateCount(),
             frame_sequence: self.frame.as_ref().map(|f| f.sequence),
             recording_revision: self
@@ -2013,7 +2059,7 @@ impl Page {
             ),
         );
         *self.state.mouse_autoscroll.borrow_mut() = Rc::downgrade(&autoscroll);
-        local_frame_scroll::InteractionScrollOwner::Root(Rc::downgrade(&self.state))
+        local_frame_scroll::InteractionScrollOwner::Root(MainDocumentPage::new(&self.state))
             .Assemble(&self.interaction);
     }
     /// Select whether ViewPainter records the main-frame base background.
@@ -2340,7 +2386,7 @@ impl Page {
                 .expect("scripted Window fixture")
                 .InteractionEnvironment()
                 .window,
-            self.state.window_performance_timing.clone(),
+            self.state.MainDocument().window_performance_timing.clone(),
         )
     }
     /// Read-only access to resident native state for diagnostics.
@@ -2419,7 +2465,7 @@ impl Page {
         }
         let lazy_image_nodes = self
             .state
-            .lazy_image_nodes
+            .main.lazy_image_nodes
             .borrow()
             .iter()
             .copied()
@@ -2517,7 +2563,7 @@ impl Page {
     }
     #[cfg(test)]
     pub(crate) fn FullLayoutLifecycleCount(&self) -> usize {
-        self.state.full_layout_lifecycles.get()
+        self.state.MainDocument().full_layout_lifecycles.get()
     }
 
     // Explicit complete-source mutation/fixture callers retain their synchronous
@@ -2688,7 +2734,7 @@ impl Drop for Page {
     fn drop(&mut self) {
         self.state.HideValidationMessage();
         self.state.local_frames.get().unwrap().DetachChildren();
-        self.state.ShutdownDocumentEngines();
+        PageState::ShutdownDocumentEngines(&self.state.main);
         self.state
             .main.document
             .borrow()
@@ -2696,7 +2742,7 @@ impl Drop for Page {
             .SetLifecycleActive(false);
         self.state.main.CancelImageEvents();
         self.state.main.CancelStyleSheetEvents();
-        self.state.connected_resources.SetScriptPreparer(None);
+        self.state.MainDocument().connected_resources.SetScriptPreparer(None);
     }
 }
 impl Drop for PageState {
@@ -2721,10 +2767,10 @@ impl DocumentResourceFetcherClient for ScopedResourceClient<'_> {
         &*self.state
     }
     fn DispatchImageEvent(&mut self, id: u64, _: bool) {
-        self.state.main.QueueImageEvent(id);
+        self.state.main.Current().QueueImageEvent(id);
     }
     fn DispatchStyleSheetEvent(&mut self, id: u64, signature: String, loaded: bool) {
-        self.state.main.QueueStyleSheetEvent(id, signature, loaded);
+        self.state.main.Current().QueueStyleSheetEvent(id, signature, loaded);
     }
 }
 

@@ -373,7 +373,7 @@ impl DragFontContext<'_> {
         mut compute: impl FnMut(&mut font_engine::FontEngine) -> font_engine::FontCompute<T>,
     ) -> io::Result<T> {
         loop {
-            let result = self.0.document_font_inputs.engine.with_mut(&mut compute);
+            let result = self.0.MainDocument().document_font_inputs.engine.with_mut(&mut compute);
             match result {
                 font_engine::FontCompute::Ready(value) => return Ok(value),
                 font_engine::FontCompute::Error(error) => {

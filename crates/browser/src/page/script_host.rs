@@ -6,7 +6,7 @@ impl PageState {
     pub(super) fn ConnectResources(self: &Rc<Self>, resources: Rc<DocumentResourceFetcher>) {
         // Commit into the parser's supplied arena. That arena owns its CSSOM
         // collection, just as Blink's Document owns its StyleEngine collection.
-        let state = Rc::downgrade(self);
+        let state = MainDocumentPage::new(self);
         resources.SetStyleSheetReceiver(Rc::new(move |document, sheet| {
             let effects = DocumentEngine::AppendStyleSheetTo(document, sheet);
             if let Some(state) = state.upgrade() {
@@ -20,15 +20,15 @@ impl PageState {
                 state.ApplyInvalidation(effects.invalidation);
             }
         }));
-        let lazy_state = Rc::downgrade(self);
+        let lazy_state = MainDocumentPage::new(self);
         resources.SetHTMLImageLazyMonitoring(Rc::new(move |node, monitored| {
             let Some(state) = lazy_state.upgrade() else {
                 return;
             };
             if monitored {
-                state.lazy_image_nodes.borrow_mut().insert(node);
+                state.main.lazy_image_nodes.borrow_mut().insert(node);
             } else {
-                state.lazy_image_nodes.borrow_mut().remove(&node);
+                state.main.lazy_image_nodes.borrow_mut().remove(&node);
             }
         }));
         // Source: ImageLoader::UpdateLayoutObject and
@@ -37,7 +37,7 @@ impl PageState {
         // rebuilding DOM/style inputs alone cannot replace this notification
         // because LayoutImageResource intentionally preserves native object
         // identity across lifecycle updates.
-        let image_layout_state = Rc::downgrade(self);
+        let image_layout_state = MainDocumentPage::new(self);
         resources.SetHTMLImageLoaderLayoutUpdate(Rc::new(move |node, update| {
             let Some(state) = image_layout_state.upgrade() else {
                 return;
@@ -62,22 +62,22 @@ impl PageState {
             .Query()
             .CSSOMSource()
             .BindReferrerPolicy(resources.ReferrerPolicyReadHandle());
-        self.connected_resources.SetResources(resources.clone());
+        self.MainDocument().connected_resources.SetResources(resources.clone());
         *self.main.resources.borrow_mut() = Some(resources);
     }
     pub(super) fn CreateWebApiDOMHost(self: &Rc<Self>) -> DOMBindingsHost {
         let domain = self.local_frames.get().unwrap();
-        let state = Rc::downgrade(self);
+        let state = MainDocumentPage::new(self);
         DOMBindingsHost {
             // The Web Animations API's door (`web_animations`): the
             // Document's AnimationEngine.
             animation: Some(self.WebAnimationHost()),
             ..frame_dom_host::FrameWindowDOMHost(
-                self.main.clone(),
+                self.main.Current(),
                 Rc::downgrade(domain),
                 domain.root,
                 self.constraints.clone(),
-                local_frame_scroll::InteractionScrollOwner::Root(Rc::downgrade(self)),
+                local_frame_scroll::InteractionScrollOwner::Root(MainDocumentPage::new(self)),
                 self.InteractionEventClock(),
                 // PageState::AddParsedStyleSheet's invalidation route.
                 Rc::new(move |invalidation: LifecycleInvalidation| {
@@ -91,18 +91,19 @@ impl PageState {
     }
 
     pub(super) fn ConnectDOMBindings(&self, bindings: &Rc<RefCell<DOMJavaScriptBindings>>) {
-        *self.bindings.borrow_mut() = Rc::downgrade(bindings);
-        self.blocking_wheel_targets.borrow_mut().take();
-        self.blocking_wheel_invalidation_bindings.set(0);
+        *self.main.bindings.borrow_mut() = Rc::downgrade(bindings);
+        self.main.blocking_wheel_targets.borrow_mut().take();
+        self.main.blocking_wheel_invalidation_bindings.set(0);
         if let Some(domain) = self.local_frames.get() {
-            let page = domain.page.Downgrade();
-            // The callback clears the cache of the PageState it names; only
-            // that PageState may retain targets for these bindings.
-            let reaches_self = std::ptr::eq(page.as_ptr(), self);
+            // The callback clears the cache of the main Document it was
+            // bound for; only that Document may retain targets for these
+            // bindings.
+            let page = MainDocumentPage::FromWeak(&domain.page.Downgrade());
+            let reaches_self = page.upgrade().is_some_and(|page| std::ptr::eq(Rc::as_ptr(&page), self));
             local_frame_scroll::InteractionScrollOwner::Root(page)
                 .BindBlockingWheelInvalidation(&bindings.borrow());
             if reaches_self {
-                self.blocking_wheel_invalidation_bindings
+                self.main.blocking_wheel_invalidation_bindings
                     .set(Rc::as_ptr(bindings) as *const () as usize);
             }
         }

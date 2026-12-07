@@ -121,7 +121,7 @@ impl Page {
         }
         let previous_document = self.state.main.document.clone();
         let mut host = PageLoaderHost::new(
-            &mut self.state,
+            &self.state,
             &mut self.resources,
             &mut self.interaction,
             &mut self.form_controller,
@@ -139,6 +139,14 @@ impl Page {
     /// Frame-owned adapters carry no retained pointer into the old Document.
     /// Their next use binds the replacement's canonical Layout/Interaction.
     pub(super) fn DidInstallNewDocument(&mut self) {
+        // The commit has returned to the Page's own task: no reader of the
+        // replaced main FrameDocument or Interaction engine is up the stack.
+        // SAFETY: `&mut self` is this Page's task; the loader host that ran
+        // the commit has been dropped.
+        unsafe {
+            self.state.main.ReleaseRetired();
+            self.state.interaction_engine.ReleaseRetired();
+        }
         if let Some(frame) = self.frame.take() {
             self.previous_document_frame_sequence = frame.sequence;
         }
@@ -225,7 +233,7 @@ impl Page {
             ))?;
         let previous_document = self.state.main.document.clone();
         let mut host = PageLoaderHost::new(
-            &mut self.state,
+            &self.state,
             &mut self.resources,
             &mut self.interaction,
             &mut self.form_controller,

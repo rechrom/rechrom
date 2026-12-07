@@ -1,6 +1,7 @@
 //! One frame's Document and the per-document engines its LocalFrameView
-//! runs (Blink LocalFrame / Document / LocalFrameView members): the main
-//! frame's lives in the Page, each child frame's in its FrameDocument.
+//! runs (Blink LocalFrame / Document / LocalFrameView members). The Page
+//! holds the main frame's current FrameDocument (`PageState::main`), a child
+//! LocalFrame its own; a navigation replaces the frame's FrameDocument.
 //! Code that works on "a frame's document" takes `&FrameDocument` and so
 //! serves both.
 use super::*;
@@ -42,6 +43,43 @@ pub(crate) struct FrameDocument {
     /// The element event tasks the Document posts to its Window (ImageLoader,
     /// HTMLLinkElement and selectionchange tasks; `frame_events`).
     pub(crate) events: super::frame_events::FrameEventTasks,
+    /// DocumentLoader's lifecycle, navigation and initial-scroll owners as
+    /// the Page's LoaderEngine published them for the main frame's
+    /// Document (a child frame's DocumentLoader is `loader`).
+    pub(super) document_loader_owners: RefCell<Option<loader::LoaderDocumentOwners>>,
+    /// The Window's DOM bindings (LocalDOMWindow's script wrappers).
+    pub(super) bindings: RefCell<Weak<RefCell<DOMJavaScriptBindings>>>,
+    /// The Window's interaction owner (popup and form-control services).
+    pub(super) popup_interaction: RefCell<Weak<crate::interaction_services::PageInteraction>>,
+    /// FrameLoader's form submissions prepared by this Document. They carry
+    /// form identity/attributes only, never Interaction or borrowed
+    /// fragments; the current Page transaction drains them.
+    pub(super) pending_form_submissions:
+        RefCell<std::collections::VecDeque<interaction::output::PreparedFormSubmission>>,
+    /// FileChooser directory requests of this Document's file inputs.
+    pub(super) directory_drop_requests: RefCell<HashMap<u64, u64>>,
+    /// LazyLoadImageObserver's retained HTML image candidates.
+    /// DocumentResourceFetcher announces loader monitoring transitions;
+    /// lifecycle visibility checks must not rediscover them with a
+    /// document-wide geometry walk.
+    pub(super) lazy_image_nodes: RefCell<std::collections::HashSet<u64>>,
+    /// HTMLVideoElement's original decoded planes. Layout and software
+    /// Paint consume the separate PaintImage fallback; Browser retains this
+    /// producer value for VideoFrameSubmitter/compositor publication.
+    pub(super) video_frame_resources: RefCell<HashMap<u64, image_resource::VideoFrameResource>>,
+    /// The frame's blocking wheel target identities, as Blink's
+    /// EventHandlerRegistry holds them between listener changes
+    /// (event_handler_registry.cc:128-170 updates only on add/remove).
+    /// Valid only for the bindings whose registry invalidation this
+    /// Document bound; the invalidation callback clears it.
+    pub(super) blocking_wheel_targets:
+        RefCell<Option<super::local_frame_scroll::BlockingWheelTargetsCache>>,
+    /// The bindings (by address) whose blocking-wheel invalidation callback
+    /// reaches this Document; 0 when none was bound.
+    pub(super) blocking_wheel_invalidation_bindings: Cell<usize>,
+    /// The main frame's Document state the Page lifecycle drives (None for
+    /// a child frame, whose Document runs inside its parent's lifecycle).
+    pub(super) main_document: Option<Box<super::MainDocumentState>>,
     /// The Document's LocalDOMWindow (Blink LocalFrame::DomWindow() for the
     /// frame's current Document), for the main frame and every child frame.
     /// Set when the Window is installed for this Document; taken when the
@@ -78,8 +116,25 @@ impl FrameDocument {
             pending_text_overflow_layout_invalidations: Default::default(),
             positions: Default::default(),
             events: Default::default(),
+            document_loader_owners: Default::default(),
+            bindings: RefCell::new(Weak::new()),
+            popup_interaction: RefCell::new(Weak::new()),
+            pending_form_submissions: Default::default(),
+            directory_drop_requests: Default::default(),
+            lazy_image_nodes: Default::default(),
+            video_frame_resources: Default::default(),
+            blocking_wheel_targets: RefCell::new(None),
+            blocking_wheel_invalidation_bindings: Cell::new(0),
+            main_document: None,
             window: Default::default(),
         }
+    }
+    /// The main frame's per-Document lifecycle, font, animation and Window
+    /// timing state. Only the main frame's FrameDocument carries it.
+    pub(super) fn MainDocument(&self) -> &super::MainDocumentState {
+        self.main_document
+            .as_deref()
+            .expect("the main frame's FrameDocument")
     }
     /// The Document's Window, once installed.
     pub(super) fn Window(&self) -> Option<Rc<super::local_frame_window::FrameWindow>> {
@@ -115,5 +170,66 @@ impl FrameDocument {
             .unwrap_or_default();
         self.document
             .SetScrollOffset(m.target_node_id, before, m.offset, m.scroll_type)
+    }
+}
+
+/// An owner the main frame replaces when it commits a new Document (its
+/// FrameDocument, the Interaction engine serving that Document), held by the
+/// Page, which lives across those commits. Readers borrow the current owner
+/// for as long as they borrow the Page.
+///
+/// A replaced owner is retired, not dropped: a reader up the stack may still
+/// borrow it while the commit runs inside its call (the loader commits from
+/// within the Page's own task). The Page releases retired owners once the
+/// commit has returned to it (`Page::DidInstallNewDocument`).
+pub(super) struct CommittedDocumentOwner<T> {
+    current: RefCell<Rc<T>>,
+    retired: RefCell<Vec<Rc<T>>>,
+}
+
+impl<T> CommittedDocumentOwner<T> {
+    pub(super) fn new(owner: Rc<T>) -> Self {
+        Self {
+            current: RefCell::new(owner),
+            retired: RefCell::new(Vec::new()),
+        }
+    }
+    /// The current owner, shared.
+    pub(super) fn Current(&self) -> Rc<T> {
+        self.current.borrow().clone()
+    }
+    /// The current owner, as a weak reference.
+    pub(super) fn Downgrade(&self) -> Weak<T> {
+        Rc::downgrade(&self.current.borrow())
+    }
+    /// Whether `owner` is the current owner.
+    pub(super) fn Is(&self, owner: &T) -> bool {
+        std::ptr::eq(Rc::as_ptr(&self.current.borrow()), owner)
+    }
+    /// Install `next`; the previous owner is retired and returned.
+    pub(super) fn Replace(&self, next: Rc<T>) -> Rc<T> {
+        let previous = std::mem::replace(&mut *self.current.borrow_mut(), next);
+        self.retired.borrow_mut().push(previous.clone());
+        previous
+    }
+    /// Drop the retired owners.
+    ///
+    /// # Safety
+    /// No reference obtained through `Deref` from a replaced owner may still
+    /// be live: call only from a point no Page reader is up the stack of.
+    pub(super) unsafe fn ReleaseRetired(&self) {
+        let retired = std::mem::take(&mut *self.retired.borrow_mut());
+        drop(retired);
+    }
+}
+
+impl<T> std::ops::Deref for CommittedDocumentOwner<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        let owner = Rc::as_ptr(&self.current.borrow());
+        // SAFETY: the allocation stays alive while it is current and, once
+        // replaced, until `ReleaseRetired`, whose contract excludes live
+        // borrows; the returned reference is bounded by the borrow of `self`.
+        unsafe { &*owner }
     }
 }

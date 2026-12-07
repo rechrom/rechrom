@@ -70,7 +70,7 @@ impl PagePointerScrollControlsProvider {
         page: Weak<PageState>,
         mouse: Rc<interaction::embedder::event_handler::MouseEventManagerState>,
     ) -> Self {
-        Self::ForFrame(InteractionScrollOwner::Root(page.clone()), page, mouse)
+        Self::ForFrame(InteractionScrollOwner::Root(MainDocumentPage::FromWeak(&page)), page, mouse)
     }
     pub(super) fn ForChild(
         frame: &Rc<super::local_frame::LocalFrame>,
@@ -142,7 +142,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
     }
     fn MonotonicTimeMicros(&self) -> i64 {
         self.state()
-            .window_performance_timing
+            .MainDocument().window_performance_timing
             .MonotonicElapsed()
             .as_micros()
             .min(i64::MAX as u128) as i64

@@ -149,7 +149,7 @@ impl Page {
         let request = result.request;
         let current = self
             .state
-            .directory_drop_requests
+            .main.directory_drop_requests
             .borrow()
             .get(&request.target)
             .copied();
@@ -157,7 +157,7 @@ impl Page {
             return Ok(());
         }
         self.state
-            .directory_drop_requests
+            .main.directory_drop_requests
             .borrow_mut()
             .remove(&request.target);
         if self

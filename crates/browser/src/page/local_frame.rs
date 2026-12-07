@@ -50,19 +50,17 @@ pub(crate) struct LocalFrameDomain {
         Cell<weborigin::network_connection_type::WebEffectiveConnectionType>,
     pub(super) loading_wake: RefCell<Option<loader::network::URLWakeCallback>>,
 }
-/// The Frame tree survives a root Document swap. Its current assembly root
-/// changes atomically when DocumentLoader publishes the replacement owner.
+/// The Page the Frame tree belongs to. Both live for the Page's lifetime;
+/// a main-frame navigation replaces only the main frame's Document
+/// (PageState::InstallPreparedMainDocument).
 #[derive(Clone)]
-pub(super) struct LocalFramePageOwner(Rc<RefCell<Weak<PageState>>>);
+pub(super) struct LocalFramePageOwner(Weak<PageState>);
 impl LocalFramePageOwner {
     pub(super) fn upgrade(&self) -> Option<Rc<PageState>> {
-        self.0.borrow().upgrade()
+        self.0.upgrade()
     }
     pub(super) fn Downgrade(&self) -> Weak<PageState> {
-        self.0.borrow().clone()
-    }
-    pub(super) fn Rebind(&self, page: Weak<PageState>) {
-        *self.0.borrow_mut() = page;
+        self.0.clone()
     }
 }
 pub(super) struct LocalFrame {
@@ -825,7 +823,7 @@ impl LocalFrameDomain {
         let root = NewFrameToken();
         Rc::new_cyclic(|domain| Self {
             main_frame: LocalFrame::MainFrame(root, domain.clone(), main_frame_view),
-            page: LocalFramePageOwner(Rc::new(RefCell::new(page))),
+            page: LocalFramePageOwner(page),
             root,
             focus_identity: Rc::new(()),
             focus_frames: Default::default(),
@@ -921,7 +919,7 @@ impl LocalFrameDomain {
     /// frame included.
     pub(crate) fn FrameDocument(&self, token: u64) -> Option<Rc<FrameDocument>> {
         if token == self.root {
-            return Some(self.page.upgrade()?.main.clone());
+            return Some(self.page.upgrade()?.main.Current());
         }
         Some(self.Frame(token)?.runtime.borrow().as_ref()?.clone())
     }
@@ -936,7 +934,7 @@ impl LocalFrameDomain {
             return self
                 .page
                 .upgrade()?
-                .document_loader_owners
+                .main.document_loader_owners
                 .borrow()
                 .as_ref()?
                 .navigation
@@ -1108,9 +1106,9 @@ impl LocalFrameDomain {
             runtime.MediaQueryAffectingValueChanged(page);
         }
     }
-    /// The domain was rebound to a replacement PageState: every child
-    /// Document's StyleEngine binds that Page's CSSFontSelector and its
-    /// current media/theme facts (AttachStyleEnvironment).
+    /// The main frame committed a new Document: every child Document's
+    /// StyleEngine binds that Document's CSSFontSelector and the current
+    /// media/theme facts (AttachStyleEnvironment).
     pub(super) fn ChildFramesAttachStyleEnvironment(&self, page: &PageState) {
         for runtime in self.ChildFrameRuntimes() {
             runtime.AttachStyleEnvironment(page);
@@ -1186,7 +1184,7 @@ impl LocalFrame {
                     page.preferred_color_scheme.get(),
                     page.forced_colors.get(),
                 ),
-                &page.style_font_metrics,
+                &page.MainDocument().style_font_metrics,
             );
         }
         let client = self.loading_client.get_or_init(|| {
