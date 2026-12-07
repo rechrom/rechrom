@@ -1,6 +1,9 @@
 //! LocalFrameView's retained LayoutShiftTracker input owner and its document
 //! kInternalDefault timer. Chromium layout_shift_tracker.cc:708-788,900-909.
-use super::{local_frame::FrameTree, native_event_handler_host, popup_tasks, PageState};
+use super::{
+    local_frame::{FrameTree, LocalFrame},
+    native_event_handler_host, popup_tasks,
+};
 use dom_values::popup_types::PopupTaskId;
 use interaction::{
     embedder::timing::{LayoutShiftInputTimer, LayoutShiftInputTracker},
@@ -21,7 +24,8 @@ pub(super) struct PageLayoutShiftInputTracker {
 
 impl PageLayoutShiftInputTracker {
     pub(super) fn new(domain: &Rc<FrameTree>, frame: u64) -> Rc<Self> {
-        let page = domain.page.upgrade().expect("LayoutShiftTracker Page");
+        let main_frame = &domain.main_frame;
+        let page = main_frame.Page().expect("LayoutShiftTracker Page");
         let document = domain
             .Document(frame)
             .expect("LayoutShiftTracker Document")
@@ -29,8 +33,14 @@ impl PageLayoutShiftInputTracker {
             .GetDocument()
             .RootHandle();
         let timer = Rc::new(PageLayoutShiftInputTimer {
-            page: Rc::downgrade(&page),
-            root_document: page.main.document.borrow().GetDocument().RootHandle(),
+            frame: Rc::downgrade(main_frame),
+            root_document: main_frame
+                .CurrentDocument()
+                .expect("LayoutShiftTracker root Document")
+                .document
+                .borrow()
+                .GetDocument()
+                .RootHandle(),
             active: Cell::new(None),
         });
         Rc::new(Self {
@@ -62,7 +72,9 @@ impl native_event_handler_host::LayoutShiftInputTracker for PageLayoutShiftInput
 }
 
 struct PageLayoutShiftInputTimer {
-    page: Weak<PageState>,
+    /// The local root whose Page task runner the timer posts to
+    /// (LocalFrame::GetTaskRunner, kInternalDefault).
+    frame: Weak<LocalFrame>,
     root_document: dom::Node,
     active: Cell<Option<PopupTaskId>>,
 }
@@ -71,8 +83,9 @@ impl LayoutShiftInputTimer for PageLayoutShiftInputTimer {
     fn StartOneShot(&self, delay: Duration) {
         self.Stop();
         let page = self
-            .page
+            .frame
             .upgrade()
+            .and_then(|frame| frame.Page())
             .expect("attached LayoutShiftTracker task runner");
         let id = page.popup_tasks.Post(
             self.root_document.clone(),
@@ -83,14 +96,15 @@ impl LayoutShiftInputTimer for PageLayoutShiftInputTimer {
     }
     fn IsActive(&self) -> bool {
         self.active.get().is_some_and(|id| {
-            self.page
+            self.frame
                 .upgrade()
+                .and_then(|frame| frame.Page())
                 .is_some_and(|page| page.popup_tasks.IsScheduled(id))
         })
     }
     fn Stop(&self) {
         if let Some(id) = self.active.take() {
-            if let Some(page) = self.page.upgrade() {
+            if let Some(page) = self.frame.upgrade().and_then(|frame| frame.Page()) {
                 page.popup_tasks.Cancel(id);
             }
         }

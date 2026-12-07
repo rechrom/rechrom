@@ -1,6 +1,6 @@
 //! Widget ingress leaves. Chromium widget_event_handler.cc:20-54 and
 //! web_frame_widget_impl.cc:3507-3509. Retained services contain no Page loan.
-use super::local_frame::FrameTree;
+use super::local_frame::{FrameTree, LocalFrame};
 use super::*;
 use interaction::input_events::{ConvertedWebInputEvent, InputEvent, WebGestureEvent};
 use interaction::{output::InteractionError, embedder::event_handler::InteractionHost};
@@ -110,11 +110,10 @@ impl NativeEventHandlerHost {
     fn Domain(&self) -> Result<Rc<FrameTree>, InteractionError> {
         self.domain.upgrade().ok_or(InteractionError::DetachedFrame)
     }
-    fn Page(&self) -> Result<Rc<PageState>, InteractionError> {
-        self.Domain()?
-            .page
-            .upgrade()
-            .ok_or(InteractionError::DetachedFrame)
+    /// The widget's local root (Page::MainFrame); WebFrameWidgetImpl reaches
+    /// its Page through it (LocalFrame::GetPage).
+    fn LocalRoot(&self) -> Result<Rc<LocalFrame>, InteractionError> {
+        Ok(self.Domain()?.main_frame.clone())
     }
     fn FrameView(&self) -> Result<InputConversionView, InteractionError> {
         if !self.HasRootView() {
@@ -210,7 +209,7 @@ impl InteractionHost for NativeEventHandlerHost {
                 .ok_or(InteractionError::DetachedFrame)?;
             document.NodeHandle(node)
         };
-        let page = self.Page()?;
+        let page = self.LocalRoot()?.Page().ok_or(InteractionError::DetachedFrame)?;
         let supports_keyboard_focus =
             match page.native_event_handler_host.plugins.LookupPlugin(owner) {
                 crate::plugin_registry::PluginInstanceLookup::Unsupported => None,
@@ -234,7 +233,7 @@ impl InteractionHost for NativeEventHandlerHost {
         Ok(Box::new(CurrentInputScope(previous)))
     }
     fn InputTimestamp(&self, input: &InputEvent) -> Result<TimeTicks, InteractionError> {
-        let page = self.Page()?;
+        let page = self.LocalRoot()?.Page().ok_or(InteractionError::DetachedFrame)?;
         let instant = match input {
             InputEvent::Touch(event) => event.timestamp,
             InputEvent::Key(event) => event.timestamp,
@@ -249,7 +248,7 @@ impl InteractionHost for NativeEventHandlerHost {
     }
     fn NotifyInput(&self, event: &dyn WebInputEventPayload) -> Result<(), InteractionError> {
         let domain = self.Domain()?;
-        let page = self.Page()?;
+        let page = self.LocalRoot()?.Page().ok_or(InteractionError::DetachedFrame)?;
         if self.HasRootView() {
             let replace_tracker = page
                 .native_event_handler_host
@@ -291,7 +290,7 @@ impl InteractionHost for NativeEventHandlerHost {
     }
     fn TouchAccessibilityHover(&self, event: &WebMouseEvent) -> Result<(), InteractionError> {
         let domain = self.Domain()?;
-        let page = self.Page()?;
+        let page = self.LocalRoot()?.Page().ok_or(InteractionError::DetachedFrame)?;
         let transformed = self.TransformMouseEvent(event)?;
         let point = transformed.PositionInRootFrame();
         let location =
@@ -402,7 +401,7 @@ pub(super) struct NativeEventHandlerEmbedding {
 }
 impl NativeEventHandlerEmbedding {
     pub(super) fn new(domain: &Rc<FrameTree>, token: u64) -> Rc<Self> {
-        let page = domain.page.upgrade().expect("live native frame Page");
+        let page = domain.main_frame.Page().expect("live native frame Page");
         let replace_tracker = page
             .native_event_handler_host
             .layout_shift_trackers
@@ -486,14 +485,14 @@ impl PageEventHandlerEmbedding for NativeEventHandlerEmbedding {
     }
     fn InputWidgetScale(&self) -> f32 {
         let domain = self.Domain();
-        let page = domain.page.upgrade().expect("live native Page");
+        let page = domain.main_frame.Page().expect("live native Page");
         let scale = page.constraints.borrow().layout_zoom_factor as f32;
         scale
     }
     fn PageActive(&self) -> bool {
         self.domain
             .upgrade()
-            .and_then(|domain| domain.page.upgrade())
+            .and_then(|domain| domain.main_frame.Page())
             .is_some_and(|page| page.page_focused.get())
     }
     fn CursorVisible(&self) -> Option<bool> {
@@ -511,14 +510,14 @@ struct NativeEventHandlerChrome {
     token: u64,
 }
 impl NativeEventHandlerChrome {
-    fn Owners(&self) -> (Rc<FrameTree>, Rc<PageState>) {
-        let domain = self.domain.upgrade().expect("live ChromeClient domain");
-        let page = domain.page.upgrade().expect("live ChromeClient Page");
-        (domain, page)
+    fn Domain(&self) -> Rc<FrameTree> {
+        self.domain.upgrade().expect("live ChromeClient domain")
     }
     fn Apply(&self, effect: EventHandlerChromeEffect) {
-        self.Owners()
-            .1
+        self.Domain()
+            .main_frame
+            .Page()
+            .expect("live ChromeClient Page")
             .interaction_engine
             .Output()
             .EmitChromeEffect(effect);
@@ -527,7 +526,7 @@ impl NativeEventHandlerChrome {
     // FileList remain with their existing owners; this computes no new state.
     fn DefaultToolTip(&self, result: &interaction::embedder::event_handler::HitTestResult) -> Option<String> {
         let id = result.InnerNode()?.Id();
-        let (domain, _) = self.Owners();
+        let domain = self.Domain();
         let identity =
             super::local_frame_event_handler::NativeEventHandlerFrame::new(&domain, self.token)
                 .HitNodeFrameIdentity(result.InnerNode()?)?;
@@ -598,7 +597,8 @@ impl NativeEventHandlerChrome {
         location: &HitTestLocation,
         result: &interaction::embedder::hit_test::PointerHitResult,
     ) {
-        let (domain, page) = self.Owners();
+        let domain = self.Domain();
+        let page = domain.main_frame.Page().expect("live ChromeClient Page");
         let frame =
             super::local_frame_event_handler::NativeEventHandlerFrame::new(&domain, self.token);
         let identity = result
@@ -635,9 +635,10 @@ impl NativeEventHandlerChrome {
 }
 impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
     fn WillDispatchPointerDown(&self, target: &EventTargetRef) {
-        let client = self
-            .Owners()
-            .1
+        let client = self.Domain()
+            .main_frame
+            .Page()
+            .expect("live ChromeClient Page")
             .native_event_handler_host
             .autofill_clients
             .borrow()
@@ -653,7 +654,7 @@ impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
         }
     }
     fn DidDispatchMouseDown(&self, target: &EventTargetRef) {
-        let (_, page) = self.Owners();
+        let page = self.Domain().main_frame.Page().expect("live ChromeClient Page");
         let autofill = page
             .native_event_handler_host
             .autofill_clients
@@ -685,7 +686,7 @@ impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
         location: &HitTestLocation,
         result: &interaction::embedder::event_handler::HitTestResult,
     ) {
-        let (_, page) = self.Owners();
+        let page = self.Domain().main_frame.Page().expect("live ChromeClient Page");
         let url = result
             .AbsoluteLinkURL()
             .map(|url| url.GetString().to_owned());
@@ -737,8 +738,10 @@ impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
         );
     }
     fn ClearToolTip(&self) {
-        self.Owners()
-            .1
+        self.Domain()
+            .main_frame
+            .Page()
+            .expect("live ChromeClient Page")
             .interaction_engine
             .Output()
             .ClearToolTip(self.token);
@@ -749,13 +752,18 @@ impl PageEventHandlerCursorClient for NativeEventHandlerChrome {
         self.SelectNativeCursor(location, result);
     }
     fn CursorUpdateTimerFired(&self) {
-        let (domain, page) = self.Owners();
+        let domain = self.Domain();
+        let page = domain.main_frame.Page().expect("live ChromeClient Page");
         if page.autoscroll_cursor_overridden.get() {
             return;
         }
         let frame =
             super::local_frame_event_handler::NativeEventHandlerFrame::new(&domain, domain.root);
-        if frame.View().is_none() || !page.main.layout.borrow().Query().HasCompletedLayoutForHitTest() {
+        if frame.View().is_none()
+            || !domain.main_frame.CurrentDocument().is_some_and(|current| {
+                current.layout.borrow().Query().HasCompletedLayoutForHitTest()
+            })
+        {
             return;
         }
         let engine = domain

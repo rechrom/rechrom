@@ -23,7 +23,8 @@ impl Default for PageEventTimingWidget {
     }
 }
 struct WindowEventTimingEnvironment {
-    page: Weak<PageState>,
+    /// The frame tree of the Window's frame (LocalDOMWindow::GetFrame).
+    domain: Weak<super::local_frame::FrameTree>,
     document: Weak<DocumentEngine>,
     identity: dom::Node,
     frame: u64,
@@ -66,10 +67,9 @@ impl EventTimingEnvironment for WindowEventTimingEnvironment {
         self.ResourceWallTime(time)
     }
     fn HasFrame(&self) -> bool {
-        let (Some(page), Some(document)) = (self.page.upgrade(), self.Document()) else {
+        let (Some(domain), Some(document)) = (self.domain.upgrade(), self.Document()) else {
             return false;
         };
-        let domain = page.FrameTree();
         domain
             .Document(self.frame)
             .is_some_and(|current| Rc::ptr_eq(&current, &document))
@@ -102,7 +102,7 @@ impl PageState {
         timing: &webapi::realm_global::WindowPerformanceTiming,
     ) {
         let environment = Rc::new(WindowEventTimingEnvironment {
-            page: Rc::downgrade(self),
+            domain: Rc::downgrade(self.FrameTree()),
             document: Rc::downgrade(document),
             frame,
             identity: document.borrow().GetDocument().RootHandle(),

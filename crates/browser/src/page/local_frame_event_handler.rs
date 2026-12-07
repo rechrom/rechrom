@@ -58,10 +58,11 @@ impl NativeEventHandlerFrame {
             return false;
         };
         if self.token == domain.root {
-            domain
-                .page
-                .upgrade()
-                .is_some_and(|page| page.main.document.borrow().GetDocument().IsActive())
+            // The main frame's current Document (LocalFrame::GetDocument).
+            domain.main_frame.Page().is_some()
+                && domain.main_frame.CurrentDocument().is_some_and(|current| {
+                    current.document.borrow().GetDocument().IsActive()
+                })
         } else {
             domain.Frame(self.token).is_some_and(|frame| {
                 frame.state.Lifecycle().GetState()
@@ -199,7 +200,7 @@ impl NativeEventHandlerFrame {
         None
     }
     pub(super) fn AdjustmentScales(&self) -> (f32, f32, f32) {
-        let page = self.Domain().page.upgrade().expect("attached frame scales");
+        let page = self.Domain().main_frame.Page().expect("attached frame scales");
         let device = page.constraints.borrow().device_pixel_ratio as f32;
         let page_scale = page.web_view_zoom.borrow().Scale();
         (device, 1.0, page_scale)
@@ -326,12 +327,12 @@ impl PageEventHandlerFrameInputClient for NativeEventHandlerFrame {
             && self
                 .domain
                 .upgrade()
-                .is_some_and(|domain| domain.page.upgrade().is_some())
+                .is_some_and(|domain| domain.main_frame.Page().is_some())
     }
     fn SetMouseCapture(&self, capture: bool) {
         self.Domain()
-            .page
-            .upgrade()
+            .main_frame
+            .Page()
             .expect("attached capture client")
             .client
             .borrow_mut()
@@ -347,8 +348,8 @@ impl PageEventHandlerFrameInputClient for NativeEventHandlerFrame {
         use interaction::input_events::web::UserActivationNotificationType;
         let domain = self.Domain();
         let now = domain
-            .page
-            .upgrade()
+            .main_frame
+            .Page()
             .expect("attached activation client")
             .InteractionEventClock()
             .Now();
@@ -429,7 +430,7 @@ impl PageEventHandlerHitTestLifecycle for NativeEventHandlerFrame {
     fn FrameViewSize(&self) -> PhysicalSize {
         let domain = self.Domain();
         if self.token == domain.root {
-            let page = domain.page.upgrade().expect("live local root");
+            let page = domain.main_frame.Page().expect("live local root");
             let constraints = page.constraints.borrow();
             PhysicalSize::new(
                 LayoutUnit::from_f64(constraints.available_size.width),
@@ -491,7 +492,7 @@ impl PageEventHandlerCoordinates for NativeEventHandlerFrame {
     }
     fn ViewportToFrame(&self, location: &HitTestLocation) -> HitTestLocation {
         let domain = self.Domain();
-        let page = domain.page.upgrade().expect("live local root");
+        let page = domain.main_frame.Page().expect("live local root");
         self.MapLocation(location, |point| {
             self.PointFromRoot(page.web_view_zoom.borrow().ViewportToRootFrame(point))
         })
@@ -577,7 +578,7 @@ impl PageEventHandlerFrameDomain for NativeEventHandlerFrame {
     fn HasPage(&self) -> bool {
         self.domain
             .upgrade()
-            .is_some_and(|domain| domain.page.upgrade().is_some())
+            .is_some_and(|domain| domain.main_frame.Page().is_some())
     }
     fn IsAttached(&self) -> bool {
         NativeEventHandlerFrame::IsAttached(self)

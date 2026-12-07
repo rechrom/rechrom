@@ -20,9 +20,18 @@ impl ResidentQueryViewport for RootViewport {
     }
 }
 impl PagePointerGeometryProvider {
-    fn Prepare(&self) -> Result<Rc<PageState>, PointerGeometryError> {
+    fn Prepare(&self) -> Result<(), PointerGeometryError> {
         let state = self.0.upgrade().ok_or(PointerGeometryError::Detached)?;
-        if !state.main.layout.borrow().Query().HasCompletedLayoutForHitTest()
+        let has_layout = state
+            .FrameTree()
+            .main_frame
+            .CurrentDocument()
+            .ok_or(PointerGeometryError::Detached)?
+            .layout
+            .borrow()
+            .Query()
+            .HasCompletedLayoutForHitTest();
+        if !has_layout
             || !state.DocumentLifecycle().IsActive()
         {
             return Err(PointerGeometryError::NoLayout);
@@ -34,7 +43,7 @@ impl PagePointerGeometryProvider {
         // PrePaintClean before its resident layer query.
         super::lifecycle::UpdateLifecycleToPrePaintClean(&state)
             .ok_or(PointerGeometryError::NoLayout)?;
-        Ok(state)
+        Ok(())
     }
     pub(super) fn Query<T>(
         &self,
@@ -48,10 +57,13 @@ impl PagePointerGeometryProvider {
         read: impl FnOnce(&PreparedPointerHitTest<'_>) -> T,
     ) -> Result<T, PointerGeometryError> {
         let state = self.0.upgrade().ok_or(PointerGeometryError::Detached)?;
+        let main_frame = &state.FrameTree().main_frame;
+        let main = main_frame
+            .CurrentDocument()
+            .ok_or(PointerGeometryError::Detached)?;
         QueryFrame(
-            &state,
-            state.FrameTree(),
-            &state.main,
+            main_frame,
+            &main,
             &RootViewport,
             Rc::new(super::resident_editing_positions::PageResidentEditingPositions(
                 self.0.clone(),
@@ -62,16 +74,18 @@ impl PagePointerGeometryProvider {
 }
 
 /// LayoutView::HitTest over one frame's resident owners, the main frame's or
-/// a child's, with the Page's PaintLayers and text settings. `viewport` is
-/// the frame's view conversion to the root frame.
+/// a child's, with the Page's PaintLayers and text settings (reached through
+/// LocalFrame::GetPage). `doc` is `frame`'s Document; `viewport` is the
+/// frame's view conversion to the root frame.
 pub(super) fn QueryFrame<T>(
-    page: &PageState,
-    domain: &super::local_frame::FrameTree,
+    frame: &super::local_frame::LocalFrame,
     doc: &FrameDocument,
     viewport: &dyn ResidentQueryViewport,
     editing_positions: Rc<dyn interaction::embedder::editing::ResidentEditingPositionQueries>,
     read: impl FnOnce(&PreparedPointerHitTest<'_>) -> T,
 ) -> Result<T, PointerGeometryError> {
+    let page = frame.Page().ok_or(PointerGeometryError::Detached)?;
+    let domain = frame.Tree().ok_or(PointerGeometryError::Detached)?;
     let document = doc.document.Handle();
     // LayoutView::HitTest reads each LayoutObject's node on the frame
     // document's sequence (LayoutObject::GetNode).
@@ -92,7 +106,7 @@ pub(super) fn QueryFrame<T>(
         paint: paint.Query(),
         paths: &paint_skia::path_hit_test::SkiaPathHitTestFactory,
         child_frames: &super::local_frame::LocalFrameQueries {
-            domain,
+            domain: &domain,
             paint: &paint,
         },
         viewport,
@@ -151,7 +165,8 @@ impl PagePointerGeometry for PagePointerGeometryProvider {
     fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, node: u64) -> bool {
         self.0
             .upgrade()
-            .is_some_and(|state| ChildrenOrSiblingsAffectedByActiveOrHover(&state.main, node))
+            .and_then(|state| state.FrameTree().main_frame.CurrentDocument())
+            .is_some_and(|main| ChildrenOrSiblingsAffectedByActiveOrHover(&main, node))
     }
     fn HitTest(
         &self,

@@ -28,7 +28,7 @@ impl ChildInputGeometry {
     }
     fn Owners(
         &self,
-    ) -> Result<(Rc<LocalFrame>, Rc<FrameDocument>, Rc<PageState>), PointerGeometryError> {
+    ) -> Result<(Rc<LocalFrame>, Rc<FrameDocument>), PointerGeometryError> {
         let frame = self.frame.upgrade().ok_or(PointerGeometryError::Detached)?;
         let runtime = self
             .runtime
@@ -37,18 +37,15 @@ impl ChildInputGeometry {
         if !frame.IsCurrentRuntime(&runtime) {
             return Err(PointerGeometryError::Detached);
         }
-        let page = frame
-            .domain
-            .upgrade()
-            .and_then(|domain| domain.page.upgrade())
-            .ok_or(PointerGeometryError::Detached)?;
-        Ok((frame, runtime, page))
+        // The frame must still have a Page (LocalFrame::GetPage).
+        frame.Page().ok_or(PointerGeometryError::Detached)?;
+        Ok((frame, runtime))
     }
     fn Query<T>(
         &self,
         read: impl FnOnce(&PreparedPointerHitTest<'_>) -> T,
     ) -> Result<T, PointerGeometryError> {
-        let (_, _, page) = self.Owners()?;
+        let page = self.Owners()?.0.Page().ok_or(PointerGeometryError::Detached)?;
         // Prepare the original local-root/child PrePaint owners as one lifecycle
         // barrier, then release all loans before a listener can run.
         super::pointer_geometry::PagePointerGeometryProvider(Rc::downgrade(&page))
@@ -59,17 +56,13 @@ impl ChildInputGeometry {
         &self,
         read: impl FnOnce(&PreparedPointerHitTest<'_>) -> T,
     ) -> Result<T, PointerGeometryError> {
-        let (frame, runtime, page) = self.Owners()?;
-        let domain = frame
-            .domain
-            .upgrade()
-            .ok_or(PointerGeometryError::Detached)?;
+        let (frame, runtime) = self.Owners()?;
         let positions = runtime
             .positions
             .get()
             .expect("child editing query owner")
             .clone();
-        super::pointer_geometry::QueryFrame(&page, &domain, &runtime, self, positions, read)
+        super::pointer_geometry::QueryFrame(&frame, &runtime, self, positions, read)
     }
 }
 impl ResidentQueryViewport for ChildInputGeometry {
@@ -116,12 +109,12 @@ impl PagePointerGeometry for ChildInputGeometry {
     fn InteractionTextSettings(
         &self,
     ) -> Option<interaction::embedder::hit_test::InteractionTextSettings> {
-        let (_, _, page) = self.Owners().ok()?;
+        let page = self.Owners().ok()?.0.Page()?;
         let settings = page.interaction_text_settings.borrow().clone();
         settings
     }
     fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, node: u64) -> bool {
-        self.Owners().is_ok_and(|(_, runtime, _)| {
+        self.Owners().is_ok_and(|(_, runtime)| {
             super::pointer_geometry::ChildrenOrSiblingsAffectedByActiveOrHover(&runtime, node)
         })
     }
@@ -154,13 +147,15 @@ impl PagePointerGeometry for ChildInputGeometry {
             .unwrap_or(TouchAction::kAuto)
     }
     fn DeviceScaleFactor(&self) -> f32 {
-        self.Owners().map_or(1.0, |(_, runtime, _)| {
+        self.Owners().map_or(1.0, |(_, runtime)| {
             runtime.constraints.borrow().device_pixel_ratio as f32
         })
     }
     fn PageScaleFactor(&self) -> f32 {
         self.Owners()
-            .map_or(1.0, |(_, _, page)| page.web_view_zoom.borrow().Scale())
+            .ok()
+            .and_then(|(frame, _)| frame.Page())
+            .map_or(1.0, |page| page.web_view_zoom.borrow().Scale())
     }
     fn GetHitTestRectForAdjustment(&self, width: f32, height: f32) -> PhysicalSize {
         touch_adjustment::GetHitTestRectForAdjustment(
@@ -178,10 +173,12 @@ impl PagePointerGeometry for ChildInputGeometry {
 impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeometry {
     fn AcceptsLoadDrops(&self) -> bool {
         self.Owners()
-            .is_ok_and(|(_, _, page)| page.client.borrow().AcceptsLoadDrops())
+            .ok()
+            .and_then(|(frame, _)| frame.Page())
+            .is_some_and(|page| page.client.borrow().AcceptsLoadDrops())
     }
     fn LoadDroppedURL(&self, url: &str, foreground: bool, user_activation: bool) {
-        let Ok((_, _, page)) = self.Owners() else {
+        let Some(page) = self.Owners().ok().and_then(|(frame, _)| frame.Page()) else {
             return;
         };
         // DragController::PerformDrag navigates the local root, opening the
@@ -194,14 +191,14 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
         );
     }
     fn DragTargetStateChanged(&self) {
-        if let Ok((frame, _, _)) = self.Owners() {
+        if let Ok((frame, _)) = self.Owners() {
             // DOM's upload button already owns the source active-state style
             // mutation. Schedule that original child Document's lifecycle.
             frame.MarkNavigationDirty();
         }
     }
     fn ScheduleAutoscrollAnimation(&self) {
-        if let Ok((_, _, page)) = self.Owners() {
+        if let Some(page) = self.Owners().ok().and_then(|(frame, _)| frame.Page()) {
             page.animation_begin_frame_requested.set(true);
         }
     }
@@ -220,7 +217,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
     }
     fn DragFrameToViewport(&self, point: gfx::Point) -> Option<gfx::Point> {
         let point = self.NonLocatedPointToRootFrame(point)?;
-        let (_, _, page) = self.Owners().ok()?;
+        let page = self.Owners().ok()?.0.Page()?;
         let point = page
             .web_view_zoom
             .borrow()
@@ -231,7 +228,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
         ))
     }
     fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::result::LayoutOutput<'_>)) -> bool {
-        let Ok((frame, runtime, _)) = self.Owners() else {
+        let Ok((frame, runtime)) = self.Owners() else {
             return false;
         };
         frame.EnsureFocusLayout(&runtime);
@@ -247,13 +244,13 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
         &self,
         node: u64,
     ) -> Option<(foundation::PhysicalOffset, f32)> {
-        let (frame, runtime, _) = self.Owners().ok()?;
+        let (frame, runtime) = self.Owners().ok()?;
         let (point, zoom) = {
             let layout = runtime.layout.borrow();
             let object = layout.Pointer().MouseCoordinateLayout(node)?;
             layout.Pointer().SimulatedClickRootFrameCenter(&object)?
         };
-        let point = frame.domain.upgrade()?.MapChildPoint(
+        let point = frame.Tree()?.MapChildPoint(
             &frame,
             gfx::PointF::new(point.left.ToFloat(), point.top.ToFloat()),
         );
@@ -267,7 +264,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
     }
     fn HasFrameView(&self) -> bool {
         self.Owners()
-            .is_ok_and(|(_, runtime, _)| runtime.layout.borrow().Query().Output().is_some())
+            .is_ok_and(|(_, runtime)| runtime.layout.borrow().Query().Output().is_some())
     }
     fn HasContentLayout(&self) -> bool {
         self.HasFrameView()
@@ -301,7 +298,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
             .Pointer().MouseLayoutViewportScrollOffsetInt()
     }
     fn HasLayoutObject(&self, node: u64) -> bool {
-        self.Owners().is_ok_and(|(_, runtime, _)| {
+        self.Owners().is_ok_and(|(_, runtime)| {
             runtime
                 .layout
                 .borrow()
@@ -311,7 +308,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
         })
     }
     fn IsUserScrollable(&self, node: u64) -> bool {
-        self.Owners().is_ok_and(|(_, runtime, _)| {
+        self.Owners().is_ok_and(|(_, runtime)| {
             let _document_lease = super::LeaseLayoutDocument(&runtime.document);
             let result = runtime
                 .layout
@@ -323,7 +320,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
         })
     }
     fn IsCanvasLayoutObject(&self, node: u64) -> bool {
-        self.Owners().is_ok_and(|(_, runtime, _)| {
+        self.Owners().is_ok_and(|(_, runtime)| {
             let _document_lease = super::LeaseLayoutDocument(&runtime.document);
             let result = runtime
                 .layout
@@ -335,17 +332,17 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
         })
     }
     fn ConvertFromRootFrame(&self, point: gfx::PointF) -> Option<gfx::PointF> {
-        let (frame, _, _) = self.Owners().ok()?;
+        let (frame, _) = self.Owners().ok()?;
         frame
-            .domain
-            .upgrade()?
+            .Tree()?
             .RootPointToFrameFloat(frame.state.Identity(), point)
     }
     fn RootFrameToViewport(&self, point: gfx::PointF) -> Option<gfx::PointF> {
         Some(
             self.Owners()
                 .ok()?
-                .2
+                .0
+                .Page()?
                 .web_view_zoom
                 .borrow()
                 .RootFrameToViewport(point),
@@ -355,7 +352,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
         None
     }
     fn NonLocatedContextMenuCoordinates(&self) -> Option<interaction::embedder::event_handler::NativeContextMenuFrameCoordinates>{
-        let (_, _, page) = self.Owners().ok()?;
+        let page = self.Owners().ok()?.0.Page()?;
         let mut result =
             interaction::embedder::event_handler::MouseFrameGeometry::NonLocatedContextMenuCoordinates(
                 &PageMouseFrameGeometry(Rc::downgrade(&page)),
@@ -399,10 +396,9 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
         ))
     }
     fn NonLocatedPointToRootFrame(&self, point: gfx::Point) -> Option<gfx::Point> {
-        let (frame, _, _) = self.Owners().ok()?;
+        let (frame, _) = self.Owners().ok()?;
         let result = frame
-            .domain
-            .upgrade()?
+            .Tree()?
             .MapChildPoint(&frame, gfx::PointF::new(point.x() as f32, point.y() as f32));
         Some(gfx::Point::new(
             result.x().round() as i32,
@@ -410,8 +406,8 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
         ))
     }
     fn NonLocatedRectToRootFrame(&self, rect: gfx::Rect) -> Option<gfx::Rect> {
-        let (frame, _, _) = self.Owners().ok()?;
-        let rect = frame.domain.upgrade()?.MapChildRect(
+        let (frame, _) = self.Owners().ok()?;
+        let rect = frame.Tree()?.MapChildRect(
             &frame,
             gfx::RectF::new(
                 gfx::PointF::new(rect.x() as f32, rect.y() as f32),
@@ -490,11 +486,7 @@ impl FrameDocument {
                     interaction::output::InteractionEffect::FormSubmissionError(error),
                 ),
                 _ => {
-                    if let Some(page) = frame
-                        .domain
-                        .upgrade()
-                        .and_then(|domain| domain.page.upgrade())
-                    {
+                    if let Some(page) = frame.Page() {
                         page.client
                             .borrow_mut()
                             .DidFail("form submission has no prepared child layout output");
@@ -512,10 +504,10 @@ impl LocalFrame {
         pending: &Rc<RefCell<std::collections::VecDeque<interaction::output::PreparedFormSubmission>>>,
         effect: interaction::output::InteractionEffect,
     ) {
-        let Some(domain) = self.domain.upgrade() else {
+        let Some(domain) = self.Tree() else {
             return;
         };
-        let Some(page) = domain.page.upgrade() else {
+        let Some(page) = self.Page() else {
             return;
         };
         match effect {
@@ -727,8 +719,8 @@ impl FrameTree {
     ) -> Result<interaction::output::InteractionResult, interaction::output::InteractionError>
     {
         let page = self
-            .page
-            .upgrade()
+            .main_frame
+            .Page()
             .ok_or(interaction::output::InteractionError::DetachedFrame)?;
         let document = self
             .Document(token)
@@ -792,8 +784,8 @@ impl FrameTree {
         point: Offset,
     ) -> io::Result<Option<(Rc<LocalFrame>, u64)>> {
         let page = self
-            .page
-            .upgrade()
+            .main_frame
+            .Page()
             .ok_or_else(|| io::Error::other("detached local root"))?;
         let zoom = page.constraints.borrow().layout_zoom_factor;
         let location = HitTestLocation::FromPhysicalOffset(foundation::PhysicalOffset::new(
