@@ -41,7 +41,7 @@ impl loader::fetch::xhr_transport::XMLHttpRequestTransport for XHR {
     }
 }
 
-fn fixture(html: &str) -> Page {
+fn fixture(html: &str) -> (Page, Turns) {
     let registry = browser::CreateLayoutRegistry();
     let mut space = browser::CreateBrowserConstraints(400, 300);
     space.fonts = vec![FontFace {
@@ -72,14 +72,38 @@ fn fixture(html: &str) -> Page {
     );
     page.Open("https://page.test/frame.html", 16384, 4096)
         .unwrap();
+    let mut turns = Turns(0);
     for _ in 0..100 {
-        page.RunTask().unwrap();
+        turns.Run(&mut page);
         if !page.IsLoading() {
             break;
         }
     }
     assert!(!page.IsLoading());
-    page
+    (page, turns)
+}
+
+/// The app's page runtime interleaves task turns (`Page::RunTask`) with
+/// BeginMainFrames (`Page::RunExternalBeginMainFrame` -> `UpdateRendering`).
+/// A child frame's loader waits for its first rendering opportunity
+/// (`FrameTree::DidBeginRendering`, reached only from `UpdateRendering`)
+/// before it completes parsing and fires load, so task turns alone leave the
+/// srcdoc child loading. Drive both, as the host does.
+struct Turns(u64);
+impl Turns {
+    fn Run(&mut self, page: &mut Page) {
+        page.RunTask().unwrap();
+        self.0 += 1;
+        let frame_time = std::time::Instant::now();
+        page.UpdateRendering(foundation::begin_frame::BeginFrameArgs {
+            source_id: 1,
+            sequence_number: self.0,
+            frame_time,
+            deadline: frame_time + std::time::Duration::from_millis(16),
+            interval: std::time::Duration::from_millis(16),
+        })
+        .unwrap();
+    }
 }
 
 fn check(page: &mut Page, expression: &str) {
@@ -88,13 +112,9 @@ fn check(page: &mut Page, expression: &str) {
 }
 
 #[test]
-// The fixture drives only task turns; the srcdoc child document is not
-// loaded by them (child-frame loading needs a rendering update). No browser
-// test harness loads an iframe yet; enable once one does.
-#[ignore = "needs an iframe-loading test harness"]
 fn child_frame_scroll_dispatches_scroll_events_in_the_child_window() {
     test_thread::run(|| {
-        let mut page = fixture(
+        let (mut page, mut turns) = fixture(
             "<!doctype html><style>body{margin:0}iframe{border:0;width:200px;height:100px}</style>\
              <iframe srcdoc=\"<!doctype html><style>body{margin:0;height:2000px}</style>\
              <script>window.events=[];\
@@ -106,7 +126,7 @@ fn child_frame_scroll_dispatches_scroll_events_in_the_child_window() {
         // The srcdoc navigation and its parser-inserted script finish in
         // later task turns than the main document's load.
         for _ in 0..20 {
-            page.RunTask().unwrap();
+            turns.Run(&mut page);
         }
         check(
             &mut page,
@@ -119,7 +139,7 @@ fn child_frame_scroll_dispatches_scroll_events_in_the_child_window() {
         "#,
         );
         for _ in 0..4 {
-            page.RunTask().unwrap();
+            turns.Run(&mut page);
         }
         check(
             &mut page,
