@@ -430,9 +430,8 @@ impl LoaderHost for PageLoaderHost<'_> {
         loader: Rc<loader::document_loader::DocumentLoaderNavigationState>,
     ) {
         loader.EnsureHistoryItemForWindow(self.state.main.document.borrow().GetDocument());
-        if let Some(domain) = Some(self.state.FrameTree()) {
-            domain.InstallHistoryRestore(domain.root, &loader);
-        }
+        let domain = self.state.FrameTree();
+        domain.InstallHistoryRestore(domain.root, &loader);
         if let Some(scripts) = self.scripts.as_ref() {
             scripts.InitializeWindowNavigation(loader);
         } else if let Some(item) = loader.CurrentHistoryItem() {
@@ -627,8 +626,7 @@ impl PageLoaderHost<'_> {
         // media facts (before, their next style update compared and re-sent
         // them).
         state
-            .FrameTreeOpt()
-            .unwrap()
+            .FrameTree()
             .ChildFramesAttachStyleEnvironment(&state);
         let (interaction, form_controller) = InstallRootDocumentInteraction(&state, self.scripts);
         *self.resources = resources;

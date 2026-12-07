@@ -169,8 +169,7 @@ impl PageScripts {
             &owners.window,
         ));
         assert!(state
-            .FrameTreeOpt()
-            .unwrap()
+            .FrameTree()
             .script_factory
             .set(factory)
             .is_ok());
@@ -322,10 +321,8 @@ impl PageScripts {
     /// own Window.
     pub(super) fn DispatchPendingScrollEvents(&mut self) {
         self.DispatchMainFramePendingScrollEvents();
-        let domain = Some(self.owners.state.FrameTree().clone());
-        if let Some(domain) = domain {
-            domain.DispatchChildFramesPendingScrollEvents();
-        }
+        let domain = self.owners.state.FrameTree().clone();
+        domain.DispatchChildFramesPendingScrollEvents();
     }
     fn DispatchMainFramePendingScrollEvents(&mut self) {
         let targets = self.owners.state.main.document.TakePendingScrollEvents();
@@ -538,8 +535,7 @@ impl PageScripts {
             self.owners.window.web_api.NextTaskDeadline(now),
             self.owners
                 .state
-                .FrameTreeOpt()
-                .unwrap()
+                .FrameTree()
                 .ChildTaskDeadline(now),
         ]
         .into_iter()

@@ -78,8 +78,7 @@ impl Page {
         self.loader_engine.Query().IsLoading()
             || self
                 .state
-                .FrameTreeOpt()
-                .unwrap()
+                .FrameTree()
                 .HasPendingNavigations()
     }
     /// A body-stream failure after parser initialization keeps this document.
@@ -100,8 +99,7 @@ impl Page {
     pub(crate) fn SetLoadingWakeCallback(&mut self, callback: URLWakeCallback) {
         *self
             .state
-            .FrameTreeOpt()
-            .unwrap()
+            .FrameTree()
             .loading_wake
             .borrow_mut() = Some(callback.clone());
         self.loader_engine.Apply(loader::LoaderMutation::SetWakeCallback(callback)).expect("loader input cannot fail");

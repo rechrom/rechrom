@@ -251,11 +251,11 @@ impl
 {
     fn PageIsActive(&self) -> bool {
         self.Owners().is_some_and(|owners| {
-            Some(owners.page.FrameTree()).is_some_and(|domain| {
-                domain
-                    .FocusControllerOwner()
-                    .is_some_and(|controller| controller.IsActive())
-            })
+            owners
+                .page
+                .FrameTree()
+                .FocusControllerOwner()
+                .is_some_and(|controller| controller.IsActive())
         })
     }
     fn PublishFocusState(&self, focused_and_active: bool, page_active: bool) {

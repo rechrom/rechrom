@@ -224,8 +224,7 @@ impl Page {
     }
     fn CommitCompositorScrollOffsets(&mut self) {
         self.state
-            .FrameTreeOpt()
-            .unwrap()
+            .FrameTree()
             .CommitCompositorScrollOffsets();
     }
     fn IsVisualViewportScrollElement(
@@ -282,8 +281,7 @@ impl Page {
         let Some(update) = main else {
             let target = self
                 .state
-                .FrameTreeOpt()
-                .unwrap()
+                .FrameTree()
                 .ReflectCompositorScrollElement(native_element, offset, source_type);
             self.processed_compositor_scroll_sequence = sequence;
             return Ok(target);
@@ -473,8 +471,7 @@ impl Page {
                         foundation::CompositorElementId::new(element.GetInternalValue());
                     if self
                         .state
-                        .FrameTreeOpt()
-                        .unwrap()
+                        .FrameTree()
                         .UpdateCompositorScrollbarsHiddenElement(native_element, hidden)
                     {
                         requested_main_frame = true;

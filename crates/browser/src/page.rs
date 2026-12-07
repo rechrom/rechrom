@@ -1611,9 +1611,7 @@ impl PageState {
     /// frame's Document.
     pub(super) fn MediaQueryAffectingValueChangedForLocalSubtree(&self) {
         self.MediaQueryAffectingValueChanged();
-        if let Some(domain) = Some(self.FrameTree()) {
-            domain.ChildFramesMediaQueryAffectingValueChanged(self);
-        }
+        self.FrameTree().ChildFramesMediaQueryAffectingValueChanged(self);
     }
     /// LayoutTheme platform change -> StyleEngine::PlatformColorsChanged
     /// (core/css/style_engine.cc:1388-1402).
@@ -1960,8 +1958,8 @@ impl Page {
             .is_some_and(|scripts| scripts.HasBlockingWheelListener())
             || self
                 .state
-                .FrameTreeOpt()
-                .is_some_and(|frames| frames.HasBlockingWheelListener())
+                .FrameTree()
+                .HasBlockingWheelListener()
     }
 
     /// Resolve cancelable wheel listener targets against the current immutable
@@ -1970,10 +1968,7 @@ impl Page {
     /// their DOM ancestors.
     pub(crate) fn BlockingWheelEventRegions(&self) -> ::interaction::output::BlockingWheelEventRegions {
         let frame_sequence = self.frame.as_ref().map_or(0, |frame| frame.sequence);
-        let (child_targets, child_pending) = Some(self.state.FrameTree()).map_or_else(
-            || (Vec::new(), false),
-            |frames| frames.BlockingWheelListenerTargets(),
-        );
+        let (child_targets, child_pending) = self.state.FrameTree().BlockingWheelListenerTargets();
         let registry_dirty = child_pending || self.state.main.blocking_wheel_registry_dirty.get();
         let artifact = self.CurrentPaintArtifact();
         let owner = self.state.main.document.borrow();

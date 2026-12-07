@@ -68,9 +68,7 @@ impl PageState {
         if self.ProgrammaticAnimations().TickAnimations(now) {
             self.animation_begin_frame_requested.set(true);
         }
-        if let Some(domain) = Some(self.FrameTree()) {
-            domain.TickProgrammaticScroll(now);
-        }
+        self.FrameTree().TickProgrammaticScroll(now);
     }
 }
 impl FrameDocument {

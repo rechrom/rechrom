@@ -432,9 +432,7 @@ impl Page {
         destination: Arc<HistoryItemSnapshot>,
         state: navigation_history::SessionHistoryState,
     ) -> bool {
-        let Some(domain) = Some(self.state.FrameTree()) else {
-            return false;
-        };
+        let domain = self.state.FrameTree();
         let Some(current) = self.state.DocumentLoaderNavigation().CurrentHistoryItem() else {
             return false;
         };
@@ -464,9 +462,7 @@ impl Page {
         acknowledged: Arc<HistoryItemSnapshot>,
         state: navigation_history::SessionHistoryState,
     ) {
-        let Some(domain) = Some(self.state.FrameTree()) else {
-            return;
-        };
+        let domain = self.state.FrameTree();
         if !domain.MatchesItemTree(domain.root, &acknowledged) {
             return;
         }

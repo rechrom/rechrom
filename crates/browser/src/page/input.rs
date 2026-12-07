@@ -82,14 +82,12 @@ impl Page {
                 .CompleteFormSubmissions(&self.interaction, &self.state.main.document.Handle());
         }
         self.state
-            .FrameTreeOpt()
-            .unwrap()
+            .FrameTree()
             .CompleteChildInputEffects();
         if self.interaction.TakeUnbufferedInputRequest()
             || self
                 .state
-                .FrameTreeOpt()
-                .unwrap()
+                .FrameTree()
                 .TakeChildUnbufferedInputRequest()
         {
             self.MainThreadEventQueue().RequestUnbufferedInputEvents();
@@ -192,14 +190,12 @@ impl Page {
             result
         };
         self.state
-            .FrameTreeOpt()
-            .unwrap()
+            .FrameTree()
             .CompleteChildInputEffects();
         if self.interaction.TakeUnbufferedInputRequest()
             || self
                 .state
-                .FrameTreeOpt()
-                .unwrap()
+                .FrameTree()
                 .TakeChildUnbufferedInputRequest()
         {
             self.MainThreadEventQueue().RequestUnbufferedInputEvents();
@@ -545,14 +541,12 @@ impl Page {
         if let Some(interaction) = self.state.main.popup_interaction.borrow().upgrade() {
             interaction.SetFormStateFileReader(reader.clone());
         }
-        if let Some(domain) = Some(self.state.FrameTree()) {
-            for frame in domain.frames.borrow().values() {
-                if let Some(runtime) = frame.runtime.borrow().as_ref() {
-                    if let Some(controller) =
-                        runtime.document.borrow().GetDocument().FormController()
-                    {
-                        controller.SetNativeFileReader(reader.clone());
-                    }
+        for frame in self.state.FrameTree().frames.borrow().values() {
+            if let Some(runtime) = frame.runtime.borrow().as_ref() {
+                if let Some(controller) =
+                    runtime.document.borrow().GetDocument().FormController()
+                {
+                    controller.SetNativeFileReader(reader.clone());
                 }
             }
         }
