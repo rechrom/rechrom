@@ -28,6 +28,27 @@ pub fn CanAccess(observer: &DocumentEngine, target: &DocumentEngine) -> bool {
         .CanAccess(target.borrow().GetDocument().SecurityContext().Origin().as_ref())
 }
 
+/// A native-function argument as a string: arguments arrive as runtime
+/// values, converted with the Web IDL string conversion.
+fn ArgumentString(host: &mut dyn JavaScriptHostRuntime, value: &HostValue) -> Option<String> {
+    let converted;
+    let value = match value {
+        HostValue::String(_) | HostValue::String16(_) => value,
+        _ => {
+            converted = host.ToString(value);
+            if !converted.Succeeded() {
+                return None;
+            }
+            &converted.value
+        }
+    };
+    match value {
+        HostValue::String(value) => Some(value.clone()),
+        HostValue::String16(value) => Some(String::from_utf16_lossy(value)),
+        _ => None,
+    }
+}
+
 /// The native read/write function behind one WindowProxy, for the
 /// `observer` Document that created it.
 pub struct WindowProxyAccess {
@@ -46,19 +67,14 @@ impl JavaScriptNativeFunction for WindowProxyAccess {
             Ok(window) => window,
             Err(message) => return HostResult::Failure(JavaScriptExceptionKind::kTypeError, message),
         };
-        let operation = match arguments.first() {
-            Some(HostValue::String(value)) => value.as_str(),
-            _ => {
-                return HostResult::Failure(
-                    JavaScriptExceptionKind::kTypeError,
-                    "invalid WindowProxy operation",
-                );
-            }
+        let Some(operation) = arguments.first().and_then(|value| ArgumentString(host, value)) else {
+            return HostResult::Failure(
+                JavaScriptExceptionKind::kTypeError,
+                "invalid WindowProxy operation",
+            );
         };
-        let key = match arguments.get(1) {
-            Some(HostValue::String(value)) => value.clone(),
-            Some(HostValue::String16(value)) => String::from_utf16_lossy(value),
-            _ => return HostResult::default(),
+        let Some(key) = arguments.get(1).and_then(|value| ArgumentString(host, value)) else {
+            return HostResult::default();
         };
         let Some(observer) = self.observer.upgrade() else {
             return HostResult::Failure(
@@ -67,7 +83,7 @@ impl JavaScriptNativeFunction for WindowProxyAccess {
             );
         };
         if !CanAccess(&observer, &document) {
-            if operation == "get" && key == "closed" {
+            if operation.as_str() == "get" && key == "closed" {
                 return HostResult {
                     value: HostValue::Boolean(false),
                     ..Default::default()
@@ -81,7 +97,7 @@ impl JavaScriptNativeFunction for WindowProxyAccess {
         let mut result = HostResult::default();
         if let Err(error) = host.WithRealm(&realm, &mut |host| {
             let global = host.GlobalObject();
-            result = if operation == "set" {
+            result = if operation.as_str() == "set" {
                 host.SetProperty(&global, &key, arguments.get(2).unwrap_or(&HostValue::default()))
             } else {
                 host.GetProperty(&global, &key)

@@ -929,16 +929,24 @@ impl FrameTree {
     pub fn Resources(&self, token: u64) -> Option<Rc<DocumentResourceFetcher>> {
         self.FrameDocument(token)?.Resources()
     }
+    /// DocumentLoader::LoadType of frame `token`. Blink's DocumentLoader always
+    /// has a load type (kStandard unless the navigation set another); a
+    /// request without navigation metadata (Page::Open, a plain OpenRequest,
+    /// data: chrome documents) left it unset here, which made every iframe in
+    /// such a document fail creation (FrameOwnerLoadError::ParentFrameFacts).
     pub fn LoadType(&self, token: u64) -> Option<navigation_history::FrameLoadType> {
         if token == self.root {
-            return self
-                .page
-                .upgrade()?
-                .main.document_loader_owners
-                .borrow()
-                .as_ref()?
-                .navigation
-                .LoadType();
+            return Some(
+                self.page
+                    .upgrade()?
+                    .main
+                    .document_loader_owners
+                    .borrow()
+                    .as_ref()?
+                    .navigation
+                    .LoadType()
+                    .unwrap_or(navigation_history::FrameLoadType::Standard),
+            );
         }
         let frame = self.Frame(token)?;
         if let Some(load_type) = frame.navigation.borrow().LoadType() {

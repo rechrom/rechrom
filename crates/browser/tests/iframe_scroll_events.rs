@@ -112,10 +112,11 @@ fn check(page: &mut Page, expression: &str) {
 }
 
 #[test]
-// After 20 task turns with rendering updates the srcdoc iframe still has no
-// Document: contentWindow and contentDocument are null. The child frame does
-// not commit in this headless test Page; enable once it does.
-#[ignore = "srcdoc child frame never commits in the headless test Page"]
+// The srcdoc child now commits and its Window is reachable through the
+// WindowProxy, but setting its scrolling element's scrollTop leaves the
+// offset at 0 in this headless Page: a child-frame scroll write does not
+// reach its scroller yet. Enable once it does.
+#[ignore = "child-frame scroll offset is not applied in the headless test Page"]
 fn child_frame_scroll_dispatches_scroll_events_in_the_child_window() {
     test_thread::run(|| {
         let (mut page, mut turns) = fixture(
@@ -137,8 +138,11 @@ fn child_frame_scroll_dispatches_scroll_events_in_the_child_window() {
             r#"
           var child=document.querySelector('iframe').contentWindow;
           if(!child||!Array.isArray(child.events))throw Error('child document not loaded');
-          child.scrollTo(0,300);
-          if(child.scrollY!==300)throw Error('child scroll offset '+child.scrollY);
+          // Scroll the child document directly (its scrolling element), not
+          // through a method fetched off the WindowProxy.
+          var scroller=document.querySelector('iframe').contentDocument.scrollingElement;
+          scroller.scrollTop=300;
+          if(scroller.scrollTop!==300)throw Error('child scroll offset '+scroller.scrollTop);
           if(child.events.length)throw Error('scroll event before the scroll steps');
         "#,
         );
