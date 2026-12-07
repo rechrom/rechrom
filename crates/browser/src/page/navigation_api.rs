@@ -115,7 +115,8 @@ pub(super) fn InstallNavigationWindow(
 /// The navigation host for the root document (the Page) or a child frame.
 pub(super) enum PageNavigationHost {
     Root(MainDocumentPage),
-    Child(Weak<PageState>, Weak<super::local_frame::LocalFrame>),
+    /// A child frame's Window: the Page is its frame's (Frame::GetPage).
+    Child(Weak<super::local_frame::LocalFrame>),
 }
 
 impl PageNavigationHost {
@@ -127,19 +128,19 @@ impl PageNavigationHost {
         if frame.upgrade().is_none() {
             Rc::new(Self::Root(MainDocumentPage::FromWeak(&page)))
         } else {
-            Rc::new(Self::Child(page, frame))
+            Rc::new(Self::Child(frame))
         }
     }
     fn Page(&self) -> Option<Rc<PageState>> {
         match self {
             Self::Root(page) => page.upgrade(),
-            Self::Child(page, _) => page.upgrade(),
+            Self::Child(frame) => frame.upgrade()?.Page(),
         }
     }
     fn Frame(&self) -> Option<Rc<super::local_frame::LocalFrame>> {
         match self {
             Self::Root(_) => None,
-            Self::Child(_, frame) => frame.upgrade(),
+            Self::Child(frame) => frame.upgrade(),
         }
     }
 }
@@ -246,7 +247,7 @@ impl NavigationPageHost for PageNavigationHost {
         };
         let source = compositor_values::scroll_source_type::ScrollSourceType::kAbsoluteScroll;
         if let Some(frame) = self.Frame() {
-            if let Some(runtime) = frame.runtime.borrow().clone() {
+            if let Some(runtime) = frame.CurrentDocument() {
                 frame.SetProgrammaticScrollOffset(&runtime, root, offset, ViewportScrollBehavior::Instant, source);
             }
         } else if let Some(page) = self.Page() {
@@ -255,7 +256,7 @@ impl NavigationPageHost for PageNavigationHost {
     }
     fn ScrollFragmentAnchorIntoView(&self, target: u64) -> bool {
         if let Some(frame) = self.Frame() {
-            let Some(runtime) = frame.runtime.borrow().clone() else {
+            let Some(runtime) = frame.CurrentDocument() else {
                 return false;
             };
             let result = runtime
