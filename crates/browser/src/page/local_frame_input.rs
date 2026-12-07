@@ -60,42 +60,16 @@ impl ChildInputGeometry {
         read: impl FnOnce(&PreparedPointerHitTest<'_>) -> T,
     ) -> Result<T, PointerGeometryError> {
         let (frame, runtime, page) = self.Owners()?;
-        // LayoutView::HitTest reads each LayoutObject's node on the child
-        // document's sequence (LayoutObject::GetNode).
-        let _document_lease = super::LeaseLayoutDocument(&runtime.doc.document);
-        let layout = runtime.doc.layout.borrow();
-        let output = layout.Query().Output().ok_or(PointerGeometryError::NoLayout)?;
-        let retained = layout
-            .GetLayoutResult()
-            .ok_or(PointerGeometryError::NoLayout)?;
-        let fragments =
-            PaintFragmentCursor::TryFromHandle(retained.Handle()).ok_or(PointerGeometryError::NoLayout)?;
-        let paint = page.paint_engine.borrow();
         let domain = frame
             .domain
             .upgrade()
             .ok_or(PointerGeometryError::Detached)?;
-        let document = runtime.doc.document.Handle();
-        let settings = page.interaction_text_settings.borrow();
-        Ok(read(&PreparedPointerHitTest {
-            document: &document,
-            layout: output,
-            fragments,
-            paint: paint.Query(),
-            paths: &paint_skia::path_hit_test::SkiaPathHitTestFactory,
-            child_frames: &super::local_frame::LocalFrameQueries {
-                domain: &domain,
-                paint: &paint,
-            },
-            viewport: self,
-            text_settings: settings.as_ref(),
-            native_paths: Arc::new(paint_skia::svg_shape_path::SkiaNativePathFactory),
-            editing_positions: runtime
-                .positions
-                .get()
-                .expect("child editing query owner")
-                .clone(),
-        }))
+        let positions = runtime
+            .positions
+            .get()
+            .expect("child editing query owner")
+            .clone();
+        super::pointer_geometry::QueryFrame(&page, &domain, &runtime.doc, self, positions, read)
     }
 }
 impl ResidentQueryViewport for ChildInputGeometry {
@@ -147,18 +121,9 @@ impl PagePointerGeometry for ChildInputGeometry {
         settings
     }
     fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, node: u64) -> bool {
-        let Ok((_, runtime, _)) = self.Owners() else {
-            return false;
-        };
-        let result = runtime
-            .doc.style
-            .borrow()
-            .Query()
-            .ChildrenOrSiblingsAffectedByActiveOrHover(
-                runtime.doc.document.borrow().GetDocument(),
-                node,
-            );
-        result
+        self.Owners().is_ok_and(|(_, runtime, _)| {
+            super::pointer_geometry::ChildrenOrSiblingsAffectedByActiveOrHover(&runtime.doc, node)
+        })
     }
     fn HitTest(
         &self,
@@ -245,8 +210,13 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
         node: u64,
     ) -> Option<Rc<dyn interaction::embedder::event_handler::AutoscrollLayout>>
     {
-        let (frame, runtime, _) = self.Owners().ok()?;
-        super::mouse_autoscroll::LayoutForChildNode(&frame, &runtime, node)
+        super::mouse_autoscroll::LayoutForNode(
+            super::local_frame_scroll::InteractionScrollOwner::Child {
+                frame: self.frame.clone(),
+                runtime: self.runtime.clone(),
+            },
+            node,
+        )
     }
     fn DragFrameToViewport(&self, point: gfx::Point) -> Option<gfx::Point> {
         let point = self.NonLocatedPointToRootFrame(point)?;

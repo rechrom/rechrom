@@ -1,4 +1,5 @@
 //! Leaf assembly of native scroll-control queries and source-owned effects.
+use super::local_frame_scroll::InteractionScrollOwner;
 use super::*;
 use foundation::{ Persistent};
 use interaction::{
@@ -9,6 +10,23 @@ use interaction::embedder::scroll::{ScrollbarGesture, ScrollbarThumbUse};
 use layout::mutation::{LayoutMutation, PointerMutation};
 use layout::{object::Scrollbar, queries::NativePointerResizeArea};
 impl PageState {
+    /// Document::UpdateStyleAndLayout for frame `token`'s Document, the main
+    /// frame's included (LocalFrameDomain::EnsureFocusLayout walks the
+    /// ancestors first); a failure reaches the PageClient.
+    pub(super) fn EnsureFrameLayout(&self, token: u64) {
+        let Some(domain) = self.local_frames.get() else {
+            return;
+        };
+        if token == domain.root {
+            // This Page is the local root: its own lifecycle, even while the
+            // frame tree publishes a replacement root owner.
+            self.EnsureLayoutOutput();
+            return;
+        }
+        if let Err(error) = domain.EnsureFocusLayout(token) {
+            self.client.borrow_mut().DidFail(&error.to_string());
+        }
+    }
     /// The scrollbar has no resident composited PaintedScrollbarLayer:
     /// Blink's ordinary targeted scrollbar paint invalidation, in the owning
     /// frame, then the pending compositor scroll offsets of that main frame.
@@ -38,11 +56,11 @@ struct OverlayTimer {
     area: NativePointerResizeArea,
 }
 pub(super) struct PagePointerScrollControlsProvider {
+    /// The LocalFrame whose Document these controls serve, the main frame
+    /// included.
+    frame: InteractionScrollOwner,
+    /// The containing Page: its task runner, timing and compositor owners.
     page: Weak<PageState>,
-    child: Option<(
-        Weak<super::local_frame::LocalFrame>,
-        Weak<super::local_frame::LocalFrameRuntime>,
-    )>,
     mouse: Rc<interaction::embedder::event_handler::MouseEventManagerState>,
     overlay: RefCell<HashMap<usize, OverlayTimer>>,
     generation: Cell<u64>,
@@ -52,41 +70,55 @@ impl PagePointerScrollControlsProvider {
         page: Weak<PageState>,
         mouse: Rc<interaction::embedder::event_handler::MouseEventManagerState>,
     ) -> Self {
-        Self {
-            page,
-            child: None,
-            mouse,
-            overlay: RefCell::new(HashMap::new()),
-            generation: Cell::new(0),
-        }
+        Self::ForFrame(InteractionScrollOwner::Root(page.clone()), page, mouse)
     }
     pub(super) fn ForChild(
         frame: &Rc<super::local_frame::LocalFrame>,
         runtime: &Rc<super::local_frame::LocalFrameRuntime>,
         mouse: Rc<interaction::embedder::event_handler::MouseEventManagerState>,
     ) -> Self {
-        let mut provider = Self::new(frame.domain.upgrade().unwrap().page.Downgrade(), mouse);
-        provider.child = Some((Rc::downgrade(frame), Rc::downgrade(runtime)));
-        provider
+        Self::ForFrame(
+            InteractionScrollOwner::Child {
+                frame: Rc::downgrade(frame),
+                runtime: Rc::downgrade(runtime),
+            },
+            frame.domain.upgrade().unwrap().page.Downgrade(),
+            mouse,
+        )
+    }
+    fn ForFrame(
+        frame: InteractionScrollOwner,
+        page: Weak<PageState>,
+        mouse: Rc<interaction::embedder::event_handler::MouseEventManagerState>,
+    ) -> Self {
+        Self {
+            frame,
+            page,
+            mouse,
+            overlay: RefCell::new(HashMap::new()),
+            generation: Cell::new(0),
+        }
     }
     fn state(&self) -> PointerFrameState {
         let page = self
             .page
             .upgrade()
             .expect("live pointer scroll-control Page");
-        let child = self.child.as_ref().map(|(frame, runtime)| {
-            let frame = frame.upgrade().expect("retained pointer Frame");
-            let runtime = runtime.upgrade().expect("retained pointer Document");
-            assert!(
-                frame.IsCurrentRuntime(&runtime),
-                "pointer runtime was retired"
-            );
-            (frame, runtime)
-        });
-        PointerFrameState { page, child }
+        // A child's owners resolve only while its runtime is the frame's
+        // current one.
+        let doc = self.frame.Doc().expect("pointer runtime was retired");
+        let identity = self.frame.FrameIdentity().expect("retained pointer Frame");
+        PointerFrameState {
+            page,
+            doc,
+            identity,
+            child: self.frame.ChildOwners(),
+        }
     }
     fn TimerTask(&self, task: ScrollbarTimerTask) -> super::popup_tasks::PageInteractionTask {
-        if let Some((frame, _)) = &self.child {
+        // The main frame's scrollbar timers are the Page's own task; a
+        // child's carry its frame identity and generation.
+        if let InteractionScrollOwner::Child { frame, .. } = &self.frame {
             let frame = frame.upgrade().expect("retained pointer Frame");
             super::popup_tasks::PageInteractionTask::ChildScrollbar {
                 frame: frame.state.Identity(),
@@ -98,28 +130,10 @@ impl PagePointerScrollControlsProvider {
         }
     }
 }
-impl PagePointerScrollControlsProvider {
-    fn PointFromRoot(&self, point: gfx::Point) -> gfx::Point {
-        let Some((frame, _)) = &self.child else {
-            return point;
-        };
-        let frame = frame.upgrade().expect("retained pointer Frame");
-        let point = frame
-            .domain
-            .upgrade()
-            .expect("retained FrameTree")
-            .RootPointToFrameFloat(
-                frame.state.Identity(),
-                gfx::PointF::new(point.x() as f32, point.y() as f32),
-            )
-            .expect("prepared embedded owner coordinates");
-        gfx::Point::new(point.x().round() as i32, point.y().round() as i32)
-    }
-}
 impl PagePointerScrollControls for PagePointerScrollControlsProvider {
     fn MouseInScrollbarFrameRect(&self, owner: &Persistent<Scrollbar>) -> bool {
         let point = self.mouse.LastKnownMousePositionInRootFrame();
-        let point = self.PointFromRoot(gfx::Point::new(
+        let point = self.state().PointFromRoot(gfx::Point::new(
             point.x().floor() as i32,
             point.y().floor() as i32,
         ));
@@ -260,17 +274,14 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         let input = scrollbar
             .InputScrollState()
             .expect("connected source scrollbar");
-        let target = if let Some((_, runtime)) = &state.child {
-            runtime.UserScrollAnimationTarget(input.area_identity)
-        } else {
-            state
-                .interaction_engine
-                .Scrolling()
-                .UserScrollAnimators(state.MainFrameIdentity())
-                .and_then(|animators| animators.Get(input.area_identity))
-                .and_then(|animator| animator.Snapshot().desired_target_offset)
-        }
-        .unwrap_or(input.current_offset);
+        // The frame's ScrollAnimators, kept by its ScrollingUnit entry.
+        let target = state
+            .interaction_engine
+            .Scrolling()
+            .UserScrollAnimators(state.identity)
+            .and_then(|animators| animators.Get(input.area_identity))
+            .and_then(|animator| animator.Snapshot().desired_target_offset)
+            .unwrap_or(input.current_offset);
         let geometry = state
             .Layout()
             .borrow()
@@ -306,7 +317,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         // the resident scrollbar owner then performs its box-local conversion.
         let point = state.Layout().borrow().Pointer().PointerScrollbarPointFromRootFrame(
             unsafe { &*owner.Get() },
-            self.PointFromRoot(point),
+            state.PointFromRoot(point),
         );
         point
     }
@@ -361,10 +372,12 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         area: &NativePointerResizeArea,
         point: gfx::Point,
     ) -> bool {
-        self.state()
+        let state = self.state();
+        let contains = state
             .Layout()
             .borrow()
-            .Pointer().PointerResizeAreaContainsTouchPoint(area, self.PointFromRoot(point))
+            .Pointer().PointerResizeAreaContainsTouchPoint(area, state.PointFromRoot(point));
+        contains
     }
     fn SetInResizeMode(&self, area: &NativePointerResizeArea, value: bool) {
         let state = self.state();
@@ -389,10 +402,12 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         area: &NativePointerResizeArea,
         point: gfx::Point,
     ) -> gfx::Transform {
-        self.state()
+        let state = self.state();
+        let transform = state
             .Layout()
             .borrow()
-            .Pointer().InitializePointerResizeTransform(area, self.PointFromRoot(point))
+            .Pointer().InitializePointerResizeTransform(area, state.PointFromRoot(point));
+        transform
     }
     fn Resize(
         &self,
@@ -405,7 +420,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
             state
                 .Layout()
                 .borrow()
-                .Pointer().PlanPointerResize(area, self.PointFromRoot(point), transform);
+                .Pointer().PlanPointerResize(area, state.PointFromRoot(point), transform);
         let Some(plan) = plan else {
             return Ok(());
         };
@@ -462,6 +477,11 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
 /// provider. Shared host timing/task services stay on the containing Page.
 struct PointerFrameState {
     page: Rc<PageState>,
+    /// The frame's Document and per-document engines.
+    doc: Rc<FrameDocument>,
+    /// The frame's identity in the frame tree.
+    identity: u64,
+    /// The child frame's owners; None for the main frame.
     child: Option<(
         Rc<super::local_frame::LocalFrame>,
         Rc<super::local_frame::LocalFrameRuntime>,
@@ -475,24 +495,27 @@ impl std::ops::Deref for PointerFrameState {
 }
 impl PointerFrameState {
     fn Layout(&self) -> &RefCell<layout::LayoutEngine> {
-        &self.child
-            .as_ref()
-            .map_or(&self.page.main, |(_, runtime)| &runtime.doc)
-            .layout
+        &self.doc.layout
     }
     fn Document(&self) -> &Rc<DocumentEngine> {
-        &self.child
-            .as_ref()
-            .map_or(&self.page.main, |(_, runtime)| &runtime.doc)
-            .document
+        &self.doc.document
+    }
+    /// LocalFrameView::ConvertFromRootFrame for the frame's view (identity
+    /// for the main frame).
+    fn PointFromRoot(&self, point: gfx::Point) -> gfx::Point {
+        self.page
+            .local_frames
+            .get()
+            .expect("retained FrameTree")
+            .RootPointToFrame(self.identity, point)
+            .expect("prepared embedded owner coordinates")
     }
     fn EnsureLayoutOutput(&self) {
-        if let Some((frame, runtime)) = &self.child {
-            frame.EnsureFocusLayout(runtime);
-        } else {
-            self.page.EnsureLayoutOutput();
-        }
+        self.page.EnsureFrameLayout(self.identity);
     }
+    // The main frame's DOM mutations go through the Page's mutation path
+    // (mutation observers, animation paint batch); a child's apply on its
+    // DocumentEngine and dirty the frame tree.
     fn ApplyDOMMutation(&self, mutation: dom::dom_mutation::DOMMutation) {
         if let Some((frame, runtime)) = &self.child {
             runtime

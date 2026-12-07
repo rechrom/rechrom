@@ -48,38 +48,70 @@ impl PagePointerGeometryProvider {
         read: impl FnOnce(&PreparedPointerHitTest<'_>) -> T,
     ) -> Result<T, PointerGeometryError> {
         let state = self.0.upgrade().ok_or(PointerGeometryError::Detached)?;
-        let document = state.main.document.Handle();
-        // LayoutView::HitTest reads each LayoutObject's node on the
-        // document's sequence (LayoutObject::GetNode).
-        let _document_lease = super::LeaseLayoutDocument(&state.main.document);
-        let layout = state.main.layout.borrow();
-        let output = layout.Query().Output().ok_or(PointerGeometryError::NoLayout)?;
-        let retained = layout
-            .GetLayoutResult()
-            .ok_or(PointerGeometryError::NoLayout)?;
-        let fragments = PaintFragmentCursor::TryFromHandle(retained.Handle())
-            .ok_or(PointerGeometryError::NoLayout)?;
-        let paint = state.paint_engine.borrow();
-        let text_settings = state.interaction_text_settings.borrow();
-        let query = PreparedPointerHitTest {
-            document: &document,
-            layout: output,
-            fragments,
-            paint: paint.Query(),
-            paths: &paint_skia::path_hit_test::SkiaPathHitTestFactory,
-            child_frames: &super::local_frame::LocalFrameQueries {
-                domain: state.local_frames.get().unwrap(),
-                paint: &paint,
-            },
-            viewport: &RootViewport,
-            text_settings: text_settings.as_ref(),
-            native_paths: Arc::new(paint_skia::svg_shape_path::SkiaNativePathFactory),
-            editing_positions: Rc::new(
-                super::resident_editing_positions::PageResidentEditingPositions(self.0.clone()),
-            ),
-        };
-        Ok(read(&query))
+        QueryFrame(
+            &state,
+            state.local_frames.get().unwrap(),
+            &state.main,
+            &RootViewport,
+            Rc::new(super::resident_editing_positions::PageResidentEditingPositions(
+                self.0.clone(),
+            )),
+            read,
+        )
     }
+}
+
+/// LayoutView::HitTest over one frame's resident owners, the main frame's or
+/// a child's, with the Page's PaintLayers and text settings. `viewport` is
+/// the frame's view conversion to the root frame.
+pub(super) fn QueryFrame<T>(
+    page: &PageState,
+    domain: &super::local_frame::LocalFrameDomain,
+    doc: &FrameDocument,
+    viewport: &dyn ResidentQueryViewport,
+    editing_positions: Rc<dyn interaction::embedder::editing::ResidentEditingPositionQueries>,
+    read: impl FnOnce(&PreparedPointerHitTest<'_>) -> T,
+) -> Result<T, PointerGeometryError> {
+    let document = doc.document.Handle();
+    // LayoutView::HitTest reads each LayoutObject's node on the frame
+    // document's sequence (LayoutObject::GetNode).
+    let _document_lease = super::LeaseLayoutDocument(&doc.document);
+    let layout = doc.layout.borrow();
+    let output = layout.Query().Output().ok_or(PointerGeometryError::NoLayout)?;
+    let retained = layout
+        .GetLayoutResult()
+        .ok_or(PointerGeometryError::NoLayout)?;
+    let fragments = PaintFragmentCursor::TryFromHandle(retained.Handle())
+        .ok_or(PointerGeometryError::NoLayout)?;
+    let paint = page.paint_engine.borrow();
+    let text_settings = page.interaction_text_settings.borrow();
+    let query = PreparedPointerHitTest {
+        document: &document,
+        layout: output,
+        fragments,
+        paint: paint.Query(),
+        paths: &paint_skia::path_hit_test::SkiaPathHitTestFactory,
+        child_frames: &super::local_frame::LocalFrameQueries {
+            domain,
+            paint: &paint,
+        },
+        viewport,
+        text_settings: text_settings.as_ref(),
+        native_paths: Arc::new(paint_skia::svg_shape_path::SkiaNativePathFactory),
+        editing_positions,
+    };
+    Ok(read(&query))
+}
+
+/// StyleEngine's ChildrenOrSiblingsAffectedByActiveOrHover over one frame's
+/// Document.
+pub(super) fn ChildrenOrSiblingsAffectedByActiveOrHover(doc: &FrameDocument, node: u64) -> bool {
+    let affected = doc
+        .style
+        .borrow()
+        .Query()
+        .ChildrenOrSiblingsAffectedByActiveOrHover(doc.document.borrow().GetDocument(), node);
+    affected
 }
 impl PagePointerGeometry for PagePointerGeometryProvider {
     fn EventHandlerHitTestNode(
@@ -117,15 +149,9 @@ impl PagePointerGeometry for PagePointerGeometryProvider {
         settings
     }
     fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, node: u64) -> bool {
-        let Some(state) = self.0.upgrade() else {
-            return false;
-        };
-        let affected = state
-            .main.style
-            .borrow()
-            .Query()
-            .ChildrenOrSiblingsAffectedByActiveOrHover(state.main.document.borrow().GetDocument(), node);
-        affected
+        self.0
+            .upgrade()
+            .is_some_and(|state| ChildrenOrSiblingsAffectedByActiveOrHover(&state.main, node))
     }
     fn HitTest(
         &self,

@@ -11,7 +11,7 @@ impl ResidentSelectControlHost {
         Self::Install(
             InteractionScrollOwner::Root(Rc::downgrade(page)),
             engine,
-            &page.main.document.Handle(),
+            &page.main,
         );
     }
     pub(super) fn Child(
@@ -25,58 +25,33 @@ impl ResidentSelectControlHost {
                 runtime: Rc::downgrade(runtime),
             },
             engine,
-            &runtime.doc.document.Handle(),
+            &runtime.doc,
         );
     }
     fn Install(
         owner: InteractionScrollOwner,
         engine: &interaction::Interaction<'static>,
-        document: &interaction::mutation::InteractionDocument,
+        doc: &FrameDocument,
     ) {
         let host = Rc::new(Self(owner));
         engine
             .FormControlState()
-            .SetSelectControlHost(document, host);
+            .SetSelectControlHost(&doc.document.Handle(), host);
     }
     fn Document(&self) -> Option<Rc<DocumentEngine>> {
-        match &self.0 {
-            InteractionScrollOwner::Root(page) => Some(page.upgrade()?.main.document.clone()),
-            InteractionScrollOwner::Child { .. } => Some(self.0.ChildOwners()?.1.doc.document.clone()),
-        }
+        Some(self.0.Doc()?.document.clone())
     }
+    // A child frame's owners resolve only while its runtime is current
+    // (`Page()` goes through `ChildOwners`).
     fn Engine(&self) -> Option<interaction::Interaction<'static>> {
         let page = self.0.Page()?;
         let domain = page.local_frames.get()?;
-        domain.FocusInteraction(match &self.0 {
-            InteractionScrollOwner::Root(_) => domain.root,
-            InteractionScrollOwner::Child { .. } => self.0.ChildOwners()?.0.state.Identity(),
-        })
+        domain.FocusInteraction(self.0.FrameIdentity()?)
     }
     fn EnsureLayout(&self) {
-        match &self.0 {
-            InteractionScrollOwner::Root(page) => {
-                if let Some(page) = page.upgrade() {
-                    page.EnsureLayoutOutput();
-                }
-            }
-            InteractionScrollOwner::Child { .. } => {
-                if let Some((frame, runtime)) = self.0.ChildOwners() {
-                    frame.EnsureFocusLayout(&runtime);
-                }
-            }
-        }
-    }
-    fn ApplyScroll(&self, result: layout::values::NativeScrollResult) {
-        match &self.0 {
-            InteractionScrollOwner::Root(page) => {
-                if let Some(page) = page.upgrade() {
-                    page.ApplyNativeScrollResult(result);
-                }
-            }
-            InteractionScrollOwner::Child { .. } => {
-                if let Some((frame, runtime)) = self.0.ChildOwners() {
-                    frame.ApplyNativeScrollResult(&runtime, result);
-                }
+        if let Some(page) = self.0.Page() {
+            if let Some(token) = self.0.FrameIdentity() {
+                page.EnsureFrameLayout(token);
             }
         }
     }
@@ -149,7 +124,7 @@ impl SelectControlHost for ResidentSelectControlHost {
                     .ScrollSelectOptionIntoView(container, option)
             })
         {
-            self.ApplyScroll(result);
+            self.0.ApplyNativeScrollResult(result);
         }
     }
     fn HasLayoutObject(&self, node: u64) -> bool {
