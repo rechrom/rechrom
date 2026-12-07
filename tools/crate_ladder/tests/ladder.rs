@@ -3003,3 +3003,216 @@ fn browser_runs_rendering_updates_only_from_page_lifecycle() {
         "rendering lifecycle updates outside page/lifecycle: {offenders:?}"
     );
 }
+
+/// Rust source of `crates/browser/src` outside test files, as
+/// (relative path, text with `//` comments removed).
+fn browser_page_sources() -> Vec<(String, String)> {
+    let src = root().join("crates/browser/src");
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    files.sort();
+    let mut out = Vec::new();
+    for path in files {
+        let relative = path.strip_prefix(&src).unwrap().to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
+        if relative.contains("test") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("read source");
+        let code: Vec<&str> = text.lines().map(strip_rust_line_comment).collect();
+        out.push((relative, code.join("\n")));
+    }
+    out
+}
+
+/// `line` without its trailing `//` comment (a `//` inside a string literal
+/// is kept; the char literal `'"'` does not open a string).
+fn strip_rust_line_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut in_string = false;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' if in_string => index += 1,
+            b'"' if !in_string && index > 0 && bytes[index - 1] == b'\'' && bytes.get(index + 1) == Some(&b'\'') => {}
+            b'"' => in_string = !in_string,
+            b'/' if !in_string && bytes.get(index + 1) == Some(&b'/') => return &line[..index],
+            _ => {}
+        }
+        index += 1;
+    }
+    line
+}
+
+/// Whether `code` names `needle` as a whole identifier (or path) token: no
+/// identifier character directly before or after it.
+fn names_identifier(code: &str, needle: &str) -> bool {
+    code.match_indices(needle).any(|(at, _)| {
+        let before = code[..at].chars().next_back();
+        let after = code[at + needle.len()..].chars().next();
+        !before.is_some_and(is_ident_char) && !after.is_some_and(is_ident_char)
+    })
+}
+
+/// Whether `code` reads the field `field` (`.field` not followed by an
+/// identifier character).
+fn reads_field(code: &str, field: &str) -> bool {
+    let needle = format!(".{field}");
+    code.match_indices(&needle).any(|(at, _)| !code[at + needle.len()..].chars().next().is_some_and(is_ident_char))
+}
+
+/// The lines of the brace block opened on `lines[start]` (or the first line
+/// after it holding `{`), up to its closing brace.
+fn brace_block<'a>(lines: &[&'a str], start: usize) -> Vec<&'a str> {
+    let mut depth = 0i32;
+    let mut opened = false;
+    let mut out = Vec::new();
+    for line in &lines[start..] {
+        out.push(*line);
+        for c in line.chars() {
+            match c {
+                '{' => {
+                    depth += 1;
+                    opened = true;
+                }
+                '}' => depth -= 1,
+                ';' if !opened => return out,
+                _ => {}
+            }
+        }
+        if opened && depth <= 0 {
+            break;
+        }
+    }
+    out
+}
+
+/// The retired frame-model names stay gone. The Page has three state
+/// concepts, as Blink's Page / LocalFrame / Document: `PageState`, each
+/// `LocalFrame` in the `FrameTree`, and each frame's current `FrameDocument`,
+/// which a navigation replaces. No runtime/domain wrapper, page-service bag,
+/// "for new document" rebuild path or page-owner rebinding may come back.
+#[test]
+fn browser_frame_model_names_no_retired_concepts() {
+    const RETIRED: &[(&str, &str)] = &[
+        ("LocalFrameRuntime", "a frame's Document state is FrameDocument"),
+        ("LocalFrameDomain", "the frame tree is FrameTree, reached through PageState::FrameTree()"),
+        ("PageDomainServices", "page-level services are PageState fields"),
+        ("ForNewDocument", "a navigation replaces the frame's FrameDocument; the Page state is not rebuilt"),
+        ("LocalFramePageOwner::Rebind", "a LocalFrame's PageState owner is fixed for the Page's life"),
+    ];
+    let mut offenders = Vec::new();
+    for (relative, code) in browser_page_sources() {
+        for (name, why) in RETIRED {
+            if names_identifier(&code, name) {
+                offenders.push(format!("{relative}: {name} ({why})"));
+            }
+        }
+        // A `Rebind` method declared on LocalFramePageOwner, however it is called.
+        let lines: Vec<&str> = code.lines().collect();
+        for (index, line) in lines.iter().enumerate() {
+            let trimmed = line.trim_start();
+            if (trimmed.starts_with("impl LocalFramePageOwner") || trimmed.starts_with("impl super::local_frame::LocalFramePageOwner"))
+                && brace_block(&lines, index).iter().any(|l| names_identifier(l, "fn Rebind"))
+            {
+                offenders.push(format!(
+                    "{relative}: fn Rebind in impl LocalFramePageOwner (a LocalFrame's PageState owner is fixed for the Page's life)"
+                ));
+            }
+        }
+    }
+    assert!(offenders.is_empty(), "retired frame-model concepts reappeared in crates/browser/src: {offenders:?}");
+}
+
+/// A per-document owner is one type for the main frame and an iframe, as
+/// Blink's LocalFrame / Document are: no new owner may split into a
+/// `Root(..)` (main frame) / `Child..` (iframe) enum. The listed enums are
+/// the splits still open; remove an entry when its split is folded (the
+/// test fails on a stale entry too).
+#[test]
+fn browser_adds_no_root_child_owner_split() {
+    const ALLOWED: &[(&str, &str)] = &[
+        // remaining split: the main frame's lifecycle host reaches the Page
+        // through MainDocumentPage, an iframe's through its LocalFrame and
+        // FrameDocument (Blink: one LocalFrameView per frame).
+        ("page/lifecycle.rs", "FrameLifecycleHost"),
+        // remaining split: main-frame scroll effects route through the Page
+        // (MainDocumentPage), an iframe's through its LocalFrame and
+        // FrameDocument (Blink: one ScrollableArea owner per frame view).
+        ("page/local_frame_scroll.rs", "InteractionScrollOwner"),
+        // remaining split: the main window's Navigation API host is the Page
+        // (MainDocumentPage), an iframe's its PageState + LocalFrame (Blink:
+        // one NavigationApi per LocalDOMWindow).
+        ("page/navigation_api.rs", "PageNavigationHost"),
+    ];
+    let mut found = Vec::new();
+    for (relative, code) in browser_page_sources() {
+        let lines: Vec<&str> = code.lines().collect();
+        for (index, line) in lines.iter().enumerate() {
+            let trimmed = line.trim_start();
+            let Some(at) = trimmed.find("enum ") else { continue };
+            let before = &trimmed[..at];
+            if !(before.is_empty() || before.ends_with("pub ") || before.ends_with(") ")) {
+                continue;
+            }
+            let name: String = trimmed[at + "enum ".len()..].chars().take_while(|c| is_ident_char(*c)).collect();
+            if name.is_empty() {
+                continue;
+            }
+            let body = brace_block(&lines, index);
+            let has_variant = |variant: &str| {
+                body.iter().any(|l| {
+                    l.trim_start()
+                        .strip_prefix(variant)
+                        .is_some_and(|rest| !rest.chars().next().is_some_and(is_ident_char))
+                })
+            };
+            let has_root = body.iter().any(|l| l.trim_start().starts_with("Root("));
+            if has_root && has_variant("Child") {
+                found.push((relative.clone(), name));
+            }
+        }
+    }
+    let new: Vec<_> = found
+        .iter()
+        .filter(|(file, name)| !ALLOWED.iter().any(|(f, n)| *f == file.as_str() && *n == name.as_str()))
+        .map(|(file, name)| format!("{file}: enum {name}"))
+        .collect();
+    assert!(
+        new.is_empty(),
+        "new Root/Child owner enums in crates/browser/src {new:?}: give the main frame and an iframe one owner over \
+         LocalFrame / FrameDocument instead of a Root/Child split"
+    );
+    let stale: Vec<_> = ALLOWED
+        .iter()
+        .filter(|(file, name)| !found.iter().any(|(f, n)| f.as_str() == *file && n.as_str() == *name))
+        .map(|(file, name)| format!("{file}: enum {name}"))
+        .collect();
+    assert!(stale.is_empty(), "Root/Child split folded, remove its allowance from ALLOWED: {stale:?}");
+}
+
+/// The frame tree is reached through `PageState::FrameTree()`; the
+/// `local_frames` field is read only where it is built and lent.
+#[test]
+fn browser_reaches_frame_tree_through_accessor() {
+    const ALLOWED: &[&str] = &[
+        // PageState::FrameTree() / FrameTreeOpt() lend the field.
+        "page/local_frame.rs",
+        // Page construction builds the FrameTree and hands it to the
+        // frame-owner loading client while PageState is being assembled.
+        "page/construction.rs",
+    ];
+    let mut offenders = Vec::new();
+    for (relative, code) in browser_page_sources() {
+        if ALLOWED.contains(&relative.as_str()) {
+            continue;
+        }
+        if reads_field(&code, "local_frames") {
+            offenders.push(relative);
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "PageState::local_frames read outside its accessor and construction in {offenders:?}: reach the frame tree \
+         through PageState::FrameTree()"
+    );
+}

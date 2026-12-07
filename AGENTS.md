@@ -91,6 +91,11 @@ frame `FrameTree::main_frame` or an iframe; identity, tree links, owner
 element) and each frame's current Document state (`FrameDocument`: DOM,
 style, layout, loader, resources, Window, view). A navigation, in the main
 frame as in an iframe, replaces only that frame's `FrameDocument`.
+`tools/crate_ladder` (`browser_frame_model_names_no_retired_concepts`,
+`browser_adds_no_root_child_owner_split`,
+`browser_reaches_frame_tree_through_accessor`) keeps retired frame names
+out, lists the remaining Root/Child owner splits and keeps the frame tree
+behind `PageState::FrameTree()`.
 The application embedding (`apps/rechrom`) supplies platform services,
 BeginFrame sources, thread placement, event pumping, render targets and
 presentation.
