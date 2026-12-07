@@ -1017,7 +1017,10 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
         node: u64,
     ) -> Option<Rc<dyn interaction::embedder::event_handler::AutoscrollLayout>>
     {
-        mouse_autoscroll::LayoutForNode(&self.0.upgrade()?, node)
+        mouse_autoscroll::LayoutForNode(
+            local_frame_scroll::InteractionScrollOwner::Root(self.0.clone()),
+            node,
+        )
     }
     fn ScheduleAutoscrollAnimation(&self) {
         if let Some(state) = self.0.upgrade() {
