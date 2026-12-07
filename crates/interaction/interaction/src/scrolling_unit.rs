@@ -43,33 +43,16 @@ use blocking_wheel_event_regions::{BlockingWheelEventRegions, WheelEventRegionRe
 // fragment geometry changes.
 #[derive(Default)]
 pub struct ScrollingUnit {
-    root_animators: RefCell<Option<Rc<ProgrammaticScrollAnimatorRegistry>>>,
     frame_animators: RefCell<HashMap<InteractionFrameId, Rc<ProgrammaticScrollAnimatorRegistry>>>,
-    root_scroll: RefCell<Option<Rc<LocalFrameScrollOwners>>>,
     frame_scroll: RefCell<HashMap<InteractionFrameId, Rc<LocalFrameScrollOwners>>>,
     blocking_wheel_event_regions: RefCell<WheelEventRegionResolver>,
 }
 
 impl ScrollingUnit {
-    /// The root frame view's ProgrammaticScrollAnimators. Their offsets and
-    /// frame requests leave through `effects` as the frame's ScrollEffects,
-    /// synchronously; `host` answers ScheduleAnimation's acceptance.
-    pub fn InstallRootAnimators(
-        &self,
-        host: Rc<dyn ProgrammaticScrollFrameHost>,
-        effects: ScrollEffectEmitter,
-    ) {
-        let animators = LocalFrameScrollOwners::ProgrammaticScrollAnimators(host, effects);
-        let previous = self.root_animators.replace(Some(Rc::new(animators)));
-        assert!(previous.is_none(), "root ProgrammaticScrollAnimators installed once");
-    }
-
-    pub fn RootAnimators(&self) -> Option<Rc<ProgrammaticScrollAnimatorRegistry>> {
-        self.root_animators.borrow().clone()
-    }
-
-    /// A child frame's new document installed its scroll animators; the
-    /// previous document's are dropped with it.
+    /// A frame's new document (the main frame's included) installed its
+    /// ProgrammaticScrollAnimators; the previous document's are dropped with
+    /// it. Their offsets and frame requests leave through `effects` as the
+    /// frame's ScrollEffects; `host` answers ScheduleAnimation's acceptance.
     pub fn InstallFrameAnimators(
         &self,
         frame: InteractionFrameId,
@@ -96,42 +79,30 @@ impl ScrollingUnit {
 
     /// EventHandler construction for the frame's current layout viewport
     /// (event_handler.cc:284): a new ScrollManager whose ScrollableAreas start
-    /// with fresh ScrollAnimators, replacing the previous view's. `None`
-    /// names the root frame. Everything the owners produce leaves through
+    /// with fresh ScrollAnimators, replacing the previous view's. Every
+    /// frame, the main frame included, is keyed by its identity. Everything the owners produce leaves through
     /// `effects`, synchronously.
     pub fn AssembleFrameScroll(
         &self,
-        frame: Option<InteractionFrameId>,
+        frame: InteractionFrameId,
         host: Rc<dyn LocalFrameScrollHost>,
         effects: ScrollEffectEmitter,
     ) -> Rc<LocalFrameScrollOwners> {
         let animators = Rc::new(LocalFrameScrollOwners::UserScrollAnimators(effects.clone()));
         let owners = Rc::new(LocalFrameScrollOwners::new(host, effects, animators));
-        match frame {
-            None => {
-                self.root_scroll.replace(Some(owners.clone()));
-            }
-            Some(frame) => {
-                self.frame_scroll
-                    .borrow_mut()
-                    .insert(frame, owners.clone());
-            }
-        }
+        self.frame_scroll.borrow_mut().insert(frame, owners.clone());
         owners
     }
 
     /// The frame's scroll owners, if its EventHandler has been assembled.
-    pub fn FrameScroll(&self, frame: Option<InteractionFrameId>) -> Option<Rc<LocalFrameScrollOwners>> {
-        match frame {
-            None => self.root_scroll.borrow().clone(),
-            Some(frame) => self.frame_scroll.borrow().get(&frame).cloned(),
-        }
+    pub fn FrameScroll(&self, frame: InteractionFrameId) -> Option<Rc<LocalFrameScrollOwners>> {
+        self.frame_scroll.borrow().get(&frame).cloned()
     }
 
     /// The frame's user ScrollAnimators (ScrollableArea::GetScrollAnimator).
     pub fn UserScrollAnimators(
         &self,
-        frame: Option<InteractionFrameId>,
+        frame: InteractionFrameId,
     ) -> Option<Rc<UserScrollAnimatorRegistry>> {
         self.FrameScroll(frame).map(|owners| owners.Animators().clone())
     }
@@ -172,10 +143,8 @@ impl ScrollingUnit {
     pub(crate) fn DidBindDocument(&self, frame: InteractionFrameId, main_frame: bool) {
         if main_frame {
             *self.blocking_wheel_event_regions.borrow_mut() = Default::default();
-            self.root_scroll.replace(None);
-        } else {
-            self.frame_scroll.borrow_mut().remove(&frame);
         }
+        self.frame_scroll.borrow_mut().remove(&frame);
     }
 }
 

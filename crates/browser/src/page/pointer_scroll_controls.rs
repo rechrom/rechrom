@@ -266,7 +266,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
             state
                 .interaction_engine
                 .Scrolling()
-                .UserScrollAnimators(None)
+                .UserScrollAnimators(state.MainFrameIdentity())
                 .and_then(|animators| animators.Get(input.area_identity))
                 .and_then(|animator| animator.Snapshot().desired_target_offset)
         }

@@ -741,7 +741,7 @@ impl Page {
                     .state
                     .interaction_engine
                     .Scrolling()
-                    .FrameScroll(None)
+                    .FrameScroll(self.state.MainFrameIdentity())
                     .ok_or(ResidentCursorError::MissingScrollOwner)?
                     .ScrollManager();
                 let hit_testing = self.state.interaction_engine.HitTesting();

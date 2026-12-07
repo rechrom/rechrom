@@ -437,7 +437,6 @@ impl PageState {
         // The ConstraintSpace is the Page domain's live owner, which survives
         // navigation.
         state.AttachStyleEnvironment();
-        state.InstallProgrammaticScroll();
         // WebFrameWidgetImpl::SetCursor: cursor changes reach the embedder.
         let cursor_state = Rc::downgrade(&state);
         state
@@ -469,6 +468,9 @@ impl PageState {
             assert!(state.local_frames.set(domain).is_ok());
             assert!(state.frame_owner_loading_client.set(frame_client).is_ok());
         }
+        // After the frame tree exists: the animators are keyed by the main
+        // frame's identity.
+        state.InstallProgrammaticScroll();
         state.BindWindowEventTiming(
             state.local_frames.get().unwrap().root,
             &state.main.document,

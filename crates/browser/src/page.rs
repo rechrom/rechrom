@@ -2011,7 +2011,7 @@ impl Page {
             .state
             .interaction_engine
             .Scrolling()
-            .FrameScroll(None)
+            .FrameScroll(self.state.MainFrameIdentity())
             .is_some_and(|owners| owners.LayoutViewportIdentity() == layout_viewport_identity)
         {
             return;

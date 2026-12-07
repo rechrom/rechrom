@@ -159,10 +159,10 @@ impl InteractionScrollOwner {
         let (frame, runtime) = (frame.upgrade()?, runtime.upgrade()?);
         frame.IsCurrentRuntime(&runtime).then_some((frame, runtime))
     }
-    /// The ScrollingUnit's key for this frame: None for the root frame.
+    /// The ScrollingUnit's key for this frame (the main frame's included).
     pub(super) fn FrameIdentity(&self) -> Option<interaction::mutation::InteractionFrameId> {
         match self {
-            Self::Root(_) => None,
+            Self::Root(page) => Some(page.upgrade()?.MainFrameIdentity()),
             Self::Child { frame, .. } => frame.upgrade().map(|frame| frame.state.Identity()),
         }
     }
@@ -212,10 +212,10 @@ impl InteractionScrollOwner {
     }
     /// The frame's ProgrammaticScrollAnimators, owned by the ScrollingUnit.
     pub(super) fn ProgrammaticAnimators(&self) -> Option<Rc<ProgrammaticScrollAnimatorRegistry>> {
-        match self {
-            Self::Root(page) => Some(page.upgrade()?.ProgrammaticAnimations()),
-            Self::Child { .. } => self.ChildOwners()?.0.ProgrammaticAnimations(),
-        }
+        self.Page()?
+            .interaction_engine
+            .Scrolling()
+            .FrameAnimators(self.FrameIdentity()?)
     }
     pub(super) fn SetProgrammaticScrollOffset(
         &self,
@@ -340,7 +340,11 @@ impl InteractionScrollOwner {
             .expect("frame scroll owners assemble in a live Page")
             .interaction_engine
             .Scrolling()
-            .AssembleFrameScroll(self.FrameIdentity(), host, self.ScrollEffects());
+            .AssembleFrameScroll(
+                self.FrameIdentity().expect("live frame identity"),
+                host,
+                self.ScrollEffects(),
+            );
         assert!(engine.Bind(interaction::mutation::InteractionBinding::NativeWheelEventHandler {
             scroll: owners.clone(),
             features: interaction::embedder::scroll::MouseWheelFeatures {

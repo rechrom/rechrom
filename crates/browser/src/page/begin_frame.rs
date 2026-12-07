@@ -398,7 +398,7 @@ impl Page {
             // scroll events and requestAnimationFrame observe the new offset.
             self.state.TickProgrammaticScroll(args.frame_time);
             // ScrollAnimator::TickAnimation for the root frame's user scrolls.
-            if let Some(owners) = self.state.interaction_engine.Scrolling().FrameScroll(None) {
+            if let Some(owners) = self.state.interaction_engine.Scrolling().FrameScroll(self.state.MainFrameIdentity()) {
                 let now = self.state.compositor_executor.TimeTicks(args.frame_time);
                 if owners.TickAnimations(now) {
                     self.state.animation_begin_frame_requested.set(true);

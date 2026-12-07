@@ -6,17 +6,21 @@ use super::local_frame_scroll::InteractionScrollOwner;
 use super::*;
 use interaction::embedder::scroll::{ProgrammaticScrollAnimatorRegistry, ProgrammaticScrollRequest};
 impl PageState {
+    /// The main frame's identity in the frame tree (its InteractionFrameId).
+    pub(super) fn MainFrameIdentity(&self) -> u64 {
+        self.local_frames.get().expect("main frame tree").root
+    }
     pub(super) fn InstallProgrammaticScroll(self: &Rc<Self>) {
         let owner = InteractionScrollOwner::Root(Rc::downgrade(self));
         let effects = owner.ScrollEffects();
         self.interaction_engine
             .Scrolling()
-            .InstallRootAnimators(Rc::new(owner), effects);
+            .InstallFrameAnimators(self.MainFrameIdentity(), Rc::new(owner), effects);
     }
     pub(super) fn ProgrammaticAnimations(&self) -> Rc<ProgrammaticScrollAnimatorRegistry> {
         self.interaction_engine
             .Scrolling()
-            .RootAnimators()
+            .FrameAnimators(self.MainFrameIdentity())
             .expect("Frame installed ProgrammaticScrollAnimator")
     }
     pub(super) fn SetProgrammaticScrollOffset(

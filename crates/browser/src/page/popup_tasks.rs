@@ -407,7 +407,7 @@ impl LocalFrameViewScrollableAreas for PageFrameViewScrollableAreas {
         let Some(state) = self.page.upgrade() else {
             return Vec::new();
         };
-        let animators = state.interaction_engine.Scrolling().UserScrollAnimators(None);
+        let animators = state.interaction_engine.Scrolling().UserScrollAnimators(state.MainFrameIdentity());
         let areas = state.main.layout.borrow().Pointer().RegisteredScrollableAreas();
         areas
             .into_iter()
