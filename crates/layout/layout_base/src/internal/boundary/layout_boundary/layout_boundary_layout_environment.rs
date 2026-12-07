@@ -9,27 +9,17 @@ use super::*;
 
 // cpp: layoutng/internal/boundary/layout_boundary.cc:2502-2514
 struct InputTextAndImageScopes {
-    text_transform: Box<InputTextTransformResolver>,
-    text_transform_scope: Option<TextTransformResolverScope<'static>>,
     shape_images: Box<ShapeImageResolver>,
     shape_image_scope: Option<ShapeImageResolverScope<'static>>,
 }
 
 impl InputTextAndImageScopes {
     fn new(space: &ConstraintSpace) -> Self {
-        let mut text_transform = Box::new(InputTextTransformResolver::new(
-            space.text_transform.clone(),
-        ));
-        let text_transform_ptr = text_transform.as_mut() as *mut dyn TextTransformResolver;
-        let text_transform_scope =
-            Some(unsafe { TextTransformResolverScope::new_from_raw(text_transform_ptr) });
         let shape_images = Box::new(ShapeImageResolver::new(&space.images));
         let shape_image_ptr = shape_images.as_ref() as *const ShapeImageResolver;
         let shape_image_scope =
             Some(unsafe { ShapeImageResolverScope::new_from_raw(shape_image_ptr) });
         Self {
-            text_transform,
-            text_transform_scope,
             shape_images,
             shape_image_scope,
         }
@@ -39,9 +29,8 @@ impl InputTextAndImageScopes {
 impl Drop for InputTextAndImageScopes {
     fn drop(&mut self) {
         // C++ destroys fields in reverse construction order. Restore both
-        // TLS slots before dropping their boxed resolvers.
+        // TLS slot before dropping their boxed resolvers.
         self.shape_image_scope.take();
-        self.text_transform_scope.take();
     }
 }
 

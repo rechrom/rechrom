@@ -18,7 +18,6 @@ use super::style_cached_data::StyleCachedData;
 use super::style_ray::StyleRay;
 use super::style_transform::MotionPathBox;
 use crate::css::style_color::StyleColor;
-use crate::text_transform_services::CurrentTextTransformResolver;
 
 // cpp: layoutng_style/style/computed_style_layout.cc:34-48
 #[allow(non_snake_case)]
@@ -93,25 +92,26 @@ impl ComputedStyle {
         &self,
         text: &String,
         previous_character: u16,
-        offset_map: Option<&mut TextOffsetMap>,
+        mut offset_map: Option<&mut TextOffsetMap>,
     ) -> String {
         if self.TextTransform() == ETextTransform::kNone {
             return text.clone();
         }
-        let resolver = CurrentTextTransformResolver();
-        let Some(resolver) = resolver else {
-            return text.clone();
-        };
         if self.TextTransform() == ETextTransform::kMathAuto {
             return ApplyMathAutoTransform(text, offset_map);
         }
-        unsafe { resolver.as_ref() }.Transform(
+        let output = super::text_transform::TransformText(
             self.TextTransform(),
-            self.Locale(),
-            text,
+            &self.Locale().Utf8(),
+            text.Span16().unwrap_or_default(),
             previous_character,
-            offset_map,
-        )
+            |source, target| {
+                if let Some(offset_map) = offset_map.as_deref_mut() {
+                    offset_map.Append(source as _, target as _);
+                }
+            },
+        );
+        String::from_utf16(&output)
     }
 
     // cpp: layoutng_style/style/computed_style.h:1223

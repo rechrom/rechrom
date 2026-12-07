@@ -222,7 +222,6 @@ pub mod values {
         PaintPathCommand, PaintPathVerb, Position, Size, SvgLengthAdjust, SvgMarkerData,
         SvgMarkerOrient, SvgShapeData, SvgShapeGeometry, SvgTextPathData, SvgUseData,
         SvgViewBoxData, SvgViewportData, SvgViewportLength, TextAreaSizing, TextFieldSizing,
-        TextOffsetMapping, TextTransform, TextTransformProvider, TextTransformResult,
         TrackedElementFrameToken, TrackedElementRelativeRect, TrackedElementSubRect,
         TrackedElementSubRectType, TransformMatrix, VideoLayoutState, ViewportGeometry, WhiteSpace,
     };

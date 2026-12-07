@@ -60,7 +60,6 @@ use layout_style::style::computed_style::{
 use layout_style::style::computed_style_constants::{EFillBox, EVerticalAlign, PseudoId};
 use layout_style::style::gap_data_list::GapDataListIterator;
 use layout_style::style::grid_enums::GridTrackSizingDirection;
-use layout_style::text_transform_services::{TextTransformResolver, TextTransformResolverScope};
 
 use crate::internal::boundary::input::{CurrentFontResolver, FontResolverScope};
 use crate::internal::constraint_space::ConstraintSpace as LayoutConstraintSpace;
@@ -78,7 +77,6 @@ use crate::internal::layout_input::{
     BorderLineStyle, ConstraintSpace, Edges,
     FontSmoothing, FontVariation,
     NodeKind, Offset, PaintImage, Position, Size,
-    TextTransform, TextTransformProvider,
     TransformMatrix, WritingMode,
 };
 use crate::internal::layout_invalidation_reason::{kFontsChanged, kStyleChange};
@@ -103,8 +101,6 @@ const OPTICAL_SIZE_TAG: u32 = u32::from_be_bytes(*b"opsz");
 mod layout_reuse_layout_environment_cache;
 use layout_reuse_layout_environment_cache::FontBinding;
 pub(crate) use layout_reuse_layout_environment_cache::ReusableLayoutEnvironment;
-mod layout_algo_inline_text_input_environment;
-use layout_algo_inline_text_input_environment::InputTextTransformResolver;
 mod layout_boundary_layout_environment;
 pub use layout_boundary_layout_environment::LayoutEnvironment;
 

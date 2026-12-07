@@ -84,7 +84,6 @@ pub(super) fn SameConstraints(a: &ConstraintSpace, b: &ConstraintSpace) -> bool 
     SameConstraintScalars(a, b)
         && SameOptionalArc(&a.hyphenation, &b.hyphenation)
         && SameOptionalArc(&a.phrase_break, &b.phrase_break)
-        && SameOptionalArc(&a.text_transform, &b.text_transform)
         && SameOptionalArc(&a.font_backend_factory, &b.font_backend_factory)
         && a.font_queries == b.font_queries
         && a.fonts == b.fonts

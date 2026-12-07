@@ -42,7 +42,6 @@ impl ReusableLayoutEnvironment {
                 control_theme: input.control_theme,
                 hyphenation: input.hyphenation.clone(),
                 phrase_break: input.phrase_break.clone(),
-                text_transform: input.text_transform.clone(),
                 font_backend_factory: input.font_backend_factory.clone(),
                 font_engine: input.font_engine.clone(),
                 fonts: input.fonts.clone(),
@@ -79,7 +78,6 @@ impl ReusableLayoutEnvironment {
                     .map_or(0, font_engine::system::FontQueryCollector::BindingRevision)
             && same_provider(&self.snapshot.hyphenation, &space.hyphenation)
             && same_provider(&self.snapshot.phrase_break, &space.phrase_break)
-            && same_provider(&self.snapshot.text_transform, &space.text_transform)
             // Width/height change constraints and line breaking, not the
             // OpenType faces or resolved font requests cached here. Styles
             // computed from viewport units/media queries retain their normal

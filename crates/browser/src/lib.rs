@@ -34,7 +34,6 @@ mod svg_image_tests;
 mod table_layout_tests;
 #[cfg(test)]
 mod test_thread;
-mod text_transform;
 pub use persistent_layout::LayoutPersistentDocument;
 
 // Shared Layout registry; missing source package slots retain source
@@ -284,9 +283,6 @@ pub fn CreateBrowserConstraintsWithFontBackendFactory(
     }]
     .into();
     space.font_queries = Some(font_engine::system::FontQueryCollector::default());
-    space.text_transform = Some(std::sync::Arc::new(
-        text_transform::BrowserTextTransformProvider,
-    ));
     if let Some(started) = started {
         eprintln!(
             "browser-constraints-profile width={width} height={height} ms={:.3}",

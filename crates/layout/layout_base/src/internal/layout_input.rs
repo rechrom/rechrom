@@ -333,27 +333,6 @@ pub enum TextCombine {
     kAll,
 }
 
-// C++ permits OR results that are not named enumerators, so keep the raw bits.
-// cpp: layoutng/internal/layout_input.h:173-187
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TextTransform(pub u32);
-impl TextTransform {
-    pub const kNone: Self = Self(0);
-    pub const kCapitalize: Self = Self(1 << 0);
-    pub const kUppercase: Self = Self(1 << 1);
-    pub const kLowercase: Self = Self(1 << 2);
-    pub const kFullWidth: Self = Self(1 << 3);
-    pub const kFullSizeKana: Self = Self(1 << 4);
-    pub const kMathAuto: Self = Self(1 << 5);
-}
-impl std::ops::BitOr for TextTransform {
-    type Output = Self;
-    fn bitor(self, right: Self) -> Self {
-        Self(self.0 | right.0)
-    }
-}
-
 // cpp: layoutng/internal/layout_input.h:182-204
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -959,32 +938,6 @@ pub use image_resource::PaintImage;
 pub use text_break::hyphenation::HyphenationProvider;
 pub use text_break::phrase_break_services::PhraseBreakProvider;
 
-// cpp: layoutng/internal/layout_input.h:1090-1099
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TextOffsetMapping {
-    pub source: usize,
-    pub target: usize,
-}
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct TextTransformResult {
-    pub text: Vec<u16>,
-    pub offset_map: Vec<TextOffsetMapping>,
-}
-
-// cpp: layoutng/internal/layout_input.h:1101-1112
-// Kept: embedder service, implemented by
-// browser::BrowserTextTransformProvider.
-#[allow(non_snake_case)]
-pub trait TextTransformProvider {
-    fn Transform(
-        &self,
-        transform: TextTransform,
-        locale: &str,
-        text: &[u16],
-        previous_character: u16,
-    ) -> TextTransformResult;
-}
-
 /// Explicit viewport for the isolated SVG document image's root. Ordinary
 /// inline SVG roots never receive this SVGImage::SetContainerSize input.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1034,7 +987,6 @@ pub struct ConstraintSpace {
     pub control_theme: ControlThemeMetrics,
     pub hyphenation: Option<std::sync::Arc<dyn HyphenationProvider>>,
     pub phrase_break: Option<std::sync::Arc<dyn PhraseBreakProvider>>,
-    pub text_transform: Option<std::sync::Arc<dyn TextTransformProvider>>,
     pub font_backend_factory:
         Option<std::sync::Arc<dyn font_engine::embedder::FontBackendFactory>>,
     /// Pure font-discovery outbox; the embedding drains it between passes.
@@ -1076,7 +1028,6 @@ impl Default for ConstraintSpace {
             control_theme: ControlThemeMetrics::default(),
             hyphenation: None,
             phrase_break: None,
-            text_transform: None,
             font_backend_factory: None,
             font_engine: None,
             font_queries: None,

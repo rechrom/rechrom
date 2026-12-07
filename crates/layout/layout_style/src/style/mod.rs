@@ -21,6 +21,7 @@ pub mod computed_style_initial_values;
 pub mod computed_style_initial_values_providers;
 pub mod computed_style_layout;
 pub mod computed_style_text_align;
+pub mod text_transform;
 pub mod content_data;
 pub mod counter_directives;
 pub mod css_timing_data;

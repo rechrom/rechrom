@@ -137,7 +137,6 @@ impl LayoutEngine {
                 "providers_same",
                 (SameOptionalArc(&self.constraints_.hyphenation, &space.hyphenation)
                     && SameOptionalArc(&self.constraints_.phrase_break, &space.phrase_break)
-                    && SameOptionalArc(&self.constraints_.text_transform, &space.text_transform)
                     && SameOptionalArc(
                         &self.constraints_.font_backend_factory,
                         &space.font_backend_factory,
