@@ -181,7 +181,7 @@ impl FrameTree {
             child.navigation.borrow_mut().pending_history_restore = None;
             child.MarkNavigationDirty();
         }
-        if let Some(page) = self.page.upgrade() {
+        if let Some(page) = self.main_frame.Page() {
             if frame == self.root {
                 let snapshot = self.SnapshotHistoryItem(
                     &loader.CurrentHistoryItem().expect("committed history"),

@@ -77,7 +77,7 @@ impl NativeAnchorNavigationHost {
         Some(self.token)
     }
     fn Page(&self) -> Option<Rc<PageState>> {
-        self.FrameDomain()?.page.upgrade()
+        self.FrameDomain()?.main_frame.Page()
     }
     fn Document(&self) -> Rc<DocumentEngine> {
         self.FrameDomain()

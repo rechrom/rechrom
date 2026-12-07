@@ -74,7 +74,6 @@ pub(super) struct LocalFrameNavigation {
 /// commits (DocumentLoader::CommitNavigation -> InstallNewDocument).
 struct FrameDocumentLoader {
     frame: Weak<LocalFrame>,
-    page: Weak<PageState>,
     /// The request context this navigation fetches with before commit.
     navigation_fetcher: Rc<ResourceFetcher>,
     document: std::cell::OnceCell<Rc<DocumentEngine>>,
@@ -92,7 +91,6 @@ struct FrameDocumentLoader {
     runtime: std::cell::OnceCell<Rc<FrameDocument>>,
 }
 struct FrameLoadClient {
-    page: Weak<PageState>,
     frame: Weak<LocalFrame>,
 }
 impl ScriptLoadClient for FrameLoadClient {
@@ -107,13 +105,14 @@ impl ScriptLoadClient for FrameLoadClient {
     fn DidApplyStyleSheet(&mut self, _: &str) {
         self.DidPumpParser();
     }
+    // LocalFrameClient reaches the embedder through Frame::GetPage.
     fn DidReportScriptError(&mut self, error: &JavaScriptException) {
-        if let Some(page) = self.page.upgrade() {
+        if let Some(page) = self.frame.upgrade().and_then(|frame| frame.Page()) {
             page.client.borrow_mut().DidReportScriptError(error);
         }
     }
     fn DidFailResource(&mut self, url: &str, error: &str) {
-        if let Some(page) = self.page.upgrade() {
+        if let Some(page) = self.frame.upgrade().and_then(|frame| frame.Page()) {
             page.client.borrow_mut().DidFail(&format!("{url}: {error}"));
         }
     }
@@ -132,7 +131,9 @@ struct FormTaskRunner {
     /// held so the post never borrows the Window bindings a running script
     /// call may hold.
     task_runner: Option<webapi::realm_global::WindowTaskQueue>,
-    page: Weak<PageState>,
+    /// The tree's main frame, whose Document's popup task queue takes the
+    /// task when the target Window is gone.
+    main_frame: Weak<LocalFrame>,
 }
 struct FormTask(Rc<RefCell<Option<Box<dyn FnOnce()>>>>);
 impl interaction::embedder::navigation::CancellableNavigationTask
@@ -165,8 +166,12 @@ impl interaction::embedder::navigation::FormSubmissionTaskRunner
                     }
                 }),
             );
-        } else if let Some(page) = self.page.upgrade() {
-            let document = page.main.document.borrow().GetDocument().RootHandle();
+        } else if let Some((page, main)) = self
+            .main_frame
+            .upgrade()
+            .and_then(|frame| Some((frame.Page()?, frame.CurrentDocument()?)))
+        {
+            let document = main.document.borrow().GetDocument().RootHandle();
             page.popup_tasks.Post(
                 document,
                 0.0,
@@ -306,10 +311,13 @@ impl FrameTree {
                 })
                 .unwrap_or_default()
         };
-        let Some(page) = self.page.upgrade() else {
+        if self.main_frame.Page().is_none() {
+            return;
+        }
+        let Some(tree) = self.main_frame.Tree() else {
             return;
         };
-        let weak_domain = Rc::downgrade(page.FrameTree());
+        let weak_domain = Rc::downgrade(&tree);
         let generation = target_frame.as_ref().map(|frame| frame.generation.get());
         let document = self
             .Document(source)
@@ -324,7 +332,7 @@ impl FrameTree {
         let runner = FormTaskRunner {
             window,
             task_runner,
-            page: self.page.Downgrade(),
+            main_frame: Rc::downgrade(&self.main_frame),
         };
         let navigate = Box::new(move || {
             let Some(domain) = weak_domain.upgrade() else {
@@ -352,12 +360,12 @@ impl FrameTree {
                 }
             }
             if external {
-                if let Some(page) = domain.page.upgrade() {
+                if let Some(page) = domain.main_frame.Page() {
                     page.client.borrow_mut().DidRequestNavigation(&request);
                 }
             } else if target == domain.root {
                 request.target = NavigationTarget::SelfFrame;
-                if let Some(page) = domain.page.upgrade() {
+                if let Some(page) = domain.main_frame.Page() {
                     page.client.borrow_mut().DidRequestNavigation(&request);
                 }
             } else if let Some(frame) = domain.Frame(target) {
@@ -477,7 +485,7 @@ impl FrameTree {
             let pending = frame.navigation.borrow_mut().pending.take();
             if let Some(pending) = pending {
                 if !pending.load_type.IsTraversal() {
-                    if let Some(page) = self.page.upgrade() {
+                    if let Some(page) = self.main_frame.Page() {
                         page.SaveHistoryState();
                     }
                 }
@@ -508,7 +516,7 @@ impl LocalFrame {
     pub(super) fn MarkNavigationDirty(&self) {
         if let Some(domain) = self.domain.upgrade() {
             domain.dirty.set(true);
-            if let Some(page) = domain.page.upgrade() {
+            if let Some(page) = domain.main_frame.Page() {
                 page.ScheduleVisualUpdate();
                 if let Some(runtime) = self.runtime.borrow().as_ref() {
                     runtime
@@ -661,9 +669,8 @@ impl FrameDocumentLoader {
             .domain
             .upgrade()
             .ok_or_else(|| io::Error::other("detached frame"))?;
-        let page = domain
-            .page
-            .upgrade()
+        frame
+            .Page()
             .ok_or_else(|| io::Error::other("detached Page"))?;
         let parent_resources = domain
             .Resources(frame.parent)
@@ -689,12 +696,10 @@ impl FrameDocumentLoader {
         engine.Apply(loader::LoaderMutation::BindRequiredDocumentPolicy(navigation.policy.required_document.clone())).expect("loader input cannot fail");
         engine.Query().NavigationState().SetLoadType(navigation.load_type);
         let client = Rc::new(RefCell::new(FrameLoadClient {
-            page: Rc::downgrade(&page),
             frame: Rc::downgrade(frame),
         }));
         Ok(Rc::new(FrameDocumentLoader {
             frame: Rc::downgrade(frame),
-            page: Rc::downgrade(&page),
             navigation_fetcher,
             document: Default::default(),
             resources: Default::default(),
@@ -1039,7 +1044,7 @@ impl LoaderHost for FrameLoaderHost {
                         .InitializeCommitted(loader.clone(), host_runtime)
                 });
             });
-        } else if let Some(page) = self.0.page.upgrade() {
+        } else if let Some(page) = frame.Page() {
             page.PublishChildHistory(
                 loader
                     .LoadType()
@@ -1087,7 +1092,7 @@ impl LoaderHost for FrameLoaderHost {
                 bindings: window.web_api.DOMBindings().clone(),
                 pending_host_errors: None,
             }),
-            owner.page.clone(),
+            owner.frame.clone(),
             owner.constraints.clone(),
         )
     }

@@ -490,7 +490,7 @@ impl LoaderHost for PageLoaderHost<'_> {
             self.state.main.document.Handle(),
             self.resources.clone(),
             self.scripts.as_deref().map(PageScripts::LoaderServices),
-            Rc::downgrade(&*self.state),
+            Rc::downgrade(&self.state.FrameTree().main_frame),
             self.state.constraints.clone(),
         )
     }

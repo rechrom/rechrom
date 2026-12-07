@@ -153,7 +153,7 @@ pub(super) fn FrameDocumentServices(
     document: Rc<RefCell<DOM>>,
     resources: Rc<DocumentResourceFetcher>,
     scripts: Option<LoaderScriptServices>,
-    page: Weak<PageState>,
+    frame: Weak<super::local_frame::LocalFrame>,
     constraints: Rc<RefCell<ConstraintSpace>>,
 ) -> LoaderDocumentServices {
     LoaderDocumentServices {
@@ -162,7 +162,7 @@ pub(super) fn FrameDocumentServices(
             resources,
             scripts,
             render_blocking_media_matches: Rc::new(move |condition| {
-                let Some(page) = page.upgrade() else {
+                let Some(page) = frame.upgrade().and_then(|frame| frame.Page()) else {
                     return false;
                 };
                 let constraints = constraints.borrow();
