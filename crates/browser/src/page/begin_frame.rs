@@ -63,7 +63,7 @@ impl Page {
     pub(super) fn PresentedFrameHasCurrentLayoutResult(&self) -> bool {
         self.frame.as_ref().is_some_and(|frame| {
             self.state
-                .layout_engine
+                .main.layout
                 .borrow()
                 .GetLayoutResult()
                 .is_some_and(|resident| {
@@ -241,7 +241,7 @@ impl Page {
                     || self.state.dirty.get()
                     || self.hover_state_dirty
                     || (self.scripts.is_some()
-                        && self.state.document.HasPendingScrollEvents())))
+                        && self.state.main.document.HasPendingScrollEvents())))
             || self.state.animation_begin_frame_requested.get()
             || self.resources.HasAnimatedImages()
             || self
@@ -445,7 +445,7 @@ impl Page {
                                 autoscroll_now,
                             ),
                             interaction::mutation::TurnScope::Document(
-                                &self.state.document.Handle(),
+                                &self.state.main.document.Handle(),
                             ),
                         )
                         .map_err(|error| io::Error::other(error.to_string()))?;
@@ -460,7 +460,7 @@ impl Page {
             // the retained scroll properties before script geometry queries;
             // otherwise getBoundingClientRect() would rebuild layout merely to
             // discover the offset that the compositor already applied.
-            if self.state.document.HasPendingScrollEvents() {
+            if self.state.main.document.HasPendingScrollEvents() {
                 self.state.ApplyPendingScrollUpdates(self.frame.as_mut());
             }
             // CSSOM View scroll steps run in the rendering opportunity before
@@ -656,7 +656,7 @@ impl Page {
                 self.UpdateFrameAndStartVisibleDeferredImages()?;
             }
             self.DrainFrameInputsWith(raf_aligned)?;
-            if self.state.document.HasPendingScrollEvents() {
+            if self.state.main.document.HasPendingScrollEvents() {
                 self.state.ApplyPendingScrollUpdates(self.frame.as_mut());
             }
             if let Some(scripts) = &mut self.scripts {

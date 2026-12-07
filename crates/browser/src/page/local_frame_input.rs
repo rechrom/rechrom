@@ -62,8 +62,8 @@ impl ChildInputGeometry {
         let (frame, runtime, page) = self.Owners()?;
         // LayoutView::HitTest reads each LayoutObject's node on the child
         // document's sequence (LayoutObject::GetNode).
-        let _document_lease = super::LeaseLayoutDocument(&runtime.document);
-        let layout = runtime.layout.borrow();
+        let _document_lease = super::LeaseLayoutDocument(&runtime.doc.document);
+        let layout = runtime.doc.layout.borrow();
         let output = layout.Query().Output().ok_or(PointerGeometryError::NoLayout)?;
         let retained = layout
             .GetLayoutResult()
@@ -75,7 +75,7 @@ impl ChildInputGeometry {
             .domain
             .upgrade()
             .ok_or(PointerGeometryError::Detached)?;
-        let document = runtime.document.Handle();
+        let document = runtime.doc.document.Handle();
         let settings = page.interaction_text_settings.borrow();
         Ok(read(&PreparedPointerHitTest {
             document: &document,
@@ -151,11 +151,11 @@ impl PagePointerGeometry for ChildInputGeometry {
             return false;
         };
         let result = runtime
-            .style
+            .doc.style
             .borrow()
             .Query()
             .ChildrenOrSiblingsAffectedByActiveOrHover(
-                runtime.document.borrow().GetDocument(),
+                runtime.doc.document.borrow().GetDocument(),
                 node,
             );
         result
@@ -265,8 +265,8 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
             return false;
         };
         frame.EnsureFocusLayout(&runtime);
-        let _document_lease = super::LeaseLayoutDocument(&runtime.document);
-        let layout = runtime.layout.borrow();
+        let _document_lease = super::LeaseLayoutDocument(&runtime.doc.document);
+        let layout = runtime.doc.layout.borrow();
         let Some(output) = layout.Query().Output() else {
             return false;
         };
@@ -279,7 +279,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
     ) -> Option<(foundation::PhysicalOffset, f32)> {
         let (frame, runtime, _) = self.Owners().ok()?;
         let (point, zoom) = {
-            let layout = runtime.layout.borrow();
+            let layout = runtime.doc.layout.borrow();
             let object = layout.Pointer().MouseCoordinateLayout(node)?;
             layout.Pointer().SimulatedClickRootFrameCenter(&object)?
         };
@@ -297,7 +297,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
     }
     fn HasFrameView(&self) -> bool {
         self.Owners()
-            .is_ok_and(|(_, runtime, _)| runtime.layout.borrow().Query().Output().is_some())
+            .is_ok_and(|(_, runtime, _)| runtime.doc.layout.borrow().Query().Output().is_some())
     }
     fn HasContentLayout(&self) -> bool {
         self.HasFrameView()
@@ -326,14 +326,14 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
         self.Owners()
             .ok()?
             .1
-            .layout
+            .doc.layout
             .borrow()
             .Pointer().MouseLayoutViewportScrollOffsetInt()
     }
     fn HasLayoutObject(&self, node: u64) -> bool {
         self.Owners().is_ok_and(|(_, runtime, _)| {
             runtime
-                .layout
+                .doc.layout
                 .borrow()
                 .EventRegistry()
                 .EventRegistryLayout(Some(node))
@@ -342,9 +342,9 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
     }
     fn IsUserScrollable(&self, node: u64) -> bool {
         self.Owners().is_ok_and(|(_, runtime, _)| {
-            let _document_lease = super::LeaseLayoutDocument(&runtime.document);
+            let _document_lease = super::LeaseLayoutDocument(&runtime.doc.document);
             let result = runtime
-                .layout
+                .doc.layout
                 .borrow()
                 .Query().Output()
                 .and_then(|output| output.Node(node))
@@ -354,9 +354,9 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
     }
     fn IsCanvasLayoutObject(&self, node: u64) -> bool {
         self.Owners().is_ok_and(|(_, runtime, _)| {
-            let _document_lease = super::LeaseLayoutDocument(&runtime.document);
+            let _document_lease = super::LeaseLayoutDocument(&runtime.doc.document);
             let result = runtime
-                .layout
+                .doc.layout
                 .borrow()
                 .Query().Output()
                 .and_then(|output| output.Node(node))
@@ -487,7 +487,7 @@ impl LocalFrameRuntime {
             .borrow()
             .window
             .as_ref()
-            .is_some_and(|window| Rc::ptr_eq(&window.document, &self.document))
+            .is_some_and(|window| Rc::ptr_eq(&window.document, &self.doc.document))
         {
             return;
         }
@@ -502,9 +502,9 @@ impl LocalFrameRuntime {
                 break;
             }
             frame.EnsureFocusLayout(self);
-            let document = self.document.Handle();
+            let document = self.doc.document.Handle();
             let prepared = {
-                let layout = self.layout.borrow();
+                let layout = self.doc.layout.borrow();
                 layout.Query().Output().map(|output| {
                     engine.ResumeFormSubmission(
                         &document,
@@ -557,7 +557,7 @@ impl LocalFrame {
         match effect {
             interaction::output::InteractionEffect::MouseClickActivation { target_node_id } => {
                 let document = runtime
-                    .document
+                    .doc.document
                     .borrow()
                     .GetDocument()
                     .RootHandle()
@@ -587,7 +587,7 @@ impl LocalFrame {
                 entries,
             } => {
                 let url = runtime
-                    .document
+                    .doc.document
                     .borrow()
                     .GetDocument()
                     .DocumentURL()
@@ -801,7 +801,7 @@ impl LocalFrameDomain {
                 .borrow()
                 .window
                 .clone()
-                .filter(|window| Rc::ptr_eq(&window.document, &runtime.document));
+                .filter(|window| Rc::ptr_eq(&window.document, &runtime.doc.document));
             if let Some(window) = window {
                 self.WithInputListeners(frame.state.Identity(), |engine, _| {
                     window.interaction.CompleteFormSubmissions(engine)
@@ -861,7 +861,7 @@ impl LocalFrameDomain {
             .values()
             .find(|frame| {
                 frame.runtime.borrow().as_ref().is_some_and(|runtime| {
-                    let owner = runtime.document.borrow();
+                    let owner = runtime.doc.document.borrow();
                     let document = owner.GetDocument();
                     document
                         .FindNodeById(id)

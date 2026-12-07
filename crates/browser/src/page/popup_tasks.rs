@@ -272,7 +272,7 @@ impl EventHandlerTaskRunner for NativeEventHandlerTimerServices {
             .Frame(self.frame)
             .map_or(0, |frame| frame.generation.get());
         let index = Self::Index(task.kind);
-        let root_document = page.document.borrow().GetDocument().RootHandle();
+        let root_document = page.main.document.borrow().GetDocument().RootHandle();
         let token = page.popup_tasks.Post(
             root_document,
             delay.as_secs_f64(),
@@ -306,7 +306,7 @@ impl PagePopupLifecycleServices {
         self.page
             .upgrade()
             .filter(|state| {
-                let owner = state.document.borrow();
+                let owner = state.main.document.borrow();
                 owner.GetDocument().RootHandle() == self.document && owner.GetDocument().IsActive()
             })
             .ok_or_else(|| PointerDomError::Lifecycle("popup Document is detached".into()))
@@ -331,8 +331,8 @@ impl PopupLifecycleServices for PagePopupLifecycleServices {
     fn DialogRectContains(&self, node: u64, x: f64, y: f64) -> Result<bool, PointerDomError> {
         let state = self.State()?;
         state.EnsureLayoutOutputForNode(node);
-        let _document_lease = super::LeaseLayoutDocument(&state.document);
-        let layout = state.layout_engine.borrow();
+        let _document_lease = super::LeaseLayoutDocument(&state.main.document);
+        let layout = state.main.layout.borrow();
         let output = layout
             .Query().Output()
             .ok_or(PointerDomError::MissingDialogGeometry(node))?;
@@ -343,7 +343,7 @@ impl PopupLifecycleServices for PagePopupLifecycleServices {
         };
         let zoom = state.constraints.borrow().layout_zoom_factor as f32;
         let standardized_zoom = state
-            .document
+            .main.document
             .borrow()
             .GetDocument()
             .StandardizedBrowserZoomEnabled();
@@ -359,8 +359,8 @@ impl PopupLifecycleServices for PagePopupLifecycleServices {
     ) -> Result<Option<Vec<gfx::QuadF>>, PointerDomError> {
         let state = self.State()?;
         state.EnsureLayoutOutputForNode(node);
-        let _document_lease = super::LeaseLayoutDocument(&state.document);
-        let layout = state.layout_engine.borrow();
+        let _document_lease = super::LeaseLayoutDocument(&state.main.document);
+        let layout = state.main.layout.borrow();
         let output = layout
             .Query().Output()
             .ok_or(PointerDomError::MissingDialogGeometry(node))?;
@@ -408,7 +408,7 @@ impl LocalFrameViewScrollableAreas for PageFrameViewScrollableAreas {
             return Vec::new();
         };
         let animators = state.interaction_engine.Scrolling().UserScrollAnimators(None);
-        let areas = state.layout_engine.borrow().Pointer().RegisteredScrollableAreas();
+        let areas = state.main.layout.borrow().Pointer().RegisteredScrollableAreas();
         areas
             .into_iter()
             .map(|area| {
@@ -433,7 +433,7 @@ impl PageState {
         let engine = self.RootInteraction();
         match engine {
             Some(engine) => engine
-                .ApplyPopupMutation(&self.document.Handle(), mutation)
+                .ApplyPopupMutation(&self.main.document.Handle(), mutation)
                 .map_err(PopupMutationError),
             None => Ok(false),
         }
@@ -445,7 +445,7 @@ impl PageState {
         let engine = self.RootInteraction();
         if let Some(engine) = engine {
             engine
-                .DrainPopupLifecycle(&self.document.Handle())
+                .DrainPopupLifecycle(&self.main.document.Handle())
                 .unwrap_or_else(|error| std::panic::panic_any(error));
         }
     }
@@ -458,10 +458,10 @@ impl PageState {
         }
     }
     pub(super) fn InstallPopupTaskServices(self: &Rc<Self>) {
-        let identity = self.document.borrow().GetDocument().RootHandle();
+        let identity = self.main.document.borrow().GetDocument().RootHandle();
         self.popup_tasks.RetainDocument(identity);
         if self
-            .document
+            .main.document
             .borrow()
             .GetDocument()
             .PopupLifecycleState()
@@ -471,7 +471,7 @@ impl PageState {
             return;
         }
         InstallPopupLifecycleServices(
-            &self.document.Handle(),
+            &self.main.document.Handle(),
             Rc::new(PagePopupLifecycleServices {
                 page: Rc::downgrade(self),
                 document: identity,
@@ -497,7 +497,7 @@ impl Page {
                 return Ok(false);
             };
             let active = {
-                let owner = self.state.document.borrow();
+                let owner = self.state.main.document.borrow();
                 owner.GetDocument().RootHandle() == task.document && owner.GetDocument().IsActive()
             };
             if !active {
@@ -562,7 +562,7 @@ impl Page {
                 scripts.RunInteractionTask(task.task)?;
             } else {
                 let root = self.state.local_frames.get().unwrap().root;
-                let document = self.state.document.Handle();
+                let document = self.state.main.document.Handle();
                 let engine = &self.state.interaction_engine;
                 let ran = task.task.AdvanceInteraction(&mut |mutation| {
                     engine.Advance(

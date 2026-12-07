@@ -43,7 +43,7 @@ impl PageState {
                 return;
             };
             let Some(result) = state
-                .layout_engine
+                .main.layout
                 .borrow_mut()
                 .Resources()
                 .UpdateHTMLImageResource(node, update)
@@ -58,7 +58,7 @@ impl PageState {
             state.scroll_only.set(false);
             state.dirty.set(true);
         }));
-        self.style_engine
+        self.main.style
             .borrow()
             .Query()
             .CSSOMSource()
@@ -109,12 +109,12 @@ impl PageState {
             validate_form: None,
             read_frame: Some(local_frame_window::FrameReader(
                 Rc::downgrade(state.local_frames.get().unwrap()),
-                state.document.clone(),
+                state.main.document.clone(),
             )),
             event_clock: Some(self.InteractionEventClock()),
             cssom_document: self.resources.borrow().as_ref().map(|resources| {
                 (
-                    self.style_engine.borrow().Query().CSSOMSource(),
+                    self.main.style.borrow().Query().CSSOMSource(),
                     resources.ReferrerPolicyReadHandle(),
                 )
             }),
@@ -171,10 +171,10 @@ impl PageState {
                 // LayoutView's PaintLayerScrollableArea its offset (the
                 // offset's only owner); canonical Style supplies scroll policy.
                 viewport_scroll.EnsureLayoutOutput();
-                let _document_lease = LeaseLayoutDocument(&viewport_scroll.document);
-                let layout = viewport_scroll.layout_engine.borrow();
+                let _document_lease = LeaseLayoutDocument(&viewport_scroll.main.document);
+                let layout = viewport_scroll.main.layout.borrow();
                 let range = layout.Query().Output()?.Root().ScrollRange();
-                let owner = viewport_scroll.document.borrow();
+                let owner = viewport_scroll.main.document.borrow();
                 let tree = owner.GetDocument();
                 let root = tree
                     .Node(tree.Root())
@@ -204,8 +204,8 @@ impl PageState {
                     return None;
                 }
                 let query = layout::result::LayoutMetric::try_from(name).ok()?;
-                let _document_lease = LeaseLayoutDocument(&metric.document);
-                let layout = metric.layout_engine.borrow();
+                let _document_lease = LeaseLayoutDocument(&metric.main.document);
+                let layout = metric.main.layout.borrow();
                 let output = layout.Query().Output()?;
                 output.Node(id).map_or(Some(0.0), |node| node.Metric(query))
             })),
@@ -213,8 +213,8 @@ impl PageState {
             // UpdateStyleAndLayoutForNode, then the collector.
             read_inner_text: Some(Box::new(move |element: dom::Element| {
                 inner_text.EnsureLayoutOutputForNode(element.Id());
-                let layout = inner_text.layout_engine.borrow();
-                let owner = inner_text.document.borrow();
+                let layout = inner_text.main.layout.borrow();
+                let owner = inner_text.main.document.borrow();
                 let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
                 local_frame_window::ElementInnerTextFromLayout(
                     layout.Query().Output().as_ref(),
@@ -231,13 +231,13 @@ impl PageState {
                 }
                 let frame_layout_zoom = geometry.constraints.borrow().layout_zoom_factor as f32;
                 let standardized_browser_zoom = geometry
-                    .document
+                    .main.document
                     .borrow()
                     .GetDocument()
                     .StandardizedBrowserZoomEnabled();
-                let _document_lease = LeaseLayoutDocument(&geometry.document);
+                let _document_lease = LeaseLayoutDocument(&geometry.main.document);
                 let rects = geometry
-                    .layout_engine
+                    .main.layout
                     .borrow()
                     .Query().Output()
                     .and_then(|output| output.Node(id))

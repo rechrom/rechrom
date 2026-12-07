@@ -20,8 +20,8 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
                 .expect("active viewport geometry");
             return state.web_view_zoom.borrow().VisibleRect(facts.size);
         }
-        let _document_lease = super::LeaseLayoutDocument(&state.document);
-        let layout = state.layout_engine.borrow();
+        let _document_lease = super::LeaseLayoutDocument(&state.main.document);
+        let layout = state.main.layout.borrow();
         layout
             .Query().Output()
             .expect("cursor layout view")
@@ -40,10 +40,10 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
             .borrow()
             .clone()
             .expect("embedding interaction text settings");
-        let has_layout_view = state.layout_engine.borrow().Query().Output().is_some();
+        let has_layout_view = state.main.layout.borrow().Query().Output().is_some();
         interaction::embedder::editing::ContainsPoint(
                 selection,
-                state.document.Handle(),
+                state.main.document.Handle(),
                 &interaction::embedder::hit_test::PointerGeometrySelectionView(
                     Rc::new(super::pointer_geometry::PagePointerGeometryProvider(
                         self.0.clone(),
@@ -57,7 +57,7 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
     }
     fn VisibleSelectionInDomTreeIsNone(&self) -> bool {
         let state = self.0.upgrade().expect("live cursor frame");
-        let selections = &state.layout_editing.selections;
+        let selections = &state.main.editing.selections;
         selections.DOMSelection().is_none()
             && selections.Document().is_none()
             && selections.ActiveControl().is_none()
@@ -73,7 +73,7 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
         // ancestor style/tree phase, then sync the existing attachment owner.
         let state = self.0.upgrade().expect("live selection document");
         let scope = {
-            let mut owner = state.document.borrow_mut();
+            let mut owner = state.main.document.borrow_mut();
             let document = owner.GetDocumentMut();
             let Some(index) = document
                 .FindNodeById(node)
@@ -92,18 +92,18 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
         };
         state.ResolveStyles();
         {
-            let mut layout = state.layout_engine.borrow_mut();
-            let mut document = state.document.borrow_mut();
+            let mut layout = state.main.layout.borrow_mut();
+            let mut document = state.main.document.borrow_mut();
             crate::page::lifecycle::layout_step::SynchronizeLayoutTreeWithEngine(
                 &mut layout,
                 &mut document,
-                &state.interaction.borrow(),
+                &state.main.interaction_state.borrow(),
                 &state.constraints.borrow(),
             );
         }
-        dom::attribute_lifecycle::DrainAttributeLifecycle(&state.document.Handle());
+        dom::attribute_lifecycle::DrainAttributeLifecycle(&state.main.document.Handle());
         state
-            .document
+            .main.document
             .borrow_mut()
             .GetDocumentMut()
             .EndDisplayLockForcedUpdate(scope);
@@ -113,8 +113,8 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
         point: gfx::PointF,
     ) -> gfx::PointF {
         let state = self.0.upgrade().expect("live cursor frame");
-        let _document_lease = super::LeaseLayoutDocument(&state.document);
-        let layout = state.layout_engine.borrow();
+        let _document_lease = super::LeaseLayoutDocument(&state.main.document);
+        let layout = state.main.layout.borrow();
         layout
             .Query().Output()
             .expect("cursor layout view")
@@ -125,8 +125,8 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
         rect: gfx::RectF,
     ) -> gfx::RectF {
         let state = self.0.upgrade().expect("live cursor frame");
-        let _document_lease = super::LeaseLayoutDocument(&state.document);
-        let layout = state.layout_engine.borrow();
+        let _document_lease = super::LeaseLayoutDocument(&state.main.document);
+        let layout = state.main.layout.borrow();
         layout
             .Query().Output()
             .expect("cursor layout view")
@@ -141,7 +141,7 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
         let state = self.0.upgrade()?;
         super::pointer_geometry::PagePointerGeometryProvider(self.0.clone())
             .Query(|query| {
-                let owner = state.document.borrow();
+                let owner = state.main.document.borrow();
                 let settings = state.interaction_text_settings.borrow();
                 let settings = settings
                     .as_ref()
@@ -166,7 +166,7 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
         let state = self.0.upgrade()?;
         super::pointer_geometry::PagePointerGeometryProvider(self.0.clone())
             .Query(|query| {
-                let owner = state.document.borrow();
+                let owner = state.main.document.borrow();
                 let settings = state.interaction_text_settings.borrow();
                 let settings = settings
                     .as_ref()

@@ -99,21 +99,17 @@ pub(super) struct LocalFrame {
 /// LocalFrame's actual Document, FrameLoader and LocalFrameView owners. The
 /// local root alone owns PaintController/Compositor; children own native Layout.
 pub(super) struct LocalFrameRuntime {
-    pub document: Rc<DocumentEngine>,
+    /// The frame's Document and per-document engines.
+    pub doc: FrameDocument,
     pub(super) window_credentialless: bool,
     pub loader: Option<RefCell<loader::document_loader::DocumentLoader>>,
     pub(super) navigation_state: std::cell::OnceCell<Rc<loader::document_loader::DocumentLoaderNavigationState>>,
     pub resources: Rc<DocumentResourceFetcher>,
-    pub style: RefCell<style::StyleEngine>,
-    pub layout: RefCell<layout::LayoutEngine>,
     pub constraints: Rc<RefCell<ConstraintSpace>>,
     pub view: Rc<LocalFrameView>,
     hit_test: interaction::embedder::hit_test::LayoutViewHitTestState,
-    pub editing: Rc<layout::values::LayoutEditingState>,
-    pub interaction_state: Rc<RefCell<UserInteractionState>>,
     pub(super) interaction_scroll: RefCell<Option<super::local_frame_scroll::ChildInteractionScroll>>,
     pub(super) compositor_scroll_pending: Cell<bool>,
-    pub(super) blocking_wheel_registry_dirty: Cell<bool>,
     pub(super) frame_interaction:
         std::cell::OnceCell<super::local_frame_focus::FrameInteraction>,
     pub pending_text_overflow_layout_invalidations: RefCell<Vec<u64>>,
@@ -231,14 +227,14 @@ impl CurrentLocalFrameQuery<'_> {
 impl LocalChildFrameHitTest for CurrentLocalFrameQuery<'_> {
     fn Facts(&self) -> Result<LocalChildFrameFacts, NativeHitTestRequiredPort> {
         let runtime = self.Validate()?;
-        let doc = runtime.document.borrow();
+        let doc = runtime.doc.document.borrow();
         let state = doc.GetDocument().Lifecycle().GetState();
         let facts = LocalChildFrameFacts {
             should_throttle_rendering: runtime.view.should_throttle.get(),
             has_document: true,
             is_prepaint_clean: state >= dom::document_lifecycle::LifecycleState::PrePaintClean
                 && state < dom::document_lifecycle::LifecycleState::Stopping,
-            has_layout_view: runtime.layout.borrow().Pointer().HasLayoutView(),
+            has_layout_view: runtime.doc.layout.borrow().Pointer().HasLayoutView(),
         };
         Ok(facts)
     }
@@ -250,8 +246,8 @@ impl LocalChildFrameHitTest for CurrentLocalFrameQuery<'_> {
         let runtime = self.Validate()?;
         // LayoutView::HitTest reads each LayoutObject's node on the child
         // document's sequence (LayoutObject::GetNode).
-        let _document_lease = super::LeaseLayoutDocument(&runtime.document);
-        let layout = runtime.layout.borrow();
+        let _document_lease = super::LeaseLayoutDocument(&runtime.doc.document);
+        let layout = runtime.doc.layout.borrow();
         let result = layout.GetLayoutResult().ok_or_else(|| self.Required())?;
         let cursor = result.PaintCursor();
         let view = layout
@@ -260,7 +256,7 @@ impl LocalChildFrameHitTest for CurrentLocalFrameQuery<'_> {
             .ok_or_else(|| self.Required())?;
         let output = layout.Query().Output().ok_or_else(|| self.Required())?;
         let nodes = interaction::embedder::hit_test::ResidentDOMNodes::new(
-            runtime.document.Handle(),
+            runtime.doc.document.Handle(),
             self.queries,
             runtime
                 .positions
@@ -331,9 +327,9 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
 {
     fn VisibleContentRectExcludingScrollbars(&self) -> gfx::RectF {
         let (_, runtime, _) = self.Owners();
-        let _document_lease = super::LeaseLayoutDocument(&runtime.document);
+        let _document_lease = super::LeaseLayoutDocument(&runtime.doc.document);
         let result = runtime
-            .layout
+            .doc.layout
             .borrow()
             .Query().Output()
             .expect("prepared child LayoutView")
@@ -344,9 +340,9 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
     fn UpdateCursorStyleAndLayout(&self) {
         let (_, runtime, _) = self.Owners();
         assert!(
-            runtime.layout.borrow().Query().Output().is_some()
+            runtime.doc.layout.borrow().Query().Output().is_some()
                 && runtime
-                    .document
+                    .doc.document
                     .borrow()
                     .GetDocument()
                     .Lifecycle()
@@ -362,9 +358,9 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
     ) -> Option<interaction::embedder::hit_test::HitTestPositionData> {
         let (_, runtime, domain) = self.Owners();
         let settings = Self::Settings(&domain);
-        let document = runtime.document.borrow();
+        let document = runtime.doc.document.borrow();
         let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
-        let layout = runtime.layout.borrow();
+        let layout = runtime.doc.layout.borrow();
         interaction::embedder::editing::QueryPositionForPoint(
             document.GetDocument(),
             layout.Query().Output()?,
@@ -386,9 +382,9 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
     ) -> Option<interaction::embedder::hit_test::HitTestPositionData> {
         let (_, runtime, domain) = self.Owners();
         let settings = Self::Settings(&domain);
-        let document = runtime.document.borrow();
+        let document = runtime.doc.document.borrow();
         let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
-        let layout = runtime.layout.borrow();
+        let layout = runtime.doc.layout.borrow();
         interaction::embedder::editing::QueryCaretPosition(
             document.GetDocument(),
             layout.Query().Output()?,
@@ -400,16 +396,16 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
     fn SelectionContains(&self, point: &foundation::PhysicalOffset) -> bool {
         let (frame, runtime, domain) = self.Owners();
         let settings = Self::Settings(&domain);
-        let document = runtime.document.borrow();
+        let document = runtime.doc.document.borrow();
         let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
-        let layout = runtime.layout.borrow();
+        let layout = runtime.doc.layout.borrow();
         let Some(output) = layout.Query().Output() else {
             return false;
         };
         interaction::embedder::editing::QuerySelectionContains(
             document.GetDocument(),
             output,
-            &runtime.editing.selections,
+            &runtime.doc.editing.selections,
             &settings.ui_locale,
             point,
             || {
@@ -471,14 +467,14 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
     }
     fn VisibleSelectionInDomTreeIsNone(&self) -> bool {
         let (_, runtime, _) = self.Owners();
-        let selections = &runtime.editing.selections;
+        let selections = &runtime.doc.editing.selections;
         selections.DOMSelection().is_none()
             && selections.Document().is_none()
             && selections.ActiveControl().is_none()
     }
     fn UpdateSelectionStyleTree(&self, _node: u64) {
         let (_, runtime, _) = self.Owners();
-        let document = runtime.document.borrow();
+        let document = runtime.doc.document.borrow();
         assert!(
             document.GetDocument().Lifecycle().GetState()
                 >= dom::document_lifecycle::LifecycleState::PrePaintClean,
@@ -490,9 +486,9 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         point: gfx::PointF,
     ) -> gfx::PointF {
         let (frame, runtime, domain) = self.Owners();
-        let _document_lease = super::LeaseLayoutDocument(&runtime.document);
+        let _document_lease = super::LeaseLayoutDocument(&runtime.doc.document);
         let point = runtime
-            .layout
+            .doc.layout
             .borrow()
             .Query().Output()
             .expect("prepared child LayoutView")
@@ -504,9 +500,9 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         rect: gfx::RectF,
     ) -> gfx::RectF {
         let (frame, runtime, domain) = self.Owners();
-        let _document_lease = super::LeaseLayoutDocument(&runtime.document);
+        let _document_lease = super::LeaseLayoutDocument(&runtime.doc.document);
         let rect = runtime
-            .layout
+            .doc.layout
             .borrow()
             .Query().Output()
             .expect("prepared child LayoutView")
@@ -523,7 +519,7 @@ impl PreparedLayoutViewLifecycle for CurrentLocalFrameView<'_> {
         }
     }
     fn IsPrePaintClean(&self) -> bool {
-        let doc = self.runtime.document.borrow();
+        let doc = self.runtime.doc.document.borrow();
         let state = doc.GetDocument().Lifecycle().GetState();
         state >= dom::document_lifecycle::LifecycleState::PrePaintClean
             && state < dom::document_lifecycle::LifecycleState::Stopping
@@ -533,7 +529,7 @@ impl PreparedLayoutViewLifecycle for CurrentLocalFrameView<'_> {
     }
     fn DomTreeVersion(&self) -> u64 {
         self.runtime
-            .document
+            .doc.document
             .borrow()
             .GetDocument()
             .DomTreeVersion()
@@ -542,7 +538,7 @@ impl PreparedLayoutViewLifecycle for CurrentLocalFrameView<'_> {
         Some(self.runtime.view.size.get())
     }
     fn DocumentToFrameOffset(&self) -> foundation::PhysicalOffset {
-        let layout = self.runtime.layout.borrow();
+        let layout = self.runtime.doc.layout.borrow();
         -layout
             .Pointer()
             .LayoutViewScrolledContentOffset()
@@ -565,14 +561,14 @@ impl LocalFrameDomain {
         // document's sequence (LayoutObject::GetNode).
         if frame.parent == self.root {
             let page = self.page.upgrade().expect("live local root");
-            let _document_lease = super::LeaseLayoutDocument(&page.document);
-            let value = read(&page.layout_engine.borrow());
+            let _document_lease = super::LeaseLayoutDocument(&page.main.document);
+            let value = read(&page.main.layout.borrow());
             value
         } else {
             let parent = self.Frame(frame.parent).expect("native frame parent");
             let runtime = parent.runtime.borrow().clone().expect("parent Document");
-            let _document_lease = super::LeaseLayoutDocument(&runtime.document);
-            let value = read(&runtime.layout.borrow());
+            let _document_lease = super::LeaseLayoutDocument(&runtime.doc.document);
+            let value = read(&runtime.doc.layout.borrow());
             value
         }
     }
@@ -644,7 +640,7 @@ impl LocalFrameDomain {
             runtime.view.lifecycle_updates_throttled.set(
                 !runtime.view.DidFirstLayout()
                     && !runtime
-                        .document
+                        .doc.document
                         .borrow()
                         .GetDocument()
                         .HaveRenderBlockingResourcesLoaded(),
@@ -712,7 +708,7 @@ impl LocalFrameDomain {
                 .UpdateRectInParent(rect, page.InteractionEventClock().Now().ToInternalValue());
             if let Some(interaction) = self.FocusInteraction(frame.state.Identity()) {
                 interaction::forms::RefreshControlValidity(
-                    &runtime.document.Handle(),
+                    &runtime.doc.document.Handle(),
                     &interaction.FormControlState(),
                 )
                 .map_err(|error| {
@@ -726,7 +722,7 @@ impl LocalFrameDomain {
             // borrows it (PaintInputs). The blocking wheel registry marked
             // its LayoutObjects through LayoutMutation::EventRegistry, which
             // PrePaint reads at each visit.
-            if runtime.layout.borrow().GetLayoutResult().is_none() {
+            if runtime.doc.layout.borrow().GetLayoutResult().is_none() {
                 return Err(io::Error::other("child LayoutView result required"));
             }
             let parent_document = self
@@ -739,7 +735,7 @@ impl LocalFrameDomain {
                 .Origin()
                 .CanAccess(
                     runtime
-                        .document
+                        .doc.document
                         .borrow()
                         .GetDocument()
                         .SecurityContext()
@@ -747,7 +743,7 @@ impl LocalFrameDomain {
                         .as_ref(),
                 );
             let index = prepared.len();
-            let lifecycle = runtime.document.borrow().GetDocument().Lifecycle().clone();
+            let lifecycle = runtime.doc.document.borrow().GetDocument().Lifecycle().clone();
             prepared.push(LocalFramePaint {
                 frame: frame.clone(),
                 runtime: runtime.clone(),
@@ -762,7 +758,7 @@ impl LocalFrameDomain {
             });
             self.PrepareChildren(
                 frame.state.Identity(),
-                &runtime.layout.borrow(),
+                &runtime.doc.layout.borrow(),
                 Some(index),
                 page,
                 prepared,
@@ -790,7 +786,7 @@ impl LocalFrameDomain {
     pub fn ChildDocuments(prepared: &[LocalFramePaint]) -> Vec<std::cell::Ref<'_, dom::DOM>> {
         prepared
             .iter()
-            .map(|child| child.runtime.document.borrow())
+            .map(|child| child.runtime.doc.document.borrow())
             .collect()
     }
     pub fn PaintInputs<'a>(
@@ -831,7 +827,7 @@ impl LocalFrameDomain {
     /// child LayoutView itself: the child documents' post-paint steps.
     pub fn CommitPaint(&self, prepared: Vec<LocalFramePaint>) {
         for child in prepared {
-            child.runtime.document.borrow_mut().DidCommitPaint();
+            child.runtime.doc.document.borrow_mut().DidCommitPaint();
             if let Some(performance) = child
                 .frame
                 .window_performance_timing
@@ -840,7 +836,7 @@ impl LocalFrameDomain {
             {
                 performance.OnPaintFinished();
             }
-            child.runtime.blocking_wheel_registry_dirty.set(false);
+            child.runtime.doc.blocking_wheel_registry_dirty.set(false);
         }
         self.dirty.set(false);
     }
@@ -946,13 +942,13 @@ impl LocalFrameDomain {
     }
     pub fn Document(&self, token: u64) -> Option<Rc<DocumentEngine>> {
         if token == self.root {
-            return Some(self.page.upgrade()?.document.clone());
+            return Some(self.page.upgrade()?.main.document.clone());
         }
         self.Frame(token)?
             .runtime
             .borrow()
             .as_ref()
-            .map(|r| r.document.clone())
+            .map(|r| r.doc.document.clone())
     }
     pub fn Resources(&self, token: u64) -> Option<Rc<DocumentResourceFetcher>> {
         if token == self.root {
@@ -1237,26 +1233,23 @@ impl LocalFrame {
             let _ = navigation_state.set(loader.NavigationState());
         }
         let runtime = Rc::new(LocalFrameRuntime {
-            document,
+            doc: FrameDocument::new(
+                document,
+                style,
+                layout::LayoutEngine::new(&crate::CreateLayoutRegistry()),
+            ),
             window_credentialless: super::local_frame_window::FrameCredentialless(self),
             loader: loader.map(RefCell::new),
             navigation_state,
             resources,
-            style: RefCell::new(style),
-            layout: RefCell::new(layout::LayoutEngine::new(
-                &crate::CreateLayoutRegistry(),
-            )),
             constraints,
             view: self
                 .view
                 .get_or_init(|| Rc::new(LocalFrameView::new()))
                 .clone(),
             hit_test: Default::default(),
-            editing: Rc::new(Default::default()),
-            interaction_state: Default::default(),
             interaction_scroll: Default::default(),
             compositor_scroll_pending: Default::default(),
-            blocking_wheel_registry_dirty: Default::default(),
             frame_interaction: Default::default(),
             pending_text_overflow_layout_invalidations: Default::default(),
             positions: Default::default(),
@@ -1283,8 +1276,8 @@ impl LocalFrame {
         // DocumentLoader::ShouldReuseDefaultView is independent of whether
         // ScriptController has materialized a realm for this Window.
         let reuse_window = self.runtime.borrow().as_ref().is_none_or(|old| {
-            let old_document = old.document.borrow();
-            let next_document = runtime.document.borrow();
+            let old_document = old.doc.document.borrow();
+            let next_document = runtime.doc.document.borrow();
             let old_document = old_document.GetDocument();
             let next_document = next_document.GetDocument();
             old_document.IsInitialEmptyDocument()
@@ -1310,7 +1303,7 @@ impl LocalFrame {
             .and_then(|domain| domain.page.upgrade())
         {
             let timing = self.window_performance_timing.borrow().clone();
-            page.BindWindowEventTiming(self.state.Identity(), &runtime.document, &timing);
+            page.BindWindowEventTiming(self.state.Identity(), &runtime.doc.document, &timing);
             // The Document attaches to this frame now; a Page media fact that
             // changed after PrepareDocument (a navigation's response may
             // arrive much later) reaches its StyleEngine here. From now on
@@ -1353,10 +1346,10 @@ impl LocalFrame {
                 loader.borrow_mut().StopLoading();
             }
             crate::page::lifecycle::layout_step::DetachDocumentLayoutTreeWithEngine(
-                &mut old.layout.borrow_mut(),
-                &old.document.borrow(),
+                &mut old.doc.layout.borrow_mut(),
+                &old.doc.document.borrow(),
             );
-            old.document
+            old.doc.document
                 .borrow()
                 .GetDocument()
                 .SetLifecycleActive(false);
@@ -1426,11 +1419,11 @@ impl ContentFrameSource for LocalFrame {
                 loader.borrow_mut().StopLoading();
             }
             crate::page::lifecycle::layout_step::DetachDocumentLayoutTreeWithEngine(
-                &mut runtime.layout.borrow_mut(),
-                &runtime.document.borrow(),
+                &mut runtime.doc.layout.borrow_mut(),
+                &runtime.doc.document.borrow(),
             );
             runtime
-                .document
+                .doc.document
                 .borrow()
                 .GetDocument()
                 .SetLifecycleActive(false);
@@ -1487,12 +1480,12 @@ impl LocalFrame {
         let hit = query.HitTestNoLifecycleUpdate(&location, &request).ok()?;
         let target = hit.Result().InnerNode()?.Id();
         let position = hit.Result().GetPosition().map(|position| position.Value());
-        let layout = runtime.layout.borrow();
-        let owner = runtime.document.borrow();
+        let layout = runtime.doc.layout.borrow();
+        let owner = runtime.doc.document.borrow();
         let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         let selection = interaction::embedder::editing::CurrentDOMSelectionForFocus(
             owner.GetDocument(),
-            &runtime.editing.selections,
+            &runtime.doc.editing.selections,
         )?;
         interaction::embedder::editing::CaretSelectionForContentsHit(
             owner.GetDocument(),

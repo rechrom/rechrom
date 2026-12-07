@@ -144,7 +144,7 @@ impl PageState {
         };
         let _document_lease = crate::page::LeaseLayoutDocument(&owner);
         let rect = if frame == domain.root {
-            self.layout_engine
+            self.main.layout
                 .borrow()
                 .Query().Output()?
                 .Node(anchor)?
@@ -153,7 +153,7 @@ impl PageState {
             let child = domain.Frame(frame)?;
             let runtime = child.runtime.borrow().clone()?;
             let rect = runtime
-                .layout
+                .doc.layout
                 .borrow()
                 .Query().Output()?
                 .Node(anchor)?

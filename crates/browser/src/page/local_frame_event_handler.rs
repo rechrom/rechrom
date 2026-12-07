@@ -69,7 +69,7 @@ impl NativeEventHandlerFrame {
             domain
                 .page
                 .upgrade()
-                .is_some_and(|page| page.document.borrow().GetDocument().IsActive())
+                .is_some_and(|page| page.main.document.borrow().GetDocument().IsActive())
         } else {
             domain.Frame(self.token).is_some_and(|frame| {
                 frame.state.Lifecycle().GetState()
@@ -412,7 +412,7 @@ impl PageEventHandlerFrameInputClient for NativeEventHandlerFrame {
                 .page
                 .upgrade()
                 .expect("attached caret owner")
-                .layout_editing
+                .main.editing
                 .caret
                 .borrow_mut()
                 .SetCaretBlinkingSuspended(suspended);
@@ -424,7 +424,7 @@ impl PageEventHandlerFrameInputClient for NativeEventHandlerFrame {
                 .borrow()
                 .as_ref()
                 .expect("attached child Document")
-                .editing
+                .doc.editing
                 .caret
                 .borrow_mut()
                 .SetCaretBlinkingSuspended(suspended);

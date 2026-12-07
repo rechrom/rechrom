@@ -30,7 +30,7 @@ impl PageLayoutShiftInputTracker {
             .RootHandle();
         let timer = Rc::new(PageLayoutShiftInputTimer {
             page: Rc::downgrade(&page),
-            root_document: page.document.borrow().GetDocument().RootHandle(),
+            root_document: page.main.document.borrow().GetDocument().RootHandle(),
             active: Cell::new(None),
         });
         Rc::new(Self {

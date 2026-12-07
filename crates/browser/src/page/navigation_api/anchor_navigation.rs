@@ -500,8 +500,8 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
     ) -> Option<(f32, f32, f32)> {
         if let Some(frame) = self.FrameDomain().and_then(|d| d.Frame(self.token)) {
             let runtime = frame.runtime.borrow().clone()?;
-            let _document_lease = crate::page::LeaseLayoutDocument(&runtime.document);
-            let layout = runtime.layout.borrow();
+            let _document_lease = crate::page::LeaseLayoutDocument(&runtime.doc.document);
+            let layout = runtime.doc.layout.borrow();
             layout
                 .Query().Output()?
                 .Node(target)?
@@ -509,8 +509,8 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
         } else {
             let page = self.Page()?;
             page.EnsureLayoutOutputForNode(target);
-            let _document_lease = crate::page::LeaseLayoutDocument(&page.document);
-            let layout = page.layout_engine.borrow();
+            let _document_lease = crate::page::LeaseLayoutDocument(&page.main.document);
+            let layout = page.main.layout.borrow();
             layout
                 .Query().Output()?
                 .Node(target)?
@@ -585,7 +585,7 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
             );
         } else if let Some(page) = self.Page() {
             page.popup_tasks.Post(
-                page.document.borrow().GetDocument().RootHandle(),
+                page.main.document.borrow().GetDocument().RootHandle(),
                 0.5,
                 super::super::popup_tasks::PageInteractionTask::AnchorNavigation(task.clone()),
             );

@@ -54,7 +54,7 @@ impl Page {
             &root,
             mutation,
             interaction::mutation::TurnScope {
-                document: &self.state.document.Handle(),
+                document: &self.state.main.document.Handle(),
                 fragments: Some(interaction::mutation::InteractionFragmentSource::new(
                     fragments,
                     &paint_skia::path_hit_test::SkiaPathHitTestFactory,
@@ -79,7 +79,7 @@ impl Page {
             )
             .map_err(|error| io::Error::other(format!("native synthetic hover: {error:?}")))?;
             self.state
-                .CompleteFormSubmissions(&self.interaction, &self.state.document.Handle());
+                .CompleteFormSubmissions(&self.interaction, &self.state.main.document.Handle());
         }
         self.state
             .local_frames
@@ -190,7 +190,7 @@ impl Page {
             let result =
                 result.map_err(|error| io::Error::other(format!("native input: {error:?}")))?;
             self.state
-                .CompleteFormSubmissions(&self.interaction, &self.state.document.Handle());
+                .CompleteFormSubmissions(&self.interaction, &self.state.main.document.Handle());
             result
         };
         self.state
@@ -276,7 +276,7 @@ impl Page {
             self.interaction
                 .Apply(
                     interaction::mutation::InteractionMutation::CaptureMouseEventsToWidget(false),
-                    interaction::mutation::TurnScope::Document(&self.state.document.Handle()),
+                    interaction::mutation::TurnScope::Document(&self.state.main.document.Handle()),
                 )
                 .unwrap_or_else(|error| panic!("{error}"));
         }
@@ -284,7 +284,7 @@ impl Page {
             self.active = active;
             self.active_state_published = true;
             self.state.page_focused.set(active);
-            let document = self.state.document.Handle();
+            let document = self.state.main.document.Handle();
             self.interaction
                 .Apply(
                     interaction::mutation::InteractionMutation::SetPageActive(active),
@@ -306,7 +306,7 @@ impl Page {
     pub fn TextInputState(&self) -> Option<interaction::queries::TextInputState> {
         self.interaction
             .Query()
-            .TextInputState(&self.state.document.Handle())
+            .TextInputState(&self.state.main.document.Handle())
     }
     pub(super) fn UpdateCaret(&mut self, restart: bool) {
         // Caret geometry can boundary-reshape a ShapeResult even when Layout is
@@ -317,8 +317,8 @@ impl Page {
         heap_scope.DeferCollection();
         let drag_position = self.interaction.Query().DragCaretSelection().and_then(|selection| {
             self.state.EnsureLayoutOutput();
-            let layout = self.state.layout_engine.borrow();
-            let document = self.state.document.borrow();
+            let layout = self.state.main.layout.borrow();
+            let document = self.state.main.document.borrow();
             let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
             interaction::embedder::editing::DragCaretForSelection(
                 document.GetDocument(),
@@ -326,14 +326,14 @@ impl Page {
                 Some(selection),
             )
         });
-        let mut drag = self.state.layout_editing.drag_caret.borrow_mut();
+        let mut drag = self.state.main.editing.drag_caret.borrow_mut();
         let previous_drag = drag.paint_state().map(|state| state.node_id);
         let drag_changed = drag.update(drag_position);
         let current_drag = drag.paint_state().map(|state| state.node_id);
         drop(drag);
         if drag_changed {
-            let mut layout = self.state.layout_engine.borrow_mut();
-            let owner = self.state.document.borrow();
+            let mut layout = self.state.main.layout.borrow_mut();
+            let owner = self.state.main.document.borrow();
             for node_id in previous_drag
                 .into_iter()
                 .chain(current_drag)
@@ -351,32 +351,32 @@ impl Page {
         // style and layout unconditionally on every BeginFrame creates a new
         // layout-only paint sidecar before a transform/opacity animation can
         // update the resident PrePaint properties.
-        let focused_node = self.state.interaction.borrow().focused_element;
-        let has_document_selection = self.state.layout_editing.selections.Document().is_some();
+        let focused_node = self.state.main.interaction_state.borrow().focused_element;
+        let has_document_selection = self.state.main.editing.selections.Document().is_some();
         let has_text_control_selection = self
             .interaction
             .Query()
-            .HasTextInputState(&self.state.document.Handle());
+            .HasTextInputState(&self.state.main.document.Handle());
         self.caret_focused_node = focused_node;
         let needs_caret_geometry =
             self.active && (has_text_control_selection || has_document_selection);
         let position = if needs_caret_geometry {
             self.state.EnsureLayoutOutput();
-            let layout = self.state.layout_engine.borrow();
-            let document = self.state.document.borrow();
+            let layout = self.state.main.layout.borrow();
+            let document = self.state.main.document.borrow();
             let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
             layout.Query().Output().and_then(|output| {
                 interaction::embedder::editing::FrameCaretForSelection(
                     document.GetDocument(),
                     output,
-                    &self.state.layout_editing.selections,
+                    &self.state.main.editing.selections,
                     focused_node.map(dom::Element::Id),
                 )
             })
         } else {
             None
         };
-        let mut caret = self.state.layout_editing.caret.borrow_mut();
+        let mut caret = self.state.main.editing.caret.borrow_mut();
         let previous_node = caret.paint_state().map(|state| state.node_id);
         let now = std::time::Instant::now();
         let changed = caret.update(position, now, restart);
@@ -407,17 +407,17 @@ impl Page {
         drop(caret);
         if !block_text_invalidations.is_empty() {
             self.state
-                .layout_engine
+                .main.layout
                 .borrow_mut()
-                .Apply(self.state.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Selection(
+                .Apply(self.state.main.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Selection(
                     layout::queries::selection::SelectionMutation::InvalidateBlockCaretText {
                         anchors: &block_text_invalidations,
                     },
                 ));
         }
-        let revision = self.state.layout_editing.selections.Revision();
+        let revision = self.state.main.editing.selections.Revision();
         let selection_changed = self.selection_revision != revision;
-        let current_document_selection = self.state.layout_editing.selections.Document();
+        let current_document_selection = self.state.main.editing.selections.Document();
         let previous_document_selection = self.document_selection;
         self.selection_revision = revision;
         self.document_selection = current_document_selection;
@@ -506,8 +506,8 @@ impl Page {
                     }
                 }
             }
-            let mut layout = self.state.layout_engine.borrow_mut();
-            let owner = self.state.document.borrow();
+            let mut layout = self.state.main.layout.borrow_mut();
+            let owner = self.state.main.document.borrow();
             affected_nodes.sort_unstable();
             affected_nodes.dedup();
             for node_id in affected_nodes {
@@ -524,7 +524,7 @@ impl Page {
             // does not make the text control need layout. Control-value DOM
             // mutations still invalidate geometry through ApplyDOMMutation.
             // Keep the completed fragment geometry for the paint-only pass.
-            self.state.document.borrow_mut().InvalidatePaint();
+            self.state.main.document.borrow_mut().InvalidatePaint();
             self.state.scroll_only.set(false);
             self.state.dirty.set(true);
             // UpdateCursorFeedback runs after the immediate input lifecycle.
@@ -554,7 +554,7 @@ impl Page {
             for frame in domain.frames.borrow().values() {
                 if let Some(runtime) = frame.runtime.borrow().as_ref() {
                     if let Some(controller) =
-                        runtime.document.borrow().GetDocument().FormController()
+                        runtime.doc.document.borrow().GetDocument().FormController()
                     {
                         controller.SetNativeFileReader(reader.clone());
                     }
@@ -653,7 +653,7 @@ impl Page {
         }
     }
     pub fn FocusedNodeId(&self) -> Option<u64> {
-        self.state.interaction.borrow().focused_element.map(dom::Element::Id)
+        self.state.main.interaction_state.borrow().focused_element.map(dom::Element::Id)
     }
     pub(super) fn UpdateCursor(&mut self) {
         self.UpdateCursorFeedback(false);
@@ -661,14 +661,14 @@ impl Page {
     pub(super) fn UpdateCursorFeedback(&mut self, force: bool) {
         let activities = self
             .state
-            .layout_engine
+            .main.layout
             .borrow_mut()
             .ScrollMut()
             .TakeNativeScrollbarActivities();
         self.interaction
             .Apply(
                 interaction::mutation::InteractionMutation::NativeScrollbarActivities(activities),
-                interaction::mutation::TurnScope::Document(&self.state.document.Handle()),
+                interaction::mutation::TurnScope::Document(&self.state.main.document.Handle()),
             )
             .unwrap_or_else(|error| panic!("{error}"));
         if self.state.autoscroll_cursor_overridden.get() {
@@ -679,7 +679,7 @@ impl Page {
         // from lifecycle and BeginFrame/Flush tails with the same proof here.
         // Pending mutations/uncertain styles cannot use an old hit result.
         let query = if !self.state.dirty.get() && self.state.styles_resolved.get() {
-            let owner = self.state.document.borrow();
+            let owner = self.state.main.document.borrow();
             let measurement_revision = owner.GetMeasurementGeometryRevision();
             let document = owner.GetDocument();
             let style = document.StyleState();
@@ -749,8 +749,8 @@ impl Page {
                 // Source hit traversal borrows the live Layout/Paint owners.
                 // Only canonical node/scrollbar identities escape this scope.
                 let hit = {
-                    let _document_lease = LeaseLayoutDocument(&self.state.document);
-                    let layout = self.state.layout_engine.borrow();
+                    let _document_lease = LeaseLayoutDocument(&self.state.main.document);
+                    let layout = self.state.main.layout.borrow();
                     let output = layout
                         .Query().Output()
                         .ok_or(ResidentCursorError::PrePaintNotReady)?;
@@ -758,7 +758,7 @@ impl Page {
                     let fragments = PaintFragmentCursor::TryFromHandle(&frame.fragments)
                         .ok_or(ResidentCursorError::PrePaintNotReady)?;
                     hit_testing.HitTestForCursor(
-                        &self.state.document.Handle(),
+                        &self.state.main.document.Handle(),
                         point,
                         PreparedResidentCursorQuery {
                             layout: output,
@@ -898,7 +898,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
             return;
         };
         let origin = state
-            .document
+            .main.document
             .borrow()
             .GetDocument()
             .SecurityContext()
@@ -935,7 +935,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
         static NEXT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let request_id = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let document_identity = state
-            .document
+            .main.document
             .borrow()
             .GetDocument()
             .RootHandle()
@@ -1000,7 +1000,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
     fn HasContentLayout(&self) -> bool {
         self.0.upgrade().is_some_and(|state| {
             state
-                .layout_engine
+                .main.layout
                 .borrow()
                 .Scroll()
                 .LogicalScrollLayoutView()
@@ -1041,8 +1041,8 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
             return false;
         };
         state.EnsureLayoutOutput();
-        let _document_lease = LeaseLayoutDocument(&state.document);
-        let layout = state.layout_engine.borrow();
+        let _document_lease = LeaseLayoutDocument(&state.main.document);
+        let layout = state.main.layout.borrow();
         let Some(output) = layout.Query().Output() else {
             return false;
         };
@@ -1054,21 +1054,21 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
         node: u64,
     ) -> Option<(foundation::PhysicalOffset, f32)> {
         let state = self.0.upgrade()?;
-        let layout = state.layout_engine.borrow();
+        let layout = state.main.layout.borrow();
         let object = layout.Pointer().MouseCoordinateLayout(node)?;
         layout.Pointer().SimulatedClickRootFrameCenter(&object)
     }
     fn HasFrameView(&self) -> bool {
         self.0.upgrade().is_some_and(|state| {
-            state.document.borrow().GetDocument().IsActive()
-                && state.layout_engine.borrow().Query().Output().is_some()
+            state.main.document.borrow().GetDocument().IsActive()
+                && state.main.layout.borrow().Query().Output().is_some()
         })
     }
 
     fn LayoutZoomFactor(&self) -> Option<f32> {
         let state = self.0.upgrade()?;
         let zoom = state
-            .layout_engine
+            .main.layout
             .borrow()
             .Query().GetConstraints()
             .layout_zoom_factor as f32;
@@ -1078,7 +1078,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
     fn DevicePixelRatio(&self) -> Option<f64> {
         let state = self.0.upgrade()?;
         let device_pixel_ratio = state
-            .layout_engine
+            .main.layout
             .borrow()
             .Query().GetConstraints()
             .device_pixel_ratio;
@@ -1088,7 +1088,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
     fn LayoutViewportScrollOffset(&self) -> Option<(i32, i32)> {
         let state = self.0.upgrade()?;
         let offset = state
-            .layout_engine
+            .main.layout
             .borrow()
             .Pointer().MouseLayoutViewportScrollOffsetInt();
         offset
@@ -1097,7 +1097,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
     fn HasLayoutObject(&self, node_id: u64) -> bool {
         self.0.upgrade().is_some_and(|state| {
             state
-                .layout_engine
+                .main.layout
                 .borrow()
                 .EventRegistry()
                 .EventRegistryLayout(Some(node_id))
@@ -1107,8 +1107,8 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
 
     fn IsUserScrollable(&self, node_id: u64) -> bool {
         self.0.upgrade().is_some_and(|state| {
-            let _document_lease = LeaseLayoutDocument(&state.document);
-            let engine = state.layout_engine.borrow();
+            let _document_lease = LeaseLayoutDocument(&state.main.document);
+            let engine = state.main.layout.borrow();
             let result = engine
                 .Query().Output()
                 .and_then(|output| output.Node(node_id))
@@ -1119,8 +1119,8 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
 
     fn IsCanvasLayoutObject(&self, node_id: u64) -> bool {
         self.0.upgrade().is_some_and(|state| {
-            let _document_lease = LeaseLayoutDocument(&state.document);
-            let engine = state.layout_engine.borrow();
+            let _document_lease = LeaseLayoutDocument(&state.main.document);
+            let engine = state.main.layout.borrow();
             let result = engine
                 .Query().Output()
                 .and_then(|output| output.Node(node_id))

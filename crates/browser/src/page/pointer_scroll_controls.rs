@@ -16,12 +16,12 @@ impl PageState {
         let frames = self.local_frames.get().unwrap();
         let requested_main_frame = frames.InvalidateCompositorScrollbarElement(element) || {
             let target = {
-                let _document_lease = super::LeaseLayoutDocument(&self.document);
-                let target = self.layout_engine.borrow().Query().CompositorScrollbarOwner(element);
+                let _document_lease = super::LeaseLayoutDocument(&self.main.document);
+                let target = self.main.layout.borrow().Query().CompositorScrollbarOwner(element);
                 target
             };
             let invalidated = target
-                .is_some_and(|target| self.document.borrow_mut().InvalidatePaintForNode(target));
+                .is_some_and(|target| self.main.document.borrow_mut().InvalidatePaintForNode(target));
             if invalidated {
                 self.dirty.set(true);
             }
@@ -162,7 +162,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
                 .checked_add(1)
                 .expect("overlay timer generation");
             self.generation.set(generation);
-            let document = state.page.document.borrow().GetDocument().RootHandle();
+            let document = state.page.main.document.borrow().GetDocument().RootHandle();
             let token = state.popup_tasks.Post(
                 document,
                 delay as f64 / 1_000_000.,
@@ -283,7 +283,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         task: ScrollbarTimerTask,
     ) -> io::Result<u64> {
         let state = self.state();
-        let document = state.page.document.borrow().GetDocument().RootHandle();
+        let document = state.page.main.document.borrow().GetDocument().RootHandle();
         Ok(state
             .popup_tasks
             .Post(document, delay.as_secs_f64(), self.TimerTask(task))
@@ -477,12 +477,12 @@ impl PointerFrameState {
     fn Layout(&self) -> &RefCell<layout::LayoutEngine> {
         self.child
             .as_ref()
-            .map_or(&self.page.layout_engine, |(_, runtime)| &runtime.layout)
+            .map_or(&self.page.main.layout, |(_, runtime)| &runtime.doc.layout)
     }
     fn Document(&self) -> &Rc<DocumentEngine> {
         self.child
             .as_ref()
-            .map_or(&self.page.document, |(_, runtime)| &runtime.document)
+            .map_or(&self.page.main.document, |(_, runtime)| &runtime.doc.document)
     }
     fn EnsureLayoutOutput(&self) {
         if let Some((frame, runtime)) = &self.child {
@@ -494,7 +494,7 @@ impl PointerFrameState {
     fn ApplyDOMMutation(&self, mutation: dom::dom_mutation::DOMMutation) {
         if let Some((frame, runtime)) = &self.child {
             runtime
-                .document
+                .doc.document
                 .ApplyDOMMutation(&mutation)
                 .unwrap_or_else(|error| std::panic::panic_any(error));
             frame.MarkNavigationDirty();

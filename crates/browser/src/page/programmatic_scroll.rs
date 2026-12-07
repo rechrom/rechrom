@@ -27,7 +27,7 @@ impl PageState {
         source_type: compositor_values::scroll_source_type::ScrollSourceType,
     ) {
         let element = self
-            .layout_engine
+            .main.layout
             .borrow_mut()
             .ScrollMut()
             .NativeScrollSource(node)
@@ -35,12 +35,12 @@ impl PageState {
         let Some(element) = element else {
             return;
         };
-        if self.document.borrow().GetDocument().FindNodeById(node).is_none() {
+        if self.main.document.borrow().GetDocument().FindNodeById(node).is_none() {
             return;
         }
         // The resident PaintLayerScrollableArea, the offset's only owner.
         let current = self
-            .layout_engine
+            .main.layout
             .borrow()
             .Scroll()
             .ScrollOffset(node)
@@ -114,7 +114,7 @@ impl local_frame::LocalFrame {
             return;
         }
         let element = runtime
-            .layout
+            .doc.layout
             .borrow_mut()
             .ScrollMut()
             .NativeScrollSource(node)
@@ -122,12 +122,12 @@ impl local_frame::LocalFrame {
         let Some(element) = element else {
             return;
         };
-        if runtime.document.borrow().GetDocument().FindNodeById(node).is_none() {
+        if runtime.doc.document.borrow().GetDocument().FindNodeById(node).is_none() {
             return;
         }
         // The resident PaintLayerScrollableArea, the offset's only owner.
         let current = runtime
-            .layout
+            .doc.layout
             .borrow()
             .Scroll()
             .ScrollOffset(node)

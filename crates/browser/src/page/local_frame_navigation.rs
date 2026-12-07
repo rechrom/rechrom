@@ -117,7 +117,7 @@ impl ScriptLoadClient for FrameLoadClient {
     fn DidPumpParser(&mut self) {
         if let Some(frame) = self.frame.upgrade() {
             if let Some(runtime) = frame.runtime.borrow().clone() {
-                dom::attribute_lifecycle::DrainAttributeLifecycle(&runtime.document.Handle());
+                dom::attribute_lifecycle::DrainAttributeLifecycle(&runtime.doc.document.Handle());
             }
             frame.MarkNavigationDirty();
         }
@@ -184,7 +184,7 @@ impl interaction::embedder::navigation::FormSubmissionTaskRunner
                 }),
             );
         } else if let Some(page) = self.page.upgrade() {
-            let document = page.document.borrow().GetDocument().RootHandle();
+            let document = page.main.document.borrow().GetDocument().RootHandle();
             page.popup_tasks.Post(
                 document,
                 0.0,
@@ -534,7 +534,7 @@ impl LocalFrame {
                 page.scroll_only.set(false);
                 if let Some(runtime) = self.runtime.borrow().as_ref() {
                     runtime
-                        .document
+                        .doc.document
                         .borrow()
                         .GetDocument()
                         .Lifecycle()
@@ -598,7 +598,7 @@ impl LocalFrame {
             owner,
             request: dom::frame_owner_loading::FrameOwnerResourceRequest {
                 url: runtime
-                    .document
+                    .doc.document
                     .borrow()
                     .GetDocument()
                     .CompleteURLValue(&request.url),

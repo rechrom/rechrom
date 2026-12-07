@@ -30,7 +30,7 @@ impl LocalFrameScriptFactory {
         previous: Option<&WebApiEngine>,
     ) -> WebApiEngine {
         let target = Rc::downgrade(frame);
-        let original = runtime.document.clone();
+        let original = runtime.doc.document.clone();
         let effects: Rc<dyn Fn(WebApiEffect)> = Rc::new(move |effect| match effect {
             WebApiEffect::DocumentMutation(mutation) => {
                 original
@@ -53,10 +53,10 @@ impl LocalFrameScriptFactory {
         });
         let host = FrameDOMHost(frame, runtime);
         let web_api = if let Some(previous) = previous {
-            WebApiEngine::ForWindowReuse(runtime.document.Handle(), host, previous, effects)
+            WebApiEngine::ForWindowReuse(runtime.doc.document.Handle(), host, previous, effects)
         } else {
             WebApiEngine::WithPerformanceTiming(
-                runtime.document.Handle(),
+                runtime.doc.document.Handle(),
                 host,
                 Box::new(loader::fetch::xhr_transport::SharedXMLHttpRequestTransport(self.xhr.clone())),
                 self.user_agent.clone(),
@@ -68,7 +68,7 @@ impl LocalFrameScriptFactory {
         };
         web_api.ApplyMutation(WebApiMutation::SetURL(
             runtime
-                .document
+                .doc.document
                 .borrow()
                 .GetDocument()
                 .DocumentURL()
@@ -104,10 +104,10 @@ impl LocalFrameScriptFactory {
             .InteractionEventClock();
         let interaction = Rc::new(
             crate::interaction_services::PageInteraction::InstallWithFrameOwner(
-                runtime.document.Handle(),
+                runtime.doc.document.Handle(),
                 web_api.DOMBindings(),
-                runtime.interaction_state.clone(),
-                runtime.editing.selections.clone(),
+                runtime.doc.interaction_state.clone(),
+                runtime.doc.editing.selections.clone(),
                 clock,
                 owner.engine.clone(),
                 owner.controller.clone(),
@@ -152,7 +152,7 @@ impl LocalFrameScriptFactory {
             let runtime = form_data_runtime
                 .upgrade()
                 .ok_or(E::InvalidState("The form's Document is no longer active."))?;
-            if !Rc::ptr_eq(document, &runtime.document.Handle())
+            if !Rc::ptr_eq(document, &runtime.doc.document.Handle())
                 || !frame
                     .runtime
                     .borrow()
@@ -170,11 +170,11 @@ impl LocalFrameScriptFactory {
                 .ok_or(E::InvalidState("The form's Page is no longer active."))?;
             page.EnsureLayoutOutput();
             let children = domain
-                .PreparePaint(&page.layout_engine.borrow())
+                .PreparePaint(&page.main.layout.borrow())
                 .map_err(|_| E::InvalidState("FormData child layout preparation failed."))?;
             drop(children);
             let prepared = {
-                let layout = runtime.layout.borrow();
+                let layout = runtime.doc.layout.borrow();
                 let output = layout
                     .Query().Output()
                     .ok_or(E::InvalidState("FormData requires current child layout."))?;
@@ -207,13 +207,13 @@ impl LocalFrameScriptFactory {
             loop {
                 let Some(submission) = pending_submissions.borrow_mut().pop_front() else { break; };
                 page.EnsureLayoutOutput();
-                let prepared_children = domain.PreparePaint(&page.layout_engine.borrow());
+                let prepared_children = domain.PreparePaint(&page.main.layout.borrow());
                 match prepared_children {
                     Ok(children) => drop(children),
                     Err(error) => { page.client.borrow_mut().DidFail(&error.to_string()); continue; }
                 }
                 let prepared = {
-                    let layout = runtime.layout.borrow();
+                    let layout = runtime.doc.layout.borrow();
                     layout.Query().Output().map(|output| engine.ResumeFormSubmission(document, submission.token, interaction::embedder::editing::PreparedEditingGeometry::new(output)))
                 };
                 match prepared {
@@ -233,7 +233,7 @@ impl LocalFrameScriptFactory {
             interaction.SetFormStateFileReader(reader);
         }
         let connected = Rc::new(document_resources::ConnectedResourceDiscovery::new(
-            runtime.document.Handle(),
+            runtime.doc.document.Handle(),
         ));
         connected.SetResources(runtime.resources.clone());
         let navigation = super::navigation_api::InstallNavigationWindow(
@@ -242,7 +242,7 @@ impl LocalFrameScriptFactory {
                 .upgrade()
                 .map_or_else(Weak::new, |domain| domain.page.Downgrade()),
             Rc::downgrade(frame),
-            &runtime.document,
+            &runtime.doc.document,
             &web_api,
             &interaction,
             frame
@@ -254,7 +254,7 @@ impl LocalFrameScriptFactory {
             web_api,
             executor,
             realm,
-            document: runtime.document.clone(),
+            document: runtime.doc.document.clone(),
             credentialless: FrameCredentialless(frame),
             interaction,
             connected: connected.clone(),
@@ -265,7 +265,7 @@ impl LocalFrameScriptFactory {
                 .map_or_else(Weak::new, |domain| domain.page.Downgrade()),
         });
         let target = Rc::downgrade(frame);
-        let original = runtime.document.clone();
+        let original = runtime.doc.document.clone();
         let discovery = connected.clone();
         let resources = runtime.resources.clone();
         let event_window = Rc::downgrade(&window);
@@ -333,7 +333,7 @@ impl LocalFrameScriptFactory {
         if let Some(previous) = &previous {
             let reuse = {
                 let old = previous.document.borrow();
-                let next = runtime.document.borrow();
+                let next = runtime.doc.document.borrow();
                 let old = old.GetDocument();
                 let next = next.GetDocument();
                 // The current embedding admits only nonisolated AgentClusters;
@@ -677,10 +677,10 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
         read_viewport_scroll: Some(Box::new(move || {
             let frame = viewport_frame.upgrade()?;
             frame.EnsureFocusLayout(&viewport_runtime);
-            let _document_lease = super::LeaseLayoutDocument(&viewport_runtime.document);
-            let layout = viewport_runtime.layout.borrow();
+            let _document_lease = super::LeaseLayoutDocument(&viewport_runtime.doc.document);
+            let layout = viewport_runtime.doc.layout.borrow();
             let range = layout.Query().Output()?.Root().ScrollRange();
-            let owner = viewport_runtime.document.borrow();
+            let owner = viewport_runtime.doc.document.borrow();
             let doc = owner.GetDocument();
             let root = doc.DocumentElement()?;
             let native = doc
@@ -727,7 +727,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
             domain: frame.domain.clone(),
             frame: frame.state.Identity(),
         })),
-        read_frame: Some(FrameReader(domain, runtime.document.clone())),
+        read_frame: Some(FrameReader(domain, runtime.doc.document.clone())),
         event_clock: Some(
             frame
                 .domain
@@ -737,7 +737,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
                 .InteractionEventClock(),
         ),
         cssom_document: Some((
-            runtime.style.borrow().Query().CSSOMSource(),
+            runtime.doc.style.borrow().Query().CSSOMSource(),
             runtime.resources.ReferrerPolicyReadHandle(),
         )),
         update_style: Some(Box::new(move |node: dom::Node| {
@@ -752,7 +752,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
             };
             if let Some(interaction) = domain.FocusInteraction(frame.state.Identity()) {
                 if interaction::forms::RefreshControlValidity(
-                    &style_runtime.document.Handle(),
+                    &style_runtime.doc.document.Handle(),
                     &interaction.FormControlState(),
                 )
                 .is_err()
@@ -761,7 +761,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
                 }
             }
             // Document::UpdateStyleAndLayoutTreeForElement (document.cc:2933-2954).
-            let mut document = style_runtime.document.borrow_mut();
+            let mut document = style_runtime.doc.document.borrow_mut();
             let _ = style_runtime.UpdateStyle(
                 &page,
                 &mut document,
@@ -770,7 +770,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
             if let Some(element) = node.AsElement(document.GetDocument()) {
                 let mut heap_scope = foundation::LayoutHeapScope::new();
                 style_runtime
-                    .style
+                    .doc.style
                     .borrow_mut()
                     .UpdateForElement(&mut document, element)
                     .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
@@ -783,20 +783,20 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
             }
         })),
         emit_style_sheet: Some(Box::new(move |sheet| {
-            sheets.document.AppendStyleSheet(sheet);
+            sheets.doc.document.AppendStyleSheet(sheet);
         })),
         read_font_loading: Some(Box::new(move || fonts.resources.HasPendingFonts())),
         read_geometry: Some(Box::new(move |element: dom::Element| {
             let id = element.Id();
             let frame_layout_zoom = geometry.constraints.borrow().layout_zoom_factor as f32;
             let standardized_browser_zoom = geometry
-                .document
+                .doc.document
                 .borrow()
                 .GetDocument()
                 .StandardizedBrowserZoomEnabled();
-            let _document_lease = super::LeaseLayoutDocument(&geometry.document);
+            let _document_lease = super::LeaseLayoutDocument(&geometry.doc.document);
             let rects = geometry
-                .layout
+                .doc.layout
                 .borrow()
                 .Query().Output()
                 .and_then(|output| output.Node(id))
@@ -816,9 +816,9 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
         read_metric: Some(Box::new(move |element: dom::Element, name: &str| {
             let id = element.Id();
             let query = layout::result::LayoutMetric::try_from(name).ok()?;
-            let _document_lease = super::LeaseLayoutDocument(&metric.document);
+            let _document_lease = super::LeaseLayoutDocument(&metric.doc.document);
             let value = metric
-                .layout
+                .doc.layout
                 .borrow()
                 .Query().Output()?
                 .Node(id)
@@ -828,8 +828,8 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
         // Element::innerText (element_inner_text.cc:502-513): the
         // ElementInnerTextCollector over the resident layout tree.
         read_inner_text: Some(Box::new(move |element: dom::Element| {
-            let layout = inner_text.layout.borrow();
-            let owner = inner_text.document.borrow();
+            let layout = inner_text.doc.layout.borrow();
+            let owner = inner_text.doc.document.borrow();
             let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
             ElementInnerTextFromLayout(layout.Query().Output().as_ref(), owner.GetDocument(), element)
         })),
@@ -1160,7 +1160,7 @@ impl LocalFrameDomain {
         document: &interaction::mutation::InteractionDocument,
     ) -> Option<Rc<crate::interaction_services::PageInteraction>> {
         if let Some(page) = self.page.upgrade() {
-            if Rc::ptr_eq(&page.document.Handle(), document) {
+            if Rc::ptr_eq(&page.main.document.Handle(), document) {
                 return page
                     .popup_interaction
                     .borrow()
@@ -1175,7 +1175,7 @@ impl LocalFrameDomain {
                     .runtime
                     .borrow()
                     .as_ref()
-                    .is_some_and(|runtime| Rc::ptr_eq(&runtime.document, &window.document));
+                    .is_some_and(|runtime| Rc::ptr_eq(&runtime.doc.document, &window.document));
                 if current && window.interaction.OwnsDocument(document) {
                     return Some(window.interaction.clone());
                 }

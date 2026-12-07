@@ -15,7 +15,7 @@ impl Page {
         // observer, so no fragment walk runs.
         if !self
             .state
-            .document
+            .main.document
             .borrow()
             .GetDocument()
             .HasLazyLoadedAutoSizedImages()
@@ -47,16 +47,16 @@ impl Page {
         // layout batch until the rounded content widths and selected sources
         // stabilize, with the document size as the same finite convergence
         // bound used by the container-query lifecycle.
-        let limit = self.state.document.borrow().GetDocument().NodeCount() + 1;
+        let limit = self.state.main.document.borrow().GetDocument().NodeCount() + 1;
         let mut observed = std::collections::HashSet::new();
         let mut iterations = 0usize;
         let mut responsive_images = 0usize;
         for _ in 0..limit {
             let widths = {
                 let _trace = browser_tracing::span("lifecycle", "Page.CollectResponsiveAutoSizes");
-                let owner = self.state.document.borrow();
+                let owner = self.state.main.document.borrow();
                 let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
-                let layout = self.state.layout_engine.borrow();
+                let layout = self.state.main.layout.borrow();
                 let output = layout
                     .GetLayoutResult()
                     .expect("responsive auto-size layout has fragments");
@@ -78,7 +78,7 @@ impl Page {
             }
             let width_changed = {
                 let _trace = browser_tracing::span("lifecycle", "Page.PublishResponsiveAutoSizes");
-                let mut owner = self.state.document.borrow_mut();
+                let mut owner = self.state.main.document.borrow_mut();
                 let document = owner.GetDocumentMut();
                 widths.into_iter().fold(false, |changed, (node, width)| {
                     document.SetResponsiveImageAutoSize(node, width) || changed
@@ -172,8 +172,8 @@ impl Page {
             // Only document (SVG) images have per-container variants
             // (SVGImageForContainer); without one the walk finds nothing.
             if constraints.images.iter().any(|image| image.IsDocumentImage()) {
-                let _document_lease = LeaseLayoutDocument(&self.state.document);
-                let layout = self.state.layout_engine.borrow();
+                let _document_lease = LeaseLayoutDocument(&self.state.main.document);
+                let layout = self.state.main.layout.borrow();
                 let output = layout
                     .GetLayoutResult()
                     .expect("document image containers need the resident layout result");
@@ -242,7 +242,7 @@ impl Page {
             // The document's catalog is held once by the Layout result, as
             // ImageResourceContent/Font retain their identity when current.
             let (previous, rebound) = {
-                let layout = self.state.layout_engine.borrow();
+                let layout = self.state.main.layout.borrow();
                 let output = layout
                     .GetLayoutResult()
                     .expect("paint resources bind to the resident layout result");
@@ -257,7 +257,7 @@ impl Page {
             if let Some(previous) = previous.filter(|_| rebound) {
                 let clients = self
                     .state
-                    .layout_engine
+                    .main.layout
                     .borrow_mut()
                     .Resources()
                     .NotifyPaintResourcesChanged(&[previous], &resources);
@@ -332,7 +332,7 @@ impl Page {
         // catalog and re-record once so the immutable artifact publishes the
         // exact record named by its display items.
         let (previous, rebound) = {
-            let layout = self.state.layout_engine.borrow();
+            let layout = self.state.main.layout.borrow();
             let output = layout
                 .GetLayoutResult()
                 .expect("paint resources bind to the resident layout result");
@@ -344,7 +344,7 @@ impl Page {
         // re-recording PrePaint reads their dirty bits.
         if let Some(previous) = previous.filter(|_| rebound) {
             self.state
-                .layout_engine
+                .main.layout
                 .borrow_mut()
                 .Resources()
                 .NotifyPaintResourcesChanged(&[previous], &resources);

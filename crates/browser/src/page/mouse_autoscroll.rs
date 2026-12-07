@@ -75,9 +75,9 @@ impl PageAutoscrollLayout {
     }
     fn Document(&self) -> Option<Rc<DocumentEngine>> {
         match &self.owner {
-            InteractionScrollOwner::Root(page) => Some(page.upgrade()?.document.clone()),
+            InteractionScrollOwner::Root(page) => Some(page.upgrade()?.main.document.clone()),
             InteractionScrollOwner::Child { .. } => {
-                Some(self.owner.ChildOwners()?.1.document.clone())
+                Some(self.owner.ChildOwners()?.1.doc.document.clone())
             }
         }
     }
@@ -105,7 +105,7 @@ impl PageAutoscrollLayout {
     }
 }
 pub(super) fn LayoutForNode(state: &Rc<PageState>, node: u64) -> Option<Rc<dyn AutoscrollLayout>> {
-    let native = state.layout_engine.borrow().Scroll().AutoscrollLayoutFor(node)?;
+    let native = state.main.layout.borrow().Scroll().AutoscrollLayoutFor(node)?;
     Some(Rc::new(PageAutoscrollLayout {
         owner: InteractionScrollOwner::Root(Rc::downgrade(state)),
         native,
@@ -119,7 +119,7 @@ pub(super) fn LayoutForChildNode(
     if !frame.IsCurrentRuntime(runtime) {
         return None;
     }
-    let native = runtime.layout.borrow().Scroll().AutoscrollLayoutFor(node)?;
+    let native = runtime.doc.layout.borrow().Scroll().AutoscrollLayoutFor(node)?;
     Some(Rc::new(PageAutoscrollLayout {
         owner: InteractionScrollOwner::Child {
             frame: Rc::downgrade(frame),
@@ -205,7 +205,7 @@ impl AutoscrollLayout for PageAutoscrollLayout {
                 return (0.0, 0.0);
             };
             let scroll = runtime
-                .layout
+                .doc.layout
                 .borrow()
                 .Pointer().MouseLayoutViewportScrollOffset()
                 .unwrap_or_default();
@@ -308,7 +308,7 @@ impl local_frame::LocalFrameDomain {
                 .borrow()
                 .window
                 .clone()
-                .filter(|window| Rc::ptr_eq(&window.document, &runtime.document));
+                .filter(|window| Rc::ptr_eq(&window.document, &runtime.doc.document));
             if let Some(window) = window {
                 let mut result = Ok(());
                 window.executor.WithRuntimeAndRealm(&mut |script, realm| {
@@ -320,7 +320,7 @@ impl local_frame::LocalFrameDomain {
                     result = scoped
                         .Apply(
                             interaction::mutation::InteractionMutation::SelectionAutoscroll(time),
-                            interaction::mutation::TurnScope::Document(&runtime.document.Handle()),
+                            interaction::mutation::TurnScope::Document(&runtime.doc.document.Handle()),
                         )
                         .map(|_| ())
                         .map_err(|error| error.to_string());
@@ -331,7 +331,7 @@ impl local_frame::LocalFrameDomain {
                 engine
                     .Apply(
                         interaction::mutation::InteractionMutation::SelectionAutoscroll(time),
-                        interaction::mutation::TurnScope::Document(&runtime.document.Handle()),
+                        interaction::mutation::TurnScope::Document(&runtime.doc.document.Handle()),
                     )
                     .map_err(|error| io::Error::other(error.to_string()))?;
                 runtime.CompleteNoScriptFormSubmissions(&frame, &engine);

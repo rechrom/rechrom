@@ -256,14 +256,14 @@ impl LocalFrameDomain {
         // sequence (LayoutObject::GetNode).
         if frame == self.root {
             let page = self.page.upgrade()?;
-            let _document_lease = super::LeaseLayoutDocument(&page.document);
-            let result = read(&page.layout_engine.borrow());
+            let _document_lease = super::LeaseLayoutDocument(&page.main.document);
+            let result = read(&page.main.layout.borrow());
             Some(result)
         } else {
             let frame = self.Frame(frame)?;
             let runtime = frame.runtime.borrow().clone()?;
-            let _document_lease = super::LeaseLayoutDocument(&runtime.document);
-            let result = read(&runtime.layout.borrow());
+            let _document_lease = super::LeaseLayoutDocument(&runtime.doc.document);
+            let result = read(&runtime.doc.layout.borrow());
             Some(result)
         }
     }

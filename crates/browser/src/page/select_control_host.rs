@@ -11,7 +11,7 @@ impl ResidentSelectControlHost {
         Self::Install(
             InteractionScrollOwner::Root(Rc::downgrade(page)),
             engine,
-            &page.document.Handle(),
+            &page.main.document.Handle(),
         );
     }
     pub(super) fn Child(
@@ -25,7 +25,7 @@ impl ResidentSelectControlHost {
                 runtime: Rc::downgrade(runtime),
             },
             engine,
-            &runtime.document.Handle(),
+            &runtime.doc.document.Handle(),
         );
     }
     fn Install(
@@ -40,8 +40,8 @@ impl ResidentSelectControlHost {
     }
     fn Document(&self) -> Option<Rc<DocumentEngine>> {
         match &self.0 {
-            InteractionScrollOwner::Root(page) => Some(page.upgrade()?.document.clone()),
-            InteractionScrollOwner::Child { .. } => Some(self.0.ChildOwners()?.1.document.clone()),
+            InteractionScrollOwner::Root(page) => Some(page.upgrade()?.main.document.clone()),
+            InteractionScrollOwner::Child { .. } => Some(self.0.ChildOwners()?.1.doc.document.clone()),
         }
     }
     fn Engine(&self) -> Option<interaction::Interaction<'static>> {
@@ -110,7 +110,7 @@ impl SelectControlHost for ResidentSelectControlHost {
         let Some(page) = self.0.Page() else {
             return;
         };
-        let document = page.document.borrow().GetDocument().RootHandle();
+        let document = page.main.document.borrow().GetDocument().RootHandle();
         page.popup_tasks.Post(
             document,
             0.0,

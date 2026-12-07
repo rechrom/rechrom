@@ -91,7 +91,7 @@ impl ResidentFrameSelectionHost {
         let Some(state) = self.page.upgrade() else {
             return;
         };
-        if ApplySelectionLayoutEffect(&state.layout_engine, state.document.borrow().GetDocument(), &effect) {
+        if ApplySelectionLayoutEffect(&state.main.layout, state.main.document.borrow().GetDocument(), &effect) {
             state.dirty.set(true);
             return;
         }
@@ -101,7 +101,7 @@ impl ResidentFrameSelectionHost {
             | E::MarkSelectionEndpointPaintingLayerNeedsRepaint(_)
             | E::InvalidateCompositionMarkerPaint(_) => unreachable!("routed to Layout above"),
             E::NotifyDisplayLock { old, new } => {
-                let mut owner = state.document.borrow_mut();
+                let mut owner = state.main.document.borrow_mut();
                 interaction::embedder::editing::NotifyDisplayLockForSelectionChangeForFocus(
                     owner.GetDocumentMut(),
                     old,
@@ -114,13 +114,13 @@ impl ResidentFrameSelectionHost {
                 contains_focus,
             } => {
                 if let Some(node_id) = state
-                    .layout_engine
+                    .main.layout
                     .borrow_mut()
                     .SelectionMut()
                     .SetContainsSelectionFocusByIdentity(owner.0, contains_focus)
                 {
                     let document_identity = state
-                        .document
+                        .main.document
                         .borrow()
                         .GetDocument()
                         .RootHandle()
@@ -137,7 +137,7 @@ impl ResidentFrameSelectionHost {
             }
             E::StopCaretBlinkTimer => {
                 if state
-                    .layout_editing
+                    .main.editing
                     .caret
                     .borrow_mut()
                     .StopCaretBlinkTimer()
@@ -155,7 +155,7 @@ impl ResidentFrameSelectionHost {
                     return;
                 }
                 let selection = PageMouseFrameGeometry::CurrentSelection(&state);
-                let mut owner = state.document.borrow_mut();
+                let mut owner = state.main.document.borrow_mut();
                 let document = owner.GetDocumentMut();
                 if let Some(target) = interaction::embedder::editing::EnclosingTextControlForSelectionForFocus(
                     document,
@@ -170,7 +170,7 @@ impl ResidentFrameSelectionHost {
                 if state.bindings.borrow().upgrade().is_none() {
                     return;
                 }
-                let mut owner = state.document.borrow_mut();
+                let mut owner = state.main.document.borrow_mut();
                 let document = owner.GetDocumentMut();
                 let target = document.Node(document.Root()).Id();
                 if document.MarkSelectionchangeEventScheduled(target) {
@@ -227,22 +227,22 @@ impl FrameSelectionOwners {
     fn Document(&self) -> &Rc<DocumentEngine> {
         self.child
             .as_ref()
-            .map_or(&self.page.document, |(_, runtime)| &runtime.document)
+            .map_or(&self.page.main.document, |(_, runtime)| &runtime.doc.document)
     }
     fn Layout(&self) -> &RefCell<layout::LayoutEngine> {
         self.child
             .as_ref()
-            .map_or(&self.page.layout_engine, |(_, runtime)| &runtime.layout)
+            .map_or(&self.page.main.layout, |(_, runtime)| &runtime.doc.layout)
     }
     fn Style(&self) -> &RefCell<style::StyleEngine> {
         self.child
             .as_ref()
-            .map_or(&self.page.style_engine, |(_, runtime)| &runtime.style)
+            .map_or(&self.page.main.style, |(_, runtime)| &runtime.doc.style)
     }
     fn Editing(&self) -> &Rc<layout::values::LayoutEditingState> {
         self.child
             .as_ref()
-            .map_or(&self.page.layout_editing, |(_, runtime)| &runtime.editing)
+            .map_or(&self.page.main.editing, |(_, runtime)| &runtime.doc.editing)
     }
     fn EnsureLayoutOutput(&self) {
         if let Some((frame, runtime)) = &self.child {
@@ -295,19 +295,19 @@ impl FrameSelectionOwners {
     ) {
         use interaction::embedder::editing::FrameSelectionEffect as E;
         let (frame, runtime) = self.child.as_ref().expect("child effects owner");
-        if ApplySelectionLayoutEffect(&runtime.layout, runtime.document.borrow().GetDocument(), &effect) {
+        if ApplySelectionLayoutEffect(&runtime.doc.layout, runtime.doc.document.borrow().GetDocument(), &effect) {
             frame.MarkNavigationDirty();
             return;
         }
         match effect {
             E::SetPointerCursor => self.page.client.borrow_mut().DidChangeCursor(Cursor::default()),
-            E::NotifyDisplayLock { old, new } => interaction::embedder::editing::NotifyDisplayLockForSelectionChangeForFocus(runtime.document.borrow_mut().GetDocumentMut(), old, new),
+            E::NotifyDisplayLock { old, new } => interaction::embedder::editing::NotifyDisplayLockForSelectionChangeForFocus(runtime.doc.document.borrow_mut().GetDocumentMut(), old, new),
             E::SetContainsSelectionFocusFlag { owner, contains_focus } => {
-                if let Some(node) = runtime.layout.borrow_mut().SelectionMut().SetContainsSelectionFocusByIdentity(owner.0, contains_focus) {
+                if let Some(node) = runtime.doc.layout.borrow_mut().SelectionMut().SetContainsSelectionFocusByIdentity(owner.0, contains_focus) {
                     runtime.pending_text_overflow_layout_invalidations.borrow_mut().push(node);
                 }
             }
-            E::StopCaretBlinkTimer => { runtime.editing.caret.borrow_mut().StopCaretBlinkTimer(); }
+            E::StopCaretBlinkTimer => { runtime.doc.editing.caret.borrow_mut().StopCaretBlinkTimer(); }
             E::MarkInitialScrollWasScrolledByUser => { if let Some(loader) = &runtime.loader { loader.borrow().InitialScrollState().was_scrolled_by_user.set(true); } }
             E::ScheduleTextControlSelectionchange => frame.QueueSelectionchange(runtime, true),
             E::ScheduleDocumentSelectionchange | E::EnqueueLegacyDocumentSelectionchange => frame.QueueSelectionchange(runtime, false),
@@ -437,8 +437,8 @@ impl
             return;
         };
         let focused = owners.child.as_ref().map_or_else(
-            || owners.page.interaction.borrow().focused_element.map(dom::Element::Id),
-            |(_, runtime)| runtime.interaction_state.borrow().focused_element.map(dom::Element::Id),
+            || owners.page.main.interaction_state.borrow().focused_element.map(dom::Element::Id),
+            |(_, runtime)| runtime.doc.interaction_state.borrow().focused_element.map(dom::Element::Id),
         );
         interaction::embedder::event_handler::UpdatePasswordCapsLockIndicator(
             &owners.Document().Handle(),

@@ -29,7 +29,7 @@ impl PageState {
         mutation_trace.set("node_id", m.target_node_id as f64);
         let result = {
             let _trace = browser_tracing::span("dom", "Page.DocumentApplyDOMMutation");
-            self.document.ApplyDOMMutationInTurn(m, turn)
+            self.main.document.ApplyDOMMutationInTurn(m, turn)
         };
         {
             let _trace = browser_tracing::span("dom", "Page.ProcessRenderBlockingMutations");
@@ -40,7 +40,7 @@ impl PageState {
         let effect = result?;
         {
             let _trace = browser_tracing::span("dom", "Page.DrainAttributeLifecycle");
-            dom::attribute_lifecycle::DrainAttributeLifecycle(&self.document.Handle());
+            dom::attribute_lifecycle::DrainAttributeLifecycle(&self.main.document.Handle());
         }
         self.ApplyInvalidation(effect.invalidation);
         self.DrainPopupLifecycleWithoutScript();
@@ -59,7 +59,7 @@ impl PageState {
                 | ResourceRequest::ImageReferrerPolicyChanged { node_id, .. } => *node_id,
                 _ => continue,
             };
-            let Some(index) = ({ self.document.borrow().GetDocument().FindNodeById(node_id) })
+            let Some(index) = ({ self.main.document.borrow().GetDocument().FindNodeById(node_id) })
             else {
                 continue;
             };
@@ -90,7 +90,7 @@ impl PageState {
             return Ok(());
         };
         let node = self
-            .document
+            .main.document
             .borrow()
             .GetDocument()
             .FindNodeById(connected.root_node_id);
@@ -136,7 +136,7 @@ impl PageState {
 
     pub(super) fn ApplyAnimationOutput(&self, output: animation::AnimationOutput) {
         for mutation in output.document {
-            let effects = self.document.ApplyAnimationMutation(mutation);
+            let effects = self.main.document.ApplyAnimationMutation(mutation);
             self.ApplyInvalidation(effects.invalidation);
         }
         // LocalFrameView::SetNeedsUpdateDeferredPaintProperties /
@@ -230,7 +230,7 @@ impl PageState {
             ::interaction::output::InteractionOutput::Effect(
                 ::interaction::output::InteractionEffect::MouseClickActivation { target_node_id },
             ) => {
-                let document = self.document.borrow().GetDocument().RootHandle().Identity();
+                let document = self.main.document.borrow().GetDocument().RootHandle().Identity();
                 self.client
                     .borrow_mut()
                     .DidDispatchClick(document, target_node_id);
@@ -330,12 +330,12 @@ impl PageState {
         use interaction::{
             fileapi::FormDataConstructionError as E, output::PrepareFormEntryListResult,
         };
-        if !Rc::ptr_eq(document, &self.document.Handle()) {
+        if !Rc::ptr_eq(document, &self.main.document.Handle()) {
             return Err(E::InvalidState("The form belongs to a different Document."));
         }
         self.EnsureLayoutOutput();
         let prepared = {
-            let layout = self.layout_engine.borrow();
+            let layout = self.main.layout.borrow();
             let output = layout
                 .Query().Output()
                 .ok_or(E::InvalidState("FormData requires current form layout."))?;
@@ -372,7 +372,7 @@ impl PageState {
             };
             self.EnsureLayoutOutput();
             let prepared = {
-                let layout = self.layout_engine.borrow();
+                let layout = self.main.layout.borrow();
                 layout.Query().Output().map(|output| {
                     interaction.ResumeFormSubmission(
                         document,

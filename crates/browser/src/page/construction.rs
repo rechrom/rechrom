@@ -105,7 +105,7 @@ impl Page {
                 .map(|scripts| script_runner::LoaderScriptExecutor(scripts.Executor())),
         );
         loader_engine
-            .Apply(loader::LoaderMutation::BindDocument(state.document.Handle()))
+            .Apply(loader::LoaderMutation::BindDocument(state.main.document.Handle()))
             .expect("binding the initial document cannot fail");
         state.InstallDocumentLoaderOwners(loader_engine.Query().DocumentOwners());
         let (interaction, form_controller) =
@@ -382,22 +382,17 @@ impl PageState {
             pending_form_submissions: Default::default(),
             popup_interaction: Default::default(),
             interaction_engine,
-            document,
-            style_engine: RefCell::new(style_engine),
+            main: FrameDocument::new(document, style_engine, layout_engine),
             style_font_metrics,
-            layout_engine: RefCell::new(layout_engine),
             paint_engine: RefCell::new(paint_engine),
             document_font_inputs,
             system_fonts: RefCell::new(system_fonts),
-            interaction: Rc::new(RefCell::new(UserInteractionState::default())),
-            layout_editing: Rc::new(Default::default()),
             // Editing behavior and the UI locale are Page/embedder settings,
             // not Document state. Preserve the live values when navigation
             // installs a replacement PageState.
             interaction_text_settings: RefCell::new(
                 previous.and_then(|previous| previous.interaction_text_settings.borrow().clone()),
             ),
-            blocking_wheel_registry_dirty: Cell::new(false),
             blocking_wheel_targets: RefCell::new(None),
             blocking_wheel_invalidation_bindings: Cell::new(0),
             mouse_autoscroll: RefCell::new(Weak::new()),
@@ -470,11 +465,11 @@ impl PageState {
         }
         state.BindWindowEventTiming(
             state.local_frames.get().unwrap().root,
-            &state.document,
+            &state.main.document,
             &state.window_performance_timing,
         );
         dom::frame_owner_loading::BindFrameOwnerLoadingClient(
-            &state.document.Handle(),
+            &state.main.document.Handle(),
             state.frame_owner_loading_client.get().unwrap(),
         );
         state.InstallPopupTaskServices();

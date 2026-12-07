@@ -37,7 +37,7 @@ impl webapi::AnimationHost for PageAnimationHost {
             return;
         };
         let handle = {
-            let document = style.document.borrow();
+            let document = style.main.document.borrow();
             let document = document.GetDocument();
             document
                 .FindNodeById(node)

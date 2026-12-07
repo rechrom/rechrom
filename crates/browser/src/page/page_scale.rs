@@ -4,9 +4,9 @@ use super::*;
 use interaction::embedder::timing::{PageScaleSettings, ViewportFacts};
 impl PageState {
     pub(super) fn PageScaleViewportFacts(&self) -> Option<ViewportFacts> {
-        let layout = self.layout_engine.borrow();
+        let layout = self.main.layout.borrow();
         let native = {
-            let _document_lease = super::LeaseLayoutDocument(&self.document);
+            let _document_lease = super::LeaseLayoutDocument(&self.main.document);
             layout.Query().PageScaleGeometry()?
         };
         let constraints = self.constraints.borrow();

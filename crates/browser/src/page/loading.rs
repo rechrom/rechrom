@@ -49,7 +49,7 @@ impl Page {
         self.loader_engine.Apply(loader::LoaderMutation::PrepareForDocumentNavigation).expect("loader input cannot fail");
         self.loader_engine
             .Apply(loader::LoaderMutation::BindDocument(
-                self.state.document.Handle(),
+                self.state.main.document.Handle(),
             ))?;
         self.loader_engine
             .Apply(loader::LoaderMutation::Open {
@@ -122,7 +122,7 @@ impl Page {
         if !self.loader_engine.Query().IsLoading() {
             return Ok(());
         }
-        let previous_document = self.state.document.clone();
+        let previous_document = self.state.main.document.clone();
         let mut host = PageLoaderHost::new(
             &mut self.state,
             &mut self.resources,
@@ -143,7 +143,7 @@ impl Page {
                 host.DidFailLoad(&message);
             }
         }
-        if !Rc::ptr_eq(&previous_document, &self.state.document) {
+        if !Rc::ptr_eq(&previous_document, &self.state.main.document) {
             self.DidInstallNewDocument();
         }
         result?;
@@ -170,7 +170,7 @@ impl Page {
     pub(super) fn ProcessFontLoadingEffects(&mut self) {
         loop {
             let font_loading = {
-                let owner = self.state.document.borrow();
+                let owner = self.state.main.document.borrow();
                 owner.GetDocument().FontLoading()
             };
             let effects = font_loading.TakeEffects();
@@ -216,14 +216,14 @@ impl Page {
         }
         if !self
             .state
-            .document
+            .main.document
             .borrow()
             .GetDocument()
             .HaveRenderBlockingResourcesLoaded()
         {
             return false;
         }
-        self.state.document.HasRenderableRoot()
+        self.state.main.document.HasRenderableRoot()
     }
     // cpp: browser/browser.cc:1646-1680
     pub(super) fn ParseDocument(
@@ -235,9 +235,9 @@ impl Page {
         self.loader_engine.Apply(loader::LoaderMutation::PrepareForDocumentNavigation).expect("loader input cannot fail");
         self.loader_engine
             .Apply(loader::LoaderMutation::BindDocument(
-                self.state.document.Handle(),
+                self.state.main.document.Handle(),
             ))?;
-        let previous_document = self.state.document.clone();
+        let previous_document = self.state.main.document.clone();
         let mut host = PageLoaderHost::new(
             &mut self.state,
             &mut self.resources,
@@ -263,7 +263,7 @@ impl Page {
                 )
                 .map(|_| ());
         }
-        if !Rc::ptr_eq(&previous_document, &self.state.document) {
+        if !Rc::ptr_eq(&previous_document, &self.state.main.document) {
             self.DidInstallNewDocument();
         }
         result

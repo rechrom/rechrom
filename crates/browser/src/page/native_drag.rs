@@ -55,7 +55,7 @@ impl Page {
                         event: &event,
                         operation,
                     },
-                    interaction::mutation::TurnScope::Document(&self.state.document.Handle()),
+                    interaction::mutation::TurnScope::Document(&self.state.main.document.Handle()),
                 )
                 .map_err(|error| io::Error::other(error.to_string()))?;
         }
@@ -98,7 +98,7 @@ impl Page {
                         action: &action,
                         result: &result,
                     },
-                    interaction::mutation::TurnScope::Document(&self.state.document.Handle()),
+                    interaction::mutation::TurnScope::Document(&self.state.main.document.Handle()),
                 )
                 .map_err(|error| io::Error::other(error.to_string()))?;
             result
@@ -162,7 +162,7 @@ impl Page {
             .remove(&request.target);
         if self
             .state
-            .document
+            .main.document
             .borrow()
             .GetDocument()
             .RootHandle()
@@ -183,7 +183,7 @@ impl Page {
                         node: request.target,
                         files: result.files,
                     },
-                    interaction::mutation::TurnScope::Document(&self.state.document.Handle()),
+                    interaction::mutation::TurnScope::Document(&self.state.main.document.Handle()),
                 )
                 .map_err(|error| io::Error::other(error.to_string()))?;
         }

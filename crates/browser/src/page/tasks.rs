@@ -83,7 +83,7 @@ impl Page {
         drop(prologue_trace);
         let result = (|| {
             self.state
-                .document
+                .main.document
                 .borrow()
                 .GetDocument()
                 .FireDueRenderBlockingTimers(std::time::Instant::now());
@@ -138,7 +138,7 @@ impl Page {
             // rendering opportunity. Native hosts dispatch the same queue in
             // Page::UpdateRendering before rAF.
             if self.begin_frame.source.is_none() {
-                if self.state.document.HasPendingScrollEvents() {
+                if self.state.main.document.HasPendingScrollEvents() {
                     self.state.ApplyPendingScrollUpdates(self.frame.as_mut());
                 }
                 if let Some(scripts) = &mut self.scripts {
@@ -195,11 +195,11 @@ impl Page {
             .and_then(|scripts| scripts.NextTaskDeadline(now));
         let render_blocking_deadline = self
             .state
-            .document
+            .main.document
             .borrow()
             .GetDocument()
             .NextRenderBlockingTimerDeadline();
-        let caret_deadline = self.state.layout_editing.caret.borrow().NextBlinkDeadline();
+        let caret_deadline = self.state.main.editing.caret.borrow().NextBlinkDeadline();
         [
             script_deadline,
             self.NextGestureDeadline(now),

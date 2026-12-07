@@ -22,7 +22,7 @@ impl ResidentQueryViewport for RootViewport {
 impl PagePointerGeometryProvider {
     fn Prepare(&self) -> Result<Rc<PageState>, PointerGeometryError> {
         let state = self.0.upgrade().ok_or(PointerGeometryError::Detached)?;
-        if !state.layout_engine.borrow().Query().HasCompletedLayoutForHitTest()
+        if !state.main.layout.borrow().Query().HasCompletedLayoutForHitTest()
             || !state.DocumentLifecycle().IsActive()
         {
             return Err(PointerGeometryError::NoLayout);
@@ -48,11 +48,11 @@ impl PagePointerGeometryProvider {
         read: impl FnOnce(&PreparedPointerHitTest<'_>) -> T,
     ) -> Result<T, PointerGeometryError> {
         let state = self.0.upgrade().ok_or(PointerGeometryError::Detached)?;
-        let document = state.document.Handle();
+        let document = state.main.document.Handle();
         // LayoutView::HitTest reads each LayoutObject's node on the
         // document's sequence (LayoutObject::GetNode).
-        let _document_lease = super::LeaseLayoutDocument(&state.document);
-        let layout = state.layout_engine.borrow();
+        let _document_lease = super::LeaseLayoutDocument(&state.main.document);
+        let layout = state.main.layout.borrow();
         let output = layout.Query().Output().ok_or(PointerGeometryError::NoLayout)?;
         let retained = layout
             .GetLayoutResult()
@@ -121,10 +121,10 @@ impl PagePointerGeometry for PagePointerGeometryProvider {
             return false;
         };
         let affected = state
-            .style_engine
+            .main.style
             .borrow()
             .Query()
-            .ChildrenOrSiblingsAffectedByActiveOrHover(state.document.borrow().GetDocument(), node);
+            .ChildrenOrSiblingsAffectedByActiveOrHover(state.main.document.borrow().GetDocument(), node);
         affected
     }
     fn HitTest(

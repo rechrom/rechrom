@@ -44,10 +44,10 @@ impl PageWindowScriptFactory {
     }
     fn CreateForReuse(&self, state: &Rc<PageState>, previous: &WebApiEngine) -> WebApiEngine {
         WebApiEngine::ForWindowReuse(
-            state.document.Handle(),
+            state.main.document.Handle(),
             state.CreateWebApiDOMHost(),
             previous,
-            self.Effects(state, &state.document),
+            self.Effects(state, &state.main.document),
         )
     }
     fn Effects(
@@ -60,7 +60,7 @@ impl PageWindowScriptFactory {
         let identity = document.borrow().GetDocument().RootHandle();
         Rc::new(move |effect: WebApiEffect| {
             let active = page.upgrade().filter(|page| {
-                let document = page.document.borrow();
+                let document = page.main.document.borrow();
                 document.GetDocument().RootHandle() == identity && document.GetDocument().IsActive()
             });
             match effect {
@@ -173,7 +173,7 @@ impl PageWindowScriptSnapshot {
             .borrow_mut()
             .SetScopedMutationEmitter(Rc::new(move |mutation, runtime| {
                 let active = page.upgrade().filter(|page| {
-                    let current = page.document.borrow();
+                    let current = page.main.document.borrow();
                     current.GetDocument().RootHandle()
                         == original.borrow().GetDocument().RootHandle()
                         && current.GetDocument().IsActive()
@@ -229,7 +229,7 @@ impl PageWindowScriptSnapshot {
             .borrow_mut()
             .SetCanvasDirtyHandler(Rc::new(move |_| {
                 if let Some(page) = page.upgrade().filter(|page| {
-                    let document = page.document.borrow();
+                    let document = page.main.document.borrow();
                     document.GetDocument().RootHandle() == identity
                         && document.GetDocument().IsActive()
                 }) {
@@ -242,10 +242,10 @@ impl PageWindowScriptSnapshot {
         let interaction = Rc::new(PageInteraction::InstallWithEmitter(
             document.Handle(),
             &bindings,
-            state.interaction.clone(),
+            state.main.interaction_state.clone(),
             Some(Rc::new(move |output| {
                 let active = mutate.upgrade().filter(|page| {
-                    let current = page.document.borrow();
+                    let current = page.main.document.borrow();
                     current.GetDocument().RootHandle()
                         == original.borrow().GetDocument().RootHandle()
                         && current.GetDocument().IsActive()
@@ -259,7 +259,7 @@ impl PageWindowScriptSnapshot {
                         .unwrap_or_else(|error| std::panic::panic_any(error));
                 }
             })),
-            state.layout_editing.selections.clone(),
+            state.main.editing.selections.clone(),
             state.InteractionEventClock(),
         ));
         {
@@ -414,14 +414,14 @@ impl PageScripts {
         &self,
         state: Rc<PageState>,
     ) -> Result<PreparedPageWindow, PageWindowPublishError> {
-        if state.document.borrow().GetDocument().RootHandle()
+        if state.main.document.borrow().GetDocument().RootHandle()
             == self.owners.document.borrow().GetDocument().RootHandle()
         {
             return Err(PageWindowPublishError::SameDocument);
         }
         let web_api = self.window_factory.Create(
             &state,
-            &state.document,
+            &state.main.document,
             state.CreateWebApiDOMHost(),
             state.window_performance_timing.clone(),
         );
@@ -442,7 +442,7 @@ impl PageScripts {
         web_api.ApplyMutation(WebApiMutation::SetForcedColors(state.forced_colors.get()));
         web_api.ApplyMutation(WebApiMutation::SetURL(
             state
-                .document
+                .main.document
                 .borrow()
                 .GetDocument()
                 .DocumentURL()
@@ -450,7 +450,7 @@ impl PageScripts {
         ));
         let next = PageWindowScriptSnapshot::Create(
             &state,
-            state.document.clone(),
+            state.main.document.clone(),
             web_api,
             &self.script,
             false,
@@ -527,7 +527,7 @@ impl PageScripts {
         {
             return Err(PageWindowPublishError::StaleWindow);
         }
-        if state.document.borrow().GetDocument().RootHandle()
+        if state.main.document.borrow().GetDocument().RootHandle()
             == self.owners.document.borrow().GetDocument().RootHandle()
         {
             return Err(PageWindowPublishError::SameDocument);
@@ -538,7 +538,7 @@ impl PageScripts {
         ));
         state.BindWindowEventTiming(
             state.local_frames.get().unwrap().root,
-            &state.document,
+            &state.main.document,
             &state.window_performance_timing,
         );
         {
@@ -564,7 +564,7 @@ impl PageScripts {
         };
         let next = PageWindowScriptSnapshot::Create(
             &state,
-            state.document.clone(),
+            state.main.document.clone(),
             web_api,
             &self.script,
             true,
@@ -597,7 +597,7 @@ impl PageScripts {
             next,
             state,
         } = installed.prepared;
-        if state.document.borrow().GetDocument().RootHandle()
+        if state.main.document.borrow().GetDocument().RootHandle()
             != next.document.borrow().GetDocument().RootHandle()
         {
             return Err(PageWindowPublishError::DocumentNotInstalled);

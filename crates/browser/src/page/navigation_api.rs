@@ -41,7 +41,7 @@ impl PageState {
         }
         SnapshotHistoryItem(
             item,
-            self.document
+            self.main.document
                 .borrow()
                 .GetDocument()
                 .SecurityContext()
@@ -280,7 +280,7 @@ impl NavigationPageHost for PageNavigationHost {
                 return false;
             };
             let result = runtime
-                .layout
+                .doc.layout
                 .borrow_mut()
                 .ScrollMut()
                 .NativeScrollSource(target)
@@ -292,7 +292,7 @@ impl NavigationPageHost for PageNavigationHost {
         } else if let Some(page) = self.Page() {
             page.EnsureLayoutOutputForNode(target);
             let result = page
-                .layout_engine
+                .main.layout
                 .borrow_mut()
                 .ScrollMut()
                 .NativeScrollSource(target)

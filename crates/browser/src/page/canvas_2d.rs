@@ -43,12 +43,12 @@ impl Canvas2DHost for PageCanvas2DHost {
     fn HasDocumentView(&self) -> bool {
         self.state
             .upgrade()
-            .is_some_and(|state| state.document.borrow().GetDocument().IsActive())
+            .is_some_and(|state| state.main.document.borrow().GetDocument().IsActive())
     }
     fn CanvasDrawElementEnabled(&self) -> bool {
         self.state.upgrade().is_some_and(|state| {
             state
-                .document
+                .main.document
                 .borrow()
                 .GetDocument()
                 .CanvasRuntimeFeatures()
@@ -58,7 +58,7 @@ impl Canvas2DHost for PageCanvas2DHost {
     fn ElementCanvasTransformEnabled(&self) -> bool {
         self.state.upgrade().is_some_and(|state| {
             state
-                .document
+                .main.document
                 .borrow()
                 .GetDocument()
                 .CanvasRuntimeFeatures()
@@ -71,7 +71,7 @@ impl Canvas2DHost for PageCanvas2DHost {
     ) -> Option<PublishedCanvasChildRecord> {
         let state = self.state.upgrade()?;
         let mut record = state
-            .document
+            .main.document
             .borrow()
             .GetDocument()
             .CanvasChildPaintRecord(element)?;
@@ -103,12 +103,12 @@ impl PageState {
                 return;
             }
             let attached = self
-                .layout_engine
+                .main.layout
                 .borrow()
                 .Pointer()
                 .HasLayoutObjectForNode(u64::from(id));
             let replacement = self
-                .document
+                .main.document
                 .borrow()
                 .GetDocument()
                 .CanvasSnapshotForCustomData(id, attached);
@@ -124,7 +124,7 @@ impl PageState {
         self: &Rc<Self>,
         canvas_node: u64,
     ) -> Option<Canvas2DContextFactory> {
-        let document = self.document.borrow();
+        let document = self.main.document.borrow();
         let document = document.GetDocument();
         let node = document.FindNodeById(canvas_node)?;
         if !document.Node(node).IsHTMLElement("canvas") {
@@ -132,7 +132,7 @@ impl PageState {
         }
         let canvas = document.CanvasElementIdentity(node);
         let geometry = dom::persistent_document::DOMCanvasDrawElementGeometry::new(
-            &self.document.Handle(),
+            &self.main.document.Handle(),
             node,
         );
         Some(Canvas2DContextFactory::new(

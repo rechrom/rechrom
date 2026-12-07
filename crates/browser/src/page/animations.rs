@@ -109,7 +109,7 @@ impl PageState {
         let media = style::media_queries::MediaValuesCached::new(&media_data);
         let definitions =
             {
-                let owner = self.document.borrow();
+                let owner = self.main.document.borrow();
                 let document = owner.GetDocument();
                 let mut rules = HashMap::<&str, &cssom::CSSKeyframesRule>::new();
                 for sheet in document.ActiveStyleSheetsAllScopes() {

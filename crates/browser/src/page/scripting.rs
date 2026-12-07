@@ -97,7 +97,7 @@ impl PageScripts {
         let window_factory = owners::PageWindowScriptFactory::new(xhr, user_agent);
         let web_api = window_factory.Create(
             &state,
-            &state.document,
+            &state.main.document,
             state.CreateWebApiDOMHost(),
             state.window_performance_timing.clone(),
         );
@@ -145,7 +145,7 @@ impl PageScripts {
         let script = Rc::new(RefCell::new(script));
         let owners = owners::PageWindowScriptSnapshot::Create(
             &state,
-            state.document.clone(),
+            state.main.document.clone(),
             web_api,
             &script,
             true,
@@ -229,7 +229,7 @@ impl PageScripts {
         if self
             .owners
             .state
-            .document
+            .main.document
             .borrow()
             .GetDocument()
             .LoadEventFinished()
@@ -253,7 +253,7 @@ impl PageScripts {
         // Window with Document as legacy target, without a node event path.
         self.owners
             .state
-            .document
+            .main.document
             .borrow()
             .GetDocument()
             .SetLoadEventProgress(
@@ -270,7 +270,7 @@ impl PageScripts {
         self.Checkpoint();
         self.owners
             .state
-            .document
+            .main.document
             .borrow()
             .GetDocument()
             .SetLoadEventProgress(
@@ -332,7 +332,7 @@ impl PageScripts {
     /// ScriptedAnimationController; they must not wait behind ordinary network,
     /// timer, or image tasks.
     pub(super) fn DispatchPendingScrollEvents(&mut self) {
-        let targets = self.owners.state.document.TakePendingScrollEvents();
+        let targets = self.owners.state.main.document.TakePendingScrollEvents();
         if targets.is_empty() {
             return;
         }
@@ -340,7 +340,7 @@ impl PageScripts {
         trace.set("targets", targets.len() as f64);
         for target in targets {
             let (exists, is_document) = {
-                let owner = self.owners.state.document.borrow();
+                let owner = self.owners.state.main.document.borrow();
                 let tree = owner.GetDocument();
                 (
                     tree.FindNodeById(target).is_some(),

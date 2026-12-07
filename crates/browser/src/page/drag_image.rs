@@ -74,7 +74,7 @@ struct DraggedNode {
 }
 impl DraggedNode {
     fn Set(&self, dragged: bool) {
-        let mut owner = self.state.document.borrow_mut();
+        let mut owner = self.state.main.document.borrow_mut();
         let tree = owner.GetDocumentMut();
         let Some(root) = tree.FindNodeById(self.node) else {
             return;
@@ -82,7 +82,7 @@ impl DraggedNode {
         // NodeTraversal::InclusiveDescendantsOf, data_transfer.cc:94-104.
         // This is a live DOM traversal and stores no duplicate document tree.
         let mut current = Some(root);
-        let layout = self.state.layout_engine.borrow();
+        let layout = self.state.main.layout.borrow();
         while let Some(node) = current {
             tree.SetNodeDragged(
                 node,
@@ -139,7 +139,7 @@ impl DragVisualViewportClip for Viewport<'_> {
     fn ConvertRectFromRootFrame(&self, rect: gfx::Rect) -> gfx::Rect {
         let scroll = self
             .0
-            .layout_engine
+            .main.layout
             .borrow()
             .Pointer().MouseLayoutViewportScrollOffsetInt()
             .unwrap_or_default();
@@ -197,7 +197,7 @@ impl PageMouseFrameGeometry {
             .PrepareLifecycleExceptPaint()
             .map_err(|error| io::Error::other(format!("{error:?}")))?;
         let geometry = {
-            let layout = state.layout_engine.borrow();
+            let layout = state.main.layout.borrow();
             layout
                 .Pointer().MouseCoordinateLayout(node)
                 .and_then(|source| layout.Pointer().DragNodeImageGeometry(&source))
@@ -208,7 +208,7 @@ impl PageMouseFrameGeometry {
         let b = geometry.bounding_box;
         // LocalFrameView::PaintOutsideOfLifecycle still paints on the
         // document's sequence (LayoutObject::GetNode).
-        let document_lease = super::LeaseLayoutDocument(&state.document);
+        let document_lease = super::LeaseLayoutDocument(&state.main.document);
         let recording = state.paint_engine.borrow_mut().RecordNodeDragImage(
             geometry.layer_client_id,
             paint::artifact::PaintRect {
@@ -217,7 +217,7 @@ impl PageMouseFrameGeometry {
                 width: f64::from(b.width()),
                 height: f64::from(b.height()),
             },
-            state.layout_editing.PaintState(),
+            state.main.editing.PaintState(),
             &PagePaintLifecycle(state.DocumentLifecycle()),
         );
         drop(document_lease);
@@ -251,7 +251,7 @@ impl PageMouseFrameGeometry {
             gfx::RectF::from(bounds),
             &Viewport(&state),
         );
-        let document_lease = super::LeaseLayoutDocument(&state.document);
+        let document_lease = super::LeaseLayoutDocument(&state.main.document);
         let recording = state.paint_engine.borrow_mut().RecordSelectionDragImage(
             paint::artifact::PaintRect {
                 x: f64::from(rect.x()),
@@ -259,7 +259,7 @@ impl PageMouseFrameGeometry {
                 width: f64::from(rect.width()),
                 height: f64::from(rect.height()),
             },
-            state.layout_editing.PaintState(),
+            state.main.editing.PaintState(),
             &PagePaintLifecycle(state.DocumentLifecycle()),
         );
         drop(document_lease);
@@ -282,7 +282,7 @@ impl PageMouseFrameGeometry {
             .upgrade()
             .ok_or_else(|| io::Error::other("detached drag document"))?;
         let Some(facts) = state
-            .layout_engine
+            .main.layout
             .borrow()
             .Pointer().MouseCoordinateLayout(node)
             .and_then(|source| source.DragResourceImageFacts())
@@ -291,7 +291,7 @@ impl PageMouseFrameGeometry {
         };
         let Some(content) = facts.resource_id.and_then(|id| {
             state
-                .document
+                .main.document
                 .borrow()
                 .GetDocument()
                 .ImageResourceContentById(id)

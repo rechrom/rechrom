@@ -5,7 +5,7 @@ use super::*;
 impl PageState {
     pub(super) fn QueueImageEvent(&self, id: u64, loaded: bool) {
         let ticket = {
-            let owner = self.document.borrow();
+            let owner = self.main.document.borrow();
             let d = owner.GetDocument();
             let Some(index) = d.FindNodeById(id) else {
                 return;
@@ -43,7 +43,7 @@ impl PageState {
     }
     pub(super) fn QueueStyleSheetEvent(&self, id: u64, signature: String, loaded: bool) {
         let is_link = {
-            let owner = self.document.borrow();
+            let owner = self.main.document.borrow();
             let tree = owner.GetDocument();
             tree.FindNodeById(id)
                 .is_some_and(|i| tree.Node(i).IsHTMLElement("link"))
@@ -106,7 +106,7 @@ pub(super) fn EnqueueStyleSheetEventTasks(
                     return;
                 };
                 let current_request = {
-                    let owner = state.document.borrow();
+                    let owner = state.main.document.borrow();
                     let tree = owner.GetDocument();
                     tree.FindNodeById(event.id).is_some_and(|i| {
                         let node = tree.Node(i);
@@ -176,7 +176,7 @@ pub(super) fn EnqueueImageEventTasks(
                     return;
                 };
                 let delay = {
-                    let owner = state.document.borrow();
+                    let owner = state.main.document.borrow();
                     let document = owner.GetDocument();
                     if document.FindNodeById(event.id).is_some_and(|node| {
                         document.NodeHandle(node) == event.ticket.loader.Element()
@@ -188,7 +188,7 @@ pub(super) fn EnqueueImageEventTasks(
                 };
                 if let Some(_delay) = delay {
                     let skip = {
-                        let owner = state.document.borrow();
+                        let owner = state.main.document.borrow();
                         let document = owner.GetDocument();
                         document.FindNodeById(event.id).is_some_and(|index| {
                             document.HTMLImageLoaderShouldSkipEventDispatch(index)
@@ -240,7 +240,7 @@ pub(super) fn EnqueueSelectionchangeEventTasks(
                     return;
                 };
                 let connected = {
-                    let mut owner = state.document.borrow_mut();
+                    let mut owner = state.main.document.borrow_mut();
                     let document = owner.GetDocumentMut();
                     document.ClearScheduledSelectionchangeEvent(target);
                     document.FindNodeById(target).is_some()
@@ -297,7 +297,7 @@ impl JavaScriptResourceClient<'_> {
         self.engine.WithScopedListeners(listeners).DispatchNativeDOMEvent(
             event,
             id,
-            &self.state.document.Handle(),
+            &self.state.main.document.Handle(),
         );
     }
 
@@ -320,7 +320,7 @@ impl JavaScriptResourceClient<'_> {
         self.engine.WithScopedListeners(listeners).DispatchNativeDOMEvent(
             event,
             id,
-            &self.state.document.Handle(),
+            &self.state.main.document.Handle(),
         );
         drop(runtime);
         // WindowJavaScriptBindings completes this DOM task with the normal
@@ -345,7 +345,7 @@ impl JavaScriptResourceClient<'_> {
         self.engine.WithScopedListeners(listeners).DispatchNativeDOMEvent(
             event,
             id,
-            &self.state.document.Handle(),
+            &self.state.main.document.Handle(),
         );
     }
 }
