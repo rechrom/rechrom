@@ -3,7 +3,7 @@
 //! owning Canvas and Raster packages.
 use super::PageState;
 use canvas::{
-    canvas_2d::Canvas2DHost,
+    canvas_2d::{Canvas2DContextFactory, Canvas2DHost},
     child_paint_record::{CanvasRecordWithSnapshots, CanvasSnapshotReplacement},
     draw_element_image::{DrawElementImageError, DrawElementImageGeometryHost},
     CanvasElementIdentity, PublishedCanvasChildRecord,
@@ -117,4 +117,33 @@ impl PageState {
         replacements
     }
 
+    /// CanvasContextFactory::Create remains the actual family arbitration entry
+    /// on HTMLCanvasElementState; its returned API handle aliases that context.
+    /// This source slice does not advertise the untranslated full JS 2D API.
+    pub(super) fn CreateCanvas2DContextFactory(
+        self: &Rc<Self>,
+        canvas_node: u64,
+    ) -> Option<Canvas2DContextFactory> {
+        let document = self.document.borrow();
+        let document = document.GetDocument();
+        let node = document.FindNodeById(canvas_node)?;
+        if !document.Node(node).IsHTMLElement("canvas") {
+            return None;
+        }
+        let canvas = document.CanvasElementIdentity(node);
+        let geometry = dom::persistent_document::DOMCanvasDrawElementGeometry::new(
+            &self.document.Handle(),
+            node,
+        );
+        Some(Canvas2DContextFactory::new(
+            Rc::new(PageCanvas2DHost {
+                state: Rc::downgrade(self),
+                canvas,
+                geometry,
+            }),
+            Rc::new(raster::Canvas2DRasterBackendFactory::new(
+                platform::system_font_provider::PlatformFontRenderSettings(),
+            )),
+        ))
+    }
 }
