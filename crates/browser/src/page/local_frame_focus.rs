@@ -45,9 +45,8 @@ impl FocusFrame for NativeFocusFrame {
         self.Domain().is_some_and(|domain| {
             if self.token == domain.root {
                 domain
-                    .page
-                    .upgrade()
-                    .is_some_and(|page| page.main.document.borrow().GetDocument().IsActive())
+                    .FrameDocument(domain.root)
+                    .is_some_and(|main| main.document.borrow().GetDocument().IsActive())
             } else {
                 domain.Frame(self.token).is_some_and(|frame| {
                     frame.state.Lifecycle().GetState()
@@ -231,7 +230,7 @@ impl NativeFocusFrameTree {
 impl FrameTree {
     pub(super) fn FocusInteraction(&self, token: u64) -> Option<interaction::Interaction<'static>> {
         if token == self.root {
-            return self.page.upgrade()?.RootInteraction();
+            return self.main_frame.Page()?.RootInteraction();
         }
         let frame = self.Frame(token)?;
         let runtime = frame.runtime.borrow().clone()?;
@@ -270,8 +269,8 @@ impl FrameTree {
     }
     pub(super) fn EnsureFocusLayout(&self, token: u64) -> io::Result<()> {
         let page = self
-            .page
-            .upgrade()
+            .main_frame
+            .Page()
             .ok_or_else(|| io::Error::other("detached local root"))?;
         if token == self.root {
             page.EnsureLayoutOutput();
@@ -309,111 +308,97 @@ impl FrameTree {
     }
 }
 
-/// One LocalFrame as a binding service holds it: the main frame (whose
-/// Document lives in the PageState) or a child frame's runtime. Every
+/// One LocalFrame as a binding service holds it (Blink: the service's
+/// LocalFrame and, through LocalFrame::GetDocument, its Document). Every
 /// binding service of the frame (focus, FrameSelection) resolves its live
 /// owners through this one handle, so each reaches its own frame's
-/// `FrameDocument` the same way.
+/// `FrameDocument` the same way, the main frame as an iframe.
 #[derive(Clone)]
 pub(super) struct LocalFrameBinding {
-    page: Weak<PageState>,
-    child: Option<(Weak<LocalFrame>, Weak<FrameDocument>)>,
+    frame: Weak<LocalFrame>,
+    /// The Document an iframe's services were bound over: they resolve
+    /// nothing once the frame replaced it. None for the main frame, whose
+    /// services follow its current Document across commits.
+    document: Option<Weak<FrameDocument>>,
 }
 /// The live owners of a `LocalFrameBinding`.
 pub(super) struct LocalFrameOwners {
+    /// Frame::GetPage, for the Page-level engines and ChromeClient.
     pub(super) page: Rc<PageState>,
-    pub(super) child: Option<(Rc<LocalFrame>, Rc<FrameDocument>)>,
+    pub(super) frame: Rc<LocalFrame>,
+    pub(super) document: Rc<FrameDocument>,
+    /// Frame::IsMainFrame.
+    pub(super) is_main: bool,
 }
 impl LocalFrameBinding {
-    pub(super) fn Root(page: Weak<PageState>) -> Self {
-        Self { page, child: None }
-    }
-    pub(super) fn Child(frame: &Rc<LocalFrame>, runtime: &Rc<FrameDocument>) -> Self {
+    /// The binding of `frame`, whose current Document is `document`.
+    pub(super) fn For(frame: &Rc<LocalFrame>, document: &Rc<FrameDocument>) -> Self {
         Self {
-            page: frame
-                .domain
-                .upgrade()
-                .map_or_else(Weak::new, |domain| domain.page.Downgrade()),
-            child: Some((Rc::downgrade(frame), Rc::downgrade(runtime))),
+            frame: Rc::downgrade(frame),
+            document: (!frame.IsMainFrame()).then(|| Rc::downgrade(document)),
         }
     }
-    /// The live owners; a child whose Document was replaced has none.
+    /// The live owners; an iframe whose Document was replaced has none.
     pub(super) fn Owners(&self) -> Option<LocalFrameOwners> {
-        let child = match &self.child {
-            Some((frame, runtime)) => {
-                let frame = frame.upgrade()?;
-                let runtime = runtime.upgrade()?;
-                if !frame.IsCurrentRuntime(&runtime) {
+        let frame = self.frame.upgrade()?;
+        let tree = frame.Tree()?;
+        let page = frame.Page()?;
+        let document = match &self.document {
+            Some(document) => {
+                let document = document.upgrade()?;
+                if !frame.IsCurrentRuntime(&document) {
                     return None;
                 }
-                Some((frame, runtime))
+                document
             }
-            None => None,
+            None => tree.FrameDocument(tree.root)?,
         };
-        let page = match &child {
-            Some((frame, _)) => frame.domain.upgrade()?.page.upgrade()?,
-            None => self.page.upgrade()?,
-        };
-        Some(LocalFrameOwners { page, child })
+        Some(LocalFrameOwners {
+            page,
+            frame,
+            document,
+            is_main: self.document.is_none(),
+        })
     }
     /// The native FrameTree and this frame's identity in it.
     pub(super) fn Domain(&self) -> Option<(Rc<FrameTree>, u64)> {
-        match &self.child {
-            Some((frame, _)) => {
-                let frame = frame.upgrade()?;
-                Some((frame.domain.upgrade()?, frame.state.Identity()))
-            }
-            None => {
-                let domain = self.page.upgrade()?.FrameTree().clone();
-                let root = domain.root;
-                Some((domain, root))
-            }
-        }
+        let frame = self.frame.upgrade()?;
+        Some((frame.Tree()?, frame.state.Identity()))
     }
 }
 impl LocalFrameOwners {
     /// The frame's Document and per-document engines.
     pub(super) fn Doc(&self) -> &FrameDocument {
-        self.child
-            .as_ref()
-            .map_or(&*self.page.main, |(_, runtime)| &**runtime)
+        &self.document
     }
     /// The frame's FrameDocument, shared.
     pub(super) fn DocOwner(&self) -> Rc<FrameDocument> {
-        self.child
-            .as_ref()
-            .map_or_else(|| self.page.main.Current(), |(_, runtime)| runtime.clone())
+        self.document.clone()
     }
     /// The frame's identity in the native FrameTree.
     pub(super) fn Token(&self) -> u64 {
-        self.child
-            .as_ref()
-            .map_or(self.page.FrameTree().root, |(frame, _)| {
-                frame.state.Identity()
-            })
+        self.frame.state.Identity()
     }
-    /// The frame needs a lifecycle update. The main frame's LocalFrameView
-    /// is the Page's (PageState::ScheduleFrame); a child frame's schedules
-    /// through the frame tree.
+    /// The frame needs a lifecycle update (PageAnimator::ScheduleVisualUpdate
+    /// for this frame).
     pub(super) fn MarkDirty(&self) {
-        match &self.child {
-            Some((frame, _)) => frame.MarkNavigationDirty(),
-            None => self.page.ScheduleFrame(),
-        }
+        self.frame.ScheduleVisualUpdate();
     }
     /// Document::UpdateStyleAndLayout for this frame. The main frame runs the
     /// Page lifecycle; a child runs its own LocalFrameView under its parents'.
     pub(super) fn EnsureLayoutOutput(&self) {
-        match &self.child {
-            Some((frame, runtime)) => frame.EnsureFocusLayout(runtime),
-            None => self.page.EnsureLayoutOutput(),
+        if self.is_main {
+            self.page.EnsureLayoutOutput();
+        } else {
+            self.frame.EnsureFocusLayout(&self.document);
         }
     }
     /// The scroll result of a ScrollRectToVisible over this frame's Layout.
     pub(super) fn ApplyNativeScrollResult(&self, result: layout::values::NativeScrollResult) {
-        match &self.child {
-            Some((frame, runtime)) => frame.ApplyNativeScrollResult(runtime, result),
-            None => self.page.ApplyNativeScrollResult(result),
+        if self.is_main {
+            self.page.ApplyNativeScrollResult(result);
+        } else {
+            self.frame.ApplyNativeScrollResult(&self.document, result);
         }
     }
 }
@@ -427,14 +412,15 @@ pub(super) struct LocalFrameFocusServices {
     frame: LocalFrameBinding,
 }
 impl LocalFrameFocusServices {
+    /// The main frame's services (they follow its current Document).
     pub(super) fn Root(page: Weak<PageState>) -> Rc<Self> {
-        Rc::new(Self {
-            frame: LocalFrameBinding::Root(page),
-        })
+        let page = page.upgrade().expect("focus services install in a live Page");
+        let main_frame = page.FrameTree().main_frame.clone();
+        Self::For(&main_frame, &page.main.Current())
     }
-    pub(super) fn Child(frame: &Rc<LocalFrame>, runtime: &Rc<FrameDocument>) -> Rc<Self> {
+    pub(super) fn For(frame: &Rc<LocalFrame>, runtime: &Rc<FrameDocument>) -> Rc<Self> {
         Rc::new(Self {
-            frame: LocalFrameBinding::Child(frame, runtime),
+            frame: LocalFrameBinding::For(frame, runtime),
         })
     }
 }
@@ -467,7 +453,7 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
             // output; a child frame's view exists once its Document is
             // active.
             active
-                && (owners.child.is_some() || doc.layout.borrow().Query().Output().is_some())
+                && (!owners.is_main || doc.layout.borrow().Query().Output().is_some())
         })
     }
     fn IsPageFocused(&self) -> bool {
@@ -516,7 +502,7 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
                 // Page's AutoscrollController. Kept main-frame only: the
                 // native autoscroll producer runs over the main frame's
                 // Document.
-                if owners.child.is_none() {
+                if owners.is_main {
                     if let Some(owner) = owners.page.mouse_autoscroll.borrow().upgrade() {
                         use interaction::embedder::scroll::ScrollAutoscrollController;
                         owner.StopAutoscroll();
@@ -530,7 +516,7 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
         let Some(owners) = self.frame.Owners() else {
             return;
         };
-        if owners.child.is_some() {
+        if !owners.is_main {
             // A child frame has no native autoscroll producer.
             return;
         }
@@ -560,7 +546,7 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
         // ChromeClient::FocusedElementChanged (Document::SetFocusedElement).
         // Kept main-frame only: the PageClient reads the node ids against the
         // main frame's Document.
-        if owners.child.is_none() {
+        if owners.is_main {
             owners
                 .page
                 .client
@@ -597,7 +583,7 @@ impl LocalFrame {
             return;
         };
         if let Err(error) = domain.EnsureFocusLayout(self.state.Identity()) {
-            if let Some(page) = domain.page.upgrade() {
+            if let Some(page) = self.Page() {
                 page.client.borrow_mut().DidFail(&error.to_string());
             }
         }
@@ -690,7 +676,7 @@ impl interaction::embedder::editing::FrameOwnerSelectionSource
             .map(|_| self.frame.parent)
     }
     fn HasPage(&self) -> bool {
-        self.domain.page.upgrade().is_some()
+        self.frame.Page().is_some()
     }
     fn SelectionIsRange(&self) -> bool {
         let owner = self.runtime.document.borrow();
@@ -752,7 +738,7 @@ impl interaction::embedder::editing::FrameOwnerSelectionSource
         match self.domain.EnsureFocusLayout(owner.token) {
             Ok(()) => true,
             Err(error) => {
-                if let Some(page) = self.domain.page.upgrade() {
+                if let Some(page) = self.frame.Page() {
                     page.client.borrow_mut().DidFail(&error.to_string());
                 }
                 false
@@ -824,21 +810,25 @@ impl interaction::embedder::editing::FrameOwnerSelectionSource
 }
 
 impl FrameDocument {
+    /// This frame's MediaValues under the Page's color-scheme and
+    /// forced-colors preferences.
     fn FrameMediaValues(
         &self,
-        page: &PageState,
+        preferred_color_scheme: PreferredColorScheme,
+        forced_colors: ForcedColors,
     ) -> style::media_queries::media_values_cached::MediaValuesCachedData {
         crate::page::lifecycle::style_step::MediaValuesForLayout(
             &self.constraints.borrow(),
-            page.preferred_color_scheme.get(),
-            page.forced_colors.get(),
+            preferred_color_scheme,
+            forced_colors,
         )
     }
     /// StyleEngine::StyleEngine / the Document attaching to this frame: bind
     /// the Page's CSSFontSelector and this frame's LayoutTheme and MediaValues
     /// (crate::page::lifecycle::style_step::AttachStyleEnvironment).
     pub(super) fn AttachStyleEnvironment(&self, page: &PageState) {
-        let media = self.FrameMediaValues(page);
+        let media =
+            self.FrameMediaValues(page.preferred_color_scheme.get(), page.forced_colors.get());
         let _ = crate::page::lifecycle::style_step::AttachStyleEnvironment(
             &mut self.style.borrow_mut(),
             &mut self.document.borrow_mut(),
@@ -850,7 +840,8 @@ impl FrameDocument {
     /// Document::MediaQueryAffectingValueChanged (core/dom/document.cc:1204-1211) for
     /// this frame's Document.
     pub(super) fn MediaQueryAffectingValueChanged(&self, page: &PageState) {
-        let media = self.FrameMediaValues(page);
+        let media =
+            self.FrameMediaValues(page.preferred_color_scheme.get(), page.forced_colors.get());
         let _ = crate::page::lifecycle::style_step::MediaQueryAffectingValueChanged(
             &mut self.style.borrow_mut(),
             &mut self.document.borrow_mut(),
@@ -1039,18 +1030,14 @@ impl FrameDocument {
             None,
             self.editing.selections.clone(),
             frame
-                .domain
-                .upgrade()
-                .and_then(|domain| domain.page.upgrade())
+                .Page()
                 .expect("LocalFrame input clock")
                 .InteractionEventClock(),
         );
         // LocalFrame::DidAttachDocument: the Page's engine fans the frame's
         // Document out to every unit before anything binds over it.
         let page = frame
-            .domain
-            .upgrade()
-            .and_then(|domain| domain.page.upgrade())
+            .Page()
             .expect("LocalFrame interaction installs in a live Page");
         page.interaction_engine
             .AttachFrame(frame.state.Identity(), engine.clone());
@@ -1073,7 +1060,7 @@ impl FrameDocument {
             super::lifecycle::FrameLifecycleHost::Child(Rc::downgrade(frame), Rc::downgrade(self)),
             &lifecycle,
         );
-        let services = LocalFrameFocusServices::Child(frame, self);
+        let services = LocalFrameFocusServices::For(frame, self);
         let focus_frame = Rc::downgrade(frame);
         assert!(engine.Bind(interaction::mutation::InteractionBinding::FocusNavigation {
             host: services.clone(),
@@ -1153,7 +1140,7 @@ impl FrameTree {
         token: u64,
         document_node: dom::Node,
     ) -> Option<webapi::dom_bindings::DocumentFocusState> {
-        let page = self.page.upgrade()?;
+        let page = self.main_frame.Page()?;
         let document = self.Document(token)?;
         if document.borrow().GetDocument().RootHandle() != document_node {
             return None;

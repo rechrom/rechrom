@@ -116,8 +116,6 @@ impl PageState {
         drop(client);
         self.NotifyValidationMessageVisibility(control, true, message);
     }
-}
-impl PageState {
     fn ValidationAnchorRevision(&self, frame: u64, control: u64) -> Option<u64> {
         let owner = self.FrameTree().Document(frame)?;
         let owner = owner.borrow();
@@ -126,7 +124,8 @@ impl PageState {
     }
     fn ValidationAnchor(&self, frame: u64, control: u64) -> Option<ValidationMessageRect> {
         let domain = self.FrameTree();
-        let owner = domain.Document(frame)?;
+        let doc = domain.FrameDocument(frame)?;
+        let owner = &doc.document;
         let anchor = {
             let owner = owner.borrow();
             let document = owner.GetDocument();
@@ -140,9 +139,8 @@ impl PageState {
             }
             document.Node(anchor).Id()
         };
-        let _document_lease = crate::page::LeaseLayoutDocument(&owner);
-        let rect = domain
-            .FrameDocument(frame)?
+        let _document_lease = crate::page::LeaseLayoutDocument(owner);
+        let rect = doc
             .layout
             .borrow()
             .Query().Output()?

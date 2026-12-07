@@ -236,7 +236,7 @@ impl EventHandlerTaskRunner for NativeEventHandlerTimerServices {
             if let Some(page) = self
                 .domain
                 .upgrade()
-                .and_then(|domain| domain.page.upgrade())
+                .and_then(|domain| domain.main_frame.Page())
             {
                 page.popup_tasks.Cancel(task);
             }
@@ -246,7 +246,7 @@ impl EventHandlerTaskRunner for NativeEventHandlerTimerServices {
         self.active[Self::Index(kind)].get().is_some_and(|task| {
             self.domain
                 .upgrade()
-                .and_then(|domain| domain.page.upgrade())
+                .and_then(|domain| domain.main_frame.Page())
                 .is_some_and(|page| page.popup_tasks.IsScheduled(task))
         })
     }
@@ -265,14 +265,20 @@ impl EventHandlerTaskRunner for NativeEventHandlerTimerServices {
             "timer owner belongs to current Document"
         );
         let page = domain
-            .page
-            .upgrade()
+            .main_frame
+            .Page()
             .expect("live EventHandler Page task runner");
         let generation = domain
             .Frame(self.frame)
             .map_or(0, |frame| frame.generation.get());
         let index = Self::Index(task.kind);
-        let root_document = page.main.document.borrow().GetDocument().RootHandle();
+        // The Page's popup task queue is keyed by the main frame's Document.
+        let root_document = domain
+            .Document(domain.root)
+            .expect("live main Document")
+            .borrow()
+            .GetDocument()
+            .RootHandle();
         let token = page.popup_tasks.Post(
             root_document,
             delay.as_secs_f64(),
@@ -297,24 +303,49 @@ impl Drop for NativeEventHandlerTimerServices {
     }
 }
 
+/// The main frame Document's popup lifecycle services (Element's popover and
+/// dialog task runner and geometry queries).
 struct PagePopupLifecycleServices {
-    page: Weak<PageState>,
+    frame: Weak<super::local_frame::LocalFrame>,
     document: dom::Node,
 }
 impl PagePopupLifecycleServices {
-    fn State(&self) -> Result<Rc<PageState>, PointerDomError> {
-        self.page
-            .upgrade()
-            .filter(|state| {
-                let owner = state.main.document.borrow();
-                owner.GetDocument().RootHandle() == self.document && owner.GetDocument().IsActive()
-            })
-            .ok_or_else(|| PointerDomError::Lifecycle("popup Document is detached".into()))
+    /// The frame and its current Document, while that is still the active
+    /// Document the services were installed for.
+    fn Owners(
+        &self,
+    ) -> Result<(Rc<super::local_frame::LocalFrame>, Rc<FrameDocument>), PointerDomError> {
+        let detached = || PointerDomError::Lifecycle("popup Document is detached".into());
+        let frame = self.frame.upgrade().ok_or_else(detached)?;
+        let tree = frame.Tree().ok_or_else(detached)?;
+        let main = tree.FrameDocument(tree.root).ok_or_else(detached)?;
+        let current = {
+            let owner = main.document.borrow();
+            owner.GetDocument().RootHandle() == self.document && owner.GetDocument().IsActive()
+        };
+        if !current {
+            return Err(detached());
+        }
+        Ok((frame, main))
+    }
+    /// Document::UpdateStyleAndLayoutForNode over the main frame's Document.
+    fn EnsureLayoutForNode(
+        &self,
+        node: u64,
+    ) -> Result<Rc<FrameDocument>, PointerDomError> {
+        let (frame, main) = self.Owners()?;
+        frame
+            .Page()
+            .ok_or_else(|| PointerDomError::Lifecycle("popup Document is detached".into()))?
+            .EnsureLayoutOutputForNode(node);
+        Ok(main)
     }
 }
 impl PopupLifecycleServices for PagePopupLifecycleServices {
     fn PostTask(&self, delay_seconds: f64, task: PopupTask) -> PopupTaskId {
-        self.State()
+        let (frame, _) = self.Owners().expect("live popup task runner");
+        frame
+            .Page()
             .expect("live popup task runner")
             .popup_tasks
             .Post(
@@ -324,15 +355,14 @@ impl PopupLifecycleServices for PagePopupLifecycleServices {
             )
     }
     fn CancelTask(&self, task: PopupTaskId) {
-        if let Some(state) = self.page.upgrade() {
-            state.popup_tasks.Cancel(task);
+        if let Some(page) = self.frame.upgrade().and_then(|frame| frame.Page()) {
+            page.popup_tasks.Cancel(task);
         }
     }
     fn DialogRectContains(&self, node: u64, x: f64, y: f64) -> Result<bool, PointerDomError> {
-        let state = self.State()?;
-        state.EnsureLayoutOutputForNode(node);
-        let _document_lease = super::LeaseLayoutDocument(&state.main.document);
-        let layout = state.main.layout.borrow();
+        let main = self.EnsureLayoutForNode(node)?;
+        let _document_lease = super::LeaseLayoutDocument(&main.document);
+        let layout = main.layout.borrow();
         let output = layout
             .Query().Output()
             .ok_or(PointerDomError::MissingDialogGeometry(node))?;
@@ -341,9 +371,9 @@ impl PopupLifecycleServices for PagePopupLifecycleServices {
             // the element has no associated layout object.
             return Ok(false);
         };
-        let zoom = state.constraints.borrow().layout_zoom_factor as f32;
-        let standardized_zoom = state
-            .main.document
+        let zoom = main.constraints.borrow().layout_zoom_factor as f32;
+        let standardized_zoom = main
+            .document
             .borrow()
             .GetDocument()
             .StandardizedBrowserZoomEnabled();
@@ -357,10 +387,9 @@ impl PopupLifecycleServices for PagePopupLifecycleServices {
         &self,
         node: u64,
     ) -> Result<Option<Vec<gfx::QuadF>>, PointerDomError> {
-        let state = self.State()?;
-        state.EnsureLayoutOutputForNode(node);
-        let _document_lease = super::LeaseLayoutDocument(&state.main.document);
-        let layout = state.main.layout.borrow();
+        let main = self.EnsureLayoutForNode(node)?;
+        let _document_lease = super::LeaseLayoutDocument(&main.document);
+        let layout = main.layout.borrow();
         let output = layout
             .Query().Output()
             .ok_or(PointerDomError::MissingDialogGeometry(node))?;
@@ -371,12 +400,13 @@ impl PopupLifecycleServices for PagePopupLifecycleServices {
 /// The frame view's scrollable areas for GestureManager's gesture-start
 /// animation cancellation (gesture_manager.cc:216-224).
 pub(super) struct PageFrameViewScrollableAreas {
-    page: Weak<PageState>,
+    /// The main frame, whose LocalFrameView's scrollable areas these are.
+    frame: Weak<super::local_frame::LocalFrame>,
 }
 impl PageFrameViewScrollableAreas {
     pub(super) fn new(state: &Rc<PageState>) -> Self {
         Self {
-            page: Rc::downgrade(state),
+            frame: Rc::downgrade(&state.FrameTree().main_frame),
         }
     }
 }
@@ -404,11 +434,14 @@ impl LocalFrameViewScrollableAreas for PageFrameViewScrollableAreas {
     fn ScrollableAreas(
         &self,
     ) -> Vec<Rc<dyn interaction::embedder::event_handler::GestureScrollableArea>> {
-        let Some(state) = self.page.upgrade() else {
+        let Some(frame) = self.frame.upgrade() else {
             return Vec::new();
         };
-        let animators = state.interaction_engine.Scrolling().UserScrollAnimators(state.MainFrameIdentity());
-        let areas = state.main.layout.borrow().Pointer().RegisteredScrollableAreas();
+        let (Some(page), Some(document)) = (frame.Page(), frame.Tree().and_then(|tree| tree.FrameDocument(tree.root))) else {
+            return Vec::new();
+        };
+        let animators = page.interaction_engine.Scrolling().UserScrollAnimators(frame.state.Identity());
+        let areas = document.layout.borrow().Pointer().RegisteredScrollableAreas();
         areas
             .into_iter()
             .map(|area| {
@@ -473,7 +506,7 @@ impl PageState {
         InstallPopupLifecycleServices(
             &self.main.document.Handle(),
             Rc::new(PagePopupLifecycleServices {
-                page: Rc::downgrade(self),
+                frame: Rc::downgrade(&self.FrameTree().main_frame),
                 document: identity,
             }),
         );

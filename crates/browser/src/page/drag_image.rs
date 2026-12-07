@@ -69,12 +69,16 @@ fn Packet(bitmap: image_resource::ImmutableImageBitmap) -> Arc<DragImageBitmap> 
     })
 }
 struct DraggedNode {
-    state: Rc<PageState>,
+    /// The main frame; the dragged node is in its current Document.
+    frame: Rc<local_frame::LocalFrame>,
     node: u64,
 }
 impl DraggedNode {
     fn Set(&self, dragged: bool) {
-        let mut owner = self.state.main.document.borrow_mut();
+        let Some(main) = self.frame.Tree().and_then(|tree| tree.FrameDocument(tree.root)) else {
+            return;
+        };
+        let mut owner = main.document.borrow_mut();
         let tree = owner.GetDocumentMut();
         let Some(root) = tree.FindNodeById(self.node) else {
             return;
@@ -82,7 +86,7 @@ impl DraggedNode {
         // NodeTraversal::InclusiveDescendantsOf, data_transfer.cc:94-104.
         // This is a live DOM traversal and stores no duplicate document tree.
         let mut current = Some(root);
-        let layout = self.state.main.layout.borrow();
+        let layout = main.layout.borrow();
         while let Some(node) = current {
             tree.SetNodeDragged(
                 node,
@@ -114,7 +118,9 @@ impl DraggedNode {
         }
         drop(layout);
         drop(owner);
-        self.state.InvalidateStylePreservingGeometry();
+        if let Some(page) = self.frame.Page() {
+            page.InvalidateStylePreservingGeometry();
+        }
     }
 }
 impl Drop for DraggedNode {
@@ -122,7 +128,9 @@ impl Drop for DraggedNode {
         self.Set(false);
     }
 }
-struct Viewport<'a>(&'a PageState);
+/// The main frame's visual viewport (its Document shares the Page's
+/// ConstraintSpace).
+struct Viewport<'a>(&'a FrameDocument);
 impl DragVisualViewportClip for Viewport<'_> {
     fn VisibleRect(&self) -> gfx::RectF {
         let c = self.0.constraints.borrow();
@@ -139,7 +147,7 @@ impl DragVisualViewportClip for Viewport<'_> {
     fn ConvertRectFromRootFrame(&self, rect: gfx::Rect) -> gfx::Rect {
         let scroll = self
             .0
-            .main.layout
+            .layout
             .borrow()
             .Pointer().MouseLayoutViewportScrollOffsetInt()
             .unwrap_or_default();
@@ -189,15 +197,16 @@ impl PageMouseFrameGeometry {
             .upgrade()
             .ok_or_else(|| io::Error::other("detached drag document"))?;
         let guard = DraggedNode {
-            state: state.clone(),
+            frame: state.FrameTree().main_frame.clone(),
             node,
         };
         guard.Set(true);
         pointer_geometry::PagePointerGeometryProvider(self.0.clone())
             .PrepareLifecycleExceptPaint()
             .map_err(|error| io::Error::other(format!("{error:?}")))?;
+        let main = state.main.Current();
         let geometry = {
-            let layout = state.main.layout.borrow();
+            let layout = main.layout.borrow();
             layout
                 .Pointer().MouseCoordinateLayout(node)
                 .and_then(|source| layout.Pointer().DragNodeImageGeometry(&source))
@@ -208,7 +217,7 @@ impl PageMouseFrameGeometry {
         let b = geometry.bounding_box;
         // LocalFrameView::PaintOutsideOfLifecycle still paints on the
         // document's sequence (LayoutObject::GetNode).
-        let document_lease = super::LeaseLayoutDocument(&state.main.document);
+        let document_lease = super::LeaseLayoutDocument(&main.document);
         let recording = state.paint_engine.borrow_mut().RecordNodeDragImage(
             geometry.layer_client_id,
             paint::artifact::PaintRect {
@@ -217,7 +226,7 @@ impl PageMouseFrameGeometry {
                 width: f64::from(b.width()),
                 height: f64::from(b.height()),
             },
-            state.main.editing.PaintState(),
+            main.editing.PaintState(),
             &PagePaintLifecycle(state.DocumentLifecycle()),
         );
         drop(document_lease);
@@ -242,16 +251,19 @@ impl PageMouseFrameGeometry {
         pointer_geometry::PagePointerGeometryProvider(self.0.clone())
             .PrepareLifecycleExceptPaint()
             .map_err(|error| io::Error::other(format!("{error:?}")))?;
-        let selection_host =
-            super::frame_selection_host::ResidentFrameSelectionHost::Root(self.0.clone());
+        let main_frame = state.FrameTree().main_frame.clone();
+        let main = state.main.Current();
+        let selection_host = super::frame_selection_host::ResidentFrameSelectionHost::For(
+            super::local_frame_focus::LocalFrameBinding::For(&main_frame, &main),
+        );
         let bounds = interaction::embedder::editing::PageFrameSelectionHost::AbsoluteSelectionBounds(
             selection_host.as_ref(),
         );
         let rect = DataTransfer::ClipByVisualViewport(
             gfx::RectF::from(bounds),
-            &Viewport(&state),
+            &Viewport(&main),
         );
-        let document_lease = super::LeaseLayoutDocument(&state.main.document);
+        let document_lease = super::LeaseLayoutDocument(&main.document);
         let recording = state.paint_engine.borrow_mut().RecordSelectionDragImage(
             paint::artifact::PaintRect {
                 x: f64::from(rect.x()),
@@ -259,7 +271,7 @@ impl PageMouseFrameGeometry {
                 width: f64::from(rect.width()),
                 height: f64::from(rect.height()),
             },
-            state.main.editing.PaintState(),
+            main.editing.PaintState(),
             &PagePaintLifecycle(state.DocumentLifecycle()),
         );
         drop(document_lease);
@@ -281,8 +293,9 @@ impl PageMouseFrameGeometry {
             .0
             .upgrade()
             .ok_or_else(|| io::Error::other("detached drag document"))?;
-        let Some(facts) = state
-            .main.layout
+        let main = state.main.Current();
+        let Some(facts) = main
+            .layout
             .borrow()
             .Pointer().MouseCoordinateLayout(node)
             .and_then(|source| source.DragResourceImageFacts())
@@ -290,8 +303,8 @@ impl PageMouseFrameGeometry {
             return Ok(None);
         };
         let Some(content) = facts.resource_id.and_then(|id| {
-            state
-                .main.document
+            main
+                .document
                 .borrow()
                 .GetDocument()
                 .ImageResourceContentById(id)
@@ -358,7 +371,12 @@ impl PageMouseFrameGeometry {
             .upgrade()
             .ok_or_else(|| io::Error::other("detached drag document"))?;
         let scale = state.constraints.borrow().device_pixel_ratio as f32;
-        let image = source::CreateLinkDragImage(&DragFontContext(&state), url, label, scale)?;
+        let main = state.main.Current();
+        let fonts = DragFontContext {
+            document: &main,
+            system_fonts: &state.system_fonts,
+        };
+        let image = source::CreateLinkDragImage(&fonts, url, label, scale)?;
         let result = state
             .raster_engine
             .RasterizeLinkDragImage(image.size, scale, &image.text)
@@ -366,24 +384,28 @@ impl PageMouseFrameGeometry {
         result
     }
 }
-struct DragFontContext<'a>(&'a PageState);
+/// The main frame Document's FontEngine, completed through the Page's
+/// system-font session.
+struct DragFontContext<'a> {
+    document: &'a FrameDocument,
+    system_fonts: &'a RefCell<crate::page::lifecycle::font_step::SystemFontSession>,
+}
 impl DragFontContext<'_> {
     fn Compute<T>(
         &self,
         mut compute: impl FnMut(&mut font_engine::FontEngine) -> font_engine::FontCompute<T>,
     ) -> io::Result<T> {
         loop {
-            let result = self.0.main.DocumentFontInputs().engine.with_mut(&mut compute);
+            let result = self.document.DocumentFontInputs().engine.with_mut(&mut compute);
             match result {
                 font_engine::FontCompute::Ready(value) => return Ok(value),
                 font_engine::FontCompute::Error(error) => {
                     return Err(io::Error::other(format!("drag label font: {error:?}")));
                 }
                 font_engine::FontCompute::Pending(pending) => self
-                    .0
                     .system_fonts
                     .borrow_mut()
-                    .CompletePending(pending, &mut self.0.constraints.borrow_mut())
+                    .CompletePending(pending, &mut self.document.constraints.borrow_mut())
                     .map_err(|error| io::Error::other(format!("drag label font: {error:?}")))?,
             }
         }
