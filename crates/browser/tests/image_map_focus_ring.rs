@@ -172,7 +172,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
             .iter()
             .any(|item| item.node_id == image && item.r#type == DisplayItemType::kStrokePath));
 
-        page.Apply(browser::page::PageMutation::UserInteractionState(
+        page.Apply(browser::page::PageHostInput::UserInteractionState(
             InteractionStateMutation {
                 state: UserInteractionState {
                     focused_element: Some(area_element),
@@ -335,7 +335,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
             item.node_id == second_image && item.r#type == DisplayItemType::kStrokePath
         }));
 
-        page.Apply(browser::page::PageMutation::UserInteractionState(
+        page.Apply(browser::page::PageHostInput::UserInteractionState(
             InteractionStateMutation::default(),
         ))
         .unwrap();
@@ -347,7 +347,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
             .any(|item| item.node_id == image && item.r#type == DisplayItemType::kStrokePath));
 
         let empty_area = element(&page, "empty-area");
-        page.Apply(browser::page::PageMutation::UserInteractionState(
+        page.Apply(browser::page::PageHostInput::UserInteractionState(
             InteractionStateMutation {
                 state: UserInteractionState {
                     focused_element: Some(empty_area),

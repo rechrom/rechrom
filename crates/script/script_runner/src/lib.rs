@@ -16,6 +16,7 @@ pub mod document_pipeline;
 #[cfg(test)]
 mod dom_mutation;
 pub mod dynamic_scripts;
+pub mod navigation_window;
 pub mod script_execution;
 pub mod script_scheduler;
 

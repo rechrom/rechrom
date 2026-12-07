@@ -2652,15 +2652,15 @@ fn run_document(
     )?;
     // Source ScreenInfos is present before the first document query, including
     // the empty macOS/Linux source size. Windows updates arrive as host tasks.
-    page.Apply(browser::page::PageMutation::SystemCursorSize {
+    page.Apply(browser::page::PageHostInput::SystemCursorSize {
         width_dip: params.system_cursor_size.width_dip as f32,
         height_dip: params.system_cursor_size.height_dip as f32,
     })?;
     // LocalFrameView::BaseBackgroundColor is an embedding choice independent
     // of CSS. BrowserView paints the toolbar backdrop in its root Viz frame;
     // ordinary WebContents keep Page's default opaque white base.
-    page.Apply(browser::page::PageMutation::ShouldPaintBaseBackgroundColor(!params.transparent)).expect("page host input");
-    page.Apply(browser::page::PageMutation::ExternalCompositor(true)).expect("page host input");
+    page.Apply(browser::page::PageHostInput::ShouldPaintBaseBackgroundColor(!params.transparent)).expect("page host input");
+    page.Apply(browser::page::PageHostInput::ExternalCompositor(true)).expect("page host input");
     impl_sender
         .send(ImplCommand::BindGestureTouchActionFilter(
             page.GestureTouchActionFilterHandle(),
@@ -2726,10 +2726,10 @@ fn run_document(
         compositor_input_blocking_task_runner,
     )?;
     *source.animate.lock().unwrap() = page.CompositorAnimateRequests();
-    page.Apply(browser::page::PageMutation::BeginFrameSource(Some(source.clone()))).expect("page host input");
+    page.Apply(browser::page::PageHostInput::BeginFrameSource(Some(source.clone()))).expect("page host input");
     // LayerTreeHost's first commit request.
     page.SetNeedsCompositorAnimate();
-    page.Apply(browser::page::PageMutation::LoadingWakeCallback(loading_wake_callback(wake))).expect("page host input");
+    page.Apply(browser::page::PageHostInput::LoadingWakeCallback(loading_wake_callback(wake))).expect("page host input");
     page.OpenRequest(&params.request, 16384, 4096)?;
     let mut patches = VecDeque::new();
     let mut completed_patch_revisions = std::collections::BTreeSet::new();
@@ -2788,7 +2788,7 @@ fn run_document(
                 page.TraverseSessionHistory(item, state);
             }
             Ok(Command::SessionHistoryState { item, state }) => {
-                page.Apply(browser::page::PageMutation::SessionHistoryState {
+                page.Apply(browser::page::PageHostInput::SessionHistoryState {
                     acknowledged: item,
                     state,
                 })?;
@@ -3209,25 +3209,25 @@ fn run_document(
             }
             Ok(Command::InteractionTextSettings(settings)) => {
                 if let Some(locale) = settings.temporal_locale {
-                    page.Apply(browser::page::PageMutation::TemporalInputLocale(locale)).expect("page host input");
+                    page.Apply(browser::page::PageHostInput::TemporalInputLocale(locale)).expect("page host input");
                 }
-                page.Apply(browser::page::PageMutation::InteractionTextSettings {
+                page.Apply(browser::page::PageHostInput::InteractionTextSettings {
                     editing_behavior: settings.editing_behavior,
                     ui_locale: settings.ui_locale,
                     smart_insert_delete_enabled: settings.smart_insert_delete_enabled,
                 })?;
             }
             Ok(Command::ContextMenuWidgetGeometry(geometry)) => {
-                page.Apply(browser::page::PageMutation::ContextMenuWidgetGeometry(geometry))?;
+                page.Apply(browser::page::PageHostInput::ContextMenuWidgetGeometry(geometry))?;
             }
             Ok(Command::SystemCursorSize(size)) => {
-                page.Apply(browser::page::PageMutation::SystemCursorSize {
+                page.Apply(browser::page::PageHostInput::SystemCursorSize {
                     width_dip: size.width_dip as f32,
                     height_dip: size.height_dip as f32,
                 })?;
             }
             Ok(Command::ResizeTask) => unreachable!("DocumentQueue resolves resize tasks"),
-            Ok(Command::Active(active)) => page.Apply(browser::page::PageMutation::Active(active))?,
+            Ok(Command::Active(active)) => page.Apply(browser::page::PageHostInput::Active(active))?,
             Ok(Command::Patch(batch)) => patches.extend(batch),
             Ok(Command::StopLoading) => page.StopLoading(),
             Ok(Command::Evaluate { source, reply }) => {

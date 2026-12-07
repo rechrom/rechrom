@@ -222,7 +222,7 @@ fn page_settles_system_font_requests_before_publishing_glyphs() {
                 text_frames: text_frames.clone(),
             }))),
         );
-        page.Apply(browser::page::PageMutation::SystemFontProvider(Box::new(Injected {
+        page.Apply(browser::page::PageHostInput::SystemFontProvider(Box::new(Injected {
             inner: BrowserSystemFontProvider::default(),
             calls: calls.clone(),
         }))).unwrap();

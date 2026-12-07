@@ -11,7 +11,7 @@ use crate::interaction_services::PageInteraction;
 mod main_compositor_effect;
 pub(crate) mod lifecycle;
 mod host;
-pub use host::PageMutation;
+pub use host::PageHostInput;
 pub use main_compositor_effect::{CompositorMainThreadEffect, PresentationUnavailableReason};
 use viz_common::ResourceId;
 use compositor_tree::geometry::{

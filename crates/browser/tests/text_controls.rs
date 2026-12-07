@@ -75,13 +75,13 @@ fn editing_fixture() -> Page {
     } else {
         interaction::embedder::editing::EditingBehaviorType::Unix
     };
-    page.Apply(browser::page::PageMutation::InteractionTextSettings {
+    page.Apply(browser::page::PageHostInput::InteractionTextSettings {
         editing_behavior,
         ui_locale: c"en-US".to_owned(),
         smart_insert_delete_enabled: cfg!(target_os = "macos"),
     })
     .unwrap();
-    page.Apply(browser::page::PageMutation::SystemCursorSize { width_dip: 0.0, height_dip: 0.0 })
+    page.Apply(browser::page::PageHostInput::SystemCursorSize { width_dip: 0.0, height_dip: 0.0 })
         .unwrap();
     page.Open("https://page.test/page.html", 16384, 4096)
         .unwrap();
@@ -204,7 +204,7 @@ fn first_active_publication_enables_the_focused_caret() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();
         let mut page = editing_fixture();
-        page.Apply(browser::page::PageMutation::Active(true)).unwrap();
+        page.Apply(browser::page::PageHostInput::Active(true)).unwrap();
         let id = edit_id(&page, "edit");
         edit_focus(&mut page, id);
         assert!(
@@ -230,7 +230,7 @@ fn mouse_refocus_reactivates_the_text_control_selection_owner() {
             .unwrap()
             .Succeeded()
         );
-        page.Apply(browser::page::PageMutation::Active(true)).unwrap();
+        page.Apply(browser::page::PageHostInput::Active(true)).unwrap();
         let edit = edit_id(&page, "edit");
         let button = edit_id(&page, "focus-button");
 
@@ -861,7 +861,7 @@ fn text_control_selection_paints_blue_and_tracks_drag_shift_and_collapse() {
         use interaction::input_events::MouseEventType as M;
         use layout::values::Offset;
         let mut page = editing_fixture();
-        page.Apply(browser::page::PageMutation::Active(true)).unwrap();
+        page.Apply(browser::page::PageHostInput::Active(true)).unwrap();
         let id = edit_id(&page, "edit");
         edit_focus(&mut page, id);
         edit_insert(&mut page, "Wide text");

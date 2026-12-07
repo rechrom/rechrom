@@ -19,7 +19,10 @@ loader = { path = "../../loader/loader" }
 style = { path = "../../style/style" }
 url = "2"
 webapi = { path = "../webapi/webapi" }
-
-[dev-dependencies]
-# The focus listener test builds a Blink focus Event directly.
+# The navigation window (LocalDOMWindow / FrameLoader / History services
+# behind Interaction's NavigationApi) over its Document and history values.
 interaction = { path = "../../interaction/interaction" }
+document = { path = "../../browser/document" }
+navigation_history = { path = "../../base/navigation_history" }
+weborigin = { path = "../../base/weborigin" }
+dom_values = { path = "../../base/dom_values" }

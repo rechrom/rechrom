@@ -471,7 +471,7 @@ fn svg_container_identity_resolves_host_preference_per_embedding_and_mutation() 
             Some(svg),
         );
         for dark in [false, true, false] {
-            page.Apply(browser::page::PageMutation::PreferredColorScheme(if dark {
+            page.Apply(browser::page::PageHostInput::PreferredColorScheme(if dark {
                 PreferredColorScheme::kDark
             } else {
                 PreferredColorScheme::kLight
@@ -590,7 +590,7 @@ fn initial_host_scheme_agrees_with_later_preference_mutations() {
         );
         assert_fulfilled(&page.CurrentPaintArtifact().unwrap());
         assert_eq!(pixels(&page)[5 * 320 + 5].to_ne_bytes(), [0, 0, 255, 255]);
-        page.Apply(browser::page::PageMutation::PreferredColorScheme(PreferredColorScheme::kLight)).unwrap();
+        page.Apply(browser::page::PageHostInput::PreferredColorScheme(PreferredColorScheme::kLight)).unwrap();
         page.RunTask().unwrap();
         assert_fulfilled(&page.CurrentPaintArtifact().unwrap());
         assert_eq!(pixels(&page)[5 * 320 + 5].to_ne_bytes(), [255, 0, 0, 255]);
@@ -609,7 +609,7 @@ fn transferred_root_background_tracks_host_preference_mutations() {
             1,
         );
         assert_eq!(pixels(&page)[5 * 320 + 5].to_ne_bytes(), [0, 0, 255, 255]);
-        page.Apply(browser::page::PageMutation::PreferredColorScheme(PreferredColorScheme::kLight)).unwrap();
+        page.Apply(browser::page::PageHostInput::PreferredColorScheme(PreferredColorScheme::kLight)).unwrap();
         page.RunTask().unwrap();
         assert_eq!(pixels(&page)[5 * 320 + 5].to_ne_bytes(), [255, 0, 0, 255]);
     });

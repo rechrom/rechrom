@@ -54,7 +54,7 @@ fn fixture_with_options(body: &'static [u8], device_scale: f64, printing: bool) 
     } else {
         interaction::embedder::editing::EditingBehaviorType::Unix
     };
-    page.Apply(browser::page::PageMutation::InteractionTextSettings {
+    page.Apply(browser::page::PageHostInput::InteractionTextSettings {
         editing_behavior,
         ui_locale: c"en-US".to_owned(),
         smart_insert_delete_enabled: cfg!(target_os = "macos"),

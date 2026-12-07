@@ -1,5 +1,5 @@
 //! The Page's input door for the host. Every embedding input that changes
-//! Page or engine state crosses as one `PageMutation` through `Page::Apply`,
+//! Page or engine state crosses as one `PageHostInput` through `Page::Apply`,
 //! as each engine takes its outside inputs through its own `Apply`. Queries
 //! and lifecycle calls (Open, UpdateRendering, RunTask, Evaluate, ...) stay
 //! separate methods.
@@ -10,7 +10,7 @@ use std::ffi::CString;
 
 /// One host input to the Page. Each variant names the Blink or Chromium
 /// call the embedding makes.
-pub enum PageMutation {
+pub enum PageHostInput {
     /// LocalFrameView::SetBaseBackgroundColor's paint switch
     /// (WebViewImpl::SetBaseBackgroundColorOverrideTransparent).
     ShouldPaintBaseBackgroundColor(bool),
@@ -62,28 +62,28 @@ pub enum PageMutation {
 
 impl Page {
     /// The Page's one host-input door.
-    pub fn Apply(&mut self, mutation: PageMutation) -> io::Result<()> {
+    pub fn Apply(&mut self, mutation: PageHostInput) -> io::Result<()> {
         match mutation {
-            PageMutation::ShouldPaintBaseBackgroundColor(value) => {
+            PageHostInput::ShouldPaintBaseBackgroundColor(value) => {
                 self.SetShouldPaintBaseBackgroundColor(value)
             }
-            PageMutation::BaseBackgroundColor(color) => self.SetBaseBackgroundColor(color),
-            PageMutation::ShouldClearDocumentBackground(value) => {
+            PageHostInput::BaseBackgroundColor(color) => self.SetBaseBackgroundColor(color),
+            PageHostInput::ShouldClearDocumentBackground(value) => {
                 self.SetShouldClearDocumentBackground(value)
             }
-            PageMutation::SystemFontProvider(provider) => self.SetSystemFontProvider(provider),
-            PageMutation::PreferredColorScheme(scheme) => self.SetPreferredColorScheme(scheme),
-            PageMutation::ForcedColors(forced) => self.SetForcedColors(forced),
-            PageMutation::ExternalCompositor(external) => self.SetExternalCompositor(external),
-            PageMutation::LoadingWakeCallback(callback) => self.SetLoadingWakeCallback(callback),
-            PageMutation::UserInteractionState(mutation) => {
+            PageHostInput::SystemFontProvider(provider) => self.SetSystemFontProvider(provider),
+            PageHostInput::PreferredColorScheme(scheme) => self.SetPreferredColorScheme(scheme),
+            PageHostInput::ForcedColors(forced) => self.SetForcedColors(forced),
+            PageHostInput::ExternalCompositor(external) => self.SetExternalCompositor(external),
+            PageHostInput::LoadingWakeCallback(callback) => self.SetLoadingWakeCallback(callback),
+            PageHostInput::UserInteractionState(mutation) => {
                 return self.SetUserInteractionState(mutation);
             }
-            PageMutation::ScrollOffset(mutation) => return self.SetScrollOffset(mutation),
-            PageMutation::Active(active) => return self.SetActive(active),
-            PageMutation::NativeFileReader(reader) => self.SetNativeFileReader(reader),
-            PageMutation::KillRing(ring) => self.SetKillRing(ring),
-            PageMutation::InteractionTextSettings {
+            PageHostInput::ScrollOffset(mutation) => return self.SetScrollOffset(mutation),
+            PageHostInput::Active(active) => return self.SetActive(active),
+            PageHostInput::NativeFileReader(reader) => self.SetNativeFileReader(reader),
+            PageHostInput::KillRing(ring) => self.SetKillRing(ring),
+            PageHostInput::InteractionTextSettings {
                 editing_behavior,
                 ui_locale,
                 smart_insert_delete_enabled,
@@ -92,16 +92,16 @@ impl Page {
                 &ui_locale,
                 smart_insert_delete_enabled,
             ),
-            PageMutation::TemporalInputLocale(locale) => self.SetTemporalInputLocale(locale),
-            PageMutation::ContextMenuWidgetGeometry(geometry) => {
+            PageHostInput::TemporalInputLocale(locale) => self.SetTemporalInputLocale(locale),
+            PageHostInput::ContextMenuWidgetGeometry(geometry) => {
                 return self.SetContextMenuWidgetGeometry(geometry);
             }
-            PageMutation::SystemCursorSize {
+            PageHostInput::SystemCursorSize {
                 width_dip,
                 height_dip,
             } => return self.SetSystemCursorSize(width_dip, height_dip),
-            PageMutation::BeginFrameSource(source) => self.SetBeginFrameSource(source),
-            PageMutation::SessionHistoryState {
+            PageHostInput::BeginFrameSource(source) => self.SetBeginFrameSource(source),
+            PageHostInput::SessionHistoryState {
                 acknowledged,
                 state,
             } => self.SetSessionHistoryState(acknowledged, state),

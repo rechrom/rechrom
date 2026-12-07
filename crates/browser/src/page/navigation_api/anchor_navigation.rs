@@ -105,7 +105,7 @@ impl NativeAnchorNavigationHost {
     /// bindings, which a running script call (a.click()) may hold.
     fn WindowTaskRunner(&self) -> Option<webapi::realm_global::WindowTaskQueue> {
         let environment = self.WindowEnvironment()?;
-        (environment.window.strong_count() > 0).then(|| environment.task_runner.clone())
+        environment.LiveTaskRunner()
     }
     fn IsRoot(&self) -> bool {
         self.FrameDomain().is_some_and(|d| d.root == self.token)

@@ -4506,16 +4506,20 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "cssom",
+ "document",
  "document_resources",
  "dom",
+ "dom_values",
  "foundation",
  "html_parser",
  "interaction",
  "javascript",
  "loader",
+ "navigation_history",
  "style",
  "url",
  "webapi",
+ "weborigin",
 ]
 
 [[package]]
