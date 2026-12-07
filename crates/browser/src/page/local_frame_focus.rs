@@ -3,7 +3,7 @@
 //! owns stable frame identities; each current Document supplies its own original
 //! Style/Layout/FrameSelection owners through one `LocalFrameFocusServices`
 //! (root or child). No root-document node id crosses a child.
-use super::local_frame::{LocalFrame, LocalFrameDomain, LocalFrameRuntime};
+use super::local_frame::{LocalFrame, LocalFrameDomain};
 use super::*;
 use interaction::embedder::focus::{
     LocalFrameFocusHost, FocusNavigationFrameEffect, FocusNavigationFrameTree,
@@ -296,7 +296,7 @@ impl LocalFrameDomain {
             .ok_or_else(|| io::Error::other("child frame owner has no LayoutObject"))?;
         if let Some(interaction) = self.FocusInteraction(token) {
             interaction::forms::RefreshControlValidity(
-                &runtime.doc.document.Handle(),
+                &runtime.document.Handle(),
                 &interaction.FormControlState(),
             )
             .map_err(|error| {
@@ -317,18 +317,18 @@ impl LocalFrameDomain {
 #[derive(Clone)]
 pub(super) struct LocalFrameBinding {
     page: Weak<PageState>,
-    child: Option<(Weak<LocalFrame>, Weak<LocalFrameRuntime>)>,
+    child: Option<(Weak<LocalFrame>, Weak<FrameDocument>)>,
 }
 /// The live owners of a `LocalFrameBinding`.
 pub(super) struct LocalFrameOwners {
     pub(super) page: Rc<PageState>,
-    pub(super) child: Option<(Rc<LocalFrame>, Rc<LocalFrameRuntime>)>,
+    pub(super) child: Option<(Rc<LocalFrame>, Rc<FrameDocument>)>,
 }
 impl LocalFrameBinding {
     pub(super) fn Root(page: Weak<PageState>) -> Self {
         Self { page, child: None }
     }
-    pub(super) fn Child(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> Self {
+    pub(super) fn Child(frame: &Rc<LocalFrame>, runtime: &Rc<FrameDocument>) -> Self {
         Self {
             page: frame
                 .domain
@@ -376,7 +376,7 @@ impl LocalFrameOwners {
     pub(super) fn Doc(&self) -> &Rc<FrameDocument> {
         self.child
             .as_ref()
-            .map_or(&self.page.main, |(_, runtime)| &runtime.doc)
+            .map_or(&self.page.main, |(_, runtime)| &runtime)
     }
     /// The frame's identity in the native FrameTree.
     pub(super) fn Token(&self) -> u64 {
@@ -426,7 +426,7 @@ impl LocalFrameFocusServices {
             frame: LocalFrameBinding::Root(page),
         })
     }
-    pub(super) fn Child(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> Rc<Self> {
+    pub(super) fn Child(frame: &Rc<LocalFrame>, runtime: &Rc<FrameDocument>) -> Rc<Self> {
         Rc::new(Self {
             frame: LocalFrameBinding::Child(frame, runtime),
         })
@@ -575,7 +575,7 @@ impl FrameFocusEmbedder for LocalFrameFocusServices {
     }
 }
 impl LocalFrame {
-    pub(super) fn IsCurrentRuntime(&self, runtime: &Rc<LocalFrameRuntime>) -> bool {
+    pub(super) fn IsCurrentRuntime(&self, runtime: &Rc<FrameDocument>) -> bool {
         self.state.Lifecycle().GetState() == dom::frame_lifecycle::FrameLifecycleState::Attached
             && self
                 .runtime
@@ -583,7 +583,7 @@ impl LocalFrame {
                 .as_ref()
                 .is_some_and(|current| Rc::ptr_eq(current, runtime))
     }
-    pub(super) fn EnsureFocusLayout(&self, runtime: &Rc<LocalFrameRuntime>) {
+    pub(super) fn EnsureFocusLayout(&self, runtime: &Rc<FrameDocument>) {
         if !self.IsCurrentRuntime(runtime) {
             return;
         }
@@ -598,7 +598,7 @@ impl LocalFrame {
     }
     pub(super) fn ApplyNativeScrollResult(
         &self,
-        runtime: &Rc<LocalFrameRuntime>,
+        runtime: &Rc<FrameDocument>,
         result: layout::values::NativeScrollResult,
     ) {
         if !self.IsCurrentRuntime(runtime) {
@@ -610,7 +610,7 @@ impl LocalFrame {
         // (EnqueueScrollEventIfNeeded -> Document::EnqueueScrollEventForNode),
         // as the main frame's PageState::ApplyNativeScrollResult does.
         for update in &result.offsets {
-            runtime.doc.document.EnqueueScrollEventForScroller(update.node_id);
+            runtime.document.EnqueueScrollEventForScroller(update.node_id);
         }
         for request in result.programmatic_requests {
             self.SetProgrammaticScrollOffset(
@@ -631,7 +631,7 @@ impl LocalFrame {
             );
         }
         if result.did_scroll {
-            runtime.doc.document.borrow_mut().InvalidatePaint();
+            runtime.document.borrow_mut().InvalidatePaint();
             self.MarkNavigationDirty();
         }
     }
@@ -646,7 +646,7 @@ impl LocalFrame {
             controller.FrameDetached(&frame);
         }
     }
-    pub(super) fn SelectOwnerInParentIfFullySelected(&self, runtime: &Rc<LocalFrameRuntime>) {
+    pub(super) fn SelectOwnerInParentIfFullySelected(&self, runtime: &Rc<FrameDocument>) {
         if !self.IsCurrentRuntime(runtime) {
             return;
         }
@@ -663,7 +663,7 @@ impl LocalFrame {
 /// owners. Only the selected owner's identity survives focus listener reentry.
 struct NativeFrameOwnerSelection<'a> {
     frame: &'a LocalFrame,
-    runtime: &'a Rc<LocalFrameRuntime>,
+    runtime: &'a Rc<FrameDocument>,
     domain: Rc<LocalFrameDomain>,
 }
 struct NativeParentSelectionOwner {
@@ -687,30 +687,30 @@ impl interaction::embedder::editing::FrameOwnerSelectionSource
         self.domain.page.upgrade().is_some()
     }
     fn SelectionIsRange(&self) -> bool {
-        let owner = self.runtime.doc.document.borrow();
+        let owner = self.runtime.document.borrow();
         interaction::embedder::editing::CurrentDOMSelectionForFocus(
             owner.GetDocument(),
-            &self.runtime.doc.editing.selections,
+            &self.runtime.editing.selections,
         )
         .is_some_and(|selection| selection.anchor != selection.focus)
     }
     fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
-        self.runtime.doc.document.borrow().GetDocument().Lifecycle().clone()
+        self.runtime.document.borrow().GetDocument().Lifecycle().clone()
     }
     fn VisibleSelectionCoversDocument(&self) -> bool {
         if !self.frame.IsCurrentRuntime(self.runtime) {
             return false;
         }
-        let layout = self.runtime.doc.layout.borrow();
+        let layout = self.runtime.layout.borrow();
         let Some(output) = layout.Query().Output() else {
             return false;
         };
-        let owner = self.runtime.doc.document.borrow();
+        let owner = self.runtime.document.borrow();
         let document = owner.GetDocument();
         let _document_lease = layout::lifecycle::DocumentLease::new(document);
         let selection = interaction::embedder::editing::CurrentDOMSelectionForFocus(
             document,
-            &self.runtime.doc.editing.selections,
+            &self.runtime.editing.selections,
         );
         interaction::embedder::editing::VisibleDOMSelectionCoversDocumentForFocus(
             document, output, selection,
@@ -817,7 +817,7 @@ impl interaction::embedder::editing::FrameOwnerSelectionSource
     }
 }
 
-impl LocalFrameRuntime {
+impl FrameDocument {
     fn FrameMediaValues(
         &self,
         page: &PageState,
@@ -834,8 +834,8 @@ impl LocalFrameRuntime {
     pub(super) fn AttachStyleEnvironment(&self, page: &PageState) {
         let media = self.FrameMediaValues(page);
         let _ = crate::page::lifecycle::style_step::AttachStyleEnvironment(
-            &mut self.doc.style.borrow_mut(),
-            &mut self.doc.document.borrow_mut(),
+            &mut self.style.borrow_mut(),
+            &mut self.document.borrow_mut(),
             &self.constraints.borrow(),
             media,
             &page.style_font_metrics,
@@ -846,8 +846,8 @@ impl LocalFrameRuntime {
     pub(super) fn MediaQueryAffectingValueChanged(&self, page: &PageState) {
         let media = self.FrameMediaValues(page);
         let _ = crate::page::lifecycle::style_step::MediaQueryAffectingValueChanged(
-            &mut self.doc.style.borrow_mut(),
-            &mut self.doc.document.borrow_mut(),
+            &mut self.style.borrow_mut(),
+            &mut self.document.borrow_mut(),
             media,
         );
     }
@@ -864,7 +864,7 @@ impl LocalFrameRuntime {
         document: &mut dom::DOM,
         constraints: &ConstraintSpace,
     ) -> bool {
-        let mut style = self.doc.style.borrow_mut();
+        let mut style = self.style.borrow_mut();
         page.style_font_metrics.Update(constraints);
         // ComputedStyle allocation stays on the owner thread's cppgc heap
         // scope; see PageState::ResolveStyles.
@@ -885,8 +885,8 @@ impl LocalFrameRuntime {
         let pending =
             std::mem::take(&mut *self.pending_text_overflow_layout_invalidations.borrow_mut());
         let invalidated = {
-            let mut layout = self.doc.layout.borrow_mut();
-            let owner = self.doc.document.borrow();
+            let mut layout = self.layout.borrow_mut();
+            let owner = self.document.borrow();
             pending.into_iter().fold(false, |changed, node| {
                 layout.Apply(owner.GetDocument(), layout::mutation::LayoutMutation::Selection(
                     layout::queries::selection::SelectionMutation::InvalidateTextOverflowLayoutForNode {
@@ -897,8 +897,8 @@ impl LocalFrameRuntime {
                     || changed
             })
         };
-        let lifecycle = self.doc.document.borrow().GetDocument().Lifecycle().clone();
-        let changed = self.doc.view.size.replace(size) != size;
+        let lifecycle = self.document.borrow().GetDocument().Lifecycle().clone();
+        let changed = self.view.size.replace(size) != size;
         if changed {
             lifecycle.ScheduleVisualUpdate();
         }
@@ -907,8 +907,8 @@ impl LocalFrameRuntime {
         }
         let needs_update = invalidated
             || changed
-            || !self.doc.document.borrow().GetStyleImpact().IsEmpty()
-            || self.doc.layout.borrow().Query().Output().is_none();
+            || !self.document.borrow().GetStyleImpact().IsEmpty()
+            || self.layout.borrow().Query().Output().is_none();
         if needs_update {
             let mut constraints = self.constraints.borrow_mut();
             constraints.available_size = layout::values::Size {
@@ -924,13 +924,13 @@ impl LocalFrameRuntime {
                     ..Default::default()
                 },
             );
-            let mut document = self.doc.document.borrow_mut();
+            let mut document = self.document.borrow_mut();
             // LocalFrameView::SetLayoutSizeInternal -> Document::
             // MediaQueryAffectingValueChanged(kViewport): the frame size just
             // written reaches the child StyleEngine's MediaValues
             // (StyleEngine ignores an unchanged value).
             let _ = crate::page::lifecycle::style_step::MediaQueryAffectingValueChanged(
-                &mut self.doc.style.borrow_mut(),
+                &mut self.style.borrow_mut(),
                 &mut document,
                 crate::page::lifecycle::style_step::MediaValuesForLayout(
                     &constraints,
@@ -947,23 +947,23 @@ impl LocalFrameRuntime {
             // SelectType's text/style lifecycle runs after the canonical
             // Style/DOM loans and before Layout consumes those same owners.
             drop(document);
-            dom::attribute_lifecycle::DrainAttributeLifecycle(&self.doc.document.Handle());
-            let mut document = self.doc.document.borrow_mut();
+            dom::attribute_lifecycle::DrainAttributeLifecycle(&self.document.Handle());
+            let mut document = self.document.borrow_mut();
             lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::InPerformLayout);
             crate::page::lifecycle::layout_step::LayoutDocumentWithEngine(
-                &mut self.doc.layout.borrow_mut(),
+                &mut self.layout.borrow_mut(),
                 &mut document,
-                &self.doc.interaction_state.borrow(),
+                &self.interaction_state.borrow(),
                 &constraints,
             );
             lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::AfterPerformLayout);
             lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::LayoutClean);
-            self.doc.view.DidLayout();
+            self.view.DidLayout();
         }
         if needs_update {
-            self.doc.view
+            self.view
                 .revision
-                .set(self.doc.view.revision.get().wrapping_add(1));
+                .set(self.view.revision.get().wrapping_add(1));
         }
         Ok(())
     }
@@ -978,7 +978,7 @@ pub(super) struct FrameInteraction {
         Rc<RefCell<std::collections::VecDeque<interaction::output::PreparedFormSubmission>>>,
     pub(super) controller: Rc<interaction::embedder::forms::PageFormController>,
 }
-impl LocalFrameRuntime {
+impl FrameDocument {
     pub(super) fn InstallFrameInteraction(self: &Rc<Self>, frame: &Rc<LocalFrame>) {
         let effect_frame = Rc::downgrade(frame);
         let effect_runtime = Rc::downgrade(self);
@@ -997,19 +997,19 @@ impl LocalFrameRuntime {
                 match output {
                     interaction::output::InteractionOutput::DocumentMutation(mutation) => {
                         runtime
-                            .doc.document
+                            .document
                             .ApplyDOMMutation(&mutation)
                             .unwrap_or_else(|error| std::panic::panic_any(error));
                         frame.MarkNavigationDirty();
                     }
                     interaction::output::InteractionOutput::StateMutation(mutation) => {
-                        *runtime.doc.interaction_state.borrow_mut() = mutation.state;
+                        *runtime.interaction_state.borrow_mut() = mutation.state;
                         if let Some(window) = frame
                             .navigation
                             .borrow()
                             .window
                             .clone()
-                            .filter(|window| Rc::ptr_eq(&window.document, &runtime.doc.document))
+                            .filter(|window| Rc::ptr_eq(&window.document, &runtime.document))
                         {
                             if let Ok(mut bindings) = window.web_api.DOMBindings().try_borrow_mut()
                             {
@@ -1019,7 +1019,7 @@ impl LocalFrameRuntime {
                             }
                         }
                         runtime
-                            .doc.document
+                            .document
                             .borrow_mut()
                             .GetDocumentMut()
                             .StyleStateMut()
@@ -1036,7 +1036,7 @@ impl LocalFrameRuntime {
                 }
             }),
             None,
-            self.doc.editing.selections.clone(),
+            self.editing.selections.clone(),
             frame
                 .domain
                 .upgrade()
@@ -1054,7 +1054,7 @@ impl LocalFrameRuntime {
         page.interaction_engine
             .AttachFrame(frame.state.Identity(), engine.clone());
         page.interaction_engine
-            .DidBindDocument(frame.state.Identity(), false, &self.doc.document.Handle());
+            .DidBindDocument(frame.state.Identity(), false, &self.document.Handle());
         self.BindNativeInput(frame, &engine);
         if let Some(domain) = frame.domain.upgrade() {
             engine.Bind(interaction::mutation::InteractionBinding::FormNavigationPreparation(
@@ -1067,7 +1067,7 @@ impl LocalFrameRuntime {
         engine
             .FormControlState()
             .SetValidationPatternEngine(webapi::form_validation::CreateValidationPatternEngine());
-        let lifecycle = self.doc.document.borrow().GetDocument().Lifecycle().clone();
+        let lifecycle = self.document.borrow().GetDocument().Lifecycle().clone();
         super::lifecycle::LocalFrameView::Install(
             super::lifecycle::LocalFrameView::Child(Rc::downgrade(frame), Rc::downgrade(self)),
             &lifecycle,
@@ -1088,7 +1088,7 @@ impl LocalFrameRuntime {
             }),
         }));
         let controller = interaction::embedder::forms::PageFormController::Install(
-            self.doc.document.Handle(),
+            self.document.Handle(),
             engine.clone(),
         );
         let task_frame = Rc::downgrade(frame);
@@ -1126,7 +1126,7 @@ impl LocalFrameDomain {
         if let Some((runtime, task)) = task {
             let Some(runtime) = runtime
                 .upgrade()
-                .filter(|runtime| runtime.doc.document.borrow().GetDocument().IsActive())
+                .filter(|runtime| runtime.document.borrow().GetDocument().IsActive())
             else {
                 return;
             };

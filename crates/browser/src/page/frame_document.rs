@@ -1,6 +1,6 @@
 //! One frame's Document and the per-document engines its LocalFrameView
 //! runs (Blink LocalFrame / Document / LocalFrameView members): the main
-//! frame's lives in the Page, each child frame's in its LocalFrameRuntime.
+//! frame's lives in the Page, each child frame's in its FrameDocument.
 //! Code that works on "a frame's document" takes `&FrameDocument` and so
 //! serves both.
 use super::*;
@@ -24,6 +24,21 @@ pub(crate) struct FrameDocument {
     /// The frame's ResourceFetcher (FrameFetchContext), set when the
     /// Document connects its resources.
     pub(crate) resources: RefCell<Option<Rc<DocumentResourceFetcher>>>,
+    /// The frame's ConstraintSpace (the main frame shares the Page's).
+    pub(crate) constraints: Rc<RefCell<ConstraintSpace>>,
+    /// Window credentialless (iframe credentialless attribute).
+    pub(crate) window_credentialless: bool,
+    /// A child frame's DocumentLoader (the main frame's is the Page's LoaderEngine).
+    pub(crate) loader: Option<RefCell<loader::document_loader::DocumentLoader>>,
+    pub(crate) navigation_state:
+        std::cell::OnceCell<Rc<loader::document_loader::DocumentLoaderNavigationState>>,
+    pub(crate) hit_test: interaction::embedder::hit_test::LayoutViewHitTestState,
+    pub(crate) interaction_scroll:
+        RefCell<Option<super::local_frame_scroll::ChildInteractionScroll>>,
+    pub(crate) compositor_scroll_pending: Cell<bool>,
+    pub(crate) frame_interaction: std::cell::OnceCell<super::local_frame_focus::FrameInteraction>,
+    pub(crate) pending_text_overflow_layout_invalidations: RefCell<Vec<u64>>,
+    pub(crate) positions: std::cell::OnceCell<Rc<super::local_frame::ChildResidentEditingPositions>>,
     /// The element event tasks the Document posts to its Window (ImageLoader,
     /// HTMLLinkElement and selectionchange tasks; `frame_events`).
     pub(crate) events: super::frame_events::FrameEventTasks,
@@ -35,6 +50,7 @@ impl FrameDocument {
         style: style::StyleEngine,
         layout: layout::LayoutEngine,
         view: Rc<super::local_frame::LocalFrameView>,
+        constraints: Rc<RefCell<ConstraintSpace>>,
     ) -> Self {
         Self {
             document,
@@ -45,6 +61,16 @@ impl FrameDocument {
             blocking_wheel_registry_dirty: Cell::new(false),
             view,
             resources: RefCell::new(None),
+            constraints,
+            window_credentialless: false,
+            loader: None,
+            navigation_state: Default::default(),
+            hit_test: Default::default(),
+            interaction_scroll: Default::default(),
+            compositor_scroll_pending: Default::default(),
+            frame_interaction: Default::default(),
+            pending_text_overflow_layout_invalidations: Default::default(),
+            positions: Default::default(),
             events: Default::default(),
         }
     }

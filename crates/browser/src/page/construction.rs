@@ -375,6 +375,7 @@ impl PageState {
             None => interaction::InteractionEngine::ForWidget(domain.compositor_executor.clone()),
         };
         let main_frame_view = domain.main_frame_view.clone();
+        let main_constraints = domain.constraints.clone();
         let state = Rc::new(Self {
             domain,
             validation_message: Default::default(),
@@ -389,6 +390,7 @@ impl PageState {
                 style_engine,
                 layout_engine,
                 main_frame_view,
+                main_constraints,
             )),
             style_font_metrics,
             paint_engine: RefCell::new(paint_engine),

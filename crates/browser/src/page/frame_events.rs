@@ -425,7 +425,7 @@ impl super::local_frame::LocalFrameDomain {
                 .runtime
                 .borrow()
                 .as_ref()
-                .is_some_and(|runtime| runtime.doc.document.HasPendingScrollEvents())
+                .is_some_and(|runtime| runtime.document.HasPendingScrollEvents())
         })
     }
     /// The child half of "run the scroll steps" in update the rendering:
@@ -443,16 +443,16 @@ impl super::local_frame::LocalFrameDomain {
             let Some(runtime) = frame.runtime.borrow().clone() else {
                 continue;
             };
-            if !runtime.doc.document.HasPendingScrollEvents() {
+            if !runtime.document.HasPendingScrollEvents() {
                 continue;
             }
-            let targets = runtime.doc.document.TakePendingScrollEvents();
+            let targets = runtime.document.TakePendingScrollEvents();
             let window = frame
                 .navigation
                 .borrow()
                 .window
                 .clone()
-                .filter(|window| Rc::ptr_eq(&window.document, &runtime.doc.document));
+                .filter(|window| Rc::ptr_eq(&window.document, &runtime.document));
             let Some(window) = window else {
                 continue;
             };
@@ -461,7 +461,7 @@ impl super::local_frame::LocalFrameDomain {
             trace.set("targets", targets.len() as f64);
             let client = page.client.clone();
             window.executor.WithRuntimeAndRealm(&mut |script, realm| {
-                runtime.doc.DispatchScrollEvents(
+                runtime.DispatchScrollEvents(
                     &targets,
                     &window.interaction,
                     &mut *script,

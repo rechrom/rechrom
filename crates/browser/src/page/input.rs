@@ -553,7 +553,7 @@ impl Page {
             for frame in domain.frames.borrow().values() {
                 if let Some(runtime) = frame.runtime.borrow().as_ref() {
                     if let Some(controller) =
-                        runtime.doc.document.borrow().GetDocument().FormController()
+                        runtime.document.borrow().GetDocument().FormController()
                     {
                         controller.SetNativeFileReader(reader.clone());
                     }

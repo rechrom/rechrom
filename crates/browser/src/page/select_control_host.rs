@@ -16,7 +16,7 @@ impl ResidentSelectControlHost {
     }
     pub(super) fn Child(
         frame: &Rc<local_frame::LocalFrame>,
-        runtime: &Rc<local_frame::LocalFrameRuntime>,
+        runtime: &Rc<FrameDocument>,
         engine: &interaction::Interaction<'static>,
     ) {
         Self::Install(
@@ -25,7 +25,7 @@ impl ResidentSelectControlHost {
                 runtime: Rc::downgrade(runtime),
             },
             engine,
-            &runtime.doc,
+            &runtime,
         );
     }
     fn Install(

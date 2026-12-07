@@ -201,7 +201,7 @@ impl AutoscrollLayout for PageAutoscrollLayout {
                 return (0.0, 0.0);
             };
             let scroll = runtime
-                .doc.layout
+                .layout
                 .borrow()
                 .Pointer().MouseLayoutViewportScrollOffset()
                 .unwrap_or_default();
@@ -306,7 +306,7 @@ impl local_frame::LocalFrameDomain {
                 .borrow()
                 .window
                 .clone()
-                .filter(|window| Rc::ptr_eq(&window.document, &runtime.doc.document));
+                .filter(|window| Rc::ptr_eq(&window.document, &runtime.document));
             if let Some(window) = window {
                 let mut result = Ok(());
                 window.executor.WithRuntimeAndRealm(&mut |script, realm| {
@@ -318,7 +318,7 @@ impl local_frame::LocalFrameDomain {
                     result = scoped
                         .Apply(
                             interaction::mutation::InteractionMutation::SelectionAutoscroll(time),
-                            interaction::mutation::TurnScope::Document(&runtime.doc.document.Handle()),
+                            interaction::mutation::TurnScope::Document(&runtime.document.Handle()),
                         )
                         .map(|_| ())
                         .map_err(|error| error.to_string());
@@ -329,7 +329,7 @@ impl local_frame::LocalFrameDomain {
                 engine
                     .Apply(
                         interaction::mutation::InteractionMutation::SelectionAutoscroll(time),
-                        interaction::mutation::TurnScope::Document(&runtime.doc.document.Handle()),
+                        interaction::mutation::TurnScope::Document(&runtime.document.Handle()),
                     )
                     .map_err(|error| io::Error::other(error.to_string()))?;
                 runtime.CompleteNoScriptFormSubmissions(&frame, &engine);

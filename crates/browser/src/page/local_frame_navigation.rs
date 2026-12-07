@@ -106,7 +106,7 @@ struct FrameDocumentLoader {
     navigation: FrameOwnerNavigation,
     cancelled: Cell<bool>,
     committed: Cell<bool>,
-    runtime: std::cell::OnceCell<Rc<super::local_frame::LocalFrameRuntime>>,
+    runtime: std::cell::OnceCell<Rc<FrameDocument>>,
 }
 struct FrameLoadClient {
     page: Weak<PageState>,
@@ -116,7 +116,7 @@ impl ScriptLoadClient for FrameLoadClient {
     fn DidPumpParser(&mut self) {
         if let Some(frame) = self.frame.upgrade() {
             if let Some(runtime) = frame.runtime.borrow().clone() {
-                dom::attribute_lifecycle::DrainAttributeLifecycle(&runtime.doc.document.Handle());
+                dom::attribute_lifecycle::DrainAttributeLifecycle(&runtime.document.Handle());
             }
             frame.MarkNavigationDirty();
         }
@@ -532,7 +532,7 @@ impl LocalFrame {
                 page.ScheduleVisualUpdate();
                 if let Some(runtime) = self.runtime.borrow().as_ref() {
                     runtime
-                        .doc.document
+                        .document
                         .borrow()
                         .GetDocument()
                         .Lifecycle()
@@ -596,7 +596,7 @@ impl LocalFrame {
             owner,
             request: dom::frame_owner_loading::FrameOwnerResourceRequest {
                 url: runtime
-                    .doc.document
+                    .document
                     .borrow()
                     .GetDocument()
                     .CompleteURLValue(&request.url),
@@ -606,7 +606,7 @@ impl LocalFrame {
                 body: request.body,
                 encoded_body: request.encoded_body,
                 navigation: request.navigation,
-                referrer_policy: match runtime.doc.Resources().expect("child frame ResourceFetcher").ReferrerPolicy() {
+                referrer_policy: match runtime.Resources().expect("child frame ResourceFetcher").ReferrerPolicy() {
                     loader::network::ReferrerPolicy::NoReferrer => {
                         navigation_history::ReferrerPolicy::Never
                     }
@@ -734,7 +734,7 @@ impl FrameDocumentLoader {
     fn Resources(&self) -> &Rc<DocumentResourceFetcher> {
         self.resources.get().expect("child resources are created at commit")
     }
-    fn Runtime(&self) -> &Rc<super::local_frame::LocalFrameRuntime> {
+    fn Runtime(&self) -> &Rc<FrameDocument> {
         self.runtime.get().expect("child frame runtime is created at commit")
     }
     fn ScriptExecutor(&self) -> Option<&Rc<javascript::script_engine::DocumentScriptExecutor>> {
@@ -1068,7 +1068,7 @@ impl LoaderHost for FrameLoaderHost {
         let domain = frame.domain.upgrade().expect("live frame domain");
         // The Document was created for this committed URL at commit
         // (InstallCommittedDocument).
-        owner.Runtime().doc.CommitNavigationDocumentURL(url);
+        owner.Runtime().CommitNavigationDocumentURL(url);
         for child in domain.Children(frame.state.Identity()) {
             child.DetachForRemove();
         }
@@ -1120,7 +1120,7 @@ impl LoaderHost for FrameLoaderHost {
                 .0
                 .runtime
                 .get()
-                .is_some_and(|runtime| runtime.doc.HasPendingImageEvents()),
+                .is_some_and(|runtime| runtime.HasPendingImageEvents()),
             pending_load_blocking_images: self.0.Resources().HasPendingLoadBlockingImages(),
         })
     }
@@ -1178,12 +1178,12 @@ impl document_resources::DocumentResourceFetcherClient for FrameResourceClient {
     }
     fn DispatchImageEvent(&mut self, id: u64, _: bool) {
         if let Some(runtime) = self.0.runtime.get() {
-            runtime.doc.QueueImageEvent(id);
+            runtime.QueueImageEvent(id);
         }
     }
     fn DispatchStyleSheetEvent(&mut self, id: u64, signature: String, loaded: bool) {
         if let Some(runtime) = self.0.runtime.get() {
-            runtime.doc.QueueStyleSheetEvent(id, signature, loaded);
+            runtime.QueueStyleSheetEvent(id, signature, loaded);
         }
     }
     fn HasJavaScript(&self) -> bool {

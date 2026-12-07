@@ -73,7 +73,7 @@ impl PageState {
         }
     }
 }
-impl local_frame::LocalFrameRuntime {
+impl FrameDocument {
     pub(super) fn InstallProgrammaticScroll(self: &Rc<Self>, frame: &Rc<local_frame::LocalFrame>) {
         let page = frame
             .domain
@@ -108,7 +108,7 @@ impl local_frame::LocalFrame {
     }
     pub(super) fn SetProgrammaticScrollOffset(
         &self,
-        runtime: &Rc<local_frame::LocalFrameRuntime>,
+        runtime: &Rc<FrameDocument>,
         node: u64,
         offset: Offset,
         behavior: ViewportScrollBehavior,
@@ -118,7 +118,7 @@ impl local_frame::LocalFrame {
             return;
         }
         let element = runtime
-            .doc.layout
+            .layout
             .borrow_mut()
             .ScrollMut()
             .NativeScrollSource(node)
@@ -126,12 +126,12 @@ impl local_frame::LocalFrame {
         let Some(element) = element else {
             return;
         };
-        if runtime.doc.document.borrow().GetDocument().FindNodeById(node).is_none() {
+        if runtime.document.borrow().GetDocument().FindNodeById(node).is_none() {
             return;
         }
         // The resident PaintLayerScrollableArea, the offset's only owner.
         let current = runtime
-            .doc.layout
+            .layout
             .borrow()
             .Scroll()
             .ScrollOffset(node)

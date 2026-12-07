@@ -74,7 +74,7 @@ impl PagePointerScrollControlsProvider {
     }
     pub(super) fn ForChild(
         frame: &Rc<super::local_frame::LocalFrame>,
-        runtime: &Rc<super::local_frame::LocalFrameRuntime>,
+        runtime: &Rc<FrameDocument>,
         mouse: Rc<interaction::embedder::event_handler::MouseEventManagerState>,
     ) -> Self {
         Self::ForFrame(
@@ -484,7 +484,7 @@ struct PointerFrameState {
     /// The child frame's owners; None for the main frame.
     child: Option<(
         Rc<super::local_frame::LocalFrame>,
-        Rc<super::local_frame::LocalFrameRuntime>,
+        Rc<FrameDocument>,
     )>,
 }
 impl std::ops::Deref for PointerFrameState {
@@ -519,7 +519,7 @@ impl PointerFrameState {
     fn ApplyDOMMutation(&self, mutation: dom::dom_mutation::DOMMutation) {
         if let Some((frame, runtime)) = &self.child {
             runtime
-                .doc.document
+                .document
                 .ApplyDOMMutation(&mutation)
                 .unwrap_or_else(|error| std::panic::panic_any(error));
             frame.MarkNavigationDirty();

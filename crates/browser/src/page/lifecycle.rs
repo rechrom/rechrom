@@ -5,7 +5,7 @@
 //! a child document runs its frame's focus layout inside its parent's layout.
 
 use super::*;
-use super::local_frame::{LocalFrame, LocalFrameRuntime};
+use super::local_frame::{LocalFrame};
 use std::rc::{Rc, Weak};
 
 /// The Layout step: layout-tree attachment, layout to a stage, paint-data
@@ -19,7 +19,7 @@ pub(crate) mod font_step;
 
 pub(super) enum LocalFrameView {
     Root(Weak<PageState>),
-    Child(Weak<LocalFrame>, Weak<LocalFrameRuntime>),
+    Child(Weak<LocalFrame>, Weak<FrameDocument>),
 }
 
 impl LocalFrameView {
@@ -74,7 +74,7 @@ impl dom::document_lifecycle::DocumentUpdateHost for LocalFrameView {
                 };
                 if let Some(interaction) = domain.FocusInteraction(frame.state.Identity()) {
                     if interaction::forms::RefreshControlValidity(
-                        &runtime.doc.document.Handle(),
+                        &runtime.document.Handle(),
                         &interaction.FormControlState(),
                     )
                     .is_err()
@@ -82,7 +82,7 @@ impl dom::document_lifecycle::DocumentUpdateHost for LocalFrameView {
                         return;
                     }
                 }
-                let mut document = runtime.doc.document.borrow_mut();
+                let mut document = runtime.document.borrow_mut();
                 let _ = runtime.UpdateStyle(&page, &mut document, &runtime.constraints.borrow());
             }
         }
@@ -179,7 +179,7 @@ pub(super) fn UpdateLifecycleToPrePaintClean(state: &Rc<PageState>) -> Option<()
                 ?;
             let child_layouts = children
                 .iter()
-                .map(|child| child.runtime.doc.layout.borrow())
+                .map(|child| child.runtime.layout.borrow())
                 .collect::<Vec<_>>();
             let child_outputs =
                 super::local_frame::LocalFrameDomain::ChildLayoutResults(&child_layouts);
@@ -2107,7 +2107,7 @@ impl PageState {
         let lifecycle = PagePaintLifecycle(self.DocumentLifecycle());
         let child_layouts = child_paint
             .iter()
-            .map(|child| child.runtime.doc.layout.borrow())
+            .map(|child| child.runtime.layout.borrow())
             .collect::<Vec<_>>();
         let child_outputs = local_frame::LocalFrameDomain::ChildLayoutResults(&child_layouts);
         let child_documents = local_frame::LocalFrameDomain::ChildDocuments(child_paint);

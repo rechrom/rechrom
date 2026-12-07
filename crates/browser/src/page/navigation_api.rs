@@ -280,7 +280,7 @@ impl NavigationPageHost for PageNavigationHost {
                 return false;
             };
             let result = runtime
-                .doc.layout
+                .layout
                 .borrow_mut()
                 .ScrollMut()
                 .NativeScrollSource(target)

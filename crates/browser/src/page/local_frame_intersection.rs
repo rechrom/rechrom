@@ -69,7 +69,7 @@ impl IntersectionObserverEnvironment for FrameIntersectionEnvironment {
                 domain.MainFrameView().needs_occlusion_tracking.set(true);
             } else if let Some(frame) = domain.Frame(self.frame) {
                 if let Some(runtime) = frame.runtime.borrow().as_ref() {
-                    runtime.doc.view.needs_occlusion_tracking.set(true);
+                    runtime.view.needs_occlusion_tracking.set(true);
                 }
             }
         }

@@ -1,7 +1,7 @@
 //! Frame-owned ScrollManager assembly. Layout queries borrow the original
 //! LocalFrameView/LayoutObject owners; input and animator state stays attached
 //! to the corresponding document runtime (scroll_manager.cc:201-342).
-use super::local_frame::{LocalFrame, LocalFrameDomain, LocalFrameRuntime};
+use super::local_frame::{LocalFrame, LocalFrameDomain};
 use super::*;
 use interaction::embedder::scroll::LocalFrameScrollOwners;
 use interaction::embedder::scroll::{
@@ -15,7 +15,7 @@ pub(super) enum InteractionScrollOwner {
     Root(Weak<PageState>),
     Child {
         frame: Weak<LocalFrame>,
-        runtime: Weak<LocalFrameRuntime>,
+        runtime: Weak<FrameDocument>,
     },
 }
 /// The root frame's blocking wheel targets for one bindings owner and one
@@ -78,7 +78,7 @@ impl InteractionScrollOwner {
                     .borrow()
                     .window
                     .clone()
-                    .filter(|window| Rc::ptr_eq(&window.document, &runtime.doc.document));
+                    .filter(|window| Rc::ptr_eq(&window.document, &runtime.document));
                 let targets = window.map_or_else(Vec::new, |window| {
                     window
                         .web_api
@@ -86,7 +86,7 @@ impl InteractionScrollOwner {
                         .borrow()
                         .BlockingListenerTargets("wheel")
                 });
-                (targets, runtime.doc.document.clone())
+                (targets, runtime.document.clone())
             }
         };
         let document_id = document.borrow().GetDocument().RootHandle().Id();
@@ -106,7 +106,7 @@ impl InteractionScrollOwner {
                 .map(|page| page.main.document.borrow().GetDocument().RootHandle()),
             Self::Child { runtime, .. } => runtime
                 .upgrade()
-                .map(|runtime| runtime.doc.document.borrow().GetDocument().RootHandle()),
+                .map(|runtime| runtime.document.borrow().GetDocument().RootHandle()),
         };
         let owner = self.clone();
         bindings.SetBlockingWheelInvalidation(Rc::new(move |node| {
@@ -144,15 +144,15 @@ impl InteractionScrollOwner {
                 }
                 Self::Child { .. } => {
                     if let Some((frame, runtime)) = owner.ChildOwners() {
-                        runtime.doc.blocking_wheel_registry_dirty.set(true);
-                        runtime.doc.document.borrow_mut().InvalidatePaint();
+                        runtime.blocking_wheel_registry_dirty.set(true);
+                        runtime.document.borrow_mut().InvalidatePaint();
                         frame.MarkNavigationDirty();
                     }
                 }
             }
         }));
     }
-    pub(super) fn ChildOwners(&self) -> Option<(Rc<LocalFrame>, Rc<LocalFrameRuntime>)> {
+    pub(super) fn ChildOwners(&self) -> Option<(Rc<LocalFrame>, Rc<FrameDocument>)> {
         let Self::Child { frame, runtime } = self else {
             return None;
         };
@@ -170,7 +170,7 @@ impl InteractionScrollOwner {
     pub(super) fn Doc(&self) -> Option<Rc<FrameDocument>> {
         match self {
             Self::Root(page) => Some(page.upgrade()?.main.clone()),
-            Self::Child { .. } => Some(self.ChildOwners()?.1.doc.clone()),
+            Self::Child { .. } => Some(self.ChildOwners()?.1.clone()),
         }
     }
     pub(super) fn Page(&self) -> Option<Rc<PageState>> {
@@ -429,7 +429,7 @@ pub(super) struct ChildInteractionScroll {
     owners: Rc<LocalFrameScrollOwners>,
     mouse: Weak<interaction::embedder::event_handler::MouseEventManagerState>,
 }
-impl LocalFrameRuntime {
+impl FrameDocument {
     pub(super) fn ScrollableContainerForNode(
         &self,
         node_id: u64,
@@ -458,9 +458,9 @@ impl LocalFrameRuntime {
             }
         }
         let identity = {
-            let _document_lease = super::LeaseLayoutDocument(&self.doc.document);
+            let _document_lease = super::LeaseLayoutDocument(&self.document);
             let identity = self
-                .doc.layout
+                .layout
                 .borrow()
                 .Query().LayoutViewportLogicalScrollArea()
                 .map(|area| area.Identity());
@@ -504,7 +504,7 @@ impl LocalFrameRuntime {
             // Page::GetAutoscrollController() for LayoutObject::
             // WillBeDestroyed (layout_object.cc:4086-4091) on this frame's
             // LayoutObjects.
-            self.doc.layout.borrow_mut().Apply(self.doc.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Scroll(
+            self.layout.borrow_mut().Apply(self.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Scroll(
                 layout::mutation::ScrollMutation::SetAutoscrollController(autoscroll),
             ));
         }
@@ -526,7 +526,7 @@ impl LocalFrameDomain {
                 .borrow()
                 .window
                 .as_ref()
-                .filter(|window| Rc::ptr_eq(&window.document, &runtime.doc.document))
+                .filter(|window| Rc::ptr_eq(&window.document, &runtime.document))
                 .is_some_and(|window| {
                     window
                         .web_api
@@ -549,7 +549,7 @@ impl LocalFrameDomain {
                 .borrow()
                 .window
                 .clone()
-                .filter(|window| Rc::ptr_eq(&window.document, &runtime.doc.document));
+                .filter(|window| Rc::ptr_eq(&window.document, &runtime.document));
             let Some(window) = window else { continue };
             let targets = window
                 .web_api
@@ -559,7 +559,7 @@ impl LocalFrameDomain {
             if targets.is_empty() {
                 continue;
             }
-            pending |= runtime.doc.blocking_wheel_registry_dirty.get();
+            pending |= runtime.blocking_wheel_registry_dirty.get();
             selected.push((frame.state.Identity(), targets));
         }
         (selected, pending)
@@ -580,7 +580,7 @@ impl LocalFrameDomain {
             // resolved child Layout owner and must not be scaled a second time.
             let update =
                 runtime
-                    .doc.layout
+                    .layout
                     .borrow_mut()
                     .ScrollMut()
                     .DidCompositorScroll(element, offset, source_type);
@@ -592,7 +592,7 @@ impl LocalFrameDomain {
                 // Document::EnqueueScrollEventForNode).
                 if update.before != update.offset {
                     runtime
-                        .doc
+                        
                         .document
                         .EnqueueScrollEventForScroller(update.target_node_id);
                     runtime.compositor_scroll_pending.set(true);
@@ -609,7 +609,7 @@ impl LocalFrameDomain {
                 continue;
             };
             if runtime.compositor_scroll_pending.replace(false) {
-                runtime.doc.document.borrow_mut().InvalidatePaint();
+                runtime.document.borrow_mut().InvalidatePaint();
                 frame.MarkNavigationDirty();
             }
         }
@@ -625,9 +625,9 @@ impl LocalFrameDomain {
                 continue;
             };
             let target = {
-                let _document_lease = super::LeaseLayoutDocument(&runtime.doc.document);
+                let _document_lease = super::LeaseLayoutDocument(&runtime.document);
                 let target = runtime
-                    .doc.layout
+                    .layout
                     .borrow()
                     .Query().CompositorScrollArea(element)
                     .map(|area| area.target_node_id);
@@ -637,9 +637,9 @@ impl LocalFrameDomain {
                 continue;
             };
             let changed = !runtime
-                .doc.layout
+                .layout
                 .borrow_mut()
-                .Apply(runtime.doc.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Scroll(
+                .Apply(runtime.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Scroll(
                     layout::mutation::ScrollMutation::UpdateScrollbarsHiddenIfOverlay {
                         node_id: target,
                         hidden,
@@ -647,7 +647,7 @@ impl LocalFrameDomain {
                 ))
                 .is_empty();
             if changed {
-                runtime.doc.document.borrow_mut().InvalidatePaint();
+                runtime.document.borrow_mut().InvalidatePaint();
                 frame.MarkNavigationDirty();
             }
             return changed;
@@ -664,14 +664,14 @@ impl LocalFrameDomain {
                 continue;
             };
             let target = {
-                let _document_lease = super::LeaseLayoutDocument(&runtime.doc.document);
-                let target = runtime.doc.layout.borrow().Query().CompositorScrollbarOwner(element);
+                let _document_lease = super::LeaseLayoutDocument(&runtime.document);
+                let target = runtime.layout.borrow().Query().CompositorScrollbarOwner(element);
                 target
             };
             let Some(target) = target else {
                 continue;
             };
-            if runtime.doc.document.borrow_mut().InvalidatePaintForNode(target) {
+            if runtime.document.borrow_mut().InvalidatePaintForNode(target) {
                 frame.MarkNavigationDirty();
             }
             return true;

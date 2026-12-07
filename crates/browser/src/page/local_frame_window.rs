@@ -1,7 +1,7 @@
 //! LocalDOMWindow, lazy ScriptController context and stable WindowProxy owners.
 //! The WindowProxy holds a weak native Frame identity; every access resolves
 //! the Frame's current Window and checks its current SecurityOrigin.
-use super::local_frame::{LocalFrame, LocalFrameDomain, LocalFrameRuntime};
+use super::local_frame::{LocalFrame, LocalFrameDomain};
 use super::local_frame_navigation::LocalFrameScriptFactory;
 use super::*;
 use javascript::javascript_runtime::{
@@ -25,11 +25,11 @@ impl LocalFrameScriptFactory {
     fn PrepareWindow(
         &self,
         frame: &Rc<LocalFrame>,
-        runtime: &Rc<LocalFrameRuntime>,
+        runtime: &Rc<FrameDocument>,
         previous: Option<&WebApiEngine>,
     ) -> WebApiEngine {
         let target = Rc::downgrade(frame);
-        let original = runtime.doc.document.clone();
+        let original = runtime.document.clone();
         let effects: Rc<dyn Fn(WebApiEffect)> = Rc::new(move |effect| match effect {
             WebApiEffect::DocumentMutation(mutation) => {
                 original
@@ -52,7 +52,7 @@ impl LocalFrameScriptFactory {
         });
         let invalidation_frame = Rc::downgrade(frame);
         let host = super::frame_dom_host::FrameWindowDOMHost(
-            runtime.doc.clone(),
+            runtime.clone(),
             frame.domain.clone(),
             frame.state.Identity(),
             runtime.constraints.clone(),
@@ -77,10 +77,10 @@ impl LocalFrameScriptFactory {
             }),
         );
         let web_api = if let Some(previous) = previous {
-            WebApiEngine::ForWindowReuse(runtime.doc.document.Handle(), host, previous, effects)
+            WebApiEngine::ForWindowReuse(runtime.document.Handle(), host, previous, effects)
         } else {
             WebApiEngine::WithPerformanceTiming(
-                runtime.doc.document.Handle(),
+                runtime.document.Handle(),
                 host,
                 Box::new(loader::fetch::xhr_transport::SharedXMLHttpRequestTransport(self.xhr.clone())),
                 self.user_agent.clone(),
@@ -92,7 +92,7 @@ impl LocalFrameScriptFactory {
         };
         web_api.ApplyMutation(WebApiMutation::SetURL(
             runtime
-                .doc.document
+                .document
                 .borrow()
                 .GetDocument()
                 .DocumentURL()
@@ -109,7 +109,7 @@ impl LocalFrameScriptFactory {
     fn FinishWindow(
         &self,
         frame: &Rc<LocalFrame>,
-        runtime: &Rc<LocalFrameRuntime>,
+        runtime: &Rc<FrameDocument>,
         web_api: WebApiEngine,
         realm: JavaScriptRealm,
     ) -> Rc<LocalFrameWindow> {
@@ -128,10 +128,10 @@ impl LocalFrameScriptFactory {
             .InteractionEventClock();
         let interaction = Rc::new(
             crate::interaction_services::PageInteraction::InstallWithFrameOwner(
-                runtime.doc.document.Handle(),
+                runtime.document.Handle(),
                 web_api.DOMBindings(),
-                runtime.doc.interaction_state.clone(),
-                runtime.doc.editing.selections.clone(),
+                runtime.interaction_state.clone(),
+                runtime.editing.selections.clone(),
                 clock,
                 owner.engine.clone(),
                 owner.controller.clone(),
@@ -176,7 +176,7 @@ impl LocalFrameScriptFactory {
             let runtime = form_data_runtime
                 .upgrade()
                 .ok_or(E::InvalidState("The form's Document is no longer active."))?;
-            if !Rc::ptr_eq(document, &runtime.doc.document.Handle())
+            if !Rc::ptr_eq(document, &runtime.document.Handle())
                 || !frame
                     .runtime
                     .borrow()
@@ -198,7 +198,7 @@ impl LocalFrameScriptFactory {
                 .map_err(|_| E::InvalidState("FormData child layout preparation failed."))?;
             drop(children);
             let prepared = {
-                let layout = runtime.doc.layout.borrow();
+                let layout = runtime.layout.borrow();
                 let output = layout
                     .Query().Output()
                     .ok_or(E::InvalidState("FormData requires current child layout."))?;
@@ -237,7 +237,7 @@ impl LocalFrameScriptFactory {
                     Err(error) => { page.client.borrow_mut().DidFail(&error.to_string()); continue; }
                 }
                 let prepared = {
-                    let layout = runtime.doc.layout.borrow();
+                    let layout = runtime.layout.borrow();
                     layout.Query().Output().map(|output| engine.ResumeFormSubmission(document, submission.token, interaction::embedder::editing::PreparedEditingGeometry::new(output)))
                 };
                 match prepared {
@@ -257,16 +257,16 @@ impl LocalFrameScriptFactory {
             interaction.SetFormStateFileReader(reader);
         }
         let connected = Rc::new(document_resources::ConnectedResourceDiscovery::new(
-            runtime.doc.document.Handle(),
+            runtime.document.Handle(),
         ));
-        connected.SetResources(runtime.doc.Resources().expect("child frame ResourceFetcher"));
+        connected.SetResources(runtime.Resources().expect("child frame ResourceFetcher"));
         let navigation = super::navigation_api::InstallNavigationWindow(
             frame
                 .domain
                 .upgrade()
                 .map_or_else(Weak::new, |domain| domain.page.Downgrade()),
             Rc::downgrade(frame),
-            &runtime.doc.document,
+            &runtime.document,
             &web_api,
             &interaction,
             frame
@@ -278,7 +278,7 @@ impl LocalFrameScriptFactory {
             web_api,
             executor,
             realm,
-            document: runtime.doc.document.clone(),
+            document: runtime.document.clone(),
             credentialless: FrameCredentialless(frame),
             interaction,
             connected: connected.clone(),
@@ -291,14 +291,14 @@ impl LocalFrameScriptFactory {
         // tasks (frame_events) post to this Window.
         if let Some(page) = window.page.upgrade() {
             runtime
-                .doc
+                
                 .BindEventWindow(&window.web_api, &window.interaction, page.client.clone());
         }
         let target = Rc::downgrade(frame);
-        let original = runtime.doc.document.clone();
+        let original = runtime.document.clone();
         let discovery = connected.clone();
-        let resources = runtime.doc.Resources().expect("child frame ResourceFetcher");
-        let event_document = Rc::downgrade(&runtime.doc);
+        let resources = runtime.Resources().expect("child frame ResourceFetcher");
+        let event_document = Rc::downgrade(&runtime);
         window.web_api.DOMBindings().borrow_mut().SetScopedMutationEmitter(Rc::new(move |mutation, _| {
             let effects = original.ApplyDOMMutation(mutation)?;
             discovery.ProcessRenderBlockingMutations();
@@ -329,7 +329,7 @@ impl LocalFrameScriptFactory {
     pub(super) fn CreateWindow(
         &self,
         frame: &Rc<LocalFrame>,
-        runtime: Rc<LocalFrameRuntime>,
+        runtime: Rc<FrameDocument>,
     ) -> io::Result<Rc<LocalFrameWindow>> {
         let web_api = self.PrepareWindow(frame, &runtime, None);
         let script = self
@@ -357,13 +357,13 @@ impl LocalFrameScriptFactory {
     pub(super) fn CreateNavigationWindow(
         &self,
         frame: &Rc<LocalFrame>,
-        runtime: Rc<LocalFrameRuntime>,
+        runtime: Rc<FrameDocument>,
     ) -> io::Result<Rc<LocalFrameWindow>> {
         let previous = frame.navigation.borrow().window.clone();
         if let Some(previous) = &previous {
             let reuse = {
                 let old = previous.document.borrow();
-                let next = runtime.doc.document.borrow();
+                let next = runtime.document.borrow();
                 let old = old.GetDocument();
                 let next = next.GetDocument();
                 // The current embedding admits only nonisolated AgentClusters;
@@ -416,7 +416,7 @@ impl LocalFrameScriptFactory {
     fn CreateWindowInHost(
         &self,
         frame: &Rc<LocalFrame>,
-        runtime: Rc<LocalFrameRuntime>,
+        runtime: Rc<FrameDocument>,
         host: &mut dyn JavaScriptHostRuntime,
     ) -> Result<Rc<LocalFrameWindow>, JavaScriptException> {
         let web_api = self.PrepareWindow(frame, &runtime, None);
@@ -882,7 +882,7 @@ impl LocalFrameDomain {
                     .runtime
                     .borrow()
                     .as_ref()
-                    .is_some_and(|runtime| Rc::ptr_eq(&runtime.doc.document, &window.document));
+                    .is_some_and(|runtime| Rc::ptr_eq(&runtime.document, &window.document));
                 if current && window.interaction.OwnsDocument(document) {
                     return Some(window.interaction.clone());
                 }

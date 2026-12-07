@@ -109,7 +109,7 @@ impl LocalFrameOwners {
                 .borrow()
                 .window
                 .as_ref()
-                .is_some_and(|window| Rc::ptr_eq(&window.document, &runtime.doc.document)),
+                .is_some_and(|window| Rc::ptr_eq(&window.document, &runtime.document)),
             None => self.page.bindings.borrow().upgrade().is_some(),
         };
         if !has_window {
