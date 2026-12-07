@@ -3126,23 +3126,11 @@ fn browser_frame_model_names_no_retired_concepts() {
 /// A per-document owner is one type for the main frame and an iframe, as
 /// Blink's LocalFrame / Document are: no new owner may split into a
 /// `Root(..)` (main frame) / `Child..` (iframe) enum. The listed enums are
-/// the splits still open; remove an entry when its split is folded (the
-/// test fails on a stale entry too).
+/// the splits still open (none since the frame owners became
+/// FrameDocumentRef values); the test fails on a stale entry too.
 #[test]
 fn browser_adds_no_root_child_owner_split() {
     const ALLOWED: &[(&str, &str)] = &[
-        // remaining split: the main frame's lifecycle host reaches the Page
-        // through MainDocumentPage, an iframe's through its LocalFrame and
-        // FrameDocument (Blink: one LocalFrameView per frame).
-        ("page/lifecycle.rs", "FrameLifecycleHost"),
-        // remaining split: main-frame scroll effects route through the Page
-        // (MainDocumentPage), an iframe's through its LocalFrame and
-        // FrameDocument (Blink: one ScrollableArea owner per frame view).
-        ("page/local_frame_scroll.rs", "InteractionScrollOwner"),
-        // remaining split: the main window's Navigation API host is the Page
-        // (MainDocumentPage), an iframe's its PageState + LocalFrame (Blink:
-        // one NavigationApi per LocalDOMWindow).
-        ("page/navigation_api.rs", "PageNavigationHost"),
     ];
     let mut found = Vec::new();
     for (relative, code) in browser_page_sources() {
@@ -3196,7 +3184,7 @@ fn browser_adds_no_root_child_owner_split() {
 fn browser_reaches_frame_tree_through_accessor() {
     const ALLOWED: &[&str] = &[
         // PageState::FrameTree() / FrameTreeOpt() lend the field.
-        "page/local_frame.rs",
+        "page/frame_api.rs",
         // Page construction builds the FrameTree and hands it to the
         // frame-owner loading client while PageState is being assembled.
         "page/construction.rs",
@@ -3231,20 +3219,16 @@ fn browser_frame_code_page_access_only_goes_down() {
         ("page/drag_image.rs", 1),
         ("page/event_timing.rs", 1),
         ("page/frame_events.rs", 1),
-        ("page/local_frame.rs", 7),
-        ("page/local_frame_focus.rs", 5),
+        ("page/local_frame_focus.rs", 2),
         ("page/local_frame_input.rs", 1),
-        ("page/local_frame_scroll.rs", 1),
+        ("page/local_frame_scroll.rs", 3),
         ("page/main_compositor.rs", 2),
-        ("page/middle_click_autoscroll.rs", 1),
         ("page/mouse_autoscroll.rs", 1),
-        ("page/native_event_handler_host.rs", 1),
-        ("page/navigation_api.rs", 4),
+        ("page/navigation_api.rs", 3),
         ("page/opening.rs", 7),
         ("page/page_scale.rs", 1),
-        ("page/pointer_geometry.rs", 2),
-        ("page/pointer_scroll_controls.rs", 3),
-        ("page/popup_tasks.rs", 2),
+        ("page/pointer_scroll_controls.rs", 2),
+        ("page/popup_tasks.rs", 1),
         ("page/programmatic_scroll.rs", 1),
         ("page/resident_editing_positions.rs", 1),
         ("page/routing.rs", 1),
@@ -3252,7 +3236,7 @@ fn browser_frame_code_page_access_only_goes_down() {
         ("page/scripting.rs", 1),
         ("page/scripting/owners.rs", 4),
         ("page/scroll.rs", 1),
-        ("page/select_control_host.rs", 2),
+        ("page/select_control_host.rs", 1),
         ("page/synchronous_presenter/absent.rs", 6),
         ("page/synchronous_presenter/present.rs", 9),
         ("page/validation_message.rs", 1),

@@ -91,11 +91,22 @@ frame `FrameTree::main_frame` or an iframe; identity, tree links, owner
 element) and each frame's current Document state (`FrameDocument`: DOM,
 style, layout, loader, resources, Window, view). A navigation, in the main
 frame as in an iframe, replaces only that frame's `FrameDocument`.
+Frame code reaches upward through the frame (`page/frame_api.rs`:
+`LocalFrame::Page`, `Parent`, `CurrentDocument`, `ScheduleVisualUpdate`), not
+by holding the `PageState`. Interaction reaches each frame through one
+`page::FrameClient`, which implements its embedder traits (grouped as
+`interaction::embedder::frame_client::{FrameViewServices, FrameServices,
+ChromeClient}`, after Blink's LocalFrameView, LocalFrame and ChromeClient).
+Per-document owners are one type for the main frame and an iframe
+(`FrameDocumentRef`); an `IsMainFrame()` branch exists only where the Page
+owns the main frame's state (Rechrom's Page is the local root).
 `tools/crate_ladder` (`browser_frame_model_names_no_retired_concepts`,
 `browser_adds_no_root_child_owner_split`,
-`browser_reaches_frame_tree_through_accessor`) keeps retired frame names
-out, lists the remaining Root/Child owner splits and keeps the frame tree
-behind `PageState::FrameTree()`.
+`browser_reaches_frame_tree_through_accessor`,
+`browser_frame_code_page_access_only_goes_down`) keeps retired frame names
+and Root/Child owner splits out, keeps the frame tree behind
+`PageState::FrameTree()` and ratchets frame code's direct `PageState` use
+down.
 The application embedding (`apps/rechrom`) supplies platform services,
 BeginFrame sources, thread placement, event pumping, render targets and
 presentation.
