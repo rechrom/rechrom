@@ -3,6 +3,8 @@
 //! routes the same FrameLoadRequest and resumes target creation only after the
 //! embedding has admitted the actual auxiliary context.
 use super::*;
+use super::super::frame_client::FrameClient;
+use super::super::local_frame::{FrameTree, LocalFrame};
 use interaction::embedder::navigation::{
     AnchorNavigationApi,
     DownloadNavigateEventParams,
@@ -48,94 +50,111 @@ fn ResourceURLRequest(request: &ResourceRequest) -> URLRequest {
         ..Default::default()
     })
 }
+/// LocalFrame's anchor-navigation state: the frame's `FrameClient` for its
+/// current Document (the one object that implements AnchorNavigationHost,
+/// FrameLoadRequestEnvironment and AnchorNavigationApi for the frame) and the
+/// auxiliary targets awaiting the embedding. An iframe's client is bound to
+/// its Document, so a replaced Document gets a new client.
 pub(in crate::page) struct NativeAnchorNavigationHost {
-    self_: Weak<Self>,
-    domain: Weak<super::super::local_frame::FrameTree>,
-    token: u64,
+    client: RefCell<Option<Rc<FrameClient>>>,
     pending_anchor_targets: RefCell<HashMap<u64, Rc<PendingAuxiliaryNavigation>>>,
 }
 impl NativeAnchorNavigationHost {
-    pub(in crate::page) fn new(
-        domain: &Rc<super::super::local_frame::FrameTree>,
-        token: u64,
-    ) -> Rc<Self> {
-        Rc::new_cyclic(|self_| Self {
-            self_: self_.clone(),
-            domain: Rc::downgrade(domain),
-            token,
+    fn new() -> Rc<Self> {
+        Rc::new(Self {
+            client: RefCell::new(None),
             pending_anchor_targets: Default::default(),
         })
     }
-    fn Retain(&self) -> Rc<Self> {
-        self.self_.upgrade().expect("retained Frame loader service")
+    /// The frame's client for its current Document.
+    fn Client(&self, frame: &Rc<LocalFrame>) -> Rc<FrameClient> {
+        let mut client = self.client.borrow_mut();
+        if let Some(current) = client.as_ref().filter(|client| client.Document().is_some()) {
+            return current.clone();
+        }
+        let current = FrameClient::For(frame);
+        *client = Some(current.clone());
+        current
     }
-    fn FrameDomain(&self) -> Option<Rc<super::super::local_frame::FrameTree>> {
-        self.domain.upgrade()
+}
+impl FrameClient {
+    fn AnchorToken(&self) -> u64 {
+        self.Frame()
+            .map(|frame| frame.state.Identity())
+            .expect("live Frame")
     }
-    fn FrameToken(&self) -> Option<u64> {
-        self.FrameDomain()?.Document(self.token)?;
-        Some(self.token)
+    fn AnchorState(&self) -> Option<Rc<NativeAnchorNavigationHost>> {
+        self.Frame()?.anchor_navigation.get().cloned()
     }
-    fn Page(&self) -> Option<Rc<PageState>> {
-        self.FrameDomain()?.main_frame.Page()
+    /// The frame's retained client: the one its anchor-navigation state holds
+    /// for the current Document.
+    fn AnchorRetain(&self) -> Rc<FrameClient> {
+        self.Tree()
+            .and_then(|tree| tree.AnchorNavigationHost(self.AnchorToken()))
+            .expect("retained Frame loader service")
     }
-    fn Document(&self) -> Rc<DocumentEngine> {
-        self.FrameDomain()
-            .and_then(|d| d.Document(self.token))
+    fn AnchorFrameToken(&self) -> Option<u64> {
+        self.Document()?;
+        Some(self.AnchorToken())
+    }
+    fn AnchorDocument(&self) -> Rc<DocumentEngine> {
+        self.Document()
+            .map(|document| document.document.clone())
             .expect("live Frame Document")
     }
-    fn Engine(&self) -> Option<interaction::Interaction<'static>> {
-        self.FrameDomain()?.FocusInteraction(self.token)
+    fn AnchorEngine(&self) -> Option<interaction::Interaction<'static>> {
+        let token = self.Frame()?.state.Identity();
+        self.Tree()?.FocusInteraction(token)
     }
-    fn WindowEnvironment(&self) -> Option<Rc<NavigationWindowEnvironment>> {
-        let domain = self.FrameDomain()?;
-        if self.token == domain.root {
+    fn AnchorWindowEnvironment(&self) -> Option<Rc<NavigationWindowEnvironment>> {
+        let domain = self.Tree()?;
+        let document = self.Document()?.document.clone();
+        // Rechrom ownership split, not a Blink branch: the main frame's
+        // Window registers its navigation environment with the FrameTree
+        // (NavigationPageHost::RegisterRootNavigation); a child frame's is
+        // held by its FrameWindow.
+        if self.IsMainFrame() {
             return domain.root_navigation.borrow().upgrade().filter(|window| {
-                window.Live() && Rc::ptr_eq(&window.Document(), &self.Document())
+                window.Live() && Rc::ptr_eq(&window.Document(), &document)
             });
         }
-        let frame = domain.Frame(self.token)?;
-        let window = frame.DomWindow()?;
+        let window = self.Frame()?.DomWindow()?;
         let navigation = window.navigation.clone();
-        (navigation.Live() && Rc::ptr_eq(&navigation.Document(), &self.Document()))
+        (navigation.Live() && Rc::ptr_eq(&navigation.Document(), &document))
             .then_some(navigation)
     }
     /// The live Window's task runner (ExecutionContext::GetTaskRunner), held
     /// by its navigation environment: posting never borrows the Window
     /// bindings, which a running script call (a.click()) may hold.
-    fn WindowTaskRunner(&self) -> Option<webapi::realm_global::WindowTaskQueue> {
-        let environment = self.WindowEnvironment()?;
+    fn AnchorWindowTaskRunner(&self) -> Option<webapi::realm_global::WindowTaskQueue> {
+        let environment = self.AnchorWindowEnvironment()?;
         environment.LiveTaskRunner()
     }
-    fn IsRoot(&self) -> bool {
-        self.FrameDomain().is_some_and(|d| d.root == self.token)
-    }
-    fn Live(&self) -> bool {
-        self.FrameDomain()
-            .and_then(|d| d.Document(self.token))
-            .is_some_and(|doc| doc.borrow().GetDocument().IsActive())
-    }
-    fn URL(&self) -> String {
+    fn AnchorLive(&self) -> bool {
         self.Document()
+            .is_some_and(|document| document.document.borrow().GetDocument().IsActive())
+    }
+    fn AnchorURL(&self) -> String {
+        self.AnchorDocument()
             .borrow()
             .GetDocument()
             .DocumentURL()
             .to_owned()
     }
-    fn Complete(&self, url: &str) -> Option<String> {
-        self.Document()
+    fn AnchorComplete(&self, url: &str) -> Option<String> {
+        self.AnchorDocument()
             .borrow()
             .GetDocument()
             .BaseURL()
             .CompleteURL(url)
             .map(|u| u.into())
     }
-    fn Active(&self) -> bool {
-        self.Engine()
+    fn AnchorActive(&self) -> bool {
+        self.AnchorEngine()
             .is_some_and(|e| e.Query().HasTransientUserActivation())
     }
-    fn SameOrigin(&self, url: &str) -> bool {
-        let doc = self.Document();
+    fn AnchorSameOrigin(&self, url: &str) -> bool {
+        let doc = self.AnchorDocument();
         let doc = doc.borrow();
         let origin = doc.GetDocument().SecurityContext().Origin();
         let destination = dom::persistent_document::SecurityOrigin::CreateForNavigation(
@@ -145,36 +164,31 @@ impl NativeAnchorNavigationHost {
         );
         origin.IsSameOriginWith(&destination)
     }
-    fn Loader(&self) -> Rc<loader::document_loader::DocumentLoaderNavigationState> {
-        let domain = self.FrameDomain().expect("live FrameTree");
-        if self.token == domain.root {
+    fn AnchorLoader(&self) -> Rc<loader::document_loader::DocumentLoaderNavigationState> {
+        // Rechrom ownership split: the main frame's DocumentLoader is the
+        // Page's LoaderEngine; a child frame's is its FrameDocument's.
+        if self.IsMainFrame() {
             return self.Page().expect("live Page").DocumentLoaderNavigation();
         }
-        domain
-            .Frame(self.token)
-            .and_then(|f| {
-                f.runtime
-                    .borrow()
-                    .as_ref()
-                    .and_then(|r| r.navigation_state.get().cloned())
-            })
+        self.Document()
+            .and_then(|document| document.navigation_state.get().cloned())
             .expect("Frame DocumentLoader precedes navigation")
     }
-    fn RequestCrossDocument(
+    fn AnchorRequestCrossDocument(
         &self,
         request: Rc<FrameLoadRequest>,
         load: FrameLoadType,
         _history: Option<Rc<HistoryItem>>,
     ) {
         let request = self.AnchorRequest(&request, NavigationTarget::SelfFrame, None);
-        let Some(domain) = self.FrameDomain() else {
-            return;
-        };
-        if self.token == domain.root {
+        // Rechrom ownership split: the main frame's navigation goes to the
+        // embedding (the Page's client); a child frame navigates through its
+        // own FrameLoader.
+        if self.IsMainFrame() {
             if let Some(page) = self.Page() {
                 page.client.borrow_mut().DidRequestNavigation(&request);
             }
-        } else if let Some(frame) = domain.Frame(self.token) {
+        } else if let Some(frame) = self.Frame() {
             frame.RequestScriptNavigationRequest(request.request, load);
         }
     }
@@ -209,7 +223,7 @@ impl NativeAnchorNavigationHost {
             host: Some(HostMetadata(request, auxiliary_target)),
         }
     }
-    fn PendingAuxiliary(
+    fn AnchorPendingAuxiliary(
         &self,
         request: Rc<FrameLoadRequest>,
         target: NavigationTarget,
@@ -217,34 +231,39 @@ impl NativeAnchorNavigationHost {
         request.SetFrameType(true);
         let id = NEXT_AUXILIARY_TARGET.fetch_add(1, Ordering::Relaxed);
         let pending = Rc::new(PendingAuxiliaryNavigation {
-            environment: self.self_.clone(),
-            document: Rc::downgrade(&self.Document()),
-            document_token: self.Document().borrow().GetDocument().Token(),
+            environment: Rc::downgrade(&self.AnchorRetain()),
+            document: Rc::downgrade(&self.AnchorDocument()),
+            document_token: self.AnchorDocument().borrow().GetDocument().Token(),
             id,
             request: self.AnchorRequest(&request, target.clone(), Some(id)),
             target,
             continuation: RefCell::new(None),
         });
-        self.pending_anchor_targets
+        self.AnchorState()
+            .expect("live Frame anchor navigation state")
+            .pending_anchor_targets
             .borrow_mut()
             .insert(id, pending.clone());
         pending
     }
-    fn CompleteAuxiliary(&self, id: u64, accepted: bool) -> bool {
-        let pending = self.pending_anchor_targets.borrow_mut().remove(&id);
+    fn AnchorCompleteAuxiliary(&self, id: u64, accepted: bool) -> bool {
+        let Some(state) = self.AnchorState() else {
+            return false;
+        };
+        let pending = state.pending_anchor_targets.borrow_mut().remove(&id);
         let Some(pending) = pending else {
             return false;
         };
         let continuation = pending.continuation.borrow_mut().take();
         if let Some(continuation) = continuation {
-            let current = self.Live()
+            let current = self.AnchorLive()
                 && pending.document.upgrade().is_some_and(|document| {
-                    Rc::ptr_eq(&document, &self.Document())
+                    Rc::ptr_eq(&document, &self.AnchorDocument())
                         && document.borrow().GetDocument().Token() == pending.document_token
                 });
             continuation((accepted && current).then(|| {
                 Rc::new(AuxiliaryNavigationTarget {
-                    environment: self.self_.clone(),
+                    environment: Rc::downgrade(&self.AnchorRetain()),
                     id,
                     target: pending.target.clone(),
                 }) as Rc<dyn AnchorNavigationTarget>
@@ -253,31 +272,26 @@ impl NativeAnchorNavigationHost {
         true
     }
 }
-impl super::super::local_frame::FrameTree {
+impl FrameTree {
+    /// The frame's client for its current Document: the frame's
+    /// AnchorNavigationHost, FrameLoadRequestEnvironment and
+    /// AnchorNavigationApi.
     pub(in crate::page) fn AnchorNavigationHost(
         self: &Rc<Self>,
         token: u64,
-    ) -> Option<Rc<NativeAnchorNavigationHost>> {
-        self.Document(token)?;
-        if token == self.root {
-            return Some(
-                self.main_frame.anchor_navigation
-                    .get_or_init(|| NativeAnchorNavigationHost::new(self, token))
-                    .clone(),
-            );
-        }
-        let frame = self.Frame(token)?;
-        Some(
-            frame
-                .anchor_navigation
-                .get_or_init(|| NativeAnchorNavigationHost::new(self, token))
-                .clone(),
-        )
+    ) -> Option<Rc<FrameClient>> {
+        let frame = self.FrameOrMain(token)?;
+        frame.CurrentDocument()?;
+        let state = frame
+            .anchor_navigation
+            .get_or_init(NativeAnchorNavigationHost::new)
+            .clone();
+        Some(state.Client(&frame))
     }
 }
-impl FrameLoadRequestEnvironment for NativeAnchorNavigationHost {
+impl FrameLoadRequestEnvironment for FrameClient {
     fn InitiatorSecurityOriginOwner(&self) -> Rc<dyn weborigin::security::SecurityOriginOwner> {
-        self.Document()
+        self.AnchorDocument()
             .borrow()
             .GetDocument()
             .SecurityContext()
@@ -294,7 +308,7 @@ impl FrameLoadRequestEnvironment for NativeAnchorNavigationHost {
         super::super::native_event_handler_host::CurrentInputStartTime()
     }
     fn BaseURL(&self) -> String {
-        self.Document()
+        self.AnchorDocument()
             .borrow()
             .GetDocument()
             .BaseURL()
@@ -302,10 +316,10 @@ impl FrameLoadRequestEnvironment for NativeAnchorNavigationHost {
             .to_owned()
     }
     fn OutgoingReferrer(&self) -> String {
-        self.URL()
+        self.AnchorURL()
     }
     fn DocumentReferrerPolicy(&self) -> ReferrerPolicy {
-        self.Loader()
+        self.AnchorLoader()
             .CurrentHistoryItem()
             .map_or(ReferrerPolicy::Default, |i| i.ReferrerPolicy())
     }
@@ -313,7 +327,7 @@ impl FrameLoadRequestEnvironment for NativeAnchorNavigationHost {
         LoaderReferrerPolicy(policy).GenerateReferrer(source, url)
     }
     fn HasTransientUserActivation(&self) -> bool {
-        self.Active()
+        self.AnchorActive()
     }
     fn RemoveDanglingMarkupInTargetEnabled(&self) -> bool {
         true
@@ -325,7 +339,7 @@ impl FrameLoadRequestEnvironment for NativeAnchorNavigationHost {
         false
     }
     fn BlobURLSiteDiffersFromTopLevelSite(&self, url: &str) -> bool {
-        let document = self.Document();
+        let document = self.AnchorDocument();
         let document = document.borrow();
         let manager = document.GetDocument().SecurityContext().PublicURLManager();
         let Some(origin) = manager.OriginForURL(url) else {
@@ -339,7 +353,7 @@ impl FrameLoadRequestEnvironment for NativeAnchorNavigationHost {
         true
     }
     fn BlobURLPartitioningDisabled(&self) -> bool {
-        self.Document()
+        self.AnchorDocument()
             .borrow()
             .GetDocument()
             .SecurityContext()
@@ -351,7 +365,7 @@ impl FrameLoadRequestEnvironment for NativeAnchorNavigationHost {
         url: &str,
         top_level: bool,
     ) -> Arc<interaction::embedder::events::BlobURLToken> {
-        let document = self.Document();
+        let document = self.AnchorDocument();
         let document = document.borrow();
         let manager = document.GetDocument().SecurityContext().PublicURLManager();
         manager
@@ -372,7 +386,7 @@ impl FrameLoadRequestEnvironment for NativeAnchorNavigationHost {
 }
 type TargetContinuation = Box<dyn FnOnce(Option<Rc<dyn AnchorNavigationTarget>>)>;
 pub(super) struct PendingAuxiliaryNavigation {
-    environment: Weak<NativeAnchorNavigationHost>,
+    environment: Weak<FrameClient>,
     document: Weak<DocumentEngine>,
     document_token: [u64; 2],
     id: u64,
@@ -387,7 +401,7 @@ impl AnchorNavigationPending for PendingAuxiliaryNavigation {
             .borrow_mut()
             .replace(continuation)
             .is_none());
-        if let Some(environment) = self.environment.upgrade().filter(|e| e.Live()) {
+        if let Some(environment) = self.environment.upgrade().filter(|e| e.AnchorLive()) {
             if let Some(page) = environment.Page() {
                 page.client
                     .borrow_mut()
@@ -400,7 +414,7 @@ impl AnchorNavigationPending for PendingAuxiliaryNavigation {
     }
 }
 struct AuxiliaryNavigationTarget {
-    environment: Weak<NativeAnchorNavigationHost>,
+    environment: Weak<FrameClient>,
     id: u64,
     target: NavigationTarget,
 }
@@ -409,7 +423,7 @@ impl AnchorNavigationTarget for AuxiliaryNavigationTarget {
         false
     }
     fn NavigateStandard(&self, request: Rc<FrameLoadRequest>) {
-        let Some(environment) = self.environment.upgrade().filter(|e| e.Live()) else {
+        let Some(environment) = self.environment.upgrade().filter(|e| e.AnchorLive()) else {
             return;
         };
         let Some(page) = environment.Page() else {
@@ -420,8 +434,8 @@ impl AnchorNavigationTarget for AuxiliaryNavigationTarget {
     }
 }
 struct LocalNavigationTarget {
-    source: Weak<NativeAnchorNavigationHost>,
-    destination: Weak<NativeAnchorNavigationHost>,
+    source: Weak<FrameClient>,
+    destination: Weak<FrameClient>,
     document: Weak<DocumentEngine>,
     current: bool,
 }
@@ -437,18 +451,18 @@ impl AnchorNavigationTarget for LocalNavigationTarget {
         request: Rc<FrameLoadRequest>,
         invocation: Option<&dyn ScriptInvocation>,
     ) {
-        let Some(destination) = self.destination.upgrade().filter(|e| e.Live()) else {
+        let Some(destination) = self.destination.upgrade().filter(|e| e.AnchorLive()) else {
             return;
         };
         let Some(document) = self
             .document
             .upgrade()
-            .filter(|doc| Rc::ptr_eq(doc, &destination.Document()))
+            .filter(|doc| Rc::ptr_eq(doc, &destination.AnchorDocument()))
         else {
             return;
         };
         if request.navigation_policy.get() != NavigationPolicy::kNavigationPolicyCurrentTab {
-            let Some(source) = self.source.upgrade().filter(|e| e.Live()) else {
+            let Some(source) = self.source.upgrade().filter(|e| e.AnchorLive()) else {
                 return;
             };
             if request.navigation_policy.get() == NavigationPolicy::kNavigationPolicyDownload {
@@ -463,7 +477,7 @@ impl AnchorNavigationTarget for LocalNavigationTarget {
                 }
                 return;
             }
-            let pending = source.PendingAuxiliary(request.clone(), NavigationTarget::NewContext);
+            let pending = source.AnchorPendingAuxiliary(request.clone(), NavigationTarget::NewContext);
             pending.Resume(Box::new(move |target| {
                 if let Some(target) = target {
                     target.NavigateStandard(request);
@@ -471,8 +485,8 @@ impl AnchorNavigationTarget for LocalNavigationTarget {
             }));
             return;
         }
-        request.SetFrameType(destination.IsRoot());
-        if let (Some(invocation), Some(window)) = (invocation, destination.WindowEnvironment()) {
+        request.SetFrameType(destination.IsMainFrame());
+        if let (Some(invocation), Some(window)) = (invocation, destination.AnchorWindowEnvironment()) {
             NavigationApiEnvironment::Navigate(
                 window.as_ref(),
                 invocation,
@@ -480,7 +494,7 @@ impl AnchorNavigationTarget for LocalNavigationTarget {
                 FrameLoadType::Standard,
             );
         } else {
-            destination.RequestCrossDocument(request, FrameLoadType::Standard, None);
+            destination.AnchorRequestCrossDocument(request, FrameLoadType::Standard, None);
         }
         drop(document);
     }
@@ -492,14 +506,16 @@ impl Drop for DelayedNavigationTask {
         self.0.borrow_mut().take();
     }
 }
-impl AnchorNavigationHost for NativeAnchorNavigationHost {
+impl AnchorNavigationHost for FrameClient {
     fn ServerMapContentPoint(
         &self,
         target: u64,
         absolute: &gfx::PointF,
     ) -> Option<(f32, f32, f32)> {
-        if let Some(frame) = self.FrameDomain().and_then(|d| d.Frame(self.token)) {
-            let runtime = frame.runtime.borrow().clone()?;
+        // Rechrom ownership split: the main frame's Layout is the Page's,
+        // brought up to date for the node first.
+        if !self.IsMainFrame() {
+            let runtime = self.Document()?;
             let _document_lease = crate::page::LeaseLayoutDocument(&runtime.document);
             let layout = runtime.layout.borrow();
             layout
@@ -532,7 +548,7 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
         anchor_element_utils::SendPings(self, invocation, completed_url, ping_attribute);
     }
     fn CanReadContent(&self, completed_url: &str) -> bool {
-        self.Document()
+        self.AnchorDocument()
             .borrow()
             .GetDocument()
             .SecurityContext()
@@ -561,8 +577,8 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
         &self,
         task: Box<dyn FnOnce()>,
     ) -> Rc<dyn AnchorNavigationTaskHandle> {
-        let document = Rc::downgrade(&self.Document());
-        let token = self.Document().borrow().GetDocument().Token();
+        let document = Rc::downgrade(&self.AnchorDocument());
+        let token = self.AnchorDocument().borrow().GetDocument().Token();
         let task = Rc::new(RefCell::new(Some(Box::new(move || {
             if document.upgrade().is_some_and(|document| {
                 let document = document.borrow();
@@ -571,7 +587,7 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
                 task();
             }
         }) as Box<dyn FnOnce()>)));
-        if let Some(task_runner) = self.WindowTaskRunner() {
+        if let Some(task_runner) = self.AnchorWindowTaskRunner() {
             let scheduled = task.clone();
             // ui/events/event_constants.h::kDoubleClickTimeMs.
             task_runner.EnqueueDelayedNativeTask(
@@ -593,7 +609,7 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
         Rc::new(DelayedNavigationTask(task))
     }
     fn SetDelayedNavigationTaskHandle(&self, handle: Rc<dyn AnchorNavigationTaskHandle>) {
-        if let Some(interaction) = self.Engine() {
+        if let Some(interaction) = self.AnchorEngine() {
             interaction.Bind(
                 interaction::mutation::InteractionBinding::DelayedNavigationTaskHandle(handle),
             );
@@ -604,19 +620,19 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
         invocation: Option<&dyn ScriptInvocation>,
         request: Rc<ResourceRequest>,
     ) -> Option<Rc<FrameLoadRequest>> {
-        if !self.Live() {
+        if !self.AnchorLive() {
             return None;
         }
         request.Mutate(|r| r.context = RequestContext::Hyperlink);
-        let document = self.Document();
+        let document = self.AnchorDocument();
         let document = document.borrow();
         let document = document.GetDocument();
         Some(FrameLoadRequest::new(
             &request,
-            self.Retain(),
+            self.AnchorRetain(),
             NavigationInitiator {
                 origin: RequestorOriginFor(document.SecurityContext().Origin()),
-                state_token: self.Loader().InitiatorStateToken(),
+                state_token: self.AnchorLoader().InitiatorStateToken(),
                 document_token: Some(document.Token()),
                 world_id: invocation.map_or(0, |i| i.WorldId()),
                 source_location: invocation.and_then(|i| i.CaptureStackSourceLocation()),
@@ -630,15 +646,15 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
         target: &str,
     ) -> AnchorNavigationLookup {
         let request = request.clone();
-        let Some(domain) = self.FrameDomain() else {
+        let Some(domain) = self.Tree() else {
             return AnchorNavigationLookup::Denied;
         };
-        let Some(source) = self.FrameToken() else {
+        let Some(source) = self.AnchorFrameToken() else {
             return AnchorNavigationLookup::Denied;
         };
         let target_name = NavigationTarget::from(target);
         let sandbox = self
-            .Document()
+            .AnchorDocument()
             .borrow()
             .GetDocument()
             .SecurityContext()
@@ -649,14 +665,14 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
             domain.ResolveNavigationTarget(source, &target_name)
         };
         let Some(token) = token else {
-            return AnchorNavigationLookup::Pending(self.PendingAuxiliary(request, target_name));
+            return AnchorNavigationLookup::Pending(self.AnchorPendingAuxiliary(request, target_name));
         };
         let url = request.resource.Read(|r| r.url.clone());
         let Ok(parsed) = url::Url::parse(&url) else {
             return AnchorNavigationLookup::Denied;
         };
         let source_origin = self
-            .Document()
+            .AnchorDocument()
             .borrow()
             .GetDocument()
             .SecurityContext()
@@ -681,13 +697,13 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
         ) {
             return AnchorNavigationLookup::Denied;
         }
-        let Some(destination) = domain.AnchorNavigationHost(token).filter(|e| e.Live()) else {
+        let Some(destination) = domain.AnchorNavigationHost(token).filter(|e| e.AnchorLive()) else {
             return AnchorNavigationLookup::Denied;
         };
         AnchorNavigationLookup::Ready(Rc::new(LocalNavigationTarget {
-            source: self.self_.clone(),
+            source: Rc::downgrade(&self.AnchorRetain()),
             destination: Rc::downgrade(&destination),
-            document: Rc::downgrade(&destination.Document()),
+            document: Rc::downgrade(&destination.AnchorDocument()),
             current: token == source,
         }))
     }
@@ -695,16 +711,16 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
         false
     }
     fn HasTransientUserActivation(&self) -> bool {
-        self.Active()
+        self.AnchorActive()
     }
     fn IsAdFrame(&self) -> bool {
-        self.Document().borrow().GetDocument().IsAdFrame()
+        self.AnchorDocument().borrow().GetDocument().IsAdFrame()
     }
     fn IsAdScriptInStack(&self) -> bool {
         false
     }
     fn SandboxedDownloads(&self) -> bool {
-        self.Document()
+        self.AnchorDocument()
             .borrow()
             .GetDocument()
             .SecurityContext()
@@ -712,7 +728,7 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
     }
     fn RequestorOrigin(&self) -> RequestorOrigin {
         RequestorOriginFor(
-            self.Document()
+            self.AnchorDocument()
                 .borrow()
                 .GetDocument()
                 .SecurityContext()
@@ -723,7 +739,7 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
         FrameLoadRequestEnvironment::DocumentReferrerPolicy(self)
     }
     fn OutgoingReferrer(&self) -> String {
-        self.URL()
+        self.AnchorURL()
     }
     fn GenerateReferrer(&self, policy: ReferrerPolicy, url: &str, source: &str) -> String {
         FrameLoadRequestEnvironment::GenerateReferrer(self, policy, url, source)
@@ -754,10 +770,10 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
         false
     }
     fn CompleteURL(&self, url: &str) -> String {
-        self.Complete(url).unwrap_or_default()
+        self.AnchorComplete(url).unwrap_or_default()
     }
     fn DocumentURL(&self) -> String {
-        self.URL()
+        self.AnchorURL()
     }
     fn IsHTTPFamily(&self, url: &str) -> bool {
         url::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https"))
@@ -766,20 +782,20 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
         url::Url::parse(url).is_ok_and(|u| u.scheme() == "http")
     }
     fn CanAccessPingOrigin(&self, url: &str) -> bool {
-        self.SameOrigin(url)
+        self.AnchorSameOrigin(url)
     }
     fn FetchLinkAuditPing(
         &self,
         invocation: Option<&dyn ScriptInvocation>,
         request: Rc<ResourceRequest>,
     ) {
-        let Some(domain) = self.FrameDomain() else {
+        let Some(domain) = self.Tree() else {
             return;
         };
-        let Some(resources) = self.FrameToken().and_then(|token| domain.Resources(token)) else {
+        let Some(resources) = self.AnchorFrameToken().and_then(|token| domain.Resources(token)) else {
             return;
         };
-        let document = self.Document();
+        let document = self.AnchorDocument();
         let document = document.borrow();
         let document = document.GetDocument();
         let origin = document.SecurityContext().Origin();
@@ -796,7 +812,7 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
             ),
         };
         let mut security = FrameFetchSecurity(document);
-        if self.token != domain.root {
+        if !self.IsMainFrame() {
             let top = domain.Document(domain.root).expect("live top Frame");
             let top = top.borrow();
             let top_security = FrameFetchSecurity(top.GetDocument());
@@ -826,7 +842,7 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
     fn DownloadAttributeTooLong(&self, _length: usize) {}
 }
 struct NativeNavigationContext<'a> {
-    host: &'a NativeAnchorNavigationHost,
+    host: &'a FrameClient,
     domain: Rc<super::super::local_frame::FrameTree>,
 }
 impl interaction::embedder::navigation::LocalFrameNavigationContext
@@ -834,7 +850,7 @@ impl interaction::embedder::navigation::LocalFrameNavigationContext
 {
     type Frame = u64;
     fn SourceFrame(&self) -> u64 {
-        self.host.token
+        self.host.AnchorToken()
     }
     fn Parent(&self, frame: &u64) -> Option<u64> {
         self.domain.Frame(*frame).map(|frame| frame.parent)
@@ -868,23 +884,23 @@ impl interaction::embedder::navigation::LocalFrameNavigationContext
     }
     fn SandboxFlags(&self) -> weborigin::security::SandboxFlags {
         self.host
-            .Document()
+            .AnchorDocument()
             .borrow()
             .GetDocument()
             .SecurityContext()
             .SandboxFlags()
     }
     fn HasTransientUserActivation(&self) -> bool {
-        self.host.Active()
+        self.host.AnchorActive()
     }
     fn HasStickyUserActivation(&self) -> bool {
         self.host
-            .Engine()
+            .AnchorEngine()
             .is_some_and(|e| e.Query().HasStickyUserActivation())
     }
     fn CanNavigateTopWithoutUserGesture(&self) -> bool {
         self.host
-            .Document()
+            .AnchorDocument()
             .borrow()
             .GetDocument()
             .SecurityContext()
@@ -908,7 +924,7 @@ impl interaction::embedder::navigation::LocalFrameNavigationContext
             "NavigationError",
             reason.Message(),
             &[
-                ("source_frame", self.host.token as f64),
+                ("source_frame", self.host.AnchorToken() as f64),
                 ("target_frame", *target as f64),
             ],
         );
@@ -924,11 +940,11 @@ impl interaction::embedder::navigation::LocalFrameNavigationContext
             "navigation",
             "DidBlockNavigation",
             &format!("{reason:?}"),
-            &[("source_frame", self.host.token as f64)],
+            &[("source_frame", self.host.AnchorToken() as f64)],
         );
     }
 }
-impl AnchorNavigationApi for NativeAnchorNavigationHost {
+impl AnchorNavigationApi for FrameClient {
     fn DispatchNavigateEvent(
         &self,
         invocation: &dyn ScriptInvocation,
@@ -946,13 +962,13 @@ impl AnchorNavigationApi for NativeAnchorNavigationHost {
         } else {
             UserNavigationInvolvement::None
         };
-        self.WindowEnvironment()
+        self.AnchorWindowEnvironment()
             .expect("script invocation Window")
             .Api()
             .Dispatch(invocation, Rc::new(event))
     }
     fn InformAboutCanceledNavigationDropped(&self, invocation: &dyn ScriptInvocation) {
-        self.WindowEnvironment().expect("script invocation Window").Api().InformAboutCanceledNavigation(invocation, interaction::embedder::navigation::CancelNavigationReason::Dropped);
+        self.AnchorWindowEnvironment().expect("script invocation Window").Api().InformAboutCanceledNavigation(invocation, interaction::embedder::navigation::CancelNavigationReason::Dropped);
     }
 }
 impl Page {
@@ -960,7 +976,7 @@ impl Page {
         let domain = self.state.FrameTree();
         if domain
             .AnchorNavigationHost(domain.root)
-            .is_some_and(|root| root.CompleteAuxiliary(request_id, accepted))
+            .is_some_and(|root| root.AnchorCompleteAuxiliary(request_id, accepted))
         {
             return;
         }
@@ -968,7 +984,7 @@ impl Page {
         for token in frames {
             if domain
                 .AnchorNavigationHost(token)
-                .is_some_and(|host| host.CompleteAuxiliary(request_id, accepted))
+                .is_some_and(|host| host.AnchorCompleteAuxiliary(request_id, accepted))
             {
                 return;
             }

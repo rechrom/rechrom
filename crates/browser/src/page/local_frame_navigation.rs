@@ -181,6 +181,67 @@ impl interaction::embedder::navigation::FormSubmissionTaskRunner
         Rc::new(FormTask(task))
     }
 }
+/// The FrameLoader preparation a form submission runs on its target frame
+/// before navigating (FrameLoadRequest's target resolution, parser
+/// cancellation, pending JavaScript URLs and client navigation), shared by
+/// the frame's `FrameClient` and the transitional `FormNavigationPreparation`.
+fn PrepareFormNavigation(
+    domain: &Rc<FrameTree>,
+    source: u64,
+    target: &super::NavigationTarget,
+    events: &dyn interaction::embedder::navigation::DefaultActionsHost,
+) -> bool {
+    let Some(target) = domain.ResolveNavigationTarget(source, target) else {
+        return true;
+    };
+    let frame = domain.Frame(target);
+    let lifecycle = frame.as_ref().map_or_else(
+        || domain.navigation_lifecycle.clone(),
+        |frame| frame.navigation_lifecycle.clone(),
+    );
+    if !lifecycle.IsNavigationAllowed() {
+        return false;
+    }
+    if let Some(document) = domain.Document(target) {
+        if target == source {
+            let mut cancellation = document.borrow().GetDocument().BeginCancelParsing(true);
+            loop {
+                use dom::document_parser_lifecycle::CancelParsingStage;
+                match cancellation.Next() {
+                    CancelParsingStage::RegisterParserAbortedStickyFeature => {
+                        lifecycle.RegisterParserAbortedStickyFeature()
+                    }
+                    CancelParsingStage::ReadyStateChanged => events.DispatchReadyStateChanged(),
+                    CancelParsingStage::CancelledHttpRefresh => {}
+                    CancelParsingStage::Done => break,
+                }
+            }
+        }
+        document
+            .borrow()
+            .GetDocument()
+            .CancelPendingJavaScriptUrls();
+    }
+    lifecycle.ClearClientNavigation();
+    if let Some(frame) = frame {
+        frame.navigation.borrow_mut().pending = None;
+    }
+    true
+}
+impl interaction::output::FormNavigationPreparation for super::frame_client::FrameClient {
+    fn Prepare(
+        &self,
+        target: &super::NavigationTarget,
+        events: &dyn interaction::embedder::navigation::DefaultActionsHost,
+    ) -> bool {
+        let (Some(frame), Some(domain)) = (self.Frame(), self.Tree()) else {
+            return false;
+        };
+        PrepareFormNavigation(&domain, frame.state.Identity(), target, events)
+    }
+}
+/// Kept until local_frame_focus.rs and opening.rs bind the frame's
+/// `FrameClient` instead; it runs the same preparation.
 pub(super) struct FormNavigationPreparation {
     domain: Weak<FrameTree>,
     source: u64,
@@ -202,42 +263,7 @@ impl interaction::output::FormNavigationPreparation for FormNavigationPreparatio
         let Some(domain) = self.domain.upgrade() else {
             return false;
         };
-        let Some(target) = domain.ResolveNavigationTarget(self.source, target) else {
-            return true;
-        };
-        let frame = domain.Frame(target);
-        let lifecycle = frame.as_ref().map_or_else(
-            || domain.navigation_lifecycle.clone(),
-            |frame| frame.navigation_lifecycle.clone(),
-        );
-        if !lifecycle.IsNavigationAllowed() {
-            return false;
-        }
-        if let Some(document) = domain.Document(target) {
-            if target == self.source {
-                let mut cancellation = document.borrow().GetDocument().BeginCancelParsing(true);
-                loop {
-                    use dom::document_parser_lifecycle::CancelParsingStage;
-                    match cancellation.Next() {
-                        CancelParsingStage::RegisterParserAbortedStickyFeature => {
-                            lifecycle.RegisterParserAbortedStickyFeature()
-                        }
-                        CancelParsingStage::ReadyStateChanged => events.DispatchReadyStateChanged(),
-                        CancelParsingStage::CancelledHttpRefresh => {}
-                        CancelParsingStage::Done => break,
-                    }
-                }
-            }
-            document
-                .borrow()
-                .GetDocument()
-                .CancelPendingJavaScriptUrls();
-        }
-        lifecycle.ClearClientNavigation();
-        if let Some(frame) = frame {
-            frame.navigation.borrow_mut().pending = None;
-        }
-        true
+        PrepareFormNavigation(&domain, self.source, target, events)
     }
 }
 impl FrameTree {
