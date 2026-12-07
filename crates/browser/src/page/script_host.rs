@@ -71,7 +71,7 @@ impl PageState {
         DOMBindingsHost {
             // The Web Animations API's door (`web_animations`): the
             // Document's AnimationEngine.
-            animation: Some(self.WebAnimationHost()),
+            animation: Some(web_animations::WebAnimationHost(MainDocumentPage::new(self))),
             ..frame_dom_host::FrameWindowDOMHost(
                 self.main.Current(),
                 Rc::downgrade(domain),

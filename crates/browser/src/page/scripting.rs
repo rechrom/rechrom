@@ -1,6 +1,5 @@
 //! Optional JavaScript/Web API runtime used by LoaderEngine's loading scheduler.
 use super::*;
-use interaction::events::EventListenerInvocation;
 use javascript::script_engine::ScriptExecutor;
 use script_runner::{
     dynamic_scripts::DynamicScriptTasks,
@@ -100,7 +99,7 @@ impl PageScripts {
         let client = state.client.clone();
         let window_factory = owners::PageWindowScriptFactory::new(xhr, user_agent);
         let web_api = window_factory.Create(
-            &state,
+            MainDocumentPage::new(&state),
             &state.main.document,
             state.CreateWebApiDOMHost(),
             state.MainWindowPerformanceTiming(),
@@ -324,63 +323,27 @@ impl PageScripts {
         let domain = self.owners.state.FrameTree().clone();
         domain.DispatchChildFramesPendingScrollEvents();
     }
+    /// The main frame's half: its Document's events run through the same
+    /// ScriptedAnimationController::DispatchEvents as a child frame's
+    /// (`FrameDocument::DispatchScrollEvents`), in this Window's realm, then
+    /// this Window's task-end checkpoint.
     fn DispatchMainFramePendingScrollEvents(&mut self) {
-        let targets = self.owners.state.main.document.TakePendingScrollEvents();
+        let document = self.owners.state.main.Current();
+        let targets = document.document.TakePendingScrollEvents();
         if targets.is_empty() {
             return;
         }
         let mut trace = browser_tracing::span("lifecycle", "Page.DispatchPendingScrollEvents");
         trace.set("targets", targets.len() as f64);
-        for target in targets {
-            let (exists, is_document) = {
-                let owner = self.owners.state.main.document.borrow();
-                let tree = owner.GetDocument();
-                (
-                    tree.FindNodeById(target).is_some(),
-                    tree.Node(tree.Root()).Id() == target,
-                )
-            };
-            if !exists {
-                continue;
-            }
-            let engine = self.Engine();
-            // Source scroll_event_dispatch: the Document's scroll event is
-            // Event::CreateBubble(kScroll), an element's Event::Create(kScroll).
-            let event = {
-                use ::interaction::events::{Event, EventRef};
-                let clock = engine.Query().EventClock();
-                EventRef::new(if is_document {
-                    Event::CreateBubble("scroll", clock.as_ref())
-                } else {
-                    Event::CreateWithType("scroll", clock.as_ref())
-                })
-            };
+        {
             let realm = self.script.borrow().Realm().clone();
             let mut script = self.script.borrow_mut();
-            let runtime = RefCell::new(script.RuntimeMut());
-            let listeners = Rc::new(
-                |invocation: &EventListenerInvocation<'_>,
-                 source_document: &::interaction::mutation::InteractionDocument,
-                 _: &::interaction::output::InteractionDOMMutationEmitter| {
-                    self.owners.window.interaction.DispatchListeners(
-                        source_document,
-                        invocation,
-                        &mut **runtime.borrow_mut(),
-                        &realm,
-                        &mut |error| {
-                            self.owners
-                                .state
-                                .client
-                                .borrow_mut()
-                                .DidReportScriptError(error)
-                        },
-                    )
-                },
-            );
-            engine.WithScopedListeners(listeners).DispatchNativeDOMEvent(
-                event,
-                target,
-                &self.owners.window.document.Handle(),
+            document.DispatchScrollEvents(
+                &targets,
+                &self.owners.window.interaction,
+                script.RuntimeMut(),
+                &realm,
+                &self.owners.state.client,
             );
         }
         self.Checkpoint();

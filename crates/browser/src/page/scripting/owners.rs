@@ -25,14 +25,15 @@ impl PageWindowScriptFactory {
             user_agent,
         }
     }
+    /// `page` is the Page of `document`, the main frame's current Document.
     pub(super) fn Create(
         &self,
-        state: &Rc<PageState>,
+        page: MainDocumentPage,
         document: &Rc<document::DocumentEngine>,
         host: DOMBindingsHost,
         timing: Rc<webapi::realm_global::WindowPerformanceTiming>,
     ) -> WebApiEngine {
-        let effects = self.Effects(state, document);
+        let effects = self.Effects(page, document);
         WebApiEngine::WithPerformanceTiming(
             document.Handle(),
             host,
@@ -42,20 +43,27 @@ impl PageWindowScriptFactory {
             timing,
         )
     }
-    fn CreateForReuse(&self, state: &Rc<PageState>, previous: &WebApiEngine) -> WebApiEngine {
+    fn CreateForReuse(
+        &self,
+        page: MainDocumentPage,
+        document: &Rc<document::DocumentEngine>,
+        host: DOMBindingsHost,
+        previous: &WebApiEngine,
+    ) -> WebApiEngine {
         WebApiEngine::ForWindowReuse(
-            state.main.document.Handle(),
-            state.CreateWebApiDOMHost(),
+            document.Handle(),
+            host,
             previous,
-            self.Effects(state, &state.main.document),
+            self.Effects(page, document),
         )
     }
+    /// The Window's effects reach the Page only while `document` is still
+    /// the active main Document (`page`); otherwise they stay on `document`.
     fn Effects(
         &self,
-        state: &Rc<PageState>,
+        page: MainDocumentPage,
         document: &Rc<document::DocumentEngine>,
     ) -> Rc<dyn Fn(WebApiEffect)> {
-        let page = Rc::downgrade(state);
         let original = document.clone();
         let identity = document.borrow().GetDocument().RootHandle();
         Rc::new(move |effect: WebApiEffect| {
@@ -346,7 +354,7 @@ impl PageWindowScriptSnapshot {
             interaction,
             navigation,
             connected: state.main.connected_resources.clone(),
-            page: Rc::downgrade(state),
+            frame: Rc::downgrade(&state.FrameTree().main_frame),
         });
         Rc::new(Self {
             state: state.clone(),
@@ -374,7 +382,6 @@ impl PageWindowScriptSnapshot {
 pub(in crate::page) struct PreparedPageWindow {
     pub(super) expected: Rc<PageWindowScriptSnapshot>,
     pub(super) next: Rc<PageWindowScriptSnapshot>,
-    pub(super) state: Rc<PageState>,
 }
 pub(in crate::page) struct InstalledPageWindow {
     pub(super) prepared: PreparedPageWindow,
@@ -391,9 +398,6 @@ impl InstalledPageWindow {
     }
     pub(in crate::page) fn Document(&self) -> Rc<document::DocumentEngine> {
         self.prepared.next.window.document.clone()
-    }
-    pub(in crate::page) fn State(&self) -> Rc<PageState> {
-        self.prepared.state.clone()
     }
     pub(in crate::page) fn Executor(&self) -> javascript::script_engine::ScriptExecutorHandle {
         self.prepared.next.window.executor.clone()
@@ -429,7 +433,7 @@ impl PageScripts {
             return Err(PageWindowPublishError::SameDocument);
         }
         let web_api = self.window_factory.Create(
-            &state,
+            MainDocumentPage::new(&state),
             &state.main.document,
             state.CreateWebApiDOMHost(),
             state.MainWindowPerformanceTiming(),
@@ -469,7 +473,6 @@ impl PageScripts {
         Ok(PreparedPageWindow {
             expected: self.owners.clone(),
             next,
-            state,
         })
     }
 
@@ -559,9 +562,12 @@ impl PageScripts {
                 })
                 .unwrap_or_else(|error| std::panic::panic_any(error));
         }
-        let web_api = self
-            .window_factory
-            .CreateForReuse(&state, &self.owners.window.web_api);
+        let web_api = self.window_factory.CreateForReuse(
+            MainDocumentPage::new(&state),
+            &state.main.document,
+            state.CreateWebApiDOMHost(),
+            &self.owners.window.web_api,
+        );
         let realm = {
             let mut script = self.script.borrow_mut();
             let realm = script.Realm().clone();
@@ -582,7 +588,6 @@ impl PageScripts {
             prepared: PreparedPageWindow {
                 expected: self.owners.clone(),
                 next,
-                state,
             },
             old_realm: realm,
             bootstrap_errors: Vec::new(),
@@ -600,11 +605,9 @@ impl PageScripts {
         if !Rc::ptr_eq(&self.owners, &installed.prepared.expected) {
             return Err(PageWindowPublishError::StaleWindow);
         }
-        let PreparedPageWindow {
-            expected: _,
-            next,
-            state,
-        } = installed.prepared;
+        let PreparedPageWindow { expected: _, next } = installed.prepared;
+        // The Page the new Window's owner bundle was prepared for.
+        let state = next.state.clone();
         if state.main.document.borrow().GetDocument().RootHandle()
             != next.window.document.borrow().GetDocument().RootHandle()
         {

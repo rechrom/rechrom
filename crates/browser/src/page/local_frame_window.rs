@@ -28,7 +28,9 @@ pub(super) struct FrameWindow {
     pub(super) interaction: Rc<crate::interaction_services::PageInteraction>,
     pub(super) navigation: Rc<super::navigation_api::NavigationWindowEnvironment>,
     pub(super) connected: Rc<document_resources::ConnectedResourceDiscovery>,
-    pub(super) page: Weak<PageState>,
+    /// The LocalFrame this Window belongs to (LocalDOMWindow::GetFrame); its
+    /// Page is reached through the frame API.
+    pub(super) frame: Weak<LocalFrame>,
 }
 impl FrameWindow {
     /// The realm a child Window owns (every child Window has one).
@@ -82,9 +84,7 @@ impl LocalFrameScriptFactory {
                 runtime: Rc::downgrade(runtime),
             },
             frame
-                .domain
-                .upgrade()
-                .and_then(|domain| domain.page.upgrade())
+                .Page()
                 .expect("live Frame clock")
                 .InteractionEventClock(),
             // FrameDocumentLoader's DocumentResourceHost::InvalidateLifecycle.
@@ -141,10 +141,8 @@ impl LocalFrameScriptFactory {
             .get()
             .expect("Document input owner precedes Window realm");
         let pending_submissions = owner.pending_submissions.clone();
-        let domain = frame.domain.upgrade().expect("live Window frame domain");
-        let clock = domain
-            .page
-            .upgrade()
+        let clock = frame
+            .Page()
             .expect("live Window Page")
             .InteractionEventClock();
         let interaction = Rc::new(
@@ -176,9 +174,7 @@ impl LocalFrameScriptFactory {
         }
         .BindBlockingWheelInvalidation(&web_api.DOMBindings().borrow());
         if let Some(ring) = frame
-            .domain
-            .upgrade()
-            .and_then(|domain| domain.page.upgrade())
+            .Page()
             .and_then(|page| page.kill_ring.borrow().clone())
         {
             interaction
@@ -206,12 +202,11 @@ impl LocalFrameScriptFactory {
             {
                 return Err(E::InvalidState("The form belongs to a retired Document."));
             }
-            let domain = frame.domain.upgrade().ok_or(E::InvalidState(
+            let domain = frame.Tree().ok_or(E::InvalidState(
                 "The form's Frame domain is no longer active.",
             ))?;
-            let page = domain
-                .page
-                .upgrade()
+            let page = frame
+                .Page()
                 .ok_or(E::InvalidState("The form's Page is no longer active."))?;
             page.EnsureLayoutOutput();
             let children = domain
@@ -247,8 +242,8 @@ impl LocalFrameScriptFactory {
         let completion_runtime = Rc::downgrade(runtime);
         interaction.SetFormSubmissionTransaction(Rc::new(move |engine, document| {
             let (Some(frame), Some(runtime)) = (completion_frame.upgrade(), completion_runtime.upgrade()) else { return; };
-            let Some(domain) = frame.domain.upgrade() else { return; };
-            let Some(page) = domain.page.upgrade() else { return; };
+            let Some(domain) = frame.Tree() else { return; };
+            let Some(page) = frame.Page() else { return; };
             loop {
                 let Some(submission) = pending_submissions.borrow_mut().pop_front() else { break; };
                 page.EnsureLayoutOutput();
@@ -270,9 +265,7 @@ impl LocalFrameScriptFactory {
             }
         }));
         if let Some(reader) = frame
-            .domain
-            .upgrade()
-            .and_then(|domain| domain.page.upgrade())
+            .Page()
             .and_then(|page| page.native_file_reader.borrow().clone())
         {
             interaction.SetFormStateFileReader(reader);
@@ -303,14 +296,11 @@ impl LocalFrameScriptFactory {
             credentialless: FrameCredentialless(frame),
             interaction,
             connected: connected.clone(),
-            page: frame
-                .domain
-                .upgrade()
-                .map_or_else(Weak::new, |domain| domain.page.Downgrade()),
+            frame: Rc::downgrade(frame),
         });
         // LocalDOMWindow::InstallNewDocument: the Document's element event
         // tasks (frame_events) post to this Window.
-        if let Some(page) = window.page.upgrade() {
+        if let Some(page) = frame.Page() {
             runtime
                 
                 .BindEventWindow(&window.web_api, &window.interaction, page.client.clone());
@@ -727,7 +717,7 @@ impl FrameTree {
                 window.interaction.Engine().clone(),
             )
         };
-        let page = self.page.Downgrade();
+        let domain = frame.domain.clone();
         window.borrow_mut().EnqueueTaskWithRuntime(
             Box::new(move |runtime, realm| {
                 let _delay = delay;
@@ -741,7 +731,7 @@ impl FrameTree {
                         &document,
                         &bindings,
                         &engine,
-                        &page,
+                        &domain,
                         owner.Id(),
                         EventType::kLoad,
                         runtime,
@@ -757,15 +747,15 @@ fn DispatchDOMEvent(
     document: &DocumentEngine,
     _bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
     engine: &interaction::Interaction<'static>,
-    page: &Weak<PageState>,
+    domain: &Weak<FrameTree>,
     id: u64,
     kind: EventType,
     runtime: &mut dyn JavaScriptRuntime,
     realm: &JavaScriptRealm,
 ) {
-    let owner = page.upgrade().and_then(|page| {
-        page.FrameTree().InteractionForDocument(&document.Handle())
-    });
+    let owner = domain
+        .upgrade()
+        .and_then(|domain| domain.InteractionForDocument(&document.Handle()));
     if let Some(owner) = owner {
         runtime
             .WithHostRuntime(realm, &mut |runtime| {
@@ -785,13 +775,13 @@ fn DispatchDOMEvent(
         |invocation: &EventListenerInvocation<'_>,
          source_document: &interaction::mutation::InteractionDocument,
          _: &interaction::output::InteractionDOMMutationEmitter| {
-            let Some(page) = page.upgrade() else {
+            let Some(domain) = domain.upgrade() else {
                 return Default::default();
             };
-            let Some(interaction) = page
-                .FrameTree()
-                .InteractionForDocument(source_document)
-            else {
+            let Some(page) = domain.main_frame.Page() else {
+                return Default::default();
+            };
+            let Some(interaction) = domain.InteractionForDocument(source_document) else {
                 return Default::default();
             };
             interaction.DispatchListeners(
@@ -840,7 +830,7 @@ impl FrameWindow {
         self.executor.WithRuntimeAndRealm(&mut |runtime, realm| {
             self.web_api
                 .RunTaskTurn(runtime, realm, milliseconds, &mut |error| {
-                    if let Some(page) = self.page.upgrade() {
+                    if let Some(page) = self.frame.upgrade().and_then(|frame| frame.Page()) {
                         page.client.borrow_mut().DidReportScriptError(error);
                     }
                 });
@@ -880,10 +870,12 @@ impl FrameTree {
         &self,
         document: &interaction::mutation::InteractionDocument,
     ) -> Option<Rc<crate::interaction_services::PageInteraction>> {
-        if let Some(page) = self.page.upgrade() {
-            if Rc::ptr_eq(&page.main.document.Handle(), document) {
-                return page
-                    .main.popup_interaction
+        // The main frame's current Document: its interaction owner is
+        // published before its Window, so it is read from the Document.
+        if let Some(main) = self.main_frame.CurrentDocument() {
+            if Rc::ptr_eq(&main.document.Handle(), document) {
+                return main
+                    .popup_interaction
                     .borrow()
                     .upgrade()
                     .filter(|owner| owner.OwnsDocument(document));
