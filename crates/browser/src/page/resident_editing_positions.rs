@@ -247,12 +247,19 @@ impl ResidentEditingPositionQueries for FrameClient {
     }
 }
 
-/// The main frame's editing positions, held by Page code that has not yet
-/// moved to the main frame's `FrameClient`; every call is the client's.
+/// The main frame's editing positions, held by page/scroll.rs until it holds
+/// the main frame's `FrameClient`; every call is the client's.
 pub(super) struct PageResidentEditingPositions(pub(super) Weak<PageState>);
 impl PageResidentEditingPositions {
+    /// The main frame's client (Page::MainFrame), inert once the Page is gone.
     fn Client(&self) -> Rc<FrameClient> {
-        super::pointer_geometry::MainFrameClient(&self.0)
+        match self.0.upgrade() {
+            Some(page) => FrameClient::For(&page.FrameTree().main_frame),
+            None => Rc::new(FrameClient {
+                frame: Weak::new(),
+                document: None,
+            }),
+        }
     }
 }
 impl ResidentEditingPositionQueries for PageResidentEditingPositions {

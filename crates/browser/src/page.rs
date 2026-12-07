@@ -1130,14 +1130,10 @@ impl MainDocumentPage {
     }
 }
 
-/// Read-only LocalFrameView facts for native MouseEvent initialization. Each
-/// Browser Page is an independent local root, so root-frame conversion is the
-/// source identity branch; Layout remains the owner of zoom and scroll state.
-struct PageMouseFrameGeometry(std::rc::Weak<PageState>);
-
-
-
-
+/// The main frame's current DOM selection, as drag images and the
+/// lifecycle read it. The main frame's MouseFrameGeometry is its
+/// `FrameClient`.
+struct PageMouseFrameGeometry;
 impl PageMouseFrameGeometry {
     fn CurrentSelection(
         state: &PageState,
@@ -1218,10 +1214,6 @@ impl PageState {
         // a whole Document is the explicit cppgc scheduling point: enqueue a
         // low-priority owner turn after the non-nestable detach scope exits.
         foundation::RequestLayoutHeapCollection();
-    }
-
-    fn InteractionMouseFrameGeometry(self: &Rc<Self>) -> Rc<PageMouseFrameGeometry> {
-        Rc::new(PageMouseFrameGeometry(Rc::downgrade(self)))
     }
 
     fn InteractionEventClock(
@@ -1583,7 +1575,7 @@ impl PageState {
     /// frame's Document.
     pub(super) fn MediaQueryAffectingValueChangedForLocalSubtree(&self) {
         self.MediaQueryAffectingValueChanged();
-        self.FrameTree().ChildFramesMediaQueryAffectingValueChanged(self);
+        self.FrameTree().ChildFramesMediaQueryAffectingValueChanged();
     }
     /// LayoutTheme platform change -> StyleEngine::PlatformColorsChanged
     /// (core/css/style_engine.cc:1388-1402).

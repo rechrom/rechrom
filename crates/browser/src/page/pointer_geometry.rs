@@ -47,18 +47,6 @@ pub(super) fn SharedClient(client: &FrameClient) -> Rc<FrameClient> {
     })
 }
 
-/// The main frame's client of `page` (Page::MainFrame), inert once the Page
-/// is gone.
-pub(super) fn MainFrameClient(page: &Weak<PageState>) -> Rc<FrameClient> {
-    match page.upgrade() {
-        Some(page) => FrameClient::For(&page.FrameTree().main_frame),
-        None => Rc::new(FrameClient {
-            frame: Weak::new(),
-            document: None,
-        }),
-    }
-}
-
 /// LayoutView::HitTest updates the local root's LocalFrameView lifecycle to
 /// PrePaintClean before its resident layer query; a child frame's query
 /// prepares the same local-root lifecycle.
@@ -107,27 +95,6 @@ pub(super) fn PointerQueryNoLifecycleUpdate<T>(
 ) -> Result<T, PointerGeometryError> {
     let (frame, doc) = ClientOwners(client)?;
     QueryFrame(&frame, &doc, client, SharedClient(client), read)
-}
-
-/// The main frame's PagePointerGeometry, held by Page code that has not yet
-/// moved to the main frame's `FrameClient`; every call is the client's.
-pub(super) struct PagePointerGeometryProvider(pub(super) std::rc::Weak<PageState>);
-impl PagePointerGeometryProvider {
-    fn Client(&self) -> Rc<FrameClient> {
-        MainFrameClient(&self.0)
-    }
-    pub(super) fn Query<T>(
-        &self,
-        read: impl FnOnce(&PreparedPointerHitTest<'_>) -> T,
-    ) -> Result<T, PointerGeometryError> {
-        PointerQuery(&self.Client(), read)
-    }
-    pub(super) fn QueryNoLifecycleUpdate<T>(
-        &self,
-        read: impl FnOnce(&PreparedPointerHitTest<'_>) -> T,
-    ) -> Result<T, PointerGeometryError> {
-        PointerQueryNoLifecycleUpdate(&self.Client(), read)
-    }
 }
 
 /// LayoutView::HitTest over one frame's resident owners, the main frame's or
@@ -316,83 +283,5 @@ impl PagePointerGeometry for FrameClient {
             1.0,
             PagePointerGeometry::PageScaleFactor(self),
         )
-    }
-}
-
-impl PagePointerGeometry for PagePointerGeometryProvider {
-    fn EventHandlerHitTestNode(
-        &self,
-        node: u64,
-    ) -> Result<
-        Option<interaction::embedder::hit_test::HitTestNode>,
-        PointerGeometryError,
-    > {
-        PagePointerGeometry::EventHandlerHitTestNode(&*self.Client(), node)
-    }
-    fn EventHandlerAbsoluteToLocalPoint(
-        &self,
-        node: u64,
-        location: &HitTestLocation,
-    ) -> Result<HitTestLocation, PointerGeometryError> {
-        PagePointerGeometry::EventHandlerAbsoluteToLocalPoint(&*self.Client(), node, location)
-    }
-    fn EventHandlerHitTestNoLifecycleUpdate(
-        &self,
-        location: HitTestLocation,
-        bits: u32,
-    ) -> Result<PointerHit, PointerGeometryError> {
-        PagePointerGeometry::EventHandlerHitTestNoLifecycleUpdate(&*self.Client(), location, bits)
-    }
-    fn PrepareLifecycleExceptPaint(&self) -> Result<(), PointerGeometryError> {
-        PagePointerGeometry::PrepareLifecycleExceptPaint(&*self.Client())
-    }
-    fn InteractionTextSettings(
-        &self,
-    ) -> Option<interaction::embedder::hit_test::InteractionTextSettings> {
-        PagePointerGeometry::InteractionTextSettings(&*self.Client())
-    }
-    fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, node: u64) -> bool {
-        PagePointerGeometry::ChildrenOrSiblingsAffectedByActiveOrHover(&*self.Client(), node)
-    }
-    fn HitTest(
-        &self,
-        location: HitTestLocation,
-        bits: u32,
-    ) -> Result<PointerHit, PointerGeometryError> {
-        PagePointerGeometry::HitTest(&*self.Client(), location, bits)
-    }
-    fn HitTestInLocalFrame(
-        &self,
-        location: HitTestLocation,
-        bits: u32,
-    ) -> Result<PointerHit, PointerGeometryError> {
-        PagePointerGeometry::HitTestInLocalFrame(&*self.Client(), location, bits)
-    }
-    fn HitTestAdjustmentRect(
-        &self,
-        point: gfx::PointF,
-        size: PhysicalSize,
-    ) -> Result<PointerHit, PointerGeometryError> {
-        PagePointerGeometry::HitTestAdjustmentRect(&*self.Client(), point, size)
-    }
-    fn BestTouchAdjustment(
-        &self,
-        kind: TouchAdjustmentCandidateType,
-        hit: &PointerHit,
-        facts: &FramePointerFrame<'_, '_>,
-    ) -> Result<Option<(u64, gfx::Point)>, PointerGeometryError> {
-        PagePointerGeometry::BestTouchAdjustment(&*self.Client(), kind, hit, facts)
-    }
-    fn EffectiveTouchAction(&self, node: u64, stylus: bool) -> TouchAction {
-        PagePointerGeometry::EffectiveTouchAction(&*self.Client(), node, stylus)
-    }
-    fn DeviceScaleFactor(&self) -> f32 {
-        PagePointerGeometry::DeviceScaleFactor(&*self.Client())
-    }
-    fn PageScaleFactor(&self) -> f32 {
-        PagePointerGeometry::PageScaleFactor(&*self.Client())
-    }
-    fn GetHitTestRectForAdjustment(&self, width: f32, height: f32) -> PhysicalSize {
-        PagePointerGeometry::GetHitTestRectForAdjustment(&*self.Client(), width, height)
     }
 }

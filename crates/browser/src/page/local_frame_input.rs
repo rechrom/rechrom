@@ -142,10 +142,10 @@ impl MouseFrameGeometry for FrameClient {
         if !self.IsMainFrame() {
             return Ok(None);
         }
-        let Some((_, _, page)) = MouseOwners(self) else {
+        if MouseOwners(self).is_none() {
             return Ok(None);
-        };
-        PageMouseFrameGeometry(Rc::downgrade(&page)).NodeDragImage(node)
+        }
+        self.MainFrameNodeDragImage(node)
     }
     fn SelectionDragOverlay(
         &self,
@@ -153,10 +153,10 @@ impl MouseFrameGeometry for FrameClient {
         if !self.IsMainFrame() {
             return Ok(Default::default());
         }
-        let Some((_, _, page)) = MouseOwners(self) else {
+        if MouseOwners(self).is_none() {
             return Ok(Default::default());
-        };
-        PageMouseFrameGeometry(Rc::downgrade(&page)).SelectionDragOverlay()
+        }
+        self.MainFrameSelectionDragOverlay()
     }
     fn ResourceDragImage(
         &self,
@@ -168,10 +168,10 @@ impl MouseFrameGeometry for FrameClient {
         if !self.IsMainFrame() {
             return Ok(None);
         }
-        let Some((_, _, page)) = MouseOwners(self) else {
+        if MouseOwners(self).is_none() {
             return Ok(None);
-        };
-        PageMouseFrameGeometry(Rc::downgrade(&page)).ResourceDragImage(node, size)
+        }
+        self.MainFrameResourceDragImage(node, size)
     }
     fn LinkDragImage(
         &self,
@@ -183,10 +183,10 @@ impl MouseFrameGeometry for FrameClient {
         if !self.IsMainFrame() {
             return Ok(None);
         }
-        let Some((_, _, page)) = MouseOwners(self) else {
+        if MouseOwners(self).is_none() {
             return Ok(None);
-        };
-        PageMouseFrameGeometry(Rc::downgrade(&page)).LinkDragImage(url, label)
+        }
+        self.MainFrameLinkDragImage(url, label)
     }
 
     fn HasContentLayout(&self) -> bool {
@@ -445,7 +445,9 @@ impl FrameDocument {
         frame: &Rc<LocalFrame>,
         engine: &interaction::Interaction<'static>,
     ) {
-        super::select_control_host::ResidentSelectControlHost::Child(frame, self, engine);
+        // SelectType's host: the frame's client bound to this Document (it
+        // may still be prepared; LocalFrame::DidAttachDocument runs first).
+        FrameClient::ForPreparedDocument(frame, self).InstallSelectControlHost(engine, self);
         // The frame's LocalFrameView services, bound to this Document (it may
         // not be the frame's current Document yet).
         let client = ChildFrameClient(frame, self);

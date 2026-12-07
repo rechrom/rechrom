@@ -308,19 +308,6 @@ impl FrameTree {
     }
 }
 
-/// The live owners a `FrameClient` resolves for one call (Blink: the
-/// service's LocalFrame and, through LocalFrame::GetDocument, its Document).
-/// Every frame service of the client (focus, FrameSelection, select controls,
-/// popups) reaches its own frame's `FrameDocument` this way, the main frame
-/// as an iframe.
-pub(super) struct LocalFrameOwners {
-    /// Frame::GetPage, for the Page-level engines and ChromeClient.
-    pub(super) page: Rc<PageState>,
-    pub(super) frame: Rc<LocalFrame>,
-    pub(super) document: Rc<FrameDocument>,
-    /// Frame::IsMainFrame.
-    pub(super) is_main: bool,
-}
 impl FrameClient {
     /// The client of `frame` bound to `document`, which an iframe may still
     /// be preparing: LocalFrame::DidAttachDocument binds the frame services
@@ -334,29 +321,6 @@ impl FrameClient {
         Rc::new(Self {
             frame: Rc::downgrade(frame),
             document: (!frame.IsMainFrame()).then(|| Rc::downgrade(document)),
-        })
-    }
-    /// The live owners; an iframe whose bound Document was replaced (or whose
-    /// frame detached) has none.
-    pub(super) fn BoundOwners(&self) -> Option<LocalFrameOwners> {
-        let frame = self.Frame()?;
-        let tree = frame.Tree()?;
-        let page = frame.Page()?;
-        let document = match &self.document {
-            Some(document) => {
-                let document = document.upgrade()?;
-                if !frame.IsCurrentRuntime(&document) {
-                    return None;
-                }
-                document
-            }
-            None => tree.FrameDocument(tree.root)?,
-        };
-        Some(LocalFrameOwners {
-            page,
-            frame,
-            document,
-            is_main: self.document.is_none(),
         })
     }
     /// The native FrameTree and this frame's identity in it.
@@ -374,7 +338,7 @@ impl FrameClient {
         })
     }
 }
-impl LocalFrameOwners {
+impl super::frame_client::LocalFrameOwners {
     /// The frame's Document and per-document engines.
     pub(super) fn Doc(&self) -> &FrameDocument {
         &self.document
@@ -817,22 +781,32 @@ impl FrameDocument {
     /// StyleEngine::StyleEngine / the Document attaching to this frame: bind
     /// the Page's CSSFontSelector and this frame's LayoutTheme and MediaValues
     /// (crate::page::lifecycle::style_step::AttachStyleEnvironment).
-    pub(super) fn AttachStyleEnvironment(&self, page: &PageState) {
-        let media =
-            self.FrameMediaValues(page.preferred_color_scheme.get(), page.forced_colors.get());
+    pub(super) fn AttachStyleEnvironment(
+        &self,
+        environment: &super::frame_api::FrameStyleEnvironment,
+    ) {
+        let media = self.FrameMediaValues(
+            environment.preferred_color_scheme,
+            environment.forced_colors,
+        );
         let _ = crate::page::lifecycle::style_step::AttachStyleEnvironment(
             &mut self.style.borrow_mut(),
             &mut self.document.borrow_mut(),
             &self.constraints.borrow(),
             media,
-            page.main.Current().StyleFontMetrics(),
+            environment.main_document.StyleFontMetrics(),
         );
     }
     /// Document::MediaQueryAffectingValueChanged (core/dom/document.cc:1204-1211) for
     /// this frame's Document.
-    pub(super) fn MediaQueryAffectingValueChanged(&self, page: &PageState) {
-        let media =
-            self.FrameMediaValues(page.preferred_color_scheme.get(), page.forced_colors.get());
+    pub(super) fn MediaQueryAffectingValueChanged(
+        &self,
+        environment: &super::frame_api::FrameStyleEnvironment,
+    ) {
+        let media = self.FrameMediaValues(
+            environment.preferred_color_scheme,
+            environment.forced_colors,
+        );
         let _ = crate::page::lifecycle::style_step::MediaQueryAffectingValueChanged(
             &mut self.style.borrow_mut(),
             &mut self.document.borrow_mut(),
@@ -1035,12 +1009,11 @@ impl FrameDocument {
         page.interaction_engine.Current()
             .DidBindDocument(frame.state.Identity(), false, &self.document.Handle());
         self.BindNativeInput(frame, &engine);
-        if let Some(domain) = frame.domain.upgrade() {
+        if frame.Tree().is_some() {
+            let client: Rc<dyn interaction::output::FormNavigationPreparation> =
+                FrameClient::ForPreparedDocument(frame, self);
             engine.Bind(interaction::mutation::InteractionBinding::FormNavigationPreparation(
-                Some(Rc::new(super::local_frame_navigation::FormNavigationPreparation::new(
-                    &domain,
-                    frame.state.Identity(),
-                ))),
+                Some(client),
             ));
         }
         engine

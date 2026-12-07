@@ -374,10 +374,9 @@ impl Page {
                     // Layout geometry while replacing the fragment-local
                     // PrePaint revision, so prove resident layer order before
                     // entering EventHandler's no-lifecycle hit test.
-                    let geometry = super::pointer_geometry::PagePointerGeometryProvider(
-                        Rc::downgrade(&self.state),
-                    );
-                    interaction::embedder::hit_test::PagePointerGeometry::PrepareLifecycleExceptPaint(&geometry)
+                    let geometry =
+                        super::frame_client::FrameClient::For(&self.state.FrameTree().main_frame);
+                    interaction::embedder::hit_test::PagePointerGeometry::PrepareLifecycleExceptPaint(&*geometry)
                         .map_err(|error| io::Error::other(format!(
                             "synthetic hover geometry: {error:?}"
                         )))?;

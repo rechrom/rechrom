@@ -258,7 +258,10 @@ impl PageState {
             frame_owner_loading_client: Default::default(),
             // The Frame tree lives for the Page; main-frame navigations replace
             // only the main frame's Document.
-            local_frames: local_frame::FrameTree::new(page.clone(), main_frame_view.clone()),
+            local_frames: local_frame::FrameTree::new(
+                frame_api::LocalFramePageOwner::new(page.clone()),
+                main_frame_view.clone(),
+            ),
             main_frame_view,
             visual_viewport_identity,
             compositor_executor,
