@@ -127,7 +127,7 @@ impl PageState {
     /// Runs `f` on the internal presenter, creating both halves first.
     pub(in crate::page) fn WithSynchronousPresenter<T>(
         &self,
-        f: impl FnOnce(&mut SynchronousPresenter, &PageState) -> io::Result<T>,
+        f: impl FnOnce(&mut SynchronousPresenter, &Self) -> io::Result<T>,
     ) -> io::Result<T> {
         self.EnsureCompositor(None)?;
         let mut presenter = self.synchronous_presenter.borrow_mut();
@@ -141,7 +141,7 @@ impl PageState {
     /// never creates one.
     pub(in crate::page) fn WithResidentSynchronousPresenter<T>(
         &self,
-        f: impl FnOnce(&mut SynchronousPresenter, &PageState) -> io::Result<T>,
+        f: impl FnOnce(&mut SynchronousPresenter, &Self) -> io::Result<T>,
     ) -> io::Result<T> {
         let mut presenter = self.synchronous_presenter.borrow_mut();
         let presenter = presenter.as_mut().ok_or_else(|| {

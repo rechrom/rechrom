@@ -56,7 +56,7 @@ impl Page {
         while let Some(task) = in_process.TakeTask() {
             self.state.PostCompositorTask(task);
         }
-        let viewport = PageState::InitialCompositorViewport(width, height, scale)?;
+        let viewport = main_compositor::InitialCompositorViewport(width, height, scale)?;
         let init = self
             .state
             .CreateMainCompositor(self.state.CompositorConfig(viewport), to_impl)?;

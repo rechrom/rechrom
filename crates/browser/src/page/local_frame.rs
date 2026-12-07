@@ -292,15 +292,14 @@ impl ChildResidentEditingPositions {
     fn Owners(&self) -> (Rc<LocalFrame>, Rc<FrameDocument>, Rc<FrameTree>) {
         let frame = self.frame.upgrade().expect("live child Frame query");
         let runtime = self.runtime.upgrade().expect("live child Document query");
-        let domain = frame.domain.upgrade().expect("live child local root");
+        let domain = frame.Tree().expect("live child local root");
         (frame, runtime, domain)
     }
     fn Settings(
-        domain: &FrameTree,
+        frame: &LocalFrame,
     ) -> interaction::embedder::hit_test::InteractionTextSettings {
-        domain
-            .page
-            .upgrade()
+        frame
+            .Page()
             .expect("live child local root")
             .interaction_text_settings
             .borrow()
@@ -342,8 +341,8 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         object: &foundation::Persistent<layout::object::LayoutObject>,
         point: &foundation::PhysicalOffset,
     ) -> Option<interaction::embedder::hit_test::HitTestPositionData> {
-        let (_, runtime, domain) = self.Owners();
-        let settings = Self::Settings(&domain);
+        let (frame, runtime, _) = self.Owners();
+        let settings = Self::Settings(&frame);
         let document = runtime.document.borrow();
         let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
         let layout = runtime.layout.borrow();
@@ -366,8 +365,8 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         node: u64,
         query: interaction::embedder::hit_test::CaretPositionQuery,
     ) -> Option<interaction::embedder::hit_test::HitTestPositionData> {
-        let (_, runtime, domain) = self.Owners();
-        let settings = Self::Settings(&domain);
+        let (frame, runtime, _) = self.Owners();
+        let settings = Self::Settings(&frame);
         let document = runtime.document.borrow();
         let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
         let layout = runtime.layout.borrow();
@@ -381,7 +380,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
     }
     fn SelectionContains(&self, point: &foundation::PhysicalOffset) -> bool {
         let (frame, runtime, domain) = self.Owners();
-        let settings = Self::Settings(&domain);
+        let settings = Self::Settings(&frame);
         let document = runtime.document.borrow();
         let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
         let layout = runtime.layout.borrow();
@@ -398,7 +397,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
                 use interaction::embedder::hit_test::{
                     RequestType, HitTestPositionAnchor as A, HitTestTextAffinity as F,
                 };
-                let page = domain.page.upgrade().expect("child local root");
+                let page = frame.Page().expect("child local root");
                 let paint = page.paint_engine.borrow();
                 let queries = LocalFrameQueries {
                     domain: &domain,
@@ -595,12 +594,8 @@ impl FrameTree {
         &self,
         root: &layout::LayoutEngine,
     ) -> io::Result<Vec<LocalFramePaint>> {
-        let page = self
-            .page
-            .upgrade()
-            .ok_or_else(|| io::Error::other("local root detached"))?;
         let mut prepared = Vec::new();
-        self.PrepareChildren(self.root, root, None, &page, &mut prepared)?;
+        self.PrepareChildren(self.root, root, None, &mut prepared)?;
         Ok(prepared)
     }
     fn PrepareChildren(
@@ -608,9 +603,13 @@ impl FrameTree {
         parent: u64,
         parent_layout: &layout::LayoutEngine,
         parent_index: Option<usize>,
-        page: &PageState,
         prepared: &mut Vec<LocalFramePaint>,
     ) -> io::Result<()> {
+        // Frame::GetPage of the local root.
+        let page = self
+            .main_frame
+            .Page()
+            .ok_or_else(|| io::Error::other("local root detached"))?;
         for frame in self.Children(parent) {
             let Some(runtime) = frame.runtime.borrow().clone() else {
                 continue;
@@ -695,7 +694,7 @@ impl FrameTree {
                     ))
                 })?;
             }
-            runtime.UpdateFocusLayout(size, page)?;
+            runtime.UpdateFocusLayout(size, &page)?;
             // The child LayoutView's root fragment stays resident; Paint
             // borrows it (PaintInputs). The blocking wheel registry marked
             // its LayoutObjects through LayoutMutation::EventRegistry, which
@@ -738,7 +737,6 @@ impl FrameTree {
                 frame.state.Identity(),
                 &runtime.layout.borrow(),
                 Some(index),
-                page,
                 prepared,
             )?;
         }
@@ -848,8 +846,8 @@ impl FrameTree {
         self.frames.borrow().get(&token).cloned()
     }
     pub fn IsVisible(&self) -> bool {
-        self.page
-            .upgrade()
+        self.main_frame
+            .Page()
             .is_some_and(|page| page.performance_visible.get())
     }
     pub fn NeedsLifecycle(&self) -> bool {
@@ -918,10 +916,9 @@ impl FrameTree {
     /// The Document and per-document engines of frame `token`, the main
     /// frame included.
     pub(crate) fn FrameDocument(&self, token: u64) -> Option<Rc<FrameDocument>> {
-        if token == self.root {
-            return Some(self.page.upgrade()?.main.Current());
-        }
-        Some(self.Frame(token)?.runtime.borrow().as_ref()?.clone())
+        // LocalFrame::GetDocument: the main frame's current Document is its
+        // runtime as a child frame's is (bound when the Page installs it).
+        self.FrameOrMain(token)?.CurrentDocument()
     }
     pub fn Document(&self, token: u64) -> Option<Rc<DocumentEngine>> {
         Some(self.FrameDocument(token)?.document.clone())
@@ -937,9 +934,8 @@ impl FrameTree {
     pub fn LoadType(&self, token: u64) -> Option<navigation_history::FrameLoadType> {
         if token == self.root {
             return Some(
-                self.page
-                    .upgrade()?
-                    .main
+                self.main_frame
+                    .CurrentDocument()?
                     .document_loader_owners
                     .borrow()
                     .as_ref()?
@@ -988,8 +984,8 @@ impl FrameTree {
         is_created_by_script: bool,
     ) -> Result<Rc<LocalFrame>, FrameOwnerLoadError> {
         let page = self
-            .page
-            .upgrade()
+            .main_frame
+            .Page()
             .ok_or(FrameOwnerLoadError::MissingClient)?;
         let parent_document = self
             .Document(parent)
@@ -1042,11 +1038,12 @@ impl FrameTree {
             .insert(frame.state.Identity(), frame.clone());
         self.AppendChild(&frame);
         self.MatchChildHistory(&frame);
-        if let Err(error) = frame.Init(&page, &parent_document, &resources, &policy) {
+        let constraints = page.constraints.borrow().clone();
+        if let Err(error) = frame.Init(constraints, &parent_document, &resources, &policy) {
             frame.DetachForRemove();
             return Err(error);
         }
-        page.ScheduleVisualUpdate();
+        self.main_frame.ScheduleVisualUpdate();
         self.dirty.set(true);
         Ok(frame)
     }
@@ -1086,7 +1083,7 @@ impl FrameTree {
         self.focus_frames
             .borrow_mut()
             .remove(&frame.state.Identity());
-        if let Some(page) = self.page.upgrade() {
+        if let Some(page) = self.main_frame.Page() {
             page.interaction_engine.DetachFrame(&frame.state.Identity());
         }
     }
@@ -1096,7 +1093,7 @@ impl FrameTree {
     pub(super) fn FocusControllerOwner(
         &self,
     ) -> Option<Rc<interaction::embedder::focus::FocusController>> {
-        self.page.upgrade()?.interaction_engine.Focus().Controller()
+        self.main_frame.Page()?.interaction_engine.Focus().Controller()
     }
     fn ChildFrameRuntimes(&self) -> Vec<Rc<FrameDocument>> {
         self.frames
@@ -1126,7 +1123,7 @@ impl FrameTree {
 impl LocalFrame {
     fn Init(
         &self,
-        page: &Rc<PageState>,
+        mut constraints: ConstraintSpace,
         parent: &DocumentEngine,
         parent_resources: &DocumentResourceFetcher,
         policy: &FrameOwnerPolicy,
@@ -1136,7 +1133,6 @@ impl LocalFrame {
             .borrow_mut()
             .GetDocumentMut()
             .InitializeInitialLocalFrameDocument(parent.borrow().GetDocument(), policy);
-        let mut constraints = page.constraints.borrow().clone();
         // LocalFrameView's child constructor is unsized until its owning
         // LayoutEmbeddedContent supplies the physical content-box dimensions.
         constraints.available_size = layout::values::Size {
@@ -1181,7 +1177,7 @@ impl LocalFrame {
         // LayoutTheme (AttachStyleEnvironment). Later changes arrive at their
         // writers (FrameDocument::UpdateFocusLayout's frame size, the
         // Page's color-scheme / forced-colors setters).
-        if let Some(page) = self.domain.upgrade().and_then(|domain| domain.page.upgrade()) {
+        if let Some(page) = self.Page() {
             let constraints = constraints.borrow();
             let _ = crate::page::lifecycle::style_step::AttachStyleEnvironment(
                 &mut style,
@@ -1267,11 +1263,8 @@ impl LocalFrame {
             *self.window_performance_timing.borrow_mut() =
                 Rc::new(webapi::realm_global::WindowPerformanceTiming::new());
         }
-        if let Some(page) = self
-            .domain
-            .upgrade()
-            .and_then(|domain| domain.page.upgrade())
-        {
+        let page = self.Page();
+        if let Some(page) = &page {
             let timing = self.window_performance_timing.borrow().clone();
             page.BindWindowEventTiming(self.state.Identity(), &runtime.document, &timing);
             // The Document attaches to this frame now; a Page media fact that
@@ -1279,7 +1272,7 @@ impl LocalFrame {
             // arrive much later) reaches its StyleEngine here. From now on
             // the frame is reachable through `runtime` and its writers notify
             // it directly. StyleEngine ignores unchanged values.
-            runtime.AttachStyleEnvironment(&page);
+            runtime.AttachStyleEnvironment(page);
             runtime
                 .frame_interaction
                 .get()
@@ -1288,12 +1281,6 @@ impl LocalFrame {
                 .Bind(interaction::mutation::InteractionBinding::WindowPerformance(
                     timing.EventTimingSource(),
                 ));
-        }
-        if let Some(page) = self
-            .domain
-            .upgrade()
-            .and_then(|domain| domain.page.upgrade())
-        {
             page.ValidationMessageFrameDetached(self.state.Identity());
             page.native_event_handler_host
                 .layout_shift_trackers
@@ -1340,10 +1327,10 @@ impl LocalFrame {
         runtime.view.rect_in_parent_stable_since.set(0);
         runtime.view.rect_in_parent_stable_since_for_iov2.set(0);
         *self.runtime.borrow_mut() = Some(runtime);
-        if let Some(domain) = self.domain.upgrade() {
+        if let Some(domain) = self.Tree() {
             domain.BindChildEventHandler(self.state.Identity());
             domain.dirty.set(true);
-            if let Some(page) = domain.page.upgrade() {
+            if let Some(page) = &page {
                 page.ScheduleVisualUpdate();
             }
         }
@@ -1366,7 +1353,7 @@ impl ContentFrameSource for LocalFrame {
         let Some(owner) = domain.Frame(self.state.Identity()) else {
             return;
         };
-        if let Some(page) = domain.page.upgrade() {
+        if let Some(page) = self.Page() {
             page.ValidationMessageFrameDetached(self.state.Identity());
             page.native_event_handler_host
                 .layout_shift_trackers
@@ -1426,7 +1413,7 @@ impl LocalFrame {
         use interaction::embedder::hit_test::RequestType;
         let domain = self.domain.upgrade()?;
         let frame = domain.Frame(self.state.Identity())?;
-        let page = domain.page.upgrade()?;
+        let page = self.Page()?;
         let settings = page.interaction_text_settings.borrow().clone()?;
         let paint = page.paint_engine.borrow();
         let queries = LocalFrameQueries {
