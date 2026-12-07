@@ -52,4 +52,21 @@ impl FrameDocument {
     pub(crate) fn Resources(&self) -> Option<Rc<DocumentResourceFetcher>> {
         self.resources.borrow().clone()
     }
+    /// ScrollableArea::SetScrollOffset (core/scroll/scrollable_area.cc) on
+    /// the frame's resident PaintLayerScrollableArea, the offset's only
+    /// owner, then PaintLayerScrollableArea::UpdateScrollOffset's Document
+    /// side (core/paint/paint_layer_scrollable_area.cc:427-509): the
+    /// frame's own Document enqueues the scroll event
+    /// (Document::EnqueueScrollEventForNode) and marks the scroller dirty.
+    /// The caller applies the returned invalidation to its frame.
+    pub(crate) fn SetScrollOffset(&self, m: document::ScrollMutation) -> LifecycleInvalidation {
+        let before = self
+            .layout
+            .borrow_mut()
+            .ScrollMut()
+            .SetScrollOffset(m.target_node_id, m.offset, m.scroll_type)
+            .unwrap_or_default();
+        self.document
+            .SetScrollOffset(m.target_node_id, before, m.offset, m.scroll_type)
+    }
 }

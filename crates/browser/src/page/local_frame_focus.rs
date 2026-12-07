@@ -560,7 +560,13 @@ impl LocalFrame {
             return;
         }
         // `result.offsets` already moved the child's resident
-        // PaintLayerScrollableAreas, the offsets' only owners.
+        // PaintLayerScrollableAreas, the offsets' only owners; each moved
+        // scroller's event is enqueued on the child's own Document
+        // (EnqueueScrollEventIfNeeded -> Document::EnqueueScrollEventForNode),
+        // as the main frame's PageState::ApplyNativeScrollResult does.
+        for update in &result.offsets {
+            runtime.doc.document.EnqueueScrollEventForScroller(update.node_id);
+        }
         for request in result.programmatic_requests {
             self.SetProgrammaticScrollOffset(
                 runtime,

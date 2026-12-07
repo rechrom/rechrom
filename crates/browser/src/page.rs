@@ -1528,18 +1528,7 @@ impl PageState {
     // keeps the paint-property update for the next lifecycle.
     fn SetScrollOffset(&self, m: document::ScrollMutation) {
         self.EndAnimationPaintBatch();
-        let before = self
-            .main.layout
-            .borrow_mut()
-            .ScrollMut()
-            .SetScrollOffset(m.target_node_id, m.offset, m.scroll_type)
-            .unwrap_or_default();
-        let invalidation = self.main.document.SetScrollOffset(
-            m.target_node_id,
-            before,
-            m.offset,
-            m.scroll_type,
-        );
+        let invalidation = self.main.SetScrollOffset(m);
         self.ApplyInvalidation(invalidation);
     }
 

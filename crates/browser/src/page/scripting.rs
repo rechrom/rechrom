@@ -336,7 +336,20 @@ impl PageScripts {
     /// Blink's Document::EnqueueScrollEventForNode stores these events in the
     /// ScriptedAnimationController; they must not wait behind ordinary network,
     /// timer, or image tasks.
+    ///
+    /// HTML "run the scroll steps" runs for every fully active Document in
+    /// the frame tree: PageAnimator::ServiceScriptedAnimations
+    /// (core/page/page_animator.cc) dispatches the main frame's Document
+    /// first, then each local child frame's in frame-tree order, each in its
+    /// own Window.
     pub(super) fn DispatchPendingScrollEvents(&mut self) {
+        self.DispatchMainFramePendingScrollEvents();
+        let domain = self.owners.state.local_frames.get().cloned();
+        if let Some(domain) = domain {
+            domain.DispatchChildFramesPendingScrollEvents();
+        }
+    }
+    fn DispatchMainFramePendingScrollEvents(&mut self) {
         let targets = self.owners.state.main.document.TakePendingScrollEvents();
         if targets.is_empty() {
             return;

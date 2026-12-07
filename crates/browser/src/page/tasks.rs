@@ -138,7 +138,7 @@ impl Page {
             // rendering opportunity. Native hosts dispatch the same queue in
             // Page::UpdateRendering before rAF.
             if self.begin_frame.source.is_none() {
-                if self.state.main.document.HasPendingScrollEvents() {
+                if self.state.HasPendingScrollEvents() {
                     self.state.ApplyPendingScrollUpdates(self.frame.as_mut());
                 }
                 if let Some(scripts) = &mut self.scripts {

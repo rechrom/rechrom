@@ -240,7 +240,7 @@ impl Page {
                     || self.state.dirty.get()
                     || self.hover_state_dirty
                     || (self.scripts.is_some()
-                        && self.state.main.document.HasPendingScrollEvents())))
+                        && self.state.HasPendingScrollEvents())))
             || self.state.animation_begin_frame_requested.get()
             || self.resources.HasAnimatedImages()
             || self
@@ -458,7 +458,7 @@ impl Page {
             // the retained scroll properties before script geometry queries;
             // otherwise getBoundingClientRect() would rebuild layout merely to
             // discover the offset that the compositor already applied.
-            if self.state.main.document.HasPendingScrollEvents() {
+            if self.state.HasPendingScrollEvents() {
                 self.state.ApplyPendingScrollUpdates(self.frame.as_mut());
             }
             // CSSOM View scroll steps run in the rendering opportunity before
@@ -654,7 +654,7 @@ impl Page {
                 self.UpdateFrameAndStartVisibleDeferredImages()?;
             }
             self.DrainFrameInputsWith(raf_aligned)?;
-            if self.state.main.document.HasPendingScrollEvents() {
+            if self.state.HasPendingScrollEvents() {
                 self.state.ApplyPendingScrollUpdates(self.frame.as_mut());
             }
             if let Some(scripts) = &mut self.scripts {

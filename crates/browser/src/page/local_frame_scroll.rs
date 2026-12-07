@@ -243,39 +243,48 @@ impl InteractionScrollOwner {
             }
         }
     }
+    /// ScrollableArea::SetScrollOffset on the frame's resident
+    /// PaintLayerScrollableArea, then the frame's Document side
+    /// (FrameDocument::SetScrollOffset: the scroll event is enqueued on this
+    /// frame's own Document, as PaintLayerScrollableArea::UpdateScrollOffset
+    /// calls Document::EnqueueScrollEventForNode on its LayoutBox's
+    /// Document). Only the frame's invalidation differs.
     pub(super) fn ApplyScroll(&self, mutation: document::ScrollMutation) {
+        let Some(doc) = self.Doc() else {
+            return;
+        };
+        // A ProgrammaticScrollAnimator tick may outlive its node: the
+        // source animator dies with its ScrollableArea, so an offset
+        // for a removed node has no area to apply to.
+        if doc
+            .document
+            .borrow()
+            .GetDocument()
+            .FindNodeById(mutation.target_node_id)
+            .is_none()
+        {
+            return;
+        }
         match self {
             Self::Root(page) => {
-                let Some(page) = page.upgrade() else {
-                    return;
-                };
-                // A ProgrammaticScrollAnimator tick may outlive its node: the
-                // source animator dies with its ScrollableArea, so an offset
-                // for a removed node has no area to apply to.
-                if page
-                    .main.document
-                    .borrow()
-                    .GetDocument()
-                    .FindNodeById(mutation.target_node_id)
-                    .is_none()
-                {
-                    return;
+                if let Some(page) = page.upgrade() {
+                    page.SetScrollOffset(mutation);
                 }
-                page.SetScrollOffset(mutation);
             }
             Self::Child { .. } => {
-                let Some((frame, runtime)) = self.ChildOwners() else {
+                let Some((frame, _)) = self.ChildOwners() else {
                     return;
                 };
-                // ScrollableArea::SetScrollOffset on the child document's
-                // resident PaintLayerScrollableArea, the offset's only owner.
-                let before = runtime.doc.layout.borrow_mut().ScrollMut().SetScrollOffset(
-                    mutation.target_node_id,
-                    mutation.offset,
-                    mutation.scroll_type,
-                );
-                if before.is_some_and(|before| before != mutation.offset) {
-                    runtime.doc.document.borrow_mut().InvalidatePaint();
+                let target = mutation.target_node_id;
+                let invalidation = doc.SetScrollOffset(mutation);
+                // The child frame repaints through its own document-wide
+                // paint invalidation below; only the main frame's lifecycle
+                // drains the retained-scroll update queue
+                // (PageState::ApplyPendingScrollUpdates), so the child's
+                // entry ends here.
+                doc.document.DropPendingScrollUpdate(target);
+                if invalidation != LifecycleInvalidation::NONE {
+                    doc.document.borrow_mut().InvalidatePaint();
                     frame.MarkNavigationDirty();
                 }
             }
@@ -589,8 +598,16 @@ impl LocalFrameDomain {
                     .ScrollMut()
                     .DidCompositorScroll(element, offset, source_type);
             if let Some(update) = update {
-                // The child's resident area, the offset's only owner, moved.
+                // The child's resident area, the offset's only owner, moved;
+                // ScrollableArea::DidCompositorScroll enqueues the scroll
+                // event on the child's own Document
+                // (core/scroll/scrollable_area.cc ->
+                // Document::EnqueueScrollEventForNode).
                 if update.before != update.offset {
+                    runtime
+                        .doc
+                        .document
+                        .EnqueueScrollEventForScroller(update.target_node_id);
                     runtime.compositor_scroll_pending.set(true);
                 }
                 return Some(update.target_node_id);

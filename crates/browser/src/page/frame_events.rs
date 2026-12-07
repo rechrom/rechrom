@@ -339,3 +339,149 @@ impl FrameDocument {
         });
     }
 }
+
+// Source scroll_event_dispatch: the Document's scroll event is
+// Event::CreateBubble(kScroll), an element's Event::Create(kScroll).
+fn ScrollEvent(
+    engine: &::interaction::Interaction<'_>,
+    is_document: bool,
+) -> ::interaction::events::EventRef {
+    use ::interaction::events::{Event, EventRef};
+    let clock = engine.Query().EventClock();
+    EventRef::new(if is_document {
+        Event::CreateBubble("scroll", clock.as_ref())
+    } else {
+        Event::CreateWithType("scroll", clock.as_ref())
+    })
+}
+
+impl FrameDocument {
+    /// ScriptedAnimationController::DispatchEvents for this Document's
+    /// queued scroll events (Document::EnqueueScrollEventForNode,
+    /// core/dom/document.cc; scripted_animation_controller.cc): each
+    /// target still in the Document receives its scroll event, with the
+    /// frame's listeners (`interaction`) running in the frame's realm.
+    fn DispatchScrollEvents(
+        &self,
+        targets: &[u64],
+        interaction: &PageInteraction,
+        runtime: &mut dyn JavaScriptRuntime,
+        realm: &JavaScriptRealm,
+        client: &Rc<RefCell<dyn PageClient>>,
+    ) {
+        let engine = interaction.Engine().clone();
+        let runtime = RefCell::new(runtime);
+        for &target in targets {
+            let (exists, is_document) = {
+                let owner = self.document.borrow();
+                let tree = owner.GetDocument();
+                (
+                    tree.FindNodeById(target).is_some(),
+                    tree.Node(tree.Root()).Id() == target,
+                )
+            };
+            if !exists {
+                continue;
+            }
+            let event = ScrollEvent(&engine, is_document);
+            let listeners = Rc::new(
+                |invocation: &EventListenerInvocation<'_>,
+                 source_document: &::interaction::mutation::InteractionDocument,
+                 _: &::interaction::output::InteractionDOMMutationEmitter| {
+                    interaction.DispatchListeners(
+                        source_document,
+                        invocation,
+                        &mut **runtime.borrow_mut(),
+                        realm,
+                        &mut |error| client.borrow_mut().DidReportScriptError(error),
+                    )
+                },
+            );
+            engine.WithScopedListeners(listeners).DispatchNativeDOMEvent(
+                event,
+                target,
+                &self.document.Handle(),
+            );
+        }
+    }
+}
+
+impl super::local_frame::LocalFrameDomain {
+    /// The child frames in frame-tree order (FrameTree::TraverseNext from
+    /// the main frame, which is not included).
+    fn ChildFramesInTreeOrder(&self) -> Vec<Rc<super::local_frame::LocalFrame>> {
+        let mut order = Vec::new();
+        let mut stack: Vec<_> = self.Children(self.root).into_iter().rev().collect();
+        while let Some(frame) = stack.pop() {
+            stack.extend(self.Children(frame.state.Identity()).into_iter().rev());
+            order.push(frame);
+        }
+        order
+    }
+    /// Some child frame's Document has a scroll event queued.
+    fn ChildFramesHavePendingScrollEvents(&self) -> bool {
+        self.frames.borrow().values().any(|frame| {
+            frame
+                .runtime
+                .borrow()
+                .as_ref()
+                .is_some_and(|runtime| runtime.doc.document.HasPendingScrollEvents())
+        })
+    }
+    /// The child half of "run the scroll steps" in update the rendering:
+    /// PageAnimator::ServiceScriptedAnimations (core/page/page_animator.cc)
+    /// collects every local frame's Document in frame-tree order and runs
+    /// ScriptedAnimationController::DispatchEvents for each, the main
+    /// frame's first (PageScripts::DispatchPendingScrollEvents). Each child
+    /// Document's events run in that child's Window and realm; a Document
+    /// without a current Window has no listeners, and its queue empties.
+    pub(super) fn DispatchChildFramesPendingScrollEvents(&self) {
+        let Some(page) = self.page.upgrade() else {
+            return;
+        };
+        for frame in self.ChildFramesInTreeOrder() {
+            let Some(runtime) = frame.runtime.borrow().clone() else {
+                continue;
+            };
+            if !runtime.doc.document.HasPendingScrollEvents() {
+                continue;
+            }
+            let targets = runtime.doc.document.TakePendingScrollEvents();
+            let window = frame
+                .navigation
+                .borrow()
+                .window
+                .clone()
+                .filter(|window| Rc::ptr_eq(&window.document, &runtime.doc.document));
+            let Some(window) = window else {
+                continue;
+            };
+            let mut trace =
+                browser_tracing::span("lifecycle", "Page.DispatchChildFramePendingScrollEvents");
+            trace.set("targets", targets.len() as f64);
+            let client = page.client.clone();
+            window.executor.WithRuntimeAndRealm(&mut |script, realm| {
+                runtime.doc.DispatchScrollEvents(
+                    &targets,
+                    &window.interaction,
+                    &mut *script,
+                    realm,
+                    &client,
+                );
+                script.PerformMicrotaskCheckpoint();
+            });
+        }
+    }
+}
+
+impl PageState {
+    /// Any local frame's Document has a scroll event queued for the next
+    /// rendering opportunity's scroll steps.
+    pub(super) fn HasPendingScrollEvents(&self) -> bool {
+        self.main.document.HasPendingScrollEvents()
+            || self
+                .local_frames
+                .get()
+                .is_some_and(|domain| domain.ChildFramesHavePendingScrollEvents())
+    }
+}
