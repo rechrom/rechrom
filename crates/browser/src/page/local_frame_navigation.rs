@@ -606,55 +606,18 @@ impl LocalFrame {
             };
             policy
         };
-        let navigation = FrameOwnerNavigation {
+        // FrameLoader::StartNavigation's child request is the Loader's.
+        let navigation = loader::ChildFrameNavigation(
             owner,
-            request: dom::frame_owner_loading::FrameOwnerResourceRequest {
-                url: runtime
-                    .document
-                    .borrow()
-                    .GetDocument()
-                    .CompleteURLValue(&request.url),
-                method: request.method,
-                referrer: request.referrer,
-                headers: request.headers,
-                body: request.body,
-                encoded_body: request.encoded_body,
-                navigation: request.navigation,
-                referrer_policy: match runtime.Resources().expect("child frame ResourceFetcher").ReferrerPolicy() {
-                    loader::network::ReferrerPolicy::NoReferrer => {
-                        navigation_history::ReferrerPolicy::Never
-                    }
-                    loader::network::ReferrerPolicy::NoReferrerWhenDowngrade => {
-                        navigation_history::ReferrerPolicy::NoReferrerWhenDowngrade
-                    }
-                    loader::network::ReferrerPolicy::Origin => {
-                        navigation_history::ReferrerPolicy::Origin
-                    }
-                    loader::network::ReferrerPolicy::OriginWhenCrossOrigin => {
-                        navigation_history::ReferrerPolicy::OriginWhenCrossOrigin
-                    }
-                    loader::network::ReferrerPolicy::SameOrigin => {
-                        navigation_history::ReferrerPolicy::SameOrigin
-                    }
-                    loader::network::ReferrerPolicy::StrictOrigin => {
-                        navigation_history::ReferrerPolicy::StrictOrigin
-                    }
-                    loader::network::ReferrerPolicy::StrictOriginWhenCrossOrigin => {
-                        navigation_history::ReferrerPolicy::StrictOriginWhenCrossOrigin
-                    }
-                    loader::network::ReferrerPolicy::UnsafeUrl => {
-                        navigation_history::ReferrerPolicy::Always
-                    }
-                },
-                trust_token: None,
-                bypass_cache: false,
-                skip_service_worker: false,
-            },
             policy,
+            runtime.document.borrow().GetDocument(),
+            runtime
+                .Resources()
+                .expect("child frame ResourceFetcher")
+                .ReferrerPolicy(),
+            request,
             load_type,
-            reason: dom::frame_owner_loading::FrameOwnerNavigationReason::FrameNavigation,
-            is_container_initiated: false,
-        };
+        );
         let Some(frame) = domain.Frame(self.state.Identity()) else {
             return;
         };
@@ -912,13 +875,7 @@ impl FrameDocumentLoader {
             engine.Apply(loader::LoaderMutation::BeginTaskTurn { milliseconds: milliseconds }).expect("loader input cannot fail");
             AdvanceLoader(&mut engine, &mut host)?;
             engine.RunScriptTaskTurn(milliseconds, |pipeline, limit| {
-                let (scheduler, executor) =
-                    script_runner::DocumentPipeline::Of(pipeline).SchedulerMut().expect("RunScriptTaskTurn runs a script pipeline");
-                let mut progressed = 0;
-                executor.WithRuntimeAndRealm(&mut |runtime, realm| {
-                    progressed = scheduler.PumpModules(runtime, realm, limit);
-                });
-                Ok(progressed)
+                script_runner::DocumentPipeline::PumpModuleScripts(pipeline, limit)
             })?;
             engine.Apply(loader::LoaderMutation::EndTaskTurn).expect("loader input cannot fail");
         }

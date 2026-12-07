@@ -36,8 +36,13 @@ pub mod network {
         URLResponse, URLResponseHead, URLStreamOperation, URLWakeCallback,
     };
 }
+mod frame_navigation;
 mod navigation_document;
 mod static_document_commit;
+pub use frame_navigation::{
+    ChildFrameNavigation, HistoryItemRequest, HistoryReferrerPolicy, LoaderReferrerPolicy,
+    RestoreChildFrameNavigation, RestoreHistoryRequest,
+};
 pub use navigation_document::{CreateChildFrameDocument, NavigationDocument};
 pub use static_document_commit::{
     LoaderDocumentOwners, PreparedStaticDocumentCommit, StaticDocumentCommitResult,

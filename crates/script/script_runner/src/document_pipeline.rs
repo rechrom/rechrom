@@ -114,6 +114,24 @@ impl DocumentPipeline {
             Self::Resource(_) => None,
         }
     }
+
+    /// One module-script task step of `LoaderEngine::RunScriptTaskTurn` for a
+    /// Window without host-owned task flushing (a child frame's Window):
+    /// ScriptRunner's module fetch/compile progress in the executor's realm.
+    /// Returns how many module steps progressed.
+    pub fn PumpModuleScripts(
+        pipeline: &mut dyn loader::LoaderDocumentPipeline,
+        limit: usize,
+    ) -> std::io::Result<usize> {
+        let (scheduler, executor) = Self::Of(pipeline)
+            .SchedulerMut()
+            .expect("RunScriptTaskTurn runs a script pipeline");
+        let mut progressed = 0;
+        executor.WithRuntimeAndRealm(&mut |runtime, realm| {
+            progressed = scheduler.PumpModules(runtime, realm, limit);
+        });
+        Ok(progressed)
+    }
 }
 
 impl loader::LoaderDocumentPipeline for DocumentPipeline {

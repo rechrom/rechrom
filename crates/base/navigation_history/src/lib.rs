@@ -405,6 +405,12 @@ impl HistoryItemOwner {
     pub fn DocumentSequenceNumber(&self) -> i64 {
         self.document_sequence_number.get()
     }
+    /// This frame's item identity (item and document sequence numbers)
+    /// equals `snapshot`'s; children are compared by the frame tree.
+    pub fn IsSameItem(&self, snapshot: &HistoryItemSnapshot) -> bool {
+        self.ItemSequenceNumber() == snapshot.item_sequence_number
+            && self.DocumentSequenceNumber() == snapshot.document_sequence_number
+    }
     pub fn SetItemSequenceNumber(&self, value: i64) {
         self.item_sequence_number.set(value);
     }
