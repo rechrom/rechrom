@@ -153,7 +153,14 @@ pub(super) fn InstallRootDocumentInteraction(
             interaction.SourceInputOwners().mouse.clone(),
         )),
     });
-    select_control_host::ResidentSelectControlHost::Root(&state, &interaction);
+    // The main frame's FrameClient: its select-control, focus host and
+    // focus embedder services.
+    let frame_client = FrameClient::For(&state.FrameTree().main_frame);
+    select_control_host::ResidentSelectControlHost::Install(
+        frame_client.clone(),
+        &interaction,
+        &state.main,
+    );
     let focus_effect_state = Rc::downgrade(&state);
     let focus_effects: interaction::embedder::focus::FocusEffectEmitter =
         Rc::new(move |_effect| {
@@ -168,10 +175,9 @@ pub(super) fn InstallRootDocumentInteraction(
         lifecycle::FrameLifecycleHost::Root(MainDocumentPage::new(&state)),
         &state.DocumentLifecycle(),
     );
-    let focus_services = local_frame_focus::LocalFrameFocusServices::Root(Rc::downgrade(&state));
     assert!(interaction.Bind(interaction::mutation::InteractionBinding::FocusNavigation {
-        host: focus_services.clone(),
-        embedder: focus_services,
+        host: frame_client.clone(),
+        embedder: frame_client,
         policy: interaction::embedder::focus::FocusNavigationPolicy {
             tabs_to_links: true,
             spatial_navigation_enabled: false,

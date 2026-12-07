@@ -1,16 +1,12 @@
 //! Shared FrameSelection host leaves over the original Document/Layout owners.
 //! Source: frame_selection.cc and selection_editor.cc. Selection algorithms stay
 //! in Interaction; this assembly only routes native engine and platform effects.
-//! One host serves the main frame and every child frame: each reads its own
-//! frame's `FrameDocument` through `LocalFrameBinding`.
-use super::local_frame_focus::{LocalFrameBinding, LocalFrameOwners};
+//! The frame's `FrameClient` serves the main frame and every child frame:
+//! each reads its own frame's `FrameDocument` (`FrameClient::BoundOwners`).
+use super::local_frame_focus::LocalFrameOwners;
 use super::*;
 
-#[derive(Clone)]
-pub(super) struct ResidentFrameSelectionHost {
-    frame: LocalFrameBinding,
-}
-impl ResidentFrameSelectionHost {
+impl FrameClient {
     fn SerializeEditingRange(
         &self,
         selection: layout::values::DOMSelection,
@@ -18,7 +14,7 @@ impl ResidentFrameSelectionHost {
         constraining_ancestor: Option<u64>,
     ) -> Result<Vec<u16>, interaction::embedder::editing::SerializationError>{
         use interaction::embedder::editing::SerializationError;
-        let state = self.Owners().ok_or(SerializationError::MissingLayout)?;
+        let state = self.BoundOwners().ok_or(SerializationError::MissingLayout)?;
         state.EnsureLayoutOutput();
         let doc = state.Doc();
         let layout = doc.layout.borrow();
@@ -54,12 +50,6 @@ impl ResidentFrameSelectionHost {
             options,
             constraining_ancestor,
         )
-    }
-    pub(super) fn For(frame: LocalFrameBinding) -> Rc<Self> {
-        Rc::new(Self { frame })
-    }
-    fn Owners(&self) -> Option<LocalFrameOwners> {
-        self.frame.Owners()
     }
 }
 impl LocalFrameOwners {
@@ -223,10 +213,10 @@ impl LocalFrameOwners {
 impl
     interaction::embedder::editing::SelectionFocusEffects<
         interaction::embedder::editing::FrameSelectionValue,
-    > for ResidentFrameSelectionHost
+    > for FrameClient
 {
     fn PageIsActive(&self) -> bool {
-        self.Owners().is_some_and(|owners| {
+        self.BoundOwners().is_some_and(|owners| {
             owners
                 .page
                 .FrameTree()
@@ -235,7 +225,7 @@ impl
         })
     }
     fn PublishFocusState(&self, focused_and_active: bool, page_active: bool) {
-        let Some(owners) = self.Owners() else {
+        let Some(owners) = self.BoundOwners() else {
             return;
         };
         // FrameSelection::FocusedOrActiveStateChanged (frame_selection.cc:1206-1231):
@@ -253,7 +243,7 @@ impl
         }
     }
     fn FocusedElementFocusStateChanged(&self) {
-        let Some(owners) = self.Owners() else {
+        let Some(owners) = self.BoundOwners() else {
             return;
         };
         let mut owner = owners.Doc().document.borrow_mut();
@@ -273,11 +263,11 @@ impl
         owners.MarkDirty();
     }
     fn HasLayoutView(&self) -> bool {
-        self.Owners()
+        self.BoundOwners()
             .is_some_and(|owners| owners.Doc().layout.borrow().Query().Output().is_some())
     }
     fn InvalidateStyleAndPaintForSelection(&self) {
-        let Some(owners) = self.Owners() else {
+        let Some(owners) = self.BoundOwners() else {
             return;
         };
         let effects = owners
@@ -295,14 +285,14 @@ impl
         owners.MarkDirty();
     }
     fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
-        match self.Owners() {
+        match self.BoundOwners() {
             Some(owners) => owners.Doc().document.borrow().GetDocument().Lifecycle().clone(),
             // A detached frame has no frame view: its lifecycle runs nothing.
             None => Rc::new(dom::document_lifecycle::DocumentLifecycle::Inactive()),
         }
     }
     fn DocumentIsEditable(&self) -> bool {
-        self.Owners().is_some_and(|owners| {
+        self.BoundOwners().is_some_and(|owners| {
             let owner = owners.Doc().document.borrow();
             let document = owner.GetDocument();
             document.IsEditableForEditing(document.Root())
@@ -311,7 +301,7 @@ impl
     fn SelectionAtBodyStart(
         &self,
     ) -> Option<interaction::embedder::editing::FrameSelectionValue> {
-        let owners = self.Owners()?;
+        let owners = self.BoundOwners()?;
         let owner = owners.Doc().document.borrow();
         let document = owner.GetDocument();
         let body = document.BodyElement()?;
@@ -327,7 +317,7 @@ impl
         })
     }
     fn SetCaretEnabled(&self, enabled: bool) {
-        let Some(owners) = self.Owners() else {
+        let Some(owners) = self.BoundOwners() else {
             return;
         };
         if owners.Doc().editing.caret.borrow_mut().SetCaretEnabled(enabled) {
@@ -335,7 +325,7 @@ impl
         }
     }
     fn CapsLockStateMayHaveChanged(&self, frame_focused_and_active: bool) {
-        let Some(owners) = self.Owners() else {
+        let Some(owners) = self.BoundOwners() else {
             return;
         };
         let focused = owners
@@ -354,7 +344,7 @@ impl
     }
 }
 impl interaction::embedder::editing::PageFrameSelectionHost
-    for ResidentFrameSelectionHost
+    for FrameClient
 {
     fn CurrentKeyboardModifiers(
         &self,
@@ -362,8 +352,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         interaction::embedder::event_handler::NativeKeyboardModifiers,
         &'static str,
     > {
-        let owners = self
-            .Owners()
+        let owners = self.BoundOwners()
             .ok_or("keyboard modifiers on detached frame")?;
         let result = owners.page.client.borrow().CurrentKeyboardModifiers();
         result
@@ -375,12 +364,12 @@ impl interaction::embedder::editing::PageFrameSelectionHost
             interaction::embedder::editing::FrameSelectionValue,
         >,
     > {
-        Rc::new(self.clone())
+        self.SelectionHostClient()
     }
     fn InteractionTextSettings(
         &self,
     ) -> Option<interaction::embedder::hit_test::InteractionTextSettings> {
-        let owners = self.Owners()?;
+        let owners = self.BoundOwners()?;
         let settings = owners.page.interaction_text_settings.borrow().clone();
         settings
     }
@@ -388,7 +377,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         &self,
         node: Option<u64>,
     ) -> layout::queries::SuppressScrollAnchorScope {
-        let owners = self.Owners().expect("live editing frame");
+        let owners = self.BoundOwners().expect("live editing frame");
         let scope = owners
             .Doc().layout
             .borrow()
@@ -426,7 +415,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         interaction::embedder::editing::ClipboardHostError,
     > {
         use interaction::embedder::editing::ClipboardHostError;
-        let state = self.Owners().ok_or(ClipboardHostError::Unavailable)?;
+        let state = self.BoundOwners().ok_or(ClipboardHostError::Unavailable)?;
         let result = state.page.client.borrow().ReadPrimarySelection();
         result
     }
@@ -435,7 +424,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         &self,
     ) -> interaction::embedder::editing::ClipboardAccessPolicy
     {
-        let Some(state) = self.Owners() else {
+        let Some(state) = self.BoundOwners() else {
             return Default::default();
         };
         let policy = state.page.client.borrow().ClipboardAccessPolicy();
@@ -448,7 +437,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         interaction::embedder::editing::ClipboardHostError,
     > {
         use interaction::embedder::editing::ClipboardHostError;
-        let state = self.Owners().ok_or(ClipboardHostError::Unavailable)?;
+        let state = self.BoundOwners().ok_or(ClipboardHostError::Unavailable)?;
         let result = state.page.client.borrow().ReadClipboard();
         result
     }
@@ -460,7 +449,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         interaction::embedder::editing::ClipboardHostError,
     > {
         use interaction::embedder::editing::ClipboardHostError;
-        let state = self.Owners().ok_or(ClipboardHostError::Unavailable)?;
+        let state = self.BoundOwners().ok_or(ClipboardHostError::Unavailable)?;
         let result = state.page.client.borrow().WriteClipboard(snapshot);
         result
     }
@@ -468,8 +457,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         &self,
         node: u64,
     ) -> Result<bool, cssom::editing_style::EditingStyleError> {
-        let state = self
-            .Owners()
+        let state = self.BoundOwners()
             .ok_or(cssom::editing_style::EditingStyleError::MissingStyle)?;
         let owner = state.Doc().document.borrow();
         style::editing_style::ElementIsStyledSpanOrHtmlEquivalent(owner.GetDocument(), node)
@@ -479,8 +467,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         operation: cssom::editing_style::ApplyStyleOperation,
     ) -> Result<cssom::editing_style::ApplyStyleResult, cssom::editing_style::EditingStyleError>
     {
-        let state = self
-            .Owners()
+        let state = self.BoundOwners()
             .ok_or(cssom::editing_style::EditingStyleError::MissingStyle)?;
         state.EnsureLayoutOutput();
         let owner = state.Doc().document.borrow();
@@ -498,8 +485,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         cssom::editing_style::EditingStyleApplication,
         cssom::editing_style::EditingStyleError,
     > {
-        let state = self
-            .Owners()
+        let state = self.BoundOwners()
             .ok_or(cssom::editing_style::EditingStyleError::MissingStyle)?;
         state.EnsureLayoutOutput();
         let owner = state.Doc().document.borrow();
@@ -514,8 +500,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         operation: cssom::editing_style::ReplacementStyleOperation,
     ) -> Result<cssom::editing_style::ReplacementStyleResult, cssom::editing_style::EditingStyleError>
     {
-        let state = self
-            .Owners()
+        let state = self.BoundOwners()
             .ok_or(cssom::editing_style::EditingStyleError::MissingStyle)?;
         state.EnsureLayoutOutput();
         let owner = state.Doc().document.borrow();
@@ -533,15 +518,14 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         &self,
         operation: cssom::editing_style::EditingStyleOperation,
     ) -> Result<cssom::CSSInlineStyle, cssom::editing_style::EditingStyleError> {
-        let state = self
-            .Owners()
+        let state = self.BoundOwners()
             .ok_or(cssom::editing_style::EditingStyleError::MissingStyle)?;
         state.EnsureLayoutOutput();
         let owner = state.Doc().document.borrow();
         style::editing_style::QueryEditingStyle(owner.GetDocument(), operation)
     }
     fn HasFrame(&self) -> bool {
-        self.Owners()
+        self.BoundOwners()
             .is_some_and(|state| state.Doc().document.borrow().GetDocument().IsActive())
     }
 
@@ -568,7 +552,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         &self,
         effect: interaction::embedder::editing::FrameSelectionEffect,
     ) {
-        let Some(owners) = self.Owners() else {
+        let Some(owners) = self.BoundOwners() else {
             return;
         };
         if owners.ApplyEffect(effect) {
@@ -590,7 +574,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         &self,
         selection: Option<layout::values::DOMSelection>,
     ) -> bool {
-        let Some(state) = self.Owners() else {
+        let Some(state) = self.BoundOwners() else {
             return false;
         };
         let owner = state.Doc().document.borrow();
@@ -603,7 +587,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
     }
 
     fn IsFocusedOrMainFrame(&self) -> bool {
-        let Some(owner) = self.Owners() else {
+        let Some(owner) = self.BoundOwners() else {
             return false;
         };
         let domain = owner.page.FrameTree();
@@ -618,7 +602,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
             .is_some_and(|focused| Rc::ptr_eq(&focused, &own))
     }
     fn ViewportToContentsPoint(&self, point: (i32, i32)) -> Option<(i32, i32)> {
-        let owner = self.Owners()?;
+        let owner = self.BoundOwners()?;
         let root = owner
             .page
             .web_view_zoom
@@ -634,7 +618,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         point: (i32, i32),
     ) -> Option<layout::values::DOMSelection> {
         use interaction::embedder::hit_test::{HitTestLocation, RequestType};
-        let state = self.Owners()?;
+        let state = self.BoundOwners()?;
         // Kept: a child frame hit-tests through its LocalFrame query, the
         // main frame through the Page's pointer geometry.
         if !state.is_main {
@@ -687,7 +671,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         &self,
         selection: Option<layout::values::DOMSelection>,
     ) -> Option<u64> {
-        let state = self.Owners()?;
+        let state = self.BoundOwners()?;
         let forced = {
             let mut owner = state.Doc().document.borrow_mut();
             interaction::embedder::editing::BeginDisplayLockForcedSelectionForFocus(
@@ -722,7 +706,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         &self,
         selection: Option<layout::values::DOMSelection>,
     ) -> Option<layout::values::DOMSelection> {
-        let state = self.Owners()?;
+        let state = self.BoundOwners()?;
         state.EnsureLayoutOutput();
         let layout = state.Doc().layout.borrow();
         let output = layout.Query().Output()?;
@@ -739,7 +723,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         &self,
         selection: Option<layout::values::DOMSelection>,
     ) -> Option<u64> {
-        let state = self.Owners()?;
+        let state = self.BoundOwners()?;
         state.EnsureLayoutOutput();
         let layout = state.Doc().layout.borrow();
         let output = layout.Query().Output()?;
@@ -756,7 +740,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         &self,
         selection: Option<layout::values::DOMSelection>,
     ) -> Option<u64> {
-        let state = self.Owners()?;
+        let state = self.BoundOwners()?;
         let owner = state.Doc().document.borrow();
         interaction::embedder::editing::VisibleDOMSelectionStartAnchorForFocus(
             owner.GetDocument(),
@@ -768,7 +752,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         &self,
         node_id: u64,
     ) -> Option<layout::values::DOMSelection> {
-        let state = self.Owners()?;
+        let state = self.BoundOwners()?;
         let owner = state.Doc().document.borrow();
         interaction::embedder::editing::SelectionAtFirstPositionInOrBeforeNodeForFocus(
             owner.GetDocument(),
@@ -777,7 +761,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
     }
 
     fn HasLayoutObject(&self, node_id: u64) -> bool {
-        self.Owners().is_some_and(|owner| {
+        self.BoundOwners().is_some_and(|owner| {
             owner
                 .Doc().layout
                 .borrow()
@@ -791,7 +775,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         &self,
         node_id: u64,
     ) -> Option<interaction::embedder::editing::SelectionTextOverflowOwner> {
-        let state = self.Owners()?;
+        let state = self.BoundOwners()?;
         state.EnsureLayoutOutput();
         let owner = state
             .Doc().layout
@@ -803,7 +787,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
     }
 
     fn AbsoluteCaretBounds(&self) -> gfx::Rect {
-        let Some(state) = self.Owners() else {
+        let Some(state) = self.BoundOwners() else {
             return Default::default();
         };
         state.CaretBounds(
@@ -816,7 +800,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         &self,
         query: interaction::embedder::editing::CompositionTextQuery,
     ) -> Option<interaction::embedder::editing::CompositionTextResult> {
-        let state = self.Owners()?;
+        let state = self.BoundOwners()?;
         state.EnsureLayoutOutput();
         let layout = state.Doc().layout.borrow();
         let output = layout.Query().Output()?;
@@ -833,7 +817,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         &self,
         selection: Option<layout::values::DOMSelection>,
     ) -> gfx::Rect {
-        let Some(state) = self.Owners() else {
+        let Some(state) = self.BoundOwners() else {
             return Default::default();
         };
         state.CaretBounds(
@@ -843,7 +827,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
     }
 
     fn AbsoluteSelectionBounds(&self) -> gfx::Rect {
-        let Some(state) = self.Owners() else {
+        let Some(state) = self.BoundOwners() else {
             return Default::default();
         };
         state.EnsureLayoutOutput();
@@ -868,7 +852,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
     ) {
         use interaction::embedder::editing::SelectionAlignment as A;
         use layout::values::{ScrollAlignment, ScrollAlignmentBehavior, ScrollIntoViewParams};
-        let Some(state) = self.Owners() else {
+        let Some(state) = self.BoundOwners() else {
             return;
         };
         let native_alignment = match alignment {

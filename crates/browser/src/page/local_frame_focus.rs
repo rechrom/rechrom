@@ -1,7 +1,7 @@
 //! Native LocalFrame focus assembly. Chromium: focus_controller.cc:1784-1914,
 //! 2381-2429; local_frame_view.cc:4220-4254; document.cc:6257-6351. The FrameTree
 //! owns stable frame identities; each current Document supplies its own original
-//! Style/Layout/FrameSelection owners through one `LocalFrameFocusServices`
+//! Style/Layout/FrameSelection owners through the frame's `FrameClient`
 //! (root or child). No root-document node id crosses a child.
 use super::local_frame::{LocalFrame, FrameTree};
 use super::*;
@@ -308,20 +308,11 @@ impl FrameTree {
     }
 }
 
-/// One LocalFrame as a binding service holds it (Blink: the service's
-/// LocalFrame and, through LocalFrame::GetDocument, its Document). Every
-/// binding service of the frame (focus, FrameSelection) resolves its live
-/// owners through this one handle, so each reaches its own frame's
-/// `FrameDocument` the same way, the main frame as an iframe.
-#[derive(Clone)]
-pub(super) struct LocalFrameBinding {
-    frame: Weak<LocalFrame>,
-    /// The Document an iframe's services were bound over: they resolve
-    /// nothing once the frame replaced it. None for the main frame, whose
-    /// services follow its current Document across commits.
-    document: Option<Weak<FrameDocument>>,
-}
-/// The live owners of a `LocalFrameBinding`.
+/// The live owners a `FrameClient` resolves for one call (Blink: the
+/// service's LocalFrame and, through LocalFrame::GetDocument, its Document).
+/// Every frame service of the client (focus, FrameSelection, select controls,
+/// popups) reaches its own frame's `FrameDocument` this way, the main frame
+/// as an iframe.
 pub(super) struct LocalFrameOwners {
     /// Frame::GetPage, for the Page-level engines and ChromeClient.
     pub(super) page: Rc<PageState>,
@@ -330,17 +321,25 @@ pub(super) struct LocalFrameOwners {
     /// Frame::IsMainFrame.
     pub(super) is_main: bool,
 }
-impl LocalFrameBinding {
-    /// The binding of `frame`, whose current Document is `document`.
-    pub(super) fn For(frame: &Rc<LocalFrame>, document: &Rc<FrameDocument>) -> Self {
-        Self {
+impl FrameClient {
+    /// The client of `frame` bound to `document`, which an iframe may still
+    /// be preparing: LocalFrame::DidAttachDocument binds the frame services
+    /// before the frame installs that Document (`InstallPreparedDocument`),
+    /// where `FrameClient::For` would bind the Document being replaced. The
+    /// main frame's client follows its current Document.
+    pub(super) fn ForPreparedDocument(
+        frame: &Rc<LocalFrame>,
+        document: &Rc<FrameDocument>,
+    ) -> Rc<Self> {
+        Rc::new(Self {
             frame: Rc::downgrade(frame),
             document: (!frame.IsMainFrame()).then(|| Rc::downgrade(document)),
-        }
+        })
     }
-    /// The live owners; an iframe whose Document was replaced has none.
-    pub(super) fn Owners(&self) -> Option<LocalFrameOwners> {
-        let frame = self.frame.upgrade()?;
+    /// The live owners; an iframe whose bound Document was replaced (or whose
+    /// frame detached) has none.
+    pub(super) fn BoundOwners(&self) -> Option<LocalFrameOwners> {
+        let frame = self.Frame()?;
         let tree = frame.Tree()?;
         let page = frame.Page()?;
         let document = match &self.document {
@@ -361,9 +360,18 @@ impl LocalFrameBinding {
         })
     }
     /// The native FrameTree and this frame's identity in it.
-    pub(super) fn Domain(&self) -> Option<(Rc<FrameTree>, u64)> {
-        let frame = self.frame.upgrade()?;
+    pub(super) fn FocusDomain(&self) -> Option<(Rc<FrameTree>, u64)> {
+        let frame = self.Frame()?;
         Some((frame.Tree()?, frame.state.Identity()))
+    }
+    /// Another handle on this frame's client, for a service handed out as a
+    /// shared owner from `&self` (FrameFocusEmbedder::FrameSelectionHost,
+    /// PageFrameSelectionHost::FocusEffects).
+    pub(super) fn SelectionHostClient(&self) -> Rc<Self> {
+        Rc::new(Self {
+            frame: self.frame.clone(),
+            document: self.document.clone(),
+        })
     }
 }
 impl LocalFrameOwners {
@@ -403,30 +411,14 @@ impl LocalFrameOwners {
     }
 }
 
-/// One LocalFrame's focus host (`LocalFrameFocusHost`, `FrameFocusEmbedder`)
-/// over the frame's own owners. Interaction reads Layout, updates snap areas
-/// and runs the Document focus leaves itself; this assembly only lends the
-/// frame's LayoutEngine, enters its lifecycle barrier and routes the Page /
-/// embedder effects.
-pub(super) struct LocalFrameFocusServices {
-    frame: LocalFrameBinding,
-}
-impl LocalFrameFocusServices {
-    /// The main frame's services (they follow its current Document).
-    pub(super) fn Root(page: Weak<PageState>) -> Rc<Self> {
-        let page = page.upgrade().expect("focus services install in a live Page");
-        let main_frame = page.FrameTree().main_frame.clone();
-        Self::For(&main_frame, &page.main.Current())
-    }
-    pub(super) fn For(frame: &Rc<LocalFrame>, runtime: &Rc<FrameDocument>) -> Rc<Self> {
-        Rc::new(Self {
-            frame: LocalFrameBinding::For(frame, runtime),
-        })
-    }
-}
-impl LocalFrameFocusHost for LocalFrameFocusServices {
+// One LocalFrame's focus host (`LocalFrameFocusHost`, `FrameFocusEmbedder`)
+// over the frame's own owners. Interaction reads Layout, updates snap areas
+// and runs the Document focus leaves itself; this assembly only lends the
+// frame's LayoutEngine, enters its lifecycle barrier and routes the Page /
+// embedder effects.
+impl LocalFrameFocusHost for FrameClient {
     fn WithLayout(&self, read: &mut dyn FnMut(&layout::LayoutEngine)) -> bool {
-        let Some(owners) = self.frame.Owners() else {
+        let Some(owners) = self.BoundOwners() else {
             return false;
         };
         let doc = owners.Doc();
@@ -438,7 +430,7 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
         true
     }
     fn WithLayoutMut(&self, write: &mut dyn FnMut(&mut layout::LayoutEngine)) -> bool {
-        let Some(owners) = self.frame.Owners() else {
+        let Some(owners) = self.BoundOwners() else {
             return false;
         };
         let mut layout = owners.Doc().layout.borrow_mut();
@@ -446,7 +438,7 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
         true
     }
     fn HasView(&self) -> bool {
-        self.frame.Owners().is_some_and(|owners| {
+        self.BoundOwners().is_some_and(|owners| {
             let doc = owners.Doc();
             let active = doc.document.borrow().GetDocument().IsActive();
             // Kept: the main frame alone also waits for its first layout
@@ -457,20 +449,19 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
         })
     }
     fn IsPageFocused(&self) -> bool {
-        self.frame
-            .Owners()
+        self.BoundOwners()
             .is_some_and(|owners| owners.page.page_focused.get())
     }
     fn FrameTree(&self) -> Option<Rc<dyn FocusNavigationFrameTree>> {
-        let (domain, token) = self.frame.Domain()?;
+        let (domain, token) = self.FocusDomain()?;
         Some(NativeFocusFrameTree::ForFrame(&domain, token))
     }
     fn PageFocusTarget(
         &self,
         node: u64,
     ) -> Option<(Rc<FocusController>, FocusFrameRef, dom::Element)> {
-        self.frame.Owners()?;
-        let (domain, token) = self.frame.Domain()?;
+        self.BoundOwners()?;
+        let (domain, token) = self.FocusDomain()?;
         let controller = domain.FocusControllerOwner()?;
         Some((
             controller,
@@ -486,7 +477,7 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
         debug_assert!(false, "TakeFocus requires CanTakeFocus");
     }
     fn FrameEffect(&self, effect: FocusNavigationFrameEffect) {
-        let Some(owners) = self.frame.Owners() else {
+        let Some(owners) = self.BoundOwners() else {
             return;
         };
         match effect {
@@ -513,7 +504,7 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
         }
     }
     fn StopAutoscroll(&self, scope: &FocusDispatchScope<'_>) {
-        let Some(owners) = self.frame.Owners() else {
+        let Some(owners) = self.BoundOwners() else {
             return;
         };
         if !owners.is_main {
@@ -533,12 +524,12 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
         // InterestTargetController is not enabled by this embedding.
     }
     fn ApplyNativeScrollResult(&self, result: layout::values::NativeScrollResult) {
-        if let Some(owners) = self.frame.Owners() {
+        if let Some(owners) = self.BoundOwners() {
             owners.ApplyNativeScrollResult(result);
         }
     }
     fn FocusedElementChanged(&self, old: Option<u64>, new: Option<u64>, focus_type: FocusType) {
-        let Some(owners) = self.frame.Owners() else {
+        let Some(owners) = self.BoundOwners() else {
             return;
         };
         owners.page.ValidationMessageFocusChanged(new);
@@ -555,14 +546,14 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
         }
     }
 }
-impl FrameFocusEmbedder for LocalFrameFocusServices {
+impl FrameFocusEmbedder for FrameClient {
     fn FrameSelectionHost(
         &self,
     ) -> Rc<dyn interaction::embedder::editing::PageFrameSelectionHost> {
-        super::frame_selection_host::ResidentFrameSelectionHost::For(self.frame.clone())
+        self.SelectionHostClient()
     }
     fn DocumentEvents(&self, identity: u128) -> Option<Rc<FocusDocumentEventTarget>> {
-        let (domain, token) = self.frame.Domain()?;
+        let (domain, token) = self.FocusDomain()?;
         NativeFocusFrameTree::ForFrame(&domain, token).DocumentEvents(identity)
     }
 }
@@ -1060,7 +1051,7 @@ impl FrameDocument {
             super::lifecycle::FrameLifecycleHost::Child(Rc::downgrade(frame), Rc::downgrade(self)),
             &lifecycle,
         );
-        let services = LocalFrameFocusServices::For(frame, self);
+        let services = FrameClient::ForPreparedDocument(frame, self);
         let focus_frame = Rc::downgrade(frame);
         assert!(engine.Bind(interaction::mutation::InteractionBinding::FocusNavigation {
             host: services.clone(),
