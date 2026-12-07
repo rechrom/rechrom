@@ -1,64 +1,81 @@
-//! SelectType's host leaves over the same resident Document/Layout owners.
-//! Algorithms stay in Interaction/default; Page supplies lifecycle, task runner
-//! and ChromeClient/optional AXObjectCache notifications only.
-use super::local_frame_scroll::InteractionScrollOwner;
+//! SelectType's host leaves over the same resident Document/Layout owners,
+//! served by the frame's `FrameClient`. Algorithms stay in
+//! Interaction/default; Page supplies lifecycle, task runner and
+//! ChromeClient/optional AXObjectCache notifications only.
 use super::*;
 use interaction::embedder::forms::SelectControlHost;
 
-pub(super) struct ResidentSelectControlHost(InteractionScrollOwner);
+/// Installs the frame's `FrameClient` as the SelectControlHost of its
+/// Document's form controls.
+pub(super) struct ResidentSelectControlHost;
 impl ResidentSelectControlHost {
+    /// The main frame's Document.
     pub(super) fn Root(page: &Rc<PageState>, engine: &interaction::Interaction<'static>) {
         Self::Install(
-            InteractionScrollOwner::Root(MainDocumentPage::new(page)),
+            FrameClient::For(&page.FrameTree().main_frame),
             engine,
             &page.main,
         );
     }
+    /// A child frame's Document, bound while it may still be prepared
+    /// (LocalFrame::DidAttachDocument runs before the frame installs it).
     pub(super) fn Child(
         frame: &Rc<local_frame::LocalFrame>,
         runtime: &Rc<FrameDocument>,
         engine: &interaction::Interaction<'static>,
     ) {
         Self::Install(
-            InteractionScrollOwner::Child {
-                frame: Rc::downgrade(frame),
-                runtime: Rc::downgrade(runtime),
-            },
+            FrameClient::ForPreparedDocument(frame, runtime),
             engine,
-            &runtime,
+            runtime,
         );
     }
-    fn Install(
-        owner: InteractionScrollOwner,
+    pub(super) fn Install(
+        client: Rc<FrameClient>,
         engine: &interaction::Interaction<'static>,
         doc: &FrameDocument,
     ) {
-        let host = Rc::new(Self(owner));
         engine
             .FormControlState()
-            .SetSelectControlHost(&doc.document.Handle(), host);
-    }
-    fn Document(&self) -> Option<Rc<DocumentEngine>> {
-        Some(self.0.Doc()?.document.clone())
-    }
-    // A child frame's owners resolve only while its runtime is current
-    // (`Page()` goes through `ChildOwners`).
-    fn Engine(&self) -> Option<interaction::Interaction<'static>> {
-        let page = self.0.Page()?;
-        let domain = page.FrameTree();
-        domain.FocusInteraction(self.0.FrameIdentity()?)
-    }
-    fn EnsureLayout(&self) {
-        if let Some(page) = self.0.Page() {
-            if let Some(token) = self.0.FrameIdentity() {
-                page.EnsureFrameLayout(token);
-            }
-        }
+            .SetSelectControlHost(&doc.document.Handle(), client);
     }
 }
-impl dom::attribute_lifecycle::SelectControlLifecycle for ResidentSelectControlHost {
+impl FrameClient {
+    /// The frame's Document while it is still the one this client serves.
+    fn SelectControlDocument(&self) -> Option<Rc<DocumentEngine>> {
+        Some(self.BoundOwners()?.document.document.clone())
+    }
+    // A child frame's owners resolve only while its runtime is current
+    // (`BoundOwners`).
+    fn SelectControlEngine(&self) -> Option<interaction::Interaction<'static>> {
+        let owners = self.BoundOwners()?;
+        let domain = owners.page.FrameTree();
+        domain.FocusInteraction(owners.Token())
+    }
+    /// Document::UpdateStyleAndLayout for this frame.
+    fn SelectControlEnsureLayout(&self) {
+        if let Some(owners) = self.BoundOwners() {
+            owners.EnsureLayoutOutput();
+        }
+    }
+    /// The frame's LayoutEngine for one read, with its Document leased
+    /// (ScrollableArea reads its LayoutBox's node, LayoutObject::GetNode).
+    fn SelectControlWithLayout<T>(
+        &self,
+        query: impl FnOnce(&mut layout::LayoutEngine) -> T,
+    ) -> Option<T> {
+        let owners = self.BoundOwners()?;
+        let doc = owners.Doc();
+        let _document_lease = super::LeaseLayoutDocument(&doc.document);
+        let result = query(&mut doc.layout.borrow_mut());
+        Some(result)
+    }
+}
+impl dom::attribute_lifecycle::SelectControlLifecycle for FrameClient {
     fn TextStyleAndContentChanged(&self, select: u64) {
-        let (Some(engine), Some(document)) = (self.Engine(), self.Document()) else {
+        let (Some(engine), Some(document)) =
+            (self.SelectControlEngine(), self.SelectControlDocument())
+        else {
             return;
         };
         engine
@@ -69,7 +86,9 @@ impl dom::attribute_lifecycle::SelectControlLifecycle for ResidentSelectControlH
             .unwrap_or_else(|error| panic!("{error}"));
     }
     fn FinishedParsingChildren(&self, select: u64) {
-        let (Some(engine), Some(document)) = (self.Engine(), self.Document()) else {
+        let (Some(engine), Some(document)) =
+            (self.SelectControlEngine(), self.SelectControlDocument())
+        else {
             return;
         };
         engine
@@ -80,11 +99,13 @@ impl dom::attribute_lifecycle::SelectControlLifecycle for ResidentSelectControlH
             .unwrap_or_else(|error| panic!("{error}"));
     }
 }
-impl SelectControlHost for ResidentSelectControlHost {
+impl SelectControlHost for FrameClient {
     fn PostUserInteractionTask(&self, task: Box<dyn FnOnce()>) {
-        let Some(page) = self.0.Page() else {
+        let Some(owners) = self.BoundOwners() else {
             return;
         };
+        let page = owners.page;
+        // Kept: the task is keyed by the main frame's Document, as before.
         let document = page.main.document.borrow().GetDocument().RootHandle();
         page.popup_tasks.Post(
             document,
@@ -93,8 +114,8 @@ impl SelectControlHost for ResidentSelectControlHost {
         );
     }
     fn ScrollOptionIntoView(&self, select: u64, option: u64) {
-        self.EnsureLayout();
-        let Some(document) = self.Document() else {
+        self.SelectControlEnsureLayout();
+        let Some(document) = self.SelectControlDocument() else {
             return;
         };
         let container = {
@@ -116,54 +137,53 @@ impl SelectControlHost for ResidentSelectControlHost {
                 .Node(document.SelectListboxElement(select).unwrap_or(select))
                 .Id()
         };
-        if let Some(result) = self
-            .0
-            .WithLayout(|layout| {
-                layout
-                    .FormControl()
-                    .ScrollSelectOptionIntoView(container, option)
-            })
-        {
-            self.0.ApplyNativeScrollResult(result);
+        if let Some(result) = self.SelectControlWithLayout(|layout| {
+            layout
+                .FormControl()
+                .ScrollSelectOptionIntoView(container, option)
+        }) {
+            if let Some(owners) = self.BoundOwners() {
+                owners.ApplyNativeScrollResult(result);
+            }
         }
     }
     fn HasLayoutObject(&self, node: u64) -> bool {
-        self.0
-            .WithLayout(|layout| {
-                layout
-                    .EventRegistry()
-                    .EventRegistryLayout(Some(node))
-                    .is_some()
-            })
-            .unwrap_or(false)
+        self.SelectControlWithLayout(|layout| {
+            layout
+                .EventRegistry()
+                .EventRegistryLayout(Some(node))
+                .is_some()
+        })
+        .unwrap_or(false)
     }
     fn SetInnerModifiedStyleOutsideStyleRecalc(
         &self,
         inner: u64,
         style: foundation::Persistent<layout_style::style::computed_style::ComputedStyle>,
     ) {
-        self.0
-            .WithLayoutAndDocument(|layout, document| {
-                layout.Apply(document, layout::mutation::LayoutMutation::FormControl(
-                    layout::queries::form_control::FormControlMutation::SetInputModifiedStyleOutsideStyleRecalc {
-                        node_id: inner,
-                        style,
-                    },
-                ))
-            });
-        if let Some(page) = self.0.Page() {
-            page.ScheduleVisualUpdate();
+        let Some(owners) = self.BoundOwners() else {
+            return;
+        };
+        {
+            let doc = owners.Doc();
+            let owner = doc.document.borrow();
+            doc.layout.borrow_mut().Apply(owner.GetDocument(), layout::mutation::LayoutMutation::FormControl(
+                layout::queries::form_control::FormControlMutation::SetInputModifiedStyleOutsideStyleRecalc {
+                    node_id: inner,
+                    style,
+                },
+            ));
         }
+        owners.page.ScheduleVisualUpdate();
     }
     fn HasLayoutBox(&self, node: u64) -> bool {
-        self.0
-            .WithLayout(|layout| {
-                layout
-                    .Query().Output()
-                    .and_then(|output| output.Node(node))
-                    .is_some_and(|node| node.HitTestFacts().box_)
-            })
-            .unwrap_or(false)
+        self.SelectControlWithLayout(|layout| {
+            layout
+                .Query().Output()
+                .and_then(|output| output.Node(node))
+                .is_some_and(|node| node.HitTestFacts().box_)
+        })
+        .unwrap_or(false)
     }
     // No embedder AXObjectCache is attached: Document::ExistingAXObjectCache()
     // is null.
@@ -171,7 +191,7 @@ impl SelectControlHost for ResidentSelectControlHost {
         false
     }
     fn MultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]> {
-        let page = self.0.Page().expect("live select locale owner");
+        let page = self.BoundOwners().expect("live select locale owner").page;
         let text = page.client.borrow().MultipleOptionsSelectedText(count);
         text
     }

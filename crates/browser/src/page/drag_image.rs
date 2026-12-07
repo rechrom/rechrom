@@ -251,11 +251,8 @@ impl PageMouseFrameGeometry {
         pointer_geometry::PagePointerGeometryProvider(self.0.clone())
             .PrepareLifecycleExceptPaint()
             .map_err(|error| io::Error::other(format!("{error:?}")))?;
-        let main_frame = state.FrameTree().main_frame.clone();
         let main = state.main.Current();
-        let selection_host = super::frame_selection_host::ResidentFrameSelectionHost::For(
-            super::local_frame_focus::LocalFrameBinding::For(&main_frame, &main),
-        );
+        let selection_host = FrameClient::For(&state.FrameTree().main_frame);
         let bounds = interaction::embedder::editing::PageFrameSelectionHost::AbsoluteSelectionBounds(
             selection_host.as_ref(),
         );
