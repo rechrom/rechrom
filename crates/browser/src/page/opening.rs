@@ -106,7 +106,7 @@ pub(super) fn InstallRootDocumentInteraction(
         // LocalFrame::DidAttachDocument: the engine fans the new Document out
         // to every unit before anything binds over it. A Window's Interaction
         // was attached and bound when its script owners were created.
-        let domain = state.local_frames.get().expect("native FrameTree");
+        let domain = state.FrameTree();
         state
             .interaction_engine
             .AttachFrame(domain.root, interaction.clone());
@@ -178,8 +178,8 @@ pub(super) fn InstallRootDocumentInteraction(
     }));
     interaction.Bind(interaction::mutation::InteractionBinding::FormNavigationPreparation(Some(
         Rc::new(local_frame_navigation::FormNavigationPreparation::new(
-            state.local_frames.get().unwrap(),
-            state.local_frames.get().unwrap().root,
+            state.FrameTree(),
+            state.FrameTree().root,
         )),
     )));
     state
@@ -187,11 +187,11 @@ pub(super) fn InstallRootDocumentInteraction(
         .Focus()
         .SetController(interaction.FocusControllerOwner());
     if let Some(controller) = interaction.FocusControllerOwner() {
-        let domain = state.local_frames.get().expect("native FrameTree");
+        let domain = state.FrameTree();
         controller.SetFocusedFrame(domain.FocusFrame(domain.root), false);
     }
     {
-        let domain = state.local_frames.get().expect("native FrameTree");
+        let domain = state.FrameTree();
         interaction.SetEventHandlerEmbedding(
             &state.main.document.Handle(),
             native_event_handler_host::NativeEventHandlerEmbedding::new(domain, domain.root),
@@ -430,7 +430,7 @@ impl LoaderHost for PageLoaderHost<'_> {
         loader: Rc<loader::document_loader::DocumentLoaderNavigationState>,
     ) {
         loader.EnsureHistoryItemForWindow(self.state.main.document.borrow().GetDocument());
-        if let Some(domain) = self.state.local_frames.get() {
+        if let Some(domain) = Some(self.state.FrameTree()) {
             domain.InstallHistoryRestore(domain.root, &loader);
         }
         if let Some(scripts) = self.scripts.as_ref() {
@@ -562,7 +562,7 @@ impl PageLoaderHost<'_> {
         }
         previous.CancelImageEvents();
         previous.CancelStyleSheetEvents();
-        state.local_frames.get().unwrap().DetachChildren();
+        state.FrameTree().DetachChildren();
         let previous_interaction = state.RootInteraction();
         if let Some(interaction) = previous_interaction {
             interaction
@@ -627,8 +627,7 @@ impl PageLoaderHost<'_> {
         // media facts (before, their next style update compared and re-sent
         // them).
         state
-            .local_frames
-            .get()
+            .FrameTreeOpt()
             .unwrap()
             .ChildFramesAttachStyleEnvironment(&state);
         let (interaction, form_controller) = InstallRootDocumentInteraction(&state, self.scripts);

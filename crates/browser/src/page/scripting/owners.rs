@@ -266,7 +266,7 @@ impl PageWindowScriptSnapshot {
             // LocalFrame::DidAttachDocument for the Window's Document: the
             // engine fans it out to every unit before the realm, bootstrap
             // or any binding can dispatch over it.
-            let root = state.local_frames.get().unwrap().root;
+            let root = state.FrameTree().root;
             state
                 .interaction_engine
                 .AttachFrame(root, interaction.Engine().clone());
@@ -277,7 +277,7 @@ impl PageWindowScriptSnapshot {
         interaction.Engine().Bind(::interaction::mutation::InteractionBinding::WindowPerformance(
             state.MainDocument().window_performance_timing.EventTimingSource(),
         ));
-        interaction.BindFrameDomain(Rc::downgrade(state.local_frames.get().unwrap()));
+        interaction.BindFrameDomain(Rc::downgrade(state.FrameTree()));
         if initial {
             interaction.BindRealm(script.borrow().Realm());
         }
@@ -545,7 +545,7 @@ impl PageScripts {
             return Err(PageWindowPublishError::SameDocument);
         }
         state.BindWindowEventTiming(
-            state.local_frames.get().unwrap().root,
+            state.FrameTree().root,
             &state.main.document,
             &state.MainDocument().window_performance_timing,
         );
@@ -639,7 +639,7 @@ impl PageScripts {
         state
             .main
             .BindEventWindow(&next.window.web_api, &next.window.interaction, state.client.clone());
-        if let Some(factory) = state.local_frames.get().unwrap().script_factory.get() {
+        if let Some(factory) = state.FrameTree().script_factory.get() {
             factory.RebindRootWindow(&next.window);
         }
         self.flush_dynamic_scripts = None;

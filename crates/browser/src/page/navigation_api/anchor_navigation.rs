@@ -957,7 +957,7 @@ impl AnchorNavigationApi for NativeAnchorNavigationHost {
 }
 impl Page {
     pub fn CompleteAuxiliaryNavigationTarget(&self, request_id: u64, accepted: bool) {
-        let Some(domain) = self.state.local_frames.get() else {
+        let Some(domain) = Some(self.state.FrameTree()) else {
             return;
         };
         if domain

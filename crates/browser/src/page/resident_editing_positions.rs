@@ -33,7 +33,7 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
         let selection = state
             .interaction_engine
             .Editing()
-            .FrameSelection(state.local_frames.get().expect("native FrameTree").root)
+            .FrameSelection(state.FrameTree().root)
             .expect("canonical frame selection");
         let settings = state
             .interaction_text_settings

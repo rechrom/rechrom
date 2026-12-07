@@ -67,7 +67,7 @@ impl PageState {
         anchor: u64,
         show: Option<(Arc<[u16]>, Arc<[u16]>)>,
     ) {
-        let Some(domain) = self.local_frames.get() else {
+        let Some(domain) = Some(self.FrameTree()) else {
             return;
         };
         let frames = std::iter::once(domain.root)
@@ -121,13 +121,13 @@ impl PageState {
 }
 impl PageState {
     fn ValidationAnchorRevision(&self, frame: u64, control: u64) -> Option<u64> {
-        let owner = self.local_frames.get()?.Document(frame)?;
+        let owner = self.FrameTree().Document(frame)?;
         let owner = owner.borrow();
         let document = owner.GetDocument();
         Some(document.ElementInternalsValidationAnchorRevision(document.FindNodeById(control)?))
     }
     fn ValidationAnchor(&self, frame: u64, control: u64) -> Option<ValidationMessageRect> {
-        let domain = self.local_frames.get()?;
+        let domain = self.FrameTree();
         let owner = domain.Document(frame)?;
         let anchor = {
             let owner = owner.borrow();
@@ -238,7 +238,7 @@ impl PageState {
         else {
             return;
         };
-        let domain = self.local_frames.get().unwrap();
+        let domain = self.FrameTree();
         let Some(document) = domain.Document(frame) else {
             self.HideValidationMessage();
             return;

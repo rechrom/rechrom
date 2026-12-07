@@ -486,8 +486,7 @@ impl Page {
     pub fn SignalCloseWatchers(&self) -> bool {
         let domain = self
             .state
-            .local_frames
-            .get()
+            .FrameTreeOpt()
             .expect("Page LocalFrame domain");
         domain.SignalCloseWatchers(domain.root)
     }
@@ -512,7 +511,7 @@ impl Page {
                 task: timer,
             } = &task.task
             {
-                let domain = self.state.local_frames.get().unwrap();
+                let domain = self.state.FrameTree();
                 if *frame != domain.root {
                     if domain
                         .Frame(*frame)
@@ -539,7 +538,7 @@ impl Page {
                 task,
             } = &task.task
             {
-                let domain = self.state.local_frames.get().unwrap();
+                let domain = self.state.FrameTree();
                 if let Some(frame_owner) = domain.Frame(*frame) {
                     if frame_owner.generation.get() == *generation {
                         if let (Some(engine), Some(document)) =
@@ -561,7 +560,7 @@ impl Page {
             if let Some(scripts) = &mut self.scripts {
                 scripts.RunInteractionTask(task.task)?;
             } else {
-                let root = self.state.local_frames.get().unwrap().root;
+                let root = self.state.FrameTree().root;
                 let document = self.state.main.document.Handle();
                 let engine = &self.state.interaction_engine;
                 let ran = task.task.AdvanceInteraction(&mut |mutation| {

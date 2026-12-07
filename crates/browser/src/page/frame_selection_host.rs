@@ -251,7 +251,7 @@ impl
 {
     fn PageIsActive(&self) -> bool {
         self.Owners().is_some_and(|owners| {
-            owners.page.local_frames.get().is_some_and(|domain| {
+            Some(owners.page.FrameTree()).is_some_and(|domain| {
                 domain
                     .FocusControllerOwner()
                     .is_some_and(|controller| controller.IsActive())
@@ -630,7 +630,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         let Some(owner) = self.Owners() else {
             return false;
         };
-        let domain = owner.page.local_frames.get().expect("native FrameTree");
+        let domain = owner.page.FrameTree();
         let Some(controller) = domain.FocusControllerOwner() else {
             return false;
         };
@@ -649,7 +649,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
             .borrow()
             .ViewportToRootFrame(gfx::PointF::new(point.0 as f32, point.1 as f32));
         let point = gfx::Point::new(root.x().round() as i32, root.y().round() as i32);
-        let domain = owner.page.local_frames.get()?;
+        let domain = owner.page.FrameTree();
         let point = domain.RootPointToFrame(owner.Token(), point)?;
         Some((point.x(), point.y()))
     }

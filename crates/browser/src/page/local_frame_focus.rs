@@ -364,7 +364,7 @@ impl LocalFrameBinding {
                 Some((frame.domain.upgrade()?, frame.state.Identity()))
             }
             None => {
-                let domain = self.page.upgrade()?.local_frames.get()?.clone();
+                let domain = self.page.upgrade()?.FrameTree().clone();
                 let root = domain.root;
                 Some((domain, root))
             }
@@ -388,7 +388,7 @@ impl LocalFrameOwners {
     pub(super) fn Token(&self) -> u64 {
         self.child
             .as_ref()
-            .map_or(self.page.local_frames.get().unwrap().root, |(frame, _)| {
+            .map_or(self.page.FrameTree().root, |(frame, _)| {
                 frame.state.Identity()
             })
     }

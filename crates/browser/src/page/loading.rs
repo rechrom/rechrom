@@ -78,8 +78,7 @@ impl Page {
         self.loader_engine.Query().IsLoading()
             || self
                 .state
-                .local_frames
-                .get()
+                .FrameTreeOpt()
                 .unwrap()
                 .HasPendingNavigations()
     }
@@ -101,8 +100,7 @@ impl Page {
     pub(crate) fn SetLoadingWakeCallback(&mut self, callback: URLWakeCallback) {
         *self
             .state
-            .local_frames
-            .get()
+            .FrameTreeOpt()
             .unwrap()
             .loading_wake
             .borrow_mut() = Some(callback.clone());

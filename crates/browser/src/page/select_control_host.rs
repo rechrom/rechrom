@@ -45,7 +45,7 @@ impl ResidentSelectControlHost {
     // (`Page()` goes through `ChildOwners`).
     fn Engine(&self) -> Option<interaction::Interaction<'static>> {
         let page = self.0.Page()?;
-        let domain = page.local_frames.get()?;
+        let domain = page.FrameTree();
         domain.FocusInteraction(self.0.FrameIdentity()?)
     }
     fn EnsureLayout(&self) {

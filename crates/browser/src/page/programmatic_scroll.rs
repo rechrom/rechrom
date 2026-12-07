@@ -8,7 +8,7 @@ use interaction::embedder::scroll::{ProgrammaticScrollAnimatorRegistry, Programm
 impl PageState {
     /// The main frame's identity in the frame tree (its InteractionFrameId).
     pub(super) fn MainFrameIdentity(&self) -> u64 {
-        self.local_frames.get().expect("main frame tree").root
+        self.FrameTree().root
     }
     pub(super) fn InstallProgrammaticScroll(self: &Rc<Self>) {
         let owner = InteractionScrollOwner::Root(MainDocumentPage::new(self));
@@ -68,7 +68,7 @@ impl PageState {
         if self.ProgrammaticAnimations().TickAnimations(now) {
             self.animation_begin_frame_requested.set(true);
         }
-        if let Some(domain) = self.local_frames.get() {
+        if let Some(domain) = Some(self.FrameTree()) {
             domain.TickProgrammaticScroll(now);
         }
     }

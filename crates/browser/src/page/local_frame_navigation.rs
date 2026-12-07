@@ -309,7 +309,7 @@ impl LocalFrameDomain {
         let Some(page) = self.page.upgrade() else {
             return;
         };
-        let weak_domain = Rc::downgrade(page.local_frames.get().unwrap());
+        let weak_domain = Rc::downgrade(page.FrameTree());
         let generation = target_frame.as_ref().map(|frame| frame.generation.get());
         let document = self
             .Document(source)

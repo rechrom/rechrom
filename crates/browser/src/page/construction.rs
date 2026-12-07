@@ -244,14 +244,16 @@ impl PageState {
             BTreeSet::new(),
             window_performance_timing,
         );
-        let state = Rc::new(Self {
+        let state = Rc::new_cyclic(|page: &Weak<Self>| Self {
             web_view_zoom: Default::default(),
             native_event_handler_host: Default::default(),
             native_file_reader: RefCell::new(None),
             kill_ring: RefCell::new(None),
             context_menu_widget_geometry: Cell::new(None),
             frame_owner_loading_client: Default::default(),
-            local_frames: Default::default(),
+            // The Frame tree lives for the Page; main-frame navigations replace
+            // only the main frame's Document.
+            local_frames: local_frame::LocalFrameDomain::new(page.clone(), main_frame_view.clone()),
             main_frame_view,
             visual_viewport_identity,
             compositor_executor,
@@ -316,15 +318,12 @@ impl PageState {
             paint_resources_dirty: Cell::new(false),
             animation_begin_frame_requested: Cell::new(false),
         });
-        // The Frame tree lives for the Page; main-frame navigations replace
-        // only the main frame's Document.
-        let domain = local_frame::LocalFrameDomain::new(Rc::downgrade(&state), state.main_frame_view.clone());
+        let domain = state.local_frames.clone();
         let frame_client: Rc<dyn dom::frame_owner_loading::FrameOwnerLoadingClient> =
             Rc::new(frame_owner_loading::PageFrameOwnerLoadingClient {
                 domain: Rc::downgrade(&domain),
                 parent: domain.root,
             });
-        assert!(state.local_frames.set(domain).is_ok());
         assert!(state.frame_owner_loading_client.set(frame_client).is_ok());
         state.InstallMainDocument();
         state
@@ -554,7 +553,7 @@ impl PageState {
         // frame's identity.
         self.InstallProgrammaticScroll();
         self.BindWindowEventTiming(
-            self.local_frames.get().unwrap().root,
+            self.FrameTree().root,
             &self.main.document,
             &self.MainDocument().window_performance_timing,
         );

@@ -68,13 +68,13 @@ impl Page {
             // IntersectionObserverController::DeliverNotifications posted on
             // kInternalIntersectionObserver: the root Window's callbacks run
             // in its invocation.
-            let domain = self.state.local_frames.get().unwrap().clone();
+            let domain = self.state.FrameTree().clone();
             match &mut self.scripts {
                 Some(scripts) => scripts.RunIntersectionTask(&domain),
                 None => domain.RunIntersectionTask(),
             }
         }
-        self.state.local_frames.get().unwrap().RunFormStateTask();
+        self.state.FrameTree().RunFormStateTask();
         self.RunGestureTimeouts()?;
         if self.begin_frame.source.is_none() {
             self.FlushFrameInputs()?;
@@ -148,8 +148,7 @@ impl Page {
             {
                 let _trace = browser_tracing::span("lifecycle", "Page.AdvanceNavigations");
                 self.state
-                    .local_frames
-                    .get()
+                    .FrameTreeOpt()
                     .unwrap()
                     .AdvanceNavigations(milliseconds)?;
             }
@@ -207,8 +206,7 @@ impl Page {
             caret_deadline,
             self.state.popup_tasks.NextDeadline(),
             self.state
-                .local_frames
-                .get()
+                .FrameTreeOpt()
                 .unwrap()
                 .intersection_deadline
                 .get(),

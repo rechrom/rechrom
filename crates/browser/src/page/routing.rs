@@ -238,7 +238,7 @@ impl PageState {
             ::interaction::output::InteractionOutput::Effect(
                 ::interaction::output::InteractionEffect::SignalCloseWatchers,
             ) => {
-                let domain = self.local_frames.get().expect("Page LocalFrame domain");
+                let domain = self.FrameTree();
                 domain.WithInputListeners(domain.root, |engine, document| {
                     engine
                         .SignalCloseWatchers(document)
@@ -248,14 +248,13 @@ impl PageState {
             ::interaction::output::InteractionOutput::Effect(
                 ::interaction::output::InteractionEffect::NotifyHistoryUserActivation(now),
             ) => {
-                let domain = self.local_frames.get().expect("Page LocalFrame domain");
+                let domain = self.FrameTree();
                 domain.NotifyHistoryUserActivation(domain.root, now);
             }
             ::interaction::output::InteractionOutput::Effect(
                 ::interaction::output::InteractionEffect::ConsumeHistoryUserActivation,
             ) => {
-                self.local_frames
-                    .get()
+                self.FrameTreeOpt()
                     .expect("Page LocalFrame domain")
                     .ConsumeHistoryUserActivation();
             }
@@ -304,8 +303,8 @@ impl PageState {
                     .map(|resources| resources.BaseURL())
                     .unwrap_or_default();
                 match crate::form_submission::BuildRequest(&base, &parameters, &entries) {
-                    Ok(Some(request)) => self.local_frames.get().unwrap().RouteTargetNavigation(
-                        self.local_frames.get().unwrap().root,
+                    Ok(Some(request)) => self.FrameTree().RouteTargetNavigation(
+                        self.FrameTree().root,
                         request,
                         parameters.scheduling.clone(),
                     ),

@@ -14,7 +14,7 @@ impl PageState {
     /// frame's included (LocalFrameDomain::EnsureFocusLayout walks the
     /// ancestors first); a failure reaches the PageClient.
     pub(super) fn EnsureFrameLayout(&self, token: u64) {
-        let Some(domain) = self.local_frames.get() else {
+        let Some(domain) = Some(self.FrameTree()) else {
             return;
         };
         if token == domain.root {
@@ -31,7 +31,7 @@ impl PageState {
     /// Blink's ordinary targeted scrollbar paint invalidation, in the owning
     /// frame, then the pending compositor scroll offsets of that main frame.
     fn InvalidateCompositedScrollbarPaint(&self, element: foundation::CompositorElementId) {
-        let frames = self.local_frames.get().unwrap();
+        let frames = self.FrameTree();
         let requested_main_frame = frames.InvalidateCompositorScrollbarElement(element) || {
             let target = {
                 let _document_lease = super::LeaseLayoutDocument(&self.main.document);
@@ -504,8 +504,7 @@ impl PointerFrameState {
     /// for the main frame).
     fn PointFromRoot(&self, point: gfx::Point) -> gfx::Point {
         self.page
-            .local_frames
-            .get()
+            .FrameTreeOpt()
             .expect("retained FrameTree")
             .RootPointToFrame(self.identity, point)
             .expect("prepared embedded owner coordinates")

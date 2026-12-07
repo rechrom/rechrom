@@ -148,7 +148,7 @@ impl Page {
         // synchronous lifecycle barrier as ordinary EventHandler input before
         // either the child-frame or local-frame hit-test borrows fragments.
         self.CompleteLifecycleForImmediateInput()?;
-        let domain = self.state.local_frames.get().unwrap();
+        let domain = self.state.FrameTree();
         if let Some((child, node)) = domain.HitInputTarget(point)? {
             let runtime = child
                 .runtime
@@ -201,7 +201,7 @@ impl Page {
             paths: &paint_skia::path_hit_test::SkiaPathHitTestFactory,
             lifecycle_clean: true,
             child_frames: &super::local_frame::LocalFrameQueries {
-                domain: self.state.local_frames.get().unwrap(),
+                domain: self.state.FrameTree(),
                 paint: &paint,
             },
             native_paths: Arc::new(paint_skia::svg_shape_path::SkiaNativePathFactory),
@@ -224,8 +224,7 @@ impl Page {
     }
     fn CommitCompositorScrollOffsets(&mut self) {
         self.state
-            .local_frames
-            .get()
+            .FrameTreeOpt()
             .unwrap()
             .CommitCompositorScrollOffsets();
     }
@@ -283,8 +282,7 @@ impl Page {
         let Some(update) = main else {
             let target = self
                 .state
-                .local_frames
-                .get()
+                .FrameTreeOpt()
                 .unwrap()
                 .ReflectCompositorScrollElement(native_element, offset, source_type);
             self.processed_compositor_scroll_sequence = sequence;
@@ -475,8 +473,7 @@ impl Page {
                         foundation::CompositorElementId::new(element.GetInternalValue());
                     if self
                         .state
-                        .local_frames
-                        .get()
+                        .FrameTreeOpt()
                         .unwrap()
                         .UpdateCompositorScrollbarsHiddenElement(native_element, hidden)
                     {

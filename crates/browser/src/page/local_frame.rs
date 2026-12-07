@@ -1509,3 +1509,14 @@ impl LocalFrameDomain {
         self.main_frame.view.get().expect("main frame view")
     }
 }
+
+impl PageState {
+    /// The Page's frame tree (Page::MainFrame and its descendants).
+    pub(super) fn FrameTree(&self) -> &Rc<LocalFrameDomain> {
+        &self.local_frames
+    }
+    /// The frame tree, for call sites written against the former optional field.
+    pub(super) fn FrameTreeOpt(&self) -> Option<&Rc<LocalFrameDomain>> {
+        Some(&self.local_frames)
+    }
+}

@@ -49,7 +49,7 @@ impl Page {
         fragments: PaintFragmentCursor<'_>,
     ) -> Result<interaction::output::InteractionResult, interaction::output::InteractionError>
     {
-        let root = self.state.local_frames.get().expect("Page LocalFrame domain").root;
+        let root = self.state.FrameTree().root;
         self.state.interaction_engine.Advance(
             &root,
             mutation,
@@ -82,15 +82,13 @@ impl Page {
                 .CompleteFormSubmissions(&self.interaction, &self.state.main.document.Handle());
         }
         self.state
-            .local_frames
-            .get()
+            .FrameTreeOpt()
             .unwrap()
             .CompleteChildInputEffects();
         if self.interaction.TakeUnbufferedInputRequest()
             || self
                 .state
-                .local_frames
-                .get()
+                .FrameTreeOpt()
                 .unwrap()
                 .TakeChildUnbufferedInputRequest()
         {
@@ -194,15 +192,13 @@ impl Page {
             result
         };
         self.state
-            .local_frames
-            .get()
+            .FrameTreeOpt()
             .unwrap()
             .CompleteChildInputEffects();
         if self.interaction.TakeUnbufferedInputRequest()
             || self
                 .state
-                .local_frames
-                .get()
+                .FrameTreeOpt()
                 .unwrap()
                 .TakeChildUnbufferedInputRequest()
         {
@@ -549,7 +545,7 @@ impl Page {
         if let Some(interaction) = self.state.main.popup_interaction.borrow().upgrade() {
             interaction.SetFormStateFileReader(reader.clone());
         }
-        if let Some(domain) = self.state.local_frames.get() {
+        if let Some(domain) = Some(self.state.FrameTree()) {
             for frame in domain.frames.borrow().values() {
                 if let Some(runtime) = frame.runtime.borrow().as_ref() {
                     if let Some(controller) =
@@ -766,7 +762,7 @@ impl Page {
                             paths: &paint_skia::path_hit_test::SkiaPathHitTestFactory,
                             lifecycle_clean: query.is_some(),
                             child_frames: &local_frame::LocalFrameQueries {
-                                domain: self.state.local_frames.get().unwrap(),
+                                domain: self.state.FrameTree(),
                                 paint: &paint,
                             },
                             native_paths: Arc::new(

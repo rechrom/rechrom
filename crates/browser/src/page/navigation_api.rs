@@ -36,7 +36,7 @@ impl PageState {
         &self,
         item: &HistoryItem,
     ) -> Arc<navigation_history::HistoryItemSnapshot> {
-        if let Some(domain) = self.local_frames.get() {
+        if let Some(domain) = Some(self.FrameTree()) {
             return domain.SnapshotHistoryItem(item, domain.root);
         }
         SnapshotHistoryItem(
@@ -64,7 +64,7 @@ impl PageState {
             .borrow_mut()
             .DidCommitChildHistory(snapshot, load);
         if load == FrameLoadType::Standard {
-            if let Some(domain) = self.local_frames.get() {
+            if let Some(domain) = Some(self.FrameTree()) {
                 domain.session_entry_id.set(None);
                 let mut state = domain.session_history_state.get();
                 state.IncreaseHistoryListFromNavigation();
@@ -175,7 +175,7 @@ impl NavigationPageHost for PageNavigationHost {
             return;
         };
         if self.IsRoot() {
-            if let Some(domain) = page.local_frames.get() {
+            if let Some(domain) = Some(page.FrameTree()) {
                 domain.SetMirrorHistoryState(navigation_history::SessionHistoryState { offset, length });
             }
             let snapshot = page.SnapshotCurrentHistoryItem(item);
@@ -213,7 +213,7 @@ impl NavigationPageHost for PageNavigationHost {
         }
     }
     fn SessionHistoryState(&self) -> Option<navigation_history::SessionHistoryState> {
-        let domain = self.Page()?.local_frames.get()?.clone();
+        let domain = self.Page()?.FrameTree().clone();
         Some(domain.session_history_state.get())
     }
     fn DidCommit(&self, url: &str) {
@@ -309,12 +309,12 @@ impl NavigationPageHost for PageNavigationHost {
         if !self.IsRoot() {
             return;
         }
-        if let Some(domain) = self.Page().and_then(|page| page.local_frames.get().cloned()) {
+        if let Some(domain) = self.Page().and_then(|page| Some(page.FrameTree().clone())) {
             *domain.root_navigation.borrow_mut() = Rc::downgrade(window);
         }
     }
     fn AnchorNavigationHost(&self) -> Option<Rc<dyn interaction::embedder::navigation::AnchorNavigationHost>> {
-        let domain = self.Page()?.local_frames.get()?.clone();
+        let domain = self.Page()?.FrameTree().clone();
         let identity = self.Frame().map_or(domain.root, |frame| frame.state.Identity());
         let host: Rc<dyn interaction::embedder::navigation::AnchorNavigationHost> =
             domain.AnchorNavigationHost(identity)?;
@@ -323,7 +323,7 @@ impl NavigationPageHost for PageNavigationHost {
     fn FrameLoadRequestEnvironment(&self) -> Rc<dyn FrameLoadRequestEnvironment> {
         let domain = self
             .Page()
-            .and_then(|page| page.local_frames.get().cloned())
+            .and_then(|page| Some(page.FrameTree().clone()))
             .expect("live Window FrameTree");
         let identity = self.Frame().map_or(domain.root, |frame| frame.state.Identity());
         domain

@@ -66,7 +66,7 @@ impl PageState {
         *self.main.resources.borrow_mut() = Some(resources);
     }
     pub(super) fn CreateWebApiDOMHost(self: &Rc<Self>) -> DOMBindingsHost {
-        let domain = self.local_frames.get().unwrap();
+        let domain = self.FrameTree();
         let state = MainDocumentPage::new(self);
         DOMBindingsHost {
             // The Web Animations API's door (`web_animations`): the
@@ -94,7 +94,7 @@ impl PageState {
         *self.main.bindings.borrow_mut() = Rc::downgrade(bindings);
         self.main.blocking_wheel_targets.borrow_mut().take();
         self.main.blocking_wheel_invalidation_bindings.set(0);
-        if let Some(domain) = self.local_frames.get() {
+        if let Some(domain) = Some(self.FrameTree()) {
             // The callback clears the cache of the main Document it was
             // bound for; only that Document may retain targets for these
             // bindings.

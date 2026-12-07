@@ -785,7 +785,7 @@ struct PageState {
     kill_ring: RefCell<Option<Rc<dyn interaction::embedder::editing::KillRingPlatform>>>,
     context_menu_widget_geometry: Cell<Option<interaction::embedder::event_handler::NativeContextMenuWidgetGeometry>>,
     frame_owner_loading_client: std::cell::OnceCell<Rc<dyn dom::frame_owner_loading::FrameOwnerLoadingClient>>,
-    local_frames: std::cell::OnceCell<Rc<local_frame::LocalFrameDomain>>,
+    local_frames: Rc<local_frame::LocalFrameDomain>,
     /// The main frame's LocalFrameView; it survives Document swaps, as a
     /// child frame's view does.
     main_frame_view: Rc<local_frame::LocalFrameView>,
@@ -1207,7 +1207,7 @@ impl PageState {
     }
     /// The root frame's Interaction, as the engine's frame registry holds it.
     fn RootInteraction(&self) -> Option<interaction::Interaction<'static>> {
-        let root = self.local_frames.get()?.root;
+        let root = self.FrameTree().root;
         self.interaction_engine.Frame(&root)
     }
     /// The main frame's current per-Document state.
@@ -1611,7 +1611,7 @@ impl PageState {
     /// frame's Document.
     pub(super) fn MediaQueryAffectingValueChangedForLocalSubtree(&self) {
         self.MediaQueryAffectingValueChanged();
-        if let Some(domain) = self.local_frames.get() {
+        if let Some(domain) = Some(self.FrameTree()) {
             domain.ChildFramesMediaQueryAffectingValueChanged(self);
         }
     }
@@ -1960,8 +1960,7 @@ impl Page {
             .is_some_and(|scripts| scripts.HasBlockingWheelListener())
             || self
                 .state
-                .local_frames
-                .get()
+                .FrameTreeOpt()
                 .is_some_and(|frames| frames.HasBlockingWheelListener())
     }
 
@@ -1971,7 +1970,7 @@ impl Page {
     /// their DOM ancestors.
     pub(crate) fn BlockingWheelEventRegions(&self) -> ::interaction::output::BlockingWheelEventRegions {
         let frame_sequence = self.frame.as_ref().map_or(0, |frame| frame.sequence);
-        let (child_targets, child_pending) = self.state.local_frames.get().map_or_else(
+        let (child_targets, child_pending) = Some(self.state.FrameTree()).map_or_else(
             || (Vec::new(), false),
             |frames| frames.BlockingWheelListenerTargets(),
         );
@@ -2715,7 +2714,7 @@ impl DocumentResourceFetcherClient for ResourceClient<'_> {
 impl Drop for Page {
     fn drop(&mut self) {
         self.state.HideValidationMessage();
-        self.state.local_frames.get().unwrap().DetachChildren();
+        self.state.FrameTree().DetachChildren();
         PageState::ShutdownDocumentEngines(&self.state.main);
         self.state
             .main.document

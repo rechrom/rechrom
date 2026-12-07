@@ -50,7 +50,7 @@ impl PagePointerGeometryProvider {
         let state = self.0.upgrade().ok_or(PointerGeometryError::Detached)?;
         QueryFrame(
             &state,
-            state.local_frames.get().unwrap(),
+            state.FrameTree(),
             &state.main,
             &RootViewport,
             Rc::new(super::resident_editing_positions::PageResidentEditingPositions(

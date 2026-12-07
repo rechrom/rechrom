@@ -169,8 +169,7 @@ impl PageScripts {
             &owners.window,
         ));
         assert!(state
-            .local_frames
-            .get()
+            .FrameTreeOpt()
             .unwrap()
             .script_factory
             .set(factory)
@@ -323,7 +322,7 @@ impl PageScripts {
     /// own Window.
     pub(super) fn DispatchPendingScrollEvents(&mut self) {
         self.DispatchMainFramePendingScrollEvents();
-        let domain = self.owners.state.local_frames.get().cloned();
+        let domain = Some(self.owners.state.FrameTree().clone());
         if let Some(domain) = domain {
             domain.DispatchChildFramesPendingScrollEvents();
         }
@@ -539,8 +538,7 @@ impl PageScripts {
             self.owners.window.web_api.NextTaskDeadline(now),
             self.owners
                 .state
-                .local_frames
-                .get()
+                .FrameTreeOpt()
                 .unwrap()
                 .ChildTaskDeadline(now),
         ]
@@ -669,7 +667,7 @@ impl PageScripts {
     > {
         let interaction = self.owners.window.interaction.clone();
         let state = self.owners.state.clone();
-        let root = state.local_frames.get().expect("Page LocalFrame domain").root;
+        let root = state.FrameTree().root;
         let document = self.owners.window.document.Handle();
         let realm = self.script.borrow().Realm().clone();
         let mut mutation = Some(mutation);

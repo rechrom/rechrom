@@ -69,7 +69,7 @@ impl EventTimingEnvironment for WindowEventTimingEnvironment {
         let (Some(page), Some(document)) = (self.page.upgrade(), self.Document()) else {
             return false;
         };
-        let Some(domain) = page.local_frames.get() else {
+        let Some(domain) = Some(page.FrameTree()) else {
             return false;
         };
         domain
@@ -136,7 +136,7 @@ impl PageState {
         if let Some(performance) = self.MainDocument().window_performance_timing.ExistingEventTimingSource() {
             callback(&performance);
         }
-        if let Some(domain) = self.local_frames.get() {
+        if let Some(domain) = Some(self.FrameTree()) {
             for frame in domain.frames.borrow().values() {
                 if let Some(performance) = frame
                     .window_performance_timing

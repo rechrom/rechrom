@@ -316,7 +316,7 @@ impl Page {
         // frame, whether or not this update produces new paint for it. A
         // child Document that commits after the Page's last paint commit
         // still reaches its first rendering opportunity here.
-        self.state.local_frames.get().unwrap().DidBeginRendering();
+        self.state.FrameTree().DidBeginRendering();
         let prologue_trace = browser_tracing::span("lifecycle", "Page.BeginMainFramePrologue");
         let render_start = self.state.InteractionEventClock().Now();
         let performance = self.state.MainDocument().window_performance_timing.EventTimingSource();
@@ -405,8 +405,7 @@ impl Page {
                 }
             }
             self.state
-                .local_frames
-                .get()
+                .FrameTreeOpt()
                 .unwrap()
                 .TickInteractionScroll(args.frame_time);
             // AutoscrollController::Animate updates selection and invokes the
@@ -450,8 +449,7 @@ impl Page {
                 }
             }
             self.state
-                .local_frames
-                .get()
+                .FrameTreeOpt()
                 .unwrap()
                 .AnimateChildAutoscroll(args.frame_time)?;
             // The scroll event observes the new visual scroll offset. Commit

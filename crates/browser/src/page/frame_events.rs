@@ -475,8 +475,7 @@ impl PageState {
     pub(super) fn HasPendingScrollEvents(&self) -> bool {
         self.main.document.HasPendingScrollEvents()
             || self
-                .local_frames
-                .get()
+                .FrameTreeOpt()
                 .is_some_and(|domain| domain.ChildFramesHavePendingScrollEvents())
     }
 }

@@ -153,7 +153,7 @@ pub(super) fn UpdateLifecycleToPrePaintClean(state: &Rc<PageState>) -> Option<()
     // display list and publishes no CompositorFrame.
     if state.DocumentLifecycle().GetState()
         < dom::document_lifecycle::LifecycleState::PrePaintClean
-        || state.local_frames.get().unwrap().NeedsLifecycle()
+        || state.FrameTree().NeedsLifecycle()
         || !resident_hit_test_ready
     {
         let mut layout = state.main.layout.borrow_mut();
@@ -166,8 +166,7 @@ pub(super) fn UpdateLifecycleToPrePaintClean(state: &Rc<PageState>) -> Option<()
         }
         drop(layout);
         let children = state
-            .local_frames
-            .get()
+            .FrameTreeOpt()
             .unwrap()
             .PreparePaint(&state.main.layout.borrow())
             .ok()?;
@@ -285,7 +284,7 @@ impl Page {
             self.state.UpdateValidationMessage();
         }
         let _trace = browser_tracing::span("lifecycle", "Page.UpdateIntersections");
-        self.state.local_frames.get().unwrap().UpdateIntersections()
+        self.state.FrameTree().UpdateIntersections()
     }
 
     /// LocalFrameView::UpdateLifecyclePhasesInternal's ResizeObserver loop
@@ -332,7 +331,7 @@ impl Page {
     /// observer tasks have run, request that rendering opportunity; the
     /// BeginMainFrame's post-lifecycle step computes the intersections.
     fn ScheduleDueIntersectionObservation(&mut self) {
-        let domain = self.state.local_frames.get().unwrap();
+        let domain = self.state.FrameTree();
         let Some(deadline) = domain.intersection_deadline.get() else {
             return;
         };
@@ -650,8 +649,7 @@ impl Page {
         };
         if rendering_blocked {
             self.state
-                .local_frames
-                .get()
+                .FrameTreeOpt()
                 .unwrap()
                 .MainFrameView()
                 .lifecycle_updates_throttled
@@ -660,8 +658,7 @@ impl Page {
             return Ok(());
         }
         self.state
-            .local_frames
-            .get()
+            .FrameTreeOpt()
             .unwrap()
             .MainFrameView()
             .lifecycle_updates_throttled
@@ -688,7 +685,7 @@ impl Page {
         // Subsequent task turns continue polling those completions normally.
         let retained_input_only = (self.state.scroll_only.get()
             || self.state.paint_resources_dirty.get())
-            && !self.state.local_frames.get().unwrap().NeedsLifecycle()
+            && !self.state.FrameTree().NeedsLifecycle()
             && self.frame.is_some()
             && !self.editing_paint_dirty
             && !self.document_image_environment_dirty
@@ -826,7 +823,7 @@ impl Page {
         let frame_present = self.frame.is_some();
         let presented_layout_current = self.PresentedFrameHasCurrentLayoutResult();
         let style_impact_empty = self.state.main.document.borrow().GetStyleImpact().IsEmpty();
-        let local_frame_lifecycle_pending = self.state.local_frames.get().unwrap().NeedsLifecycle();
+        let local_frame_lifecycle_pending = self.state.FrameTree().NeedsLifecycle();
         browser_tracing::instant(
             "lifecycle",
             "Page.FrameRetentionDecision",
@@ -979,7 +976,7 @@ impl Page {
         trace.set("layout_advanced", layout_advanced as u8 as f64);
         let layout_done = profile.map(|start| start.elapsed());
         if !layout_advanced
-            && !self.state.local_frames.get().unwrap().NeedsLifecycle()
+            && !self.state.FrameTree().NeedsLifecycle()
             && self.frame.is_some()
             && !self.editing_paint_dirty
             && !self.document_image_environment_dirty
@@ -1089,8 +1086,7 @@ impl Page {
                 ));
         let child_paint = self
             .state
-            .local_frames
-            .get()
+            .FrameTreeOpt()
             .unwrap()
             .PreparePaint(&self.state.main.layout.borrow())?;
         drop(prepare_trace);
@@ -1245,8 +1241,7 @@ impl Page {
         };
         let commit_trace = browser_tracing::span("lifecycle", "Page.CommitPaintToLayout");
         self.state
-            .local_frames
-            .get()
+            .FrameTreeOpt()
             .unwrap()
             .CommitPaint(child_paint);
         let fragments = self.state.ResidentLayoutResultHandle();
@@ -1604,7 +1599,7 @@ impl PageState {
                     lifecycle
                         .AdvanceTo(dom::document_lifecycle::LifecycleState::AfterPerformLayout);
                     lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::LayoutClean);
-                    if let Some(domain) = self.local_frames.get() {
+                    if let Some(domain) = Some(self.FrameTree()) {
                         domain.MainFrameView().DidLayout();
                     }
                     // Apply ready (including MemoryCache) font responses at
