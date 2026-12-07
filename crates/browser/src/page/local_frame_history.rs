@@ -70,30 +70,28 @@ impl FrameAdapter for FrameNameAdapter<'_> {
 impl FrameTree {
     pub(super) fn SetMirrorHistoryState(&self, state: navigation_history::SessionHistoryState) {
         self.session_history_state.set(state);
-        if let Some(root) = self.root_navigation.borrow().upgrade() {
-            root.SetSessionHistoryState(state);
-        }
-        for frame in self.frames.borrow().values() {
+        // Each LocalFrame's Window (LocalFrame::DomWindow), the main frame's
+        // included, mirrors the browser's session history.
+        let frames: Vec<_> = std::iter::once(self.main_frame.clone())
+            .chain(self.frames.borrow().values().cloned())
+            .collect();
+        for frame in frames {
             if let Some(window) = frame.DomWindow() {
                 window.navigation.SetSessionHistoryState(state);
             }
         }
     }
+    /// The DocumentLoader of frame `frame`'s current Document.
+    fn FrameDocumentLoader(
+        &self,
+        frame: u64,
+    ) -> Option<Rc<loader::document_loader::DocumentLoaderNavigationState>> {
+        self.FrameDocument(frame)?.DocumentLoaderNavigation()
+    }
     fn MatchesItemTree(&self, frame: u64, expected: &HistoryItemSnapshot) -> bool {
-        let current = if frame == self.root {
-            self.page
-                .upgrade()
-                .and_then(|page| page.DocumentLoaderNavigation().CurrentHistoryItem())
-        } else {
-            self.Frame(frame).and_then(|frame| {
-                frame.runtime.borrow().as_ref().and_then(|runtime| {
-                    runtime
-                        .navigation_state
-                        .get()
-                        .and_then(|loader| loader.CurrentHistoryItem())
-                })
-            })
-        };
+        let current = self
+            .FrameDocumentLoader(frame)
+            .and_then(|loader| loader.CurrentHistoryItem());
         if !current.is_some_and(|item| item.IsSameItem(expected)) {
             return false;
         }
@@ -114,23 +112,9 @@ impl FrameTree {
     }
     fn CommitSameDocumentWithoutScript(&self, frame: u64, snapshot: &HistoryItemSnapshot) {
         let document = self.Document(frame).expect("live history document");
-        let loader = if frame == self.root {
-            self.page
-                .upgrade()
-                .expect("live Page")
-                .DocumentLoaderNavigation()
-        } else {
-            self.Frame(frame)
-                .expect("live child")
-                .runtime
-                .borrow()
-                .as_ref()
-                .expect("child document")
-                .navigation_state
-                .get()
-                .expect("committed child loader")
-                .clone()
-        };
+        let loader = self
+            .FrameDocumentLoader(frame)
+            .expect("committed frame DocumentLoader");
         // DocumentLoader runs the commit; this Document has no script realm.
         loader.CommitHistoryTraversalWithoutScript(&mut document.borrow_mut(), snapshot);
         if let Some(child) = self.Frame(frame) {
@@ -245,12 +229,9 @@ impl FrameTree {
                 })
             })
             .collect();
-        let restore = if frame == self.root {
-            self.main_frame.navigation.borrow().pending_history_restore.clone()
-        } else {
-            self.Frame(frame)
-                .and_then(|frame| frame.navigation.borrow().committed_history_restore.clone())
-        };
+        let restore = self
+            .FrameOrMain(frame)
+            .and_then(|frame| frame.navigation.borrow().committed_history_restore.clone());
         if let Some(restore) = restore {
             for child in restore.children.iter() {
                 if !children
@@ -275,6 +256,8 @@ impl FrameTree {
             .CrossDocumentNavigationMetadata()
             .filter(|metadata| metadata.load_type.IsTraversal())
             .and_then(|metadata| metadata.history_item);
+        // The outermost main frame's commit carries the browser's session
+        // history (NavigationApi's entries come from its commit params).
         if frame == self.root {
             self.SetMirrorHistoryState(
                 navigation_history::SessionHistoryState::ForCommittedNavigation(
@@ -287,18 +270,16 @@ impl FrameTree {
                     .and_then(|metadata| metadata.history_item)
                     .and_then(|item| item.session_entry_id),
             );
-            self.main_frame.navigation.borrow_mut().pending_history_restore = snapshot;
-        } else if let Some(frame) = self.Frame(frame) {
+        }
+        // The committed item tree the frame's new children match against.
+        if let Some(frame) = self.FrameOrMain(frame) {
             frame.navigation.borrow_mut().committed_history_restore = snapshot;
         }
     }
     pub(super) fn MatchChildHistory(&self, frame: &LocalFrame) {
-        let parent = if frame.parent == self.root {
-            self.main_frame.navigation.borrow().pending_history_restore.clone()
-        } else {
-            self.Frame(frame.parent)
-                .and_then(|parent| parent.navigation.borrow().committed_history_restore.clone())
-        };
+        let parent = self
+            .FrameOrMain(frame.parent)
+            .and_then(|parent| parent.navigation.borrow().committed_history_restore.clone());
         let Some(parent) = parent else {
             return;
         };
@@ -352,7 +333,7 @@ impl Page {
         self.state.SaveHistoryState();
         domain.session_entry_id.set(destination.session_entry_id);
         domain.SetMirrorHistoryState(state);
-        domain.main_frame.navigation.borrow_mut().pending_history_restore = Some(destination.clone());
+        domain.main_frame.navigation.borrow_mut().committed_history_restore = Some(destination.clone());
         let children_changed = domain.TraverseChildren(domain.root, &destination);
         if current.ItemSequenceNumber() != destination.item_sequence_number {
             if let Some(scripts) = self.scripts.as_ref() {

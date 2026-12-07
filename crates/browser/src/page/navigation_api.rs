@@ -113,12 +113,39 @@ pub(super) fn InstallNavigationWindow(
     )
 }
 
+/// The DocumentLoader owners a frame's Document carries (the DocumentLoader
+/// of the frame's FrameLoader, for the main frame and an iframe alike).
+#[allow(non_snake_case)]
+impl FrameDocument {
+    /// DocumentLoader's navigation state for this Document: the owners the
+    /// committing LoaderEngine published on it, else the committed
+    /// DocumentLoader state the frame installed at InitializeWindow.
+    pub(super) fn DocumentLoaderNavigation(
+        &self,
+    ) -> Option<Rc<loader::document_loader::DocumentLoaderNavigationState>> {
+        self.document_loader_owners
+            .borrow()
+            .as_ref()
+            .map(|owners| owners.navigation.clone())
+            .or_else(|| self.navigation_state.get().cloned())
+    }
+    /// The published DocumentLoader lifecycle is still loading.
+    fn DocumentLoaderIsLoading(&self) -> bool {
+        self.document_loader_owners
+            .borrow()
+            .as_ref()
+            .is_some_and(|owners| owners.lifecycle.IsLoading())
+    }
+}
+
 /// The navigation host of one frame's Window (LocalDOMWindow's LocalFrame),
-/// the main frame's included. The main frame's Window belongs to the Page's
-/// local root Document: the Page owns its session history, its
-/// DocumentLoader navigation state and its PageClient requests, and serves
-/// it only while that Document is the Page's main Document. A child frame's
-/// Window reaches the Page through its frame (Frame::GetPage).
+/// one path for the main frame and an iframe: the Window reaches its
+/// LocalFrame, FrameLoader and DocumentLoader through the frame while its
+/// Document is the frame's current Document (LocalDOMWindow::GetFrame is
+/// null once the Window's Document was replaced). The only main-frame
+/// differences are Blink's: the top-level session history the main frame
+/// publishes to the browser (PublishHistory), and the main frame's
+/// navigations, which the browser runs (LocalFrame::StartNavigation).
 pub(super) struct PageNavigationHost(FrameDocumentRef);
 
 impl PageNavigationHost {
@@ -126,66 +153,80 @@ impl PageNavigationHost {
     pub(super) fn For(frame: FrameDocumentRef) -> Rc<dyn NavigationPageHost> {
         Rc::new(Self(frame))
     }
-    /// Frame::GetPage: the main frame's while its Document is the Page's
-    /// main Document, a child frame's while the frame lives.
-    fn Page(&self) -> Option<Rc<PageState>> {
-        match self.ChildFrame() {
-            Some(frame) => frame.Page(),
-            None => self.0.MainDocumentPage(),
-        }
+    /// LocalDOMWindow::GetFrame: the frame while the Window's Document is
+    /// its current Document.
+    fn Frame(&self) -> Option<Rc<super::local_frame::LocalFrame>> {
+        Some(self.0.CurrentOwners()?.0)
     }
-    /// The frame when it is a live child frame. None for the main frame,
-    /// whose Page-level owners serve its Window.
-    fn ChildFrame(&self) -> Option<Rc<super::local_frame::LocalFrame>> {
-        self.0.Frame().filter(|frame| !frame.IsMainFrame())
+    /// Frame::GetPage.
+    fn Page(&self) -> Option<Rc<PageState>> {
+        self.Frame()?.Page()
     }
 }
 
 #[allow(non_snake_case)]
 impl NavigationPageHost for PageNavigationHost {
     fn IsRoot(&self) -> bool {
-        self.ChildFrame().is_none()
+        self.0.IsMainFrame()
     }
     fn PublishHistory(&self, item: &Rc<HistoryItem>, load: FrameLoadType, offset: i32, length: i32) {
-        let Some(page) = self.Page() else {
+        let Some(frame) = self.Frame() else {
             return;
         };
-        if self.IsRoot() {
+        let Some(page) = frame.Page() else {
+            return;
+        };
+        frame.navigation.borrow_mut().pending_history_restore = None;
+        // RenderFrameImpl::DidCommitNavigation: the outermost main frame's
+        // commit is the session-history entry the browser records; a
+        // subframe's commit updates that entry's frame tree.
+        if frame.IsMainFrame() {
             page.FrameTree()
                 .SetMirrorHistoryState(navigation_history::SessionHistoryState { offset, length });
             let snapshot = page.SnapshotCurrentHistoryItem(item);
             page.client.borrow_mut().DidCommitHistory(snapshot, load);
         } else {
-            if let Some(frame) = self.ChildFrame() {
-                frame.navigation.borrow_mut().pending_history_restore = None;
-            }
             page.PublishChildHistory(load);
         }
     }
     fn DocumentLoaderNavigation(&self) -> Rc<loader::document_loader::DocumentLoaderNavigationState> {
-        self.Page().expect("live Page").DocumentLoaderNavigation()
+        // A Document without DocumentLoader state of its own (an iframe's
+        // initial empty Document whose Window script created) reads the
+        // Page's, as it did before the frame committed a navigation.
+        self.0
+            .document
+            .upgrade()
+            .and_then(|document| document.DocumentLoaderNavigation())
+            .or_else(|| self.0.Frame()?.Page().map(|page| page.DocumentLoaderNavigation()))
+            .expect("live frame DocumentLoader")
     }
     fn SaveHistoryState(&self) {
         if let Some(page) = self.Page() {
             page.SaveHistoryState();
         }
     }
+    // DocumentLoader::CommitSameDocumentNavigationInternal
+    // (document_loader.cc:1902-1911): a hashchange stops the frame's
+    // EventHandler autoscroll, the Page's AutoscrollController
+    // (EventHandler::StopAutoscroll -> Page::GetAutoscrollController).
     fn StopAutoscroll(&self) {
-        if let Some(page) = self.Page().filter(|_| self.IsRoot()) {
+        if let Some(page) = self.Page() {
             if let Some(owner) = page.mouse_autoscroll.borrow().upgrade() {
                 use interaction::embedder::scroll::ScrollAutoscrollController;
                 owner.StopAutoscroll();
             }
         }
     }
+    // Document::SetURL: the Document's fetch context follows its URL and
+    // the frame schedules its rendering update (:target, fragment anchor).
     fn DidUpdateDocumentURL(&self, url: String) {
-        if let Some(frame) = self.ChildFrame() {
-            frame.MarkNavigationDirty();
-        } else if let Some(page) = self.Page() {
-            if let Some(resources) = page.main.Current().resources.borrow().as_ref() {
-                resources.SetDocumentURL(url);
-            }
+        let Some((frame, document)) = self.0.CurrentOwners() else {
+            return;
+        };
+        if let Some(resources) = document.Resources() {
+            resources.SetDocumentURL(url);
         }
+        frame.ScheduleVisualUpdate();
     }
     fn SessionHistoryState(&self) -> Option<navigation_history::SessionHistoryState> {
         let domain = self.Page()?.FrameTree().clone();
@@ -197,15 +238,16 @@ impl NavigationPageHost for PageNavigationHost {
         }
     }
     fn RequestNavigation(&self, frame_request: &Rc<FrameLoadRequest>, request: URLRequest, load: FrameLoadType) {
-        if let Some(frame) = self.ChildFrame() {
-            frame.RequestScriptNavigationRequest(request, load);
-        } else if let Some(page) = self.Page() {
-            page.client.borrow_mut().DidRequestNavigation(&NavigationRequest {
-                request,
-                target: "_self".into(),
-                replace_history: load != FrameLoadType::Standard,
-                host: Some(anchor_navigation::HostMetadata(frame_request, None)),
-            });
+        if let Some(frame) = self.Frame() {
+            frame.StartNavigation(
+                NavigationRequest {
+                    request,
+                    target: "_self".into(),
+                    replace_history: load != FrameLoadType::Standard,
+                    host: Some(anchor_navigation::HostMetadata(frame_request, None)),
+                },
+                load,
+            );
         }
     }
     fn RequestHistoryNavigation(&self, delta: i32) {
@@ -214,95 +256,77 @@ impl NavigationPageHost for PageNavigationHost {
         }
     }
     fn WindowPerformanceTiming(&self) -> Option<Rc<webapi::realm_global::WindowPerformanceTiming>> {
-        self.ChildFrame()
-            .and_then(|frame| frame.WindowPerformanceTiming())
-            .or_else(|| self.Page().map(|page| page.MainWindowPerformanceTiming()))
+        self.Frame()?.WindowPerformanceTiming()
     }
+    // LocalFrame::SetIsLoading from the frame's ProgressTracker.
     fn SetIsLoading(&self, loading: bool) {
-        if let Some(frame) = self.ChildFrame() {
+        if let Some(frame) = self.Frame() {
             frame.state.SetIsLoading(loading);
         }
     }
+    // Frame::IsLoading: the frame's progress, or its DocumentLoader still
+    // loading the committed Document.
     fn FrameIsLoading(&self) -> bool {
-        match self.ChildFrame() {
-            Some(frame) => frame.state.IsLoading(),
-            None => self
-                .Page()
-                .is_some_and(|page| page.DocumentLoaderLifecycle().IsLoading()),
-        }
+        self.0.CurrentOwners().is_some_and(|(frame, document)| {
+            frame.state.IsLoading() || document.DocumentLoaderIsLoading()
+        })
     }
     fn DidFinishNavigation(&self) {
         if let Some(page) = self.Page() {
             page.ScheduleFrame();
         }
     }
+    // ScrollableArea::SetScrollOffset(kAbsoluteScroll) of the frame's
+    // document element (scroll restoration), on the frame's own Document.
     fn ScrollDocumentElementTo(&self, root: u64, offset: [f32; 2]) {
         let offset = Offset {
             x: offset[0] as f64,
             y: offset[1] as f64,
         };
         let source = compositor_values::scroll_source_type::ScrollSourceType::kAbsoluteScroll;
-        if let Some(frame) = self.ChildFrame() {
-            if let Some(runtime) = frame.CurrentDocument() {
-                frame.SetProgrammaticScrollOffset(&runtime, root, offset, ViewportScrollBehavior::Instant, source);
-            }
-        } else if let Some(page) = self.Page() {
-            page.SetProgrammaticScrollOffset(root, offset, ViewportScrollBehavior::Instant, source);
+        if let Some((frame, document)) = self.0.CurrentOwners() {
+            frame.SetProgrammaticScrollOffsetInDocument(
+                &document,
+                root,
+                offset,
+                ViewportScrollBehavior::Instant,
+                source,
+            );
         }
     }
+    // FragmentAnchor::Invoke -> Element::ScrollIntoViewNoVisualUpdate, after
+    // Document::UpdateStyleAndLayoutForNode, in the frame's own Document.
     fn ScrollFragmentAnchorIntoView(&self, target: u64) -> bool {
-        if let Some(frame) = self.ChildFrame() {
-            let Some(runtime) = frame.CurrentDocument() else {
-                return false;
-            };
-            let result = runtime
-                .layout
-                .borrow_mut()
-                .ScrollMut()
-                .NativeScrollSource(target)
-                .map(|mut source| source.ScrollFragmentAnchorIntoView());
-            if let Some(result) = result {
-                frame.ApplyNativeScrollResult(&runtime, result);
-                return true;
-            }
-        } else if let Some(page) = self.Page() {
-            page.EnsureLayoutOutputForNode(target);
-            let result = page
-                .main.Current().layout
-                .borrow_mut()
-                .ScrollMut()
-                .NativeScrollSource(target)
-                .map(|mut source| source.ScrollFragmentAnchorIntoView());
-            if let Some(result) = result {
-                page.ApplyNativeScrollResult(result);
-                return true;
-            }
-        }
-        false
-    }
-    fn RegisterRootNavigation(&self, window: &Rc<NavigationWindowEnvironment>) {
-        if !self.IsRoot() {
-            return;
-        }
-        if let Some(domain) = self.Page().map(|page| page.FrameTree().clone()) {
-            *domain.root_navigation.borrow_mut() = Rc::downgrade(window);
-        }
+        let Some((frame, document)) = self.0.CurrentOwners() else {
+            return false;
+        };
+        // The update borrows the Document mutably: no Document borrow is held.
+        let lifecycle = document.document.borrow().GetDocument().Lifecycle().clone();
+        lifecycle.UpdateStyleAndLayoutForNode(target);
+        let result = document
+            .layout
+            .borrow_mut()
+            .ScrollMut()
+            .NativeScrollSource(target)
+            .map(|mut source| source.ScrollFragmentAnchorIntoView());
+        let Some(result) = result else {
+            return false;
+        };
+        super::local_frame_scroll::InteractionScrollOwner::new(&frame, &document)
+            .ApplyNativeScrollResult(result);
+        true
     }
     fn AnchorNavigationHost(&self) -> Option<Rc<dyn interaction::embedder::navigation::AnchorNavigationHost>> {
-        let domain = self.Page()?.FrameTree().clone();
-        let identity = self.ChildFrame().map_or(domain.root, |frame| frame.state.Identity());
+        let frame = self.Frame()?;
         let host: Rc<dyn interaction::embedder::navigation::AnchorNavigationHost> =
-            domain.AnchorNavigationHost(identity)?;
+            frame.Tree()?.AnchorNavigationHost(frame.state.Identity())?;
         Some(host)
     }
     fn FrameLoadRequestEnvironment(&self) -> Rc<dyn FrameLoadRequestEnvironment> {
-        let domain = self
-            .Page()
-            .map(|page| page.FrameTree().clone())
-            .expect("live Window FrameTree");
-        let identity = self.ChildFrame().map_or(domain.root, |frame| frame.state.Identity());
-        domain
-            .AnchorNavigationHost(identity)
+        let frame = self.0.Frame().expect("live Window Frame");
+        frame
+            .Tree()
+            .and_then(|tree| tree.AnchorNavigationHost(frame.state.Identity()))
             .expect("Window Frame loader service")
     }
 }

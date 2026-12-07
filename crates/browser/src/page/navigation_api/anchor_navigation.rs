@@ -108,18 +108,10 @@ impl FrameClient {
         let token = self.Frame()?.state.Identity();
         self.Tree()?.FocusInteraction(token)
     }
+    /// LocalFrame::DomWindow()'s navigation owner while it serves this
+    /// client's Document.
     fn AnchorWindowEnvironment(&self) -> Option<Rc<NavigationWindowEnvironment>> {
-        let domain = self.Tree()?;
         let document = self.Document()?.document.clone();
-        // Rechrom ownership split, not a Blink branch: the main frame's
-        // Window registers its navigation environment with the FrameTree
-        // (NavigationPageHost::RegisterRootNavigation); a child frame's is
-        // held by its FrameWindow.
-        if self.IsMainFrame() {
-            return domain.root_navigation.borrow().upgrade().filter(|window| {
-                window.Live() && Rc::ptr_eq(&window.Document(), &document)
-            });
-        }
         let window = self.Frame()?.DomWindow()?;
         let navigation = window.navigation.clone();
         (navigation.Live() && Rc::ptr_eq(&navigation.Document(), &document))
@@ -148,13 +140,10 @@ impl FrameClient {
             .is_some_and(|e| e.Query().HasTransientUserActivation())
     }
     fn AnchorLoader(&self) -> Rc<loader::document_loader::DocumentLoaderNavigationState> {
-        // Rechrom ownership split: the main frame's DocumentLoader is the
-        // Page's LoaderEngine; a child frame's is its FrameDocument's.
-        if self.IsMainFrame() {
-            return self.Page().expect("live Page").DocumentLoaderNavigation();
-        }
+        // FrameLoader::GetDocumentLoader: the DocumentLoader of the frame's
+        // current Document.
         self.Document()
-            .and_then(|document| document.navigation_state.get().cloned())
+            .and_then(|document| document.DocumentLoaderNavigation())
             .expect("Frame DocumentLoader precedes navigation")
     }
     fn AnchorRequestCrossDocument(
@@ -164,15 +153,8 @@ impl FrameClient {
         _history: Option<Rc<HistoryItem>>,
     ) {
         let request = self.AnchorRequest(&request, NavigationTarget::SelfFrame, None);
-        // Rechrom ownership split: the main frame's navigation goes to the
-        // embedding (the Page's client); a child frame navigates through its
-        // own FrameLoader.
-        if self.IsMainFrame() {
-            if let Some(page) = self.Page() {
-                page.client.borrow_mut().DidRequestNavigation(&request);
-            }
-        } else if let Some(frame) = self.Frame() {
-            frame.RequestScriptNavigationRequest(request.request, load);
+        if let Some(frame) = self.Frame() {
+            frame.StartNavigation(request, load);
         }
     }
     fn AnchorRequest(
@@ -482,28 +464,17 @@ impl AnchorNavigationHost for FrameClient {
         target: u64,
         absolute: &gfx::PointF,
     ) -> Option<(f32, f32, f32)> {
-        // Rechrom ownership split: the main frame's Layout is the Page's,
-        // brought up to date for the node first.
-        if !self.IsMainFrame() {
-            let runtime = self.Document()?;
-            let _document_lease = crate::page::LeaseLayoutDocument(&runtime.document);
-            let layout = runtime.layout.borrow();
-            layout
-                .Query().Output()?
-                .Node(target)?
-                .ServerMapContentPoint(absolute)
-        } else {
-            let page = self.Page()?;
-            page.EnsureLayoutOutputForNode(target);
-            let lease_main = page.main.Current();
-            let _document_lease = crate::page::LeaseLayoutDocument(&lease_main.document);
-            let current_main = page.main.Current();
-            let layout = current_main.layout.borrow();
-            layout
-                .Query().Output()?
-                .Node(target)?
-                .ServerMapContentPoint(absolute)
-        }
+        // HTMLAnchorElement::HandleClick reads the image's LayoutObject after
+        // Document::UpdateStyleAndLayoutForNode, in the frame's own Document.
+        let runtime = self.Document()?;
+        let lifecycle = runtime.document.borrow().GetDocument().Lifecycle().clone();
+        lifecycle.UpdateStyleAndLayoutForNode(target);
+        let _document_lease = crate::page::LeaseLayoutDocument(&runtime.document);
+        let layout = runtime.layout.borrow();
+        layout
+            .Query().Output()?
+            .Node(target)?
+            .ServerMapContentPoint(absolute)
     }
     fn CurrentInputNavigationModifiers(&self) -> Option<NavigationEventModifiers> {
         super::super::native_event_handler_host::CurrentInputNavigationModifiers()

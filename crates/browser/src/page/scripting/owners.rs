@@ -83,10 +83,16 @@ impl PageWindowScriptFactory {
                     }
                 }
                 WebApiEffect::Navigate(navigation) => {
+                    // LocalFrame::StartNavigation of the Window's frame, the
+                    // same entry an iframe's Window takes.
                     if let Some(page) = active {
-                        page.client
-                            .borrow_mut()
-                            .DidRequestNavigation(&NavigationRequest {
+                        let load = if navigation.replace_history {
+                            navigation_history::FrameLoadType::ReplaceCurrentItem
+                        } else {
+                            navigation_history::FrameLoadType::Standard
+                        };
+                        page.FrameTree().main_frame.StartNavigation(
+                            NavigationRequest {
                                 request: URLRequest {
                                     url: navigation.url,
                                     referrer: navigation.referrer,
@@ -95,7 +101,9 @@ impl PageWindowScriptFactory {
                                 target: "_self".into(),
                                 replace_history: navigation.replace_history,
                                 host: None,
-                            });
+                            },
+                            load,
+                        );
                     }
                 }
                 WebApiEffect::AnimationTick { monotonic_time_ms } => {

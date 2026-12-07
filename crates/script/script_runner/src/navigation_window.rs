@@ -82,8 +82,6 @@ pub trait NavigationPageHost {
     fn ScrollFragmentAnchorIntoView(&self, target: u64) -> bool;
     /// The frame's FrameLoadRequest environment (its native anchor host).
     fn FrameLoadRequestEnvironment(&self) -> Rc<dyn FrameLoadRequestEnvironment>;
-    /// The Page records its main Window's navigation owner (no-op for a child).
-    fn RegisterRootNavigation(&self, window: &Rc<NavigationWindowEnvironment>);
     /// The frame's HTMLAnchorElement navigation host.
     fn AnchorNavigationHost(&self) -> Option<Rc<dyn interaction::embedder::navigation::AnchorNavigationHost>>;
 }
@@ -219,9 +217,10 @@ impl NavigationWindowEnvironment {
             loaded: Cell::new(false),
             focused_observers: RefCell::new(Vec::new()),
         });
+        // The Window's frame (LocalFrame::DomWindow) holds this owner; the
+        // Page reaches it there for later session-history updates.
         if let Some(state) = owner.Host().SessionHistoryState() {
             owner.SetSessionHistoryState(state);
-            owner.Host().RegisterRootNavigation(&owner);
         }
         // form_controller.cc:537-542: FormController::ScheduleRestore posts to
         // document_->GetTaskRunner(TaskType::kInternalLoading). The runner
