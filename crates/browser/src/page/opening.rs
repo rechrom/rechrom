@@ -36,12 +36,7 @@ pub(super) fn CreateRootDocumentResources(
         state.document.Handle(),
         state.constraints.clone(),
     ));
-    let image_security_document = state.document.Handle();
-    resources.SetHTMLImageFetchSecurity(Rc::new(move || {
-        let owner = image_security_document.borrow();
-        FrameFetchSecurity(owner.GetDocument())
-    }));
-    resources.SetFontFetchSecuritySource(Rc::new(FrameFetchSecurity));
+    InstallFrameFetchSecurity(&resources, state.document.Handle());
     let responsive_state = Rc::downgrade(&state);
     resources.SetResponsiveImageSelector(Rc::new(move |document, node, constraints, is_loaded| {
         let state = responsive_state.upgrade()?;

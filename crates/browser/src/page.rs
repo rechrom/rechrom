@@ -74,6 +74,19 @@ use webapi::{
     realm_global::WindowJavaScriptBindings,
 };
 
+/// FrameFetchContext's security sources for one Document's fetcher: images
+/// read the document's current security context, fonts read the requesting
+/// document's. Root and child documents install the same pair.
+fn InstallFrameFetchSecurity(
+    resources: &document_resources::DocumentResourceFetcher,
+    document: Rc<RefCell<DOM>>,
+) {
+    resources.SetHTMLImageFetchSecurity(Rc::new(move || {
+        FrameFetchSecurity(document.borrow().GetDocument())
+    }));
+    resources.SetFontFetchSecuritySource(Rc::new(FrameFetchSecurity));
+}
+
 fn FrameFetchSecurity(document: &Document) -> Arc<loader::document_loader::RawFetchSecurityContext> {
     let security = document.SecurityContext();
     let client_security = loader::document_loader::DeriveRawLocalNetworkClientSecurityState(

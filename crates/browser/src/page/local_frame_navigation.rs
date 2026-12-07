@@ -821,11 +821,7 @@ impl FrameDocumentLoader {
             document.Handle(),
             self.constraints.clone(),
         );
-        let image_document = document.Handle();
-        resources.SetHTMLImageFetchSecurity(Rc::new(move || {
-            FrameFetchSecurity(image_document.borrow().GetDocument())
-        }));
-        resources.SetFontFetchSecuritySource(Rc::new(FrameFetchSecurity));
+        InstallFrameFetchSecurity(&resources, document.Handle());
         let runtime = frame
             .PrepareDocument(
                 document.clone(),
