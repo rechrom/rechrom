@@ -51,7 +51,32 @@ impl LocalFrameScriptFactory {
                 }
             }
         });
-        let host = FrameDOMHost(frame, runtime);
+        let invalidation_frame = Rc::downgrade(frame);
+        let host = super::frame_dom_host::FrameWindowDOMHost(
+            runtime.doc.clone(),
+            frame.domain.clone(),
+            frame.state.Identity(),
+            runtime.constraints.clone(),
+            super::local_frame_scroll::InteractionScrollOwner::Child {
+                frame: Rc::downgrade(frame),
+                runtime: Rc::downgrade(runtime),
+            },
+            frame
+                .domain
+                .upgrade()
+                .and_then(|domain| domain.page.upgrade())
+                .expect("live Frame clock")
+                .InteractionEventClock(),
+            // FrameDocumentLoader's DocumentResourceHost::InvalidateLifecycle.
+            Rc::new(move |invalidation: LifecycleInvalidation| {
+                if !invalidation.needs_lifecycle() {
+                    return;
+                }
+                if let Some(frame) = invalidation_frame.upgrade() {
+                    frame.MarkNavigationDirty();
+                }
+            }),
+        );
         let web_api = if let Some(previous) = previous {
             WebApiEngine::ForWindowReuse(runtime.doc.document.Handle(), host, previous, effects)
         } else {
@@ -639,203 +664,6 @@ impl script_runner::window_proxy::WindowProxyTarget for FrameWindowProxyTarget {
     }
 }
 use script_runner::window_proxy::CanAccess;
-fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMBindingsHost {
-    let style_runtime = runtime.clone();
-    let style_frame = Rc::downgrade(frame);
-    let invalidate = Rc::downgrade(frame);
-    let geometry = runtime.clone();
-    let metric = runtime.clone();
-    let inner_text = runtime.clone();
-    let sheets = runtime.clone();
-    let fonts = runtime.clone();
-    let domain = frame.domain.clone();
-    let viewport_runtime = runtime.clone();
-    let viewport_frame = Rc::downgrade(frame);
-    let write_runtime = runtime.clone();
-    let write_frame = Rc::downgrade(frame);
-    let direct_runtime = runtime.clone();
-    let direct_frame = Rc::downgrade(frame);
-    let focus_domain = frame.domain.clone();
-    let focus_frame = frame.state.Identity();
-    DOMBindingsHost {
-        convert_window_view: Some(WindowViewConverter(frame.domain.clone())),
-        project_window_view: Some(WindowViewProjector(frame.domain.clone())),
-        read_layout_zoom: Some({
-            let runtime = Rc::downgrade(runtime);
-            Rc::new(move || {
-                runtime.upgrade().map_or(1., |runtime| {
-                    runtime.constraints.borrow().layout_zoom_factor as f32
-                })
-            })
-        }),
-        retain_drag_image: Some(Rc::new(super::drag_image::RetainImageResource)),
-        read_document_focus: Some(Rc::new(move |identity| {
-            focus_domain
-                .upgrade()?
-                .DocumentFocusState(focus_frame, identity)
-        })),
-        read_viewport_scroll: Some(Box::new(move || {
-            let frame = viewport_frame.upgrade()?;
-            frame.EnsureFocusLayout(&viewport_runtime);
-            let _document_lease = super::LeaseLayoutDocument(&viewport_runtime.doc.document);
-            let layout = viewport_runtime.doc.layout.borrow();
-            let range = layout.Query().Output()?.Root().ScrollRange();
-            let owner = viewport_runtime.doc.document.borrow();
-            let doc = owner.GetDocument();
-            let root = doc.DocumentElement()?;
-            let native = doc
-                .ResolvedStyleFor(root)
-                .map(|resolved| unsafe { &*resolved.computed_style_owner.Get() })?;
-            Some(webapi::dom_bindings::ViewportScrollState {
-                target_node_id: doc.Node(root).Id(),
-                // The LayoutView's PaintLayerScrollableArea, the offset's
-                // only owner.
-                offset: layout
-                    .Scroll()
-                    .ScrollOffset(doc.Node(root).Id())
-                    .unwrap_or_default(),
-                minimum: range.minimum,
-                maximum: range.maximum,
-                layout_zoom_factor: viewport_runtime.constraints.borrow().layout_zoom_factor,
-                smooth_behavior: native.GetScrollBehavior().value() == 2,
-                snap: !native.GetScrollSnapType().is_none,
-            })
-        })),
-        write_viewport_scroll: Some(Box::new(move |node, offset, behavior| {
-            if let Some(frame) = write_frame.upgrade() {
-                frame.SetProgrammaticScrollOffset(
-                    &write_runtime,
-                    node,
-                    offset,
-                    behavior,
-                    compositor_values::scroll_source_type::ScrollSourceType::kAbsoluteScroll,
-                );
-            }
-        })),
-        write_scroll: Some(Box::new(move |element: dom::Element, offset| {
-            if let Some(frame) = direct_frame.upgrade() {
-                frame.SetProgrammaticScrollOffset(
-                    &direct_runtime,
-                    element.Id(),
-                    offset,
-                    ViewportScrollBehavior::Instant,
-                    compositor_values::scroll_source_type::ScrollSourceType::kAbsoluteScroll,
-                );
-            }
-        })),
-        observer_targets: Some(Rc::new(super::local_frame_intersection::FrameObserverTargets {
-            domain: frame.domain.clone(),
-            frame: frame.state.Identity(),
-        })),
-        read_frame: Some(FrameReader(domain, runtime.doc.document.clone())),
-        event_clock: Some(
-            frame
-                .domain
-                .upgrade()
-                .and_then(|domain| domain.page.upgrade())
-                .expect("live Frame clock")
-                .InteractionEventClock(),
-        ),
-        cssom_document: Some((
-            runtime.doc.style.borrow().Query().CSSOMSource(),
-            runtime.doc.Resources().expect("child frame ResourceFetcher").ReferrerPolicyReadHandle(),
-        )),
-        update_style: Some(Box::new(move |node: dom::Node| {
-            let Some(frame) = style_frame.upgrade() else {
-                return;
-            };
-            let Some(domain) = frame.domain.upgrade() else {
-                return;
-            };
-            let Some(page) = domain.page.upgrade() else {
-                return;
-            };
-            if let Some(interaction) = domain.FocusInteraction(frame.state.Identity()) {
-                if interaction::forms::RefreshControlValidity(
-                    &style_runtime.doc.document.Handle(),
-                    &interaction.FormControlState(),
-                )
-                .is_err()
-                {
-                    return;
-                }
-            }
-            // Document::UpdateStyleAndLayoutTreeForElement (document.cc:2933-2954).
-            let mut document = style_runtime.doc.document.borrow_mut();
-            let _ = style_runtime.UpdateStyle(
-                &page,
-                &mut document,
-                &style_runtime.constraints.borrow(),
-            );
-            if let Some(element) = node.AsElement(document.GetDocument()) {
-                let mut heap_scope = foundation::LayoutHeapScope::new();
-                style_runtime
-                    .doc.style
-                    .borrow_mut()
-                    .UpdateForElement(&mut document, element)
-                    .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
-                heap_scope.DeferCollection();
-            }
-        })),
-        invalidate_style: Some(Box::new(move || {
-            if let Some(frame) = invalidate.upgrade() {
-                frame.MarkNavigationDirty();
-            }
-        })),
-        emit_style_sheet: Some(Box::new(move |sheet| {
-            sheets.doc.document.AppendStyleSheet(sheet);
-        })),
-        read_font_loading: Some(Box::new(move || fonts.doc.Resources().is_some_and(|resources| resources.HasPendingFonts()))),
-        read_geometry: Some(Box::new(move |element: dom::Element| {
-            let id = element.Id();
-            let frame_layout_zoom = geometry.constraints.borrow().layout_zoom_factor as f32;
-            let standardized_browser_zoom = geometry
-                .doc.document
-                .borrow()
-                .GetDocument()
-                .StandardizedBrowserZoomEnabled();
-            let _document_lease = super::LeaseLayoutDocument(&geometry.doc.document);
-            let rects = geometry
-                .doc.layout
-                .borrow()
-                .Query().Output()
-                .and_then(|output| output.Node(id))
-                .map_or_else(Vec::new, |node| {
-                    node.HTMLClientRectsForDocument(frame_layout_zoom, standardized_browser_zoom)
-                        .into_iter()
-                        .map(|rect| paint::artifact::PaintRect {
-                            x: rect.x,
-                            y: rect.y,
-                            width: rect.width,
-                            height: rect.height,
-                        })
-                        .collect()
-                });
-            rects
-        })),
-        read_metric: Some(Box::new(move |element: dom::Element, name: &str| {
-            let id = element.Id();
-            let query = layout::result::LayoutMetric::try_from(name).ok()?;
-            let _document_lease = super::LeaseLayoutDocument(&metric.doc.document);
-            let value = metric
-                .doc.layout
-                .borrow()
-                .Query().Output()?
-                .Node(id)
-                .and_then(|node| node.Metric(query));
-            value
-        })),
-        // Element::innerText (element_inner_text.cc:502-513): the
-        // ElementInnerTextCollector over the resident layout tree.
-        read_inner_text: Some(Box::new(move |element: dom::Element| {
-            let layout = inner_text.doc.layout.borrow();
-            let owner = inner_text.doc.document.borrow();
-            let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
-            ElementInnerTextFromLayout(layout.Query().Output().as_ref(), owner.GetDocument(), element)
-        })),
-        ..Default::default()
-    }
-}
 
 impl LocalFrameWindow {
     pub(super) fn PendingEvents(&self) -> usize {

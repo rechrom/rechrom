@@ -1,0 +1,248 @@
+//! The WebAPI DOM host of one frame's Window (the doors Blink's Element,
+//! Document and Window bindings call on their core objects), built once for
+//! the main frame and every child frame over the frame's `FrameDocument`.
+//! What differs between frames is passed in: the frame's place in the frame
+//! tree, its ConstraintSpace, its scroll owner, the Page's event clock and
+//! where the frame's lifecycle invalidations go.
+use super::local_frame::LocalFrameDomain;
+use super::local_frame_scroll::InteractionScrollOwner;
+use super::*;
+
+/// Document::UpdateStyleAndLayoutForNode (core/dom/document.cc) through the
+/// frame view the Page installed on the Document's lifecycle. Detached nodes
+/// have no layout object and must not flush the document's lifecycle; returns
+/// whether `id` is connected to the active Document.
+fn UpdateStyleAndLayoutForNode(doc: &FrameDocument, id: u64) -> bool {
+    let (connected, lifecycle) = {
+        let owner = doc.document.borrow();
+        let tree = owner.GetDocument();
+        (
+            tree.IsActive()
+                && tree
+                    .FindNodeById(id)
+                    .is_some_and(|index| tree.IsConnectedToDocument(index)),
+            tree.Lifecycle().clone(),
+        )
+    };
+    // The update borrows the Document mutably: no Document borrow is held.
+    if connected {
+        lifecycle.UpdateStyleAndLayoutForNode(id);
+    }
+    connected
+}
+
+/// The DOM bindings host of the Window whose Document is `doc`, the frame
+/// `frame` of `domain`.
+/// - `constraints`: the frame's ConstraintSpace (LocalFrame::LayoutZoomFactor).
+/// - `scroll`: the frame's scroll owner (its ScrollableAreas'
+///   ProgrammaticScrollAnimators).
+/// - `event_clock`: the Page's event time domain.
+/// - `invalidate`: the frame's DocumentResourceHost::InvalidateLifecycle
+///   (Document::ScheduleLayoutTreeUpdate / LocalFrameView::ScheduleAnimation
+///   for phases the owner already marked).
+pub(super) fn FrameWindowDOMHost(
+    doc: Rc<FrameDocument>,
+    domain: Weak<LocalFrameDomain>,
+    frame: u64,
+    constraints: Rc<RefCell<ConstraintSpace>>,
+    scroll: InteractionScrollOwner,
+    event_clock: Rc<dyn interaction::events::EventClock>,
+    invalidate: Rc<dyn Fn(LifecycleInvalidation)>,
+) -> DOMBindingsHost {
+    let focus_domain = domain.clone();
+    DOMBindingsHost {
+        convert_window_view: Some(local_frame_window::WindowViewConverter(domain.clone())),
+        project_window_view: Some(local_frame_window::WindowViewProjector(domain.clone())),
+        read_layout_zoom: Some({
+            let constraints = constraints.clone();
+            Rc::new(move || constraints.borrow().layout_zoom_factor as f32)
+        }),
+        retain_drag_image: Some(Rc::new(drag_image::RetainImageResource)),
+        read_document_focus: Some(Rc::new(move |identity| {
+            focus_domain.upgrade()?.DocumentFocusState(frame, identity)
+        })),
+        read_frame: Some(local_frame_window::FrameReader(
+            domain.clone(),
+            doc.document.clone(),
+        )),
+        event_clock: Some(event_clock),
+        cssom_document: doc.Resources().map(|resources| {
+            (
+                doc.style.borrow().Query().CSSOMSource(),
+                resources.ReferrerPolicyReadHandle(),
+            )
+        }),
+        observer_targets: Some(Rc::new(local_frame_intersection::FrameObserverTargets {
+            domain: domain.clone(),
+            frame,
+        })),
+        read_font_loading: Some({
+            let doc = doc.clone();
+            Box::new(move || {
+                doc.Resources()
+                    .is_some_and(|resources| resources.HasPendingFonts())
+            })
+        }),
+        write_viewport_scroll: Some({
+            let scroll = scroll.clone();
+            Box::new(move |target_node_id, offset, behavior| {
+                scroll.SetProgrammaticScrollOffset(
+                    target_node_id,
+                    offset,
+                    behavior,
+                    compositor_values::scroll_source_type::ScrollSourceType::kAbsoluteScroll,
+                );
+            })
+        }),
+        // Element::setScrollLeft / setScrollTop -> ScrollableArea::
+        // SetScrollOffset(kProgrammatic, instant): the area's
+        // ProgrammaticScrollAnimator::ScrollToOffsetWithoutAnimation, which
+        // cancels that area's running animation.
+        write_scroll: Some(Box::new(move |element: dom::Element, offset| {
+            scroll.SetProgrammaticScrollOffset(
+                element.Id(),
+                offset,
+                ViewportScrollBehavior::Instant,
+                compositor_values::scroll_source_type::ScrollSourceType::kAbsoluteScroll,
+            );
+        })),
+        // Document::UpdateStyleAndLayoutTreeForElement (document.cc:2933-2954):
+        // the Document's style update, then the element's ensured style when
+        // it is outside the flat tree (Element::EnsureComputedStyle).
+        update_style: Some({
+            let doc = doc.clone();
+            Box::new(move |node: dom::Node| {
+                let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
+                lifecycle.UpdateStyleAndLayoutTree();
+                let mut document = doc.document.borrow_mut();
+                let Some(element) = node.AsElement(document.GetDocument()) else {
+                    return;
+                };
+                let mut heap_scope = foundation::LayoutHeapScope::new();
+                doc.style
+                    .borrow_mut()
+                    .UpdateForElement(&mut document, element)
+                    .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
+                heap_scope.DeferCollection();
+            })
+        }),
+        // CSSStyleSheet::insertRule / deleteRule on a document-owned sheet:
+        // the frame's ResourceFetcher commits the sheet into its Document
+        // (font faces and URLs resolved against the Document's base URL).
+        emit_style_sheet: Some({
+            let doc = doc.clone();
+            let invalidate = invalidate.clone();
+            Box::new(move |sheet| {
+                let resources = doc.Resources().expect("CSSOM before navigation");
+                let invalidation = resources
+                    .AddParsedStyleSheet(sheet, &resources.BaseURL())
+                    .unwrap_or_else(|e| std::panic::panic_any(e));
+                invalidate(invalidation);
+            })
+        }),
+        // StyleEngine::SetNeedsActiveStyleUpdate for a constructed sheet or
+        // adoptedStyleSheets change: the Document schedules its own lifecycle.
+        invalidate_style: Some({
+            let doc = doc.clone();
+            Box::new(move || {
+                let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
+                lifecycle.ScheduleVisualUpdate();
+                invalidate(LifecycleInvalidation::STYLE_AND_RESOURCES);
+            })
+        }),
+        read_viewport_scroll: Some({
+            let doc = doc.clone();
+            let constraints = constraints.clone();
+            Box::new(move || {
+                // Assembly only: Layout supplies its viewport range and the
+                // LayoutView's PaintLayerScrollableArea its offset (the
+                // offset's only owner); canonical Style supplies scroll policy.
+                let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
+                lifecycle.UpdateStyleAndLayout();
+                let _document_lease = LeaseLayoutDocument(&doc.document);
+                let layout = doc.layout.borrow();
+                let range = layout.Query().Output()?.Root().ScrollRange();
+                let owner = doc.document.borrow();
+                let tree = owner.GetDocument();
+                let root = tree.DocumentElement()?;
+                let native = tree
+                    .ResolvedStyleFor(root)
+                    .map(|resolved| unsafe { &*resolved.computed_style_owner.Get() })?;
+                Some(ViewportScrollState {
+                    target_node_id: tree.Node(root).Id(),
+                    offset: layout
+                        .Scroll()
+                        .ScrollOffset(tree.Node(root).Id())
+                        .unwrap_or_default(),
+                    minimum: range.minimum,
+                    maximum: range.maximum,
+                    layout_zoom_factor: constraints.borrow().layout_zoom_factor,
+                    smooth_behavior: native.GetScrollBehavior().value() == 2,
+                    snap: !native.GetScrollSnapType().is_none,
+                })
+            })
+        }),
+        read_metric: Some({
+            let doc = doc.clone();
+            Box::new(move |element: dom::Element, name: &str| {
+                let id = element.Id();
+                if !UpdateStyleAndLayoutForNode(&doc, id) {
+                    return None;
+                }
+                let query = layout::result::LayoutMetric::try_from(name).ok()?;
+                let _document_lease = LeaseLayoutDocument(&doc.document);
+                let layout = doc.layout.borrow();
+                let output = layout.Query().Output()?;
+                output.Node(id).map_or(Some(0.0), |node| node.Metric(query))
+            })
+        }),
+        // Element::innerText (element_inner_text.cc:502-513):
+        // UpdateStyleAndLayoutForNode, then the collector.
+        read_inner_text: Some({
+            let doc = doc.clone();
+            Box::new(move |element: dom::Element| {
+                UpdateStyleAndLayoutForNode(&doc, element.Id());
+                let layout = doc.layout.borrow();
+                let owner = doc.document.borrow();
+                let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+                local_frame_window::ElementInnerTextFromLayout(
+                    layout.Query().Output().as_ref(),
+                    owner.GetDocument(),
+                    element,
+                )
+            })
+        }),
+        read_geometry: Some(Box::new(move |element: dom::Element| {
+            let id = element.Id();
+            if !UpdateStyleAndLayoutForNode(&doc, id) {
+                return Vec::new();
+            }
+            let frame_layout_zoom = constraints.borrow().layout_zoom_factor as f32;
+            let standardized_browser_zoom = doc
+                .document
+                .borrow()
+                .GetDocument()
+                .StandardizedBrowserZoomEnabled();
+            let _document_lease = LeaseLayoutDocument(&doc.document);
+            let rects = doc
+                .layout
+                .borrow()
+                .Query()
+                .Output()
+                .and_then(|output| output.Node(id))
+                .map_or_else(Vec::new, |node| {
+                    node.HTMLClientRectsForDocument(frame_layout_zoom, standardized_browser_zoom)
+                        .into_iter()
+                        .map(|rect| paint::artifact::PaintRect {
+                            x: rect.x,
+                            y: rect.y,
+                            width: rect.width,
+                            height: rect.height,
+                        })
+                        .collect()
+                });
+            rects
+        })),
+        ..Default::default()
+    }
+}

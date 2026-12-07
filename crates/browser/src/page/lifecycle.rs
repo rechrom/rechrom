@@ -52,7 +52,40 @@ impl LocalFrameView {
 #[allow(non_snake_case)]
 impl dom::document_lifecycle::DocumentUpdateHost for LocalFrameView {
     fn UpdateStyleAndLayoutTree(&self) {
-        self.Run(|page| page.ResolveStyles());
+        match self {
+            Self::Root(page) => {
+                if let Some(page) = page.upgrade() {
+                    page.ResolveStyles();
+                }
+            }
+            // Document::UpdateStyleAndLayoutTree is style and layout-tree only
+            // (document.cc:2630-2670): a child frame refreshes its form
+            // controls' validity and updates its own style, without running
+            // layout, so it also serves a display:none iframe.
+            Self::Child(frame, runtime) => {
+                let (Some(frame), Some(runtime)) = (frame.upgrade(), runtime.upgrade()) else {
+                    return;
+                };
+                let Some(domain) = frame.domain.upgrade() else {
+                    return;
+                };
+                let Some(page) = domain.page.upgrade() else {
+                    return;
+                };
+                if let Some(interaction) = domain.FocusInteraction(frame.state.Identity()) {
+                    if interaction::forms::RefreshControlValidity(
+                        &runtime.doc.document.Handle(),
+                        &interaction.FormControlState(),
+                    )
+                    .is_err()
+                    {
+                        return;
+                    }
+                }
+                let mut document = runtime.doc.document.borrow_mut();
+                let _ = runtime.UpdateStyle(&page, &mut document, &runtime.constraints.borrow());
+            }
+        }
     }
     fn UpdateStyleAndLayout(&self) {
         self.Run(|page| page.EnsureLayoutOutput());
