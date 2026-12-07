@@ -1352,7 +1352,7 @@ impl PageState {
         }
         if did_scroll {
             self.main.document.borrow_mut().InvalidatePaint();
-            self.dirty.set(true);
+            self.ScheduleFrame();
         }
     }
 
@@ -1383,8 +1383,7 @@ impl PageState {
         };
         if invalidated {
             self.InvalidateLayoutOutput();
-            self.scroll_only.set(false);
-            self.dirty.set(true);
+            self.ScheduleVisualUpdate();
         }
     }
 
@@ -1399,8 +1398,7 @@ impl PageState {
         self.DocumentLifecycle().ScheduleVisualUpdate();
         self.styles_resolved.set(false);
         self.MarkResourceReferencesDirty(resources);
-        self.scroll_only.set(false);
-        self.dirty.set(true);
+        self.ScheduleVisualUpdate();
     }
     fn MarkResourceReferencesDirty(&self, resources: ResourceReferenceDirty) {
         let mut dirty = self.resource_references_dirty.get();
@@ -1682,7 +1680,7 @@ impl PageState {
             self.scroll_only.set(true);
         }
         if invalidation.needs_lifecycle() {
-            self.dirty.set(true);
+            self.ScheduleFrame();
         }
     }
 }
@@ -2084,8 +2082,7 @@ impl Page {
         // display item, so this cannot be a resource-only retained update.
         self.state.main.document.borrow_mut().InvalidatePaint();
         self.state.paint_resources_dirty.set(true);
-        self.state.scroll_only.set(false);
-        self.state.dirty.set(true);
+        self.state.ScheduleVisualUpdate();
         self.state
             .InvalidatePreparedArtifact();
         self.RequestBeginFrameIfNeeded();
@@ -2100,8 +2097,7 @@ impl Page {
             .SetRegionCaptureCropId(node_id, crop_id);
         if changed {
             self.state.paint_resources_dirty.set(true);
-            self.state.scroll_only.set(false);
-            self.state.dirty.set(true);
+            self.state.ScheduleVisualUpdate();
             self.state
                 .InvalidatePreparedArtifact();
             self.RequestBeginFrameIfNeeded();
@@ -2122,8 +2118,7 @@ impl Page {
             .SetTrackedElementSubRect(node_id, tracked);
         if changed {
             self.state.paint_resources_dirty.set(true);
-            self.state.scroll_only.set(false);
-            self.state.dirty.set(true);
+            self.state.ScheduleVisualUpdate();
             self.state
                 .InvalidatePreparedArtifact();
             self.RequestBeginFrameIfNeeded();
@@ -2140,8 +2135,7 @@ impl Page {
             .ClearTrackedElementSubRect(node_id, feature);
         if changed {
             self.state.paint_resources_dirty.set(true);
-            self.state.scroll_only.set(false);
-            self.state.dirty.set(true);
+            self.state.ScheduleVisualUpdate();
             self.state
                 .InvalidatePreparedArtifact();
             self.RequestBeginFrameIfNeeded();
@@ -2159,8 +2153,7 @@ impl Page {
         // A different platform font catalog invalidates text measurement, not
         // the DOM-to-LayoutObject attachment tree.
         self.state.main.document.borrow_mut().InvalidateLayoutGeometry();
-        self.state.dirty.set(true);
-        self.state.scroll_only.set(false);
+        self.state.ScheduleVisualUpdate();
         self.RequestBeginFrameIfNeeded();
     }
     /// Called by the embedding after installed fonts or platform font settings
@@ -2173,8 +2166,7 @@ impl Page {
             .EnvironmentChanged(&mut self.state.constraints.borrow_mut());
         self.state.InvalidateLayoutOutput();
         self.state.main.document.borrow_mut().InvalidateLayoutGeometry();
-        self.state.dirty.set(true);
-        self.state.scroll_only.set(false);
+        self.state.ScheduleVisualUpdate();
         self.RequestBeginFrameIfNeeded();
     }
     /// Recover from a compositor-side retained recording rejection by asking
@@ -2182,8 +2174,7 @@ impl Page {
     /// until that replacement reaches raster.
     pub(crate) fn RecoverRetainedRaster(&mut self) {
         self.state.main.document.borrow_mut().InvalidatePaint();
-        self.state.scroll_only.set(false);
-        self.state.dirty.set(true);
+        self.state.ScheduleVisualUpdate();
         self.state
             .InvalidatePreparedArtifact();
         self.RequestBeginFrameIfNeeded();

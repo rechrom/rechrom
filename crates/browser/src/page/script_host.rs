@@ -55,8 +55,7 @@ impl PageState {
             } else {
                 state.DocumentLifecycle().ScheduleVisualUpdate();
             }
-            state.scroll_only.set(false);
-            state.dirty.set(true);
+            state.ScheduleVisualUpdate();
         }));
         self.main.style
             .borrow()

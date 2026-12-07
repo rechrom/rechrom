@@ -461,7 +461,7 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
                 }
             }
             FocusNavigationFrameEffect::SelectionPageActivationChanged => {
-                owners.page.dirty.set(true);
+                owners.page.ScheduleFrame();
             }
         }
     }
@@ -502,7 +502,7 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
         match &owners.child {
             Some((frame, _)) => frame.MarkNavigationDirty(),
             None => {
-                owners.page.dirty.set(true);
+                owners.page.ScheduleFrame();
                 owners
                     .page
                     .client

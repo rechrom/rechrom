@@ -257,7 +257,7 @@ impl NavigationPageHost for PageNavigationHost {
     }
     fn DidFinishNavigation(&self) {
         if let Some(page) = self.Page() {
-            page.dirty.set(true);
+            page.ScheduleFrame();
         }
     }
     fn ScrollDocumentElementTo(&self, root: u64, offset: [f32; 2]) {

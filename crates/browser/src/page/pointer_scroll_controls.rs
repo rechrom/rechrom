@@ -23,7 +23,7 @@ impl PageState {
             let invalidated = target
                 .is_some_and(|target| self.main.document.borrow_mut().InvalidatePaintForNode(target));
             if invalidated {
-                self.dirty.set(true);
+                self.ScheduleFrame();
             }
             invalidated
         };
@@ -181,7 +181,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
                 },
             );
         }
-        state.dirty.set(true);
+        state.ScheduleFrame();
         Ok(())
     }
     fn RunOverlayFadeTimer(&self, task: ScrollbarTimerTask) {
@@ -201,7 +201,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         state.Layout().borrow_mut().Apply(state.Document().borrow().GetDocument(), LayoutMutation::Pointer(
             PointerMutation::ScrollbarFadeTimerFired(&timer.area),
         ));
-        state.dirty.set(true);
+        state.ScheduleFrame();
     }
     fn PublishMacScrollbarAnimation(
         &self,
@@ -248,11 +248,11 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
             if update.hidden_changed {
                 state.InvalidatePaintForNode(update.target_node_id);
             }
-            state.dirty.set(true);
+            state.ScheduleFrame();
         }
     }
     fn ScrollbarPaintArtifactCompositorNeedsUpdate(&self) {
-        self.state().dirty.set(true);
+        self.state().ScheduleFrame();
     }
     fn TargetThumbGeometry(&self, owner: &Persistent<Scrollbar>) -> (i32, i32) {
         let state = self.state();
@@ -509,7 +509,7 @@ impl PointerFrameState {
             if let Some((frame, _)) = &self.child {
                 frame.MarkNavigationDirty();
             } else {
-                self.page.dirty.set(true);
+                self.page.ScheduleFrame();
             }
         }
     }

@@ -525,8 +525,7 @@ impl Page {
             // mutations still invalidate geometry through ApplyDOMMutation.
             // Keep the completed fragment geometry for the paint-only pass.
             self.state.main.document.borrow_mut().InvalidatePaint();
-            self.state.scroll_only.set(false);
-            self.state.dirty.set(true);
+            self.state.ScheduleVisualUpdate();
             // UpdateCursorFeedback runs after the immediate input lifecycle.
             // A composition-only or caret-only change can therefore be the
             // first work for the next visual update; explicitly schedule it

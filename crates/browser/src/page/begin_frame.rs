@@ -89,8 +89,7 @@ impl Page {
             // Immediate EventHandler input requires PrePaint/Paint now; merely
             // entering UpdateFrameIfNeeded while `dirty == false` would return
             // the stale handle straight back to hit testing.
-            self.state.dirty.set(true);
-            self.state.scroll_only.set(false);
+            self.state.ScheduleVisualUpdate();
         }
         let executing = std::mem::replace(&mut self.begin_frame.executing, true);
         let completion_scope = self.loader_engine.BeginRenderingOpportunity();
@@ -346,8 +345,7 @@ impl Page {
             );
             if self.frame.is_none() || !frame_layout_current {
                 if self.frame.is_some() {
-                    self.state.dirty.set(true);
-                    self.state.scroll_only.set(false);
+                    self.state.ScheduleVisualUpdate();
                 }
                 debug_assert!(
                     self.frame.is_none() || self.state.dirty.get(),

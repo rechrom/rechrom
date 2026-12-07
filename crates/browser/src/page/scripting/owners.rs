@@ -234,7 +234,7 @@ impl PageWindowScriptSnapshot {
                         && document.GetDocument().IsActive()
                 }) {
                     page.paint_resources_dirty.set(true);
-                    page.dirty.set(true);
+                    page.ScheduleFrame();
                 }
             }));
         let mutate = Rc::downgrade(state);

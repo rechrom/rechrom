@@ -2145,3 +2145,24 @@ impl PageState {
         self.paint_resources_dirty.set(false);
     }
 }
+
+/// The Page's update requests (Blink PageAnimator::ScheduleVisualUpdate and
+/// LocalFrameView's scroll-only fast path). Frames and services ask for a
+/// frame through these; only the lifecycle reads and clears the flags.
+impl PageState {
+    /// A change that needs the full lifecycle on the next frame.
+    pub(super) fn ScheduleVisualUpdate(&self) {
+        self.scroll_only.set(false);
+        self.dirty.set(true);
+    }
+    /// Only scroll offsets changed: the next frame may take the retained
+    /// scroll path unless another change arrives first.
+    pub(super) fn ScheduleScrollOnlyUpdate(&self) {
+        self.scroll_only.set(true);
+        self.dirty.set(true);
+    }
+    /// Requests a frame and keeps the pending update kind.
+    pub(super) fn ScheduleFrame(&self) {
+        self.dirty.set(true);
+    }
+}

@@ -159,7 +159,7 @@ pub(super) fn InstallRootDocumentInteraction(
                 // FocusController's current emitted effect is active-state
                 // custom-scrollbar invalidation. Until Paint exports that
                 // narrower mutation, retain correctness with one paint frame.
-                state.dirty.set(true);
+                state.ScheduleFrame();
             }
         });
     lifecycle::LocalFrameView::Install(

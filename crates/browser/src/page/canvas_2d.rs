@@ -86,7 +86,7 @@ impl Canvas2DHost for PageCanvas2DHost {
     fn DidDraw(&self) {
         if let Some(state) = self.state.upgrade() {
             state.paint_resources_dirty.set(true);
-            state.dirty.set(true);
+            state.ScheduleFrame();
         }
     }
 }

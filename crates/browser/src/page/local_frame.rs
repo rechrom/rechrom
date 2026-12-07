@@ -1069,9 +1069,8 @@ impl LocalFrameDomain {
             frame.DetachForRemove();
             return Err(error);
         }
-        page.dirty.set(true);
+        page.ScheduleVisualUpdate();
         self.dirty.set(true);
-        page.scroll_only.set(false);
         Ok(frame)
     }
     pub fn Children(&self, parent: u64) -> Vec<Rc<LocalFrame>> {
@@ -1371,8 +1370,7 @@ impl LocalFrame {
             domain.BindChildEventHandler(self.state.Identity());
             domain.dirty.set(true);
             if let Some(page) = domain.page.upgrade() {
-                page.dirty.set(true);
-                page.scroll_only.set(false);
+                page.ScheduleVisualUpdate();
             }
         }
     }

@@ -375,7 +375,7 @@ impl Page {
                         ));
                     }
                     self.state.SyncVisualViewportPaintState();
-                    self.state.dirty.set(true);
+                    self.state.ScheduleFrame();
                     requested_main_frame = true;
                 }
                 CompositorMainThreadEffect::PageScaleAnimationCompleted => {
@@ -503,8 +503,7 @@ impl Page {
                             .is_empty()
                     }) {
                         self.state.InvalidateLayoutOutput();
-                        self.state.scroll_only.set(true);
-                        self.state.dirty.set(true);
+                        self.state.ScheduleScrollOnlyUpdate();
                         requested_main_frame = true;
                     }
                 }

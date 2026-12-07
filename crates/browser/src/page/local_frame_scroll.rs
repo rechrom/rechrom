@@ -139,8 +139,7 @@ impl InteractionScrollOwner {
                     if let Some(page) = page.upgrade() {
                         page.main.blocking_wheel_registry_dirty.set(true);
                         page.main.document.borrow_mut().InvalidatePaint();
-                        page.dirty.set(true);
-                        page.scroll_only.set(false);
+                        page.ScheduleVisualUpdate();
                     }
                 }
                 Self::Child { .. } => {

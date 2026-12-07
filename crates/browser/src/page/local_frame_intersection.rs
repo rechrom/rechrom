@@ -126,8 +126,7 @@ impl IntersectionObserverTarget for FrameIntersectionTarget {
         if let Some(domain) = self.domain.upgrade() {
             domain.dirty.set(true);
             if let Some(page) = domain.page.upgrade() {
-                page.dirty.set(true);
-                page.scroll_only.set(false);
+                page.ScheduleVisualUpdate();
             }
         }
     }
@@ -582,8 +581,7 @@ impl resize_observer::ResizeObserverTarget for FrameResizeTarget {
         if let Some(domain) = self.domain.upgrade() {
             domain.dirty.set(true);
             if let Some(page) = domain.page.upgrade() {
-                page.dirty.set(true);
-                page.scroll_only.set(false);
+                page.ScheduleVisualUpdate();
             }
         }
     }

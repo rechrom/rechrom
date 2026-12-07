@@ -177,8 +177,7 @@ impl SelectControlHost for ResidentSelectControlHost {
                 ))
             });
         if let Some(page) = self.0.Page() {
-            page.dirty.set(true);
-            page.scroll_only.set(false);
+            page.ScheduleVisualUpdate();
         }
     }
     fn HasLayoutBox(&self, node: u64) -> bool {

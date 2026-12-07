@@ -92,7 +92,7 @@ impl ResidentFrameSelectionHost {
             return;
         };
         if ApplySelectionLayoutEffect(&state.main.layout, state.main.document.borrow().GetDocument(), &effect) {
-            state.dirty.set(true);
+            state.ScheduleFrame();
             return;
         }
         match effect {
@@ -107,7 +107,7 @@ impl ResidentFrameSelectionHost {
                     old,
                     new,
                 );
-                state.dirty.set(true);
+                state.ScheduleFrame();
             }
             E::SetContainsSelectionFocusFlag {
                 owner,
@@ -133,7 +133,7 @@ impl ResidentFrameSelectionHost {
                             node_id,
                         });
                 }
-                state.dirty.set(true);
+                state.ScheduleFrame();
             }
             E::StopCaretBlinkTimer => {
                 if state
@@ -142,7 +142,7 @@ impl ResidentFrameSelectionHost {
                     .borrow_mut()
                     .StopCaretBlinkTimer()
                 {
-                    state.dirty.set(true);
+                    state.ScheduleFrame();
                 }
             }
             E::MarkInitialScrollWasScrolledByUser => {
@@ -195,7 +195,7 @@ impl ResidentFrameSelectionHost {
                 // These source notifications converge on the Page's existing
                 // selection/caret paint lifecycle. Disabled AX/spell/embedder
                 // owners have no independent state in this embedding.
-                state.dirty.set(true);
+                state.ScheduleFrame();
             }
             E::CloseTyping
             | E::ClearTypingStyle
@@ -214,7 +214,7 @@ impl FrameSelectionOwners {
         if let Some((frame, _)) = &self.child {
             frame.MarkNavigationDirty();
         } else {
-            self.page.dirty.set(true);
+            self.page.ScheduleFrame();
         }
     }
     fn Token(&self) -> u64 {
