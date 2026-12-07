@@ -49,20 +49,16 @@ impl PageState {
 }
 /// ScrollableArea::fade_overlay_scrollbars_timer_: one pending overlay fade
 /// per scrollable area, keyed by the area's identity.
-struct OverlayTimer {
+pub(crate) struct OverlayTimer {
     generation: u64,
     token: dom_values::popup_types::PopupTaskId,
     area: NativePointerResizeArea,
     /// The frame whose controls posted the fade; the entry ends with it.
     frame: Weak<super::local_frame::LocalFrame>,
 }
-// The fade timers live with their scrollable areas (Blink keeps the timer
-// on the ScrollableArea), not on the frame's stateless client. The areas of
-// every frame on this document sequence have distinct identities.
-thread_local! {
-    static OVERLAY_TIMERS: RefCell<HashMap<usize, OverlayTimer>> = RefCell::new(HashMap::new());
-    static OVERLAY_GENERATION: Cell<u64> = const { Cell::new(0) };
-}
+// The fade timers live with their scrollable areas (Blink keeps the timer on
+// the ScrollableArea), which belong to the frame's Document: they are held by
+// the FrameDocument (overlay_scrollbar_timers), not by the frame's client.
 
 /// The frame's owners for one pointer-control call.
 fn PointerState(client: &FrameClient) -> PointerFrameState {
@@ -256,20 +252,23 @@ impl PagePointerScrollControls for FrameClient {
         };
         let identity = area.Identity();
         if update.stop_timer || update.schedule_after_us.is_some() {
-            let timer = OVERLAY_TIMERS.with(|timers| timers.borrow_mut().remove(&identity));
+            let timer = self
+                .Document()
+                .and_then(|document| document.overlay_scrollbar_timers.borrow_mut().remove(&identity));
             if let Some(timer) = timer {
                 state.page.popup_tasks.Cancel(timer.token);
             }
         }
         if let Some(delay) = update.schedule_after_us {
-            let generation = OVERLAY_GENERATION.with(|generation| {
-                let next = generation
-                    .get()
-                    .checked_add(1)
-                    .expect("overlay timer generation");
-                generation.set(next);
-                next
-            });
+            let Some(timers_owner) = self.Document() else {
+                return Ok(());
+            };
+            let generation = timers_owner
+                .overlay_scrollbar_generation
+                .get()
+                .checked_add(1)
+                .expect("overlay timer generation");
+            timers_owner.overlay_scrollbar_generation.set(generation);
             let document = state.page.main.document.borrow().GetDocument().RootHandle();
             let token = state.page.popup_tasks.Post(
                 document,
@@ -280,41 +279,35 @@ impl PagePointerScrollControls for FrameClient {
                     kind: ScrollbarTimerKind::OverlayFade,
                 }),
             );
-            OVERLAY_TIMERS.with(|timers| {
-                let mut timers = timers.borrow_mut();
-                // A fade whose frame is gone ended with its frame.
-                timers.retain(|_, timer| timer.frame.strong_count() != 0);
-                timers.insert(
-                    identity,
-                    OverlayTimer {
-                        generation,
-                        token,
-                        area,
-                        frame: self.frame.clone(),
-                    },
-                );
-            });
+            timers_owner.overlay_scrollbar_timers.borrow_mut().insert(
+                identity,
+                OverlayTimer {
+                    generation,
+                    token,
+                    area,
+                    frame: self.frame.clone(),
+                },
+            );
         }
         state.page.ScheduleFrame();
         Ok(())
     }
     fn RunOverlayFadeTimer(&self, task: ScrollbarTimerTask) {
-        let timer = OVERLAY_TIMERS.with(|timers| {
-            let mut timers = timers.borrow_mut();
+        let Some(timers_owner) = self.Document() else {
+            return;
+        };
+        // Only the fade this task was posted for (a newer one replaced it).
+        let timer = {
+            let mut timers = timers_owner.overlay_scrollbar_timers.borrow_mut();
             if !timers
                 .get(&task.scrollbar_identity)
                 .is_some_and(|timer| timer.generation == task.generation)
             {
-                return None;
+                return;
             }
-            Some(
-                timers
-                    .remove(&task.scrollbar_identity)
-                    .expect("live overlay task"),
-            )
-        });
-        let Some(timer) = timer else {
-            return;
+            timers
+                .remove(&task.scrollbar_identity)
+                .expect("live overlay task")
         };
         let state = PointerState(self);
         state.Layout().borrow_mut().Apply(state.Document().borrow().GetDocument(), LayoutMutation::Pointer(

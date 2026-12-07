@@ -27,6 +27,11 @@ pub(crate) struct FrameDocument {
     pub(crate) resources: RefCell<Option<Rc<DocumentResourceFetcher>>>,
     /// The LocalFrame this is the current Document of (bound at install).
     pub(crate) frame: RefCell<Weak<super::local_frame::LocalFrame>>,
+    /// ScrollableArea::fade_overlay_scrollbars_timer_ of this Document's
+    /// scrollable areas, keyed by area identity.
+    pub(crate) overlay_scrollbar_timers:
+        RefCell<HashMap<usize, super::pointer_scroll_controls::OverlayTimer>>,
+    pub(crate) overlay_scrollbar_generation: Cell<u64>,
     /// The frame's ConstraintSpace (the main frame shares the Page's).
     pub(crate) constraints: Rc<RefCell<ConstraintSpace>>,
     /// Window credentialless (iframe credentialless attribute).
@@ -158,6 +163,8 @@ impl FrameDocument {
             view,
             resources: RefCell::new(None),
             frame: RefCell::new(Weak::new()),
+            overlay_scrollbar_timers: RefCell::new(HashMap::new()),
+            overlay_scrollbar_generation: Cell::new(0),
             constraints,
             window_credentialless: false,
             loader: None,

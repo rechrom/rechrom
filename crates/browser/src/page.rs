@@ -1135,15 +1135,6 @@ impl MainDocumentPage {
 /// source identity branch; Layout remains the owner of zoom and scroll state.
 struct PageMouseFrameGeometry(std::rc::Weak<PageState>);
 
-/// What a frame's scroll owners borrow from the Page
-/// (`LocalFrameScrollHost`): the frame's live LayoutEngine for one call, and
-/// the frame facts and services Blink reads through LocalFrame / Page.
-/// Unsupported source owners remain explicit `None`.
-struct PageInteractionScrollHost {
-    owner: local_frame_scroll::InteractionScrollOwner,
-    mouse: Rc<interaction::embedder::event_handler::MouseEventManagerState>,
-    keyboard: Rc<interaction::embedder::event_handler::KeyboardEventManagerState>,
-}
 
 
 

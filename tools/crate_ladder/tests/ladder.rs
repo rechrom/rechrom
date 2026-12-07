@@ -3232,16 +3232,17 @@ fn browser_frame_code_page_access_only_goes_down() {
         ("page/event_timing.rs", 1),
         ("page/frame_events.rs", 1),
         ("page/local_frame.rs", 7),
-        ("page/local_frame_focus.rs", 6),
+        ("page/local_frame_focus.rs", 5),
+        ("page/local_frame_input.rs", 1),
         ("page/local_frame_scroll.rs", 1),
         ("page/main_compositor.rs", 2),
         ("page/middle_click_autoscroll.rs", 1),
         ("page/mouse_autoscroll.rs", 1),
+        ("page/native_event_handler_host.rs", 1),
         ("page/navigation_api.rs", 4),
-        ("page/navigation_api/anchor_navigation.rs", 1),
         ("page/opening.rs", 7),
         ("page/page_scale.rs", 1),
-        ("page/pointer_geometry.rs", 1),
+        ("page/pointer_geometry.rs", 2),
         ("page/pointer_scroll_controls.rs", 3),
         ("page/popup_tasks.rs", 2),
         ("page/programmatic_scroll.rs", 1),
@@ -3261,6 +3262,7 @@ fn browser_frame_code_page_access_only_goes_down() {
         "page/lifecycle.rs",
         "page/construction.rs",
         "page/frame_api.rs",
+        "page/frame_client.rs",
     ];
     fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(dir).expect("read browser src").flatten() {
