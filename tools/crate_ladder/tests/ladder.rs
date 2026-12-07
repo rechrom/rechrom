@@ -2961,3 +2961,42 @@ fn foundation_holds_only_base_values() {
         "new foundation modules {extra:?}: move engine values to their engine or a named value root, or list them in FOUNDATION_MODULES"
     );
 }
+
+/// The Page's rendering lifecycle has one home: page/lifecycle.rs and its
+/// step modules (page/lifecycle/). Only they run Paint's or Layout's
+/// lifecycle update (a Paint `Update` takes a `PaintUpdateInput`; a Layout
+/// `Update` names a `layout::lifecycle::Until` target). Other Page files
+/// route values and ask the lifecycle; they never drive an engine's update.
+#[test]
+fn browser_runs_rendering_updates_only_from_page_lifecycle() {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("read browser src").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let src = root().join("crates/browser/src");
+    let mut files = Vec::new();
+    walk(&src, &mut files);
+    let mut offenders = Vec::new();
+    for path in files {
+        let relative = path.strip_prefix(&src).unwrap().to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
+        if relative == "page/lifecycle.rs" || relative.starts_with("page/lifecycle/") || relative.contains("test") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("read source");
+        for marker in ["PaintUpdateInput", "lifecycle::Until"] {
+            if text.contains(marker) {
+                offenders.push(format!("{relative}: {marker}"));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "rendering lifecycle updates outside page/lifecycle: {offenders:?}"
+    );
+}
