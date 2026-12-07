@@ -1,5 +1,5 @@
 //! The Page's main compositor half on the document thread: Blink's LayerTreeView /
-//! WebFrameWidget compositor state. The Page domain (`PageDomainServices`)
+//! WebFrameWidget compositor state. The Page (`PageState`)
 //! holds `layerize::LayerizeEngine` (main LayerTreeHost,
 //! PaintArtifactCompositor, main AnimationHost) and its `ProxyMain`
 //! directly; these are their document-thread entry points. The impl half
@@ -37,7 +37,7 @@ pub(crate) type BeginMainFrameState = layerize::commit::proxy::BeginMainFrameAnd
 pub type MainToImplQueue =layerize::commit::proxy::ProxyTaskQueue<MainToImplTask>;
 pub type ImplToMainQueue = layerize::commit::proxy::ProxyTaskQueue<ImplToMainTask>;
 
-impl PageDomainServices {
+impl PageState {
     /// The compositor configuration of the Page's main half (and of the
     /// synchronous presenter's impl half). LayerTreeHost's background color
     /// is the view's background (WebViewImpl::BackgroundColor ->
@@ -799,7 +799,7 @@ impl MainFrameClient for LifecycleClient<'_> {
 // cc::SurfaceLayer is created through the main LayerTreeHost; its child
 // Surface frames go to the presenter's Viz (internal) or are queued for the
 // embedding's window-owned Viz (external).
-impl PageDomainServices {
+impl PageState {
     fn BuildVideoChildFrame(
         &self,
         video: &image_resource::VideoFrameResource,

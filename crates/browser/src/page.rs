@@ -769,10 +769,16 @@ impl paint::PaintLifecycleObserver for PagePaintLifecycle {
     }
 }
 
-/// Stable local-root embedding owners. A Document replacement keeps the Frame,
-/// widget, rendering service and host policy; document engines and bindings
-/// remain on the original PageState for as long as their Window is retained.
-struct PageDomainServices {
+/// The Page: what lives for the Page's lifetime (Blink Page, ChromeClient,
+/// the root LocalFrameView's paint and cc owners, page-level engines). A
+/// main-frame navigation replaces `main`, the main frame's FrameDocument,
+/// with the per-Document state it carries; the Page itself survives.
+///
+/// The stable local-root embedding owners come first: a Document replacement
+/// keeps the Frame, widget, rendering service and host policy. They drop
+/// before the per-Document owners below, after the impl and main compositor
+/// halves are shut down (`Drop for PageState`).
+struct PageState {
     web_view_zoom: RefCell<interaction::embedder::timing::WebViewZoom>,
     native_event_handler_host: native_event_handler_host::NativeEventHandlerHostState,
     native_file_reader: RefCell<Option<Arc<dyn fileapi::NativeFileReader>>>,
@@ -862,16 +868,37 @@ struct PageDomainServices {
     forced_colors: Rc<Cell<ForcedColors>>,
     /// Host view activation is independent of Document's focused element.
     page_focused: Cell<bool>,
-}
-impl Drop for PageDomainServices {
-    // The impl half is destroyed before the main half (ProxyMain::Stop,
-    // proxy_main.cc:916-946).
-    fn drop(&mut self) {
-        if let Some(mut presenter) = self.synchronous_presenter.get_mut().take() {
-            presenter.Shutdown();
-        }
-        self.ShutdownMainCompositor();
-    }
+    /// ValidationMessageClient (ChromeClient): the visible validation bubble.
+    validation_message: RefCell<Option<validation_message::VisibleValidationMessage>>,
+    validation_message_visibility: RefCell<Option<ValidationMessageVisibility>>,
+    popup_tasks: popup_tasks::PagePopupTasks,
+    /// The Page's one interaction engine; frames attach as their documents
+    /// install (crates/interaction/README.md, step B2). A main-frame commit
+    /// replaces it with the engine of the widget's next Document
+    /// (InteractionEngine::ForNextDocument).
+    interaction_engine: CommittedDocumentOwner<interaction::InteractionEngine>,
+    /// The main frame's current Document and per-document engines and state.
+    main: CommittedDocumentOwner<FrameDocument>,
+    /// The root LocalFrameView's PaintController and PaintArtifactCompositor
+    /// inputs; a main-frame commit starts a new one.
+    paint_engine: RefCell<paint::PaintEngine>,
+    system_fonts: RefCell<crate::page::lifecycle::font_step::SystemFontSession>,
+    interaction_text_settings:
+        RefCell<Option<interaction::embedder::hit_test::InteractionTextSettings>>,
+    /// Page::GetAutoscrollController's mouse autoscroll.
+    mouse_autoscroll:
+        RefCell<Weak<interaction::embedder::event_handler::PageMouseAutoscroll>>,
+    autoscroll_cursor_overridden: Cell<bool>,
+    scroll_finished_hover_dirty: Cell<bool>,
+    /// The widget needs a frame (ChromeClient::ScheduleAnimation).
+    dirty: Cell<bool>,
+    // Only offsets have changed since the last completed presentation.
+    scroll_only: Cell<bool>,
+    // A stable image resource id published a new immutable content snapshot.
+    // This never means DOM, layout geometry or display-item recording changed.
+    paint_resources_dirty: Cell<bool>,
+    /// LayerTreeHost::SetNeedsAnimate for the next BeginFrame.
+    animation_begin_frame_requested: Cell<bool>,
 }
 #[derive(Clone, Copy)]
 struct CompositorAnimationInstallation {
@@ -1058,45 +1085,6 @@ fn CompositorPropertyAnimationMutation(
     ))
 }
 
-/// The Page: what lives for the Page's lifetime (Blink Page, ChromeClient,
-/// the root LocalFrameView's paint and cc owners, page-level engines). A
-/// main-frame navigation replaces `main`, the main frame's FrameDocument,
-/// with the per-Document state it carries; the Page itself survives.
-struct PageState {
-    domain: Rc<PageDomainServices>,
-    /// ValidationMessageClient (ChromeClient): the visible validation bubble.
-    validation_message: RefCell<Option<validation_message::VisibleValidationMessage>>,
-    validation_message_visibility: RefCell<Option<ValidationMessageVisibility>>,
-    popup_tasks: popup_tasks::PagePopupTasks,
-    /// The Page's one interaction engine; frames attach as their documents
-    /// install (crates/interaction/README.md, step B2). A main-frame commit
-    /// replaces it with the engine of the widget's next Document
-    /// (InteractionEngine::ForNextDocument).
-    interaction_engine: CommittedDocumentOwner<interaction::InteractionEngine>,
-    /// The main frame's current Document and per-document engines and state.
-    main: CommittedDocumentOwner<FrameDocument>,
-    /// The root LocalFrameView's PaintController and PaintArtifactCompositor
-    /// inputs; a main-frame commit starts a new one.
-    paint_engine: RefCell<paint::PaintEngine>,
-    system_fonts: RefCell<crate::page::lifecycle::font_step::SystemFontSession>,
-    interaction_text_settings:
-        RefCell<Option<interaction::embedder::hit_test::InteractionTextSettings>>,
-    /// Page::GetAutoscrollController's mouse autoscroll.
-    mouse_autoscroll:
-        RefCell<Weak<interaction::embedder::event_handler::PageMouseAutoscroll>>,
-    autoscroll_cursor_overridden: Cell<bool>,
-    scroll_finished_hover_dirty: Cell<bool>,
-    /// The widget needs a frame (ChromeClient::ScheduleAnimation).
-    dirty: Cell<bool>,
-    // Only offsets have changed since the last completed presentation.
-    scroll_only: Cell<bool>,
-    // A stable image resource id published a new immutable content snapshot.
-    // This never means DOM, layout geometry or display-item recording changed.
-    paint_resources_dirty: Cell<bool>,
-    /// LayerTreeHost::SetNeedsAnimate for the next BeginFrame.
-    animation_begin_frame_requested: Cell<bool>,
-}
-
 /// The main frame's per-Document state the Page lifecycle drives (Blink
 /// Document, its CSSFontSelector, DocumentAnimations / DocumentTimeline,
 /// LocalDOMWindow's WindowPerformance and the LocalFrameView lifecycle
@@ -1165,12 +1153,6 @@ impl MainDocumentPage {
     /// The Page's address (the main frame's identity).
     pub(super) fn as_ptr(&self) -> *const PageState {
         self.page.as_ptr()
-    }
-}
-impl std::ops::Deref for PageState {
-    type Target = PageDomainServices;
-    fn deref(&self) -> &Self::Target {
-        &self.domain
     }
 }
 
@@ -2750,6 +2732,12 @@ impl Drop for PageState {
         // The main Window's DOM host holds this FrameDocument; the Document
         // leaves its Window with the PageState that owns it.
         self.main.TakeWindow();
+        // The impl half is destroyed before the main half (ProxyMain::Stop,
+        // proxy_main.cc:916-946).
+        if let Some(mut presenter) = self.synchronous_presenter.get_mut().take() {
+            presenter.Shutdown();
+        }
+        self.ShutdownMainCompositor();
     }
 }
 

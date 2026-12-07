@@ -799,7 +799,7 @@ impl Page {
         self.ApplyCompositorWheelEffects(effects)
     }
 }
-impl PageDomainServices {
+impl PageState {
     /// PostTask on the compositor thread's task runner. A stopped compositor
     /// thread drops the task, as a deleted task runner does.
     pub(super) fn PostCompositorTask(&self, task: CompositorThreadTask) {

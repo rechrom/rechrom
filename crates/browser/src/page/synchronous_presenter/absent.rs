@@ -16,7 +16,7 @@ fn NoPresenter() -> io::Error {
     )
 }
 
-impl PageDomainServices {
+impl PageState {
     pub(in crate::page) fn EnsureCompositor(
         &self,
         _viewport: Option<CompositorViewportState>,
@@ -33,14 +33,14 @@ impl PageDomainServices {
     }
     pub(in crate::page) fn WithSynchronousPresenter<T>(
         &self,
-        _f: impl FnOnce(&mut SynchronousPresenter, &PageDomainServices) -> io::Result<T>,
+        _f: impl FnOnce(&mut SynchronousPresenter, &PageState) -> io::Result<T>,
     ) -> io::Result<T> {
         self.EnsureCompositor(None)?;
         Err(io::Error::other("Page compositor is externally presented"))
     }
     pub(in crate::page) fn WithResidentSynchronousPresenter<T>(
         &self,
-        _f: impl FnOnce(&mut SynchronousPresenter, &PageDomainServices) -> io::Result<T>,
+        _f: impl FnOnce(&mut SynchronousPresenter, &PageState) -> io::Result<T>,
     ) -> io::Result<T> {
         Err(io::Error::other("wheel input requires a committed resident compositor"))
     }
@@ -118,13 +118,13 @@ impl SynchronousPresenter {
     }
     pub(in crate::page) fn RunInProcessProxyTasks(
         &mut self,
-        _main: &PageDomainServices,
+        _main: &PageState,
     ) -> io::Result<()> {
         match *self {}
     }
     pub(in crate::page) fn AcceptOutput(
         &mut self,
-        _main: &PageDomainServices,
+        _main: &PageState,
         _first: CompositorOutput,
     ) -> io::Result<(bool, bool, bool, bool)> {
         match *self {}
@@ -141,20 +141,20 @@ impl SynchronousPresenter {
     }
     pub(in crate::page) fn Pump(
         &mut self,
-        _main: &PageDomainServices,
+        _main: &PageState,
     ) -> io::Result<CompositorWheelResult> {
         match *self {}
     }
     pub(in crate::page) fn Wheel(
         &mut self,
-        _main: &PageDomainServices,
+        _main: &PageState,
         _wheel: &::interaction::input_events::WheelEvent,
     ) -> io::Result<CompositorWheelResult> {
         match *self {}
     }
     pub(in crate::page) fn WheelInput(
         &mut self,
-        _main: &PageDomainServices,
+        _main: &PageState,
         _input: CompositorMutation,
         _allow_input_frame: bool,
     ) -> io::Result<CompositorWheelResult> {

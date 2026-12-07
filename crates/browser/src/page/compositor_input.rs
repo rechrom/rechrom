@@ -235,8 +235,8 @@ pub fn EmbedderCompositorConfig(
     scale: f64,
     transparent_background: bool,
 ) -> io::Result<CompositorConfig> {
-    let viewport = PageDomainServices::InitialCompositorViewport(width, height, scale)?;
-    Ok(PageDomainServices::CompositorConfigWith(
+    let viewport = PageState::InitialCompositorViewport(width, height, scale)?;
+    Ok(PageState::CompositorConfigWith(
         viewport,
         transparent_background,
     ))

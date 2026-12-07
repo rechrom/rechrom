@@ -56,7 +56,7 @@ impl Page {
         while let Some(task) = in_process.TakeTask() {
             self.state.PostCompositorTask(task);
         }
-        let viewport = PageDomainServices::InitialCompositorViewport(width, height, scale)?;
+        let viewport = PageState::InitialCompositorViewport(width, height, scale)?;
         let init = self
             .state
             .CreateMainCompositor(self.state.CompositorConfig(viewport), to_impl)?;
@@ -92,8 +92,8 @@ impl Page {
         scale: f64,
         before_lifecycle: &mut dyn FnMut(&mut Page),
     ) -> io::Result<MainFrameResult> {
-        // The domain outlives a document replacement inside the lifecycle.
-        let main = self.state.domain.clone();
+        // The Page outlives a document replacement inside the lifecycle.
+        let main = self.state.clone();
         if !main.HasMainCompositor() {
             return Err(io::Error::other("external compositor is not started"));
         }

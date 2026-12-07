@@ -215,7 +215,36 @@ impl PageState {
             fonts.font_engine.clone(),
             Box::new(platform::system_font_provider::BrowserSystemFontProvider::default()),
         );
-        let domain = Rc::new(PageDomainServices {
+        // The Page's stable owners, created in their former order before the
+        // first Document.
+        let main_frame_view = Rc::new(local_frame::LocalFrameView::new());
+        let visual_viewport_identity = foundation::NewUniqueObjectId();
+        let compositor_executor = Arc::new(PageCompositorExecutor::new(
+            compositor_executors.0.clone(),
+        ));
+        let compositor_raster_executor = Arc::new(PageCompositorExecutor::new(
+            compositor_executors.1.clone(),
+        ));
+        let raster_engine = compositor_input::NewPageRasterEngine();
+        let constraints = Rc::new(RefCell::new(constraints));
+        // The first Document's EventHandlingUnit constructs the widget's
+        // MainThreadEventQueue over the embedding's input clock
+        // (WidgetBase::InitializeCompositing, widget_base.cc:264-269); a
+        // committed replacement Document keeps that widget's queue
+        // (PrepareMainDocument).
+        let interaction_engine =
+            interaction::InteractionEngine::ForWidget(compositor_executor.clone());
+        let main = Self::CreateMainFrameDocument(
+            document,
+            style_engine,
+            layout_engine,
+            main_frame_view.clone(),
+            constraints.clone(),
+            fonts,
+            BTreeSet::new(),
+            window_performance_timing,
+        );
+        let state = Rc::new(Self {
             web_view_zoom: Default::default(),
             native_event_handler_host: Default::default(),
             native_file_reader: RefCell::new(None),
@@ -223,15 +252,11 @@ impl PageState {
             context_menu_widget_geometry: Cell::new(None),
             frame_owner_loading_client: Default::default(),
             local_frames: Default::default(),
-            main_frame_view: Rc::new(local_frame::LocalFrameView::new()),
-            visual_viewport_identity: foundation::NewUniqueObjectId(),
-            compositor_executor: Arc::new(PageCompositorExecutor::new(
-                compositor_executors.0.clone(),
-            )),
-            compositor_raster_executor: Arc::new(PageCompositorExecutor::new(
-                compositor_executors.1.clone(),
-            )),
-            raster_engine: compositor_input::NewPageRasterEngine(),
+            main_frame_view,
+            visual_viewport_identity,
+            compositor_executor,
+            compositor_raster_executor,
+            raster_engine,
             external_presentation: Cell::new(false),
             proxy_main: Default::default(),
             proxy_main_state: Default::default(),
@@ -253,7 +278,7 @@ impl PageState {
             video_frame_token: Cell::new(0),
             outbound_child_frames: RefCell::new(Default::default()),
             synchronous_presenter: RefCell::new(None),
-            constraints: Rc::new(RefCell::new(constraints)),
+            constraints,
             platform_fonts,
             client: client.clone(),
             should_paint_base_background_color: Rc::new(Cell::new(true)),
@@ -273,26 +298,6 @@ impl PageState {
             preferred_color_scheme: Rc::new(Cell::new(preferred_color_scheme)),
             forced_colors: Rc::new(Cell::new(ForcedColors::kNone)),
             page_focused: Cell::new(true),
-        });
-        // The first Document's EventHandlingUnit constructs the widget's
-        // MainThreadEventQueue over the embedding's input clock
-        // (WidgetBase::InitializeCompositing, widget_base.cc:264-269); a
-        // committed replacement Document keeps that widget's queue
-        // (PrepareMainDocument).
-        let interaction_engine =
-            interaction::InteractionEngine::ForWidget(domain.compositor_executor.clone());
-        let main = Self::CreateMainFrameDocument(
-            document,
-            style_engine,
-            layout_engine,
-            domain.main_frame_view.clone(),
-            domain.constraints.clone(),
-            fonts,
-            BTreeSet::new(),
-            window_performance_timing,
-        );
-        let state = Rc::new(Self {
-            domain,
             validation_message: Default::default(),
             validation_message_visibility: Default::default(),
             popup_tasks: Default::default(),

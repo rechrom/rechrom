@@ -50,7 +50,7 @@ pub(in crate::page) struct SynchronousPresenter {
     owner_turn_pending: bool,
 }
 
-impl PageDomainServices {
+impl PageState {
     /// The internal presenter creates both halves on this thread over the
     /// in-process Proxy queues (decision D1). The external runtime creates
     /// its halves on their own threads (`Page::StartExternalCompositor` and
@@ -127,7 +127,7 @@ impl PageDomainServices {
     /// Runs `f` on the internal presenter, creating both halves first.
     pub(in crate::page) fn WithSynchronousPresenter<T>(
         &self,
-        f: impl FnOnce(&mut SynchronousPresenter, &PageDomainServices) -> io::Result<T>,
+        f: impl FnOnce(&mut SynchronousPresenter, &PageState) -> io::Result<T>,
     ) -> io::Result<T> {
         self.EnsureCompositor(None)?;
         let mut presenter = self.synchronous_presenter.borrow_mut();
@@ -141,7 +141,7 @@ impl PageDomainServices {
     /// never creates one.
     pub(in crate::page) fn WithResidentSynchronousPresenter<T>(
         &self,
-        f: impl FnOnce(&mut SynchronousPresenter, &PageDomainServices) -> io::Result<T>,
+        f: impl FnOnce(&mut SynchronousPresenter, &PageState) -> io::Result<T>,
     ) -> io::Result<T> {
         let mut presenter = self.synchronous_presenter.borrow_mut();
         let presenter = presenter.as_mut().ok_or_else(|| {
@@ -334,7 +334,7 @@ impl SynchronousPresenter {
     /// directions until neither queue has one. A BeginMainFrame is answered
     /// with the artifact Page committed for it (`CommitArtifact`), or
     /// without one.
-    pub(in crate::page) fn RunInProcessProxyTasks(&mut self, main: &PageDomainServices) -> io::Result<()> {
+    pub(in crate::page) fn RunInProcessProxyTasks(&mut self, main: &PageState) -> io::Result<()> {
         if std::mem::replace(&mut self.draining_proxy_tasks, true) {
             return Ok(());
         }
@@ -407,7 +407,7 @@ impl SynchronousPresenter {
 
     fn OutputResult(
         &mut self,
-        main: &PageDomainServices,
+        main: &PageState,
         output: CompositorOutput,
     ) -> io::Result<CompositorWheelResult> {
         let (submitted, _, _, _) = self.AcceptOutput(main, output)?;
@@ -424,7 +424,7 @@ impl SynchronousPresenter {
 
     pub(in crate::page) fn AcceptOutput(
         &mut self,
-        main: &PageDomainServices,
+        main: &PageState,
         first: CompositorOutput,
     ) -> io::Result<(bool, bool, bool, bool)> {
         let mut pending = std::collections::VecDeque::from([first]);
@@ -580,7 +580,7 @@ impl SynchronousPresenter {
         Ok(())
     }
 
-    fn BeginFrame(&mut self, main: &PageDomainServices) -> io::Result<CompositorOutput> {
+    fn BeginFrame(&mut self, main: &PageState) -> io::Result<CompositorOutput> {
         self.begin_frame_sequence = self.begin_frame_sequence.wrapping_add(1).max(1);
         let now = main.compositor_executor.Now();
         let interval = BeginFrameArgs::DefaultInterval();
@@ -614,7 +614,7 @@ impl SynchronousPresenter {
 
     /// Runs work posted to cc's injected task runner (the native embedding's
     /// impl-sequence Pump).
-    pub(in crate::page) fn Pump(&mut self, main: &PageDomainServices) -> io::Result<CompositorWheelResult> {
+    pub(in crate::page) fn Pump(&mut self, main: &PageState) -> io::Result<CompositorWheelResult> {
         let input_frame_pump = std::mem::take(&mut self.input_frame_pump_pending);
         let output = self
             .compositor
@@ -629,7 +629,7 @@ impl SynchronousPresenter {
 
     pub(in crate::page) fn Wheel(
         &mut self,
-        main: &PageDomainServices,
+        main: &PageState,
         wheel: &::interaction::input_events::WheelEvent,
     ) -> io::Result<CompositorWheelResult> {
         let timestamp = main
@@ -645,7 +645,7 @@ impl SynchronousPresenter {
 
     pub(in crate::page) fn WheelInput(
         &mut self,
-        main: &PageDomainServices,
+        main: &PageState,
         input: CompositorMutation,
         allow_input_frame: bool,
     ) -> io::Result<CompositorWheelResult> {
