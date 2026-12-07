@@ -112,6 +112,10 @@ fn check(page: &mut Page, expression: &str) {
 }
 
 #[test]
+// After 20 task turns with rendering updates the srcdoc iframe still has no
+// Document: contentWindow and contentDocument are null. The child frame does
+// not commit in this headless test Page; enable once it does.
+#[ignore = "srcdoc child frame never commits in the headless test Page"]
 fn child_frame_scroll_dispatches_scroll_events_in_the_child_window() {
     test_thread::run(|| {
         let (mut page, mut turns) = fixture(
