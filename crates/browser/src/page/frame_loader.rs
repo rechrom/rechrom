@@ -180,6 +180,47 @@ pub(super) fn FrameDocumentServices(
     }
 }
 
+/// The Window load completion of any frame's Document, run from the Loader's
+/// `ScriptLoadingHost::DispatchLoadEvent` (Document::ImplicitClose).
+///
+/// Document::CheckCompletedInternal (document.cc 4439-4445):
+/// SetReadyState(kComplete) fires readystatechange, then, while the load
+/// event is still needed, Document::DispatchLoadEventAndFinalize
+/// (document.cc 4316-4363) marks kLoadEventInProgress, fires the Window load
+/// event (LocalDOMWindow::DispatchLoadAndPageshowEvents ->
+/// DispatchLoadEvent, which dispatches to the Window with the Document as
+/// legacy target and no node event path) and marks kLoadEventCompleted. A
+/// Document whose load event already completed runs none of it; the result
+/// is whether the load event ran.
+///
+/// `dispatch` fires one lifecycle event in the frame's realm and performs
+/// the microtask checkpoint that ends that event's script. The owner
+/// element's load event in the parent (FrameOwner::DispatchLoad) and
+/// LocalFrameClient::DispatchDidFinishLoad stay with each frame's host.
+pub(super) fn DispatchWindowLoadEvent(
+    document: &DocumentEngine,
+    window: &WebApiEngine,
+    dispatch: &mut dyn FnMut(script_runner::script_scheduler::LifecycleEventType),
+) -> bool {
+    use dom::document_parser_lifecycle::DocumentLoadEventProgress;
+    use script_runner::script_scheduler::LifecycleEventType;
+    if document.borrow().GetDocument().LoadEventFinished() {
+        return false;
+    }
+    window.ApplyMutation(WebApiMutation::SetDocumentReadyState("complete".into()));
+    dispatch(LifecycleEventType::kReadyStateChange);
+    document
+        .borrow()
+        .GetDocument()
+        .SetLoadEventProgress(DocumentLoadEventProgress::InProgress);
+    dispatch(LifecycleEventType::kLoad);
+    document
+        .borrow()
+        .GetDocument()
+        .SetLoadEventProgress(DocumentLoadEventProgress::Completed);
+    true
+}
+
 impl FrameDocument {
     /// DocumentLoader::CommitNavigation's document step for any frame: the
     /// Document takes its committed navigation token and its

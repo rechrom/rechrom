@@ -977,30 +977,39 @@ impl ScriptLoadingHost for FrameLoaderHost {
             })));
         *self.0.dynamic.borrow_mut() = Some(dynamic.clone());
     }
+    /// The child frame's Window load completion: the shared
+    /// frame_loader::DispatchWindowLoadEvent (Document::ImplicitClose, with
+    /// its load-event progress) with this Window's microtask checkpoint after
+    /// each event, then the dynamic-script task flush, as the main frame
+    /// does. The owner element's load event in the parent follows from
+    /// DidFinishLoad (LocalFrameDomain::QueueOwnerLoadEvent).
     fn DispatchLoadEvent(
         &mut self,
         scheduler: &mut script_runner::script_scheduler::ScriptScheduler,
         executor: &dyn ScriptExecutor,
     ) {
-        self.0
-            .Window()
-            .web_api
-            .ApplyMutation(WebApiMutation::SetDocumentReadyState("complete".into()));
-        executor.WithRuntimeAndRealm(&mut |runtime, realm| {
-            scheduler.DispatchLifecycleEvent(
-                script_runner::script_scheduler::LifecycleEventType::kReadyStateChange,
-                runtime,
-                realm,
-                &mut *self.0.client.borrow_mut(),
-            );
-            scheduler.DispatchLifecycleEvent(
-                script_runner::script_scheduler::LifecycleEventType::kLoad,
-                runtime,
-                realm,
-                &mut *self.0.client.borrow_mut(),
-            );
-            runtime.PerformMicrotaskCheckpoint();
-        });
+        let owner = self.0.clone();
+        let window = owner.Window();
+        let dispatched = super::frame_loader::DispatchWindowLoadEvent(
+            owner.Document(),
+            &window.web_api,
+            &mut |event: script_runner::script_scheduler::LifecycleEventType| {
+                executor.WithRuntimeAndRealm(&mut |runtime, realm| {
+                    scheduler.DispatchLifecycleEvent(
+                        event,
+                        runtime,
+                        realm,
+                        &mut *owner.client.borrow_mut(),
+                    );
+                    runtime.PerformMicrotaskCheckpoint();
+                });
+            },
+        );
+        if dispatched {
+            if let Some(dynamic) = owner.dynamic.borrow().as_ref() {
+                dynamic.EnqueuePreparedTasks(window.web_api.WindowBindings(), owner.client.clone());
+            }
+        }
     }
 }
 impl LoaderHost for FrameLoaderHost {

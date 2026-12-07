@@ -407,7 +407,7 @@ impl ScriptLoadingHost for PageLoaderHost<'_> {
         self.scripts
             .as_deref_mut()
             .expect("script pipeline requires Page scripts")
-            .FinishLoad(Some(scheduler), executor);
+            .FinishLoad(scheduler, executor);
     }
 }
 

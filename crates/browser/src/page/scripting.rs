@@ -226,62 +226,30 @@ impl PageScripts {
                 scale: effective_scale,
             });
     }
-    pub(super) fn FinishLoad(
-        &mut self,
-        scheduler: Option<&mut ScriptScheduler>,
-        executor: &dyn ScriptExecutor,
-    ) {
-        if self
-            .owners
-            .state
-            .main.document
-            .borrow()
-            .GetDocument()
-            .LoadEventFinished()
-        {
-            return;
+    /// The main frame's Window load completion: the shared
+    /// frame_loader::DispatchWindowLoadEvent (Document::ImplicitClose) with
+    /// this Window's microtask checkpoint after each event, then the
+    /// dynamic-script task flush.
+    pub(super) fn FinishLoad(&mut self, scheduler: &mut ScriptScheduler, executor: &dyn ScriptExecutor) {
+        let owners = self.owners.clone();
+        let dispatched = super::frame_loader::DispatchWindowLoadEvent(
+            &owners.state.main.document,
+            &owners.web_api,
+            &mut |event: LifecycleEventType| {
+                executor.WithRuntimeAndRealm(&mut |runtime, realm| {
+                    scheduler.DispatchLifecycleEvent(
+                        event,
+                        runtime,
+                        realm,
+                        &mut *self.script_client.borrow_mut(),
+                    );
+                });
+                self.Checkpoint();
+            },
+        );
+        if dispatched {
+            self.FlushTasks();
         }
-        self.owners
-            .web_api
-            .ApplyMutation(WebApiMutation::SetDocumentReadyState("complete".into()));
-        let scheduler = scheduler.expect("script loading requires its lifecycle scheduler");
-        executor.WithRuntimeAndRealm(&mut |runtime, realm| {
-            scheduler.DispatchLifecycleEvent(
-                LifecycleEventType::kReadyStateChange,
-                runtime,
-                realm,
-                &mut *self.script_client.borrow_mut(),
-            );
-        });
-        self.Checkpoint();
-        // Source: LocalDOMWindow::DispatchLoadEvent (2331-2343) dispatches to
-        // Window with Document as legacy target, without a node event path.
-        self.owners
-            .state
-            .main.document
-            .borrow()
-            .GetDocument()
-            .SetLoadEventProgress(
-                dom::document_parser_lifecycle::DocumentLoadEventProgress::InProgress,
-            );
-        executor.WithRuntimeAndRealm(&mut |runtime, realm| {
-            scheduler.DispatchLifecycleEvent(
-                LifecycleEventType::kLoad,
-                runtime,
-                realm,
-                &mut *self.script_client.borrow_mut(),
-            );
-        });
-        self.Checkpoint();
-        self.owners
-            .state
-            .main.document
-            .borrow()
-            .GetDocument()
-            .SetLoadEventProgress(
-                dom::document_parser_lifecycle::DocumentLoadEventProgress::Completed,
-            );
-        self.FlushTasks();
     }
     pub(super) fn DidPaint(&mut self) {
         self.owners.interaction.DidPaint();
