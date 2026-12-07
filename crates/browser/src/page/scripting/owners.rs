@@ -330,7 +330,9 @@ impl PageWindowScriptSnapshot {
             let navigation_interaction: Rc<dyn super::super::navigation_api::NavigationInteraction> =
                 interaction.clone();
             navigation.Rebind(
-                Rc::new(super::super::navigation_api::PageNavigationHost::Root(MainDocumentPage::new(state))),
+                super::super::navigation_api::PageNavigationHost::For(
+                    super::super::frame_api::FrameDocumentRef::Main(state),
+                ),
                 &document,
                 &web_api,
                 &navigation_interaction,
@@ -340,7 +342,7 @@ impl PageWindowScriptSnapshot {
         } else {
             super::super::navigation_api::InstallNavigationWindow(
                 Rc::downgrade(state),
-                Weak::new(),
+                super::super::frame_api::FrameDocumentRef::Main(state),
                 &document,
                 &web_api,
                 &interaction,

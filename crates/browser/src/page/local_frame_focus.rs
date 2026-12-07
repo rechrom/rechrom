@@ -1048,7 +1048,7 @@ impl FrameDocument {
             .SetValidationPatternEngine(webapi::form_validation::CreateValidationPatternEngine());
         let lifecycle = self.document.borrow().GetDocument().Lifecycle().clone();
         super::lifecycle::FrameLifecycleHost::Install(
-            super::lifecycle::FrameLifecycleHost::Child(Rc::downgrade(frame), Rc::downgrade(self)),
+            super::frame_api::FrameDocumentRef::new(frame, self),
             &lifecycle,
         );
         let services = FrameClient::ForPreparedDocument(frame, self);

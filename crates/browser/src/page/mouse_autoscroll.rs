@@ -77,18 +77,22 @@ impl PageAutoscrollLayout {
         Some(self.owner.Doc()?.document.clone())
     }
     fn LocalFramePoint(&self, p: (f64, f64)) -> Option<(f64, f64)> {
-        if let Some((frame, _)) = self.owner.ChildOwners() {
-            let point = frame.domain.upgrade()?.RootPointToFrameFloat(
-                frame.state.Identity(),
-                gfx::PointF::new(p.0 as f32, p.1 as f32),
-            )?;
-            Some((point.x() as f64, point.y() as f64))
-        } else {
-            Some(p)
+        match self.owner.CurrentOwners() {
+            // A child frame's point maps from the root frame; the main
+            // frame is the root frame.
+            Some((frame, _)) if !frame.IsMainFrame() => {
+                let point = frame.domain.upgrade()?.RootPointToFrameFloat(
+                    frame.state.Identity(),
+                    gfx::PointF::new(p.0 as f32, p.1 as f32),
+                )?;
+                Some((point.x() as f64, point.y() as f64))
+            }
+            _ => Some(p),
         }
     }
     fn OwnerLayoutInParentFrame(&self) -> Option<Rc<dyn AutoscrollLayout>> {
-        let (frame, _) = self.owner.ChildOwners()?;
+        // The main frame has no owner element (LocalFrame::DeprecatedLocalOwner).
+        let (frame, _) = self.owner.CurrentOwners()?;
         let domain = frame.domain.upgrade()?;
         let node = frame.state.Owner()?.Id();
         LayoutForNode(domain.ScrollOwner(frame.parent)?, node)
@@ -110,17 +114,15 @@ impl InteractionScrollOwner {
     /// (PageState::ApplyNativeScrollResult); a child applies its programmatic
     /// requests and paint invalidation (LocalFrame::ApplyNativeScrollResult).
     pub(super) fn ApplyNativeScrollResult(&self, result: layout::values::NativeScrollResult) {
-        match self {
-            InteractionScrollOwner::Root(page) => {
-                if let Some(page) = page.upgrade() {
-                    page.ApplyNativeScrollResult(result);
-                }
+        let Some((frame, runtime)) = self.CurrentOwners() else {
+            return;
+        };
+        if frame.IsMainFrame() {
+            if let Some(page) = frame.Page() {
+                page.ApplyNativeScrollResult(result);
             }
-            InteractionScrollOwner::Child { .. } => {
-                if let Some((frame, runtime)) = self.ChildOwners() {
-                    frame.ApplyNativeScrollResult(&runtime, result);
-                }
-            }
+        } else {
+            frame.ApplyNativeScrollResult(&runtime, result);
         }
     }
 }
@@ -133,15 +135,9 @@ impl AutoscrollLayout for PageAutoscrollLayout {
     // asks it from inside the destroying Layout mutation
     // (layout_object.cc:4086-4091).
     fn FrameIdentity(&self) -> Option<usize> {
-        match &self.owner {
-            InteractionScrollOwner::Root(page) => {
-                (page.strong_count() != 0).then(|| page.as_ptr() as usize)
-            }
-            InteractionScrollOwner::Child { .. } => self
-                .owner
-                .ChildOwners()
-                .map(|(frame, _)| Rc::as_ptr(&frame) as usize),
-        }
+        self.owner
+            .CurrentOwners()
+            .map(|(frame, _)| Rc::as_ptr(&frame) as usize)
     }
     fn HasPage(&self) -> bool {
         self.Document()
@@ -162,7 +158,9 @@ impl AutoscrollLayout for PageAutoscrollLayout {
     // Detach advances to kDetached last), so this reads no Document or
     // Layout owner.
     fn IsAttachedOutermostMainFrame(&self) -> bool {
-        matches!(&self.owner, InteractionScrollOwner::Root(page) if page.strong_count() != 0)
+        self.owner
+            .CurrentOwners()
+            .is_some_and(|(frame, _)| frame.IsMainFrame())
     }
     fn FindAutoscrollable(&self, middle: bool) -> Option<Rc<dyn AutoscrollLayout>> {
         use layout::values::NativeAutoscrollSearch;
@@ -196,7 +194,11 @@ impl AutoscrollLayout for PageAutoscrollLayout {
         // as a dispatcher callback on Page.
     }
     fn CalculateAutoscrollDirection(&self, p: PointF) -> (f64, f64) {
-        if let Some((frame, runtime)) = self.owner.ChildOwners() {
+        // A child frame's scrolling box maps into the root frame first; the
+        // main frame is the root frame.
+        if let Some((frame, runtime)) =
+            self.owner.CurrentOwners().filter(|(frame, _)| !frame.IsMainFrame())
+        {
             let Some(mut rect) = self.Query(|source| source.ScrollingBoxRect()).flatten() else {
                 return (0.0, 0.0);
             };
@@ -265,14 +267,12 @@ impl local_frame::FrameTree {
     /// a child's names its current runtime.
     pub(super) fn ScrollOwner(&self, token: u64) -> Option<InteractionScrollOwner> {
         if token == self.root {
-            return Some(InteractionScrollOwner::Root(MainDocumentPage::FromWeak(&self.page.Downgrade())));
+            // The main frame's current Document is the Page's main Document.
+            return Some(InteractionScrollOwner::MainFromWeak(&self.page.Downgrade()));
         }
         let frame = self.Frame(token)?;
         let runtime = frame.runtime.borrow().clone()?;
-        Some(InteractionScrollOwner::Child {
-            frame: Rc::downgrade(&frame),
-            runtime: Rc::downgrade(&runtime),
-        })
+        Some(InteractionScrollOwner::new(&frame, &runtime))
     }
     pub(super) fn AnimateChildAutoscroll(&self, frame_time: std::time::Instant) -> io::Result<()> {
         // The main frame's Page (Frame::GetPage): its clock and PageClient.

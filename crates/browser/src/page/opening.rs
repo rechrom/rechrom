@@ -172,7 +172,7 @@ pub(super) fn InstallRootDocumentInteraction(
             }
         });
     lifecycle::FrameLifecycleHost::Install(
-        lifecycle::FrameLifecycleHost::Root(MainDocumentPage::new(&state)),
+        frame_api::FrameDocumentRef::Main(&state),
         &state.DocumentLifecycle(),
     );
     assert!(interaction.Bind(interaction::mutation::InteractionBinding::FocusNavigation {

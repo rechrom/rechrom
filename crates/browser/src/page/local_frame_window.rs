@@ -79,10 +79,7 @@ impl LocalFrameScriptFactory {
             frame.domain.clone(),
             frame.state.Identity(),
             runtime.constraints.clone(),
-            super::local_frame_scroll::InteractionScrollOwner::Child {
-                frame: Rc::downgrade(frame),
-                runtime: Rc::downgrade(runtime),
-            },
+            super::local_frame_scroll::InteractionScrollOwner::new(frame, runtime),
             frame
                 .Page()
                 .expect("live Frame clock")
@@ -165,11 +162,8 @@ impl LocalFrameScriptFactory {
         }
         interaction.BindFrameDomain(frame.domain.clone());
         interaction.BindRealm(&realm);
-        super::local_frame_scroll::InteractionScrollOwner::Child {
-            frame: Rc::downgrade(frame),
-            runtime: Rc::downgrade(runtime),
-        }
-        .BindBlockingWheelInvalidation(&web_api.DOMBindings().borrow());
+        super::local_frame_scroll::InteractionScrollOwner::new(frame, runtime)
+            .BindBlockingWheelInvalidation(&web_api.DOMBindings().borrow());
         if let Some(ring) = frame
             .Page()
             .and_then(|page| page.kill_ring.borrow().clone())
@@ -276,7 +270,7 @@ impl LocalFrameScriptFactory {
                 .domain
                 .upgrade()
                 .map_or_else(Weak::new, |domain| domain.page.Downgrade()),
-            Rc::downgrade(frame),
+            super::frame_api::FrameDocumentRef::new(frame, runtime),
             &runtime.document,
             &web_api,
             &interaction,

@@ -5,8 +5,8 @@
 //! a child document runs its frame's focus layout inside its parent's layout.
 
 use super::*;
-use super::local_frame::{LocalFrame};
-use std::rc::{Rc, Weak};
+use super::frame_api::FrameDocumentRef;
+use std::rc::Rc;
 
 /// The Layout step: layout-tree attachment, layout to a stage, paint-data
 /// publication and the scroll-only layout path the lifecycle runs.
@@ -17,34 +17,36 @@ pub(crate) mod style_step;
 /// The font route: FontPending completed through the platform provider.
 pub(crate) mod font_step;
 
-pub(super) enum FrameLifecycleHost {
-    Root(MainDocumentPage),
-    Child(Weak<LocalFrame>, Weak<FrameDocument>),
-}
+/// The frame view (Blink LocalFrameView) of one frame and its Document, the
+/// main frame's included. The main frame's Document is the Page's local
+/// root: its style and layout run the Page's own lifecycle, while a child
+/// frame's run inside its parent's layout.
+pub(super) struct FrameLifecycleHost(FrameDocumentRef);
 
 impl FrameLifecycleHost {
-    /// LocalFrame::SetView for the Document `lifecycle` belongs to.
+    /// LocalFrame::SetView for the Document `lifecycle` belongs to: the view
+    /// of `frame` bound to that Document.
     pub(super) fn Install(
-        view: Self,
+        frame: FrameDocumentRef,
         lifecycle: &dom::document_lifecycle::DocumentLifecycle,
     ) {
-        lifecycle.SetUpdateHost(Rc::new(view));
+        lifecycle.SetUpdateHost(Rc::new(Self(frame)));
     }
 
     fn Run(&self, root: impl FnOnce(&PageState)) {
-        match self {
-            Self::Root(page) => {
-                if let Some(page) = page.upgrade() {
-                    root(&page);
-                }
+        let Some(frame) = self.0.Frame() else {
+            return;
+        };
+        if frame.IsMainFrame() {
+            // The local root's Document runs the Page's lifecycle, while it
+            // is still the Page's main Document.
+            if let Some(page) = self.0.MainDocumentPage() {
+                root(&page);
             }
+        } else if let Some(runtime) = self.0.document.upgrade() {
             // A child Document's style, layout tree and layout run as one
             // update inside its parent's layout (EnsureFocusLayout).
-            Self::Child(frame, runtime) => {
-                if let (Some(frame), Some(runtime)) = (frame.upgrade(), runtime.upgrade()) {
-                    frame.EnsureFocusLayout(&runtime);
-                }
-            }
+            frame.EnsureFocusLayout(&runtime);
         }
     }
 }
@@ -52,40 +54,41 @@ impl FrameLifecycleHost {
 #[allow(non_snake_case)]
 impl dom::document_lifecycle::DocumentUpdateHost for FrameLifecycleHost {
     fn UpdateStyleAndLayoutTree(&self) {
-        match self {
-            Self::Root(page) => {
-                if let Some(page) = page.upgrade() {
-                    page.ResolveStyles();
-                }
+        let Some(frame) = self.0.Frame() else {
+            return;
+        };
+        if frame.IsMainFrame() {
+            // The local root's style recalc is the Page's.
+            if let Some(page) = self.0.MainDocumentPage() {
+                page.ResolveStyles();
             }
-            // Document::UpdateStyleAndLayoutTree is style and layout-tree only
-            // (document.cc:2630-2670): a child frame refreshes its form
-            // controls' validity and updates its own style, without running
-            // layout, so it also serves a display:none iframe.
-            Self::Child(frame, runtime) => {
-                let (Some(frame), Some(runtime)) = (frame.upgrade(), runtime.upgrade()) else {
-                    return;
-                };
-                let Some(domain) = frame.domain.upgrade() else {
-                    return;
-                };
-                let Some(page) = domain.page.upgrade() else {
-                    return;
-                };
-                if let Some(interaction) = domain.FocusInteraction(frame.state.Identity()) {
-                    if interaction::forms::RefreshControlValidity(
-                        &runtime.document.Handle(),
-                        &interaction.FormControlState(),
-                    )
-                    .is_err()
-                    {
-                        return;
-                    }
-                }
-                let mut document = runtime.document.borrow_mut();
-                let _ = runtime.UpdateStyle(&page, &mut document, &runtime.constraints.borrow());
+            return;
+        }
+        // Document::UpdateStyleAndLayoutTree is style and layout-tree only
+        // (document.cc:2630-2670): a child frame refreshes its form
+        // controls' validity and updates its own style, without running
+        // layout, so it also serves a display:none iframe.
+        let Some(runtime) = self.0.document.upgrade() else {
+            return;
+        };
+        let Some(domain) = frame.domain.upgrade() else {
+            return;
+        };
+        let Some(page) = domain.page.upgrade() else {
+            return;
+        };
+        if let Some(interaction) = domain.FocusInteraction(frame.state.Identity()) {
+            if interaction::forms::RefreshControlValidity(
+                &runtime.document.Handle(),
+                &interaction.FormControlState(),
+            )
+            .is_err()
+            {
+                return;
             }
         }
+        let mut document = runtime.document.borrow_mut();
+        let _ = runtime.UpdateStyle(&page, &mut document, &runtime.constraints.borrow());
     }
     fn UpdateStyleAndLayout(&self) {
         self.Run(|page| page.EnsureLayoutOutput());
@@ -202,10 +205,8 @@ pub(super) fn UpdateLifecycleToPrePaintClean(state: &Rc<PageState>) -> Option<()
             // the new blocking wheel targets; nothing is scheduled.
             let _consumed_by_pre_paint = state.ApplyPaintMutation(
                 paint::PaintMutation::BlockingWheelEventHandlersChanged(
-                    super::local_frame_scroll::InteractionScrollOwner::Root(MainDocumentPage::new(
-                        &state,
-                    ))
-                    .BlockingWheelTargets(),
+                    super::local_frame_scroll::InteractionScrollOwner::Main(&state)
+                        .BlockingWheelTargets(),
                 ),
             );
             // PublishPaintDataWithEngine drains the pending typed layout
@@ -1086,7 +1087,7 @@ impl Page {
         let _consumed_by_pre_paint =
             self.state
                 .ApplyPaintMutation(paint::PaintMutation::BlockingWheelEventHandlersChanged(
-                    local_frame_scroll::InteractionScrollOwner::Root(MainDocumentPage::new(&self.state))
+                    local_frame_scroll::InteractionScrollOwner::Main(&self.state)
                         .BlockingWheelTargets(),
                 ));
         let child_paint = self

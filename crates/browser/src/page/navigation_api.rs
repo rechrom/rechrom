@@ -2,6 +2,7 @@
 //! NavigationPageHost the window (script_runner::navigation_window) reaches
 //! the Page through, and the window's installation on a frame.
 use super::*;
+use super::frame_api::FrameDocumentRef;
 use interaction::{
     embedder::navigation::{
         FrameLoadRequest, FrameLoadRequestEnvironment, NavigationInitiator, ReferrerPolicy,
@@ -87,11 +88,11 @@ impl NavigationInteraction for crate::interaction_services::PageInteraction {
     }
 }
 
-/// LocalDOMWindow::navigation for a new Window of `frame` (a dangling Weak
-/// for the root document).
+/// LocalDOMWindow::navigation for a new Window of `frame` and its Document
+/// (the main frame's included).
 pub(super) fn InstallNavigationWindow(
     page: Weak<PageState>,
-    frame: Weak<super::local_frame::LocalFrame>,
+    frame: FrameDocumentRef,
     document: &Rc<DocumentEngine>,
     web_api: &WebApiEngine,
     interaction: &Rc<crate::interaction_services::PageInteraction>,
@@ -103,7 +104,7 @@ pub(super) fn InstallNavigationWindow(
         .InteractionEventClock();
     let interaction: Rc<dyn NavigationInteraction> = interaction.clone();
     NavigationWindowEnvironment::new(
-        PageNavigationHost::For(page, frame),
+        PageNavigationHost::For(frame),
         clock,
         document,
         web_api,
@@ -112,43 +113,38 @@ pub(super) fn InstallNavigationWindow(
     )
 }
 
-/// The navigation host for the root document (the Page) or a child frame.
-pub(super) enum PageNavigationHost {
-    Root(MainDocumentPage),
-    /// A child frame's Window: the Page is its frame's (Frame::GetPage).
-    Child(Weak<super::local_frame::LocalFrame>),
-}
+/// The navigation host of one frame's Window (LocalDOMWindow's LocalFrame),
+/// the main frame's included. The main frame's Window belongs to the Page's
+/// local root Document: the Page owns its session history, its
+/// DocumentLoader navigation state and its PageClient requests, and serves
+/// it only while that Document is the Page's main Document. A child frame's
+/// Window reaches the Page through its frame (Frame::GetPage).
+pub(super) struct PageNavigationHost(FrameDocumentRef);
 
 impl PageNavigationHost {
-    /// The host for a Window of `frame` (a dangling Weak for the root document).
-    pub(super) fn For(
-        page: Weak<PageState>,
-        frame: Weak<super::local_frame::LocalFrame>,
-    ) -> Rc<dyn NavigationPageHost> {
-        if frame.upgrade().is_none() {
-            Rc::new(Self::Root(MainDocumentPage::FromWeak(&page)))
-        } else {
-            Rc::new(Self::Child(frame))
-        }
+    /// The host for a Window of `frame` bound to its Document.
+    pub(super) fn For(frame: FrameDocumentRef) -> Rc<dyn NavigationPageHost> {
+        Rc::new(Self(frame))
     }
+    /// Frame::GetPage: the main frame's while its Document is the Page's
+    /// main Document, a child frame's while the frame lives.
     fn Page(&self) -> Option<Rc<PageState>> {
-        match self {
-            Self::Root(page) => page.upgrade(),
-            Self::Child(frame) => frame.upgrade()?.Page(),
+        match self.ChildFrame() {
+            Some(frame) => frame.Page(),
+            None => self.0.MainDocumentPage(),
         }
     }
-    fn Frame(&self) -> Option<Rc<super::local_frame::LocalFrame>> {
-        match self {
-            Self::Root(_) => None,
-            Self::Child(frame) => frame.upgrade(),
-        }
+    /// The frame when it is a live child frame. None for the main frame,
+    /// whose Page-level owners serve its Window.
+    fn ChildFrame(&self) -> Option<Rc<super::local_frame::LocalFrame>> {
+        self.0.Frame().filter(|frame| !frame.IsMainFrame())
     }
 }
 
 #[allow(non_snake_case)]
 impl NavigationPageHost for PageNavigationHost {
     fn IsRoot(&self) -> bool {
-        self.Frame().is_none()
+        self.ChildFrame().is_none()
     }
     fn PublishHistory(&self, item: &Rc<HistoryItem>, load: FrameLoadType, offset: i32, length: i32) {
         let Some(page) = self.Page() else {
@@ -160,7 +156,7 @@ impl NavigationPageHost for PageNavigationHost {
             let snapshot = page.SnapshotCurrentHistoryItem(item);
             page.client.borrow_mut().DidCommitHistory(snapshot, load);
         } else {
-            if let Some(frame) = self.Frame() {
+            if let Some(frame) = self.ChildFrame() {
                 frame.navigation.borrow_mut().pending_history_restore = None;
             }
             page.PublishChildHistory(load);
@@ -183,7 +179,7 @@ impl NavigationPageHost for PageNavigationHost {
         }
     }
     fn DidUpdateDocumentURL(&self, url: String) {
-        if let Some(frame) = self.Frame() {
+        if let Some(frame) = self.ChildFrame() {
             frame.MarkNavigationDirty();
         } else if let Some(page) = self.Page() {
             if let Some(resources) = page.main.Current().resources.borrow().as_ref() {
@@ -201,7 +197,7 @@ impl NavigationPageHost for PageNavigationHost {
         }
     }
     fn RequestNavigation(&self, frame_request: &Rc<FrameLoadRequest>, request: URLRequest, load: FrameLoadType) {
-        if let Some(frame) = self.Frame() {
+        if let Some(frame) = self.ChildFrame() {
             frame.RequestScriptNavigationRequest(request, load);
         } else if let Some(page) = self.Page() {
             page.client.borrow_mut().DidRequestNavigation(&NavigationRequest {
@@ -218,17 +214,17 @@ impl NavigationPageHost for PageNavigationHost {
         }
     }
     fn WindowPerformanceTiming(&self) -> Option<Rc<webapi::realm_global::WindowPerformanceTiming>> {
-        self.Frame()
+        self.ChildFrame()
             .and_then(|frame| frame.WindowPerformanceTiming())
             .or_else(|| self.Page().map(|page| page.MainWindowPerformanceTiming()))
     }
     fn SetIsLoading(&self, loading: bool) {
-        if let Some(frame) = self.Frame() {
+        if let Some(frame) = self.ChildFrame() {
             frame.state.SetIsLoading(loading);
         }
     }
     fn FrameIsLoading(&self) -> bool {
-        match self.Frame() {
+        match self.ChildFrame() {
             Some(frame) => frame.state.IsLoading(),
             None => self
                 .Page()
@@ -246,7 +242,7 @@ impl NavigationPageHost for PageNavigationHost {
             y: offset[1] as f64,
         };
         let source = compositor_values::scroll_source_type::ScrollSourceType::kAbsoluteScroll;
-        if let Some(frame) = self.Frame() {
+        if let Some(frame) = self.ChildFrame() {
             if let Some(runtime) = frame.CurrentDocument() {
                 frame.SetProgrammaticScrollOffset(&runtime, root, offset, ViewportScrollBehavior::Instant, source);
             }
@@ -255,7 +251,7 @@ impl NavigationPageHost for PageNavigationHost {
         }
     }
     fn ScrollFragmentAnchorIntoView(&self, target: u64) -> bool {
-        if let Some(frame) = self.Frame() {
+        if let Some(frame) = self.ChildFrame() {
             let Some(runtime) = frame.CurrentDocument() else {
                 return false;
             };
@@ -294,7 +290,7 @@ impl NavigationPageHost for PageNavigationHost {
     }
     fn AnchorNavigationHost(&self) -> Option<Rc<dyn interaction::embedder::navigation::AnchorNavigationHost>> {
         let domain = self.Page()?.FrameTree().clone();
-        let identity = self.Frame().map_or(domain.root, |frame| frame.state.Identity());
+        let identity = self.ChildFrame().map_or(domain.root, |frame| frame.state.Identity());
         let host: Rc<dyn interaction::embedder::navigation::AnchorNavigationHost> =
             domain.AnchorNavigationHost(identity)?;
         Some(host)
@@ -304,7 +300,7 @@ impl NavigationPageHost for PageNavigationHost {
             .Page()
             .map(|page| page.FrameTree().clone())
             .expect("live Window FrameTree");
-        let identity = self.Frame().map_or(domain.root, |frame| frame.state.Identity());
+        let identity = self.ChildFrame().map_or(domain.root, |frame| frame.state.Identity());
         domain
             .AnchorNavigationHost(identity)
             .expect("Window Frame loader service")

@@ -655,10 +655,9 @@ impl FrameTree {
                 lifecycle: PagePaintLifecycle(lifecycle),
                 parent_index,
                 is_cross_origin,
-                blocking_wheel_targets: super::local_frame_scroll::InteractionScrollOwner::Child {
-                    frame: Rc::downgrade(&frame),
-                    runtime: Rc::downgrade(&runtime),
-                }
+                blocking_wheel_targets: super::local_frame_scroll::InteractionScrollOwner::new(
+                    &frame, &runtime,
+                )
                 .BlockingWheelTargets(),
             });
             self.PrepareChildren(

@@ -52,3 +52,72 @@ impl FrameTree {
         self.Frame(token)
     }
 }
+
+/// One frame and the Document a frame-scoped owner was bound for (Blink: the
+/// LocalFrame and Document a LocalFrameView, ScrollableArea or
+/// LocalDOMWindow belongs to). The same value serves the main frame and an
+/// iframe; the main frame's Document is the Page's local root Document, so
+/// it is current while it is the Page's main Document.
+#[derive(Clone)]
+pub(super) struct FrameDocumentRef {
+    pub(crate) frame: Weak<LocalFrame>,
+    pub(crate) document: Weak<FrameDocument>,
+}
+
+#[allow(non_snake_case)]
+impl FrameDocumentRef {
+    /// `frame` bound to `document`.
+    pub(crate) fn new(frame: &Rc<LocalFrame>, document: &Rc<FrameDocument>) -> Self {
+        Self {
+            frame: Rc::downgrade(frame),
+            document: Rc::downgrade(document),
+        }
+    }
+    /// The Page's main frame bound to the Page's current main Document.
+    pub(crate) fn Main(page: &PageState) -> Self {
+        Self {
+            frame: Rc::downgrade(&page.FrameTree().main_frame),
+            document: page.main.Downgrade(),
+        }
+    }
+    /// The main frame of the Page behind `page`, bound to its current main
+    /// Document; dangling once the Page is gone.
+    pub(crate) fn MainFromWeak(page: &Weak<PageState>) -> Self {
+        match page.upgrade() {
+            Some(page) => Self::Main(&page),
+            None => Self {
+                frame: Weak::new(),
+                document: Weak::new(),
+            },
+        }
+    }
+    pub(crate) fn Frame(&self) -> Option<Rc<LocalFrame>> {
+        self.frame.upgrade()
+    }
+    /// Frame::IsMainFrame of the live frame.
+    pub(crate) fn IsMainFrame(&self) -> bool {
+        self.Frame().is_some_and(|frame| frame.IsMainFrame())
+    }
+    /// The Page, while this is the main frame and its bound Document is
+    /// still the Page's main Document (the local root's Page-level owners).
+    pub(crate) fn MainDocumentPage(&self) -> Option<Rc<PageState>> {
+        let frame = self.Frame().filter(|frame| frame.IsMainFrame())?;
+        let page = frame.Page()?;
+        let document = self.document.upgrade()?;
+        page.main.Is(&document).then_some(page)
+    }
+    /// The frame and its bound Document while that Document is the frame's
+    /// current one. The main frame's current Document is the Page's main
+    /// Document (the Page owns the local root's Document); an iframe's is
+    /// its LocalFrame's current runtime.
+    pub(crate) fn CurrentOwners(&self) -> Option<(Rc<LocalFrame>, Rc<FrameDocument>)> {
+        let frame = self.Frame()?;
+        let document = self.document.upgrade()?;
+        let current = if frame.IsMainFrame() {
+            frame.Page().is_some_and(|page| page.main.Is(&document))
+        } else {
+            frame.IsCurrentRuntime(&document)
+        };
+        current.then_some((frame, document))
+    }
+}

@@ -77,7 +77,7 @@ impl PageState {
                 Rc::downgrade(domain),
                 domain.root,
                 self.constraints.clone(),
-                local_frame_scroll::InteractionScrollOwner::Root(MainDocumentPage::new(self)),
+                local_frame_scroll::InteractionScrollOwner::Main(self),
                 self.InteractionEventClock(),
                 // PageState::AddParsedStyleSheet's invalidation route.
                 Rc::new(move |invalidation: LifecycleInvalidation| {
@@ -96,9 +96,11 @@ impl PageState {
         self.main.Current().blocking_wheel_invalidation_bindings.set(0);
         // The callback clears the cache of the main Document it was bound
         // for; only that Document may retain targets for these bindings.
-        let page = MainDocumentPage::FromWeak(&self.FrameTree().page.Downgrade());
-        let reaches_self = page.upgrade().is_some_and(|page| std::ptr::eq(Rc::as_ptr(&page), self));
-        local_frame_scroll::InteractionScrollOwner::Root(page)
+        let page = self.FrameTree().page.Downgrade();
+        let reaches_self = MainDocumentPage::FromWeak(&page)
+            .upgrade()
+            .is_some_and(|page| std::ptr::eq(Rc::as_ptr(&page), self));
+        local_frame_scroll::InteractionScrollOwner::MainFromWeak(&page)
             .BindBlockingWheelInvalidation(&bindings.borrow());
         if reaches_self {
             self.main.Current().blocking_wheel_invalidation_bindings

@@ -416,7 +416,9 @@ impl Page {
                 .borrow()
                 .upgrade()
                 .is_some_and(|owner| {
-                    owner.NeedsAnimationInFrame(Rc::as_ptr(&self.state) as usize)
+                    owner.NeedsAnimationInFrame(
+                        Rc::as_ptr(&self.state.FrameTree().main_frame) as usize,
+                    )
                 });
             if autoscroll_active {
                 let compositor_now = self

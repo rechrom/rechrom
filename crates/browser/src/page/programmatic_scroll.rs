@@ -11,7 +11,7 @@ impl PageState {
         self.FrameTree().root
     }
     pub(super) fn InstallProgrammaticScroll(self: &Rc<Self>) {
-        let owner = InteractionScrollOwner::Root(MainDocumentPage::new(self));
+        let owner = InteractionScrollOwner::Main(self);
         let effects = owner.ScrollEffects();
         self.interaction_engine.Current()
             .Scrolling()
@@ -56,10 +56,7 @@ impl FrameDocument {
         // The owner names this document's runtime: once the frame navigates,
         // ScheduleAnimation refuses and offsets are dropped, as the previous
         // document's ScrollableAreas no longer have a ChromeClient.
-        let owner = InteractionScrollOwner::Child {
-            frame: Rc::downgrade(frame),
-            runtime: Rc::downgrade(self),
-        };
+        let owner = InteractionScrollOwner::new(frame, self);
         let effects = owner.ScrollEffects();
         page.interaction_engine.Current().Scrolling().InstallFrameAnimators(
             frame.state.Identity(),

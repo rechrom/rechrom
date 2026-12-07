@@ -2020,7 +2020,7 @@ impl Page {
             ),
         );
         *self.state.mouse_autoscroll.borrow_mut() = Rc::downgrade(&autoscroll);
-        local_frame_scroll::InteractionScrollOwner::Root(MainDocumentPage::new(&self.state))
+        local_frame_scroll::InteractionScrollOwner::Main(&self.state)
             .Assemble(&self.interaction);
     }
     /// Select whether ViewPainter records the main-frame base background.
