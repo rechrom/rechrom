@@ -17,6 +17,7 @@ pub mod document_pipeline;
 mod dom_mutation;
 pub mod dynamic_scripts;
 pub mod navigation_window;
+pub mod window_proxy;
 pub mod script_execution;
 pub mod script_scheduler;
 

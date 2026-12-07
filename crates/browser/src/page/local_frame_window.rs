@@ -5,7 +5,7 @@ use super::local_frame::{LocalFrame, LocalFrameDomain, LocalFrameRuntime};
 use super::local_frame_navigation::LocalFrameScriptFactory;
 use super::*;
 use javascript::javascript_runtime::{
-    HostResult, HostValue, JavaScriptExceptionKind, JavaScriptNativeFunction,
+    HostResult, HostValue, JavaScriptExceptionKind,
 };
 use javascript::script_engine::ScriptExecutorHandle;
 use webapi::dom_bindings::{FrameProperty, FramePropertyGetter};
@@ -505,8 +505,8 @@ pub(super) fn FrameReader(
                 ..Default::default()
             };
         }
-        let callback = Rc::new(FrameWindowAccess {
-            frame: Rc::downgrade(&frame),
+        let callback = Rc::new(script_runner::window_proxy::WindowProxyAccess {
+            target: Rc::new(FrameWindowProxyTarget(Rc::downgrade(&frame))),
             observer: Rc::downgrade(&document),
         });
         let native = host.CreateNativeFunction(callback);
@@ -624,97 +624,21 @@ pub(super) fn WindowViewProjector(
         Some(HostValue::Null(Default::default()))
     })
 }
-fn CanAccess(observer: &DocumentEngine, target: &DocumentEngine) -> bool {
-    observer
-        .borrow()
-        .GetDocument()
-        .SecurityContext()
-        .Origin()
-        .CanAccess(
-            target
-                .borrow()
-                .GetDocument()
-                .SecurityContext()
-                .Origin()
-                .as_ref(),
-        )
-}
-struct FrameWindowAccess {
-    frame: Weak<LocalFrame>,
-    observer: Weak<DocumentEngine>,
-}
-impl JavaScriptNativeFunction for FrameWindowAccess {
-    fn Call(
-        &self,
-        host: &mut dyn JavaScriptHostRuntime,
-        _: &HostValue,
-        arguments: &[HostValue],
-    ) -> HostResult {
-        let Some(frame) = self.frame.upgrade() else {
-            return HostResult::Failure(
-                JavaScriptExceptionKind::kTypeError,
-                "detached WindowProxy",
-            );
-        };
-        let Some(window) = frame.navigation.borrow().window.clone() else {
-            return HostResult::Failure(
-                JavaScriptExceptionKind::kTypeError,
-                "WindowProxy has no current Window",
-            );
-        };
-        let operation = match arguments.first() {
-            Some(HostValue::String(value)) => value.as_str(),
-            _ => {
-                return HostResult::Failure(
-                    JavaScriptExceptionKind::kTypeError,
-                    "invalid WindowProxy operation",
-                );
-            }
-        };
-        let key = match arguments.get(1) {
-            Some(HostValue::String(value)) => value.clone(),
-            Some(HostValue::String16(value)) => String::from_utf16_lossy(value),
-            _ => return HostResult::default(),
-        };
-        let Some(observer) = self.observer.upgrade() else {
-            return HostResult::Failure(
-                JavaScriptExceptionKind::kTypeError,
-                "WindowProxy caller Document detached",
-            );
-        };
-        if !CanAccess(&observer, &window.document) {
-            if operation == "get" && key == "closed" {
-                return HostResult {
-                    value: HostValue::Boolean(false),
-                    ..Default::default()
-                };
-            }
-            return HostResult::Failure(
-                JavaScriptExceptionKind::kTypeError,
-                "blocked cross-origin Window access",
-            );
-        }
-        let mut result = HostResult::default();
-        if let Err(error) = host.WithRealm(&window.realm, &mut |host| {
-            let global = host.GlobalObject();
-            result = if operation == "set" {
-                host.SetProperty(
-                    &global,
-                    &key,
-                    arguments.get(2).unwrap_or(&HostValue::default()),
-                )
-            } else {
-                host.GetProperty(&global, &key)
-            };
-        }) {
-            return HostResult {
-                exception: Some(error),
-                ..Default::default()
-            };
-        }
-        result
+/// The WindowProxy target of a frame: its current Window.
+struct FrameWindowProxyTarget(Weak<LocalFrame>);
+impl script_runner::window_proxy::WindowProxyTarget for FrameWindowProxyTarget {
+    fn CurrentWindow(&self) -> Result<(Rc<DocumentEngine>, JavaScriptRealm), &'static str> {
+        let frame = self.0.upgrade().ok_or("detached WindowProxy")?;
+        let window = frame
+            .navigation
+            .borrow()
+            .window
+            .clone()
+            .ok_or("WindowProxy has no current Window")?;
+        Ok((window.document.clone(), window.realm.clone()))
     }
 }
+use script_runner::window_proxy::CanAccess;
 fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMBindingsHost {
     let style_runtime = runtime.clone();
     let style_frame = Rc::downgrade(frame);
