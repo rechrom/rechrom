@@ -1,50 +1,38 @@
-//! ChromeClient/LocalFrame leaves for the source middle-click controller.
+//! ChromeClient/LocalFrame leaves for the source middle-click controller,
+//! implemented on the frame's `FrameClient`.
 //! Source autoscroll_controller.cc:357-456,539-613; no controller state lives here.
-use super::local_frame::FrameTree;
 use super::*;
 use interaction::embedder::event_handler::AutoscrollHostEffect;
 use interaction::embedder::event_handler::{AutoscrollFrame, AutoscrollStopServices, PanningCursor};
 
-pub(super) struct MiddleClickFrame {
-    domain: Weak<FrameTree>,
-    token: u64,
+/// Frame::GetPage, through the tree's main frame (the Page outlives
+/// every child frame).
+fn MiddleClickPage(client: &FrameClient) -> Rc<PageState> {
+    client
+        .Tree()
+        .and_then(|domain| domain.main_frame.Page())
+        .expect("live middle-click Page")
 }
-impl MiddleClickFrame {
-    pub(super) fn new(domain: &Rc<FrameTree>, token: u64) -> Rc<Self> {
-        Rc::new(Self {
-            domain: Rc::downgrade(domain),
-            token,
-        })
-    }
-    /// Frame::GetPage, through the tree's main frame (the Page outlives
-    /// every child frame).
-    fn Page(&self) -> Rc<PageState> {
-        self.domain
-            .upgrade()
-            .and_then(|domain| domain.main_frame.Page())
-            .expect("live middle-click Page")
-    }
-    fn Stop(&self) -> super::mouse_autoscroll::PageAutoscrollStop {
-        super::mouse_autoscroll::PageAutoscrollStop(Rc::downgrade(&self.Page()))
-    }
+fn Stop(client: &FrameClient) -> super::mouse_autoscroll::PageAutoscrollStop {
+    super::mouse_autoscroll::PageAutoscrollStop(Rc::downgrade(&MiddleClickPage(client)))
 }
-impl AutoscrollStopServices for MiddleClickFrame {
+impl AutoscrollStopServices for FrameClient {
     fn NotifyAutoscrollForSelectionInMainFrame(&self, active: bool) {
-        self.Stop().NotifyAutoscrollForSelectionInMainFrame(active);
+        Stop(self).NotifyAutoscrollForSelectionInMainFrame(active);
     }
     fn SystemAutoscrollEnd(&self) {
-        self.Stop().SystemAutoscrollEnd();
+        Stop(self).SystemAutoscrollEnd();
     }
     fn SetCursorOverridden(&self, value: bool) {
-        self.Stop().SetCursorOverridden(value);
+        Stop(self).SetCursorOverridden(value);
     }
     fn UpdateCursor(&self) {
-        self.Stop().UpdateCursor();
+        Stop(self).UpdateCursor();
     }
 }
-impl AutoscrollFrame for MiddleClickFrame {
+impl AutoscrollFrame for FrameClient {
     fn VisualViewportMaximumScrollOffset(&self) -> (f64, f64) {
-        let page = self.Page();
+        let page = MiddleClickPage(self);
         let Some(facts) = page.PageScaleViewportFacts() else {
             return (0.0, 0.0);
         };
@@ -54,25 +42,26 @@ impl AutoscrollFrame for MiddleClickFrame {
     fn DevicePixelRatio(&self) -> f32 {
         // The frame's ConstraintSpace (the main frame's Document shares the
         // Page's).
-        let domain = self.domain.upgrade().expect("live Frame domain");
-        let frame = domain.FrameOrMain(self.token).expect("attached Frame");
-        let runtime = frame.CurrentDocument().expect("Frame Document");
+        let frame = self
+            .EventHandlerFrameAt()
+            .expect("attached Frame");
+        let runtime = frame
+            .domain
+            .FrameDocument(frame.token)
+            .expect("Frame Document");
         let dpr = runtime.constraints.borrow().device_pixel_ratio as f32;
         dpr
     }
     fn IsLocalRoot(&self) -> bool {
-        self.domain
-            .upgrade()
-            .is_some_and(|domain| self.token == domain.root)
+        self.EventHandlerFrameAt()
+            .is_some_and(|frame| frame.IsMainFrame())
     }
     fn HasView(&self) -> bool {
-        self.domain.upgrade().is_some_and(|domain| {
-            if self.token != domain.root && domain.Frame(self.token).is_none() {
+        self.EventHandlerFrameAt().is_some_and(|frame| {
+            if !frame.IsMainFrame() && frame.domain.Frame(frame.token).is_none() {
                 return false;
             }
-            super::local_frame_event_handler::NativeEventHandlerFrame::new(&domain, self.token)
-                .View()
-                .is_some()
+            frame.View().is_some()
         })
     }
     fn SetPanningCursor(&self, cursor: PanningCursor) {
@@ -90,7 +79,7 @@ impl AutoscrollFrame for MiddleClickFrame {
             PanningCursor::Horizontal => C::kMiddlePanningHorizontal,
             PanningCursor::Middle => C::kMiddlePanning,
         };
-        let page = self.Page();
+        let page = MiddleClickPage(self);
         let cursor = interaction::output::Cursor::Standard(kind);
         page.interaction_engine.HitTesting().ForceCursor(cursor);
     }
@@ -98,7 +87,7 @@ impl AutoscrollFrame for MiddleClickFrame {
         &self,
         position: interaction::input_events::web::PointF,
     ) {
-        self.Page()
+        MiddleClickPage(self)
             .client
             .borrow_mut()
             .DidAutoscroll(AutoscrollHostEffect::AutoscrollStart {
@@ -106,7 +95,7 @@ impl AutoscrollFrame for MiddleClickFrame {
             });
     }
     fn SystemAutoscrollFling(&self, velocity: (f32, f32)) {
-        self.Page()
+        MiddleClickPage(self)
             .client
             .borrow_mut()
             .DidAutoscroll(AutoscrollHostEffect::AutoscrollFling { velocity });
