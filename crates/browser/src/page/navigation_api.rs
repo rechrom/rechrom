@@ -1747,60 +1747,47 @@ impl NavigationWindowEnvironment {
     }
 }
 impl FrameLoadRequestEnvironment for NavigationWindowEnvironment {
+    // One FrameLoadRequest environment per frame (frame_load_request.cc):
+    // window.navigation, location and anchor navigations of this frame share
+    // the frame's native anchor host.
     fn InitiatorSecurityOriginOwner(&self) -> Rc<dyn weborigin::security::SecurityOriginOwner> {
-        self.Document()
-            .borrow()
-            .GetDocument()
-            .SecurityContext()
-            .Origin()
-            .clone()
+        FrameLoadRequestEnvironment::InitiatorSecurityOriginOwner(self.AnchorLoaderHost().as_ref())
     }
     fn Now(&self) -> TimeTicks {
-        self.clock.Now()
+        FrameLoadRequestEnvironment::Now(self.AnchorLoaderHost().as_ref())
     }
     fn CurrentInputStartTime(&self) -> Option<TimeTicks> {
-        None
+        FrameLoadRequestEnvironment::CurrentInputStartTime(self.AnchorLoaderHost().as_ref())
     }
     fn BaseURL(&self) -> String {
-        self.Document()
-            .borrow()
-            .GetDocument()
-            .BaseURL()
-            .AsStr()
-            .to_owned()
+        FrameLoadRequestEnvironment::BaseURL(self.AnchorLoaderHost().as_ref())
     }
     fn OutgoingReferrer(&self) -> String {
-        self.URL()
+        FrameLoadRequestEnvironment::OutgoingReferrer(self.AnchorLoaderHost().as_ref())
     }
     fn DocumentReferrerPolicy(&self) -> ReferrerPolicy {
-        self.Loader()
-            .CurrentHistoryItem()
-            .map_or(ReferrerPolicy::Default, |item| item.ReferrerPolicy())
+        FrameLoadRequestEnvironment::DocumentReferrerPolicy(self.AnchorLoaderHost().as_ref())
     }
     fn GenerateReferrer(&self, policy: ReferrerPolicy, url: &str, source: &str) -> String {
-        let policy = LoaderReferrerPolicy(policy);
-        policy.GenerateReferrer(source, url)
+        FrameLoadRequestEnvironment::GenerateReferrer(self.AnchorLoaderHost().as_ref(), policy, url, source)
     }
     fn HasTransientUserActivation(&self) -> bool {
-        self.Active()
+        FrameLoadRequestEnvironment::HasTransientUserActivation(self.AnchorLoaderHost().as_ref())
     }
     fn RemoveDanglingMarkupInTargetEnabled(&self) -> bool {
-        true
+        FrameLoadRequestEnvironment::RemoveDanglingMarkupInTargetEnabled(self.AnchorLoaderHost().as_ref())
     }
     fn TargetBlankImpliesNoOpener(&self) -> bool {
-        true
+        FrameLoadRequestEnvironment::TargetBlankImpliesNoOpener(self.AnchorLoaderHost().as_ref())
     }
     fn RelOpenerBcgDependencyHintEnabled(&self) -> bool {
-        false
+        FrameLoadRequestEnvironment::RelOpenerBcgDependencyHintEnabled(self.AnchorLoaderHost().as_ref())
     }
     fn BlobURLSiteDiffersFromTopLevelSite(&self, url: &str) -> bool {
-        FrameLoadRequestEnvironment::BlobURLSiteDiffersFromTopLevelSite(
-            self.AnchorLoaderHost().as_ref(),
-            url,
-        )
+        FrameLoadRequestEnvironment::BlobURLSiteDiffersFromTopLevelSite(self.AnchorLoaderHost().as_ref(), url)
     }
     fn EnforceNoopenerOnBlobURLNavigation(&self) -> bool {
-        true
+        FrameLoadRequestEnvironment::EnforceNoopenerOnBlobURLNavigation(self.AnchorLoaderHost().as_ref())
     }
     fn BlobURLPartitioningDisabled(&self) -> bool {
         FrameLoadRequestEnvironment::BlobURLPartitioningDisabled(self.AnchorLoaderHost().as_ref())
@@ -1810,14 +1797,14 @@ impl FrameLoadRequestEnvironment for NavigationWindowEnvironment {
         url: &str,
         top_level: bool,
     ) -> Arc<interaction::embedder::events::BlobURLToken> {
-        FrameLoadRequestEnvironment::ResolveBlobURLToken(
-            self.AnchorLoaderHost().as_ref(),
-            url,
-            top_level,
-        )
+        FrameLoadRequestEnvironment::ResolveBlobURLToken(self.AnchorLoaderHost().as_ref(), url, top_level)
     }
-    fn CountUse(&self, _feature: &'static str) {}
-    fn ReportPartitioningBlobURLIssue(&self, _url: &str) {}
+    fn CountUse(&self, feature: &'static str) {
+        FrameLoadRequestEnvironment::CountUse(self.AnchorLoaderHost().as_ref(), feature)
+    }
+    fn ReportPartitioningBlobURLIssue(&self, url: &str) {
+        FrameLoadRequestEnvironment::ReportPartitioningBlobURLIssue(self.AnchorLoaderHost().as_ref(), url)
+    }
 }
 
 pub(super) fn RequestorOriginFor(
