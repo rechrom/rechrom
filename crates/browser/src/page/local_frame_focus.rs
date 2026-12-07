@@ -309,34 +309,36 @@ impl LocalFrameDomain {
     }
 }
 
-/// One LocalFrame's focus host (`LocalFrameFocusHost`, `FrameFocusEmbedder`):
-/// the root frame's PageState owners or a child frame's current runtime.
-/// Interaction reads Layout, updates snap areas and runs the Document focus
-/// leaves itself; this assembly only lends the frame's LayoutEngine, enters
-/// its lifecycle barrier and routes the Page / embedder effects.
-pub(super) struct LocalFrameFocusServices {
+/// One LocalFrame as a binding service holds it: the main frame (whose
+/// Document lives in the PageState) or a child frame's runtime. Every
+/// binding service of the frame (focus, FrameSelection) resolves its live
+/// owners through this one handle, so each reaches its own frame's
+/// `FrameDocument` the same way.
+#[derive(Clone)]
+pub(super) struct LocalFrameBinding {
     page: Weak<PageState>,
     child: Option<(Weak<LocalFrame>, Weak<LocalFrameRuntime>)>,
 }
-struct LocalFrameFocusOwners {
-    page: Rc<PageState>,
-    child: Option<(Rc<LocalFrame>, Rc<LocalFrameRuntime>)>,
+/// The live owners of a `LocalFrameBinding`.
+pub(super) struct LocalFrameOwners {
+    pub(super) page: Rc<PageState>,
+    pub(super) child: Option<(Rc<LocalFrame>, Rc<LocalFrameRuntime>)>,
 }
-impl LocalFrameFocusServices {
-    pub(super) fn Root(page: Weak<PageState>) -> Rc<Self> {
-        Rc::new(Self { page, child: None })
+impl LocalFrameBinding {
+    pub(super) fn Root(page: Weak<PageState>) -> Self {
+        Self { page, child: None }
     }
-    pub(super) fn Child(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> Rc<Self> {
-        Rc::new(Self {
+    pub(super) fn Child(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> Self {
+        Self {
             page: frame
                 .domain
                 .upgrade()
                 .map_or_else(Weak::new, |domain| domain.page.Downgrade()),
             child: Some((Rc::downgrade(frame), Rc::downgrade(runtime))),
-        })
+        }
     }
     /// The live owners; a child whose Document was replaced has none.
-    fn Owners(&self) -> Option<LocalFrameFocusOwners> {
+    pub(super) fn Owners(&self) -> Option<LocalFrameOwners> {
         let child = match &self.child {
             Some((frame, runtime)) => {
                 let frame = frame.upgrade()?;
@@ -352,10 +354,10 @@ impl LocalFrameFocusServices {
             Some((frame, _)) => frame.domain.upgrade()?.page.upgrade()?,
             None => self.page.upgrade()?,
         };
-        Some(LocalFrameFocusOwners { page, child })
+        Some(LocalFrameOwners { page, child })
     }
     /// The native FrameTree and this frame's identity in it.
-    fn Domain(&self) -> Option<(Rc<LocalFrameDomain>, u64)> {
+    pub(super) fn Domain(&self) -> Option<(Rc<LocalFrameDomain>, u64)> {
         match &self.child {
             Some((frame, _)) => {
                 let frame = frame.upgrade()?;
@@ -369,62 +371,114 @@ impl LocalFrameFocusServices {
         }
     }
 }
-impl LocalFrameFocusOwners {
-    fn Layout(&self) -> &RefCell<layout::LayoutEngine> {
-        &self.child
+impl LocalFrameOwners {
+    /// The frame's Document and per-document engines.
+    pub(super) fn Doc(&self) -> &Rc<FrameDocument> {
+        self.child
             .as_ref()
             .map_or(&self.page.main, |(_, runtime)| &runtime.doc)
-            .layout
+    }
+    /// The frame's identity in the native FrameTree.
+    pub(super) fn Token(&self) -> u64 {
+        self.child
+            .as_ref()
+            .map_or(self.page.local_frames.get().unwrap().root, |(frame, _)| {
+                frame.state.Identity()
+            })
+    }
+    /// The frame needs a lifecycle update. The main frame's LocalFrameView
+    /// is the Page's (PageState::ScheduleFrame); a child frame's schedules
+    /// through the frame tree.
+    pub(super) fn MarkDirty(&self) {
+        match &self.child {
+            Some((frame, _)) => frame.MarkNavigationDirty(),
+            None => self.page.ScheduleFrame(),
+        }
+    }
+    /// Document::UpdateStyleAndLayout for this frame. The main frame runs the
+    /// Page lifecycle; a child runs its own LocalFrameView under its parents'.
+    pub(super) fn EnsureLayoutOutput(&self) {
+        match &self.child {
+            Some((frame, runtime)) => frame.EnsureFocusLayout(runtime),
+            None => self.page.EnsureLayoutOutput(),
+        }
+    }
+    /// The scroll result of a ScrollRectToVisible over this frame's Layout.
+    pub(super) fn ApplyNativeScrollResult(&self, result: layout::values::NativeScrollResult) {
+        match &self.child {
+            Some((frame, runtime)) => frame.ApplyNativeScrollResult(runtime, result),
+            None => self.page.ApplyNativeScrollResult(result),
+        }
+    }
+}
+
+/// One LocalFrame's focus host (`LocalFrameFocusHost`, `FrameFocusEmbedder`)
+/// over the frame's own owners. Interaction reads Layout, updates snap areas
+/// and runs the Document focus leaves itself; this assembly only lends the
+/// frame's LayoutEngine, enters its lifecycle barrier and routes the Page /
+/// embedder effects.
+pub(super) struct LocalFrameFocusServices {
+    frame: LocalFrameBinding,
+}
+impl LocalFrameFocusServices {
+    pub(super) fn Root(page: Weak<PageState>) -> Rc<Self> {
+        Rc::new(Self {
+            frame: LocalFrameBinding::Root(page),
+        })
+    }
+    pub(super) fn Child(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> Rc<Self> {
+        Rc::new(Self {
+            frame: LocalFrameBinding::Child(frame, runtime),
+        })
     }
 }
 impl LocalFrameFocusHost for LocalFrameFocusServices {
     fn WithLayout(&self, read: &mut dyn FnMut(&layout::LayoutEngine)) -> bool {
-        let Some(owners) = self.Owners() else {
+        let Some(owners) = self.frame.Owners() else {
             return false;
         };
+        let doc = owners.Doc();
         // Focus navigation reads each LayoutObject's node on the document's
         // sequence (LayoutObject::GetNode).
-        let document = &owners
-            .child
-            .as_ref()
-            .map_or(&owners.page.main, |(_, runtime)| &runtime.doc)
-            .document;
-        let _document_lease = super::LeaseLayoutDocument(document);
-        let layout = owners.Layout().borrow();
+        let _document_lease = super::LeaseLayoutDocument(&doc.document);
+        let layout = doc.layout.borrow();
         read(&*layout);
         true
     }
     fn WithLayoutMut(&self, write: &mut dyn FnMut(&mut layout::LayoutEngine)) -> bool {
-        let Some(owners) = self.Owners() else {
+        let Some(owners) = self.frame.Owners() else {
             return false;
         };
-        let mut layout = owners.Layout().borrow_mut();
+        let mut layout = owners.Doc().layout.borrow_mut();
         write(&mut *layout);
         true
     }
     fn HasView(&self) -> bool {
-        self.Owners().is_some_and(|owners| match &owners.child {
-            Some((_, runtime)) => runtime.doc.document.borrow().GetDocument().IsActive(),
-            None => {
-                owners.page.main.document.borrow().GetDocument().IsActive()
-                    && owners.page.main.layout.borrow().Query().Output().is_some()
-            }
+        self.frame.Owners().is_some_and(|owners| {
+            let doc = owners.Doc();
+            let active = doc.document.borrow().GetDocument().IsActive();
+            // Kept: the main frame alone also waits for its first layout
+            // output; a child frame's view exists once its Document is
+            // active.
+            active
+                && (owners.child.is_some() || doc.layout.borrow().Query().Output().is_some())
         })
     }
     fn IsPageFocused(&self) -> bool {
-        self.Owners()
+        self.frame
+            .Owners()
             .is_some_and(|owners| owners.page.page_focused.get())
     }
     fn FrameTree(&self) -> Option<Rc<dyn FocusNavigationFrameTree>> {
-        let (domain, token) = self.Domain()?;
+        let (domain, token) = self.frame.Domain()?;
         Some(NativeFocusFrameTree::ForFrame(&domain, token))
     }
     fn PageFocusTarget(
         &self,
         node: u64,
     ) -> Option<(Rc<FocusController>, FocusFrameRef, dom::Element)> {
-        self.Owners()?;
-        let (domain, token) = self.Domain()?;
+        self.frame.Owners()?;
+        let (domain, token) = self.frame.Domain()?;
         let controller = domain.FocusControllerOwner()?;
         Some((
             controller,
@@ -440,33 +494,34 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
         debug_assert!(false, "TakeFocus requires CanTakeFocus");
     }
     fn FrameEffect(&self, effect: FocusNavigationFrameEffect) {
-        let Some(owners) = self.Owners() else {
+        let Some(owners) = self.frame.Owners() else {
             return;
         };
-        if let Some((frame, _)) = &owners.child {
-            frame.MarkNavigationDirty();
-            return;
-        }
         match effect {
             FocusNavigationFrameEffect::SelectionFrameIsFocused(_)
             | FocusNavigationFrameEffect::DidFocus
             | FocusNavigationFrameEffect::WillChangeInputMethodFocus => {
-                // These source notifications have no separate embedder owner
-                // in the root Page; DOM focus state is canonical.
+                // These source notifications have no separate embedder owner;
+                // DOM focus state is canonical and its own changes schedule
+                // the frame (FocusedElementChanged, SetCaretEnabled).
             }
             FocusNavigationFrameEffect::StopAutoscroll => {
-                if let Some(owner) = owners.page.mouse_autoscroll.borrow().upgrade() {
-                    use interaction::embedder::scroll::ScrollAutoscrollController;
-                    owner.StopAutoscroll();
+                // EventHandler::StopAutoscroll (event_handler.cc) stops the
+                // Page's AutoscrollController. Kept main-frame only: the
+                // native autoscroll producer runs over the main frame's
+                // Document.
+                if owners.child.is_none() {
+                    if let Some(owner) = owners.page.mouse_autoscroll.borrow().upgrade() {
+                        use interaction::embedder::scroll::ScrollAutoscrollController;
+                        owner.StopAutoscroll();
+                    }
                 }
             }
-            FocusNavigationFrameEffect::SelectionPageActivationChanged => {
-                owners.page.ScheduleFrame();
-            }
+            FocusNavigationFrameEffect::SelectionPageActivationChanged => owners.MarkDirty(),
         }
     }
     fn StopAutoscroll(&self, scope: &FocusDispatchScope<'_>) {
-        let Some(owners) = self.Owners() else {
+        let Some(owners) = self.frame.Owners() else {
             return;
         };
         if owners.child.is_some() {
@@ -486,29 +541,25 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
         // InterestTargetController is not enabled by this embedding.
     }
     fn ApplyNativeScrollResult(&self, result: layout::values::NativeScrollResult) {
-        let Some(owners) = self.Owners() else {
-            return;
-        };
-        match &owners.child {
-            Some((frame, runtime)) => frame.ApplyNativeScrollResult(runtime, result),
-            None => owners.page.ApplyNativeScrollResult(result),
+        if let Some(owners) = self.frame.Owners() {
+            owners.ApplyNativeScrollResult(result);
         }
     }
     fn FocusedElementChanged(&self, old: Option<u64>, new: Option<u64>, focus_type: FocusType) {
-        let Some(owners) = self.Owners() else {
+        let Some(owners) = self.frame.Owners() else {
             return;
         };
         owners.page.ValidationMessageFocusChanged(new);
-        match &owners.child {
-            Some((frame, _)) => frame.MarkNavigationDirty(),
-            None => {
-                owners.page.ScheduleFrame();
-                owners
-                    .page
-                    .client
-                    .borrow_mut()
-                    .DidChangeFocusedElement(old, new, focus_type);
-            }
+        owners.MarkDirty();
+        // ChromeClient::FocusedElementChanged (Document::SetFocusedElement).
+        // Kept main-frame only: the PageClient reads the node ids against the
+        // main frame's Document.
+        if owners.child.is_none() {
+            owners
+                .page
+                .client
+                .borrow_mut()
+                .DidChangeFocusedElement(old, new, focus_type);
         }
     }
 }
@@ -516,16 +567,10 @@ impl FrameFocusEmbedder for LocalFrameFocusServices {
     fn FrameSelectionHost(
         &self,
     ) -> Rc<dyn interaction::embedder::editing::PageFrameSelectionHost> {
-        match &self.child {
-            Some((frame, runtime)) => super::frame_selection_host::ResidentFrameSelectionHost::Child(
-                &frame.upgrade().expect("retained Frame"),
-                &runtime.upgrade().expect("retained Document"),
-            ),
-            None => super::frame_selection_host::ResidentFrameSelectionHost::Root(self.page.clone()),
-        }
+        super::frame_selection_host::ResidentFrameSelectionHost::For(self.frame.clone())
     }
     fn DocumentEvents(&self, identity: u128) -> Option<Rc<FocusDocumentEventTarget>> {
-        let (domain, token) = self.Domain()?;
+        let (domain, token) = self.frame.Domain()?;
         NativeFocusFrameTree::ForFrame(&domain, token).DocumentEvents(identity)
     }
 }
@@ -593,32 +638,6 @@ impl LocalFrame {
             (controller, domain.FocusFrame(self.state.Identity()))
         {
             controller.FrameDetached(&frame);
-        }
-    }
-    pub(super) fn QueueSelectionchange(&self, runtime: &Rc<LocalFrameRuntime>, text_control: bool) {
-        let Some(window) = self.navigation.borrow().window.clone() else {
-            return;
-        };
-        if !Rc::ptr_eq(&window.document, &runtime.doc.document) {
-            return;
-        }
-        let target = {
-            let mut owner = runtime.doc.document.borrow_mut();
-            let document = owner.GetDocumentMut();
-            let target = if text_control {
-                let selection =
-                    interaction::embedder::editing::CurrentDOMSelectionForFocus(
-                        document,
-                        &runtime.doc.editing.selections,
-                    );
-                interaction::embedder::editing::EnclosingTextControlForSelectionForFocus(document, selection)
-            } else {
-                Some(document.Node(document.Root()).Id())
-            };
-            target
-        };
-        if let Some(target) = target {
-            runtime.doc.QueueSelectionchangeEvent(target);
         }
     }
     pub(super) fn SelectOwnerInParentIfFullySelected(&self, runtime: &Rc<LocalFrameRuntime>) {
