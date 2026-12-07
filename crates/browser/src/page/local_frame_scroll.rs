@@ -129,23 +129,22 @@ impl InteractionScrollOwner {
                     ));
                 }
             });
-            match &owner {
-                Self::Root(page) => {
-                    if let Some(page) = page.upgrade() {
-                        page.main.blocking_wheel_registry_dirty.set(true);
-                        page.main.document.borrow_mut().InvalidatePaint();
-                        page.ScheduleVisualUpdate();
-                    }
-                }
-                Self::Child { .. } => {
-                    if let Some((frame, runtime)) = owner.ChildOwners() {
-                        runtime.blocking_wheel_registry_dirty.set(true);
-                        runtime.document.borrow_mut().InvalidatePaint();
-                        frame.MarkNavigationDirty();
-                    }
-                }
+            // The frame's own Document repaints its registry and asks its
+            // frame for an update (PageAnimator::ScheduleVisualUpdate).
+            if let (Some(frame), Some(doc)) = (owner.Frame(), owner.Doc()) {
+                doc.blocking_wheel_registry_dirty.set(true);
+                doc.document.borrow_mut().InvalidatePaint();
+                frame.ScheduleVisualUpdate();
             }
         }));
+    }
+    /// The LocalFrame these owners serve: the Page's main frame
+    /// (Page::MainFrame) while its Document is current, or the child frame.
+    pub(super) fn Frame(&self) -> Option<Rc<LocalFrame>> {
+        match self {
+            Self::Root(page) => Some(page.upgrade()?.FrameTree().main_frame.clone()),
+            Self::Child { frame, .. } => frame.upgrade(),
+        }
     }
     pub(super) fn ChildOwners(&self) -> Option<(Rc<LocalFrame>, Rc<FrameDocument>)> {
         let Self::Child { frame, runtime } = self else {
@@ -156,10 +155,7 @@ impl InteractionScrollOwner {
     }
     /// The ScrollingUnit's key for this frame (the main frame's included).
     pub(super) fn FrameIdentity(&self) -> Option<interaction::mutation::InteractionFrameId> {
-        match self {
-            Self::Root(page) => Some(page.upgrade()?.MainFrameIdentity()),
-            Self::Child { frame, .. } => frame.upgrade().map(|frame| frame.state.Identity()),
-        }
+        Some(self.Frame()?.state.Identity())
     }
     /// The frame's Document and per-document engines.
     pub(super) fn Doc(&self) -> Option<Rc<FrameDocument>> {
@@ -168,11 +164,10 @@ impl InteractionScrollOwner {
             Self::Child { .. } => Some(self.ChildOwners()?.1.clone()),
         }
     }
+    /// Frame::GetPage, while this frame's Document is still current.
     pub(super) fn Page(&self) -> Option<Rc<PageState>> {
-        match self {
-            Self::Root(page) => page.upgrade(),
-            Self::Child { .. } => self.ChildOwners()?.0.domain.upgrade()?.page.upgrade(),
-        }
+        self.Doc()?;
+        self.Frame()?.Page()
     }
     pub(super) fn WithLayout<T>(
         &self,
@@ -219,23 +214,9 @@ impl InteractionScrollOwner {
         behavior: ViewportScrollBehavior,
         source_type: compositor_values::scroll_source_type::ScrollSourceType,
     ) {
-        match self {
-            Self::Root(page) => {
-                if let Some(page) = page.upgrade() {
-                    page.SetProgrammaticScrollOffset(node, offset, behavior, source_type);
-                }
-            }
-            Self::Child { .. } => {
-                if let Some((frame, runtime)) = self.ChildOwners() {
-                    frame.SetProgrammaticScrollOffset(
-                        &runtime,
-                        node,
-                        offset,
-                        behavior,
-                        source_type,
-                    );
-                }
-            }
+        // The frame's current Document (Doc() resolves only while it is).
+        if let (Some(frame), Some(doc)) = (self.Frame(), self.Doc()) {
+            frame.SetProgrammaticScrollOffsetInDocument(&doc, node, offset, behavior, source_type);
         }
     }
     /// ScrollableArea::SetScrollOffset on the frame's resident
@@ -680,7 +661,7 @@ impl FrameTree {
             let Some(owners) = owners else {
                 continue;
             };
-            let Some(page) = self.page.upgrade() else {
+            let Some(page) = frame.Page() else {
                 continue;
             };
             let now = page.compositor_executor.TimeTicks(frame_time);

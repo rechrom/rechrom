@@ -92,6 +92,11 @@ impl PageState {
         }));
         Ok(())
     }
+    /// PostTask on the compositor thread's task runner. A stopped compositor
+    /// thread drops the task, as a deleted task runner does.
+    pub(super) fn PostCompositorTask(&self, task: CompositorThreadTask) {
+        let _ = self.compositor_task_runner.borrow().PostTask(task);
+    }
 }
 
 pub(super) enum WidgetPointQuery {
@@ -791,12 +796,5 @@ impl Page {
         }
         let effects = self.state.DidMutateMainCompositor()?;
         self.ApplyCompositorWheelEffects(effects)
-    }
-}
-impl PageState {
-    /// PostTask on the compositor thread's task runner. A stopped compositor
-    /// thread drops the task, as a deleted task runner does.
-    pub(super) fn PostCompositorTask(&self, task: CompositorThreadTask) {
-        let _ = self.compositor_task_runner.borrow().PostTask(task);
     }
 }

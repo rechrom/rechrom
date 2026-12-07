@@ -30,38 +30,15 @@ impl PageState {
         behavior: ViewportScrollBehavior,
         source_type: compositor_values::scroll_source_type::ScrollSourceType,
     ) {
-        let element = self
-            .main.layout
-            .borrow_mut()
-            .ScrollMut()
-            .NativeScrollSource(node)
-            .and_then(|mut source| source.ScrollElementIdentity());
-        let Some(element) = element else {
-            return;
-        };
-        if self.main.document.borrow().GetDocument().FindNodeById(node).is_none() {
-            return;
-        }
-        // The resident PaintLayerScrollableArea, the offset's only owner.
-        let current = self
-            .main.layout
-            .borrow()
-            .Scroll()
-            .ScrollOffset(node)
-            .unwrap_or_default();
-        let request = ProgrammaticScrollRequest {
-            node_id: node,
-            element,
-            current_offset: gfx::Vector2dF::new(current.x as f32, current.y as f32),
-            target_offset: gfx::Vector2dF::new(offset.x as f32, offset.y as f32),
+        // The main frame's current Document, through the same frame path as
+        // a child frame's.
+        self.FrameTree().main_frame.SetProgrammaticScrollOffsetInDocument(
+            &self.main.Current(),
+            node,
+            offset,
+            behavior,
             source_type,
-        };
-        let animator = self.ProgrammaticAnimations().GetOrCreate(element);
-        if behavior == ViewportScrollBehavior::Smooth {
-            animator.AnimateToOffset(request, None);
-        } else {
-            animator.ScrollToOffsetWithoutAnimation(request);
-        }
+        );
     }
     pub(super) fn TickProgrammaticScroll(&self, frame_time: std::time::Instant) {
         let now = self.compositor_executor.TimeTicks(frame_time);
@@ -74,9 +51,7 @@ impl PageState {
 impl FrameDocument {
     pub(super) fn InstallProgrammaticScroll(self: &Rc<Self>, frame: &Rc<local_frame::LocalFrame>) {
         let page = frame
-            .domain
-            .upgrade()
-            .and_then(|domain| domain.page.upgrade())
+            .Page()
             .expect("child Frame installs its scroll animators in a live Page");
         // The owner names this document's runtime: once the frame navigates,
         // ScheduleAnimation refuses and offsets are dropped, as the previous
@@ -96,14 +71,13 @@ impl FrameDocument {
 impl local_frame::LocalFrame {
     /// This frame's scroll animators, owned by the engine's ScrollingUnit.
     pub(super) fn ProgrammaticAnimations(&self) -> Option<Rc<ProgrammaticScrollAnimatorRegistry>> {
-        self.domain
-            .upgrade()?
-            .page
-            .upgrade()?
+        self.Page()?
             .interaction_engine
             .Scrolling()
             .FrameAnimators(self.state.Identity())
     }
+    /// A child frame's programmatic scroll, dropped once `runtime` is no
+    /// longer the frame's current Document.
     pub(super) fn SetProgrammaticScrollOffset(
         &self,
         runtime: &Rc<FrameDocument>,
@@ -115,6 +89,20 @@ impl local_frame::LocalFrame {
         if !self.IsCurrentRuntime(runtime) {
             return;
         }
+        self.SetProgrammaticScrollOffsetInDocument(runtime, node, offset, behavior, source_type);
+    }
+    /// ScrollableArea::SetScrollOffset(kProgrammaticScroll) on `runtime`, a
+    /// Document the caller knows is this frame's current one (the main
+    /// frame's included): the frame's ProgrammaticScrollAnimator takes the
+    /// request (scrollable_area.cc ProgrammaticScrollHelper).
+    pub(super) fn SetProgrammaticScrollOffsetInDocument(
+        &self,
+        runtime: &FrameDocument,
+        node: u64,
+        offset: Offset,
+        behavior: ViewportScrollBehavior,
+        source_type: compositor_values::scroll_source_type::ScrollSourceType,
+    ) {
         let element = runtime
             .layout
             .borrow_mut()
@@ -143,7 +131,7 @@ impl local_frame::LocalFrame {
         };
         let animator = self
             .ProgrammaticAnimations()
-            .expect("child Frame animator owner")
+            .expect("Frame installed ProgrammaticScrollAnimator")
             .GetOrCreate(element);
         if behavior == ViewportScrollBehavior::Smooth {
             animator.AnimateToOffset(request, None);
@@ -161,7 +149,7 @@ impl local_frame::FrameTree {
             }
             if let Some(animators) = frame.ProgrammaticAnimations() {
                 if animators.TickAnimations(now) {
-                    if let Some(page) = self.page.upgrade() {
+                    if let Some(page) = frame.Page() {
                         page.animation_begin_frame_requested.set(true);
                     }
                 }
