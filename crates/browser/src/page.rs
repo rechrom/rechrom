@@ -1080,7 +1080,7 @@ struct PageState {
     interaction_engine: interaction::InteractionEngine,
     document_loader_owners: RefCell<Option<loader::LoaderDocumentOwners>>,
     /// The main frame's Document and per-document engines.
-    main: FrameDocument,
+    main: Rc<FrameDocument>,
     style_font_metrics: Rc<crate::page::lifecycle::style_step::StyleFontMetricsResolver>,
     paint_engine: RefCell<paint::PaintEngine>,
     document_font_inputs: PageDocumentFontInputs,

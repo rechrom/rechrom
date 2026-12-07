@@ -100,7 +100,7 @@ pub(super) struct LocalFrame {
 /// local root alone owns PaintController/Compositor; children own native Layout.
 pub(super) struct LocalFrameRuntime {
     /// The frame's Document and per-document engines.
-    pub doc: FrameDocument,
+    pub doc: Rc<FrameDocument>,
     pub(super) window_credentialless: bool,
     pub loader: Option<RefCell<loader::document_loader::DocumentLoader>>,
     pub(super) navigation_state: std::cell::OnceCell<Rc<loader::document_loader::DocumentLoaderNavigationState>>,
@@ -559,18 +559,10 @@ impl LocalFrameDomain {
     ) -> T {
         // The parent LayoutView's objects read their nodes on the parent
         // document's sequence (LayoutObject::GetNode).
-        if frame.parent == self.root {
-            let page = self.page.upgrade().expect("live local root");
-            let _document_lease = super::LeaseLayoutDocument(&page.main.document);
-            let value = read(&page.main.layout.borrow());
-            value
-        } else {
-            let parent = self.Frame(frame.parent).expect("native frame parent");
-            let runtime = parent.runtime.borrow().clone().expect("parent Document");
-            let _document_lease = super::LeaseLayoutDocument(&runtime.doc.document);
-            let value = read(&runtime.doc.layout.borrow());
-            value
-        }
+        let parent = self.FrameDocument(frame.parent).expect("native frame parent Document");
+        let _document_lease = super::LeaseLayoutDocument(&parent.document);
+        let value = read(&parent.layout.borrow());
+        value
     }
     pub(super) fn MapChildPoint(
         &self,
@@ -940,15 +932,16 @@ impl LocalFrameDomain {
             _ => Err(FrameOwnerLoadError::HostEffect),
         }
     }
-    pub fn Document(&self, token: u64) -> Option<Rc<DocumentEngine>> {
+    /// The Document and per-document engines of frame `token`, the main
+    /// frame included.
+    pub(crate) fn FrameDocument(&self, token: u64) -> Option<Rc<FrameDocument>> {
         if token == self.root {
-            return Some(self.page.upgrade()?.main.document.clone());
+            return Some(self.page.upgrade()?.main.clone());
         }
-        self.Frame(token)?
-            .runtime
-            .borrow()
-            .as_ref()
-            .map(|r| r.doc.document.clone())
+        Some(self.Frame(token)?.runtime.borrow().as_ref()?.doc.clone())
+    }
+    pub fn Document(&self, token: u64) -> Option<Rc<DocumentEngine>> {
+        Some(self.FrameDocument(token)?.document.clone())
     }
     pub fn Resources(&self, token: u64) -> Option<Rc<DocumentResourceFetcher>> {
         if token == self.root {
@@ -1232,11 +1225,11 @@ impl LocalFrame {
             let _ = navigation_state.set(loader.NavigationState());
         }
         let runtime = Rc::new(LocalFrameRuntime {
-            doc: FrameDocument::new(
+            doc: Rc::new(FrameDocument::new(
                 document,
                 style,
                 layout::LayoutEngine::new(&crate::CreateLayoutRegistry()),
-            ),
+            )),
             window_credentialless: super::local_frame_window::FrameCredentialless(self),
             loader: loader.map(RefCell::new),
             navigation_state,

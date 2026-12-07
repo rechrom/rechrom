@@ -382,7 +382,7 @@ impl PageState {
             pending_form_submissions: Default::default(),
             popup_interaction: Default::default(),
             interaction_engine,
-            main: FrameDocument::new(document, style_engine, layout_engine),
+            main: Rc::new(FrameDocument::new(document, style_engine, layout_engine)),
             style_font_metrics,
             paint_engine: RefCell::new(paint_engine),
             document_font_inputs,
