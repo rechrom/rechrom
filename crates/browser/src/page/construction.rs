@@ -90,7 +90,7 @@ impl Page {
         );
         let resources = opening::CreateRootDocumentResources(&state, resource_engine.clone());
         let script_client: Rc<RefCell<dyn ScriptLoadClient>> =
-            Rc::new(RefCell::new(ScriptClient(client, Rc::downgrade(&state))));
+            Rc::new(RefCell::new(ScriptClient(client, MainDocumentPage::new(&state))));
         let scripts = scripting.map(|environment| {
             Box::new(PageScripts::new(
                 state.clone(),

@@ -633,7 +633,9 @@ pub trait PageClient {
     fn DidFailResource(&mut self, _url: &str, _message: &str) {}
     fn DidReportScriptError(&mut self, _error: &JavaScriptException) {}
 }
-struct ScriptClient(Rc<RefCell<dyn PageClient>>, Weak<PageState>);
+/// One main Document's parser client: after a navigation replaced that
+/// Document it no longer drives the Page's lifecycle.
+struct ScriptClient(Rc<RefCell<dyn PageClient>>, MainDocumentPage);
 impl ScriptLoadClient for ScriptClient {
     fn DidPumpParser(&mut self) {
         if let Some(state) = self.1.upgrade() {

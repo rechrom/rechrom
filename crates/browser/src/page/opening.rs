@@ -123,7 +123,9 @@ pub(super) fn InstallRootDocumentInteraction(
             state.main.document.Handle(),
             interaction.clone(),
         );
-        let page = Rc::downgrade(&state);
+        // The controller belongs to this main Document: once a navigation
+        // replaces it, its restore tasks are no longer posted.
+        let page = MainDocumentPage::new(&state);
         let identity = state.main.document.borrow().GetDocument().RootHandle();
         controller.SetTaskRunner(Rc::new(move |task| {
             if let Some(page) = page.upgrade() {
@@ -597,7 +599,7 @@ impl PageLoaderHost<'_> {
         ResetRootDocumentInputForCommit(&state);
         let script_client: Rc<RefCell<dyn ScriptLoadClient>> = Rc::new(RefCell::new(ScriptClient(
             state.client.clone(),
-            Rc::downgrade(&state),
+            MainDocumentPage::new(&state),
         )));
         if let Some(scripts) = self.scripts.as_deref_mut() {
             let installed = if choice.Disposition()
