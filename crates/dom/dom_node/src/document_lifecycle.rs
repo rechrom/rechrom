@@ -1,7 +1,24 @@
 //! Document's original rendering lifecycle, independent of engine placement.
 //! Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15:
 //! core/dom/document_lifecycle.h:60-93,191-218; .cc:65-190,228-255.
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+/// The frame view that runs this Document's rendering lifecycle.
+/// Document::UpdateStyleAndLayoutTree, UpdateStyleAndLayout and
+/// UpdateStyleAndLayoutForNode (core/dom/document.cc) drive Style and Layout
+/// through the frame's LocalFrameView; `dom_node` sits below both engines, so
+/// the Page installs its frame view here when it binds the Document.
+// Kept: embedder service (the Page's LocalFrameView runs Style and Layout).
+#[allow(non_snake_case)]
+pub trait DocumentUpdateHost {
+    /// Document::UpdateStyleAndLayoutTree.
+    fn UpdateStyleAndLayoutTree(&self);
+    /// Document::UpdateStyleAndLayout.
+    fn UpdateStyleAndLayout(&self);
+    /// Document::UpdateStyleAndLayoutForNode.
+    fn UpdateStyleAndLayoutForNode(&self, node_id: u64);
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LifecycleState {
@@ -27,6 +44,7 @@ pub struct DocumentLifecycle {
     state: Cell<LifecycleState>,
     no_transition_count: Cell<u32>,
     style_version: Cell<u64>,
+    update_host: RefCell<Option<Rc<dyn DocumentUpdateHost>>>,
 }
 impl DocumentLifecycle {
     /// Document's constructor advances its initially uninitialized lifecycle
@@ -36,6 +54,7 @@ impl DocumentLifecycle {
             state: Cell::new(LifecycleState::Uninitialized),
             no_transition_count: Cell::new(0),
             style_version: Cell::new(0),
+            update_host: RefCell::new(None),
         };
         lifecycle.AdvanceTo(LifecycleState::Inactive);
         lifecycle
@@ -91,6 +110,33 @@ impl DocumentLifecycle {
             self.EnsureStateAtMost(LifecycleState::VisualUpdatePending);
             self.style_version
                 .set(self.style_version.get().wrapping_add(1));
+        }
+    }
+    /// The frame view LocalFrame::SetView attaches (the Page, for this Document).
+    /// The host holds only weak references to its frame, so owning it here
+    /// makes no cycle.
+    pub fn SetUpdateHost(&self, host: Rc<dyn DocumentUpdateHost>) {
+        *self.update_host.borrow_mut() = Some(host);
+    }
+    fn UpdateHost(&self) -> Option<Rc<dyn DocumentUpdateHost>> {
+        self.update_host.borrow().clone()
+    }
+    /// Document::UpdateStyleAndLayoutTree; no-op without a live frame view.
+    pub fn UpdateStyleAndLayoutTree(&self) {
+        if let Some(host) = self.UpdateHost() {
+            host.UpdateStyleAndLayoutTree();
+        }
+    }
+    /// Document::UpdateStyleAndLayout; no-op without a live frame view.
+    pub fn UpdateStyleAndLayout(&self) {
+        if let Some(host) = self.UpdateHost() {
+            host.UpdateStyleAndLayout();
+        }
+    }
+    /// Document::UpdateStyleAndLayoutForNode; no-op without a live frame view.
+    pub fn UpdateStyleAndLayoutForNode(&self, node_id: u64) {
+        if let Some(host) = self.UpdateHost() {
+            host.UpdateStyleAndLayoutForNode(node_id);
         }
     }
     pub fn StyleVersion(&self) -> u64 {

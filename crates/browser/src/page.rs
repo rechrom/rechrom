@@ -9,6 +9,7 @@ use paint::artifact::DocumentImageContainerRecords as _;
 use dom::DOMLayoutMutations as _;
 use crate::interaction_services::PageInteraction;
 mod main_compositor_effect;
+mod lifecycle;
 pub use main_compositor_effect::{CompositorMainThreadEffect, PresentationUnavailableReason};
 use viz_common::ResourceId;
 use compositor_tree::geometry::{

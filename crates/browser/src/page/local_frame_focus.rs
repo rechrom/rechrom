@@ -400,37 +400,6 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
         write(&mut *layout);
         true
     }
-    fn UpdateStyleAndLayoutTree(&self) {
-        let Some(owners) = self.Owners() else {
-            return;
-        };
-        match &owners.child {
-            // A child Document's style, layout tree and layout run as one
-            // focus update inside its parent's layout (EnsureFocusLayout).
-            Some((frame, runtime)) => frame.EnsureFocusLayout(runtime),
-            None => owners.page.ResolveStyles(),
-        }
-    }
-    fn UpdateStyleAndLayout(&self) {
-        let Some(owners) = self.Owners() else {
-            return;
-        };
-        match &owners.child {
-            Some((frame, runtime)) => frame.EnsureFocusLayout(runtime),
-            None => owners.page.EnsureLayoutOutput(),
-        }
-    }
-    fn UpdateStyleAndLayoutForNode(&self, node_id: u64) {
-        let Some(owners) = self.Owners() else {
-            return;
-        };
-        match &owners.child {
-            Some((frame, runtime)) => frame.EnsureFocusLayout(runtime),
-            None => {
-                owners.page.EnsureLayoutOutputForNode(node_id);
-            }
-        }
-    }
     fn HasView(&self) -> bool {
         self.Owners().is_some_and(|owners| match &owners.child {
             Some((_, runtime)) => runtime.document.borrow().GetDocument().IsActive(),
@@ -1071,6 +1040,11 @@ impl LocalFrameRuntime {
         engine
             .FormControlState()
             .SetValidationPatternEngine(webapi::form_validation::CreateValidationPatternEngine());
+        let lifecycle = self.document.borrow().GetDocument().Lifecycle().clone();
+        super::lifecycle::LocalFrameView::Install(
+            super::lifecycle::LocalFrameView::Child(Rc::downgrade(frame), Rc::downgrade(self)),
+            &lifecycle,
+        );
         let services = LocalFrameFocusServices::Child(frame, self);
         let focus_frame = Rc::downgrade(frame);
         assert!(engine.Bind(interaction::mutation::InteractionBinding::FocusNavigation {

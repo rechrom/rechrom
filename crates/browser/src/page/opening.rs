@@ -161,6 +161,10 @@ pub(super) fn InstallRootDocumentInteraction(
                 state.dirty.set(true);
             }
         });
+    lifecycle::LocalFrameView::Install(
+        lifecycle::LocalFrameView::Root(Rc::downgrade(&state)),
+        &state.DocumentLifecycle(),
+    );
     let focus_services = local_frame_focus::LocalFrameFocusServices::Root(Rc::downgrade(&state));
     assert!(interaction.Bind(interaction::mutation::InteractionBinding::FocusNavigation {
         host: focus_services.clone(),

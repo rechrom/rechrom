@@ -70,9 +70,6 @@ impl LocalFrameFocusHost for TestFrameHost {
     fn WithLayoutMut(&self, _: &mut dyn FnMut(&mut layout::LayoutEngine)) -> bool {
         false
     }
-    fn UpdateStyleAndLayoutTree(&self) {}
-    fn UpdateStyleAndLayout(&self) {}
-    fn UpdateStyleAndLayoutForNode(&self, _: u64) {}
     fn HasView(&self) -> bool {
         false
     }

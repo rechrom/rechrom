@@ -46,12 +46,6 @@ pub trait LocalFrameFocusHost {
     fn WithLayout(&self, read: &mut dyn FnMut(&LayoutEngine)) -> bool;
     /// The same LayoutView, lent for one Layout mutation.
     fn WithLayoutMut(&self, write: &mut dyn FnMut(&mut LayoutEngine)) -> bool;
-    /// Document::UpdateStyleAndLayoutTree.
-    fn UpdateStyleAndLayoutTree(&self);
-    /// Document::UpdateStyleAndLayout(DocumentUpdateReason::kFocus).
-    fn UpdateStyleAndLayout(&self);
-    /// Document::UpdateStyleAndLayoutForNode.
-    fn UpdateStyleAndLayoutForNode(&self, node_id: u64);
     /// LocalFrame::View() is live.
     fn HasView(&self) -> bool;
     /// FocusController::IsFocused of the frame's Page.
@@ -106,6 +100,12 @@ impl LocalFrameFocus {
         &self.host
     }
 
+    /// The Document's lifecycle, whose frame view runs
+    /// Document::UpdateStyleAndLayout* (core/dom/document.cc).
+    fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
+        self.document.borrow().GetDocument().Lifecycle().clone()
+    }
+
     fn Read<T>(&self, read: impl FnOnce(&LayoutEngine) -> T) -> Option<T> {
         let mut read = Some(read);
         let mut result = None;
@@ -132,7 +132,7 @@ impl LocalFrameFocus {
 
     /// Document::UpdateStyleAndLayout(kFocus) before focus traversal.
     pub fn UpdateStyleAndLayoutForFocus(&self) {
-        self.host.UpdateStyleAndLayout();
+        self.DocumentLifecycle().UpdateStyleAndLayout();
     }
 
     /// The node's LayoutObject facts focus navigation reads.
@@ -196,21 +196,21 @@ impl LocalFrameFocus {
     /// Document::UpdateStyleAndLayoutTreeForElement: the style and layout
     /// tree phase for the element's ancestors.
     pub fn UpdateStyleAndLayoutTreeForElement(&self, _node_id: u64) {
-        self.host.UpdateStyleAndLayoutTree();
+        self.DocumentLifecycle().UpdateStyleAndLayoutTree();
     }
 
     pub fn UpdateStyleAndLayoutForNode(&self, node_id: u64) {
-        self.host.UpdateStyleAndLayoutForNode(node_id);
+        self.DocumentLifecycle().UpdateStyleAndLayoutForNode(node_id);
     }
 
     pub fn UpdateStyleAndLayoutTree(&self) {
-        self.host.UpdateStyleAndLayoutTree();
+        self.DocumentLifecycle().UpdateStyleAndLayoutTree();
     }
 
     /// IsA<LayoutEmbeddedContent>(GetLayoutObject()) after the layout update
     /// Element::UpdateSelectionOnFocus performs.
     pub fn IsLayoutEmbeddedContent(&self, node_id: u64) -> bool {
-        self.host.UpdateStyleAndLayout();
+        self.DocumentLifecycle().UpdateStyleAndLayout();
         self.Facts(node_id)
             .is_some_and(|facts| facts.is_embedded_content)
     }
