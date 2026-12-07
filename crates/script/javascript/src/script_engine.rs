@@ -181,3 +181,80 @@ impl ScriptEngine {
         self.runtime.TakePendingExceptions(&self.realm)
     }
 }
+
+/// One Document's script executor: the Agent's ScriptEngine, held weakly
+/// because the Page owns the Agent, and the Document's realm once its
+/// Window exists (ScriptController's WindowProxy setup). The root document
+/// binds its Window's realm weakly; a child frame holds its realm; a child
+/// document commits its realm when its Window is created.
+pub struct DocumentScriptExecutor {
+    engine: std::rc::Weak<RefCell<ScriptEngine>>,
+    realm: RefCell<Option<DocumentRealm>>,
+}
+
+enum DocumentRealm {
+    Held(crate::javascript_runtime::JavaScriptRealm),
+    Weak(crate::javascript_runtime::WeakJavaScriptRealm),
+}
+
+impl DocumentScriptExecutor {
+    /// An executor whose realm arrives later (`BindWeak` or `Commit`).
+    pub fn new(engine: std::rc::Weak<RefCell<ScriptEngine>>) -> Rc<Self> {
+        Rc::new(Self {
+            engine,
+            realm: RefCell::new(None),
+        })
+    }
+    /// An executor over an existing realm it keeps alive.
+    pub fn ForRealm(
+        engine: std::rc::Weak<RefCell<ScriptEngine>>,
+        realm: crate::javascript_runtime::JavaScriptRealm,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            engine,
+            realm: RefCell::new(Some(DocumentRealm::Held(realm))),
+        })
+    }
+    /// Binds the Window's realm without owning it (one realm per Document).
+    pub fn BindWeak(&self, realm: &crate::javascript_runtime::JavaScriptRealm) {
+        let mut slot = self.realm.borrow_mut();
+        assert!(slot.is_none(), "one realm per Document executor");
+        *slot = Some(DocumentRealm::Weak(realm.Downgrade()));
+    }
+    /// Commits the realm of the Window created for this Document.
+    pub fn Commit(&self, realm: crate::javascript_runtime::JavaScriptRealm) {
+        *self.realm.borrow_mut() = Some(DocumentRealm::Held(realm));
+    }
+    fn Engine(&self) -> Rc<RefCell<ScriptEngine>> {
+        self.engine.upgrade().expect("live Agent ScriptEngine")
+    }
+}
+
+impl ScriptExecutor for DocumentScriptExecutor {
+    fn SupportsModules(&self) -> bool {
+        self.Engine().borrow().SupportsModules()
+    }
+    fn SetModuleCompilationWake(
+        &self,
+        wake: Option<crate::javascript_runtime::JavaScriptModuleCompilationWake>,
+    ) {
+        self.Engine().borrow_mut().SetModuleCompilationWake(wake);
+    }
+    fn WithRuntimeAndRealm(
+        &self,
+        callback: &mut dyn FnMut(
+            &mut dyn crate::javascript_runtime::JavaScriptRuntime,
+            &crate::javascript_runtime::JavaScriptRealm,
+        ),
+    ) {
+        let engine = self.Engine();
+        let realm = match &*self.realm.borrow() {
+            Some(DocumentRealm::Held(realm)) => realm.clone(),
+            Some(DocumentRealm::Weak(realm)) => {
+                realm.Upgrade().expect("task belongs to its original live realm")
+            }
+            None => panic!("Window committed before script execution"),
+        };
+        callback(engine.borrow_mut().RuntimeMut(), &realm);
+    }
+}

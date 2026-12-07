@@ -75,41 +75,6 @@ impl LocalFrameScriptFactory {
         self.root.borrow().interaction.upgrade()
     }
 }
-struct PendingFrameExecutor {
-    script: Weak<RefCell<ScriptEngine>>,
-    realm: RefCell<Option<JavaScriptRealm>>,
-}
-impl ScriptExecutor for PendingFrameExecutor {
-    fn SupportsModules(&self) -> bool {
-        self.script
-            .upgrade()
-            .expect("live Agent")
-            .borrow()
-            .SupportsModules()
-    }
-    fn SetModuleCompilationWake(
-        &self,
-        wake: Option<javascript::javascript_runtime::JavaScriptModuleCompilationWake>,
-    ) {
-        self.script
-            .upgrade()
-            .expect("live Agent")
-            .borrow_mut()
-            .SetModuleCompilationWake(wake);
-    }
-    fn WithRuntimeAndRealm(
-        &self,
-        callback: &mut dyn FnMut(&mut dyn JavaScriptRuntime, &JavaScriptRealm),
-    ) {
-        let script = self.script.upgrade().expect("live Agent");
-        let realm = self
-            .realm
-            .borrow()
-            .clone()
-            .expect("Window committed before script execution");
-        callback(script.borrow_mut().RuntimeMut(), &realm);
-    }
-}
 #[derive(Default)]
 pub(super) struct LocalFrameNavigation {
     pub(super) pending_history_restore: Option<Arc<navigation_history::HistoryItemSnapshot>>,
@@ -135,7 +100,7 @@ struct FrameDocumentLoader {
     constraints: Rc<RefCell<ConstraintSpace>>,
     engine: RefCell<LoaderEngine>,
     window: std::cell::OnceCell<Rc<super::local_frame_window::LocalFrameWindow>>,
-    script_executor: std::cell::OnceCell<Option<Rc<PendingFrameExecutor>>>,
+    script_executor: std::cell::OnceCell<Option<Rc<javascript::script_engine::DocumentScriptExecutor>>>,
     executor: std::cell::OnceCell<Option<ScriptExecutorHandle>>,
     client: Rc<RefCell<FrameLoadClient>>,
     dynamic: RefCell<Option<Rc<script_runner::dynamic_scripts::DynamicScriptTasks>>>,
@@ -774,7 +739,7 @@ impl FrameDocumentLoader {
     fn Runtime(&self) -> &Rc<super::local_frame::LocalFrameRuntime> {
         self.runtime.get().expect("child frame runtime is created at commit")
     }
-    fn ScriptExecutor(&self) -> Option<&Rc<PendingFrameExecutor>> {
+    fn ScriptExecutor(&self) -> Option<&Rc<javascript::script_engine::DocumentScriptExecutor>> {
         self.script_executor.get().and_then(Option::as_ref)
     }
     fn Executor(&self) -> Option<&ScriptExecutorHandle> {
@@ -824,10 +789,9 @@ impl FrameDocumentLoader {
             let factory = domain.script_factory.get().ok_or_else(|| {
                 io::Error::other("script-enabled LocalFrame requires its Page Agent factory")
             })?;
-            Some(Rc::new(PendingFrameExecutor {
-                script: factory.script.clone(),
-                realm: Default::default(),
-            }))
+            Some(javascript::script_engine::DocumentScriptExecutor::new(
+                factory.script.clone(),
+            ))
         } else {
             None
         };
@@ -1040,7 +1004,7 @@ impl FrameLoaderHost {
             let window = factory
                 .CreateNavigationWindow(&frame, owner.Runtime().clone())
                 .unwrap_or_else(|error| std::panic::panic_any(error));
-            *executor.realm.borrow_mut() = Some(window.realm.clone());
+            executor.Commit(window.realm.clone());
             assert!(owner.window.set(window.clone()).is_ok());
             frame.navigation.borrow_mut().window = Some(window);
             domain.BindChildEventHandler(frame.state.Identity());

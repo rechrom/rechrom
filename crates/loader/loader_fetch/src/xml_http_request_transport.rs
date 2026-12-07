@@ -31,3 +31,19 @@ pub trait XMLHttpRequestTransport {
         request: &XMLHttpRequestData,
     ) -> io::Result<Box<dyn XMLHttpRequestOperation>>;
 }
+
+/// One Page's transport service shared by each of its windows: every
+/// XMLHttpRequest of the Page starts through the same transport, as a
+/// renderer's XHRs share its URLLoaderFactory.
+pub struct SharedXMLHttpRequestTransport(
+    pub std::rc::Rc<std::cell::RefCell<Box<dyn XMLHttpRequestTransport>>>,
+);
+
+impl XMLHttpRequestTransport for SharedXMLHttpRequestTransport {
+    fn Start(
+        &mut self,
+        request: &XMLHttpRequestData,
+    ) -> io::Result<Box<dyn XMLHttpRequestOperation>> {
+        self.0.borrow_mut().Start(request)
+    }
+}

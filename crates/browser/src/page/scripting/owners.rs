@@ -9,69 +9,6 @@ use std::rc::Weak;
 /// A Document task borrows the frame's runtime with its original realm, even
 /// after ScriptController has selected a new Window. Neither backreference
 /// keeps the runtime/realm alive independently of its source owners.
-struct PageDocumentScriptExecutor {
-    engine: Weak<RefCell<ScriptEngine>>,
-    realm: std::cell::OnceCell<javascript::javascript_runtime::WeakJavaScriptRealm>,
-}
-impl PageDocumentScriptExecutor {
-    fn new(engine: &Rc<RefCell<ScriptEngine>>) -> Rc<Self> {
-        Rc::new(Self {
-            engine: Rc::downgrade(engine),
-            realm: Default::default(),
-        })
-    }
-    fn Bind(&self, realm: &javascript::javascript_runtime::JavaScriptRealm) {
-        assert!(
-            self.realm.set(realm.Downgrade()).is_ok(),
-            "one realm per Document executor"
-        );
-    }
-}
-impl ScriptExecutor for PageDocumentScriptExecutor {
-    fn SupportsModules(&self) -> bool {
-        self.engine
-            .upgrade()
-            .expect("live frame module scheduler")
-            .borrow()
-            .SupportsModules()
-    }
-    fn SetModuleCompilationWake(
-        &self,
-        wake: Option<javascript::javascript_runtime::JavaScriptModuleCompilationWake>,
-    ) {
-        self.engine
-            .upgrade()
-            .expect("live frame module scheduler")
-            .borrow_mut()
-            .SetModuleCompilationWake(wake);
-    }
-    fn WithRuntimeAndRealm(
-        &self,
-        callback: &mut dyn FnMut(
-            &mut dyn JavaScriptRuntime,
-            &javascript::javascript_runtime::JavaScriptRealm,
-        ),
-    ) {
-        let engine = self.engine.upgrade().expect("live frame script task");
-        let realm = self
-            .realm
-            .get()
-            .and_then(|realm| realm.Upgrade())
-            .expect("task belongs to its original live realm");
-        let mut engine = engine.borrow_mut();
-        callback(engine.RuntimeMut(), &realm);
-    }
-}
-
-struct SharedXHRTransport(Rc<RefCell<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestTransport>>>);
-impl loader::fetch::xhr_transport::XMLHttpRequestTransport for SharedXHRTransport {
-    fn Start(
-        &mut self,
-        request: &loader::fetch::xhr_transport::XMLHttpRequestData,
-    ) -> io::Result<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestOperation>> {
-        self.0.borrow_mut().Start(request)
-    }
-}
 /// Transport service identity is Page scoped; requests/tasks remain owned by
 /// their original Window. A new Window never steals the old Window's jobs.
 pub(super) struct PageWindowScriptFactory {
@@ -99,7 +36,7 @@ impl PageWindowScriptFactory {
         WebApiEngine::WithPerformanceTiming(
             document.Handle(),
             host,
-            Box::new(SharedXHRTransport(self.xhr.clone())),
+            Box::new(loader::fetch::xhr_transport::SharedXMLHttpRequestTransport(self.xhr.clone())),
             self.user_agent.clone(),
             effects,
             timing,
@@ -210,7 +147,7 @@ pub(super) struct PageWindowScriptSnapshot {
     pub(super) interaction: Rc<PageInteraction>,
     pub(super) navigation: Rc<super::super::navigation_api::NavigationWindowEnvironment>,
     pub(super) executor: javascript::script_engine::ScriptExecutorHandle,
-    document_executor: Rc<PageDocumentScriptExecutor>,
+    document_executor: Rc<javascript::script_engine::DocumentScriptExecutor>,
     script: Weak<RefCell<ScriptEngine>>,
 }
 impl PageWindowScriptSnapshot {
@@ -223,9 +160,9 @@ impl PageWindowScriptSnapshot {
         reuse_navigation: Option<Rc<super::super::navigation_api::NavigationWindowEnvironment>>,
     ) -> Rc<Self> {
         let bindings = web_api.DOMBindings().clone();
-        let document_executor = PageDocumentScriptExecutor::new(script);
+        let document_executor = javascript::script_engine::DocumentScriptExecutor::new(Rc::downgrade(script));
         if initial {
-            document_executor.Bind(script.borrow().Realm());
+            document_executor.BindWeak(script.borrow().Realm());
         }
         let executor: javascript::script_engine::ScriptExecutorHandle = document_executor.clone();
         let page = Rc::downgrade(state);
@@ -565,7 +502,7 @@ impl PageScripts {
             .web_api
             .BindInitialHostObjectNamespace(script.RuntimeMut(), &realm)
             .unwrap_or_else(|error| std::panic::panic_any(error));
-        prepared.next.document_executor.Bind(script.Realm());
+        prepared.next.document_executor.BindWeak(script.Realm());
         prepared.next.web_api.BindRuntime(script.Realm());
         prepared.next.interaction.BindRealm(script.Realm());
         let bootstrap_errors = script.EvaluateBootstrap(&WebApiEngine::BootstrapSources());

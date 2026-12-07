@@ -7,7 +7,7 @@ use super::*;
 use javascript::javascript_runtime::{
     HostResult, HostValue, JavaScriptExceptionKind, JavaScriptNativeFunction,
 };
-use javascript::script_engine::{ScriptExecutor, ScriptExecutorHandle};
+use javascript::script_engine::ScriptExecutorHandle;
 use webapi::dom_bindings::{FrameProperty, FramePropertyGetter};
 
 pub(super) struct LocalFrameWindow {
@@ -21,45 +21,6 @@ pub(super) struct LocalFrameWindow {
     pub(super) connected: Rc<document_resources::ConnectedResourceDiscovery>,
     pending_events: Rc<Cell<usize>>,
     page: Weak<PageState>,
-}
-struct SharedXHR(Rc<RefCell<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestTransport>>>);
-impl loader::fetch::xhr_transport::XMLHttpRequestTransport for SharedXHR {
-    fn Start(
-        &mut self,
-        request: &loader::fetch::xhr_transport::XMLHttpRequestData,
-    ) -> io::Result<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestOperation>> {
-        self.0.borrow_mut().Start(request)
-    }
-}
-struct FrameScriptExecutor {
-    script: Weak<RefCell<ScriptEngine>>,
-    realm: JavaScriptRealm,
-}
-impl ScriptExecutor for FrameScriptExecutor {
-    fn SupportsModules(&self) -> bool {
-        self.script
-            .upgrade()
-            .expect("live Page Agent")
-            .borrow()
-            .SupportsModules()
-    }
-    fn SetModuleCompilationWake(
-        &self,
-        wake: Option<javascript::javascript_runtime::JavaScriptModuleCompilationWake>,
-    ) {
-        self.script
-            .upgrade()
-            .expect("live Page Agent")
-            .borrow_mut()
-            .SetModuleCompilationWake(wake);
-    }
-    fn WithRuntimeAndRealm(
-        &self,
-        callback: &mut dyn FnMut(&mut dyn JavaScriptRuntime, &JavaScriptRealm),
-    ) {
-        let script = self.script.upgrade().expect("live Page Agent");
-        callback(script.borrow_mut().RuntimeMut(), &self.realm);
-    }
 }
 impl LocalFrameScriptFactory {
     fn PrepareWindow(
@@ -97,7 +58,7 @@ impl LocalFrameScriptFactory {
             WebApiEngine::WithPerformanceTiming(
                 runtime.document.Handle(),
                 host,
-                Box::new(SharedXHR(self.xhr.clone())),
+                Box::new(loader::fetch::xhr_transport::SharedXMLHttpRequestTransport(self.xhr.clone())),
                 self.user_agent.clone(),
                 effects,
                 frame
@@ -128,10 +89,8 @@ impl LocalFrameScriptFactory {
         web_api: WebApiEngine,
         realm: JavaScriptRealm,
     ) -> Rc<LocalFrameWindow> {
-        let executor: ScriptExecutorHandle = Rc::new(FrameScriptExecutor {
-            script: self.script.clone(),
-            realm: realm.clone(),
-        });
+        let executor: ScriptExecutorHandle =
+            javascript::script_engine::DocumentScriptExecutor::ForRealm(self.script.clone(), realm.clone());
         let owner = runtime
             .frame_interaction
             .get()
