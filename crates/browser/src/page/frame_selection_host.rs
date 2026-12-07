@@ -1,17 +1,14 @@
 //! Shared FrameSelection host leaves over the original Document/Layout owners.
 //! Source: frame_selection.cc and selection_editor.cc. Selection algorithms stay
 //! in Interaction; this assembly only routes native engine and platform effects.
-use super::local_frame::{LocalFrame, LocalFrameRuntime};
+//! One host serves the main frame and every child frame: each reads its own
+//! frame's `FrameDocument` through `LocalFrameBinding`.
+use super::local_frame_focus::{LocalFrameBinding, LocalFrameOwners};
 use super::*;
 
 #[derive(Clone)]
 pub(super) struct ResidentFrameSelectionHost {
-    page: Weak<PageState>,
-    child: Option<(Weak<LocalFrame>, Weak<LocalFrameRuntime>)>,
-}
-struct FrameSelectionOwners {
-    page: Rc<PageState>,
-    child: Option<(Rc<LocalFrame>, Rc<LocalFrameRuntime>)>,
+    frame: LocalFrameBinding,
 }
 impl ResidentFrameSelectionHost {
     fn SerializeEditingRange(
@@ -23,9 +20,10 @@ impl ResidentFrameSelectionHost {
         use interaction::embedder::editing::SerializationError;
         let state = self.Owners().ok_or(SerializationError::MissingLayout)?;
         state.EnsureLayoutOutput();
-        let layout = state.Layout().borrow();
+        let doc = state.Doc();
+        let layout = doc.layout.borrow();
         let output = layout.Query().Output().ok_or(SerializationError::MissingLayout)?;
-        let owner = state.Document().borrow();
+        let owner = doc.document.borrow();
         let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         struct Styles<'a> {
             engine: &'a RefCell<style::StyleEngine>,
@@ -49,7 +47,7 @@ impl ResidentFrameSelectionHost {
             owner.GetDocument(),
             output,
             &Styles {
-                engine: state.Style(),
+                engine: &doc.style,
                 document: owner.GetDocument(),
             },
             selection,
@@ -58,124 +56,175 @@ impl ResidentFrameSelectionHost {
         )
     }
     pub(super) fn Root(page: Weak<PageState>) -> Rc<Self> {
-        Rc::new(Self { page, child: None })
+        Self::For(LocalFrameBinding::Root(page))
     }
-    pub(super) fn Child(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> Rc<Self> {
-        Rc::new(Self {
-            page: frame
-                .domain
-                .upgrade()
-                .map_or_else(Weak::new, |domain| domain.page.Downgrade()),
-            child: Some((Rc::downgrade(frame), Rc::downgrade(runtime))),
-        })
+    pub(super) fn For(frame: LocalFrameBinding) -> Rc<Self> {
+        Rc::new(Self { frame })
     }
-    fn Owners(&self) -> Option<FrameSelectionOwners> {
-        let page = self.page.upgrade()?;
-        let child = if let Some((frame, runtime)) = &self.child {
-            let frame = frame.upgrade()?;
-            let runtime = runtime.upgrade()?;
-            if !frame.IsCurrentRuntime(&runtime) {
-                return None;
-            }
-            Some((frame, runtime))
-        } else {
-            None
-        };
-        Some(FrameSelectionOwners { page, child })
+    fn Owners(&self) -> Option<LocalFrameOwners> {
+        self.frame.Owners()
     }
-    fn RootApplyEffect(
+}
+impl LocalFrameOwners {
+    fn CurrentSelection(&self) -> Option<layout::values::DOMSelection> {
+        let doc = self.Doc();
+        let owner = doc.document.borrow();
+        interaction::embedder::editing::CurrentDOMSelectionForFocus(
+            owner.GetDocument(),
+            &doc.editing.selections,
+        )
+    }
+    fn CaretBounds(
         &self,
-        effect: interaction::embedder::editing::FrameSelectionEffect,
-    ) {
-        use interaction::embedder::editing::FrameSelectionEffect as E;
-        let Some(state) = self.page.upgrade() else {
-            return;
+        selection: Option<layout::values::DOMSelection>,
+        extent: interaction::embedder::editing::RevealExtentOption,
+    ) -> gfx::Rect {
+        self.EnsureLayoutOutput();
+        let doc = self.Doc();
+        let layout = doc.layout.borrow();
+        let Some(output) = layout.Query().Output() else {
+            return Default::default();
         };
-        if ApplySelectionLayoutEffect(&state.main.layout, state.main.document.borrow().GetDocument(), &effect) {
-            state.ScheduleFrame();
+        let owner = doc.document.borrow();
+        let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+        interaction::embedder::editing::CaretBoundsForSelectionForFocus(
+            owner.GetDocument(),
+            output,
+            selection,
+            extent,
+            foundation::LayoutUnit::from_f64(layout.Query().GetConstraints().device_pixel_ratio.max(1.0))
+                .ToDouble(),
+        )
+    }
+    /// FrameSelection::ScheduleSelectionchangeEvent / the text control's
+    /// ScheduleSelectionchangeEvent (frame_selection.cc, text_control_element.cc):
+    /// queue a selectionchange task at the Document or at the text control
+    /// enclosing the selection, on the frame's Window.
+    fn QueueSelectionchange(&self, text_control: bool) {
+        // Each frame queues only once its Window exists: the main frame's
+        // script bindings, a child's navigation Window over this Document.
+        let has_window = match &self.child {
+            Some((frame, runtime)) => frame
+                .navigation
+                .borrow()
+                .window
+                .as_ref()
+                .is_some_and(|window| Rc::ptr_eq(&window.document, &runtime.doc.document)),
+            None => self.page.bindings.borrow().upgrade().is_some(),
+        };
+        if !has_window {
             return;
         }
+        let doc = self.Doc();
+        let target = if text_control {
+            let selection = self.CurrentSelection();
+            let mut owner = doc.document.borrow_mut();
+            interaction::embedder::editing::EnclosingTextControlForSelectionForFocus(
+                owner.GetDocumentMut(),
+                selection,
+            )
+        } else {
+            let owner = doc.document.borrow();
+            let document = owner.GetDocument();
+            Some(document.Node(document.Root()).Id())
+        };
+        if let Some(target) = target {
+            doc.QueueSelectionchangeEvent(target);
+        }
+    }
+    /// FrameSelection's effects on the frame's own owners. Returns whether
+    /// the frame needs a lifecycle update.
+    fn ApplyEffect(&self, effect: interaction::embedder::editing::FrameSelectionEffect) -> bool {
+        use interaction::embedder::editing::FrameSelectionEffect as E;
+        let doc = self.Doc();
+        if ApplySelectionLayoutEffect(&doc.layout, doc.document.borrow().GetDocument(), &effect) {
+            return true;
+        }
         match effect {
-            E::SetPointerCursor => state.client.borrow_mut().DidChangeCursor(Cursor::default()),
+            // ChromeClient::SetCursor: the Page's widget cursor.
+            E::SetPointerCursor => {
+                self.page.client.borrow_mut().DidChangeCursor(Cursor::default());
+                false
+            }
             E::InvalidateInputCapsLockIndicatorPaint(_)
             | E::MarkSelectionEndpointPaintingLayerNeedsRepaint(_)
             | E::InvalidateCompositionMarkerPaint(_) => unreachable!("routed to Layout above"),
             E::NotifyDisplayLock { old, new } => {
-                let mut owner = state.main.document.borrow_mut();
+                let mut owner = doc.document.borrow_mut();
                 interaction::embedder::editing::NotifyDisplayLockForSelectionChangeForFocus(
                     owner.GetDocumentMut(),
                     old,
                     new,
                 );
-                state.ScheduleFrame();
+                true
             }
             E::SetContainsSelectionFocusFlag {
                 owner,
                 contains_focus,
             } => {
-                if let Some(node_id) = state
-                    .main.layout
+                let node = doc
+                    .layout
                     .borrow_mut()
                     .SelectionMut()
-                    .SetContainsSelectionFocusByIdentity(owner.0, contains_focus)
-                {
-                    let document_identity = state
-                        .main.document
-                        .borrow()
-                        .GetDocument()
-                        .RootHandle()
-                        .Identity();
-                    state
-                        .pending_text_overflow_layout_invalidations
-                        .borrow_mut()
-                        .push(PendingTextOverflowLayoutInvalidation {
-                            document_identity,
-                            node_id,
-                        });
+                    .SetContainsSelectionFocusByIdentity(owner.0, contains_focus);
+                if let Some(node_id) = node {
+                    // The text-overflow relayout waits for the frame's next
+                    // layout: the Page's queue (keyed by Document) for the
+                    // main frame, the child runtime's own for a child.
+                    match &self.child {
+                        Some((_, runtime)) => runtime
+                            .pending_text_overflow_layout_invalidations
+                            .borrow_mut()
+                            .push(node_id),
+                        None => {
+                            let document_identity =
+                                doc.document.borrow().GetDocument().RootHandle().Identity();
+                            self.page
+                                .pending_text_overflow_layout_invalidations
+                                .borrow_mut()
+                                .push(PendingTextOverflowLayoutInvalidation {
+                                    document_identity,
+                                    node_id,
+                                });
+                        }
+                    }
                 }
-                state.ScheduleFrame();
+                true
             }
-            E::StopCaretBlinkTimer => {
-                if state
-                    .main.editing
-                    .caret
-                    .borrow_mut()
-                    .StopCaretBlinkTimer()
-                {
-                    state.ScheduleFrame();
-                }
-            }
+            E::StopCaretBlinkTimer => doc.editing.caret.borrow_mut().StopCaretBlinkTimer(),
             E::MarkInitialScrollWasScrolledByUser => {
-                if let Some(owners) = state.document_loader_owners.borrow().as_ref() {
-                    owners.initial_scroll.was_scrolled_by_user.set(true);
+                // DocumentLoader::GetInitialScrollState: the frame's own
+                // DocumentLoader (the main frame's lives in the Page).
+                match &self.child {
+                    Some((_, runtime)) => {
+                        if let Some(loader) = &runtime.loader {
+                            loader.borrow().InitialScrollState().was_scrolled_by_user.set(true);
+                        }
+                    }
+                    None => {
+                        if let Some(owners) = self.page.document_loader_owners.borrow().as_ref() {
+                            owners.initial_scroll.was_scrolled_by_user.set(true);
+                        }
+                    }
                 }
+                false
             }
             E::ScheduleTextControlSelectionchange => {
-                if state.bindings.borrow().upgrade().is_none() {
-                    return;
-                }
-                let selection = PageMouseFrameGeometry::CurrentSelection(&state);
-                let target = {
-                    let mut owner = state.main.document.borrow_mut();
-                    interaction::embedder::editing::EnclosingTextControlForSelectionForFocus(
-                        owner.GetDocumentMut(),
-                        selection,
-                    )
-                };
-                if let Some(target) = target {
-                    state.main.QueueSelectionchangeEvent(target);
-                }
+                self.QueueSelectionchange(true);
+                false
             }
             E::ScheduleDocumentSelectionchange | E::EnqueueLegacyDocumentSelectionchange => {
-                if state.bindings.borrow().upgrade().is_none() {
-                    return;
+                self.QueueSelectionchange(false);
+                false
+            }
+            E::SelectFrameElementInParentIfFullySelected => {
+                // FrameSelection::SelectFrameElementInParentIfFullySelected
+                // (frame_selection.cc) returns at once without a parent
+                // frame: the main frame has none.
+                if let Some((frame, runtime)) = &self.child {
+                    frame.SelectOwnerInParentIfFullySelected(runtime);
                 }
-                let target = {
-                    let owner = state.main.document.borrow();
-                    let document = owner.GetDocument();
-                    document.Node(document.Root()).Id()
-                };
-                state.main.QueueSelectionchangeEvent(target);
+                false
             }
             E::ScheduleVisualUpdateForVisualOverflow
             | E::UpdateAppearance
@@ -189,134 +238,19 @@ impl ResidentFrameSelectionHost {
             | E::SpellCheckerRespondToChangedContents
             | E::SpellCheckerRespondToChangedSelection
             | E::FrameClientDidChangeContents => {
-                // These source notifications converge on the Page's existing
+                // These source notifications converge on the frame's existing
                 // selection/caret paint lifecycle. Disabled AX/spell/embedder
                 // owners have no independent state in this embedding.
-                state.ScheduleFrame();
+                true
             }
-            E::CloseTyping
-            | E::ClearTypingStyle
-            | E::ClearDocumentCachedRange
-            | E::SelectFrameElementInParentIfFullySelected => {
+            E::CloseTyping | E::ClearTypingStyle | E::ClearDocumentCachedRange => {
                 // Interaction synchronously closes the original typing command
                 // and clears its Editor style owner before routing these facts.
-                // Page owns no second editor cache or parent frame. The
-                // retained Interaction focus transaction handles focus itself.
+                // Page owns no second editor cache. The retained Interaction
+                // focus transaction handles focus itself.
+                false
             }
         }
-    }
-}
-impl FrameSelectionOwners {
-    fn MarkDirty(&self) {
-        if let Some((frame, _)) = &self.child {
-            frame.MarkNavigationDirty();
-        } else {
-            self.page.ScheduleFrame();
-        }
-    }
-    fn Token(&self) -> u64 {
-        self.child
-            .as_ref()
-            .map_or(self.page.local_frames.get().unwrap().root, |(frame, _)| {
-                frame.state.Identity()
-            })
-    }
-    fn Document(&self) -> &Rc<DocumentEngine> {
-        &self.child
-            .as_ref()
-            .map_or(&self.page.main, |(_, runtime)| &runtime.doc)
-            .document
-    }
-    fn Layout(&self) -> &RefCell<layout::LayoutEngine> {
-        &self.child
-            .as_ref()
-            .map_or(&self.page.main, |(_, runtime)| &runtime.doc)
-            .layout
-    }
-    fn Style(&self) -> &RefCell<style::StyleEngine> {
-        &self.child
-            .as_ref()
-            .map_or(&self.page.main, |(_, runtime)| &runtime.doc)
-            .style
-    }
-    fn Editing(&self) -> &Rc<layout::values::LayoutEditingState> {
-        &self.child
-            .as_ref()
-            .map_or(&self.page.main, |(_, runtime)| &runtime.doc)
-            .editing
-    }
-    fn EnsureLayoutOutput(&self) {
-        if let Some((frame, runtime)) = &self.child {
-            frame.EnsureFocusLayout(runtime);
-        } else {
-            self.page.EnsureLayoutOutput();
-        }
-    }
-    fn CurrentSelection(&self) -> Option<layout::values::DOMSelection> {
-        let owner = self.Document().borrow();
-        interaction::embedder::editing::CurrentDOMSelectionForFocus(
-            owner.GetDocument(),
-            &self.Editing().selections,
-        )
-    }
-    fn CaretBounds(
-        &self,
-        selection: Option<layout::values::DOMSelection>,
-        extent: interaction::embedder::editing::RevealExtentOption,
-    ) -> gfx::Rect {
-        self.EnsureLayoutOutput();
-        let layout = self.Layout().borrow();
-        let Some(output) = layout.Query().Output() else {
-            return Default::default();
-        };
-        let owner = self.Document().borrow();
-        let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
-        interaction::embedder::editing::CaretBoundsForSelectionForFocus(
-            owner.GetDocument(),
-            output,
-            selection,
-            extent,
-            foundation::LayoutUnit::from_f64(layout.Query().GetConstraints().device_pixel_ratio.max(1.0))
-                .ToDouble(),
-        )
-    }
-    fn ApplyNativeScrollResult(
-        &self,
-        result: layout::values::NativeScrollResult,
-    ) {
-        if let Some((frame, runtime)) = &self.child {
-            frame.ApplyNativeScrollResult(runtime, result);
-        } else {
-            self.page.ApplyNativeScrollResult(result);
-        }
-    }
-    fn ApplyChildEffect(
-        &self,
-        effect: interaction::embedder::editing::FrameSelectionEffect,
-    ) {
-        use interaction::embedder::editing::FrameSelectionEffect as E;
-        let (frame, runtime) = self.child.as_ref().expect("child effects owner");
-        if ApplySelectionLayoutEffect(&runtime.doc.layout, runtime.doc.document.borrow().GetDocument(), &effect) {
-            frame.MarkNavigationDirty();
-            return;
-        }
-        match effect {
-            E::SetPointerCursor => self.page.client.borrow_mut().DidChangeCursor(Cursor::default()),
-            E::NotifyDisplayLock { old, new } => interaction::embedder::editing::NotifyDisplayLockForSelectionChangeForFocus(runtime.doc.document.borrow_mut().GetDocumentMut(), old, new),
-            E::SetContainsSelectionFocusFlag { owner, contains_focus } => {
-                if let Some(node) = runtime.doc.layout.borrow_mut().SelectionMut().SetContainsSelectionFocusByIdentity(owner.0, contains_focus) {
-                    runtime.pending_text_overflow_layout_invalidations.borrow_mut().push(node);
-                }
-            }
-            E::StopCaretBlinkTimer => { runtime.doc.editing.caret.borrow_mut().StopCaretBlinkTimer(); }
-            E::MarkInitialScrollWasScrolledByUser => { if let Some(loader) = &runtime.loader { loader.borrow().InitialScrollState().was_scrolled_by_user.set(true); } }
-            E::ScheduleTextControlSelectionchange => frame.QueueSelectionchange(runtime, true),
-            E::ScheduleDocumentSelectionchange | E::EnqueueLegacyDocumentSelectionchange => frame.QueueSelectionchange(runtime, false),
-            E::SelectFrameElementInParentIfFullySelected => frame.SelectOwnerInParentIfFullySelected(runtime),
-            E::CloseTyping | E::ClearTypingStyle | E::ClearDocumentCachedRange => {},
-            _ => {},
-        }
-        frame.MarkNavigationDirty();
     }
 }
 impl
@@ -340,8 +274,8 @@ impl
         // FrameSelection::FocusedOrActiveStateChanged (frame_selection.cc:1206-1231):
         // the focused element's :focus / :focus-visible match changes with
         // the frame/page activation; Style records the selector invalidation.
-        let invalidation = owners.Style().borrow_mut().Apply(
-            &mut owners.Document().borrow_mut(),
+        let invalidation = owners.Doc().style.borrow_mut().Apply(
+            &mut owners.Doc().document.borrow_mut(),
             style::mutation::StyleMutation::PageFocusChanged {
                 focused_and_active,
                 page_active,
@@ -355,14 +289,14 @@ impl
         let Some(owners) = self.Owners() else {
             return;
         };
-        let mut owner = owners.Document().borrow_mut();
+        let mut owner = owners.Doc().document.borrow_mut();
         let document = owner.GetDocumentMut();
         // UserActionElementSet is the original focused-element owner; this
         // bounded set does not reconstruct a document or layout tree.
         let focused: Vec<_> = document.FocusedUserActionElements().collect();
         for node in focused {
             let has_layout = owners
-                .Layout()
+                .Doc().layout
                 .borrow()
                 .EventRegistry()
                 .EventRegistryLayout(Some(document.Node(node).Id()))
@@ -373,18 +307,18 @@ impl
     }
     fn HasLayoutView(&self) -> bool {
         self.Owners()
-            .is_some_and(|owners| owners.Layout().borrow().Query().Output().is_some())
+            .is_some_and(|owners| owners.Doc().layout.borrow().Query().Output().is_some())
     }
     fn InvalidateStyleAndPaintForSelection(&self) {
         let Some(owners) = self.Owners() else {
             return;
         };
         let effects = owners
-            .Layout()
+            .Doc().layout
             .borrow_mut()
             .SelectionMut()
             .InvalidateStyleAndPaintForSelection();
-        let mut owner = owners.Document().borrow_mut();
+        let mut owner = owners.Doc().document.borrow_mut();
         let document = owner.GetDocumentMut();
         for node in effects.selection_pseudo_elements {
             if let Some(node) = document.FindNodeById(node) {
@@ -395,14 +329,14 @@ impl
     }
     fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
         match self.Owners() {
-            Some(owners) => owners.Document().borrow().GetDocument().Lifecycle().clone(),
+            Some(owners) => owners.Doc().document.borrow().GetDocument().Lifecycle().clone(),
             // A detached frame has no frame view: its lifecycle runs nothing.
             None => Rc::new(dom::document_lifecycle::DocumentLifecycle::Inactive()),
         }
     }
     fn DocumentIsEditable(&self) -> bool {
         self.Owners().is_some_and(|owners| {
-            let owner = owners.Document().borrow();
+            let owner = owners.Doc().document.borrow();
             let document = owner.GetDocument();
             document.IsEditableForEditing(document.Root())
         })
@@ -411,7 +345,7 @@ impl
         &self,
     ) -> Option<interaction::embedder::editing::FrameSelectionValue> {
         let owners = self.Owners()?;
-        let owner = owners.Document().borrow();
+        let owner = owners.Doc().document.borrow();
         let document = owner.GetDocument();
         let body = document.BodyElement()?;
         if !document.Node(body).IsHTMLElement("body") {
@@ -429,7 +363,7 @@ impl
         let Some(owners) = self.Owners() else {
             return;
         };
-        if owners.Editing().caret.borrow_mut().SetCaretEnabled(enabled) {
+        if owners.Doc().editing.caret.borrow_mut().SetCaretEnabled(enabled) {
             owners.MarkDirty();
         }
     }
@@ -437,12 +371,14 @@ impl
         let Some(owners) = self.Owners() else {
             return;
         };
-        let focused = owners.child.as_ref().map_or_else(
-            || owners.page.main.interaction_state.borrow().focused_element.map(dom::Element::Id),
-            |(_, runtime)| runtime.doc.interaction_state.borrow().focused_element.map(dom::Element::Id),
-        );
+        let focused = owners
+            .Doc()
+            .interaction_state
+            .borrow()
+            .focused_element
+            .map(dom::Element::Id);
         interaction::embedder::event_handler::UpdatePasswordCapsLockIndicator(
-            &owners.Document().Handle(),
+            &owners.Doc().document.Handle(),
             focused,
             frame_focused_and_active,
             self,
@@ -487,7 +423,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
     ) -> layout::queries::SuppressScrollAnchorScope {
         let owners = self.Owners().expect("live editing frame");
         let scope = owners
-            .Layout()
+            .Doc().layout
             .borrow()
             .Scroll()
             .SuppressScrollAnchoringForNode(node);
@@ -568,7 +504,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         let state = self
             .Owners()
             .ok_or(cssom::editing_style::EditingStyleError::MissingStyle)?;
-        let owner = state.Document().borrow();
+        let owner = state.Doc().document.borrow();
         style::editing_style::ElementIsStyledSpanOrHtmlEquivalent(owner.GetDocument(), node)
     }
     fn ApplyEditingStyle(
@@ -580,7 +516,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
             .Owners()
             .ok_or(cssom::editing_style::EditingStyleError::MissingStyle)?;
         state.EnsureLayoutOutput();
-        let owner = state.Document().borrow();
+        let owner = state.Doc().document.borrow();
         style::editing_style::QueryApplyEditingStyle(owner.GetDocument(), operation)
     }
     fn EditingStyleApplication(
@@ -599,7 +535,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
             .Owners()
             .ok_or(cssom::editing_style::EditingStyleError::MissingStyle)?;
         state.EnsureLayoutOutput();
-        let owner = state.Document().borrow();
+        let owner = state.Doc().document.borrow();
         style::editing_style::QueryEditingStyleApplication(
             owner.GetDocument(),
             declaration,
@@ -615,8 +551,8 @@ impl interaction::embedder::editing::PageFrameSelectionHost
             .Owners()
             .ok_or(cssom::editing_style::EditingStyleError::MissingStyle)?;
         state.EnsureLayoutOutput();
-        let owner = state.Document().borrow();
-        let style = state.Style();
+        let owner = state.Doc().document.borrow();
+        let style = &state.Doc().style;
         let mut style = style.borrow_mut();
         let result = style::editing_style::QueryReplacementEditingStyle(
             &mut style,
@@ -634,12 +570,12 @@ impl interaction::embedder::editing::PageFrameSelectionHost
             .Owners()
             .ok_or(cssom::editing_style::EditingStyleError::MissingStyle)?;
         state.EnsureLayoutOutput();
-        let owner = state.Document().borrow();
+        let owner = state.Doc().document.borrow();
         style::editing_style::QueryEditingStyle(owner.GetDocument(), operation)
     }
     fn HasFrame(&self) -> bool {
         self.Owners()
-            .is_some_and(|state| state.Document().borrow().GetDocument().IsActive())
+            .is_some_and(|state| state.Doc().document.borrow().GetDocument().IsActive())
     }
 
     fn Settings(&self) -> interaction::embedder::editing::FrameSelectionSettings {
@@ -665,14 +601,12 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         &self,
         effect: interaction::embedder::editing::FrameSelectionEffect,
     ) {
-        if self.child.is_none() {
-            self.RootApplyEffect(effect);
-            return;
-        }
-        let Some(owner) = self.Owners() else {
+        let Some(owners) = self.Owners() else {
             return;
         };
-        owner.ApplyChildEffect(effect);
+        if owners.ApplyEffect(effect) {
+            owners.MarkDirty();
+        }
     }
 
     fn CurrentEventType(&self) -> Option<String> {
@@ -692,7 +626,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         let Some(state) = self.Owners() else {
             return false;
         };
-        let owner = state.Document().borrow();
+        let owner = state.Doc().document.borrow();
         let document = owner.GetDocument();
         interaction::embedder::editing::EnclosingTextControlForSelectionForFocus(
             document, selection,
@@ -734,11 +668,13 @@ impl interaction::embedder::editing::PageFrameSelectionHost
     ) -> Option<layout::values::DOMSelection> {
         use interaction::embedder::hit_test::{HitTestLocation, RequestType};
         let state = self.Owners()?;
+        // Kept: a child frame hit-tests through its LocalFrame query, the
+        // main frame through the Page's pointer geometry.
         if let Some((frame, runtime)) = state.child.as_ref() {
             return frame.CaretSelectionForContentsPoint(runtime, point);
         }
         let settings = state.page.interaction_text_settings.borrow().clone()?;
-        let geometry = pointer_geometry::PagePointerGeometryProvider(self.page.clone());
+        let geometry = pointer_geometry::PagePointerGeometryProvider(Rc::downgrade(&state.page));
         // visible_units.cc:490-505 calls LayoutView::HitTest with these flags.
         let hit = geometry
             .Query(|query| {
@@ -760,8 +696,8 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         // obtains PositionForPoint through a short resident Layout query.
         let position = hit.result.GetPosition().map(|position| position.Value());
         let selection = state.CurrentSelection()?;
-        let layout = state.Layout().borrow();
-        let owner = state.Document().borrow();
+        let layout = state.Doc().layout.borrow();
+        let owner = state.Doc().document.borrow();
         let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         interaction::embedder::editing::CaretSelectionForContentsHit(
             owner.GetDocument(),
@@ -786,7 +722,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
     ) -> Option<u64> {
         let state = self.Owners()?;
         let forced = {
-            let mut owner = state.Document().borrow_mut();
+            let mut owner = state.Doc().document.borrow_mut();
             interaction::embedder::editing::BeginDisplayLockForcedSelectionForFocus(
                 owner.GetDocumentMut(),
                 selection,
@@ -796,8 +732,8 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         state.EnsureLayoutOutput();
         let current_selection = state.CurrentSelection();
         let result = {
-            let layout = state.Layout().borrow();
-            let owner = state.Document().borrow();
+            let layout = state.Doc().layout.borrow();
+            let owner = state.Doc().document.borrow();
             let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
             layout.Query().Output().and_then(|output| {
                 interaction::embedder::editing::VisibleDOMSelectionRootEditableElementForFocus(
@@ -807,7 +743,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
                 )
             })
         };
-        let mut owner = state.Document().borrow_mut();
+        let mut owner = state.Doc().document.borrow_mut();
         interaction::embedder::editing::EndDisplayLockForcedSelectionForFocus(
             owner.GetDocumentMut(),
             forced,
@@ -821,9 +757,9 @@ impl interaction::embedder::editing::PageFrameSelectionHost
     ) -> Option<layout::values::DOMSelection> {
         let state = self.Owners()?;
         state.EnsureLayoutOutput();
-        let layout = state.Layout().borrow();
+        let layout = state.Doc().layout.borrow();
         let output = layout.Query().Output()?;
-        let owner = state.Document().borrow();
+        let owner = state.Doc().document.borrow();
         let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         interaction::embedder::editing::CreateVisibleDOMSelectionForFocus(
             owner.GetDocument(),
@@ -838,9 +774,9 @@ impl interaction::embedder::editing::PageFrameSelectionHost
     ) -> Option<u64> {
         let state = self.Owners()?;
         state.EnsureLayoutOutput();
-        let layout = state.Layout().borrow();
+        let layout = state.Doc().layout.borrow();
         let output = layout.Query().Output()?;
-        let owner = state.Document().borrow();
+        let owner = state.Doc().document.borrow();
         let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         interaction::embedder::editing::VisibleDOMSelectionRootEditableElementForFocus(
             owner.GetDocument(),
@@ -854,7 +790,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         selection: Option<layout::values::DOMSelection>,
     ) -> Option<u64> {
         let state = self.Owners()?;
-        let owner = state.Document().borrow();
+        let owner = state.Doc().document.borrow();
         interaction::embedder::editing::VisibleDOMSelectionStartAnchorForFocus(
             owner.GetDocument(),
             selection,
@@ -866,7 +802,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         node_id: u64,
     ) -> Option<layout::values::DOMSelection> {
         let state = self.Owners()?;
-        let owner = state.Document().borrow();
+        let owner = state.Doc().document.borrow();
         interaction::embedder::editing::SelectionAtFirstPositionInOrBeforeNodeForFocus(
             owner.GetDocument(),
             node_id,
@@ -876,7 +812,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
     fn HasLayoutObject(&self, node_id: u64) -> bool {
         self.Owners().is_some_and(|owner| {
             owner
-                .Layout()
+                .Doc().layout
                 .borrow()
                 .EventRegistry()
                 .EventRegistryLayout(Some(node_id))
@@ -891,7 +827,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         let state = self.Owners()?;
         state.EnsureLayoutOutput();
         let owner = state
-            .Layout()
+            .Doc().layout
             .borrow()
             .Selection()
             .SelectionTextOverflowOwnerIdentity(node_id)
@@ -915,9 +851,9 @@ impl interaction::embedder::editing::PageFrameSelectionHost
     ) -> Option<interaction::embedder::editing::CompositionTextResult> {
         let state = self.Owners()?;
         state.EnsureLayoutOutput();
-        let layout = state.Layout().borrow();
+        let layout = state.Doc().layout.borrow();
         let output = layout.Query().Output()?;
-        let owner = state.Document().borrow();
+        let owner = state.Doc().document.borrow();
         let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         interaction::embedder::editing::QueryCompositionText(
             owner.GetDocument(),
@@ -945,8 +881,8 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         };
         state.EnsureLayoutOutput();
         let selection = state.CurrentSelection();
-        let owner = state.Document().borrow();
-        let mut layout = state.Layout().borrow_mut();
+        let owner = state.Doc().document.borrow();
+        let mut layout = state.Doc().layout.borrow_mut();
         interaction::embedder::editing::CommitLayoutSelectionForFocus(
             owner.GetDocument(),
             &mut layout,
@@ -979,7 +915,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
             A::EdgeIfNeeded => ScrollAlignment::ToEdgeIfNeeded(),
         };
         let result = {
-            let mut layout = state.Layout().borrow_mut();
+            let mut layout = state.Doc().layout.borrow_mut();
             layout.ScrollMut().NativeScrollSource(node_id).map(|mut source| {
                 source.ScrollRectToVisible(
                     layout::result::LayoutRect {
