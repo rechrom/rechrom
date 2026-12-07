@@ -3,7 +3,7 @@
 //! owning Canvas and Raster packages.
 use super::PageState;
 use canvas::{
-    canvas_2d::{Canvas2DContextFactory, Canvas2DHost},
+    canvas_2d::Canvas2DHost,
     child_paint_record::{CanvasRecordWithSnapshots, CanvasSnapshotReplacement},
     draw_element_image::{DrawElementImageError, DrawElementImageGeometryHost},
     CanvasElementIdentity, PublishedCanvasChildRecord,

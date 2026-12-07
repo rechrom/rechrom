@@ -91,41 +91,15 @@ impl ResidentFrameSelectionHost {
         let Some(state) = self.page.upgrade() else {
             return;
         };
+        if ApplySelectionLayoutEffect(&state.layout_engine, state.document.borrow().GetDocument(), &effect) {
+            state.dirty.set(true);
+            return;
+        }
         match effect {
-            E::InvalidateInputCapsLockIndicatorPaint(node) => {
-                state.layout_engine.borrow_mut().Apply(
-                    state.document.borrow().GetDocument(),
-                    layout::mutation::LayoutMutation::FormControl(
-                        layout::queries::form_control::FormControlMutation::InvalidateInputCapsLockIndicatorPaint {
-                            node_id: node,
-                        },
-                    ),
-                );
-                state.dirty.set(true);
-            }
-            E::MarkSelectionEndpointPaintingLayerNeedsRepaint(node) => {
-                state
-                    .layout_engine
-                    .borrow_mut()
-                    .Apply(state.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Selection(
-                        layout::queries::selection::SelectionMutation::MarkSelectionEndpointPaintingLayerNeedsRepaint {
-                            node_id: node,
-                        },
-                    ));
-                state.dirty.set(true);
-            }
             E::SetPointerCursor => state.client.borrow_mut().DidChangeCursor(Cursor::default()),
-            E::InvalidateCompositionMarkerPaint(node) => {
-                state
-                    .layout_engine
-                    .borrow_mut()
-                    .Apply(state.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Selection(
-                        layout::queries::selection::SelectionMutation::InvalidateDocumentMarkerPaint {
-                            id: node,
-                        },
-                    ));
-                state.dirty.set(true);
-            }
+            E::InvalidateInputCapsLockIndicatorPaint(_)
+            | E::MarkSelectionEndpointPaintingLayerNeedsRepaint(_)
+            | E::InvalidateCompositionMarkerPaint(_) => unreachable!("routed to Layout above"),
             E::NotifyDisplayLock { old, new } => {
                 let mut owner = state.document.borrow_mut();
                 interaction::embedder::editing::NotifyDisplayLockForSelectionChangeForFocus(
@@ -321,37 +295,11 @@ impl FrameSelectionOwners {
     ) {
         use interaction::embedder::editing::FrameSelectionEffect as E;
         let (frame, runtime) = self.child.as_ref().expect("child effects owner");
+        if ApplySelectionLayoutEffect(&runtime.layout, runtime.document.borrow().GetDocument(), &effect) {
+            frame.MarkNavigationDirty();
+            return;
+        }
         match effect {
-            E::InvalidateInputCapsLockIndicatorPaint(node) => {
-                runtime.layout.borrow_mut().Apply(
-                    runtime.document.borrow().GetDocument(),
-                    layout::mutation::LayoutMutation::FormControl(
-                        layout::queries::form_control::FormControlMutation::InvalidateInputCapsLockIndicatorPaint {
-                            node_id: node,
-                        },
-                    ),
-                );
-            }
-            E::MarkSelectionEndpointPaintingLayerNeedsRepaint(node) => {
-                runtime.layout.borrow_mut().Apply(
-                    runtime.document.borrow().GetDocument(),
-                    layout::mutation::LayoutMutation::Selection(
-                        layout::queries::selection::SelectionMutation::MarkSelectionEndpointPaintingLayerNeedsRepaint {
-                            node_id: node,
-                        },
-                    ),
-                );
-            }
-            E::InvalidateCompositionMarkerPaint(node) => {
-                runtime
-                    .layout
-                    .borrow_mut()
-                    .Apply(runtime.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Selection(
-                        layout::queries::selection::SelectionMutation::InvalidateDocumentMarkerPaint {
-                            id: node,
-                        },
-                    ));
-            }
             E::SetPointerCursor => self.page.client.borrow_mut().DidChangeCursor(Cursor::default()),
             E::NotifyDisplayLock { old, new } => interaction::embedder::editing::NotifyDisplayLockForSelectionChangeForFocus(runtime.document.borrow_mut().GetDocumentMut(), old, new),
             E::SetContainsSelectionFocusFlag { owner, contains_focus } => {
@@ -1051,4 +999,32 @@ impl interaction::embedder::editing::PageFrameSelectionHost
             state.ApplyNativeScrollResult(result);
         }
     }
+}
+
+/// The FrameSelection effects that are Layout invalidations (the caps-lock
+/// indicator, the selection endpoints' painting layers and document-marker
+/// paint), routed through the frame's Layout door. Root and child frames
+/// share it; false for every other effect.
+fn ApplySelectionLayoutEffect(
+    layout: &RefCell<layout::LayoutEngine>,
+    document: &dom::Document,
+    effect: &interaction::embedder::editing::FrameSelectionEffect,
+) -> bool {
+    use interaction::embedder::editing::FrameSelectionEffect as E;
+    use layout::mutation::LayoutMutation;
+    use layout::queries::{form_control::FormControlMutation, selection::SelectionMutation};
+    let mutation = match *effect {
+        E::InvalidateInputCapsLockIndicatorPaint(node) => LayoutMutation::FormControl(
+            FormControlMutation::InvalidateInputCapsLockIndicatorPaint { node_id: node },
+        ),
+        E::MarkSelectionEndpointPaintingLayerNeedsRepaint(node) => LayoutMutation::Selection(
+            SelectionMutation::MarkSelectionEndpointPaintingLayerNeedsRepaint { node_id: node },
+        ),
+        E::InvalidateCompositionMarkerPaint(node) => {
+            LayoutMutation::Selection(SelectionMutation::InvalidateDocumentMarkerPaint { id: node })
+        }
+        _ => return false,
+    };
+    layout.borrow_mut().Apply(document, mutation);
+    true
 }
