@@ -667,7 +667,7 @@ impl Page {
         // the same point and DOM version. Coalesce repeated cursor queries
         // from lifecycle and BeginFrame/Flush tails with the same proof here.
         // Pending mutations/uncertain styles cannot use an old hit result.
-        let query = if !self.state.dirty.get() && self.state.MainDocument().styles_resolved.get() {
+        let query = if !self.state.dirty.get() && self.state.main.styles_resolved.get() {
             let owner = self.state.main.document.borrow();
             let measurement_revision = owner.GetMeasurementGeometryRevision();
             let document = owner.GetDocument();
@@ -676,7 +676,7 @@ impl Page {
                 && !style.all_dirty
                 && style.changes.is_empty()
                 && style.dirty_style_elements.is_empty()
-                && self.state.MainDocument().layout_revision.get() == Some(measurement_revision)
+                && self.state.main.layout_revision.get() == Some(measurement_revision)
             {
                 document
                     .CollectionMembershipKey()

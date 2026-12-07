@@ -303,7 +303,7 @@ impl FrameTree {
                 .upgrade()
                 .ok_or(FrameOwnerLoadError::MissingClient)?;
             let clock = if frame == self.root {
-                page.MainDocument().window_performance_timing.clone()
+                page.MainWindowPerformanceTiming()
             } else {
                 self.Frame(frame)
                     .and_then(|frame| frame.WindowPerformanceTiming())

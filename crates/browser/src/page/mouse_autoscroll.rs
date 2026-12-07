@@ -16,7 +16,7 @@ impl AutoscrollStopServices for PageAutoscrollStop {
             .borrow_mut()
             .DidAutoscroll(AutoscrollHostEffect::AutoscrollSelectionActive(active));
         if !active {
-            if let Some(performance) = state.MainDocument().window_performance_timing.ExistingEventTimingSource() {
+            if let Some(performance) = state.MainWindowPerformanceTiming().ExistingEventTimingSource() {
                 performance.ResetAutoscroll();
             }
         }

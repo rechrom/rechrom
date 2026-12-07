@@ -62,7 +62,7 @@ impl PageState {
             .Query()
             .CSSOMSource()
             .BindReferrerPolicy(resources.ReferrerPolicyReadHandle());
-        self.MainDocument().connected_resources.SetResources(resources.clone());
+        self.main.connected_resources.SetResources(resources.clone());
         *self.main.resources.borrow_mut() = Some(resources);
     }
     pub(super) fn CreateWebApiDOMHost(self: &Rc<Self>) -> DOMBindingsHost {

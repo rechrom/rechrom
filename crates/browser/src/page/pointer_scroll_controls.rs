@@ -140,7 +140,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
     }
     fn MonotonicTimeMicros(&self) -> i64 {
         self.state()
-            .MainDocument().window_performance_timing
+            .MainWindowPerformanceTiming()
             .MonotonicElapsed()
             .as_micros()
             .min(i64::MAX as u128) as i64

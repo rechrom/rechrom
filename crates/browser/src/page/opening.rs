@@ -116,7 +116,7 @@ pub(super) fn InstallRootDocumentInteraction(
         interaction
     };
     interaction.Bind(interaction::mutation::InteractionBinding::WindowPerformance(
-        state.MainDocument().window_performance_timing.EventTimingSource(),
+        state.MainWindowPerformanceTiming().EventTimingSource(),
     ));
     let form_controller = if scripts.is_none() {
         let controller = interaction::embedder::forms::PageFormController::Install(
@@ -243,7 +243,7 @@ pub(super) fn ResolvePageStylesAndLoadResources(
     let mut discovery = rendering_opportunity
         .then(|| {
             state
-                .MainDocument().resource_references_dirty
+                .main.resource_references_dirty
                 .replace(ResourceReferenceDirty::default())
         })
         .unwrap_or_default();
@@ -260,7 +260,7 @@ pub(super) fn ResolvePageStylesAndLoadResources(
             .borrow()
             .GetDocument()
             .StyleImageReferenceRevision();
-        if state.MainDocument().discovered_style_image_revision.replace(revision) != revision {
+        if state.main.discovered_style_image_revision.replace(revision) != revision {
             discovery.Insert(ResourceReferenceDirty(ResourceReferenceDirty::IMAGES));
         }
     }
@@ -548,7 +548,7 @@ impl PageLoaderHost<'_> {
         let document = Rc::new(DocumentEngine::FromHandle(created.document.clone()));
         let choice = &created.window_choice;
         let timing = if created.ReusesInitialWindow() {
-            state.MainDocument().window_performance_timing.clone()
+            state.MainWindowPerformanceTiming()
         } else {
             Rc::new(webapi::realm_global::WindowPerformanceTiming::new())
         };

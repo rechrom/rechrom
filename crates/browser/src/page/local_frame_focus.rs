@@ -844,7 +844,7 @@ impl FrameDocument {
             &mut self.document.borrow_mut(),
             &self.constraints.borrow(),
             media,
-            &page.MainDocument().style_font_metrics,
+            page.main.StyleFontMetrics(),
         );
     }
     /// Document::MediaQueryAffectingValueChanged (core/dom/document.cc:1204-1211) for
@@ -871,7 +871,7 @@ impl FrameDocument {
         constraints: &ConstraintSpace,
     ) -> bool {
         let mut style = self.style.borrow_mut();
-        page.MainDocument().style_font_metrics.Update(constraints);
+        page.main.StyleFontMetrics().Update(constraints);
         // ComputedStyle allocation stays on the owner thread's cppgc heap
         // scope; see PageState::ResolveStyles.
         let mut heap_scope = foundation::LayoutHeapScope::new();

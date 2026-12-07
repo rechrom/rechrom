@@ -92,7 +92,7 @@ impl PageWindowScriptFactory {
                 WebApiEffect::AnimationTick { monotonic_time_ms } => {
                     let _trace = browser_tracing::span("animation", "Page.AnimationFrameTick");
                     if let Some(page) = active {
-                        let last_time = page.MainDocument().animation_engine.borrow().LastTime();
+                        let last_time = page.main.animation_engine.borrow().LastTime();
                         page.ApplyAnimationMutation(animation::AnimationMutation::Tick(
                             animation::AnimationTick {
                                 monotonic_time: (monotonic_time_ms / 1000.0).max(last_time),
@@ -275,7 +275,7 @@ impl PageWindowScriptSnapshot {
                 .DidBindDocument(root, true, &document.Handle());
         }
         interaction.Engine().Bind(::interaction::mutation::InteractionBinding::WindowPerformance(
-            state.MainDocument().window_performance_timing.EventTimingSource(),
+            state.MainWindowPerformanceTiming().EventTimingSource(),
         ));
         interaction.BindFrameDomain(Rc::downgrade(state.FrameTree()));
         if initial {
@@ -322,7 +322,7 @@ impl PageWindowScriptSnapshot {
                 &document,
                 &web_api,
                 &navigation_interaction,
-                state.MainDocument().window_performance_timing.ExistingEventTimingSource(),
+                state.MainWindowPerformanceTiming().ExistingEventTimingSource(),
             );
             navigation
         } else {
@@ -332,7 +332,7 @@ impl PageWindowScriptSnapshot {
                 &document,
                 &web_api,
                 &interaction,
-                state.MainDocument().window_performance_timing.ExistingEventTimingSource(),
+                state.MainWindowPerformanceTiming().ExistingEventTimingSource(),
             )
         };
         // The main Window's realm stays the Agent ScriptEngine's (bound
@@ -345,7 +345,7 @@ impl PageWindowScriptSnapshot {
             credentialless: state.main.window_credentialless,
             interaction,
             navigation,
-            connected: state.MainDocument().connected_resources.clone(),
+            connected: state.main.connected_resources.clone(),
             page: Rc::downgrade(state),
         });
         Rc::new(Self {
@@ -432,7 +432,7 @@ impl PageScripts {
             &state,
             &state.main.document,
             state.CreateWebApiDOMHost(),
-            state.MainDocument().window_performance_timing.clone(),
+            state.MainWindowPerformanceTiming(),
         );
         {
             let constraints = state.constraints.borrow();
@@ -547,7 +547,7 @@ impl PageScripts {
         state.BindWindowEventTiming(
             state.FrameTree().root,
             &state.main.document,
-            &state.MainDocument().window_performance_timing,
+            &state.MainWindowPerformanceTiming(),
         );
         {
             let mut script = self.script.borrow_mut();

@@ -24,9 +24,9 @@ impl webapi::AnimationHost for PageAnimationHost {
         };
         // AnimationClock::CurrentTime's dynamic update reads the Window's
         // clock (the DOMHighResTimeStamp of now).
-        let now = state.MainDocument().window_performance_timing.Now();
+        let now = state.MainWindowPerformanceTiming().Now();
         let output = state
-            .MainDocument().animation_engine
+            .main.animation_engine
             .borrow_mut()
             .RunScriptAnimations(now, operation);
         state.ApplyAnimationOutput(output);

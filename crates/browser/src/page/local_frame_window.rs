@@ -277,9 +277,9 @@ impl LocalFrameScriptFactory {
         {
             interaction.SetFormStateFileReader(reader);
         }
-        let connected = Rc::new(document_resources::ConnectedResourceDiscovery::new(
-            runtime.document.Handle(),
-        ));
+        // The Document's connected resource discovery, as the main frame's
+        // Window binds its Document's.
+        let connected = runtime.connected_resources.clone();
         connected.SetResources(runtime.Resources().expect("child frame ResourceFetcher"));
         let navigation = super::navigation_api::InstallNavigationWindow(
             frame

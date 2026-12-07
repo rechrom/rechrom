@@ -77,9 +77,44 @@ pub(crate) struct FrameDocument {
     /// The bindings (by address) whose blocking-wheel invalidation callback
     /// reaches this Document; 0 when none was bound.
     pub(super) blocking_wheel_invalidation_bindings: Cell<usize>,
-    /// The main frame's Document state the Page lifecycle drives (None for
-    /// a child frame, whose Document runs inside its parent's lifecycle).
-    pub(super) main_document: Option<Box<super::MainDocumentState>>,
+    /// The Document's CSSFontSelector metrics resolver (Document::
+    /// GetStyleEngine().GetFontSelector()). None for a child frame, whose
+    /// StyleEngine still binds the main Document's (`StyleFontMetrics`).
+    pub(super) style_font_metrics:
+        Option<Rc<crate::page::lifecycle::style_step::StyleFontMetricsResolver>>,
+    /// The CSSFontSelector inputs the Page publishes into the surviving
+    /// ConstraintSpace once this Document is the main frame's. None for a
+    /// child frame.
+    pub(super) document_font_inputs: Option<super::PageDocumentFontInputs>,
+    /// The Document's connected link/style/script resource discovery
+    /// (Node::InsertedInto → HTMLLinkElement / HTMLStyleElement /
+    /// ScriptLoader).
+    pub(super) connected_resources: Rc<document_resources::ConnectedResourceDiscovery>,
+    /// Document::NeedsLayoutTreeUpdate's style half, as the lifecycle cache
+    /// records it: the Document's styles are clean.
+    pub(super) styles_resolved: Cell<bool>,
+    /// The document-wide resource reference walks the Document's mutations
+    /// require.
+    pub(super) resource_references_dirty: Cell<super::ResourceReferenceDirty>,
+    /// Document::StyleImageReferenceRevision last handed to image discovery.
+    pub(super) discovered_style_image_revision: Cell<u64>,
+    /// LocalFrameView's layout revision of the published layout output.
+    pub(super) layout_revision: Cell<Option<u64>>,
+    #[cfg(test)]
+    pub(super) full_layout_lifecycles: Cell<usize>,
+    /// DocumentAnimations / DocumentTimeline.
+    pub(super) animation_engine: RefCell<animation::AnimationEngine>,
+    /// The Document's animations running on the compositor
+    /// (CompositorAnimations), keyed by animation and target property.
+    pub(super) compositor_driven_animations: RefCell<
+        BTreeMap<
+            (animation::CSSAnimationKey, super::CompositedPropertyKey),
+            super::CompositorAnimationInstallation,
+        >,
+    >,
+    pub(super) pending_property_animation_replacements:
+        RefCell<Vec<layerize::commit::animation::PropertyAnimationMutation>>,
+    pub(super) pending_property_animation_removals: RefCell<std::collections::BTreeSet<u64>>,
     /// The Document's LocalDOMWindow (Blink LocalFrame::DomWindow() for the
     /// frame's current Document), for the main frame and every child frame.
     /// Set when the Window is installed for this Document; taken when the
@@ -96,7 +131,22 @@ impl FrameDocument {
         view: Rc<super::local_frame::LocalFrameView>,
         constraints: Rc<RefCell<ConstraintSpace>>,
     ) -> Self {
+        let connected_resources =
+            Rc::new(document_resources::ConnectedResourceDiscovery::new(document.Handle()));
         Self {
+            style_font_metrics: None,
+            document_font_inputs: None,
+            connected_resources,
+            styles_resolved: Cell::new(false),
+            resource_references_dirty: Cell::new(super::ResourceReferenceDirty::ALL),
+            discovered_style_image_revision: Cell::new(0),
+            layout_revision: Cell::new(None),
+            #[cfg(test)]
+            full_layout_lifecycles: Cell::new(0),
+            animation_engine: RefCell::new(animation::AnimationEngine::new()),
+            compositor_driven_animations: Default::default(),
+            pending_property_animation_replacements: Default::default(),
+            pending_property_animation_removals: Default::default(),
             document,
             style: RefCell::new(style),
             layout: RefCell::new(layout),
@@ -125,16 +175,23 @@ impl FrameDocument {
             video_frame_resources: Default::default(),
             blocking_wheel_targets: RefCell::new(None),
             blocking_wheel_invalidation_bindings: Cell::new(0),
-            main_document: None,
             window: Default::default(),
         }
     }
-    /// The main frame's per-Document lifecycle, font, animation and Window
-    /// timing state. Only the main frame's FrameDocument carries it.
-    pub(super) fn MainDocument(&self) -> &super::MainDocumentState {
-        self.main_document
-            .as_deref()
-            .expect("the main frame's FrameDocument")
+    /// The Document's CSSFontSelector metrics resolver. Only a main-frame
+    /// Document builds its own; child frames bind the main Document's.
+    pub(super) fn StyleFontMetrics(
+        &self,
+    ) -> &Rc<crate::page::lifecycle::style_step::StyleFontMetricsResolver> {
+        self.style_font_metrics
+            .as_ref()
+            .expect("a main-frame Document's CSSFontSelector")
+    }
+    /// The CSSFontSelector inputs of a main-frame Document.
+    pub(super) fn DocumentFontInputs(&self) -> &super::PageDocumentFontInputs {
+        self.document_font_inputs
+            .as_ref()
+            .expect("a main-frame Document's font inputs")
     }
     /// The Document's Window, once installed.
     pub(super) fn Window(&self) -> Option<Rc<super::local_frame_window::FrameWindow>> {

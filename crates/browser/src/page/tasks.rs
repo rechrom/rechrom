@@ -181,7 +181,7 @@ impl Page {
     pub fn NextTaskDeadline(&self, now: std::time::Instant) -> Option<std::time::Instant> {
         if !self
             .state
-            .MainDocument().pending_text_overflow_layout_invalidations
+            .main.pending_text_overflow_layout_invalidations
             .borrow()
             .is_empty()
         {

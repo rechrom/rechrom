@@ -160,25 +160,10 @@ impl LocalFrameOwners {
                     .SetContainsSelectionFocusByIdentity(owner.0, contains_focus);
                 if let Some(node_id) = node {
                     // The text-overflow relayout waits for the frame's next
-                    // layout: the Page's queue (keyed by Document) for the
-                    // main frame, the child runtime's own for a child.
-                    match &self.child {
-                        Some((_, runtime)) => runtime
-                            .pending_text_overflow_layout_invalidations
-                            .borrow_mut()
-                            .push(node_id),
-                        None => {
-                            let document_identity =
-                                doc.document.borrow().GetDocument().RootHandle().Identity();
-                            self.page
-                                .MainDocument().pending_text_overflow_layout_invalidations
-                                .borrow_mut()
-                                .push(PendingTextOverflowLayoutInvalidation {
-                                    document_identity,
-                                    node_id,
-                                });
-                        }
-                    }
+                    // layout, on the frame's own Document.
+                    doc.pending_text_overflow_layout_invalidations
+                        .borrow_mut()
+                        .push(node_id);
                 }
                 true
             }

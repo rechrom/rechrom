@@ -1184,7 +1184,7 @@ impl LocalFrame {
                     page.preferred_color_scheme.get(),
                     page.forced_colors.get(),
                 ),
-                &page.MainDocument().style_font_metrics,
+                page.main.StyleFontMetrics(),
             );
         }
         let client = self.loading_client.get_or_init(|| {

@@ -680,11 +680,6 @@ impl ScriptLoadClient for ScriptClient {
 
 #[cfg(test)]
 mod layout_output_tests;
-#[derive(Clone, Copy)]
-struct PendingTextOverflowLayoutInvalidation {
-    document_identity: u128,
-    node_id: u64,
-}
 
 #[derive(Clone, Copy, Default)]
 struct ResourceReferenceDirty(u8);
@@ -1087,32 +1082,6 @@ fn CompositorPropertyAnimationMutation(
     ))
 }
 
-/// The main frame's per-Document state the Page lifecycle drives (Blink
-/// Document, its CSSFontSelector, DocumentAnimations / DocumentTimeline,
-/// LocalDOMWindow's WindowPerformance and the LocalFrameView lifecycle
-/// caches). It lives on the main FrameDocument and is replaced with it.
-struct MainDocumentState {
-    style_font_metrics: Rc<crate::page::lifecycle::style_step::StyleFontMetricsResolver>,
-    document_font_inputs: PageDocumentFontInputs,
-    connected_resources: Rc<document_resources::ConnectedResourceDiscovery>,
-    pending_text_overflow_layout_invalidations: RefCell<Vec<PendingTextOverflowLayoutInvalidation>>,
-    styles_resolved: Cell<bool>,
-    resource_references_dirty: Cell<ResourceReferenceDirty>,
-    // Document::StyleImageReferenceRevision last handed to image discovery.
-    discovered_style_image_revision: Cell<u64>,
-    layout_revision: Cell<Option<u64>>,
-    #[cfg(test)]
-    full_layout_lifecycles: Cell<usize>,
-    animation_engine: RefCell<animation::AnimationEngine>,
-    compositor_driven_animations: RefCell<
-        BTreeMap<(animation::CSSAnimationKey, CompositedPropertyKey), CompositorAnimationInstallation>,
-    >,
-    pending_property_animation_replacements:
-        RefCell<Vec<layerize::commit::animation::PropertyAnimationMutation>>,
-    pending_property_animation_removals: RefCell<BTreeSet<u64>>,
-    window_performance_timing: Rc<webapi::realm_global::WindowPerformanceTiming>,
-}
-
 /// The Page as one main-frame Document sees it: `upgrade` yields the Page
 /// only while that Document is still the main frame's. Holders bound to a
 /// main Document (its lifecycle's frame view, its Window's scroll and
@@ -1212,9 +1181,11 @@ impl PageState {
         let root = self.FrameTree().root;
         self.interaction_engine.Frame(&root)
     }
-    /// The main frame's current per-Document state.
-    fn MainDocument(&self) -> &MainDocumentState {
-        self.main.MainDocument()
+    /// The main frame's LocalDOMWindow WindowPerformance clock. The main
+    /// LocalFrame holds it as each child LocalFrame holds its own; a reused
+    /// Window keeps it across the Documents it serves.
+    fn MainWindowPerformanceTiming(&self) -> Rc<webapi::realm_global::WindowPerformanceTiming> {
+        self.FrameTree().main_frame.window_performance_timing.borrow().clone()
     }
     /// Document::Shutdown releases the resident Layout/Style graph of the
     /// main frame's Document `main` before the Document lifecycle and Window
@@ -1267,14 +1238,14 @@ impl PageState {
     }
 
     pub(super) fn PublishPreparedDocumentInputs(&self) {
-        if self.MainDocument().document_font_inputs.pending.replace(false) {
+        if self.main.DocumentFontInputs().pending.replace(false) {
             let mut constraints = self.constraints.borrow_mut();
             constraints.images = Default::default();
             constraints.canvases = Default::default();
             constraints.fullscreen_element_blocks_layout_view_scroll = false;
-            constraints.font_engine = Some(self.MainDocument().document_font_inputs.engine.clone());
-            constraints.font_queries = self.MainDocument().document_font_inputs.queries.clone();
-            constraints.fonts = self.MainDocument().document_font_inputs.faces.clone();
+            constraints.font_engine = Some(self.main.DocumentFontInputs().engine.clone());
+            constraints.font_queries = self.main.DocumentFontInputs().queries.clone();
+            constraints.fonts = self.main.DocumentFontInputs().faces.clone();
         }
     }
     fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
@@ -1378,22 +1349,21 @@ impl PageState {
     /// source invalidation walk remains in Layout.
     fn RunTextOverflowLayoutInvalidationTasks(&self) {
         let pending =
-            std::mem::take(&mut *self.MainDocument().pending_text_overflow_layout_invalidations.borrow_mut());
+            std::mem::take(&mut *self.main.pending_text_overflow_layout_invalidations.borrow_mut());
         if pending.is_empty() {
             return;
         }
-        let document_identity = self.main.document.borrow().GetDocument().RootHandle().Identity();
         let invalidated = {
             let mut layout = self.main.layout.borrow_mut();
             let owner = self.main.document.borrow();
-            pending.into_iter().fold(false, |changed, pending| {
-                (pending.document_identity == document_identity
-                    && layout.Apply(owner.GetDocument(), layout::mutation::LayoutMutation::Selection(
+            pending.into_iter().fold(false, |changed, node_id| {
+                layout
+                    .Apply(owner.GetDocument(), layout::mutation::LayoutMutation::Selection(
                         layout::queries::selection::SelectionMutation::InvalidateTextOverflowLayoutForNode {
-                            node_id: pending.node_id,
+                            node_id,
                         },
                     ))
-                    .layout)
+                    .layout
                     || changed
             })
         };
@@ -1412,14 +1382,14 @@ impl PageState {
     }
     fn InvalidateStylePreservingGeometryWithResources(&self, resources: ResourceReferenceDirty) {
         self.DocumentLifecycle().ScheduleVisualUpdate();
-        self.MainDocument().styles_resolved.set(false);
+        self.main.styles_resolved.set(false);
         self.MarkResourceReferencesDirty(resources);
         self.ScheduleVisualUpdate();
     }
     fn MarkResourceReferencesDirty(&self, resources: ResourceReferenceDirty) {
-        let mut dirty = self.MainDocument().resource_references_dirty.get();
+        let mut dirty = self.main.resource_references_dirty.get();
         dirty.Insert(resources);
-        self.MainDocument().resource_references_dirty.set(dirty);
+        self.main.resource_references_dirty.set(dirty);
     }
     /// Element::RecalcOwnStyle still installs a visually identical computed
     /// style on its LayoutObject. Chromium performs that owner update during
@@ -1431,7 +1401,7 @@ impl PageState {
             let owner = self.main.document.borrow();
             let state = owner.GetDocument().StyleState();
             (
-                self.MainDocument().styles_resolved.get()
+                self.main.styles_resolved.get()
                     && state.impact.IsEmpty()
                     && state.paint_style_nodes.is_empty()
                     && !state.layout_inputs_require_tree
@@ -1443,7 +1413,7 @@ impl PageState {
                 state.measurement_geometry_revision,
             )
         };
-        let revision_needs_certification = self.MainDocument().layout_revision.get() != Some(geometry_revision);
+        let revision_needs_certification = self.main.layout_revision.get() != Some(geometry_revision);
         if !geometry_can_remain_current || (!owner_updates && !revision_needs_certification) {
             return;
         }
@@ -1595,7 +1565,7 @@ impl PageState {
             &mut self.main.document.borrow_mut(),
             &self.constraints.borrow(),
             media,
-            &self.MainDocument().style_font_metrics,
+            self.main.StyleFontMetrics(),
         );
     }
     /// Document::MediaQueryAffectingValueChanged (core/dom/document.cc:1204-1211).
@@ -1648,7 +1618,7 @@ impl PageState {
         // geometry that depends on it (sticky offsets, anchoring) settles at
         // the next layout update, so it drops the published revision too.
         if invalidation.layout || invalidation.scroll_offset {
-            self.MainDocument().layout_revision.set(None);
+            self.main.layout_revision.set(None);
             if let Some(lifecycle) = &lifecycle {
                 lifecycle.ScheduleLayout();
             }
@@ -1664,7 +1634,7 @@ impl PageState {
             if let Some(lifecycle) = &lifecycle {
                 lifecycle.ScheduleVisualUpdate();
             }
-            self.MainDocument().styles_resolved.set(false);
+            self.main.styles_resolved.set(false);
         }
         if invalidation.style || !references.IsEmpty() {
             self.MarkResourceReferencesDirty(references);
@@ -1929,7 +1899,7 @@ impl Page {
         PageMemoryDiagnostics {
             loading: self.IsLoading(),
             dirty: self.state.dirty.get(),
-            styles_resolved: self.state.MainDocument().styles_resolved.get(),
+            styles_resolved: self.state.main.styles_resolved.get(),
             pending_scroll_updates: self.state.main.document.PendingScrollUpdateCount(),
             frame_sequence: self.frame.as_ref().map(|f| f.sequence),
             recording_revision: self
@@ -2364,7 +2334,7 @@ impl Page {
                 .expect("scripted Window fixture")
                 .InteractionEnvironment()
                 .window,
-            self.state.MainDocument().window_performance_timing.clone(),
+            self.state.MainWindowPerformanceTiming(),
         )
     }
     /// Read-only access to resident native state for diagnostics.
@@ -2541,7 +2511,7 @@ impl Page {
     }
     #[cfg(test)]
     pub(crate) fn FullLayoutLifecycleCount(&self) -> usize {
-        self.state.MainDocument().full_layout_lifecycles.get()
+        self.state.main.full_layout_lifecycles.get()
     }
 
     // Explicit complete-source mutation/fixture callers retain their synchronous
@@ -2720,7 +2690,7 @@ impl Drop for Page {
             .SetLifecycleActive(false);
         self.state.main.CancelImageEvents();
         self.state.main.CancelStyleSheetEvents();
-        self.state.MainDocument().connected_resources.SetScriptPreparer(None);
+        self.state.main.connected_resources.SetScriptPreparer(None);
     }
 }
 impl Drop for PageState {

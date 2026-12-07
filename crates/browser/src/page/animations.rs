@@ -192,7 +192,7 @@ impl PageState {
                 definitions
             };
         let output = self
-            .MainDocument().animation_engine
+            .main.animation_engine
             .borrow_mut()
             .ApplyMutation(animation::AnimationMutation::SynchronizeCSSAnimations(
                 definitions,
@@ -205,7 +205,7 @@ impl PageState {
         // thread sampling. Multiple effects targeting one property require
         // Blink's group-composition path; until that path is translated, keep
         // them on the document sequence instead of choosing one arbitrarily.
-        let candidates = self.MainDocument().animation_engine.borrow().CompositorCandidates();
+        let candidates = self.main.animation_engine.borrow().CompositorCandidates();
         let mut eligible =
             BTreeMap::<(animation::CSSAnimationKey, CompositedPropertyKey), Option<(u64, u64)>>::new();
         for candidate in &candidates {
@@ -218,8 +218,8 @@ impl PageState {
         }
         let mut replacements = Vec::new();
         {
-            let mut removals = self.MainDocument().pending_property_animation_removals.borrow_mut();
-            self.MainDocument().compositor_driven_animations
+            let mut removals = self.main.pending_property_animation_removals.borrow_mut();
+            self.main.compositor_driven_animations
                 .borrow_mut()
                 .retain(|(key, property), installed| {
                     let current = eligible
@@ -264,7 +264,7 @@ impl PageState {
                     true
                 });
         }
-        self.MainDocument().pending_property_animation_replacements
+        self.main.pending_property_animation_replacements
             .borrow_mut()
             .extend(replacements);
         let changed = !output.document.is_empty();

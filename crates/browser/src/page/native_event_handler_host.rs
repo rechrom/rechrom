@@ -282,7 +282,7 @@ impl InteractionHost for NativeEventHandlerHost {
                 })?;
             tracker.NotifyInput(event);
         }
-        page.MainDocument().window_performance_timing
+        page.MainWindowPerformanceTiming()
             .EventTimingSource()
             .ResponsivenessMetrics()
             .borrow_mut()

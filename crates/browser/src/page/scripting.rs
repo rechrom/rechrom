@@ -103,7 +103,7 @@ impl PageScripts {
             &state,
             &state.main.document,
             state.CreateWebApiDOMHost(),
-            state.MainDocument().window_performance_timing.clone(),
+            state.MainWindowPerformanceTiming(),
         );
         state.ConnectDOMBindings(web_api.DOMBindings());
         {
@@ -403,7 +403,7 @@ impl PageScripts {
         let weak_prepare = Rc::downgrade(&dynamic);
         self.owners
             .state
-            .MainDocument().connected_resources
+            .main.connected_resources
             .SetScriptPreparer(Some(Rc::new(move |tree, node| {
                 if let Some(dynamic) = weak_prepare.upgrade() {
                     dynamic.PrepareConnectedScript(tree, node, true)?;

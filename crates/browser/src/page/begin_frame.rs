@@ -319,7 +319,7 @@ impl Page {
         self.state.FrameTree().DidBeginRendering();
         let prologue_trace = browser_tracing::span("lifecycle", "Page.BeginMainFramePrologue");
         let render_start = self.state.InteractionEventClock().Now();
-        let performance = self.state.MainDocument().window_performance_timing.EventTimingSource();
+        let performance = self.state.MainWindowPerformanceTiming().EventTimingSource();
         performance.OnBeginMainFrame(args.source_id);
         performance.SetRenderStartTimeForPendingEvents(render_start);
         drop(prologue_trace);
@@ -482,7 +482,7 @@ impl Page {
                 // (page_animator.cc, document_animations.cc:189-207).
                 let timeline_time = self
                     .state
-                    .MainDocument().window_performance_timing
+                    .MainWindowPerformanceTiming()
                     .MonotonicTimeToDOMHighResTimeStamp(args.frame_time);
                 self.state.ApplyAnimationMutation(
                     animation::AnimationMutation::UpdateAnimationTimingForAnimationFrame {
@@ -505,7 +505,7 @@ impl Page {
                     .ApplyAnimationMutation(animation::AnimationMutation::UpdatePendingAnimations);
                 let notified = self
                     .state
-                    .MainDocument().animation_engine
+                    .main.animation_engine
                     .borrow()
                     .ScriptAnimations()
                     .HasNotifications();

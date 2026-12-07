@@ -158,6 +158,10 @@ pub(super) struct PreparedMainDocument {
     pub(super) main: Rc<FrameDocument>,
     interaction_engine: interaction::InteractionEngine,
     system_fonts: crate::page::lifecycle::font_step::SystemFontSession,
+    /// The Window's WindowPerformance clock the main LocalFrame holds
+    /// once the Document is installed: the previous Document's when the
+    /// commit reuses its Window, else a fresh one.
+    window_performance_timing: Rc<webapi::realm_global::WindowPerformanceTiming>,
 }
 
 /// PageState construction and the main frame's Document commit.
@@ -242,7 +246,6 @@ impl PageState {
             constraints.clone(),
             fonts,
             BTreeSet::new(),
-            window_performance_timing,
         );
         let state = Rc::new_cyclic(|page: &Weak<Self>| Self {
             web_view_zoom: Default::default(),
@@ -325,6 +328,8 @@ impl PageState {
                 parent: domain.root,
             });
         assert!(state.frame_owner_loading_client.set(frame_client).is_ok());
+        // The main LocalFrame's Window clock for its first Document.
+        *state.FrameTree().main_frame.window_performance_timing.borrow_mut() = window_performance_timing;
         state.InstallMainDocument();
         state
     }
@@ -394,8 +399,8 @@ impl PageState {
         )
     }
 
-    /// The main frame's FrameDocument for `document`, with a fresh
-    /// MainDocumentState.
+    /// The main frame's FrameDocument for `document`, with its own
+    /// CSSFontSelector and the compositor animation removals it inherits.
     fn CreateMainFrameDocument(
         document: Rc<DocumentEngine>,
         style_engine: style::StyleEngine,
@@ -404,29 +409,11 @@ impl PageState {
         constraints: Rc<RefCell<ConstraintSpace>>,
         fonts: MainDocumentFonts,
         pending_property_animation_removals: BTreeSet<u64>,
-        window_performance_timing: Rc<webapi::realm_global::WindowPerformanceTiming>,
     ) -> Rc<FrameDocument> {
-        let connected_resources =
-            Rc::new(document_resources::ConnectedResourceDiscovery::new(document.Handle()));
-        let main_document = MainDocumentState {
-            style_font_metrics: fonts.style_font_metrics,
-            document_font_inputs: fonts.document_font_inputs,
-            connected_resources,
-            pending_text_overflow_layout_invalidations: RefCell::new(Vec::new()),
-            styles_resolved: Cell::new(false),
-            resource_references_dirty: Cell::new(ResourceReferenceDirty::ALL),
-            discovered_style_image_revision: Cell::new(0),
-            layout_revision: Cell::new(None),
-            #[cfg(test)]
-            full_layout_lifecycles: Cell::new(0),
-            animation_engine: RefCell::new(animation::AnimationEngine::new()),
-            compositor_driven_animations: RefCell::new(BTreeMap::new()),
-            pending_property_animation_replacements: RefCell::new(Vec::new()),
-            pending_property_animation_removals: RefCell::new(pending_property_animation_removals),
-            window_performance_timing,
-        };
         Rc::new(FrameDocument {
-            main_document: Some(Box::new(main_document)),
+            style_font_metrics: Some(fonts.style_font_metrics),
+            document_font_inputs: Some(fonts.document_font_inputs),
+            pending_property_animation_removals: RefCell::new(pending_property_animation_removals),
             ..FrameDocument::new(document, style_engine, layout_engine, view, constraints)
         })
     }
@@ -456,12 +443,12 @@ impl PageState {
         // transaction so animations cannot keep ticking against retired
         // property-tree element ids.
         let mut removals = self
-            .MainDocument()
+            .main
             .pending_property_animation_removals
             .borrow()
             .clone();
         removals.extend(
-            self.MainDocument()
+            self.main
                 .compositor_driven_animations
                 .borrow()
                 .values()
@@ -478,12 +465,12 @@ impl PageState {
             self.constraints.clone(),
             fonts,
             removals,
-            timing,
         );
         PreparedMainDocument {
             main,
             interaction_engine,
             system_fonts,
+            window_performance_timing: timing,
         }
     }
 
@@ -500,8 +487,10 @@ impl PageState {
             main,
             interaction_engine,
             system_fonts,
+            window_performance_timing,
         } = prepared;
         let previous = self.main.Replace(main);
+        *self.FrameTree().main_frame.window_performance_timing.borrow_mut() = window_performance_timing;
         // The replaced Document leaves its Window (LocalDOMWindow::
         // InstallNewDocument); the Window's DOM host holds that
         // FrameDocument.
@@ -555,7 +544,7 @@ impl PageState {
         self.BindWindowEventTiming(
             self.FrameTree().root,
             &self.main.document,
-            &self.MainDocument().window_performance_timing,
+            &self.MainWindowPerformanceTiming(),
         );
         dom::frame_owner_loading::BindFrameOwnerLoadingClient(
             &self.main.document.Handle(),

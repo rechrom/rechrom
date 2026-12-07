@@ -219,7 +219,7 @@ impl NavigationPageHost for PageNavigationHost {
     fn WindowPerformanceTiming(&self) -> Option<Rc<webapi::realm_global::WindowPerformanceTiming>> {
         self.Frame()
             .and_then(|frame| frame.WindowPerformanceTiming())
-            .or_else(|| self.Page().map(|page| page.MainDocument().window_performance_timing.clone()))
+            .or_else(|| self.Page().map(|page| page.MainWindowPerformanceTiming()))
     }
     fn SetIsLoading(&self, loading: bool) {
         if let Some(frame) = self.Frame() {

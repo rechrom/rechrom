@@ -367,7 +367,7 @@ impl Page {
     // animation, synchronously on the main AnimationHost in this lifecycle.
     fn ApplyPendingPropertyAnimationRemovals(&mut self) -> io::Result<()> {
         let removals =
-            std::mem::take(&mut *self.state.MainDocument().pending_property_animation_removals.borrow_mut());
+            std::mem::take(&mut *self.state.main.pending_property_animation_removals.borrow_mut());
         let mut mutated = false;
         for identity in removals {
             mutated |= self.state.ApplySourcePropertyAnimation(
@@ -384,7 +384,7 @@ impl Page {
         let replacements = std::mem::take(
             &mut *self
                 .state
-                .MainDocument().pending_property_animation_replacements
+                .main.pending_property_animation_replacements
                 .borrow_mut(),
         );
         let mut mutated = false;
@@ -403,7 +403,7 @@ impl Page {
     ) -> io::Result<()> {
         let mut trace =
             browser_tracing::span("animation", "Animation.InstallCompositorPropertyAnimations");
-        let candidates = self.state.MainDocument().animation_engine.borrow().CompositorCandidates();
+        let candidates = self.state.main.animation_engine.borrow().CompositorCandidates();
         trace.set("bindings", bindings.len() as f64);
         trace.set("candidates", candidates.len() as f64);
         for candidate in &candidates {
@@ -479,7 +479,7 @@ impl Page {
             let identity = CompositorAnimationIdentity(candidate.effect_id, property);
             if self
                 .state
-                .MainDocument().compositor_driven_animations
+                .main.compositor_driven_animations
                 .borrow()
                 .get(&(candidate.key, property))
                 .is_some_and(|current| {
@@ -535,11 +535,11 @@ impl Page {
         trace.set("installed", applied.len() as f64);
         for (key, property, installation) in applied {
             self.state
-                .MainDocument().animation_engine
+                .main.animation_engine
                 .borrow_mut()
                 .SetCompositorDriven(key, [property.CSSPropertyName().to_owned()]);
             self.state
-                .MainDocument().compositor_driven_animations
+                .main.compositor_driven_animations
                 .borrow_mut()
                 .insert((key, property), installation);
         }
@@ -686,7 +686,7 @@ impl Page {
             && self.frame.is_some()
             && !self.editing_paint_dirty
             && !self.document_image_environment_dirty
-            && self.state.MainDocument().styles_resolved.get()
+            && self.state.main.styles_resolved.get()
             && self.state.main.document.borrow().GetStyleImpact().IsEmpty();
         trace.set("retained_input_only", retained_input_only as u8 as f64);
         if !retained_input_only {
@@ -754,7 +754,7 @@ impl Page {
             .main.document
             .borrow()
             .GetMeasurementGeometryRevision();
-        let published_layout_revision = self.state.MainDocument().layout_revision.get();
+        let published_layout_revision = self.state.main.layout_revision.get();
         let layout_revision_current = published_layout_revision == Some(revision);
         let layout_output_current = self.state.main.layout.borrow().Query().Output().is_some();
         let measurement_trace = browser_tracing::span("lifecycle", "Page.MeasurementInputsMatch");
@@ -1189,7 +1189,7 @@ impl Page {
         let candidates_trace = browser_tracing::span("lifecycle", "Page.CompositorAnimationNodes");
         let compositor_animation_nodes = self
             .state
-            .MainDocument().animation_engine
+            .main.animation_engine
             .borrow()
             .CompositorCandidates()
             .into_iter()
@@ -1243,7 +1243,7 @@ impl Page {
         let artifact = paint_output.IntoArtifact();
         drop(commit_trace);
         self.state
-            .MainDocument().window_performance_timing
+            .MainWindowPerformanceTiming()
             .EventTimingSource()
             .OnPaintFinished();
         trace.set(
@@ -1399,7 +1399,7 @@ impl PageState {
             let pending = owner.GetDocument().StyleState();
             pending.all_dirty || !pending.changes.is_empty()
         };
-        let cache_hit = self.MainDocument().styles_resolved.get() && !has_native_style_changes;
+        let cache_hit = self.main.styles_resolved.get() && !has_native_style_changes;
         trace.set("cache_hit", cache_hit as u8 as f64);
         if cache_hit {
             return;
@@ -1428,7 +1428,7 @@ impl PageState {
                 // (AttachStyleEnvironment, MediaQueryAffectingValueChanged,
                 // NativeThemeChanged); only the font selector's catalog is
                 // refreshed here.
-                self.MainDocument().style_font_metrics.Update(&self.constraints.borrow());
+                self.main.StyleFontMetrics().Update(&self.constraints.borrow());
                 // Blink style resolution allocates ComputedStyle and its
                 // rare-data on the document's cppgc heap before Layout begins.
                 // Keep that owner-thread heap boundary in the browser assembly
@@ -1480,7 +1480,7 @@ impl PageState {
             // Style emits pure misses and Page completes them before Layout.
             // Only metric-dependent CSS values require a style retry; an
             // ordinary font-family miss can enter Layout with its face ready.
-            let metrics_pending = self.MainDocument().style_font_metrics.TakeMetricsPending();
+            let metrics_pending = self.main.StyleFontMetrics().TakeMetricsPending();
             let font_completion = self
                 .system_fonts
                 .borrow_mut()
@@ -1514,7 +1514,7 @@ impl PageState {
                 state.stats.rule_sets_built as f64,
             );
         }
-        self.MainDocument().styles_resolved.set(true);
+        self.main.styles_resolved.set(true);
         lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::StyleClean);
         // Virtual scrollbar styles depend on originating selectors/attributes
         // even when the element keeps its previous ComputedStyle identity.
@@ -1557,8 +1557,8 @@ impl PageState {
         let limit = self.main.document.borrow().GetDocument().NodeCount() + 1;
         for _ in 0..limit {
             #[cfg(test)]
-            self.MainDocument().full_layout_lifecycles
-                .set(self.MainDocument().full_layout_lifecycles.get() + 1);
+            self.main.full_layout_lifecycles
+                .set(self.main.full_layout_lifecycles.get() + 1);
             let sizes = {
                 loop {
                     let lifecycle = self.DocumentLifecycle();
@@ -1655,7 +1655,7 @@ impl PageState {
             if !observed.insert(signature) {
                 break;
             }
-            self.MainDocument().styles_resolved.set(false);
+            self.main.styles_resolved.set(false);
             self.ResolveStyles();
         }
         std::panic::panic_any(foundation::UnsupportedLayout::new(
@@ -1693,10 +1693,10 @@ impl PageState {
         // lifecycle when they invalidate native geometry.
         // Document.cc:3011-3025, before Paint can consume this Layout result.
         // Publish its existing measurement revision before finder reentry.
-        self.MainDocument().layout_revision.set(Some(
+        self.main.layout_revision.set(Some(
             self.main.document.borrow().GetMeasurementGeometryRevision(),
         ));
-        let snapshot_invalidated_style = !self.MainDocument().styles_resolved.get();
+        let snapshot_invalidated_style = !self.main.styles_resolved.get();
         if snapshot_invalidated_style {
             self.ResolveStyles();
         }
@@ -1726,7 +1726,7 @@ impl PageState {
         let mut trace = browser_tracing::span("layout", "Page.EnsureLayoutOutput");
         self.ResolveStyles();
         let revision = self.main.document.borrow().GetMeasurementGeometryRevision();
-        let current = self.MainDocument().layout_revision.get() == Some(revision)
+        let current = self.main.layout_revision.get() == Some(revision)
             && self.main.layout.borrow().Query().Output().is_some()
             && crate::page::lifecycle::layout_step::MeasurementInputsMatch(
                 &self.main.layout.borrow(),
@@ -1800,7 +1800,7 @@ impl PageState {
             trace.set("offset_only", offset_only as u8 as f64);
             trace.set(
                 "resolved_noop",
-                (self.MainDocument().styles_resolved.get()
+                (self.main.styles_resolved.get()
                     && style_impact.IsEmpty()
                     && offset_only
                     && !self.scroll_only.get()) as u8 as f64,
@@ -1855,7 +1855,7 @@ impl PageState {
                 }
                 return false;
             };
-            let style_or_paint_pending = !self.MainDocument().styles_resolved.get() || style_impact.paint;
+            let style_or_paint_pending = !self.main.styles_resolved.get() || style_impact.paint;
             if style_or_paint_pending {
                 // The scroll event must observe the synchronized ScrollableArea,
                 // but the ordinary rendering update still owns pending Style
@@ -2021,11 +2021,11 @@ impl PageState {
 /// The Paint step: layout-output invalidation, the paint update over the root and child frames, and publication of the paint resources the artifact names.
 impl PageState {
     pub(super) fn InvalidateLayoutOutput(&self) {
-        self.MainDocument().layout_revision.set(None);
+        self.main.layout_revision.set(None);
         self.DocumentLifecycle().ScheduleLayout();
     }
     pub(super) fn MarkLayoutCurrent(&self) {
-        self.MainDocument().layout_revision.set(Some(
+        self.main.layout_revision.set(Some(
             self.main.document.borrow().GetMeasurementGeometryRevision(),
         ));
     }
