@@ -104,7 +104,6 @@ pub(super) struct LocalFrameRuntime {
     pub(super) window_credentialless: bool,
     pub loader: Option<RefCell<loader::document_loader::DocumentLoader>>,
     pub(super) navigation_state: std::cell::OnceCell<Rc<loader::document_loader::DocumentLoaderNavigationState>>,
-    pub resources: Rc<DocumentResourceFetcher>,
     pub constraints: Rc<RefCell<ConstraintSpace>>,
     hit_test: interaction::embedder::hit_test::LayoutViewHitTestState,
     pub(super) interaction_scroll: RefCell<Option<super::local_frame_scroll::ChildInteractionScroll>>,
@@ -943,14 +942,7 @@ impl LocalFrameDomain {
         Some(self.FrameDocument(token)?.document.clone())
     }
     pub fn Resources(&self, token: u64) -> Option<Rc<DocumentResourceFetcher>> {
-        if token == self.root {
-            return self.page.upgrade()?.resources.borrow().clone();
-        }
-        self.Frame(token)?
-            .runtime
-            .borrow()
-            .as_ref()
-            .map(|r| r.resources.clone())
+        self.FrameDocument(token)?.Resources()
     }
     pub fn LoadType(&self, token: u64) -> Option<navigation_history::FrameLoadType> {
         if token == self.root {
@@ -1233,7 +1225,6 @@ impl LocalFrame {
             window_credentialless: super::local_frame_window::FrameCredentialless(self),
             loader: loader.map(RefCell::new),
             navigation_state,
-            resources,
             constraints,
             hit_test: Default::default(),
             interaction_scroll: Default::default(),
@@ -1249,6 +1240,7 @@ impl LocalFrame {
         let frame = domain
             .Frame(self.state.Identity())
             .ok_or(FrameOwnerLoadError::UnexpectedCreatedFrame)?;
+        *runtime.doc.resources.borrow_mut() = Some(resources);
         runtime.InstallProgrammaticScroll(&frame);
         assert!(runtime
             .positions

@@ -206,7 +206,7 @@ impl NavigationPageHost for PageNavigationHost {
         if let Some(frame) = self.Frame() {
             frame.MarkNavigationDirty();
         } else if let Some(page) = self.Page() {
-            if let Some(resources) = page.resources.borrow().as_ref() {
+            if let Some(resources) = page.main.resources.borrow().as_ref() {
                 resources.SetDocumentURL(url);
             }
         }

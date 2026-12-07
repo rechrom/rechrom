@@ -47,7 +47,7 @@ impl PageState {
         // A changed image request cancels its queued event, even if src later
         // changes back to the same URL before the event task runs.
         for request in &effect.resource {
-            let Some(resources) = self.resources.borrow().as_ref().cloned() else {
+            let Some(resources) = self.main.resources.borrow().as_ref().cloned() else {
                 continue;
             };
             if let ResourceRequest::LoadDeferredImage { node_id } = request {
@@ -298,7 +298,7 @@ impl PageState {
                 },
             ) => {
                 let base = self
-                    .resources
+                    .main.resources
                     .borrow()
                     .as_ref()
                     .map(|resources| resources.BaseURL())

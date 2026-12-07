@@ -63,7 +63,7 @@ impl PageState {
             .CSSOMSource()
             .BindReferrerPolicy(resources.ReferrerPolicyReadHandle());
         self.connected_resources.SetResources(resources.clone());
-        *self.resources.borrow_mut() = Some(resources);
+        *self.main.resources.borrow_mut() = Some(resources);
     }
     pub(super) fn CreateWebApiDOMHost(self: &Rc<Self>) -> DOMBindingsHost {
         let state = self;
@@ -111,7 +111,7 @@ impl PageState {
                 state.main.document.clone(),
             )),
             event_clock: Some(self.InteractionEventClock()),
-            cssom_document: self.resources.borrow().as_ref().map(|resources| {
+            cssom_document: self.main.resources.borrow().as_ref().map(|resources| {
                 (
                     self.main.style.borrow().Query().CSSOMSource(),
                     resources.ReferrerPolicyReadHandle(),
@@ -123,7 +123,7 @@ impl PageState {
             })),
             read_font_loading: Some(Box::new(move || {
                 fonts
-                    .resources
+                    .main.resources
                     .borrow()
                     .as_ref()
                     .is_some_and(|resources| resources.HasPendingFonts())
@@ -152,7 +152,7 @@ impl PageState {
             })),
             emit_style_sheet: Some(Box::new(move |sheet| {
                 let base = stylesheet
-                    .resources
+                    .main.resources
                     .borrow()
                     .as_ref()
                     .expect("CSSOM before navigation")

@@ -194,7 +194,7 @@ impl PageWindowScriptSnapshot {
                         .map_err(super::super::popup_tasks::PopupMutationError)?;
                     return Ok(());
                 }
-                let resources = state.resources.borrow().clone();
+                let resources = state.main.resources.borrow().clone();
                 let client = RefCell::new(ScopedResourceClient {
                     state: state.clone(),
                     runtime,

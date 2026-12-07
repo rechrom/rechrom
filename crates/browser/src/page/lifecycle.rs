@@ -1580,7 +1580,7 @@ impl PageState {
                     // an outstanding network load never waits here.
                     let mut font_trace =
                         browser_tracing::span("lifecycle", "Page.PollPendingFontsAfterLayout");
-                    let completed = self.resources.borrow().as_ref().map_or(0, |resources| {
+                    let completed = self.main.resources.borrow().as_ref().map_or(0, |resources| {
                         resources.PollPendingFonts(&mut LayoutFontResourceClient { state: self })
                     });
                     font_trace.set("completed", completed as f64);

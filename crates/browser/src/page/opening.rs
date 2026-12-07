@@ -551,7 +551,7 @@ impl PageLoaderHost<'_> {
         let state = PageState::ForNewDocument(&previous, document, timing);
         state.InstallDocumentLoaderOwners(owners);
         previous.HideValidationMessage();
-        let previous_resources = previous.resources.borrow().clone();
+        let previous_resources = previous.main.resources.borrow().clone();
         if let Some(resources) = previous_resources {
             resources.DetachDocumentFetchContext()?;
         }

@@ -1103,7 +1103,6 @@ struct PageState {
         RefCell<Weak<interaction::embedder::event_handler::PageMouseAutoscroll>>,
     autoscroll_cursor_overridden: Cell<bool>,
     bindings: RefCell<Weak<RefCell<DOMJavaScriptBindings>>>,
-    resources: RefCell<Option<Rc<DocumentResourceFetcher>>>,
     connected_resources: document_resources::ConnectedResourceDiscovery,
     /// LazyLoadMediaObserver's retained HTML image candidates. DocumentResourceFetcher
     /// announces loader monitoring transitions; lifecycle visibility checks
@@ -1515,7 +1514,7 @@ impl PageState {
     fn AddParsedStyleSheet(&self, m: document_resources::CSSOMMutation) {
         self.EndAnimationPaintBatch();
         let invalidation = self
-            .resources
+            .main.resources
             .borrow()
             .as_ref()
             .expect("stylesheet before navigation")

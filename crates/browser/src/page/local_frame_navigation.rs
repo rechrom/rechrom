@@ -607,7 +607,7 @@ impl LocalFrame {
                 body: request.body,
                 encoded_body: request.encoded_body,
                 navigation: request.navigation,
-                referrer_policy: match runtime.resources.ReferrerPolicy() {
+                referrer_policy: match runtime.doc.Resources().expect("child frame ResourceFetcher").ReferrerPolicy() {
                     loader::network::ReferrerPolicy::NoReferrer => {
                         navigation_history::ReferrerPolicy::Never
                     }

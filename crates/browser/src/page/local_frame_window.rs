@@ -235,7 +235,7 @@ impl LocalFrameScriptFactory {
         let connected = Rc::new(document_resources::ConnectedResourceDiscovery::new(
             runtime.doc.document.Handle(),
         ));
-        connected.SetResources(runtime.resources.clone());
+        connected.SetResources(runtime.doc.Resources().expect("child frame ResourceFetcher"));
         let navigation = super::navigation_api::InstallNavigationWindow(
             frame
                 .domain
@@ -267,7 +267,7 @@ impl LocalFrameScriptFactory {
         let target = Rc::downgrade(frame);
         let original = runtime.doc.document.clone();
         let discovery = connected.clone();
-        let resources = runtime.resources.clone();
+        let resources = runtime.doc.Resources().expect("child frame ResourceFetcher");
         let event_window = Rc::downgrade(&window);
         window.web_api.DOMBindings().borrow_mut().SetScopedMutationEmitter(Rc::new(move |mutation, _| {
             let effects = original.ApplyDOMMutation(mutation)?;
@@ -738,7 +738,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
         ),
         cssom_document: Some((
             runtime.doc.style.borrow().Query().CSSOMSource(),
-            runtime.resources.ReferrerPolicyReadHandle(),
+            runtime.doc.Resources().expect("child frame ResourceFetcher").ReferrerPolicyReadHandle(),
         )),
         update_style: Some(Box::new(move |node: dom::Node| {
             let Some(frame) = style_frame.upgrade() else {
@@ -785,7 +785,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
         emit_style_sheet: Some(Box::new(move |sheet| {
             sheets.doc.document.AppendStyleSheet(sheet);
         })),
-        read_font_loading: Some(Box::new(move || fonts.resources.HasPendingFonts())),
+        read_font_loading: Some(Box::new(move || fonts.doc.Resources().is_some_and(|resources| resources.HasPendingFonts()))),
         read_geometry: Some(Box::new(move |element: dom::Element| {
             let id = element.Id();
             let frame_layout_zoom = geometry.constraints.borrow().layout_zoom_factor as f32;

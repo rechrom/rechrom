@@ -406,7 +406,6 @@ impl PageState {
             autoscroll_cursor_overridden: Cell::new(false),
             document_loader_owners: Default::default(),
             bindings: RefCell::new(Weak::new()),
-            resources: RefCell::new(None),
             connected_resources,
             lazy_image_nodes: RefCell::new(HashSet::new()),
             image_events: RefCell::new(Vec::new()),

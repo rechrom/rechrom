@@ -21,6 +21,9 @@ pub(crate) struct FrameDocument {
     /// The frame's LocalFrameView (size, throttling, first layout, rect in
     /// parent).
     pub(crate) view: Rc<super::local_frame::LocalFrameView>,
+    /// The frame's ResourceFetcher (FrameFetchContext), set when the
+    /// Document connects its resources.
+    pub(crate) resources: RefCell<Option<Rc<DocumentResourceFetcher>>>,
 }
 
 impl FrameDocument {
@@ -38,6 +41,11 @@ impl FrameDocument {
             interaction_state: Default::default(),
             blocking_wheel_registry_dirty: Cell::new(false),
             view,
+            resources: RefCell::new(None),
         }
+    }
+    /// The frame's ResourceFetcher once connected.
+    pub(crate) fn Resources(&self) -> Option<Rc<DocumentResourceFetcher>> {
+        self.resources.borrow().clone()
     }
 }
