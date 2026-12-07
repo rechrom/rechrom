@@ -499,16 +499,16 @@ pub(crate) fn create_document(
         Some(client),
         threads,
     );
-    page.SetNativeFileReader(crate::native_file::create()?);
-    page.SetInteractionTextSettings(
-        text_settings.editing_behavior,
-        &text_settings.ui_locale,
-        text_settings.smart_insert_delete_enabled,
-    );
+    page.Apply(browser::page::PageMutation::NativeFileReader(crate::native_file::create()?)).expect("page host input");
+    page.Apply(browser::page::PageMutation::InteractionTextSettings {
+        editing_behavior: text_settings.editing_behavior,
+        ui_locale: text_settings.ui_locale.clone(),
+        smart_insert_delete_enabled: text_settings.smart_insert_delete_enabled,
+    })?;
     if let Some(locale) = &text_settings.temporal_locale {
-        page.SetTemporalInputLocale(locale.clone());
+        page.Apply(browser::page::PageMutation::TemporalInputLocale(locale.clone())).expect("page host input");
     }
-    page.SetKillRing(Rc::new(crate::native_kill_ring::NativeKillRing));
+    page.Apply(browser::page::PageMutation::KillRing(Rc::new(crate::native_kill_ring::NativeKillRing))).expect("page host input");
     if scripting && std::env::var("RECHROM_DIAGNOSTIC_READ_AHEAD").as_deref() == Ok("1") {
         page.EnableDiagnosticReadAhead(scripting);
     }

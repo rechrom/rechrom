@@ -106,9 +106,9 @@ fn background_module_compile_completion_wakes_the_page_owner() {
         threads,
     );
     let (send, wakes) = mpsc::channel();
-    page.SetLoadingWakeCallback(Arc::new(move || {
+    page.Apply(browser::page::PageMutation::LoadingWakeCallback(Arc::new(move || {
         let _ = send.send(());
-    }));
+    }))).unwrap();
     page.Open("https://stream.test/", 4096, 4096).unwrap();
     for _ in 0..100 {
         page.RunTask().unwrap();
@@ -220,11 +220,11 @@ fn eight_deferred_module_roots_with_dependencies_drain_only_from_owner_wakes() {
     let (send, wakes) = mpsc::channel();
     let wake_pending = Arc::new(AtomicBool::new(false));
     let pending = wake_pending.clone();
-    page.SetLoadingWakeCallback(Arc::new(move || {
+    page.Apply(browser::page::PageMutation::LoadingWakeCallback(Arc::new(move || {
         if !pending.swap(true, Ordering::AcqRel) {
             let _ = send.send(());
         }
-    }));
+    }))).unwrap();
     page.Open("https://stream.test/", 65536, 65536).unwrap();
 
     // Bootstrap the in-memory main response. Once all eight root compilation

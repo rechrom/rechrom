@@ -84,7 +84,12 @@ fn fixture() -> Page {
     } else {
         interaction::embedder::editing::EditingBehaviorType::Unix
     };
-    page.SetInteractionTextSettings(editing_behavior, c"en-US", cfg!(target_os = "macos"));
+    page.Apply(browser::page::PageMutation::InteractionTextSettings {
+        editing_behavior,
+        ui_locale: c"en-US".to_owned(),
+        smart_insert_delete_enabled: cfg!(target_os = "macos"),
+    })
+    .unwrap();
     page.Open("https://shadow-publication.test/", 16384, 4096)
         .unwrap();
     for _ in 0..100 {

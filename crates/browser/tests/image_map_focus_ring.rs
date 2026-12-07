@@ -172,7 +172,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
             .iter()
             .any(|item| item.node_id == image && item.r#type == DisplayItemType::kStrokePath));
 
-        page.SetUserInteractionState(
+        page.Apply(browser::page::PageMutation::UserInteractionState(
             InteractionStateMutation {
                 state: UserInteractionState {
                     focused_element: Some(area_element),
@@ -180,7 +180,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
                     ..Default::default()
                 },
             },
-        )
+        ))
         .unwrap();
 
         let owner = page.Document();
@@ -335,9 +335,9 @@ fn focused_area_records_clipped_image_area_focus_path() {
             item.node_id == second_image && item.r#type == DisplayItemType::kStrokePath
         }));
 
-        page.SetUserInteractionState(
+        page.Apply(browser::page::PageMutation::UserInteractionState(
             InteractionStateMutation::default(),
-        )
+        ))
         .unwrap();
         assert!(!page
             .CurrentPaintArtifact()
@@ -347,7 +347,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
             .any(|item| item.node_id == image && item.r#type == DisplayItemType::kStrokePath));
 
         let empty_area = element(&page, "empty-area");
-        page.SetUserInteractionState(
+        page.Apply(browser::page::PageMutation::UserInteractionState(
             InteractionStateMutation {
                 state: UserInteractionState {
                     focused_element: Some(empty_area),
@@ -355,7 +355,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
                     ..Default::default()
                 },
             },
-        )
+        ))
         .unwrap();
         assert!(!page
             .CurrentPaintArtifact()

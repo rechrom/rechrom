@@ -10,6 +10,8 @@ use dom::DOMLayoutMutations as _;
 use crate::interaction_services::PageInteraction;
 mod main_compositor_effect;
 pub(crate) mod lifecycle;
+mod host;
+pub use host::PageMutation;
 pub use main_compositor_effect::{CompositorMainThreadEffect, PresentationUnavailableReason};
 use viz_common::ResourceId;
 use compositor_tree::geometry::{
@@ -4260,7 +4262,7 @@ impl Page {
     /// ShouldPaintBaseBackgroundColor/BaseBackgroundColor. Ordinary Pages keep
     /// the default opaque white root group. Browser-owned Views can disable it
     /// when their parent compositor supplies the exact backdrop.
-    pub fn SetShouldPaintBaseBackgroundColor(&mut self, should_paint: bool) {
+    pub(crate) fn SetShouldPaintBaseBackgroundColor(&mut self, should_paint: bool) {
         if self
             .state
             .should_paint_base_background_color
@@ -4272,14 +4274,14 @@ impl Page {
         self.InvalidateBaseBackgroundColor();
     }
     /// Set LocalFrameView's embedder-provided base background color.
-    pub fn SetBaseBackgroundColor(&mut self, color: Color) {
+    pub(crate) fn SetBaseBackgroundColor(&mut self, color: Color) {
         if self.state.base_background_color.replace(color) == color {
             return;
         }
         self.InvalidateBaseBackgroundColor();
     }
     /// Set Settings::GetShouldClearDocumentBackground for ViewPainter.
-    pub fn SetShouldClearDocumentBackground(&mut self, should_clear: bool) {
+    pub(crate) fn SetShouldClearDocumentBackground(&mut self, should_clear: bool) {
         if self
             .state
             .should_clear_document_background
@@ -4362,7 +4364,7 @@ impl Page {
     }
     /// Inject an embedding-owned platform font service. Discovery/opening run
     /// at the host boundary, never inside FontEngine or Layout computation.
-    pub fn SetSystemFontProvider(&mut self, provider: Box<dyn font_engine::system::SystemFontProvider>) {
+    pub(crate) fn SetSystemFontProvider(&mut self, provider: Box<dyn font_engine::system::SystemFontProvider>) {
         self.state
             .system_fonts
             .borrow_mut()
@@ -4400,7 +4402,7 @@ impl Page {
             .InvalidatePreparedArtifact();
         self.RequestBeginFrameIfNeeded();
     }
-    pub fn SetPreferredColorScheme(&mut self, preference: PreferredColorScheme) {
+    pub(crate) fn SetPreferredColorScheme(&mut self, preference: PreferredColorScheme) {
         if let Some(scripts) = &self.scripts {
             scripts.SetPreferredColorScheme(preference);
         }
@@ -4424,7 +4426,7 @@ impl Page {
             self.state.InvalidateStyle();
         }
     }
-    pub fn SetForcedColors(&mut self, forced_colors: ForcedColors) {
+    pub(crate) fn SetForcedColors(&mut self, forced_colors: ForcedColors) {
         if let Some(scripts) = &self.scripts {
             scripts.SetForcedColors(forced_colors);
         }
@@ -4544,7 +4546,7 @@ impl Page {
     /// Select the native Page runtime's impl-executor compositor. The runtime
     /// routes compositor disposition back through the same InputEvent, while
     /// direct embedders continue using Page's inline PaintInto pipeline.
-    pub fn SetExternalCompositor(&mut self, external: bool) {
+    pub(crate) fn SetExternalCompositor(&mut self, external: bool) {
         // Media: webmediaplayer_impl.cc / video_frame_submitter.cc select the
         // embedder-owned Viz boundary before this producer creates cc state.
         assert!(
@@ -4743,7 +4745,7 @@ impl Page {
         self.state.TakeChildFrames()
     }
 
-    pub fn SetLoadingWakeCallback(&mut self, callback: URLWakeCallback) {
+    pub(crate) fn SetLoadingWakeCallback(&mut self, callback: URLWakeCallback) {
         *self
             .state
             .local_frames
@@ -4934,7 +4936,7 @@ impl Page {
         self.UpdateFrameIfNeeded()
     }
     /// Document::SetFocusedElement / SetHoverElement / SetActiveElement.
-    pub fn SetUserInteractionState(
+    pub(crate) fn SetUserInteractionState(
         &mut self,
         mutation: dom::InteractionStateMutation,
     ) -> io::Result<()> {
@@ -4950,7 +4952,7 @@ impl Page {
         self.FinishInputTask()
     }
     /// ScrollableArea::SetScrollOffset for `mutation.target_node_id`.
-    pub fn SetScrollOffset(&mut self, mutation: document::ScrollMutation) -> io::Result<()> {
+    pub(crate) fn SetScrollOffset(&mut self, mutation: document::ScrollMutation) -> io::Result<()> {
         self.state.SetScrollOffset(mutation);
         self.FinishInputTask()
     }
@@ -5528,7 +5530,7 @@ impl Page {
         Ok(result)
     }
     /// Host view activation is independent of the DOM's focused element.
-    pub fn SetActive(&mut self, active: bool) -> io::Result<()> {
+    pub(crate) fn SetActive(&mut self, active: bool) -> io::Result<()> {
         if !active {
             self.interaction
                 .Apply(
@@ -5799,7 +5801,7 @@ impl Page {
     /// The embedding supplies native process-global kill-ring operations.
     /// Shared host file reader for native File controls, including session
     /// history restoration. File bytes remain lazy and outside Interaction.
-    pub fn SetNativeFileReader(&self, reader: Arc<dyn fileapi::NativeFileReader>) {
+    pub(crate) fn SetNativeFileReader(&self, reader: Arc<dyn fileapi::NativeFileReader>) {
         *self.state.native_file_reader.borrow_mut() = Some(reader.clone());
         if let Some(controller) = &self.form_controller {
             controller.SetFileReader(reader.clone());
@@ -5819,7 +5821,7 @@ impl Page {
             }
         }
     }
-    pub fn SetKillRing(
+    pub(crate) fn SetKillRing(
         &self,
         ring: Rc<dyn interaction::embedder::editing::KillRingPlatform>,
     ) {
@@ -5827,7 +5829,7 @@ impl Page {
         self.interaction
             .Bind(interaction::mutation::InteractionBinding::KillRing(ring));
     }
-    pub fn SetInteractionTextSettings(
+    pub(crate) fn SetInteractionTextSettings(
         &mut self,
         editing_behavior: interaction::embedder::editing::EditingBehaviorType,
         ui_locale: &std::ffi::CStr,
@@ -5843,7 +5845,7 @@ impl Page {
     }
     /// Locale's native format/symbol data. DateTimeEdit behavior and retained
     /// partial values remain owned by Interaction, independent of this host.
-    pub fn SetTemporalInputLocale(
+    pub(crate) fn SetTemporalInputLocale(
         &mut self,
         locale: interaction::embedder::forms::TemporalInputLocaleData,
     ) {
@@ -5853,7 +5855,7 @@ impl Page {
     }
     /// Native widget ViewRect origin and original device scale, supplied by
     /// the host on moves, display-scale changes and visual-properties updates.
-    pub fn SetContextMenuWidgetGeometry(
+    pub(crate) fn SetContextMenuWidgetGeometry(
         &mut self,
         geometry: interaction::embedder::event_handler::NativeContextMenuWidgetGeometry,
     ) -> io::Result<()> {
@@ -5870,7 +5872,7 @@ impl Page {
     /// Source RenderWidgetHostViewBase::SetSystemCursorSize, cc:526-530.
     /// The native host reports DIP dimensions and republishes on OS cursor
     /// settings changes; layout zoom and device scale do not alter this input.
-    pub fn SetSystemCursorSize(&mut self, width_dip: f32, height_dip: f32) -> io::Result<()> {
+    pub(crate) fn SetSystemCursorSize(&mut self, width_dip: f32, height_dip: f32) -> io::Result<()> {
         if !width_dip.is_finite() || !height_dip.is_finite() || width_dip < 0.0 || height_dip < 0.0
         {
             return Err(io::Error::new(

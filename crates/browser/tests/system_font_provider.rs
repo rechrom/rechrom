@@ -222,10 +222,10 @@ fn page_settles_system_font_requests_before_publishing_glyphs() {
                 text_frames: text_frames.clone(),
             }))),
         );
-        page.SetSystemFontProvider(Box::new(Injected {
+        page.Apply(browser::page::PageMutation::SystemFontProvider(Box::new(Injected {
             inner: BrowserSystemFontProvider::default(),
             calls: calls.clone(),
-        }));
+        }))).unwrap();
         page.Open("https://font-host.test/", 16384, 4096).unwrap();
         for _ in 0..100 {
             page.RunTask().unwrap();

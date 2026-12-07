@@ -72,17 +72,17 @@ fn base_background_is_opaque_by_default_and_embedder_configurable() {
         assert_eq!(first_pixel(&ordinary), [255, 255, 255, 255]);
 
         let mut embedded = page();
-        embedded.SetShouldPaintBaseBackgroundColor(false);
+        embedded.Apply(browser::page::PageMutation::ShouldPaintBaseBackgroundColor(false)).unwrap();
         open(&mut embedded);
         assert_eq!(first_pixel(&embedded), [0, 0, 0, 0]);
 
         let mut colored = page();
-        colored.SetBaseBackgroundColor(Color {
+        colored.Apply(browser::page::PageMutation::BaseBackgroundColor(Color {
             red: 0.75,
             green: 0.25,
             blue: 0.5,
             alpha: 1.0,
-        });
+        })).unwrap();
         open(&mut colored);
         assert_eq!(first_pixel(&colored), [191, 64, 128, 255]);
         let colored_base = colored
@@ -98,13 +98,13 @@ fn base_background_is_opaque_by_default_and_embedder_configurable() {
         assert!(colored_base.source_overwrite);
 
         let mut source_over = page();
-        source_over.SetBaseBackgroundColor(Color {
+        source_over.Apply(browser::page::PageMutation::BaseBackgroundColor(Color {
             red: 0.75,
             green: 0.25,
             blue: 0.5,
             alpha: 1.0,
-        });
-        source_over.SetShouldClearDocumentBackground(false);
+        })).unwrap();
+        source_over.Apply(browser::page::PageMutation::ShouldClearDocumentBackground(false)).unwrap();
         open(&mut source_over);
         let source_over_base = source_over
             .CurrentPaintArtifact()

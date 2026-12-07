@@ -459,7 +459,7 @@ impl Page {
         }
         true
     }
-    pub fn SetSessionHistoryState(
+    pub(crate) fn SetSessionHistoryState(
         &self,
         acknowledged: Arc<HistoryItemSnapshot>,
         state: navigation_history::SessionHistoryState,

@@ -101,7 +101,7 @@ impl Page {
         result
     }
 
-    pub fn SetBeginFrameSource(&mut self, source: Option<Arc<dyn BeginFrameSource>>) {
+    pub(crate) fn SetBeginFrameSource(&mut self, source: Option<Arc<dyn BeginFrameSource>>) {
         *self.state.begin_frame_source.borrow_mut() = source.clone();
         self.state.has_begin_frame_source.set(source.is_some());
         if let Some(scripts) = &self.scripts {
