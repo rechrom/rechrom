@@ -77,6 +77,12 @@ renames its crate. An engine folder holds only that engine's packages
 routes their mutations and effects in this order, and passes each engine's
 typed resident output to the next boundary. Page contains lifecycle
 orchestration only, never copied Style/Layout/Paint/tile/raster algorithms.
+The rendering lifecycle has one home, `page/lifecycle.rs` and its step
+modules (`layout_step`, `style_step`, `font_step`): only they run Style,
+Layout and Paint updates. Its `LocalFrameView` is the frame view each bound
+Document's `DocumentLifecycle` reaches for `Document::UpdateStyleAndLayout*`,
+so Interaction asks the Document as Blink code does. `tools/crate_ladder`
+(`browser_runs_rendering_updates_only_from_page_lifecycle`) enforces it.
 The application embedding (`apps/rechrom`) supplies platform services,
 BeginFrame sources, thread placement, event pumping, render targets and
 presentation.
