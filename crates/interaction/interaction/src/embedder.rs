@@ -117,6 +117,12 @@ pub mod events {
 
 /// FocusController and focus navigation services (core/page/
     /// focus_controller.cc, core/frame/local_frame focus host).
+/// The services one frame provides to Interaction (Blink LocalFrameView,
+/// LocalFrame, ChromeClient), implemented once per frame by the embedder.
+pub mod frame_client {
+    pub use crate::frame_client::{ChromeClient, FrameServices, FrameViewServices, LocalFrameClient};
+}
+
 pub mod focus {
     pub use crate::focus_unit::{FocusDocumentEventTarget, FrameFocusEmbedder};
     pub use interaction_default::public::mojom::input::focus_type::FocusType;

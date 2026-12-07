@@ -12,6 +12,8 @@ mod main_compositor_effect;
 pub(crate) mod lifecycle;
 mod frame_document;
 mod frame_api;
+mod frame_client;
+pub(crate) use frame_client::FrameClient;
 mod frame_dom_host;
 mod frame_events;
 mod frame_loader;
