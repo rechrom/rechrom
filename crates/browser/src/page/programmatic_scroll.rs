@@ -15,7 +15,7 @@ impl PageState {
         let effects = owner.ScrollEffects();
         self.interaction_engine
             .Scrolling()
-            .InstallFrameAnimators(self.MainFrameIdentity(), Rc::new(owner), effects);
+            .InstallFrameAnimators(self.MainFrameIdentity(), owner.FrameClient(), effects);
     }
     pub(super) fn ProgrammaticAnimations(&self) -> Rc<ProgrammaticScrollAnimatorRegistry> {
         self.interaction_engine
@@ -63,7 +63,7 @@ impl FrameDocument {
         let effects = owner.ScrollEffects();
         page.interaction_engine.Scrolling().InstallFrameAnimators(
             frame.state.Identity(),
-            Rc::new(owner),
+            owner.FrameClient(),
             effects,
         );
     }

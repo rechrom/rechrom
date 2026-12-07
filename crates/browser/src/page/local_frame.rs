@@ -284,216 +284,144 @@ struct CurrentLocalFrameView<'a> {
     query: &'a CurrentLocalFrameQuery<'a>,
     runtime: &'a FrameDocument,
 }
+/// A child Document's editing positions as its FrameDocument holds them
+/// (`FrameDocument::positions`); every call is the frame's `FrameClient`
+/// bound to that Document.
 pub(super) struct ChildResidentEditingPositions {
     frame: Weak<LocalFrame>,
     runtime: Weak<FrameDocument>,
 }
 impl ChildResidentEditingPositions {
-    fn Owners(&self) -> (Rc<LocalFrame>, Rc<FrameDocument>, Rc<FrameTree>) {
-        let frame = self.frame.upgrade().expect("live child Frame query");
-        let runtime = self.runtime.upgrade().expect("live child Document query");
-        let domain = frame.Tree().expect("live child local root");
-        (frame, runtime, domain)
-    }
-    fn Settings(
-        frame: &LocalFrame,
-    ) -> interaction::embedder::hit_test::InteractionTextSettings {
-        frame
-            .Page()
-            .expect("live child local root")
-            .interaction_text_settings
-            .borrow()
-            .clone()
-            .expect("embedding interaction text settings")
+    fn Client(&self) -> super::FrameClient {
+        super::FrameClient {
+            frame: self.frame.clone(),
+            document: Some(self.runtime.clone()),
+        }
     }
 }
 impl interaction::embedder::editing::ResidentEditingPositionQueries
     for ChildResidentEditingPositions
 {
     fn VisibleContentRectExcludingScrollbars(&self) -> gfx::RectF {
-        let (_, runtime, _) = self.Owners();
-        let _document_lease = super::LeaseLayoutDocument(&runtime.document);
-        let result = runtime
-            .layout
-            .borrow()
-            .Query().Output()
-            .expect("prepared child LayoutView")
-            .CursorVisibleContentRectExcludingScrollbars()
-            .expect("child LocalFrameView viewport");
-        result
+        interaction::embedder::editing::ResidentEditingPositionQueries::VisibleContentRectExcludingScrollbars(&self.Client())
     }
     fn UpdateCursorStyleAndLayout(&self) {
-        let (_, runtime, _) = self.Owners();
-        assert!(
-            runtime.layout.borrow().Query().Output().is_some()
-                && runtime
-                    .document
-                    .borrow()
-                    .GetDocument()
-                    .Lifecycle()
-                    .GetState()
-                    >= dom::document_lifecycle::LifecycleState::PrePaintClean,
-            "child cursor requires its current prepared lifecycle"
-        );
+        interaction::embedder::editing::ResidentEditingPositionQueries::UpdateCursorStyleAndLayout(&self.Client())
     }
     fn PositionForPoint(
         &self,
         object: &foundation::Persistent<layout::object::LayoutObject>,
         point: &foundation::PhysicalOffset,
     ) -> Option<interaction::embedder::hit_test::HitTestPositionData> {
-        let (frame, runtime, _) = self.Owners();
-        let settings = Self::Settings(&frame);
-        let document = runtime.document.borrow();
-        let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
-        let layout = runtime.layout.borrow();
-        interaction::embedder::editing::QueryPositionForPoint(
-            document.GetDocument(),
-            layout.Query().Output()?,
-            unsafe { object.Get().as_ref() }?,
-            point,
-            layout::values::EditingPositionOptions {
-                move_caret_to_horizontal_boundary_when_past_top_or_bottom: settings
-                    .editing_behavior
-                    .ShouldMoveCaretToHorizontalBoundaryWhenPastTopOrBottom(),
-                ..Default::default()
-            },
-            &settings.ui_locale,
-        )
+        interaction::embedder::editing::ResidentEditingPositionQueries::PositionForPoint(&self.Client(), object, point)
     }
     fn CaretPosition(
         &self,
         node: u64,
         query: interaction::embedder::hit_test::CaretPositionQuery,
     ) -> Option<interaction::embedder::hit_test::HitTestPositionData> {
-        let (frame, runtime, _) = self.Owners();
-        let settings = Self::Settings(&frame);
-        let document = runtime.document.borrow();
-        let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
-        let layout = runtime.layout.borrow();
-        interaction::embedder::editing::QueryCaretPosition(
-            document.GetDocument(),
-            layout.Query().Output()?,
-            node,
-            query,
-            &settings.ui_locale,
-        )
+        interaction::embedder::editing::ResidentEditingPositionQueries::CaretPosition(&self.Client(), node, query)
     }
     fn SelectionContains(&self, point: &foundation::PhysicalOffset) -> bool {
-        let (frame, runtime, domain) = self.Owners();
-        let settings = Self::Settings(&frame);
-        let document = runtime.document.borrow();
-        let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
-        let layout = runtime.layout.borrow();
-        let Some(output) = layout.Query().Output() else {
-            return false;
-        };
-        interaction::embedder::editing::QuerySelectionContains(
-            document.GetDocument(),
-            output,
-            &runtime.editing.selections,
-            &settings.ui_locale,
-            point,
-            || {
-                use interaction::embedder::hit_test::{
-                    RequestType, HitTestPositionAnchor as A, HitTestTextAffinity as F,
-                };
-                let page = frame.Page().expect("child local root");
-                let paint = page.paint_engine.borrow();
-                let queries = LocalFrameQueries {
-                    domain: &domain,
-                    paint: &paint,
-                };
-                let query = CurrentLocalFrameQuery {
-                    queries: &queries,
-                    frame: frame.clone(),
-                    generation: frame.generation.get(),
-                };
-                let location = HitTestLocation::FromPhysicalOffset(*point);
-                let request = HitTestResultRequest::<()>::new(
-                    RequestType::kReadOnly as u32 | RequestType::kActive as u32,
-                    None,
-                );
-                let result = query
-                    .HitTestNoLifecycleUpdate(&location, &request)
-                    .expect("prepared child FrameSelection active hit query");
-                let p = result
-                    .Result()
-                    .GetPositionForInnerNodeOrImageMapImage()?
-                    .Value();
-                if p.document != document.GetDocument().RootHandle().Identity() {
-                    return None;
-                }
-                Some(layout::values::EditingPositionWithAffinity {
-                    position: layout::values::EditingPosition::WithAnchor(
-                        p.node_id?,
-                        p.offset,
-                        match p.anchor {
-                            A::OffsetInAnchor => {
-                                layout::values::EditingPositionAnchorType::OffsetInAnchor
-                            }
-                            A::BeforeAnchor => {
-                                layout::values::EditingPositionAnchorType::BeforeAnchor
-                            }
-                            A::AfterAnchor => {
-                                layout::values::EditingPositionAnchorType::AfterAnchor
-                            }
-                            A::AfterChildren => {
-                                layout::values::EditingPositionAnchorType::AfterChildren
-                            }
-                        },
-                    ),
-                    affinity: match p.affinity {
-                        F::Downstream => layout::values::EditingTextAffinity::Downstream,
-                        F::Upstream => layout::values::EditingTextAffinity::Upstream,
-                    },
-                })
-            },
-        )
+        interaction::embedder::editing::ResidentEditingPositionQueries::SelectionContains(&self.Client(), point)
     }
     fn VisibleSelectionInDomTreeIsNone(&self) -> bool {
-        let (_, runtime, _) = self.Owners();
-        let selections = &runtime.editing.selections;
-        selections.DOMSelection().is_none()
-            && selections.Document().is_none()
-            && selections.ActiveControl().is_none()
+        interaction::embedder::editing::ResidentEditingPositionQueries::VisibleSelectionInDomTreeIsNone(&self.Client())
     }
-    fn UpdateSelectionStyleTree(&self, _node: u64) {
-        let (_, runtime, _) = self.Owners();
-        let document = runtime.document.borrow();
-        assert!(
-            document.GetDocument().Lifecycle().GetState()
-                >= dom::document_lifecycle::LifecycleState::PrePaintClean,
-            "child cursor admitted only after its own lifecycle preparation"
-        );
+    fn UpdateSelectionStyleTree(&self, node: u64) {
+        interaction::embedder::editing::ResidentEditingPositionQueries::UpdateSelectionStyleTree(&self.Client(), node)
     }
     fn ContentLocalToRootAncestorPoint(
         &self,
         point: gfx::PointF,
     ) -> gfx::PointF {
-        let (frame, runtime, domain) = self.Owners();
-        let _document_lease = super::LeaseLayoutDocument(&runtime.document);
-        let point = runtime
-            .layout
-            .borrow()
-            .Query().Output()
-            .expect("prepared child LayoutView")
-            .CursorContentLocalToRootAncestorPoint(point);
-        domain.MapChildPoint(&frame, point)
+        interaction::embedder::editing::ResidentEditingPositionQueries::ContentLocalToRootAncestorPoint(&self.Client(), point)
     }
     fn MapContentRectToRootAncestorSpace(
         &self,
         rect: gfx::RectF,
     ) -> gfx::RectF {
-        let (frame, runtime, domain) = self.Owners();
-        let _document_lease = super::LeaseLayoutDocument(&runtime.document);
-        let rect = runtime
-            .layout
-            .borrow()
-            .Query().Output()
-            .expect("prepared child LayoutView")
-            .CursorMapContentRectToRootAncestorSpace(rect);
-        domain.MapChildRect(&frame, rect)
+        interaction::embedder::editing::ResidentEditingPositionQueries::MapContentRectToRootAncestorSpace(&self.Client(), rect)
     }
+}
+/// FrameSelection::Contains for a child frame's Document `runtime`: its
+/// selection owner, with the active hit query over the frame's prepared
+/// LayoutView.
+pub(super) fn ChildSelectionContains(
+    frame: &Rc<LocalFrame>,
+    runtime: &FrameDocument,
+    domain: &FrameTree,
+    settings: &interaction::embedder::hit_test::InteractionTextSettings,
+    point: &foundation::PhysicalOffset,
+) -> bool {
+    let document = runtime.document.borrow();
+    let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
+    let layout = runtime.layout.borrow();
+    let Some(output) = layout.Query().Output() else {
+        return false;
+    };
+    interaction::embedder::editing::QuerySelectionContains(
+        document.GetDocument(),
+        output,
+        &runtime.editing.selections,
+        &settings.ui_locale,
+        point,
+        || {
+            use interaction::embedder::hit_test::{
+                RequestType, HitTestPositionAnchor as A, HitTestTextAffinity as F,
+            };
+            let page = frame.Page().expect("child local root");
+            let paint = page.paint_engine.borrow();
+            let queries = LocalFrameQueries {
+                domain,
+                paint: &paint,
+            };
+            let query = CurrentLocalFrameQuery {
+                queries: &queries,
+                frame: frame.clone(),
+                generation: frame.generation.get(),
+            };
+            let location = HitTestLocation::FromPhysicalOffset(*point);
+            let request = HitTestResultRequest::<()>::new(
+                RequestType::kReadOnly as u32 | RequestType::kActive as u32,
+                None,
+            );
+            let result = query
+                .HitTestNoLifecycleUpdate(&location, &request)
+                .expect("prepared child FrameSelection active hit query");
+            let p = result
+                .Result()
+                .GetPositionForInnerNodeOrImageMapImage()?
+                .Value();
+            if p.document != document.GetDocument().RootHandle().Identity() {
+                return None;
+            }
+            Some(layout::values::EditingPositionWithAffinity {
+                position: layout::values::EditingPosition::WithAnchor(
+                    p.node_id?,
+                    p.offset,
+                    match p.anchor {
+                        A::OffsetInAnchor => {
+                            layout::values::EditingPositionAnchorType::OffsetInAnchor
+                        }
+                        A::BeforeAnchor => {
+                            layout::values::EditingPositionAnchorType::BeforeAnchor
+                        }
+                        A::AfterAnchor => {
+                            layout::values::EditingPositionAnchorType::AfterAnchor
+                        }
+                        A::AfterChildren => {
+                            layout::values::EditingPositionAnchorType::AfterChildren
+                        }
+                    },
+                ),
+                affinity: match p.affinity {
+                    F::Downstream => layout::values::EditingTextAffinity::Downstream,
+                    F::Upstream => layout::values::EditingTextAffinity::Upstream,
+                },
+            })
+        },
+    )
 }
 impl PreparedLayoutViewLifecycle for CurrentLocalFrameView<'_> {
     fn Identity(&self) -> LocalChildFrameIdentity {

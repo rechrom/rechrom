@@ -1,5 +1,4 @@
 //! Leaf assembly of native scroll-control queries and source-owned effects.
-use super::local_frame_scroll::InteractionScrollOwner;
 use super::*;
 use foundation::{ Persistent};
 use interaction::{
@@ -48,96 +47,183 @@ impl PageState {
         }
     }
 }
+/// ScrollableArea::fade_overlay_scrollbars_timer_: one pending overlay fade
+/// per scrollable area, keyed by the area's identity.
 struct OverlayTimer {
     generation: u64,
     token: dom_values::popup_types::PopupTaskId,
     area: NativePointerResizeArea,
-}
-pub(super) struct PagePointerScrollControlsProvider {
-    /// The scroll owners of the frame whose Document these controls serve,
-    /// the main frame included.
-    owner: InteractionScrollOwner,
-    /// That LocalFrame; its Page (Frame::GetPage) holds the task runner,
-    /// timing and compositor owners.
+    /// The frame whose controls posted the fade; the entry ends with it.
     frame: Weak<super::local_frame::LocalFrame>,
-    mouse: Rc<interaction::embedder::event_handler::MouseEventManagerState>,
-    overlay: RefCell<HashMap<usize, OverlayTimer>>,
-    generation: Cell<u64>,
 }
+// The fade timers live with their scrollable areas (Blink keeps the timer
+// on the ScrollableArea), not on the frame's stateless client. The areas of
+// every frame on this document sequence have distinct identities.
+thread_local! {
+    static OVERLAY_TIMERS: RefCell<HashMap<usize, OverlayTimer>> = RefCell::new(HashMap::new());
+    static OVERLAY_GENERATION: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The frame's owners for one pointer-control call.
+fn PointerState(client: &FrameClient) -> PointerFrameState {
+    // A child's owners resolve only while its Document is the frame's
+    // current one.
+    let (frame, doc) =
+        super::pointer_geometry::ClientOwners(client).expect("pointer runtime was retired");
+    let page = frame.Page().expect("live pointer scroll-control Page");
+    let identity = frame.state.Identity();
+    let child = (!frame.IsMainFrame()).then(|| (frame, doc.clone()));
+    PointerFrameState {
+        page,
+        doc,
+        identity,
+        child,
+    }
+}
+
+fn TimerTask(client: &FrameClient, task: ScrollbarTimerTask) -> super::popup_tasks::PageInteractionTask {
+    // The main frame's scrollbar timers are the Page's own task; a child's
+    // carry its frame identity and generation.
+    if client.IsMainFrame() {
+        super::popup_tasks::PageInteractionTask::Scrollbar(task)
+    } else {
+        let frame = client.Frame().expect("retained pointer Frame");
+        super::popup_tasks::PageInteractionTask::ChildScrollbar {
+            frame: frame.state.Identity(),
+            generation: frame.generation.get(),
+            task,
+        }
+    }
+}
+
+/// The main frame's scroll controls, held by Page code that has not yet
+/// moved to the main frame's `FrameClient`; every call is the client's.
+pub(super) struct PagePointerScrollControlsProvider(Rc<FrameClient>);
 impl PagePointerScrollControlsProvider {
     pub(super) fn new(
         page: Weak<PageState>,
-        mouse: Rc<interaction::embedder::event_handler::MouseEventManagerState>,
+        _mouse: Rc<interaction::embedder::event_handler::MouseEventManagerState>,
     ) -> Self {
         // Page::MainFrame: these are the main frame's controls.
-        let frame = page
-            .upgrade()
-            .map_or_else(Weak::new, |page| Rc::downgrade(&page.FrameTree().main_frame));
-        Self::ForFrame(InteractionScrollOwner::Root(MainDocumentPage::FromWeak(&page)), frame, mouse)
-    }
-    pub(super) fn ForChild(
-        frame: &Rc<super::local_frame::LocalFrame>,
-        runtime: &Rc<FrameDocument>,
-        mouse: Rc<interaction::embedder::event_handler::MouseEventManagerState>,
-    ) -> Self {
-        Self::ForFrame(
-            InteractionScrollOwner::Child {
-                frame: Rc::downgrade(frame),
-                runtime: Rc::downgrade(runtime),
-            },
-            Rc::downgrade(frame),
-            mouse,
-        )
-    }
-    fn ForFrame(
-        owner: InteractionScrollOwner,
-        frame: Weak<super::local_frame::LocalFrame>,
-        mouse: Rc<interaction::embedder::event_handler::MouseEventManagerState>,
-    ) -> Self {
-        Self {
-            owner,
-            frame,
-            mouse,
-            overlay: RefCell::new(HashMap::new()),
-            generation: Cell::new(0),
-        }
-    }
-    fn state(&self) -> PointerFrameState {
-        let page = self
-            .frame
-            .upgrade()
-            .and_then(|frame| frame.Page())
-            .expect("live pointer scroll-control Page");
-        // A child's owners resolve only while its runtime is the frame's
-        // current one.
-        let doc = self.owner.Doc().expect("pointer runtime was retired");
-        let identity = self.owner.FrameIdentity().expect("retained pointer Frame");
-        PointerFrameState {
-            page,
-            doc,
-            identity,
-            child: self.owner.ChildOwners(),
-        }
-    }
-    fn TimerTask(&self, task: ScrollbarTimerTask) -> super::popup_tasks::PageInteractionTask {
-        // The main frame's scrollbar timers are the Page's own task; a
-        // child's carry its frame identity and generation.
-        if let InteractionScrollOwner::Child { frame, .. } = &self.owner {
-            let frame = frame.upgrade().expect("retained pointer Frame");
-            super::popup_tasks::PageInteractionTask::ChildScrollbar {
-                frame: frame.state.Identity(),
-                generation: frame.generation.get(),
-                task,
-            }
-        } else {
-            super::popup_tasks::PageInteractionTask::Scrollbar(task)
-        }
+        Self(super::pointer_geometry::MainFrameClient(&page))
     }
 }
 impl PagePointerScrollControls for PagePointerScrollControlsProvider {
     fn MouseInScrollbarFrameRect(&self, owner: &Persistent<Scrollbar>) -> bool {
-        let point = self.mouse.LastKnownMousePositionInRootFrame();
-        let point = self.state().PointFromRoot(gfx::Point::new(
+        PagePointerScrollControls::MouseInScrollbarFrameRect(&*self.0, owner)
+    }
+    fn MonotonicTimeMicros(&self) -> i64 {
+        PagePointerScrollControls::MonotonicTimeMicros(&*self.0)
+    }
+    fn ScrollbarInteraction(
+        &self,
+        owner: &Persistent<Scrollbar>,
+        event: layout::values::NativeScrollbarInteraction,
+    ) -> io::Result<()> {
+        PagePointerScrollControls::ScrollbarInteraction(&*self.0, owner, event)
+    }
+    fn RunOverlayFadeTimer(&self, task: ScrollbarTimerTask) {
+        PagePointerScrollControls::RunOverlayFadeTimer(&*self.0, task)
+    }
+    fn PublishMacScrollbarAnimation(
+        &self,
+        owner: &Persistent<Scrollbar>,
+        thumb: f32,
+        track: f32,
+        width: i32,
+        thumb_dirty: bool,
+        track_dirty: bool,
+        hidden: Option<bool>,
+    ) {
+        PagePointerScrollControls::PublishMacScrollbarAnimation(
+            &*self.0,
+            owner,
+            thumb,
+            track,
+            width,
+            thumb_dirty,
+            track_dirty,
+            hidden,
+        )
+    }
+    fn ScrollbarPaintArtifactCompositorNeedsUpdate(&self) {
+        PagePointerScrollControls::ScrollbarPaintArtifactCompositorNeedsUpdate(&*self.0)
+    }
+    fn TargetThumbGeometry(&self, owner: &Persistent<Scrollbar>) -> (i32, i32) {
+        PagePointerScrollControls::TargetThumbGeometry(&*self.0, owner)
+    }
+    fn StartScrollbarTimer(
+        &self,
+        delay: std::time::Duration,
+        task: ScrollbarTimerTask,
+    ) -> io::Result<u64> {
+        PagePointerScrollControls::StartScrollbarTimer(&*self.0, delay, task)
+    }
+    fn CancelScrollbarTimer(&self, token: u64) {
+        PagePointerScrollControls::CancelScrollbarTimer(&*self.0, token)
+    }
+    fn ScrollbarPointFromRootFrame(
+        &self,
+        owner: &Persistent<Scrollbar>,
+        point: gfx::Point,
+    ) -> gfx::Point {
+        PagePointerScrollControls::ScrollbarPointFromRootFrame(&*self.0, owner, point)
+    }
+    fn InputEventsScaleFactor(&self) -> f32 {
+        PagePointerScrollControls::InputEventsScaleFactor(&*self.0)
+    }
+    fn CountScrollbarUse(&self, feature: ScrollbarThumbUse) {
+        PagePointerScrollControls::CountScrollbarUse(&*self.0, feature)
+    }
+    fn InjectScrollbarGesture(&self, request: ScrollbarGesture) -> io::Result<()> {
+        PagePointerScrollControls::InjectScrollbarGesture(&*self.0, request)
+    }
+    fn ResizeAreaForNode(&self, node: u64) -> Option<NativePointerResizeArea> {
+        PagePointerScrollControls::ResizeAreaForNode(&*self.0, node)
+    }
+    fn IsAbsolutePointInResizeControl(
+        &self,
+        area: &NativePointerResizeArea,
+        point: gfx::Point,
+    ) -> bool {
+        PagePointerScrollControls::IsAbsolutePointInResizeControl(&*self.0, area, point)
+    }
+    fn SetInResizeMode(&self, area: &NativePointerResizeArea, value: bool) {
+        PagePointerScrollControls::SetInResizeMode(&*self.0, area, value)
+    }
+    fn InResizeMode(&self, area: &NativePointerResizeArea) -> bool {
+        PagePointerScrollControls::InResizeMode(&*self.0, area)
+    }
+    fn HasLayerAndLayoutBox(&self, area: &NativePointerResizeArea) -> bool {
+        PagePointerScrollControls::HasLayerAndLayoutBox(&*self.0, area)
+    }
+    fn InitializeResizeTransform(
+        &self,
+        area: &NativePointerResizeArea,
+        point: gfx::Point,
+    ) -> gfx::Transform {
+        PagePointerScrollControls::InitializeResizeTransform(&*self.0, area, point)
+    }
+    fn Resize(
+        &self,
+        area: &NativePointerResizeArea,
+        point: gfx::Point,
+        transform: &gfx::Transform,
+    ) -> io::Result<()> {
+        PagePointerScrollControls::Resize(&*self.0, area, point, transform)
+    }
+}
+impl PagePointerScrollControls for FrameClient {
+    fn MouseInScrollbarFrameRect(&self, owner: &Persistent<Scrollbar>) -> bool {
+        // The frame's MouseEventManager (EventHandler::GetMouseEventManager).
+        let Some(interaction) = super::local_frame_scroll::ClientInteraction(self) else {
+            return false;
+        };
+        let point = interaction
+            .SourceInputOwners()
+            .mouse
+            .LastKnownMousePositionInRootFrame();
+        let point = PointerState(self).PointFromRoot(gfx::Point::new(
             point.x().floor() as i32,
             point.y().floor() as i32,
         ));
@@ -145,7 +231,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         bar.IsConnectedToScrollableArea() && bar.FrameRect().ContainsPoint(point)
     }
     fn MonotonicTimeMicros(&self) -> i64 {
-        self.state()
+        PointerState(self)
             .page
             .MainWindowPerformanceTiming()
             .MonotonicElapsed()
@@ -157,7 +243,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         owner: &Persistent<Scrollbar>,
         event: layout::values::NativeScrollbarInteraction,
     ) -> io::Result<()> {
-        let state = self.state();
+        let state = PointerState(self);
         // A Browser Page is an ordinary LocalFrame, including browser chrome.
         // It is not Blink's separate PagePopup widget.
         let update = state.Layout().borrow().Pointer().PointerScrollbarInteraction(
@@ -170,53 +256,67 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         };
         let identity = area.Identity();
         if update.stop_timer || update.schedule_after_us.is_some() {
-            if let Some(timer) = self.overlay.borrow_mut().remove(&identity) {
+            let timer = OVERLAY_TIMERS.with(|timers| timers.borrow_mut().remove(&identity));
+            if let Some(timer) = timer {
                 state.page.popup_tasks.Cancel(timer.token);
             }
         }
         if let Some(delay) = update.schedule_after_us {
-            let generation = self
-                .generation
-                .get()
-                .checked_add(1)
-                .expect("overlay timer generation");
-            self.generation.set(generation);
+            let generation = OVERLAY_GENERATION.with(|generation| {
+                let next = generation
+                    .get()
+                    .checked_add(1)
+                    .expect("overlay timer generation");
+                generation.set(next);
+                next
+            });
             let document = state.page.main.document.borrow().GetDocument().RootHandle();
             let token = state.page.popup_tasks.Post(
                 document,
                 delay as f64 / 1_000_000.,
-                self.TimerTask(ScrollbarTimerTask {
+                TimerTask(self, ScrollbarTimerTask {
                     scrollbar_identity: identity,
                     generation,
                     kind: ScrollbarTimerKind::OverlayFade,
                 }),
             );
-            self.overlay.borrow_mut().insert(
-                identity,
-                OverlayTimer {
-                    generation,
-                    token,
-                    area,
-                },
-            );
+            OVERLAY_TIMERS.with(|timers| {
+                let mut timers = timers.borrow_mut();
+                // A fade whose frame is gone ended with its frame.
+                timers.retain(|_, timer| timer.frame.strong_count() != 0);
+                timers.insert(
+                    identity,
+                    OverlayTimer {
+                        generation,
+                        token,
+                        area,
+                        frame: self.frame.clone(),
+                    },
+                );
+            });
         }
         state.page.ScheduleFrame();
         Ok(())
     }
     fn RunOverlayFadeTimer(&self, task: ScrollbarTimerTask) {
-        let timer = {
-            let mut timers = self.overlay.borrow_mut();
+        let timer = OVERLAY_TIMERS.with(|timers| {
+            let mut timers = timers.borrow_mut();
             if !timers
                 .get(&task.scrollbar_identity)
                 .is_some_and(|timer| timer.generation == task.generation)
             {
-                return;
+                return None;
             }
-            timers
-                .remove(&task.scrollbar_identity)
-                .expect("live overlay task")
+            Some(
+                timers
+                    .remove(&task.scrollbar_identity)
+                    .expect("live overlay task"),
+            )
+        });
+        let Some(timer) = timer else {
+            return;
         };
-        let state = self.state();
+        let state = PointerState(self);
         state.Layout().borrow_mut().Apply(state.Document().borrow().GetDocument(), LayoutMutation::Pointer(
             PointerMutation::ScrollbarFadeTimerFired(&timer.area),
         ));
@@ -232,7 +332,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         track_dirty: bool,
         hidden: Option<bool>,
     ) {
-        let state = self.state();
+        let state = PointerState(self);
         let update = {
             let layout = state.Layout().borrow();
             layout.Pointer().PublishPointerMacScrollbarAnimation(
@@ -271,10 +371,10 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         }
     }
     fn ScrollbarPaintArtifactCompositorNeedsUpdate(&self) {
-        self.state().page.ScheduleFrame();
+        PointerState(self).page.ScheduleFrame();
     }
     fn TargetThumbGeometry(&self, owner: &Persistent<Scrollbar>) -> (i32, i32) {
-        let state = self.state();
+        let state = PointerState(self);
         let scrollbar = unsafe { &*owner.Get() };
         let input = scrollbar
             .InputScrollState()
@@ -299,12 +399,12 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         delay: std::time::Duration,
         task: ScrollbarTimerTask,
     ) -> io::Result<u64> {
-        let state = self.state();
+        let state = PointerState(self);
         let document = state.page.main.document.borrow().GetDocument().RootHandle();
         Ok(state
             .page
             .popup_tasks
-            .Post(document, delay.as_secs_f64(), self.TimerTask(task))
+            .Post(document, delay.as_secs_f64(), TimerTask(self, task))
             .0)
     }
     fn CancelScrollbarTimer(&self, token: u64) {
@@ -319,7 +419,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         owner: &Persistent<Scrollbar>,
         point: gfx::Point,
     ) -> gfx::Point {
-        let state = self.state();
+        let state = PointerState(self);
         // Each Page is its own local root. FrameView conversion is identity;
         // the resident scrollbar owner then performs its box-local conversion.
         let point = state.Layout().borrow().Pointer().PointerScrollbarPointFromRootFrame(
@@ -359,17 +459,17 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
             ScrollbarThumbUse::VerticalTrack => WebFeature::kScrollbarUseVerticalScrollbarTrack,
             ScrollbarThumbUse::HorizontalTrack => WebFeature::kScrollbarUseHorizontalScrollbarTrack,
         };
-        self.state()
+        PointerState(self)
             .Document()
             .borrow()
             .GetDocument()
             .CountUse(feature);
     }
     fn InjectScrollbarGesture(&self, request: ScrollbarGesture) -> io::Result<()> {
-        self.state().page.InjectScrollbarGesture(request)
+        PointerState(self).page.InjectScrollbarGesture(request)
     }
     fn ResizeAreaForNode(&self, node: u64) -> Option<NativePointerResizeArea> {
-        let state = self.state();
+        let state = PointerState(self);
         state.EnsureLayoutOutput();
         let area = state.Layout().borrow().Pointer().PointerResizeAreaForNode(node);
         area
@@ -379,7 +479,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         area: &NativePointerResizeArea,
         point: gfx::Point,
     ) -> bool {
-        let state = self.state();
+        let state = PointerState(self);
         let contains = state
             .Layout()
             .borrow()
@@ -387,19 +487,19 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         contains
     }
     fn SetInResizeMode(&self, area: &NativePointerResizeArea, value: bool) {
-        let state = self.state();
+        let state = PointerState(self);
         state.Layout().borrow_mut().Apply(state.Document().borrow().GetDocument(), LayoutMutation::Pointer(
             PointerMutation::SetResizeAreaInResizeMode { area, value },
         ));
     }
     fn InResizeMode(&self, area: &NativePointerResizeArea) -> bool {
-        self.state()
+        PointerState(self)
             .Layout()
             .borrow()
             .Pointer().PointerResizeAreaInResizeMode(area)
     }
     fn HasLayerAndLayoutBox(&self, area: &NativePointerResizeArea) -> bool {
-        self.state()
+        PointerState(self)
             .Layout()
             .borrow()
             .Pointer().PointerResizeAreaHasLayerAndLayoutBox(area)
@@ -409,7 +509,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         area: &NativePointerResizeArea,
         point: gfx::Point,
     ) -> gfx::Transform {
-        let state = self.state();
+        let state = PointerState(self);
         let transform = state
             .Layout()
             .borrow()
@@ -422,7 +522,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         point: gfx::Point,
         transform: &gfx::Transform,
     ) -> io::Result<()> {
-        let state = self.state();
+        let state = PointerState(self);
         let plan =
             state
                 .Layout()

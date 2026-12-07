@@ -762,10 +762,8 @@ impl Page {
                             native_paths: Arc::new(
                                 paint_skia::svg_shape_path::SkiaNativePathFactory,
                             ),
-                            editing_positions: Rc::new(
-                                resident_editing_positions::PageResidentEditingPositions(
-                                    Rc::downgrade(&self.state),
-                                ),
+                            editing_positions: FrameClient::For(
+                                &self.state.FrameTree().main_frame,
                             ),
                         },
                     )?
@@ -819,141 +817,22 @@ impl Page {
     }
 }
 
-impl interaction::embedder::scroll::LocalFrameScrollHost
-    for PageInteractionScrollHost
-{
-    fn WithLayout(&self, query: &mut dyn FnMut(&mut layout::LayoutEngine)) -> bool {
-        self.owner.WithLayout(|layout| query(layout)).is_some()
-    }
-
-    fn ScrollAnimatorEnabled(&self) -> bool {
-        self.owner
-            .Page()
-            .is_some_and(|state| state.has_begin_frame_source.get())
-    }
-
-    fn AnimationTime(&self) -> Option<CompositorTimeTicks> {
-        let state = self.owner.Page()?;
-        Some(state.compositor_executor.TimeTicks(std::time::Instant::now()))
-    }
-
-    fn ProgrammaticScrollAnimators(
-        &self,
-    ) -> Option<Rc<interaction::embedder::scroll::ProgrammaticScrollAnimatorRegistry>>
-    {
-        self.owner.ProgrammaticAnimators()
-    }
-
-    fn FocusedNodeId(&self) -> Option<u64> {
-        self.owner.FocusedNodeId()
-    }
-
-    fn MousePressed(&self) -> bool {
-        self.mouse.MousePressed()
-    }
-
-    fn BubbleLogicalScrollInParentFrame(
-        &self,
-        direction: interaction::embedder::scroll::ScrollDirection,
-        granularity: interaction::embedder::scroll::ScrollGranularity,
-    ) -> bool {
-        self.owner
-            .BubbleLogicalScrollInParentFrame(direction, granularity)
-    }
-
-    fn AutoscrollController(
-        &self,
-    ) -> Option<Rc<dyn interaction::embedder::scroll::ScrollAutoscrollController>>
-    {
-        self.owner.AutoscrollController()
-    }
-
-    fn KeyboardEventManager(
-        &self,
-    ) -> Option<Rc<dyn interaction::embedder::scroll::ScrollKeyboardEventManager>>
-    {
-        Some(self.keyboard.clone())
-    }
-}
-
-impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrameGeometry {
+/// The main frame's MouseFrameGeometry, held by Page code that has not yet
+/// moved to the main frame's `FrameClient`; every call is the client's
+/// (the drag images are the main frame's own recordings).
+impl MouseFrameGeometry for PageMouseFrameGeometry {
     fn AcceptsLoadDrops(&self) -> bool {
-        self.0
-            .upgrade()
-            .is_some_and(|state| state.client.borrow().AcceptsLoadDrops())
+        MouseFrameGeometry::AcceptsLoadDrops(&*self.Client())
     }
     fn LoadDroppedURL(&self, url: &str, foreground: bool, user_activation: bool) {
-        let Some(state) = self.0.upgrade() else {
-            return;
-        };
-        let origin = state
-            .main.document
-            .borrow()
-            .GetDocument()
-            .SecurityContext()
-            .Origin()
-            .DeriveNewOpaqueOrigin();
-        let request = DropNavigationRequest {
-            request: URLRequest {
-                url: url.to_owned(),
-                navigation: Some(navigation_history::NavigationRequestMetadata {
-                    load_type: navigation_history::FrameLoadType::Standard,
-                    history_item: None,
-                    back_entries: Arc::from([]),
-                    forward_entries: Arc::from([]),
-                    navigation_api_state: None,
-                    navigation_type: navigation_history::WebNavigationType::Other,
-                    is_browser_initiated: false,
-                    had_transient_user_activation: user_activation,
-                    requestor_origin: Some(navigation_history::RequestorOrigin::Opaque(
-                        origin.OpaqueNonce().expect("unique opaque drop origin"),
-                    )),
-                    propagated_text_fragment_token: None,
-                    internal_scroll_to_text_fragment: None,
-                }),
-                ..Default::default()
-            },
-            foreground,
-        };
-        state.client.borrow_mut().DidRequestDropNavigation(&request);
+        MouseFrameGeometry::LoadDroppedURL(&*self.Client(), url, foreground, user_activation)
     }
     fn EnumerateDroppedDirectory(&self, target: u64, directory: Arc<fileapi::File>) -> bool {
-        let Some(state) = self.0.upgrade() else {
-            return false;
-        };
-        static NEXT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let request_id = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let document_identity = state
-            .main.document
-            .borrow()
-            .GetDocument()
-            .RootHandle()
-            .Identity();
-        state
-            .main.directory_drop_requests
-            .borrow_mut()
-            .insert(target, request_id);
-        let accepted =
-            state
-                .client
-                .borrow()
-                .EnumerateDroppedDirectory(DirectoryEnumerationRequest {
-                    request_id,
-                    document_identity,
-                    target,
-                    directory,
-                });
-        if !accepted {
-            state.main.directory_drop_requests.borrow_mut().remove(&target);
-        }
-        accepted
+        MouseFrameGeometry::EnumerateDroppedDirectory(&*self.Client(), target, directory)
     }
     fn DragTargetStateChanged(&self) {
-        if let Some(state) = self.0.upgrade() {
-            state.InvalidateStylePreservingGeometry();
-        }
+        MouseFrameGeometry::DragTargetStateChanged(&*self.Client())
     }
-
     fn NodeDragImage(
         &self,
         node: u64,
@@ -985,213 +864,105 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
     > {
         PageMouseFrameGeometry::LinkDragImage(self, url, label)
     }
-
     fn HasContentLayout(&self) -> bool {
-        self.0.upgrade().is_some_and(|state| {
-            state
-                .main.layout
-                .borrow()
-                .Scroll()
-                .LogicalScrollLayoutView()
-                .is_some()
-        })
+        MouseFrameGeometry::HasContentLayout(&*self.Client())
     }
     fn DragFrameToViewport(&self, point: gfx::Point) -> Option<gfx::Point> {
-        // This Page is the actual local root and its VisualViewport currently
-        // has no pinch offset/scale, matching its compositor viewport metadata.
-        self.HasFrameView().then_some(point)
+        MouseFrameGeometry::DragFrameToViewport(&*self.Client(), point)
     }
-
     fn AutoscrollLayoutForNode(
         &self,
         node: u64,
     ) -> Option<Rc<dyn interaction::embedder::event_handler::AutoscrollLayout>>
     {
-        mouse_autoscroll::LayoutForNode(
-            local_frame_scroll::InteractionScrollOwner::Root(MainDocumentPage::FromWeak(&self.0)),
-            node,
-        )
+        MouseFrameGeometry::AutoscrollLayoutForNode(&*self.Client(), node)
     }
     fn ScheduleAutoscrollAnimation(&self) {
-        if let Some(state) = self.0.upgrade() {
-            state.animation_begin_frame_requested.set(true);
-        }
+        MouseFrameGeometry::ScheduleAutoscrollAnimation(&*self.Client())
     }
-
     fn StartSystemDrag(
         &self,
         request: interaction::embedder::drag::SystemDragRequest,
     ) -> interaction::embedder::drag::SystemDragSupport {
-        let Some(state) = self.0.upgrade() else {
-            return interaction::embedder::drag::SystemDragSupport::Unsupported;
-        };
-        let result = state.client.borrow().StartSystemDrag(request);
-        result
+        MouseFrameGeometry::StartSystemDrag(&*self.Client(), request)
     }
     fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::result::LayoutOutput<'_>)) -> bool {
-        let Some(state) = self.0.upgrade() else {
-            return false;
-        };
-        state.EnsureLayoutOutput();
-        let _document_lease = LeaseLayoutDocument(&state.main.document);
-        let layout = state.main.layout.borrow();
-        let Some(output) = layout.Query().Output() else {
-            return false;
-        };
-        read(output);
-        true
+        MouseFrameGeometry::WithLayoutOutput(&*self.Client(), read)
     }
     fn SimulatedClickRootFrameCenter(
         &self,
         node: u64,
     ) -> Option<(foundation::PhysicalOffset, f32)> {
-        let state = self.0.upgrade()?;
-        let layout = state.main.layout.borrow();
-        let object = layout.Pointer().MouseCoordinateLayout(node)?;
-        layout.Pointer().SimulatedClickRootFrameCenter(&object)
+        MouseFrameGeometry::SimulatedClickRootFrameCenter(&*self.Client(), node)
     }
     fn HasFrameView(&self) -> bool {
-        self.0.upgrade().is_some_and(|state| {
-            state.main.document.borrow().GetDocument().IsActive()
-                && state.main.layout.borrow().Query().Output().is_some()
-        })
+        MouseFrameGeometry::HasFrameView(&*self.Client())
     }
-
     fn LayoutZoomFactor(&self) -> Option<f32> {
-        let state = self.0.upgrade()?;
-        let zoom = state
-            .main.layout
-            .borrow()
-            .Query().GetConstraints()
-            .layout_zoom_factor as f32;
-        Some(zoom)
+        MouseFrameGeometry::LayoutZoomFactor(&*self.Client())
     }
-
     fn DevicePixelRatio(&self) -> Option<f64> {
-        let state = self.0.upgrade()?;
-        let device_pixel_ratio = state
-            .main.layout
-            .borrow()
-            .Query().GetConstraints()
-            .device_pixel_ratio;
-        Some(device_pixel_ratio)
+        MouseFrameGeometry::DevicePixelRatio(&*self.Client())
     }
-
     fn LayoutViewportScrollOffset(&self) -> Option<(i32, i32)> {
-        let state = self.0.upgrade()?;
-        let offset = state
-            .main.layout
-            .borrow()
-            .Pointer().MouseLayoutViewportScrollOffsetInt();
-        offset
+        MouseFrameGeometry::LayoutViewportScrollOffset(&*self.Client())
     }
-
     fn HasLayoutObject(&self, node_id: u64) -> bool {
-        self.0.upgrade().is_some_and(|state| {
-            state
-                .main.layout
-                .borrow()
-                .EventRegistry()
-                .EventRegistryLayout(Some(node_id))
-                .is_some()
-        })
+        MouseFrameGeometry::HasLayoutObject(&*self.Client(), node_id)
     }
-
     fn IsUserScrollable(&self, node_id: u64) -> bool {
-        self.0.upgrade().is_some_and(|state| {
-            let _document_lease = LeaseLayoutDocument(&state.main.document);
-            let engine = state.main.layout.borrow();
-            let result = engine
-                .Query().Output()
-                .and_then(|output| output.Node(node_id))
-                .is_some_and(|node| node.FocusNavigationFacts().is_user_scrollable);
-            result
-        })
+        MouseFrameGeometry::IsUserScrollable(&*self.Client(), node_id)
     }
-
     fn IsCanvasLayoutObject(&self, node_id: u64) -> bool {
-        self.0.upgrade().is_some_and(|state| {
-            let _document_lease = LeaseLayoutDocument(&state.main.document);
-            let engine = state.main.layout.borrow();
-            let result = engine
-                .Query().Output()
-                .and_then(|output| output.Node(node_id))
-                .is_some_and(|node| node.FocusNavigationFacts().is_canvas);
-            result
-        })
+        MouseFrameGeometry::IsCanvasLayoutObject(&*self.Client(), node_id)
     }
-
     fn ConvertFromRootFrame(
         &self,
         point: interaction::input_events::web::PointF,
     ) -> Option<interaction::input_events::web::PointF> {
-        self.HasFrameView().then_some(point)
+        MouseFrameGeometry::ConvertFromRootFrame(&*self.Client(), point)
     }
-
     fn RootFrameToViewport(
         &self,
         point: gfx::PointF,
     ) -> Option<gfx::PointF> {
-        if !self.HasFrameView() {
-            return None;
-        }
-        let state = self.0.upgrade()?;
-        let point = state.web_view_zoom.borrow().RootFrameToViewport(point);
-        Some(point)
+        MouseFrameGeometry::RootFrameToViewport(&*self.Client(), point)
     }
-
     fn NonLocatedContextMenuCoordinates(&self) -> Option<interaction::embedder::event_handler::NativeContextMenuFrameCoordinates>{
-        if !self.HasFrameView() {
-            return None;
-        }
-        let state = self.0.upgrade()?;
-        let widget = state.context_menu_widget_geometry.get()?;
-        let constraints = state.constraints.borrow();
-        // This provider is constructed for the Page domain's actual local
-        // root. Its VisualViewport currently has no pinch scale/offset, as
-        // recorded by the same compositor metadata producer.
-        let coordinates = interaction::embedder::event_handler::NativeContextMenuFrameCoordinates {
-            visual_viewport_offset: gfx::PointF::default(),
-            visual_viewport_scale: 1.0,
-            visual_viewport_size: gfx::Size::new(
-                (constraints.available_size.width * constraints.layout_zoom_factor).round() as i32,
-                (constraints.available_size.height * constraints.layout_zoom_factor).round() as i32,
-            ),
-            widget_screen_origin_dip: widget.screen_origin_dip,
-            blink_to_dip_scale: widget.blink_to_dip_scale,
-            outermost_main_frame: true,
-        };
-        coordinates.IsValid().then_some(coordinates)
+        MouseFrameGeometry::NonLocatedContextMenuCoordinates(&*self.Client())
     }
     fn NonLocatedRectFromRootFrame(
         &self,
         rect: gfx::Rect,
     ) -> Option<gfx::Rect> {
-        // LocalFrameView::ConvertFromRootFrame's ParentFrameView()==nullptr
-        // branch. Child frame views are separate LocalFrame owners and never
-        // use this Page-local-root provider.
-        self.HasFrameView().then_some(rect)
+        MouseFrameGeometry::NonLocatedRectFromRootFrame(&*self.Client(), rect)
     }
     fn NonLocatedPointToRootFrame(
         &self,
         point: gfx::Point,
     ) -> Option<gfx::Point> {
-        self.HasFrameView().then_some(point)
+        MouseFrameGeometry::NonLocatedPointToRootFrame(&*self.Client(), point)
     }
     fn NonLocatedRectToRootFrame(
         &self,
         rect: gfx::Rect,
     ) -> Option<gfx::Rect> {
-        self.HasFrameView().then_some(rect)
+        MouseFrameGeometry::NonLocatedRectToRootFrame(&*self.Client(), rect)
     }
-
     fn PointerLockPosition(
         &self,
     ) -> Option<(
         interaction::input_events::web::PointF,
         interaction::input_events::web::PointF,
     )> {
-        // Browser has no pointer-lock controller owner yet.
-        None
+        MouseFrameGeometry::PointerLockPosition(&*self.Client())
+    }
+}
+
+use interaction::embedder::event_handler::MouseFrameGeometry;
+impl PageMouseFrameGeometry {
+    /// The main frame's client (Page::MainFrame).
+    fn Client(&self) -> Rc<FrameClient> {
+        pointer_geometry::MainFrameClient(&self.0)
     }
 }

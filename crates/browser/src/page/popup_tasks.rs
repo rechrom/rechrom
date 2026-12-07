@@ -397,17 +397,12 @@ impl PopupLifecycleServices for PagePopupLifecycleServices {
     }
 }
 
-/// The frame view's scrollable areas for GestureManager's gesture-start
-/// animation cancellation (gesture_manager.cc:216-224).
-pub(super) struct PageFrameViewScrollableAreas {
-    /// The main frame, whose LocalFrameView's scrollable areas these are.
-    frame: Weak<super::local_frame::LocalFrame>,
-}
+/// The main frame's view scrollable areas, held by Page code that has not yet
+/// moved to the main frame's `FrameClient`; every call is the client's.
+pub(super) struct PageFrameViewScrollableAreas(Rc<FrameClient>);
 impl PageFrameViewScrollableAreas {
     pub(super) fn new(state: &Rc<PageState>) -> Self {
-        Self {
-            frame: Rc::downgrade(&state.FrameTree().main_frame),
-        }
+        Self(FrameClient::For(&state.FrameTree().main_frame))
     }
 }
 struct PageGestureScrollableArea {
@@ -430,14 +425,17 @@ impl interaction::embedder::event_handler::GestureScrollableArea
         }
     }
 }
-impl LocalFrameViewScrollableAreas for PageFrameViewScrollableAreas {
+/// The frame view's scrollable areas for GestureManager's gesture-start
+/// animation cancellation (gesture_manager.cc:216-224): the LocalFrameView's
+/// registered areas with the frame's user ScrollAnimators.
+impl LocalFrameViewScrollableAreas for FrameClient {
     fn ScrollableAreas(
         &self,
     ) -> Vec<Rc<dyn interaction::embedder::event_handler::GestureScrollableArea>> {
-        let Some(frame) = self.frame.upgrade() else {
+        let (Some(frame), Some(document)) = (self.Frame(), self.Document()) else {
             return Vec::new();
         };
-        let (Some(page), Some(document)) = (frame.Page(), frame.Tree().and_then(|tree| tree.FrameDocument(tree.root))) else {
+        let Some(page) = frame.Page() else {
             return Vec::new();
         };
         let animators = page.interaction_engine.Scrolling().UserScrollAnimators(frame.state.Identity());
@@ -454,6 +452,14 @@ impl LocalFrameViewScrollableAreas for PageFrameViewScrollableAreas {
             .collect()
     }
 }
+impl LocalFrameViewScrollableAreas for PageFrameViewScrollableAreas {
+    fn ScrollableAreas(
+        &self,
+    ) -> Vec<Rc<dyn interaction::embedder::event_handler::GestureScrollableArea>> {
+        LocalFrameViewScrollableAreas::ScrollableAreas(&*self.0)
+    }
+}
+
 
 impl PageState {
     pub(super) fn ApplyPopupMutationWithoutScript(

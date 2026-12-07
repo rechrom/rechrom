@@ -146,6 +146,23 @@ impl InteractionScrollOwner {
             Self::Child { frame, .. } => frame.upgrade(),
         }
     }
+    /// The frame's LocalFrameView services for these owners: the main
+    /// frame's client, or the child frame's bound to its Document.
+    pub(super) fn FrameClient(&self) -> Rc<FrameClient> {
+        match self {
+            Self::Root(page) => match page.upgrade() {
+                Some(page) => FrameClient::For(&page.FrameTree().main_frame),
+                None => Rc::new(FrameClient {
+                    frame: Weak::new(),
+                    document: None,
+                }),
+            },
+            Self::Child { frame, runtime } => Rc::new(FrameClient {
+                frame: frame.clone(),
+                document: Some(runtime.clone()),
+            }),
+        }
+    }
     pub(super) fn ChildOwners(&self) -> Option<(Rc<LocalFrame>, Rc<FrameDocument>)> {
         let Self::Child { frame, runtime } = self else {
             return None;
@@ -315,11 +332,9 @@ impl InteractionScrollOwner {
     /// the ScrollingUnit assembles and keeps the frame's scroll owners; the
     /// Page applies each ScrollEffect they emit at the moment it is emitted.
     pub(super) fn Assemble(&self, engine: &interaction::Interaction<'_>) -> Rc<LocalFrameScrollOwners> {
-        let host = Rc::new(PageInteractionScrollHost {
-            owner: self.clone(),
-            mouse: engine.SourceInputOwners().mouse.clone(),
-            keyboard: engine.SourceInputOwners().keyboard.clone(),
-        });
+        // The frame's LocalFrameView services lend the scroll owners its
+        // LayoutEngine and frame facts.
+        let host = self.FrameClient();
         let owners = self
             .Page()
             .expect("frame scroll owners assemble in a live Page")
@@ -387,16 +402,92 @@ impl InteractionScrollOwner {
 }
 
 /// PaintLayerScrollableArea::ScheduleAnimation's GetChromeClient() check for
-/// the frame's ProgrammaticScrollAnimators: the root frame accepts while its
-/// Page has a BeginFrame source; a child frame additionally only while the
-/// animators' document is still the frame's current runtime.
-impl interaction::embedder::scroll::ProgrammaticScrollFrameHost
-    for InteractionScrollOwner
-{
+/// the frame's ProgrammaticScrollAnimators: the frame accepts while its Page
+/// has a BeginFrame source and, for a child frame, only while the animators'
+/// Document is still the frame's current one.
+impl interaction::embedder::scroll::ProgrammaticScrollFrameHost for FrameClient {
     fn CanScheduleAnimation(&self) -> bool {
-        self.Page()
+        ClientScrollOwner(self)
+            .Page()
             .is_some_and(|page| page.has_begin_frame_source.get())
     }
+}
+
+/// What a frame's scroll owners borrow from the frame (LocalFrameView /
+/// LocalFrame / Page): the frame's live LayoutEngine for one call, and the
+/// frame facts and services Blink reads through LocalFrame / Page.
+/// Unsupported source owners remain explicit `None`.
+impl interaction::embedder::scroll::LocalFrameScrollHost for FrameClient {
+    fn WithLayout(&self, query: &mut dyn FnMut(&mut layout::LayoutEngine)) -> bool {
+        ClientScrollOwner(self).WithLayout(|layout| query(layout)).is_some()
+    }
+
+    fn ScrollAnimatorEnabled(&self) -> bool {
+        ClientScrollOwner(self)
+            .Page()
+            .is_some_and(|state| state.has_begin_frame_source.get())
+    }
+
+    fn AnimationTime(&self) -> Option<CompositorTimeTicks> {
+        let state = ClientScrollOwner(self).Page()?;
+        Some(state.compositor_executor.TimeTicks(std::time::Instant::now()))
+    }
+
+    fn ProgrammaticScrollAnimators(&self) -> Option<Rc<ProgrammaticScrollAnimatorRegistry>> {
+        ClientScrollOwner(self).ProgrammaticAnimators()
+    }
+
+    fn FocusedNodeId(&self) -> Option<u64> {
+        ClientScrollOwner(self).FocusedNodeId()
+    }
+
+    fn MousePressed(&self) -> bool {
+        // EventHandler::MousePressed: the frame's MouseEventManager.
+        ClientInteraction(self)
+            .is_some_and(|interaction| interaction.SourceInputOwners().mouse.MousePressed())
+    }
+
+    fn BubbleLogicalScrollInParentFrame(
+        &self,
+        direction: ScrollDirection,
+        granularity: ScrollGranularity,
+    ) -> bool {
+        ClientScrollOwner(self).BubbleLogicalScrollInParentFrame(direction, granularity)
+    }
+
+    fn AutoscrollController(&self) -> Option<Rc<dyn ScrollAutoscrollController>> {
+        ClientScrollOwner(self).AutoscrollController()
+    }
+
+    fn KeyboardEventManager(
+        &self,
+    ) -> Option<Rc<dyn interaction::embedder::scroll::ScrollKeyboardEventManager>> {
+        // EventHandler's KeyboardEventManager of the frame.
+        let interaction = ClientInteraction(self)?;
+        let keyboard = interaction.SourceInputOwners().keyboard.clone();
+        Some(keyboard)
+    }
+}
+
+/// The scroll owners `client` serves: the main frame's (while its Document
+/// is the Page's main Document) or the child frame's bound Document's.
+pub(super) fn ClientScrollOwner(client: &FrameClient) -> InteractionScrollOwner {
+    match &client.document {
+        None => InteractionScrollOwner::Root(MainDocumentPage::FromWeak(
+            &client.Page().map_or_else(Weak::new, |page| Rc::downgrade(&page)),
+        )),
+        Some(runtime) => InteractionScrollOwner::Child {
+            frame: client.frame.clone(),
+            runtime: runtime.clone(),
+        },
+    }
+}
+
+/// The frame's Interaction (its EventHandler managers), the main frame's
+/// included.
+pub(super) fn ClientInteraction(client: &FrameClient) -> Option<interaction::Interaction<'static>> {
+    let frame = client.Frame()?;
+    frame.Tree()?.FocusInteraction(frame.state.Identity())
 }
 
 /// The child frame's handle on the scroll owners its ScrollingUnit entry
