@@ -287,8 +287,8 @@ impl InteractionHost for FrameClient {
                 gfx::Point::new(point.x().floor() as i32, point.y().floor() as i32),
             );
         use interaction::embedder::hit_test::PagePointerGeometry;
-        let mut hit = super::pointer_geometry::PagePointerGeometryProvider(Rc::downgrade(&page))
-            .HitTest(
+        let mut hit = PagePointerGeometry::HitTest(
+                &*FrameClient::For(&domain.main_frame),
                 location,
                 interaction::embedder::hit_test::RequestType::kReadOnly
                     as u32
@@ -407,9 +407,7 @@ impl NativeEventHandlerEmbedding {
         }
         let frame = domain.FrameOrMain(token).expect("attached native Frame");
         let geometry: Rc<dyn PagePointerGeometry> = if frame.IsMainFrame() {
-            Rc::new(super::pointer_geometry::PagePointerGeometryProvider(
-                Rc::downgrade(&page),
-            ))
+            FrameClient::For(&frame)
         } else {
             let runtime = frame
                 .runtime
@@ -480,16 +478,8 @@ impl PageEventHandlerEmbedding for NativeEventHandlerEmbedding {
     }
 }
 
-/// ChromeClient::... through the frame's Page (Frame::GetPage).
-fn ChromePage(frame: &EventHandlerFrameAt) -> Rc<PageState> {
-    frame
-        .domain
-        .main_frame
-        .Page()
-        .expect("live ChromeClient Page")
-}
 fn ApplyChromeEffect(frame: &EventHandlerFrameAt, effect: EventHandlerChromeEffect) {
-    ChromePage(frame)
+    frame.domain.Page().expect("live ChromeClient Page")
         .interaction_engine.Current()
         .Output()
         .EmitChromeEffect(effect);
@@ -571,7 +561,7 @@ fn SelectNativeCursor(
     result: &interaction::embedder::hit_test::PointerHitResult,
 ) {
     let domain = &frame.domain;
-    let page = ChromePage(frame);
+    let page = frame.domain.Page().expect("live ChromeClient Page");
     let identity = result
         .InnerNode()
         .and_then(|node| frame.HitNodeFrameIdentity(node));
@@ -606,7 +596,7 @@ fn SelectNativeCursor(
 impl PageEventHandlerChromeClient for FrameClient {
     fn WillDispatchPointerDown(&self, target: &EventTargetRef) {
         let frame = self.EventHandlerFrame();
-        let client = ChromePage(&frame)
+        let client = frame.domain.Page().expect("live ChromeClient Page")
             .native_event_handler_host
             .autofill_clients
             .borrow()
@@ -626,7 +616,7 @@ impl PageEventHandlerChromeClient for FrameClient {
     }
     fn DidDispatchMouseDown(&self, target: &EventTargetRef) {
         let frame = self.EventHandlerFrame();
-        let page = ChromePage(&frame);
+        let page = frame.domain.Page().expect("live ChromeClient Page");
         let autofill = page
             .native_event_handler_host
             .autofill_clients
@@ -662,7 +652,7 @@ impl PageEventHandlerChromeClient for FrameClient {
         result: &interaction::embedder::event_handler::HitTestResult,
     ) {
         let frame = self.EventHandlerFrame();
-        let page = ChromePage(&frame);
+        let page = frame.domain.Page().expect("live ChromeClient Page");
         let url = result
             .AbsoluteLinkURL()
             .map(|url| url.GetString().to_owned());
@@ -715,7 +705,7 @@ impl PageEventHandlerChromeClient for FrameClient {
     }
     fn ClearToolTip(&self) {
         let frame = self.EventHandlerFrame();
-        ChromePage(&frame)
+        frame.domain.Page().expect("live ChromeClient Page")
             .interaction_engine.Current()
             .Output()
             .ClearToolTip(frame.token);
@@ -728,7 +718,7 @@ impl PageEventHandlerCursorClient for FrameClient {
     fn CursorUpdateTimerFired(&self) {
         let frame = self.EventHandlerFrame();
         let domain = &frame.domain;
-        let page = ChromePage(&frame);
+        let page = frame.domain.Page().expect("live ChromeClient Page");
         if page.autoscroll_cursor_overridden.get() {
             return;
         }
@@ -749,8 +739,7 @@ impl PageEventHandlerCursorClient for FrameClient {
             .LastKnownMousePositionInViewport();
         let point = page.web_view_zoom.borrow().ViewportToRootFrame(point);
         let location = HitTestLocation::FromPointF(point);
-        let result = super::pointer_geometry::PagePointerGeometryProvider(Rc::downgrade(&page))
-            .HitTest(location.clone(), interaction::embedder::hit_test::RequestType::kReadOnly as u32
+        let result = PagePointerGeometry::HitTest(&*FrameClient::For(&domain.main_frame), location.clone(), interaction::embedder::hit_test::RequestType::kReadOnly as u32
                 | interaction::embedder::hit_test::RequestType::kAllowChildFrameContent as u32)
             .unwrap_or_else(|error| std::panic::panic_any(InteractionError::SourceInput(format!("cursor timer: {error:?}"))));
         SelectNativeCursor(&frame, &location, &result.result);

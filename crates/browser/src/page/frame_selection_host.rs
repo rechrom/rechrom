@@ -3,7 +3,7 @@
 //! in Interaction; this assembly only routes native engine and platform effects.
 //! The frame's `FrameClient` serves the main frame and every child frame:
 //! each reads its own frame's `FrameDocument` (`FrameClient::BoundOwners`).
-use super::local_frame_focus::LocalFrameOwners;
+use super::frame_client::LocalFrameOwners;
 use super::*;
 
 impl FrameClient {
@@ -625,10 +625,8 @@ impl interaction::embedder::editing::PageFrameSelectionHost
             return state.frame.CaretSelectionForContentsPoint(&state.document, point);
         }
         let settings = state.page.interaction_text_settings.borrow().clone()?;
-        let geometry = pointer_geometry::PagePointerGeometryProvider(Rc::downgrade(&state.page));
         // visible_units.cc:490-505 calls LayoutView::HitTest with these flags.
-        let hit = geometry
-            .Query(|query| {
+        let hit = pointer_geometry::PointerQuery(self, |query| {
                 query.HitTestInLocalFrame(
                     HitTestLocation::FromPhysicalOffset(foundation::PhysicalOffset::new(
                         foundation::LayoutUnit::FromDoubleRound(f64::from(point.0)),

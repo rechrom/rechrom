@@ -190,19 +190,19 @@ impl PageState {
             .map(|image| image.map(Packet))
     }
 }
-impl PageMouseFrameGeometry {
-    pub(super) fn NodeDragImage(&self, node: u64) -> io::Result<Option<Arc<DragImageBitmap>>> {
+/// The main frame's drag images: they paint through the local root's
+/// PaintController (LocalFrameView::PaintOutsideOfLifecycle).
+impl FrameClient {
+    pub(super) fn MainFrameNodeDragImage(&self, node: u64) -> io::Result<Option<Arc<DragImageBitmap>>> {
         let state = self
-            .0
-            .upgrade()
+            .Page()
             .ok_or_else(|| io::Error::other("detached drag document"))?;
         let guard = DraggedNode {
             frame: state.FrameTree().main_frame.clone(),
             node,
         };
         guard.Set(true);
-        pointer_geometry::PagePointerGeometryProvider(self.0.clone())
-            .PrepareLifecycleExceptPaint()
+        PagePointerGeometry::PrepareLifecycleExceptPaint(self)
             .map_err(|error| io::Error::other(format!("{error:?}")))?;
         let main = state.main.Current();
         let geometry = {
@@ -237,19 +237,17 @@ impl PageMouseFrameGeometry {
         drop(guard);
         result
     }
-    pub(super) fn SelectionDragOverlay(&self) -> io::Result<DragOverlay> {
+    pub(super) fn MainFrameSelectionDragOverlay(&self) -> io::Result<DragOverlay> {
         let state = self
-            .0
-            .upgrade()
+            .Page()
             .ok_or_else(|| io::Error::other("detached drag document"))?;
-        let Some(selection) = Self::CurrentSelection(&state) else {
+        let Some(selection) = PageMouseFrameGeometry::CurrentSelection(&state) else {
             return Ok(DragOverlay::default());
         };
         if selection.anchor == selection.focus {
             return Ok(DragOverlay::default());
         }
-        pointer_geometry::PagePointerGeometryProvider(self.0.clone())
-            .PrepareLifecycleExceptPaint()
+        PagePointerGeometry::PrepareLifecycleExceptPaint(self)
             .map_err(|error| io::Error::other(format!("{error:?}")))?;
         let main = state.main.Current();
         let selection_host = FrameClient::For(&state.FrameTree().main_frame);
@@ -281,14 +279,13 @@ impl PageMouseFrameGeometry {
             rect: gfx::ToEnclosingRect(rect),
         })
     }
-    pub(super) fn ResourceDragImage(
+    pub(super) fn MainFrameResourceDragImage(
         &self,
         node: u64,
         size: (i32, i32),
     ) -> io::Result<Option<Arc<DragImageBitmap>>> {
         let state = self
-            .0
-            .upgrade()
+            .Page()
             .ok_or_else(|| io::Error::other("detached drag document"))?;
         let main = state.main.Current();
         let Some(facts) = main
@@ -358,14 +355,13 @@ impl PageMouseFrameGeometry {
         };
         Ok(bitmap.map(Packet))
     }
-    pub(super) fn LinkDragImage(
+    pub(super) fn MainFrameLinkDragImage(
         &self,
         url: &str,
         label: &[u16],
     ) -> io::Result<Option<Arc<DragImageBitmap>>> {
         let state = self
-            .0
-            .upgrade()
+            .Page()
             .ok_or_else(|| io::Error::other("detached drag document"))?;
         let scale = state.constraints.borrow().device_pixel_ratio as f32;
         let main = state.main.Current();

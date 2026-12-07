@@ -23,7 +23,7 @@ fn NewFrameToken() -> u64 {
 /// One local-root Frame registry; entries are the original native owners.
 /// The sibling links below are FrameTree's links, never a copied DOM tree.
 pub(crate) struct FrameTree {
-    pub(super) page: LocalFramePageOwner,
+    pub(super) page: super::frame_api::LocalFramePageOwner,
     pub root: u64,
     pub(super) focus_identity: Rc<()>,
     pub(super) form_state_tasks:
@@ -49,19 +49,6 @@ pub(crate) struct FrameTree {
     pub(super) effective_connection_type:
         Cell<weborigin::network_connection_type::WebEffectiveConnectionType>,
     pub(super) loading_wake: RefCell<Option<loader::network::URLWakeCallback>>,
-}
-/// The Page the Frame tree belongs to. Both live for the Page's lifetime;
-/// a main-frame navigation replaces only the main frame's Document
-/// (PageState::InstallPreparedMainDocument).
-#[derive(Clone)]
-pub(super) struct LocalFramePageOwner(Weak<PageState>);
-impl LocalFramePageOwner {
-    pub(super) fn upgrade(&self) -> Option<Rc<PageState>> {
-        self.0.upgrade()
-    }
-    pub(super) fn Downgrade(&self) -> Weak<PageState> {
-        self.0.clone()
-    }
 }
 pub(super) struct LocalFrame {
     pub(super) state: ContentFrameState,
@@ -744,11 +731,14 @@ impl FrameTree {
         self.dirty.set(false);
     }
 
-    pub fn new(page: Weak<PageState>, main_frame_view: Rc<LocalFrameView>) -> Rc<Self> {
+    pub(super) fn new(
+        page: super::frame_api::LocalFramePageOwner,
+        main_frame_view: Rc<LocalFrameView>,
+    ) -> Rc<Self> {
         let root = NewFrameToken();
         Rc::new_cyclic(|domain| Self {
             main_frame: LocalFrame::MainFrame(root, domain.clone(), main_frame_view),
-            page: LocalFramePageOwner(page),
+            page,
             root,
             focus_identity: Rc::new(()),
             focus_frames: Default::default(),
@@ -1033,17 +1023,25 @@ impl FrameTree {
     /// MediaQueryAffectingValueChangedForLocalSubtree (core/frame/
     /// local_frame.cc:1824-1833): a Page-wide media fact reaches every local child
     /// frame's Document StyleEngine.
-    pub(super) fn ChildFramesMediaQueryAffectingValueChanged(&self, page: &PageState) {
+    pub(super) fn ChildFramesMediaQueryAffectingValueChanged(&self) {
+        let Some(page) = self.Page() else {
+            return;
+        };
+        let environment = page.FrameStyleEnvironment();
         for runtime in self.ChildFrameRuntimes() {
-            runtime.MediaQueryAffectingValueChanged(page);
+            runtime.MediaQueryAffectingValueChanged(&environment);
         }
     }
     /// The main frame committed a new Document: every child Document's
     /// StyleEngine binds that Document's CSSFontSelector and the current
     /// media/theme facts (AttachStyleEnvironment).
-    pub(super) fn ChildFramesAttachStyleEnvironment(&self, page: &PageState) {
+    pub(super) fn ChildFramesAttachStyleEnvironment(&self) {
+        let Some(page) = self.Page() else {
+            return;
+        };
+        let environment = page.FrameStyleEnvironment();
         for runtime in self.ChildFrameRuntimes() {
-            runtime.AttachStyleEnvironment(page);
+            runtime.AttachStyleEnvironment(&environment);
         }
     }
 }
@@ -1199,7 +1197,7 @@ impl LocalFrame {
             // arrive much later) reaches its StyleEngine here. From now on
             // the frame is reachable through `runtime` and its writers notify
             // it directly. StyleEngine ignores unchanged values.
-            runtime.AttachStyleEnvironment(page);
+            runtime.AttachStyleEnvironment(&page.FrameStyleEnvironment());
             runtime
                 .frame_interaction
                 .get()
@@ -1432,12 +1430,5 @@ impl FrameTree {
     /// The main frame's LocalFrameView.
     pub(super) fn MainFrameView(&self) -> &Rc<LocalFrameView> {
         self.main_frame.view.get().expect("main frame view")
-    }
-}
-
-impl PageState {
-    /// The Page's frame tree (Page::MainFrame and its descendants).
-    pub(super) fn FrameTree(&self) -> &Rc<FrameTree> {
-        &self.local_frames
     }
 }

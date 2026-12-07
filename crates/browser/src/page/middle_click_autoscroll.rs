@@ -5,16 +5,10 @@ use super::*;
 use interaction::embedder::event_handler::AutoscrollHostEffect;
 use interaction::embedder::event_handler::{AutoscrollFrame, AutoscrollStopServices, PanningCursor};
 
-/// Frame::GetPage, through the tree's main frame (the Page outlives
-/// every child frame).
-fn MiddleClickPage(client: &FrameClient) -> Rc<PageState> {
-    client
-        .Tree()
-        .and_then(|domain| domain.main_frame.Page())
-        .expect("live middle-click Page")
-}
 fn Stop(client: &FrameClient) -> super::mouse_autoscroll::PageAutoscrollStop {
-    super::mouse_autoscroll::PageAutoscrollStop(Rc::downgrade(&MiddleClickPage(client)))
+    // Frame::GetPage (the Page outlives every frame of its tree).
+    let page = client.Page().expect("live middle-click Page");
+    super::mouse_autoscroll::PageAutoscrollStop(Rc::downgrade(&page))
 }
 impl AutoscrollStopServices for FrameClient {
     fn NotifyAutoscrollForSelectionInMainFrame(&self, active: bool) {
@@ -32,7 +26,7 @@ impl AutoscrollStopServices for FrameClient {
 }
 impl AutoscrollFrame for FrameClient {
     fn VisualViewportMaximumScrollOffset(&self) -> (f64, f64) {
-        let page = MiddleClickPage(self);
+        let page = self.Page().expect("live middle-click Page");
         let Some(facts) = page.PageScaleViewportFacts() else {
             return (0.0, 0.0);
         };
@@ -79,7 +73,7 @@ impl AutoscrollFrame for FrameClient {
             PanningCursor::Horizontal => C::kMiddlePanningHorizontal,
             PanningCursor::Middle => C::kMiddlePanning,
         };
-        let page = MiddleClickPage(self);
+        let page = self.Page().expect("live middle-click Page");
         let cursor = interaction::output::Cursor::Standard(kind);
         page.interaction_engine.Current().HitTesting().ForceCursor(cursor);
     }
@@ -87,7 +81,7 @@ impl AutoscrollFrame for FrameClient {
         &self,
         position: interaction::input_events::web::PointF,
     ) {
-        MiddleClickPage(self)
+        self.Page().expect("live middle-click Page")
             .client
             .borrow_mut()
             .DidAutoscroll(AutoscrollHostEffect::AutoscrollStart {
@@ -95,7 +89,7 @@ impl AutoscrollFrame for FrameClient {
             });
     }
     fn SystemAutoscrollFling(&self, velocity: (f32, f32)) {
-        MiddleClickPage(self)
+        self.Page().expect("live middle-click Page")
             .client
             .borrow_mut()
             .DidAutoscroll(AutoscrollHostEffect::AutoscrollFling { velocity });

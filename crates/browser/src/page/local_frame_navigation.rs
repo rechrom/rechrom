@@ -240,32 +240,6 @@ impl interaction::output::FormNavigationPreparation for super::frame_client::Fra
         PrepareFormNavigation(&domain, frame.state.Identity(), target, events)
     }
 }
-/// Kept until local_frame_focus.rs and opening.rs bind the frame's
-/// `FrameClient` instead; it runs the same preparation.
-pub(super) struct FormNavigationPreparation {
-    domain: Weak<FrameTree>,
-    source: u64,
-}
-impl FormNavigationPreparation {
-    pub(super) fn new(domain: &Rc<FrameTree>, source: u64) -> Self {
-        Self {
-            domain: Rc::downgrade(domain),
-            source,
-        }
-    }
-}
-impl interaction::output::FormNavigationPreparation for FormNavigationPreparation {
-    fn Prepare(
-        &self,
-        target: &super::NavigationTarget,
-        events: &dyn interaction::embedder::navigation::DefaultActionsHost,
-    ) -> bool {
-        let Some(domain) = self.domain.upgrade() else {
-            return false;
-        };
-        PrepareFormNavigation(&domain, self.source, target, events)
-    }
-}
 impl FrameTree {
     pub(super) fn ResolveNavigationTarget(
         &self,

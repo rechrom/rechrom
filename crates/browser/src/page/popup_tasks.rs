@@ -311,7 +311,7 @@ impl FrameClient {
     /// is still the active one this client serves.
     fn PopupOwners(
         &self,
-    ) -> Result<(super::local_frame_focus::LocalFrameOwners, dom::Node), PointerDomError> {
+    ) -> Result<(super::frame_client::LocalFrameOwners, dom::Node), PointerDomError> {
         let detached = || PointerDomError::Lifecycle("popup Document is detached".into());
         let owners = self.BoundOwners().ok_or_else(detached)?;
         let document = {
@@ -388,14 +388,6 @@ impl PopupLifecycleServices for FrameClient {
     }
 }
 
-/// The main frame's view scrollable areas, held by Page code that has not yet
-/// moved to the main frame's `FrameClient`; every call is the client's.
-pub(super) struct PageFrameViewScrollableAreas(Rc<FrameClient>);
-impl PageFrameViewScrollableAreas {
-    pub(super) fn new(state: &Rc<PageState>) -> Self {
-        Self(FrameClient::For(&state.FrameTree().main_frame))
-    }
-}
 struct PageGestureScrollableArea {
     area: layout::queries::NativeRegisteredScrollableArea,
     animators: Option<
@@ -443,15 +435,6 @@ impl LocalFrameViewScrollableAreas for FrameClient {
             .collect()
     }
 }
-impl LocalFrameViewScrollableAreas for PageFrameViewScrollableAreas {
-    fn ScrollableAreas(
-        &self,
-    ) -> Vec<Rc<dyn interaction::embedder::event_handler::GestureScrollableArea>> {
-        LocalFrameViewScrollableAreas::ScrollableAreas(&*self.0)
-    }
-}
-
-
 impl PageState {
     pub(super) fn ApplyPopupMutationWithoutScript(
         &self,

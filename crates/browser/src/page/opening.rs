@@ -142,25 +142,18 @@ pub(super) fn InstallRootDocumentInteraction(
     } else {
         None
     };
-    let interaction_geometry = state.InteractionMouseFrameGeometry();
+    // The main frame's FrameClient: its LocalFrameView geometry, pointer
+    // and scroll controls, select-control, focus host and focus embedder
+    // services.
+    let frame_client = FrameClient::For(&state.FrameTree().main_frame);
     interaction.Bind(interaction::mutation::InteractionBinding::MouseFrameGeometry(Some(
-        interaction_geometry.clone(),
+        frame_client.clone(),
     )));
     interaction.Bind(interaction::mutation::InteractionBinding::PointerInput {
-        geometry: Rc::new(pointer_geometry::PagePointerGeometryProvider(Rc::downgrade(&state))),
-        controls: Rc::new(pointer_scroll_controls::PagePointerScrollControlsProvider::new(
-            Rc::downgrade(&state),
-            interaction.SourceInputOwners().mouse.clone(),
-        )),
+        geometry: frame_client.clone(),
+        controls: frame_client.clone(),
     });
-    // The main frame's FrameClient: its select-control, focus host and
-    // focus embedder services.
-    let frame_client = FrameClient::For(&state.FrameTree().main_frame);
-    select_control_host::ResidentSelectControlHost::Install(
-        frame_client.clone(),
-        &interaction,
-        &state.main.Current(),
-    );
+    frame_client.InstallSelectControlHost(&interaction, &state.main.Current());
     let focus_effect_state = Rc::downgrade(&state);
     let focus_effects: interaction::embedder::focus::FocusEffectEmitter =
         Rc::new(move |_effect| {
@@ -177,7 +170,7 @@ pub(super) fn InstallRootDocumentInteraction(
     );
     assert!(interaction.Bind(interaction::mutation::InteractionBinding::FocusNavigation {
         host: frame_client.clone(),
-        embedder: frame_client,
+        embedder: frame_client.clone(),
         policy: interaction::embedder::focus::FocusNavigationPolicy {
             tabs_to_links: true,
             spatial_navigation_enabled: false,
@@ -185,10 +178,7 @@ pub(super) fn InstallRootDocumentInteraction(
         effects: focus_effects,
     }));
     interaction.Bind(interaction::mutation::InteractionBinding::FormNavigationPreparation(Some(
-        Rc::new(local_frame_navigation::FormNavigationPreparation::new(
-            state.FrameTree(),
-            state.FrameTree().root,
-        )),
+        frame_client.clone(),
     )));
     state
         .interaction_engine.Current()
@@ -211,7 +201,7 @@ pub(super) fn InstallRootDocumentInteraction(
         ));
     }
     interaction.Bind(interaction::mutation::InteractionBinding::FrameViewScrollableAreas(
-        Rc::new(popup_tasks::PageFrameViewScrollableAreas::new(&state)),
+        frame_client,
     ));
     (interaction, form_controller)
 }
@@ -471,7 +461,8 @@ impl LoaderHost for PageLoaderHost<'_> {
 
     fn PrepareDocumentServices(&mut self, document_url: &str) -> LoaderDocumentServices {
         self.state.InstallPopupTaskServices();
-        super::select_control_host::ResidentSelectControlHost::Root(&self.state, &self.interaction);
+        FrameClient::For(&self.state.FrameTree().main_frame)
+            .InstallSelectControlHost(&self.interaction, &self.state.main.Current());
         if !self
             .state
             .main.Current().document
@@ -635,7 +626,7 @@ impl PageLoaderHost<'_> {
         // them).
         state
             .FrameTree()
-            .ChildFramesAttachStyleEnvironment(&state);
+            .ChildFramesAttachStyleEnvironment();
         let (interaction, form_controller) = InstallRootDocumentInteraction(&state, self.scripts);
         *self.resources = resources;
         *self.script_client = script_client;

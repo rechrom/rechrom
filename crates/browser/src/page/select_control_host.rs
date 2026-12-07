@@ -5,42 +5,18 @@
 use super::*;
 use interaction::embedder::forms::SelectControlHost;
 
-/// Installs the frame's `FrameClient` as the SelectControlHost of its
-/// Document's form controls.
-pub(super) struct ResidentSelectControlHost;
-impl ResidentSelectControlHost {
-    /// The main frame's Document.
-    pub(super) fn Root(page: &Rc<PageState>, engine: &interaction::Interaction<'static>) {
-        Self::Install(
-            FrameClient::For(&page.FrameTree().main_frame),
-            engine,
-            &page.main.Current(),
-        );
-    }
-    /// A child frame's Document, bound while it may still be prepared
-    /// (LocalFrame::DidAttachDocument runs before the frame installs it).
-    pub(super) fn Child(
-        frame: &Rc<local_frame::LocalFrame>,
-        runtime: &Rc<FrameDocument>,
-        engine: &interaction::Interaction<'static>,
-    ) {
-        Self::Install(
-            FrameClient::ForPreparedDocument(frame, runtime),
-            engine,
-            runtime,
-        );
-    }
-    pub(super) fn Install(
-        client: Rc<FrameClient>,
+impl FrameClient {
+    /// Installs this client as the SelectControlHost of `doc`'s form
+    /// controls (`doc` is the Document the client serves).
+    pub(super) fn InstallSelectControlHost(
+        self: &Rc<Self>,
         engine: &interaction::Interaction<'static>,
         doc: &FrameDocument,
     ) {
         engine
             .FormControlState()
-            .SetSelectControlHost(&doc.document.Handle(), client);
+            .SetSelectControlHost(&doc.document.Handle(), self.clone());
     }
-}
-impl FrameClient {
     /// The frame's Document while it is still the one this client serves.
     fn SelectControlDocument(&self) -> Option<Rc<DocumentEngine>> {
         Some(self.BoundOwners()?.document.document.clone())
