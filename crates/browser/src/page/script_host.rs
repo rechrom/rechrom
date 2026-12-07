@@ -94,18 +94,15 @@ impl PageState {
         *self.main.bindings.borrow_mut() = Rc::downgrade(bindings);
         self.main.blocking_wheel_targets.borrow_mut().take();
         self.main.blocking_wheel_invalidation_bindings.set(0);
-        if let Some(domain) = Some(self.FrameTree()) {
-            // The callback clears the cache of the main Document it was
-            // bound for; only that Document may retain targets for these
-            // bindings.
-            let page = MainDocumentPage::FromWeak(&domain.page.Downgrade());
-            let reaches_self = page.upgrade().is_some_and(|page| std::ptr::eq(Rc::as_ptr(&page), self));
-            local_frame_scroll::InteractionScrollOwner::Root(page)
-                .BindBlockingWheelInvalidation(&bindings.borrow());
-            if reaches_self {
-                self.main.blocking_wheel_invalidation_bindings
-                    .set(Rc::as_ptr(bindings) as *const () as usize);
-            }
+        // The callback clears the cache of the main Document it was bound
+        // for; only that Document may retain targets for these bindings.
+        let page = MainDocumentPage::FromWeak(&self.FrameTree().page.Downgrade());
+        let reaches_self = page.upgrade().is_some_and(|page| std::ptr::eq(Rc::as_ptr(&page), self));
+        local_frame_scroll::InteractionScrollOwner::Root(page)
+            .BindBlockingWheelInvalidation(&bindings.borrow());
+        if reaches_self {
+            self.main.blocking_wheel_invalidation_bindings
+                .set(Rc::as_ptr(bindings) as *const () as usize);
         }
     }
 }

@@ -764,8 +764,7 @@ fn DispatchDOMEvent(
     realm: &JavaScriptRealm,
 ) {
     let owner = page.upgrade().and_then(|page| {
-        page.FrameTreeOpt()
-            .and_then(|domain| domain.InteractionForDocument(&document.Handle()))
+        page.FrameTree().InteractionForDocument(&document.Handle())
     });
     if let Some(owner) = owner {
         runtime
@@ -790,8 +789,8 @@ fn DispatchDOMEvent(
                 return Default::default();
             };
             let Some(interaction) = page
-                .FrameTreeOpt()
-                .and_then(|frames| frames.InteractionForDocument(source_document))
+                .FrameTree()
+                .InteractionForDocument(source_document)
             else {
                 return Default::default();
             };

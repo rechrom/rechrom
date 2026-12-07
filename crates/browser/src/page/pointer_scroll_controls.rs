@@ -14,9 +14,7 @@ impl PageState {
     /// frame's included (FrameTree::EnsureFocusLayout walks the
     /// ancestors first); a failure reaches the PageClient.
     pub(super) fn EnsureFrameLayout(&self, token: u64) {
-        let Some(domain) = Some(self.FrameTree()) else {
-            return;
-        };
+        let domain = self.FrameTree();
         if token == domain.root {
             // This Page is the local root: its own lifecycle, even while the
             // frame tree publishes a replacement root owner.
@@ -504,8 +502,7 @@ impl PointerFrameState {
     /// for the main frame).
     fn PointFromRoot(&self, point: gfx::Point) -> gfx::Point {
         self.page
-            .FrameTreeOpt()
-            .expect("retained FrameTree")
+            .FrameTree()
             .RootPointToFrame(self.identity, point)
             .expect("prepared embedded owner coordinates")
     }

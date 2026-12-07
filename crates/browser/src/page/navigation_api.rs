@@ -20,33 +20,13 @@ pub(super) use script_runner::navigation_window::{
 };
 pub use script_runner::navigation_window::RestoreHistoryRequest;
 
-pub(super) fn SnapshotHistoryItem(
-    item: &HistoryItem,
-    origin: &dom::persistent_document::SecurityOrigin,
-) -> Arc<navigation_history::HistoryItemSnapshot> {
-    let mut snapshot = item.Snapshot();
-    Arc::get_mut(&mut snapshot)
-        .expect("new history snapshot")
-        .committed_origin = Some(RequestorOriginFor(origin));
-    snapshot
-}
-
 impl PageState {
     pub(super) fn SnapshotCurrentHistoryItem(
         &self,
         item: &HistoryItem,
     ) -> Arc<navigation_history::HistoryItemSnapshot> {
-        if let Some(domain) = Some(self.FrameTree()) {
-            return domain.SnapshotHistoryItem(item, domain.root);
-        }
-        SnapshotHistoryItem(
-            item,
-            self.main.document
-                .borrow()
-                .GetDocument()
-                .SecurityContext()
-                .Origin(),
-        )
+        let domain = self.FrameTree();
+        domain.SnapshotHistoryItem(item, domain.root)
     }
     pub(super) fn SaveHistoryState(&self) {
         let Some(item) = self.DocumentLoaderNavigation().CurrentHistoryItem() else {
@@ -64,12 +44,11 @@ impl PageState {
             .borrow_mut()
             .DidCommitChildHistory(snapshot, load);
         if load == FrameLoadType::Standard {
-            if let Some(domain) = Some(self.FrameTree()) {
-                domain.session_entry_id.set(None);
-                let mut state = domain.session_history_state.get();
-                state.IncreaseHistoryListFromNavigation();
-                domain.SetMirrorHistoryState(state);
-            }
+            let domain = self.FrameTree();
+            domain.session_entry_id.set(None);
+            let mut state = domain.session_history_state.get();
+            state.IncreaseHistoryListFromNavigation();
+            domain.SetMirrorHistoryState(state);
         }
     }
 }
@@ -175,9 +154,8 @@ impl NavigationPageHost for PageNavigationHost {
             return;
         };
         if self.IsRoot() {
-            if let Some(domain) = Some(page.FrameTree()) {
-                domain.SetMirrorHistoryState(navigation_history::SessionHistoryState { offset, length });
-            }
+            page.FrameTree()
+                .SetMirrorHistoryState(navigation_history::SessionHistoryState { offset, length });
             let snapshot = page.SnapshotCurrentHistoryItem(item);
             page.client.borrow_mut().DidCommitHistory(snapshot, load);
         } else {
@@ -309,7 +287,7 @@ impl NavigationPageHost for PageNavigationHost {
         if !self.IsRoot() {
             return;
         }
-        if let Some(domain) = self.Page().and_then(|page| Some(page.FrameTree().clone())) {
+        if let Some(domain) = self.Page().map(|page| page.FrameTree().clone()) {
             *domain.root_navigation.borrow_mut() = Rc::downgrade(window);
         }
     }
@@ -323,7 +301,7 @@ impl NavigationPageHost for PageNavigationHost {
     fn FrameLoadRequestEnvironment(&self) -> Rc<dyn FrameLoadRequestEnvironment> {
         let domain = self
             .Page()
-            .and_then(|page| Some(page.FrameTree().clone()))
+            .map(|page| page.FrameTree().clone())
             .expect("live Window FrameTree");
         let identity = self.Frame().map_or(domain.root, |frame| frame.state.Identity());
         domain

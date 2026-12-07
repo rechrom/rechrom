@@ -67,9 +67,7 @@ impl PageState {
         anchor: u64,
         show: Option<(Arc<[u16]>, Arc<[u16]>)>,
     ) {
-        let Some(domain) = Some(self.FrameTree()) else {
-            return;
-        };
+        let domain = self.FrameTree();
         let frames = std::iter::once(domain.root)
             .chain(domain.frames.borrow().keys().copied().collect::<Vec<_>>());
         let Some((frame, owner)) = frames

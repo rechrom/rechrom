@@ -1515,8 +1515,4 @@ impl PageState {
     pub(super) fn FrameTree(&self) -> &Rc<FrameTree> {
         &self.local_frames
     }
-    /// The frame tree, for call sites written against the former optional field.
-    pub(super) fn FrameTreeOpt(&self) -> Option<&Rc<FrameTree>> {
-        Some(&self.local_frames)
-    }
 }

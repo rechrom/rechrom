@@ -405,8 +405,7 @@ impl Page {
                 }
             }
             self.state
-                .FrameTreeOpt()
-                .unwrap()
+                .FrameTree()
                 .TickInteractionScroll(args.frame_time);
             // AutoscrollController::Animate updates selection and invokes the
             // same resident LayoutBox autoscroll on each rendering opportunity.
@@ -449,8 +448,7 @@ impl Page {
                 }
             }
             self.state
-                .FrameTreeOpt()
-                .unwrap()
+                .FrameTree()
                 .AnimateChildAutoscroll(args.frame_time)?;
             // The scroll event observes the new visual scroll offset. Commit
             // the retained scroll properties before script geometry queries;

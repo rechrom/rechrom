@@ -486,8 +486,7 @@ impl Page {
     pub fn SignalCloseWatchers(&self) -> bool {
         let domain = self
             .state
-            .FrameTreeOpt()
-            .expect("Page LocalFrame domain");
+            .FrameTree();
         domain.SignalCloseWatchers(domain.root)
     }
     pub(super) fn RunDuePopupTask(&mut self, now: Instant) -> io::Result<bool> {

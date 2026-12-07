@@ -148,8 +148,7 @@ impl Page {
             {
                 let _trace = browser_tracing::span("lifecycle", "Page.AdvanceNavigations");
                 self.state
-                    .FrameTreeOpt()
-                    .unwrap()
+                    .FrameTree()
                     .AdvanceNavigations(milliseconds)?;
             }
             let tasks_done = started.map(|start| start.elapsed());
@@ -206,8 +205,7 @@ impl Page {
             caret_deadline,
             self.state.popup_tasks.NextDeadline(),
             self.state
-                .FrameTreeOpt()
-                .unwrap()
+                .FrameTree()
                 .intersection_deadline
                 .get(),
         ]

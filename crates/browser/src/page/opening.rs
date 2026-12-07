@@ -123,7 +123,9 @@ pub(super) fn InstallRootDocumentInteraction(
             state.main.document.Handle(),
             interaction.clone(),
         );
-        let page = Rc::downgrade(&state);
+        // The controller belongs to this main Document: once a navigation
+        // replaces it, its restore tasks are no longer posted.
+        let page = MainDocumentPage::new(&state);
         let identity = state.main.document.borrow().GetDocument().RootHandle();
         controller.SetTaskRunner(Rc::new(move |task| {
             if let Some(page) = page.upgrade() {
@@ -430,9 +432,8 @@ impl LoaderHost for PageLoaderHost<'_> {
         loader: Rc<loader::document_loader::DocumentLoaderNavigationState>,
     ) {
         loader.EnsureHistoryItemForWindow(self.state.main.document.borrow().GetDocument());
-        if let Some(domain) = Some(self.state.FrameTree()) {
-            domain.InstallHistoryRestore(domain.root, &loader);
-        }
+        let domain = self.state.FrameTree();
+        domain.InstallHistoryRestore(domain.root, &loader);
         if let Some(scripts) = self.scripts.as_ref() {
             scripts.InitializeWindowNavigation(loader);
         } else if let Some(item) = loader.CurrentHistoryItem() {
@@ -598,7 +599,7 @@ impl PageLoaderHost<'_> {
         ResetRootDocumentInputForCommit(&state);
         let script_client: Rc<RefCell<dyn ScriptLoadClient>> = Rc::new(RefCell::new(ScriptClient(
             state.client.clone(),
-            Rc::downgrade(&state),
+            MainDocumentPage::new(&state),
         )));
         if let Some(scripts) = self.scripts.as_deref_mut() {
             let installed = if choice.Disposition()
@@ -627,8 +628,7 @@ impl PageLoaderHost<'_> {
         // media facts (before, their next style update compared and re-sent
         // them).
         state
-            .FrameTreeOpt()
-            .unwrap()
+            .FrameTree()
             .ChildFramesAttachStyleEnvironment(&state);
         let (interaction, form_controller) = InstallRootDocumentInteraction(&state, self.scripts);
         *self.resources = resources;

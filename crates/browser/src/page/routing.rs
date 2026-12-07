@@ -254,8 +254,7 @@ impl PageState {
             ::interaction::output::InteractionOutput::Effect(
                 ::interaction::output::InteractionEffect::ConsumeHistoryUserActivation,
             ) => {
-                self.FrameTreeOpt()
-                    .expect("Page LocalFrame domain")
+                self.FrameTree()
                     .ConsumeHistoryUserActivation();
             }
             ::interaction::output::InteractionOutput::Effect(

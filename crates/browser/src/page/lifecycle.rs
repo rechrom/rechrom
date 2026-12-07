@@ -166,8 +166,7 @@ pub(super) fn UpdateLifecycleToPrePaintClean(state: &Rc<PageState>) -> Option<()
         }
         drop(layout);
         let children = state
-            .FrameTreeOpt()
-            .unwrap()
+            .FrameTree()
             .PreparePaint(&state.main.layout.borrow())
             .ok()?;
         {
@@ -649,8 +648,7 @@ impl Page {
         };
         if rendering_blocked {
             self.state
-                .FrameTreeOpt()
-                .unwrap()
+                .FrameTree()
                 .MainFrameView()
                 .lifecycle_updates_throttled
                 .set(true);
@@ -658,8 +656,7 @@ impl Page {
             return Ok(());
         }
         self.state
-            .FrameTreeOpt()
-            .unwrap()
+            .FrameTree()
             .MainFrameView()
             .lifecycle_updates_throttled
             .set(false);
@@ -1086,8 +1083,7 @@ impl Page {
                 ));
         let child_paint = self
             .state
-            .FrameTreeOpt()
-            .unwrap()
+            .FrameTree()
             .PreparePaint(&self.state.main.layout.borrow())?;
         drop(prepare_trace);
         // Chromium's deferred transform/opacity update is rejected whenever
@@ -1241,8 +1237,7 @@ impl Page {
         };
         let commit_trace = browser_tracing::span("lifecycle", "Page.CommitPaintToLayout");
         self.state
-            .FrameTreeOpt()
-            .unwrap()
+            .FrameTree()
             .CommitPaint(child_paint);
         let fragments = self.state.ResidentLayoutResultHandle();
         let artifact = paint_output.IntoArtifact();
@@ -1599,9 +1594,7 @@ impl PageState {
                     lifecycle
                         .AdvanceTo(dom::document_lifecycle::LifecycleState::AfterPerformLayout);
                     lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::LayoutClean);
-                    if let Some(domain) = Some(self.FrameTree()) {
-                        domain.MainFrameView().DidLayout();
-                    }
+                    self.FrameTree().MainFrameView().DidLayout();
                     // Apply ready (including MemoryCache) font responses at
                     // the host boundary before exposing provisional layout.
                     // No layout/DOM borrow survives decoding or callbacks, and
