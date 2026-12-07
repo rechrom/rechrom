@@ -236,7 +236,7 @@ impl LocalFrameScriptFactory {
             runtime.document.Handle(),
         ));
         connected.SetResources(runtime.resources.clone());
-        let navigation = super::navigation_api::NavigationWindowEnvironment::Install(
+        let navigation = super::navigation_api::InstallNavigationWindow(
             frame
                 .domain
                 .upgrade()

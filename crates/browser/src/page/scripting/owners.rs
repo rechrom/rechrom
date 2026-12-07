@@ -315,16 +315,18 @@ impl PageWindowScriptSnapshot {
             .borrow_mut()
             .BindNativeDocumentOwner(document_owners.clone());
         let navigation = if let Some(navigation) = reuse_navigation {
+            let navigation_interaction: Rc<dyn super::super::navigation_api::NavigationInteraction> =
+                interaction.clone();
             navigation.Rebind(
-                state,
+                Rc::new(super::super::navigation_api::PageNavigationHost::Root(Rc::downgrade(state))),
                 &document,
                 &web_api,
-                &interaction,
+                &navigation_interaction,
                 state.window_performance_timing.ExistingEventTimingSource(),
             );
             navigation
         } else {
-            super::super::navigation_api::NavigationWindowEnvironment::Install(
+            super::super::navigation_api::InstallNavigationWindow(
                 Rc::downgrade(state),
                 Weak::new(),
                 &document,

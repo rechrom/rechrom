@@ -120,7 +120,7 @@ pub(super) struct NavigationWindowEnvironment {
     /// directly so a post from inside a script call that holds the Window
     /// bindings never borrows them.
     task_runner: webapi::realm_global::WindowTaskQueue,
-    interaction: RefCell<Weak<crate::interaction_services::PageInteraction>>,
+    interaction: RefCell<Weak<dyn NavigationInteraction>>,
     performance: RefCell<Weak<WindowPerformance>>,
     loader: RefCell<Option<Rc<loader::document_loader::DocumentLoaderNavigationState>>>,
     navigation: OnceCell<Weak<NavigationApi>>,
@@ -188,22 +188,20 @@ impl NavigationWindowEnvironment {
         );
         true
     }
-    pub(super) fn Install(
-        page: Weak<PageState>,
-        frame: Weak<super::local_frame::LocalFrame>,
+    /// LocalDOMWindow's navigation owners for a new Window: `host` is the
+    /// Page side of the frame, `clock` the frame's event clock.
+    pub fn new(
+        host: Rc<dyn NavigationPageHost>,
+        clock: Rc<dyn EventClock>,
         document: &Rc<DocumentEngine>,
         web_api: &WebApiEngine,
-        interaction: &Rc<crate::interaction_services::PageInteraction>,
+        interaction: &Rc<dyn NavigationInteraction>,
         performance: Option<Rc<WindowPerformance>>,
     ) -> Rc<Self> {
-        let clock = page
-            .upgrade()
-            .expect("Window belongs to its Page domain")
-            .InteractionEventClock();
         let target = web_api.DOMBindings().borrow().CreateNavigationEventTarget();
         let owner = Rc::new_cyclic(|self_| Self {
             self_: self_.clone(),
-            host: RefCell::new(PageNavigationHost::For(page.clone(), frame.clone())),
+            host: RefCell::new(host),
             document: RefCell::new(Rc::downgrade(document)),
             bindings: RefCell::new(Rc::downgrade(web_api.DOMBindings())),
             window: Rc::downgrade(web_api.WindowBindings()),
@@ -224,14 +222,9 @@ impl NavigationWindowEnvironment {
             loaded: Cell::new(false),
             focused_observers: RefCell::new(Vec::new()),
         });
-        if let Some(domain) = page
-            .upgrade()
-            .and_then(|page| page.local_frames.get().cloned())
-        {
-            owner.SetSessionHistoryState(domain.session_history_state.get());
-            if owner.IsRoot() {
-                *domain.root_navigation.borrow_mut() = Rc::downgrade(&owner);
-            }
+        if let Some(state) = owner.Host().SessionHistoryState() {
+            owner.SetSessionHistoryState(state);
+            owner.Host().RegisterRootNavigation(&owner);
         }
         // form_controller.cc:537-542: FormController::ScheduleRestore posts to
         // document_->GetTaskRunner(TaskType::kInternalLoading). The runner
@@ -248,19 +241,10 @@ impl NavigationWindowEnvironment {
         web_api.DOMBindings().borrow_mut().InstallHistory(
             interaction::navigation::History::new(owner.clone()),
         );
-        if let Some(domain) = page
-            .upgrade()
-            .and_then(|p| p.local_frames.get().cloned())
-        {
-            if let Some(host) = domain.AnchorNavigationHost(
-                frame
-                    .upgrade()
-                    .map_or(domain.root, |f| f.state.Identity()),
-            ) {
-                interaction
-                    .Engine()
-                    .Bind(interaction::mutation::InteractionBinding::AnchorNavigationHost(Some(host)));
-            }
+        if let Some(anchor) = owner.Host().AnchorNavigationHost() {
+            interaction
+                .Engine()
+                .Bind(interaction::mutation::InteractionBinding::AnchorNavigationHost(Some(anchor)));
         }
         document
             .borrow()
@@ -292,12 +276,12 @@ impl NavigationWindowEnvironment {
             }
         });
     }
-    pub(super) fn Rebind(
+    pub fn Rebind(
         &self,
-        page: &Rc<PageState>,
+        host: Rc<dyn NavigationPageHost>,
         document: &Rc<DocumentEngine>,
         web_api: &WebApiEngine,
-        interaction: &Rc<crate::interaction_services::PageInteraction>,
+        interaction: &Rc<dyn NavigationInteraction>,
         performance: Option<Rc<WindowPerformance>>,
     ) {
         assert!(
@@ -313,8 +297,7 @@ impl NavigationWindowEnvironment {
                 .ClearDocumentWindowNavigationApiAlias();
         }
         // Only the root Window is reused across documents (ClearForReuse).
-        debug_assert!(self.IsRoot());
-        *self.host.borrow_mut() = Rc::new(PageNavigationHost::Root(Rc::downgrade(page)));
+        *self.host.borrow_mut() = host;
         *self.document.borrow_mut() = Rc::downgrade(document);
         *self.bindings.borrow_mut() = Rc::downgrade(web_api.DOMBindings());
         *self.interaction.borrow_mut() = Rc::downgrade(interaction);
@@ -322,12 +305,10 @@ impl NavigationWindowEnvironment {
         self.loader.borrow_mut().take();
         self.loaded.set(false);
         self.focused_observers.borrow_mut().clear();
-        if let Some(domain) = page.local_frames.get() {
-            if let Some(host) = domain.AnchorNavigationHost(domain.root) {
-                interaction
-                    .Engine()
-                    .Bind(interaction::mutation::InteractionBinding::AnchorNavigationHost(Some(host)));
-            }
+        if let Some(anchor) = self.Host().AnchorNavigationHost() {
+            interaction
+                .Engine()
+                .Bind(interaction::mutation::InteractionBinding::AnchorNavigationHost(Some(anchor)));
         }
         // form_controller.cc:537-542 (see Install): the runner holds the
         // Window's task queue, never the Window bindings.
@@ -1742,6 +1723,79 @@ pub(super) trait NavigationPageHost {
     fn ScrollFragmentAnchorIntoView(&self, target: u64) -> bool;
     /// The frame's FrameLoadRequest environment (its native anchor host).
     fn FrameLoadRequestEnvironment(&self) -> Rc<dyn FrameLoadRequestEnvironment>;
+    /// The Page records its main Window's navigation owner (no-op for a child).
+    fn RegisterRootNavigation(&self, window: &Rc<NavigationWindowEnvironment>);
+    /// The frame's HTMLAnchorElement navigation host.
+    fn AnchorNavigationHost(&self) -> Option<Rc<dyn interaction::embedder::navigation::AnchorNavigationHost>>;
+}
+
+/// The frame's Interaction as the navigation window uses it: the engine,
+/// its inputs, the script bindings of a document and the FormController's
+/// restore task runner.
+#[allow(non_snake_case)]
+pub(super) trait NavigationInteraction {
+    fn Engine(&self) -> &interaction::Interaction<'static>;
+    fn Apply(
+        &self,
+        mutation: interaction::mutation::InteractionMutation<'_>,
+    ) -> Result<interaction::output::InteractionResult, interaction::output::InteractionError>;
+    fn BindingsForDocument(
+        &self,
+        document: &interaction::mutation::InteractionDocument,
+    ) -> Option<Rc<RefCell<DOMJavaScriptBindings>>>;
+    fn SetFormStateTaskRunner(&self, runner: interaction::embedder::forms::FormStateTaskRunner);
+    /// The document's interaction state (focused element, hover, ...).
+    fn State(&self) -> Rc<RefCell<dom::UserInteractionState>>;
+}
+
+#[allow(non_snake_case)]
+impl NavigationInteraction for crate::interaction_services::PageInteraction {
+    fn Engine(&self) -> &interaction::Interaction<'static> {
+        crate::interaction_services::PageInteraction::Engine(self)
+    }
+    fn Apply(
+        &self,
+        mutation: interaction::mutation::InteractionMutation<'_>,
+    ) -> Result<interaction::output::InteractionResult, interaction::output::InteractionError> {
+        crate::interaction_services::PageInteraction::Apply(self, mutation)
+    }
+    fn BindingsForDocument(
+        &self,
+        document: &interaction::mutation::InteractionDocument,
+    ) -> Option<Rc<RefCell<DOMJavaScriptBindings>>> {
+        crate::interaction_services::PageInteraction::BindingsForDocument(self, document)
+    }
+    fn SetFormStateTaskRunner(&self, runner: interaction::embedder::forms::FormStateTaskRunner) {
+        crate::interaction_services::PageInteraction::SetFormStateTaskRunner(self, runner)
+    }
+    fn State(&self) -> Rc<RefCell<dom::UserInteractionState>> {
+        crate::interaction_services::PageInteraction::State(self)
+    }
+}
+
+/// LocalDOMWindow::navigation for a new Window of `frame` (a dangling Weak
+/// for the root document).
+pub(super) fn InstallNavigationWindow(
+    page: Weak<PageState>,
+    frame: Weak<super::local_frame::LocalFrame>,
+    document: &Rc<DocumentEngine>,
+    web_api: &WebApiEngine,
+    interaction: &Rc<crate::interaction_services::PageInteraction>,
+    performance: Option<Rc<WindowPerformance>>,
+) -> Rc<NavigationWindowEnvironment> {
+    let clock = page
+        .upgrade()
+        .expect("Window belongs to its Page domain")
+        .InteractionEventClock();
+    let interaction: Rc<dyn NavigationInteraction> = interaction.clone();
+    NavigationWindowEnvironment::new(
+        PageNavigationHost::For(page, frame),
+        clock,
+        document,
+        web_api,
+        &interaction,
+        performance,
+    )
 }
 
 /// The navigation host for the root document (the Page) or a child frame.
@@ -1914,6 +1968,21 @@ impl NavigationPageHost for PageNavigationHost {
             }
         }
         false
+    }
+    fn RegisterRootNavigation(&self, window: &Rc<NavigationWindowEnvironment>) {
+        if !self.IsRoot() {
+            return;
+        }
+        if let Some(domain) = self.Page().and_then(|page| page.local_frames.get().cloned()) {
+            *domain.root_navigation.borrow_mut() = Rc::downgrade(window);
+        }
+    }
+    fn AnchorNavigationHost(&self) -> Option<Rc<dyn interaction::embedder::navigation::AnchorNavigationHost>> {
+        let domain = self.Page()?.local_frames.get()?.clone();
+        let identity = self.Frame().map_or(domain.root, |frame| frame.state.Identity());
+        let host: Rc<dyn interaction::embedder::navigation::AnchorNavigationHost> =
+            domain.AnchorNavigationHost(identity)?;
+        Some(host)
     }
     fn FrameLoadRequestEnvironment(&self) -> Rc<dyn FrameLoadRequestEnvironment> {
         let domain = self
