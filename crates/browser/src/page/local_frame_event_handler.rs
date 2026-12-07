@@ -40,15 +40,7 @@ impl NativeEventHandlerFrame {
             .expect("live EventHandler Frame domain")
     }
     pub(super) fn View(&self) -> Option<Rc<LocalFrameView>> {
-        let domain = self.domain.upgrade()?;
-        if self.token == domain.root {
-            domain.page.upgrade()?;
-            Some(domain.root_view.clone())
-        } else {
-            let frame = domain.Frame(self.token)?;
-            let view = frame.runtime.borrow().as_ref()?.doc.view.clone();
-            Some(view)
-        }
+        Some(self.domain.upgrade()?.FrameDocument(self.token)?.view.clone())
     }
     pub(super) fn Identity(&self) -> Option<Rc<()>> {
         Some(
@@ -406,29 +398,13 @@ impl PageEventHandlerFrameInputClient for NativeEventHandlerFrame {
         }
     }
     fn SetCaretBlinkingSuspended(&self, suspended: bool) {
-        let domain = self.Domain();
-        if self.token == domain.root {
-            domain
-                .page
-                .upgrade()
-                .expect("attached caret owner")
-                .main.editing
-                .caret
-                .borrow_mut()
-                .SetCaretBlinkingSuspended(suspended);
-        } else {
-            domain
-                .Frame(self.token)
-                .expect("attached child")
-                .runtime
-                .borrow()
-                .as_ref()
-                .expect("attached child Document")
-                .doc.editing
-                .caret
-                .borrow_mut()
-                .SetCaretBlinkingSuspended(suspended);
-        }
+        self.Domain()
+            .FrameDocument(self.token)
+            .expect("attached caret owner")
+            .editing
+            .caret
+            .borrow_mut()
+            .SetCaretBlinkingSuspended(suspended);
     }
 }
 impl PageEventHandlerHitTestLifecycle for NativeEventHandlerFrame {

@@ -253,18 +253,10 @@ impl LocalFrameDomain {
     ) -> Option<T> {
         // The frame's LayoutObjects read their nodes on its document's
         // sequence (LayoutObject::GetNode).
-        if frame == self.root {
-            let page = self.page.upgrade()?;
-            let _document_lease = super::LeaseLayoutDocument(&page.main.document);
-            let result = read(&page.main.layout.borrow());
-            Some(result)
-        } else {
-            let frame = self.Frame(frame)?;
-            let runtime = frame.runtime.borrow().clone()?;
-            let _document_lease = super::LeaseLayoutDocument(&runtime.doc.document);
-            let result = read(&runtime.doc.layout.borrow());
-            Some(result)
-        }
+        let frame = self.FrameDocument(frame)?;
+        let _document_lease = super::LeaseLayoutDocument(&frame.document);
+        let result = read(&frame.layout.borrow());
+        Some(result)
     }
     pub(super) fn EnsureIntersectionTarget(
         self: &Rc<Self>,

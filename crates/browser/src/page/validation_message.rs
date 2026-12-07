@@ -143,21 +143,16 @@ impl PageState {
             document.Node(anchor).Id()
         };
         let _document_lease = crate::page::LeaseLayoutDocument(&owner);
+        let rect = domain
+            .FrameDocument(frame)?
+            .layout
+            .borrow()
+            .Query().Output()?
+            .Node(anchor)?
+            .VisibleBoundsInFrame()?;
         let rect = if frame == domain.root {
-            self.main.layout
-                .borrow()
-                .Query().Output()?
-                .Node(anchor)?
-                .VisibleBoundsInFrame()?
+            rect
         } else {
-            let child = domain.Frame(frame)?;
-            let runtime = child.runtime.borrow().clone()?;
-            let rect = runtime
-                .doc.layout
-                .borrow()
-                .Query().Output()?
-                .Node(anchor)?
-                .VisibleBoundsInFrame()?;
             domain.MapValidationRectToRoot(frame, rect)?
         };
         let zoom = self
