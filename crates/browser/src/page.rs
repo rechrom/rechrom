@@ -18,7 +18,9 @@ use compositor_tree::geometry::{
     PointF as CompositorPointF, Rect as CompositorRect, RectF as CompositorRectF,
     Size as CompositorSize, Vector2dF,
 };
-use compositor_values::begin_frame::{BeginFrameArgs, BeginFrameArgsType, BeginFrameId};
+use compositor_values::begin_frame::BeginFrameId;
+#[cfg(any(test, feature = "synchronous_presenter"))]
+use compositor_values::begin_frame::{BeginFrameArgs, BeginFrameArgsType};
 use compositor_values::color4f::Color4f as CompositorColor4f;
 use compositor_values::input_to_impl::{InputToImpl, ScrollPhase};
 use scroll_animation::{TimeDelta as CompositorTimeDelta, TimeTicks as CompositorTimeTicks};
@@ -57,7 +59,9 @@ use script_runner::{script_scheduler::ScriptLoadClient, LoaderScriptHost};
 pub use paint::artifact::{CaretGeometry, PaintArtifact, PaintRect as CaretRect};
 use raster::RasterEngine;
 use renderer::RenderUpdate;
-use renderer_skia::{PixelFormat, RendererSkiaBackend};
+use renderer_skia::PixelFormat;
+#[cfg(any(test, feature = "synchronous_presenter"))]
+use renderer_skia::RendererSkiaBackend;
 use loader::fetch::ResourceFetcher;
 use std::{
     cell::{Cell, RefCell},

@@ -20,6 +20,8 @@ webgl_vertical_slice = ["browser/webgl_vertical_slice"]
 
 [dev-dependencies]
 foundation = { path = "../../crates/base" }
+# browser::RenderHtml in the platform text tests.
+browser = { path = "../../crates/browser", features = ["synchronous_presenter"] }
 
 [dependencies]
 platform = { path = "../../crates/browser/platform" }

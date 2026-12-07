@@ -60,8 +60,14 @@ viz = { path = "../viz" }
 
 [dev-dependencies]
 loader = { path = "../loader/loader", features = ["test_support"] }
+# The integration tests render through the in-Page presenter.
+browser = { path = ".", features = ["synchronous_presenter"] }
 
 [features]
 default = ["inline_layout"]
 inline_layout = ["layout/inline_layout"]
 webgl_vertical_slice = ["webapi/webgl_vertical_slice"]
+# The in-process compositor, Viz and Renderer the browser tests and
+# RenderHtml present through. Production embeddings drive the compositor
+# themselves and leave it off.
+synchronous_presenter = []

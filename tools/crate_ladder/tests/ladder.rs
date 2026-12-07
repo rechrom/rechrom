@@ -747,7 +747,10 @@ fn viz_renderer_and_raster_name_no_other_cc_package() {
 /// compositor input owner). The document side reaches the compositor only
 /// through `layerize::commit` (Proxy queue) and the input queue.
 const IMPL_OWNER_MODULES: &[&str] = &[
-    "crates/browser/src/page/synchronous_presenter.rs",
+    // The in-Page presenter (tests and RenderHtml) holds the impl half; its
+    // production stand-in mirrors the same entry signatures.
+    "crates/browser/src/page/synchronous_presenter/present.rs",
+    "crates/browser/src/page/synchronous_presenter/absent.rs",
     "crates/browser/src/page/compositor_input.rs",
 ];
 

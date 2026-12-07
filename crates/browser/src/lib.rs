@@ -7,6 +7,7 @@ use layout::LayoutRegistry;
 pub use layout::LayoutEngine;
 use std::cell::RefCell;
 use std::io;
+#[cfg(any(test, feature = "synchronous_presenter"))]
 use std::path::Path;
 
 pub mod dom_mutation;
@@ -289,6 +290,7 @@ pub fn CreateBrowserConstraintsWithFontBackendFactory(
     space
 }
 
+#[cfg(any(test, feature = "synchronous_presenter"))]
 /// Render inline HTML through the same persistent Page lifecycle as URL
 /// navigation. A hierarchical in-memory document URL preserves the source
 /// URL semantics required by same-document SVG/CSS fragment references.
@@ -318,6 +320,7 @@ pub fn RenderHtml(source: &str, width: u32, height: u32) -> Vec<u8> {
     RenderPagePng(&mut page, width, height).expect("HTML render presentation failed")
 }
 
+#[cfg(any(test, feature = "synchronous_presenter"))]
 fn RenderPagePng(page: &mut page::Page, width: u32, height: u32) -> io::Result<Vec<u8>> {
     let mut pixels = vec![0u32; width as usize * height as usize];
     page.PaintInto(
@@ -337,6 +340,7 @@ fn RenderPagePng(page: &mut page::Page, width: u32, height: u32) -> io::Result<V
     Ok(raster::EncodeRgbaPng(&rgba, width, height))
 }
 
+#[cfg(any(test, feature = "synchronous_presenter"))]
 pub fn RenderFile(path: &Path, width: u32, height: u32) -> io::Result<Vec<u8>> {
     let path = std::fs::canonicalize(path)?;
     let url = url::Url::from_file_path(&path).map_err(|_| {
@@ -348,6 +352,7 @@ pub fn RenderFile(path: &Path, width: u32, height: u32) -> io::Result<Vec<u8>> {
     RenderUrl(url.as_str(), width, height)
 }
 
+#[cfg(any(test, feature = "synchronous_presenter"))]
 pub fn RenderUrl(url: &str, width: u32, height: u32) -> std::io::Result<Vec<u8>> {
     let mut page = page::OpenUrl(
         url,
@@ -390,6 +395,7 @@ pub fn BuildSourceDisplayListUrl(
         .ok_or_else(|| io::Error::other("page has no frame"))
 }
 
+#[cfg(any(test, feature = "synchronous_presenter"))]
 pub fn RenderUrlTranslatedPng(url: &str, width: u32, height: u32) -> io::Result<Vec<u8>> {
     RenderUrl(url, width, height)
 }

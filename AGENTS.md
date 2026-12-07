@@ -126,8 +126,9 @@ every task selection. The impl runner hands every input acknowledgement
 it holds (InputHandlerProxy and fling dispositions, and the main-thread
 acks posted to it) straight to the host's event sink, as Blink's compositor
 thread runs the browser's DispatchEventCallback; none is relayed through
-the document thread. The synchronous presenter runs each
-message where the compositor task runner would. Page-scale animations are
+the document thread. The synchronous presenter (test builds only: the
+`synchronous_presenter` feature) runs each message where the compositor
+task runner would. Page-scale animations are
 LayerTreeHost state carried by the commit, not input tasks. The document side
 never builds a `CompositorMutation`.
 
@@ -576,8 +577,12 @@ new adapter name or module fails it.
   its move-only frames and returns acknowledgements and resources.
 - `LayerizeEngine` (with its `ProxyMain`) and `CompositorEngine` are
   independent instances, each held directly by its owner (the Page domain
-  on the document thread; the embedding's impl runner, or the Page's
-  synchronous presenter), connected only by the Proxy task queues. No type
+  on the document thread; the embedding's impl runner, or, in test builds,
+  the Page's synchronous presenter: `browser`'s `synchronous_presenter`
+  feature, which the browser and app tests and `RenderHtml` enable;
+  production builds compile a presenter-less stand-in, so a production Page
+  holds no compositor, Viz or Renderer), connected only by the Proxy task
+  queues. No type
   or factory groups the two halves: the Page constructs `LayerizeEngine` and
   `ProxyMain` itself (cc `LayerTreeHost::CreateThreaded`) from the plain
   `layerize::host::MainHostParams` values (settings,
