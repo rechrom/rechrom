@@ -194,11 +194,10 @@ fn PrepareFormNavigation(
     let Some(target) = domain.ResolveNavigationTarget(source, target) else {
         return true;
     };
-    let frame = domain.Frame(target);
-    let lifecycle = frame.as_ref().map_or_else(
-        || domain.navigation_lifecycle.clone(),
-        |frame| frame.navigation_lifecycle.clone(),
-    );
+    let Some(frame) = domain.FrameOrMain(target) else {
+        return true;
+    };
+    let lifecycle = frame.navigation_lifecycle.clone();
     if !lifecycle.IsNavigationAllowed() {
         return false;
     }
@@ -223,9 +222,7 @@ fn PrepareFormNavigation(
             .CancelPendingJavaScriptUrls();
     }
     lifecycle.ClearClientNavigation();
-    if let Some(frame) = frame {
-        frame.navigation.borrow_mut().pending = None;
-    }
+    frame.navigation.borrow_mut().pending = None;
     true
 }
 impl interaction::output::FormNavigationPreparation for super::frame_client::FrameClient {
@@ -288,29 +285,19 @@ impl FrameTree {
         let target = self.ResolveNavigationTarget(source, &request.target);
         let external = target.is_none();
         let target = target.unwrap_or(source);
-        let target_frame = self.Frame(target);
-        let lifecycle = target_frame.as_ref().map_or_else(
-            || self.navigation_lifecycle.clone(),
-            |frame| frame.navigation_lifecycle.clone(),
-        );
+        let Some(target_frame) = self.FrameOrMain(target) else {
+            return;
+        };
+        let lifecycle = target_frame.navigation_lifecycle.clone();
         if !lifecycle.IsNavigationAllowed() {
             return;
         }
-        let window = if target == self.root {
-            self.script_factory
-                .get()
-                .and_then(|factory| factory.RootWindowBindings())
-                .map_or_else(Weak::new, |window| Rc::downgrade(&window))
-        } else {
-            target_frame
-                .as_ref()
-                .and_then(|frame| {
-                    frame
-                        .DomWindow()
-                        .map(|window| Rc::downgrade(window.web_api.WindowBindings()))
-                })
-                .unwrap_or_default()
-        };
+        // The target frame's Window (LocalFrame::DomWindow), whose task
+        // runner takes the form submission task.
+        let window = target_frame
+            .DomWindow()
+            .map(|window| Rc::downgrade(window.web_api.WindowBindings()))
+            .unwrap_or_default();
         if self.main_frame.Page().is_none() {
             return;
         }
@@ -318,7 +305,7 @@ impl FrameTree {
             return;
         };
         let weak_domain = Rc::downgrade(&tree);
-        let generation = target_frame.as_ref().map(|frame| frame.generation.get());
+        let generation = target_frame.generation.get();
         let document = self
             .Document(source)
             .map(|document| Rc::downgrade(&document));
@@ -360,29 +347,23 @@ impl FrameTree {
                 }
             }
             if external {
+                // A new browsing context: the browser creates it
+                // (ChromeClient::CreateWindow through the embedder).
                 if let Some(page) = domain.main_frame.Page() {
                     page.client.borrow_mut().DidRequestNavigation(&request);
                 }
-            } else if target == domain.root {
-                request.target = NavigationTarget::SelfFrame;
-                if let Some(page) = domain.main_frame.Page() {
-                    page.client.borrow_mut().DidRequestNavigation(&request);
-                }
-            } else if let Some(frame) = domain.Frame(target) {
-                if frame.generation.get() != generation.unwrap()
-                    || frame.state.Lifecycle().GetState()
-                        != dom::frame_lifecycle::FrameLifecycleState::Attached
-                {
+            } else if let Some(frame) = domain.FrameOrMain(target) {
+                // The task's frame is still the one it was posted for.
+                if frame.generation.get() != generation || frame.Page().is_none() {
                     return;
                 }
-                frame.RequestScriptNavigationRequest(
-                    request.request,
-                    if request.replace_history {
-                        navigation_history::FrameLoadType::ReplaceCurrentItem
-                    } else {
-                        navigation_history::FrameLoadType::Standard
-                    },
-                );
+                let load = if request.replace_history {
+                    navigation_history::FrameLoadType::ReplaceCurrentItem
+                } else {
+                    navigation_history::FrameLoadType::Standard
+                };
+                request.target = NavigationTarget::SelfFrame;
+                frame.StartNavigation(request, load);
             }
         });
         if external {
@@ -528,6 +509,33 @@ impl LocalFrame {
                 }
             }
         }
+    }
+    /// FrameLoader::StartNavigation -> LocalFrameClient::BeginNavigation for
+    /// this frame's own navigation (`request.target` is the frame itself):
+    /// one entry for script, anchor, form and Navigation API requests of
+    /// every frame. The main frame's request is top-level
+    /// (RequestContextFrameType::kTopLevel): the browser runs it and commits
+    /// it through the Page's DocumentLoader (PageClient::DidRequestNavigation,
+    /// back through Page::OpenRequest). A child frame's request runs in this
+    /// renderer through its FrameOwner's navigation
+    /// (RequestScriptNavigationRequest).
+    pub(super) fn StartNavigation(
+        &self,
+        request: NavigationRequest,
+        load_type: navigation_history::FrameLoadType,
+    ) {
+        if self.IsMainFrame() {
+            if let Some(page) = self.Page() {
+                page.client.borrow_mut().DidRequestNavigation(&request);
+            }
+            return;
+        }
+        // FrameLoader::StartNavigation: a detached frame does not navigate
+        // (the main frame's lifecycle is the Page's).
+        if self.state.Lifecycle().GetState() != dom::frame_lifecycle::FrameLifecycleState::Attached {
+            return;
+        }
+        self.RequestScriptNavigationRequest(request.request, load_type);
     }
     pub(super) fn RequestScriptNavigation(&self, url: String, replace: bool) {
         self.RequestScriptNavigationWithLoadType(

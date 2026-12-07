@@ -29,16 +29,12 @@ pub(crate) struct FrameTree {
     pub(super) form_state_tasks:
         RefCell<std::collections::VecDeque<(Weak<FrameDocument>, Box<dyn FnOnce()>)>>,
     pub(super) focus_frames: RefCell<HashMap<u64, Rc<super::local_frame_focus::NativeFocusFrame>>>,
-    pub(super) navigation_lifecycle: Rc<
-        interaction::embedder::navigation::FrameNavigationLifecycle,
-    >,
     pub(super) frames: RefCell<HashMap<u64, Rc<LocalFrame>>>,
     /// The main frame: the root of the frame tree, a LocalFrame like its
     /// children (Page::MainFrame). It is not in `frames`.
     pub(super) main_frame: Rc<LocalFrame>,
     pub(super) session_entry_id: Cell<Option<i64>>,
     pub(super) session_history_state: Cell<navigation_history::SessionHistoryState>,
-    pub(super) root_navigation: RefCell<Weak<super::navigation_api::NavigationWindowEnvironment>>,
     pub(super) dirty: Cell<bool>,
     pub(super) script_factory:
         std::cell::OnceCell<Rc<super::local_frame_navigation::LocalFrameScriptFactory>>,
@@ -743,11 +739,9 @@ impl FrameTree {
             focus_identity: Rc::new(()),
             focus_frames: Default::default(),
             form_state_tasks: Default::default(),
-            navigation_lifecycle: Default::default(),
             frames: Default::default(),
             session_entry_id: Cell::new(None),
             session_history_state: Default::default(),
-            root_navigation: Default::default(),
             dirty: Cell::new(false),
             script_factory: Default::default(),
             intersection_tasks: Default::default(),
