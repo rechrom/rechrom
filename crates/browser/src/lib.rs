@@ -25,7 +25,6 @@ mod page_resource_tests;
 #[cfg(test)]
 mod page_tests;
 pub mod paint_artifact_raster;
-mod persistent_layout;
 mod plugin_registry;
 pub mod style_services;
 #[cfg(test)]
@@ -34,7 +33,7 @@ mod svg_image_tests;
 mod table_layout_tests;
 #[cfg(test)]
 mod test_thread;
-pub use persistent_layout::LayoutPersistentDocument;
+pub use page::lifecycle::layout::LayoutPersistentDocument;
 
 // Shared Layout registry; missing source package slots retain source
 // capability errors, and are not replaced with generic boxes.

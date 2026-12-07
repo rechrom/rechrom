@@ -1352,7 +1352,7 @@ impl LocalFrame {
             if let Some(loader) = old.loader.as_ref() {
                 loader.borrow_mut().StopLoading();
             }
-            crate::persistent_layout::DetachDocumentLayoutTreeWithEngine(
+            crate::page::lifecycle::layout::DetachDocumentLayoutTreeWithEngine(
                 &mut old.layout.borrow_mut(),
                 &old.document.borrow(),
             );
@@ -1425,7 +1425,7 @@ impl ContentFrameSource for LocalFrame {
             if let Some(loader) = runtime.loader.as_ref() {
                 loader.borrow_mut().StopLoading();
             }
-            crate::persistent_layout::DetachDocumentLayoutTreeWithEngine(
+            crate::page::lifecycle::layout::DetachDocumentLayoutTreeWithEngine(
                 &mut runtime.layout.borrow_mut(),
                 &runtime.document.borrow(),
             );

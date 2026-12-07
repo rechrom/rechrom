@@ -553,7 +553,7 @@ pub(crate) fn CreateLayoutBindingsHost(
         let mut document = document.borrow_mut();
         ResolveLayoutStyles(&mut document, &constraints);
         let mut layout = engine.borrow_mut();
-        crate::persistent_layout::LayoutDocumentWithEngineAtStage(
+        crate::page::lifecycle::layout::LayoutDocumentWithEngineAtStage(
             &mut layout,
             &mut document,
             &interaction.borrow(),

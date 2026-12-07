@@ -1,6 +1,6 @@
 use dom::dom_mutation::{ApplyDOMMutations, DOMMutation, DOMMutationType};
 use dom::{Document, DOM};
-use crate::persistent_layout::test_support::{ClientRects, RasterizeCurrentLayout};
+use crate::page::lifecycle::layout::test_support::{ClientRects, RasterizeCurrentLayout};
 use std::sync::Arc;
 use style::*;
 
@@ -759,7 +759,7 @@ fn image_completion_updates_intrinsic_size_and_keeps_unrelated_styles() {
         ));
         let current =
             crate::LayoutPersistentDocument(&mut layout_engine, &mut owner, &interaction, &cs);
-        let image = crate::persistent_layout::test_support::FindFragment(
+        let image = crate::page::lifecycle::layout::test_support::FindFragment(
             layout::result::PaintFragmentCursor::FromHandle(&current),
             id,
         )

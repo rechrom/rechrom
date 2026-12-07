@@ -94,7 +94,7 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
         {
             let mut layout = state.layout_engine.borrow_mut();
             let mut document = state.document.borrow_mut();
-            crate::persistent_layout::SynchronizeLayoutTreeWithEngine(
+            crate::page::lifecycle::layout::SynchronizeLayoutTreeWithEngine(
                 &mut layout,
                 &mut document,
                 &state.interaction.borrow(),

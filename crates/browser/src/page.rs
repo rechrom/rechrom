@@ -9,7 +9,7 @@ use paint::artifact::DocumentImageContainerRecords as _;
 use dom::DOMLayoutMutations as _;
 use crate::interaction_services::PageInteraction;
 mod main_compositor_effect;
-mod lifecycle;
+pub(crate) mod lifecycle;
 pub use main_compositor_effect::{CompositorMainThreadEffect, PresentationUnavailableReason};
 use viz_common::ResourceId;
 use compositor_tree::geometry::{
@@ -1563,7 +1563,7 @@ impl PageState {
             {
                 let document = self.document.borrow();
                 let mut layout = self.layout_engine.borrow_mut();
-                crate::persistent_layout::DetachDocumentLayoutTreeWithEngine(
+                crate::page::lifecycle::layout::DetachDocumentLayoutTreeWithEngine(
                     &mut layout,
                     &document,
                 );
@@ -3297,7 +3297,7 @@ impl PageState {
         }
         let mut trace = browser_tracing::span("lifecycle", "Page.SynchronizeNonVisualStyleOwners");
         if owner_updates {
-            crate::persistent_layout::SynchronizeLayoutTreeWithEngine(
+            crate::page::lifecycle::layout::SynchronizeLayoutTreeWithEngine(
                 &mut self.layout_engine.borrow_mut(),
                 &mut self.document.borrow_mut(),
                 &self.interaction.borrow(),
@@ -3406,7 +3406,7 @@ impl PageState {
             lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::InPerformLayout);
             let scroll_layout = {
                 let mut engine = self.layout_engine.borrow_mut();
-                crate::persistent_layout::LayoutPersistentScrollDocumentWithMode(
+                crate::page::lifecycle::layout::LayoutPersistentScrollDocumentWithMode(
                     &mut engine,
                     &mut self.document.borrow_mut(),
                     &self.constraints.borrow(),
@@ -3437,7 +3437,7 @@ impl PageState {
                 // a later Paint even if style recalc proves visually identical.
                 frame.fragments = self.ResidentLayoutResultHandle();
                 self.MarkLayoutCurrent();
-                if scroll_layout != crate::persistent_layout::ScrollLayoutUpdate::RetainedGeometry
+                if scroll_layout != crate::page::lifecycle::layout::ScrollLayoutUpdate::RetainedGeometry
                     && style_impact.IsEmpty()
                 {
                     self.document.borrow_mut().InvalidatePaint();
@@ -3446,29 +3446,29 @@ impl PageState {
                 trace.set(
                     "retained_geometry",
                     (scroll_layout
-                        == crate::persistent_layout::ScrollLayoutUpdate::RetainedGeometry)
+                        == crate::page::lifecycle::layout::ScrollLayoutUpdate::RetainedGeometry)
                         as u8 as f64,
                 );
                 reused_recordings =
-                    scroll_layout == crate::persistent_layout::ScrollLayoutUpdate::RetainedGeometry;
+                    scroll_layout == crate::page::lifecycle::layout::ScrollLayoutUpdate::RetainedGeometry;
                 return true;
             }
             trace.set(
                 "retained_geometry",
-                (scroll_layout == crate::persistent_layout::ScrollLayoutUpdate::RetainedGeometry)
+                (scroll_layout == crate::page::lifecycle::layout::ScrollLayoutUpdate::RetainedGeometry)
                     as u8 as f64,
             );
             if browser_tracing::profile_input()
                 && (!self.scroll_only.get()
                     || scroll_layout
-                        != crate::persistent_layout::ScrollLayoutUpdate::RetainedGeometry)
+                        != crate::page::lifecycle::layout::ScrollLayoutUpdate::RetainedGeometry)
             {
                 eprintln!(
                     "scroll-layout-admission input_offset_only={} resolved_noop={} mode={} fallback={:?}",
                     self.scroll_only.get(),
                     offset_only && !self.scroll_only.get(),
                     if scroll_layout
-                        == crate::persistent_layout::ScrollLayoutUpdate::RetainedGeometry
+                        == crate::page::lifecycle::layout::ScrollLayoutUpdate::RetainedGeometry
                     {
                         "retained-geometry"
                     } else if offset_only {
@@ -3489,7 +3489,7 @@ impl PageState {
             // BeginMainFrame finishes without updates.  A cull refresh still
             // falls through to normal Paint so newly exposed content exists.
             if compositor_owned
-                && scroll_layout == crate::persistent_layout::ScrollLayoutUpdate::RetainedGeometry
+                && scroll_layout == crate::page::lifecycle::layout::ScrollLayoutUpdate::RetainedGeometry
             {
                 frame.fragments = self.ResidentLayoutResultHandle();
                 self.MarkLayoutCurrent();
@@ -3512,7 +3512,7 @@ impl PageState {
             // scroll translation, and Update first applies the offset
             // directly and records nothing when that succeeds; otherwise it
             // runs PrePaint, Paint and the commit.
-            if scroll_layout == crate::persistent_layout::ScrollLayoutUpdate::RetainedGeometry {
+            if scroll_layout == crate::page::lifecycle::layout::ScrollLayoutUpdate::RetainedGeometry {
                 // Consumed by the Update below.
                 let _consumed_by_update = paint.Apply(paint::PaintMutation::ScrollOffsetChanged);
             }
@@ -3811,7 +3811,7 @@ impl PageState {
                     {
                         let mut layout = self.layout_engine.borrow_mut();
                         let mut document = self.document.borrow_mut();
-                        crate::persistent_layout::SynchronizeLayoutTreeWithEngine(
+                        crate::page::lifecycle::layout::SynchronizeLayoutTreeWithEngine(
                             &mut layout,
                             &mut document,
                             &self.interaction.borrow(),
@@ -3968,7 +3968,7 @@ impl PageState {
         let revision = self.document.borrow().GetMeasurementGeometryRevision();
         let current = self.layout_revision.get() == Some(revision)
             && self.layout_engine.borrow().Query().Output().is_some()
-            && crate::persistent_layout::MeasurementInputsMatch(
+            && crate::page::lifecycle::layout::MeasurementInputsMatch(
                 &self.layout_engine.borrow(),
                 &mut self.document.borrow_mut(),
                 &self.interaction.borrow(),
@@ -7649,7 +7649,7 @@ impl Page {
         let measurement_trace = browser_tracing::span("lifecycle", "Page.MeasurementInputsMatch");
         let measurement_inputs_match = layout_revision_current
             && layout_output_current
-            && crate::persistent_layout::MeasurementInputsMatch(
+            && crate::page::lifecycle::layout::MeasurementInputsMatch(
                 &self.state.layout_engine.borrow(),
                 &mut self.state.document.borrow_mut(),
                 &self.state.interaction.borrow(),
@@ -7813,13 +7813,13 @@ impl Page {
         let paint_only_current = paint_only_style && {
                 let mut layout = self.state.layout_engine.borrow_mut();
                 if animation_paint_nodes.is_empty() {
-                    crate::persistent_layout::PublishPaintDataWithEngine(
+                    crate::page::lifecycle::layout::PublishPaintDataWithEngine(
                         &mut layout,
                         &mut self.state.document.borrow_mut(),
                         &self.state.interaction.borrow(),
                     )
                 } else {
-                    crate::persistent_layout::RefreshTargetedPaintDataWithEngine(
+                    crate::page::lifecycle::layout::RefreshTargetedPaintDataWithEngine(
                         &mut layout,
                         &self.state.document.borrow(),
                         &animation_paint_nodes,

@@ -8,6 +8,10 @@ use super::*;
 use super::local_frame::{LocalFrame, LocalFrameRuntime};
 use std::rc::{Rc, Weak};
 
+/// The Layout step: layout-tree attachment, layout to a stage, paint-data
+/// publication and the scroll-only layout path the lifecycle runs.
+pub(crate) mod layout;
+
 pub(super) enum LocalFrameView {
     Root(Weak<PageState>),
     Child(Weak<LocalFrame>, Weak<LocalFrameRuntime>),
@@ -115,7 +119,7 @@ pub(super) fn UpdateLifecycleToPrePaintClean(state: &Rc<PageState>) -> Option<()
         || !resident_hit_test_ready
     {
         let mut layout = state.layout_engine.borrow_mut();
-        if !crate::persistent_layout::PublishPaintDataWithEngine(
+        if !crate::page::lifecycle::layout::PublishPaintDataWithEngine(
             &mut layout,
             &mut state.document.borrow_mut(),
             &state.interaction.borrow(),

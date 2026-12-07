@@ -96,7 +96,7 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
             .Update(document)
             .map_err(|_| FragmentError::RequiresStyleSanitization)?;
         drop(style);
-        crate::persistent_layout::LayoutDocumentWithEngineAtStage(
+        crate::page::lifecycle::layout::LayoutDocumentWithEngineAtStage(
             &mut self.layout,
             document,
             &dom::UserInteractionState::default(),
@@ -120,7 +120,7 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
         // Document::Shutdown detaches Layout before detaching the Style owner.
         let mut heap = foundation::LayoutHeapScope::new();
         heap.DeferCollection();
-        crate::persistent_layout::DetachDocumentLayoutTreeWithEngine(&mut self.layout, document);
+        crate::page::lifecycle::layout::DetachDocumentLayoutTreeWithEngine(&mut self.layout, document);
         let _ = self
             .style
             .borrow_mut()

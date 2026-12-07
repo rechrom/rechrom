@@ -923,7 +923,7 @@ impl LocalFrameRuntime {
             dom::attribute_lifecycle::DrainAttributeLifecycle(&self.document.Handle());
             let mut document = self.document.borrow_mut();
             lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::InPerformLayout);
-            crate::persistent_layout::LayoutDocumentWithEngine(
+            crate::page::lifecycle::layout::LayoutDocumentWithEngine(
                 &mut self.layout.borrow_mut(),
                 &mut document,
                 &self.interaction_state.borrow(),

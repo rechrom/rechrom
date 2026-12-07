@@ -322,13 +322,13 @@ fn LayoutWithSystemFontsAtStageImpl(
         // fallback is still resolving. Keep each retry on the resident source
         // tree, then export exactly once after the query outbox is stable.
         if tree_synchronized {
-            super::persistent_layout::LayoutDocumentWithEngineWithoutPublicationAfterSynchronization(
+            crate::page::lifecycle::layout::LayoutDocumentWithEngineWithoutPublicationAfterSynchronization(
                 layout,
                 document.GetDocument(),
             );
             tree_synchronized = false;
         } else {
-            super::persistent_layout::LayoutDocumentWithEngineWithoutPublication(
+            crate::page::lifecycle::layout::LayoutDocumentWithEngineWithoutPublication(
                 layout,
                 document,
                 interaction,
@@ -363,7 +363,7 @@ fn LayoutWithSystemFontsAtStageImpl(
             if finished {
                 updated = true;
             } else {
-                updated |= super::persistent_layout::LayoutDocumentWithEngineAtStage(
+                updated |= crate::page::lifecycle::layout::LayoutDocumentWithEngineAtStage(
                     layout,
                     document,
                     interaction,

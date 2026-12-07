@@ -373,7 +373,7 @@ fn style_write_geometry_and_frame_share_source_layout_and_match_fresh_pixels() {
             &dom::UserInteractionState::default(),
             &page.state.constraints.borrow(),
         );
-        let expected = crate::persistent_layout::test_support::RasterizeCurrentLayout(
+        let expected = crate::page::lifecycle::layout::test_support::RasterizeCurrentLayout(
             &layout_engine,
             owner.GetDocument(),
             320,
@@ -451,7 +451,7 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
         );
         assert_eq!(
             actual,
-            crate::persistent_layout::test_support::RasterizeCurrentLayout(
+            crate::page::lifecycle::layout::test_support::RasterizeCurrentLayout(
             &layout_engine,
             owner.GetDocument(),
             320,
