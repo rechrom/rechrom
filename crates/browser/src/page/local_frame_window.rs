@@ -156,14 +156,11 @@ impl LocalFrameScriptFactory {
                 owner.controller.clone(),
             ),
         );
-        if let Some(domain) = frame.domain.upgrade() {
+        if frame.Tree().is_some() {
+            let client: Rc<dyn interaction::output::FormNavigationPreparation> =
+                super::frame_client::FrameClient::For(frame);
             interaction.Engine().Bind(
-                interaction::mutation::InteractionBinding::FormNavigationPreparation(Some(
-                    Rc::new(super::local_frame_navigation::FormNavigationPreparation::new(
-                        &domain,
-                        frame.state.Identity(),
-                    )),
-                )),
+                interaction::mutation::InteractionBinding::FormNavigationPreparation(Some(client)),
             );
         }
         interaction.BindFrameDomain(frame.domain.clone());
