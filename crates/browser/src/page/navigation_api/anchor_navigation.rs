@@ -50,13 +50,13 @@ fn ResourceURLRequest(request: &ResourceRequest) -> URLRequest {
 }
 pub(in crate::page) struct NativeAnchorNavigationHost {
     self_: Weak<Self>,
-    domain: Weak<super::super::local_frame::LocalFrameDomain>,
+    domain: Weak<super::super::local_frame::FrameTree>,
     token: u64,
     pending_anchor_targets: RefCell<HashMap<u64, Rc<PendingAuxiliaryNavigation>>>,
 }
 impl NativeAnchorNavigationHost {
     pub(in crate::page) fn new(
-        domain: &Rc<super::super::local_frame::LocalFrameDomain>,
+        domain: &Rc<super::super::local_frame::FrameTree>,
         token: u64,
     ) -> Rc<Self> {
         Rc::new_cyclic(|self_| Self {
@@ -69,7 +69,7 @@ impl NativeAnchorNavigationHost {
     fn Retain(&self) -> Rc<Self> {
         self.self_.upgrade().expect("retained Frame loader service")
     }
-    fn FrameDomain(&self) -> Option<Rc<super::super::local_frame::LocalFrameDomain>> {
+    fn FrameDomain(&self) -> Option<Rc<super::super::local_frame::FrameTree>> {
         self.domain.upgrade()
     }
     fn FrameToken(&self) -> Option<u64> {
@@ -253,7 +253,7 @@ impl NativeAnchorNavigationHost {
         true
     }
 }
-impl super::super::local_frame::LocalFrameDomain {
+impl super::super::local_frame::FrameTree {
     pub(in crate::page) fn AnchorNavigationHost(
         self: &Rc<Self>,
         token: u64,
@@ -827,7 +827,7 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
 }
 struct NativeNavigationContext<'a> {
     host: &'a NativeAnchorNavigationHost,
-    domain: Rc<super::super::local_frame::LocalFrameDomain>,
+    domain: Rc<super::super::local_frame::FrameTree>,
 }
 impl interaction::embedder::navigation::LocalFrameNavigationContext
     for NativeNavigationContext<'_>

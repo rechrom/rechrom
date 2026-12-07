@@ -79,10 +79,18 @@ typed resident output to the next boundary. Page contains lifecycle
 orchestration only, never copied Style/Layout/Paint/tile/raster algorithms.
 The rendering lifecycle has one home, `page/lifecycle.rs` and its step
 modules (`layout_step`, `style_step`, `font_step`): only they run Style,
-Layout and Paint updates. Its `LocalFrameView` is the frame view each bound
-Document's `DocumentLifecycle` reaches for `Document::UpdateStyleAndLayout*`,
-so Interaction asks the Document as Blink code does. `tools/crate_ladder`
+Layout and Paint updates. Its `FrameLifecycleHost` is the frame view each
+bound Document's `DocumentLifecycle` reaches for
+`Document::UpdateStyleAndLayout*`, so Interaction asks the Document as Blink
+code does. `tools/crate_ladder`
 (`browser_runs_rendering_updates_only_from_page_lifecycle`) enforces it.
+The Page has three state concepts, as Blink's Page / LocalFrame / Document:
+the Page's state (`PageState`, living for the Page: page-level engines,
+compositor routing, the `FrameTree`), each frame (`LocalFrame`: the main
+frame `FrameTree::main_frame` or an iframe; identity, tree links, owner
+element) and each frame's current Document state (`FrameDocument`: DOM,
+style, layout, loader, resources, Window, view). A navigation, in the main
+frame as in an iframe, replaces only that frame's `FrameDocument`.
 The application embedding (`apps/rechrom`) supplies platform services,
 BeginFrame sources, thread placement, event pumping, render targets and
 presentation.

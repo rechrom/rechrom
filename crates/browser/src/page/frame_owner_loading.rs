@@ -15,14 +15,14 @@ use dom::{
 };
 
 pub(super) struct PageFrameOwnerLoadingClient {
-    pub domain: std::rc::Weak<super::local_frame::LocalFrameDomain>,
+    pub domain: std::rc::Weak<super::local_frame::FrameTree>,
     pub parent: u64,
 }
 struct PageFrameOwnerLoadingServices {
     document: dom::Node,
     parent: Result<Option<FrameOwnerParentFacts>, FrameOwnerLoadError>,
     origin: Rc<SecurityOrigin>,
-    domain: Rc<super::local_frame::LocalFrameDomain>,
+    domain: Rc<super::local_frame::FrameTree>,
     parent_identity: u64,
     has_origin_window: bool,
     public_urls: Rc<dom::public_url_manager::PublicURLManager>,
@@ -215,7 +215,7 @@ impl FrameOwnerLoadingServices for PageFrameOwnerLoadingServices {
     }
 }
 struct NativeLazyLoadFrameClient {
-    domain: Weak<super::local_frame::LocalFrameDomain>,
+    domain: Weak<super::local_frame::FrameTree>,
     frame: Weak<super::local_frame::LocalFrame>,
     owner: dom::Node,
     target: Rc<dyn intersection_observer::IntersectionObserverTarget>,

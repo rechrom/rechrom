@@ -294,7 +294,7 @@ impl PageScripts {
     /// (kInternalIntersectionObserver): the root Window's observer
     /// callbacks it delivers run in this Window's invocation, followed by
     /// the microtask checkpoint.
-    pub(super) fn RunIntersectionTask(&mut self, domain: &super::local_frame::LocalFrameDomain) {
+    pub(super) fn RunIntersectionTask(&mut self, domain: &super::local_frame::FrameTree) {
         if !domain.HasIntersectionTask() {
             return;
         }

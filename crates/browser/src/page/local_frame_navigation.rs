@@ -3,7 +3,7 @@
 //! one JavaScript runtime and drives all Frames from its existing task turn.
 //! Source: frame_loader.cc::CommitDocumentLoader, document_loader.cc::InitializeWindow,
 //! local_dom_window.cc::InstallNewDocument, script_controller.cc::WindowProxy.
-use super::local_frame::{LocalFrame, LocalFrameDomain};
+use super::local_frame::{LocalFrame, FrameTree};
 use super::*;
 use dom::content_frames::ContentFrameSource;
 use dom::frame_owner_loading::{FrameOwnerLoadEffect, FrameOwnerLoadError, FrameOwnerNavigation};
@@ -177,11 +177,11 @@ impl interaction::embedder::navigation::FormSubmissionTaskRunner
     }
 }
 pub(super) struct FormNavigationPreparation {
-    domain: Weak<LocalFrameDomain>,
+    domain: Weak<FrameTree>,
     source: u64,
 }
 impl FormNavigationPreparation {
-    pub(super) fn new(domain: &Rc<LocalFrameDomain>, source: u64) -> Self {
+    pub(super) fn new(domain: &Rc<FrameTree>, source: u64) -> Self {
         Self {
             domain: Rc::downgrade(domain),
             source,
@@ -235,7 +235,7 @@ impl interaction::output::FormNavigationPreparation for FormNavigationPreparatio
         true
     }
 }
-impl LocalFrameDomain {
+impl FrameTree {
     pub(super) fn ResolveNavigationTarget(
         &self,
         source: u64,
@@ -250,7 +250,7 @@ impl LocalFrameDomain {
             NavigationTarget::Top => Some(self.root),
             NavigationTarget::NewContext => None,
             NavigationTarget::Named(name) => {
-                fn find(domain: &LocalFrameDomain, parent: u64, name: &[u16]) -> Option<u64> {
+                fn find(domain: &FrameTree, parent: u64, name: &[u16]) -> Option<u64> {
                     for frame in domain.Children(parent) {
                         if frame.name.borrow().as_ref() == name {
                             return Some(frame.state.Identity());
@@ -967,7 +967,7 @@ impl ScriptLoadingHost for FrameLoaderHost {
     /// its load-event progress) with this Window's microtask checkpoint after
     /// each event, then the dynamic-script task flush, as the main frame
     /// does. The owner element's load event in the parent follows from
-    /// DidFinishLoad (LocalFrameDomain::QueueOwnerLoadEvent).
+    /// DidFinishLoad (FrameTree::QueueOwnerLoadEvent).
     fn DispatchLoadEvent(
         &mut self,
         scheduler: &mut script_runner::script_scheduler::ScriptScheduler,

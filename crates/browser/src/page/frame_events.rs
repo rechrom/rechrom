@@ -406,7 +406,7 @@ impl FrameDocument {
     }
 }
 
-impl super::local_frame::LocalFrameDomain {
+impl super::local_frame::FrameTree {
     /// The child frames in frame-tree order (FrameTree::TraverseNext from
     /// the main frame, which is not included).
     fn ChildFramesInTreeOrder(&self) -> Vec<Rc<super::local_frame::LocalFrame>> {

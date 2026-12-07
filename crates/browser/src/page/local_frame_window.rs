@@ -1,7 +1,7 @@
 //! LocalDOMWindow, lazy ScriptController context and stable WindowProxy owners.
 //! The WindowProxy holds a weak native Frame identity; every access resolves
 //! the Frame's current Window and checks its current SecurityOrigin.
-use super::local_frame::{LocalFrame, LocalFrameDomain};
+use super::local_frame::{LocalFrame, FrameTree};
 use super::local_frame_navigation::LocalFrameScriptFactory;
 use super::*;
 use javascript::javascript_runtime::{
@@ -468,7 +468,7 @@ impl LocalFrameScriptFactory {
 /// Root and child bindings use the same FrameTree registry and resolve the
 /// original content Frame. No second DOM tree or numeric document projection.
 pub(super) fn FrameReader(
-    domain: Weak<LocalFrameDomain>,
+    domain: Weak<FrameTree>,
     document: Rc<DocumentEngine>,
 ) -> FramePropertyGetter {
     Rc::new(move |id, property, host| {
@@ -582,7 +582,7 @@ pub(super) fn FrameReader(
 /// WebIDL Window conversion uses the existing Frame's Window/proxy identity,
 /// without reading author properties or creating another Window registry.
 pub(super) fn WindowViewConverter(
-    domain: Weak<LocalFrameDomain>,
+    domain: Weak<FrameTree>,
 ) -> webapi::dom_bindings::DOMWindowViewConverter {
     Rc::new(move |value, host| {
         let domain = domain.upgrade()?;
@@ -626,7 +626,7 @@ pub(super) fn WindowViewConverter(
     })
 }
 pub(super) fn WindowViewProjector(
-    domain: Weak<LocalFrameDomain>,
+    domain: Weak<FrameTree>,
 ) -> webapi::dom_bindings::DOMWindowViewProjector {
     Rc::new(move |view| {
         let domain = domain.upgrade()?;
@@ -690,7 +690,7 @@ impl script_runner::window_proxy::WindowProxyTarget for FrameWindowProxyTarget {
 }
 use script_runner::window_proxy::CanAccess;
 
-impl LocalFrameDomain {
+impl FrameTree {
     pub(super) fn QueueOwnerLoadEvent(
         &self,
         frame: &Rc<LocalFrame>,
@@ -849,7 +849,7 @@ impl FrameWindow {
         });
     }
 }
-impl LocalFrameDomain {
+impl FrameTree {
     pub(super) fn ChildTaskDeadline(&self, now: std::time::Instant) -> Option<std::time::Instant> {
         if !self.form_state_tasks.borrow().is_empty() {
             return Some(now);
@@ -874,7 +874,7 @@ impl LocalFrameDomain {
     }
 }
 
-impl LocalFrameDomain {
+impl FrameTree {
     /// Resolve the actual Document's current Window through the original Frame
     /// registry. No DOM/layout projection or borrowed registry entry crosses JS.
     pub(crate) fn InteractionForDocument(

@@ -22,7 +22,7 @@ fn NewFrameToken() -> u64 {
 
 /// One local-root Frame registry; entries are the original native owners.
 /// The sibling links below are FrameTree's links, never a copied DOM tree.
-pub(crate) struct LocalFrameDomain {
+pub(crate) struct FrameTree {
     pub(super) page: LocalFramePageOwner,
     pub root: u64,
     pub(super) focus_identity: Rc<()>,
@@ -65,7 +65,7 @@ impl LocalFramePageOwner {
 }
 pub(super) struct LocalFrame {
     pub(super) state: ContentFrameState,
-    pub(super) domain: Weak<LocalFrameDomain>,
+    pub(super) domain: Weak<FrameTree>,
     pub(super) parent: u64,
     pub(super) navigation_lifecycle: Rc<
         interaction::embedder::navigation::FrameNavigationLifecycle,
@@ -166,7 +166,7 @@ pub(super) struct LocalFramePaint {
     blocking_wheel_targets: Arc<[u64]>,
 }
 pub(super) struct LocalFrameQueries<'a> {
-    pub domain: &'a LocalFrameDomain,
+    pub domain: &'a FrameTree,
     pub paint: &'a paint::PaintEngine,
 }
 struct CurrentLocalFrameQuery<'a> {
@@ -289,14 +289,14 @@ pub(super) struct ChildResidentEditingPositions {
     runtime: Weak<FrameDocument>,
 }
 impl ChildResidentEditingPositions {
-    fn Owners(&self) -> (Rc<LocalFrame>, Rc<FrameDocument>, Rc<LocalFrameDomain>) {
+    fn Owners(&self) -> (Rc<LocalFrame>, Rc<FrameDocument>, Rc<FrameTree>) {
         let frame = self.frame.upgrade().expect("live child Frame query");
         let runtime = self.runtime.upgrade().expect("live child Document query");
         let domain = frame.domain.upgrade().expect("live child local root");
         (frame, runtime, domain)
     }
     fn Settings(
-        domain: &LocalFrameDomain,
+        domain: &FrameTree,
     ) -> interaction::embedder::hit_test::InteractionTextSettings {
         domain
             .page
@@ -537,7 +537,7 @@ impl PreparedLayoutViewLifecycle for CurrentLocalFrameView<'_> {
         false
     }
 }
-impl LocalFrameDomain {
+impl FrameTree {
     pub(super) fn WithParentLayout<T>(
         &self,
         frame: &LocalFrame,
@@ -1083,7 +1083,7 @@ impl LocalFrameDomain {
         }
     }
 }
-impl LocalFrameDomain {
+impl FrameTree {
     /// The Page's FocusController, owned by the interaction engine's FocusUnit.
     pub(super) fn FocusControllerOwner(
         &self,
@@ -1472,7 +1472,7 @@ impl LocalFrame {
     /// Page's main FrameDocument.
     pub(super) fn MainFrame(
         identity: u64,
-        domain: Weak<LocalFrameDomain>,
+        domain: Weak<FrameTree>,
         view: Rc<LocalFrameView>,
     ) -> Rc<Self> {
         let main_view = std::cell::OnceCell::new();
@@ -1503,7 +1503,7 @@ impl LocalFrame {
     }
 }
 
-impl LocalFrameDomain {
+impl FrameTree {
     /// The main frame's LocalFrameView.
     pub(super) fn MainFrameView(&self) -> &Rc<LocalFrameView> {
         self.main_frame.view.get().expect("main frame view")
@@ -1512,11 +1512,11 @@ impl LocalFrameDomain {
 
 impl PageState {
     /// The Page's frame tree (Page::MainFrame and its descendants).
-    pub(super) fn FrameTree(&self) -> &Rc<LocalFrameDomain> {
+    pub(super) fn FrameTree(&self) -> &Rc<FrameTree> {
         &self.local_frames
     }
     /// The frame tree, for call sites written against the former optional field.
-    pub(super) fn FrameTreeOpt(&self) -> Option<&Rc<LocalFrameDomain>> {
+    pub(super) fn FrameTreeOpt(&self) -> Option<&Rc<FrameTree>> {
         Some(&self.local_frames)
     }
 }

@@ -1,6 +1,6 @@
 //! Widget ingress leaves. Chromium widget_event_handler.cc:20-54 and
 //! web_frame_widget_impl.cc:3507-3509. Retained services contain no Page loan.
-use super::local_frame::LocalFrameDomain;
+use super::local_frame::FrameTree;
 use super::*;
 use interaction::input_events::{ConvertedWebInputEvent, InputEvent, WebGestureEvent};
 use interaction::{output::InteractionError, embedder::event_handler::InteractionHost};
@@ -94,11 +94,11 @@ impl Drop for CurrentInputScope {
 }
 
 pub(super) struct NativeEventHandlerHost {
-    domain: Weak<LocalFrameDomain>,
+    domain: Weak<FrameTree>,
     document: interaction::mutation::InteractionDocument,
 }
 impl NativeEventHandlerHost {
-    pub(super) fn new(domain: &Rc<LocalFrameDomain>, token: u64) -> Rc<Self> {
+    pub(super) fn new(domain: &Rc<FrameTree>, token: u64) -> Rc<Self> {
         Rc::new(Self {
             domain: Rc::downgrade(domain),
             document: domain
@@ -107,7 +107,7 @@ impl NativeEventHandlerHost {
                 .Handle(),
         })
     }
-    fn Domain(&self) -> Result<Rc<LocalFrameDomain>, InteractionError> {
+    fn Domain(&self) -> Result<Rc<FrameTree>, InteractionError> {
         self.domain.upgrade().ok_or(InteractionError::DetachedFrame)
     }
     fn Page(&self) -> Result<Rc<PageState>, InteractionError> {
@@ -393,7 +393,7 @@ use interaction::embedder::hit_test::HitTestLocation;
 /// Stable frame connections only. The native binder lends listener/manager
 /// projections synchronously and retains neither Page nor its mutable engines.
 pub(super) struct NativeEventHandlerEmbedding {
-    domain: Weak<LocalFrameDomain>,
+    domain: Weak<FrameTree>,
     token: u64,
     frame: Rc<super::local_frame_event_handler::NativeEventHandlerFrame>,
     host: Rc<NativeEventHandlerHost>,
@@ -401,7 +401,7 @@ pub(super) struct NativeEventHandlerEmbedding {
     timers: Rc<dyn EventHandlerTaskRunner>,
 }
 impl NativeEventHandlerEmbedding {
-    pub(super) fn new(domain: &Rc<LocalFrameDomain>, token: u64) -> Rc<Self> {
+    pub(super) fn new(domain: &Rc<FrameTree>, token: u64) -> Rc<Self> {
         let page = domain.page.upgrade().expect("live native frame Page");
         let replace_tracker = page
             .native_event_handler_host
@@ -440,7 +440,7 @@ impl NativeEventHandlerEmbedding {
             timers: super::popup_tasks::NativeEventHandlerTimerServices::new(domain, token),
         })
     }
-    fn Domain(&self) -> Rc<LocalFrameDomain> {
+    fn Domain(&self) -> Rc<FrameTree> {
         self.domain.upgrade().expect("live EventHandler domain")
     }
     fn Chrome(&self) -> Rc<NativeEventHandlerChrome> {
@@ -507,11 +507,11 @@ impl PageEventHandlerEmbedding for NativeEventHandlerEmbedding {
 }
 
 struct NativeEventHandlerChrome {
-    domain: Weak<LocalFrameDomain>,
+    domain: Weak<FrameTree>,
     token: u64,
 }
 impl NativeEventHandlerChrome {
-    fn Owners(&self) -> (Rc<LocalFrameDomain>, Rc<PageState>) {
+    fn Owners(&self) -> (Rc<FrameTree>, Rc<PageState>) {
         let domain = self.domain.upgrade().expect("live ChromeClient domain");
         let page = domain.page.upgrade().expect("live ChromeClient Page");
         (domain, page)

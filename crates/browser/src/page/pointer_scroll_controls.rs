@@ -11,7 +11,7 @@ use layout::mutation::{LayoutMutation, PointerMutation};
 use layout::{object::Scrollbar, queries::NativePointerResizeArea};
 impl PageState {
     /// Document::UpdateStyleAndLayout for frame `token`'s Document, the main
-    /// frame's included (LocalFrameDomain::EnsureFocusLayout walks the
+    /// frame's included (FrameTree::EnsureFocusLayout walks the
     /// ancestors first); a failure reaches the PageClient.
     pub(super) fn EnsureFrameLayout(&self, token: u64) {
         let Some(domain) = Some(self.FrameTree()) else {

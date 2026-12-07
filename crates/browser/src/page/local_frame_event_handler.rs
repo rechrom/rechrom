@@ -1,7 +1,7 @@
 //! LocalFrame/View leaves for the synchronous source EventHandler binding.
 //! Chromium: local_frame_view.cc:735-741,4594-4673; event_handler.cc:412-442.
 //! FrameTree and Layout retain ownership; these handles contain identity only.
-use super::local_frame::{LocalFrameDomain, LocalFrameView};
+use super::local_frame::{FrameTree, LocalFrameView};
 use super::*;
 use foundation::{ LayoutUnit, PhysicalRect, PhysicalSize};
 use interaction::embedder::event_handler::{
@@ -23,18 +23,18 @@ use interaction::{
 };
 
 pub(super) struct NativeEventHandlerFrame {
-    pub domain: Weak<LocalFrameDomain>,
+    pub domain: Weak<FrameTree>,
     pub token: u64,
 }
 impl NativeEventHandlerFrame {
-    pub(super) fn new(domain: &Rc<LocalFrameDomain>, token: u64) -> Rc<Self> {
+    pub(super) fn new(domain: &Rc<FrameTree>, token: u64) -> Rc<Self> {
         assert!(token == domain.root || domain.Frame(token).is_some());
         Rc::new(Self {
             domain: Rc::downgrade(domain),
             token,
         })
     }
-    fn Domain(&self) -> Rc<LocalFrameDomain> {
+    fn Domain(&self) -> Rc<FrameTree> {
         self.domain
             .upgrade()
             .expect("live EventHandler Frame domain")
@@ -501,7 +501,7 @@ impl PageEventHandlerCoordinates for NativeEventHandlerFrame {
     }
 }
 
-impl LocalFrameDomain {
+impl FrameTree {
     pub(super) fn BindChildEventHandler(self: &Rc<Self>, token: u64) {
         assert_ne!(token, self.root);
         let Some(engine) = self.FocusInteraction(token) else {

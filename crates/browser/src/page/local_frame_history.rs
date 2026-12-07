@@ -1,7 +1,7 @@
 //! RenderFrameImpl's UniqueNameHelper adapter and NavigationEntry's recursive
 //! FrameNavigationEntry boundary. Only immutable history values leave a Page;
 //! live child Documents and their lazy FormController owners stay in Frames.
-use super::local_frame::{LocalFrame, LocalFrameDomain};
+use super::local_frame::{LocalFrame, FrameTree};
 use super::*;
 use navigation_history::{
     unique_name::{FrameAdapter, IsFramePath, UniqueNameHelper},
@@ -9,7 +9,7 @@ use navigation_history::{
 };
 
 struct FrameNameAdapter<'a> {
-    domain: &'a LocalFrameDomain,
+    domain: &'a FrameTree,
     parent: u64,
     current: Option<u64>,
 }
@@ -67,7 +67,7 @@ impl FrameAdapter for FrameNameAdapter<'_> {
         positions
     }
 }
-impl LocalFrameDomain {
+impl FrameTree {
     pub(super) fn SetMirrorHistoryState(&self, state: navigation_history::SessionHistoryState) {
         self.session_history_state.set(state);
         if let Some(root) = self.root_navigation.borrow().upgrade() {

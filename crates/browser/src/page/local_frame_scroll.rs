@@ -1,7 +1,7 @@
 //! Frame-owned ScrollManager assembly. Layout queries borrow the original
 //! LocalFrameView/LayoutObject owners; input and animator state stays attached
 //! to the corresponding document runtime (scroll_manager.cc:201-342).
-use super::local_frame::{LocalFrame, LocalFrameDomain};
+use super::local_frame::{LocalFrame, FrameTree};
 use super::*;
 use interaction::embedder::scroll::LocalFrameScrollOwners;
 use interaction::embedder::scroll::{
@@ -510,7 +510,7 @@ impl FrameDocument {
         });
     }
 }
-impl LocalFrameDomain {
+impl FrameTree {
     pub(super) fn HasBlockingWheelListener(&self) -> bool {
         self.frames.borrow().values().any(|frame| {
             let Some(runtime) = frame.runtime.borrow().clone() else {

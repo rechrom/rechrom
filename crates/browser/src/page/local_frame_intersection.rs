@@ -1,7 +1,7 @@
 //! Native Document/Element bindings for the original IntersectionObserver
 //! owners. Geometry is calculated by LayoutNG's resident source translation;
 //! delivery stays after released-borrow local-root lifecycle completion.
-use super::local_frame::LocalFrameDomain;
+use super::local_frame::FrameTree;
 use super::*;
 use dom::{frame_owner_loading::FrameOwnerLoadError};
 use intersection_observer::*;
@@ -12,7 +12,7 @@ use std::{
 };
 
 struct FrameIntersectionEnvironment {
-    domain: Weak<LocalFrameDomain>,
+    domain: Weak<FrameTree>,
     frame: u64,
     document: Weak<DocumentEngine>,
     identity: u128,
@@ -77,7 +77,7 @@ impl IntersectionObserverEnvironment for FrameIntersectionEnvironment {
 }
 struct FrameIntersectionTarget {
     document: Weak<DocumentEngine>,
-    domain: Weak<LocalFrameDomain>,
+    domain: Weak<FrameTree>,
     frame: u64,
     owner: dom::Node,
     data: Rc<ElementIntersectionObserverData>,
@@ -222,7 +222,7 @@ impl FrameIntersectionTarget {
 struct LazyFrameDelegate {
     owner: dom::Node,
     observer: Weak<dom::lazy_load_frame_observer::LazyLoadFrameObserver>,
-    domain: Weak<LocalFrameDomain>,
+    domain: Weak<FrameTree>,
 }
 impl IntersectionObserverDelegate for LazyFrameDelegate {
     fn Deliver(&self, entries: &[IntersectionObserverEntry], _: &Rc<IntersectionObserver>) {
@@ -245,7 +245,7 @@ impl dom::lazy_load_frame_observer::LazyFrameIntersectionSubscription for LazyFr
         self.0.Disconnect();
     }
 }
-impl LocalFrameDomain {
+impl FrameTree {
     pub(super) fn WithLayout<T>(
         &self,
         frame: u64,
@@ -432,7 +432,7 @@ impl LocalFrameDomain {
 /// targets over this frame's Document and resident Layout, and Document::
 /// EnsureIntersectionObserverController's environment.
 pub(super) struct FrameObserverTargets {
-    pub(super) domain: Weak<LocalFrameDomain>,
+    pub(super) domain: Weak<FrameTree>,
     pub(super) frame: u64,
 }
 impl FrameObserverTargets {
@@ -442,7 +442,7 @@ impl FrameObserverTargets {
         &self,
         node: dom::Node,
         document_root: bool,
-    ) -> Option<(Rc<LocalFrameDomain>, Rc<DocumentEngine>, usize)> {
+    ) -> Option<(Rc<FrameTree>, Rc<DocumentEngine>, usize)> {
         let domain = self.domain.upgrade()?;
         let document = domain.Document(self.frame)?;
         let index = {
@@ -503,7 +503,7 @@ impl webapi::dom_bindings::ObserverTargets for FrameObserverTargets {
 /// `LayoutNode::ResizeObserverGeometry`).
 struct FrameResizeTarget {
     document: Weak<DocumentEngine>,
-    domain: Weak<LocalFrameDomain>,
+    domain: Weak<FrameTree>,
     frame: u64,
     owner: dom::Node,
     data: Rc<resize_observer::ResizeObserverData>,

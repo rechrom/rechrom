@@ -1,16 +1,16 @@
 //! ChromeClient/LocalFrame leaves for the source middle-click controller.
 //! Source autoscroll_controller.cc:357-456,539-613; no controller state lives here.
-use super::local_frame::LocalFrameDomain;
+use super::local_frame::FrameTree;
 use super::*;
 use interaction::embedder::event_handler::AutoscrollHostEffect;
 use interaction::embedder::event_handler::{AutoscrollFrame, AutoscrollStopServices, PanningCursor};
 
 pub(super) struct MiddleClickFrame {
-    domain: Weak<LocalFrameDomain>,
+    domain: Weak<FrameTree>,
     token: u64,
 }
 impl MiddleClickFrame {
-    pub(super) fn new(domain: &Rc<LocalFrameDomain>, token: u64) -> Rc<Self> {
+    pub(super) fn new(domain: &Rc<FrameTree>, token: u64) -> Rc<Self> {
         Rc::new(Self {
             domain: Rc::downgrade(domain),
             token,

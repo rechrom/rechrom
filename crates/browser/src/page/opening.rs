@@ -162,8 +162,8 @@ pub(super) fn InstallRootDocumentInteraction(
                 state.ScheduleFrame();
             }
         });
-    lifecycle::LocalFrameView::Install(
-        lifecycle::LocalFrameView::Root(MainDocumentPage::new(&state)),
+    lifecycle::FrameLifecycleHost::Install(
+        lifecycle::FrameLifecycleHost::Root(MainDocumentPage::new(&state)),
         &state.DocumentLifecycle(),
     );
     let focus_services = local_frame_focus::LocalFrameFocusServices::Root(Rc::downgrade(&state));

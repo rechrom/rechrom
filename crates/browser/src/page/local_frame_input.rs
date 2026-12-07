@@ -1,7 +1,7 @@
 //! LocalFrame EventHandler assembly. Chromium event_handler.cc forwards mouse
 //! input to the hit local child; KeyboardEventManager uses the focused Frame.
 //! Document/Interaction/Layout owners remain resident in the same Page domain.
-use super::local_frame::{LocalFrame, LocalFrameDomain};
+use super::local_frame::{LocalFrame, FrameTree};
 use super::*;
 use foundation::{ LayoutUnit, PhysicalSize, TouchAction};
 use interaction::embedder::hit_test::{
@@ -583,7 +583,7 @@ impl LocalFrame {
     }
 }
 
-impl LocalFrameDomain {
+impl FrameTree {
     /// The host close-listener endpoint is registered exactly while at least
     /// one watcher is enabled. Clone the endpoint before synchronous dispatch.
     pub(super) fn SignalCloseWatchers(&self, token: u64) -> bool {
@@ -844,7 +844,7 @@ impl LocalFrameDomain {
 /// `DispatchHost` for one LocalFrame: enters the frame's Window realm so its
 /// DOM listeners are in scope for the whole turn.
 pub(super) struct FrameDispatchHost<'a> {
-    pub(super) domain: &'a LocalFrameDomain,
+    pub(super) domain: &'a FrameTree,
     pub(super) token: u64,
 }
 

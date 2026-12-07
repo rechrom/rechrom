@@ -3,7 +3,7 @@
 //! owns stable frame identities; each current Document supplies its own original
 //! Style/Layout/FrameSelection owners through one `LocalFrameFocusServices`
 //! (root or child). No root-document node id crosses a child.
-use super::local_frame::{LocalFrame, LocalFrameDomain};
+use super::local_frame::{LocalFrame, FrameTree};
 use super::*;
 use interaction::embedder::focus::{
     LocalFrameFocusHost, FocusNavigationFrameEffect, FocusNavigationFrameTree,
@@ -17,11 +17,11 @@ use interaction::embedder::focus::FocusType;
 /// An identity view of the native Frame, retained across Document replacement.
 /// Relations are always resolved from the original FrameTree links.
 pub(super) struct NativeFocusFrame {
-    domain: Weak<LocalFrameDomain>,
+    domain: Weak<FrameTree>,
     token: u64,
 }
 impl NativeFocusFrame {
-    fn Domain(&self) -> Option<Rc<LocalFrameDomain>> {
+    fn Domain(&self) -> Option<Rc<FrameTree>> {
         self.domain.upgrade()
     }
     fn Events(&self) -> Option<FocusFrameRef> {
@@ -161,12 +161,12 @@ impl FocusFrame for NativeFocusFrame {
 }
 
 pub(super) struct NativeFocusFrameTree {
-    domain: Weak<LocalFrameDomain>,
+    domain: Weak<FrameTree>,
     token: u64,
 }
 impl NativeFocusFrameTree {
     /// The FrameTree seen from the frame `token` (the root or a child).
-    fn ForFrame(domain: &Rc<LocalFrameDomain>, token: u64) -> Rc<Self> {
+    fn ForFrame(domain: &Rc<FrameTree>, token: u64) -> Rc<Self> {
         Rc::new(Self {
             domain: Rc::downgrade(domain),
             token,
@@ -228,7 +228,7 @@ impl NativeFocusFrameTree {
         None
     }
 }
-impl LocalFrameDomain {
+impl FrameTree {
     pub(super) fn FocusInteraction(&self, token: u64) -> Option<interaction::Interaction<'static>> {
         if token == self.root {
             return self.page.upgrade()?.RootInteraction();
@@ -357,7 +357,7 @@ impl LocalFrameBinding {
         Some(LocalFrameOwners { page, child })
     }
     /// The native FrameTree and this frame's identity in it.
-    pub(super) fn Domain(&self) -> Option<(Rc<LocalFrameDomain>, u64)> {
+    pub(super) fn Domain(&self) -> Option<(Rc<FrameTree>, u64)> {
         match &self.child {
             Some((frame, _)) => {
                 let frame = frame.upgrade()?;
@@ -670,7 +670,7 @@ impl LocalFrame {
 struct NativeFrameOwnerSelection<'a> {
     frame: &'a LocalFrame,
     runtime: &'a Rc<FrameDocument>,
-    domain: Rc<LocalFrameDomain>,
+    domain: Rc<FrameTree>,
 }
 struct NativeParentSelectionOwner {
     token: u64,
@@ -1069,8 +1069,8 @@ impl FrameDocument {
             .FormControlState()
             .SetValidationPatternEngine(webapi::form_validation::CreateValidationPatternEngine());
         let lifecycle = self.document.borrow().GetDocument().Lifecycle().clone();
-        super::lifecycle::LocalFrameView::Install(
-            super::lifecycle::LocalFrameView::Child(Rc::downgrade(frame), Rc::downgrade(self)),
+        super::lifecycle::FrameLifecycleHost::Install(
+            super::lifecycle::FrameLifecycleHost::Child(Rc::downgrade(frame), Rc::downgrade(self)),
             &lifecycle,
         );
         let services = LocalFrameFocusServices::Child(frame, self);
@@ -1121,7 +1121,7 @@ impl FrameDocument {
             .is_ok());
     }
 }
-impl LocalFrameDomain {
+impl FrameTree {
     pub(super) fn RunFormStateTask(&self) {
         let task = self.form_state_tasks.borrow_mut().pop_front();
         if let Some((runtime, task)) = task {
@@ -1147,7 +1147,7 @@ impl LocalFrameDomain {
     }
 }
 
-impl LocalFrameDomain {
+impl FrameTree {
     pub(super) fn DocumentFocusState(
         &self,
         token: u64,

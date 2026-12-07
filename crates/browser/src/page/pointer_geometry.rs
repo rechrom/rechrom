@@ -66,7 +66,7 @@ impl PagePointerGeometryProvider {
 /// the frame's view conversion to the root frame.
 pub(super) fn QueryFrame<T>(
     page: &PageState,
-    domain: &super::local_frame::LocalFrameDomain,
+    domain: &super::local_frame::FrameTree,
     doc: &FrameDocument,
     viewport: &dyn ResidentQueryViewport,
     editing_positions: Rc<dyn interaction::embedder::editing::ResidentEditingPositionQueries>,

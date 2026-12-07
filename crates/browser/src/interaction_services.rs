@@ -69,7 +69,7 @@ struct PageListenerRouting {
     document: std::rc::Weak<RefCell<DOM>>,
     bindings: std::rc::Weak<RefCell<DOMJavaScriptBindings>>,
     realm: RefCell<WeakJavaScriptRealm>,
-    frames: RefCell<std::rc::Weak<crate::page::local_frame::LocalFrameDomain>>,
+    frames: RefCell<std::rc::Weak<crate::page::local_frame::FrameTree>>,
 }
 impl PageListenerRouting {
     /// Borrow the invocation once for the complete synchronous dispatch,
@@ -694,7 +694,7 @@ impl PageInteraction {
 
     pub(crate) fn BindFrameDomain(
         &self,
-        frames: std::rc::Weak<crate::page::local_frame::LocalFrameDomain>,
+        frames: std::rc::Weak<crate::page::local_frame::FrameTree>,
     ) {
         *self.listeners.frames.borrow_mut() = frames;
     }

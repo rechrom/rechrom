@@ -154,7 +154,7 @@ impl local_frame::LocalFrame {
         }
     }
 }
-impl local_frame::LocalFrameDomain {
+impl local_frame::FrameTree {
     fn TickProgrammaticScroll(&self, now: scroll_animation::TimeTicks) {
         let frames = self.frames.borrow().values().cloned().collect::<Vec<_>>();
         for frame in frames {

@@ -296,7 +296,7 @@ impl PageState {
     }
 }
 
-impl local_frame::LocalFrameDomain {
+impl local_frame::FrameTree {
     /// Compose each actual FrameTree owner: child viewport → embedded content
     /// box → parent's native visual-rect/clip chain → local root Surface.
     fn MapValidationRectToRoot(

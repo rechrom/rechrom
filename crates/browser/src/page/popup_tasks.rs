@@ -203,13 +203,13 @@ impl PagePopupTasks {
 /// One retained task-runner connection per LocalFrame Document. The source
 /// EventHandlerState owns generations; Browser owns only cancellable tokens.
 pub(super) struct NativeEventHandlerTimerServices {
-    domain: Weak<super::local_frame::LocalFrameDomain>,
+    domain: Weak<super::local_frame::FrameTree>,
     frame: u64,
     document: dom::Node,
     active: [Cell<Option<PopupTaskId>>; 3],
 }
 impl NativeEventHandlerTimerServices {
-    pub(super) fn new(domain: &Rc<super::local_frame::LocalFrameDomain>, frame: u64) -> Rc<Self> {
+    pub(super) fn new(domain: &Rc<super::local_frame::FrameTree>, frame: u64) -> Rc<Self> {
         Rc::new(Self {
             domain: Rc::downgrade(domain),
             frame,

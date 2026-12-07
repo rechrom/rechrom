@@ -1,5 +1,5 @@
 //! The Page's rendering lifecycle entry points, one place for the calls the
-//! engines ask for. `LocalFrameView` is the frame view each bound Document's
+//! engines ask for. `FrameLifecycleHost` is the frame view (Blink LocalFrameView) each bound Document's
 //! `DocumentLifecycle` reaches for Document::UpdateStyleAndLayout* (Blink
 //! LocalFrameView): the root document runs the Page's own Style and Layout,
 //! a child document runs its frame's focus layout inside its parent's layout.
@@ -17,12 +17,12 @@ pub(crate) mod style_step;
 /// The font route: FontPending completed through the platform provider.
 pub(crate) mod font_step;
 
-pub(super) enum LocalFrameView {
+pub(super) enum FrameLifecycleHost {
     Root(MainDocumentPage),
     Child(Weak<LocalFrame>, Weak<FrameDocument>),
 }
 
-impl LocalFrameView {
+impl FrameLifecycleHost {
     /// LocalFrame::SetView for the Document `lifecycle` belongs to.
     pub(super) fn Install(
         view: Self,
@@ -50,7 +50,7 @@ impl LocalFrameView {
 }
 
 #[allow(non_snake_case)]
-impl dom::document_lifecycle::DocumentUpdateHost for LocalFrameView {
+impl dom::document_lifecycle::DocumentUpdateHost for FrameLifecycleHost {
     fn UpdateStyleAndLayoutTree(&self) {
         match self {
             Self::Root(page) => {
@@ -181,10 +181,10 @@ pub(super) fn UpdateLifecycleToPrePaintClean(state: &Rc<PageState>) -> Option<()
                 .map(|child| child.runtime.layout.borrow())
                 .collect::<Vec<_>>();
             let child_outputs =
-                super::local_frame::LocalFrameDomain::ChildLayoutResults(&child_layouts);
+                super::local_frame::FrameTree::ChildLayoutResults(&child_layouts);
             let child_documents =
-                super::local_frame::LocalFrameDomain::ChildDocuments(&children);
-            let views = super::local_frame::LocalFrameDomain::PaintInputs(
+                super::local_frame::FrameTree::ChildDocuments(&children);
+            let views = super::local_frame::FrameTree::PaintInputs(
                 &output,
                 &layout,
                 &children,
@@ -2104,9 +2104,9 @@ impl PageState {
             .iter()
             .map(|child| child.runtime.layout.borrow())
             .collect::<Vec<_>>();
-        let child_outputs = local_frame::LocalFrameDomain::ChildLayoutResults(&child_layouts);
-        let child_documents = local_frame::LocalFrameDomain::ChildDocuments(child_paint);
-        let views = local_frame::LocalFrameDomain::PaintInputs(
+        let child_outputs = local_frame::FrameTree::ChildLayoutResults(&child_layouts);
+        let child_documents = local_frame::FrameTree::ChildDocuments(child_paint);
+        let views = local_frame::FrameTree::PaintInputs(
             &layout_output,
             &layout,
             child_paint,

@@ -4,7 +4,7 @@
 //! What differs between frames is passed in: the frame's place in the frame
 //! tree, its ConstraintSpace, its scroll owner, the Page's event clock and
 //! where the frame's lifecycle invalidations go.
-use super::local_frame::LocalFrameDomain;
+use super::local_frame::FrameTree;
 use super::local_frame_scroll::InteractionScrollOwner;
 use super::*;
 
@@ -42,7 +42,7 @@ fn UpdateStyleAndLayoutForNode(doc: &FrameDocument, id: u64) -> bool {
 ///   for phases the owner already marked).
 pub(super) fn FrameWindowDOMHost(
     doc: Rc<FrameDocument>,
-    domain: Weak<LocalFrameDomain>,
+    domain: Weak<FrameTree>,
     frame: u64,
     constraints: Rc<RefCell<ConstraintSpace>>,
     scroll: InteractionScrollOwner,

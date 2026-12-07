@@ -260,7 +260,7 @@ impl AutoscrollLayout for PageAutoscrollLayout {
     }
 }
 
-impl local_frame::LocalFrameDomain {
+impl local_frame::FrameTree {
     /// The per-frame owner handle of frame `token`, the main frame included;
     /// a child's names its current runtime.
     pub(super) fn ScrollOwner(&self, token: u64) -> Option<InteractionScrollOwner> {

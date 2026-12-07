@@ -1,6 +1,6 @@
 //! LocalFrameView's retained LayoutShiftTracker input owner and its document
 //! kInternalDefault timer. Chromium layout_shift_tracker.cc:708-788,900-909.
-use super::{local_frame::LocalFrameDomain, native_event_handler_host, popup_tasks, PageState};
+use super::{local_frame::FrameTree, native_event_handler_host, popup_tasks, PageState};
 use dom_values::popup_types::PopupTaskId;
 use interaction::{
     embedder::timing::{LayoutShiftInputTimer, LayoutShiftInputTracker},
@@ -13,14 +13,14 @@ use std::{
 };
 
 pub(super) struct PageLayoutShiftInputTracker {
-    domain: Weak<LocalFrameDomain>,
+    domain: Weak<FrameTree>,
     frame: u64,
     document: dom::Node,
     tracker: LayoutShiftInputTracker,
 }
 
 impl PageLayoutShiftInputTracker {
-    pub(super) fn new(domain: &Rc<LocalFrameDomain>, frame: u64) -> Rc<Self> {
+    pub(super) fn new(domain: &Rc<FrameTree>, frame: u64) -> Rc<Self> {
         let page = domain.page.upgrade().expect("LayoutShiftTracker Page");
         let document = domain
             .Document(frame)
