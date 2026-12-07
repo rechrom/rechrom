@@ -1,7 +1,7 @@
 //! Source Canvas2D factory assembly. The host lends the same DOM canvas owner
 //! and current Layout attachment; recorder and PaintOp decisions stay in their
 //! owning Canvas and Raster packages.
-use super::{MainDocumentPage, PageState};
+use super::FrameDocument;
 use canvas::{
     canvas_2d::{Canvas2DContextFactory, Canvas2DHost},
     child_paint_record::{CanvasRecordWithSnapshots, CanvasSnapshotReplacement},
@@ -10,16 +10,25 @@ use canvas::{
 };
 use std::{
     collections::BTreeMap,
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::Arc,
 };
 
 struct PageCanvas2DHost {
-    // The canvas's Document: a replaced main Document's canvas reaches no
-    // Page.
-    state: MainDocumentPage,
+    // The canvas's Document: once it is no longer its frame's current
+    // Document, the canvas reaches no Page.
+    document: Weak<FrameDocument>,
     canvas: canvas::CanvasElementIdentity,
     geometry: Rc<dom::persistent_document::DOMCanvasDrawElementGeometry>,
+}
+impl PageCanvas2DHost {
+    /// The canvas's Document while it is its frame's current Document
+    /// (LocalFrame::GetDocument).
+    fn Document(&self) -> Option<Rc<FrameDocument>> {
+        let document = self.document.upgrade()?;
+        let current = document.Frame()?.CurrentDocument()?;
+        Rc::ptr_eq(&document, &current).then_some(document)
+    }
 }
 impl DrawElementImageGeometryHost for PageCanvas2DHost {
     fn CanvasIdentity(&self) -> CanvasElementIdentity {
@@ -43,14 +52,13 @@ impl DrawElementImageGeometryHost for PageCanvas2DHost {
 }
 impl Canvas2DHost for PageCanvas2DHost {
     fn HasDocumentView(&self) -> bool {
-        self.state
-            .upgrade()
-            .is_some_and(|state| state.main.document.borrow().GetDocument().IsActive())
+        self.Document()
+            .is_some_and(|document| document.document.borrow().GetDocument().IsActive())
     }
     fn CanvasDrawElementEnabled(&self) -> bool {
-        self.state.upgrade().is_some_and(|state| {
-            state
-                .main.document
+        self.Document().is_some_and(|document| {
+            document
+                .document
                 .borrow()
                 .GetDocument()
                 .CanvasRuntimeFeatures()
@@ -58,9 +66,9 @@ impl Canvas2DHost for PageCanvas2DHost {
         })
     }
     fn ElementCanvasTransformEnabled(&self) -> bool {
-        self.state.upgrade().is_some_and(|state| {
-            state
-                .main.document
+        self.Document().is_some_and(|document| {
+            document
+                .document
                 .borrow()
                 .GetDocument()
                 .CanvasRuntimeFeatures()
@@ -71,14 +79,14 @@ impl Canvas2DHost for PageCanvas2DHost {
         &self,
         element: CanvasElementIdentity,
     ) -> Option<PublishedCanvasChildRecord> {
-        let state = self.state.upgrade()?;
-        let mut record = state
-            .main.document
+        let document = self.Document()?;
+        let mut record = document
+            .document
             .borrow()
             .GetDocument()
             .CanvasChildPaintRecord(element)?;
         let replacements =
-            state.SnapshotCanvasCustomData(|visitor| record.record.VisitCustomData(visitor));
+            document.SnapshotCanvasCustomData(|visitor| record.record.VisitCustomData(visitor));
         record.record = Arc::new(CanvasRecordWithSnapshots {
             source: record.record,
             replacements,
@@ -86,13 +94,14 @@ impl Canvas2DHost for PageCanvas2DHost {
         Some(record)
     }
     fn DidDraw(&self) {
-        if let Some(state) = self.state.upgrade() {
-            state.paint_resources_dirty.set(true);
-            state.ScheduleFrame();
+        // The Page's paint resources are dirty and its next frame requested.
+        if let Some(page) = self.Document().and_then(|document| document.Frame()?.Page()) {
+            page.paint_resources_dirty.set(true);
+            page.ScheduleFrame();
         }
     }
 }
-impl PageState {
+impl FrameDocument {
     /// Visit only source-referenced CustomData, retaining actual canvas
     /// snapshots at this call. No document collection or display-list copy.
     pub(super) fn SnapshotCanvasCustomData(
@@ -105,12 +114,12 @@ impl PageState {
                 return;
             }
             let attached = self
-                .main.layout
+                .layout
                 .borrow()
                 .Pointer()
                 .HasLayoutObjectForNode(u64::from(id));
             let replacement = self
-                .main.document
+                .document
                 .borrow()
                 .GetDocument()
                 .CanvasSnapshotForCustomData(id, attached);
@@ -126,7 +135,7 @@ impl PageState {
         self: &Rc<Self>,
         canvas_node: u64,
     ) -> Option<Canvas2DContextFactory> {
-        let document = self.main.document.borrow();
+        let document = self.document.borrow();
         let document = document.GetDocument();
         let node = document.FindNodeById(canvas_node)?;
         if !document.Node(node).IsHTMLElement("canvas") {
@@ -134,12 +143,12 @@ impl PageState {
         }
         let canvas = document.CanvasElementIdentity(node);
         let geometry = dom::persistent_document::DOMCanvasDrawElementGeometry::new(
-            &self.main.document.Handle(),
+            &self.document.Handle(),
             node,
         );
         Some(Canvas2DContextFactory::new(
             Rc::new(PageCanvas2DHost {
-                state: MainDocumentPage::new(self),
+                document: Rc::downgrade(self),
                 canvas,
                 geometry,
             }),
@@ -147,5 +156,15 @@ impl PageState {
                 platform::system_font_provider::PlatformFontRenderSettings(),
             )),
         ))
+    }
+}
+// The main Document's canvas snapshots for the Page's drag image
+// (drag_image.rs), until it reads the main FrameDocument directly.
+impl super::PageState {
+    pub(super) fn SnapshotCanvasCustomData(
+        &self,
+        visit: impl FnOnce(&mut dyn FnMut(u32)),
+    ) -> BTreeMap<u32, CanvasSnapshotReplacement> {
+        self.main.SnapshotCanvasCustomData(visit)
     }
 }

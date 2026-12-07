@@ -5,7 +5,7 @@
 //! Document as animation style (Element::SetNeedsAnimationStyleRecalc),
 //! with the next frame requested while an animation needs one.
 
-use super::{MainDocumentPage, PageState};
+use super::MainDocumentPage;
 use std::rc::Rc;
 
 pub(super) struct PageAnimationHost {
@@ -53,11 +53,7 @@ impl webapi::AnimationHost for PageAnimationHost {
     }
 }
 
-impl PageState {
-    /// The Document's AnimationEngine door.
-    pub(super) fn WebAnimationHost(self: &Rc<Self>) -> Rc<dyn webapi::AnimationHost> {
-        Rc::new(PageAnimationHost {
-            state: MainDocumentPage::new(self),
-        })
-    }
+/// The Document's AnimationEngine door, for the main Document `state`.
+pub(super) fn WebAnimationHost(state: MainDocumentPage) -> Rc<dyn webapi::AnimationHost> {
+    Rc::new(PageAnimationHost { state })
 }

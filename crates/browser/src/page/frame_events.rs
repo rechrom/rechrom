@@ -361,7 +361,7 @@ impl FrameDocument {
     /// core/dom/document.cc; scripted_animation_controller.cc): each
     /// target still in the Document receives its scroll event, with the
     /// frame's listeners (`interaction`) running in the frame's realm.
-    fn DispatchScrollEvents(
+    pub(super) fn DispatchScrollEvents(
         &self,
         targets: &[u64],
         interaction: &PageInteraction,
@@ -422,9 +422,7 @@ impl super::local_frame::FrameTree {
     fn ChildFramesHavePendingScrollEvents(&self) -> bool {
         self.frames.borrow().values().any(|frame| {
             frame
-                .runtime
-                .borrow()
-                .as_ref()
+                .CurrentDocument()
                 .is_some_and(|runtime| runtime.document.HasPendingScrollEvents())
         })
     }
@@ -436,11 +434,11 @@ impl super::local_frame::FrameTree {
     /// Document's events run in that child's Window and realm; a Document
     /// without a current Window has no listeners, and its queue empties.
     pub(super) fn DispatchChildFramesPendingScrollEvents(&self) {
-        let Some(page) = self.page.upgrade() else {
+        let Some(page) = self.main_frame.Page() else {
             return;
         };
         for frame in self.ChildFramesInTreeOrder() {
-            let Some(runtime) = frame.runtime.borrow().clone() else {
+            let Some(runtime) = frame.CurrentDocument() else {
                 continue;
             };
             if !runtime.document.HasPendingScrollEvents() {
