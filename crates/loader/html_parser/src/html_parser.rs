@@ -690,6 +690,14 @@ impl<'a> DocumentTreeBuilder<'a> {
 
     // cpp: html/html_parser.cc:220-222
     fn Finish(&mut self) {
+        // HTMLTreeBuilder::ProcessEndOfFile (html_tree_builder.cc): EOF in
+        // the initial, before-html, before-head, in-head and after-head modes
+        // runs each mode's default action, which inserts the implied
+        // <html>, <head> and <body>; a Document never ends without a body
+        // unless it is a frameset Document. Fragments have their context.
+        if self.fragment_context_.is_none() && !self.frameset_document_ && self.body_.is_none() {
+            self.EnsureBody();
+        }
         while self.site_.CurrentElement().is_some() {
             self.site_.Pop();
         }

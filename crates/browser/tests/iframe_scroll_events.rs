@@ -112,11 +112,6 @@ fn check(page: &mut Page, expression: &str) {
 }
 
 #[test]
-// The srcdoc child now commits and its Window is reachable through the
-// WindowProxy, but setting its scrolling element's scrollTop leaves the
-// offset at 0 in this headless Page: a child-frame scroll write does not
-// reach its scroller yet. Enable once it does.
-#[ignore = "child-frame scroll offset is not applied in the headless test Page"]
 fn child_frame_scroll_dispatches_scroll_events_in_the_child_window() {
     test_thread::run(|| {
         let (mut page, mut turns) = fixture(
