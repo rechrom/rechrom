@@ -536,7 +536,7 @@ impl Page {
         let Some(artifact) = self.state.CurrentPaintArtifact() else {
             return;
         };
-        self.state.client.borrow_mut().DidPresentFrame(frame, &artifact);
+        self.state.chrome_client.borrow_mut().DidPresentFrame(frame, &artifact);
     }
 
     /// Apply cc's scroll-and-scale delta batch before the main rendering

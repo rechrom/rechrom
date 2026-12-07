@@ -4,7 +4,7 @@
 mod support;
 use support::test_thread;
 
-use browser::page::{Page, PageClient, ScriptEnvironment};
+use browser::page::{Page, ChromeClient, LocalFrameClient, ScriptEnvironment};
 use javascript::{
     javascript_runtime::JavaScriptException, quickjs_javascript_runtime::QuickJsJavaScriptRuntime,
 };
@@ -40,10 +40,12 @@ impl loader::fetch::xhr_transport::XMLHttpRequestTransport for XHR {
     }
 }
 struct ErrorClient(Rc<RefCell<Vec<String>>>, browser::page::PageChromeState);
-impl PageClient for ErrorClient {
+impl ChromeClient for ErrorClient {
     fn DidEventHandlerChromeEffect(&mut self, effect: browser::page::EventHandlerChromeEffect) {
         self.1.Apply(effect);
     }
+}
+impl LocalFrameClient for ErrorClient {
     fn DidReportScriptError(&mut self, error: &JavaScriptException) {
         self.0.borrow_mut().push(error.message.clone());
     }

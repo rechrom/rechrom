@@ -107,7 +107,7 @@ impl PageState {
             anchor,
             message: message.clone(),
         });
-        let mut client = self.client.borrow_mut();
+        let mut client = self.chrome_client.borrow_mut();
         client.DidChangeValidationMessage(ValidationMessageUpdate::Show {
             control,
             anchor,
@@ -169,7 +169,7 @@ impl PageState {
     fn HideValidationMessageWithPolicy(&self, immediate: bool) {
         let visible = self.validation_message.borrow_mut().take();
         if let Some(visible) = visible {
-            let mut client = self.client.borrow_mut();
+            let mut client = self.chrome_client.borrow_mut();
             client.DidChangeValidationMessage(ValidationMessageUpdate::Hide {
                 control: visible.control,
                 immediate,
@@ -191,7 +191,7 @@ impl PageState {
             message,
         };
         *self.validation_message_visibility.borrow_mut() = Some(event.clone());
-        self.client
+        self.chrome_client
             .borrow_mut()
             .DidChangeValidationMessageVisibility(event);
     }
@@ -285,7 +285,7 @@ impl PageState {
                 message_changed,
             )
         };
-        self.client.borrow_mut().DidChangeValidationMessage(update);
+        self.chrome_client.borrow_mut().DidChangeValidationMessage(update);
         if message_changed {
             self.NotifyValidationMessageVisibility(control, true, message);
         }

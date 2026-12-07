@@ -480,14 +480,24 @@ mod chrome_state;
 pub use chrome_state::{PageChromeMouseOver, PageChromeState};
 
 // cpp: browser/browser.h:53-67
-pub trait PageClient {
+/// The host's page-level up-interface, Blink's ChromeClient
+/// (third_party/blink/renderer/core/page/chrome_client.h): one per Page, for
+/// widget, window, cursor, drag, popup-window, form-control chrome and
+/// presentation notifications that belong to the Page rather than to one frame.
+pub trait ChromeClient {
     /// Completion of the source trusted primary click, after cancellation and
     /// default handlers. This is a semantic notification, never raw input.
+    /// Rechrom host notification; Blink's nearest page-level hook is
+    /// chrome_client.h `ChromeClient::OnMouseDown(Node&)`.
     fn DidDispatchClick(&mut self, _document: u128, _target_node_id: u64) {}
     /// EventHandler's synchronous ChromeClient notifications. Every embedding
     /// must consume the typed effect or retain it in a per-document state.
+    /// chrome_client.h: the ChromeClient effects ChromeClientImpl forwards
+    /// (`SetToolTip`, `OpenPopupMenu`, `ShowPopup`, ...).
     fn DidEventHandlerChromeEffect(&mut self, effect: EventHandlerChromeEffect);
 
+    /// The widget's current keyboard modifier state (Blink reads it from the
+    /// widget's input events; chrome_client.h is the page-level widget host).
     fn CurrentKeyboardModifiers(
         &self,
     ) -> Result<
@@ -496,36 +506,109 @@ pub trait PageClient {
     > {
         Err("native keyboard modifiers")
     }
-    fn ClipboardAccessPolicy(
-        &self,
-    ) -> interaction::embedder::editing::ClipboardAccessPolicy
-    {
-        Default::default()
-    }
     /// Host FileChooser enumeration. Completion returns to this document's
     /// ordinary task queue; the request retains the admitted File authority.
+    /// chrome_client.h `ChromeClient::OpenFileChooser` / the FileChooser's
+    /// `EnumerateChosenDirectory`.
     fn EnumerateDroppedDirectory(&self, _request: DirectoryEnumerationRequest) -> bool {
         false
     }
 
+    /// chrome_client.h `ChromeClient::AcceptsLoadDrops()`.
     fn AcceptsLoadDrops(&self) -> bool {
         false
     }
-    /// This capability is advertised only by a host that routes the complete
-    /// foreground/background navigation request after the Page task returns.
-    fn DidRequestDropNavigation(&mut self, _request: &DropNavigationRequest) {}
-
-    fn CaptureMouseEventsToWidget(&mut self, _capture: bool) {}
     /// Native source-drag capability. The host receives immutable data only;
     /// completion returns to this Page's document task queue.
+    /// chrome_client.h `ChromeClient::StartDragging`.
     fn StartSystemDrag(
         &self,
         _request: interaction::embedder::drag::SystemDragRequest,
     ) -> interaction::embedder::drag::SystemDragSupport {
         interaction::embedder::drag::SystemDragSupport::Unsupported
     }
+    /// ChromeClient input-host notifications. Standalone Pages have no remote
+    /// widget; the application implementation routes the value with its
+    /// original Document generation. chrome_client.h
+    /// `ChromeClient::AutoscrollStart` / `AutoscrollFling` / `AutoscrollEnd`
+    /// (and the selection-autoscroll state they bracket).
+    fn DidAutoscroll(
+        &mut self,
+        _effect: interaction::embedder::event_handler::AutoscrollHostEffect,
+    ) {
+    }
+    /// Create/admit the actual target before returning acceptance through
+    /// Page::CompleteAuxiliaryNavigationTarget. Navigation follows separately
+    /// with the accepted request_id in NavigationHostMetadata::auxiliary_target.
+    /// chrome_client.h `ChromeClient::CreateWindow`.
+    fn DidRequestAuxiliaryNavigationTarget(&mut self, _request: &AuxiliaryNavigationTargetRequest) {
+    }
+    /// Host notification independent of frame painting; map this to the window cursor.
+    /// chrome_client.h `ChromeClient::SetCursor`.
+    fn DidChangeCursor(&mut self, _cursor: Cursor) {}
+    /// ValidationMessageClient's browser-owned overlay state. Coordinates are
+    /// CSS pixels in this Page's content viewport, independent of author DOM.
+    /// Page-level: core/page/validation_message_client.h, owned by the Page
+    /// (`Page::GetValidationMessageClient`), drawn through ChromeClient.
+    fn DidChangeValidationMessage(&mut self, _update: ValidationMessageUpdate) {}
+    /// AXObjectCache::HandleValidationMessageVisibilityChanged notification.
+    /// Embeddings with an accessibility cache announce the text on show.
+    /// Page-level with the ValidationMessageClient above.
+    fn DidChangeValidationMessageVisibility(&mut self, _event: ValidationMessageVisibility) {}
+    /// chrome_client.h `ChromeClient::FormElementReset(HTMLFormElement&)`.
+    fn DidResetFormElement(&mut self, _document: u128, _form: u64) {}
+    /// chrome_client.h `ChromeClient::DidChangeSelectionInSelectControl`;
+    /// document identity is preserved for child frames instead of projecting
+    /// their node ids upward.
+    fn DidChangeSelectionInSelectControl(&mut self, _document: u128, _select: u64) {}
+    /// WebLocalizedString::kSelectMenuListText, default en-US catalog entry.
+    /// A page-level platform string (Platform::QueryLocalizedString), not a
+    /// frame fact.
+    fn MultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]> {
+        format!("{count} selected")
+            .encode_utf16()
+            .collect::<Vec<_>>()
+            .into()
+    }
+    /// `artifact` is borrowed from PaintEngine's persistent PaintController
+    /// data for the duration of the call; the client does not retain it.
+    /// chrome_client.h `ChromeClient::NotifyPresentationTime` (the widget's
+    /// presented frame).
+    fn DidPresentFrame(
+        &mut self,
+        _frame: &PageFrame,
+        _artifact: &paint::artifact::PaintArtifact,
+    ) {
+    }
+}
+
+/// The host's per-frame up-interface, Blink's LocalFrameClient
+/// (third_party/blink/renderer/core/frame/local_frame_client.h): navigation,
+/// commit, history, load progress, focus, clipboard and console reports of
+/// one frame. The Page holds the main frame's; child frames route theirs
+/// through it.
+pub trait LocalFrameClient {
+    /// Clipboard and content-setting facts are per frame in Blink
+    /// (`LocalFrame::GetSystemClipboard`, `LocalFrame::GetContentSettingsClient`
+    /// `AllowReadFromClipboard` / `AllowWriteToClipboard`).
+    fn ClipboardAccessPolicy(
+        &self,
+    ) -> interaction::embedder::editing::ClipboardAccessPolicy
+    {
+        Default::default()
+    }
+    /// This capability is advertised only by a host that routes the complete
+    /// foreground/background navigation request after the Page task returns.
+    /// DragController::PerformDrag navigates the main frame:
+    /// local_frame_client.h `LocalFrameClient::BeginNavigation`.
+    fn DidRequestDropNavigation(&mut self, _request: &DropNavigationRequest) {}
+
+    /// local_frame_client.h `LocalFrameClient::SetMouseCapture` (EventHandler::
+    /// CaptureMouseEventsToWidget on the local root).
+    fn CaptureMouseEventsToWidget(&mut self, _capture: bool) {}
     /// The embedding reads the actual platform primary selection during the
     /// current editing transaction. A standalone Page has no clipboard host.
+    /// Per-frame SystemClipboard (`LocalFrame::GetSystemClipboard`).
     fn ReadPrimarySelection(
         &self,
     ) -> Result<
@@ -534,6 +617,7 @@ pub trait PageClient {
     > {
         Err(interaction::embedder::editing::ClipboardHostError::Unavailable)
     }
+    /// Per-frame SystemClipboard (`LocalFrame::GetSystemClipboard`).
     fn ReadClipboard(
         &self,
     ) -> Result<
@@ -542,6 +626,7 @@ pub trait PageClient {
     > {
         Err(interaction::embedder::editing::ClipboardHostError::Unavailable)
     }
+    /// Per-frame SystemClipboard (`LocalFrame::GetSystemClipboard`).
     fn WriteClipboard(
         &self,
         _snapshot: &interaction::embedder::editing::PrimaryClipboardSnapshot,
@@ -551,33 +636,27 @@ pub trait PageClient {
     > {
         Err(interaction::embedder::editing::ClipboardHostError::Unavailable)
     }
-    /// LocalFrameClient/ChromeClient input-host notifications. Standalone
-    /// Pages have no remote widget; the application implementation routes the
-    /// value with its original Document generation.
-    fn DidAutoscroll(
-        &mut self,
-        _effect: interaction::embedder::event_handler::AutoscrollHostEffect,
-    ) {
-    }
     /// The embedding host schedules navigation after the active Page call returns.
+    /// local_frame_client.h `LocalFrameClient::BeginNavigation`.
     fn DidRequestNavigation(&mut self, _request: &NavigationRequest) {}
-    /// Create/admit the actual target before returning acceptance through
-    /// Page::CompleteAuxiliaryNavigationTarget. Navigation follows separately
-    /// with the accepted request_id in NavigationHostMetadata::auxiliary_target.
-    fn DidRequestAuxiliaryNavigationTarget(&mut self, _request: &AuxiliaryNavigationTargetRequest) {
-    }
     /// RendererContentSettingsClient popup content-setting exception. Ordinary
     /// user activation remains a separate source LocalFrame navigation fact.
+    /// Per frame: `LocalFrame::GetContentSettingsClient()->
+    /// AllowPopupsAndRedirects`.
     fn AllowsPopupNavigation(&self) -> bool {
         false
     }
     /// Session traversal is browser policy; the originating Page never reads
     /// another document's retained HistoryItem snapshots.
+    /// local_frame_client.h `LocalFrameClient::NavigateBackForward`.
     fn DidRequestHistoryNavigation(&mut self, _delta: i32) {}
 
+    /// local_frame_client.h `LocalFrameClient::DidCommitNavigation`.
     fn DidCommit(&mut self, _url: &str) {}
     /// Immutable session-history state leaves the document sequence only after
     /// its loader has installed the committed HistoryItem owner.
+    /// local_frame_client.h `LocalFrameClient::DidCommitNavigation` (its
+    /// HistoryItem and WebHistoryCommitType).
     fn DidCommitHistory(
         &mut self,
         _item: Arc<navigation_history::HistoryItemSnapshot>,
@@ -586,6 +665,8 @@ pub trait PageClient {
     }
     /// A subframe commit changes one FrameNavigationEntry within the current
     /// joint entry. The browser decides append, replacement and traversal.
+    /// The child frame's local_frame_client.h
+    /// `LocalFrameClient::DidCommitNavigation`.
     fn DidCommitChildHistory(
         &mut self,
         _item: Arc<navigation_history::HistoryItemSnapshot>,
@@ -594,11 +675,11 @@ pub trait PageClient {
     }
     /// Refresh an existing entry without changing the committed history index
     /// or acknowledging a pending navigation.
+    /// local_frame_client.h `LocalFrameClient::DidUpdateCurrentHistoryItem`.
     fn DidUpdateHistoryState(&mut self, _item: Arc<navigation_history::HistoryItemSnapshot>) {}
-    /// Host notification independent of frame painting; map this to the window cursor.
-    fn DidChangeCursor(&mut self, _cursor: Cursor) {}
     /// LocalFrameClient::FocusedElementChanged projection. DOM remains the
     /// focused-element owner; the host receives identities only.
+    /// local_frame_client.h `LocalFrameClient::FocusedElementChanged`.
     fn DidChangeFocusedElement(
         &mut self,
         _old_node_id: Option<u64>,
@@ -606,39 +687,30 @@ pub trait PageClient {
         _focus_type: interaction::embedder::focus::FocusType,
     ) {
     }
-    /// ValidationMessageClient's browser-owned overlay state. Coordinates are
-    /// CSS pixels in this Page's content viewport, independent of author DOM.
-    fn DidChangeValidationMessage(&mut self, _update: ValidationMessageUpdate) {}
-    /// AXObjectCache::HandleValidationMessageVisibilityChanged notification.
-    /// Embeddings with an accessibility cache announce the text on show.
-    fn DidChangeValidationMessageVisibility(&mut self, _event: ValidationMessageVisibility) {}
-    fn DidResetFormElement(&mut self, _document: u128, _form: u64) {}
-    /// ChromeClient::DidChangeSelectionInSelectControl; document identity is
-    /// preserved for child frames instead of projecting their node ids upward.
-    fn DidChangeSelectionInSelectControl(&mut self, _document: u128, _select: u64) {}
-    /// WebLocalizedString::kSelectMenuListText, default en-US catalog entry.
-    fn MultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]> {
-        format!("{count} selected")
-            .encode_utf16()
-            .collect::<Vec<_>>()
-            .into()
-    }
-    /// `artifact` is borrowed from PaintEngine's persistent PaintController
-    /// data for the duration of the call; the client does not retain it.
-    fn DidPresentFrame(
-        &mut self,
-        _frame: &PageFrame,
-        _artifact: &paint::artifact::PaintArtifact,
-    ) {
-    }
+    /// local_frame_client.h `LocalFrameClient::DispatchDidFinishLoad`.
     fn DidFinishLoad(&mut self) {}
+    /// local_frame_client.h `LocalFrameClient::DispatchDidFailLoad`.
     fn DidFail(&mut self, _message: &str) {}
+    /// A failed subresource's console report: FrameConsole reaches
+    /// chrome_client.h `ChromeClient::AddMessageToConsole`, which
+    /// ChromeClientImpl hands to the frame's own client
+    /// (WebLocalFrameClient::DidAddMessageToConsole).
     fn DidFailResource(&mut self, _url: &str, _message: &str) {}
+    /// An uncaught script error's console report, routed as DidFailResource
+    /// (`ChromeClient::AddMessageToConsole` → the frame's
+    /// WebLocalFrameClient::DidAddMessageToConsole).
     fn DidReportScriptError(&mut self, _error: &JavaScriptException) {}
 }
+
+/// The one host object an embedding supplies today: it implements both the
+/// Page's ChromeClient and the main frame's LocalFrameClient (as content's
+/// RenderFrameImpl/WebViewImpl pair serves both in Chromium). The Page splits
+/// it into its two up-interfaces at construction.
+pub trait PageClient: ChromeClient + LocalFrameClient {}
+impl<T: ChromeClient + LocalFrameClient + ?Sized> PageClient for T {}
 /// One main Document's parser client: after a navigation replaced that
 /// Document it no longer drives the Page's lifecycle.
-struct ScriptClient(Rc<RefCell<dyn PageClient>>, MainDocumentPage);
+struct ScriptClient(Rc<RefCell<dyn LocalFrameClient>>, MainDocumentPage);
 impl ScriptLoadClient for ScriptClient {
     fn DidPumpParser(&mut self) {
         if let Some(state) = self.1.upgrade() {
@@ -854,7 +926,11 @@ struct PageState {
     constraints: Rc<RefCell<ConstraintSpace>>,
     platform_fonts: font_engine::description::FontFaceCatalog,
     visual_viewport_identity: u64,
-    client: Rc<RefCell<dyn PageClient>>,
+    /// The main frame's LocalFrameClient (local_frame_client.h); child
+    /// frames route their frame-client calls through it, as before.
+    client: Rc<RefCell<dyn LocalFrameClient>>,
+    /// The Page's ChromeClient (chrome_client.h, `Page::GetChromeClient`).
+    chrome_client: Rc<RefCell<dyn ChromeClient>>,
     should_paint_base_background_color: Rc<Cell<bool>>,
     base_background_color: Rc<Cell<Color>>,
     should_clear_document_background: Rc<Cell<bool>>,
@@ -2799,11 +2875,12 @@ pub(crate) fn OpenUrlWithDefaultLoader(
 
 #[derive(Default)]
 pub(crate) struct NullPageClient(pub PageChromeState);
-impl PageClient for NullPageClient {
+impl ChromeClient for NullPageClient {
     fn DidEventHandlerChromeEffect(&mut self, effect: EventHandlerChromeEffect) {
         self.0.Apply(effect);
     }
 }
+impl LocalFrameClient for NullPageClient {}
 impl Page {
     /// Plan and raster the current Page artifact into the host's borrowed target.
     pub fn PaintInto(

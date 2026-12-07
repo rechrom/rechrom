@@ -1,6 +1,6 @@
 mod support;
 use support::test_thread;
-use browser::page::{Page, PageClient, ScriptEnvironment};
+use browser::page::{Page, ChromeClient, LocalFrameClient, ScriptEnvironment};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
@@ -53,10 +53,12 @@ impl URLLoader for Loader {
     }
 }
 struct Client(Rc<Cell<usize>>, browser::page::PageChromeState);
-impl PageClient for Client {
+impl ChromeClient for Client {
     fn DidEventHandlerChromeEffect(&mut self, effect: browser::page::EventHandlerChromeEffect) {
         self.1.Apply(effect);
     }
+}
+impl LocalFrameClient for Client {
     fn DidFinishLoad(&mut self) {
         self.0.set(self.0.get() + 1);
     }

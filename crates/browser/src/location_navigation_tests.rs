@@ -128,13 +128,15 @@ fn native_history_retains_window_state_and_restores_host_entry_owners() {
             Rc<RefCell<Vec<Arc<HistoryItemSnapshot>>>>,
             crate::page::PageChromeState,
         );
-        impl crate::page::PageClient for Client {
+        impl crate::page::ChromeClient for Client {
             fn DidEventHandlerChromeEffect(
                 &mut self,
                 effect: crate::page::EventHandlerChromeEffect,
             ) {
                 self.1.Apply(effect);
             }
+        }
+        impl crate::page::LocalFrameClient for Client {
             fn DidCommitHistory(&mut self, item: Arc<HistoryItemSnapshot>, _: FrameLoadType) {
                 self.0.borrow_mut().push(item);
             }

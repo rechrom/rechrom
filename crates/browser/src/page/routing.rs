@@ -232,7 +232,7 @@ impl PageState {
                 ::interaction::output::InteractionEffect::MouseClickActivation { target_node_id },
             ) => {
                 let document = self.main.Current().document.borrow().GetDocument().RootHandle().Identity();
-                self.client
+                self.chrome_client
                     .borrow_mut()
                     .DidDispatchClick(document, target_node_id);
             }

@@ -1,4 +1,4 @@
-use crate::page::{Page, PageClient, ScriptEnvironment};
+use crate::page::{Page, ChromeClient, LocalFrameClient, ScriptEnvironment};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
@@ -51,10 +51,12 @@ impl URLLoader for Loader {
     }
 }
 struct Client(Rc<Cell<usize>>, crate::page::PageChromeState);
-impl PageClient for Client {
+impl ChromeClient for Client {
     fn DidEventHandlerChromeEffect(&mut self, effect: crate::page::EventHandlerChromeEffect) {
         self.1.Apply(effect);
     }
+}
+impl LocalFrameClient for Client {
     fn DidFinishLoad(&mut self) {
         self.0.set(self.0.get() + 1);
     }

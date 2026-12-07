@@ -121,7 +121,7 @@ impl LocalFrameOwners {
         match effect {
             // ChromeClient::SetCursor: the Page's widget cursor.
             E::SetPointerCursor => {
-                self.page.client.borrow_mut().DidChangeCursor(Cursor::default());
+                self.page.chrome_client.borrow_mut().DidChangeCursor(Cursor::default());
                 false
             }
             E::InvalidateInputCapsLockIndicatorPaint(_)
@@ -354,7 +354,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
     > {
         let owners = self.BoundOwners()
             .ok_or("keyboard modifiers on detached frame")?;
-        let result = owners.page.client.borrow().CurrentKeyboardModifiers();
+        let result = owners.page.chrome_client.borrow().CurrentKeyboardModifiers();
         result
     }
     fn FocusEffects(

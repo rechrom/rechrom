@@ -39,7 +39,7 @@ fn MouseOwners(client: &FrameClient) -> Option<(Rc<LocalFrame>, Rc<FrameDocument
 /// drag and autoscroll. Layout remains the owner of zoom and scroll state.
 impl MouseFrameGeometry for FrameClient {
     fn AcceptsLoadDrops(&self) -> bool {
-        MouseOwners(self).is_some_and(|(_, _, page)| page.client.borrow().AcceptsLoadDrops())
+        MouseOwners(self).is_some_and(|(_, _, page)| page.chrome_client.borrow().AcceptsLoadDrops())
     }
     fn LoadDroppedURL(&self, url: &str, foreground: bool, user_activation: bool) {
         let Some((_, _, state)) = MouseOwners(self) else {
@@ -103,7 +103,7 @@ impl MouseFrameGeometry for FrameClient {
             .insert(target, request_id);
         let accepted =
             state
-                .client
+                .chrome_client
                 .borrow()
                 .EnumerateDroppedDirectory(DirectoryEnumerationRequest {
                     request_id,
@@ -232,7 +232,7 @@ impl MouseFrameGeometry for FrameClient {
         let Some((_, _, state)) = MouseOwners(self) else {
             return interaction::embedder::drag::SystemDragSupport::Unsupported;
         };
-        let result = state.client.borrow().StartSystemDrag(request);
+        let result = state.chrome_client.borrow().StartSystemDrag(request);
         result
     }
     fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::result::LayoutOutput<'_>)) -> bool {
@@ -534,7 +534,7 @@ impl LocalFrame {
                     .GetDocument()
                     .RootHandle()
                     .Identity();
-                page.client
+                page.chrome_client
                     .borrow_mut()
                     .DidDispatchClick(document, target_node_id);
             }

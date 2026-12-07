@@ -373,7 +373,7 @@ impl AnchorNavigationPending for PendingAuxiliaryNavigation {
             .is_none());
         if let Some(environment) = self.environment.upgrade().filter(|e| e.AnchorLive()) {
             if let Some(page) = environment.Page() {
-                page.client
+                page.chrome_client
                     .borrow_mut()
                     .DidRequestAuxiliaryNavigationTarget(&AuxiliaryNavigationTargetRequest {
                         request_id: self.id,

@@ -1,6 +1,6 @@
 //! Parsing adds nodes independently of JS DOM mutation callbacks. A previous
 //! script's cached computed styles must not hide the newly parsed elements.
-use crate::page::{Page, PageClient};
+use crate::page::{Page, ChromeClient, LocalFrameClient};
 use javascript::{
     javascript_runtime::JavaScriptException, quickjs_javascript_runtime::QuickJsJavaScriptRuntime,
 };
@@ -41,10 +41,12 @@ impl loader::fetch::xhr_transport::XMLHttpRequestTransport for XHR {
 }
 #[derive(Default)]
 struct Client(Vec<String>, crate::page::PageChromeState);
-impl PageClient for Client {
+impl ChromeClient for Client {
     fn DidEventHandlerChromeEffect(&mut self, effect: crate::page::EventHandlerChromeEffect) {
         self.1.Apply(effect);
     }
+}
+impl LocalFrameClient for Client {
     fn DidReportScriptError(&mut self, e: &JavaScriptException) {
         self.0.push(e.message.clone());
     }
