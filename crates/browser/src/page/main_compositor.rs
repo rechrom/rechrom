@@ -37,6 +37,37 @@ pub(crate) type BeginMainFrameState = layerize::commit::proxy::BeginMainFrameAnd
 pub type MainToImplQueue =layerize::commit::proxy::ProxyTaskQueue<MainToImplTask>;
 pub type ImplToMainQueue = layerize::commit::proxy::ProxyTaskQueue<ImplToMainTask>;
 
+/// The widget state of a `width`x`height`@`scale` viewport before the first
+/// artifact (Blink's initial VisualProperties). A value, independent of any
+/// Page.
+pub(super) fn InitialCompositorViewport(
+    width: u32,
+    height: u32,
+    scale: f64,
+) -> io::Result<CompositorViewportState> {
+    if !scale.is_finite() || scale <= 0.0 || scale > f32::MAX as f64 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "viewport scale must be positive",
+        ));
+    }
+    Ok(CompositorViewportState {
+        size: CompositorSize::new(
+            i32::try_from(width).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidInput, "viewport width is too large")
+            })?,
+            i32::try_from(height).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidInput, "viewport height is too large")
+            })?,
+        ),
+        device_scale_factor: scale as f32,
+        page_scale_factor: 1.0,
+        min_page_scale_factor: 1.0,
+        max_page_scale_factor: 1.0,
+        visible: true,
+    })
+}
+
 impl PageState {
     /// The compositor configuration of the Page's main half (and of the
     /// synchronous presenter's impl half). LayerTreeHost's background color
@@ -68,27 +99,7 @@ impl PageState {
         height: u32,
         scale: f64,
     ) -> io::Result<CompositorViewportState> {
-        if !scale.is_finite() || scale <= 0.0 || scale > f32::MAX as f64 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "viewport scale must be positive",
-            ));
-        }
-        Ok(CompositorViewportState {
-            size: CompositorSize::new(
-                i32::try_from(width).map_err(|_| {
-                    io::Error::new(io::ErrorKind::InvalidInput, "viewport width is too large")
-                })?,
-                i32::try_from(height).map_err(|_| {
-                    io::Error::new(io::ErrorKind::InvalidInput, "viewport height is too large")
-                })?,
-            ),
-            device_scale_factor: scale as f32,
-            page_scale_factor: 1.0,
-            min_page_scale_factor: 1.0,
-            max_page_scale_factor: 1.0,
-            visible: true,
-        })
+        InitialCompositorViewport(width, height, scale)
     }
 
     /// Creates the main half on this thread with ProxyMain posting to

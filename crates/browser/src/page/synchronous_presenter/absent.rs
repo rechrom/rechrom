@@ -33,14 +33,14 @@ impl PageState {
     }
     pub(in crate::page) fn WithSynchronousPresenter<T>(
         &self,
-        _f: impl FnOnce(&mut SynchronousPresenter, &PageState) -> io::Result<T>,
+        _f: impl FnOnce(&mut SynchronousPresenter, &Self) -> io::Result<T>,
     ) -> io::Result<T> {
         self.EnsureCompositor(None)?;
         Err(io::Error::other("Page compositor is externally presented"))
     }
     pub(in crate::page) fn WithResidentSynchronousPresenter<T>(
         &self,
-        _f: impl FnOnce(&mut SynchronousPresenter, &PageState) -> io::Result<T>,
+        _f: impl FnOnce(&mut SynchronousPresenter, &Self) -> io::Result<T>,
     ) -> io::Result<T> {
         Err(io::Error::other("wheel input requires a committed resident compositor"))
     }
