@@ -1,0 +1,13 @@
+[package]
+name = "platform"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# Embedding platform services: per-OS system font providers and the font
+# catalog. Assembly tier; the Page and the app inject them into the engines.
+[dependencies]
+font_engine = { path = "../../text/font_engine" }
+browser_tracing = { path = "../../base/tracing" }
+raster = { path = "../../graphics/raster" }
+web_font = { path = "../../text/web_font" }

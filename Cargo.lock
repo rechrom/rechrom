@@ -287,6 +287,7 @@ dependencies = [
  "navigation_history",
  "paint",
  "paint_skia",
+ "platform",
  "raster",
  "renderer",
  "renderer_skia",
@@ -3829,6 +3830,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
+name = "platform"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "font_engine",
+ "raster",
+ "web_font",
+]
+
+[[package]]
 name = "png"
 version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4176,6 +4187,7 @@ dependencies = [
  "loader",
  "navigation_history",
  "paint",
+ "platform",
  "png",
  "raw-window-handle",
  "renderer",

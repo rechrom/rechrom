@@ -249,7 +249,7 @@ pub(super) fn NewPageRasterEngine() -> RasterEngine {
     RasterEngine::new(
         command_buffer,
         64 * 1024 * 1024,
-        crate::system_font_provider::PlatformFontRenderSettings(),
+        platform::system_font_provider::PlatformFontRenderSettings(),
     )
 }
 

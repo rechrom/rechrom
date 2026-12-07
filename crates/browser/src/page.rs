@@ -2026,7 +2026,7 @@ impl PageState {
         // fonts and text rendering in FontCache before the document styles.
         font_engine
             .Apply(font_engine::mutation::FontMutation::SystemSettingsChanged(
-                crate::system_font_provider::PlatformSystemFontSettings().clone(),
+                platform::system_font_provider::PlatformSystemFontSettings().clone(),
             ))
             .expect("system font settings mutation");
         font_engine
@@ -2074,7 +2074,7 @@ impl PageState {
             || {
                 crate::font_session::SystemFontSession::with_engine(
                     font_engine.clone(),
-                    Box::new(crate::system_font_provider::BrowserSystemFontProvider::default()),
+                    Box::new(platform::system_font_provider::BrowserSystemFontProvider::default()),
                 )
             },
             |previous| {

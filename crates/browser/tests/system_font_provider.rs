@@ -1,6 +1,6 @@
 //! Public host boundary smoke tests. This target is independent of historical
 //! browser unit-test fixtures that are absent from source-only checkouts.
-use browser::system_font_provider::BrowserSystemFontProvider;
+use platform::system_font_provider::BrowserSystemFontProvider;
 use font_engine::{
     embedder::SharedFontBytes,
     mutation::FontContextVersion,

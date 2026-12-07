@@ -455,7 +455,7 @@ mod tests {
         ));
         std::fs::write(
             &path,
-            include_bytes!("../../../assets/fonts/Roboto-Regular.ttf"),
+            include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf"),
         )
         .unwrap();
         let descriptor =

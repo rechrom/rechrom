@@ -10,7 +10,6 @@ use std::io;
 use std::path::Path;
 
 pub mod dom_mutation;
-mod font_catalog;
 mod font_session;
 mod form_submission;
 mod image_bitmap_service;
@@ -31,7 +30,6 @@ mod plugin_registry;
 pub mod style_services;
 #[cfg(test)]
 mod svg_image_tests;
-pub mod system_font_provider;
 #[cfg(test)]
 mod table_layout_tests;
 #[cfg(test)]
@@ -167,7 +165,7 @@ pub fn CreateBrowserFontBackendFactory() -> BrowserFontBackendFactory {
     {
         Some(std::sync::Arc::new(
             raster::SkiaFontBackendFactory::new(
-                crate::system_font_provider::PlatformFontRenderSettings(),
+                platform::system_font_provider::PlatformFontRenderSettings(),
             ),
         ))
     }

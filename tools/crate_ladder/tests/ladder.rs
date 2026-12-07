@@ -405,6 +405,9 @@ const ASSEMBLY: &[&str] = &[
     "url_formatter",
     "rechrom_app",
     "devtools",
+    // Embedding platform services (system fonts, font catalog) the Page and
+    // the app inject.
+    "platform",
     "document",
     // Document-side ResourceClients (LinkStyle, ImageLoader, FontFace,
     // ModuleScriptLoader): they parse CSS, admit fonts and images into the

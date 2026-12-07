@@ -128,7 +128,7 @@ impl Display {
             viz: viz::adapter::VizEngine::New(),
             renderer: renderer::Renderer::new(
                 RendererSkiaBackend::default().WithFontRenderSettings(
-                    browser::system_font_provider::PlatformFontRenderSettings(),
+                    platform::system_font_provider::PlatformFontRenderSettings(),
                 ),
             ),
             pages: BTreeMap::new(),

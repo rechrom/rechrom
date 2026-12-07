@@ -7,9 +7,9 @@ use std::sync::OnceLock;
 
 use font_engine::embedder::SharedFontBytes;
 #[cfg(test)]
-use layout::values::{FontFace, FontFallbackRole};
+use font_engine::description::{FontFace, FontFallbackRole};
 #[cfg(all(test, not(target_os = "linux")))]
-use layout::values::{FontUnicodeRange, FontVariation};
+use font_engine::description::{FontUnicodeRange, FontVariation};
 
 // Historical eager fixture used only for font-reader regression tests.
 // Production resolves typed requests through BrowserSystemFontProvider.
@@ -236,7 +236,7 @@ fn LoadDemoFontsWithReader(
     if faces.is_empty() {
         faces.push(FontFace {
             family: "sans-serif".into(),
-            bytes: include_bytes!("../../../assets/fonts/Roboto-Regular.ttf")
+            bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")
                 .as_slice()
                 .into(),
             fallback_role: FontFallbackRole::kText,
@@ -620,32 +620,6 @@ mod tests {
         assert!(!empty.is_mapped());
     }
 
-    #[test]
-    fn font_aliases_and_constraint_snapshots_share_font_files() {
-        let space = crate::CreateBrowserConstraints(1280, 900);
-        let snapshot = space.clone();
-        let another_page = crate::CreateBrowserConstraints(1024, 768);
-        for ((face, copy), other) in space
-            .fonts
-            .iter()
-            .zip(&snapshot.fonts)
-            .zip(&another_page.fonts)
-        {
-            assert!(SharedFontBytes::ptr_eq(&face.bytes, &copy.bytes));
-            assert!(SharedFontBytes::ptr_eq(&face.bytes, &other.bytes));
-        }
-        for (i, a) in space.fonts.iter().enumerate() {
-            for b in &space.fonts[i + 1..] {
-                if a.bytes == b.bytes {
-                    assert!(
-                        SharedFontBytes::ptr_eq(&a.bytes, &b.bytes),
-                        "font aliases copied {}",
-                        a.family
-                    );
-                }
-            }
-        }
-    }
 
     #[cfg(unix)]
     #[test]

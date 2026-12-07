@@ -135,6 +135,7 @@ members = [
     "crates/animation",
     "crates/browser/url_formatter",
     "crates/browser",
+    "crates/browser/platform",
     "apps/rechrom",
     "tools/crate_ladder",
 ]

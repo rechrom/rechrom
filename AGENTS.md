@@ -71,7 +71,7 @@ renames its crate. An engine folder holds only that engine's packages
 | `text/` | `font_engine`, `text_break`, `web_font` |
 | `script/` | `javascript`, `script_runner`, `quickjs`, `quickjs_tools`, `webapi/*` |
 | `graphics/` | `raster`, `canvas/*`, `gpu/*` |
-| `browser/` | the assembly: `browser`, `url_formatter`, `document`, `document_resources`, `document_image`, `event_loop`, `devtools` |
+| `browser/` | the assembly: `browser`, `platform` (system fonts and the font catalog), `url_formatter`, `document`, `document_resources`, `document_image`, `event_loop`, `devtools` |
 
 `browser::Page` is the assembly root. It owns the document-side engines,
 routes their mutations and effects in this order, and passes each engine's

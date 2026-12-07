@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+platform = { path = "platform" }
 dom_values = { path = "../base/dom_values" }
 style_values = { path = "../base/style_values" }
 weborigin = { path = "../base/weborigin" }
