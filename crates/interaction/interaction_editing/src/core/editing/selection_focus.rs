@@ -20,15 +20,18 @@ use super::{
 /// node ids, Blink's `Member<Element>`).
 pub trait FocusedNodeSelectionSource {
     fn DocumentOwner(&self) -> &Rc<RefCell<dom::DOM>>;
-    fn UpdateStyleAndLayoutForSelection(&self);
     fn VisibleSelectionIsNone(&self) -> bool;
     fn FrameIsFocused(&self) -> bool;
     fn VisibleSelectionRootEditableElement(&self) -> Option<u64>;
-    fn UpdateStyleAndLayoutTree(&self);
     fn IsFocusable(&self, element: u64) -> bool;
     fn IsFrameElement(&self, element: u64) -> bool;
     fn SetFocusedElement(&self, element: u64);
     fn ClearFocusedElement(&self);
+}
+/// The Document's lifecycle, released from the DOM borrow before it runs
+/// the frame view.
+fn DocumentLifecycle(owner: &Rc<RefCell<dom::DOM>>) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
+    owner.borrow().GetDocument().Lifecycle().clone()
 }
 /// FlatTreeTraversal::ParentElement of a live element.
 fn FlatTreeParentElement(owner: &Rc<RefCell<dom::DOM>>, element: u64) -> Option<u64> {
@@ -38,14 +41,15 @@ fn FlatTreeParentElement(owner: &Rc<RefCell<dom::DOM>>, element: u64) -> Option<
     Some(document.Node(parent).Id())
 }
 pub fn SetFocusedNodeIfNeeded(source: &dyn FocusedNodeSelectionSource) {
-    source.UpdateStyleAndLayoutForSelection();
+    // Document::UpdateStyleAndLayout(DocumentUpdateReason::kSelection).
+    DocumentLifecycle(source.DocumentOwner()).UpdateStyleAndLayout();
     if source.VisibleSelectionIsNone() || !source.FrameIsFocused() {
         return;
     }
     let Some(mut target) = source.VisibleSelectionRootEditableElement() else {
         return;
     };
-    source.UpdateStyleAndLayoutTree();
+    DocumentLifecycle(source.DocumentOwner()).UpdateStyleAndLayoutTree();
     loop {
         if source.IsFocusable(target) && !source.IsFrameElement(target) {
             source.SetFocusedElement(target);

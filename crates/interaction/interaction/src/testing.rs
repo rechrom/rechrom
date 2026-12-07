@@ -112,8 +112,9 @@ impl SelectionFocusEffects<FrameSelectionValue> for TestFrameHost {
         false
     }
     fn InvalidateStyleAndPaintForSelection(&self) {}
-    fn UpdateStyleAndLayoutTree(&self) {}
-    fn UpdateStyleAndLayoutForSelection(&self) {}
+    fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
+        Rc::new(dom::document_lifecycle::DocumentLifecycle::Inactive())
+    }
     fn DocumentIsEditable(&self) -> bool {
         false
     }
@@ -220,7 +221,6 @@ impl PageFrameSelectionHost for TestFrameHost {
     fn CaretSelectionForContentsPoint(&self, _: (i32, i32)) -> Option<DOMSelection> {
         None
     }
-    fn UpdateStyleAndLayoutForSelection(&self) {}
     fn ComputeVisibleSelectionRootEditableElementDeprecated(&self, _: Option<DOMSelection>) -> Option<u64> {
         None
     }
@@ -242,7 +242,6 @@ impl PageFrameSelectionHost for TestFrameHost {
     fn ContainingBlockForTextOverflow(&self, _: u64) -> Option<SelectionTextOverflowOwner> {
         None
     }
-    fn UpdateStyleAndLayoutForNode(&self, _: u64) {}
     fn AbsoluteCaretBounds(&self) -> gfx::Rect {
         Default::default()
     }

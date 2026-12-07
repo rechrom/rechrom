@@ -451,18 +451,11 @@ impl
         }
         owners.MarkDirty();
     }
-    fn UpdateStyleAndLayoutTree(&self) {
-        if let Some(owners) = self.Owners() {
-            if owners.child.is_some() {
-                owners.EnsureLayoutOutput();
-            } else {
-                owners.page.ResolveStyles();
-            }
-        }
-    }
-    fn UpdateStyleAndLayoutForSelection(&self) {
-        if let Some(owners) = self.Owners() {
-            owners.EnsureLayoutOutput();
+    fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
+        match self.Owners() {
+            Some(owners) => owners.Document().borrow().GetDocument().Lifecycle().clone(),
+            // A detached frame has no frame view: its lifecycle runs nothing.
+            None => Rc::new(dom::document_lifecycle::DocumentLifecycle::Inactive()),
         }
     }
     fn DocumentIsEditable(&self) -> bool {
@@ -845,12 +838,6 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         )
     }
 
-    fn UpdateStyleAndLayoutForSelection(&self) {
-        if let Some(state) = self.Owners() {
-            state.EnsureLayoutOutput();
-        }
-    }
-
     fn ComputeVisibleSelectionRootEditableElementDeprecated(
         &self,
         selection: Option<layout::values::DOMSelection>,
@@ -968,12 +955,6 @@ impl interaction::embedder::editing::PageFrameSelectionHost
             .SelectionTextOverflowOwnerIdentity(node_id)
             .map(interaction::embedder::editing::SelectionTextOverflowOwner);
         owner
-    }
-
-    fn UpdateStyleAndLayoutForNode(&self, node_id: u64) {
-        if let Some(state) = self.Owners() {
-            state.EnsureLayoutOutputForNode(node_id);
-        }
     }
 
     fn AbsoluteCaretBounds(&self) -> gfx::Rect {

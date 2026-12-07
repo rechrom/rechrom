@@ -667,8 +667,8 @@ impl interaction::embedder::editing::FrameOwnerSelectionSource
         )
         .is_some_and(|selection| selection.anchor != selection.focus)
     }
-    fn UpdateStyleAndLayoutForSelection(&self) {
-        self.frame.EnsureFocusLayout(self.runtime);
+    fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
+        self.runtime.document.borrow().GetDocument().Lifecycle().clone()
     }
     fn VisibleSelectionCoversDocument(&self) -> bool {
         if !self.frame.IsCurrentRuntime(self.runtime) {

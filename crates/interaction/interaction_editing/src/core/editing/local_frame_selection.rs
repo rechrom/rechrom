@@ -171,7 +171,6 @@ pub trait PageFrameSelectionHost {
     fn EditorFrameClient(&self) -> Option<Rc<dyn EditorFrameClient>>;
     fn EnclosingTextControlIsOutsideShadowTree(&self, selection: Option<DOMSelection>) -> bool;
     fn CaretSelectionForContentsPoint(&self, point: (i32, i32)) -> Option<DOMSelection>;
-    fn UpdateStyleAndLayoutForSelection(&self);
     /// The deprecated source overload additionally forces display locks and
     /// updates layout before reading the same FrameSelection endpoints.
     fn ComputeVisibleSelectionRootEditableElementDeprecated(
@@ -184,7 +183,6 @@ pub trait PageFrameSelectionHost {
     fn SelectionAtFirstPositionInOrBeforeNode(&self, node_id: u64) -> Option<DOMSelection>;
     fn HasLayoutObject(&self, node_id: u64) -> bool;
     fn ContainingBlockForTextOverflow(&self, node_id: u64) -> Option<SelectionTextOverflowOwner>;
-    fn UpdateStyleAndLayoutForNode(&self, node_id: u64);
     fn AbsoluteCaretBounds(&self) -> gfx::Rect;
     fn AbsoluteCaretBoundsOfVisibleFocus(
         &self,
@@ -443,6 +441,11 @@ pub struct PageFrameSelection {
     >,
 }
 impl PageFrameSelection {
+    /// The Document's lifecycle: Document::UpdateStyleAndLayout(kSelection)
+    /// and UpdateStyleAndLayoutForNode reach the frame view through it.
+    fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
+        self.document.borrow().GetDocument().Lifecycle().clone()
+    }
     pub(crate) fn SelectAll(&self, context: &crate::core::editing::commands::local_editor_commands::MovementContext<'_>, by: SetSelectionBy) -> Result<(), &'static str>{
         self.frame.SelectAll(
             context,
@@ -663,7 +666,7 @@ impl PageFrameSelection {
         self.frame.owner.IsAvailable()
     }
     pub fn PrepareEditing(&self) {
-        self.host.UpdateStyleAndLayoutForSelection();
+        self.DocumentLifecycle().UpdateStyleAndLayout();
     }
     pub fn ReplacementEditingStyle(
         &self,
@@ -804,14 +807,14 @@ impl PageFrameSelection {
     /// LocalFrame::PositionForPoint borrows this same resident host query
     /// without changing FrameSelection during drag-target updates.
     pub fn CaretSelectionForViewportPoint(&self, point: (i32, i32)) -> Option<DOMSelection> {
-        self.host.UpdateStyleAndLayoutForSelection();
+        self.DocumentLifecycle().UpdateStyleAndLayout();
         self.host
             .CaretSelectionForContentsPoint(self.host.ViewportToContentsPoint(point)?)
     }
     pub fn MoveCaretSelection(&self, point: (i32, i32)) {
         // WebLocalFrameImpl::MoveCaretSelection updates layout before mapping
         // widget viewport coordinates through the live VisualViewport owner.
-        self.host.UpdateStyleAndLayoutForSelection();
+        self.DocumentLifecycle().UpdateStyleAndLayout();
         if let Some(point) = self.host.ViewportToContentsPoint(point) {
             self.frame.MoveCaretSelection(point);
         }
@@ -985,7 +988,7 @@ impl PageFrameSelection {
 /// (frame_selection.cc:1390-1442).
 impl PageFrameSelection {
     pub(crate) fn UpdateStyleAndLayoutForSelection(&self) {
-        self.host.UpdateStyleAndLayoutForSelection();
+        self.DocumentLifecycle().UpdateStyleAndLayout();
     }
     pub(crate) fn ComputeVisibleSelectionInDOMTree(
         &self,
@@ -1007,7 +1010,7 @@ impl PageFrameSelection {
         self.host.HasLayoutObject(node)
     }
     pub(crate) fn UpdateStyleAndLayoutForNode(&self, node: u64) {
-        self.host.UpdateStyleAndLayoutForNode(node);
+        self.DocumentLifecycle().UpdateStyleAndLayoutForNode(node);
     }
     pub(crate) fn AbsoluteCaretBounds(&self) -> gfx::Rect {
         self.host.AbsoluteCaretBounds()

@@ -361,9 +361,6 @@ impl interaction_editing::core::editing::selection_focus::FocusedNodeSelectionSo
     fn DocumentOwner(&self) -> &InteractionDocument {
         self.actions.DOMOwner()
     }
-    fn UpdateStyleAndLayoutForSelection(&self) {
-        self.selection.PrepareEditing();
-    }
     fn VisibleSelectionIsNone(&self) -> bool {
         self.selection
             .CreateVisibleSelection(self.selection.Current())
@@ -374,9 +371,6 @@ impl interaction_editing::core::editing::selection_focus::FocusedNodeSelectionSo
     }
     fn VisibleSelectionRootEditableElement(&self) -> Option<u64> {
         self.selection.VisibleSelectionRootEditableElement()
-    }
-    fn UpdateStyleAndLayoutTree(&self) {
-        self.actions.DocumentFocus().lifecycle.UpdateStyleAndLayoutTree();
     }
     fn IsFocusable(&self, target: u64) -> bool {
         self.actions.IsFocusable(target)

@@ -32,7 +32,8 @@ pub trait FrameOwnerSelectionSource {
     fn Parent(&self) -> Option<Self::Frame>;
     fn HasPage(&self) -> bool;
     fn SelectionIsRange(&self) -> bool;
-    fn UpdateStyleAndLayoutForSelection(&self);
+    /// The frame Document's lifecycle (Document::UpdateStyleAndLayout*).
+    fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle>;
     fn VisibleSelectionCoversDocument(&self) -> bool;
     fn LocalParentOwner(&self, parent: &Self::Frame) -> Option<Self::Owner>;
     fn UpdateOwnerDocumentStyleAndLayout(&self, owner: &Self::Owner) -> bool;
@@ -48,7 +49,7 @@ pub fn SelectFrameElementInParentIfFullySelected<S: FrameOwnerSelectionSource>(s
     if !source.HasPage() || !source.SelectionIsRange() {
         return;
     }
-    source.UpdateStyleAndLayoutForSelection();
+    source.DocumentLifecycle().UpdateStyleAndLayout();
     if !source.VisibleSelectionCoversDocument() {
         return;
     }
@@ -111,8 +112,8 @@ pub trait SelectionFocusEffects<S: SelectionValue> {
     fn FocusedElementFocusStateChanged(&self);
     fn HasLayoutView(&self) -> bool;
     fn InvalidateStyleAndPaintForSelection(&self);
-    fn UpdateStyleAndLayoutTree(&self);
-    fn UpdateStyleAndLayoutForSelection(&self);
+    /// The frame Document's lifecycle (Document::UpdateStyleAndLayout*).
+    fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle>;
     fn DocumentIsEditable(&self) -> bool;
     fn SelectionAtBodyStart(&self) -> Option<S>;
     fn SetCaretEnabled(&self, enabled: bool);
@@ -310,7 +311,7 @@ impl FrameSelection {
         if effects.HasLayoutView() {
             effects.InvalidateStyleAndPaintForSelection();
         }
-        effects.UpdateStyleAndLayoutTree();
+        effects.DocumentLifecycle().UpdateStyleAndLayoutTree();
         if active_and_focused {
             self.SetSelectionFromNone();
         }
@@ -328,7 +329,7 @@ impl FrameSelection {
     }
     pub fn SetSelectionFromNone(&self) {
         let effects = self.FocusEffects();
-        effects.UpdateStyleAndLayoutForSelection();
+        effects.DocumentLifecycle().UpdateStyleAndLayout();
         if !self.owner.Current().IsNone() || !effects.DocumentIsEditable() {
             return;
         }
