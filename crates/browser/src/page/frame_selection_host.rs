@@ -55,9 +55,6 @@ impl ResidentFrameSelectionHost {
             constraining_ancestor,
         )
     }
-    pub(super) fn Root(page: Weak<PageState>) -> Rc<Self> {
-        Self::For(LocalFrameBinding::Root(page))
-    }
     pub(super) fn For(frame: LocalFrameBinding) -> Rc<Self> {
         Rc::new(Self { frame })
     }
@@ -170,18 +167,12 @@ impl LocalFrameOwners {
             E::StopCaretBlinkTimer => doc.editing.caret.borrow_mut().StopCaretBlinkTimer(),
             E::MarkInitialScrollWasScrolledByUser => {
                 // DocumentLoader::GetInitialScrollState: the frame's own
-                // DocumentLoader (the main frame's lives in the Page).
-                match &self.child {
-                    Some((_, runtime)) => {
-                        if let Some(loader) = &runtime.loader {
-                            loader.borrow().InitialScrollState().was_scrolled_by_user.set(true);
-                        }
-                    }
-                    None => {
-                        if let Some(owners) = self.page.main.document_loader_owners.borrow().as_ref() {
-                            owners.initial_scroll.was_scrolled_by_user.set(true);
-                        }
-                    }
+                // DocumentLoader (an iframe's `loader`; the main frame's
+                // owners as the Page's LoaderEngine published them).
+                if let Some(loader) = &doc.loader {
+                    loader.borrow().InitialScrollState().was_scrolled_by_user.set(true);
+                } else if let Some(owners) = doc.document_loader_owners.borrow().as_ref() {
+                    owners.initial_scroll.was_scrolled_by_user.set(true);
                 }
                 false
             }
@@ -197,8 +188,8 @@ impl LocalFrameOwners {
                 // FrameSelection::SelectFrameElementInParentIfFullySelected
                 // (frame_selection.cc) returns at once without a parent
                 // frame: the main frame has none.
-                if let Some((frame, runtime)) = &self.child {
-                    frame.SelectOwnerInParentIfFullySelected(runtime);
+                if !self.is_main {
+                    self.frame.SelectOwnerInParentIfFullySelected(&self.document);
                 }
                 false
             }
@@ -646,8 +637,8 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         let state = self.Owners()?;
         // Kept: a child frame hit-tests through its LocalFrame query, the
         // main frame through the Page's pointer geometry.
-        if let Some((frame, runtime)) = state.child.as_ref() {
-            return frame.CaretSelectionForContentsPoint(runtime, point);
+        if !state.is_main {
+            return state.frame.CaretSelectionForContentsPoint(&state.document, point);
         }
         let settings = state.page.interaction_text_settings.borrow().clone()?;
         let geometry = pointer_geometry::PagePointerGeometryProvider(Rc::downgrade(&state.page));
