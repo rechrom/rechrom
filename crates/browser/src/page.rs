@@ -13,6 +13,7 @@ pub(crate) mod lifecycle;
 mod frame_document;
 mod frame_dom_host;
 mod frame_events;
+mod frame_loader;
 pub(crate) use frame_document::FrameDocument;
 mod document_images;
 mod tasks;
@@ -1757,7 +1758,8 @@ pub use compositor_input::{
     NewCompositorServices, PageCompositorFrame,
     ImplInput, PresentationFeedbackDetails, WheelCompositorInput,
 };
-use opening::{PageLoaderHost, RouteLoaderEffects};
+use frame_loader::{AdvanceLoader, RecordLoadFailure, RouteLoaderEffects};
+use opening::PageLoaderHost;
 use scripting::PageScripts;
 
 /// Optional execution services. None disables scripting without constructing

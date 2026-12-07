@@ -1,13 +1,13 @@
 use super::*;
 use document_resources::DocumentResourceFetcher;
 use javascript::script_engine::ScriptExecutor;
-use loader::{LoaderCommitRequest, LoaderEffect, LoaderResourceReport};
+use super::frame_loader::{FrameDocumentServices, LoaderHost};
+use loader::{LoaderCommitRequest, LoaderDocumentServices, LoaderResourceReport};
 use script_runner::{
     dynamic_scripts::DynamicScriptTasks,
     script_scheduler::{ScriptLoadClient, ScriptScheduler},
-    LoaderScriptHost, ParserServices, ScriptLoadingHost,
+    ScriptLoadingHost,
 };
-use loader::{LoaderCommittedDocument, LoaderDocumentServices, LoaderEngine, LoaderMutation};
 use std::{cell::RefCell, io, rc::Rc};
 
 pub(super) fn ResetRootDocumentInputForCommit(state: &Rc<PageState>) {
@@ -357,64 +357,6 @@ pub(super) fn ResolvePageStylesAndLoadResources(
     Ok(style_sheets + images + fonts)
 }
 
-/// The host side of a `LoaderEngine` effect. `LoaderEngine` decides when a
-/// commit, a resource delivery or a load notification happens; the host does
-/// the Page- or Frame-owned work it names. Implemented by `PageLoaderHost`
-/// (main frame) and `FrameLoaderHost` (subframes).
-pub(super) trait LoaderHost: ScriptLoadingHost {
-    /// document_loader.cc CommitNavigation → InstallNewDocument: install the
-    /// new Document/Window, publish the URL, and hand back its services.
-    fn CommitNavigation(
-        &mut self,
-        request: LoaderCommitRequest,
-    ) -> io::Result<LoaderCommittedDocument>;
-    /// Deliver resource completions within `allowance`.
-    fn UpdateDocumentResources(
-        &mut self,
-        allowance: usize,
-        drain_render_blocking_styles: bool,
-    ) -> io::Result<LoaderResourceReport>;
-    /// LocalFrameClient::DispatchDidFinishLoad.
-    fn DidFinishLoad(&mut self);
-}
-
-/// Route one batch of `LoaderEngine` effects. A commit or resource request is
-/// answered in the same task and the engine resumes, preserving Chromium's
-/// single-task order; everything else is a notification.
-pub(super) fn RouteLoaderEffects<H: LoaderHost>(
-    engine: &mut LoaderEngine,
-    host: &mut H,
-    mut effects: Vec<LoaderEffect>,
-) -> io::Result<()> {
-    loop {
-        let mut resume = false;
-        for effect in effects {
-            match effect {
-                LoaderEffect::CommitNavigation(request) => {
-                    let committed = host.CommitNavigation(request)?;
-                    engine.Apply(LoaderMutation::DocumentCommitted(committed))?;
-                    resume = true;
-                }
-                LoaderEffect::UpdateDocumentResources {
-                    allowance,
-                    drain_render_blocking_styles,
-                } => {
-                    let report =
-                        host.UpdateDocumentResources(allowance, drain_render_blocking_styles)?;
-                    engine.Apply(LoaderMutation::DocumentResourcesUpdated(report))?;
-                    resume = true;
-                }
-                LoaderEffect::LoadFinished => host.DidFinishLoad(),
-                _ => {}
-            }
-        }
-        if !resume {
-            return Ok(());
-        }
-        effects = engine.Update(&mut LoaderScriptHost(&mut *host), loader::LoaderUpdate::Advance)?;
-    }
-}
-
 /// Page-owned host for the main frame's `LoaderEngine`. It holds the Page
 /// fields a document commit replaces.
 pub(super) struct PageLoaderHost<'a> {
@@ -447,11 +389,6 @@ impl<'a> PageLoaderHost<'a> {
             script_client,
         }
     }
-
-    /// LocalFrameClient::DispatchDidFail.
-    pub(super) fn DidFailLoad(&mut self, message: &str) {
-        self.state.client.borrow_mut().DidFail(message);
-    }
 }
 
 impl ScriptLoadingHost for PageLoaderHost<'_> {
@@ -475,27 +412,86 @@ impl ScriptLoadingHost for PageLoaderHost<'_> {
 }
 
 impl LoaderHost for PageLoaderHost<'_> {
-    fn CommitNavigation(
+    fn InstallNewDocument(
         &mut self,
-        request: LoaderCommitRequest,
-    ) -> io::Result<LoaderCommittedDocument> {
-        let installation = if request.initialize_document {
-            let created = request.document.as_deref().ok_or_else(|| {
-                io::Error::other("Page commit requires the Loader-created document")
-            })?;
-            self.InitializeDocument(created, request.resources, request.owners.clone())?
-        } else {
-            None
-        };
-        if request.commit_url {
-            self.CommitURL(&request.url);
-            self.InitializeWindowNavigation(request.owners.navigation.clone());
+        request: &LoaderCommitRequest,
+    ) -> io::Result<Option<loader::LoaderDocumentWindowInstallation>> {
+        if !request.initialize_document {
+            return Ok(None);
         }
-        let services = self.PrepareDocumentServices(&request.url);
-        Ok(LoaderCommittedDocument {
-            installation,
-            services,
-        })
+        let created = request.document.as_deref().ok_or_else(|| {
+            io::Error::other("Page commit requires the Loader-created document")
+        })?;
+        self.InitializeDocument(created, request.resources.clone(), request.owners.clone())
+    }
+
+    fn InitializeWindowNavigation(
+        &mut self,
+        loader: Rc<loader::document_loader::DocumentLoaderNavigationState>,
+    ) {
+        loader.EnsureHistoryItemForWindow(self.state.main.document.borrow().GetDocument());
+        if let Some(domain) = self.state.local_frames.get() {
+            domain.InstallHistoryRestore(domain.root, &loader);
+        }
+        if let Some(scripts) = self.scripts.as_ref() {
+            scripts.InitializeWindowNavigation(loader);
+        } else if let Some(item) = loader.CurrentHistoryItem() {
+            let snapshot = self.state.SnapshotCurrentHistoryItem(&item);
+            self.state.client.borrow_mut().DidCommitHistory(
+                snapshot,
+                loader
+                    .LoadType()
+                    .unwrap_or(navigation_history::FrameLoadType::Standard),
+            );
+        }
+    }
+
+    fn CommitURL(&mut self, url: &str) {
+        self.state.HideValidationMessage();
+        // InitializeDocument selected the immutable origin before bindings
+        // and fetch contexts retained it. URL publication keeps that owner.
+        self.state.main.CommitNavigationDocumentURL(url);
+        self.state
+            .main.document
+            .borrow_mut()
+            .GetDocumentMut()
+            .SetDocumentURL(url.to_owned());
+        if let Some(scripts) = self.scripts.as_ref() {
+            scripts.SetURL(url.to_owned());
+        }
+        self.state.client.borrow_mut().DidCommit(url);
+    }
+
+    fn PrepareDocumentServices(&mut self, document_url: &str) -> LoaderDocumentServices {
+        self.state.InstallPopupTaskServices();
+        super::select_control_host::ResidentSelectControlHost::Root(&self.state, &self.interaction);
+        if !self
+            .state
+            .main.document
+            .borrow()
+            .GetDocument()
+            .HasNavigationSecurityContext()
+        {
+            let origin = dom::persistent_document::SecurityOrigin::CreateForNavigation(
+                document_url,
+                None,
+                Rc::new(dom::persistent_document::SecurityOriginSchemeRegistry::default()),
+            );
+            self.state
+                .main.document
+                .borrow_mut()
+                .GetDocumentMut()
+                .InitializeSecurityContextForNavigation(origin, false);
+        }
+        self.state.main.CancelImageEvents();
+        self.state.InvalidateLayoutOutput();
+        FrameDocumentServices(
+            self.state.main.document.Handle(),
+            self.resources.clone(),
+            self.scripts.as_deref().map(PageScripts::LoaderServices),
+            Rc::downgrade(&*self.state),
+            self.state.constraints.clone(),
+        )
     }
 
     fn UpdateDocumentResources(
@@ -527,6 +523,11 @@ impl LoaderHost for PageLoaderHost<'_> {
             .GetDocument()
             .SetParsingState(dom::document_parser_lifecycle::DocumentParsingState::Finished);
         self.state.client.borrow_mut().DidFinishLoad();
+    }
+
+    /// LocalFrameClient::DispatchDidFail.
+    fn DidFailLoad(&mut self, message: &str) {
+        self.state.client.borrow_mut().DidFail(message);
     }
 }
 
@@ -642,93 +643,4 @@ impl PageLoaderHost<'_> {
                 .map(|scripts| script_runner::LoaderScriptExecutor(scripts.Executor())),
         }))
     }
-    fn InitializeWindowNavigation(
-        &mut self,
-        loader: Rc<loader::document_loader::DocumentLoaderNavigationState>,
-    ) {
-        loader.EnsureHistoryItemForWindow(self.state.main.document.borrow().GetDocument());
-        if let Some(domain) = self.state.local_frames.get() {
-            domain.InstallHistoryRestore(domain.root, &loader);
-        }
-        if let Some(scripts) = self.scripts.as_ref() {
-            scripts.InitializeWindowNavigation(loader);
-        } else if let Some(item) = loader.CurrentHistoryItem() {
-            let snapshot = self.state.SnapshotCurrentHistoryItem(&item);
-            self.state.client.borrow_mut().DidCommitHistory(
-                snapshot,
-                loader
-                    .LoadType()
-                    .unwrap_or(navigation_history::FrameLoadType::Standard),
-            );
-        }
-    }
-    fn CommitURL(&mut self, url: &str) {
-        self.state.HideValidationMessage();
-        self.state
-            .main.document
-            .borrow()
-            .GetDocument()
-            .CommitNavigationDocumentToken();
-        // InitializeDocument selected the immutable origin before bindings
-        // and fetch contexts retained it. URL publication keeps that owner.
-        self.resources.SetDocumentURL(url.to_owned());
-        self.state
-            .main.document
-            .borrow_mut()
-            .GetDocumentMut()
-            .SetDocumentURL(url.to_owned());
-        if let Some(scripts) = self.scripts.as_ref() {
-            scripts.SetURL(url.to_owned());
-        }
-        self.state.client.borrow_mut().DidCommit(url);
-    }
-
-    fn PrepareDocumentServices(&mut self, document_url: &str) -> LoaderDocumentServices {
-        self.state.InstallPopupTaskServices();
-        super::select_control_host::ResidentSelectControlHost::Root(&self.state, &self.interaction);
-        if !self
-            .state
-            .main.document
-            .borrow()
-            .GetDocument()
-            .HasNavigationSecurityContext()
-        {
-            let origin = dom::persistent_document::SecurityOrigin::CreateForNavigation(
-                document_url,
-                None,
-                Rc::new(dom::persistent_document::SecurityOriginSchemeRegistry::default()),
-            );
-            self.state
-                .main.document
-                .borrow_mut()
-                .GetDocumentMut()
-                .InitializeSecurityContextForNavigation(origin, false);
-        }
-        self.state.main.CancelImageEvents();
-        self.state.InvalidateLayoutOutput();
-        let media_state = self.state.clone();
-        LoaderDocumentServices {
-            document: self.state.main.document.Handle(),
-            parser: Box::new(ParserServices {
-                resources: self.resources.clone(),
-                scripts: self.scripts.as_deref().map(PageScripts::LoaderServices),
-                render_blocking_media_matches: Rc::new(move |condition| {
-                    let constraints = media_state.constraints.borrow();
-                    let values = crate::page::lifecycle::style_step::MediaValuesForLayout(
-                        &constraints,
-                        media_state.preferred_color_scheme.get(),
-                        media_state.forced_colors.get(),
-                    );
-                    let evaluator =
-                        style::parsed_style_sheet::CachedMediaQueryEvaluator::FromCachedData(
-                            &values,
-                        );
-                    let queries =
-                        style::parser::media_query_parser::ParseMediaQuerySet(condition);
-                    evaluator.EvalSet(&queries)
-                }),
-            }),
-        }
-    }
-
 }

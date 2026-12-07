@@ -9,10 +9,9 @@ use dom::content_frames::ContentFrameSource;
 use dom::frame_owner_loading::{FrameOwnerLoadEffect, FrameOwnerLoadError, FrameOwnerNavigation};
 
 use javascript::script_engine::{ScriptExecutor, ScriptExecutorHandle};
-use super::opening::{LoaderHost, RouteLoaderEffects};
-use loader::{LoaderCommitRequest, LoaderEffect, LoaderResourceReport};
-use loader::{LoaderCommittedDocument, LoaderDocumentServices};
-use script_runner::{LoaderScriptHost, LoaderScriptServices, ParserServices, ScriptLoadingHost};
+use super::frame_loader::{AdvanceLoader, FrameDocumentServices, LoaderHost, RouteLoaderEffects};
+use loader::{LoaderCommitRequest, LoaderDocumentServices, LoaderResourceReport};
+use script_runner::{LoaderScriptHost, LoaderScriptServices, ScriptLoadingHost};
 
 /// ScriptController's lazy main-world context factory. Sharing this service
 /// shares an Agent runtime, never another Frame's global or Document binding.
@@ -895,19 +894,7 @@ impl FrameDocumentLoader {
         {
             let mut engine = self.engine.borrow_mut();
             engine.Apply(loader::LoaderMutation::BeginTaskTurn { milliseconds: milliseconds }).expect("loader input cannot fail");
-            let result = match engine.Update(&mut LoaderScriptHost(&mut host), loader::LoaderUpdate::Advance) {
-                Ok(effects) => RouteLoaderEffects(&mut engine, &mut host, effects),
-                Err(error) => Err(error),
-            };
-            if let Err(error) = &result {
-                if let Some(LoaderEffect::LoadFailed(message)) = engine
-                .Apply(loader::LoaderMutation::Fail { kind: error.kind(), message: error.to_string() })
-                .expect("recording a navigation failure cannot fail")
-                .pop() {
-                    host.DidFailLoad(&message);
-                }
-            }
-            result?;
+            AdvanceLoader(&mut engine, &mut host)?;
             engine.RunScriptTaskTurn(milliseconds, |pipeline, limit| {
                 let (scheduler, executor) =
                     script_runner::DocumentPipeline::Of(pipeline).SchedulerMut().expect("RunScriptTaskTurn runs a script pipeline");
@@ -952,96 +939,6 @@ impl FrameDocumentLoader {
 }
 struct FrameLoaderHost(Rc<FrameDocumentLoader>);
 impl FrameLoaderHost {
-    fn InitializeWindowNavigation(
-        &mut self,
-        loader: Rc<loader::document_loader::DocumentLoaderNavigationState>,
-    ) {
-        loader.EnsureHistoryItemForWindow(self.0.Document().borrow().GetDocument());
-        let frame = self.0.frame.upgrade().expect("attached LocalFrame commit");
-        let domain = frame.domain.upgrade().expect("live frame domain");
-        let _ = self.0.Runtime().navigation_state.set(loader.clone());
-        frame.navigation.borrow_mut().pending_history_restore = None;
-        if let Some(item) = loader.CurrentHistoryItem() {
-            item.SetTarget(frame.unique_name.borrow().Value().to_owned());
-        }
-        frame.unique_name.borrow_mut().Freeze();
-        domain.InstallHistoryRestore(frame.state.Identity(), &loader);
-        if let (Some(window), Some(executor)) = (self.0.window.get(), self.0.Executor()) {
-            executor.WithRuntimeAndRealm(&mut |runtime, realm| {
-                let _ = runtime.WithHostRuntime(realm, &mut |host_runtime| {
-                    window
-                        .navigation
-                        .InitializeCommitted(loader.clone(), host_runtime)
-                });
-            });
-        } else if let Some(page) = self.0.page.upgrade() {
-            page.PublishChildHistory(
-                loader
-                    .LoadType()
-                    .unwrap_or(navigation_history::FrameLoadType::ReplaceCurrentItem),
-            );
-        }
-    }
-    fn CommitURL(&mut self, url: &str) {
-        let owner = &self.0;
-        let frame = owner.frame.upgrade().expect("attached LocalFrame commit");
-        let domain = frame.domain.upgrade().expect("live frame domain");
-        // The Document was created for this committed URL at commit
-        // (InstallCommittedDocument).
-        owner
-            .Document()
-            .borrow()
-            .GetDocument()
-            .CommitNavigationDocumentToken();
-        owner.Resources().SetDocumentURL(url.to_owned());
-        for child in domain.Children(frame.state.Identity()) {
-            child.DetachForRemove();
-        }
-        frame.InstallPreparedDocument(owner.Runtime().clone());
-        if let Some(executor) = owner.ScriptExecutor() {
-            let factory = domain.script_factory.get().expect("Frame Agent factory");
-            let window = factory
-                .CreateNavigationWindow(&frame, owner.Runtime().clone())
-                .unwrap_or_else(|error| std::panic::panic_any(error));
-            executor.Commit(window.realm.clone());
-            assert!(owner.window.set(window.clone()).is_ok());
-            frame.navigation.borrow_mut().window = Some(window);
-            domain.BindChildEventHandler(frame.state.Identity());
-        }
-        owner.committed.set(true);
-        frame.MarkNavigationDirty();
-    }
-    fn PrepareDocumentServices(&mut self, _: &str) -> LoaderDocumentServices {
-        let owner = self.0.clone();
-        LoaderDocumentServices {
-            document: owner.Document().Handle(),
-            parser: Box::new(ParserServices {
-                resources: owner.Resources().clone(),
-                scripts: owner.window.get().map(|window| LoaderScriptServices {
-                    bindings: window.web_api.DOMBindings().clone(),
-                    pending_host_errors: None,
-                }),
-                render_blocking_media_matches: Rc::new(move |query| {
-                    let Some(page) = owner.page.upgrade() else {
-                        return false;
-                    };
-                    let constraints = owner.constraints.borrow();
-                    let data = crate::page::lifecycle::style_step::MediaValuesForLayout(
-                        &constraints,
-                        page.preferred_color_scheme.get(),
-                        page.forced_colors.get(),
-                    );
-                    let evaluator =
-                        style::parsed_style_sheet::CachedMediaQueryEvaluator::FromCachedData(
-                            &data,
-                        );
-                    evaluator.EvalSet(
-                        &style::parser::media_query_parser::ParseMediaQuerySet(query),
-                    )
-                }),
-            }),
-        }
-    }
     fn DeliverDocumentResources(&mut self, allowance: usize) -> io::Result<usize> {
         let owner = self.0.clone();
         let mut client = FrameResourceClient(owner.clone());
@@ -1058,16 +955,6 @@ impl FrameLoaderHost {
             .Resources()
             .PollPendingFontsWithBudget(&mut client, allowance.saturating_sub(styles + images));
         Ok(styles + images + fonts)
-    }
-    fn DidFailLoad(&mut self, message: &str) {
-        self.0
-            .client
-            .borrow_mut()
-            .DidFailResource(self.0.navigation.request.url.AsStr(), message);
-        if let Some(frame) = self.0.frame.upgrade() {
-            frame.state.SetIsLoading(false);
-            frame.navigation.borrow_mut().parent_delay = None;
-        }
     }
 }
 impl ScriptLoadingHost for FrameLoaderHost {
@@ -1117,10 +1004,10 @@ impl ScriptLoadingHost for FrameLoaderHost {
     }
 }
 impl LoaderHost for FrameLoaderHost {
-    fn CommitNavigation(
+    fn InstallNewDocument(
         &mut self,
-        request: LoaderCommitRequest,
-    ) -> io::Result<LoaderCommittedDocument> {
+        request: &LoaderCommitRequest,
+    ) -> io::Result<Option<loader::LoaderDocumentWindowInstallation>> {
         // The child Document is created at commit for the committed URL; its
         // Window follows in CommitURL.
         browser_tracing::instant(
@@ -1128,22 +1015,80 @@ impl LoaderHost for FrameLoaderHost {
             "ChildFrameCommit",
             &[("commit_url", request.commit_url as u8 as f64)],
         );
-        let installation = if self.0.document.get().is_none() {
-            let script_executor = self.0.InstallCommittedDocument(&request.url)?;
-            Some(loader::LoaderDocumentWindowInstallation {
-                script_executor: script_executor.map(script_runner::LoaderScriptExecutor),
-            })
-        } else {
-            None
-        };
-        if request.commit_url {
-            self.CommitURL(&request.url);
-            self.InitializeWindowNavigation(request.owners.navigation.clone());
+        if self.0.document.get().is_some() {
+            return Ok(None);
         }
-        Ok(LoaderCommittedDocument {
-            installation,
-            services: self.PrepareDocumentServices(&request.url),
-        })
+        let script_executor = self.0.InstallCommittedDocument(&request.url)?;
+        Ok(Some(loader::LoaderDocumentWindowInstallation {
+            script_executor: script_executor.map(script_runner::LoaderScriptExecutor),
+        }))
+    }
+    fn InitializeWindowNavigation(
+        &mut self,
+        loader: Rc<loader::document_loader::DocumentLoaderNavigationState>,
+    ) {
+        loader.EnsureHistoryItemForWindow(self.0.Document().borrow().GetDocument());
+        let frame = self.0.frame.upgrade().expect("attached LocalFrame commit");
+        let domain = frame.domain.upgrade().expect("live frame domain");
+        let _ = self.0.Runtime().navigation_state.set(loader.clone());
+        frame.navigation.borrow_mut().pending_history_restore = None;
+        if let Some(item) = loader.CurrentHistoryItem() {
+            item.SetTarget(frame.unique_name.borrow().Value().to_owned());
+        }
+        frame.unique_name.borrow_mut().Freeze();
+        domain.InstallHistoryRestore(frame.state.Identity(), &loader);
+        if let (Some(window), Some(executor)) = (self.0.window.get(), self.0.Executor()) {
+            executor.WithRuntimeAndRealm(&mut |runtime, realm| {
+                let _ = runtime.WithHostRuntime(realm, &mut |host_runtime| {
+                    window
+                        .navigation
+                        .InitializeCommitted(loader.clone(), host_runtime)
+                });
+            });
+        } else if let Some(page) = self.0.page.upgrade() {
+            page.PublishChildHistory(
+                loader
+                    .LoadType()
+                    .unwrap_or(navigation_history::FrameLoadType::ReplaceCurrentItem),
+            );
+        }
+    }
+    fn CommitURL(&mut self, url: &str) {
+        let owner = &self.0;
+        let frame = owner.frame.upgrade().expect("attached LocalFrame commit");
+        let domain = frame.domain.upgrade().expect("live frame domain");
+        // The Document was created for this committed URL at commit
+        // (InstallCommittedDocument).
+        owner.Runtime().doc.CommitNavigationDocumentURL(url);
+        for child in domain.Children(frame.state.Identity()) {
+            child.DetachForRemove();
+        }
+        frame.InstallPreparedDocument(owner.Runtime().clone());
+        if let Some(executor) = owner.ScriptExecutor() {
+            let factory = domain.script_factory.get().expect("Frame Agent factory");
+            let window = factory
+                .CreateNavigationWindow(&frame, owner.Runtime().clone())
+                .unwrap_or_else(|error| std::panic::panic_any(error));
+            executor.Commit(window.realm.clone());
+            assert!(owner.window.set(window.clone()).is_ok());
+            frame.navigation.borrow_mut().window = Some(window);
+            domain.BindChildEventHandler(frame.state.Identity());
+        }
+        owner.committed.set(true);
+        frame.MarkNavigationDirty();
+    }
+    fn PrepareDocumentServices(&mut self, _: &str) -> LoaderDocumentServices {
+        let owner = &self.0;
+        FrameDocumentServices(
+            owner.Document().Handle(),
+            owner.Resources().clone(),
+            owner.window.get().map(|window| LoaderScriptServices {
+                bindings: window.web_api.DOMBindings().clone(),
+                pending_host_errors: None,
+            }),
+            owner.page.clone(),
+            owner.constraints.clone(),
+        )
     }
     fn UpdateDocumentResources(
         &mut self,
@@ -1178,6 +1123,16 @@ impl LoaderHost for FrameLoaderHost {
                 domain.QueueOwnerLoadEvent(&frame, delay);
             }
             frame.MarkNavigationDirty();
+        }
+    }
+    fn DidFailLoad(&mut self, message: &str) {
+        self.0
+            .client
+            .borrow_mut()
+            .DidFailResource(self.0.navigation.request.url.AsStr(), message);
+        if let Some(frame) = self.0.frame.upgrade() {
+            frame.state.SetIsLoading(false);
+            frame.navigation.borrow_mut().parent_delay = None;
         }
     }
 }

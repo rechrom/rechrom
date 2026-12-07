@@ -26,10 +26,7 @@ impl Page {
         let result = self.OpenDocument(request, chunk_size, token_budget);
         trace.set("failed", result.is_err() as u8 as f64);
         if let Err(error) = &result {
-            if let Some(LoaderEffect::LoadFailed(message)) = self.loader_engine
-                .Apply(loader::LoaderMutation::Fail { kind: error.kind(), message: error.to_string() })
-                .expect("recording a navigation failure cannot fail")
-                .pop() {
+            if let Some(message) = RecordLoadFailure(&mut self.loader_engine, error) {
                 self.state.client.borrow_mut().DidFail(&message);
             }
         }
@@ -131,18 +128,7 @@ impl Page {
             &mut self.scripts,
             &mut self.script_client,
         );
-        let result = match self.loader_engine.Update(&mut LoaderScriptHost(&mut host), loader::LoaderUpdate::Advance) {
-            Ok(effects) => RouteLoaderEffects(&mut self.loader_engine, &mut host, effects),
-            Err(error) => Err(error),
-        };
-        if let Err(error) = &result {
-            if let Some(LoaderEffect::LoadFailed(message)) = self.loader_engine
-                .Apply(loader::LoaderMutation::Fail { kind: error.kind(), message: error.to_string() })
-                .expect("recording a navigation failure cannot fail")
-                .pop() {
-                host.DidFailLoad(&message);
-            }
-        }
+        let result = AdvanceLoader(&mut self.loader_engine, &mut host);
         if !Rc::ptr_eq(&previous_document, &self.state.main.document) {
             self.DidInstallNewDocument();
         }
