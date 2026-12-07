@@ -31,7 +31,7 @@ mod svg_image_tests;
 mod table_layout_tests;
 #[cfg(test)]
 mod test_thread;
-pub use page::lifecycle::layout::LayoutPersistentDocument;
+pub use page::lifecycle::layout_step::LayoutPersistentDocument;
 
 // Shared Layout registry; missing source package slots retain source
 // capability errors, and are not replaced with generic boxes.

@@ -27,7 +27,7 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
         // decoded emergency face supplies ordinary shaping without I/O.
         constraints.font_queries = None;
         constraints.font_engine = Some(font_engine::FontEngineHandle::new(fonts));
-        let font_metrics = Rc::new(crate::page::lifecycle::style::StyleFontMetricsResolver::new(
+        let font_metrics = Rc::new(crate::page::lifecycle::style_step::StyleFontMetricsResolver::new(
             &constraints,
         ));
         let style = style::StyleEngine::new(document);
@@ -44,7 +44,7 @@ struct StagingLifecycle {
     style: RefCell<style::StyleEngine>,
     layout: LayoutEngine,
     constraints: ConstraintSpace,
-    font_metrics: Rc<crate::page::lifecycle::style::StyleFontMetricsResolver>,
+    font_metrics: Rc<crate::page::lifecycle::style_step::StyleFontMetricsResolver>,
     // The staging frame's environment is fixed: it is attached to `style`
     // once (AttachStyleEnvironment), at the first update that owns the
     // Document mutably, and never changes afterwards.
@@ -77,13 +77,13 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
         heap.DeferCollection();
         document.GetDocumentMut().UpdateSVGUseInstances();
         if !std::mem::replace(&mut self.environment_attached, true) {
-            let mut media = crate::page::lifecycle::style::MediaValuesForLayout(
+            let mut media = crate::page::lifecycle::style_step::MediaValuesForLayout(
                 &self.constraints,
                 style::PreferredColorScheme::kLight,
                 style::media_queries::forced_colors::ForcedColors::kNone,
             );
             media.scripting = style::media_queries::scripting::Scripting::kNone;
-            let _ = crate::page::lifecycle::style::AttachStyleEnvironment(
+            let _ = crate::page::lifecycle::style_step::AttachStyleEnvironment(
                 &mut self.style.borrow_mut(),
                 document,
                 &self.constraints,
@@ -96,7 +96,7 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
             .Update(document)
             .map_err(|_| FragmentError::RequiresStyleSanitization)?;
         drop(style);
-        crate::page::lifecycle::layout::LayoutDocumentWithEngineAtStage(
+        crate::page::lifecycle::layout_step::LayoutDocumentWithEngineAtStage(
             &mut self.layout,
             document,
             &dom::UserInteractionState::default(),
@@ -120,7 +120,7 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
         // Document::Shutdown detaches Layout before detaching the Style owner.
         let mut heap = foundation::LayoutHeapScope::new();
         heap.DeferCollection();
-        crate::page::lifecycle::layout::DetachDocumentLayoutTreeWithEngine(&mut self.layout, document);
+        crate::page::lifecycle::layout_step::DetachDocumentLayoutTreeWithEngine(&mut self.layout, document);
         let _ = self
             .style
             .borrow_mut()

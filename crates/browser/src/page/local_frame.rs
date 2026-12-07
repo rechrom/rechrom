@@ -1211,11 +1211,11 @@ impl LocalFrame {
         // Page's color-scheme / forced-colors setters).
         if let Some(page) = self.domain.upgrade().and_then(|domain| domain.page.upgrade()) {
             let constraints = constraints.borrow();
-            let _ = crate::page::lifecycle::style::AttachStyleEnvironment(
+            let _ = crate::page::lifecycle::style_step::AttachStyleEnvironment(
                 &mut style,
                 &mut document.borrow_mut(),
                 &constraints,
-                crate::page::lifecycle::style::MediaValuesForLayout(
+                crate::page::lifecycle::style_step::MediaValuesForLayout(
                     &constraints,
                     page.preferred_color_scheme.get(),
                     page.forced_colors.get(),
@@ -1352,7 +1352,7 @@ impl LocalFrame {
             if let Some(loader) = old.loader.as_ref() {
                 loader.borrow_mut().StopLoading();
             }
-            crate::page::lifecycle::layout::DetachDocumentLayoutTreeWithEngine(
+            crate::page::lifecycle::layout_step::DetachDocumentLayoutTreeWithEngine(
                 &mut old.layout.borrow_mut(),
                 &old.document.borrow(),
             );
@@ -1425,7 +1425,7 @@ impl ContentFrameSource for LocalFrame {
             if let Some(loader) = runtime.loader.as_ref() {
                 loader.borrow_mut().StopLoading();
             }
-            crate::page::lifecycle::layout::DetachDocumentLayoutTreeWithEngine(
+            crate::page::lifecycle::layout_step::DetachDocumentLayoutTreeWithEngine(
                 &mut runtime.layout.borrow_mut(),
                 &runtime.document.borrow(),
             );

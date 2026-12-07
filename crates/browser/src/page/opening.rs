@@ -45,7 +45,7 @@ pub(super) fn CreateRootDocumentResources(
     let responsive_state = Rc::downgrade(&state);
     resources.SetResponsiveImageSelector(Rc::new(move |document, node, constraints, is_loaded| {
         let state = responsive_state.upgrade()?;
-        let media = crate::page::lifecycle::style::MediaValuesForLayout(
+        let media = crate::page::lifecycle::style_step::MediaValuesForLayout(
             constraints,
             state.preferred_color_scheme.get(),
             state.forced_colors.get(),
@@ -60,7 +60,7 @@ pub(super) fn CreateRootDocumentResources(
     let responsive_state = Rc::downgrade(&state);
     resources.SetPreloadImageSelector(Rc::new(move |input, constraints, is_loaded| {
         let state = responsive_state.upgrade()?;
-        let media = crate::page::lifecycle::style::MediaValuesForLayout(
+        let media = crate::page::lifecycle::style_step::MediaValuesForLayout(
             constraints,
             state.preferred_color_scheme.get(),
             state.forced_colors.get(),
@@ -76,7 +76,7 @@ pub(super) fn CreateRootDocumentResources(
         let Some(state) = responsive_state.upgrade() else {
             return false;
         };
-        let media = crate::page::lifecycle::style::MediaValuesForLayout(
+        let media = crate::page::lifecycle::style_step::MediaValuesForLayout(
             constraints,
             state.preferred_color_scheme.get(),
             state.forced_colors.get(),
@@ -718,7 +718,7 @@ impl PageLoaderHost<'_> {
                 scripts: self.scripts.as_deref().map(PageScripts::LoaderServices),
                 render_blocking_media_matches: Rc::new(move |condition| {
                     let constraints = media_state.constraints.borrow();
-                    let values = crate::page::lifecycle::style::MediaValuesForLayout(
+                    let values = crate::page::lifecycle::style_step::MediaValuesForLayout(
                         &constraints,
                         media_state.preferred_color_scheme.get(),
                         media_state.forced_colors.get(),

@@ -322,13 +322,13 @@ fn LayoutWithSystemFontsAtStageImpl(
         // fallback is still resolving. Keep each retry on the resident source
         // tree, then export exactly once after the query outbox is stable.
         if tree_synchronized {
-            crate::page::lifecycle::layout::LayoutDocumentWithEngineWithoutPublicationAfterSynchronization(
+            crate::page::lifecycle::layout_step::LayoutDocumentWithEngineWithoutPublicationAfterSynchronization(
                 layout,
                 document.GetDocument(),
             );
             tree_synchronized = false;
         } else {
-            crate::page::lifecycle::layout::LayoutDocumentWithEngineWithoutPublication(
+            crate::page::lifecycle::layout_step::LayoutDocumentWithEngineWithoutPublication(
                 layout,
                 document,
                 interaction,
@@ -363,7 +363,7 @@ fn LayoutWithSystemFontsAtStageImpl(
             if finished {
                 updated = true;
             } else {
-                updated |= crate::page::lifecycle::layout::LayoutDocumentWithEngineAtStage(
+                updated |= crate::page::lifecycle::layout_step::LayoutDocumentWithEngineAtStage(
                     layout,
                     document,
                     interaction,
@@ -478,7 +478,7 @@ mod tests {
             document.GetDocumentMut().AppendStyleSheet(style::ParseCSS(
                 "div {font-family:RequestedFont;font-size:16px}",
             ));
-            crate::page::lifecycle::style::ResolveLayoutStyles(&mut document, &constraints);
+            crate::page::lifecycle::style_step::ResolveLayoutStyles(&mut document, &constraints);
             let mut layout =
                 layout::LayoutEngine::new(&crate::CreateLayoutRegistry());
             LayoutWithSystemFonts(

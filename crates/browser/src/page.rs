@@ -1049,11 +1049,11 @@ struct PageState {
     document_loader_owners: RefCell<Option<loader::LoaderDocumentOwners>>,
     document: Rc<DocumentEngine>,
     style_engine: RefCell<style::StyleEngine>,
-    style_font_metrics: Rc<crate::page::lifecycle::style::StyleFontMetricsResolver>,
+    style_font_metrics: Rc<crate::page::lifecycle::style_step::StyleFontMetricsResolver>,
     layout_engine: RefCell<layout::LayoutEngine>,
     paint_engine: RefCell<paint::PaintEngine>,
     document_font_inputs: PageDocumentFontInputs,
-    system_fonts: RefCell<crate::page::lifecycle::fonts::SystemFontSession>,
+    system_fonts: RefCell<crate::page::lifecycle::font_step::SystemFontSession>,
     interaction: Rc<RefCell<UserInteractionState>>,
     layout_editing: Rc<layout::values::LayoutEditingState>,
     interaction_text_settings:
@@ -1563,7 +1563,7 @@ impl PageState {
             {
                 let document = self.document.borrow();
                 let mut layout = self.layout_engine.borrow_mut();
-                crate::page::lifecycle::layout::DetachDocumentLayoutTreeWithEngine(
+                crate::page::lifecycle::layout_step::DetachDocumentLayoutTreeWithEngine(
                     &mut layout,
                     &document,
                 );
@@ -1747,7 +1747,7 @@ impl PageState {
         use animation::{CSSAnimationDefinition, CSSAnimationKey, CSSKeyframe};
         let _trace = browser_tracing::span("lifecycle", "Page.SynchronizeCSSAnimations");
 
-        let media_data = crate::page::lifecycle::style::MediaValuesForLayout(
+        let media_data = crate::page::lifecycle::style_step::MediaValuesForLayout(
             &self.constraints.borrow(),
             self.preferred_color_scheme.get(),
             self.forced_colors.get(),
@@ -2037,7 +2037,7 @@ impl PageState {
             .expect("query collector binding");
         let font_engine = font_engine::FontEngineHandle::new(font_engine);
         constraints.font_engine = Some(font_engine.clone());
-        let style_font_metrics = Rc::new(crate::page::lifecycle::style::StyleFontMetricsResolver::new(
+        let style_font_metrics = Rc::new(crate::page::lifecycle::style_step::StyleFontMetricsResolver::new(
             &constraints,
         ));
         let connected_resources = document_resources::ConnectedResourceDiscovery::new(document.Handle());
@@ -2073,7 +2073,7 @@ impl PageState {
         }
         let system_fonts = previous.map_or_else(
             || {
-                crate::page::lifecycle::fonts::SystemFontSession::with_engine(
+                crate::page::lifecycle::font_step::SystemFontSession::with_engine(
                     font_engine.clone(),
                     Box::new(platform::system_font_provider::BrowserSystemFontProvider::default()),
                 )
@@ -3297,7 +3297,7 @@ impl PageState {
         }
         let mut trace = browser_tracing::span("lifecycle", "Page.SynchronizeNonVisualStyleOwners");
         if owner_updates {
-            crate::page::lifecycle::layout::SynchronizeLayoutTreeWithEngine(
+            crate::page::lifecycle::layout_step::SynchronizeLayoutTreeWithEngine(
                 &mut self.layout_engine.borrow_mut(),
                 &mut self.document.borrow_mut(),
                 &self.interaction.borrow(),
@@ -3406,7 +3406,7 @@ impl PageState {
             lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::InPerformLayout);
             let scroll_layout = {
                 let mut engine = self.layout_engine.borrow_mut();
-                crate::page::lifecycle::layout::LayoutPersistentScrollDocumentWithMode(
+                crate::page::lifecycle::layout_step::LayoutPersistentScrollDocumentWithMode(
                     &mut engine,
                     &mut self.document.borrow_mut(),
                     &self.constraints.borrow(),
@@ -3437,7 +3437,7 @@ impl PageState {
                 // a later Paint even if style recalc proves visually identical.
                 frame.fragments = self.ResidentLayoutResultHandle();
                 self.MarkLayoutCurrent();
-                if scroll_layout != crate::page::lifecycle::layout::ScrollLayoutUpdate::RetainedGeometry
+                if scroll_layout != crate::page::lifecycle::layout_step::ScrollLayoutUpdate::RetainedGeometry
                     && style_impact.IsEmpty()
                 {
                     self.document.borrow_mut().InvalidatePaint();
@@ -3446,29 +3446,29 @@ impl PageState {
                 trace.set(
                     "retained_geometry",
                     (scroll_layout
-                        == crate::page::lifecycle::layout::ScrollLayoutUpdate::RetainedGeometry)
+                        == crate::page::lifecycle::layout_step::ScrollLayoutUpdate::RetainedGeometry)
                         as u8 as f64,
                 );
                 reused_recordings =
-                    scroll_layout == crate::page::lifecycle::layout::ScrollLayoutUpdate::RetainedGeometry;
+                    scroll_layout == crate::page::lifecycle::layout_step::ScrollLayoutUpdate::RetainedGeometry;
                 return true;
             }
             trace.set(
                 "retained_geometry",
-                (scroll_layout == crate::page::lifecycle::layout::ScrollLayoutUpdate::RetainedGeometry)
+                (scroll_layout == crate::page::lifecycle::layout_step::ScrollLayoutUpdate::RetainedGeometry)
                     as u8 as f64,
             );
             if browser_tracing::profile_input()
                 && (!self.scroll_only.get()
                     || scroll_layout
-                        != crate::page::lifecycle::layout::ScrollLayoutUpdate::RetainedGeometry)
+                        != crate::page::lifecycle::layout_step::ScrollLayoutUpdate::RetainedGeometry)
             {
                 eprintln!(
                     "scroll-layout-admission input_offset_only={} resolved_noop={} mode={} fallback={:?}",
                     self.scroll_only.get(),
                     offset_only && !self.scroll_only.get(),
                     if scroll_layout
-                        == crate::page::lifecycle::layout::ScrollLayoutUpdate::RetainedGeometry
+                        == crate::page::lifecycle::layout_step::ScrollLayoutUpdate::RetainedGeometry
                     {
                         "retained-geometry"
                     } else if offset_only {
@@ -3489,7 +3489,7 @@ impl PageState {
             // BeginMainFrame finishes without updates.  A cull refresh still
             // falls through to normal Paint so newly exposed content exists.
             if compositor_owned
-                && scroll_layout == crate::page::lifecycle::layout::ScrollLayoutUpdate::RetainedGeometry
+                && scroll_layout == crate::page::lifecycle::layout_step::ScrollLayoutUpdate::RetainedGeometry
             {
                 frame.fragments = self.ResidentLayoutResultHandle();
                 self.MarkLayoutCurrent();
@@ -3512,7 +3512,7 @@ impl PageState {
             // scroll translation, and Update first applies the offset
             // directly and records nothing when that succeeds; otherwise it
             // runs PrePaint, Paint and the commit.
-            if scroll_layout == crate::page::lifecycle::layout::ScrollLayoutUpdate::RetainedGeometry {
+            if scroll_layout == crate::page::lifecycle::layout_step::ScrollLayoutUpdate::RetainedGeometry {
                 // Consumed by the Update below.
                 let _consumed_by_update = paint.Apply(paint::PaintMutation::ScrollOffsetChanged);
             }
@@ -3587,404 +3587,6 @@ impl PageState {
         }
         trace.set("records_reused", reused_recordings as u8 as f64);
         reused_recordings
-    }
-
-    /// Document::UpdateStyleAndLayoutTreeForElement (document.cc:2933-2954): the
-    /// Page's one style update, then the element's ensured style when it is
-    /// outside the flat tree (Element::EnsureComputedStyle).
-    fn UpdateStyleAndLayoutTreeForNode(&self, node: dom::Node) {
-        self.ResolveStyles();
-        let mut document = self.document.borrow_mut();
-        let Some(element) = node.AsElement(document.GetDocument()) else {
-            return;
-        };
-        let mut heap_scope = foundation::LayoutHeapScope::new();
-        self.style_engine
-            .borrow_mut()
-            .UpdateForElement(&mut document, element)
-            .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
-        heap_scope.DeferCollection();
-    }
-
-    // cpp: browser/browser.cc:1748-1758
-    // The Page's one style update: Document::UpdateStyleAndLayoutTree's style
-    // half (document.cc:2630-2670), StyleEngine::Update over the live Document.
-    fn ResolveStyles(&self) {
-        // document.cc:2633-2636: a retained, stopped Document has no live View
-        // to update after its Window/DocumentLoader is replaced.
-        if !self.document.borrow().GetDocument().IsActive() {
-            return;
-        }
-        let mut trace = browser_tracing::span("lifecycle", "Page.ResolveStyles");
-        // HTMLInputElement::InitializeTypeInParsing completes after the parser
-        // has installed the element's initial attributes and before the first
-        // style recalc can observe its UA shadow tree or control value. DOM
-        // records that typed allocation fact while borrowed; release every
-        // owner here before the source callback constructs the retained
-        // InputType and may synchronously mutate the same document.
-        dom::attribute_lifecycle::DrainAttributeLifecycle(&self.document.Handle());
-        if let Some(interaction) = self.RootInteraction() {
-            interaction::forms::RefreshControlValidity(
-                &self.document.Handle(),
-                &interaction.FormControlState(),
-            )
-            .expect("Page installs native constraint-validation collaborators before Style");
-        }
-        // Document.cc:2786: update the dirty overscroll invoker registry before
-        // active style. Initial documents have no native source graph yet.
-        let has_native_style_changes = {
-            let owner = self.document.borrow();
-            let pending = owner.GetDocument().StyleState();
-            pending.all_dirty || !pending.changes.is_empty()
-        };
-        let cache_hit = self.styles_resolved.get() && !has_native_style_changes;
-        trace.set("cache_hit", cache_hit as u8 as f64);
-        if cache_hit {
-            return;
-        }
-        let lifecycle = self.DocumentLifecycle();
-        lifecycle.EnsureStateAtMost(dom::document_lifecycle::LifecycleState::StyleClean);
-        lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::InStyleRecalc);
-        let mut font_style_retries = 0;
-        loop {
-            let style_complete;
-            {
-                let interaction = *self.interaction.borrow();
-                let mut style_engine = self.style_engine.borrow_mut();
-                let mut document = self.document.borrow_mut();
-                // Document::SetFocusedElement / SetHoverElement /
-                // SetActiveElement already marked the DOM; StyleEngine receives
-                // the same state (Element::PseudoStateChanged). This runs inside
-                // style recalc, so the Update below consumes its invalidation.
-                let _ = style_engine.Apply(
-                    &mut document,
-                    style::mutation::StyleMutation::InteractionStateChanged(interaction),
-                );
-                document.GetDocumentMut().UpdateSVGUseInstances();
-                // The frame's MediaValues, native theme and CSSFontSelector
-                // already reached StyleEngine at their own change points
-                // (AttachStyleEnvironment, MediaQueryAffectingValueChanged,
-                // NativeThemeChanged); only the font selector's catalog is
-                // refreshed here.
-                self.style_font_metrics.Update(&self.constraints.borrow());
-                // Blink style resolution allocates ComputedStyle and its
-                // rare-data on the document's cppgc heap before Layout begins.
-                // Keep that owner-thread heap boundary in the browser assembly
-                // layer; StyleEngine itself remains independent of the host
-                // event loop and thread placement.
-                let mut heap_scope = foundation::LayoutHeapScope::new();
-                style_complete = match style_engine.Update(&mut document) {
-                    Ok(_) => true,
-                    Err(style::DocumentStyleError::FontPending) => false,
-                    Err(error) => panic!("StyleEngine update failed: {error}"),
-                };
-                heap_scope.DeferCollection();
-                drop(heap_scope);
-                if style_complete {
-                    // Source: core/paint/image_painter.cc:73-86. The focused
-                    // HTMLAreaElement participates in image-map focus painting
-                    // even though it has no LayoutObject and normally lives in a
-                    // display:none subtree. Resolve its query-only style before
-                    // exporting the associated LayoutImage's immutable input.
-                    if let Some(area) = interaction.focused_element.filter(|area| {
-                        area.Index(document.GetDocument()).is_some_and(|node| {
-                            document.GetDocument().Node(node).IsHTMLElement("area")
-                        })
-                    }) {
-                        let area_id = area.Id();
-                        let mut heap_scope = foundation::LayoutHeapScope::new();
-                        style_engine
-                            .UpdateForElement(&mut document, area)
-                            .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
-                        heap_scope.DeferCollection();
-                        if document.GetDocument().ImageMapAreaHasPotentialPath(area_id) {
-                            document
-                                .GetDocumentMut()
-                                .InvalidateImageMapPaintOwnerForAreaId(area_id);
-                        }
-                    }
-                }
-            }
-
-            // Native HTML DidRecalcStyle runs after releasing the canonical
-            // DOM/style borrows and before attachment. Its option observers
-            // register on the same document Agent; no script is run here.
-            if style_complete {
-                dom::attribute_lifecycle::DrainAttributeLifecycle(&self.document.Handle());
-            }
-
-            // CSSFontSelector::WillUseFontData reaches FontCache synchronously
-            // in Chromium. Keep Style and Layout platform-independent here:
-            // Style emits pure misses and Page completes them before Layout.
-            // Only metric-dependent CSS values require a style retry; an
-            // ordinary font-family miss can enter Layout with its face ready.
-            let metrics_pending = self.style_font_metrics.TakeMetricsPending();
-            let font_completion = self
-                .system_fonts
-                .borrow_mut()
-                .CompletePass(&mut self.constraints.borrow_mut());
-            if !style_complete && !font_completion.changed {
-                panic!(
-                    "native custom style has no usable font after completing its source queries"
-                );
-            }
-            if style_complete && (!font_completion.changed || !metrics_pending) {
-                trace.set("font_style_retries", font_style_retries as f64);
-                break;
-            }
-            font_style_retries += 1;
-            let invalidated = self
-                .document
-                .borrow_mut()
-                .GetDocumentMut()
-                .InvalidateStylesForFontMetrics();
-            trace.set("font_metric_style_invalidations", invalidated as f64);
-        }
-        {
-            let document = self.document.borrow();
-            let state = document.GetDocument().StyleState();
-            trace.set("document_nodes", document.GetDocument().NodeCount() as f64);
-            trace.set("resolved_nodes", state.stats.resolved_nodes as f64);
-            trace.set("changed_nodes", state.stats.changed_nodes as f64);
-            trace.set("rule_sets_built", state.stats.rule_sets_built as f64);
-            trace.set(
-                "selector_dependency_sets_built",
-                state.stats.rule_sets_built as f64,
-            );
-        }
-        self.styles_resolved.set(true);
-        lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::StyleClean);
-        // Virtual scrollbar styles depend on originating selectors/attributes
-        // even when the element keeps its previous ComputedStyle identity.
-        // A first sample participates in the animation cascade and therefore
-        // needs one more style pass before Layout consumes the computed style.
-        // An unchanged definition produces no Document mutation, so this
-        // converges without polling or a page-specific delay.
-        if self.SynchronizeCSSAnimations() {
-            self.ResolveStyles();
-        }
-    }
-
-    // cpp: style_engine.cc:3865-3950; container_query_evaluator.cc:369-385.
-    // Chromium interleaves descendant style recalc with the sized container's
-    // layout. This assembly exports complete native layout batches, so advance
-    // style/layout until the published content sizes are unchanged before any
-    // measurement or paint consumes the batch.
-    fn LayoutWithContainerQueries(&self, purpose: LayoutUpdateKind) -> bool {
-        // Source: PaintLayerScrollableArea::UserInputScrollable. Fullscreen is
-        // retained by DOM, while Layout owns the scrollbar policy decision.
-        // Publish only the document-level fact that crosses that boundary.
-        let fullscreen_blocks_layout_view_scroll = {
-            let owner = self.document.borrow();
-            let document = owner.GetDocument();
-            let document_element = document
-                .Node(document.Root())
-                .Children()
-                .iter()
-                .copied()
-                .find(|&child| document.Node(child).Type() == DOMNodeType::kElement);
-            document
-                .FullscreenElement()
-                .is_some_and(|fullscreen| Some(fullscreen) != document_element)
-        };
-        self.constraints
-            .borrow_mut()
-            .fullscreen_element_blocks_layout_view_scroll = fullscreen_blocks_layout_view_scroll;
-        let mut observed = std::collections::HashSet::new();
-        let mut updated = false;
-        let limit = self.document.borrow().GetDocument().NodeCount() + 1;
-        for _ in 0..limit {
-            #[cfg(test)]
-            self.full_layout_lifecycles
-                .set(self.full_layout_lifecycles.get() + 1);
-            let sizes = {
-                loop {
-                    let lifecycle = self.DocumentLifecycle();
-                    lifecycle
-                        .EnsureStateAtMost(dom::document_lifecycle::LifecycleState::StyleClean);
-                    // LayoutObjectTreeBuilder::Attach creates the canonical
-                    // object before HTMLInputElement::AttachLayoutTree runs.
-                    // Synchronize that owner first, then release DOM/Layout
-                    // borrows so the typed attachment callback can update the
-                    // image loader and usage state synchronously. Layout must
-                    // consume the same already-attached tree afterwards.
-                    {
-                        let mut layout = self.layout_engine.borrow_mut();
-                        let mut document = self.document.borrow_mut();
-                        crate::page::lifecycle::layout::SynchronizeLayoutTreeWithEngine(
-                            &mut layout,
-                            &mut document,
-                            &self.interaction.borrow(),
-                            &self.constraints.borrow(),
-                        );
-                    }
-                    dom::attribute_lifecycle::DrainAttributeLifecycle(&self.document.Handle());
-                    lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::InPerformLayout);
-                    updated |=
-                        crate::page::lifecycle::fonts::LayoutWithSystemFontsAtStageAfterTreeSynchronization(
-                            &mut self.layout_engine.borrow_mut(),
-                            &mut self.document.borrow_mut(),
-                            &self.interaction.borrow(),
-                            &mut self.constraints.borrow_mut(),
-                            &mut self.system_fonts.borrow_mut(),
-                            purpose,
-                        );
-                    lifecycle
-                        .AdvanceTo(dom::document_lifecycle::LifecycleState::AfterPerformLayout);
-                    lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::LayoutClean);
-                    if let Some(domain) = self.local_frames.get() {
-                        domain.root_view.DidLayout();
-                    }
-                    // Apply ready (including MemoryCache) font responses at
-                    // the host boundary before exposing provisional layout.
-                    // No layout/DOM borrow survives decoding or callbacks, and
-                    // an outstanding network load never waits here.
-                    let mut font_trace =
-                        browser_tracing::span("lifecycle", "Page.PollPendingFontsAfterLayout");
-                    let completed = self.resources.borrow().as_ref().map_or(0, |resources| {
-                        resources.PollPendingFonts(&mut LayoutFontResourceClient { state: self })
-                    });
-                    font_trace.set("completed", completed as f64);
-                    if completed == 0 {
-                        break;
-                    }
-                    let _relayout = self.layout_engine.borrow_mut().Apply(
-                        self.document.borrow().GetDocument(),
-                        layout::mutation::LayoutMutation::InvalidateLayoutForFontUpdates,
-                    );
-                }
-                let layout = self.layout_engine.borrow();
-                if !self.style_engine.borrow().Query().HasContainerQueries() {
-                    drop(layout);
-                    if self.ReflectLayoutScrollOffsets() {
-                        updated = true;
-                        continue;
-                    }
-                    return updated;
-                }
-                let _document_lease = LeaseLayoutDocument(&self.document);
-                layout.Query().ContainerQuerySizes()
-            };
-            let changed = {
-                let mut container_trace =
-                    browser_tracing::span("lifecycle", "Page.PublishContainerSizes");
-                container_trace.set("containers", sizes.len() as f64);
-                let invalidation = crate::page::lifecycle::style::PublishContainerSizes(
-                    &mut self.style_engine.borrow_mut(),
-                    &mut self.document.borrow_mut(),
-                    &sizes,
-                );
-                // The cited gap (style_engine.cc:3865): Blink calls
-                // UpdateStyleAndLayoutTreeForContainer from layout; Page
-                // reruns style when the published sizes dirtied it.
-                let changed = !invalidation.is_empty();
-                container_trace.set("changed", changed as u8 as f64);
-                changed
-            };
-            if !changed {
-                if self.ReflectLayoutScrollOffsets() {
-                    updated = true;
-                    continue;
-                }
-                return updated;
-            }
-            let signature = sizes
-                .iter()
-                .map(|s| (s.node_id, s.width.to_bits(), s.height.to_bits()))
-                .collect::<Vec<_>>();
-            if !observed.insert(signature) {
-                break;
-            }
-            self.styles_resolved.set(false);
-            self.ResolveStyles();
-        }
-        std::panic::panic_any(foundation::UnsupportedLayout::new(
-            "container query style/layout did not converge (style_engine.cc:3865)",
-        ));
-    }
-
-    // Layout owns clamping after overflow/scrollbar changes and scroll
-    // anchoring, on its resident ScrollableAreas. LocalFrameView::
-    // EnqueueScrollEvents: enqueue the scroll events those changes queued
-    // (PaintLayerScrollableArea::UpdateScrollOffset, kClamping/kAnchoring);
-    // this is not a new scroll request and must not invalidate the completed
-    // layout.
-    fn ReflectLayoutScrollOffsets(&self) -> bool {
-        let moved = self.layout_engine.borrow().Scroll().TakeScrollEventTargets();
-        for node_id in moved {
-            let is_element = {
-                let owner = self.document.borrow();
-                let document = owner.GetDocument();
-                document.FindNodeById(node_id).is_some_and(|index| {
-                    document.Node(index).Type() == dom::persistent_document::DOMNodeType::kElement
-                })
-            };
-            if !is_element {
-                continue;
-            }
-            // A queued request that predates this layout already moved the
-            // area; never restore its superseded, unclamped offset.
-            self.document.DropPendingScrollUpdate(node_id);
-            self.document.EnqueueScrollEventForScroller(node_id);
-        }
-        // LocalFrameView.cc:2978 executes snap updates after converged
-        // style/layout, before any Paint consumes this result. Instant scroll
-        // effects use the existing mutation/lifecycle queue and repeat this
-        // lifecycle when they invalidate native geometry.
-        // Document.cc:3011-3025, before Paint can consume this Layout result.
-        // Publish its existing measurement revision before finder reentry.
-        self.layout_revision.set(Some(
-            self.document.borrow().GetMeasurementGeometryRevision(),
-        ));
-        let snapshot_invalidated_style = !self.styles_resolved.get();
-        if snapshot_invalidated_style {
-            self.ResolveStyles();
-        }
-        snapshot_invalidated_style
-    }
-
-    // cpp: Document::UpdateStyleAndLayoutForNode. Detached nodes have no
-    // layout object and must not flush the active document's lifecycle.
-    fn EnsureLayoutOutputForNode(&self, id: u64) -> bool {
-        let connected = {
-            let owner = self.document.borrow();
-            let tree = owner.GetDocument();
-            tree.IsActive()
-                && tree
-                    .FindNodeById(id)
-                    .is_some_and(|index| tree.IsConnectedToDocument(index))
-        };
-        if connected {
-            self.EnsureLayoutOutput();
-        }
-        connected
-    }
-
-    // Document::UpdateStyleAndLayoutForNode. Updating layout publishes no
-    // geometry tree: binding calls borrow the engine's resident output below.
-    fn EnsureLayoutOutput(&self) {
-        let mut trace = browser_tracing::span("layout", "Page.EnsureLayoutOutput");
-        self.ResolveStyles();
-        let revision = self.document.borrow().GetMeasurementGeometryRevision();
-        let current = self.layout_revision.get() == Some(revision)
-            && self.layout_engine.borrow().Query().Output().is_some()
-            && crate::page::lifecycle::layout::MeasurementInputsMatch(
-                &self.layout_engine.borrow(),
-                &mut self.document.borrow_mut(),
-                &self.interaction.borrow(),
-            );
-        trace.set("cache_hit", current as u8 as f64);
-        if current {
-            return;
-        }
-        self.LayoutWithContainerQueries(LayoutUpdateKind::Layout);
-        self.MarkLayoutCurrent();
-        // Document::UpdateStyleAndLayoutForNode may synchronously replace the
-        // resident LayoutResult, but it does not run PrePaint/Paint. Keep the
-        // Page lifecycle pending until that exact owner has been committed to
-        // PageFrame; otherwise the old displayed frame and the new resident
-        // geometry diverge while `dirty` incorrectly says Paint is current.
-        self.dirty.set(true);
     }
 
     /// Rechrom-only, no Blink counterpart: the animation engine's targeted
@@ -4102,7 +3704,7 @@ impl PageState {
     fn FrameMediaValues(
         &self,
     ) -> style::media_queries::media_values_cached::MediaValuesCachedData {
-        crate::page::lifecycle::style::MediaValuesForLayout(
+        crate::page::lifecycle::style_step::MediaValuesForLayout(
             &self.constraints.borrow(),
             self.preferred_color_scheme.get(),
             self.forced_colors.get(),
@@ -4112,7 +3714,7 @@ impl PageState {
     /// StyleEngine binds its CSSFontSelector, LayoutTheme and MediaValues.
     fn AttachStyleEnvironment(&self) {
         let media = self.FrameMediaValues();
-        let _ = crate::page::lifecycle::style::AttachStyleEnvironment(
+        let _ = crate::page::lifecycle::style_step::AttachStyleEnvironment(
             &mut self.style_engine.borrow_mut(),
             &mut self.document.borrow_mut(),
             &self.constraints.borrow(),
@@ -4123,7 +3725,7 @@ impl PageState {
     /// Document::MediaQueryAffectingValueChanged (core/dom/document.cc:1204-1211).
     pub(super) fn MediaQueryAffectingValueChanged(&self) {
         let media = self.FrameMediaValues();
-        let _ = crate::page::lifecycle::style::MediaQueryAffectingValueChanged(
+        let _ = crate::page::lifecycle::style_step::MediaQueryAffectingValueChanged(
             &mut self.style_engine.borrow_mut(),
             &mut self.document.borrow_mut(),
             media,
@@ -4142,7 +3744,7 @@ impl PageState {
     /// LayoutTheme platform change -> StyleEngine::PlatformColorsChanged
     /// (core/css/style_engine.cc:1388-1402).
     fn NativeThemeChanged(&self) {
-        let _ = crate::page::lifecycle::style::NativeThemeChanged(
+        let _ = crate::page::lifecycle::style_step::NativeThemeChanged(
             &mut self.style_engine.borrow_mut(),
             &mut self.document.borrow_mut(),
             &self.constraints.borrow(),

@@ -795,7 +795,7 @@ impl LocalFrameRuntime {
         &self,
         page: &PageState,
     ) -> style::media_queries::media_values_cached::MediaValuesCachedData {
-        crate::page::lifecycle::style::MediaValuesForLayout(
+        crate::page::lifecycle::style_step::MediaValuesForLayout(
             &self.constraints.borrow(),
             page.preferred_color_scheme.get(),
             page.forced_colors.get(),
@@ -803,10 +803,10 @@ impl LocalFrameRuntime {
     }
     /// StyleEngine::StyleEngine / the Document attaching to this frame: bind
     /// the Page's CSSFontSelector and this frame's LayoutTheme and MediaValues
-    /// (crate::page::lifecycle::style::AttachStyleEnvironment).
+    /// (crate::page::lifecycle::style_step::AttachStyleEnvironment).
     pub(super) fn AttachStyleEnvironment(&self, page: &PageState) {
         let media = self.FrameMediaValues(page);
-        let _ = crate::page::lifecycle::style::AttachStyleEnvironment(
+        let _ = crate::page::lifecycle::style_step::AttachStyleEnvironment(
             &mut self.style.borrow_mut(),
             &mut self.document.borrow_mut(),
             &self.constraints.borrow(),
@@ -818,7 +818,7 @@ impl LocalFrameRuntime {
     /// this frame's Document.
     pub(super) fn MediaQueryAffectingValueChanged(&self, page: &PageState) {
         let media = self.FrameMediaValues(page);
-        let _ = crate::page::lifecycle::style::MediaQueryAffectingValueChanged(
+        let _ = crate::page::lifecycle::style_step::MediaQueryAffectingValueChanged(
             &mut self.style.borrow_mut(),
             &mut self.document.borrow_mut(),
             media,
@@ -902,10 +902,10 @@ impl LocalFrameRuntime {
             // MediaQueryAffectingValueChanged(kViewport): the frame size just
             // written reaches the child StyleEngine's MediaValues
             // (StyleEngine ignores an unchanged value).
-            let _ = crate::page::lifecycle::style::MediaQueryAffectingValueChanged(
+            let _ = crate::page::lifecycle::style_step::MediaQueryAffectingValueChanged(
                 &mut self.style.borrow_mut(),
                 &mut document,
-                crate::page::lifecycle::style::MediaValuesForLayout(
+                crate::page::lifecycle::style_step::MediaValuesForLayout(
                     &constraints,
                     page.preferred_color_scheme.get(),
                     page.forced_colors.get(),
@@ -923,7 +923,7 @@ impl LocalFrameRuntime {
             dom::attribute_lifecycle::DrainAttributeLifecycle(&self.document.Handle());
             let mut document = self.document.borrow_mut();
             lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::InPerformLayout);
-            crate::page::lifecycle::layout::LayoutDocumentWithEngine(
+            crate::page::lifecycle::layout_step::LayoutDocumentWithEngine(
                 &mut self.layout.borrow_mut(),
                 &mut document,
                 &self.interaction_state.borrow(),

@@ -1,6 +1,6 @@
 use dom::dom_mutation::{ApplyDOMMutations, DOMMutation, DOMMutationType};
 use dom::{Document, DOM};
-use crate::page::lifecycle::layout::test_support::{ClientRects, RasterizeCurrentLayout};
+use crate::page::lifecycle::layout_step::test_support::{ClientRects, RasterizeCurrentLayout};
 use std::sync::Arc;
 use style::*;
 
@@ -194,7 +194,7 @@ fn inline_style_control_source_geometry_computed_style_and_pixels_match_old_fall
             let document=Rc::new(RefCell::new(html_parser::html_parser::ParseHTML("<html><body style='margin:0'><textarea id=q style='box-sizing:border-box;border:0;padding:0;width:80px;height:20px'>abc</textarea><div id=other class=row>retained text</div><div class=row>other text</div></body></html>")));
             document.borrow_mut().GetDocumentMut().AppendStyleSheet(style::ParseCSS("body:has(.missing){color:red}.row + .row{width:70px}::view-transition-old(sb){opacity:0}html:active-view-transition-type(aimc)::view-transition-new(sb){opacity:0}"));
             let constraints = Rc::new(RefCell::new(crate::CreateBrowserConstraints(320, 200)));
-            crate::page::lifecycle::style::ResolveLayoutStyles(
+            crate::page::lifecycle::style_step::ResolveLayoutStyles(
                 &mut document.borrow_mut(),
                 &constraints.borrow(),
             );
@@ -227,7 +227,7 @@ fn inline_style_control_source_geometry_computed_style_and_pixels_match_old_fall
                     .GetDocumentMut()
                     .InvalidateNodeStyle(q);
             }
-            crate::page::lifecycle::style::ResolveLayoutStyles(
+            crate::page::lifecycle::style_step::ResolveLayoutStyles(
                 &mut document.borrow_mut(),
                 &constraints.borrow(),
             );
@@ -237,7 +237,7 @@ fn inline_style_control_source_geometry_computed_style_and_pixels_match_old_fall
                 .StyleState()
                 .stats
                 .resolved_nodes;
-            let host = crate::page::lifecycle::style::CreateLayoutBindingsHost(
+            let host = crate::page::lifecycle::style_step::CreateLayoutBindingsHost(
                 document.clone(),
                 constraints.clone(),
                 Rc::new(RefCell::new(interaction)),
@@ -759,7 +759,7 @@ fn image_completion_updates_intrinsic_size_and_keeps_unrelated_styles() {
         ));
         let current =
             crate::LayoutPersistentDocument(&mut layout_engine, &mut owner, &interaction, &cs);
-        let image = crate::page::lifecycle::layout::test_support::FindFragment(
+        let image = crate::page::lifecycle::layout_step::test_support::FindFragment(
             layout::result::PaintFragmentCursor::FromHandle(&current),
             id,
         )
@@ -1087,7 +1087,7 @@ fn bounded_has_source_control_cssom_geometry_pixels_match_full_recalc() {
             let document=Rc::new(RefCell::new(html_parser::html_parser::ParseHTML("<html><body style='margin:0'><section class=host><div><span id=toggle></span></div><textarea id=q style='box-sizing:border-box;border:0;padding:0;width:80px'>abc</textarea></section><section><div>outside retained text</div></section></body></html>")));
             document.borrow_mut().GetDocumentMut().AppendStyleSheet(style::ParseCSS("textarea{height:20px}.host:has(.active) textarea{height:30px}section + section{padding:1px}"));
             let constraints = Rc::new(RefCell::new(crate::CreateBrowserConstraints(320, 200)));
-            crate::page::lifecycle::style::ResolveLayoutStyles(
+            crate::page::lifecycle::style_step::ResolveLayoutStyles(
                 &mut document.borrow_mut(),
                 &constraints.borrow(),
             );
@@ -1112,7 +1112,7 @@ fn bounded_has_source_control_cssom_geometry_pixels_match_full_recalc() {
             if full {
                 document.borrow_mut().GetDocumentMut().InvalidateAllStyles();
             }
-            crate::page::lifecycle::style::ResolveLayoutStyles(
+            crate::page::lifecycle::style_step::ResolveLayoutStyles(
                 &mut document.borrow_mut(),
                 &constraints.borrow(),
             );
@@ -1122,7 +1122,7 @@ fn bounded_has_source_control_cssom_geometry_pixels_match_full_recalc() {
                 .StyleState()
                 .stats
                 .resolved_nodes;
-            let host = crate::page::lifecycle::style::CreateLayoutBindingsHost(
+            let host = crate::page::lifecycle::style_step::CreateLayoutBindingsHost(
                 document.clone(),
                 constraints.clone(),
                 Rc::new(RefCell::new(interaction.clone())),
@@ -1171,7 +1171,7 @@ fn parent_changed_stops_at_unchanged_children_and_matches_source_fresh_pixels() 
         let mut optimized_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
         let constraints = crate::CreateBrowserConstraints(320, 200);
         let interaction = dom::UserInteractionState::default();
-        crate::page::lifecycle::style::ResolveLayoutStyles(&mut optimized, &constraints);
+        crate::page::lifecycle::style_step::ResolveLayoutStyles(&mut optimized, &constraints);
         let outside = element(optimized.GetDocument(), "outside");
         let retained = optimized
             .GetDocument()
@@ -1203,8 +1203,8 @@ fn parent_changed_stops_at_unchanged_children_and_matches_source_fresh_pixels() 
             attribute(&mut optimized, "a", "style", value);
             attribute(&mut baseline, "a", "style", value);
             baseline.GetDocumentMut().InvalidateAllStyles();
-            crate::page::lifecycle::style::ResolveLayoutStyles(&mut optimized, &constraints);
-            crate::page::lifecycle::style::ResolveLayoutStyles(&mut baseline, &constraints);
+            crate::page::lifecycle::style_step::ResolveLayoutStyles(&mut optimized, &constraints);
+            crate::page::lifecycle::style_step::ResolveLayoutStyles(&mut baseline, &constraints);
             let resolved = optimized.GetDocument().StyleState().stats.resolved_nodes;
             for node in 0..optimized.GetDocument().NodeCount() {
                 assert!(

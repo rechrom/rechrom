@@ -1329,7 +1329,7 @@ const STYLE_OUTSIDE_ALLOWANCES: &[&str] = &[
 const STYLE_OUTSIDE_TEST_ALLOWANCES: &[&str] = &[
     "*",                     // TODO(style-three-doors): remove (browser incremental_style_tests.rs)
     "document_style_engine", // TODO(style-three-doors): remove (browser page.rs tests)
-    "resolver",              // TODO(style-three-doors): remove (browser page/lifecycle/style.rs tests)
+    "resolver",              // TODO(style-three-doors): remove (browser page/lifecycle/style_step.rs tests)
 ];
 
 /// Whether `style::<segment>` may be named outside `crates/style/**`.
