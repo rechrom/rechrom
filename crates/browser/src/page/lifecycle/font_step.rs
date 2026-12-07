@@ -53,39 +53,6 @@ impl SystemFontSession {
     pub(crate) fn ContextVersion(&self) -> FontContextVersion {
         self.engine.with_mut(|engine| engine.Query().ContextVersion())
     }
-    /// LocalFontFaceSource::IsLocalFontAvailable uses an exact unique-name
-    /// query against this same platform font session (local_font_face_source.cc).
-    pub(crate) fn ResolveUniqueName(
-        &mut self,
-        name: &str,
-        constraints: &mut ConstraintSpace,
-    ) -> Option<font_engine::description::FontFace> {
-        let query = font_engine::system::SystemFontQuery::MatchUniqueName {
-            name: name.to_owned(),
-        };
-        loop {
-            let pending = self
-                .engine
-                .with_mut(|engine| engine.PrepareSystemQuery(query.clone()));
-            if pending.system_queries.is_empty() {
-                break;
-            }
-            for request in pending.system_queries {
-                let answer = self.provider.borrow_mut().Resolve(&request);
-                self.engine
-                    .with_mut(|engine| {
-                        engine.Apply(FontMutation::SystemFontResponse(SystemFontResponse {
-                            request,
-                            answer,
-                        }))
-                    })
-                    .expect("native unique-name response");
-            }
-        }
-        constraints.fonts = self.engine.with_mut(|engine| engine.ResolvedFaces());
-        self.engine
-            .with_mut(|engine| engine.Query().ResolvedSystemMatch(&query))
-    }
     /// Complete explicit synchronous FontEngine misses through the same native
     /// provider, used by source PlainTextPainter outside a Layout pass.
     pub(crate) fn CompletePending(
@@ -264,6 +231,8 @@ pub(crate) fn LayoutWithSystemFonts(
         layout::lifecycle::LayoutUpdateKind::Paint,
     );
 }
+
+#[cfg(test)]
 
 pub(crate) fn LayoutWithSystemFontsAtStage(
     layout: &mut layout::LayoutEngine,

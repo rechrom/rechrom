@@ -1652,10 +1652,6 @@ impl PageState {
         self.DocumentLoaderOwners().lifecycle
     }
 
-    pub(super) fn DocumentLoaderInitialScroll(&self) -> Rc<loader::document_loader::InitialScrollState> {
-        self.DocumentLoaderOwners().initial_scroll
-    }
-
     pub(super) fn DocumentLoaderNavigation(
         &self,
     ) -> Rc<loader::document_loader::DocumentLoaderNavigationState> {
@@ -4031,7 +4027,7 @@ impl Page {
         Ok(changed || rebound)
     }
 
-    pub fn HasBlockingWheelListener(&self) -> bool {
+    pub(crate) fn HasBlockingWheelListener(&self) -> bool {
         self.scripts
             .as_ref()
             .is_some_and(|scripts| scripts.HasBlockingWheelListener())
@@ -4046,7 +4042,7 @@ impl Page {
     /// Fragment tree. A document/window target covers the viewport; element
     /// targets include painted descendants because wheel events bubble through
     /// their DOM ancestors.
-    pub fn BlockingWheelEventRegions(&self) -> ::interaction::output::BlockingWheelEventRegions {
+    pub(crate) fn BlockingWheelEventRegions(&self) -> ::interaction::output::BlockingWheelEventRegions {
         let frame_sequence = self.frame.as_ref().map_or(0, |frame| frame.sequence);
         let (child_targets, child_pending) = self.state.local_frames.get().map_or_else(
             || (Vec::new(), false),
@@ -4204,7 +4200,7 @@ impl Page {
             document_image_environment_dirty: false,
         }
     }
-    pub fn ResourceFetcher(&self) -> Rc<ResourceFetcher> {
+    pub(crate) fn ResourceFetcher(&self) -> Rc<ResourceFetcher> {
         self.loader_engine.Query().Resources()
     }
 
@@ -4396,7 +4392,7 @@ impl Page {
     /// Recover from a compositor-side retained recording rejection by asking
     /// Paint for one new artifact. The active compositor tree remains valid
     /// until that replacement reaches raster.
-    pub fn RecoverRetainedRaster(&mut self) {
+    pub(crate) fn RecoverRetainedRaster(&mut self) {
         self.state.document.borrow_mut().InvalidatePaint();
         self.state.scroll_only.set(false);
         self.state.dirty.set(true);
@@ -4541,7 +4537,7 @@ impl Page {
     pub fn LoaderStatus(&self) -> LoaderStatus {
         self.loader_engine.Query().Status()
     }
-    pub fn Threads(&self) -> &PageThreads {
+    pub(crate) fn Threads(&self) -> &PageThreads {
         &self.threads
     }
 
@@ -4929,7 +4925,7 @@ impl Page {
         self.UpdateFrameIfNeeded()
     }
     /// Replace the document with `source`, parsed as the supplied document.
-    pub fn ParseDocumentSource(&mut self, source: &str) -> io::Result<()> {
+    pub(crate) fn ParseDocumentSource(&mut self, source: &str) -> io::Result<()> {
         self.ParseDocument(source, 16 * 1024, 4096)?;
         if let Some(scripts) = &self.scripts {
             scripts.FlushTasks();
@@ -5905,7 +5901,7 @@ impl Page {
     /// Preserve the widget's native mouse position across document replacement.
     /// The new document resolves its hover target after it has first produced
     /// hit-test geometry, matching Blink's persistent MouseEventManager state.
-    pub fn SetLastMousePosition(&mut self, position: Option<Offset>) {
+    pub(crate) fn SetLastMousePosition(&mut self, position: Option<Offset>) {
         if self.cursor_position != position {
             self.cursor_position = position;
             self.hover_state_dirty = position.is_some();
@@ -6135,11 +6131,11 @@ impl Page {
         LeaseLayoutDocument(&self.state.document)
     }
     /// Last semantic alert/visibility event, shared by native and headless hosts.
-    pub fn ValidationMessageVisibility(&self) -> Option<ValidationMessageVisibility> {
+    pub(crate) fn ValidationMessageVisibility(&self) -> Option<ValidationMessageVisibility> {
         self.state.validation_message_visibility.borrow().clone()
     }
     /// Current browser-owned validation overlay state for headless diagnostics.
-    pub fn ValidationMessage(&self) -> Option<ValidationMessageUpdate> {
+    pub(crate) fn ValidationMessage(&self) -> Option<ValidationMessageUpdate> {
         self.state
             .validation_message
             .borrow()

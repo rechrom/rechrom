@@ -277,13 +277,6 @@ impl FrameSelectionOwners {
             self.page.EnsureLayoutOutput();
         }
     }
-    fn EnsureLayoutOutputForNode(&self, node: u64) {
-        if self.child.is_some() {
-            self.EnsureLayoutOutput();
-        } else {
-            self.page.EnsureLayoutOutputForNode(node);
-        }
-    }
     fn CurrentSelection(&self) -> Option<layout::values::DOMSelection> {
         let owner = self.Document().borrow();
         interaction::embedder::editing::CurrentDOMSelectionForFocus(

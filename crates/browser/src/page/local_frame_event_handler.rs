@@ -559,15 +559,6 @@ impl LocalFrameDomain {
             })
         })
     }
-    pub(super) fn EventHandlerFrame(
-        self: &Rc<Self>,
-        identity: &Rc<()>,
-    ) -> Option<Rc<NativeEventHandlerFrame>> {
-        Some(NativeEventHandlerFrame::new(
-            self,
-            self.EventHandlerFrameToken(identity)?,
-        ))
-    }
 }
 impl PageEventHandlerFrameDomain for NativeEventHandlerFrame {
     fn FocusedCoreFrameIdentity(&self) -> Option<Rc<()>> {

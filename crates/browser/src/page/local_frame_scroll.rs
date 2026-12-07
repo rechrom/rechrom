@@ -230,18 +230,6 @@ impl InteractionScrollOwner {
             }
         }
     }
-    pub(super) fn WithProgrammaticAnimations<T>(
-        &self,
-        query: impl FnOnce(&ProgrammaticScrollAnimatorRegistry) -> T,
-    ) -> Option<T> {
-        match self {
-            Self::Root(page) => Some(query(&page.upgrade()?.ProgrammaticAnimations())),
-            Self::Child { .. } => {
-                let animators = self.ChildOwners()?.0.ProgrammaticAnimations()?;
-                Some(query(&animators))
-            }
-        }
-    }
     /// The frame's ProgrammaticScrollAnimators, owned by the ScrollingUnit.
     pub(super) fn ProgrammaticAnimators(&self) -> Option<Rc<ProgrammaticScrollAnimatorRegistry>> {
         match self {

@@ -201,13 +201,13 @@ impl Page {
             Ok(())
         }
     }
-    pub fn HasPendingFrameInput(&self) -> bool {
+    pub(crate) fn HasPendingFrameInput(&self) -> bool {
         !self.MainThreadEventQueue().IsEmpty()
     }
-    pub fn HasPendingAnimationFrameRequest(&self) -> bool {
+    pub(crate) fn HasPendingAnimationFrameRequest(&self) -> bool {
         self.state.animation_begin_frame_requested.get()
     }
-    pub fn HasPendingWheelFrameInput(&self) -> bool {
+    pub(crate) fn HasPendingWheelFrameInput(&self) -> bool {
         self.MainThreadEventQueue().HasWheel()
     }
     pub fn TakeDispatchedFrameInputs(&mut self) -> Vec<DispatchedFrameInput> {
@@ -581,7 +581,7 @@ impl Page {
     /// Receive real scroll input in an already-started native frame's late
     /// scroll window (cc's WAIT_FOR_SCROLL). Animation callbacks ran at the
     /// normal BeginFrame boundary and must not run again for this input.
-    pub fn OnLateScrollInput(&mut self, args: BeginFrameArgs) -> io::Result<bool> {
+    pub(crate) fn OnLateScrollInput(&mut self, args: BeginFrameArgs) -> io::Result<bool> {
         let mut trace = browser_tracing::span("lifecycle", "Page.OnLateScrollInput");
         trace.set("sequence", args.sequence_number as f64);
         if self.begin_frame.last_frame != Some((args.source_id, args.sequence_number))
@@ -635,7 +635,7 @@ impl Page {
     }
     /// Preserve event order before an immediate event. This boundary performs
     /// lifecycle work, but animation callbacks still await their BeginFrame.
-    pub fn FlushFrameInputs(&mut self) -> io::Result<()> {
+    pub(crate) fn FlushFrameInputs(&mut self) -> io::Result<()> {
         self.FlushFrameInputsWith(true)
     }
 

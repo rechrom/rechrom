@@ -72,39 +72,6 @@ impl PageState {
     }
 }
 impl Page {
-    /// WebSettings + the resolved PageScaleConstraintsSet enter as scalar
-    /// values. Desktop defaults retain fixed scale; mobile/WebView embeddings
-    /// may enable source double-tap behavior after resolving their constraints.
-    pub fn SetPageScaleSettings(
-        &mut self,
-        scale: f32,
-        settings: PageScaleSettings,
-    ) -> io::Result<()> {
-        if !settings.IsValid()
-            || !scale.is_finite()
-            || scale < settings.minimum_scale
-            || scale > settings.maximum_scale
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "invalid page scale settings",
-            ));
-        }
-        self.state
-            .web_view_zoom
-            .borrow_mut()
-            .SetScaleAndSettings(scale, settings);
-        self.state.SyncVisualViewportPaintState();
-        self.state.dirty.set(true);
-        self.RouteMainCompositorMutation(
-            layerize::mutation::LayerizeMutation::SetPageScaleFactorAndLimits {
-            page_scale_factor: scale,
-            min_page_scale_factor: settings.minimum_scale,
-            max_page_scale_factor: settings.maximum_scale,
-        })?;
-        self.RequestBeginFrameIfNeeded();
-        Ok(())
-    }
     pub(super) fn HandleDoubleTapZoom(
         &mut self,
         event: &interaction::input_events::WebGestureEvent,

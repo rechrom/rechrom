@@ -150,7 +150,7 @@ impl PageState {
     }
 }
 impl Page {
-    pub fn EventTimingDidCommit(&self, time: std::time::Instant) {
+    pub(crate) fn EventTimingDidCommit(&self, time: std::time::Instant) {
         let time = self.state.CompositorClock().InputTime(time);
         self.state
             .window_performance_timing

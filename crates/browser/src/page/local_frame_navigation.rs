@@ -178,13 +178,6 @@ impl LocalFrameNavigation {
     pub(super) fn LoadType(&self) -> Option<navigation_history::FrameLoadType> {
         Some(self.active.as_ref()?.navigation.load_type)
     }
-    pub(super) fn StopLoading(&mut self) {
-        self.pending = None;
-        self.parent_delay = None;
-        if let Some(active) = self.active.take() {
-            active.Cancel();
-        }
-    }
 }
 struct FormTaskRunner {
     window: Weak<RefCell<WindowJavaScriptBindings>>,
@@ -584,9 +577,6 @@ impl LocalFrame {
                 }
             }
         }
-    }
-    pub(super) fn NavigationLoadType(&self) -> Option<navigation_history::FrameLoadType> {
-        self.navigation.borrow().LoadType()
     }
     pub(super) fn RequestScriptNavigation(&self, url: String, replace: bool) {
         self.RequestScriptNavigationWithLoadType(
