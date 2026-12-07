@@ -16,10 +16,12 @@ impl MiddleClickFrame {
             token,
         })
     }
+    /// Frame::GetPage, through the tree's main frame (the Page outlives
+    /// every child frame).
     fn Page(&self) -> Rc<PageState> {
         self.domain
             .upgrade()
-            .and_then(|domain| domain.page.upgrade())
+            .and_then(|domain| domain.main_frame.Page())
             .expect("live middle-click Page")
     }
     fn Stop(&self) -> super::mouse_autoscroll::PageAutoscrollStop {
@@ -50,12 +52,11 @@ impl AutoscrollFrame for MiddleClickFrame {
         (maximum.x() as f64, maximum.y() as f64)
     }
     fn DevicePixelRatio(&self) -> f32 {
+        // The frame's ConstraintSpace (the main frame's Document shares the
+        // Page's).
         let domain = self.domain.upgrade().expect("live Frame domain");
-        if self.token == domain.root {
-            return self.Page().constraints.borrow().device_pixel_ratio as f32;
-        }
-        let frame = domain.Frame(self.token).expect("attached child Frame");
-        let runtime = frame.runtime.borrow().clone().expect("child Document");
+        let frame = domain.FrameOrMain(self.token).expect("attached Frame");
+        let runtime = frame.CurrentDocument().expect("Frame Document");
         let dpr = runtime.constraints.borrow().device_pixel_ratio as f32;
         dpr
     }

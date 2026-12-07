@@ -125,9 +125,8 @@ impl IntersectionObserverTarget for FrameIntersectionTarget {
     fn ScheduleRequiredUpdate(&self) {
         if let Some(domain) = self.domain.upgrade() {
             domain.dirty.set(true);
-            if let Some(page) = domain.page.upgrade() {
-                page.ScheduleVisualUpdate();
-            }
+            // PageAnimator::ScheduleVisualUpdate through the main frame.
+            domain.main_frame.ScheduleVisualUpdate();
         }
     }
     fn ComputeGeometry(
@@ -572,9 +571,8 @@ impl resize_observer::ResizeObserverTarget for FrameResizeTarget {
     fn ScheduleAnimation(&self) {
         if let Some(domain) = self.domain.upgrade() {
             domain.dirty.set(true);
-            if let Some(page) = domain.page.upgrade() {
-                page.ScheduleVisualUpdate();
-            }
+            // PageAnimator::ScheduleVisualUpdate through the main frame.
+            domain.main_frame.ScheduleVisualUpdate();
         }
     }
     fn NodeId(&self) -> u64 {

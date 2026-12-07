@@ -54,11 +54,12 @@ struct OverlayTimer {
     area: NativePointerResizeArea,
 }
 pub(super) struct PagePointerScrollControlsProvider {
-    /// The LocalFrame whose Document these controls serve, the main frame
-    /// included.
-    frame: InteractionScrollOwner,
-    /// The containing Page: its task runner, timing and compositor owners.
-    page: Weak<PageState>,
+    /// The scroll owners of the frame whose Document these controls serve,
+    /// the main frame included.
+    owner: InteractionScrollOwner,
+    /// That LocalFrame; its Page (Frame::GetPage) holds the task runner,
+    /// timing and compositor owners.
+    frame: Weak<super::local_frame::LocalFrame>,
     mouse: Rc<interaction::embedder::event_handler::MouseEventManagerState>,
     overlay: RefCell<HashMap<usize, OverlayTimer>>,
     generation: Cell<u64>,
@@ -68,7 +69,11 @@ impl PagePointerScrollControlsProvider {
         page: Weak<PageState>,
         mouse: Rc<interaction::embedder::event_handler::MouseEventManagerState>,
     ) -> Self {
-        Self::ForFrame(InteractionScrollOwner::Root(MainDocumentPage::FromWeak(&page)), page, mouse)
+        // Page::MainFrame: these are the main frame's controls.
+        let frame = page
+            .upgrade()
+            .map_or_else(Weak::new, |page| Rc::downgrade(&page.FrameTree().main_frame));
+        Self::ForFrame(InteractionScrollOwner::Root(MainDocumentPage::FromWeak(&page)), frame, mouse)
     }
     pub(super) fn ForChild(
         frame: &Rc<super::local_frame::LocalFrame>,
@@ -80,18 +85,18 @@ impl PagePointerScrollControlsProvider {
                 frame: Rc::downgrade(frame),
                 runtime: Rc::downgrade(runtime),
             },
-            frame.domain.upgrade().unwrap().page.Downgrade(),
+            Rc::downgrade(frame),
             mouse,
         )
     }
     fn ForFrame(
-        frame: InteractionScrollOwner,
-        page: Weak<PageState>,
+        owner: InteractionScrollOwner,
+        frame: Weak<super::local_frame::LocalFrame>,
         mouse: Rc<interaction::embedder::event_handler::MouseEventManagerState>,
     ) -> Self {
         Self {
+            owner,
             frame,
-            page,
             mouse,
             overlay: RefCell::new(HashMap::new()),
             generation: Cell::new(0),
@@ -99,24 +104,25 @@ impl PagePointerScrollControlsProvider {
     }
     fn state(&self) -> PointerFrameState {
         let page = self
-            .page
+            .frame
             .upgrade()
+            .and_then(|frame| frame.Page())
             .expect("live pointer scroll-control Page");
         // A child's owners resolve only while its runtime is the frame's
         // current one.
-        let doc = self.frame.Doc().expect("pointer runtime was retired");
-        let identity = self.frame.FrameIdentity().expect("retained pointer Frame");
+        let doc = self.owner.Doc().expect("pointer runtime was retired");
+        let identity = self.owner.FrameIdentity().expect("retained pointer Frame");
         PointerFrameState {
             page,
             doc,
             identity,
-            child: self.frame.ChildOwners(),
+            child: self.owner.ChildOwners(),
         }
     }
     fn TimerTask(&self, task: ScrollbarTimerTask) -> super::popup_tasks::PageInteractionTask {
         // The main frame's scrollbar timers are the Page's own task; a
         // child's carry its frame identity and generation.
-        if let InteractionScrollOwner::Child { frame, .. } = &self.frame {
+        if let InteractionScrollOwner::Child { frame, .. } = &self.owner {
             let frame = frame.upgrade().expect("retained pointer Frame");
             super::popup_tasks::PageInteractionTask::ChildScrollbar {
                 frame: frame.state.Identity(),
@@ -140,6 +146,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
     }
     fn MonotonicTimeMicros(&self) -> i64 {
         self.state()
+            .page
             .MainWindowPerformanceTiming()
             .MonotonicElapsed()
             .as_micros()
@@ -164,7 +171,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         let identity = area.Identity();
         if update.stop_timer || update.schedule_after_us.is_some() {
             if let Some(timer) = self.overlay.borrow_mut().remove(&identity) {
-                state.popup_tasks.Cancel(timer.token);
+                state.page.popup_tasks.Cancel(timer.token);
             }
         }
         if let Some(delay) = update.schedule_after_us {
@@ -175,7 +182,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
                 .expect("overlay timer generation");
             self.generation.set(generation);
             let document = state.page.main.document.borrow().GetDocument().RootHandle();
-            let token = state.popup_tasks.Post(
+            let token = state.page.popup_tasks.Post(
                 document,
                 delay as f64 / 1_000_000.,
                 self.TimerTask(ScrollbarTimerTask {
@@ -193,7 +200,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
                 },
             );
         }
-        state.ScheduleFrame();
+        state.page.ScheduleFrame();
         Ok(())
     }
     fn RunOverlayFadeTimer(&self, task: ScrollbarTimerTask) {
@@ -213,7 +220,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         state.Layout().borrow_mut().Apply(state.Document().borrow().GetDocument(), LayoutMutation::Pointer(
             PointerMutation::ScrollbarFadeTimerFired(&timer.area),
         ));
-        state.ScheduleFrame();
+        state.page.ScheduleFrame();
     }
     fn PublishMacScrollbarAnimation(
         &self,
@@ -242,7 +249,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
             // The composited scrollbar layer takes the values in this task
             // (S1b-8d); without one, Blink's targeted scrollbar paint
             // invalidation runs instead.
-            if !state.ApplyScrollbarPaint(
+            if !state.page.ApplyScrollbarPaint(
                 compositor_values::input_types::ElementId::new(
                     update.compositor_element_id.GetInternalValue(),
                 ),
@@ -250,7 +257,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
                 update.painted_thumb_width,
                 update.needs_repaint,
             ) {
-                state.InvalidateCompositedScrollbarPaint(foundation::CompositorElementId::new(
+                state.page.InvalidateCompositedScrollbarPaint(foundation::CompositorElementId::new(
                     update.compositor_element_id.GetInternalValue(),
                 ));
             }
@@ -260,11 +267,11 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
             if update.hidden_changed {
                 state.InvalidatePaintForNode(update.target_node_id);
             }
-            state.ScheduleFrame();
+            state.page.ScheduleFrame();
         }
     }
     fn ScrollbarPaintArtifactCompositorNeedsUpdate(&self) {
-        self.state().ScheduleFrame();
+        self.state().page.ScheduleFrame();
     }
     fn TargetThumbGeometry(&self, owner: &Persistent<Scrollbar>) -> (i32, i32) {
         let state = self.state();
@@ -274,6 +281,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
             .expect("connected source scrollbar");
         // The frame's ScrollAnimators, kept by its ScrollingUnit entry.
         let target = state
+            .page
             .interaction_engine
             .Scrolling()
             .UserScrollAnimators(state.identity)
@@ -294,13 +302,14 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
         let state = self.state();
         let document = state.page.main.document.borrow().GetDocument().RootHandle();
         Ok(state
+            .page
             .popup_tasks
             .Post(document, delay.as_secs_f64(), self.TimerTask(task))
             .0)
     }
     fn CancelScrollbarTimer(&self, token: u64) {
-        if let Some(state) = self.page.upgrade() {
-            state
+        if let Some(page) = self.frame.upgrade().and_then(|frame| frame.Page()) {
+            page
                 .popup_tasks
                 .Cancel(dom_values::popup_types::PopupTaskId(token));
         }
@@ -357,7 +366,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
             .CountUse(feature);
     }
     fn InjectScrollbarGesture(&self, request: ScrollbarGesture) -> io::Result<()> {
-        self.state().InjectScrollbarGesture(request)
+        self.state().page.InjectScrollbarGesture(request)
     }
     fn ResizeAreaForNode(&self, node: u64) -> Option<NativePointerResizeArea> {
         let state = self.state();
@@ -474,6 +483,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
 /// The original per-Document owners, borrowed through one pointer-control
 /// provider. Shared host timing/task services stay on the containing Page.
 struct PointerFrameState {
+    /// The frame's Page (Frame::GetPage): task runner, timing, compositor.
     page: Rc<PageState>,
     /// The frame's Document and per-document engines.
     doc: Rc<FrameDocument>,
@@ -484,12 +494,6 @@ struct PointerFrameState {
         Rc<super::local_frame::LocalFrame>,
         Rc<FrameDocument>,
     )>,
-}
-impl std::ops::Deref for PointerFrameState {
-    type Target = PageState;
-    fn deref(&self) -> &PageState {
-        &self.page
-    }
 }
 impl PointerFrameState {
     fn Layout(&self) -> &RefCell<layout::LayoutEngine> {

@@ -275,7 +275,8 @@ impl local_frame::FrameTree {
         })
     }
     pub(super) fn AnimateChildAutoscroll(&self, frame_time: std::time::Instant) -> io::Result<()> {
-        let Some(page) = self.page.upgrade() else {
+        // The main frame's Page (Frame::GetPage): its clock and PageClient.
+        let Some(page) = self.main_frame.Page() else {
             return Ok(());
         };
         let time = page.compositor_executor.TimeTicks(frame_time);
