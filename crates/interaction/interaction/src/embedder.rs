@@ -51,6 +51,7 @@ pub mod editing {
     };
     pub use interaction_editing::core::editing::frame_selection_positions::ContainsPoint;
     pub use interaction_editing::core::editing::kill_ring::{KillRingPlatform, RequiredKillRingPlatform};
+    pub use interaction_editing::core::editing::layout_selection_invalidation::SelectionPaintInvalidationNodes;
     pub use interaction_editing::core::editing::local_frame_selection::{
         CaretSelectionForContentsHit, CompositionTextQuery, CompositionTextResult,
         CurrentDOMSelectionForFocus, DragCaretForSelection, FrameSelectionEffect,

@@ -64,11 +64,19 @@ pub trait MouseFrameGeometry {
     fn HasContentLayout(&self) -> bool {
         false
     }
+    /// DragController's frame → viewport mapping of a drag image origin:
+    /// LocalFrameView::ConvertToRootFrame, then
+    /// VisualViewport::RootFrameToViewport, rounded to the nearest point.
     fn DragFrameToViewport(
         &self,
-        _point: gfx::Point,
+        point: gfx::Point,
     ) -> Option<gfx::Point> {
-        None
+        let point = self.NonLocatedPointToRootFrame(point)?;
+        let point = self.RootFrameToViewport(PointF::new(point.x() as f32, point.y() as f32))?;
+        Some(gfx::Point::new(
+            point.x().round() as i32,
+            point.y().round() as i32,
+        ))
     }
 
     fn AutoscrollLayoutForNode(
@@ -119,10 +127,39 @@ pub trait MouseFrameGeometry {
     fn NonLocatedContextMenuCoordinates(
         &self,
     ) -> Option<crate::core::frame::context_menu_coordinates::NativeContextMenuFrameCoordinates>;
+    /// LocalFrameView::ConvertFromRootFrame(gfx::Rect): each corner through
+    /// ConvertFromRootFrame (the identity for the root view), then the
+    /// enclosing integer rect of the mapped corners.
     fn NonLocatedRectFromRootFrame(
         &self,
         rect: gfx::Rect,
-    ) -> Option<gfx::Rect>;
+    ) -> Option<gfx::Rect> {
+        let points = [
+            (rect.x(), rect.y()),
+            (rect.right(), rect.y()),
+            (rect.x(), rect.bottom()),
+            (rect.right(), rect.bottom()),
+        ]
+        .map(|(x, y)| self.ConvertFromRootFrame(PointF::new(x as f32, y as f32)))
+        .into_iter()
+        .collect::<Option<Vec<_>>>()?;
+        let left = points.iter().map(|point| point.x()).fold(f32::INFINITY, f32::min).floor();
+        let top = points.iter().map(|point| point.y()).fold(f32::INFINITY, f32::min).floor();
+        let right = points
+            .iter()
+            .map(|point| point.x())
+            .fold(f32::NEG_INFINITY, f32::max)
+            .ceil();
+        let bottom = points
+            .iter()
+            .map(|point| point.y())
+            .fold(f32::NEG_INFINITY, f32::max)
+            .ceil();
+        Some(gfx::Rect::new(
+            gfx::Point::new(left as i32, top as i32),
+            gfx::Size::new((right - left) as i32, (bottom - top) as i32),
+        ))
+    }
     fn NonLocatedPointToRootFrame(
         &self,
         point: gfx::Point,

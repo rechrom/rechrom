@@ -414,94 +414,24 @@ impl Page {
         self.selection_revision = revision;
         self.document_selection = current_document_selection;
         if selection_changed || previous_node != current_node {
-            // layout_selection.cc:287-337 invalidates objects whose selection
-            // state changed, plus a stable endpoint object when only its text
-            // offset moved. Derive the same state from immutable fragment order;
-            // Page still routes only owner ids through the typed Layout boundary.
-            #[derive(Clone, Copy, PartialEq, Eq)]
-            enum Membership {
-                Start,
-                End,
-                StartAndEnd,
-                Inside,
-            }
-            fn selected_membership(
-                fragment: PaintFragmentCursor<'_>,
-                selection: DocumentSelection,
-                output: &mut HashMap<u64, Membership>,
-            ) {
-                let (start, end) = selection.Ordered();
-                let order = fragment.paint.LogicalTreeOrder();
-                if matches!(
-                    fragment.ViewKind(),
-                    FragmentKind::kText | FragmentKind::kGeneratedText
-                ) && order >= start.tree_order
-                    && order <= end.tree_order
-                    && fragment.ViewNodeId() != 0
-                {
-                    let state = if order == start.tree_order && order == end.tree_order {
-                        Membership::StartAndEnd
-                    } else if order == start.tree_order {
-                        Membership::Start
-                    } else if order == end.tree_order {
-                        Membership::End
-                    } else {
-                        Membership::Inside
-                    };
-                    output.insert(fragment.ViewNodeId(), state);
-                }
-                for child in fragment.Children() {
-                    selected_membership(child, selection, output);
-                }
-            }
-            let mut affected_nodes: Vec<u64> = [previous_node, current_node]
-                .into_iter()
-                .flatten()
-                .filter(|node_id| *node_id != 0)
-                .collect();
-            if let Some(frame) = &self.frame {
-                // A synchronous focus/edit dispatch can invalidate Layout after
-                // the PageFrame was published but before this caret bookkeeping
-                // runs.  The handle retains native ownership, not a promise that
-                // its root still has committed Paint input. Chromium defers the
-                // fragment membership walk to the next lifecycle update in this
-                // state; endpoint owners below remain sufficient to invalidate
-                // the old/new caret clients now.
-                if let Some(fragments) = PaintFragmentCursor::TryFromHandle(&frame.fragments) {
-                    let mut old_membership = HashMap::new();
-                    let mut new_membership = HashMap::new();
-                    if let Some(selection) = previous_document_selection {
-                        selected_membership(fragments, selection, &mut old_membership);
-                    }
-                    if let Some(selection) = current_document_selection {
-                        selected_membership(fragments, selection, &mut new_membership);
-                    }
-                    for node_id in old_membership.keys().chain(new_membership.keys()) {
-                        if old_membership.get(node_id) != new_membership.get(node_id) {
-                            affected_nodes.push(*node_id);
-                        }
-                    }
-                    if let (Some(old), Some(new)) =
-                        (previous_document_selection, current_document_selection)
-                    {
-                        let (old_start, old_end) = old.Ordered();
-                        let (new_start, new_end) = new.Ordered();
-                        for (old_endpoint, new_endpoint) in
-                            [(old_start, new_start), (old_end, new_end)]
-                        {
-                            if old_endpoint.node_id == new_endpoint.node_id
-                                && old_endpoint.offset != new_endpoint.offset
-                            {
-                                affected_nodes.push(new_endpoint.node_id);
-                            }
-                        }
-                    }
-                }
-            }
+            // LayoutSelection::Commit's invalidation set is Interaction's
+            // (layout_selection.cc:287-337); Page routes the owner ids
+            // through the typed Layout boundary. A synchronous focus/edit
+            // dispatch can invalidate Layout after the PageFrame was
+            // published: the handle then has no committed Paint input and
+            // the membership walk waits for the next lifecycle.
+            let affected_nodes =
+                interaction::embedder::editing::SelectionPaintInvalidationNodes(
+                    self.frame
+                        .as_ref()
+                        .and_then(|frame| PaintFragmentCursor::TryFromHandle(&frame.fragments)),
+                    previous_document_selection,
+                    current_document_selection,
+                    previous_node,
+                    current_node,
+                );
             let mut layout = self.state.main.layout.borrow_mut();
             let owner = self.state.main.document.borrow();
-            affected_nodes.sort_unstable();
-            affected_nodes.dedup();
             for node_id in affected_nodes {
                 layout.Apply(
                     owner.GetDocument(),
@@ -867,9 +797,6 @@ impl MouseFrameGeometry for PageMouseFrameGeometry {
     fn HasContentLayout(&self) -> bool {
         MouseFrameGeometry::HasContentLayout(&*self.Client())
     }
-    fn DragFrameToViewport(&self, point: gfx::Point) -> Option<gfx::Point> {
-        MouseFrameGeometry::DragFrameToViewport(&*self.Client(), point)
-    }
     fn AutoscrollLayoutForNode(
         &self,
         node: u64,
@@ -930,12 +857,6 @@ impl MouseFrameGeometry for PageMouseFrameGeometry {
     }
     fn NonLocatedContextMenuCoordinates(&self) -> Option<interaction::embedder::event_handler::NativeContextMenuFrameCoordinates>{
         MouseFrameGeometry::NonLocatedContextMenuCoordinates(&*self.Client())
-    }
-    fn NonLocatedRectFromRootFrame(
-        &self,
-        rect: gfx::Rect,
-    ) -> Option<gfx::Rect> {
-        MouseFrameGeometry::NonLocatedRectFromRootFrame(&*self.Client(), rect)
     }
     fn NonLocatedPointToRootFrame(
         &self,

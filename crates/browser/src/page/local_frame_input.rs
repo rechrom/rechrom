@@ -205,21 +205,6 @@ impl MouseFrameGeometry for FrameClient {
             MouseFrameGeometry::HasFrameView(self)
         }
     }
-    fn DragFrameToViewport(&self, point: gfx::Point) -> Option<gfx::Point> {
-        // LocalFrameView::ConvertToRootFrame, then VisualViewport::
-        // RootFrameToViewport.
-        let point = MouseFrameGeometry::NonLocatedPointToRootFrame(self, point)?;
-        let (_, _, page) = MouseOwners(self)?;
-        let point = page
-            .web_view_zoom
-            .borrow()
-            .RootFrameToViewport(gfx::PointF::new(point.x() as f32, point.y() as f32));
-        Some(gfx::Point::new(
-            point.x().round() as i32,
-            point.y().round() as i32,
-        ))
-    }
-
     fn AutoscrollLayoutForNode(
         &self,
         node: u64,
@@ -403,48 +388,6 @@ impl MouseFrameGeometry for FrameClient {
             outermost_main_frame: self.IsMainFrame(),
         };
         coordinates.IsValid().then_some(coordinates)
-    }
-    fn NonLocatedRectFromRootFrame(
-        &self,
-        rect: gfx::Rect,
-    ) -> Option<gfx::Rect> {
-        // LocalFrameView::ConvertFromRootFrame of the rect's corners (the
-        // identity for the root view).
-        let points = [
-            (rect.x(), rect.y()),
-            (rect.right(), rect.y()),
-            (rect.x(), rect.bottom()),
-            (rect.right(), rect.bottom()),
-        ]
-        .map(|(x, y)| {
-            MouseFrameGeometry::ConvertFromRootFrame(self, gfx::PointF::new(x as f32, y as f32))
-        })
-        .into_iter()
-        .collect::<Option<Vec<_>>>()?;
-        let left = points
-            .iter()
-            .map(|point| point.x())
-            .fold(f32::INFINITY, f32::min)
-            .floor();
-        let top = points
-            .iter()
-            .map(|point| point.y())
-            .fold(f32::INFINITY, f32::min)
-            .floor();
-        let right = points
-            .iter()
-            .map(|point| point.x())
-            .fold(f32::NEG_INFINITY, f32::max)
-            .ceil();
-        let bottom = points
-            .iter()
-            .map(|point| point.y())
-            .fold(f32::NEG_INFINITY, f32::max)
-            .ceil();
-        Some(gfx::Rect::new(
-            gfx::Point::new(left as i32, top as i32),
-            gfx::Size::new((right - left) as i32, (bottom - top) as i32),
-        ))
     }
     fn NonLocatedPointToRootFrame(
         &self,

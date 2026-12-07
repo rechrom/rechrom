@@ -64,6 +64,8 @@ pub mod selection_modifier_line;
 
 pub mod editing_utilities;
 pub mod drag_caret;
+/// LayoutSelection::Commit's selection paint invalidation set.
+pub mod layout_selection_invalidation;
 
 pub mod editing_position_context;
 
