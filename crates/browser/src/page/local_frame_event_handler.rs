@@ -46,7 +46,7 @@ impl NativeEventHandlerFrame {
             Some(domain.root_view.clone())
         } else {
             let frame = domain.Frame(self.token)?;
-            let view = frame.runtime.borrow().as_ref()?.view.clone();
+            let view = frame.runtime.borrow().as_ref()?.doc.view.clone();
             Some(view)
         }
     }

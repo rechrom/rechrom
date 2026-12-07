@@ -18,6 +18,9 @@ pub(crate) struct FrameDocument {
     pub(crate) interaction_state: Rc<RefCell<UserInteractionState>>,
     /// The frame's blocking wheel-handler registry needs a rebuild.
     pub(crate) blocking_wheel_registry_dirty: Cell<bool>,
+    /// The frame's LocalFrameView (size, throttling, first layout, rect in
+    /// parent).
+    pub(crate) view: Rc<super::local_frame::LocalFrameView>,
 }
 
 impl FrameDocument {
@@ -25,6 +28,7 @@ impl FrameDocument {
         document: Rc<DocumentEngine>,
         style: style::StyleEngine,
         layout: layout::LayoutEngine,
+        view: Rc<super::local_frame::LocalFrameView>,
     ) -> Self {
         Self {
             document,
@@ -33,6 +37,7 @@ impl FrameDocument {
             editing: Rc::new(Default::default()),
             interaction_state: Default::default(),
             blocking_wheel_registry_dirty: Cell::new(false),
+            view,
         }
     }
 }

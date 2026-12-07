@@ -790,6 +790,9 @@ struct PageDomainServices {
     context_menu_widget_geometry: Cell<Option<interaction::embedder::event_handler::NativeContextMenuWidgetGeometry>>,
     frame_owner_loading_client: std::cell::OnceCell<Rc<dyn dom::frame_owner_loading::FrameOwnerLoadingClient>>,
     local_frames: std::cell::OnceCell<Rc<local_frame::LocalFrameDomain>>,
+    /// The main frame's LocalFrameView; it survives Document swaps, as a
+    /// child frame's view does.
+    main_frame_view: Rc<local_frame::LocalFrameView>,
     // The Page's compositor clock and task runners (cc's injected
     // executors), and the RasterEngine of the document sequence (drag
     // images, VideoFrameSubmitter resources; the internal presenter's impl

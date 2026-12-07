@@ -873,7 +873,7 @@ impl LocalFrameRuntime {
             })
         };
         let lifecycle = self.doc.document.borrow().GetDocument().Lifecycle().clone();
-        let changed = self.view.size.replace(size) != size;
+        let changed = self.doc.view.size.replace(size) != size;
         if changed {
             lifecycle.ScheduleVisualUpdate();
         }
@@ -933,12 +933,12 @@ impl LocalFrameRuntime {
             );
             lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::AfterPerformLayout);
             lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::LayoutClean);
-            self.view.DidLayout();
+            self.doc.view.DidLayout();
         }
         if needs_update {
-            self.view
+            self.doc.view
                 .revision
-                .set(self.view.revision.get().wrapping_add(1));
+                .set(self.doc.view.revision.get().wrapping_add(1));
         }
         Ok(())
     }

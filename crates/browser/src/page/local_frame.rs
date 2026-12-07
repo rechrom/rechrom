@@ -106,7 +106,6 @@ pub(super) struct LocalFrameRuntime {
     pub(super) navigation_state: std::cell::OnceCell<Rc<loader::document_loader::DocumentLoaderNavigationState>>,
     pub resources: Rc<DocumentResourceFetcher>,
     pub constraints: Rc<RefCell<ConstraintSpace>>,
-    pub view: Rc<LocalFrameView>,
     hit_test: interaction::embedder::hit_test::LayoutViewHitTestState,
     pub(super) interaction_scroll: RefCell<Option<super::local_frame_scroll::ChildInteractionScroll>>,
     pub(super) compositor_scroll_pending: Cell<bool>,
@@ -230,7 +229,7 @@ impl LocalChildFrameHitTest for CurrentLocalFrameQuery<'_> {
         let doc = runtime.doc.document.borrow();
         let state = doc.GetDocument().Lifecycle().GetState();
         let facts = LocalChildFrameFacts {
-            should_throttle_rendering: runtime.view.should_throttle.get(),
+            should_throttle_rendering: runtime.doc.view.should_throttle.get(),
             has_document: true,
             is_prepaint_clean: state >= dom::document_lifecycle::LifecycleState::PrePaintClean
                 && state < dom::document_lifecycle::LifecycleState::Stopping,
@@ -525,7 +524,7 @@ impl PreparedLayoutViewLifecycle for CurrentLocalFrameView<'_> {
             && state < dom::document_lifecycle::LifecycleState::Stopping
     }
     fn PreparedRevision(&self) -> u64 {
-        self.runtime.view.revision.get()
+        self.runtime.doc.view.revision.get()
     }
     fn DomTreeVersion(&self) -> u64 {
         self.runtime
@@ -535,7 +534,7 @@ impl PreparedLayoutViewLifecycle for CurrentLocalFrameView<'_> {
             .DomTreeVersion()
     }
     fn FrameSize(&self) -> Option<gfx::Size> {
-        Some(self.runtime.view.size.get())
+        Some(self.runtime.doc.view.size.get())
     }
     fn DocumentToFrameOffset(&self) -> foundation::PhysicalOffset {
         let layout = self.runtime.doc.layout.borrow();
@@ -629,15 +628,15 @@ impl LocalFrameDomain {
             let Some(runtime) = frame.runtime.borrow().clone() else {
                 continue;
             };
-            runtime.view.lifecycle_updates_throttled.set(
-                !runtime.view.DidFirstLayout()
+            runtime.doc.view.lifecycle_updates_throttled.set(
+                !runtime.doc.view.DidFirstLayout()
                     && !runtime
                         .doc.document
                         .borrow()
                         .GetDocument()
                         .HaveRenderBlockingResourcesLoaded(),
             );
-            if !runtime.view.LifecycleUpdatesActive() {
+            if !runtime.doc.view.LifecycleUpdatesActive() {
                 continue;
             }
             let Some(owner) = frame.state.Owner() else {
@@ -656,7 +655,7 @@ impl LocalFrameDomain {
             else {
                 continue;
             };
-            if runtime.view.should_throttle.get() {
+            if runtime.doc.view.should_throttle.get() {
                 continue;
             }
             // FrameView owns the movement history. Use the same resident
@@ -696,7 +695,7 @@ impl LocalFrameDomain {
                     gfx::SizeF::new(rect.width() / scale, rect.height() / scale),
                 ));
             runtime
-                .view
+                .doc.view
                 .UpdateRectInParent(rect, page.InteractionEventClock().Now().ToInternalValue());
             if let Some(interaction) = self.FocusInteraction(frame.state.Identity()) {
                 interaction::forms::RefreshControlValidity(
@@ -833,7 +832,7 @@ impl LocalFrameDomain {
         self.dirty.set(false);
     }
 
-    pub fn new(page: Weak<PageState>) -> Rc<Self> {
+    pub fn new(page: Weak<PageState>, main_frame_view: Rc<LocalFrameView>) -> Rc<Self> {
         Rc::new(Self {
             page: LocalFramePageOwner(Rc::new(RefCell::new(page))),
             root: NewFrameToken(),
@@ -842,7 +841,7 @@ impl LocalFrameDomain {
             form_state_tasks: Default::default(),
             navigation_lifecycle: Default::default(),
             frames: Default::default(),
-            root_view: Rc::new(LocalFrameView::new()),
+            root_view: main_frame_view,
             root_history_restore: Default::default(),
             session_entry_id: Cell::new(None),
             session_history_state: Default::default(),
@@ -1229,16 +1228,13 @@ impl LocalFrame {
                 document,
                 style,
                 layout::LayoutEngine::new(&crate::CreateLayoutRegistry()),
+                self.view.get_or_init(|| Rc::new(LocalFrameView::new())).clone(),
             )),
             window_credentialless: super::local_frame_window::FrameCredentialless(self),
             loader: loader.map(RefCell::new),
             navigation_state,
             resources,
             constraints,
-            view: self
-                .view
-                .get_or_init(|| Rc::new(LocalFrameView::new()))
-                .clone(),
             hit_test: Default::default(),
             interaction_scroll: Default::default(),
             compositor_scroll_pending: Default::default(),
@@ -1348,16 +1344,16 @@ impl LocalFrame {
             self.generation.set(self.generation.get().wrapping_add(1));
         }
         runtime
-            .view
+            .doc.view
             .revision
-            .set(runtime.view.revision.get().wrapping_add(1));
-        runtime.view.first_layout.set(true);
-        runtime.view.lifecycle_updates_throttled.set(false);
-        runtime.view.needs_occlusion_tracking.set(false);
-        runtime.view.rect_in_parent.set(Default::default());
-        runtime.view.rect_in_parent_for_iov2.set(Default::default());
-        runtime.view.rect_in_parent_stable_since.set(0);
-        runtime.view.rect_in_parent_stable_since_for_iov2.set(0);
+            .set(runtime.doc.view.revision.get().wrapping_add(1));
+        runtime.doc.view.first_layout.set(true);
+        runtime.doc.view.lifecycle_updates_throttled.set(false);
+        runtime.doc.view.needs_occlusion_tracking.set(false);
+        runtime.doc.view.rect_in_parent.set(Default::default());
+        runtime.doc.view.rect_in_parent_for_iov2.set(Default::default());
+        runtime.doc.view.rect_in_parent_stable_since.set(0);
+        runtime.doc.view.rect_in_parent_stable_since_for_iov2.set(0);
         *self.runtime.borrow_mut() = Some(runtime);
         if let Some(domain) = self.domain.upgrade() {
             domain.BindChildEventHandler(self.state.Identity());

@@ -304,6 +304,7 @@ impl PageState {
                     context_menu_widget_geometry: Cell::new(None),
                     frame_owner_loading_client: Default::default(),
                     local_frames: Default::default(),
+                    main_frame_view: Rc::new(local_frame::LocalFrameView::new()),
                     visual_viewport_identity: foundation::NewUniqueObjectId(),
                     compositor_executor: Arc::new(PageCompositorExecutor::new(
                         compositor_executors
@@ -373,6 +374,7 @@ impl PageState {
             }
             None => interaction::InteractionEngine::ForWidget(domain.compositor_executor.clone()),
         };
+        let main_frame_view = domain.main_frame_view.clone();
         let state = Rc::new(Self {
             domain,
             validation_message: Default::default(),
@@ -382,7 +384,12 @@ impl PageState {
             pending_form_submissions: Default::default(),
             popup_interaction: Default::default(),
             interaction_engine,
-            main: Rc::new(FrameDocument::new(document, style_engine, layout_engine)),
+            main: Rc::new(FrameDocument::new(
+                document,
+                style_engine,
+                layout_engine,
+                main_frame_view,
+            )),
             style_font_metrics,
             paint_engine: RefCell::new(paint_engine),
             document_font_inputs,
@@ -454,7 +461,7 @@ impl PageState {
                 }
             }));
         if !replacing {
-            let domain = local_frame::LocalFrameDomain::new(Rc::downgrade(&state));
+            let domain = local_frame::LocalFrameDomain::new(Rc::downgrade(&state), state.main_frame_view.clone());
             let frame_client: Rc<dyn dom::frame_owner_loading::FrameOwnerLoadingClient> =
                 Rc::new(frame_owner_loading::PageFrameOwnerLoadingClient {
                     domain: Rc::downgrade(&domain),
