@@ -351,23 +351,11 @@ impl DocumentLoaderNavigationState {
                 navigation.internal_scroll_to_text_fragment.clone();
         }
         *self.referrer.borrow_mut() = request.referrer.clone();
-        self.referrer_policy.set(match request.referrer_policy {
-            None => ReferrerPolicy::Default,
-            Some(loader_network::ReferrerPolicy::NoReferrer) => ReferrerPolicy::Never,
-            Some(loader_network::ReferrerPolicy::NoReferrerWhenDowngrade) => {
-                ReferrerPolicy::NoReferrerWhenDowngrade
-            }
-            Some(loader_network::ReferrerPolicy::Origin) => ReferrerPolicy::Origin,
-            Some(loader_network::ReferrerPolicy::OriginWhenCrossOrigin) => {
-                ReferrerPolicy::OriginWhenCrossOrigin
-            }
-            Some(loader_network::ReferrerPolicy::SameOrigin) => ReferrerPolicy::SameOrigin,
-            Some(loader_network::ReferrerPolicy::StrictOrigin) => ReferrerPolicy::StrictOrigin,
-            Some(loader_network::ReferrerPolicy::StrictOriginWhenCrossOrigin) => {
-                ReferrerPolicy::StrictOriginWhenCrossOrigin
-            }
-            Some(loader_network::ReferrerPolicy::UnsafeUrl) => ReferrerPolicy::Always,
-        });
+        self.referrer_policy.set(
+            request
+                .referrer_policy
+                .map_or(ReferrerPolicy::Default, crate::HistoryReferrerPolicy),
+        );
         *self.http_method.borrow_mut() = request.method.clone();
         *self.http_body.borrow_mut() = request.encoded_body.clone().or_else(|| {
             (!request.body.is_empty()).then(|| {
@@ -611,6 +599,56 @@ impl DocumentLoaderNavigationState {
             step: 0,
             document_updated: false,
             notification: None,
+        }
+    }
+    /// A browser-initiated same-document history traversal to `item` in a
+    /// Document without a script realm (FrameLoader::CommitSameDocumentNavigation
+    /// with kBackForward, document_loader.cc CommitSameDocumentNavigationInternal):
+    /// the URL and history update steps with the Document's own FormController
+    /// state. No script stage runs: the Document has no Window listeners, so
+    /// every other stage is consumed without effect.
+    pub fn CommitHistoryTraversalWithoutScript(
+        self: &Rc<Self>,
+        dom: &mut dom::DOM,
+        item: &navigation_history::HistoryItemSnapshot,
+    ) {
+        let facts = {
+            let doc = dom.GetDocument();
+            SameDocumentNavigationFacts {
+                document_url: doc.DocumentURL().to_owned(),
+                is_on_initial_empty_document: doc.IsInitialEmptyDocument(),
+                was_loading: false,
+                has_transient_user_activation: false,
+                document_origin: doc.SecurityContext().Origin().clone(),
+            }
+        };
+        let mut commit = self.RunURLAndHistoryUpdateSteps(
+            SameDocumentNavigationParams {
+                new_url: item.url.clone(),
+                history_item: Some(HistoryItemOwner::Restore(item)),
+                navigation_type: SameDocumentNavigationType::Fragment,
+                state: None,
+                load_type: FrameLoadType::BackForward,
+                fire_popstate: false,
+                initiator_origin: None,
+                is_browser_initiated: true,
+                is_synchronously_committed: false,
+                has_ua_visual_transition: false,
+                should_skip_screenshot: false,
+                involvement: UserNavigationInvolvement::BrowserUI,
+                interaction_id: None,
+            },
+            facts,
+        );
+        loop {
+            match commit.Next(true) {
+                SameDocumentCommitStage::UpdateDocument { .. } => {
+                    let state = dom.GetDocument().FormElementsState();
+                    commit.ApplyDocumentUpdate(dom.GetDocumentMut(), state);
+                }
+                SameDocumentCommitStage::Done => break,
+                _ => {}
+            }
         }
     }
 }

@@ -94,10 +94,7 @@ impl FrameTree {
                 })
             })
         };
-        if !current.is_some_and(|item| {
-            item.ItemSequenceNumber() == expected.item_sequence_number
-                && item.DocumentSequenceNumber() == expected.document_sequence_number
-        }) {
+        if !current.is_some_and(|item| item.IsSameItem(expected)) {
             return false;
         }
         self.Children(frame).iter().all(|child| {
@@ -116,10 +113,6 @@ impl FrameTree {
         })
     }
     fn CommitSameDocumentWithoutScript(&self, frame: u64, snapshot: &HistoryItemSnapshot) {
-        use loader::document_loader::{
-            SameDocumentCommitStage, SameDocumentNavigationFacts, SameDocumentNavigationParams,
-            SameDocumentNavigationType,
-        };
         let document = self.Document(frame).expect("live history document");
         let loader = if frame == self.root {
             self.page
@@ -138,45 +131,8 @@ impl FrameTree {
                 .expect("committed child loader")
                 .clone()
         };
-        let facts = {
-            let owner = document.borrow();
-            let doc = owner.GetDocument();
-            SameDocumentNavigationFacts {
-                document_url: doc.DocumentURL().to_owned(),
-                is_on_initial_empty_document: doc.IsInitialEmptyDocument(),
-                was_loading: false,
-                has_transient_user_activation: false,
-                document_origin: doc.SecurityContext().Origin().clone(),
-            }
-        };
-        let mut commit = loader.RunURLAndHistoryUpdateSteps(
-            SameDocumentNavigationParams {
-                new_url: snapshot.url.clone(),
-                history_item: Some(HistoryItemOwner::Restore(snapshot)),
-                navigation_type: SameDocumentNavigationType::Fragment,
-                state: None,
-                load_type: FrameLoadType::BackForward,
-                fire_popstate: false,
-                initiator_origin: None,
-                is_browser_initiated: true,
-                is_synchronously_committed: false,
-                has_ua_visual_transition: false,
-                should_skip_screenshot: false,
-                involvement: navigation_history::UserNavigationInvolvement::BrowserUI,
-                interaction_id: None,
-            },
-            facts,
-        );
-        loop {
-            match commit.Next(true) {
-                SameDocumentCommitStage::UpdateDocument { .. } => {
-                    let state = document.borrow().GetDocument().FormElementsState();
-                    commit.ApplyDocumentUpdate(document.borrow_mut().GetDocumentMut(), state);
-                }
-                SameDocumentCommitStage::Done => break,
-                _ => {} // This Document has no script realm/listeners.
-            }
-        }
+        // DocumentLoader runs the commit; this Document has no script realm.
+        loader.CommitHistoryTraversalWithoutScript(&mut document.borrow_mut(), snapshot);
         if let Some(child) = self.Frame(frame) {
             child.navigation.borrow_mut().pending_history_restore = None;
             child.MarkNavigationDirty();
@@ -229,24 +185,12 @@ impl FrameTree {
                 }
                 changed |= self.TraverseChildren(frame.state.Identity(), &saved.item);
             } else {
-                let mut request = URLRequest {
-                    url: saved.item.url.clone(),
-                    ..Default::default()
-                };
-                super::navigation_api::RestoreHistoryRequest(&mut request, &saved.item);
-                request.navigation = Some(navigation_history::NavigationRequestMetadata {
-                    load_type: FrameLoadType::BackForward,
-                    history_item: Some(saved.item.clone()),
-                    back_entries: Arc::from([]),
-                    forward_entries: Arc::from([]),
-                    navigation_api_state: None,
-                    navigation_type: navigation_history::WebNavigationType::BackForward,
-                    is_browser_initiated: true,
-                    had_transient_user_activation: false,
-                    requestor_origin: saved.item.requestor_origin.clone(),
-                    propagated_text_fragment_token: None,
-                    internal_scroll_to_text_fragment: None,
-                });
+                let request = loader::HistoryItemRequest(
+                    &saved.item,
+                    FrameLoadType::BackForward,
+                    navigation_history::WebNavigationType::BackForward,
+                    saved.item.requestor_origin.clone(),
+                );
                 frame.RequestScriptNavigationRequest(request, FrameLoadType::BackForward);
             }
         }
@@ -332,18 +276,11 @@ impl FrameTree {
             .filter(|metadata| metadata.load_type.IsTraversal())
             .and_then(|metadata| metadata.history_item);
         if frame == self.root {
-            if let Some(metadata) = loader.CrossDocumentNavigationMetadata() {
-                let offset = metadata.back_entries.len() as i32;
-                self.SetMirrorHistoryState(navigation_history::SessionHistoryState {
-                    offset,
-                    length: offset + 1 + metadata.forward_entries.len() as i32,
-                });
-            } else {
-                self.SetMirrorHistoryState(navigation_history::SessionHistoryState {
-                    offset: 0,
-                    length: 1,
-                });
-            }
+            self.SetMirrorHistoryState(
+                navigation_history::SessionHistoryState::ForCommittedNavigation(
+                    loader.CrossDocumentNavigationMetadata().as_ref(),
+                ),
+            );
             self.session_entry_id.set(
                 loader
                     .CrossDocumentNavigationMetadata()
@@ -385,43 +322,16 @@ impl FrameTree {
         let Some(item) = frame.navigation.borrow().pending_history_restore.clone() else {
             return;
         };
-        let load_type = self
-            .LoadType(frame.parent)
-            .filter(|load| load.IsTraversal())
-            .unwrap_or(FrameLoadType::BackForward);
-        let mut request = URLRequest {
-            url: item.url.clone(),
-            ..Default::default()
-        };
-        super::navigation_api::RestoreHistoryRequest(&mut request, &item);
-        navigation.request.url = self
+        let document = self
             .Document(frame.state.Identity())
-            .expect("live child Document")
-            .borrow()
-            .GetDocument()
-            .CompleteURLValue(&item.url);
-        navigation.request.method = request.method;
-        navigation.request.referrer = request.referrer;
-        navigation.request.referrer_policy = item.referrer_policy;
-        navigation.request.headers = request.headers;
-        navigation.request.body = request.body;
-        navigation.request.encoded_body = request.encoded_body;
-        navigation.request.navigation = Some(navigation_history::NavigationRequestMetadata {
-            load_type,
-            history_item: Some(item),
-            back_entries: Arc::from([]),
-            forward_entries: Arc::from([]),
-            navigation_api_state: None,
-            navigation_type: navigation_history::WebNavigationType::Determine(
-                load_type, false, false,
-            ),
-            is_browser_initiated: true,
-            had_transient_user_activation: false,
-            requestor_origin: None,
-            propagated_text_fragment_token: None,
-            internal_scroll_to_text_fragment: None,
-        });
-        navigation.load_type = load_type;
+            .expect("live child Document");
+        // The Loader rewrites the owner's request for the saved item.
+        loader::RestoreChildFrameNavigation(
+            navigation,
+            item,
+            self.LoadType(frame.parent),
+            document.borrow().GetDocument(),
+        );
     }
 }
 impl Page {

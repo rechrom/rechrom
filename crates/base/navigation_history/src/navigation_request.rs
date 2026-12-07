@@ -64,3 +64,51 @@ pub struct NavigationRequestMetadata {
     pub propagated_text_fragment_token: Option<bool>,
     pub internal_scroll_to_text_fragment: Option<String>,
 }
+impl NavigationRequestMetadata {
+    /// A browser-initiated replay of a session-history item into one frame
+    /// (NavigationControllerImpl::NavigateToEntry's per-frame
+    /// FrameNavigationEntry; the navigation half of history_item.cc
+    /// GenerateResourceRequest): no session entry arrays, no Navigation API
+    /// state and no transient user activation.
+    pub fn ForHistoryItem(
+        item: Arc<HistoryItemSnapshot>,
+        load_type: FrameLoadType,
+        navigation_type: WebNavigationType,
+        requestor_origin: Option<RequestorOrigin>,
+    ) -> Self {
+        Self {
+            load_type,
+            history_item: Some(item),
+            back_entries: Arc::from([]),
+            forward_entries: Arc::from([]),
+            navigation_api_state: None,
+            navigation_type,
+            is_browser_initiated: true,
+            had_transient_user_activation: false,
+            requestor_origin,
+            propagated_text_fragment_token: None,
+            internal_scroll_to_text_fragment: None,
+        }
+    }
+}
+impl crate::SessionHistoryState {
+    /// WebViewImpl::SetHistoryListFromNavigation's counters for a committed
+    /// main-frame navigation: the browser's entry arrays on either side of
+    /// the destination, or a single-entry list for a navigation without
+    /// browser metadata. Source web_view_impl.cc:3861-3896.
+    pub fn ForCommittedNavigation(metadata: Option<&NavigationRequestMetadata>) -> Self {
+        match metadata {
+            Some(metadata) => {
+                let offset = metadata.back_entries.len() as i32;
+                Self {
+                    offset,
+                    length: offset + 1 + metadata.forward_entries.len() as i32,
+                }
+            }
+            None => Self {
+                offset: 0,
+                length: 1,
+            },
+        }
+    }
+}

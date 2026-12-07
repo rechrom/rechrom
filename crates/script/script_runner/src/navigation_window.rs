@@ -1661,49 +1661,6 @@ pub fn RequestorOriginFor(
     }
 }
 
-pub fn LoaderReferrerPolicy(policy: ReferrerPolicy) -> loader::network::ReferrerPolicy {
-    match policy {
-        ReferrerPolicy::Default | ReferrerPolicy::StrictOriginWhenCrossOrigin => {
-            loader::network::ReferrerPolicy::StrictOriginWhenCrossOrigin
-        }
-        ReferrerPolicy::Never => loader::network::ReferrerPolicy::NoReferrer,
-        ReferrerPolicy::NoReferrerWhenDowngrade => {
-            loader::network::ReferrerPolicy::NoReferrerWhenDowngrade
-        }
-        ReferrerPolicy::Origin => loader::network::ReferrerPolicy::Origin,
-        ReferrerPolicy::OriginWhenCrossOrigin => loader::network::ReferrerPolicy::OriginWhenCrossOrigin,
-        ReferrerPolicy::SameOrigin => loader::network::ReferrerPolicy::SameOrigin,
-        ReferrerPolicy::StrictOrigin => loader::network::ReferrerPolicy::StrictOrigin,
-        ReferrerPolicy::Always => loader::network::ReferrerPolicy::UnsafeUrl,
-    }
-}
-
-
-/// HistoryItem::GenerateResourceRequest replay fields shared by native History,
-/// Navigation traversal, and the browser's Back/Reload producer. The caller
-/// retains navigation provenance and destination/entry-array metadata.
-pub fn RestoreHistoryRequest(
-    request: &mut URLRequest,
-    item: &navigation_history::HistoryItemSnapshot,
-) {
-    request.referrer = item.referrer.clone();
-    request.referrer_policy = Some(LoaderReferrerPolicy(item.referrer_policy));
-    request.encoded_body = item.form_data.clone();
-    request.body.clear();
-    request.method = if item.form_data.is_some() {
-        "POST"
-    } else {
-        "GET"
-    }
-    .into();
-    request
-        .headers
-        .retain(|(name, _)| !name.eq_ignore_ascii_case("content-type"));
-    if item.form_data.is_some() {
-        if let Some(content_type) = &item.form_content_type {
-            request
-                .headers
-                .push(("Content-Type".into(), content_type.clone()));
-        }
-    }
-}
+/// HistoryItem request replay and the referrer-policy mapping are FrameLoader
+/// values owned by the Loader (crates/loader/loader/src/frame_navigation.rs).
+pub use loader::{LoaderReferrerPolicy, RestoreHistoryRequest};
