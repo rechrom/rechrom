@@ -416,7 +416,7 @@ mod tests {
                 }
                 SystemFontQuery::OpenFace { .. } => SystemFontAnswer::Face(FontFace {
                     family: "Real Native Name".into(),
-                    bytes: include_bytes!("../../../assets/fonts/Roboto-Regular.ttf")
+                    bytes: include_bytes!("../../../../../assets/fonts/Roboto-Regular.ttf")
                         .as_slice()
                         .into(),
                     ..Default::default()
@@ -478,7 +478,7 @@ mod tests {
             document.GetDocumentMut().AppendStyleSheet(style::ParseCSS(
                 "div {font-family:RequestedFont;font-size:16px}",
             ));
-            crate::style_services::ResolveLayoutStyles(&mut document, &constraints);
+            crate::page::lifecycle::style::ResolveLayoutStyles(&mut document, &constraints);
             let mut layout =
                 layout::LayoutEngine::new(&crate::CreateLayoutRegistry());
             LayoutWithSystemFonts(

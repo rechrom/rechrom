@@ -116,7 +116,7 @@ fn body() {
             attr("c1", "style", "width:15%");
             d.AppendChild(ids["r1"], ids["f0"]);
         }
-        crate::style_services::ResolveLayoutStyles(&mut owner, &space);
+        crate::page::lifecycle::style::ResolveLayoutStyles(&mut owner, &space);
         engine.Apply(owner.GetDocument(), layout::mutation::LayoutMutation::Constraints(&space));
         let root = crate::test_thread::BuildDOMProjection(
             &mut owner,

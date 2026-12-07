@@ -473,7 +473,7 @@ mod tests {
         resolve_for(owner, 800, 600);
     }
     fn resolve_for(owner: &mut DOM, width: u32, height: u32) {
-        crate::style_services::ResolveLayoutStyles(
+        crate::page::lifecycle::style::ResolveLayoutStyles(
             owner,
             &crate::CreateBrowserConstraints(width, height),
         );
@@ -632,7 +632,7 @@ mod tests {
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
             let mut owner=html_parser::html_parser::ParseHTML("<html><body style='margin:0'><div id=s style='width:100px;height:40px;overflow:hidden;zoom:80%'><div style='width:200px;height:120px;background:red'>scrolling text</div></div></body></html>");
             let cs = crate::CreateBrowserConstraints(320, 200);
-            crate::style_services::ResolveLayoutStyles(&mut owner, &cs);
+            crate::page::lifecycle::style::ResolveLayoutStyles(&mut owner, &cs);
             let registry = crate::CreateLayoutRegistry();
             let mut fragments = LayoutPersistentDocument(
                 &mut engine,
@@ -1340,7 +1340,7 @@ mod heap_lifecycle_tests {
             let mut owner =
                 html_parser::html_parser::ParseHTML("<html><body><input value=address></body></html>");
             let cs = crate::CreateBrowserConstraints(320, 200);
-            crate::style_services::ResolveLayoutStyles(&mut owner, &cs);
+            crate::page::lifecycle::style::ResolveLayoutStyles(&mut owner, &cs);
             let interaction = UserInteractionState::default();
             LayoutPersistentDocument(&mut engine, &mut owner, &interaction, &cs);
             let before = traces.get();
@@ -1356,7 +1356,7 @@ mod heap_lifecycle_tests {
             assert_eq!(foundation::LayoutHeapAllocationCountForTesting(), count);
             let mut second_engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
             let mut second = html_parser::html_parser::ParseHTML("<html><body>another Page</body></html>");
-            crate::style_services::ResolveLayoutStyles(&mut second, &cs);
+            crate::page::lifecycle::style::ResolveLayoutStyles(&mut second, &cs);
             LayoutPersistentDocument(&mut second_engine, &mut second, &interaction, &cs);
             assert!(
                 traces.get() > before,

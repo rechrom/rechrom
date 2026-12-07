@@ -11,6 +11,11 @@ use std::rc::{Rc, Weak};
 /// The Layout step: layout-tree attachment, layout to a stage, paint-data
 /// publication and the scroll-only layout path the lifecycle runs.
 pub(crate) mod layout;
+/// The Style step: media values, font metrics, style environment and the
+/// style bindings the lifecycle installs.
+pub(crate) mod style;
+/// The font route: FontPending completed through the platform provider.
+pub(crate) mod fonts;
 
 pub(super) enum LocalFrameView {
     Root(Weak<PageState>),

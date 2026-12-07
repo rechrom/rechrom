@@ -1049,11 +1049,11 @@ struct PageState {
     document_loader_owners: RefCell<Option<loader::LoaderDocumentOwners>>,
     document: Rc<DocumentEngine>,
     style_engine: RefCell<style::StyleEngine>,
-    style_font_metrics: Rc<crate::style_services::StyleFontMetricsResolver>,
+    style_font_metrics: Rc<crate::page::lifecycle::style::StyleFontMetricsResolver>,
     layout_engine: RefCell<layout::LayoutEngine>,
     paint_engine: RefCell<paint::PaintEngine>,
     document_font_inputs: PageDocumentFontInputs,
-    system_fonts: RefCell<crate::font_session::SystemFontSession>,
+    system_fonts: RefCell<crate::page::lifecycle::fonts::SystemFontSession>,
     interaction: Rc<RefCell<UserInteractionState>>,
     layout_editing: Rc<layout::values::LayoutEditingState>,
     interaction_text_settings:
@@ -1747,7 +1747,7 @@ impl PageState {
         use animation::{CSSAnimationDefinition, CSSAnimationKey, CSSKeyframe};
         let _trace = browser_tracing::span("lifecycle", "Page.SynchronizeCSSAnimations");
 
-        let media_data = crate::style_services::MediaValuesForLayout(
+        let media_data = crate::page::lifecycle::style::MediaValuesForLayout(
             &self.constraints.borrow(),
             self.preferred_color_scheme.get(),
             self.forced_colors.get(),
@@ -1762,13 +1762,13 @@ impl PageState {
                     if !sheet
                         .owner_media_conditions
                         .iter()
-                        .all(|query| crate::style_services::ResponsiveMediaMatches(query, &media))
+                        .all(|query| document_resources::responsive_image::ResponsiveMediaMatches(query, &media))
                     {
                         continue;
                     }
                     for rule in &sheet.keyframes {
                         if rule.media_conditions.iter().all(|query| {
-                            crate::style_services::ResponsiveMediaMatches(query, &media)
+                            document_resources::responsive_image::ResponsiveMediaMatches(query, &media)
                         }) {
                             // ActiveStyleSheetsAllScopes is in cascade/source order;
                             // the last winning name has the same replacement rule as
@@ -2037,7 +2037,7 @@ impl PageState {
             .expect("query collector binding");
         let font_engine = font_engine::FontEngineHandle::new(font_engine);
         constraints.font_engine = Some(font_engine.clone());
-        let style_font_metrics = Rc::new(crate::style_services::StyleFontMetricsResolver::new(
+        let style_font_metrics = Rc::new(crate::page::lifecycle::style::StyleFontMetricsResolver::new(
             &constraints,
         ));
         let connected_resources = document_resources::ConnectedResourceDiscovery::new(document.Handle());
@@ -2073,7 +2073,7 @@ impl PageState {
         }
         let system_fonts = previous.map_or_else(
             || {
-                crate::font_session::SystemFontSession::with_engine(
+                crate::page::lifecycle::fonts::SystemFontSession::with_engine(
                     font_engine.clone(),
                     Box::new(platform::system_font_provider::BrowserSystemFontProvider::default()),
                 )
@@ -3821,7 +3821,7 @@ impl PageState {
                     dom::attribute_lifecycle::DrainAttributeLifecycle(&self.document.Handle());
                     lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::InPerformLayout);
                     updated |=
-                        crate::font_session::LayoutWithSystemFontsAtStageAfterTreeSynchronization(
+                        crate::page::lifecycle::fonts::LayoutWithSystemFontsAtStageAfterTreeSynchronization(
                             &mut self.layout_engine.borrow_mut(),
                             &mut self.document.borrow_mut(),
                             &self.interaction.borrow(),
@@ -3869,7 +3869,7 @@ impl PageState {
                 let mut container_trace =
                     browser_tracing::span("lifecycle", "Page.PublishContainerSizes");
                 container_trace.set("containers", sizes.len() as f64);
-                let invalidation = crate::style_services::PublishContainerSizes(
+                let invalidation = crate::page::lifecycle::style::PublishContainerSizes(
                     &mut self.style_engine.borrow_mut(),
                     &mut self.document.borrow_mut(),
                     &sizes,
@@ -4102,7 +4102,7 @@ impl PageState {
     fn FrameMediaValues(
         &self,
     ) -> style::media_queries::media_values_cached::MediaValuesCachedData {
-        crate::style_services::MediaValuesForLayout(
+        crate::page::lifecycle::style::MediaValuesForLayout(
             &self.constraints.borrow(),
             self.preferred_color_scheme.get(),
             self.forced_colors.get(),
@@ -4112,7 +4112,7 @@ impl PageState {
     /// StyleEngine binds its CSSFontSelector, LayoutTheme and MediaValues.
     fn AttachStyleEnvironment(&self) {
         let media = self.FrameMediaValues();
-        let _ = crate::style_services::AttachStyleEnvironment(
+        let _ = crate::page::lifecycle::style::AttachStyleEnvironment(
             &mut self.style_engine.borrow_mut(),
             &mut self.document.borrow_mut(),
             &self.constraints.borrow(),
@@ -4123,7 +4123,7 @@ impl PageState {
     /// Document::MediaQueryAffectingValueChanged (core/dom/document.cc:1204-1211).
     pub(super) fn MediaQueryAffectingValueChanged(&self) {
         let media = self.FrameMediaValues();
-        let _ = crate::style_services::MediaQueryAffectingValueChanged(
+        let _ = crate::page::lifecycle::style::MediaQueryAffectingValueChanged(
             &mut self.style_engine.borrow_mut(),
             &mut self.document.borrow_mut(),
             media,
@@ -4142,7 +4142,7 @@ impl PageState {
     /// LayoutTheme platform change -> StyleEngine::PlatformColorsChanged
     /// (core/css/style_engine.cc:1388-1402).
     fn NativeThemeChanged(&self) {
-        let _ = crate::style_services::NativeThemeChanged(
+        let _ = crate::page::lifecycle::style::NativeThemeChanged(
             &mut self.style_engine.borrow_mut(),
             &mut self.document.borrow_mut(),
             &self.constraints.borrow(),

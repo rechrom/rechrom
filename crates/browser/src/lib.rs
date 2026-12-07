@@ -10,7 +10,6 @@ use std::io;
 use std::path::Path;
 
 pub mod dom_mutation;
-mod font_session;
 mod form_submission;
 mod image_bitmap_service;
 #[cfg(test)]
@@ -26,7 +25,6 @@ mod page_resource_tests;
 mod page_tests;
 pub mod paint_artifact_raster;
 mod plugin_registry;
-pub mod style_services;
 #[cfg(test)]
 mod svg_image_tests;
 #[cfg(test)]

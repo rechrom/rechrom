@@ -1077,7 +1077,7 @@ impl FrameLoaderHost {
                         return false;
                     };
                     let constraints = owner.constraints.borrow();
-                    let data = crate::style_services::MediaValuesForLayout(
+                    let data = crate::page::lifecycle::style::MediaValuesForLayout(
                         &constraints,
                         page.preferred_color_scheme.get(),
                         page.forced_colors.get(),

@@ -27,7 +27,7 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
         // decoded emergency face supplies ordinary shaping without I/O.
         constraints.font_queries = None;
         constraints.font_engine = Some(font_engine::FontEngineHandle::new(fonts));
-        let font_metrics = Rc::new(crate::style_services::StyleFontMetricsResolver::new(
+        let font_metrics = Rc::new(crate::page::lifecycle::style::StyleFontMetricsResolver::new(
             &constraints,
         ));
         let style = style::StyleEngine::new(document);
@@ -44,7 +44,7 @@ struct StagingLifecycle {
     style: RefCell<style::StyleEngine>,
     layout: LayoutEngine,
     constraints: ConstraintSpace,
-    font_metrics: Rc<crate::style_services::StyleFontMetricsResolver>,
+    font_metrics: Rc<crate::page::lifecycle::style::StyleFontMetricsResolver>,
     // The staging frame's environment is fixed: it is attached to `style`
     // once (AttachStyleEnvironment), at the first update that owns the
     // Document mutably, and never changes afterwards.
@@ -77,13 +77,13 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
         heap.DeferCollection();
         document.GetDocumentMut().UpdateSVGUseInstances();
         if !std::mem::replace(&mut self.environment_attached, true) {
-            let mut media = crate::style_services::MediaValuesForLayout(
+            let mut media = crate::page::lifecycle::style::MediaValuesForLayout(
                 &self.constraints,
                 style::PreferredColorScheme::kLight,
                 style::media_queries::forced_colors::ForcedColors::kNone,
             );
             media.scripting = style::media_queries::scripting::Scripting::kNone;
-            let _ = crate::style_services::AttachStyleEnvironment(
+            let _ = crate::page::lifecycle::style::AttachStyleEnvironment(
                 &mut self.style.borrow_mut(),
                 document,
                 &self.constraints,

@@ -1211,11 +1211,11 @@ impl LocalFrame {
         // Page's color-scheme / forced-colors setters).
         if let Some(page) = self.domain.upgrade().and_then(|domain| domain.page.upgrade()) {
             let constraints = constraints.borrow();
-            let _ = crate::style_services::AttachStyleEnvironment(
+            let _ = crate::page::lifecycle::style::AttachStyleEnvironment(
                 &mut style,
                 &mut document.borrow_mut(),
                 &constraints,
-                crate::style_services::MediaValuesForLayout(
+                crate::page::lifecycle::style::MediaValuesForLayout(
                     &constraints,
                     page.preferred_color_scheme.get(),
                     page.forced_colors.get(),

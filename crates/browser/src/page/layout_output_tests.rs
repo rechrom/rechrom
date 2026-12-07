@@ -365,7 +365,7 @@ fn style_write_geometry_and_frame_share_source_layout_and_match_fresh_pixels() {
         let mut owner = html_parser::html_parser::ParseHTML(
             "<html><body style='margin:0'><div id=b style='width:80px;height:20px;background:blue'></div></body></html>",
         );
-        crate::style_services::ResolveLayoutStyles(&mut owner, &page.state.constraints.borrow());
+        crate::page::lifecycle::style::ResolveLayoutStyles(&mut owner, &page.state.constraints.borrow());
         let mut layout_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
         crate::LayoutPersistentDocument(
             &mut layout_engine,
@@ -441,7 +441,7 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
         let mut owner = html_parser::html_parser::ParseHTML(
             "<html><body style='margin:0'><div id=b style='width:40px;height:20px;background:blue;opacity:.6'></div></body></html>",
         );
-        crate::style_services::ResolveLayoutStyles(&mut owner, &page.state.constraints.borrow());
+        crate::page::lifecycle::style::ResolveLayoutStyles(&mut owner, &page.state.constraints.borrow());
         let mut layout_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
         crate::LayoutPersistentDocument(
             &mut layout_engine,

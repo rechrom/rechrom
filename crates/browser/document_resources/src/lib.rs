@@ -27,6 +27,7 @@ mod connected_resources;
 pub mod preload;
 mod module_resources;
 mod resource_fetcher;
+pub mod responsive_image;
 
 pub use css_url_reference::ResolveCSSStyleSheetURLs;
 pub use connected_resources::{

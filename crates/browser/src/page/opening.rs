@@ -45,23 +45,29 @@ pub(super) fn CreateRootDocumentResources(
     let responsive_state = Rc::downgrade(&state);
     resources.SetResponsiveImageSelector(Rc::new(move |document, node, constraints, is_loaded| {
         let state = responsive_state.upgrade()?;
-        crate::style_services::SelectResponsiveImage(
-            document,
-            node,
+        let media = crate::page::lifecycle::style::MediaValuesForLayout(
             constraints,
             state.preferred_color_scheme.get(),
             state.forced_colors.get(),
+        );
+        document_resources::responsive_image::SelectResponsiveImage(
+            document,
+            node,
+            &style::media_queries::MediaValuesCached::new(&media),
             is_loaded,
         )
     }));
     let responsive_state = Rc::downgrade(&state);
     resources.SetPreloadImageSelector(Rc::new(move |input, constraints, is_loaded| {
         let state = responsive_state.upgrade()?;
-        crate::style_services::SelectResponsiveImageFromAttributes(
-            input,
+        let media = crate::page::lifecycle::style::MediaValuesForLayout(
             constraints,
             state.preferred_color_scheme.get(),
             state.forced_colors.get(),
+        );
+        document_resources::responsive_image::SelectResponsiveImageFromAttributes(
+            input,
+            &style::media_queries::MediaValuesCached::new(&media),
             is_loaded,
         )
     }));
@@ -70,13 +76,13 @@ pub(super) fn CreateRootDocumentResources(
         let Some(state) = responsive_state.upgrade() else {
             return false;
         };
-        let media = crate::style_services::MediaValuesForLayout(
+        let media = crate::page::lifecycle::style::MediaValuesForLayout(
             constraints,
             state.preferred_color_scheme.get(),
             state.forced_colors.get(),
         );
         let values = style::media_queries::MediaValuesCached::new(&media);
-        crate::style_services::ResponsiveMediaMatches(query, &values)
+        document_resources::responsive_image::ResponsiveMediaMatches(query, &values)
     }));
     state.ConnectResources(resources.clone());
     resources
@@ -712,7 +718,7 @@ impl PageLoaderHost<'_> {
                 scripts: self.scripts.as_deref().map(PageScripts::LoaderServices),
                 render_blocking_media_matches: Rc::new(move |condition| {
                     let constraints = media_state.constraints.borrow();
-                    let values = crate::style_services::MediaValuesForLayout(
+                    let values = crate::page::lifecycle::style::MediaValuesForLayout(
                         &constraints,
                         media_state.preferred_color_scheme.get(),
                         media_state.forced_colors.get(),
