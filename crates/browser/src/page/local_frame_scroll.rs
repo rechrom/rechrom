@@ -166,6 +166,13 @@ impl InteractionScrollOwner {
             Self::Child { frame, .. } => frame.upgrade().map(|frame| frame.state.Identity()),
         }
     }
+    /// The frame's Document and per-document engines.
+    pub(super) fn Doc(&self) -> Option<Rc<FrameDocument>> {
+        match self {
+            Self::Root(page) => Some(page.upgrade()?.main.clone()),
+            Self::Child { .. } => Some(self.ChildOwners()?.1.doc.clone()),
+        }
+    }
     pub(super) fn Page(&self) -> Option<Rc<PageState>> {
         match self {
             Self::Root(page) => page.upgrade(),
@@ -179,20 +186,10 @@ impl InteractionScrollOwner {
         // ScrollableArea reads its LayoutBox's node on the document's
         // sequence (LayoutObject::GetNode); the Document is leased unless a
         // caller up the stack is changing it.
-        match self {
-            Self::Root(page) => {
-                let page = page.upgrade()?;
-                let _document_lease = super::LeaseLayoutDocument(&page.main.document);
-                let result = query(&mut page.main.layout.borrow_mut());
-                Some(result)
-            }
-            Self::Child { .. } => {
-                let (_, runtime) = self.ChildOwners()?;
-                let _document_lease = super::LeaseLayoutDocument(&runtime.doc.document);
-                let result = query(&mut runtime.doc.layout.borrow_mut());
-                Some(result)
-            }
-        }
+        let doc = self.Doc()?;
+        let _document_lease = super::LeaseLayoutDocument(&doc.document);
+        let result = query(&mut doc.layout.borrow_mut());
+        Some(result)
     }
     /// WithLayout for a Layout door call (`Apply` / `Update`): the frame's
     /// Document is borrowed shared for the call-scoped lease Layout reads
@@ -201,33 +198,17 @@ impl InteractionScrollOwner {
         &self,
         query: impl FnOnce(&mut layout::LayoutEngine, &dom::Document) -> T,
     ) -> Option<T> {
-        match self {
-            Self::Root(page) => {
-                let page = page.upgrade()?;
-                let owner = page.main.document.borrow();
-                let result = query(&mut page.main.layout.borrow_mut(), owner.GetDocument());
-                Some(result)
-            }
-            Self::Child { .. } => {
-                let (_, runtime) = self.ChildOwners()?;
-                let owner = runtime.doc.document.borrow();
-                let result = query(&mut runtime.doc.layout.borrow_mut(), owner.GetDocument());
-                Some(result)
-            }
-        }
+        let doc = self.Doc()?;
+        let owner = doc.document.borrow();
+        let result = query(&mut doc.layout.borrow_mut(), owner.GetDocument());
+        Some(result)
     }
     pub(super) fn FocusedNodeId(&self) -> Option<u64> {
-        match self {
-            Self::Root(page) => page.upgrade()?.main.interaction_state.borrow().focused_element.map(dom::Element::Id),
-            Self::Child { .. } => {
-                self.ChildOwners()?
-                    .1
-                    .doc.interaction_state
-                    .borrow()
-                    .focused_element
-                    .map(dom::Element::Id)
-            }
-        }
+        self.Doc()?
+            .interaction_state
+            .borrow()
+            .focused_element
+            .map(dom::Element::Id)
     }
     /// The frame's ProgrammaticScrollAnimators, owned by the ScrollingUnit.
     pub(super) fn ProgrammaticAnimators(&self) -> Option<Rc<ProgrammaticScrollAnimatorRegistry>> {
