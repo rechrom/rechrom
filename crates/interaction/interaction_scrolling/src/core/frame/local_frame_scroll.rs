@@ -4,18 +4,20 @@
 // directly. Here one owner per LocalFrame holds those translated managers and
 // resolves their Node / LayoutBox / ScrollableArea members against the
 // frame's live LayoutEngine: read through the frame's borrowed FrameView, and
-// lent mutably by the embedding only for the scroll sources that change a
-// ScrollableArea (`LocalFrameScrollHost::WithLayoutMut`). No containing-block
+// lent mutably by the frame's FrameHost only for the scroll sources that
+// change a ScrollableArea (`FrameHost::WithLayoutMut`). No containing-block
 // tree, offset or animator state is copied; each method enters the native
 // Layout scope once.
 //
-// Everything the managers produce for the embedding leaves synchronously as a
-// `ScrollEffect` through the frame's one emitter, at the point Blink applies
-// it: committed offsets (ScrollableArea::SetScrollOffset), the ScrollAnimator's
-// animation-frame request (ScrollAnimatorBase::RegisterAndScheduleAnimation),
-// a programmatic snap scroll (ScrollableArea::SetScrollOffset with the snap
-// behavior) and the hover-state invalidation after a scroll ends
-// (ScrollableArea::OnScrollFinished → LocalFrameView::ScheduleHoverUpdate).
+// What the managers produce is applied where Blink applies it, through the
+// frame's own doors: committed offsets go to ScrollableArea::SetScrollOffset
+// (`FrameHost::SetScrollOffset`), a ScrollAnimator's animation-frame request
+// to ScrollAnimatorBase::RegisterAndScheduleAnimation
+// (`FrameScheduler::RequestAnimationFrame`), a snap position to the frame
+// view's ProgrammaticScrollAnimator (`SetProgrammaticScrollOffset`) and the
+// hover-state invalidation after a scroll ends to the local root's
+// EventHandler (ScrollableArea::OnScrollFinished →
+// EventHandler::MarkHoverStateDirty).
 //
 // Source: third_party/blink/renderer/core/input/scroll_manager.cc:201-342
 // Source: third_party/blink/renderer/core/input/event_handler.cc:284-289
@@ -33,27 +35,29 @@ use layout::{
     queries::{NativeAutoscrollLayout, NativeLogicalScrollArea, NativeLogicalScrollingArea, NativeWheelScrollableArea},
     values::{NativeLayoutSnapPlan, NativeLogicalScrollBoxFacts, NativeLogicalScrollNodeFacts, NativeScrollCompletionMode, NativeScrollFinishedPlan, NativeSnapAnimationState, NativeUserScrollAnimationRequest, NativeUserScrollAnimationState, NativeUserScrollAreaFacts, NativeUserScrollGranularity, NativeUserScrollPlan},
 };
-use interaction_hit_testing::frame::{FrameHost, InteractionFrameId};
+use interaction_hit_testing::frame::{FrameHost, FrameScheduler, InteractionFrameId};
 use layout::LayoutEngine;
 /// base::TimeTicks in the compositor clock domain the user ScrollAnimators
 /// tick in (scroll_animation::TimeTicks).
 pub use scroll_animation::TimeTicks;
 
+use crate::cc::trees::scroll_source_type::ScrollSourceType;
 use crate::core::input::{
     event_handler::{EventHandlerMouseScrollState, EventHandlerScrollRouting},
     mouse_wheel_event_manager::{MouseWheelEventManagerContext, MouseWheelFeatures},
     root_frame_viewport::RootFrameViewport,
     scroll_manager::{
         ScrollAutoscrollController, ScrollCompletion, ScrollCompletionMode, ScrollDirection,
-        ScrollDirectionPhysical, ScrollEffect, ScrollEffectEmitter, ScrollFrameFacts,
-        ScrollGranularity, ScrollKeyboardEventManager, ScrollLayoutBoxFacts, ScrollLayoutBoxRef,
-        ScrollManager, ScrollNode, ScrollNodeFacts, ScrollNodeRef, ScrollOffsetMutation,
-        ScrollableArea, ScrollableAreaFacts, ScrollableAreaRef, SnapScrollKind, UserScrollRequest,
+        ScrollDirectionPhysical, ScrollFrameFacts, ScrollGranularity, ScrollKeyboardEventManager,
+        ScrollLayoutBoxFacts, ScrollLayoutBoxRef, ScrollManager, ScrollNode, ScrollNodeFacts,
+        ScrollNodeRef, ScrollOffsetMutation, ScrollableArea, ScrollableAreaFacts,
+        ScrollableAreaRef, SnapScrollKind, UserScrollRequest,
     },
 };
 use crate::core::scroll::programmatic_scroll_animator::{
     ProgrammaticCompositorAnimation, ProgrammaticScrollAnimationToken,
     ProgrammaticScrollAnimatorRegistry, ProgrammaticScrollAnimatorSink, ProgrammaticScrollOffset,
+    ProgrammaticScrollRequest,
 };
 use layout_style::style::scroll_enums::mojom::blink::ScrollType;
 use crate::core::scroll::scroll_animator::{
@@ -62,34 +66,96 @@ use crate::core::scroll::scroll_animator::{
 };
 use crate::core::scroll::scroll_types::ScrollConsumption;
 
-/// The one thing the LocalFrame lends its scroll owners that a borrowed
-/// FrameView cannot: the frame's live LayoutEngine, mutably, for the scroll
-/// sources that change a PaintLayerScrollableArea in place
-/// (ScrollableArea::UserScroll, the autoscroll source). Every read goes
-/// through the frame's FrameView; the clock, the focused element and the
-/// parent frame's EventHandler are answered by [`LocalFrameScrollFrame`].
-// Kept: embedder service; ScrollAnimator / AutoscrollController drive
-// ScrollableArea::SetScrollOffset on Layout's resident areas directly
-// (scroll_animator.cc UserScroll, autoscroll_controller.cc), and Layout's
-// Apply door lends no scroll source, so the Page lends the engine mutably.
-pub trait LocalFrameScrollHost {
-    /// LocalFrameView's LayoutView, lent mutably for `query`. False when the
-    /// frame no longer has a live view (the query did not run).
-    fn WithLayoutMut(&self, query: &mut dyn FnMut(&mut LayoutEngine)) -> bool;
+/// The frame's own doors its scroll owners use: its identity, the frame
+/// tree's FrameHost (FrameView reads, the lent LayoutEngine,
+/// ScrollableArea::SetScrollOffset) and its FrameScheduler (the compositor
+/// clock and animation-frame requests). Blink's ScrollableAreas reach them as
+/// LocalFrame / LocalFrameView / ChromeClient members.
+#[derive(Clone)]
+pub struct FrameScrollDoors {
+    pub frame: InteractionFrameId,
+    pub host: Rc<dyn FrameHost>,
+    pub scheduler: Rc<dyn FrameScheduler>,
+}
+
+impl FrameScrollDoors {
+    /// A read of the frame's LayoutView through its FrameView. None while
+    /// the frame has no view to lend.
+    fn Layout<T>(&self, query: impl FnOnce(&LayoutEngine) -> T) -> Option<T> {
+        (*self.host).ReadFrameView(self.frame, |view| query(view.layout)).ok()
+    }
+
+    /// The frame's LayoutEngine lent mutably (scroll sources).
+    fn LayoutMut<T>(&self, query: impl FnOnce(&mut LayoutEngine) -> T) -> Option<T> {
+        (*self.host).MutateLayout(self.frame, query)
+    }
+
+    /// ScrollableArea::SetScrollOffset with PaintLayerScrollableArea::
+    /// UpdateScrollOffset's scroll event (scrollable_area.cc,
+    /// paint_layer_scrollable_area.cc).
+    fn SetScrollOffset(&self, mutation: ScrollOffsetMutation) {
+        self.host.SetScrollOffset(self.frame, mutation);
+    }
+
+    /// ScrollAnimatorBase::RegisterAndScheduleAnimation's
+    /// ChromeClient::ScheduleAnimation: the next BeginFrame ticks the
+    /// frame's animators.
+    fn RequestAnimationFrame(&self) {
+        self.scheduler.RequestAnimationFrame(self.frame);
+    }
+}
+
+/// ScrollableArea::SetScrollOffset(offset, kProgrammaticScroll, behavior)
+/// (scrollable_area.cc:283-330 ProgrammaticScrollHelper): the frame view's
+/// ProgrammaticScrollAnimator for the node's ScrollableArea takes the
+/// request, animated for a smooth behavior. The resident
+/// PaintLayerScrollableArea, the offset's only owner, supplies the current
+/// offset and element; a node without a scrollable area takes nothing.
+pub fn SetProgrammaticScrollOffset(
+    doors: &FrameScrollDoors,
+    animators: &ProgrammaticScrollAnimatorRegistry,
+    node_id: u64,
+    offset: gfx::Vector2dF,
+    smooth: bool,
+    source_type: ScrollSourceType,
+) {
+    let resident = doors.LayoutMut(|engine| {
+        let element = engine
+            .ScrollMut()
+            .NativeScrollSource(node_id)
+            .and_then(|mut source| source.ScrollElementIdentity())?;
+        let current = engine.Scroll().ScrollOffset(node_id).unwrap_or_default();
+        Some((element, gfx::Vector2dF::new(current.x as f32, current.y as f32)))
+    });
+    let Some((element, current_offset)) = resident.flatten() else {
+        return;
+    };
+    let request = ProgrammaticScrollRequest {
+        node_id,
+        element,
+        current_offset,
+        target_offset: offset,
+        source_type,
+    };
+    // The lent LayoutEngine is released before the animator applies an
+    // offset through FrameHost::SetScrollOffset.
+    let animator = animators.GetOrCreate(element);
+    if smooth {
+        animator.AnimateToOffset(request, None);
+    } else {
+        animator.ScrollToOffsetWithoutAnimation(request);
+    }
 }
 
 /// The frame facts and Interaction-owned owners ScrollManager reads through
 /// LocalFrame / Page (scroll_manager.cc:47-65,204,216,262-266,294-311;
 /// ScrollAnimatorBase enablement): computed by the Interaction facade from
-/// the frame's own units, its FrameView, its frame tree and its
-/// FrameScheduler, never by the embedder.
+/// the frame's own units, its FrameView and its frame tree, never by the
+/// embedder.
 // Kept: upward facet; the frame's EventHandler managers, the Page's
 // AutoscrollController and the other frames' scroll owners live in the
 // facade, above this package.
 pub trait LocalFrameScrollFrame {
-    /// The frame's identity and its frame tree's FrameHost, for the frame's
-    /// FrameView reads.
-    fn FrameHost(&self) -> Option<(InteractionFrameId, Rc<dyn FrameHost>)>;
     /// ScrollAnimatorBase is enabled when the frame's widget has a BeginFrame
     /// source (Settings::ScrollAnimatorEnabled in a composited frame).
     fn ScrollAnimatorEnabled(&self) -> bool;
@@ -101,9 +167,6 @@ pub trait LocalFrameScrollFrame {
     fn AutoscrollController(&self) -> Option<Rc<dyn ScrollAutoscrollController>>;
     /// EventHandler's KeyboardEventManager (scroll_manager.cc:294-311).
     fn KeyboardEventManager(&self) -> Option<Rc<dyn ScrollKeyboardEventManager>>;
-    /// base::TimeTicks::Now() in the frame's compositor clock domain
-    /// (FrameScheduler); None once the frame's widget is gone.
-    fn AnimationTime(&self) -> Option<TimeTicks>;
     /// Document::FocusedElement (scroll_manager.cc:204).
     fn FocusedNodeId(&self) -> Option<u64>;
     /// LocalFrame::BubbleLogicalScrollInParentFrame (scroll_manager.cc:262-266,
@@ -114,6 +177,10 @@ pub trait LocalFrameScrollFrame {
         direction: ScrollDirection,
         granularity: ScrollGranularity,
     ) -> bool;
+    /// ScrollableArea::OnScrollFinished (scrollable_area.cc:1001-1043):
+    /// `GetLayoutBox()->GetFrame()->LocalFrameRoot().GetEventHandler().
+    /// MarkHoverStateDirty()`.
+    fn MarkHoverStateDirty(&self);
 }
 
 /// One LocalFrame's scroll owners: the translated ScrollManager, the
@@ -126,9 +193,8 @@ pub struct LocalFrameScrollOwners {
 }
 
 struct FrameScrollOwner {
-    host: Rc<dyn LocalFrameScrollHost>,
+    doors: FrameScrollDoors,
     frame: Rc<dyn LocalFrameScrollFrame>,
-    effects: ScrollEffectEmitter,
     animators: Rc<UserScrollAnimatorRegistry>,
     root_frame_viewport: RefCell<Option<ScrollableAreaRef>>,
     areas: RefCell<HashMap<usize, Weak<FrameScrollableArea>>>,
@@ -136,23 +202,12 @@ struct FrameScrollOwner {
 }
 
 impl FrameScrollOwner {
-    /// A read of the frame's LayoutView through its FrameView. None while
-    /// the frame has no view to lend.
     fn Layout<T>(&self, query: impl FnOnce(&LayoutEngine) -> T) -> Option<T> {
-        let (frame, host) = self.frame.FrameHost()?;
-        (*host).ReadFrameView(frame, |view| query(view.layout)).ok()
+        self.doors.Layout(query)
     }
 
-    /// The frame's LayoutEngine lent mutably (scroll sources).
     fn LayoutMut<T>(&self, query: impl FnOnce(&mut LayoutEngine) -> T) -> Option<T> {
-        let mut query = Some(query);
-        let mut result = None;
-        self.host.WithLayoutMut(&mut |engine: &mut LayoutEngine| {
-            if let Some(query) = query.take() {
-                result = Some(query(engine));
-            }
-        });
-        result
+        self.doors.LayoutMut(query)
     }
 
     fn WithAutoscroll<T>(
@@ -276,7 +331,8 @@ impl FrameScrollOwner {
     }
 
     // Source: scrollable_area.cc:283-330 (SnapForDirection → the snap
-    // position is scrolled to with the area's scroll-behavior).
+    // position is scrolled to with the area's scroll-behavior, through the
+    // frame view's ProgrammaticScrollAnimator).
     fn ApplySnapPlan(&self, area: &NativeLogicalScrollArea, plan: NativeLayoutSnapPlan) {
         if plan.cancel_user_animation {
             self.animators.Cancel(area.Identity());
@@ -285,13 +341,17 @@ impl FrameScrollOwner {
             self.CancelProgrammaticAnimation(area);
         }
         if let Some(request) = plan.request {
-            (self.effects)(ScrollEffect::ProgrammaticScroll {
-                node_id: request.node_id,
-                offset: request.offset,
-                smooth: request.behavior
-                    == layout_style::style::scroll_enums::mojom::blink::ScrollBehavior::kSmooth,
-                source_type: request.source_type,
-            });
+            if let Some(animators) = self.frame.ProgrammaticScrollAnimators() {
+                SetProgrammaticScrollOffset(
+                    &self.doors,
+                    &animators,
+                    request.node_id,
+                    request.offset,
+                    request.behavior
+                        == layout_style::style::scroll_enums::mojom::blink::ScrollBehavior::kSmooth,
+                    request.source_type,
+                );
+            }
         }
     }
 
@@ -331,7 +391,8 @@ impl FrameScrollOwner {
             NativeUserScrollGranularity::Page => ScrollGranularity::kScrollByPage,
             NativeUserScrollGranularity::Document => ScrollGranularity::kScrollByDocument,
         };
-        let Some(now) = self.frame.AnimationTime() else {
+        // The frame's FrameScheduler clock in the compositor time domain.
+        let Some(now) = self.doors.scheduler.AnimationTime() else {
             return Err(completion);
         };
         animator
@@ -351,18 +412,19 @@ impl FrameScrollOwner {
     }
 
     // Source: scrollable_area.cc:1001-1043 (ScrollableArea::OnScrollFinished
-    // marks the frame's hover state dirty).
+    // marks the local root's hover state dirty).
     fn ApplyScrollFinished(&self, plan: &NativeScrollFinishedPlan) {
         if plan.mark_hover_state_dirty {
-            (self.effects)(ScrollEffect::MarkHoverStateDirty);
+            self.frame.MarkHoverStateDirty();
         }
     }
 }
 
-/// The ScrollAnimators' ScrollableArea / animation-host edge: offsets and
-/// frame requests leave through the frame's ScrollEffect emitter.
+/// The ScrollAnimators' ScrollableArea / animation-host edge: offsets go to
+/// the frame's ScrollableArea::SetScrollOffset and frame requests to its
+/// FrameScheduler.
 pub struct UserScrollAnimatorSink {
-    effects: ScrollEffectEmitter,
+    doors: FrameScrollDoors,
 }
 
 impl UserScrollAnimatorSink {
@@ -373,7 +435,7 @@ impl UserScrollAnimatorSink {
         &self,
         _request: UserScrollAnimationStart,
     ) -> Option<UserScrollAnimationRoute> {
-        (self.effects)(ScrollEffect::RequestAnimationFrame);
+        self.doors.RequestAnimationFrame();
         Some(UserScrollAnimationRoute::MainThread)
     }
 
@@ -384,28 +446,27 @@ impl UserScrollAnimatorSink {
         let Some(node_id) = mutation.node_id else {
             return;
         };
-        (self.effects)(ScrollEffect::SetOffset(ScrollOffsetMutation {
+        self.doors.SetScrollOffset(ScrollOffsetMutation {
             node_id,
             offset: mutation.offset,
             scroll_type: ScrollType::kUser,
-        }));
+        });
     }
 
     pub fn RequestAnimationFrame(&self, _area_identity: usize) {
-        (self.effects)(ScrollEffect::RequestAnimationFrame);
+        self.doors.RequestAnimationFrame();
     }
 }
 
 /// The ProgrammaticScrollAnimators' ScrollableArea / animation-host edge:
-/// offsets and frame requests leave through the frame's ScrollEffect emitter,
-/// synchronously at the point the animator calls them.
+/// offsets go to the frame's ScrollableArea::SetScrollOffset and frame
+/// requests to its FrameScheduler, synchronously at the point the animator
+/// calls them.
 struct FrameProgrammaticScrollAnimatorSink {
-    /// The frame view the animators belong to, read through its frame tree's
-    /// host, and the Document (its root node) they were installed for.
-    frame: InteractionFrameId,
-    host: Rc<dyn FrameHost>,
+    /// The frame view the animators belong to and the Document (its root
+    /// node) they were installed for.
+    doors: FrameScrollDoors,
     document: dom::Node,
-    effects: ScrollEffectEmitter,
 }
 
 impl FrameProgrammaticScrollAnimatorSink {
@@ -417,8 +478,8 @@ impl FrameProgrammaticScrollAnimatorSink {
     /// immediate-scroll fallback (the previous Document's ScrollableAreas no
     /// longer have a ChromeClient).
     fn CanScheduleAnimation(&self) -> bool {
-        (*self.host)
-            .ReadFrameView(self.frame, |view| {
+        (*self.doors.host)
+            .ReadFrameView(self.doors.frame, |view| {
                 view.dom.GetDocument().RootHandle() == self.document && view.page.has_begin_frame_source
             })
             .unwrap_or(false)
@@ -432,7 +493,7 @@ impl ProgrammaticScrollAnimatorSink for FrameProgrammaticScrollAnimatorSink {
         if !self.CanScheduleAnimation() {
             return false;
         }
-        (self.effects)(ScrollEffect::RequestAnimationFrame);
+        self.doors.RequestAnimationFrame();
         true
     }
 
@@ -455,11 +516,11 @@ impl ProgrammaticScrollAnimatorSink for FrameProgrammaticScrollAnimatorSink {
     // Source: ProgrammaticScrollAnimator::TickAnimation /
     // ScrollToOffsetWithoutAnimation → ScrollOffsetChanged(kProgrammatic).
     fn ApplyOffset(&self, offset: ProgrammaticScrollOffset) {
-        (self.effects)(ScrollEffect::SetOffset(ScrollOffsetMutation {
+        self.doors.SetScrollOffset(ScrollOffsetMutation {
             node_id: offset.node_id,
             offset: offset.offset,
             scroll_type: ScrollType::kProgrammatic,
-        }));
+        });
     }
 }
 

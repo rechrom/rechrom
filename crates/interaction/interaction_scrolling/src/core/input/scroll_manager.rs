@@ -108,44 +108,13 @@ pub struct ScrollableAreaFacts {
     pub scroll_animator_enabled: bool,
 }
 
-// The receiving scroll owner computes and commits its own native scroll state.
-// It emits only explicit offset results through this synchronous typed output;
-// the manager never reads or retains a second scroll-offset store. The value
-// is the one `FrameHost::SetScrollOffset` takes.
+// The receiving scroll owner computes and commits its own native scroll state
+// and applies it through the frame's doors where Blink applies it
+// (FrameHost::SetScrollOffset for ScrollableArea::SetScrollOffset,
+// FrameScheduler::RequestAnimationFrame for ScrollAnimatorBase::
+// RegisterAndScheduleAnimation); the manager never reads or retains a second
+// scroll-offset store. The value is the one `FrameHost::SetScrollOffset` takes.
 pub use interaction_hit_testing::frame::ScrollOffsetMutation;
-#[derive(Clone, Copy, Debug)]
-pub enum ScrollEffect {
-    /// The source UserScroll callback has completed on this exact area.
-    AnimationCompleted {
-        node_id: u64,
-        scroll_element_id: foundation::CompositorElementId,
-        source_type: ScrollSourceType,
-        mode: ScrollCompletionMode,
-    },
-    SetOffset(ScrollOffsetMutation),
-    ScrollFinished {
-        node_id: u64,
-        scroll_element_id: foundation::CompositorElementId,
-        enqueue_scrollend: bool,
-    },
-    /// A snap position the area scrolls to programmatically, with its
-    /// scroll-behavior (ScrollableArea::SetScrollOffset from SnapForDirection,
-    /// scrollable_area.cc:283-330). The frame's ProgrammaticScrollAnimator
-    /// takes it.
-    ProgrammaticScroll {
-        node_id: u64,
-        offset: ScrollOffset,
-        smooth: bool,
-        source_type: ScrollSourceType,
-    },
-    /// A ScrollAnimator registered its animation for the next frame
-    /// (ScrollAnimatorBase::RegisterAndScheduleAnimation).
-    RequestAnimationFrame,
-    /// ScrollableArea::OnScrollFinished: the hover state under the pointer is
-    /// stale (LocalFrameView::ScheduleHoverUpdate).
-    MarkHoverStateDirty,
-}
-pub type ScrollEffectEmitter = Rc<dyn Fn(ScrollEffect)>;
 
 // Source: scrollable_area.h:97-104; scroll_manager.cc:275-314.
 pub use crate::core::scroll::scrollable_area::ScrollCompletionMode;
@@ -164,19 +133,10 @@ pub struct UserScrollRequest {
 }
 pub trait ScrollableArea {
     fn Facts(&self) -> ScrollableAreaFacts;
-    fn SnapScroll(
-        &self,
-        kind: SnapScrollKind,
-        direction: ScrollDirectionPhysical,
-        emit: &ScrollEffectEmitter,
-    ) -> bool;
-    fn UserScroll(
-        &self,
-        request: UserScrollRequest,
-        completion: ScrollCompletion,
-        emit: &ScrollEffectEmitter,
-    ) -> ScrollConsumption;
-    fn OnScrollFinished(&self, enqueue_scrollend: bool, emit: &ScrollEffectEmitter);
+    fn SnapScroll(&self, kind: SnapScrollKind, direction: ScrollDirectionPhysical) -> bool;
+    fn UserScroll(&self, request: UserScrollRequest, completion: ScrollCompletion)
+        -> ScrollConsumption;
+    fn OnScrollFinished(&self, enqueue_scrollend: bool);
 }
 
 // Source: scroll_manager.cc:47-65,294-311. Each port is one existing owner;
@@ -446,7 +406,6 @@ impl ScrollManager {
             let area = layout_box
                 .AreaForScrolling()
                 .expect("scroll chain box has its scrolling area");
-            let emit = self.services_.ScrollEffects();
             // Source: scroll_manager.cc:244-273.
             let (snap_kind, source_type) = match granularity {
                 ScrollGranularity::kScrollByLine => {
@@ -460,7 +419,7 @@ impl ScrollManager {
                 }
                 _ => unreachable!("LogicalScroll accepts line/page/document granularity"),
             };
-            if area.SnapScroll(snap_kind, physical, &emit) {
+            if area.SnapScroll(snap_kind, physical) {
                 return LogicalScrollResult::kScrolled;
             }
             // Source: scroll_manager.cc:275-311. Both weak owners and the
@@ -470,7 +429,6 @@ impl ScrollManager {
                 .services_
                 .KeyboardEventManager()
                 .map(|keyboard| Rc::downgrade(&keyboard));
-            let completion_emit = emit.clone();
             let completion = Box::new(move |mode| {
                 if let Some(area) = weak_area.upgrade() {
                     let mut enqueue_scrollend = mode == ScrollCompletionMode::kFinished;
@@ -494,15 +452,9 @@ impl ScrollManager {
                             }
                         }
                     }
-                    area.OnScrollFinished(enqueue_scrollend, &completion_emit);
-                    // Source cc:281-311 callback lifetime, after OnScrollFinished
-                    // effects. Do not infer completion from offset settling.
-                    completion_emit(ScrollEffect::AnimationCompleted {
-                        node_id: facts.node_id,
-                        scroll_element_id: facts.scroll_element_id,
-                        source_type,
-                        mode,
-                    });
+                    // Source cc:281-311 callback lifetime: completion is this
+                    // callback, never inferred from offset settling.
+                    area.OnScrollFinished(enqueue_scrollend);
                 }
             });
             let consumption = area.UserScroll(
@@ -512,7 +464,6 @@ impl ScrollManager {
                     source_type,
                 },
                 completion,
-                &emit,
             );
             if consumption.DidScroll() {
                 return LogicalScrollResult::kScrolled;
