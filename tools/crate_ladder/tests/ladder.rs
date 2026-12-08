@@ -136,7 +136,10 @@ const ENGINES: &[Engine] = &[
             "style_match",
             "style_resolve",
         ],
-        uses: &["dom_node", "cssom"],
+        // StyleResolver::ApplyAnimatedStyle -> CSSAnimations::CalculateAnimationUpdate
+        // (core/animation/css/css_animations.cc): Style computes each element's
+        // animation update at recalc.
+        uses: &["dom_node", "cssom", "animation"],
     },
     Engine {
         name: "Layout",

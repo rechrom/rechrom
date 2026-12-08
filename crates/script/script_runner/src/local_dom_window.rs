@@ -46,6 +46,9 @@ use webapi::web_api_engine::{WebApiEffect, WebApiEngine, WebApiMutation};
 /// Document mutation and animation owners the frame routes, its anchor
 /// navigation client and its LocalFrameClient's error report.
 pub trait DOMWindowFrame {
+    /// LocalFrame::IsMainFrame (frame.h): the frame has no parent, so its
+    /// Window gets the Agent's main realm.
+    fn IsMainFrame(&self) -> bool;
     /// LocalFrame::StartNavigation (FrameLoader::StartNavigation's head):
     /// a navigation the Window's script, Location or Navigation API asked
     /// for, with the FrameLoadRequest it came from when there is one.

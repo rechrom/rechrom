@@ -178,17 +178,14 @@ impl WindowAgent {
             .collect()
     }
 
-    /// The first frame that initializes a Window is the Agent's outermost
-    /// frame; is `frame` that frame?
+    /// Records `frame` as the Agent's main frame when it has no parent
+    /// (LocalFrame::IsMainFrame); is `frame` the main frame?
     fn ClaimMainFrame(&self, frame: &Weak<dyn DOMWindowFrame>) -> bool {
-        let mut main = self.main_frame.borrow_mut();
-        match &*main {
-            Some(existing) => std::ptr::addr_eq(existing.as_ptr(), frame.as_ptr()),
-            None => {
-                *main = Some(frame.clone());
-                true
-            }
+        let is_main = frame.upgrade().is_some_and(|frame| frame.IsMainFrame());
+        if is_main {
+            *self.main_frame.borrow_mut() = Some(frame.clone());
         }
+        is_main
     }
 
     fn IsMainFrame(&self, frame: &Weak<dyn DOMWindowFrame>) -> bool {
