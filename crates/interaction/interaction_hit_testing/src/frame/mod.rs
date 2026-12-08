@@ -1,31 +1,56 @@
 //! One borrowed, read-only view of a LocalFrame as Blink core/input,
 //! core/editing and core/page read it directly (LocalFrameView, its Document,
-//! LayoutView and PaintLayers), the frame tree it is reached through, and the
-//! one upward host for what a view cannot do (lifecycle, Layout mutation,
-//! scroll routing, editing-style computation, drag-image paint).
+//! LayoutView and PaintLayers), and the frame's upward doors for what a view
+//! cannot do. The embedder implements exactly these four traits:
+//!
+//! - [`FrameHost`]: the FrameTree, the lifecycle door, the view door, Layout
+//!   and Style mutation, SetScrollOffset, scroll routing, scrollbar paint
+//!   invalidation, editing-style computation and drag-image paint;
+//! - [`ChromeClient`]: Page-level synchronous answers (drag start, focus
+//!   handoff, keyboard modifiers, clipboard, AX, plugins, directory drops);
+//! - `LocalFrameClient` (navigation and loading; it names FrameLoadRequest,
+//!   so it lives with it in `interaction_default::core::frame`);
+//! - [`FrameScheduler`]: handle-only tasks, clocks, the visual-update and
+//!   animation requests and the compositor input queue.
 //!
 //! Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15:
 //! core/frame/local_frame_view.h/.cc, core/frame/visual_viewport.cc,
-//! core/page/frame_tree.h.
+//! core/page/frame_tree.h, core/page/chrome_client.h,
+//! platform/scheduler/public/frame_scheduler.h.
 //!
 //! Borrowing rule (Blink's "take a view per query, never hold one across
 //! dispatch"): a [`FrameView`] exists only inside the closure the embedder
-//! lends it to ([`FrameHost::WithFrameView`], [`FrameTreeView::WithFrame`]);
+//! lends it to ([`FrameHost::WithFrameView`], [`FrameHost::WithFrame`]);
 //! results leave as owned values (`dom::Node`, geometry, identities). While a
 //! view is open no lifecycle, mutation or dispatch door may run
 //! ([`FrameViewScope`], [`AssertNoFrameViewOpen`]).
 #![allow(non_snake_case)]
 
+pub mod chrome_client;
 pub mod conversions;
 pub mod frame_host;
+pub mod frame_scheduler;
 pub mod frame_tree;
 pub mod frame_view;
 
+pub use chrome_client::{ChromeClient, FocusType};
 pub use frame_host::{
     DragImageRequest, DragImageResult, EditingStyleAnswer, EditingStyleQuery, FrameHost,
-    LifecycleTarget, PaintedDragImage,
+    LifecycleTarget, PaintedDragImage, ScrollOffsetMutation, ScrollbarPaintInvalidation,
 };
+pub use frame_scheduler::{FrameScheduler, FrameTaskHandle, FrameTaskType, ScrollbarGesture};
 pub use frame_tree::{FrameRef, FrameTreeChildFrames, FrameTreeView, FrameViewLifecycle};
+// The values the doors and the view carry (crate `interaction_output`).
+pub use interaction_output::core::editing::clipboard_values::{
+    ClipboardAccessPolicy, ClipboardHostError, ClipboardHtml, PrimaryClipboardSnapshot,
+};
+pub use interaction_output::core::editing::editing_behavior::{
+    EditingBehaviorType, InteractionTextSettings,
+};
+pub use interaction_output::core::input::cursor_values::{
+    CursorScreenInfo, ResidentCursorHostMetrics,
+};
+pub use interaction_output::core::page::system_drag::{SystemDragRequest, SystemDragSupport};
 pub use frame_view::{
     FrameView, FrameViewError, FrameViewProof, FrameViewState, PageViewState, WidgetScreenGeometry,
 };

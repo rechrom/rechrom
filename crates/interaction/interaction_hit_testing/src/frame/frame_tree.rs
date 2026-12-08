@@ -1,12 +1,13 @@
 //! Blink core/page FrameTree as Interaction reaches it: parent, children,
 //! owner elements and a nested [`FrameView`] of another frame. The frame tree
-//! and its LocalFrame owners live in the embedder (browser); this trait is
-//! the one small facet it implements for the tree.
+//! and its LocalFrame owners live in the embedder (browser); its methods are
+//! [`FrameHost`]'s (the one upward trait for the frame's owners).
 //!
 //! [`FrameTreeChildFrames`] is LayoutEmbeddedContent's child-frame query
 //! (layout_embedded_content.cc:236-277 entering the child LayoutView's
-//! HitTestNoLifecycleUpdate, layout_view.cc:160-231) over that facet.
+//! HitTestNoLifecycleUpdate, layout_view.cc:160-231) over that host.
 
+use super::frame_host::FrameHost;
 use super::frame_view::{FrameView, FrameViewError};
 use super::InteractionFrameId;
 use crate::core::layout::{
@@ -36,59 +37,17 @@ pub enum FrameRef {
     None,
 }
 
-/// The Page's FrameTree seen from Interaction (frame_tree.h, frame.h,
-/// html_frame_owner_element.h).
-// Kept: embedder service (core/frame FrameTree and the LocalFrame owners live
-// in browser).
-pub trait FrameTreeView {
-    /// Page::MainFrame (the local root).
-    fn Root(&self) -> InteractionFrameId;
-    /// Frame::Tree().Parent(); None for the main frame or a detached frame.
-    fn Parent(&self, frame: InteractionFrameId) -> Option<InteractionFrameId>;
-    /// Frame::Tree() children in tree order.
-    fn Children(&self, frame: InteractionFrameId) -> Vec<InteractionFrameId>;
-    /// Frame::DeprecatedLocalOwner: the HTMLFrameOwnerElement of `frame` in
-    /// its parent's Document (its node handle).
-    fn OwnerElement(&self, frame: InteractionFrameId) -> Option<dom::Node>;
-    /// HTMLFrameOwnerElement::ContentFrame of `owner` (a node of the
-    /// Document of `parent`).
-    fn ContentFrame(&self, parent: InteractionFrameId, owner: &dom::Node) -> FrameRef;
-    /// The frame's current Document generation (bumped when its Document is
-    /// replaced); None once the frame left the tree.
-    fn Generation(&self, frame: InteractionFrameId) -> Option<u64>;
-    /// Lends `frame`'s [`FrameView`] for one nested read (a child-frame
-    /// descent, a conversion through the parent view). Shared borrows only;
-    /// `Busy` when an owner is borrowed mutably up the stack.
-    fn WithFrame(
-        &self,
-        frame: InteractionFrameId,
-        read: &mut dyn FnMut(&FrameView<'_>),
-    ) -> Result<(), FrameViewError>;
-}
-
-impl dyn FrameTreeView + '_ {
-    /// [`FrameTreeView::WithFrame`] returning the closure's value.
-    pub fn ReadFrame<T>(
-        &self,
-        frame: InteractionFrameId,
-        read: impl FnOnce(&FrameView<'_>) -> T,
-    ) -> Result<T, FrameViewError> {
-        let mut read = Some(read);
-        let mut value = None;
-        self.WithFrame(frame, &mut |view| {
-            if let Some(read) = read.take() {
-                value = Some(read(view));
-            }
-        })?;
-        value.ok_or(FrameViewError::Detached)
-    }
-}
+/// Deprecated name of the frame-tree half of [`FrameHost`] (R9 folded the
+/// FrameTree methods into the one upward trait). Every `FrameHost` is one;
+/// the coordinator removes the alias once nothing names it.
+pub trait FrameTreeView: FrameHost {}
+impl<T: FrameHost + ?Sized> FrameTreeView for T {}
 
 /// LayoutEmbeddedContent's same-local-root child-frame queries over the
 /// frame tree: each child is re-validated by its Document generation and
 /// read through a nested [`FrameView`] (no retained frame index).
 pub struct FrameTreeChildFrames<'a> {
-    pub tree: &'a dyn FrameTreeView,
+    pub tree: &'a dyn FrameHost,
 }
 
 impl PreparedLocalChildFrameQueries for FrameTreeChildFrames<'_> {
@@ -111,7 +70,7 @@ impl PreparedLocalChildFrameQueries for FrameTreeChildFrames<'_> {
 /// One child LocalFrame's query, valid while the frame keeps the Document
 /// generation it was opened for.
 struct ChildFrameQuery<'a> {
-    tree: &'a dyn FrameTreeView,
+    tree: &'a dyn FrameHost,
     frame: InteractionFrameId,
     generation: u64,
 }

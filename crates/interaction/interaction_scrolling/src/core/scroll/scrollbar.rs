@@ -16,13 +16,10 @@ use interaction_input::{
     ui::events::types::scroll_types::ScrollGranularity,
 };
 use std::time::Duration;
-#[derive(Clone, Copy, Debug)]
-pub struct ScrollbarGesture {
-    pub scroll_element_id: CompositorElementId,
-    pub delta: Vector2dF,
-    pub granularity: ScrollGranularity,
-    pub gesture_type: Type,
-}
+/// The injected scrollbar gesture (Scrollbar::InjectScrollGesture* through
+/// the compositor input queue): the value FrameScheduler::PostInputToImpl
+/// carries, defined next to the frame's upward doors.
+pub use interaction_hit_testing::frame::ScrollbarGesture;
 // Preserve the pointer facade path for the owning PaintLayerScrollableArea methods.
 pub use crate::core::paint::paint_layer_scrollable_area::{
     PressedPartUseFeatures, ScrollbarThumbUse, ThumbUseFeature,

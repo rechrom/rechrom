@@ -15,10 +15,11 @@ use std::{io, rc::Rc, time::Duration};
 
 pub use interaction_hit_testing::frame::{
     AssertNoFrameViewOpen, DragImageRequest, DragImageResult, EditingStyleAnswer,
-    EditingStyleQuery, FrameHost, FrameRef, FrameTreeChildFrames, FrameTreeView, FrameView,
-    FrameViewError, FrameViewLifecycle, FrameViewProof, FrameViewScope, FrameViewState,
-    InteractionFrameId, IsFrameViewOpen, LifecycleTarget, PageViewState, PaintedDragImage,
-    WidgetScreenGeometry,
+    EditingStyleQuery, FrameHost, FrameRef, FrameTaskHandle, FrameTaskType,
+    FrameTreeChildFrames, FrameTreeView, FrameView, FrameViewError, FrameViewLifecycle,
+    FrameViewProof, FrameViewScope, FrameViewState, InteractionFrameId, IsFrameViewOpen,
+    LifecycleTarget, PageViewState, PaintedDragImage, ScrollOffsetMutation,
+    ScrollbarPaintInvalidation, WidgetScreenGeometry,
 };
 
 use interaction_editing::core::editing::editing_behavior::InteractionTextSettings;
@@ -29,6 +30,11 @@ use interaction_scrolling::core::scroll::scrollbar::ScrollbarGesture;
 /// autoscroll, focus handoff, keyboard modifiers and the clipboard, popups,
 /// plugins, accessibility and input-timing notifications. Cursor changes are
 /// not here: they leave as `InteractionOutput`.
+///
+/// Deprecated (R9): superseded by the layer-1
+/// `interaction_hit_testing::frame::ChromeClient` (re-exported as
+/// `embedder::frame::doors::ChromeClient`); a frame attached through
+/// `InteractionEngine::Attach` gets this one bridged over it.
 // Kept: Chromium virtual (ChromeClient, chrome_client.h; implemented in
 // browser).
 pub trait ChromeClient {
@@ -44,19 +50,11 @@ pub trait ChromeClient {
 }
 
 
-/// What a frame posts to its task runners (TaskType, task_type.h).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FrameTaskType {
-    /// kUserInteraction (EventHandler timers, select restore, popups).
-    UserInteraction,
-    /// kInternalDefault (scrollbar timers).
-    InternalDefault,
-    /// kNavigation (delayed anchor navigation).
-    Navigation,
-}
-
 /// A task a frame posts; it comes back to the frame through
-/// `InteractionMutation` (typed tasks) or runs as posted (closures).
+/// `InteractionMutation` (typed tasks) or runs as posted (closures). Under
+/// the R9 handle-only scheduler (`interaction_hit_testing::frame::
+/// FrameScheduler`) the frame's `FrameTaskQueue` keeps it under its handle
+/// and `InteractionMutation::RunTask` runs it.
 pub enum FrameTask {
     /// EventHandler::HoverTimerFired / CursorUpdateTimerFired /
     /// ActiveIntervalTimerFired (back as `InteractionMutation::EventHandlerTimer`).
@@ -70,13 +68,15 @@ pub enum FrameTask {
     Closure(Box<dyn FnOnce()>),
 }
 
-/// A posted task's handle, for cancellation (TaskHandle).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct FrameTaskHandle(pub u64);
-
 /// Blink FrameScheduler / the frame's task runners and clocks, and the
 /// visual-update request (frame_scheduler.h, local_frame_view.cc
 /// ScheduleAnimation, page_animator.cc).
+///
+/// Deprecated (R9): superseded by the handle-only layer-1
+/// `interaction_hit_testing::frame::FrameScheduler` (re-exported as
+/// `embedder::frame::doors::FrameScheduler`); a frame attached through
+/// `InteractionEngine::Attach` gets this one bridged over it and its
+/// `FrameTaskQueue`.
 // Kept: embedder service (the Page's event loop, clocks and compositor
 // input queue).
 pub trait FrameScheduler {

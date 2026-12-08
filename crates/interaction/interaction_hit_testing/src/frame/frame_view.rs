@@ -7,8 +7,10 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use super::frame_tree::FrameTreeView;
+use super::frame_host::FrameHost;
 use super::{FrameViewScope, InteractionFrameId};
+use interaction_output::core::editing::editing_behavior::InteractionTextSettings;
+use interaction_output::core::input::cursor_values::{CursorScreenInfo, SizeF};
 use crate::core::dom::node::InteractionDocument;
 use crate::core::layout::layout_view::LayoutViewHitTestState;
 use crate::resident::editing_positions::ResidentEditingPositionQueries;
@@ -73,6 +75,13 @@ pub struct FrameViewState {
     pub rect_in_parent_stable_since: i64,
     /// LocalFrameView::rect_in_parent_stable_since_for_iov2_.
     pub rect_in_parent_stable_since_for_iov2: i64,
+    /// EventHandler's HitTestCache key for the cursor update
+    /// (event_handler.cc UpdateCursor / CursorUpdateTimerFired over
+    /// HitTestCache, hit_test_cache.cc): the frame's sequence, its DOM
+    /// collection membership and its DOM/layout revision. A cursor hit test
+    /// whose key and point are unchanged is answered from the cache. None
+    /// when the frame cannot prove an unchanged tree.
+    pub cursor_cache_key: Option<(u64, u64, u64)>,
 }
 
 /// The local root widget's screen placement (WebFrameWidgetImpl's screen
@@ -86,7 +95,7 @@ pub struct WidgetScreenGeometry {
 /// The Page, WebViewImpl and VisualViewport values a frame reaches through
 /// LocalFrame::GetPage (page.h, visual_viewport.h, web_view_impl.h). One
 /// value per Page view; every frame's view lends the same one.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct PageViewState {
     /// VisualViewport::Scale (the page scale factor).
     pub page_scale: f32,
@@ -112,6 +121,20 @@ pub struct PageViewState {
     /// as the non-located context menu reads it (event_handler.cc
     /// ShowNonLocatedContextMenu), whether or not the page scale can change.
     pub widget_viewport_size: ::gfx::Size,
+    /// ChromeClient::GetScreenInfo and the preferred color scheme SelectCursor
+    /// reads (event_handler.cc:668-687); None until the native widget
+    /// installs its cursor metrics.
+    pub cursor_screen_info: Option<CursorScreenInfo>,
+    /// The native cursor size in DIP (render_widget_host_view_base.cc
+    /// GetScreenInfo cursor size), when the widget reported one.
+    pub system_cursor_size_dip: Option<SizeF>,
+    /// Page::GetSettings's editing behavior and the platform UI locale
+    /// (Settings::GetEditingBehaviorType, Platform::DefaultLocale); None
+    /// while the embedder installed none.
+    pub text_settings: Option<InteractionTextSettings>,
+    /// VisualViewport::MaximumScrollOffset (visual_viewport.cc), as the
+    /// middle-click autoscroll reads it.
+    pub visual_viewport_max_scroll_offset: ::gfx::Vector2dF,
 }
 
 impl Default for PageViewState {
@@ -126,6 +149,10 @@ impl Default for PageViewState {
             accepts_load_drops: false,
             widget_screen: None,
             widget_viewport_size: ::gfx::Size::default(),
+            cursor_screen_info: None,
+            system_cursor_size_dip: None,
+            text_settings: None,
+            visual_viewport_max_scroll_offset: ::gfx::Vector2dF::default(),
         }
     }
 }
@@ -184,8 +211,9 @@ pub struct FrameView<'v> {
     pub view: FrameViewState,
     /// Page-level values.
     pub page: &'v PageViewState,
-    /// The frame tree, for parent/child views (nested `WithFrame`).
-    pub tree: &'v dyn FrameTreeView,
+    /// The frame tree's host, for parent/child views (nested `WithFrame`)
+    /// and the tree relations (FrameHost's FrameTree methods).
+    pub tree: &'v dyn FrameHost,
     pub proof: FrameViewProof<'v>,
 }
 

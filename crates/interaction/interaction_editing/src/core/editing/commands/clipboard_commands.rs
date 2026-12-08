@@ -2,34 +2,11 @@
 //! an embedding service; event cancellation, frame reentry and editing gates
 //! remain in the command owner. A snapshot is scoped to one Paste invocation.
 
-#[derive(Clone, Default)]
-pub struct PrimaryClipboardSnapshot {
-    pub plain_text: String,
-    pub html: Option<ClipboardHtml>,
-    pub smart_replace: bool,
-    pub rtf: Option<String>,
-    pub svg: Option<String>,
-    pub uri_list: Option<String>,
-    /// Canonical immutable File owners survive paste/beforeinput reentry.
-    pub png: Option<std::sync::Arc<interaction_event_dispatch::core::fileapi::file::File>>,
-    pub files: Vec<std::sync::Arc<interaction_event_dispatch::core::fileapi::file::File>>,
-    /// Chromium's DataTransfer custom-data map contains UTF-16 strings, not
-    /// arbitrary native clipboard flavors. Preserve unpaired surrogate units.
-    pub custom_data: Vec<(String, Vec<u16>)>,
-}
-#[derive(Clone)]
-pub struct ClipboardHtml {
-    pub markup: String,
-    pub source_url: String,
-    pub fragment_start: u32,
-    pub fragment_end: u32,
-}
-#[derive(Clone, Copy, Debug)]
-pub enum ClipboardHostError {
-    Unavailable,
-    ReadFailed,
-    WriteFailed,
-}
+// The clipboard values the upward ChromeClient carries live in the output
+// leaf (next to FrameView's doors); this module keeps their paths.
+pub use interaction_output::core::editing::clipboard_values::{
+    ClipboardAccessPolicy, ClipboardHostError, ClipboardHtml, PrimaryClipboardSnapshot,
+};
 // Kept: embedder service (Blink SystemClipboard / mojom ClipboardHost).
 pub trait ClipboardHost {
     fn ReadPrimarySelection(&self) -> Result<PrimaryClipboardSnapshot, ClipboardHostError>;
@@ -42,13 +19,6 @@ pub trait ClipboardHost {
     ) -> Result<(), ClipboardHostError> {
         Err(ClipboardHostError::Unavailable)
     }
-}
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ClipboardAccessPolicy {
-    pub javascript_can_access_clipboard: bool,
-    pub dom_paste_allowed: bool,
-    pub allow_read: bool,
-    pub allow_write: bool,
 }
 pub fn CanReadClipboard(
     policy: ClipboardAccessPolicy,

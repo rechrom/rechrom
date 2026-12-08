@@ -105,23 +105,9 @@ impl DragController {
     }
 }
 
-/// Immutable ChromeClient::StartDragging packet. The live DataTransfer and DOM
-/// identities stay on the document sequence; only serialized data and immutable
-/// raster pixels cross to the native host.
-#[derive(Clone)]
-pub struct SystemDragRequest {
-    pub data: WebDragData,
-    pub source_operations: u32,
-    pub image: Option<Arc<DragImageBitmap>>,
-    pub cursor_offset: (i32, i32),
-    pub drag_object_rect: gfx::Rect,
-    pub pointer_id: i32,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SystemDragSupport {
-    Supported,
-    Unsupported,
-}
+/// Immutable ChromeClient::StartDragging packet and its answer, defined in the
+/// output leaf so the upward ChromeClient (next to FrameView) names them.
+pub use interaction_output::core::page::system_drag::{SystemDragRequest, SystemDragSupport};
 #[derive(Clone, Default)]
 pub struct DragOverlay {
     pub image: Option<Arc<DragImageBitmap>>,

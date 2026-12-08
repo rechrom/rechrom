@@ -1399,7 +1399,7 @@ impl<'a> Interaction<'a> {
     /// The frame's identity and FrameHost (LocalFrame / LocalFrameView).
     pub(crate) fn SetFrameHost(&self, host: crate::frame_host::FrameHostBinding) {
         let local_root =
-            interaction_hit_testing::frame::FrameTreeView::Root(&*host.host) == host.frame;
+            interaction_hit_testing::frame::FrameHost::Root(&*host.host) == host.frame;
         // LocalFrame::View() for the frame's editing owners (the positions a
         // hit node hands on).
         self.units.editing.BindFrameHost(host.clone());

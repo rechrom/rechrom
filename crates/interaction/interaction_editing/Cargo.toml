@@ -14,6 +14,9 @@ interaction_scrolling = { path = "../interaction_scrolling" }
 base64 = "0.22"
 interaction_event_dispatch = { path = "../interaction_event_dispatch" }
 interaction_input = { path = "../interaction_input" }
+# The clipboard and editing-behavior values the upward ChromeClient and
+# PageViewState carry (re-exported by clipboard_commands / editing_behavior).
+interaction_output = { path = "../interaction_output" }
 
 # Blink editing reads and edits the live DOM arena directly (markup
 # serialization, fragment creation); Layout facts stay behind the remaining

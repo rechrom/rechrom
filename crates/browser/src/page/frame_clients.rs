@@ -197,3 +197,284 @@ impl FrameClient {
         Some(page.compositor_executor.TimeTicks(std::time::Instant::now()))
     }
 }
+
+// ---------------------------------------------------------------------------
+// R9 P0: the frame's upward doors (`interaction::embedder::frame::doors`).
+// FrameHost is the frame tree's `FrameViewHost` (frame_view_host.rs); the
+// ChromeClient, LocalFrameClient and handle-only FrameScheduler are the frame
+// client's, forwarding to the per-area implementations until the slices move
+// their callers onto these doors.
+// ---------------------------------------------------------------------------
+
+#[allow(non_snake_case)]
+impl FrameClient {
+    /// FrameScheduler::PostCancellableDelayedTask with no payload: the frame's
+    /// Interaction keeps the task body under the returned handle, and the
+    /// Page's ordered interaction task queue runs it back as
+    /// `InteractionMutation::RunTask(handle)` on the frame, keyed by the
+    /// frame's active Document (a replaced Document's tasks are discarded).
+    pub(crate) fn PostHandleTask(
+        &self,
+        frame: InteractionFrameId,
+        delay: std::time::Duration,
+    ) -> io::Result<FrameTaskHandle> {
+        let detached = || io::Error::other("frame task runner: the frame left its Page");
+        let page = self.Page().ok_or_else(detached)?;
+        let doc = self.Document().ok_or_else(detached)?;
+        let key = {
+            let owner = doc.document.borrow();
+            let document = owner.GetDocument();
+            document.IsActive().then(|| document.RootHandle())
+        }
+        .ok_or_else(detached)?;
+        let handle = Rc::new(std::cell::Cell::new(0u64));
+        let task: Box<dyn FnOnce()> = {
+            let page = Rc::downgrade(&page);
+            let doc = Rc::downgrade(&doc);
+            let handle = handle.clone();
+            Box::new(move || {
+                let (Some(page), Some(doc)) = (page.upgrade(), doc.upgrade()) else {
+                    return;
+                };
+                let document = doc.document.Handle();
+                let result = page.interaction_engine.Apply(
+                    frame,
+                    interaction::mutation::InteractionMutation::RunTask(FrameTaskHandle(
+                        handle.get(),
+                    )),
+                    interaction::mutation::TurnScope::Document(&document).into(),
+                );
+                match result {
+                    // A detached frame's tasks run nothing.
+                    Ok(_) | Err(interaction::output::InteractionError::DetachedFrame) => {}
+                    Err(error) => panic!("frame task: {error}"),
+                }
+            })
+        };
+        let id = page.popup_tasks.Post(
+            key,
+            delay.as_secs_f64(),
+            PageInteractionTask::FormRestore(Rc::new(RefCell::new(Some(task)))),
+        );
+        handle.set(id.0);
+        Ok(FrameTaskHandle(id.0))
+    }
+}
+
+impl interaction::embedder::frame::doors::ChromeClient for FrameClient {
+    fn StartDragging(
+        &self,
+        _frame: InteractionFrameId,
+        request: interaction::embedder::frame::doors::SystemDragRequest,
+    ) -> interaction::embedder::frame::doors::SystemDragSupport {
+        interaction::embedder::event_handler::MouseFrameGeometry::StartSystemDrag(self, request)
+    }
+    fn CanTakeFocus(&self, direction: interaction::embedder::frame::doors::FocusType) -> bool {
+        interaction::embedder::focus::LocalFrameFocusHost::CanTakeFocus(self, direction)
+    }
+    fn TakeFocus(&self, direction: interaction::embedder::frame::doors::FocusType) {
+        interaction::embedder::focus::LocalFrameFocusHost::TakeFocus(self, direction)
+    }
+    fn CurrentKeyboardModifiers(
+        &self,
+    ) -> Result<interaction::embedder::event_handler::NativeKeyboardModifiers, &'static str> {
+        interaction::embedder::editing::PageFrameSelectionHost::CurrentKeyboardModifiers(self)
+    }
+    fn ClipboardAccessPolicy(
+        &self,
+        _frame: InteractionFrameId,
+    ) -> interaction::embedder::frame::doors::ClipboardAccessPolicy {
+        interaction::embedder::editing::PageFrameSelectionHost::ClipboardAccessPolicy(self)
+    }
+    fn ReadClipboard(
+        &self,
+    ) -> Result<
+        interaction::embedder::frame::doors::PrimaryClipboardSnapshot,
+        interaction::embedder::frame::doors::ClipboardHostError,
+    > {
+        interaction::embedder::editing::PageFrameSelectionHost::ReadClipboard(self)
+    }
+    fn WriteClipboard(
+        &self,
+        snapshot: &interaction::embedder::frame::doors::PrimaryClipboardSnapshot,
+    ) -> Result<(), interaction::embedder::frame::doors::ClipboardHostError> {
+        interaction::embedder::editing::PageFrameSelectionHost::WriteClipboard(self, snapshot)
+    }
+    fn ReadPrimarySelection(
+        &self,
+    ) -> Result<
+        interaction::embedder::frame::doors::PrimaryClipboardSnapshot,
+        interaction::embedder::frame::doors::ClipboardHostError,
+    > {
+        interaction::embedder::editing::PageFrameSelectionHost::ReadPrimarySelection(self)
+    }
+    fn MultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]> {
+        FrameClient::SelectMultipleOptionsSelectedText(self, count)
+    }
+    fn HasExistingAXObjectCache(&self) -> bool {
+        FrameClient::SelectHasExistingAXObjectCache(self)
+    }
+    fn PluginSupportsKeyboardFocus(&self, owner: dom::Node) -> Option<bool> {
+        interaction::embedder::event_handler::InteractionHost::PluginSupportsKeyboardFocus(
+            self, owner,
+        )
+    }
+    fn EnumerateDroppedDirectory(
+        &self,
+        _frame: InteractionFrameId,
+        target: u64,
+        directory: std::sync::Arc<fileapi::File>,
+    ) -> bool {
+        interaction::embedder::event_handler::MouseFrameGeometry::EnumerateDroppedDirectory(
+            self, target, directory,
+        )
+    }
+    fn InteractionTextSettings(
+        &self,
+    ) -> Option<interaction::embedder::frame::doors::InteractionTextSettings> {
+        FrameClient::PageInteractionTextSettings(self)
+    }
+}
+
+impl interaction::embedder::frame::doors::FrameScheduler for FrameClient {
+    fn PostDelayedTask(
+        &self,
+        frame: InteractionFrameId,
+        _task_type: FrameTaskType,
+        delay: std::time::Duration,
+    ) -> io::Result<FrameTaskHandle> {
+        FrameClient::PostHandleTask(self, frame, delay)
+    }
+    fn CancelTask(&self, frame: InteractionFrameId, handle: FrameTaskHandle) {
+        FrameClient::CancelTask(self, frame, handle)
+    }
+    fn Now(&self) -> interaction::events::TimeTicks {
+        self.Page().map_or_else(interaction::events::TimeTicks::new, |page| {
+            let clock = page.InteractionEventClock();
+            interaction::events::EventClock::Now(&*clock)
+        })
+    }
+    fn AnimationTime(&self) -> Option<CompositorTimeTicks> {
+        FrameClient::AnimationTime(self)
+    }
+    fn InputTime(&self, instant: std::time::Instant) -> interaction::events::TimeTicks {
+        self.Page().map_or_else(interaction::events::TimeTicks::new, |page| {
+            interaction::input_events::HostInputClock::TimeForInstant(
+                &*page.compositor_executor,
+                instant,
+            )
+        })
+    }
+    fn ScheduleVisualUpdate(&self, frame: InteractionFrameId) {
+        FrameClient::ScheduleVisualUpdate(self, frame)
+    }
+    /// ChromeClient::ScheduleAnimation for an animation the frame ticks
+    /// itself: the Page's next BeginFrame runs the animations.
+    fn RequestAnimationFrame(&self, _frame: InteractionFrameId) {
+        if let Some(page) = self.Page() {
+            page.animation_begin_frame_requested.set(true);
+        }
+    }
+    fn PostInputToImpl(
+        &self,
+        request: interaction::embedder::frame::doors::ScrollbarGesture,
+    ) -> io::Result<()> {
+        FrameClient::PostInputToImpl(self, request)
+    }
+}
+
+impl interaction::embedder::frame::doors::LocalFrameClient for FrameClient {
+    /// LocalFrame::Navigate(request, kStandard) of this frame: the request's
+    /// `_self` target resolves to this frame.
+    fn Navigate(
+        &self,
+        request: Rc<interaction::embedder::navigation::FrameLoadRequest>,
+        policy: interaction::embedder::navigation::NavigationPolicy,
+    ) {
+        use interaction::embedder::navigation::html_anchor_element::{
+            AnchorNavigationLookup, AnchorNavigationTarget,
+        };
+        request.navigation_policy.set(policy);
+        match interaction::embedder::navigation::AnchorNavigationHost::FindOrCreateFrameForNavigation(
+            self, &request, "_self",
+        ) {
+            AnchorNavigationLookup::Ready(target) => target.NavigateStandard(request),
+            AnchorNavigationLookup::Pending(pending) => pending.Resume(Box::new(
+                move |target: Option<Rc<dyn AnchorNavigationTarget>>| {
+                    if let Some(target) = target {
+                        target.NavigateStandard(request);
+                    }
+                },
+            )),
+            AnchorNavigationLookup::Denied => {}
+        }
+    }
+    fn FindOrCreateFrameForNavigation(
+        &self,
+        request: &Rc<interaction::embedder::navigation::FrameLoadRequest>,
+        target: &str,
+    ) -> interaction::embedder::navigation::html_anchor_element::AnchorNavigationLookup {
+        interaction::embedder::navigation::AnchorNavigationHost::FindOrCreateFrameForNavigation(
+            self, request, target,
+        )
+    }
+    fn DownloadURL(&self, request: Rc<interaction::embedder::navigation::ResourceRequest>) {
+        interaction::embedder::navigation::AnchorNavigationHost::DownloadURL(self, request)
+    }
+    fn FetchLinkAuditPing(
+        &self,
+        invocation: Option<&dyn interaction::embedder::navigation::ScriptInvocation>,
+        request: Rc<interaction::embedder::navigation::ResourceRequest>,
+    ) {
+        interaction::embedder::navigation::AnchorNavigationHost::FetchLinkAuditPing(
+            self, invocation, request,
+        )
+    }
+    fn DispatchNavigateEvent(
+        &self,
+        invocation: &dyn interaction::embedder::navigation::ScriptInvocation,
+        params: interaction::embedder::navigation::DownloadNavigateEventParams,
+    ) -> interaction::embedder::navigation::NavigateDispatchResult {
+        interaction::embedder::navigation::AnchorNavigationApi::DispatchNavigateEvent(
+            self, invocation, params,
+        )
+    }
+    fn InformAboutCanceledNavigationDropped(
+        &self,
+        invocation: &dyn interaction::embedder::navigation::ScriptInvocation,
+    ) {
+        interaction::embedder::navigation::AnchorNavigationApi::InformAboutCanceledNavigationDropped(
+            self, invocation,
+        )
+    }
+    fn PrepareFormNavigation(
+        &self,
+        target: &interaction::embedder::navigation::FrameNavigationTarget,
+        events: &dyn interaction::embedder::navigation::DefaultActionsHost,
+    ) -> bool {
+        interaction::output::FormNavigationPreparation::Prepare(self, target, events)
+    }
+    fn InitiatorStateToken(&self) -> [u64; 2] {
+        interaction::embedder::navigation::AnchorNavigationHost::InitiatorStateToken(self)
+    }
+    fn DocumentReferrerPolicy(&self) -> interaction::embedder::navigation::ReferrerPolicy {
+        interaction::embedder::navigation::FrameLoadRequestEnvironment::DocumentReferrerPolicy(self)
+    }
+    fn ReportPartitioningBlobURLIssue(&self, url: &str) {
+        interaction::embedder::navigation::FrameLoadRequestEnvironment::ReportPartitioningBlobURLIssue(
+            self, url,
+        )
+    }
+    fn DidChangeInitialScrollState(&self) {
+        interaction::embedder::editing::PageFrameSelectionHost::ApplyEffect(
+            self,
+            interaction::embedder::editing::FrameSelectionEffect::MarkInitialScrollWasScrolledByUser,
+        )
+    }
+    fn PrefetchDNS(&self, url: &str) {
+        interaction::embedder::event_handler::PageEventHandlerChromeClient::PrefetchDNSForMouseOver(
+            self,
+            Some(url),
+        )
+    }
+}

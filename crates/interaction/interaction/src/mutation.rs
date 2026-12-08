@@ -34,6 +34,14 @@ use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
 
 /// Identity of one LocalFrame: the Page frame tree's frame token.
 pub use interaction_hit_testing::frame::InteractionFrameId;
+/// The handle of a task the frame posted on its FrameScheduler
+/// (`InteractionMutation::RunTask`).
+pub use interaction_hit_testing::frame::FrameTaskHandle;
+/// What `InteractionEngine::Attach` hands a frame (Blink's LocalFrame
+/// constructor members) and the Page's one output sink.
+pub use crate::frame_attachment::{FrameAttachment, PageOutputSink};
+/// The script runtime a turn lends (`FrameTurn::script`).
+pub use interaction_event_dispatch::bindings::script_invocation::ScriptInvocation;
 /// The construction values of `InteractionBinding::FrameHost` and
 /// `InteractionBinding::FrameClients`.
 pub use crate::frame_host::{FrameClients, FrameHostBinding};
@@ -121,6 +129,13 @@ pub enum InteractionMutation<'m> {
     /// ScrollableArea recorded for a native scrollbar part (core/scroll/
     /// scrollbar.cc), handed to the frame's scrollbar controls.
     NativeScrollbarActivities(Vec<layout::values::NativeScrollbarActivity>),
+    /// A task the frame posted on its FrameScheduler became due: the task
+    /// runner fires the cancellable task (TaskRunner::
+    /// PostCancellableDelayedTask, post_cancellable_task.h) whose body the
+    /// frame's `FrameTaskQueue` keeps under `handle` (EventHandler and
+    /// scrollbar timers, popover / dialog tasks, select restore). A
+    /// cancelled or already-run handle runs nothing.
+    RunTask(FrameTaskHandle),
 }
 
 /// Borrowed live owners for one `Apply` / `Advance` call. Never stored.
@@ -136,6 +151,40 @@ impl<'t> TurnScope<'t> {
         Self {
             document,
             fragments: None,
+        }
+    }
+    /// This turn lending the script runtime the caller is already inside
+    /// (`FrameTurn::script`).
+    pub fn WithScript(self, script: &'t dyn ScriptInvocation) -> FrameTurn<'t> {
+        FrameTurn {
+            scope: self,
+            script: Some(script),
+        }
+    }
+}
+
+/// One `InteractionEngine::Apply` turn: the borrowed owners of a
+/// [`TurnScope`] and, when the caller is already inside script (a WebAPI
+/// call such as `element.click()`, a microtask, a script task), the script
+/// runtime it lends for the turn. Listeners run in that runtime through the
+/// frame's `EventListenerInvoker` (JSBasedEventListener::Invoke enters the
+/// listener's ScriptState, js_based_event_listener.cc); a turn the embedder
+/// starts from outside script (host input, a task, a BeginFrame) lends none
+/// and opens the frame Window's realm once around the turn.
+///
+/// (R9 design: `TurnScope.script`. Carried beside the scope until the
+/// embedder's `TurnScope` literals move onto this turn; the coordinator
+/// folds it into `TurnScope`.)
+pub struct FrameTurn<'t> {
+    pub scope: TurnScope<'t>,
+    pub script: Option<&'t dyn ScriptInvocation>,
+}
+
+impl<'t> From<TurnScope<'t>> for FrameTurn<'t> {
+    fn from(scope: TurnScope<'t>) -> Self {
+        Self {
+            scope,
+            script: None,
         }
     }
 }

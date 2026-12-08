@@ -54,21 +54,14 @@ use std::rc::Rc;
 /// The diagnostics of the query whose nodes a cursor reads.
 pub(super) type CursorGap = crate::core::input::event_handler_cursor_owners::CursorGap;
 
-/// ChromeClient::GetScreenInfo/GetScreenInfos values. The embedding supplies
-/// the native cursor size in DIP; it is independent of CSS and Layout geometry.
-/// Source event_handler.cc:668-687; render_widget_host_view_base.cc:526-530,948.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ResidentCursorHostMetrics {
-    pub device_scale_factor: f32,
-    pub system_cursor_size_dip: source_cursor::SizeF,
-}
-/// The Page facts cursor selection reads: ChromeClient screen info and the
-/// preferred color scheme StyleEngine::ResolveColorSchemeForEmbedding uses.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CursorScreenInfo {
-    pub host_metrics: ResidentCursorHostMetrics,
-    pub preferred_color_scheme: source_cursor::ColorScheme,
-}
+/// ChromeClient::GetScreenInfo/GetScreenInfos values and the preferred color
+/// scheme cursor selection reads (event_handler.cc:668-687;
+/// render_widget_host_view_base.cc:526-530,948): Page facts every frame's
+/// view lends (`PageViewState::cursor_screen_info`), defined in the output
+/// leaf.
+pub use interaction_output::core::input::cursor_values::{
+    CursorScreenInfo, ResidentCursorHostMetrics,
+};
 
 /// SelectCursor reads the concrete ScrollManager and its actual
 /// resize-area and frame AutoscrollController owners. Borrow that manager

@@ -16,4 +16,7 @@ foundation = { path = "../../base" }
 # (core/dom/events/node_event_targets.rs).
 dom = { path = "../../dom" }
 interaction_input = { path = "../interaction_input" }
+# WebDragData / DragImageBitmap / DragDataFile, the ChromeClient drag values
+# (re-exported by core/clipboard).
+interaction_output = { path = "../interaction_output" }
 url = "2"

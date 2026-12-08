@@ -44,20 +44,9 @@ pub enum ScrollbarTimerKind {
     OverlayFade,
 }
 /// The composited scrollbar layer values a Mac overlay-scrollbar animation
-/// step published (ScrollbarAnimatorMac -> Scrollbar::SetNeedsPaintInvalidation
-/// -> ScrollableArea::SetScrollbarNeedsPaintInvalidation, scrollable_area.cc),
-/// computed by Layout on the frame's view.
-#[derive(Clone, Copy, Debug)]
-pub struct ScrollbarPaintInvalidation {
-    /// The scrollbar's cc layer element.
-    pub compositor_element_id: foundation::CompositorElementId,
-    /// The scrollable area's node, repainted when visibility changed.
-    pub target_node_id: u64,
-    pub painted_opacity: f32,
-    pub painted_thumb_width: i32,
-    pub needs_repaint: bool,
-    pub hidden_changed: bool,
-}
+/// step published (ScrollableArea::SetScrollbarNeedsPaintInvalidation), the
+/// value `FrameHost::SetScrollbarNeedsPaintInvalidation` carries.
+pub use interaction_hit_testing::frame::ScrollbarPaintInvalidation;
 /// The scrollbar paint invalidation whose routing the Page owns: the
 /// composited scrollbar layer (cc PaintedScrollbarLayer, pushed through the
 /// Page's Layerize) takes the values, or the Page runs the targeted paint

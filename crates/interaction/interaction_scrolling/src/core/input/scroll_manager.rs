@@ -110,17 +110,9 @@ pub struct ScrollableAreaFacts {
 
 // The receiving scroll owner computes and commits its own native scroll state.
 // It emits only explicit offset results through this synchronous typed output;
-// the manager never reads or retains a second scroll-offset store.
-#[derive(Clone, Copy, Debug)]
-pub struct ScrollOffsetMutation {
-    pub node_id: u64,
-    pub offset: ScrollOffset,
-    /// ScrollableArea::SetScrollOffset's ScrollType: kUser from user scrolls
-    /// and the user ScrollAnimator, kProgrammatic from the
-    /// ProgrammaticScrollAnimator (programmatic_scroll_animator.cc, its
-    /// ScrollOffsetChanged calls with mojom::blink::ScrollType::kProgrammatic).
-    pub scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType,
-}
+// the manager never reads or retains a second scroll-offset store. The value
+// is the one `FrameHost::SetScrollOffset` takes.
+pub use interaction_hit_testing::frame::ScrollOffsetMutation;
 #[derive(Clone, Copy, Debug)]
 pub enum ScrollEffect {
     /// The source UserScroll callback has completed on this exact area.

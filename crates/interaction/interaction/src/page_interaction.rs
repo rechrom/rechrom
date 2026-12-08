@@ -21,6 +21,10 @@ use crate::event_handling_unit::event_handler_binding::{PageEventHandlerEmbeddin
 pub struct Interaction<'listener> {
     stages: stages::Interaction<'listener>,
     source: Rc<RefCell<Option<Rc<PageEventHandlerSource>>>>,
+    /// The bodies of the tasks this frame posted on its FrameScheduler,
+    /// under their handles (`InteractionMutation::RunTask`). Shared by every
+    /// scoped view of the frame; dropped with the frame's Interaction.
+    tasks: Rc<crate::frame_tasks::FrameTaskQueue>,
 }
 
 impl<'listener> Deref for Interaction<'listener> {
@@ -47,6 +51,7 @@ impl<'listener> Interaction<'listener> {
         Self {
             stages: stages::Interaction::WithSelectionState(output, listeners, selections, clock),
             source: Default::default(),
+            tasks: Default::default(),
         }
     }
     pub fn WithDOMMutationEmitter(
@@ -57,6 +62,7 @@ impl<'listener> Interaction<'listener> {
         Self {
             stages: stages::Interaction::WithDOMMutationEmitter(output, listeners, clock),
             source: Default::default(),
+            tasks: Default::default(),
         }
     }
     pub fn WithScopedListeners<'scope>(
@@ -69,6 +75,7 @@ impl<'listener> Interaction<'listener> {
         Interaction {
             stages: self.stages.WithScopedListeners(listeners),
             source: self.source.clone(),
+            tasks: self.tasks.clone(),
         }
     }
     pub fn WithScriptInvocation<'scope>(
@@ -81,10 +88,15 @@ impl<'listener> Interaction<'listener> {
         Interaction {
             stages: self.stages.WithScriptInvocation(invocation),
             source: self.source.clone(),
+            tasks: self.tasks.clone(),
         }
     }
     pub fn NativeFrameSource(&self) -> Option<Rc<PageEventHandlerSource>> {
         self.source.borrow().clone()
+    }
+    /// The frame's posted task bodies (`InteractionMutation::RunTask`).
+    pub(crate) fn Tasks(&self) -> &Rc<crate::frame_tasks::FrameTaskQueue> {
+        &self.tasks
     }
     /// The document bind of an `Interaction` that no `InteractionEngine`
     /// owns (the standalone `browser::interaction_services::PageInteraction::
@@ -226,6 +238,33 @@ impl<'listener> Interaction<'listener> {
                 .HandleNativeScrollbarActivities(activities)
                 .map(done)
                 .map_err(|error| source_error(error.to_string())),
+            InteractionMutation::RunTask(handle) => {
+                // The task runner fired a cancellable task: run its body
+                // once; a cancelled or already-run handle runs nothing
+                // (post_cancellable_task.h TaskHandle).
+                let Some(task) = self.tasks.Take(handle) else {
+                    return Ok(InteractionResult::default());
+                };
+                match task {
+                    crate::frame_host::FrameTask::EventHandlerTimer(task) => {
+                        self.RunEventHandlerTimer(&task).map(done)
+                    }
+                    crate::frame_host::FrameTask::ScrollbarTimer(task) => self
+                        .stages
+                        .RunScrollbarTimerTask(task)
+                        .map(done)
+                        .map_err(|error| source_error(error.to_string())),
+                    crate::frame_host::FrameTask::Popup(task) => self
+                        .stages
+                        .RunPopupTask(document, task)
+                        .map(done)
+                        .map_err(|error| source_error(error.to_string())),
+                    crate::frame_host::FrameTask::Closure(task) => {
+                        task();
+                        Ok(InteractionResult::default())
+                    }
+                }
+            }
         }
     }
 

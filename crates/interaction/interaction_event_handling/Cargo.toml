@@ -13,6 +13,9 @@ dom = { path = "../../dom" }
 # Layout facade's borrowed views.
 layout = { path = "../../layout/layout" }
 interaction_input = { path = "../interaction_input" }
+# The cursor's SizeF / ColorScheme Page facts (re-exported by
+# core/input/event_handler_cursor).
+interaction_output = { path = "../interaction_output" }
 interaction_hit_testing = { path = "../interaction_hit_testing" }
 interaction_event_dispatch = { path = "../interaction_event_dispatch" }
 interaction_focus = { path = "../interaction_focus" }

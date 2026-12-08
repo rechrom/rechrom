@@ -6,3 +6,12 @@ publish = false
 
 [dependencies]
 foundation = { path = "../../base" }
+# ui/gfx geometry the ChromeClient drag packets carry (drag_object_rect).
+gfx = { path = "../../base/gfx" }
+# The canonical File owners clipboard snapshots and WebDragData carry
+# (core/fileapi File, a script value root).
+fileapi = { path = "../../script/webapi/fileapi" }
+# DataObjectItem::CreateFromFileSharedBuffer's KURL last path component
+# (data_object_item.cc:96-112).
+url = "2"
+weborigin = { path = "../../base/weborigin" }

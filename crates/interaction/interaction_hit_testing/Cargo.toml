@@ -35,3 +35,11 @@ layout_geometry = { path = "../../layout/layout_geometry" }
 # (core/editing/editing_style.cc over cssom::editing_style).
 style = { path = "../../style/style" }
 cssom = { path = "../../dom/cssom" }
+# The values the frame's upward doors carry (ChromeClient drag, clipboard and
+# focus values, PageViewState's cursor and text settings).
+interaction_output = { path = "../interaction_output" }
+dom_values = { path = "../../base/dom_values" }
+fileapi = { path = "../../script/webapi/fileapi" }
+# FrameScheduler::AnimationTime: the compositor clock domain user
+# ScrollAnimators tick in (scroll_animation::TimeTicks).
+scroll_animation = { path = "../../compositor/scroll_animation" }

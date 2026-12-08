@@ -1,8 +1,9 @@
-//! The frame tree's `FrameHost` and `FrameTreeView` for Interaction
-//! (`interaction::embedder::frame`): the one lifecycle door, the borrowed
-//! per-query `FrameView` (LocalFrameView + Document + LayoutView + the Page's
-//! PaintLayers + StyleEngine, built under the Document lease), Layout's
-//! mutation door, scroll-result routing, the editing-style computation and
+//! The frame tree's `FrameHost` for Interaction
+//! (`interaction::embedder::frame`): the FrameTree, the one lifecycle door,
+//! the borrowed per-query `FrameView` (LocalFrameView + Document + LayoutView
+//! + the Page's PaintLayers + StyleEngine, built under the Document lease),
+//! Layout's mutation door, ScrollableArea::SetScrollOffset, scroll-result
+//! routing, scrollbar paint invalidation, the editing-style computation and
 //! drag-image paint. Assembly only: every computation over a view runs in
 //! Interaction; this file resolves the frame's owners, borrows them and
 //! routes the doors to the Page lifecycle.
@@ -12,9 +13,9 @@ use super::*;
 use interaction::embedder::event_handler::MouseFrameGeometry;
 use interaction::embedder::frame::{
     AssertNoFrameViewOpen, DragImageRequest, DragImageResult, EditingStyleAnswer,
-    EditingStyleQuery, FrameHost, FrameRef, FrameTreeView, FrameView, FrameViewError,
-    FrameViewProof, FrameViewScope, FrameViewState, InteractionFrameId, LifecycleTarget,
-    PageViewState, PaintedDragImage, WidgetScreenGeometry,
+    EditingStyleQuery, FrameHost, FrameRef, FrameView, FrameViewError, FrameViewProof,
+    FrameViewScope, FrameViewState, InteractionFrameId, LifecycleTarget, PageViewState,
+    PaintedDragImage, ScrollOffsetMutation, ScrollbarPaintInvalidation, WidgetScreenGeometry,
 };
 
 /// The FrameHost of one Page's frame tree, shared by every frame's
@@ -106,6 +107,37 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
             )
         })
         .unwrap_or_default();
+    // ChromeClient::GetScreenInfo and the preferred color scheme the cursor
+    // reads; the native cursor size is part of it.
+    // (Not while the Page's constraints are being changed up the stack.)
+    let cursor_screen_info = page
+        .constraints
+        .try_borrow()
+        .is_ok()
+        .then(|| page.CursorScreenInfo())
+        .flatten();
+    // Page::GetSettings's editing behavior and the UI locale the embedder
+    // installed.
+    let text_settings = page
+        .interaction_text_settings
+        .try_borrow()
+        .ok()
+        .and_then(|settings| settings.clone());
+    // VisualViewport::MaximumScrollOffset: zero while the visual viewport
+    // covers the layout viewport (an unscalable page at scale 1), which
+    // keeps the main Document's layout unread then, as the visible rect is.
+    let visual_viewport_max_scroll_offset = if page_scalable || page_scale != 1.0 {
+        page.PageScaleViewportFacts()
+            .and_then(|facts| {
+                page.web_view_zoom
+                    .try_borrow()
+                    .ok()
+                    .map(|zoom| zoom.MaximumScrollOffset(&facts))
+            })
+            .unwrap_or_default()
+    } else {
+        gfx::Vector2dF::default()
+    };
     Some(PageViewState {
         page_scale,
         visual_viewport_offset,
@@ -119,6 +151,11 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
             blink_to_dip_scale: widget.blink_to_dip_scale,
         }),
         widget_viewport_size,
+        system_cursor_size_dip: cursor_screen_info
+            .map(|info| info.host_metrics.system_cursor_size_dip),
+        cursor_screen_info,
+        text_settings,
+        visual_viewport_max_scroll_offset,
     })
 }
 
@@ -212,7 +249,8 @@ fn Painted(bitmap: Arc<interaction::embedder::drag::DragImageBitmap>) -> Painted
     }
 }
 
-impl FrameTreeView for FrameViewHost {
+impl FrameHost for FrameViewHost {
+    // --- The Page's FrameTree. ---
     fn Root(&self) -> InteractionFrameId {
         self.tree.upgrade().map_or(0, |tree| tree.root)
     }
@@ -286,6 +324,28 @@ impl FrameTreeView for FrameViewHost {
         let paint = page.paint_engine.try_borrow().map_err(|_| FrameViewError::Busy)?;
         let style = doc.style.try_borrow().map_err(|_| FrameViewError::Busy)?;
         let document = doc.document.Handle();
+        // EventHandler's HitTestCache proof for the cursor update: no pending
+        // style or layout change, and the Document's collection membership
+        // and prepared layout revision (the key the cursor query coalesced
+        // on: an unchanged tree under an unchanged point hits the cache).
+        let cursor_cache_key = {
+            let dom_document = dom_ref.GetDocument();
+            let style_state = dom_document.StyleState();
+            let clean = !page.dirty.get()
+                && doc.styles_resolved.get()
+                && style_state.impact.IsEmpty()
+                && !style_state.all_dirty
+                && style_state.changes.is_empty()
+                && style_state.dirty_style_elements.is_empty()
+                && doc.layout_revision.get() == Some(dom_ref.GetMeasurementGeometryRevision());
+            if clean {
+                dom_document
+                    .CollectionMembershipKey()
+                    .map(|(owner, revision)| (doc.view.revision.get(), owner.Id(), revision))
+            } else {
+                None
+            }
+        };
         let state = FrameViewState {
             is_main_frame: local.IsMainFrame(),
             attached: local.state.Lifecycle().GetState()
@@ -307,6 +367,7 @@ impl FrameTreeView for FrameViewHost {
                 .view
                 .rect_in_parent_stable_since_for_iov2
                 .get(),
+            cursor_cache_key,
         };
         // Hit nodes hand the frame's editing positions on (PositionForPoint,
         // CaretPosition), served by the Document's Interaction.
@@ -331,9 +392,8 @@ impl FrameTreeView for FrameViewHost {
         read(&view);
         Ok(())
     }
-}
 
-impl FrameHost for FrameViewHost {
+    // --- LocalFrame / LocalFrameView / Document owner doors. ---
     fn UpdateLifecycle(
         &self,
         frame: InteractionFrameId,
@@ -440,6 +500,26 @@ impl FrameHost for FrameViewHost {
         invalidation
     }
 
+    /// ScrollableArea::SetScrollOffset with PaintLayerScrollableArea::
+    /// UpdateScrollOffset's scroll event, through the frame's scroll owner:
+    /// the local root's offset goes through the Page's retained-scroll
+    /// queue, a child frame repaints and schedules its own view.
+    fn SetScrollOffset(&self, frame: InteractionFrameId, mutation: ScrollOffsetMutation) {
+        AssertNoFrameViewOpen("FrameHost::SetScrollOffset");
+        let Ok((_, local, doc)) = self.Owners(frame) else {
+            return;
+        };
+        let client = FrameViewHost::Client(&local, &doc);
+        super::local_frame_scroll::ClientScrollOwner(&client).ApplyScroll(::document::ScrollMutation {
+            target_node_id: mutation.node_id,
+            offset: layout::values::Offset {
+                x: f64::from(mutation.offset.x()),
+                y: f64::from(mutation.offset.y()),
+            },
+            scroll_type: mutation.scroll_type,
+        });
+    }
+
     fn DidScroll(&self, frame: InteractionFrameId, result: layout::values::NativeScrollResult) {
         AssertNoFrameViewOpen("FrameHost::DidScroll");
         let Ok((_, local, doc)) = self.Owners(frame) else {
@@ -448,6 +528,23 @@ impl FrameHost for FrameViewHost {
         if let Some(owners) = FrameViewHost::Client(&local, &doc).BoundOwners() {
             owners.ApplyNativeScrollResult(result);
         }
+    }
+
+    /// ScrollableArea::SetScrollbarNeedsPaintInvalidation for a scrollbar of
+    /// `frame`: the composited scrollbar layer takes the values, or the
+    /// targeted scrollbar paint invalidation runs.
+    fn SetScrollbarNeedsPaintInvalidation(
+        &self,
+        frame: InteractionFrameId,
+        update: ScrollbarPaintInvalidation,
+    ) {
+        let Ok((_, local, doc)) = self.Owners(frame) else {
+            return;
+        };
+        let client = FrameViewHost::Client(&local, &doc);
+        interaction::embedder::scroll::PagePointerScrollControls::SetScrollbarNeedsPaintInvalidation(
+            &client, update,
+        );
     }
 
     fn ComputeEditingStyle(
@@ -485,6 +582,15 @@ impl FrameHost for FrameViewHost {
             EditingStyleQuery::Style(operation) => {
                 style::editing_style::QueryEditingStyle(document, operation)
                     .map(EditingStyleAnswer::Style)
+            }
+            // StyledMarkupSerializer's inline styles (styled_markup_serializer.cc).
+            EditingStyleQuery::Serialization(operation) => {
+                let mut style = doc.style.borrow_mut();
+                let result = style::editing_style::QuerySerializationEditingStyle(
+                    &mut style, document, operation, None,
+                )
+                .map(EditingStyleAnswer::Serialization);
+                result
             }
         }
     }

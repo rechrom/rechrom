@@ -109,6 +109,27 @@ pub trait ScopedEventListenerInvoker {
     );
 }
 
+// Source: core/dom/events/event_listener.h (EventListener::Invoke),
+// bindings/core/v8/js_based_event_listener.cc:39-180 (JSBasedEventListener::
+// Invoke: enter the listener's ScriptState, call the handler, report the
+// exception). R9: the frame's one listener invoker, bound once per Window
+// (`FrameAttachment::listeners`); Interaction calls it with the script
+// runtime the current turn lends (`FrameTurn::script`) instead of the
+// embedder wrapping every turn in a copied listener closure.
+// Kept: Chromium virtual EventListener (the JS-based implementation lives in
+// webapi_events).
+pub trait EventListenerInvoker {
+    /// EventListener::Invoke of `listener` for `event` in `context`, inside
+    /// the lent script runtime.
+    fn Invoke(
+        &self,
+        script: &dyn crate::bindings::script_invocation::ScriptInvocation,
+        listener: &EventListenerRef,
+        context: Option<&dyn ExecutionContext>,
+        event: &EventRef,
+    );
+}
+
 // Kept: upward facet; the only impl lives in webapi_events (the V8 binding).
 pub trait ScriptForbiddenScope {}
 /// scheduler::TaskAttributionInfo, the state captured for an enqueued event

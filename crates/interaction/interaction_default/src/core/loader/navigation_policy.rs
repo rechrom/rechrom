@@ -2,28 +2,11 @@
 // Source: core/loader/navigation_policy.h:38-47
 // Source: core/loader/navigation_policy.cc:51-92,136-163
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NavigationPolicy {
-    kNavigationPolicyDownload,
-    kNavigationPolicyCurrentTab,
-    kNavigationPolicyNewBackgroundTab,
-    kNavigationPolicyNewForegroundTab,
-    kNavigationPolicyNewWindow,
-    kNavigationPolicyNewPopup,
-    kNavigationPolicyPictureInPicture,
-    kNavigationPolicySplitView,
-}
-
-/// Source DynamicTo<MouseEvent>/KeyboardEvent/GestureEvent scalar projection.
-/// Keyboard/gesture simulated clicks supply button 0. None is a failed cast.
-#[derive(Clone, Copy, Default)]
-pub struct NavigationEventModifiers {
-    pub button: i16,
-    pub ctrl: bool,
-    pub shift: bool,
-    pub alt: bool,
-    pub meta: bool,
-}
+// NavigationPolicy and the scalar event projection are the values the upward
+// LocalFrameClient carries; they live in the output leaf.
+pub use interaction_output::core::loader::navigation_policy::{
+    NavigationEventModifiers, NavigationPolicy,
+};
 
 // Source: navigation_policy.cc:95-134. A native MouseUp, Enter keyboard,
 // or gesture may supply intent to a simulated click; trust alone cannot.

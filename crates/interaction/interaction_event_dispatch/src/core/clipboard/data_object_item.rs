@@ -278,46 +278,6 @@ impl DataObjectItem {
 
 // Source: data_object_item.cc:96-112,146-169. These shared-buffer fields
 // and decoded filename feed the canonical item owner, never DataTransfer state.
-/// Native source image bytes and response metadata supplied by the resource
-/// owner. A platform file serialization never refetches the source URL.
-pub struct DragDataFile {
-    pub bytes: Arc<[u8]>,
-    pub is_image_accessible: bool,
-    pub source_url: String,
-    // KURL::LastPathComponent + DecodeUrlEscapeSequences(kUtf8OrIsomorphic),
-    // supplied by the URL/resource owner before encoded bytes cross this edge.
-    pub filename: String,
-    pub filename_extension: String,
-    pub content_disposition: String,
-}
-impl DragDataFile {
-    /// DataObjectItem::CreateFromFileSharedBuffer uses KURL's decoded final
-    /// path component; filesystem names and native promises stay host-owned.
-    pub fn FromImageResource(
-        bytes: Arc<[u8]>,
-        is_image_accessible: bool,
-        source_url: String,
-        filename_extension: String,
-        content_disposition: String,
-    ) -> Arc<Self> {
-        let filename = url::Url::parse(&source_url)
-            .ok()
-            .and_then(|url| {
-                url.path_segments()
-                    .and_then(|mut segments| segments.next_back())
-                    .map(str::to_owned)
-            })
-            .map(|component| {
-                weborigin::url_escape::DecodeUrlEscapeSequencesUtf8OrIsomorphic(&component)
-            })
-            .unwrap_or_default();
-        Arc::new(Self {
-            bytes,
-            is_image_accessible,
-            source_url,
-            filename,
-            filename_extension,
-            content_disposition,
-        })
-    }
-}
+// The value lives in the output leaf with the rest of WebDragData, so the
+// upward ChromeClient::StartDragging (next to FrameView) can name it.
+pub use interaction_output::core::clipboard::web_drag_data::DragDataFile;

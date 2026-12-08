@@ -56,11 +56,9 @@ pub struct Size {
     pub width: i32,
     pub height: i32,
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct SizeF {
-    pub width: f32,
-    pub height: f32,
-}
+// gfx::SizeF and the ColorScheme the cursor reads: Page facts every frame's
+// view lends (PageViewState), defined in the output leaf.
+pub use interaction_output::core::input::cursor_values::{ColorScheme, SizeF};
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
     pub origin: PointF,
@@ -291,11 +289,6 @@ pub trait CursorImage {
         device_scale_factor: f32,
         color_scheme: ColorScheme,
     ) -> Option<Rc<dyn CursorImage>>;
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ColorScheme {
-    kLight,
-    kDark,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CursorDocumentUpdateReason {

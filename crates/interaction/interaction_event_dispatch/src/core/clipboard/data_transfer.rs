@@ -108,41 +108,16 @@ use super::{
     data_object_item::ItemKind,
     data_transfer_item_list::DataTransferItemList,
 };
-use crate::core::fileapi::{file::File, file_list::FileList};
+use crate::core::fileapi::file_list::FileList;
 // Preserve the existing public packet path for native assembly.
 pub use super::data_object_item::DragDataFile;
-/// Source DataObject::ToWebDragData serialization. The platform receives an
-/// immutable value packet and shared byte resources; the live DataObject owner
-/// remains on the document sequence with DragEvent/DataTransfer.
-#[derive(Clone)]
-pub struct WebDragFileSystemFile {
-    /// The same canonical File/Blob backing supplied by the source or native
-    /// target host. A URL and metadata alone cannot grant file contents.
-    pub file: Arc<File>,
-    pub url: String,
-    pub size: u64,
-    pub file_system_id: String,
-}
-#[derive(Clone)]
-pub struct WebDragData {
-    pub strings: Vec<(String, String)>,
-    pub utf16_strings: Vec<(String, Arc<[u16]>)>,
-    pub source_effect_allowed: Option<String>,
-    pub html_base_url: Option<String>,
-    pub url_title: Option<String>,
-    pub files: Vec<Arc<DragDataFile>>,
-    /// Source FilenameItem only; Blob/FileSystem branches are admitted below.
-    pub file_items: Vec<Arc<File>>,
-    pub file_system_files: Vec<WebDragFileSystemFile>,
-}
-/// Immutable image resource identity; a resource implementation retains its
-/// original pixels. Raster or host services must provide the image payload.
-pub struct DragImageBitmap {
-    pub width: u32,
-    pub height: u32,
-    pub row_bytes: usize,
-    pub rgba8: Arc<Vec<u8>>,
-}
+/// Source DataObject::ToWebDragData serialization (WebDragData, its file
+/// system files) and the drag image bitmap: the values
+/// ChromeClient::StartDragging carries, defined in the output leaf so the
+/// upward ChromeClient next to FrameView can name them.
+pub use interaction_output::core::clipboard::web_drag_data::{
+    DragImageBitmap, WebDragData, WebDragFileSystemFile,
+};
 // Kept: embedder service; the Page (browser) decodes the drag image.
 pub trait DragImageResource {
     fn Bitmap(&self) -> Option<Arc<DragImageBitmap>>;

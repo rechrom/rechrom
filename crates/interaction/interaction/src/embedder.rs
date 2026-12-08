@@ -131,9 +131,31 @@ pub mod frame {
         FrameRef, FrameScheduler, FrameTask, FrameTaskHandle, FrameTaskType,
         FrameTreeChildFrames, FrameTreeView, FrameView, FrameViewError, FrameViewLifecycle,
         FrameViewProof, FrameViewScope, FrameViewState, InteractionFrameId, IsFrameViewOpen,
-        LifecycleTarget, PageViewState, PaintedDragImage,
-        WidgetScreenGeometry,
+        LifecycleTarget, PageViewState, PaintedDragImage, ScrollOffsetMutation,
+        ScrollbarPaintInvalidation, WidgetScreenGeometry,
     };
+
+    /// The frame's four upward doors (R9): the only Interaction traits the
+    /// embedder implements once the older per-area traits are gone —
+    /// [`doors::FrameHost`] (frame tree, lifecycle, view, owner mutations),
+    /// [`doors::ChromeClient`] (chrome_client.h), [`doors::LocalFrameClient`]
+    /// (local_frame_client.h) and [`doors::FrameScheduler`]
+    /// (frame_scheduler.h) — with what `InteractionEngine::Attach` takes
+    /// ([`doors::FrameAttachment`]), the Page's one output sink and the
+    /// values the doors carry. The older `frame::{ChromeClient,
+    /// FrameScheduler}` are deprecated until the slices move off them.
+    pub mod doors {
+        pub use crate::frame_attachment::{FrameAttachment, PageOutputSink};
+        pub use interaction_default::core::frame::local_frame_client::LocalFrameClient;
+        pub use interaction_event_dispatch::core::dom::events::event_target::EventListenerInvoker;
+        pub use interaction_hit_testing::frame::{
+            ChromeClient, ClipboardAccessPolicy, ClipboardHostError, ClipboardHtml,
+            CursorScreenInfo, EditingBehaviorType, FocusType, FrameHost, FrameScheduler,
+            FrameTaskHandle, FrameTaskType, InteractionTextSettings, PrimaryClipboardSnapshot,
+            ResidentCursorHostMetrics, ScrollOffsetMutation, ScrollbarGesture,
+            ScrollbarPaintInvalidation, SystemDragRequest, SystemDragSupport,
+        };
+    }
 }
 
 pub mod focus {

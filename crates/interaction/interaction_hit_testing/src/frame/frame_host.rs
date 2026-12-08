@@ -1,14 +1,28 @@
 //! [`FrameHost`]: what a frame's Interaction asks its LocalFrame /
-//! LocalFrameView owners for that a borrowed [`FrameView`] cannot give: the
-//! one lifecycle door, the view door, Layout's mutation door (so the Page
-//! schedules from the returned invalidation), scroll-result routing, the
-//! editing-style computation and LocalFrameView::PaintOutsideOfLifecycle for
-//! drag images.
+//! LocalFrameView owners and the Page's FrameTree for that a borrowed
+//! [`FrameView`] cannot give: the frame tree (parent, children, owner
+//! elements, a nested view of another frame), the one lifecycle door, the
+//! view door, Layout's mutation door (so the Page schedules from the
+//! returned invalidation), ScrollableArea::SetScrollOffset with its scroll
+//! event, scroll-result routing, the scrollbar layer's paint invalidation,
+//! the editing-style computation and LocalFrameView::PaintOutsideOfLifecycle
+//! for drag images.
+//!
+//! Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15:
+//! core/page/frame_tree.h, core/frame/frame.h, core/html/
+//! html_frame_owner_element.h, core/frame/local_frame_view.cc,
+//! core/dom/document.cc (UpdateStyleAndLayout*), core/scroll/
+//! scrollable_area.cc (SetScrollOffset, SetScrollbarNeedsPaintInvalidation),
+//! core/paint/paint_layer_scrollable_area.cc (UpdateScrollOffset's
+//! Document::EnqueueScrollEventForNode), core/editing/editing_style.cc,
+//! core/editing/serializers/styled_markup_serializer.cc.
 use std::sync::Arc;
 
-use super::frame_tree::FrameTreeView;
 use super::frame_view::{FrameView, FrameViewError};
 use super::InteractionFrameId;
+
+/// HTMLFrameOwnerElement::ContentFrame: the frame an owner element hosts.
+pub use super::frame_tree::FrameRef;
 
 /// The lifecycle target of [`FrameHost::UpdateLifecycle`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +68,12 @@ pub enum EditingStyleQuery<'q> {
     /// The EditingStyle of a position or node (style::editing_style::
     /// QueryEditingStyle).
     Style(cssom::editing_style::EditingStyleOperation),
+    /// StyledMarkupSerializer's inline style of a serialized node or its
+    /// wrapping ancestors (styled_markup_serializer.cc CreateInlineStyle /
+    /// EditingStyle::CreateWrappingStyleForSerialization; style::
+    /// editing_style::QuerySerializationEditingStyle, which needs the
+    /// StyleEngine mutably).
+    Serialization(cssom::editing_style::SerializationStyleOperation),
 }
 
 /// The answer to an [`EditingStyleQuery`], variant for variant.
@@ -62,11 +82,13 @@ pub enum EditingStyleAnswer {
     Application(cssom::editing_style::EditingStyleApplication),
     Replacement(cssom::editing_style::ReplacementStyleResult),
     Style(cssom::CSSInlineStyle),
+    Serialization(cssom::CSSInlineStyle),
 }
 
 /// What DragController asks LocalFrameView::PaintOutsideOfLifecycle to paint
 /// (drag_controller.cc DragImageForImage / DragImageForLink /
-/// DragImageForSelection, data_transfer.cc NodeImage). Main frame only.
+/// DragImageForSelection, data_transfer.cc NodeImage), in the frame whose
+/// drag source it is.
 #[derive(Clone, Debug)]
 pub enum DragImageRequest {
     /// DataTransfer::NodeImage of `node`.
@@ -100,13 +122,75 @@ pub enum DragImageResult {
     },
 }
 
+/// ScrollableArea::SetScrollOffset for one scroller (scrollable_area.cc):
+/// the offset a user scroll, a user ScrollAnimator tick or a
+/// ProgrammaticScrollAnimator tick sets on the area of `node_id`.
+// One value, emitted where Blink calls SetScrollOffset; the manager never
+// reads or retains a second scroll-offset store.
+#[derive(Clone, Copy, Debug)]
+pub struct ScrollOffsetMutation {
+    pub node_id: u64,
+    pub offset: gfx::Vector2dF,
+    /// ScrollableArea::SetScrollOffset's ScrollType: kUser from user scrolls
+    /// and the user ScrollAnimator, kProgrammatic from the
+    /// ProgrammaticScrollAnimator (programmatic_scroll_animator.cc, its
+    /// ScrollOffsetChanged calls with mojom::blink::ScrollType::kProgrammatic).
+    pub scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType,
+}
+
+/// The composited scrollbar layer values a Mac overlay-scrollbar animation
+/// step published (ScrollbarAnimatorMac -> Scrollbar::SetNeedsPaintInvalidation
+/// -> ScrollableArea::SetScrollbarNeedsPaintInvalidation, scrollable_area.cc),
+/// computed by Layout on the frame's view.
+#[derive(Clone, Copy, Debug)]
+pub struct ScrollbarPaintInvalidation {
+    /// The scrollbar's cc layer element.
+    pub compositor_element_id: foundation::CompositorElementId,
+    /// The scrollable area's node, repainted when visibility changed.
+    pub target_node_id: u64,
+    pub painted_opacity: f32,
+    pub painted_thumb_width: i32,
+    pub needs_repaint: bool,
+    pub hidden_changed: bool,
+}
+
 /// One frame tree's owner doors as Interaction reaches them: Blink calls
-/// these on LocalFrame / LocalFrameView / Document directly; here the
-/// embedder owns them. Every door names its frame; none may be entered while
-/// a [`FrameView`] is open (`AssertNoFrameViewOpen`).
-// Kept: embedder service (the LocalFrame, LocalFrameView and Page owners live
-// in browser).
-pub trait FrameHost: FrameTreeView {
+/// these on Frame / FrameTree / LocalFrame / LocalFrameView / Document
+/// directly; here the embedder owns them. Every door names its frame; none
+/// that changes an owner may be entered while a [`FrameView`] is open
+/// (`AssertNoFrameViewOpen`).
+// Kept: embedder service (core/frame FrameTree and the LocalFrame,
+// LocalFrameView and Page owners live in browser).
+pub trait FrameHost {
+    // --- The Page's FrameTree (frame_tree.h, frame.h,
+    // html_frame_owner_element.h). ---
+
+    /// Page::MainFrame (the local root).
+    fn Root(&self) -> InteractionFrameId;
+    /// Frame::Tree().Parent(); None for the main frame or a detached frame.
+    fn Parent(&self, frame: InteractionFrameId) -> Option<InteractionFrameId>;
+    /// Frame::Tree() children in tree order.
+    fn Children(&self, frame: InteractionFrameId) -> Vec<InteractionFrameId>;
+    /// Frame::DeprecatedLocalOwner: the HTMLFrameOwnerElement of `frame` in
+    /// its parent's Document (its node handle).
+    fn OwnerElement(&self, frame: InteractionFrameId) -> Option<dom::Node>;
+    /// HTMLFrameOwnerElement::ContentFrame of `owner` (a node of the
+    /// Document of `parent`).
+    fn ContentFrame(&self, parent: InteractionFrameId, owner: &dom::Node) -> FrameRef;
+    /// The frame's current Document generation (bumped when its Document is
+    /// replaced); None once the frame left the tree.
+    fn Generation(&self, frame: InteractionFrameId) -> Option<u64>;
+    /// Lends `frame`'s [`FrameView`] for one nested read (a child-frame
+    /// descent, a conversion through the parent view). Shared borrows only;
+    /// `Busy` when an owner is borrowed mutably up the stack.
+    fn WithFrame(
+        &self,
+        frame: InteractionFrameId,
+        read: &mut dyn FnMut(&FrameView<'_>),
+    ) -> Result<(), FrameViewError>;
+
+    // --- LocalFrame / LocalFrameView / Document owner doors. ---
+
     /// The one lifecycle door (see [`LifecycleTarget`]).
     fn UpdateLifecycle(
         &self,
@@ -156,10 +240,28 @@ pub trait FrameHost: FrameTreeView {
         frame: InteractionFrameId,
         mutation: style::mutation::StyleMutation<'_>,
     ) -> foundation::LifecycleInvalidation;
+    /// ScrollableArea::SetScrollOffset on `frame`'s resident
+    /// PaintLayerScrollableArea, with PaintLayerScrollableArea::
+    /// UpdateScrollOffset's Document::EnqueueScrollEventForNode on the
+    /// frame's own Document (paint_layer_scrollable_area.cc). The local
+    /// root's offset goes through the Page's retained-scroll queue; a child
+    /// frame repaints and schedules its own view. A node outside the frame's
+    /// Document is ignored (its area died with it).
+    fn SetScrollOffset(&self, frame: InteractionFrameId, mutation: ScrollOffsetMutation);
     /// A native scroll result of `frame`'s Layout (ScrollRectToVisible,
     /// keyboard and autoscroll): its scroll events, programmatic scroll
     /// requests and the repaint, routed by the frame's scroll owner.
     fn DidScroll(&self, frame: InteractionFrameId, result: layout::values::NativeScrollResult);
+    /// ScrollableArea::SetScrollbarNeedsPaintInvalidation for a scrollbar of
+    /// `frame` (scrollable_area.cc): the composited scrollbar layer (cc
+    /// PaintedScrollbarLayer, pushed through the Page's Layerize) takes the
+    /// values, or the frame runs Blink's targeted scrollbar paint
+    /// invalidation.
+    fn SetScrollbarNeedsPaintInvalidation(
+        &self,
+        frame: InteractionFrameId,
+        update: ScrollbarPaintInvalidation,
+    );
     /// The editing-style computation over `frame`'s Document and StyleEngine,
     /// after its style and layout are updated.
     fn ComputeEditingStyle(
@@ -167,7 +269,7 @@ pub trait FrameHost: FrameTreeView {
         frame: InteractionFrameId,
         query: EditingStyleQuery<'_>,
     ) -> Result<EditingStyleAnswer, cssom::editing_style::EditingStyleError>;
-    /// LocalFrameView::PaintOutsideOfLifecycle for a drag image.
+    /// LocalFrameView::PaintOutsideOfLifecycle for a drag image of `frame`.
     fn PaintDragImage(
         &self,
         frame: InteractionFrameId,
@@ -176,6 +278,21 @@ pub trait FrameHost: FrameTreeView {
 }
 
 impl dyn FrameHost + '_ {
+    /// [`FrameHost::WithFrame`] returning the closure's value.
+    pub fn ReadFrame<T>(
+        &self,
+        frame: InteractionFrameId,
+        read: impl FnOnce(&FrameView<'_>) -> T,
+    ) -> Result<T, FrameViewError> {
+        let mut read = Some(read);
+        let mut value = None;
+        self.WithFrame(frame, &mut |view| {
+            if let Some(read) = read.take() {
+                value = Some(read(view));
+            }
+        })?;
+        value.ok_or(FrameViewError::Detached)
+    }
     /// [`FrameHost::WithFrameView`] returning the closure's value.
     pub fn ReadFrameView<T>(
         &self,

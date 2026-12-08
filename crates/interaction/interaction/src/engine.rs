@@ -9,9 +9,15 @@
 
 use std::cell::RefCell;
 
-use crate::interaction_contract::{InteractionDocument, InteractionResult};
+use crate::frame_attachment::{
+    AttachedFrameClients, FrameAttachment, PageOutputSink, SchedulerEventClock,
+};
+use crate::frame_host::{FrameClients, FrameHostBinding};
+use crate::interaction_contract::{InteractionDocument, InteractionOutputEmitter, InteractionResult};
+use crate::mutation::{FrameTurn, InteractionBinding};
 use crate::native_interaction::InteractionError;
 use crate::page_interaction::Interaction;
+use interaction_hit_testing::frame::{FrameTreeChildFrames, LifecycleTarget};
 
 pub use crate::mutation::{
     DispatchHost, InteractionFrameId, InteractionMutation, TurnScope,
@@ -28,11 +34,31 @@ pub struct InteractionEngine {
     focus: crate::focus_unit::FocusUnit,
     editing: crate::editing_unit::EditingUnit,
     scrolling: crate::scrolling_unit::ScrollingUnit,
+    /// The Page's one InteractionOutput sink; every frame attached through
+    /// [`InteractionEngine::Attach`] emits through it with its frame id.
+    page_output: std::rc::Rc<RefCell<Option<PageOutputSink>>>,
+    /// The upward doors each frame attached through
+    /// [`InteractionEngine::Attach`] was created with.
+    attachments: RefCell<Vec<(InteractionFrameId, FrameAttachment)>>,
 }
 
 impl InteractionEngine {
-    pub fn new() -> Self {
-        Self::default()
+    /// The Page's engine with its one output sink (WebViewImpl's Page owns
+    /// one set of page-level controllers for every LocalFrame).
+    pub fn new(output: PageOutputSink) -> Self {
+        Self::default().WithOutput(output)
+    }
+
+    /// This engine with the Page's one output sink installed.
+    pub fn WithOutput(self, output: PageOutputSink) -> Self {
+        self.SetOutput(output);
+        self
+    }
+
+    /// Installs the Page's one output sink. Frames attached before keep
+    /// emitting through it: their emitters read the sink at each output.
+    pub fn SetOutput(&self, output: PageOutputSink) {
+        *self.page_output.borrow_mut() = Some(output);
     }
 
     /// The engine of a widget's first Document: its EventHandlingUnit
@@ -52,6 +78,8 @@ impl InteractionEngine {
             focus: Default::default(),
             editing: Default::default(),
             scrolling: Default::default(),
+            page_output: Default::default(),
+            attachments: Default::default(),
         }
     }
 
@@ -165,7 +193,11 @@ impl InteractionEngine {
     pub fn DetachFrame(&self, frame: &InteractionFrameId) {
         if let Some(delegate) = self.Frame(frame) {
             delegate.StopObservingDocument();
+            // A detached frame's posted task bodies die with it; their
+            // handles run nothing afterwards.
+            delegate.Tasks().Clear();
         }
+        self.attachments.borrow_mut().retain(|(id, _)| id != frame);
         self.frames.borrow_mut().retain(|(id, _)| id != frame);
         self.event_handling.DetachFrame(*frame);
         self.event_dispatch.DetachFrame(*frame);
@@ -205,5 +237,191 @@ impl InteractionEngine {
         // A host that cannot enter the frame's realm (its Window went away
         // during the turn) did not run it.
         result.unwrap_or(Err(InteractionError::DetachedFrame))
+    }
+
+    // --- R9 contract: one attach, one sink, one script turn. ---
+
+    /// LocalFrame::LocalFrame and LocalFrame::DidAttachDocument
+    /// (local_frame.cc:1021-1030): constructs `frame`'s Interaction from its
+    /// upward doors (EventHandler, FrameSelection, Editor and the rest are
+    /// created with the LocalFrame), attaches it, fans `document` out to
+    /// every unit and binds the frame's FrameHost and clients. The one entry
+    /// for every frame, the main frame and an iframe alike. Its outputs leave
+    /// through the Page's one sink ([`InteractionEngine::new`]) with `frame`.
+    ///
+    /// The returned Interaction is the frame's (the engine holds it too);
+    /// services the older per-area traits still serve are bound on it by the
+    /// embedder until they move onto the doors.
+    pub fn Attach(
+        &self,
+        frame: InteractionFrameId,
+        document: &InteractionDocument,
+        attachment: FrameAttachment,
+    ) -> Interaction<'static> {
+        let sink = self.page_output.clone();
+        let output: InteractionOutputEmitter = std::rc::Rc::new(move |output| {
+            let sink = sink.borrow().clone();
+            if let Some(sink) = sink {
+                sink(frame, output);
+            }
+        });
+        let interaction = Interaction::WithSelectionState(
+            output,
+            None,
+            attachment.editing.selections.clone(),
+            std::rc::Rc::new(SchedulerEventClock(attachment.scheduler.clone())),
+        );
+        // LocalFrame::DidAttachDocument: attach, then the Document fans out
+        // to every unit before anything binds over it.
+        self.AttachFrame(frame, interaction.clone());
+        self.DidBindDocument(frame, document);
+        // The LocalFrame's identity and its tree's owner doors.
+        interaction.Bind(InteractionBinding::FrameHost(FrameHostBinding {
+            frame,
+            host: attachment.host.clone(),
+        }));
+        // The older ChromeClient / FrameScheduler the units still reach,
+        // answered by the new doors; task bodies stay in the frame's queue.
+        let clients = std::rc::Rc::new(AttachedFrameClients {
+            chrome: attachment.chrome.clone(),
+            scheduler: attachment.scheduler.clone(),
+            tasks: interaction.Tasks().clone(),
+        });
+        interaction.Bind(InteractionBinding::FrameClients(FrameClients {
+            chrome: clients.clone(),
+            scheduler: clients,
+        }));
+        let mut attachments = self.attachments.borrow_mut();
+        attachments.retain(|(id, _)| *id != frame);
+        attachments.push((frame, attachment));
+        drop(attachments);
+        interaction
+    }
+
+    /// The upward doors `frame` was attached with, while attached.
+    pub fn Attachment(&self, frame: InteractionFrameId) -> Option<FrameAttachment> {
+        self.attachments
+            .borrow()
+            .iter()
+            .find(|(id, _)| *id == frame)
+            .map(|(_, attachment)| attachment.clone())
+    }
+
+    /// The input door of the Page's engine: one mutation of `frame` applied
+    /// through the frame's `Interaction::Apply`. When the turn lends a
+    /// script runtime (the caller is already inside script), the frame's
+    /// listeners run in it; otherwise the turn runs with the frame's own
+    /// listeners and the embedder has entered the frame Window's realm around
+    /// the call.
+    pub fn Apply(
+        &self,
+        frame: InteractionFrameId,
+        mutation: InteractionMutation<'_>,
+        turn: FrameTurn<'_>,
+    ) -> Result<InteractionResult, InteractionError> {
+        let delegate = self.Frame(&frame).ok_or(InteractionError::DetachedFrame)?;
+        let FrameTurn { scope, script } = turn;
+        let result = match script {
+            Some(script) => {
+                let scoped = delegate.WithScriptInvocation(script);
+                let result = scoped.Apply(mutation, scope);
+                result
+            }
+            None => delegate.Apply(mutation, scope),
+        };
+        result
+    }
+
+    /// FrameCaret::UpdateAppearance / DragCaret and LayoutSelection::Commit's
+    /// paint invalidation for `frame` (frame_caret.cc, layout_selection.cc),
+    /// run once per lifecycle and per input; `restart_blink` restarts the
+    /// caret blink (FrameCaret::ResetBlinking).
+    ///
+    /// Contract only (R9 P0): the FrameCaret update still runs in the
+    /// embedder's lifecycle; the editing slice moves it here and the event
+    /// handling slice calls this door.
+    pub fn UpdateAppearance(&self, frame: InteractionFrameId, restart_blink: bool) {
+        let _ = (frame, restart_blink);
+    }
+
+    /// The Page's per-BeginFrame animation tick of the user ScrollAnimators
+    /// (ScrollAnimator::TickAnimation through LocalFrameView::
+    /// UpdateAnimations / PageAnimator::ServiceScriptedAnimations) of every
+    /// attached frame. True when an animation still runs and asks for the
+    /// next frame.
+    pub fn TickAnimations(
+        &self,
+        now: interaction_scrolling::core::frame::local_frame_scroll::TimeTicks,
+    ) -> bool {
+        // Snapshot the frame identities: an animator's offset application
+        // may detach a frame.
+        let frames: Vec<InteractionFrameId> =
+            self.frames.borrow().iter().map(|(id, _)| *id).collect();
+        let mut running = false;
+        for frame in frames {
+            if let Some(owners) = self.scrolling.FrameScroll(frame) {
+                running |= owners.TickAnimations(now);
+            }
+        }
+        running
+    }
+
+    /// WidgetInputHandlerManager's main-thread hit test for the compositor's
+    /// scroll (ScrollManager / EventHandler::HitTestResultAtLocation, then
+    /// the first wheel-scrollable area of the hit node's chain): the scroll
+    /// container's compositor element under `point` in `frame`, after the
+    /// local root's PrePaintClean barrier, read through one view.
+    pub fn ScrollableContainerAt(
+        &self,
+        frame: InteractionFrameId,
+        point: layout::values::Offset,
+    ) -> Result<Option<foundation::CompositorElementId>, InteractionError> {
+        use crate::hit_testing_unit::cursor::{
+            PreparedResidentCursorQuery, QueryPreparedResidentScrollContainer,
+        };
+        let binding = self
+            .Frame(&frame)
+            .and_then(|delegate| delegate.FrameHost())
+            .ok_or(InteractionError::DetachedFrame)?;
+        binding
+            .UpdateLifecycle(LifecycleTarget::PrePaintClean)
+            .map_err(|_| InteractionError::LifecycleNotReady)?;
+        let result = binding
+            .ReadView(|view| {
+                let output = view.LayoutOutput()?;
+                let retained = view.LayoutResult()?;
+                let fragments =
+                    layout::result::PaintFragmentCursor::TryFromHandle(retained.Handle())?;
+                let child_frames = FrameTreeChildFrames { tree: view.tree };
+                let query = PreparedResidentCursorQuery {
+                    layout: output,
+                    fragments,
+                    paint: view.paint,
+                    paths: view.paths,
+                    lifecycle_clean: view.IsPrePaintClean(),
+                    child_frames: &child_frames,
+                    native_paths: view.native_paths.clone(),
+                    editing_positions: view.editing_positions.clone(),
+                };
+                Some(QueryPreparedResidentScrollContainer(view.document, point, query))
+            })
+            .map_err(|_| InteractionError::DetachedFrame)?;
+        match result {
+            Some(Ok(container)) => Ok(container),
+            Some(Err(error)) => Err(InteractionError::SourceInput(format!(
+                "scroll container hit test: {error:?}"
+            ))),
+            None => Err(InteractionError::LifecycleNotReady),
+        }
+    }
+
+    /// The Page lifecycle's end for `frame` (LocalFrameView::
+    /// UpdateAllLifecyclePhases's post-lifecycle steps the Page controllers
+    /// run: ValidationMessageClientImpl::LayoutOverlay / CheckAnchorStatus).
+    ///
+    /// Contract only (R9 P0): the validation message still updates in the
+    /// embedder; the forms slice moves ValidationMessageClient here.
+    pub fn DidUpdateLifecycle(&self, frame: InteractionFrameId) {
+        let _ = frame;
     }
 }
