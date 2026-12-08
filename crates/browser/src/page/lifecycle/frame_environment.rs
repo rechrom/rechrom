@@ -139,7 +139,13 @@ impl FrameDocument {
         if let Some(resources) = self.Resources() {
             resources.SetFrameEnvironment(environment);
         }
-        let owner = self.document.borrow();
+        // A Document whose arena is lent up the stack (its parser) keeps the
+        // environment it took when it was prepared (LocalFrame::
+        // PrepareDocument); a commit's FontCache handoff is the only change
+        // that can arrive then, and that Document already reads it.
+        let Ok(owner) = self.document.Cell().try_borrow() else {
+            return foundation::LifecycleInvalidation::NONE;
+        };
         let mut layout = self.layout.borrow_mut();
         let invalidation = layout.Apply(
             owner.GetDocument(),
