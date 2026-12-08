@@ -12,7 +12,9 @@ use super::web_preferences::{HoverType, OutputDeviceUpdateAbilityType, PointerTy
 use super::window_show_state::WindowShowState;
 use foundation::{String, WritingMode};
 
-pub use style_model::media_values_cached_data::{FontRelativeLengthMetrics, MediaValuesCachedData};
+pub use style_model::media_values_cached_data::{
+    FontRelativeLengthMetrics, FrameMediaFacts, MediaValuesCachedData,
+};
 #[derive(Clone, Debug, Default)]
 pub struct MediaValuesCached {
     data_: MediaValuesCachedData,

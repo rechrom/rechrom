@@ -98,6 +98,19 @@ impl FontEngine {
         })
     }
 
+    /// CSSFontSelector::WillUseFontData (core/css/css_font_selector.cc) ->
+    /// FontCache: record the system-font misses of a compute result in the
+    /// bound collector, for the next `CompleteSystemQueries`. A pure record;
+    /// no platform call.
+    pub fn QueueSystemQueries(&mut self, pending: &FontPending) {
+        let Some(collector) = &self.queries else {
+            return;
+        };
+        for request in &pending.system_queries {
+            collector.Push(request.query.clone());
+        }
+    }
+
     /// Complete one explicit `FontPending` a synchronous compute door
     /// returned (PlainTextPainter outside a Layout pass). Web font loads
     /// cannot complete synchronously: their FontFace owns the fetch

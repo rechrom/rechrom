@@ -21,7 +21,7 @@ pub mod web_preferences;
 pub mod window_show_state;
 
 pub use media_values::MediaValues;
-pub use media_values_cached::{MediaValuesCached, MediaValuesCachedData};
+pub use media_values_cached::{FrameMediaFacts, MediaValuesCached, MediaValuesCachedData};
 pub use preferred_color_scheme::PreferredColorScheme;
 pub use preferred_contrast::PreferredContrast;
 pub use media_query_evaluator::MediaQueryEvaluator;

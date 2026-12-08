@@ -166,3 +166,117 @@ impl Default for MediaValuesCachedData {
     }
 }
 // cpp: third_party/blink/renderer/core/css/media_values_cached.h:26,164
+
+/// The frame facts MediaValues reads, as one plain value the frame's view
+/// holds and hands to its Document's StyleEngine when one changes
+/// (`StyleMutation::FrameMediaChanged`). Each field names its Blink reader in
+/// media_values.cc (MediaValues::Calculate*), which the
+/// MediaValuesCachedData(Document&) constructor (media_values_cached.cc)
+/// calls on the Document's LocalFrame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrameMediaFacts {
+    /// CalculateViewportWidth / CalculateViewportHeight: LocalFrameView's
+    /// layout size in CSS pixels. Rechrom has no browser-controls or
+    /// virtual-keyboard insets, so the small / large / dynamic viewport and
+    /// the device size are this size as well.
+    pub viewport_width: f64,
+    pub viewport_height: f64,
+    /// CalculateDevicePixelRatio: LocalFrame::DevicePixelRatio, the screen
+    /// device scale already multiplied by LayoutZoomFactor.
+    pub device_pixel_ratio: f32,
+    /// LocalFrame::LayoutZoomFactor, kept separately for CSS coordinate
+    /// conversion; it is already represented in `device_pixel_ratio`.
+    pub layout_zoom_factor: f32,
+    /// CalculateMediaType: LocalFrameView::MediaType ("print" while
+    /// printing, else "screen").
+    pub printing: bool,
+    /// CalculatePreferredColorScheme / CalculateForcedColors /
+    /// CalculatePrefersReducedMotion: the Page's Settings.
+    pub preferred_color_scheme: PreferredColorScheme,
+    pub forced_colors: ForcedColors,
+    pub prefers_reduced_motion: bool,
+    /// The scrollbar theme facts PaintLayerScrollableArea::
+    /// ComputeScrollbarWidthsForViewportUnits reads while root style is
+    /// resolved (ScrollbarTheme::ScrollbarThickness / UsesOverlayScrollbars).
+    pub scrollbar_theme_auto_thickness: i32,
+    pub scrollbar_theme_thin_thickness: i32,
+    pub scrollbar_theme_uses_overlay_scrollbars: bool,
+    /// VisualViewport supplies the root scrollbars; Settings hide them.
+    pub visual_viewport_supplies_scrollbars: bool,
+    pub hide_scrollbars: bool,
+    /// The web theme's scrollbar up-arrow width in DIPs (WebThemeEngine
+    /// GetSize(kPartScrollbarUpArrow)) LayoutThemeDefault::
+    /// ClampedMenuListArrowPaddingSize reads; 0 when the theme has no such
+    /// part (layout_theme_default.cc).
+    pub scrollbar_up_arrow_width_dip: i32,
+}
+
+impl Default for FrameMediaFacts {
+    fn default() -> Self {
+        Self {
+            viewport_width: 0.0,
+            viewport_height: 0.0,
+            device_pixel_ratio: 1.0,
+            layout_zoom_factor: 1.0,
+            printing: false,
+            preferred_color_scheme: PreferredColorScheme::kLight,
+            forced_colors: ForcedColors::kNone,
+            prefers_reduced_motion: false,
+            scrollbar_theme_auto_thickness: 0,
+            scrollbar_theme_thin_thickness: 0,
+            scrollbar_theme_uses_overlay_scrollbars: false,
+            visual_viewport_supplies_scrollbars: false,
+            hide_scrollbars: false,
+            scrollbar_up_arrow_width_dip: 0,
+        }
+    }
+}
+
+impl MediaValuesCachedData {
+    /// cpp: media_values_cached.cc MediaValuesCachedData::
+    /// MediaValuesCachedData(Document&), reading the frame through
+    /// MediaValues::Calculate* (media_values.cc). Fields the frame does not
+    /// supply keep the MediaValuesCachedData defaults.
+    pub fn FromFrame(frame: &FrameMediaFacts) -> Self {
+        let width = frame.viewport_width;
+        let height = frame.viewport_height;
+        Self {
+            viewport_width: width,
+            viewport_height: height,
+            small_viewport_width: width,
+            small_viewport_height: height,
+            large_viewport_width: width,
+            large_viewport_height: height,
+            dynamic_viewport_width: width,
+            dynamic_viewport_height: height,
+            // CalculateDeviceWidth / CalculateDeviceHeight: the screen size;
+            // the headless and windowed hosts report the view size.
+            device_width: width.round() as i32,
+            device_height: height.round() as i32,
+            device_pixel_ratio: frame.device_pixel_ratio,
+            layout_zoom_factor: frame.layout_zoom_factor,
+            // CalculateDefaultFontSize: Settings::GetDefaultFontSize.
+            em_size: 16.0,
+            media_type: String::from(if frame.printing { "print" } else { "screen" }),
+            preferred_color_scheme: frame.preferred_color_scheme,
+            prefers_reduced_motion: frame.prefers_reduced_motion,
+            forced_colors: frame.forced_colors,
+            // CalculateScripting: script is enabled in every Rechrom frame.
+            scripting: Scripting::kEnabled,
+            // CalculatePrimaryPointerType / CalculateAvailablePointerTypes /
+            // CalculatePrimaryHoverType / CalculateAvailableHoverTypes read
+            // the desktop WebPreferences: a fine pointer that can hover.
+            primary_pointer_type: PointerType::kPointerFineType,
+            available_pointer_types: PointerType::kPointerFineType as i32,
+            primary_hover_type: HoverType::kHoverHoverType,
+            available_hover_types: HoverType::kHoverHoverType as i32,
+            scrollbar_theme_auto_thickness: frame.scrollbar_theme_auto_thickness,
+            scrollbar_theme_thin_thickness: frame.scrollbar_theme_thin_thickness,
+            scrollbar_theme_uses_overlay_scrollbars: frame
+                .scrollbar_theme_uses_overlay_scrollbars,
+            visual_viewport_supplies_scrollbars: frame.visual_viewport_supplies_scrollbars,
+            hide_scrollbars: frame.hide_scrollbars,
+            ..Default::default()
+        }
+    }
+}

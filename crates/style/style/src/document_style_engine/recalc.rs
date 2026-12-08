@@ -118,6 +118,11 @@ impl DocumentStyleEngine {
                 },
                 StyleUpdateImpact::default(),
             );
+            if ensure_target.is_none() {
+                // No element recalc, but the active @keyframes rules or the
+                // animated elements' connection may have changed.
+                self.UpdatePendingCSSAnimations(document_owner, media);
+            }
             return Ok(StyleUpdateImpact::default());
         }
         let impact = self.RecalcStyle(
@@ -140,6 +145,11 @@ impl DocumentStyleEngine {
             self.environment = Some((media.clone(), active.compatibility_mode));
         }
         self.sheet_dependencies = active.sheet_dependencies;
+        if ensure_target.is_none() {
+            // PostStyleUpdateScope: the marked elements' CSSAnimationUpdates
+            // against the committed styles and active @keyframes rules.
+            self.UpdatePendingCSSAnimations(document_owner, media);
+        }
         Ok(impact)
     }
 
@@ -1864,6 +1874,11 @@ impl DocumentStyleEngine {
                 }
             }
             if clear_current_style {
+                if ensure_target.is_none() {
+                    // CSSAnimations::CalculateAnimationUpdate with no style.
+                    self.css_animations
+                        .StyleCleared(index, document_owner.Node(index).Id());
+                }
                 document_owner.ClearResolvedStyle(index);
                 if document_owner
                     .GeneratedPseudoElement(index, PseudoId::kPseudoIdOverscrollAreaParent)
@@ -1875,6 +1890,16 @@ impl DocumentStyleEngine {
                 // `style_commit` / `style_diff` trace categories outlive their former crates.
                 let _commit_trace =
                     browser_tracing::span("style_commit", "StyleEngine.CommitResolvedStyle");
+                if element && ensure_target.is_none() {
+                    // StyleResolver::ApplyAnimatedStyle ->
+                    // CSSAnimations::CalculateAnimationUpdate: an element
+                    // whose animation list changed gets a pending update.
+                    self.css_animations.StyleChanged(
+                        index,
+                        document_owner.ResolvedStyleFor(index),
+                        &resolved,
+                    );
+                }
                 CommitResolvedStyle(
                     document_owner,
                     &mut self.viewport_dependent_elements,

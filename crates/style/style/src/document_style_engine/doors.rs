@@ -79,6 +79,41 @@ impl DocumentStyleEngine {
                         .unwrap_or_else(|error| panic!("container size publication failed: {error}")),
                 )
             }
+            StyleMutation::ContainerSizesChangedForNodes(sizes) => {
+                let sizes = {
+                    let owner = document.GetDocument();
+                    sizes
+                        .filter_map(|(node_id, width, height)| {
+                            owner
+                                .FindNodeById(node_id)
+                                .filter(|&node| owner.ElementHandle(node).is_some())
+                                .map(|node| (node, width, height))
+                        })
+                        .collect::<Vec<_>>()
+                };
+                style_if(
+                    self.SetContainerSizes(document, sizes)
+                        .unwrap_or_else(|error| panic!("container size publication failed: {error}")),
+                )
+            }
+            // The frame's media facts also carry LayoutTheme's platform inputs
+            // (LayoutThemeDefault::ClampedMenuListArrowPaddingSize reads the
+            // web theme's up-arrow width and ChromeClient::
+            // WindowToViewportScalar, the screen device scale), so one change
+            // point feeds both StyleEngine owners; each restyles only on a
+            // real change.
+            StyleMutation::FrameMediaChanged(facts) => {
+                let theme = layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics {
+                    scrollbar_up_arrow_width_dip: facts.scrollbar_up_arrow_width_dip,
+                    window_to_viewport_scale: facts.device_pixel_ratio,
+                };
+                let mut invalidation = self.Apply(document, StyleMutation::ThemeChanged(theme));
+                invalidation |= self.Apply(
+                    document,
+                    StyleMutation::MediaChanged(MediaValuesCachedData::FromFrame(facts)),
+                );
+                invalidation
+            }
             StyleMutation::Detach => {
                 self.DidDetach();
                 LifecycleInvalidation::NONE
@@ -133,6 +168,43 @@ impl DocumentStyleEngine {
                 Rc::new(crate::user_agent_style_sheets::UserAgentStyleSheets::new())
             })
             .clone()
+    }
+
+    /// cpp: style_engine.cc StyleEngine::StyleEngine(Document&): the engine
+    /// creates its Document's CSSFontSelector (`font_selector_`) over the
+    /// FontCache, here the Page's shared FontEngine. The selector keeps the
+    /// handle's identity for the engine's life; no later update compares or
+    /// rebinds it.
+    pub fn WithFontEngine(owner: &DOM, font_engine: font_engine::FontEngineHandle) -> Self {
+        let mut engine = Self::new(owner);
+        let selector = Rc::new(crate::css_font_selector::CSSFontSelector::new(font_engine));
+        let metrics: Rc<dyn style_builder::FontMetricsResolver> = selector.clone();
+        engine.font_metrics = Some(metrics);
+        engine.font_selector = Some(selector);
+        engine
+    }
+
+    /// Whether the last Update consumed a provisional font metric (a
+    /// font-relative unit or a measured text width whose face was not yet
+    /// admitted), cleared. After the caller completed the recorded queries
+    /// (`FontEngine::CompleteSystemQueries`) and they changed the fonts, it
+    /// invalidates font-metric styles and runs Update again (Blink's
+    /// CSSFontSelector::FontsNeedUpdate -> StyleEngine::FontsNeedUpdate).
+    pub fn TakeFontMetricsPending(&mut self) -> bool {
+        self.font_selector
+            .as_ref()
+            .is_some_and(|selector| selector.TakeMetricsPending())
+    }
+
+    /// CSSAnimations::MaybeApplyPendingUpdate's input
+    /// (core/animation/css/css_animations.cc), run from
+    /// PostStyleUpdateScope::ApplyAnimations after the style update: the
+    /// per-element CSSAnimationUpdates Update computed at element recalc,
+    /// taken. The caller hands them to the Document's AnimationEngine
+    /// (`animation::AnimationMutation::ApplyCSSAnimationUpdate`). Empty when no
+    /// element's animation list or @keyframes rule changed.
+    pub fn TakePendingAnimationUpdate(&mut self) -> animation::CSSAnimationUpdate {
+        self.css_animations.TakePendingUpdate()
     }
 
     pub fn new(owner: &DOM) -> Self {
@@ -194,6 +266,8 @@ impl DocumentStyleEngine {
             property_registry: Default::default(),
             color_scheme_settings: Default::default(),
             font_metrics: None,
+            font_selector: None,
+            css_animations: Default::default(),
             menu_list_native_theme_metrics: None,
             media_values: Rc::new(MediaValuesCachedData::default()),
             user_agent_style_sheets: None,
@@ -254,6 +328,9 @@ impl DocumentStyleEngine {
         // This facade retains the metrics input, not CSSFontSelector's
         // FontFaceCache or an EnvironmentVariables parent/child owner.
         self.font_metrics = None;
+        self.font_selector = None;
+        // CSSAnimations::Cancel for every animated element of the Document.
+        self.css_animations.DidDetach();
         self.cssom_document.DidDetach();
         self.diagnostics = Default::default();
         self.detached = true;
@@ -271,6 +348,9 @@ impl DocumentStyleEngine {
         &mut self,
         resolver: Rc<dyn style_builder::FontMetricsResolver>,
     ) {
+        // R11: removed in wave 2 with `StyleMutation::FontMetricsChanged`; an
+        // embedder-installed resolver replaces the engine's own selector.
+        self.font_selector = None;
         self.font_metrics = Some(resolver);
     }
 

@@ -341,6 +341,13 @@ pub struct DocumentStyleEngine {
     property_registry: crate::property_registry::PropertyRegistry,
     color_scheme_settings: style_builder::ColorSchemeSettings,
     font_metrics: Option<Rc<dyn style_builder::FontMetricsResolver>>,
+    /// StyleEngine::font_selector_ (style_engine.h): the Document's
+    /// CSSFontSelector, created with the engine over the Page's FontCache
+    /// (`WithFontEngine`). `font_metrics` names the same owner.
+    font_selector: Option<Rc<crate::css_font_selector::CSSFontSelector>>,
+    /// CSSAnimations' pending updates and the elements with running CSS
+    /// animations (ElementAnimations), computed element by element in recalc.
+    css_animations: css_animations::CSSAnimations,
     menu_list_native_theme_metrics:
         Option<layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics>,
     /// The media environment last applied through
@@ -372,6 +379,7 @@ pub struct CustomPropertyMemoryDiagnostics {
 mod serialization_style_query_impl;
 
 mod commit;
+mod css_animations;
 mod cssom_source;
 mod doors;
 mod invalidate_style;
