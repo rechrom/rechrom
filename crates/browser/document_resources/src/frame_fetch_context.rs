@@ -11,6 +11,7 @@ use loader::document_loader::{
     RawFetchSecurityContext,
 };
 use std::{cell::RefCell, rc::Rc, sync::Arc};
+use weborigin::content_security_policy::CSPRequestPolicy;
 
 /// Install the Document's FrameFetchContext security sources on its fetcher.
 pub fn InstallFrameFetchSecurity(resources: &DocumentResourceFetcher, document: Rc<RefCell<DOM>>) {
