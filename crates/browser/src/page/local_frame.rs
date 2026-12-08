@@ -832,8 +832,7 @@ impl LocalFrame {
     }
     /// The frame's services a new Document binds before it is installed:
     /// HTMLFrameOwnerElement's loading client (child frames of this
-    /// Document are created through this frame), the Document's fetcher
-    /// and its scroll animators.
+    /// Document are created through this frame) and the Document's fetcher.
     pub(super) fn ConnectDocument(
         self: &Rc<Self>,
         runtime: &Rc<FrameDocument>,
@@ -849,7 +848,6 @@ impl LocalFrame {
         });
         dom::frame_owner_loading::BindFrameOwnerLoadingClient(&runtime.document.Handle(), client);
         runtime.ConnectResources(self, resources);
-        runtime.InstallProgrammaticScroll(self);
     }
     /// LocalFrame::View: the frame's LocalFrameView, created with its first
     /// Document and kept across its Documents.
@@ -967,6 +965,10 @@ impl LocalFrame {
             },
         );
         *runtime.interaction.borrow_mut() = Some(engine.clone());
+        // The Document's ProgrammaticScrollAnimators (its ScrollableAreas'
+        // animators), after the replaced Document's frame entry left the
+        // engine.
+        runtime.InstallProgrammaticScroll(self);
         // The ScrollableArea scrollbar controls the pointer managers drive.
         engine.Bind(interaction::mutation::InteractionBinding::PointerInput {
             controls: scheduler.clone(),

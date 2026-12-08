@@ -1751,9 +1751,13 @@ impl Page {
                 .MainDocument().layout
                 .borrow()
                 .Query().LayoutViewportLogicalScrollArea()
-                .expect("prepared local root owns a layout viewport ScrollableArea")
-                .Identity();
+                .map(|area| area.Identity());
             identity
+        };
+        // EventHandler's ScrollManager is created with the first prepared
+        // LayoutView; before it there is nothing to scroll.
+        let Some(layout_viewport_identity) = layout_viewport_identity else {
+            return;
         };
         if self
             .state
