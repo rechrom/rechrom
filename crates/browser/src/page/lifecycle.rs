@@ -618,8 +618,22 @@ impl Page {
         if matches!(recorded.scroll_update, Some(Ok(_))) {
             // PaintArtifactCompositor::DirectlyUpdateScrollOffsetTransform:
             // the scroll translations changed in place; nothing recorded.
-            trace.set("scroll_records_reused", 1.0);
-            return self.FinishRenderingUpdate(None, child_paint, Vec::new(), trace);
+            // Other Paint work of this update (a child frame, a resource, the
+            // caret) still records, now from an ordinary PrePaint.
+            let other_paint_work = self.state.paint_resources_dirty.get()
+                || self.editing_paint_dirty
+                || self.document_image_environment_dirty
+                || child_paint.iter().any(|child| {
+                    child.runtime.document.borrow().GetDocument().Lifecycle().GetState()
+                        != dom::document_lifecycle::LifecycleState::PaintClean
+                });
+            trace.set("scroll_records_reused", (!other_paint_work) as u8 as f64);
+            if !other_paint_work {
+                return self.FinishRenderingUpdate(None, child_paint, Vec::new(), trace);
+            }
+            recorded = self
+                .state
+                .UpdatePaintWithChildFrames(&child_paint, paint::Until::PaintRecorded);
         }
         if let Some(update) = recorded.composited_animation_update.take() {
             // PaintArtifactCompositor::DirectlyUpdate* in this lifecycle task,

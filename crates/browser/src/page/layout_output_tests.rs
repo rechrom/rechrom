@@ -386,7 +386,7 @@ fn style_write_geometry_and_frame_share_source_layout_and_match_fresh_pixels() {
         );
         crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut owner, &page.state.constraints.borrow());
         let mut layout_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
-        crate::LayoutPersistentDocument(
+        crate::page::lifecycle::test_support::LayoutPersistentDocument(
             &mut layout_engine,
             &mut owner,
             &dom::UserInteractionState::default(),
@@ -462,7 +462,7 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
         );
         crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut owner, &page.state.constraints.borrow());
         let mut layout_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
-        crate::LayoutPersistentDocument(
+        crate::page::lifecycle::test_support::LayoutPersistentDocument(
             &mut layout_engine,
             &mut owner,
             &dom::UserInteractionState::default(),

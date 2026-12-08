@@ -334,7 +334,7 @@ impl PageState {
         if !doc.document.HasPendingScrollUpdates() {
             return FrameScrollUpdate::None;
         }
-        let mut trace = browser_tracing::span("lifecycle", "Page.ApplyPendingScrollUpdates");
+        let mut trace = browser_tracing::span("lifecycle", "Page.UpdateFrameScrollOffsets");
         trace.set("pending_scrolls", doc.document.PendingScrollUpdateCount() as f64);
         let document::PendingScrollUpdates {
             updates,
@@ -352,6 +352,7 @@ impl PageState {
         if style_impact.layout || style_impact.reattach || !resident_paint_current {
             trace.set("impact_rejected", 1.0);
             doc.document.borrow_mut().InvalidateLayoutGeometry();
+            doc.document.borrow().GetDocument().Lifecycle().ScheduleLayout();
             return FrameScrollUpdate::Layout;
         }
         // CullRectUpdater's admission (cull_rect_updater.cc,
@@ -367,6 +368,7 @@ impl PageState {
         let Some(admission) = admission.filter(|admission| admission.all_resident) else {
             trace.set("scroller_not_resident", 1.0);
             doc.document.borrow_mut().InvalidateLayoutGeometry();
+            doc.document.borrow().GetDocument().Lifecycle().ScheduleLayout();
             return FrameScrollUpdate::Layout;
         };
         let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
@@ -415,12 +417,13 @@ impl PageState {
             }
             return FrameScrollUpdate::Retained;
         }
-        if !self.IsMainDocument(doc) {
-            // The local root's Paint walks the child LocalFrameView; its
-            // PrePaint visit reads the areas' dirty paint properties.
+        if !self.IsMainDocument(doc) || other_work_pending {
+            // The update's PrePaint walk visits the areas' dirty paint
+            // properties (the local root's Paint walks a child
+            // LocalFrameView; pending style or paint work records anyway).
             return FrameScrollUpdate::Retained;
         }
-        if compositor_owned && !other_work_pending {
+        if compositor_owned {
             // cc's active tree already shows the offset
             // (SyncedScrollOffset retires the reflected delta when the
             // BeginMainFrame finishes): the resident geometry and the
@@ -444,22 +447,22 @@ impl PageState {
     fn FrameLayoutCurrent(&self, doc: &FrameDocument, purpose: LayoutUpdateKind) -> bool {
         let owner = doc.document.borrow();
         let document = owner.GetDocument();
-        let impact = owner.GetStyleImpact();
         if document.Lifecycle().GetState() < dom::document_lifecycle::LifecycleState::LayoutClean
-            || impact.layout
-            || impact.reattach
             || document.HasPendingGeometryInputs()
         {
             return false;
         }
         let layout = doc.layout.borrow();
         match purpose {
+            // Geometry for a synchronous reader: the Document's impact stays
+            // accumulated until Paint commits, so only the lifecycle and the
+            // pending element inputs decide.
             LayoutUpdateKind::Layout => layout.Query().Output().is_some(),
-            // PrePaint consumes the resident result's paint inputs: pending
-            // paint-only styles or a geometry-only result (a forced layout
-            // to LayoutClean) still need Layout's paint-input step.
+            // PrePaint consumes the resident result's paint inputs: any
+            // impact since the last Paint or a geometry-only result (a forced
+            // layout to LayoutClean) still needs Layout's paint-input step.
             LayoutUpdateKind::Paint => {
-                !impact.paint
+                owner.GetStyleImpact().IsEmpty()
                     && layout.GetLayoutResult().is_some_and(|result| {
                         PaintFragmentCursor::TryFromHandle(result.Handle()).is_some()
                     })
