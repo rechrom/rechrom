@@ -73,6 +73,11 @@ pub(crate) struct FrameUnits {
     /// (`InteractionBinding::WindowListeners`); every turn lending a script
     /// runtime dispatches to them.
     pub(crate) window_listeners: RefCell<Option<Rc<dyn crate::mutation::WindowEventListeners>>>,
+    /// HTMLFormElement submissions whose entry list waits for
+    /// Document::UpdateStyleAndLayout; the turn that prepared them completes
+    /// them (`Interaction::CompleteFormSubmissions`).
+    pub(crate) pending_form_submissions:
+        RefCell<std::collections::VecDeque<crate::interaction_contract::PreparedFormSubmission>>,
 }
 
 
@@ -222,6 +227,7 @@ impl<'a> Interaction<'a> {
                 frame_clients: RefCell::new(None),
                 local_frame_client: RefCell::new(None),
                 window_listeners: RefCell::new(None),
+                pending_form_submissions: RefCell::new(Default::default()),
             }),
             script_invocation: None,
             listeners: Rc::new(RefCell::new(listeners)),
@@ -1307,14 +1313,15 @@ impl<'a> Interaction<'a> {
                     submit_engine.FinishFormSubmission(&submit_document, pending, parameters);
                 }
                 PrepareFormEntryListResult::NeedsLifecycle(token) => {
-                    (submit_engine.units.emit)(InteractionOutput::Effect(
-                        InteractionEffect::PrepareFormSubmission(
-                            crate::interaction_contract::PreparedFormSubmission {
-                                token,
-                                parameters,
-                            },
-                        ),
-                    ));
+                    // The entry list needs Document::UpdateStyleAndLayout,
+                    // which cannot run inside this dispatch: the turn
+                    // completes it (`CompleteFormSubmissions`).
+                    submit_engine.units.pending_form_submissions.borrow_mut().push_back(
+                        crate::interaction_contract::PreparedFormSubmission {
+                            token,
+                            parameters,
+                        },
+                    );
                 }
             }
         });
@@ -1604,6 +1611,96 @@ impl<'a> Interaction<'a> {
             crate::input_type::PrepareFormEntryListResult::NeedsLifecycle(token) => {
                 Ok(FormDataCreation::NeedsLifecycle(token))
             }
+        }
+    }
+    /// The FormData(form, submitter) constructor (form_data.cc FormData::
+    /// Create → HTMLFormElement::ConstructEntryList): when the entry list
+    /// needs the lifecycle, Document::UpdateStyleAndLayout runs through the
+    /// frame's FrameHost and the entry list resumes over the fresh layout,
+    /// in this call's listener scope.
+    pub fn ConstructFormData(
+        &self,
+        document: &InteractionDocument,
+        form: u64,
+        submitter: Option<u64>,
+    ) -> Result<
+        Rc<interaction_event_dispatch::core::fileapi::form_data_object::FormDataObject>,
+        interaction_event_dispatch::core::fileapi::form_data_object::FormDataConstructionError,
+    > {
+        use interaction_event_dispatch::core::fileapi::form_data_object::FormDataConstructionError as E;
+        match self.CreateFormData(document, form, submitter)? {
+            FormDataCreation::Ready(data) => Ok(data),
+            FormDataCreation::NeedsLifecycle(token) => {
+                match self
+                    .ResumeEntryListAfterLifecycle(document, token)
+                    .map_err(crate::input_type::FormDataConstructionErrorFor)?
+                {
+                    Some(crate::input_type::PrepareFormEntryListResult::Ready(pending)) => {
+                        self.FinishFormData(document, pending)
+                    }
+                    Some(crate::input_type::PrepareFormEntryListResult::NeedsLifecycle(_)) => Err(
+                        E::InvalidState("FormData layout preparation did not complete."),
+                    ),
+                    None => Err(E::InvalidState("The form is constructing entry list.")),
+                }
+            }
+        }
+    }
+    /// The form submissions this frame's turn prepared that wait for the
+    /// lifecycle (HTMLFormElement::PrepareForSubmission →
+    /// ConstructEntryList after Document::UpdateStyleAndLayout): each runs
+    /// the frame's lifecycle door, resumes its entry list over the fresh
+    /// layout (no layout borrow survives into script) and schedules its
+    /// navigation, in this scope's listener turn.
+    pub fn CompleteFormSubmissions(&self, document: &InteractionDocument) {
+        loop {
+            let Some(submission) = self.units.pending_form_submissions.borrow_mut().pop_front()
+            else {
+                break;
+            };
+            match self.ResumeEntryListAfterLifecycle(document, submission.token) {
+                Ok(Some(crate::input_type::PrepareFormEntryListResult::Ready(pending))) => {
+                    self.FinishFormSubmission(document, pending, submission.parameters)
+                }
+                Ok(Some(crate::input_type::PrepareFormEntryListResult::NeedsLifecycle(_)))
+                | Ok(None) => {}
+                Err(error) => self.EmitFormSubmissionError(error),
+            }
+        }
+    }
+    /// Document::UpdateStyleAndLayout through the frame's FrameHost, then
+    /// the entry list resumed over the frame's resident layout, read through
+    /// one view (no script runs inside it). None when the frame has no
+    /// FrameHost or no laid-out view.
+    fn ResumeEntryListAfterLifecycle(
+        &self,
+        document: &InteractionDocument,
+        token: crate::input_type::FormSubmissionToken,
+    ) -> Result<Option<crate::input_type::PrepareFormEntryListResult>, crate::input_type::FormDataAdmission>
+    {
+        let Some(host) = self.FrameHost() else {
+            return Ok(None);
+        };
+        if host
+            .UpdateLifecycle(interaction_hit_testing::frame::LifecycleTarget::StyleAndLayout)
+            .is_err()
+        {
+            return Ok(None);
+        }
+        let resumed = host.ReadView(|view| {
+            view.LayoutOutput().map(|output| {
+                self.ResumeFormSubmission(
+                    document,
+                    token,
+                    interaction_editing::core::editing::editing_position_context::PreparedEditingGeometry::new(
+                        output,
+                    ),
+                )
+            })
+        });
+        match resumed {
+            Ok(Some(result)) => result,
+            _ => Ok(None),
         }
     }
     /// The caller releases its resident Layout borrow before entering this

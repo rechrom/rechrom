@@ -5,7 +5,7 @@
 //! or an [`InteractionError`]. Also the selected cursor, the ChromeClient
 //! outputs (crate `interaction_output`), the wheel DOM acknowledgements the
 //! compositor's input handler waits for, and the form-submission values a
-//! `PrepareFormSubmission` / `SubmitForm` effect carries.
+//! `SubmitForm` effect carries.
 //!
 //! Each item is listed by name; this topic never re-exports a whole crate.
 

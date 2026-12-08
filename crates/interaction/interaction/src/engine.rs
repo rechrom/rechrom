@@ -298,7 +298,17 @@ impl InteractionEngine {
         turn: TurnScope<'_>,
     ) -> Result<InteractionResult, InteractionError> {
         let delegate = self.Frame(&frame).ok_or(InteractionError::DetachedFrame)?;
-        delegate.Apply(mutation, turn)
+        let (document, script) = (turn.document, turn.script);
+        let result = delegate.Apply(mutation, turn);
+        // HTMLFormElement submissions the turn prepared complete in the
+        // same listener turn once the turn's dispatch is over.
+        match script {
+            Some(script) => delegate
+                .WithScriptInvocation(script)
+                .CompleteFormSubmissions(document),
+            None => delegate.CompleteFormSubmissions(document),
+        }
+        result
     }
     /// FrameCaret::UpdateAppearance / DragCaret and LayoutSelection::Commit's
     /// paint invalidation for `frame` (frame_caret.cc, layout_selection.cc),
