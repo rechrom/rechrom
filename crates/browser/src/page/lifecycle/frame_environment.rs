@@ -8,8 +8,8 @@
 //!   SetLayoutSizeInternal -> `LayoutMutation::SetLayoutSize`);
 //! - the MediaValues a frame's StyleEngine and resource selection evaluate
 //!   (MediaValues::Create over the frame's view and the Page's settings).
-//! Layout keeps its own ConstraintSpace from these doors; nothing here holds
-//! a copy of it.
+//! Layout keeps its own constraint space from these doors; nothing here
+//! holds a copy of it.
 use super::*;
 use layout::mutation::LayoutMutation;
 use layout::values::{FrameEnvironment, Size, ViewportGeometry};
@@ -86,7 +86,7 @@ impl PageState {
     /// frame's Layout and resource catalog; each frame whose layout it
     /// changed schedules its own update.
     pub(crate) fn SetFrameEnvironment(&self, environment: Arc<FrameEnvironment>) {
-        if Arc::ptr_eq(&self.frame_environment.borrow(), &environment) {
+        if Arc::ptr_eq(&*self.frame_environment.borrow(), &environment) {
             return;
         }
         *self.frame_environment.borrow_mut() = environment.clone();

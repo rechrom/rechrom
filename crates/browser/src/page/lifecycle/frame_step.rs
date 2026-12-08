@@ -533,7 +533,7 @@ impl PageState {
                 // is exposed; an outstanding load never waits here.
                 let mut font_trace =
                     browser_tracing::span("lifecycle", "Page.PollPendingFontsAfterLayout");
-                let completed = self.PollFrameFontsAfterLayout(frame, doc);
+                let completed = self.PollFrameFontsAfterLayout(frame);
                 font_trace.set("completed", completed as f64);
                 if completed == 0 {
                     break;
@@ -613,19 +613,17 @@ impl PageState {
         }
     }
 
-    /// FontFaceSetDocument's ready font responses for `doc`, applied after
-    /// its layout. Each frame's ResourceFetcher reports to its own frame's
-    /// resource host: the local root's is the Page, a child frame schedules
-    /// its own visual update.
-    fn PollFrameFontsAfterLayout(&self, frame: &LocalFrame, doc: &FrameDocument) -> usize {
+    /// FontFaceSetDocument's ready font responses for `frame`'s Document,
+    /// applied after its layout. Each frame's ResourceFetcher reports to its
+    /// own frame's resource host, the main frame's as an iframe's.
+    fn PollFrameFontsAfterLayout(&self, frame: &LocalFrame) -> usize {
+        let Some(doc) = frame.CurrentDocument() else {
+            return 0;
+        };
         let Some(resources) = doc.Resources() else {
             return 0;
         };
-        if self.IsMainDocument(doc) {
-            resources.PollPendingFonts(&mut LayoutFontResourceClient { state: self })
-        } else {
-            resources.PollPendingFonts(&mut FrameLayoutFontClient { frame })
-        }
+        resources.PollPendingFonts(&mut doc.LayoutResourceClient())
     }
 
     /// The animated paint styles this animation batch sampled for the

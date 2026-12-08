@@ -321,6 +321,38 @@ impl document_resources::DocumentResourceHost for FrameResourceHost {
     }
 }
 
+/// A frame Document's resource client for the completions its layout
+/// applies (FontFaceSetDocument's ready font responses): they report to the
+/// frame's resource host, the main frame's as an iframe's, and dispatch no
+/// DOM listener (no script runs inside layout).
+pub(super) struct LayoutResourceClient {
+    host: FrameResourceHost,
+}
+
+impl FrameDocument {
+    /// The Document's resource client inside its layout.
+    pub(super) fn LayoutResourceClient(self: &Rc<Self>) -> LayoutResourceClient {
+        LayoutResourceClient {
+            host: FrameResourceHost::For(self),
+        }
+    }
+}
+
+impl DocumentResourceFetcherClient for LayoutResourceClient {
+    fn HasJavaScript(&self) -> bool {
+        false
+    }
+    fn Host(&self) -> &dyn DocumentResourceHost {
+        &self.host
+    }
+    fn DispatchImageEvent(&mut self, _: u64, _: bool) {
+        unreachable!("font completion cannot dispatch an image event");
+    }
+    fn DispatchStyleSheetEvent(&mut self, _: u64, _: String, _: bool) {
+        unreachable!("font completion cannot dispatch a stylesheet event");
+    }
+}
+
 /// A frame Document's resource client: completions queue the Document's
 /// element event tasks on its Window (ImageLoader / HTMLLinkElement post
 /// their load and error events).

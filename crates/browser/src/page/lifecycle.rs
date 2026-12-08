@@ -305,97 +305,6 @@ impl Page {
         })
     }
 
-    /// Animation::CancelAnimationOnCompositor and the restarts of changed
-    /// compositor animations (CSSAnimations::MaybeApplyPendingUpdate), on
-    /// the main AnimationHost in this lifecycle. A replaced main Document's
-    /// KeyframeModels are cancelled with them.
-    fn ApplyPendingCompositorAnimationUpdates(&mut self) -> io::Result<()> {
-        let _trace = browser_tracing::span("lifecycle", "Page.ApplyPendingPropertyAnimations");
-        let main = self.state.MainDocument();
-        let (replacements, mut removals) = {
-            let mut animations = main.animation_engine.borrow_mut();
-            (
-                animations.TakeCompositorAnimationReplacements(),
-                animations.TakeCompositorAnimationRemovals(),
-            )
-        };
-        removals.extend(
-            std::mem::take(&mut *main.pending_property_animation_removals.borrow_mut())
-                .into_iter()
-                .map(|identity| layerize::commit::animation::PropertyAnimationMutation::Remove {
-                    identity,
-                }),
-        );
-        let mut mutated = false;
-        for mutation in replacements.into_iter().chain(removals) {
-            mutated |= self.state.ApplySourcePropertyAnimation(mutation)?;
-        }
-        if mutated {
-            self.DidMutateMainCompositor()?;
-        }
-        Ok(())
-    }
-
-    /// CompositorAnimations::CheckCanStartAnimationOnCompositor and
-    /// Animation::StartAnimationOnCompositor for the composited property
-    /// bindings this Paint committed: the main Document's AnimationEngine
-    /// plans the cc KeyframeModels; they reach the main AnimationHost in
-    /// this lifecycle task, so the same commit carries the property values
-    /// and the models (animation_host.cc:485-518).
-    fn StartCompositorAnimations(
-        &mut self,
-        bindings: &[paint::artifact::CompositedAnimationPropertyBinding],
-    ) -> io::Result<()> {
-        if bindings.is_empty() {
-            return Ok(());
-        }
-        use animation::compositor_animations::{
-            CompositorAnimationBinding, CompositorAnimationStart, CompositorTargetProperty,
-        };
-        let bindings = bindings
-            .iter()
-            .map(|binding| CompositorAnimationBinding {
-                node_id: binding.node_id,
-                property: match binding.property {
-                    paint::artifact::CompositedAnimationProperty::Transform => {
-                        CompositorTargetProperty::Transform
-                    }
-                    paint::artifact::CompositedAnimationProperty::Opacity => {
-                        CompositorTargetProperty::Opacity
-                    }
-                },
-                element_id: binding.element_id.GetInternalValue(),
-            })
-            .collect::<Vec<_>>();
-        let main = self.state.MainDocument();
-        let executor = self.state.compositor_executor.clone();
-        let starts = main
-            .animation_engine
-            .borrow()
-            .PlanCompositorAnimationStarts(&bindings, &|time| executor.TimeTicks(time));
-        let mut started = Vec::with_capacity(starts.len());
-        for CompositorAnimationStart {
-            key,
-            property,
-            installation,
-            mutation,
-        } in starts
-        {
-            if self.state.ApplySourcePropertyAnimation(mutation)? {
-                started.push((key, property, installation));
-            }
-        }
-        if started.is_empty() {
-            return Ok(());
-        }
-        self.DidMutateMainCompositor()?;
-        let mut animations = main.animation_engine.borrow_mut();
-        for (key, property, installation) in started {
-            animations.DidStartAnimationOnCompositor(key, property, installation);
-        }
-        Ok(())
-    }
-
     pub(super) fn UpdateFrameIfNeededInternal(&mut self) -> io::Result<()> {
         self.RunInProcessCompositorTasks()?;
         // Blink's lifecycle stays on the Oilpan-owning thread through
@@ -801,26 +710,6 @@ impl Page {
 /// the per-frame animation output, the paint update over the root and its
 /// child frames, and the visual-update requests.
 impl PageState {
-    /// Document::UpdateStyleAndLayoutTreeForElement (document.cc:2933-2954)
-    /// over the main frame's Document: its style update, then the element's
-    /// ensured style when it is outside the flat tree
-    /// (Element::EnsureComputedStyle).
-    pub(super) fn UpdateStyleAndLayoutTreeForNode(&self, node: dom::Node) {
-        let main_frame = self.FrameTree().main_frame.clone();
-        let main = self.MainDocument();
-        self.UpdateFrameStyle(&main_frame, &main);
-        let mut document = main.document.borrow_mut();
-        let Some(element) = node.AsElement(document.GetDocument()) else {
-            return;
-        };
-        let mut heap_scope = foundation::LayoutHeapScope::new();
-        main.style
-            .borrow_mut()
-            .UpdateForElement(&mut document, element)
-            .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
-        heap_scope.DeferCollection();
-    }
-
     /// Document::UpdateStyleAndLayoutTree for frame `token`'s Document (the
     /// local root's token names the main frame).
     pub(crate) fn UpdateStyleAndLayoutTree(&self, token: u64) {
@@ -1180,43 +1069,5 @@ impl PageState {
     /// Requests a frame (LocalFrameView::ScheduleAnimation).
     pub(super) fn ScheduleFrame(&self) {
         self.widget.SetNeedsBeginMainFrame();
-    }
-}
-
-/// The resource client a child frame's font completions report to while its
-/// layout polls them: the frame's own visual update (Document::
-/// ScheduleVisualUpdate), never the local root's lifecycle flags. Font
-/// completion dispatches no DOM listener.
-struct FrameLayoutFontClient<'a> {
-    frame: &'a LocalFrame,
-}
-impl document_resources::DocumentResourceFetcherClient for FrameLayoutFontClient<'_> {
-    fn HasJavaScript(&self) -> bool {
-        false
-    }
-    fn Host(&self) -> &dyn document_resources::DocumentResourceHost {
-        self
-    }
-    fn DispatchImageEvent(&mut self, _: u64, _: bool) {
-        unreachable!("font completion cannot dispatch an image event");
-    }
-    fn DispatchStyleSheetEvent(&mut self, _: u64, _: String, _: bool) {
-        unreachable!("font completion cannot dispatch a stylesheet event");
-    }
-}
-impl document_resources::DocumentResourceHost for FrameLayoutFontClient<'_> {
-    fn InvalidateLifecycle(&self, invalidation: foundation::LifecycleInvalidation) {
-        if invalidation.needs_lifecycle() {
-            self.frame.ScheduleVisualUpdate();
-        }
-    }
-    fn PresentVideoFrame(&self, _: u64, _: image_resource::VideoFrameResource) {
-        unreachable!("font completion presents no video frame");
-    }
-    fn DocumentImageFrameChanged(&self, _: Arc<image_resource::DocumentImageFrame>) {}
-    fn DidFailResource(&self, url: &str, error: &str) {
-        if let Some(page) = self.frame.Page() {
-            document_resources::DocumentResourceHost::DidFailResource(&*page, url, error);
-        }
     }
 }
