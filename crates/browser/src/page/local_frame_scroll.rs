@@ -28,9 +28,6 @@ impl FrameDocumentRef {
     pub(crate) fn Frame(&self) -> Option<Rc<LocalFrame>> {
         self.frame.upgrade()
     }
-    pub(crate) fn IsMainFrame(&self) -> bool {
-        self.Frame().is_some_and(|frame| frame.IsMainFrame())
-    }
     /// The frame and its bound Document while that Document is current.
     pub(crate) fn CurrentOwners(&self) -> Option<(Rc<LocalFrame>, Rc<FrameDocument>)> {
         let document = self.document.upgrade()?;

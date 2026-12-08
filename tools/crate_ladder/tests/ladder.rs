@@ -3111,6 +3111,12 @@ fn browser_frame_model_names_no_retired_concepts() {
         ("PageDomainServices", "page-level services are PageState fields"),
         ("ForNewDocument", "a navigation replaces the frame's FrameDocument; the Page state is not rebuilt"),
         ("LocalFramePageOwner::Rebind", "a LocalFrame's PageState owner is fixed for the Page's life"),
+        ("PageInteraction", "each frame's Interaction is attached through InteractionEngine::Attach; its Window lends script per turn (WithFrameTurn)"),
+        ("PageScripts", "the main frame's Window is LocalFrame::DomWindow, like every frame's"),
+        ("FrameWindow", "a frame's Window is the LocalDOMWindow WindowAgent::InitializeWindow creates"),
+        ("DispatchHost", "a frame turn lends its Window's ScriptState as TurnScope::script"),
+        ("NativeEventHandlerHostState", "EventHandler timers post on the frame's FrameScheduler"),
+        ("NativeFocusFrame", "focus frames are Interaction's FocusPage"),
     ];
     let mut offenders = Vec::new();
     for (relative, code) in browser_page_sources() {
@@ -3225,38 +3231,36 @@ fn browser_reaches_frame_tree_through_accessor() {
 #[test]
 fn browser_frame_code_page_access_only_goes_down() {
     const ALLOWED: &[(&str, usize)] = &[
+        ("page/anchor_navigation.rs", 1),
         ("page/animations.rs", 1),
-        ("page/canvas_2d.rs", 1),
         ("page/compositor_input.rs", 2),
         ("page/drag_image.rs", 1),
-        ("page/event_timing.rs", 1),
         ("page/frame_events.rs", 1),
+        ("page/frame_selection_host.rs", 1),
         ("page/local_frame_input.rs", 1),
         ("page/local_frame_scroll.rs", 3),
         ("page/main_compositor.rs", 2),
         ("page/mouse_autoscroll.rs", 1),
-        ("page/navigation_api.rs", 3),
-        ("page/opening.rs", 7),
         ("page/page_scale.rs", 1),
         ("page/pointer_scroll_controls.rs", 1),
         ("page/popup_tasks.rs", 1),
         ("page/programmatic_scroll.rs", 1),
         ("page/routing.rs", 1),
-        ("page/script_host.rs", 1),
-        ("page/scripting.rs", 1),
-        ("page/scripting/owners.rs", 4),
         ("page/scroll.rs", 1),
         ("page/select_control_host.rs", 1),
         ("page/synchronous_presenter/absent.rs", 6),
         ("page/synchronous_presenter/present.rs", 9),
-        ("page/validation_message.rs", 1),
     ];
-    // The Page core may name PageState freely.
+    // The Page core may name PageState freely: its lifecycle, construction
+    // and frame API, and the Page-level owners (Page::GetChromeClient's
+    // ChromeClientImpl and the Page's session-history publication).
     const CORE: &[&str] = &[
         "page/lifecycle.rs",
         "page/construction.rs",
         "page/frame_api.rs",
         "page/frame_client.rs",
+        "page/chrome_client.rs",
+        "page/session_history.rs",
     ];
     fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(dir).expect("read browser src").flatten() {
@@ -3321,15 +3325,18 @@ fn browser_frame_code_page_access_only_goes_down() {
 #[test]
 fn browser_main_frame_branches_only_go_down() {
     const ALLOWED: &[(&str, usize)] = &[
-        ("page/frame_api.rs", 3),
+        // FrameNavigationClient: FrameLoadRequest's frame type and the
+        // top-level navigation target (frame_load_request.cc, local_frame.cc
+        // Navigate).
+        ("page/anchor_navigation.rs", 3),
+        ("page/frame_api.rs", 2),
         ("page/frame_client.rs", 2),
         ("page/frame_view_host.rs", 4),
-        ("page/local_frame_input.rs", 7),
-        ("page/local_frame_navigation.rs", 1),
+        // StyleEngine::StyleEngine: the outermost Document creates the
+        // Page's CSSFontSelector (style_engine.cc:251-286).
+        ("page/local_frame.rs", 1),
         ("page/local_frame_scroll.rs", 1),
         ("page/mouse_autoscroll.rs", 2),
-        ("page/navigation_api.rs", 2),
-        ("page/navigation_api/anchor_navigation.rs", 2),
         ("page/pointer_scroll_controls.rs", 1),
     ];
     let src = root().join("crates/browser/src");

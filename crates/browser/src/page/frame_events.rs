@@ -342,7 +342,7 @@ impl super::local_frame::FrameTree {
     /// PageAnimator::ServiceScriptedAnimations (core/page/page_animator.cc)
     /// collects every local frame's Document in frame-tree order and runs
     /// ScriptedAnimationController::DispatchEvents for each, the main
-    /// frame's first (PageScripts::DispatchPendingScrollEvents). Each child
+    /// frame's first (the main Window's LocalDOMWindow::DispatchScrollEvents). Each child
     /// Document's events run in that child's Window and realm; a Document
     /// without a current Window has no listeners, and its queue empties.
     pub(super) fn DispatchChildFramesPendingScrollEvents(&self) {

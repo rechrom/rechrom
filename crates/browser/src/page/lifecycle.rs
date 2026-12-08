@@ -1161,7 +1161,7 @@ impl Page {
                 // compositor-only animation into synchronous geometry queries
                 // and a document-wide Layout paint-data publication every
                 // frame.  The ordinary Paint paths below remain the sole
-                // owners of PageScripts::DidPaint.
+                // owners of LocalDOMWindow::DidPaint.
                 self.UpdateCursor();
                 return Ok(());
             }

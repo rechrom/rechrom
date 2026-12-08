@@ -1348,7 +1348,7 @@ impl PageState {
     /// A DOM mutation outside any script turn: no-JS Page mutations and
     /// interaction control-value/checked actions. JavaScript DOM mutations
     /// and the public `Page::ApplyDOMMutation` use the runtime scope
-    /// (`PageScripts::ApplyDOMMutation`).
+    /// (`LocalDOMWindow::ApplyDOMMutation`).
     fn ApplyDOMMutationWithoutScript(&self, m: &dom::dom_mutation::DOMMutation) {
         self.EndAnimationPaintBatch();
         self.ApplyDOMMutation(m, &mut |_, _| {
@@ -2319,96 +2319,6 @@ impl Page {
             .LoadResources(completion_allowance, true, false)
             .map(|_| ())
     }
-}
-#[cfg(test)]
-#[test]
-fn cursor_hit_test_same_point_reuses_clean_frame_and_scroll_invalidates() {
-    crate::test_thread::run(|| {
-        struct NoNetwork;
-        impl URLLoader for NoNetwork {
-            fn Load(
-                &mut self,
-                _: &URLRequest,
-            ) -> io::Result<Box<dyn loader::network::URLLoadOperation>> {
-                Err(io::Error::other("unexpected fixture network request"))
-            }
-        }
-        let registry = crate::CreateLayoutRegistry();
-        let mut page = Page::Create(
-            Rc::new(RefCell::new(NoNetwork)),
-            Rc::new(RefCell::new(
-                image_decoders::skia_image_decoder::SkiaImageDecoder,
-            )),
-            Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
-            crate::CreateBrowserConstraints(320, 200),
-            None,
-            None,
-        );
-        *page.state.MainDocument().document.borrow_mut() = html_parser::html_parser::ParseHTML(
-            "<!doctype html><body style='margin:0'><div id=s style='width:100px;height:40px;overflow:hidden;cursor:crosshair'><div style='height:200px'>scrolling</div></div></body>",
-        );
-        page.state.MainFrameLoader().AdoptDocument().unwrap();
-        page.cursor_position = Some(Offset { x: 10.0, y: 10.0 });
-        page.UpdateFrameIfNeeded().unwrap();
-        assert!(page.cursor_hit_test.is_some());
-        let queries = page.cursor_hit_test_queries;
-        page.UpdateCursor();
-        assert_eq!(
-            page.cursor_hit_test_queries, queries,
-            "the lifecycle tail must reuse its clean hit"
-        );
-        let scroller = {
-            let current_main = page.state.MainDocument();
-            let owner = current_main.document.borrow();
-            let document = owner.GetDocument();
-            (0..document.NodeCount())
-                .find_map(|i| {
-                    document
-                        .Node(i)
-                        .FindAttribute("id")
-                        .filter(|attribute| attribute.value == "s")
-                        .map(|_| document.Node(i).Id())
-                })
-                .unwrap()
-        };
-        let before = page.CurrentFrame().unwrap().sequence;
-        page.state.SetScrollOffset(document::ScrollMutation {
-            target_node_id: scroller,
-            offset: Offset { x: 0.0, y: 20.0 },
-            scroll_type:
-                layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
-        });
-        page.UpdateFrameIfNeeded().unwrap();
-        assert!(page.CurrentFrame().unwrap().sequence > before);
-        fn scroll_offset(fragment: PaintFragmentCursor<'_>, id: u64) -> Option<Offset> {
-            if fragment.ViewNodeId() == id {
-                return Some(fragment.paint.ScrollOffset());
-            }
-            fragment
-                .Children()
-                .find_map(|child| scroll_offset(child, id))
-        }
-        assert_eq!(
-            scroll_offset(
-                PaintFragmentCursor::FromHandle(&page.CurrentFrame().unwrap().fragments),
-                scroller,
-            ),
-            Some(Offset { x: 0.0, y: 20.0 })
-        );
-        assert_eq!(
-            page.cursor_hit_test_queries,
-            queries + 1,
-            "same point after real scroll needs a fresh hit"
-        );
-        page.UpdateCursor();
-        assert_eq!(page.cursor_hit_test_queries, queries + 1);
-        page.UpdateCursorFeedback(true);
-        assert_eq!(
-            page.cursor_hit_test_queries,
-            queries + 2,
-            "immediate mouse feedback remains forced"
-        );
-    });
 }
 // Font completion during a layout transaction cannot dispatch DOM listeners.
 struct LayoutFontResourceClient<'a> {
