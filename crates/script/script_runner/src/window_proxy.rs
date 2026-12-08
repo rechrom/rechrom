@@ -111,3 +111,53 @@ impl JavaScriptNativeFunction for WindowProxyAccess {
         result
     }
 }
+
+/// WindowProxy creation for a frame (script_controller.cc WindowProxy,
+/// local_window_proxy.cc): a Proxy over the native access function, with
+/// stable Frame identity across Document commits. Its traps forward to the
+/// frame's current Window (`target`), where `observer`'s origin is checked;
+/// `window`, `self` and `frames` answer the proxy itself.
+pub fn CreateWindowProxy(
+    host: &mut dyn JavaScriptHostRuntime,
+    target: Rc<dyn WindowProxyTarget>,
+    observer: Weak<DocumentEngine>,
+) -> HostResult {
+    let native = host.CreateNativeFunction(Rc::new(WindowProxyAccess { target, observer }));
+    if !native.Succeeded() {
+        return native;
+    }
+    let factory = host.EvaluateClassicScript(&"(read => { let proxy; proxy = new Proxy({}, { get(_, key) { if (key === 'window' || key === 'self' || key === 'frames') return proxy; return read('get', key); }, set(_, key, value) { return read('set', key, value); } }); return proxy; })".encode_utf16().collect::<Vec<_>>(), "browser:window-proxy");
+    if !factory.Succeeded() {
+        return factory;
+    }
+    host.CallValue(&factory.value, &HostValue::default(), &[native.value])
+}
+
+/// HTMLFrameOwnerElement::contentDocument (html_frame_owner_element.cc
+/// getContentDocument): the frame's current Document when `observer` may
+/// access it (SecurityOrigin::CanAccess), read from the Window's realm;
+/// null otherwise.
+pub fn ContentDocument(
+    host: &mut dyn JavaScriptHostRuntime,
+    observer: &DocumentEngine,
+    document: &DocumentEngine,
+    realm: &JavaScriptRealm,
+) -> HostResult {
+    if !CanAccess(observer, document) {
+        return HostResult {
+            value: HostValue::Null(Default::default()),
+            ..Default::default()
+        };
+    }
+    let mut result = HostResult::default();
+    if let Err(error) = host.WithRealm(realm, &mut |host| {
+        let global = host.GlobalObject();
+        result = host.GetProperty(&global, "document");
+    }) {
+        return HostResult {
+            exception: Some(error),
+            ..Default::default()
+        };
+    }
+    result
+}

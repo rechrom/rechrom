@@ -11,11 +11,17 @@
 //! `DocumentPipeline` it creates per committed document and decides when it
 //! runs; this crate compiles and runs scripts (`javascript`, `webapi`) and
 //! parses style sheets (`style`, `cssom`) for it. It knows nothing about Page.
+//!
+//! It also creates each frame's Window (`local_dom_window`: LocalDOMWindow
+//! creation, reuse and retirement, ScriptController realm setup and the
+//! Window load event) and its WindowProxy (`window_proxy`); the embedding
+//! keeps the frame tree and installs the Window where it belongs.
 
 pub mod document_pipeline;
 #[cfg(test)]
 mod dom_mutation;
 pub mod dynamic_scripts;
+pub mod local_dom_window;
 pub mod navigation_window;
 pub mod window_proxy;
 pub mod script_execution;

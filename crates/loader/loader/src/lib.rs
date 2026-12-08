@@ -13,6 +13,9 @@
 //! decides when it is pumped, polled and completed.
 
 pub mod document_loader;
+/// FrameLoader's drive of a frame's DocumentLoader through the engine's
+/// doors, and the frame client it answers to (LocalFrameClient).
+pub mod frame_loader;
 
 /// platform/loader/fetch as the embedding and its resource clients name it:
 /// ResourceFetcher, its resources, decode jobs and the XHR transport.

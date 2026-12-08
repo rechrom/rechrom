@@ -95,33 +95,31 @@ impl LocalFrameScriptFactory {
             }),
         );
         let web_api = if let Some(previous) = previous {
-            WebApiEngine::ForWindowReuse(runtime.document.Handle(), host, previous, effects)
+            self.windows
+                .CreateWindowForReuse(&runtime.document, host, previous, effects)
         } else {
-            WebApiEngine::WithPerformanceTiming(
-                runtime.document.Handle(),
+            self.windows.CreateWindow(
+                &runtime.document,
                 host,
-                Box::new(loader::fetch::xhr_transport::SharedXMLHttpRequestTransport(self.xhr.clone())),
-                self.user_agent.clone(),
                 effects,
                 frame
                     .WindowPerformanceTiming()
                     .expect("native LocalDOMWindow clock"),
             )
         };
-        web_api.ApplyMutation(WebApiMutation::SetURL(
-            runtime
-                .document
-                .borrow()
-                .GetDocument()
-                .DocumentURL()
-                .to_owned(),
-        ));
+        script_runner::local_dom_window::ApplyDocumentURL(&web_api, &runtime.document);
         let constraints = runtime.constraints.borrow();
-        web_api.ApplyMutation(WebApiMutation::SetViewport {
-            width: constraints.available_size.width,
-            height: constraints.available_size.height,
-            scale: constraints.device_pixel_ratio,
-        });
+        script_runner::local_dom_window::ApplyWindowEnvironment(
+            &web_api,
+            script_runner::local_dom_window::WindowEnvironment {
+                width: constraints.available_size.width,
+                height: constraints.available_size.height,
+                scale: constraints.device_pixel_ratio,
+                preferred_color_scheme: None,
+                forced_colors: None,
+                prefers_reduced_motion: None,
+            },
+        );
         web_api
     }
     fn FinishWindow(
@@ -295,27 +293,15 @@ impl LocalFrameScriptFactory {
         let resources = runtime.Resources().expect("child frame ResourceFetcher");
         let event_document = Rc::downgrade(&runtime);
         window.web_api.DOMBindings().borrow_mut().SetScopedMutationEmitter(Rc::new(move |mutation, _| {
-            let effects = original.ApplyDOMMutation(mutation)?;
-            discovery.ProcessRenderBlockingMutations();
-            dom::attribute_lifecycle::DrainAttributeLifecycle(&original.Handle());
-            for request in effects.resource {
-                match request {
-                    ResourceRequest::LoadDeferredImage { node_id } => { resources.LoadDeferredHTMLImage(node_id); },
-                    ResourceRequest::ResetImage { node_id } | ResourceRequest::ImageReferrerPolicyChanged { node_id, .. } => {
-                        if let Some(node) = original.borrow().GetDocument().FindNodeById(node_id) {
-                            resources.UpdateHTMLImageLoader(node, dom::persistent_document::ImageLoaderUpdate::IgnorePreviousError, false).unwrap_or_else(|error| std::panic::panic_any(error));
-                        }
-                    }
-                    ResourceRequest::DiscoverConnectedSubtree(request) => {
-                        let node = original.borrow().GetDocument().FindNodeById(request.root_node_id);
-                        if let Some(node) = node {
-                            discovery.PrepareSubtree(node, request.prepare_scripts, &mut |id, _| {
-                                if let Some(doc) = event_document.upgrade() { doc.QueueImageEvent(id); }
-                            }).unwrap_or_else(|error| std::panic::panic_any(error));
-                        }
-                    }
-                }
-            }
+            script_runner::local_dom_window::ApplyWindowDOMMutation(
+                &original,
+                &discovery,
+                &resources,
+                mutation,
+                &mut |id| {
+                    if let Some(doc) = event_document.upgrade() { doc.QueueImageEvent(id); }
+                },
+            )?;
             if let Some(frame) = target.upgrade() { frame.ScheduleVisualUpdate(); }
             Ok(())
         }));
@@ -331,22 +317,10 @@ impl LocalFrameScriptFactory {
             .script
             .upgrade()
             .ok_or_else(|| io::Error::other("Page Agent destroyed"))?;
-        let realm = {
-            let mut script = script.borrow_mut();
-            let parent = script.Realm().clone();
-            let global = web_api.RealmGlobalHost();
-            let realm = script
-                .RuntimeMut()
-                .CreateChildRealm(&parent, global)
-                .map_err(|error| io::Error::other(error.message))?;
-            let bootstrap_errors = web_api
-                .InstallWindowRealm(script.RuntimeMut(), &realm)
-                .map_err(|error| io::Error::other(error.message))?;
-            if let Some(error) = bootstrap_errors.into_iter().next() {
-                return Err(io::Error::other(error.message));
-            }
-            realm
-        };
+        let realm = script_runner::local_dom_window::CreateChildWindowRealm(
+            &mut script.borrow_mut(),
+            &web_api,
+        )?;
         Ok(self.FinishWindow(frame, &runtime, web_api, realm))
     }
     pub(super) fn CreateNavigationWindow(
@@ -358,55 +332,26 @@ impl LocalFrameScriptFactory {
         previous: Option<Rc<FrameWindow>>,
     ) -> io::Result<Rc<FrameWindow>> {
         if let Some(previous) = &previous {
-            let reuse = {
-                let old = previous.document.borrow();
-                let next = runtime.document.borrow();
-                let old = old.GetDocument();
-                let next = next.GetDocument();
-                // The current embedding admits only nonisolated AgentClusters;
-                // compare their actual Window ownership, not a caller default.
-                old.IsInitialEmptyDocument()
-                    && previous.credentialless == FrameCredentialless(frame)
-                    && old
-                        .SecurityContext()
-                        .Origin()
-                        .CanAccess(next.SecurityContext().Origin().as_ref())
-                    && old
-                        .ExecutionContextIsolation()
-                        .CrossOriginIsolatedCapability()
-                        == next
-                            .ExecutionContextIsolation()
-                            .CrossOriginIsolatedCapability()
-            };
-            if reuse {
+            if script_runner::local_dom_window::ShouldReuseDOMWindow(
+                &previous.document,
+                previous.credentialless,
+                &runtime.document,
+                FrameCredentialless(frame),
+            ) {
                 let web_api = self.PrepareWindow(frame, &runtime, Some(&previous.web_api));
                 let script = self
                     .script
                     .upgrade()
                     .ok_or_else(|| io::Error::other("Page Agent destroyed"))?;
-                let mut script = script.borrow_mut();
-                web_api
-                    .PrepareHostObjectNamespaceForReuse(script.RuntimeMut(), previous.ChildRealm())
-                    .map_err(|error| io::Error::other(error.message))?;
-                web_api.BindRuntime(previous.ChildRealm());
-                previous
-                    .web_api
-                    .DOMBindings()
-                    .borrow_mut()
-                    .DisassociateWindowDocument();
-                web_api.PublishDocumentForReuse(script.RuntimeMut(), previous.ChildRealm());
+                script_runner::local_dom_window::ReuseChildWindowRealm(
+                    &mut script.borrow_mut(),
+                    &web_api,
+                    &previous.web_api,
+                    previous.ChildRealm(),
+                )?;
                 return Ok(self.FinishWindow(frame, &runtime, web_api, previous.ChildRealm().clone()));
             }
-            previous
-                .web_api
-                .WindowBindings()
-                .borrow_mut()
-                .ResetForNewWindow();
-            previous
-                .web_api
-                .DOMBindings()
-                .borrow_mut()
-                .DisassociateWindowDocument();
+            script_runner::local_dom_window::RetireWindow(&previous.web_api);
         }
         self.CreateWindow(frame, runtime)
     }
@@ -417,25 +362,7 @@ impl LocalFrameScriptFactory {
         host: &mut dyn JavaScriptHostRuntime,
     ) -> Result<Rc<FrameWindow>, JavaScriptException> {
         let web_api = self.PrepareWindow(frame, &runtime, None);
-        let realm = host.CreateChildRealm(web_api.RealmGlobalHost())?;
-        let mut outcome = Ok(());
-        host.WithRealm(&realm, &mut |host| {
-            outcome = (|| {
-                web_api.BindInitialHostObjectNamespaceInHost(host)?;
-                web_api.BindRuntime(&realm);
-                for source in WebApiEngine::BootstrapSources() {
-                    let result = host.EvaluateClassicScript(
-                        &source.source.encode_utf16().collect::<Vec<_>>(),
-                        &source.source_name,
-                    );
-                    if let Some(error) = result.exception {
-                        return Err(error);
-                    }
-                }
-                Ok(())
-            })();
-        })?;
-        outcome?;
+        let realm = script_runner::local_dom_window::CreateChildWindowRealmInHost(host, &web_api)?;
         Ok(self.FinishWindow(frame, &runtime, web_api, realm))
     }
 }
@@ -507,23 +434,12 @@ pub(super) fn FrameReader(
             }
         };
         if property == FrameProperty::ContentDocument {
-            if !CanAccess(&document, &window.document) {
-                return HostResult {
-                    value: HostValue::Null(Default::default()),
-                    ..Default::default()
-                };
-            }
-            let mut result = HostResult::default();
-            if let Err(error) = host.WithRealm(window.ChildRealm(), &mut |host| {
-                let global = host.GlobalObject();
-                result = host.GetProperty(&global, "document");
-            }) {
-                return HostResult {
-                    exception: Some(error),
-                    ..Default::default()
-                };
-            }
-            return result;
+            return script_runner::window_proxy::ContentDocument(
+                host,
+                &document,
+                &window.document,
+                window.ChildRealm(),
+            );
         }
         let existing = frame.navigation.borrow().proxy.clone();
         if let Some(proxy) = existing {
@@ -532,21 +448,13 @@ pub(super) fn FrameReader(
                 ..Default::default()
             };
         }
-        let callback = Rc::new(script_runner::window_proxy::WindowProxyAccess {
-            target: Rc::new(FrameWindowProxyTarget(Rc::downgrade(&frame))),
-            observer: Rc::downgrade(&document),
-        });
-        let native = host.CreateNativeFunction(callback);
-        if !native.Succeeded() {
-            return native;
-        }
-        // The proxy has stable Frame identity across Document commits. The
-        // traps forward to the current Window, exactly where origin is checked.
-        let factory = host.EvaluateClassicScript(&"(read => { let proxy; proxy = new Proxy({}, { get(_, key) { if (key === 'window' || key === 'self' || key === 'frames') return proxy; return read('get', key); }, set(_, key, value) { return read('set', key, value); } }); return proxy; })".encode_utf16().collect::<Vec<_>>(), "browser:window-proxy");
-        if !factory.Succeeded() {
-            return factory;
-        }
-        let result = host.CallValue(&factory.value, &HostValue::default(), &[native.value]);
+        // The proxy has stable Frame identity across Document commits; the
+        // frame keeps it (LocalFrame's WindowProxyManager).
+        let result = script_runner::window_proxy::CreateWindowProxy(
+            host,
+            Rc::new(FrameWindowProxyTarget(Rc::downgrade(&frame))),
+            Rc::downgrade(&document),
+        );
         if result.Succeeded() {
             frame.navigation.borrow_mut().proxy = Some(result.value.clone());
         }
@@ -662,7 +570,6 @@ impl script_runner::window_proxy::WindowProxyTarget for FrameWindowProxyTarget {
         Ok((window.document.clone(), window.ChildRealm().clone()))
     }
 }
-use script_runner::window_proxy::CanAccess;
 
 impl FrameTree {
     pub(super) fn QueueOwnerLoadEvent(

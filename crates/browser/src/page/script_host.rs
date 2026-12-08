@@ -90,6 +90,42 @@ impl PageState {
         }
     }
 
+    /// LocalDOMWindow::Create for the main frame's current Document through
+    /// script_runner's Window factory, over the main frame's DOM host and
+    /// effect route, with the frame's environment (viewport, device scale
+    /// and the Page's media preferences).
+    pub(super) fn CreateMainWindow(
+        self: &Rc<Self>,
+        windows: &script_runner::local_dom_window::WindowScriptFactory,
+    ) -> WebApiEngine {
+        let web_api = windows.CreateWindow(
+            &self.MainDocument().document,
+            self.CreateWebApiDOMHost(),
+            super::scripting::MainWindowEffects(
+                MainDocumentPage::new(self),
+                &self.MainDocument().document,
+            ),
+            self.MainWindowPerformanceTiming(),
+        );
+        let constraints = self.constraints.borrow();
+        script_runner::local_dom_window::ApplyWindowEnvironment(
+            &web_api,
+            script_runner::local_dom_window::WindowEnvironment {
+                width: constraints.available_size.width,
+                height: constraints.available_size.height,
+                // LocalFrame::DevicePixelRatio is the inspector override
+                // (host DSF / layout zoom) multiplied by LayoutZoomFactor.
+                // ConstraintSpace already stores their resolved product.
+                scale: constraints.device_pixel_ratio,
+                preferred_color_scheme: Some(self.preferred_color_scheme.get()),
+                forced_colors: Some(self.forced_colors.get()),
+                prefers_reduced_motion: Some(constraints.prefers_reduced_motion),
+            },
+        );
+        drop(constraints);
+        web_api
+    }
+
     pub(super) fn ConnectDOMBindings(&self, bindings: &Rc<RefCell<DOMJavaScriptBindings>>) {
         // The main frame's Document connects its Window bindings as an
         // iframe's does (FrameDocument::ConnectDOMBindings).

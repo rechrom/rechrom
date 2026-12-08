@@ -8,6 +8,7 @@ use script_runner::{
 };
 
 mod owners;
+pub(super) use owners::MainWindowEffects;
 
 /// Script-side values needed when installing a document's interaction facade.
 pub(super) struct PageScriptInteractionEnvironment {
@@ -20,7 +21,8 @@ pub(super) struct PageScriptInteractionEnvironment {
 pub(super) struct PageScripts {
     script: Rc<RefCell<ScriptEngine>>,
     owners: Rc<owners::PageWindowScriptSnapshot>,
-    window_factory: owners::PageWindowScriptFactory,
+    /// The Agent's LocalDOMWindow factory (script_runner).
+    windows: script_runner::local_dom_window::WindowScriptFactory,
     script_client: Rc<RefCell<dyn ScriptLoadClient>>,
     flush_dynamic_scripts: Option<Rc<dyn Fn()>>,
 }
@@ -97,51 +99,11 @@ impl PageScripts {
             user_agent,
         } = environment;
         let client = state.client.clone();
-        let window_factory = owners::PageWindowScriptFactory::new(xhr, user_agent);
-        let web_api = window_factory.Create(
-            MainDocumentPage::new(&state),
-            &state.MainDocument().document,
-            state.CreateWebApiDOMHost(),
-            state.MainWindowPerformanceTiming(),
-        );
+        let windows = script_runner::local_dom_window::WindowScriptFactory::new(xhr, user_agent);
+        let web_api = state.CreateMainWindow(&windows);
         state.ConnectDOMBindings(web_api.DOMBindings());
-        {
-            let c = state.constraints.borrow();
-            web_api.ApplyMutation(WebApiMutation::SetViewport {
-                width: c.available_size.width,
-                height: c.available_size.height,
-                // LocalFrame::DevicePixelRatio is the inspector override
-                // (host DSF / layout zoom) multiplied by LayoutZoomFactor.
-                // ConstraintSpace already stores their resolved product.
-                scale: c.device_pixel_ratio,
-            });
-        }
-        web_api.ApplyMutation(WebApiMutation::SetPreferredColorScheme(
-            state.preferred_color_scheme.get(),
-        ));
-        web_api.ApplyMutation(WebApiMutation::SetPrefersReducedMotion(
-            state.constraints.borrow().prefers_reduced_motion,
-        ));
-        web_api.ApplyMutation(WebApiMutation::SetForcedColors(state.forced_colors.get()));
-        let mut script = ScriptEngine::new(runtime, web_api.WindowBindings().clone());
-        let realm = script.Realm().clone();
-        let bootstrap_sources = WebApiEngine::BootstrapSources();
-        let started = browser_tracing::profile_input()
-            .then(std::time::Instant::now);
-        let bootstrap_bytes = bootstrap_sources
-            .iter()
-            .map(|source| source.source.len())
-            .sum::<usize>();
-        let bootstrap_errors = web_api
-            .InstallWindowRealm(script.RuntimeMut(), &realm)
-            .unwrap_or_else(|error| std::panic::panic_any(error));
-        if let Some(start) = started {
-            eprintln!(
-                "javascript-realm-profile phase=bootstrap bytes={} ms={:.3}",
-                bootstrap_bytes,
-                start.elapsed().as_secs_f64() * 1000.
-            );
-        }
+        let (script, bootstrap_errors) =
+            script_runner::local_dom_window::CreateMainScriptController(runtime, &web_api);
         for error in bootstrap_errors {
             client.borrow_mut().DidReportScriptError(&error);
         }
@@ -163,8 +125,7 @@ impl PageScripts {
         state.MainDocument().SetWindow(owners.window.clone());
         let factory = Rc::new(super::local_frame_navigation::LocalFrameScriptFactory::new(
             Rc::downgrade(&script),
-            window_factory.xhr.clone(),
-            window_factory.user_agent.clone(),
+            windows.clone(),
             &owners.window,
         ));
         assert!(state
@@ -175,7 +136,7 @@ impl PageScripts {
         Self {
             script,
             owners,
-            window_factory,
+            windows,
             script_client,
             flush_dynamic_scripts: None,
         }
@@ -195,15 +156,8 @@ impl PageScripts {
     ) {
         self.owners
             .window
-            .executor
-            .WithRuntimeAndRealm(&mut |runtime, realm| {
-                let _ = runtime.WithHostRuntime(realm, &mut |host_runtime| {
-                    self.owners
-                        .window
-                        .navigation
-                        .InitializeCommitted(loader.clone(), host_runtime);
-                });
-            });
+            .navigation
+            .InitializeCommittedInWindow(loader, &*self.owners.window.executor);
     }
     pub(super) fn SetURL(&self, url: String) {
         self.owners
@@ -234,12 +188,12 @@ impl PageScripts {
             });
     }
     /// The main frame's Window load completion: the shared
-    /// frame_loader::DispatchWindowLoadEvent (Document::ImplicitClose) with
+    /// script_runner::local_dom_window::DispatchWindowLoadEvent (Document::ImplicitClose) with
     /// this Window's microtask checkpoint after each event, then the
     /// dynamic-script task flush.
     pub(super) fn FinishLoad(&mut self, scheduler: &mut ScriptScheduler, executor: &dyn ScriptExecutor) {
         let owners = self.owners.clone();
-        let dispatched = super::frame_loader::DispatchWindowLoadEvent(
+        let dispatched = script_runner::local_dom_window::DispatchWindowLoadEvent(
             &owners.state.MainDocument().document,
             &owners.window.web_api,
             &mut |event: LifecycleEventType| {

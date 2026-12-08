@@ -1,7 +1,8 @@
 use super::*;
 use document_resources::DocumentResourceFetcher;
 use javascript::script_engine::ScriptExecutor;
-use super::frame_loader::{FrameDocumentServices, LoaderHost};
+use super::frame_loader::FrameDocumentServices;
+use loader::frame_loader::FrameLoaderClient;
 use loader::{LoaderCommitRequest, LoaderDocumentServices, LoaderResourceReport};
 use script_runner::{
     dynamic_scripts::DynamicScriptTasks,
@@ -404,7 +405,11 @@ impl ScriptLoadingHost for PageLoaderHost<'_> {
     }
 }
 
-impl LoaderHost for PageLoaderHost<'_> {
+impl FrameLoaderClient for PageLoaderHost<'_> {
+    fn WithScriptHost(&mut self, run: &mut dyn FnMut(&mut dyn loader::ScriptHost)) {
+        run(&mut LoaderScriptHost(self));
+    }
+
     fn InstallNewDocument(
         &mut self,
         request: &LoaderCommitRequest,

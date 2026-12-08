@@ -43,11 +43,10 @@ impl Page {
         chunk_size: usize,
         token_budget: usize,
     ) -> io::Result<()> {
-        self.loader_engine.Apply(loader::LoaderMutation::PrepareForDocumentNavigation).expect("loader input cannot fail");
-        self.loader_engine
-            .Apply(loader::LoaderMutation::BindDocument(
-                self.state.MainDocument().document.Handle(),
-            ))?;
+        loader::frame_loader::PrepareForNavigation(
+            &mut self.loader_engine,
+            self.state.MainDocument().document.Handle(),
+        )?;
         self.loader_engine
             .Apply(loader::LoaderMutation::Open {
                 request: request.clone(),
@@ -219,11 +218,10 @@ impl Page {
         chunk_size: usize,
         token_budget: usize,
     ) -> io::Result<()> {
-        self.loader_engine.Apply(loader::LoaderMutation::PrepareForDocumentNavigation).expect("loader input cannot fail");
-        self.loader_engine
-            .Apply(loader::LoaderMutation::BindDocument(
-                self.state.MainDocument().document.Handle(),
-            ))?;
+        loader::frame_loader::PrepareForNavigation(
+            &mut self.loader_engine,
+            self.state.MainDocument().document.Handle(),
+        )?;
         let previous_document = self.state.MainDocument().document.clone();
         let mut host = PageLoaderHost::new(
             &self.state,
@@ -233,23 +231,13 @@ impl Page {
             &mut self.scripts,
             &mut self.script_client,
         );
-        let mut result = self
-            .loader_engine
-            .Apply(loader::LoaderMutation::PrepareSuppliedDocument)
-            .and_then(|effects| RouteLoaderEffects(&mut self.loader_engine, &mut host, effects));
-        if result.is_ok() {
-            result = self
-                .loader_engine
-                .Update(
-                    &mut LoaderScriptHost(&mut host),
-                    loader::LoaderUpdate::ParseSuppliedDocument {
-                        source,
-                        chunk_size,
-                        token_budget,
-                    },
-                )
-                .map(|_| ());
-        }
+        let result = loader::frame_loader::ParseSuppliedDocument(
+            &mut self.loader_engine,
+            &mut host,
+            source,
+            chunk_size,
+            token_budget,
+        );
         if !Rc::ptr_eq(&previous_document, &self.state.MainDocument().document) {
             self.DidInstallNewDocument();
         }

@@ -6,64 +6,14 @@ use super::*;
 use crate::interaction_services::PageInteraction;
 use std::rc::Weak;
 
-/// A Document task borrows the frame's runtime with its original realm, even
-/// after ScriptController has selected a new Window. Neither backreference
-/// keeps the runtime/realm alive independently of its source owners.
-/// Transport service identity is Page scoped; requests/tasks remain owned by
-/// their original Window. A new Window never steals the old Window's jobs.
-pub(super) struct PageWindowScriptFactory {
-    pub(in crate::page) xhr: Rc<RefCell<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestTransport>>>,
-    pub(in crate::page) user_agent: String,
-}
-impl PageWindowScriptFactory {
-    pub(super) fn new(
-        xhr: Box<dyn loader::fetch::xhr_transport::XMLHttpRequestTransport>,
-        user_agent: String,
-    ) -> Self {
-        Self {
-            xhr: Rc::new(RefCell::new(xhr)),
-            user_agent,
-        }
-    }
-    /// `page` is the Page of `document`, the main frame's current Document.
-    pub(super) fn Create(
-        &self,
-        page: MainDocumentPage,
-        document: &Rc<document::DocumentEngine>,
-        host: DOMBindingsHost,
-        timing: Rc<webapi::realm_global::WindowPerformanceTiming>,
-    ) -> WebApiEngine {
-        let effects = self.Effects(page, document);
-        WebApiEngine::WithPerformanceTiming(
-            document.Handle(),
-            host,
-            Box::new(loader::fetch::xhr_transport::SharedXMLHttpRequestTransport(self.xhr.clone())),
-            self.user_agent.clone(),
-            effects,
-            timing,
-        )
-    }
-    fn CreateForReuse(
-        &self,
-        page: MainDocumentPage,
-        document: &Rc<document::DocumentEngine>,
-        host: DOMBindingsHost,
-        previous: &WebApiEngine,
-    ) -> WebApiEngine {
-        WebApiEngine::ForWindowReuse(
-            document.Handle(),
-            host,
-            previous,
-            self.Effects(page, document),
-        )
-    }
-    /// The Window's effects reach the Page only while `document` is still
-    /// the active main Document (`page`); otherwise they stay on `document`.
-    fn Effects(
-        &self,
-        page: MainDocumentPage,
-        document: &Rc<document::DocumentEngine>,
-    ) -> Rc<dyn Fn(WebApiEffect)> {
+/// The main frame's Window effect route. The Window itself is created by
+/// script_runner's LocalDOMWindow factory (`WindowScriptFactory`); its
+/// effects reach the Page only while `document` is still the active main
+/// Document (`page`); otherwise they stay on `document`.
+pub(in crate::page) fn MainWindowEffects(
+    page: MainDocumentPage,
+    document: &Rc<document::DocumentEngine>,
+) -> Rc<dyn Fn(WebApiEffect)> {
         let original = document.clone();
         let identity = document.borrow().GetDocument().RootHandle();
         Rc::new(move |effect: WebApiEffect| {
@@ -120,7 +70,6 @@ impl PageWindowScriptFactory {
                 }
             }
         })
-    }
 }
 
 /// The script turn of one binding mutation, lent to the DOM
@@ -440,35 +389,8 @@ impl PageScripts {
         {
             return Err(PageWindowPublishError::SameDocument);
         }
-        let web_api = self.window_factory.Create(
-            MainDocumentPage::new(&state),
-            &state.MainDocument().document,
-            state.CreateWebApiDOMHost(),
-            state.MainWindowPerformanceTiming(),
-        );
-        {
-            let constraints = state.constraints.borrow();
-            web_api.ApplyMutation(WebApiMutation::SetViewport {
-                width: constraints.available_size.width,
-                height: constraints.available_size.height,
-                scale: constraints.device_pixel_ratio,
-            });
-            web_api.ApplyMutation(WebApiMutation::SetPrefersReducedMotion(
-                constraints.prefers_reduced_motion,
-            ));
-        }
-        web_api.ApplyMutation(WebApiMutation::SetPreferredColorScheme(
-            state.preferred_color_scheme.get(),
-        ));
-        web_api.ApplyMutation(WebApiMutation::SetForcedColors(state.forced_colors.get()));
-        web_api.ApplyMutation(WebApiMutation::SetURL(
-            state
-                .MainDocument().document
-                .borrow()
-                .GetDocument()
-                .DocumentURL()
-                .to_owned(),
-        ));
+        let web_api = state.CreateMainWindow(&self.windows);
+        script_runner::local_dom_window::ApplyDocumentURL(&web_api, &state.MainDocument().document);
         let next = PageWindowScriptSnapshot::Create(
             &state,
             state.MainDocument().document.clone(),
@@ -512,23 +434,15 @@ impl PageScripts {
         // LocalDOMWindow::Reset -> FrameDestroyed (1119-1168). Document
         // Shutdown has already completed in FrameLoader; execution-context
         // destruction belongs only to this NewWindow branch.
-        self.owners
-            .window
-            .web_api
-            .WindowBindings()
-            .borrow_mut()
-            .ResetForNewWindow();
-        let mut script = self.script.borrow_mut();
-        let old_realm = script.InstallNewWindow(prepared.next.window.web_api.RealmGlobalHost());
-        let realm = script.Realm().clone();
-        prepared.next.document_executor.BindWeak(&realm);
-        prepared.next.window.interaction.BindRealm(&realm);
-        let bootstrap_errors = prepared
-            .next
-            .window
-            .web_api
-            .InstallWindowRealm(script.RuntimeMut(), &realm)
-            .unwrap_or_else(|error| std::panic::panic_any(error));
+        let interaction = prepared.next.window.interaction.clone();
+        let (old_realm, bootstrap_errors) =
+            script_runner::local_dom_window::InstallNewMainWindowRealm(
+                &mut self.script.borrow_mut(),
+                &self.owners.window.web_api,
+                &prepared.next.window.web_api,
+                &prepared.next.document_executor,
+                &mut |realm| interaction.BindRealm(realm),
+            );
         Ok(InstalledPageWindow {
             prepared,
             old_realm,
@@ -570,20 +484,16 @@ impl PageScripts {
                 })
                 .unwrap_or_else(|error| std::panic::panic_any(error));
         }
-        let web_api = self.window_factory.CreateForReuse(
-            MainDocumentPage::new(&state),
+        let web_api = self.windows.CreateWindowForReuse(
             &state.MainDocument().document,
             state.CreateWebApiDOMHost(),
             &self.owners.window.web_api,
+            MainWindowEffects(MainDocumentPage::new(&state), &state.MainDocument().document),
         );
-        let realm = {
-            let mut script = self.script.borrow_mut();
-            let realm = script.Realm().clone();
-            web_api
-                .PrepareHostObjectNamespaceForReuse(script.RuntimeMut(), &realm)
-                .unwrap_or_else(|error| std::panic::panic_any(error));
-            realm
-        };
+        let realm = script_runner::local_dom_window::PrepareMainWindowRealmForReuse(
+            &mut self.script.borrow_mut(),
+            &web_api,
+        );
         let next = PageWindowScriptSnapshot::Create(
             &state,
             state.MainDocument().document.clone(),

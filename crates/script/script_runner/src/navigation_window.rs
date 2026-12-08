@@ -317,6 +317,19 @@ impl NavigationWindowEnvironment {
             .GetDocument()
             .InstallWindowNavigationApiOwner(self.Retain());
     }
+    /// DocumentLoader::InitializeWindow's navigation state, run in the
+    /// Window's realm through its Document executor.
+    pub fn InitializeCommittedInWindow(
+        &self,
+        loader: Rc<loader::document_loader::DocumentLoaderNavigationState>,
+        executor: &dyn javascript::script_engine::ScriptExecutor,
+    ) {
+        executor.WithRuntimeAndRealm(&mut |runtime, realm| {
+            let _ = runtime.WithHostRuntime(realm, &mut |host_runtime| {
+                self.InitializeCommitted(loader.clone(), host_runtime)
+            });
+        });
+    }
     pub fn InitializeCommitted(
         &self,
         loader: Rc<loader::document_loader::DocumentLoaderNavigationState>,

@@ -9,7 +9,8 @@ use dom::content_frames::ContentFrameSource;
 use dom::frame_owner_loading::{FrameOwnerLoadEffect, FrameOwnerLoadError, FrameOwnerNavigation};
 
 use javascript::script_engine::{ScriptExecutor, ScriptExecutorHandle};
-use super::frame_loader::{AdvanceLoader, FrameDocumentServices, LoaderHost, RouteLoaderEffects};
+use super::frame_loader::FrameDocumentServices;
+use loader::frame_loader::FrameLoaderClient;
 use loader::{LoaderCommitRequest, LoaderDocumentServices, LoaderResourceReport};
 use script_runner::{LoaderScriptHost, LoaderScriptServices, ScriptLoadingHost};
 
@@ -17,22 +18,20 @@ use script_runner::{LoaderScriptHost, LoaderScriptServices, ScriptLoadingHost};
 /// shares an Agent runtime, never another Frame's global or Document binding.
 pub(super) struct LocalFrameScriptFactory {
     pub(super) script: Weak<RefCell<ScriptEngine>>,
-    pub(super) xhr: Rc<RefCell<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestTransport>>>,
-    pub(super) user_agent: String,
+    /// The Agent's Window services (script_runner's LocalDOMWindow factory).
+    pub(super) windows: script_runner::local_dom_window::WindowScriptFactory,
     /// The main frame's Window record (the main FrameDocument's Window).
     root: RefCell<Weak<super::local_frame_window::FrameWindow>>,
 }
 impl LocalFrameScriptFactory {
     pub(super) fn new(
         script: Weak<RefCell<ScriptEngine>>,
-        xhr: Rc<RefCell<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestTransport>>>,
-        user_agent: String,
+        windows: script_runner::local_dom_window::WindowScriptFactory,
         root: &Rc<super::local_frame_window::FrameWindow>,
     ) -> Self {
         Self {
             script,
-            xhr,
-            user_agent,
+            windows,
             root: RefCell::new(Rc::downgrade(root)),
         }
     }
@@ -785,23 +784,18 @@ impl FrameDocumentLoader {
         }
     }
     fn Start(self: &Rc<Self>) -> io::Result<()> {
-        let url = self.navigation.request.url.AsStr();
-        let request = URLRequest {
-            url: url.to_owned(),
-            method: self.navigation.request.method.clone(),
-            referrer: self.navigation.request.referrer.clone(),
-            headers: self.navigation.request.headers.clone(),
-            body: self.navigation.request.body.clone(),
-            encoded_body: self.navigation.request.encoded_body.clone(),
-            navigation: self.navigation.request.navigation.clone(),
-            destination: loader::network::RequestDestination::kDocument,
-            ..Default::default()
-        };
         let mut host = FrameLoaderHost(self.clone());
-        if url.starts_with("about:") {
-            let source = if url == "about:srcdoc" {
-                let frame = self
-                    .frame
+        let frame = self.frame.clone();
+        let owner = self.navigation.owner;
+        loader::frame_loader::StartChildFrameNavigation(
+            &mut self.engine.borrow_mut(),
+            &mut host,
+            &self.navigation,
+            |url| {
+                if url != "about:srcdoc" {
+                    return Ok(String::new());
+                }
+                let frame = frame
                     .upgrade()
                     .ok_or_else(|| io::Error::other("detached frame"))?;
                 let parent = frame
@@ -809,37 +803,9 @@ impl FrameDocumentLoader {
                     .upgrade()
                     .ok_or_else(|| io::Error::other("detached owner Document"))?;
                 let parent = parent.borrow();
-                let doc = parent.GetDocument();
-                let node = doc
-                    .FindNodeById(self.navigation.owner.Id())
-                    .ok_or_else(|| io::Error::other("removed frame owner"))?;
-                doc.Node(node)
-                    .FindAttribute("srcdoc")
-                    .map_or_else(String::new, |attribute| attribute.value.clone())
-            } else {
-                String::new()
-            };
-            let mut engine = self.engine.borrow_mut();
-            engine.Apply(loader::LoaderMutation::AdmitSuppliedDocumentRequest(request.clone()))?;
-            let committed = engine.Apply(loader::LoaderMutation::CommitURL(url.to_owned()))?;
-            RouteLoaderEffects(&mut engine, &mut host, committed)?;
-            engine.Update(
-                &mut LoaderScriptHost(&mut host),
-                loader::LoaderUpdate::ParseSuppliedDocument {
-                    source: &source,
-                    chunk_size: 4096,
-                    token_budget: 4096,
-                },
-            )?;
-            engine.Update(&mut LoaderScriptHost(&mut host), loader::LoaderUpdate::FinishSuppliedStyleSheets)?;
-            let finished = engine.Update(&mut LoaderScriptHost(&mut host), loader::LoaderUpdate::FinishSuppliedLoad)?;
-            RouteLoaderEffects(&mut engine, &mut host, finished)?;
-        } else {
-            self.engine
-                .borrow_mut()
-                .Apply(loader::LoaderMutation::Open { request, budget: loader::document_loader::DocumentLoadBudget::default() })?;
-        }
-        Ok(())
+                loader::frame_loader::AboutDocumentSource(url, parent.GetDocument(), owner)
+            },
+        )
     }
     fn Advance(self: &Rc<Self>, milliseconds: f64) -> io::Result<()> {
         if self.cancelled.get() {
@@ -847,15 +813,12 @@ impl FrameDocumentLoader {
             return Ok(());
         }
         let mut host = FrameLoaderHost(self.clone());
-        {
-            let mut engine = self.engine.borrow_mut();
-            engine.Apply(loader::LoaderMutation::BeginTaskTurn { milliseconds: milliseconds }).expect("loader input cannot fail");
-            AdvanceLoader(&mut engine, &mut host)?;
-            engine.RunScriptTaskTurn(milliseconds, |pipeline, limit| {
-                script_runner::DocumentPipeline::PumpModuleScripts(pipeline, limit)
-            })?;
-            engine.Apply(loader::LoaderMutation::EndTaskTurn).expect("loader input cannot fail");
-        }
+        loader::frame_loader::RunLoaderTaskTurn(
+            &mut self.engine.borrow_mut(),
+            &mut host,
+            milliseconds,
+            |pipeline, limit| script_runner::DocumentPipeline::PumpModuleScripts(pipeline, limit),
+        )?;
         if self.cancelled.get() {
             self.Cancel();
             return Ok(());
@@ -928,7 +891,7 @@ impl ScriptLoadingHost for FrameLoaderHost {
         *self.0.dynamic.borrow_mut() = Some(dynamic.clone());
     }
     /// The child frame's Window load completion: the shared
-    /// frame_loader::DispatchWindowLoadEvent (Document::ImplicitClose, with
+    /// script_runner::local_dom_window::DispatchWindowLoadEvent (Document::ImplicitClose, with
     /// its load-event progress) with this Window's microtask checkpoint after
     /// each event, then the dynamic-script task flush, as the main frame
     /// does. The owner element's load event in the parent follows from
@@ -940,7 +903,7 @@ impl ScriptLoadingHost for FrameLoaderHost {
     ) {
         let owner = self.0.clone();
         let window = owner.Window();
-        let dispatched = super::frame_loader::DispatchWindowLoadEvent(
+        let dispatched = script_runner::local_dom_window::DispatchWindowLoadEvent(
             owner.Document(),
             &window.web_api,
             &mut |event: script_runner::script_scheduler::LifecycleEventType| {
@@ -962,7 +925,10 @@ impl ScriptLoadingHost for FrameLoaderHost {
         }
     }
 }
-impl LoaderHost for FrameLoaderHost {
+impl FrameLoaderClient for FrameLoaderHost {
+    fn WithScriptHost(&mut self, run: &mut dyn FnMut(&mut dyn loader::ScriptHost)) {
+        run(&mut LoaderScriptHost(self));
+    }
     fn InstallNewDocument(
         &mut self,
         request: &LoaderCommitRequest,
@@ -997,13 +963,7 @@ impl LoaderHost for FrameLoaderHost {
         frame.unique_name.borrow_mut().Freeze();
         domain.InstallHistoryRestore(frame.state.Identity(), &loader);
         if let (Some(window), Some(executor)) = (self.0.window.get(), self.0.Executor()) {
-            executor.WithRuntimeAndRealm(&mut |runtime, realm| {
-                let _ = runtime.WithHostRuntime(realm, &mut |host_runtime| {
-                    window
-                        .navigation
-                        .InitializeCommitted(loader.clone(), host_runtime)
-                });
-            });
+            window.navigation.InitializeCommittedInWindow(loader.clone(), &**executor);
         } else if let Some(page) = frame.Page() {
             page.PublishChildHistory(
                 loader
