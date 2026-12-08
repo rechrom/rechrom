@@ -82,46 +82,172 @@ pub enum InteractionInputResult {
     DOM(InteractionResult),
 }
 
-/// Widget ingress facts only. Coordinate transforms use the live FrameView;
-/// NotifyInput includes the source queued-timestamp bookkeeping. These methods
-/// must not run an alternative interaction/default-action implementation.
+/// Widget ingress services the Page's widget still provides: popup key
+/// forwarding, the focused plugin, input timestamps, the input notifications
+/// (LayoutShiftTracker, responsiveness) and accessibility hover. The root
+/// view's presence, the coordinate transforms and CurrentInputEvent are
+/// Interaction's (`WidgetInputView`). These methods must not run an
+/// alternative interaction/default-action implementation.
 // Kept: embedder service (the WebFrameWidgetImpl / WidgetEventHandler facts
 // the Page's widget implements, web_frame_widget_impl.cc:3459-3640).
 pub trait InteractionHost {
-    /// WidgetEventHandler suppresses detached mouse input and returns
-    /// NotHandled for detached wheel/pointer input before entering a manager.
-    fn HasRootView(&self) -> bool;
-    fn HasLocalRoot(&self) -> bool;
     fn HandlePopupKeyEvent(
         &self,
         event: &WebKeyboardEvent,
     ) -> Result<Option<WebInputEventResult>, InteractionError>;
-    fn PagePopupCopyPasteEnabled(&self) -> bool;
     fn FocusedPluginKeyboardState(&self) -> Result<FocusedPluginKeyboardState, InteractionError>;
-    /// CurrentInputEvent is scoped to the synchronous ingress transaction,
-    /// including listener reentry; the returned native guard restores nesting.
-    fn EnterCurrentInputEvent(
-        &self,
-        event: &ConvertedWebInputEvent,
-    ) -> Result<Box<dyn std::any::Any>, InteractionError>;
     fn InputTimestamp(&self, input: &InputEvent) -> Result<TimeTicks, InteractionError>;
+    /// NotifyInput includes the source queued-timestamp bookkeeping.
     fn NotifyInput(&self, event: &dyn WebInputEventPayload) -> Result<(), InteractionError>;
-    /// WidgetEventHandler's accessibility hover precedes its input switch.
+    /// WidgetEventHandler's accessibility hover precedes its input switch;
+    /// `event` is already transformed into the local root's frame
+    /// (TransformWebMouseEvent).
     fn TouchAccessibilityHover(&self, event: &WebMouseEvent) -> Result<(), InteractionError>;
-    fn TransformMouseEvent(&self, event: &WebMouseEvent)
-        -> Result<WebMouseEvent, InteractionError>;
-    fn TransformPointerEvent(
+}
+
+thread_local! {
+    /// WebFrameWidgetImpl's CurrentInputEvent: widget-thread state, scoped to
+    /// the synchronous ingress transaction including listener reentry.
+    static CURRENT_INPUT: std::cell::RefCell<Option<ConvertedWebInputEvent>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// CurrentInputEvent::Scope (web_frame_widget_impl.cc): restores the
+/// enclosing input when the nested ingress returns.
+pub(crate) struct CurrentInputScope(Option<ConvertedWebInputEvent>);
+impl Drop for CurrentInputScope {
+    fn drop(&mut self) {
+        CURRENT_INPUT.with(|current| *current.borrow_mut() = self.0.take());
+    }
+}
+
+/// Enters `event` as the widget's CurrentInputEvent for the ingress
+/// transaction.
+pub(crate) fn EnterCurrentInputEvent(event: &ConvertedWebInputEvent) -> CurrentInputScope {
+    CurrentInputScope(CURRENT_INPUT.with(|current| current.replace(Some(event.clone()))))
+}
+
+/// WebFrameWidgetImpl::CurrentInputEvent::Get: the input the widget is
+/// dispatching on this sequence, if any (navigation policy, tooltips and
+/// the input start time read it).
+pub fn WithCurrentInputEvent<T>(read: impl FnOnce(Option<&ConvertedWebInputEvent>) -> T) -> T {
+    CURRENT_INPUT.with(|current| read(current.borrow().as_ref()))
+}
+
+/// The local root's LocalFrameView as widget ingress reads it: its presence
+/// and the WebInputEvent transforms into root-frame coordinates
+/// (widget_event_handler.cc:20-54, web_input_event_conversion.cc,
+/// web_frame_widget_impl.cc:3507-3509), read from the local root's
+/// `FrameView`.
+pub(crate) struct WidgetInputView {
+    /// The input's frame and its tree's FrameHost (the local root is the
+    /// tree's root).
+    pub(crate) host: crate::frame_host::FrameHostBinding,
+}
+
+/// LocalFrameView's input conversion facts of the local root: its
+/// InputEventsScaleFactor; it has no active VisualViewport offset or elastic
+/// overscroll.
+struct InputConversionView {
+    scale: f32,
+}
+impl interaction_event_handling::core::events::web_input_event_conversion::LocalFrameView
+    for InputConversionView
+{
+    fn LocalFrameRootView(
+        &self,
+    ) -> Option<&dyn interaction_event_handling::core::events::web_input_event_conversion::LocalFrameView>
+    {
+        Some(self)
+    }
+    fn InputEventsScaleFactor(&self) -> f32 {
+        self.scale
+    }
+    fn VisualViewportVisibleRectOrigin(&self) -> gfx::PointF {
+        Default::default()
+    }
+    fn ElasticOverscroll(
+        &self,
+    ) -> interaction_event_handling::core::events::web_input_event_conversion::Vector2dF {
+        Default::default()
+    }
+}
+
+impl WidgetInputView {
+    pub(crate) fn new(host: crate::frame_host::FrameHostBinding) -> Self {
+        Self { host }
+    }
+    /// The local root's view for one read.
+    fn RootView<T>(
+        &self,
+        read: impl FnOnce(&interaction_hit_testing::frame::FrameView<'_>) -> T,
+    ) -> Option<T> {
+        let root = self.host.host.Root();
+        (*self.host.host).ReadFrameView(root, read).ok()
+    }
+    /// WidgetEventHandler suppresses detached mouse input and returns
+    /// NotHandled for detached wheel/pointer input before entering a manager:
+    /// the local root has a LocalFrameView.
+    pub(crate) fn HasRootView(&self) -> bool {
+        self.RootView(|_| ()).is_some()
+    }
+    /// WebFrameWidgetImpl::LocalRoot is attached.
+    pub(crate) fn HasLocalRoot(&self) -> bool {
+        self.RootView(|view| view.IsAttached()).unwrap_or(false)
+    }
+    /// RuntimeEnabledFeatures::PagePopupCopyPasteEnabled.
+    pub(crate) fn PagePopupCopyPasteEnabled(&self) -> bool {
+        foundation::RuntimeEnabledFeatures::PagePopupCopyPasteEnabled()
+    }
+    fn RootConversionView(&self) -> Result<InputConversionView, InteractionError> {
+        let scale = self
+            .RootView(|view| view.InputEventsScaleFactor())
+            .ok_or(InteractionError::DetachedFrame)?;
+        Ok(InputConversionView { scale })
+    }
+    pub(crate) fn TransformMouseEvent(
+        &self,
+        event: &WebMouseEvent,
+    ) -> Result<WebMouseEvent, InteractionError> {
+        use interaction_event_handling::core::events::web_input_event_conversion as conversion;
+        Ok(conversion::TransformWebMouseEvent(
+            Some(&self.RootConversionView()?),
+            event,
+        ))
+    }
+    pub(crate) fn TransformPointerEvent(
         &self,
         event: &WebPointerEvent,
-    ) -> Result<WebPointerEvent, InteractionError>;
-    fn TransformWheelEvent(
+    ) -> Result<WebPointerEvent, InteractionError> {
+        use interaction_event_handling::core::events::web_input_event_conversion as conversion;
+        Ok(conversion::TransformWebPointerEvent(
+            Some(&self.RootConversionView()?),
+            event,
+        ))
+    }
+    pub(crate) fn TransformWheelEvent(
         &self,
         event: &WebMouseWheelEvent,
-    ) -> Result<WebMouseWheelEvent, InteractionError>;
-    fn TransformGestureEvent(
+    ) -> Result<WebMouseWheelEvent, InteractionError> {
+        use interaction_event_handling::core::events::web_input_event_conversion as conversion;
+        Ok(conversion::TransformWebMouseWheelEvent(
+            Some(&self.RootConversionView()?),
+            event,
+        ))
+    }
+    pub(crate) fn TransformGestureEvent(
         &self,
         event: &crate::input_event::WebGestureEvent,
-    ) -> Result<crate::input_event::WebGestureEvent, InteractionError>;
+    ) -> Result<crate::input_event::WebGestureEvent, InteractionError> {
+        use interaction_event_handling::core::events::web_input_event_conversion::LocalFrameView;
+        let view = self.RootConversionView()?;
+        let mut event = event.clone();
+        event.SetFrameScale(view.InputEventsScaleFactor());
+        event.SetFrameTranslate(
+            view.VisualViewportVisibleRectOrigin().OffsetFromOrigin() + view.ElasticOverscroll(),
+        );
+        Ok(event)
+    }
 }
 
 /// Node::DispatchEvent of an already created Blink Event at `target_owner`
@@ -177,6 +303,9 @@ pub(crate) struct InteractionAssembly<'scope> {
     /// The input's turn, which lends the frame's managers to the handler.
     pub turn: std::rc::Weak<dyn EventHandlerTurn<'scope> + 'scope>,
     pub host: Rc<dyn InteractionHost + 'scope>,
+    /// The local root's view for the root-view checks and the input
+    /// transforms.
+    pub widget: Rc<WidgetInputView>,
     /// The frame's EventDispatcher lent to this input: focus and IME
     /// (InputMethodController / Editor) host inputs dispatch through it.
     pub dispatcher: crate::event_dispatch_unit::dispatcher::EventDispatcher<'scope, 'scope>,
@@ -273,11 +402,11 @@ impl<'scope> Interaction<'scope> {
             input.ToWebEvent(owners.host.InputTimestamp(input)?)?
         };
         let timestamp = ConvertedTimestamp(&converted);
-        let _current_input = owners.host.EnterCurrentInputEvent(&converted)?;
+        let _current_input = EnterCurrentInputEvent(&converted);
         let result = match converted {
             ConvertedWebInputEvent::Gesture(event) => {
                 owners.host.NotifyInput(&event)?;
-                let event = owners.host.TransformGestureEvent(&event)?;
+                let event = owners.widget.TransformGestureEvent(&event)?;
                 if event.IsScrollEvent() {
                     return Err(InteractionError::SourceInput(
                         "gesture scroll requires compositor routing".into(),
@@ -288,7 +417,11 @@ impl<'scope> Interaction<'scope> {
             ConvertedWebInputEvent::Mouse(event) => {
                 owners.host.NotifyInput(&event)?;
                 if event.GetModifiers() & WebInputEvent::kIsTouchAccessibility != 0 {
-                    owners.host.TouchAccessibilityHover(&event)?;
+                    // The hover hit-tests the local root at the event's
+                    // root-frame position.
+                    owners
+                        .host
+                        .TouchAccessibilityHover(&owners.widget.TransformMouseEvent(&event)?)?;
                 }
                 // widget_event_handler.cc:57-143 has no mouse-enter branch.
                 if event.GetType() == Type::kMouseEnter {
@@ -296,7 +429,7 @@ impl<'scope> Interaction<'scope> {
                         WebInputEventResult::kNotHandled,
                     ));
                 }
-                if !owners.host.HasRootView() {
+                if !owners.widget.HasRootView() {
                     return Ok(InteractionInputResult::WebInput(
                         WebInputEventResult::kHandledSuppressed,
                     ));
@@ -308,7 +441,7 @@ impl<'scope> Interaction<'scope> {
                 {
                     owners.handler.CancelDelayedNavigationTask();
                 }
-                let event = owners.host.TransformMouseEvent(&event)?;
+                let event = owners.widget.TransformMouseEvent(&event)?;
                 match event.GetType() {
                     Type::kContextMenu => owners.handler.SendContextMenuEvent(&*turn, &event, None),
                     Type::kMouseDown => {
@@ -317,8 +450,8 @@ impl<'scope> Interaction<'scope> {
                     }
                     Type::kMouseUp => owners.handler.HandleMouseReleaseEvent(&*turn, &event),
                     Type::kMouseMove => {
-                        let coalesced = MouseSamples(packet, true, owners.host.as_ref())?;
-                        let predicted = MouseSamples(packet, false, owners.host.as_ref())?;
+                        let coalesced = MouseSamples(packet, true, &owners.widget)?;
+                        let predicted = MouseSamples(packet, false, &owners.widget)?;
                         owners
                             .handler
                             .HandleMouseMoveEvent(&*turn, &event, &coalesced, &predicted);
@@ -333,22 +466,22 @@ impl<'scope> Interaction<'scope> {
             }
             ConvertedWebInputEvent::Pointer(event) => {
                 owners.host.NotifyInput(&event)?;
-                if !owners.host.HasRootView() {
+                if !owners.widget.HasRootView() {
                     return Ok(InteractionInputResult::WebInput(
                         WebInputEventResult::kNotHandled,
                     ));
                 }
-                let event = owners.host.TransformPointerEvent(&event)?;
+                let event = owners.widget.TransformPointerEvent(&event)?;
                 let InputEvent::Pointer(host) = input else {
                     unreachable!()
                 };
                 let convert = |sample: &crate::input_event::PointerEvent| {
                     owners
-                        .host
+                        .widget
                         .TransformPointerEvent(&sample.ToWebEvent(timestamp)?)
                 };
                 let coalesced = if packet.is_some() {
-                    PointerSamples(packet, true, owners.host.as_ref())?
+                    PointerSamples(packet, true, &owners.widget)?
                 } else {
                     host.coalesced
                         .iter()
@@ -356,7 +489,7 @@ impl<'scope> Interaction<'scope> {
                         .collect::<Result<Vec<_>, _>>()?
                 };
                 let predicted = if packet.is_some() {
-                    PointerSamples(packet, false, owners.host.as_ref())?
+                    PointerSamples(packet, false, &owners.widget)?
                 } else {
                     host.predicted
                         .iter()
@@ -377,7 +510,7 @@ impl<'scope> Interaction<'scope> {
                     );
                     pointer.SetQueuedTimeStamp(event.QueuedTimeStamp());
                     owners.host.NotifyInput(&pointer)?;
-                    if !owners.host.HasRootView() {
+                    if !owners.widget.HasRootView() {
                         return Ok(InteractionInputResult::WebInput(
                             WebInputEventResult::kNotHandled,
                         ));
@@ -427,7 +560,7 @@ impl<'scope> Interaction<'scope> {
                             &(),
                         );
                         let convert_pointer = |payload: &Box<dyn WebInputEventPayload>| {
-                            owners.host.TransformPointerEvent(
+                            owners.widget.TransformPointerEvent(
                                 payload
                                     .AsAny()
                                     .downcast_ref::<WebPointerEvent>()
@@ -445,12 +578,12 @@ impl<'scope> Interaction<'scope> {
                             .map(convert_pointer)
                             .collect::<Result<Vec<_>, _>>()?;
                         owners.host.NotifyInput(&pointer)?;
-                        if !owners.host.HasRootView() {
+                        if !owners.widget.HasRootView() {
                             return Ok(InteractionInputResult::WebInput(
                                 WebInputEventResult::kNotHandled,
                             ));
                         }
-                        let pointer = owners.host.TransformPointerEvent(&pointer)?;
+                        let pointer = owners.widget.TransformPointerEvent(&pointer)?;
                         owners
                             .handler
                             .HandlePointerEvent(&*turn, &pointer, &coalesced, &predicted);
@@ -465,12 +598,12 @@ impl<'scope> Interaction<'scope> {
             ConvertedWebInputEvent::Wheel(event) => {
                 let wheel = &owners.wheel;
                 owners.host.NotifyInput(&event)?;
-                if !owners.host.HasRootView() {
+                if !owners.widget.HasRootView() {
                     return Ok(InteractionInputResult::WebInput(
                         WebInputEventResult::kNotHandled,
                     ));
                 }
-                let event = owners.host.TransformWheelEvent(&event)?;
+                let event = owners.widget.TransformWheelEvent(&event)?;
                 let InputEvent::Wheel(host_event) = input else {
                     unreachable!()
                 };
@@ -525,7 +658,7 @@ fn PacketSamples<'a>(
 fn MouseSamples(
     packet: Option<BorrowedInputPacket<'_>>,
     coalesced: bool,
-    host: &dyn InteractionHost,
+    host: &WidgetInputView,
 ) -> Result<Vec<WebMouseEvent>, InteractionError> {
     PacketSamples(packet, coalesced)
         .into_iter()
@@ -543,7 +676,7 @@ fn MouseSamples(
 fn PointerSamples(
     packet: Option<BorrowedInputPacket<'_>>,
     coalesced: bool,
-    host: &dyn InteractionHost,
+    host: &WidgetInputView,
 ) -> Result<Vec<WebPointerEvent>, InteractionError> {
     PacketSamples(packet, coalesced)
         .into_iter()

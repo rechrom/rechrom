@@ -726,11 +726,10 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
                 crate::native_interaction::InteractionError::SourceInput(error),
             )
         };
-        let Some(pointer) = self.units.event_handling.pointer_binding.borrow().clone() else {
+        let Some(pointer) = self.units.PointerGeometry() else {
             fail("middle-click requires the frame's resident geometry".into())
         };
         pointer
-            .geometry
             .PrepareLifecycleExceptPaint()
             .unwrap_or_else(|error| fail(format!("middle-click lifecycle: {error:?}")));
         let Some(frame_geometry) = self.units.event_handling.mouse_frame_geometry.borrow().clone()
@@ -853,7 +852,7 @@ fn AccessibilityCoordinates(
 }
 
 struct PageSimulatedClickGeometry<'a> {
-    frame: &'a dyn super::MouseFrameGeometry,
+    frame: &'a super::MouseFrame,
     node: u64,
 }
 impl interaction_event_dispatch::core::events::simulated_event_util::AccessibilityGeometry

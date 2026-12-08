@@ -6,7 +6,7 @@ use super::pointer_geometry::ClientOwners;
 use super::*;
 use foundation::LayoutUnit;
 use interaction::embedder::event_handler::MouseFrameGeometry;
-use interaction::embedder::hit_test::{HitTestLocation, PagePointerGeometry};
+use interaction::embedder::hit_test::HitTestLocation;
 
 /// The frame, its Document and its Page while the client's Document is the
 /// frame's current one.
@@ -16,12 +16,11 @@ fn MouseOwners(client: &FrameClient) -> Option<(Rc<LocalFrame>, Rc<FrameDocument
     Some((frame, doc, page))
 }
 
-/// LocalFrameView / LocalFrame facts for native MouseEvent initialization,
-/// drag and autoscroll. Layout remains the owner of zoom and scroll state.
+/// The LocalFrameClient / ChromeClient services of DragController and the
+/// frame's autoscroll owners. LocalFrameView's geometry (zoom, scroll offset,
+/// conversions, layout objects) is read by Interaction from the frame's
+/// `FrameView`.
 impl MouseFrameGeometry for FrameClient {
-    fn AcceptsLoadDrops(&self) -> bool {
-        MouseOwners(self).is_some_and(|(_, _, page)| page.view_client.borrow().AcceptsLoadDrops())
-    }
     fn LoadDroppedURL(&self, url: &str, foreground: bool, user_activation: bool) {
         let Some((_, _, state)) = MouseOwners(self) else {
             return;
@@ -170,22 +169,6 @@ impl MouseFrameGeometry for FrameClient {
         self.MainFrameLinkDragImage(url, label)
     }
 
-    fn HasContentLayout(&self) -> bool {
-        let Some((_, doc, _)) = MouseOwners(self) else {
-            return false;
-        };
-        // Rechrom: the main frame answers from its logical scroll LayoutView;
-        // a child frame from its resident LayoutView.
-        if self.IsMainFrame() {
-            doc.layout
-                .borrow()
-                .Scroll()
-                .LogicalScrollLayoutView()
-                .is_some()
-        } else {
-            MouseFrameGeometry::HasFrameView(self)
-        }
-    }
     fn AutoscrollLayoutForNode(
         &self,
         node: u64,
@@ -230,174 +213,6 @@ impl MouseFrameGeometry for FrameClient {
         read(output);
         true
     }
-    fn SimulatedClickRootFrameCenter(
-        &self,
-        node: u64,
-    ) -> Option<(foundation::PhysicalOffset, f32)> {
-        let (frame, doc, _) = MouseOwners(self)?;
-        let (point, zoom) = {
-            let layout = doc.layout.borrow();
-            let object = layout.Pointer().MouseCoordinateLayout(node)?;
-            layout.Pointer().SimulatedClickRootFrameCenter(&object)?
-        };
-        // LocalFrameView::ConvertToRootFrame.
-        let point = frame.Tree()?.MapToRootFrame(
-            frame.state.Identity(),
-            gfx::PointF::new(point.left.ToFloat(), point.top.ToFloat()),
-        );
-        Some((
-            foundation::PhysicalOffset::new(
-                LayoutUnit::FromFloatRound(point.x()),
-                LayoutUnit::FromFloatRound(point.y()),
-            ),
-            zoom,
-        ))
-    }
-    fn HasFrameView(&self) -> bool {
-        MouseOwners(self).is_some_and(|(_, doc, _)| {
-            doc.document.borrow().GetDocument().IsActive()
-                && doc.layout.borrow().Query().Output().is_some()
-        })
-    }
-
-    fn LayoutZoomFactor(&self) -> Option<f32> {
-        let (_, doc, _) = MouseOwners(self)?;
-        let zoom = doc.constraints.borrow().layout_zoom_factor as f32;
-        Some(zoom)
-    }
-
-    fn DevicePixelRatio(&self) -> Option<f64> {
-        let (_, doc, _) = MouseOwners(self)?;
-        let device_pixel_ratio = doc.constraints.borrow().device_pixel_ratio;
-        Some(device_pixel_ratio)
-    }
-
-    fn LayoutViewportScrollOffset(&self) -> Option<(i32, i32)> {
-        let (_, doc, _) = MouseOwners(self)?;
-        let offset = doc
-            .layout
-            .borrow()
-            .Pointer().MouseLayoutViewportScrollOffsetInt();
-        offset
-    }
-
-    fn HasLayoutObject(&self, node_id: u64) -> bool {
-        MouseOwners(self).is_some_and(|(_, doc, _)| {
-            doc.layout
-                .borrow()
-                .EventRegistry()
-                .EventRegistryLayout(Some(node_id))
-                .is_some()
-        })
-    }
-
-    fn IsUserScrollable(&self, node_id: u64) -> bool {
-        MouseOwners(self).is_some_and(|(_, doc, _)| {
-            let _document_lease = super::LeaseLayoutDocument(&doc.document);
-            let engine = doc.layout.borrow();
-            let result = engine
-                .Query().Output()
-                .and_then(|output| output.Node(node_id))
-                .is_some_and(|node| node.FocusNavigationFacts().is_user_scrollable);
-            result
-        })
-    }
-
-    fn IsCanvasLayoutObject(&self, node_id: u64) -> bool {
-        MouseOwners(self).is_some_and(|(_, doc, _)| {
-            let _document_lease = super::LeaseLayoutDocument(&doc.document);
-            let engine = doc.layout.borrow();
-            let result = engine
-                .Query().Output()
-                .and_then(|output| output.Node(node_id))
-                .is_some_and(|node| node.FocusNavigationFacts().is_canvas);
-            result
-        })
-    }
-
-    fn ConvertFromRootFrame(
-        &self,
-        point: interaction::input_events::web::PointF,
-    ) -> Option<interaction::input_events::web::PointF> {
-        if !MouseFrameGeometry::HasFrameView(self) {
-            return None;
-        }
-        // LocalFrameView::ConvertFromRootFrame through the parent frame
-        // views; the identity for the root view (ParentFrameView() ==
-        // nullptr).
-        let frame = self.Frame()?;
-        frame
-            .Tree()?
-            .MapFromRootFrame(frame.state.Identity(), point)
-    }
-
-    fn RootFrameToViewport(
-        &self,
-        point: gfx::PointF,
-    ) -> Option<gfx::PointF> {
-        if !MouseFrameGeometry::HasFrameView(self) {
-            return None;
-        }
-        let (_, _, page) = MouseOwners(self)?;
-        let point = page.web_view_zoom.borrow().RootFrameToViewport(point);
-        Some(point)
-    }
-
-    fn NonLocatedContextMenuCoordinates(&self) -> Option<interaction::embedder::event_handler::NativeContextMenuFrameCoordinates>{
-        if !MouseFrameGeometry::HasFrameView(self) {
-            return None;
-        }
-        let (_, _, state) = MouseOwners(self)?;
-        let widget = state.context_menu_widget_geometry.get()?;
-        let constraints = state.constraints.borrow();
-        // The local root's widget and VisualViewport, which currently has no
-        // pinch scale/offset, as recorded by the same compositor metadata
-        // producer. Only the main frame is the outermost main frame.
-        let coordinates = interaction::embedder::event_handler::NativeContextMenuFrameCoordinates {
-            visual_viewport_offset: gfx::PointF::default(),
-            visual_viewport_scale: 1.0,
-            visual_viewport_size: gfx::Size::new(
-                (constraints.available_size.width * constraints.layout_zoom_factor).round() as i32,
-                (constraints.available_size.height * constraints.layout_zoom_factor).round() as i32,
-            ),
-            widget_screen_origin_dip: widget.screen_origin_dip,
-            blink_to_dip_scale: widget.blink_to_dip_scale,
-            outermost_main_frame: self.IsMainFrame(),
-        };
-        coordinates.IsValid().then_some(coordinates)
-    }
-    fn NonLocatedPointToRootFrame(
-        &self,
-        point: gfx::Point,
-    ) -> Option<gfx::Point> {
-        // LocalFrameView::ConvertToRootFrame of the frame's view.
-        if !MouseFrameGeometry::HasFrameView(self) {
-            return None;
-        }
-        let result =
-            self.PointToRootFrame(gfx::PointF::new(point.x() as f32, point.y() as f32))?;
-        Some(gfx::Point::new(
-            result.x().round() as i32,
-            result.y().round() as i32,
-        ))
-    }
-    fn NonLocatedRectToRootFrame(
-        &self,
-        rect: gfx::Rect,
-    ) -> Option<gfx::Rect> {
-        if !MouseFrameGeometry::HasFrameView(self) {
-            return None;
-        }
-        let rect = self.RectToRootFrame(gfx::RectF::new(
-            gfx::PointF::new(rect.x() as f32, rect.y() as f32),
-            gfx::SizeF::new(rect.width() as f32, rect.height() as f32),
-        ))?;
-        Some(gfx::Rect::new(
-            gfx::Point::new(rect.x().floor() as i32, rect.y().floor() as i32),
-            gfx::Size::new(rect.width().ceil() as i32, rect.height().ceil() as i32),
-        ))
-    }
-
     fn PointerLockPosition(
         &self,
     ) -> Option<(
@@ -425,14 +240,17 @@ impl FrameDocument {
             client.clone(),
         )));
         engine.Bind(interaction::mutation::InteractionBinding::PointerInput {
-            geometry: client.clone(),
-            controls: client,
+            controls: client.clone(),
         });
         // The frame's identity and its tree's FrameHost (lifecycle, the
         // borrowed FrameView, Layout mutation and scroll routing).
         if let Some(binding) = super::frame_view_host::FrameViewHost::Binding(frame) {
             engine.Bind(interaction::mutation::InteractionBinding::FrameHost(binding));
         }
+        // The frame's ChromeClient, LocalFrameClient and FrameScheduler.
+        engine.Bind(interaction::mutation::InteractionBinding::FrameClients(
+            client.FrameClients(),
+        ));
     }
     pub(super) fn CompleteNoScriptFormSubmissions(
         self: &Rc<Self>,
@@ -762,13 +580,12 @@ impl FrameTree {
             LayoutUnit::from_f64(point.y * zoom),
         ));
         // The main frame's EventHandler hit test (into child frame content).
-        let hit = PagePointerGeometry::HitTest(
-                &*FrameClient::For(&self.main_frame),
-                location,
-                interaction::embedder::hit_test::RequestType::kReadOnly
-                    as u32,
-            )
-            .map_err(|error| io::Error::other(format!("local frame input hit: {error:?}")))?;
+        let hit = super::pointer_geometry::MainFrameHitTest(
+            self,
+            location,
+            interaction::embedder::hit_test::RequestType::kReadOnly as u32,
+        )
+        .map_err(|error| io::Error::other(format!("local frame input hit: {error:?}")))?;
         let Some(node) = hit.result.InnerNode() else {
             return Ok(None);
         };

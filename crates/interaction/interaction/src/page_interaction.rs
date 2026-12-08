@@ -248,9 +248,7 @@ impl<'listener> Interaction<'listener> {
                 stages.SetEventListenerInterest(interest)
             }
             InteractionBinding::MouseFrameGeometry(geometry) => stages.SetMouseFrameGeometry(geometry),
-            InteractionBinding::PointerInput { geometry, controls } => {
-                stages.BindPointerInput(geometry, controls)
-            }
+            InteractionBinding::PointerInput { controls } => stages.BindPointerInput(controls),
             InteractionBinding::FocusNavigation {
                 host,
                 embedder,
@@ -440,10 +438,9 @@ impl<'listener> Interaction<'listener> {
     ) -> Result<interaction_default::core::page::drag_controller::DragTargetOperation, InteractionError>
     {
         let source = self.WidgetSource(document)?;
-        let binding = self.stages.units.event_handling.pointer_binding.borrow().clone();
-        if let Some(binding) = binding {
-            binding
-                .geometry
+        let geometry = self.stages.units.PointerGeometry();
+        if let Some(geometry) = geometry {
+            geometry
                 .PrepareLifecycleExceptPaint()
                 .map_err(|error| InteractionError::SourceInput(format!("{error:?}")))?;
         }

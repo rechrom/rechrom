@@ -60,6 +60,19 @@ pub struct FrameViewState {
     pub device_pixel_ratio: f64,
     /// The frame's ConstraintSpace layout zoom (LocalFrame::LayoutZoomFactor).
     pub layout_zoom_factor: f64,
+    /// LocalFrameView::Size in LayoutUnits as EventHandler's
+    /// HitTestResultInFrame intersects it (event_handling_util.cc:25-45):
+    /// the main view's is the Page's available size, a child view's its
+    /// frame rect size.
+    pub physical_size: foundation::PhysicalSize,
+    /// LocalFrameView::NeedsOcclusionTracking (IntersectionObserver v2 on
+    /// this frame).
+    pub needs_occlusion_tracking: bool,
+    /// LocalFrameView::rect_in_parent_stable_since_ (TimeTicks internal
+    /// value), for RectInParentIsStable (local_frame_view.cc).
+    pub rect_in_parent_stable_since: i64,
+    /// LocalFrameView::rect_in_parent_stable_since_for_iov2_.
+    pub rect_in_parent_stable_since_for_iov2: i64,
 }
 
 /// The local root widget's screen placement (WebFrameWidgetImpl's screen
@@ -94,6 +107,11 @@ pub struct PageViewState {
     pub accepts_load_drops: bool,
     /// The local root widget's screen placement, when known.
     pub widget_screen: Option<WidgetScreenGeometry>,
+    /// The outermost main frame's widget size in physical pixels (the Page's
+    /// available size times its layout zoom, rounded): VisualViewport::Size
+    /// as the non-located context menu reads it (event_handler.cc
+    /// ShowNonLocatedContextMenu), whether or not the page scale can change.
+    pub widget_viewport_size: ::gfx::Size,
 }
 
 impl Default for PageViewState {
@@ -107,6 +125,7 @@ impl Default for PageViewState {
             has_begin_frame_source: false,
             accepts_load_drops: false,
             widget_screen: None,
+            widget_viewport_size: ::gfx::Size::default(),
         }
     }
 }
@@ -174,6 +193,36 @@ impl<'v> FrameView<'v> {
     /// LocalFrame::IsMainFrame / IsOutermostMainFrame.
     pub fn IsMainFrame(&self) -> bool {
         self.view.is_main_frame
+    }
+    /// Frame::IsAttached as EventHandler reads it: the main frame while its
+    /// Page holds it and its current Document is active, a child frame while
+    /// its frame lifecycle is attached.
+    pub fn IsAttached(&self) -> bool {
+        if self.view.is_main_frame {
+            self.view.has_view
+        } else {
+            self.view.attached
+        }
+    }
+    /// LocalFrameView::RectInParentIsStable(ForIOv2) of this view and every
+    /// ancestor view (local_frame_view.cc): each view's rect has been stable
+    /// since before `timestamp` (for IOv2, for at least 500 ms). A view that
+    /// cannot be read is not stable.
+    pub fn RectInParentIsStable(&self, timestamp: i64, for_iov2: bool) -> bool {
+        let stable = if for_iov2 {
+            timestamp.saturating_sub(self.view.rect_in_parent_stable_since_for_iov2) >= 500_000
+        } else {
+            timestamp >= self.view.rect_in_parent_stable_since
+        };
+        if !stable {
+            return false;
+        }
+        let Some(parent) = self.tree.Parent(self.frame) else {
+            return true;
+        };
+        self.tree
+            .ReadFrame(parent, |parent| parent.RectInParentIsStable(timestamp, for_iov2))
+            .unwrap_or(false)
     }
     /// Document::Lifecycle().GetState().
     pub fn LifecycleState(&self) -> ::dom::document_lifecycle::LifecycleState {

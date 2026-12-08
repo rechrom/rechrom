@@ -392,16 +392,9 @@ impl BoundFrameDispatch<'_> {
     fn Fault(&self, error: PointerInputError) {
         self.operations.frame.errors.Fault(error);
     }
-    /// The frame's resident pointer geometry bound by the input's turn.
-    fn Geometry(&self) -> Option<Rc<dyn crate::hit_testing_unit::pointer_hit_test::PagePointerGeometry>> {
-        let geometry = self
-            .dispatcher
-            .units
-            .event_handling
-            .pointer_binding
-            .borrow()
-            .as_ref()
-            .map(|binding| binding.geometry.clone());
+    /// The frame's hit-test geometry over its FrameView.
+    fn Geometry(&self) -> Option<Rc<crate::hit_testing_unit::pointer_hit_test::FramePointerGeometry>> {
+        let geometry = self.dispatcher.units.PointerGeometry();
         if geometry.is_none() {
             self.Fault(PointerInputError::MissingGeometry);
         }
@@ -422,15 +415,7 @@ impl LocalFrameView for PageLocalFrameView<'_, '_> {
         self.frame.ConvertFromRootFrame(point)
     }
     fn UpdateAllLifecyclePhasesExceptPaint(&self) -> bool {
-        let geometry = self
-            .bound
-            .dispatcher
-            .units
-            .event_handling
-            .pointer_binding
-            .borrow()
-            .as_ref()
-            .map(|binding| binding.geometry.clone());
+        let geometry = self.bound.dispatcher.units.PointerGeometry();
         let Some(geometry) = geometry else {
             self.bound.Fault(PointerInputError::MissingGeometry);
             return false;
@@ -603,11 +588,7 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
         self.bound
             .dispatcher
             .units
-            .event_handling
-            .pointer_binding
-            .borrow()
-            .as_ref()?
-            .geometry
+            .PointerGeometry()?
             .InteractionTextSettings()
     }
     fn ContextMenuCoordinates(

@@ -20,7 +20,7 @@ pub use interaction_default::default_actions_unit::popup_lifecycle::PopupTask;
 pub use interaction_event_dispatch::core::clipboard::data_transfer::DragOperation;
 
 // The construction values `InteractionBinding` carries.
-pub use crate::event_dispatch_unit::dispatcher::MouseFrameGeometryRef;
+pub use crate::event_dispatch_unit::dispatcher::MouseFrameGeometry;
 pub use crate::event_dispatch_unit::event::EventListenerInterestRef;
 pub use interaction_default::core::html::html_anchor_element::{
     AnchorNavigationHost, AnchorNavigationTaskHandle,
@@ -157,14 +157,15 @@ pub enum InteractionBinding {
     /// The EventTarget listener-map owner (EventTarget::GetEventListeners,
     /// event_target.cc) boundary dispatch re-queries after listener changes.
     EventListenerInterest(Option<EventListenerInterestRef>),
-    /// LocalFrameView's geometry MouseEvent construction reads
-    /// (MouseEvent::Create, mouse_event.cc, through LocalFrameView).
-    MouseFrameGeometry(Option<MouseFrameGeometryRef>),
-    /// LocalFrameView's hit-test geometry and ScrollableArea scrollbar
-    /// controls the pointer managers drive (event_handler.cc HitTestResult
-    /// paths; scrollbar.cc).
+    /// The embedder's drop, drag-image, system-drag, autoscroll and pointer
+    /// lock services of the frame (DragController's LocalFrameClient /
+    /// ChromeClient calls). The LocalFrameView geometry MouseEvent
+    /// construction reads comes from the frame's `FrameView`.
+    MouseFrameGeometry(Option<Rc<dyn MouseFrameGeometry>>),
+    /// The ScrollableArea scrollbar controls the pointer managers drive
+    /// (scrollbar.cc). Hit testing reads the frame's `FrameView`
+    /// (event_handler.cc HitTestResult paths).
     PointerInput {
-        geometry: Rc<dyn crate::hit_testing_unit::pointer_hit_test::PagePointerGeometry>,
         controls: Rc<dyn crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControls>,
     },
     /// Page::GetFocusController and the Document's ScopedFocusNavigation

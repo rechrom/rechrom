@@ -174,9 +174,10 @@ pub(crate) use std::{
     rc::Rc,
 };
 
-/// The embedding's LocalFrameView facts (`interaction_event_handling`).
+/// The frame's LocalFrameView reads and the embedder's drop / drag services
+/// (`interaction_event_handling`).
 pub use interaction_event_handling::event_handling_unit::mouse_frame_geometry::{
-    MouseFrameGeometry, MouseFrameGeometryRef,
+    MouseFrame, MouseFrameGeometry, MouseFrameGeometryRef,
 };
 
 struct PageMouseViewGeometry {
@@ -2073,13 +2074,7 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
         node.IsElementNode(self.targets.DocumentOwner().borrow().GetDocument())
     }
     fn NodeHasLayoutObject(&self, node: dom::Node) -> bool {
-        let geometry = self
-            .units
-            .event_handling
-            .pointer_binding
-            .borrow()
-            .as_ref()
-            .map(|binding| binding.geometry.clone());
+        let geometry = self.units.PointerGeometry();
         // No resident layout yet: the node has no LayoutObject.
         geometry
             .and_then(|geometry| geometry.EventHandlerHitTestNode(node.Id()).ok().flatten())

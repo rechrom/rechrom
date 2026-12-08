@@ -1,19 +1,26 @@
-//! The embedding's LocalFrameView / DragController / AutoscrollController
-//! frame facts (the Page's `MouseFrameGeometry`), read by EventHandler's
-//! managers, DragController's ChromeClient (`page_chrome_client`) and the
-//! frame's default actions; re-exported as
-//! `interaction::event_dispatcher::MouseFrameGeometry`.
+//! A frame's LocalFrameView as EventHandler's managers, DragController's
+//! ChromeClient (`page_chrome_client`) and the frame's default actions read
+//! it ([`MouseFrame`]): the LocalFrameView / VisualViewport facts are
+//! computed here over the frame's borrowed `FrameView` (local_frame_view.cc,
+//! visual_viewport.cc); only the embedder's remaining drop, drag, autoscroll
+//! and pointer-lock services cross the [`MouseFrameGeometry`] facet.
+//! Re-exported as `interaction::event_dispatcher::{MouseFrameGeometry,
+//! MouseFrame}`.
 use std::rc::Rc;
 
+use interaction_hit_testing::frame::{FrameHost, FrameView, InteractionFrameId};
 use interaction_input::public::common::input::web_pointer_properties::PointF;
 
-/// The Page-owned, platform-neutral LocalFrameView facts consumed while a
-/// native MouseEvent is initialized. The provider may read the resident Layout
-/// owner, but exposes neither LayoutEngine nor a copied layout tree.
+use crate::core::frame::context_menu_coordinates::NativeContextMenuFrameCoordinates;
+
+/// The embedder's LocalFrame / LocalFrameClient / ChromeClient services a
+/// frame's drop, drag and autoscroll still call: Page navigation and
+/// directory enumeration for drops, the platform drag session, the drag
+/// images painted outside the lifecycle, the autoscroll layout and its
+/// animation request, and pointer lock.
+// Kept: embedder service (DragController's LocalFrameClient / ChromeClient
+// calls and LocalFrameView's autoscroll owners; implemented in browser).
 pub trait MouseFrameGeometry {
-    fn AcceptsLoadDrops(&self) -> bool {
-        false
-    }
     fn LoadDroppedURL(&self, url: &str, foreground: bool, user_activation: bool);
     fn DragTargetStateChanged(&self);
     fn EnumerateDroppedDirectory(
@@ -61,23 +68,6 @@ pub trait MouseFrameGeometry {
     > {
         Ok(None)
     }
-    fn HasContentLayout(&self) -> bool {
-        false
-    }
-    /// DragController's frame → viewport mapping of a drag image origin:
-    /// LocalFrameView::ConvertToRootFrame, then
-    /// VisualViewport::RootFrameToViewport, rounded to the nearest point.
-    fn DragFrameToViewport(
-        &self,
-        point: gfx::Point,
-    ) -> Option<gfx::Point> {
-        let point = self.NonLocatedPointToRootFrame(point)?;
-        let point = self.RootFrameToViewport(PointF::new(point.x() as f32, point.y() as f32))?;
-        Some(gfx::Point::new(
-            point.x().round() as i32,
-            point.y().round() as i32,
-        ))
-    }
 
     fn AutoscrollLayoutForNode(
         &self,
@@ -98,76 +88,276 @@ pub trait MouseFrameGeometry {
     /// frame's layout is brought up to date (core `LocalFrameView::
     /// WithLayoutOutput`); false without a resident layout result.
     fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::result::LayoutOutput<'_>)) -> bool;
+    fn PointerLockPosition(&self) -> Option<(PointF, PointF)>;
+}
+
+/// One frame's LocalFrameView for EventHandler's managers: the
+/// LocalFrameView / VisualViewport reads over the frame's `FrameView`, plus
+/// the embedder's [`MouseFrameGeometry`] services.
+pub struct MouseFrame {
+    /// The embedder's drop / drag / autoscroll services of the frame.
+    pub embedder: Rc<dyn MouseFrameGeometry>,
+    /// The frame tree's host the frame's view is read through.
+    pub host: Rc<dyn FrameHost>,
+    /// The frame's identity.
+    pub frame: InteractionFrameId,
+}
+
+pub type MouseFrameGeometryRef = Rc<MouseFrame>;
+
+impl MouseFrame {
+    pub fn new(
+        embedder: Rc<dyn MouseFrameGeometry>,
+        host: Rc<dyn FrameHost>,
+        frame: InteractionFrameId,
+    ) -> Self {
+        Self {
+            embedder,
+            host,
+            frame,
+        }
+    }
+
+    /// The frame's view for one read; None while the frame is detached or
+    /// an owner it borrows is busy.
+    fn Read<T>(&self, read: impl FnOnce(&FrameView<'_>) -> T) -> Option<T> {
+        (*self.host).ReadFrameView(self.frame, read).ok()
+    }
+
+    // ---- LocalFrameView / VisualViewport reads over the FrameView. ----
+
+    /// LocalFrame::View() with an active Document and a resident LayoutView.
+    pub fn HasFrameView(&self) -> bool {
+        self.Read(HasFrameView).unwrap_or(false)
+    }
+    /// LocalFrameView's content LayoutView: the main frame's logical scroll
+    /// LayoutView, a child frame's resident LayoutView.
+    pub fn HasContentLayout(&self) -> bool {
+        self.Read(|view| {
+            if view.IsMainFrame() {
+                view.layout.Scroll().LogicalScrollLayoutView().is_some()
+            } else {
+                HasFrameView(view)
+            }
+        })
+        .unwrap_or(false)
+    }
+    /// WebViewClient::AcceptsLoadDrops (DragController::PerformDrag).
+    pub fn AcceptsLoadDrops(&self) -> bool {
+        self.Read(|view| view.page.accepts_load_drops)
+            .unwrap_or(false)
+    }
+    /// LocalFrame::LayoutZoomFactor.
+    pub fn LayoutZoomFactor(&self) -> Option<f32> {
+        self.Read(|view| view.LayoutZoomFactor())
+    }
+    /// LocalFrame::DevicePixelRatio.
+    pub fn DevicePixelRatio(&self) -> Option<f64> {
+        self.Read(|view| view.view.device_pixel_ratio)
+    }
+    /// The LayoutView's layout-viewport scroll offset, as MouseEvent's
+    /// pageX/pageY read it.
+    pub fn LayoutViewportScrollOffset(&self) -> Option<(i32, i32)> {
+        self.Read(|view| view.layout.Pointer().MouseLayoutViewportScrollOffsetInt())
+            .flatten()
+    }
+    /// Node::GetLayoutObject is not null (EventHandler registry layout).
+    pub fn HasLayoutObject(&self, node_id: u64) -> bool {
+        self.Read(|view| {
+            view.layout
+                .EventRegistry()
+                .EventRegistryLayout(Some(node_id))
+                .is_some()
+        })
+        .unwrap_or(false)
+    }
     /// SimulatedEventUtil's live LayoutBox border center in root-frame space,
     /// together with that same object's effective zoom. None means no box.
-    fn SimulatedClickRootFrameCenter(
+    pub fn SimulatedClickRootFrameCenter(
         &self,
-        _node: u64,
+        node: u64,
     ) -> Option<(foundation::PhysicalOffset, f32)> {
-        None
+        self.Read(|view| {
+            let (point, zoom) = {
+                let pointer = view.layout.Pointer();
+                let object = pointer.MouseCoordinateLayout(node)?;
+                pointer.SimulatedClickRootFrameCenter(&object)?
+            };
+            // LocalFrameView::ConvertToRootFrame.
+            let point =
+                view.ConvertToRootFrame(gfx::PointF::new(point.left.ToFloat(), point.top.ToFloat()));
+            Some((
+                foundation::PhysicalOffset::new(
+                    foundation::LayoutUnit::FromFloatRound(point.x()),
+                    foundation::LayoutUnit::FromFloatRound(point.y()),
+                ),
+                zoom,
+            ))
+        })
+        .flatten()
     }
-    fn HasFrameView(&self) -> bool;
-    fn LayoutZoomFactor(&self) -> Option<f32>;
-    fn DevicePixelRatio(&self) -> Option<f64>;
-    fn LayoutViewportScrollOffset(&self) -> Option<(i32, i32)>;
-    fn HasLayoutObject(&self, node_id: u64) -> bool;
-    /// Element::IsKeyboardFocusableScroller reads the resident LayoutBox;
-    /// expose only that derived source fact, never the Layout owner itself.
-    fn IsUserScrollable(&self, node_id: u64) -> bool;
-    /// Native LayoutObject::IsCanvas for Element focus fallback content.
-    fn IsCanvasLayoutObject(&self, node_id: u64) -> bool;
-    fn ConvertFromRootFrame(&self, point: PointF) -> Option<PointF>;
-    /// VisualViewport's point conversion over the retained scale/scroll owner.
-    fn RootFrameToViewport(&self, _point: PointF) -> Option<PointF> {
-        None
+    /// LocalFrameView::ConvertFromRootFrame through the parent frame views;
+    /// the identity for the root view (ParentFrameView() == nullptr).
+    pub fn ConvertFromRootFrame(&self, point: PointF) -> Option<PointF> {
+        self.Read(|view| {
+            if !HasFrameView(view) {
+                return None;
+            }
+            view.ConvertFromRootFrame(point)
+        })
+        .flatten()
     }
-    fn PointerLockPosition(&self) -> Option<(PointF, PointF)>;
-    /// Canonical FrameView/VisualViewport/widget values. Missing native screen
-    /// origin is an unavailable capability, never a guessed last-event delta.
-    fn NonLocatedContextMenuCoordinates(
-        &self,
-    ) -> Option<crate::core::frame::context_menu_coordinates::NativeContextMenuFrameCoordinates>;
+    /// VisualViewport::RootFrameToViewport (visual_viewport.cc:1098-1104).
+    pub fn RootFrameToViewport(&self, point: PointF) -> Option<PointF> {
+        self.Read(|view| HasFrameView(view).then(|| view.RootFrameToViewport(point)))
+            .flatten()
+    }
+    /// Canonical FrameView / VisualViewport / widget values. Missing native
+    /// screen origin is an unavailable capability, never a guessed last-event
+    /// delta.
+    pub fn NonLocatedContextMenuCoordinates(&self) -> Option<NativeContextMenuFrameCoordinates> {
+        self.Read(NonLocatedContextMenuCoordinates).flatten()
+    }
+    /// LocalFrameView::ConvertToRootFrame(gfx::Point) of the frame's view.
+    pub fn NonLocatedPointToRootFrame(&self, point: gfx::Point) -> Option<gfx::Point> {
+        self.Read(|view| HasFrameView(view).then(|| view.ConvertToRootFramePoint(point)))
+            .flatten()
+    }
+    /// LocalFrameView::ConvertToRootFrame(gfx::Rect) of the frame's view.
+    pub fn NonLocatedRectToRootFrame(&self, rect: gfx::Rect) -> Option<gfx::Rect> {
+        self.Read(|view| HasFrameView(view).then(|| view.ConvertToRootFrameIntRect(rect)))
+            .flatten()
+    }
     /// LocalFrameView::ConvertFromRootFrame(gfx::Rect): each corner through
     /// ConvertFromRootFrame (the identity for the root view), then the
     /// enclosing integer rect of the mapped corners.
-    fn NonLocatedRectFromRootFrame(
-        &self,
-        rect: gfx::Rect,
-    ) -> Option<gfx::Rect> {
-        let points = [
-            (rect.x(), rect.y()),
-            (rect.right(), rect.y()),
-            (rect.x(), rect.bottom()),
-            (rect.right(), rect.bottom()),
-        ]
-        .map(|(x, y)| self.ConvertFromRootFrame(PointF::new(x as f32, y as f32)))
-        .into_iter()
-        .collect::<Option<Vec<_>>>()?;
-        let left = points.iter().map(|point| point.x()).fold(f32::INFINITY, f32::min).floor();
-        let top = points.iter().map(|point| point.y()).fold(f32::INFINITY, f32::min).floor();
-        let right = points
-            .iter()
-            .map(|point| point.x())
-            .fold(f32::NEG_INFINITY, f32::max)
-            .ceil();
-        let bottom = points
-            .iter()
-            .map(|point| point.y())
-            .fold(f32::NEG_INFINITY, f32::max)
-            .ceil();
-        Some(gfx::Rect::new(
-            gfx::Point::new(left as i32, top as i32),
-            gfx::Size::new((right - left) as i32, (bottom - top) as i32),
-        ))
+    pub fn NonLocatedRectFromRootFrame(&self, rect: gfx::Rect) -> Option<gfx::Rect> {
+        self.Read(|view| {
+            if !HasFrameView(view) {
+                return None;
+            }
+            view.ConvertFromRootFrameIntRect(rect)
+        })
+        .flatten()
     }
-    fn NonLocatedPointToRootFrame(
+    /// DragController's frame → viewport mapping of a drag image origin:
+    /// LocalFrameView::ConvertToRootFrame, then
+    /// VisualViewport::RootFrameToViewport, rounded to the nearest point.
+    pub fn DragFrameToViewport(&self, point: gfx::Point) -> Option<gfx::Point> {
+        self.Read(|view| {
+            if !HasFrameView(view) {
+                return None;
+            }
+            let point = view.ConvertToRootFramePoint(point);
+            let point =
+                view.RootFrameToViewport(PointF::new(point.x() as f32, point.y() as f32));
+            Some(gfx::Point::new(
+                point.x().round() as i32,
+                point.y().round() as i32,
+            ))
+        })
+        .flatten()
+    }
+
+    // ---- The embedder's services. ----
+
+    pub fn LoadDroppedURL(&self, url: &str, foreground: bool, user_activation: bool) {
+        self.embedder.LoadDroppedURL(url, foreground, user_activation)
+    }
+    pub fn DragTargetStateChanged(&self) {
+        self.embedder.DragTargetStateChanged()
+    }
+    pub fn EnumerateDroppedDirectory(
         &self,
-        point: gfx::Point,
-    ) -> Option<gfx::Point>;
-    fn NonLocatedRectToRootFrame(
+        target: u64,
+        directory: std::sync::Arc<fileapi::File>,
+    ) -> bool {
+        self.embedder.EnumerateDroppedDirectory(target, directory)
+    }
+    pub fn NodeDragImage(
         &self,
-        rect: gfx::Rect,
-    ) -> Option<gfx::Rect>;
+        node: u64,
+    ) -> std::io::Result<
+        Option<
+            std::sync::Arc<interaction_event_dispatch::core::clipboard::data_transfer::DragImageBitmap>,
+        >,
+    > {
+        self.embedder.NodeDragImage(node)
+    }
+    pub fn SelectionDragOverlay(
+        &self,
+    ) -> std::io::Result<interaction_default::core::page::drag_controller::DragOverlay> {
+        self.embedder.SelectionDragOverlay()
+    }
+    pub fn ResourceDragImage(
+        &self,
+        node: u64,
+        size: (i32, i32),
+    ) -> std::io::Result<
+        Option<
+            std::sync::Arc<interaction_event_dispatch::core::clipboard::data_transfer::DragImageBitmap>,
+        >,
+    > {
+        self.embedder.ResourceDragImage(node, size)
+    }
+    pub fn LinkDragImage(
+        &self,
+        url: &str,
+        label: &[u16],
+    ) -> std::io::Result<
+        Option<
+            std::sync::Arc<interaction_event_dispatch::core::clipboard::data_transfer::DragImageBitmap>,
+        >,
+    > {
+        self.embedder.LinkDragImage(url, label)
+    }
+    pub fn AutoscrollLayoutForNode(
+        &self,
+        node: u64,
+    ) -> Option<Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollLayout>>
+    {
+        self.embedder.AutoscrollLayoutForNode(node)
+    }
+    pub fn ScheduleAutoscrollAnimation(&self) {
+        self.embedder.ScheduleAutoscrollAnimation()
+    }
+    pub fn StartSystemDrag(
+        &self,
+        request: interaction_default::core::page::drag_controller::SystemDragRequest,
+    ) -> interaction_default::core::page::drag_controller::SystemDragSupport {
+        self.embedder.StartSystemDrag(request)
+    }
+    pub fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::result::LayoutOutput<'_>)) -> bool {
+        self.embedder.WithLayoutOutput(read)
+    }
+    pub fn PointerLockPosition(&self) -> Option<(PointF, PointF)> {
+        self.embedder.PointerLockPosition()
+    }
 }
 
-pub type MouseFrameGeometryRef = Rc<dyn MouseFrameGeometry>;
+/// LocalFrame::View() with an active Document and a resident LayoutView.
+pub fn HasFrameView(view: &FrameView<'_>) -> bool {
+    view.view.has_view && view.LayoutOutput().is_some()
+}
+
+/// The non-located context menu's frame coordinates (event_handler.cc
+/// ShowNonLocatedContextMenu): the local root's widget and VisualViewport,
+/// which has no pinch scale or offset here, as recorded by the compositor
+/// metadata producer. Only the main frame is the outermost main frame.
+pub fn NonLocatedContextMenuCoordinates(
+    view: &FrameView<'_>,
+) -> Option<NativeContextMenuFrameCoordinates> {
+    if !HasFrameView(view) {
+        return None;
+    }
+    let widget = view.page.widget_screen?;
+    let coordinates = NativeContextMenuFrameCoordinates {
+        visual_viewport_offset: gfx::PointF::default(),
+        visual_viewport_scale: 1.0,
+        visual_viewport_size: view.page.widget_viewport_size,
+        widget_screen_origin_dip: widget.screen_origin_dip,
+        blink_to_dip_scale: widget.blink_to_dip_scale,
+        outermost_main_frame: view.IsMainFrame(),
+    };
+    coordinates.IsValid().then_some(coordinates)
+}

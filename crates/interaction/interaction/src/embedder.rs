@@ -77,9 +77,8 @@ pub mod event_handler {
         PageEventHandlerEmbedding, PageEventHandlerSource,
     };
     pub use crate::event_handling_unit::event_handler_frame::{
-        PageEventHandlerChromeClient, PageEventHandlerCoordinates, PageEventHandlerCursorClient,
-        PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient, PageEventHandlerHitTestLifecycle,
-        PageEventHandlerSubframe,
+        PageEventHandlerChromeClient, PageEventHandlerCursorClient, PageEventHandlerFrameDomain,
+        PageEventHandlerFrameInputClient, PageEventHandlerSubframe,
     };
     pub use crate::event_handling_unit::event_handler_services::{
         EventHandlerTaskRunner, EventHandlerTimerKind,
@@ -89,16 +88,10 @@ pub mod event_handler {
     pub use crate::event_handling_unit::nonlocated_context_menu_coordinates::{
         NativeContextMenuFrameCoordinates, NativeContextMenuWidgetGeometry,
     };
-    pub use crate::native_interaction::InteractionHost;
+    pub use crate::native_interaction::{InteractionHost, WithCurrentInputEvent};
     pub use interaction_default::core::page::autoscroll_controller::{
         AutoscrollFrame, AutoscrollLayout, AutoscrollStopServices, PanningCursor,
     };
-    pub use interaction_event_dispatch::core::input::event_handling_util;
-    pub use interaction_event_dispatch::core::input::event_handling_util::{
-        FrameDiscardInput, FrameStability,
-    };
-    pub use interaction_event_handling::core::events::web_input_event_conversion;
-    pub use interaction_event_handling::core::events::web_input_event_conversion::LocalFrameView;
     pub use interaction_event_handling::core::frame::local_frame_view::LocalFrameViewScrollableAreas;
     pub use interaction_event_handling::core::frame::web_frame_widget_impl::FocusedPluginKeyboardState;
     pub use interaction_event_handling::core::input::event_handler::HitTestResult;
@@ -177,7 +170,7 @@ pub mod hit_test {
         ResidentDOMNodes,
     };
     pub use crate::hit_testing_unit::pointer_hit_test::{
-        FramePointerFrame, InteractionTextSettings, PagePointerGeometry, PointerGeometryError,
+        FramePointerFrame, FramePointerGeometry, InteractionTextSettings, PointerGeometryError,
         PointerGeometrySelectionView, PointerHit, PointerHitResult, PreparedPointerHitTest,
     };
     pub use interaction_hit_testing::core::layout::hit_test_location::HitTestLocation;

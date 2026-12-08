@@ -7,19 +7,18 @@ mod manager_dispatch;
 
 use crate::event_handling_unit::event_handler_services::EventHandlerTaskRunner;
 use crate::event_handling_unit::event_handler_frame::{
-    PageEventHandlerCoordinates, PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient,
-    PageEventHandlerHitTestLifecycle,
+    PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient,
 };
-use crate::native_interaction::InteractionHost;
+use crate::native_interaction::{InteractionHost, WidgetInputView};
 
-/// Durable scalar and geometry connections to the embedding's live frame.
-/// The per-call Domain view resolves only bindings in this input transaction;
-/// it must not keep a scoped EventHandler after the transaction returns.
+/// Durable scalar connections to the embedding's live frame. The frame's
+/// LocalFrameView (lifecycle facts, coordinates, hit testing) is read from
+/// its `FrameView` through the frame's FrameHost. The per-call Domain view
+/// resolves only bindings in this input transaction; it must not keep a
+/// scoped EventHandler after the transaction returns.
 // Kept: embedder service (the Page's LocalFrame / WebFrameWidget embedding
 // of EventHandler; implemented in browser).
 pub trait PageEventHandlerEmbedding {
-    fn HitTestLifecycle(&self) -> Rc<dyn PageEventHandlerHitTestLifecycle>;
-    fn Coordinates(&self) -> Rc<dyn PageEventHandlerCoordinates>;
     fn FrameDomain(&self) -> Rc<dyn PageEventHandlerFrameDomain>;
     fn FrameInputClient(&self) -> Rc<dyn PageEventHandlerFrameInputClient>;
     fn ChromeClient(&self) -> Rc<dyn crate::event_handling_unit::event_handler_frame::PageEventHandlerChromeClient>;
@@ -80,6 +79,7 @@ pub(crate) struct WidgetKeyboardBinding<'scope> {
     registry: Weak<BindingRegistry<'scope>>,
     domain: Rc<dyn PageEventHandlerFrameDomain>,
     host: Rc<dyn InteractionHost>,
+    widget: Rc<WidgetInputView>,
     state: Rc<WidgetKeyboardState>,
 }
 impl WidgetKeyboardBinding<'_> {
@@ -104,7 +104,7 @@ impl<'scope> WidgetKeyboardContext for WidgetKeyboardBinding<'scope> {
         self.host.HandlePopupKeyEvent(event)
     }
     fn PagePopupCopyPasteEnabled(&self) -> bool {
-        self.host.PagePopupCopyPasteEnabled()
+        self.widget.PagePopupCopyPasteEnabled()
     }
     fn FocusedCoreFrame(&self) -> Result<Option<Self::Frame>, Self::Error> {
         self.domain
@@ -118,7 +118,7 @@ impl<'scope> WidgetKeyboardContext for WidgetKeyboardBinding<'scope> {
             .transpose()
     }
     fn HasLocalRoot(&self) -> bool {
-        self.host.HasLocalRoot()
+        self.widget.HasLocalRoot()
     }
     fn KeyEvent(&self, frame: &Self::Frame, event: &WebKeyboardEvent) -> WebInputEventResult {
         let turn = self.registry.upgrade().expect("live input turn");
@@ -292,6 +292,11 @@ impl<'scope> BindingRegistry<'scope> {
             .is_some()
             .then(|| owners.pointer_frame.EnterHandlingInputEvent());
         let pointer_binding = stage.units.event_handling.pointer_binding.borrow().clone().ok_or_else(|| {
+            InteractionError::SourceInput("EventHandler scroll controls are not bound".into())
+        })?;
+        // The frame's LocalFrameView (hit testing, lifecycle facts,
+        // coordinates) is read through its FrameHost.
+        let frame_host = stage.units.frame_host.borrow().clone().ok_or_else(|| {
             InteractionError::SourceInput("EventHandler resident geometry is not bound".into())
         })?;
         let scroll = stage.units.scrolling.native_scroll.borrow().clone().ok_or_else(|| {
@@ -344,7 +349,7 @@ impl<'scope> BindingRegistry<'scope> {
             embedding: source.embedding.clone(),
             document: source.document.clone(),
             targets: dispatcher.KeyboardTargets(),
-            geometry: pointer_binding.geometry.clone(),
+            host: frame_host.clone(),
             controls: pointer_binding.controls.clone(),
             handler: handler.clone(),
             autoscroll: stage.units.event_handling.AutoscrollController(),
@@ -362,10 +367,12 @@ impl<'scope> BindingRegistry<'scope> {
         let completion = Rc::new(Completion {
             operations: stage.units.event_handling.Operations(identity),
         });
+        let widget = Rc::new(WidgetInputView::new(frame_host));
         let input = NativeInteraction::new(InteractionAssembly {
             handler: handler.clone(),
             turn: self.self_.clone(),
             host: source.embedding.Host(),
+            widget: widget.clone(),
             dispatcher: dispatcher.clone(),
             output: stage.units.emit.clone(),
             completion: completion.clone(),
@@ -373,6 +380,7 @@ impl<'scope> BindingRegistry<'scope> {
                 registry: self.self_.clone(),
                 domain: source.embedding.FrameDomain(),
                 host: source.embedding.Host(),
+                widget,
                 state: local_root_source
                     .interaction
                     .units

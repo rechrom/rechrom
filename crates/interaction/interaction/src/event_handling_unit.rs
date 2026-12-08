@@ -96,8 +96,14 @@ pub(crate) struct FrameEventHandling {
     page: RefCell<Rc<PageInputControllers>>,
     /// The frame's resident pointer geometry and scroll controls.
     pub(crate) pointer_binding: Rc<RefCell<Option<PointerInputBinding>>>,
+    /// The frame's LocalFrameView for the managers: its `FrameView` reads
+    /// and the embedder's drop / drag services, once both are bound.
     pub(crate) mouse_frame_geometry:
         Rc<RefCell<Option<crate::event_dispatcher::MouseFrameGeometryRef>>>,
+    /// The embedder's drop / drag services (`InteractionBinding::
+    /// MouseFrameGeometry`).
+    pub(crate) mouse_frame_embedder:
+        RefCell<Option<Rc<dyn crate::event_dispatcher::MouseFrameGeometry>>>,
     pub(crate) widget_cursor_control: Rc<
         RefCell<
             interaction_input::platform::widget::input::cursor_control_handler::WidgetCursorControl,
@@ -134,6 +140,7 @@ impl FrameEventHandling {
             page: Default::default(),
             pointer_binding: Rc::new(RefCell::new(None)),
             mouse_frame_geometry: Rc::new(RefCell::new(None)),
+            mouse_frame_embedder: RefCell::new(None),
             widget_cursor_control: Default::default(),
             widget_keyboard: Default::default(),
             timers: RefCell::new(None),

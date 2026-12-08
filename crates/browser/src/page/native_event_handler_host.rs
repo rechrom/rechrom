@@ -2,17 +2,12 @@
 //! web_frame_widget_impl.cc:3507-3509. Retained services contain no Page loan.
 use super::local_frame::{FrameTree, LocalFrame};
 use super::*;
-use interaction::input_events::{ConvertedWebInputEvent, InputEvent, WebGestureEvent};
+use interaction::embedder::event_handler::WithCurrentInputEvent;
+use interaction::input_events::{ConvertedWebInputEvent, InputEvent};
 use interaction::{output::InteractionError, embedder::event_handler::InteractionHost};
-use interaction::embedder::event_handler::{
-    LocalFrameView,
-    web_input_event_conversion::{self as conversion},
-};
 use interaction::{
     events::TimeTicks,
-    input_events::web::{
-        WebInputEventPayload, WebKeyboardEvent, WebMouseEvent, WebMouseWheelEvent, WebPointerEvent,
-    },
+    input_events::web::{WebInputEventPayload, WebKeyboardEvent, WebMouseEvent},
 };
 
 /// LocalFrameView's mandatory LayoutShiftTracker. The concrete source owner
@@ -54,15 +49,11 @@ pub(super) struct NativeEventHandlerHostState {
 /// stays for the embedder's PageClient.
 pub use interaction::output::ChromeEffect as EventHandlerChromeEffect;
 
-thread_local! {
-    /// CurrentInputEvent is widget-thread state, including synchronous reentry.
-    static CURRENT_INPUT: RefCell<Option<ConvertedWebInputEvent>> = const { RefCell::new(None) };
-}
-struct CurrentInputScope(Option<ConvertedWebInputEvent>);
+/// WebFrameWidgetImpl::CurrentInputEvent's start time (Interaction owns the
+/// widget's current input).
 pub(super) fn CurrentInputStartTime() -> Option<TimeTicks> {
-    CURRENT_INPUT.with(|current| {
-        let current = current.borrow();
-        Some(match current.as_ref()? {
+    WithCurrentInputEvent(|current| {
+        Some(match current? {
             ConvertedWebInputEvent::Mouse(e) => e.TimeStamp(),
             ConvertedWebInputEvent::Pointer(e) => e.TimeStamp(),
             ConvertedWebInputEvent::Touch(e) => e.TimeStamp(),
@@ -75,22 +66,14 @@ pub(super) fn CurrentInputStartTime() -> Option<TimeTicks> {
 pub(super) fn CurrentInputNavigationModifiers(
 ) -> Option<interaction::embedder::navigation::NavigationEventModifiers> {
     use interaction::embedder::navigation::CurrentInputNavigationModifiers;
-    CURRENT_INPUT.with(|current| {
-        let event = current.borrow();
-        match event.as_ref()? {
-            ConvertedWebInputEvent::Mouse(event) => CurrentInputNavigationModifiers(event),
-            ConvertedWebInputEvent::Pointer(event) => CurrentInputNavigationModifiers(event),
-            ConvertedWebInputEvent::Touch(event) => CurrentInputNavigationModifiers(event),
-            ConvertedWebInputEvent::Gesture(event) => CurrentInputNavigationModifiers(event),
-            ConvertedWebInputEvent::Wheel(event) => CurrentInputNavigationModifiers(event),
-            ConvertedWebInputEvent::Keyboard(event) => CurrentInputNavigationModifiers(event),
-        }
+    WithCurrentInputEvent(|event| match event? {
+        ConvertedWebInputEvent::Mouse(event) => CurrentInputNavigationModifiers(event),
+        ConvertedWebInputEvent::Pointer(event) => CurrentInputNavigationModifiers(event),
+        ConvertedWebInputEvent::Touch(event) => CurrentInputNavigationModifiers(event),
+        ConvertedWebInputEvent::Gesture(event) => CurrentInputNavigationModifiers(event),
+        ConvertedWebInputEvent::Wheel(event) => CurrentInputNavigationModifiers(event),
+        ConvertedWebInputEvent::Keyboard(event) => CurrentInputNavigationModifiers(event),
     })
-}
-impl Drop for CurrentInputScope {
-    fn drop(&mut self) {
-        CURRENT_INPUT.with(|current| *current.borrow_mut() = self.0.take());
-    }
 }
 
 use super::local_frame_event_handler::EventHandlerFrameAt;
@@ -109,38 +92,11 @@ fn RootViewExists(client: &FrameClient) -> bool {
         .Tree()
         .is_some_and(|domain| EventHandlerFrameAt::new(&domain, domain.root).View().is_some())
 }
-fn RootConversionView(client: &FrameClient) -> Result<InputConversionView, InteractionError> {
-    if !RootViewExists(client) {
-        return Err(InteractionError::DetachedFrame);
-    }
-    Ok(InputConversionView)
-}
-/// The current local root has no active VisualViewport or elastic overscroll.
-/// This is the same source state used by the frame scroll host. CSS zoom is not
-/// LocalFrameView::InputEventsScaleFactor (local_frame_view.cc:2082-2085).
-struct InputConversionView;
-impl LocalFrameView for InputConversionView {
-    fn LocalFrameRootView(&self) -> Option<&dyn LocalFrameView> {
-        Some(self)
-    }
-    fn InputEventsScaleFactor(&self) -> f32 {
-        1.0
-    }
-    fn VisualViewportVisibleRectOrigin(&self) -> gfx::PointF {
-        Default::default()
-    }
-    fn ElasticOverscroll(&self) -> conversion::Vector2dF {
-        Default::default()
-    }
-}
 /// The widget half of the frame's client: every frame's client reaches the
 /// local root's widget (WebFrameWidgetImpl), as Blink's frames share their
-/// local root's FrameWidget.
+/// local root's FrameWidget. The root view's presence, the input transforms
+/// and CurrentInputEvent are Interaction's.
 impl InteractionHost for FrameClient {
-    fn HasLocalRoot(&self) -> bool {
-        self.Tree()
-            .is_some_and(|domain| EventHandlerFrameAt::new(&domain, domain.root).IsAttached())
-    }
     fn HandlePopupKeyEvent(
         &self,
         _event: &WebKeyboardEvent,
@@ -155,9 +111,6 @@ impl InteractionHost for FrameClient {
         // popups as independent Page domains: BrowserHost selects the active
         // popup Page before dispatch, so this widget has no local PagePopup.
         Ok(None)
-    }
-    fn PagePopupCopyPasteEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::PagePopupCopyPasteEnabled()
     }
     fn FocusedPluginKeyboardState(
         &self,
@@ -210,16 +163,6 @@ impl InteractionHost for FrameClient {
         Ok(FocusedPluginKeyboardState::EmbeddedObject {
             supports_keyboard_focus,
         })
-    }
-    fn HasRootView(&self) -> bool {
-        RootViewExists(self)
-    }
-    fn EnterCurrentInputEvent(
-        &self,
-        event: &ConvertedWebInputEvent,
-    ) -> Result<Box<dyn std::any::Any>, InteractionError> {
-        let previous = CURRENT_INPUT.with(|current| current.replace(Some(event.clone())));
-        Ok(Box::new(CurrentInputScope(previous)))
     }
     fn InputTimestamp(&self, input: &InputEvent) -> Result<TimeTicks, InteractionError> {
         let page = LocalRoot(self)?.Page().ok_or(InteractionError::DetachedFrame)?;
@@ -280,25 +223,22 @@ impl InteractionHost for FrameClient {
     fn TouchAccessibilityHover(&self, event: &WebMouseEvent) -> Result<(), InteractionError> {
         let domain = WidgetTree(self)?;
         let page = LocalRoot(self)?.Page().ok_or(InteractionError::DetachedFrame)?;
-        let transformed = InteractionHost::TransformMouseEvent(self, event)?;
-        let point = transformed.PositionInRootFrame();
+        // Interaction transformed the event into the local root's frame.
+        let point = event.PositionInRootFrame();
         let location =
             interaction::embedder::hit_test::HitTestLocation::FromPoint(
                 gfx::Point::new(point.x().floor() as i32, point.y().floor() as i32),
             );
-        use interaction::embedder::hit_test::PagePointerGeometry;
-        let mut hit = PagePointerGeometry::HitTest(
-                &*FrameClient::For(&domain.main_frame),
-                location,
-                interaction::embedder::hit_test::RequestType::kReadOnly
-                    as u32
-                    | interaction::embedder::hit_test::RequestType::kActive
-                        as u32,
-            )
-            .map_err(|error| {
-                InteractionError::SourceInput(format!("accessibility hover: {error:?}"))
-            })?
-            .result;
+        let mut hit = super::pointer_geometry::MainFrameHitTest(
+            &domain,
+            location,
+            interaction::embedder::hit_test::RequestType::kReadOnly as u32
+                | interaction::embedder::hit_test::RequestType::kActive as u32,
+        )
+        .map_err(|error| {
+            InteractionError::SourceInput(format!("accessibility hover: {error:?}"))
+        })?
+        .result;
         hit.SetToShadowHostIfInUAShadowRoot();
         if hit.InnerNodeFrame().is_some() {
             let token = hit.InnerNode().and_then(|node| {
@@ -328,63 +268,24 @@ impl InteractionHost for FrameClient {
         }
         Ok(())
     }
-    fn TransformMouseEvent(
-        &self,
-        event: &WebMouseEvent,
-    ) -> Result<WebMouseEvent, InteractionError> {
-        Ok(conversion::TransformWebMouseEvent(
-            Some(&RootConversionView(self)?),
-            event,
-        ))
-    }
-    fn TransformPointerEvent(
-        &self,
-        event: &WebPointerEvent,
-    ) -> Result<WebPointerEvent, InteractionError> {
-        Ok(conversion::TransformWebPointerEvent(
-            Some(&RootConversionView(self)?),
-            event,
-        ))
-    }
-    fn TransformWheelEvent(
-        &self,
-        event: &WebMouseWheelEvent,
-    ) -> Result<WebMouseWheelEvent, InteractionError> {
-        Ok(conversion::TransformWebMouseWheelEvent(
-            Some(&RootConversionView(self)?),
-            event,
-        ))
-    }
-    fn TransformGestureEvent(
-        &self,
-        event: &WebGestureEvent,
-    ) -> Result<WebGestureEvent, InteractionError> {
-        let view = RootConversionView(self)?;
-        let mut event = event.clone();
-        event.SetFrameScale(view.InputEventsScaleFactor());
-        event.SetFrameTranslate(
-            view.VisualViewportVisibleRectOrigin().OffsetFromOrigin() + view.ElasticOverscroll(),
-        );
-        Ok(event)
-    }
 }
 
 use interaction::embedder::event_handler::{
-    PageEventHandlerEmbedding, PageEventHandlerSource, PageEventHandlerCoordinates,
-    PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient, PageEventHandlerChromeClient,
-    PageEventHandlerCursorClient, PageEventHandlerHitTestLifecycle,
+    PageEventHandlerEmbedding, PageEventHandlerSource, PageEventHandlerFrameDomain,
+    PageEventHandlerFrameInputClient, PageEventHandlerChromeClient, PageEventHandlerCursorClient,
 };
-use interaction::embedder::{event_handler::EventHandlerTaskRunner, hit_test::PagePointerGeometry};
+use interaction::embedder::event_handler::EventHandlerTaskRunner;
 use interaction::events::EventTargetRef;
 use interaction::embedder::hit_test::HitTestLocation;
 
 /// Stable frame connections only. The native binder lends listener/manager
 /// projections synchronously and retains neither Page nor its mutable engines.
 /// Every frame leaf is the frame's one `FrameClient`, which resolves its
-/// frame per call and retains no scoped binding.
+/// frame per call and retains no scoped binding. The frame's LocalFrameView
+/// (lifecycle facts, coordinates, hit testing) is read by Interaction from
+/// its `FrameView`.
 pub(super) struct NativeEventHandlerEmbedding {
     client: Rc<FrameClient>,
-    geometry: Rc<dyn PagePointerGeometry>,
     timers: Rc<dyn EventHandlerTaskRunner>,
 }
 impl NativeEventHandlerEmbedding {
@@ -408,10 +309,8 @@ impl NativeEventHandlerEmbedding {
         let frame = domain.FrameOrMain(token).expect("attached native Frame");
         // The frame's client, bound to its current Document.
         let client = FrameClient::For(&frame);
-        let geometry: Rc<dyn PagePointerGeometry> = client.clone();
         Rc::new(Self {
             client,
-            geometry,
             timers: super::popup_tasks::NativeEventHandlerTimerServices::new(domain, token),
         })
     }
@@ -420,12 +319,6 @@ impl NativeEventHandlerEmbedding {
     }
 }
 impl PageEventHandlerEmbedding for NativeEventHandlerEmbedding {
-    fn HitTestLifecycle(&self) -> Rc<dyn PageEventHandlerHitTestLifecycle> {
-        self.client.clone()
-    }
-    fn Coordinates(&self) -> Rc<dyn PageEventHandlerCoordinates> {
-        self.client.clone()
-    }
     fn FrameDomain(&self) -> Rc<dyn PageEventHandlerFrameDomain> {
         self.client.clone()
     }
@@ -668,8 +561,8 @@ impl PageEventHandlerChromeClient for FrameClient {
             title = DefaultToolTip(&frame, result);
             direction = foundation::TextDirection::kLtr;
         }
-        let modifiers = CURRENT_INPUT.with(|current| {
-            current.borrow().as_ref().map_or(0, |event| match event {
+        let modifiers = WithCurrentInputEvent(|current| {
+            current.map_or(0, |event| match event {
                 ConvertedWebInputEvent::Mouse(event) => event.GetModifiers(),
                 ConvertedWebInputEvent::Pointer(event) => event.GetModifiers(),
                 ConvertedWebInputEvent::Touch(event) => event.GetModifiers(),
@@ -732,9 +625,15 @@ impl PageEventHandlerCursorClient for FrameClient {
             .LastKnownMousePositionInViewport();
         let point = page.web_view_zoom.borrow().ViewportToRootFrame(point);
         let location = HitTestLocation::FromPointF(point);
-        let result = PagePointerGeometry::HitTest(&*FrameClient::For(&domain.main_frame), location.clone(), interaction::embedder::hit_test::RequestType::kReadOnly as u32
-                | interaction::embedder::hit_test::RequestType::kAllowChildFrameContent as u32)
-            .unwrap_or_else(|error| std::panic::panic_any(InteractionError::SourceInput(format!("cursor timer: {error:?}"))));
+        let result = super::pointer_geometry::MainFrameHitTest(
+            domain,
+            location.clone(),
+            interaction::embedder::hit_test::RequestType::kReadOnly as u32
+                | interaction::embedder::hit_test::RequestType::kAllowChildFrameContent as u32,
+        )
+        .unwrap_or_else(|error| {
+            std::panic::panic_any(InteractionError::SourceInput(format!("cursor timer: {error:?}")))
+        });
         SelectNativeCursor(&frame, &location, &result.result);
     }
 }

@@ -1,7 +1,6 @@
 //! Assembly of DataTransfer/DragController's existing native Layout, Paint,
 //! FontEngine, compositor conversion and Raster leaves. No page-artifact crop.
 use super::*;
-use interaction::embedder::hit_test::PagePointerGeometry;
 use interaction::embedder::drag::{DragOverlay, DragLabelFontContext, drag_image::{self as source}};
 use interaction::{
     clipboard::{DataTransfer, DragImageResource},
@@ -190,6 +189,15 @@ impl PageState {
             .map(|image| image.map(Packet))
     }
 }
+/// The local root's PrePaintClean lifecycle barrier a drag image paints
+/// after (LocalFrameView::UpdateAllLifecyclePhasesExceptPaint), for the
+/// client's current Document.
+fn PrepareDragLifecycle(client: &FrameClient) -> io::Result<()> {
+    super::pointer_geometry::ClientOwners(client)
+        .and_then(|_| super::pointer_geometry::PreparePointerLifecycle(client))
+        .map_err(|error| io::Error::other(format!("{error:?}")))
+}
+
 /// The main frame's drag images: they paint through the local root's
 /// PaintController (LocalFrameView::PaintOutsideOfLifecycle).
 impl FrameClient {
@@ -202,8 +210,7 @@ impl FrameClient {
             node,
         };
         guard.Set(true);
-        PagePointerGeometry::PrepareLifecycleExceptPaint(self)
-            .map_err(|error| io::Error::other(format!("{error:?}")))?;
+        PrepareDragLifecycle(self)?;
         let main = state.MainDocument();
         let geometry = {
             let layout = main.layout.borrow();
@@ -247,8 +254,7 @@ impl FrameClient {
         if selection.anchor == selection.focus {
             return Ok(DragOverlay::default());
         }
-        PagePointerGeometry::PrepareLifecycleExceptPaint(self)
-            .map_err(|error| io::Error::other(format!("{error:?}")))?;
+        PrepareDragLifecycle(self)?;
         let main = state.MainDocument();
         let selection_host = FrameClient::For(&state.FrameTree().main_frame);
         let bounds = interaction::embedder::editing::PageFrameSelectionHost::AbsoluteSelectionBounds(

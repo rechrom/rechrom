@@ -35,55 +35,9 @@ pub enum PointerGeometryError {
     MissingTextSettings,
 }
 pub use interaction_editing::core::editing::editing_behavior::InteractionTextSettings;
-/// Page lends its resident owners for one method call and releases them before
-/// this value returns to dispatch. Results retain only canonical source nodes.
-// Kept: embedder service (the Page's LocalFrameView hit-test geometry and
-// lifecycle; implemented in browser).
-pub trait PagePointerGeometry {
-    fn PrepareLifecycleExceptPaint(&self) -> Result<(), PointerGeometryError>;
-    /// LayoutView::HitTestNoLifecycleUpdate over the already prepared resident
-    /// owners. This call must not invoke the normal lifecycle-preparing query.
-    fn EventHandlerHitTestNoLifecycleUpdate(
-        &self,
-        location: HitTestLocation,
-        request_bits: u32,
-    ) -> Result<PointerHit, PointerGeometryError>;
-    fn EventHandlerHitTestNode(&self, node: u64) -> Result<Option<HitTestNode>, PointerGeometryError>;
-    fn EventHandlerAbsoluteToLocalPoint(
-        &self,
-        node: u64,
-        point: &HitTestLocation,
-    ) -> Result<HitTestLocation, PointerGeometryError>;
-    fn InteractionTextSettings(&self) -> Option<InteractionTextSettings>;
-    fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, node: u64) -> bool;
-    fn HitTest(
-        &self,
-        location: HitTestLocation,
-        request_bits: u32,
-    ) -> Result<PointerHit, PointerGeometryError>;
-    fn HitTestInLocalFrame(
-        &self,
-        location: HitTestLocation,
-        request_bits: u32,
-    ) -> Result<PointerHit, PointerGeometryError> {
-        self.HitTest(location, request_bits)
-    }
-    fn HitTestAdjustmentRect(
-        &self,
-        point: gfx::PointF,
-        size: PhysicalSize,
-    ) -> Result<PointerHit, PointerGeometryError>;
-    fn BestTouchAdjustment(
-        &self,
-        kind: TouchAdjustmentCandidateType,
-        hit: &PointerHit,
-        facts: &FramePointerFrame<'_, '_>,
-    ) -> Result<Option<(u64, gfx::Point)>, PointerGeometryError>;
-    fn EffectiveTouchAction(&self, node: u64, stylus: bool) -> TouchAction;
-    fn DeviceScaleFactor(&self) -> f32;
-    fn PageScaleFactor(&self) -> f32;
-    fn GetHitTestRectForAdjustment(&self, width: f32, height: f32) -> PhysicalSize;
-}
+/// The frame's hit-test entry points over its `FrameView`
+/// (`frame_hit_test::FramePointerGeometry`).
+pub use super::frame_hit_test::FramePointerGeometry;
 // The frame whose Node virtuals touch adjustment's candidate filters read
 // (touch_adjustment.cc NodeRespondsToTapGesture / node_util).
 pub use crate::core::input::pointer_event_manager_frame::FramePointerFrame;
@@ -485,7 +439,7 @@ impl TouchAdjustmentContext for AdjustmentContext<'_, '_, '_, '_> {
 /// The frame's resident geometry as the SelectionController's frame view
 /// outside an input (FrameSelection::Contains over its hit test and
 /// Settings, with no LocalFrameView coordinate conversion).
-pub struct PointerGeometrySelectionView(pub std::rc::Rc<dyn PagePointerGeometry>);
+pub struct PointerGeometrySelectionView(pub std::rc::Rc<FramePointerGeometry>);
 impl interaction_editing::core::editing::frame_selection_positions::SelectionFrameView
     for PointerGeometrySelectionView
 {

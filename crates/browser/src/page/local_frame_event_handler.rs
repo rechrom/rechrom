@@ -1,28 +1,18 @@
-//! LocalFrame/View leaves for the synchronous source EventHandler binding,
-//! implemented once on the frame's `FrameClient`.
-//! Chromium: local_frame_view.cc:735-741,4594-4673; event_handler.cc:412-442.
-//! FrameTree and Layout retain ownership; the client holds identity only and
-//! resolves its frame in the tree for each call.
+//! LocalFrame leaves for the synchronous source EventHandler binding,
+//! implemented once on the frame's `FrameClient`: the frames' EventHandler
+//! identities in the frame tree, mouse capture, user activation and the
+//! caret's blink suspension. LocalFrameView's lifecycle facts, coordinate
+//! conversions, stability history and the frame's attachment are read by
+//! Interaction from the frame's `FrameView`.
+//! Chromium: event_handler.cc:412-442; frame.cc:306-344.
+//! FrameTree retains ownership; the client holds identity only and resolves
+//! its frame in the tree for each call.
 use super::local_frame::{FrameTree, LocalFrameView};
 use super::*;
-use foundation::{ LayoutUnit, PhysicalRect, PhysicalSize};
 use interaction::embedder::event_handler::{
     PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient, PageEventHandlerSubframe,
 };
-use interaction::embedder::event_handler::{
-    PageEventHandlerCoordinates, PageEventHandlerHitTestLifecycle,
-};
 use interaction::events::EventTargetRef;
-use interaction::embedder::event_handler::{
-    FrameDiscardInput,
-    FrameStability,
-    event_handling_util::{self},
-};
-use interaction::embedder::hit_test::HitTestLocation;
-use interaction::{
-    events::TimeTicks,
-    input_events::web::{WebGestureEvent, WebInputEvent, WebMouseEvent},
-};
 
 /// One call's view of a frame: the live tree and the frame's identity in it.
 /// Built per call and never retained, so no binding outlives the input
@@ -72,21 +62,6 @@ impl EventHandlerFrameAt {
                 .identity
                 .clone(),
         )
-    }
-    pub(super) fn IsAttached(&self) -> bool {
-        let domain = &self.domain;
-        if self.IsMainFrame() {
-            // The main frame's current Document (LocalFrame::GetDocument).
-            domain.main_frame.Page().is_some()
-                && domain.main_frame.CurrentDocument().is_some_and(|current| {
-                    current.document.borrow().GetDocument().IsActive()
-                })
-        } else {
-            domain.Frame(self.token).is_some_and(|frame| {
-                frame.state.Lifecycle().GetState()
-                    == dom::frame_lifecycle::FrameLifecycleState::Attached
-            })
-        }
     }
     fn IsDescendantOf(&self, identity: &Rc<()>) -> bool {
         let domain = &self.domain;
@@ -217,12 +192,6 @@ impl EventHandlerFrameAt {
         }
         None
     }
-    fn AdjustmentScales(&self) -> (f32, f32, f32) {
-        let page = self.domain.main_frame.Page().expect("attached frame scales");
-        let device = page.constraints.borrow().device_pixel_ratio as f32;
-        let page_scale = page.web_view_zoom.borrow().Scale();
-        (device, 1.0, page_scale)
-    }
     pub(super) fn NativeFrameSource(
         &self,
         identity: &Rc<()>,
@@ -232,114 +201,8 @@ impl EventHandlerFrameAt {
             .FocusInteraction(domain.EventHandlerFrameToken(identity)?)?
             .NativeFrameSource()
     }
-    // LocalFrameView::ConvertToRootFrame / ConvertFromRootFrame.
-    fn PointToRoot(&self, point: gfx::PointF) -> gfx::PointF {
-        self.domain.MapToRootFrame(self.token, point)
-    }
-    fn PointFromRoot(&self, point: gfx::PointF) -> gfx::PointF {
-        self.domain
-            .MapFromRootFrame(self.token, point)
-            .expect("resident FrameView coordinate mapping")
-    }
-    // LocalFrameView::RectInParentIsStableForIOv2 (local_frame_view.cc):
-    // stable for 500 ms here and in every ancestor frame.
-    fn RectInParentIsStableForIOv2(&self, timestamp: TimeTicks) -> bool {
-        let Some(view) = self.View() else {
-            return false;
-        };
-        if timestamp
-            .ToInternalValue()
-            .saturating_sub(view.rect_in_parent_stable_since_for_iov2.get())
-            < 500_000
-        {
-            return false;
-        }
-        self.domain.Frame(self.token).is_none_or(|frame| {
-            EventHandlerFrameAt::new(&self.domain, frame.parent)
-                .RectInParentIsStableForIOv2(timestamp)
-        })
-    }
-    fn RectInParentIsStable(&self, timestamp: TimeTicks) -> bool {
-        let Some(view) = self.View() else {
-            return false;
-        };
-        if timestamp.ToInternalValue() < view.rect_in_parent_stable_since.get() {
-            return false;
-        }
-        self.domain.Frame(self.token).is_none_or(|frame| {
-            EventHandlerFrameAt::new(&self.domain, frame.parent).RectInParentIsStable(timestamp)
-        })
-    }
-    fn ShouldDiscard(&self, stability: &dyn FrameStability, event: &WebInputEvent) -> bool {
-        let domain = &self.domain;
-        let document = domain
-            .Document(self.token)
-            .expect("attached Frame Document");
-        let root = domain
-            .Document(domain.root)
-            .expect("attached local root Document");
-        let cross_origin = !document
-            .borrow()
-            .GetDocument()
-            .SecurityContext()
-            .Origin()
-            .CanAccess(
-                root.borrow()
-                    .GetDocument()
-                    .SecurityContext()
-                    .Origin()
-                    .as_ref(),
-            );
-        event_handling_util::ShouldDiscardEventTargetingFrame(
-            event,
-            &FrameDiscardInput {
-                is_cross_origin_to_outermost_main_frame: cross_origin,
-                needs_occlusion_tracking: self
-                    .View()
-                    .is_some_and(|view| view.needs_occlusion_tracking.get()),
-                view: stability,
-            },
-            false,
-        ) // features::kDiscardInputEventsToRecentlyMovedFrames defaults off.
-    }
-    fn MapLocation(
-        &self,
-        location: &HitTestLocation,
-        map: impl Fn(gfx::PointF) -> gfx::PointF,
-    ) -> HitTestLocation {
-        let point = map(*location.TransformedPoint());
-        if location.IsRectBasedTest() {
-            let rect = location.TransformedRect();
-            HitTestLocation::FromPointAndQuad(
-                point,
-                gfx::QuadF::new(
-                    map(*rect.p1()),
-                    map(*rect.p2()),
-                    map(*rect.p3()),
-                    map(*rect.p4()),
-                ),
-            )
-        } else {
-            HitTestLocation::FromPointF(point)
-        }
-    }
-}
-impl FrameStability for FrameClient {
-    fn RectInParentIsStableForIOv2(&self, timestamp: TimeTicks) -> bool {
-        self.EventHandlerFrameAt()
-            .is_some_and(|frame| frame.RectInParentIsStableForIOv2(timestamp))
-    }
-    fn RectInParentIsStable(&self, timestamp: TimeTicks) -> bool {
-        self.EventHandlerFrameAt()
-            .is_some_and(|frame| frame.RectInParentIsStable(timestamp))
-    }
 }
 impl PageEventHandlerFrameInputClient for FrameClient {
-    fn HasClient(&self) -> bool {
-        self.EventHandlerFrameAt().is_some_and(|frame| {
-            frame.IsAttached() && frame.domain.main_frame.Page().is_some()
-        })
-    }
     fn SetMouseCapture(&self, capture: bool) {
         self.EventHandlerFrame()
             .domain
@@ -349,12 +212,6 @@ impl PageEventHandlerFrameInputClient for FrameClient {
             .client
             .borrow_mut()
             .CaptureMouseEventsToWidget(capture);
-    }
-    fn ShouldDiscardEventTargetingFrame(&self, event: &WebMouseEvent) -> bool {
-        self.EventHandlerFrame().ShouldDiscard(self, event)
-    }
-    fn ShouldDiscardGestureEventTargetingFrame(&self, event: &WebGestureEvent) -> bool {
-        self.EventHandlerFrame().ShouldDiscard(self, event)
     }
     fn NotifyUserActivation(&self) {
         use interaction::input_events::web::UserActivationNotificationType;
@@ -423,101 +280,6 @@ impl PageEventHandlerFrameInputClient for FrameClient {
             .SetCaretBlinkingSuspended(suspended);
     }
 }
-impl PageEventHandlerHitTestLifecycle for FrameClient {
-    fn HasContentLayoutObject(&self) -> bool {
-        self.EventHandlerFrameAt()
-            .and_then(|frame| {
-                frame
-                    .domain
-                    .WithLayout(frame.token, |layout| layout.Pointer().HasLayoutView())
-            })
-            .unwrap_or(false)
-    }
-    fn HasView(&self) -> bool {
-        self.EventHandlerFrameAt()
-            .is_some_and(|frame| frame.IsAttached() && frame.View().is_some())
-    }
-    fn DidFirstLayout(&self) -> bool {
-        self.EventHandlerFrameAt()
-            .and_then(|frame| frame.View())
-            .is_some_and(|view| view.DidFirstLayout())
-    }
-    fn LifecycleUpdatesActive(&self) -> bool {
-        self.EventHandlerFrameAt()
-            .and_then(|frame| frame.View())
-            .is_some_and(|view| view.LifecycleUpdatesActive())
-    }
-    fn FrameViewSize(&self) -> PhysicalSize {
-        let frame = self.EventHandlerFrame();
-        // The main frame's view is sized by the Page's available size; a
-        // child's view carries its own size.
-        if frame.IsMainFrame() {
-            let page = frame.domain.main_frame.Page().expect("live local root");
-            let constraints = page.constraints.borrow();
-            PhysicalSize::new(
-                LayoutUnit::from_f64(constraints.available_size.width),
-                LayoutUnit::from_f64(constraints.available_size.height),
-            )
-        } else {
-            let size = frame.View().expect("attached child view").size.get();
-            PhysicalSize::new(
-                LayoutUnit::from_f64(size.width() as f64),
-                LayoutUnit::from_f64(size.height() as f64),
-            )
-        }
-    }
-    fn UnboundedElementEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::UnboundedElementEnabled()
-    }
-    fn HasActiveUnboundedElements(&self) -> bool {
-        assert!(
-            !foundation::RuntimeEnabledFeatures::UnboundedElementEnabled(),
-            "unbounded FrameView owner is required when enabled"
-        );
-        false
-    }
-}
-impl PageEventHandlerCoordinates for FrameClient {
-    fn ConvertLocationToRoot(
-        &self,
-        location: &HitTestLocation,
-        visual_overflow: bool,
-    ) -> HitTestLocation {
-        let frame = self.EventHandlerFrame();
-        if location.IsRectBasedTest() && !visual_overflow {
-            let rect = location.BoundingBox();
-            let point = frame.PointToRoot(gfx::PointF::new(
-                rect.offset.left.ToFloat(),
-                rect.offset.top.ToFloat(),
-            ));
-            return HitTestLocation::FromPhysicalRect(PhysicalRect::new(
-                foundation::PhysicalOffset::FromPointFFloor(&point),
-                rect.size,
-            ));
-        }
-        if location.IsRectBasedTest() {
-            let rect = frame
-                .domain
-                .MapRectToRootFrame(frame.token, gfx::RectF::from(*location.BoundingBox()));
-            return HitTestLocation::FromPhysicalRect(PhysicalRect::EnclosingRect(&rect));
-        }
-        frame.MapLocation(location, |point| frame.PointToRoot(point))
-    }
-    fn ConvertLocationFromRoot(&self, location: &HitTestLocation) -> HitTestLocation {
-        let frame = self.EventHandlerFrame();
-        frame.MapLocation(location, |point| frame.PointFromRoot(point))
-    }
-    fn ViewportToFrame(&self, location: &HitTestLocation) -> HitTestLocation {
-        let frame = self.EventHandlerFrame();
-        let page = frame.domain.main_frame.Page().expect("live local root");
-        frame.MapLocation(location, |point| {
-            frame.PointFromRoot(page.web_view_zoom.borrow().ViewportToRootFrame(point))
-        })
-    }
-    fn ConvertPointFromRootFrame(&self, point: gfx::PointF) -> gfx::PointF {
-        self.EventHandlerFrame().PointFromRoot(point)
-    }
-}
 
 impl FrameTree {
     pub(super) fn BindChildEventHandler(self: &Rc<Self>, token: u64) {
@@ -576,9 +338,6 @@ impl PageEventHandlerFrameDomain for FrameClient {
     ) -> Option<Rc<()>> {
         self.EventHandlerFrameAt()?.HitNodeFrameIdentity(node)
     }
-    fn AdjustmentScales(&self) -> (f32, f32, f32) {
-        self.EventHandlerFrame().AdjustmentScales()
-    }
     fn Identity(&self) -> Rc<()> {
         self.EventHandlerFrameAt()
             .and_then(|frame| frame.Identity())
@@ -594,18 +353,6 @@ impl PageEventHandlerFrameDomain for FrameClient {
             .pointer_frame
             .identity
             .clone()
-    }
-    fn HasPage(&self) -> bool {
-        self.EventHandlerFrameAt()
-            .is_some_and(|frame| frame.domain.main_frame.Page().is_some())
-    }
-    fn IsAttached(&self) -> bool {
-        self.EventHandlerFrameAt()
-            .is_some_and(|frame| frame.IsAttached())
-    }
-    fn IsOutermostMainFrame(&self) -> bool {
-        self.EventHandlerFrameAt()
-            .is_some_and(|frame| frame.IsMainFrame())
     }
     fn IsDescendantOf(&self, identity: &Rc<()>) -> bool {
         self.EventHandlerFrame().IsDescendantOf(identity)

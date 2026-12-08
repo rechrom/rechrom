@@ -153,9 +153,10 @@ pub enum FormDataCreation {
     NeedsLifecycle(crate::input_type::FormSubmissionToken),
 }
 
+/// The frame's scrollbar controls the pointer managers drive. Hit testing
+/// reads the frame's `FrameView` (`FrameUnits::PointerGeometry`).
 #[derive(Clone)]
 pub(crate) struct PointerInputBinding {
-    pub(crate) geometry: Rc<dyn crate::hit_testing_unit::pointer_hit_test::PagePointerGeometry>,
     pub(crate) controls: Rc<crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners>,
 }
 
@@ -289,24 +290,37 @@ impl<'a> Interaction<'a> {
     pub(crate) fn SetEventListenerInterest(&self, interest: Option<EventListenerInterestRef>) {
         *self.units.event_dispatch.listener_interest.borrow_mut() = interest;
     }
-    /// Installs the Page's live LocalFrameView facts. Interaction consumes this
-    /// narrow read-only port while constructing native MouseEvents; it neither
-    /// owns nor exposes the Page's LayoutEngine.
+    /// Installs the embedder's drop / drag services of the frame. The
+    /// managers' LocalFrameView (`MouseFrame`) reads the frame's `FrameView`
+    /// for geometry and calls these services; it exists once the FrameHost
+    /// is bound too.
     pub(crate) fn SetMouseFrameGeometry(
         &self,
-        geometry: Option<crate::event_dispatcher::MouseFrameGeometryRef>,
+        embedder: Option<Rc<dyn crate::event_dispatcher::MouseFrameGeometry>>,
     ) {
-        *self.units.event_handling.mouse_frame_geometry.borrow_mut() = geometry;
+        *self.units.event_handling.mouse_frame_embedder.borrow_mut() = embedder;
+        self.RebuildMouseFrame();
+    }
+    /// The managers' LocalFrameView over the bound FrameHost and embedder
+    /// services (None until both are bound).
+    fn RebuildMouseFrame(&self) {
+        let embedder = self.units.event_handling.mouse_frame_embedder.borrow().clone();
+        let host = self.units.frame_host.borrow().clone();
+        let frame = embedder.zip(host).map(|(embedder, host)| {
+            Rc::new(crate::event_dispatcher::MouseFrame::new(
+                embedder, host.host, host.frame,
+            ))
+        });
+        *self.units.event_handling.mouse_frame_geometry.borrow_mut() = frame;
     }
     pub(crate) fn BindPointerInput(
         &self,
-        geometry: Rc<dyn crate::hit_testing_unit::pointer_hit_test::PagePointerGeometry>,
         controls: Rc<dyn crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControls>,
     ) {
         let controls = Rc::new(
             crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners::new(controls),
         );
-        *self.units.event_handling.pointer_binding.borrow_mut() = Some(PointerInputBinding { geometry, controls });
+        *self.units.event_handling.pointer_binding.borrow_mut() = Some(PointerInputBinding { controls });
     }
     pub fn TakeUnbufferedInputRequest(&self) -> bool {
         self.units.event_handling.source_input
@@ -1374,6 +1388,7 @@ impl<'a> Interaction<'a> {
     /// The frame's identity and FrameHost (LocalFrame / LocalFrameView).
     pub(crate) fn SetFrameHost(&self, host: crate::frame_host::FrameHostBinding) {
         *self.units.frame_host.borrow_mut() = Some(host);
+        self.RebuildMouseFrame();
     }
     /// The frame's ChromeClient, LocalFrameClient and FrameScheduler.
     pub(crate) fn SetFrameClients(&self, clients: crate::frame_host::FrameClients) {

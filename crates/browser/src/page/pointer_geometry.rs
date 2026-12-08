@@ -1,17 +1,15 @@
-//! LocalFrameView's call-scoped resident pointer geometry queries, served by
-//! the frame's `FrameClient` (PagePointerGeometry, ResidentQueryViewport).
-use super::local_frame::LocalFrame;
+//! Owner resolution and the lifecycle barrier for the frame client's
+//! remaining hit-test callers. The hit-test computations (LayoutView::HitTest,
+//! touch adjustment, touch action, coordinate conversion) run in Interaction
+//! over the frame's borrowed `FrameView` (`FramePointerGeometry`,
+//! `WithPreparedHitTest`); this file only resolves the frame's owners and
+//! lends its view.
+use super::local_frame::{FrameTree, LocalFrame};
 use super::*;
-use foundation::{ LayoutUnit, PhysicalSize, TouchAction};
+use interaction::embedder::frame::{FrameViewError, WithPreparedHitTest};
 use interaction::embedder::hit_test::{
-    FramePointerFrame, PagePointerGeometry, PointerGeometryError, PointerHit,
+    FramePointerGeometry, HitTestLocation, PointerGeometryError, PointerHit,
     PreparedPointerHitTest,
-};
-use interaction::embedder::hit_test::{
-    HitTestLocation,
-    TouchAdjustmentCandidateType,
-    ResidentQueryViewport,
-    touch_adjustment::{self},
 };
 
 /// The Document `client` was bound to, current or not.
@@ -43,16 +41,21 @@ pub(super) fn SharedClient(client: &FrameClient) -> Rc<FrameClient> {
     })
 }
 
+/// A FrameHost failure as the pointer geometry reports it.
+fn GeometryError(error: FrameViewError) -> PointerGeometryError {
+    match error {
+        FrameViewError::Detached => PointerGeometryError::Detached,
+        _ => PointerGeometryError::NoLayout,
+    }
+}
+
 /// LayoutView::HitTest updates the local root's LocalFrameView lifecycle to
 /// PrePaintClean before its resident layer query; a child frame's query
 /// prepares the same local-root lifecycle.
 pub(super) fn PreparePointerLifecycle(client: &FrameClient) -> Result<(), PointerGeometryError> {
     // The FrameHost's PrePaintClean lifecycle door.
     let frame = client.Frame().ok_or(PointerGeometryError::Detached)?;
-    super::frame_view_host::PreparePrePaintClean(&frame).map_err(|error| match error {
-        interaction::embedder::frame::FrameViewError::Detached => PointerGeometryError::Detached,
-        _ => PointerGeometryError::NoLayout,
-    })
+    super::frame_view_host::PreparePrePaintClean(&frame).map_err(GeometryError)
 }
 
 /// LayoutView::HitTest over the client's frame after the lifecycle barrier.
@@ -67,205 +70,30 @@ pub(super) fn PointerQuery<T>(
     PointerQueryNoLifecycleUpdate(client, read)
 }
 
-/// LayoutView::HitTestNoLifecycleUpdate over the client's frame.
+/// LayoutView::HitTestNoLifecycleUpdate over the client's frame: the
+/// frame's `FrameView` with the Page's text settings.
 pub(super) fn PointerQueryNoLifecycleUpdate<T>(
     client: &FrameClient,
     read: impl FnOnce(&PreparedPointerHitTest<'_>) -> T,
 ) -> Result<T, PointerGeometryError> {
-    let (frame, doc) = ClientOwners(client)?;
-    QueryFrame(&frame, &doc, client, SharedClient(client), read)
-}
-
-/// LayoutView::HitTest over one frame's resident owners, the main frame's or
-/// a child's, with the Page's PaintLayers and text settings (reached through
-/// LocalFrame::GetPage). `doc` is `frame`'s Document; `viewport` is the
-/// frame's view conversion to the root frame.
-pub(super) fn QueryFrame<T>(
-    frame: &super::local_frame::LocalFrame,
-    doc: &FrameDocument,
-    viewport: &dyn ResidentQueryViewport,
-    editing_positions: Rc<dyn interaction::embedder::editing::ResidentEditingPositionQueries>,
-    read: impl FnOnce(&PreparedPointerHitTest<'_>) -> T,
-) -> Result<T, PointerGeometryError> {
+    let (frame, _) = ClientOwners(client)?;
     let page = frame.Page().ok_or(PointerGeometryError::Detached)?;
-    let domain = frame.Tree().ok_or(PointerGeometryError::Detached)?;
-    let document = doc.document.Handle();
-    // LayoutView::HitTest reads each LayoutObject's node on the frame
-    // document's sequence (LayoutObject::GetNode).
-    let _document_lease = super::LeaseLayoutDocument(&doc.document);
-    let layout = doc.layout.borrow();
-    let output = layout.Query().Output().ok_or(PointerGeometryError::NoLayout)?;
-    let retained = layout
-        .GetLayoutResult()
-        .ok_or(PointerGeometryError::NoLayout)?;
-    let fragments = PaintFragmentCursor::TryFromHandle(retained.Handle())
-        .ok_or(PointerGeometryError::NoLayout)?;
-    let paint = page.paint_engine.borrow();
-    let text_settings = page.interaction_text_settings.borrow();
-    let query = PreparedPointerHitTest {
-        document: &document,
-        layout: output,
-        fragments,
-        paint: paint.Query(),
-        paths: &paint_skia::path_hit_test::SkiaPathHitTestFactory,
-        child_frames: &super::local_frame::LocalFrameQueries {
-            domain: &domain,
-            paint: &paint,
-        },
-        viewport,
-        text_settings: text_settings.as_ref(),
-        native_paths: Arc::new(paint_skia::svg_shape_path::SkiaNativePathFactory),
-        editing_positions,
-    };
-    Ok(read(&query))
+    let text_settings = page.interaction_text_settings.borrow().clone();
+    let binding = super::frame_view_host::FrameViewHost::Binding(&frame)
+        .ok_or(PointerGeometryError::Detached)?;
+    binding
+        .ReadView(|view| WithPreparedHitTest(view, text_settings.as_ref(), read))
+        .map_err(GeometryError)?
 }
 
-/// StyleEngine's ChildrenOrSiblingsAffectedByActiveOrHover over one frame's
-/// Document.
-pub(super) fn ChildrenOrSiblingsAffectedByActiveOrHover(doc: &FrameDocument, node: u64) -> bool {
-    let affected = doc
-        .style
-        .borrow()
-        .Query()
-        .ChildrenOrSiblingsAffectedByActiveOrHover(doc.document.borrow().GetDocument(), node);
-    affected
-}
-
-/// LocalFrameView's conversions to the root frame and the VisualViewport.
-impl ResidentQueryViewport for FrameClient {
-    fn RootFrameToVisualViewport(&self, point: gfx::Point) -> gfx::Point {
-        point
-    }
-    // LocalFrameView::ConvertToRootFrame (FrameClient::PointToRootFrame).
-    fn LocalFramePointToRootFrame(&self, point: gfx::Point) -> gfx::Point {
-        let Some(result) =
-            self.PointToRootFrame(gfx::PointF::new(point.x() as f32, point.y() as f32))
-        else {
-            return point;
-        };
-        gfx::Point::new(result.x().round() as i32, result.y().round() as i32)
-    }
-    fn LocalFrameRectToRootFrame(&self, rect: gfx::Rect) -> gfx::Rect {
-        let Some(result) = self.RectToRootFrame(gfx::RectF::new(
-            gfx::PointF::new(rect.x() as f32, rect.y() as f32),
-            gfx::SizeF::new(rect.width() as f32, rect.height() as f32),
-        )) else {
-            return rect;
-        };
-        gfx::Rect::new(
-            gfx::Point::new(result.x().floor() as i32, result.y().floor() as i32),
-            gfx::Size::new(result.width().ceil() as i32, result.height().ceil() as i32),
-        )
-    }
-}
-
-impl PagePointerGeometry for FrameClient {
-    fn EventHandlerHitTestNode(
-        &self,
-        node: u64,
-    ) -> Result<
-        Option<interaction::embedder::hit_test::HitTestNode>,
-        PointerGeometryError,
-    > {
-        PointerQueryNoLifecycleUpdate(self, |query| query.EventHandlerHitTestNode(node))
-    }
-    fn EventHandlerAbsoluteToLocalPoint(
-        &self,
-        node: u64,
-        location: &HitTestLocation,
-    ) -> Result<HitTestLocation, PointerGeometryError> {
-        PointerQueryNoLifecycleUpdate(self, |query| {
-            query.EventHandlerAbsoluteToLocalPoint(node, location)
-        })
-    }
-    fn EventHandlerHitTestNoLifecycleUpdate(
-        &self,
-        location: HitTestLocation,
-        bits: u32,
-    ) -> Result<PointerHit, PointerGeometryError> {
-        PointerQueryNoLifecycleUpdate(self, |query| query.HitTestInLocalFrame(location, bits))?
-            .map_err(PointerGeometryError::Resident)
-    }
-    fn PrepareLifecycleExceptPaint(&self) -> Result<(), PointerGeometryError> {
-        ClientOwners(self)?;
-        PreparePointerLifecycle(self)
-    }
-    fn InteractionTextSettings(
-        &self,
-    ) -> Option<interaction::embedder::hit_test::InteractionTextSettings> {
-        let (frame, _) = ClientOwners(self).ok()?;
-        let page = frame.Page()?;
-        let settings = page.interaction_text_settings.borrow().clone();
-        settings
-    }
-    fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, node: u64) -> bool {
-        ClientOwners(self)
-            .is_ok_and(|(_, doc)| ChildrenOrSiblingsAffectedByActiveOrHover(&doc, node))
-    }
-    fn HitTest(
-        &self,
-        location: HitTestLocation,
-        bits: u32,
-    ) -> Result<PointerHit, PointerGeometryError> {
-        // The local root's EventHandler hit-tests into child frame content
-        // and forwards to the hit child frame (event_handler.cc); a child
-        // frame's own queries stay in that frame.
-        let hit = if self.IsMainFrame() {
-            PointerQuery(self, |query| query.HitTest(location, bits))?
-        } else {
-            PointerQuery(self, |query| query.HitTestInLocalFrame(location, bits))?
-        };
-        hit.map_err(PointerGeometryError::Resident)
-    }
-    fn HitTestInLocalFrame(
-        &self,
-        location: HitTestLocation,
-        bits: u32,
-    ) -> Result<PointerHit, PointerGeometryError> {
-        PointerQuery(self, |query| query.HitTestInLocalFrame(location, bits))?
-            .map_err(PointerGeometryError::Resident)
-    }
-    fn HitTestAdjustmentRect(
-        &self,
-        point: gfx::PointF,
-        size: PhysicalSize,
-    ) -> Result<PointerHit, PointerGeometryError> {
-        PointerQuery(self, |query| query.HitTestAdjustmentRect(point, size))?
-            .map_err(PointerGeometryError::Resident)
-    }
-    fn BestTouchAdjustment(
-        &self,
-        kind: TouchAdjustmentCandidateType,
-        hit: &PointerHit,
-        facts: &FramePointerFrame<'_, '_>,
-    ) -> Result<Option<(u64, gfx::Point)>, PointerGeometryError> {
-        PointerQuery(self, |query| query.BestTouchAdjustment(kind, hit, facts))?
-    }
-    fn EffectiveTouchAction(&self, node: u64, stylus: bool) -> TouchAction {
-        PointerQuery(self, |query| query.EffectiveTouchAction(node, stylus))
-            .unwrap_or(TouchAction::kAuto)
-    }
-    fn DeviceScaleFactor(&self) -> f32 {
-        // The frame's ConstraintSpace (the main frame shares the Page's).
-        ClientOwners(self).map_or(1.0, |(_, doc)| {
-            doc.constraints.borrow().device_pixel_ratio as f32
-        })
-    }
-    fn PageScaleFactor(&self) -> f32 {
-        ClientOwners(self)
-            .ok()
-            .and_then(|(frame, _)| frame.Page())
-            .map_or(1.0, |page| page.web_view_zoom.borrow().Scale())
-    }
-    fn GetHitTestRectForAdjustment(&self, width: f32, height: f32) -> PhysicalSize {
-        touch_adjustment::GetHitTestRectForAdjustment(
-            PhysicalSize::new(
-                LayoutUnit::from_f64(width as f64),
-                LayoutUnit::from_f64(height as f64),
-            ),
-            PagePointerGeometry::DeviceScaleFactor(self),
-            1.0,
-            PagePointerGeometry::PageScaleFactor(self),
-        )
-    }
+/// The local root's EventHandler hit test into child frame content
+/// (event_handler.cc HitTestResultAtLocation), lifecycle barrier included.
+pub(super) fn MainFrameHitTest(
+    tree: &FrameTree,
+    location: HitTestLocation,
+    request_bits: u32,
+) -> Result<PointerHit, PointerGeometryError> {
+    let binding = super::frame_view_host::FrameViewHost::Binding(&tree.main_frame)
+        .ok_or(PointerGeometryError::Detached)?;
+    FramePointerGeometry::new(binding, None).HitTest(location, request_bits)
 }

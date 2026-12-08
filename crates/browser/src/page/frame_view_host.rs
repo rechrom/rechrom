@@ -94,6 +94,18 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
         .view_client
         .try_borrow()
         .is_ok_and(|client| client.AcceptsLoadDrops());
+    // The outermost main frame's widget size (the Page's available size at
+    // its layout zoom), as the non-located context menu reads it.
+    let widget_viewport_size = page
+        .constraints
+        .try_borrow()
+        .map(|constraints| {
+            gfx::Size::new(
+                (constraints.available_size.width * constraints.layout_zoom_factor).round() as i32,
+                (constraints.available_size.height * constraints.layout_zoom_factor).round() as i32,
+            )
+        })
+        .unwrap_or_default();
     Some(PageViewState {
         page_scale,
         visual_viewport_offset,
@@ -106,6 +118,7 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
             screen_origin_dip: widget.screen_origin_dip,
             blink_to_dip_scale: widget.blink_to_dip_scale,
         }),
+        widget_viewport_size,
     })
 }
 
@@ -249,6 +262,21 @@ impl FrameTreeView for FrameViewHost {
             let constraints = doc.constraints.try_borrow().map_err(|_| FrameViewError::Busy)?;
             (constraints.device_pixel_ratio, constraints.layout_zoom_factor)
         };
+        // LocalFrameView::Size: the main frame's view is sized by the Page's
+        // available size; a child's view carries its own size.
+        let physical_size = if local.IsMainFrame() {
+            let constraints = page.constraints.try_borrow().map_err(|_| FrameViewError::Busy)?;
+            foundation::PhysicalSize::new(
+                foundation::LayoutUnit::from_f64(constraints.available_size.width),
+                foundation::LayoutUnit::from_f64(constraints.available_size.height),
+            )
+        } else {
+            let size = doc.view.size.get();
+            foundation::PhysicalSize::new(
+                foundation::LayoutUnit::from_f64(size.width() as f64),
+                foundation::LayoutUnit::from_f64(size.height() as f64),
+            )
+        };
         // LayoutObject::GetNode reads the live node on the frame Document's
         // sequence for as long as the view lives.
         let lease = layout::lifecycle::HeldDocumentLease::TryNew(doc.document.Cell())
@@ -272,6 +300,13 @@ impl FrameTreeView for FrameViewHost {
             prepared_revision: doc.view.revision.get(),
             device_pixel_ratio,
             layout_zoom_factor,
+            physical_size,
+            needs_occlusion_tracking: doc.view.needs_occlusion_tracking.get(),
+            rect_in_parent_stable_since: doc.view.rect_in_parent_stable_since.get(),
+            rect_in_parent_stable_since_for_iov2: doc
+                .view
+                .rect_in_parent_stable_since_for_iov2
+                .get(),
         };
         // Hit nodes hand the frame's editing positions on (PositionForPoint,
         // CaretPosition), served by the frame's client bound to `doc`.

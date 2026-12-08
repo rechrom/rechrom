@@ -11,13 +11,19 @@
 //! Document's hover state are reached through the input's turn
 //! (`EventHandlerTurn`), which every method that needs them takes.
 //!
+//! LocalFrameView's lifecycle facts, coordinate conversions, stability
+//! history and the frame's attachment are read from the frame's borrowed
+//! `FrameView` (local_frame_view.cc, visual_viewport.cc,
+//! event_handling_util.cc), one view per query, never held across dispatch.
+//!
 //! EventHandler's nodes and results are interaction_hit_testing's concrete
 //! Node and HitTestResult; `PageEventHandlerNodes` only names the dispatch
 //! EventTarget of a node of this frame's Document, and back.
+use crate::frame_host::FrameHostBinding;
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::{
     event_dispatch_unit::dom_event::DomEventTargets,
-    hit_testing_unit::pointer_hit_test::{PagePointerGeometry, PointerHitResult},
+    hit_testing_unit::pointer_hit_test::{FramePointerGeometry, PointerHitResult},
 };
 use crate::{
     core::input::event_handler::{
@@ -25,18 +31,24 @@ use crate::{
         EventHandlerTurn, HitTestResult, },
     ownership::InteractionDocument,
 };
-use foundation::{ PhysicalOffset, PhysicalRect, PhysicalSize};
+use foundation::{PhysicalOffset, PhysicalRect};
 use interaction_default::core::page::autoscroll_controller::{
     AutoscrollController, AutoscrollControllerState, AutoscrollFrame,
 };
 use interaction_event_dispatch::core::{
     dom::events::event::EventTargetRef, events::ui_event::InputDeviceCapabilitiesRef,
 };
+use interaction_event_dispatch::core::input::event_handling_util::{
+    self, FrameDiscardInput,
+};
 use interaction_hit_testing::core::layout::{
     hit_test_location::HitTestLocation, hit_test_result::HitTestResultRequest,
 };
+use interaction_hit_testing::frame::FrameView;
+use interaction_input::base::time::time::TimeTicks;
 use interaction_input::public::common::input::{
-    web_gesture_event::WebGestureEvent, web_mouse_event::WebMouseEvent,
+    web_gesture_event::WebGestureEvent, web_input_event::WebInputEvent,
+    web_mouse_event::WebMouseEvent,
 };
 use std::rc::Rc;
 
@@ -47,6 +59,9 @@ pub enum PageEventHandlerSubframe {
     Local(Rc<()>),
     Remote,
 }
+/// The frame's identities in the Page's frame tree (the frames' EventHandler
+/// owners). The frame's attachment, main-frame role and adjustment scales
+/// are read from its `FrameView`.
 // Kept: embedder service (LocalFrame / FrameTree, local_frame.h;
 // implemented in browser).
 pub trait PageEventHandlerFrameDomain {
@@ -61,22 +76,17 @@ pub trait PageEventHandlerFrameDomain {
         &self,
         node: &dom::Node,
     ) -> Option<Rc<()>>;
-    fn AdjustmentScales(&self) -> (f32, f32, f32);
-    fn HasPage(&self) -> bool;
-    fn IsAttached(&self) -> bool;
-    fn IsOutermostMainFrame(&self) -> bool;
     fn IsDescendantOf(&self, identity: &Rc<()>) -> bool;
     fn SubframeForTarget(&self, target: &EventTargetRef) -> PageEventHandlerSubframe;
 }
-/// Calls the source client, activation, AutoscrollController and FrameSelection
-/// owners. All leaves are required; a missing owner is an assembly error.
+/// Calls the source client, activation and FrameCaret owners. All leaves are
+/// required; a missing owner is an assembly error. Whether the frame has a
+/// client and whether an input targeting it is discarded are read from its
+/// `FrameView`.
 // Kept: embedder service (LocalFrameClient / Frame user activation,
 // local_frame_client.h; implemented in browser).
 pub trait PageEventHandlerFrameInputClient {
-    fn HasClient(&self) -> bool;
     fn SetMouseCapture(&self, capture: bool);
-    fn ShouldDiscardEventTargetingFrame(&self, event: &WebMouseEvent) -> bool;
-    fn ShouldDiscardGestureEventTargetingFrame(&self, event: &WebGestureEvent) -> bool;
     fn NotifyUserActivation(&self);
     fn SetCaretBlinkingSuspended(&self, suspended: bool);
 }
@@ -105,7 +115,9 @@ pub struct PageEventHandlerFrameOwners {
     pub embedding: Rc<dyn crate::event_handling_unit::event_handler_binding::PageEventHandlerEmbedding>,
     pub document: InteractionDocument,
     pub targets: Rc<DomEventTargets>,
-    pub geometry: Rc<dyn PagePointerGeometry>,
+    /// The frame and its tree's FrameHost: the frame's view, lifecycle and
+    /// hit-test geometry.
+    pub host: FrameHostBinding,
     pub controls: Rc<PagePointerScrollControlOwners>,
     pub handler: Rc<EventHandler>,
     /// The Page's AutoscrollController state (the local root's).
@@ -117,7 +129,8 @@ impl PageEventHandlerFrameOwners {
         Rc::as_ptr(&self.embedding) as *const () == Rc::as_ptr(&other.embedding) as *const ()
             && Rc::ptr_eq(&self.document, &other.document)
             && Rc::ptr_eq(&self.targets, &other.targets)
-            && Rc::as_ptr(&self.geometry) as *const () == Rc::as_ptr(&other.geometry) as *const ()
+            && self.host.frame == other.host.frame
+            && Rc::as_ptr(&self.host.host) as *const () == Rc::as_ptr(&other.host.host) as *const ()
             && Rc::ptr_eq(&self.controls, &other.controls)
             && Rc::ptr_eq(&self.handler, &other.handler)
             && Rc::ptr_eq(&self.autoscroll, &other.autoscroll)
@@ -146,12 +159,13 @@ impl PageEventHandlerFrame {
         {
             return Err(RequiredEventHandlerPort::MiddleClickAutoscroll);
         }
-        let nodes = PageEventHandlerNodes::new(owners.targets.clone(), owners.geometry.clone());
+        let nodes = PageEventHandlerNodes::new(owners.targets.clone());
         assert!(Rc::ptr_eq(&owners.document, &nodes.Targets().DocumentOwner()));
+        // EventHandler's own hit tests read no Settings (only touch
+        // adjustment's context-menu candidates do, through the managers).
         let hit = PageEventHandlerHitTest {
-            geometry: owners.geometry.clone(),
-            lifecycle: embedding.HitTestLifecycle(),
-            coordinates: embedding.Coordinates(),
+            host: owners.host.clone(),
+            geometry: FramePointerGeometry::new(owners.host.clone(), None),
             controls: owners.controls.clone(),
         };
         Ok(Rc::new(Self {
@@ -195,6 +209,44 @@ impl PageEventHandlerFrame {
         };
         self.domain.SubframeForTarget(&target)
     }
+    /// The frame's view for one read.
+    fn ReadView<T>(&self, read: impl FnOnce(&FrameView<'_>) -> T) -> Option<T> {
+        self.owners.host.ReadView(read).ok()
+    }
+    /// EventHandlingUtil::ShouldDiscardEventTargetingFrame for this frame
+    /// (event_handling_util.cc:115-156): the frame's origin against the
+    /// outermost main frame's, then its view's rect-in-parent stability.
+    /// features::kDiscardInputEventsToRecentlyMovedFrames defaults off.
+    fn ShouldDiscard(&self, event: &WebInputEvent) -> bool {
+        let host = &self.owners.host;
+        let root = host.host.Root();
+        let root_origin = (*host.host)
+            .ReadFrameView(root, |root| root.dom.GetDocument().SecurityContext().Origin().clone())
+            .expect("attached local root Document");
+        host.ReadView(|view| {
+            let cross_origin = !view
+                .dom
+                .GetDocument()
+                .SecurityContext()
+                .Origin()
+                .CanAccess(root_origin.as_ref());
+            let stable_for_iov2 =
+                |timestamp: TimeTicks| view.RectInParentIsStable(timestamp.ToInternalValue(), true);
+            let stable =
+                |timestamp: TimeTicks| view.RectInParentIsStable(timestamp.ToInternalValue(), false);
+            event_handling_util::ShouldDiscardEventTargetingFrame(
+                event,
+                &FrameDiscardInput {
+                    is_cross_origin_to_outermost_main_frame: cross_origin,
+                    needs_occlusion_tracking: view.view.needs_occlusion_tracking,
+                    rect_in_parent_is_stable_for_iov2: &stable_for_iov2,
+                    rect_in_parent_is_stable: &stable,
+                },
+                false,
+            )
+        })
+        .expect("attached Frame Document")
+    }
     fn MiddleClickController(&self) -> AutoscrollController<'_, dyn AutoscrollFrame> {
         let frame = self
             .middle_click_frame
@@ -229,14 +281,18 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
     fn HitTesting(&self) -> &dyn EventHandlerHitTest {
         &self.hit
     }
+    /// LocalFrame::GetPage: the frame is still in its Page's frame tree.
     fn HasPage(&self) -> bool {
-        self.domain.HasPage()
+        let host = &self.owners.host;
+        host.host.Generation(host.frame).is_some()
     }
     fn IsAttached(&self) -> bool {
-        self.domain.IsAttached()
+        self.ReadView(|view| view.IsAttached()).unwrap_or(false)
     }
+    /// Frame::IsOutermostMainFrame: the frame is its tree's root.
     fn IsOutermostMainFrame(&self) -> bool {
-        self.domain.IsOutermostMainFrame()
+        let host = &self.owners.host;
+        host.frame == host.host.Root()
     }
     fn IsDescendantOf(
         &self,
@@ -277,11 +333,16 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
             PageEventHandlerSubframe::Local(identity) => turn.TryFrame(&identity),
         }
     }
+    /// Touch adjustment's device scale, emulation scale and page scale
+    /// (pointer_event_manager.cc AdjustTouchPointerEvent).
     fn TouchAdjustmentScales(&self) -> (f32, f32, f32) {
-        self.domain.AdjustmentScales()
+        self.ReadView(|view| (view.DeviceScaleFactor(), 1.0, view.PageScaleFactor()))
+            .expect("attached frame scales")
     }
+    /// LocalFrame::Client() is not null while the frame is attached to its
+    /// Page.
     fn HasClient(&self) -> bool {
-        self.input.HasClient()
+        self.ReadView(|view| view.IsAttached()).unwrap_or(false)
     }
     fn SetMouseCapture(&self, capture: bool) {
         self.input.SetMouseCapture(capture);
@@ -301,10 +362,10 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
         document.SetSequentialFocusNavigationStartingPoint(node);
     }
     fn ShouldDiscardEventTargetingFrame(&self, event: &WebMouseEvent) -> bool {
-        self.input.ShouldDiscardEventTargetingFrame(event)
+        self.ShouldDiscard(event)
     }
     fn ShouldDiscardGestureEventTargetingFrame(&self, event: &WebGestureEvent) -> bool {
-        self.input.ShouldDiscardGestureEventTargetingFrame(event)
+        self.ShouldDiscard(event)
     }
     fn NotifyUserActivation(&self) {
         self.input.NotifyUserActivation();
@@ -419,11 +480,10 @@ pub enum RequiredEventHandlerPort {
 /// Nothing is cached: both directions read the live owners.
 pub struct PageEventHandlerNodes {
     targets: Rc<DomEventTargets>,
-    geometry: Rc<dyn PagePointerGeometry>,
 }
 impl PageEventHandlerNodes {
-    pub fn new(targets: Rc<DomEventTargets>, geometry: Rc<dyn PagePointerGeometry>) -> Rc<Self> {
-        Rc::new(Self { targets, geometry })
+    pub fn new(targets: Rc<DomEventTargets>) -> Rc<Self> {
+        Rc::new(Self { targets })
     }
     pub fn Targets(&self) -> &Rc<DomEventTargets> {
         &self.targets
@@ -451,44 +511,56 @@ impl PageEventHandlerNodes {
     }
 }
 
-/// Reads readiness from the live LocalFrameView at each source call. In
-/// particular DidFirstLayout is not inferred from an empty/nonempty fragment.
-// Kept: embedder service (LocalFrameView's lifecycle before hit testing,
-// local_frame_view.cc; implemented in browser).
-pub trait PageEventHandlerHitTestLifecycle {
-    fn HasContentLayoutObject(&self) -> bool;
-    fn HasView(&self) -> bool;
-    fn DidFirstLayout(&self) -> bool;
-    fn LifecycleUpdatesActive(&self) -> bool;
-    fn FrameViewSize(&self) -> PhysicalSize;
-    fn UnboundedElementEnabled(&self) -> bool;
-    fn HasActiveUnboundedElements(&self) -> bool;
-}
-// Kept: embedder service (LocalFrameView / VisualViewport coordinate
-// conversion, local_frame_view.cc; implemented in browser).
-pub trait PageEventHandlerCoordinates {
-    fn ConvertLocationToRoot(
-        &self,
-        location: &HitTestLocation,
-        visual_overflow: bool,
-    ) -> HitTestLocation;
-    fn ConvertLocationFromRoot(&self, location: &HitTestLocation) -> HitTestLocation;
-    fn ViewportToFrame(&self, location: &HitTestLocation) -> HitTestLocation;
-    fn ConvertPointFromRootFrame(&self, point: gfx::PointF) -> gfx::PointF;
+/// A located point or quad mapped point by point (LocalFrameView's
+/// ConvertToRootFrame / ConvertFromRootFrame of a HitTestLocation).
+fn MapLocation(
+    location: &HitTestLocation,
+    map: impl Fn(gfx::PointF) -> gfx::PointF,
+) -> HitTestLocation {
+    let point = map(*location.TransformedPoint());
+    if location.IsRectBasedTest() {
+        let rect = location.TransformedRect();
+        HitTestLocation::FromPointAndQuad(
+            point,
+            gfx::QuadF::new(
+                map(*rect.p1()),
+                map(*rect.p2()),
+                map(*rect.p3()),
+                map(*rect.p4()),
+            ),
+        )
+    } else {
+        HitTestLocation::FromPointF(point)
+    }
 }
 
-/// EventHandler hit testing over Page's call-scoped resident Layout/Paint
-/// query. Source: core/input/event_handler.h:282-288; event_handler.cc:
+/// EventHandler hit testing over the frame's call-scoped `FrameView`.
+/// Source: core/input/event_handler.h:282-288; event_handler.cc:
 /// 371-451,888-891,2633-2674; core/input/event_handling_util.cc:25-45,
 /// 92-100. Document::PerformMouseEventHitTest and its hover update are
-/// EventHandler's (`EventHandler::PerformMouseEventHitTest`).
+/// EventHandler's (`EventHandler::PerformMouseEventHitTest`). Readiness is
+/// read from the live LocalFrameView at each source call; in particular
+/// DidFirstLayout is not inferred from an empty/nonempty fragment.
 pub struct PageEventHandlerHitTest {
-    geometry: Rc<dyn PagePointerGeometry>,
-    lifecycle: Rc<dyn PageEventHandlerHitTestLifecycle>,
-    coordinates: Rc<dyn PageEventHandlerCoordinates>,
+    host: FrameHostBinding,
+    geometry: FramePointerGeometry,
     controls: Rc<PagePointerScrollControlOwners>,
 }
 impl PageEventHandlerHitTest {
+    /// The frame's view for one read; the frame's EventHandler exists only
+    /// while its view does.
+    fn View<T>(&self, read: impl FnOnce(&FrameView<'_>) -> T) -> T {
+        self.host
+            .ReadView(read)
+            .unwrap_or_else(|error| panic!("live EventHandler frame view: {error:?}"))
+    }
+    /// LocalFrameView::ConvertFromRootFrame(gfx::PointF).
+    fn ConvertPointFromRootFrame(&self, point: gfx::PointF) -> gfx::PointF {
+        self.View(|view| {
+            view.ConvertFromRootFrame(point)
+                .expect("resident FrameView coordinate mapping")
+        })
+    }
     pub(crate) fn PrepareLifecycleExceptPaint(&self) {
         if let Err(error) = self.geometry.PrepareLifecycleExceptPaint() {
             panic!("pointer hit-test lifecycle: {error:?}");
@@ -516,17 +588,25 @@ impl PageEventHandlerHitTest {
     }
 }
 impl EventHandlerHitTest for PageEventHandlerHitTest {
+    /// LocalFrame::ContentLayoutObject is not null.
     fn HasContentLayoutObject(&self) -> bool {
-        self.lifecycle.HasContentLayoutObject()
+        self.host
+            .ReadView(|view| view.layout.Pointer().HasLayoutView())
+            .unwrap_or(false)
     }
+    /// LocalFrame::View is not null on an attached frame.
     fn HasView(&self) -> bool {
-        self.lifecycle.HasView()
+        self.host.ReadView(|view| view.IsAttached()).unwrap_or(false)
     }
     fn DidFirstLayout(&self) -> bool {
-        self.lifecycle.DidFirstLayout()
+        self.host
+            .ReadView(|view| view.view.did_first_layout)
+            .unwrap_or(false)
     }
     fn LifecycleUpdatesActive(&self) -> bool {
-        self.lifecycle.LifecycleUpdatesActive()
+        self.host
+            .ReadView(|view| view.view.lifecycle_updates_active)
+            .unwrap_or(false)
     }
     fn HitTest(
         &self,
@@ -584,30 +664,61 @@ impl EventHandlerHitTest for PageEventHandlerHitTest {
         self.controls.EnclosingLayerScrollableArea(node.Id())
     }
     fn ConvertFromRootFrame(&self, point: gfx::Point) -> gfx::Point {
-        let converted = self
-            .coordinates
-            .ConvertPointFromRootFrame(gfx::PointF::new(point.x() as f32, point.y() as f32));
+        let converted =
+            self.ConvertPointFromRootFrame(gfx::PointF::new(point.x() as f32, point.y() as f32));
         gfx::Point::new(converted.x().round() as i32, converted.y().round() as i32)
     }
+    /// LocalFrameView::ConvertToRootFrame of a location (event_handler.cc
+    /// HitTestResultAtLocation): a rect test without visual overflow moves
+    /// its origin only; with it, the enclosing rect of the mapped rect.
     fn ConvertLocationToRoot(
         &self,
         location: &HitTestLocation,
         visual_overflow: bool,
     ) -> HitTestLocation {
-        self.coordinates
-            .ConvertLocationToRoot(location, visual_overflow)
+        self.View(|view| {
+            if location.IsRectBasedTest() && !visual_overflow {
+                let rect = location.BoundingBox();
+                let point = view.ConvertToRootFrame(gfx::PointF::new(
+                    rect.offset.left.ToFloat(),
+                    rect.offset.top.ToFloat(),
+                ));
+                return HitTestLocation::FromPhysicalRect(PhysicalRect::new(
+                    PhysicalOffset::FromPointFFloor(&point),
+                    rect.size,
+                ));
+            }
+            if location.IsRectBasedTest() {
+                let rect = view.ConvertToRootFrameRect(gfx::RectF::from(*location.BoundingBox()));
+                return HitTestLocation::FromPhysicalRect(PhysicalRect::EnclosingRect(&rect));
+            }
+            MapLocation(location, |point| view.ConvertToRootFrame(point))
+        })
     }
+    /// LocalFrameView::ConvertFromRootFrame of a location.
     fn ConvertLocationFromRoot(&self, location: &HitTestLocation) -> HitTestLocation {
-        self.coordinates.ConvertLocationFromRoot(location)
+        self.View(|view| {
+            MapLocation(location, |point| {
+                view.ConvertFromRootFrame(point)
+                    .expect("resident FrameView coordinate mapping")
+            })
+        })
     }
+    /// LocalFrameView::ViewportToFrame of a location (VisualViewport to the
+    /// root frame, then ConvertFromRootFrame).
     fn ViewportToFrame(&self, location: &HitTestLocation) -> HitTestLocation {
-        self.coordinates.ViewportToFrame(location)
+        self.View(|view| {
+            MapLocation(location, |point| {
+                view.ViewportToFrame(point)
+                    .expect("resident FrameView coordinate mapping")
+            })
+        })
     }
     fn ContentPointFromRootFrame(&self, event: &WebMouseEvent) -> HitTestLocation {
         let point = event.PositionInRootFrame();
         let point = gfx::PointF::new(point.x(), point.y());
         let point = if self.HasView() {
-            self.coordinates.ConvertPointFromRootFrame(point)
+            self.ConvertPointFromRootFrame(point)
         } else {
             point
         };
@@ -626,12 +737,18 @@ impl EventHandlerHitTest for PageEventHandlerHitTest {
         if !self.HasContentLayoutObject() {
             return result;
         }
+        // No unbounded activation producer exists; the source feature is
+        // disabled, so LocalFrameView never reports active unbounded
+        // elements.
+        let unbounded_enabled = foundation::RuntimeEnabledFeatures::UnboundedElementEnabled();
+        assert!(
+            !unbounded_enabled,
+            "unbounded FrameView owner is required when enabled"
+        );
         if self.HasView()
-            && (!self.lifecycle.UnboundedElementEnabled()
-                || !self.lifecycle.HasActiveUnboundedElements())
             && !location.Intersects(&PhysicalRect::new(
                 PhysicalOffset::default(),
-                self.lifecycle.FrameViewSize(),
+                self.View(|view| view.view.physical_size),
             ))
         {
             return result;

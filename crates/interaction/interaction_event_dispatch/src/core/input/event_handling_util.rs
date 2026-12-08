@@ -19,19 +19,15 @@ use crate::core::dom::events::event_dispatch_result::DispatchEventResult;
 pub use crate::public::platform::web_input_event_result::WebInputEventResult;
 
 // Source: event_handling_util.cc:138-148
-// FrameView retains its own stability history. Dispatch supplies the original
-// input timestamp to these two narrow read-only queries.
-// Kept: embedder service; the Page's LocalFrameView (browser) owns the
-// rect-in-parent stability history.
-pub trait FrameStability {
-    fn RectInParentIsStableForIOv2(&self, timestamp: TimeTicks) -> bool;
-    fn RectInParentIsStable(&self, timestamp: TimeTicks) -> bool;
-}
-
+// The frame's LocalFrameView retains its own stability history; the caller
+// reads it from the frame's view for the input's original timestamp.
 pub struct FrameDiscardInput<'a> {
     pub is_cross_origin_to_outermost_main_frame: bool,
     pub needs_occlusion_tracking: bool,
-    pub view: &'a dyn FrameStability,
+    /// LocalFrameView::RectInParentIsStableForIOv2(timestamp).
+    pub rect_in_parent_is_stable_for_iov2: &'a dyn Fn(TimeTicks) -> bool,
+    /// LocalFrameView::RectInParentIsStable(timestamp).
+    pub rect_in_parent_is_stable: &'a dyn Fn(TimeTicks) -> bool,
 }
 
 // Source: event_handling_util.h:79-83
@@ -93,10 +89,10 @@ pub fn ShouldDiscardEventTargetingFrame(
         if frame.needs_occlusion_tracking {
             should_discard = event.GetModifiers() & WebInputEvent::kTargetFrameMovedRecentlyForIOv2
                 != 0
-                || !frame.view.RectInParentIsStableForIOv2(event.TimeStamp());
+                || !(frame.rect_in_parent_is_stable_for_iov2)(event.TimeStamp());
         } else if discard_input_events_to_recently_moved_frames {
             should_discard = event.GetModifiers() & WebInputEvent::kTargetFrameMovedRecently != 0
-                || !frame.view.RectInParentIsStable(event.TimeStamp());
+                || !(frame.rect_in_parent_is_stable)(event.TimeStamp());
         }
     }
     if should_discard {
