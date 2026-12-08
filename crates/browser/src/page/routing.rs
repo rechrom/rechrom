@@ -17,7 +17,7 @@ impl LocalFrame {
     /// paint batch proves that only Element.animate() samples changed since
     /// the frame's last committed lifecycle (one BeginFrame can deliver
     /// several). Any other external input revokes that proof, so each input
-    /// below except `TickAnimations` ends the batch first, as do the
+    /// below except `ApplyAnimationTick` ends the batch first, as do the
     /// compositor scroll reflection and a local SVG resource change during
     /// style resolution.
     pub(super) fn EndAnimationPaintBatch(&self) {
@@ -66,7 +66,7 @@ impl LocalFrame {
         self.ApplyInvalidation(invalidation);
     }
     /// One animation-clock tick of the frame Document's AnimationEngine.
-    pub(super) fn TickAnimations(&self, m: animation::AnimationTick) {
+    pub(super) fn ApplyAnimationTick(&self, m: animation::AnimationTick) {
         self.ApplyAnimationMutation(animation::AnimationMutation::Tick(m));
     }
     /// A Page-wide style input (preferred color scheme, forced colors,

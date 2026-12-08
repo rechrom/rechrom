@@ -1732,7 +1732,7 @@ impl Page {
     }
     /// One animation-clock tick of the document's AnimationEngine.
     pub fn TickAnimations(&mut self, tick: animation::AnimationTick) -> io::Result<()> {
-        self.state.MainFrame().TickAnimations(tick);
+        self.state.MainFrame().ApplyAnimationTick(tick);
         self.FinishInputTask()
     }
     /// The end of an input task: custom-element reactions and the tasks it
