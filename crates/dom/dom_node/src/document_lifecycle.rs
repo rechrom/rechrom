@@ -79,6 +79,20 @@ impl DocumentLifecycle {
         );
         self.state.set(next);
     }
+    /// DocumentLifecycle::AdvanceTo for an owner that runs one phase of a
+    /// lifecycle another owner may not have started: PrePaint and Paint
+    /// advance the Document they paint (LocalFrameView::
+    /// RunPrePaintLifecyclePhase / RunPaintLifecyclePhase,
+    /// local_frame_view.cc:2884-2937, 3137-3242) only when the transition is
+    /// valid, so an isolated or inactive Document (an SVG image's, a test
+    /// fixture's) keeps its state. Returns whether the state advanced.
+    pub fn TryAdvanceTo(&self, next: LifecycleState) -> bool {
+        if self.no_transition_count.get() != 0 || !self.CanAdvanceTo(next) {
+            return false;
+        }
+        self.state.set(next);
+        true
+    }
     pub fn EnsureStateAtMost(&self, next: LifecycleState) {
         debug_assert_eq!(
             self.no_transition_count.get(),

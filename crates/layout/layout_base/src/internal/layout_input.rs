@@ -1076,6 +1076,104 @@ impl ConstraintSpace {
     pub fn ImagesMut(&mut self) -> &mut [PaintImage] {
         std::sync::Arc::make_mut(&mut self.images)
     }
+
+    /// Write the page-level environment `environment` carries into this
+    /// space (the `LayoutMutation::SetFrameEnvironment` door).
+    pub(crate) fn ApplyFrameEnvironment(&mut self, environment: &FrameEnvironment) {
+        self.device_pixel_ratio = environment.device_pixel_ratio;
+        self.layout_zoom_factor = environment.layout_zoom_factor;
+        self.preferred_color_scheme = environment.preferred_color_scheme;
+        self.prefers_reduced_motion = environment.prefers_reduced_motion;
+        self.printing = environment.printing;
+        self.should_print_backgrounds = environment.should_print_backgrounds;
+        self.vertical_scroll_enforced = environment.vertical_scroll_enforced;
+        self.scrollbar_theme = environment.scrollbar_theme.clone();
+        self.control_theme = environment.control_theme.clone();
+        self.minimum_font_physical_size = environment.minimum_font_physical_size;
+        self.canvas_draw_element_enabled = environment.canvas_draw_element_enabled;
+        self.prefer_non_composited_scrolling_enabled =
+            environment.prefer_non_composited_scrolling_enabled;
+        self.hyphenation = environment.hyphenation.clone();
+        self.phrase_break = environment.phrase_break.clone();
+        self.font_backend_factory = environment.font_backend_factory.clone();
+        self.font_queries = environment.font_queries.clone();
+        self.font_engine = environment.font_engine.clone();
+    }
+}
+
+/// The page-level environment every LocalFrameView's Layout reads, written
+/// once at its Blink writer and shared by every frame of the Page through one
+/// `Arc` (`LayoutMutation::SetFrameEnvironment`):
+/// - ChromeClient ScreenInfo: the device scale factor
+///   (Page::SetDeviceScaleFactor, core/page/page.cc) and the page zoom
+///   (WebViewImpl::SetZoomLevel -> LocalFrame::SetLayoutZoomFactor);
+/// - Settings and WebViewImpl renderer preferences: preferred color scheme,
+///   reduced motion, printing and print backgrounds, minimum font size,
+///   scrollbar and control theme (Page::GetSettings, settings.json5; the
+///   theme parts are WebThemeEngine / LayoutTheme facts);
+/// - RuntimeEnabledFeatures read by Layout (CanvasDrawElement,
+///   PreferNonCompositedScrolling);
+/// - the platform/text services (hyphenation, phrase break) and the
+///   FontCache handles (FontCache::Get with its platform backend factory and
+///   the system-font query outbox).
+///
+/// Viewport size, document compatibility mode, fullscreen, image and canvas
+/// catalogs are per-frame facts with their own doors.
+#[derive(Clone)]
+pub struct FrameEnvironment {
+    pub device_pixel_ratio: f64,
+    pub layout_zoom_factor: f64,
+    /// ContainerKey encoding: 0 is light, 1 is dark.
+    pub preferred_color_scheme: u8,
+    pub prefers_reduced_motion: bool,
+    pub printing: bool,
+    pub should_print_backgrounds: bool,
+    pub vertical_scroll_enforced: bool,
+    pub scrollbar_theme: Option<ScrollbarThemeMetrics>,
+    pub control_theme: ControlThemeMetrics,
+    pub minimum_font_physical_size: Option<f32>,
+    pub canvas_draw_element_enabled: bool,
+    pub prefer_non_composited_scrolling_enabled: bool,
+    pub hyphenation: Option<std::sync::Arc<dyn HyphenationProvider>>,
+    pub phrase_break: Option<std::sync::Arc<dyn PhraseBreakProvider>>,
+    pub font_backend_factory:
+        Option<std::sync::Arc<dyn font_engine::embedder::FontBackendFactory>>,
+    pub font_queries: Option<font_engine::system::FontQueryCollector>,
+    pub font_engine: Option<font_engine::FontEngineHandle>,
+}
+
+impl Default for FrameEnvironment {
+    fn default() -> Self {
+        Self::FromConstraintSpace(&ConstraintSpace::default())
+    }
+}
+
+#[allow(non_snake_case)]
+impl FrameEnvironment {
+    /// The environment half of a host-built ConstraintSpace (the browser's
+    /// CreateBrowserConstraints*), so an embedder that still assembles one
+    /// space can hand Layout its environment through the typed door.
+    pub fn FromConstraintSpace(space: &ConstraintSpace) -> Self {
+        Self {
+            device_pixel_ratio: space.device_pixel_ratio,
+            layout_zoom_factor: space.layout_zoom_factor,
+            preferred_color_scheme: space.preferred_color_scheme,
+            prefers_reduced_motion: space.prefers_reduced_motion,
+            printing: space.printing,
+            should_print_backgrounds: space.should_print_backgrounds,
+            vertical_scroll_enforced: space.vertical_scroll_enforced,
+            scrollbar_theme: space.scrollbar_theme.clone(),
+            control_theme: space.control_theme.clone(),
+            minimum_font_physical_size: space.minimum_font_physical_size,
+            canvas_draw_element_enabled: space.canvas_draw_element_enabled,
+            prefer_non_composited_scrolling_enabled: space.prefer_non_composited_scrolling_enabled,
+            hyphenation: space.hyphenation.clone(),
+            phrase_break: space.phrase_break.clone(),
+            font_backend_factory: space.font_backend_factory.clone(),
+            font_queries: space.font_queries.clone(),
+            font_engine: space.font_engine.clone(),
+        }
+    }
 }
 
 #[cfg(test)]

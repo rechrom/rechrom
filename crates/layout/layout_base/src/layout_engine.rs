@@ -37,7 +37,10 @@ pub use layout_tree_update::{LayoutTreeBuilder, LayoutTreeUpdate};
 // The sequence-scoped `&dom_node::Document` lease the Layout doors, Paint
 // and the synchronous readers open (LayoutObject::GetNode reads through it).
 pub mod document_lease;
-pub use document_lease::{DocumentLease, HasDocumentLease, HeldDocumentLease, LayoutDocument};
+pub use document_lease::{
+    DocumentLease, DocumentLifecycle, HasDocumentLease, HeldDocumentLease, LayoutDocument,
+    LifecycleState,
+};
 // `impl LayoutEngine` families, grouped like the facade's `layout::views`.
 // A child of this module so the families keep access to the engine's private
 // state; the crate root re-exports it as `crate::engine`.
@@ -118,7 +121,52 @@ pub struct HTMLImageResourceUpdate {
 // cpp: layoutng/layout_engine.h:19-31
 /// Mutations of the engine-owned input tree.
 pub enum LayoutMutation<'a> {
+    /// R11: removed in wave 2. The whole host-assembled input space; the
+    /// typed doors below send each fact once, from its Blink writer.
     Constraints(&'a ConstraintSpace),
+    /// LocalFrameView::SetLayoutSizeInternal (core/frame/local_frame_view.cc:
+    /// 4075-4085), reached from LocalFrameView::Resize for the local root
+    /// and LayoutEmbeddedContent::UpdateGeometry -> FrameView::SetFrameRect
+    /// for a child frame: the initial containing block's size and the
+    /// frame's viewport facts. Rejected when unchanged; otherwise the
+    /// LayoutView needs layout (Document::LayoutViewportWasResized).
+    SetLayoutSize {
+        available_size: crate::internal::layout_input::Size,
+        viewport: Option<crate::internal::layout_input::ViewportGeometry>,
+    },
+    /// Page::SetDeviceScaleFactor / Settings changes fanned out over every
+    /// frame of the Page (page.cc, Page::SettingsChanged -> each LocalFrame):
+    /// the page-level environment, shared by one `Arc` per Page. A
+    /// pointer-equal environment is rejected without a field comparison.
+    SetFrameEnvironment(Arc<crate::internal::layout_input::FrameEnvironment>),
+    /// Document::SetCompatibilityMode (core/dom/document.cc), sent by the
+    /// DOM at its layout-tree update (`DOMLayoutMutations::
+    /// UpdateLayoutTree`); Layout rejects an unchanged mode.
+    CompatibilityModeChanged(crate::internal::layout_input::CompatibilityMode),
+    /// Fullscreen::FullscreenElementChanged (core/fullscreen/fullscreen.cc):
+    /// whether a fullscreen element other than the document element now
+    /// blocks LayoutView user scrolling
+    /// (PaintLayerScrollableArea::UserInputScrollable).
+    FullscreenElementChanged { blocks_layout_view_scroll: bool },
+    /// ImageResourceContent::NotifyObservers -> LayoutObject::ImageChanged
+    /// (core/loader/resource/image_resource_content.cc,
+    /// core/layout/layout_image.cc): the frame's image catalog took a new
+    /// generation. The clients whose entry changed are invalidated.
+    ImagesChanged(Arc<[crate::internal::layout_input::PaintImage]>),
+    /// HTMLCanvasElement::DidDraw -> LayoutHTMLCanvas::InvalidatePaint
+    /// (core/html/canvas/html_canvas_element.cc, core/layout/
+    /// layout_html_canvas.cc:99-112): the canvas front buffers took a new
+    /// generation.
+    CanvasesChanged(
+        Arc<[paint_input_types::paint_resources::CanvasPaintResource]>,
+    ),
+    /// FontCache / FontFaceCache changed the face catalog the shaping cache
+    /// resolves against (FontCache::Invalidate, CSSFontSelector::
+    /// FontsNeedUpdate -> Document::FontsNeedUpdate): Layout reads the
+    /// current catalog from its own FontEngineHandle (the one
+    /// `SetFrameEnvironment` installed); nobody copies it in. Rejected when
+    /// the catalog is unchanged or no handle is installed.
+    FontCatalogChanged,
     /// A contextual platform fallback association changed while the primary
     /// font catalog and every element's ComputedStyle binding stayed stable.
     /// Layout invalidates shaped text on its resident objects in place.
@@ -531,6 +579,38 @@ pub struct LayoutEngine {
     // installed by the embedding and bound on every tree this engine owns.
     autoscroll_controller_:
         Option<Rc<dyn crate::engine::scroll::autoscroll_source::LayoutAutoscrollController>>,
+    // The page-level environment `LayoutMutation::SetFrameEnvironment`
+    // installed, kept for its pointer identity: a Page shares one Arc across
+    // its frames, so a repeated fan-out is rejected without a field diff.
+    frame_environment_: Option<Arc<crate::internal::layout_input::FrameEnvironment>>,
+    // Whether the last accepted `ImagesChanged` changed image geometry (the
+    // full input path, which needs layout) rather than only image content
+    // (LayoutImage::ImageChanged -> paint invalidation only).
+    pub(crate) last_images_change_needs_layout_: bool,
+    // LayoutMutation::PaintStyle wrote animated paint-only styles into the
+    // resident FragmentData since the last PrePaint input step; the next
+    // `UpdateSettled(Paint)` certifies them (PrePaintInputUpdate::
+    // AnimatedNodes) without layout.
+    animated_paint_inputs_pending_: bool,
+    // `UpdateSettled` ran a provisional pass that found host font queries
+    // and no input reached the engine since (every `ApplyMutation` clears
+    // it): the next `UpdateSettled` finishes on that resident result.
+    provisional_result_settled_: bool,
+}
+
+/// What [`LayoutEngine::UpdateSettled`] did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SettledLayoutUpdate {
+    /// Layout or its published output advanced (false: the resident result
+    /// still describes the current inputs).
+    pub updated: bool,
+    /// The provisional pass collected system-font queries the embedding
+    /// must complete before the result is final (FontCache's platform
+    /// lookups, which Blink makes synchronously inside layout). Nothing was
+    /// published; the caller completes the queries, applies the resulting
+    /// font invalidation (`FontFallbackChanged`, `FontCatalogChanged`) or
+    /// none, and calls `UpdateSettled` again.
+    pub font_pending: bool,
 }
 
 impl LayoutEngine {
@@ -580,13 +660,23 @@ impl LayoutEngine {
             targeted_font_objects_: None,
             next_password_echo_timer_serial_: 0,
             autoscroll_controller_: None,
+            frame_environment_: None,
+            last_images_change_needs_layout_: false,
+            animated_paint_inputs_pending_: false,
+            provisional_result_settled_: false,
         }
     }
 
     /// Apply input changes without running layout. Chromium synchronization
     /// preserves client identities and invalidates layout exactly as before.
     pub fn ApplyMutation(&mut self, mutation: LayoutMutation<'_>) -> bool {
-        self.apply_mutation(mutation)
+        // Any accepted input after a provisional pass (a font invalidation,
+        // a tree update) means the next settled update lays out again.
+        let applied = self.apply_mutation(mutation);
+        if applied {
+            self.provisional_result_settled_ = false;
+        }
+        applied
     }
 
     /// Test fixtures only (`layout::testing::ReplaceLayoutTree`): install a
@@ -1237,6 +1327,121 @@ impl LayoutEngine {
     /// matching Chromium's retained PrePaint lifecycle.
     pub fn RunProvisionalLayoutWithoutPublication(&mut self) {
         layout_commit_engine_layout_publish::run_provisional_layout_without_publication(self)
+    }
+
+    /// LocalFrameView::UpdateLayout for `purpose` with Layout choosing its
+    /// own scope (local_frame_view.cc:854; the lifecycle target is
+    /// kLayoutClean for `LayoutUpdateKind::Layout`, Document::
+    /// UpdateStyleAndLayout, and the PrePaint input step for
+    /// `LayoutUpdateKind::Paint`, RunStyleAndLayoutLifecyclePhases):
+    /// - a layout-clean result with paint-only inputs updates the resident
+    ///   FragmentData in place: the pending paint-only SetStyle inputs
+    ///   (LayoutObject::SetStyle with diff.NeedsPaintInvalidationOnly ->
+    ///   SetNeedsPaintPropertyUpdate) or the animated paint styles
+    ///   (`PaintStyle`), with no layout;
+    /// - a current result returns at once (LayoutView::UpdateLayout's clean
+    ///   early return), refreshing only scrolled areas' paint properties;
+    /// - otherwise a provisional pass runs first. When it collected
+    ///   system-font queries the result reports `font_pending` and publishes
+    ///   nothing (Rechrom gap: Blink's FontCache answers synchronously
+    ///   inside layout); the next call, with no input in between, finishes
+    ///   on that same resident result without laying out again.
+    pub fn UpdateSettled(&mut self, purpose: LayoutUpdateKind) -> SettledLayoutUpdate {
+        let mut trace = browser_tracing::span("layout", "LayoutEngine.UpdateSettled");
+        if self.tree_.is_none() {
+            return SettledLayoutUpdate::default();
+        }
+        if std::mem::take(&mut self.provisional_result_settled_) {
+            trace.set("finish_provisional", 1.0);
+            return SettledLayoutUpdate {
+                updated: self.FinishSettledLayout(purpose),
+                font_pending: false,
+            };
+        }
+        if purpose == LayoutUpdateKind::Paint
+            && self.fragments.is_some()
+            && self.invalidated_fragments_.is_none()
+            && !self.published_result_stale_
+            && self.output_kind == LayoutUpdateKind::Paint
+            && self.tree_.as_ref().is_some_and(|tree| !tree.Root().NeedsLayout())
+        {
+            if !self.pending_paint_ids_.is_empty() || !self.pending_inline_ink_ids_.is_empty() {
+                trace.set("pending_nodes", 1.0);
+                if self.refresh_targeted_paint_inputs() {
+                    self.animated_paint_inputs_pending_ = false;
+                    return SettledLayoutUpdate {
+                        updated: true,
+                        font_pending: false,
+                    };
+                }
+            } else if std::mem::take(&mut self.animated_paint_inputs_pending_) {
+                trace.set("animated_nodes", 1.0);
+                if self.refresh_targeted_paint_data() {
+                    return SettledLayoutUpdate {
+                        updated: true,
+                        font_pending: false,
+                    };
+                }
+            }
+        }
+        if layout_reuse_engine_output_reuse::has_current_output(self, purpose) {
+            if purpose == LayoutUpdateKind::Paint {
+                self.animated_paint_inputs_pending_ = false;
+            }
+            return SettledLayoutUpdate {
+                updated: self.UpdateLayoutOutput(purpose),
+                font_pending: false,
+            };
+        }
+        self.RunProvisionalLayoutWithoutPublication();
+        if self.FontQueriesPending() {
+            trace.set("font_pending", 1.0);
+            self.provisional_result_settled_ = true;
+            return SettledLayoutUpdate {
+                updated: true,
+                font_pending: true,
+            };
+        }
+        SettledLayoutUpdate {
+            updated: self.FinishSettledLayout(purpose),
+            font_pending: false,
+        }
+    }
+
+    /// The settled provisional result becomes current for `purpose`: at
+    /// kLayoutClean without exporting FragmentData, or with the PrePaint
+    /// inputs exported. A root that needs layout again (an input arrived)
+    /// runs the ordinary layout and publication.
+    fn FinishSettledLayout(&mut self, purpose: LayoutUpdateKind) -> bool {
+        let finished = match purpose {
+            LayoutUpdateKind::Layout => self.FinishLayoutWithoutPaintPublication(),
+            LayoutUpdateKind::Paint => self.publish_paint_data(),
+        };
+        if purpose == LayoutUpdateKind::Paint {
+            self.animated_paint_inputs_pending_ = false;
+        }
+        if !finished {
+            self.UpdateLayoutOutput(purpose);
+        }
+        true
+    }
+
+    /// Whether the last pass left system-font queries in the FontCache
+    /// outbox for the embedding to complete. The outbox has no read-only
+    /// probe, so pending queries are put back in their order (the collector
+    /// keeps each query once).
+    fn FontQueriesPending(&self) -> bool {
+        let Some(collector) = &self.constraints_.font_queries else {
+            return false;
+        };
+        let queries = collector.Drain();
+        if queries.is_empty() {
+            return false;
+        }
+        for query in queries {
+            collector.Push(query);
+        }
+        true
     }
 
     /// Read-only admission for Node::InvalidateIfHasEffectiveAppearance

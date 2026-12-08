@@ -23,7 +23,24 @@ pub enum PaintMutation {
     /// Rechrom gap: frame paint resources that Blink keeps on LocalFrameView/Document and
     /// reads live (device scale, color scheme, base background...). Page owns one Arc and
     /// passes it when it changes; same logic as today's UpdatePaintResources.
+    ///
+    /// R11: removed in wave 2. Paint publishes Layout's document resources
+    /// (kept current by Layout's typed environment doors) with the base
+    /// background facts of `SetBaseBackgroundColor`.
     ResourcesChanged(Arc<PaintResources>),
+    /// LocalFrameView::SetBaseBackgroundColor and
+    /// UpdateBaseBackgroundColorRecursively (core/frame/local_frame_view.cc),
+    /// with Settings::GetShouldClearDocumentBackground: the embedder's base
+    /// background color, whether ViewPainter paints it opaque
+    /// (ShouldPaintBaseBackgroundColor) and whether it replaces rather than
+    /// blends (should_clear_document_background). Paint applies them to the
+    /// document resources every recording publishes and, in place, to the
+    /// committed artifact.
+    SetBaseBackgroundColor {
+        color: foundation::PaintColor,
+        paints_opaque: bool,
+        clear: bool,
+    },
     /// PaintPropertyTreeBuilder::ScheduleDeferred{Transform,Opacity}NodeUpdate
     /// (core/paint/paint_property_tree_builder.cc:4803-4820) -> LocalFrameView::AddPending{Transform,Opacity}Update
     /// (core/frame/local_frame_view.cc:5461-5487). Replaces ApplyAnimationMutation(SetTargetedProperties).

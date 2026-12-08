@@ -49,7 +49,8 @@ pub(crate) use paint_engine::PaintArtifact;
 pub use mutation::PaintMutation;
 pub use paint_engine::{
     EditingPaintState, LocalFrameViewPaintInput, PaintEngine, PaintLifecycleObserver,
-    PaintLifecyclePhase, PaintOutput, PaintUpdateInput, PaintUpdateResult, Until,
+    PaintLifecyclePhase, PaintOutput, PaintUpdateInput, PaintUpdateResult, ScrollCullRectAdmission,
+    Until,
 };
 
 /// The committed `PaintArtifact` (PaintController's output,

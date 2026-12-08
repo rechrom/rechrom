@@ -681,6 +681,7 @@ fn RecordPaint(
     lifecycle: Option<&dyn PaintLifecycleObserver>,
     prepared: Option<PreparedPrePaint>,
     reuse_admissible: bool,
+    frame_resources: &mut FrameResourceOverride,
     painters: &paint_painter_base::PainterRegistry,
 ) -> (
     Option<PaintRecording>,
@@ -776,6 +777,9 @@ fn RecordPaint(
             output.resources = Some(resources.clone());
         }
     }
+    // LocalFrameView's base background facts, which Paint owns
+    // (PaintMutation::SetBaseBackgroundColor), on the published catalog.
+    output.resources = frame_resources.Apply(output.resources.take());
     // cpp: third_party/blink/renderer/core/frame/local_frame_view.cc:3183-3226
     //      LocalFrameView::PaintTree creates a PaintController and walks the
     //      paint tree only when the LayoutView layer
@@ -1046,9 +1050,103 @@ pub struct PaintEngine {
     /// direct scroll-translation update (paint_property_tree_builder.cc:
     /// 3769-3828). Consumed by that Update.
     scroll_offset_changed: bool,
+    /// LocalFrameView's base background facts
+    /// (`PaintMutation::SetBaseBackgroundColor`) applied to the document
+    /// resources each recording publishes.
+    frame_resources: FrameResourceOverride,
     /// The painter entry points (`CreatePainterRegistry`), filled once when
     /// the engine is built and bound into every recording's PaintContext.
     painters: RegisteredPainters,
+}
+
+/// LocalFrameView::BaseBackgroundColor / ShouldPaintBaseBackgroundColor and
+/// Settings::GetShouldClearDocumentBackground
+/// (core/frame/local_frame_view.cc SetBaseBackgroundColor,
+/// UpdateBaseBackgroundColorRecursively), set by the embedder through
+/// `PaintMutation::SetBaseBackgroundColor`.
+#[derive(Clone, Copy, PartialEq)]
+struct BaseBackground {
+    color: foundation::PaintColor,
+    paints_opaque: bool,
+    clear: bool,
+}
+
+/// The PaintResources a recording publishes are Layout's document resources
+/// (the Document / LocalFrameView facts its typed doors carry) with
+/// LocalFrameView's base background facts, which Paint owns. The merged
+/// catalog is cached against Layout's catalog identity, so an unchanged
+/// Layout catalog keeps the merged catalog's identity and the artifact-reuse
+/// proof (`RecordPaint`) still holds.
+#[derive(Default)]
+struct FrameResourceOverride {
+    base_background: Option<BaseBackground>,
+    merged: Option<(Arc<PaintResources>, Arc<PaintResources>)>,
+}
+
+impl FrameResourceOverride {
+    fn Apply(&mut self, resources: Option<Arc<PaintResources>>) -> Option<Arc<PaintResources>> {
+        let (base, source) = match (self.base_background, &resources) {
+            (Some(base), Some(source)) => (base, Arc::clone(source)),
+            _ => return resources,
+        };
+        if source.base_background_color == base.color
+            && source.paints_opaque_base_background == base.paints_opaque
+            && source.should_clear_document_background == base.clear
+        {
+            return resources;
+        }
+        if let Some((cached_source, merged)) = &self.merged {
+            if Arc::ptr_eq(cached_source, &source) {
+                return Some(merged.clone());
+            }
+        }
+        let mut next = PaintResources::clone(&source);
+        next.base_background_color = base.color;
+        next.paints_opaque_base_background = base.paints_opaque;
+        next.should_clear_document_background = base.clear;
+        let merged = Arc::new(next);
+        self.merged = Some((source, merged.clone()));
+        Some(merged)
+    }
+}
+
+/// The painted Document's own lifecycle as the PrePaint/Paint phase
+/// observer: PrePaint and Paint advance it themselves
+/// (LocalFrameView::RunPrePaintLifecyclePhase / RunPaintLifecyclePhase,
+/// local_frame_view.cc:2884-2937, 3137-3242), only through valid
+/// transitions (DocumentLifecycle::TryAdvanceTo), so an isolated or
+/// inactive Document keeps its state.
+struct DocumentPaintLifecycle<'a>(&'a layout::lifecycle::DocumentLifecycle);
+
+impl PaintLifecycleObserver for DocumentPaintLifecycle<'_> {
+    fn AdvanceTo(&self, phase: PaintLifecyclePhase) {
+        use layout::lifecycle::LifecycleState as State;
+        self.0.TryAdvanceTo(match phase {
+            PaintLifecyclePhase::InPrePaint => State::InPrePaint,
+            PaintLifecyclePhase::PrePaintClean => State::PrePaintClean,
+            PaintLifecyclePhase::InPaint => State::InPaint,
+            PaintLifecyclePhase::PaintClean => State::PaintClean,
+        });
+    }
+    // Blink keeps the IntersectionObservation state on LocalFrameView; no
+    // reader consumes it here yet.
+    fn SetIntersectionObservationState(
+        &self,
+        _: dom_values::intersection_observation_state::IntersectionObservationState,
+    ) {
+    }
+}
+
+/// CullRectUpdater's admission for a scroll-only update
+/// ([`PaintEngine::ScrollCullRectAdmission`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScrollCullRectAdmission {
+    /// Some scroller crossed CullRect::HasScrolledEnough's distance since its
+    /// cull rect was last updated: its cull rect is refreshed and Paint
+    /// re-records what the new rect admits.
+    pub refresh_cull_rect: bool,
+    /// Every scroller has a resident LayoutObject (Node::GetLayoutObject).
+    pub all_resident: bool,
 }
 
 /// The PaintEngine's painter table, registered once at construction.
@@ -1099,6 +1197,7 @@ impl PaintEngine {
             lifecycle,
             prepared,
             reuse_admissible,
+            &mut self.frame_resources,
             &self.painters.0,
         );
         // This recording consumed every PrePaint walk so far; the retained
@@ -1258,6 +1357,46 @@ impl PaintEngine {
         crate::queries::PaintQuery::new(&self.pre_paint)
     }
 
+    /// CullRectUpdater's decision for a scroll-only update of `scrollers`,
+    /// whose resident PaintLayerScrollableAreas already took their offsets
+    /// (core/paint/cull_rect_updater.cc; platform/graphics/paint/
+    /// cull_rect.cc HasScrolledEnough): Chromium keeps a scroller's expanded
+    /// cull rect until the scroll delta reaches the changed-enough distance,
+    /// then refreshes it and repaints what it now admits. Each scroller is
+    /// reached in O(1) through its own box (PaintLayerScrollableArea::
+    /// FromNode); no fragment is walked. None without a resident
+    /// LayoutView result. `document` is leased for the read.
+    pub fn ScrollCullRectAdmission(
+        &self,
+        layout: &layout::LayoutEngine,
+        document: &layout::lifecycle::LayoutDocument,
+        scrollers: &[u64],
+    ) -> Option<ScrollCullRectAdmission> {
+        let mut trace = browser_tracing::span("prepaint", "CullRectUpdater.ScrollAdmission");
+        let _document_lease = layout::lifecycle::DocumentLease::new(document);
+        let result = layout.GetLayoutResult()?;
+        let refresh_cull_rect = scrollers.iter().any(|&id| {
+            let (Some(scroller), Some(offset)) =
+                (result.ScrollerPaintCursor(id), layout.Scroll().ScrollOffset(id))
+            else {
+                return false;
+            };
+            prepaint::CullRectUpdater::HasScrolledEnough(
+                &scroller,
+                scroller.DocumentResources().map(|resources| &**resources),
+                offset,
+            )
+        });
+        let all_resident = scrollers.iter().all(|&id| result.HasLayoutObjectForNode(id));
+        trace.set("scrollers", scrollers.len() as f64);
+        trace.set("changed_enough", refresh_cull_rect as u8 as f64);
+        trace.set("all_resident", all_resident as u8 as f64);
+        Some(ScrollCullRectAdmission {
+            refresh_cull_rect,
+            all_resident,
+        })
+    }
+
     pub fn GetPrePaintUpdateStats(&self) -> crate::pre_paint_tree_walk::PrePaintUpdateStats {
         self.pre_paint.stats
     }
@@ -1302,6 +1441,14 @@ impl PaintEngine {
             document,
         } = input;
         let _document_lease = layout::lifecycle::DocumentLease::new(dom);
+        // Without an embedder observer (R11: the observer is removed in wave
+        // 2), PrePaint and Paint advance the painted Document's lifecycle
+        // themselves.
+        let document_lifecycle = DocumentPaintLifecycle(dom.Lifecycle());
+        let lifecycle: Option<&dyn PaintLifecycleObserver> = match lifecycle {
+            Some(observer) => Some(observer),
+            None => Some(&document_lifecycle),
+        };
         let _frame_document_leases = frames.map(|views| {
             views
                 .iter()
@@ -1788,6 +1935,40 @@ impl PaintEngine {
                 }
             }
             PaintMutation::ResourcesChanged(resources) => self.UpdatePaintResources(resources),
+            PaintMutation::SetBaseBackgroundColor {
+                color,
+                paints_opaque,
+                clear,
+            } => {
+                let base = Some(BaseBackground {
+                    color,
+                    paints_opaque,
+                    clear,
+                });
+                if self.frame_resources.base_background == base {
+                    return LifecycleInvalidation::NONE;
+                }
+                self.frame_resources.base_background = base;
+                self.frame_resources.merged = None;
+                // The committed artifact's catalog takes the new facts in
+                // place (copy-on-write while Layerize retains it); the next
+                // recording publishes them with Layout's catalog.
+                let Some(artifact) = self.persistent_data.GetPaintArtifactMut() else {
+                    return LifecycleInvalidation::PAINT;
+                };
+                let current = artifact.resources.clone();
+                match self.frame_resources.Apply(current.clone()) {
+                    Some(resources)
+                        if !current
+                            .as_ref()
+                            .is_some_and(|current| Arc::ptr_eq(current, &resources)) =>
+                    {
+                        Arc::make_mut(artifact).ReplaceResources(resources);
+                        LifecycleInvalidation::PAINT_RESOURCES
+                    }
+                    _ => LifecycleInvalidation::NONE,
+                }
+            }
             PaintMutation::ScheduleDeferredPropertyUpdates { node_ids } => {
                 if node_ids.is_empty() && self.animation_targeted_nodes.is_empty() {
                     return LifecycleInvalidation::NONE;

@@ -85,6 +85,10 @@ pub mod lifecycle {
     pub use layout_base::layout_engine::{
         DocumentLease, HasDocumentLease, HeldDocumentLease, LayoutDocument,
     };
+    // The leased Document's lifecycle states. Read by paint, which advances
+    // the Document through PrePaint and Paint itself
+    // (LocalFrameView::RunPrePaintLifecyclePhase / RunPaintLifecyclePhase).
+    pub use layout_base::layout_engine::{DocumentLifecycle, LifecycleState};
 }
 
 /// What Layout produces for Paint and Interaction (boundary 4 and the
@@ -216,7 +220,7 @@ pub mod values {
     pub use layout_base::internal::layout_input::{
         BoxDecorationBreak, CompatibilityMode, ConstraintSpace, ContentLockState,
         Display, DocumentImageContainer, DocumentRole, EmbeddedContentKind,
-        FloatSide, FocusedImageMapArea, FontFace, FontFallbackRole, FontUnicodeRange,
+        FloatSide, FocusedImageMapArea, FontFace, FontFallbackRole, FontUnicodeRange, FrameEnvironment,
         FontVariation, FrameDimension, FrameDimensionType, ImageMapAreaShape, ListStyleType,
         MathTokenKind, MediaChildKind, NodeKind, Offset, Overflow, OverscrollType, PaintImage,
         PaintPathCommand, PaintPathVerb, Position, Size, SvgLengthAdjust, SvgMarkerData,
