@@ -299,16 +299,42 @@ impl InteractionEngine {
     ) -> Result<InteractionResult, InteractionError> {
         let delegate = self.Frame(&frame).ok_or(InteractionError::DetachedFrame)?;
         let (document, script) = (turn.document, turn.script);
+        // A turn over resident fragments (input, hover) borrows the frame's
+        // layout until it returns; its form submissions complete through
+        // `CompleteFormSubmissions` once the embedder released that borrow.
+        let lends_fragments = turn.fragments.is_some();
         let result = delegate.Apply(mutation, turn);
-        // HTMLFormElement submissions the turn prepared complete in the
-        // same listener turn once the turn's dispatch is over.
+        if !lends_fragments {
+            Self::CompleteFrameFormSubmissions(&delegate, document, script);
+        }
+        result
+    }
+
+    /// HTMLFormElement submissions `frame`'s last turn prepared that wait for
+    /// Document::UpdateStyleAndLayout (ConstructEntryList after the
+    /// lifecycle), completed in the same listener turn: the embedder calls
+    /// this after an input turn, once the turn's fragment borrow is gone.
+    pub fn CompleteFormSubmissions(
+        &self,
+        frame: InteractionFrameId,
+        turn: TurnScope<'_>,
+    ) -> Result<(), InteractionError> {
+        let delegate = self.Frame(&frame).ok_or(InteractionError::DetachedFrame)?;
+        Self::CompleteFrameFormSubmissions(&delegate, turn.document, turn.script);
+        Ok(())
+    }
+
+    fn CompleteFrameFormSubmissions(
+        delegate: &Interaction<'static>,
+        document: &InteractionDocument,
+        script: Option<&dyn crate::mutation::ScriptInvocation>,
+    ) {
         match script {
             Some(script) => delegate
                 .WithScriptInvocation(script)
                 .CompleteFormSubmissions(document),
             None => delegate.CompleteFormSubmissions(document),
         }
-        result
     }
     /// FrameCaret::UpdateAppearance / DragCaret and LayoutSelection::Commit's
     /// paint invalidation for `frame` (frame_caret.cc, layout_selection.cc),
