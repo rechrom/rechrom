@@ -38,6 +38,8 @@ pub enum FrameTaskType {
     InternalDefault,
     /// kNavigation (delayed anchor navigation).
     Navigation,
+    /// kDOMManipulation (Frame::ScheduleFormSubmission, frame.cc:639-668).
+    DOMManipulation,
 }
 
 /// A posted task's handle, for cancellation (TaskHandle) and for running it

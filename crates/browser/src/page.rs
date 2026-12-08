@@ -761,10 +761,8 @@ struct PageState {
     performance_visibility_changed_at: Cell<Option<std::time::Instant>>,
     has_begin_frame_source: Rc<Cell<bool>>,
     begin_frame_source: RefCell<Option<Arc<dyn foundation::begin_frame::BeginFrameSource>>>,
-    preferred_color_scheme: Rc<Cell<PreferredColorScheme>>,
-    forced_colors: Rc<Cell<ForcedColors>>,
-    /// Host view activation is independent of Document's focused element.
-    page_focused: Cell<bool>,
+    /// Page::GetSettings and WebViewImpl's renderer preferences.
+    settings: PageSettings,
     /// The Page's one interaction engine; frames attach as their documents
     /// install (crates/interaction/README.md, step B2) and detach as they
     /// leave. It lives for the Page, as Blink's Page-level FocusController,
@@ -779,8 +777,6 @@ struct PageState {
     /// a Document's FontEngine when its recorded system-font misses are
     /// completed (FontEngine::CompleteSystemQueries).
     system_fonts: RefCell<Box<dyn font_engine::system::SystemFontProvider>>,
-    interaction_text_settings:
-        RefCell<Option<interaction::embedder::hit_test::InteractionTextSettings>>,
     /// An owner reported a Paint-visible change that left no Document
     /// impact (a resource's content, a canvas frame, a paint-only
     /// invalidation): the next update runs Paint rather than returning
@@ -794,6 +790,19 @@ struct PageState {
     /// frame's Interaction reaches.
     chrome_client: Rc<chrome_client::ChromeClientImpl>,
 }
+/// The Page's settings (Page::GetSettings, core/frame/settings.h) and the
+/// renderer preferences WebViewImpl applies to them: the Page-wide media
+/// preferences every frame's StyleEngine reads (Settings::
+/// GetPreferredColorScheme, WebThemeEngine forced colors) and the editing
+/// behavior and UI locale (Settings::GetEditingBehaviorType,
+/// Platform::DefaultLocale). A navigation keeps them.
+pub(super) struct PageSettings {
+    pub(super) preferred_color_scheme: Cell<PreferredColorScheme>,
+    pub(super) forced_colors: Cell<ForcedColors>,
+    pub(super) interaction_text_settings:
+        RefCell<Option<interaction::embedder::hit_test::InteractionTextSettings>>,
+}
+
 #[derive(Clone, Copy)]
 struct CompositorAnimationInstallation {
     identity: u64,
@@ -979,49 +988,6 @@ fn CompositorPropertyAnimationMutation(
     ))
 }
 
-/// The Page as one main-frame Document sees it: `upgrade` yields the Page
-/// only while that Document is still the main frame's. Holders bound to a
-/// main Document (its lifecycle's frame view, its Window's scroll and
-/// navigation hosts, its resource clients) keep acting on that Document
-/// alone after a navigation replaced it, as they did when each Document had
-/// its own PageState.
-#[derive(Clone)]
-pub(super) struct MainDocumentPage {
-    page: Weak<PageState>,
-    document: Weak<FrameDocument>,
-}
-
-impl MainDocumentPage {
-    /// The Page for its current main Document.
-    pub(super) fn new(page: &Rc<PageState>) -> Self {
-        Self {
-            page: Rc::downgrade(page),
-            document: Rc::downgrade(&page.MainDocument()),
-        }
-    }
-    pub(super) fn upgrade(&self) -> Option<Rc<PageState>> {
-        let page = self.page.upgrade()?;
-        let document = self.document.upgrade()?;
-        page.IsMainDocument(&document).then_some(page)
-    }
-}
-
-/// The main frame's current DOM selection, as drag images and the
-/// lifecycle read it.
-struct PageMouseFrameGeometry;
-impl PageMouseFrameGeometry {
-    fn CurrentSelection(
-        state: &PageState,
-    ) -> Option<layout::values::DOMSelection> {
-        let current_main = state.MainDocument();
-        let owner = current_main.document.borrow();
-        interaction::embedder::editing::CurrentDOMSelectionForFocus(
-            owner.GetDocument(),
-            &current_main.editing.selections,
-        )
-    }
-}
-
 impl PageState {
     /// ChromeClient::GetScreenInfo and the preferred color scheme, as cursor
     /// selection reads them. None until the native widget installs its
@@ -1032,7 +998,7 @@ impl PageState {
                 device_scale_factor: self.FrameEnvironment().device_pixel_ratio as f32,
                 system_cursor_size_dip: self.system_cursor_size_dip.get()?,
             },
-            preferred_color_scheme: match self.preferred_color_scheme.get() {
+            preferred_color_scheme: match self.settings.preferred_color_scheme.get() {
                 PreferredColorScheme::kDark => {
                     interaction::output::ColorScheme::kDark
                 }
@@ -1054,6 +1020,34 @@ impl PageState {
     fn MainWindowPerformanceTiming(&self) -> Rc<webapi::realm_global::WindowPerformanceTiming> {
         self.FrameTree().main_frame.window_performance_timing.borrow().clone()
     }
+    /// FocusController::IsActive (focus_controller.h:121), the Page's
+    /// activation as the host last applied it. Until the host applies one
+    /// (`Page::SetActive`), a standalone Page counts as active.
+    pub(super) fn IsPageActive(&self) -> bool {
+        !self.widget.FocusPublished()
+            || self
+                .interaction_engine
+                .Focus()
+                .Controller()
+                .is_some_and(|controller| controller.IsActive())
+    }
+    /// FocusController::IsFocused (focus_controller.h:125), the Page's focus
+    /// as the host last applied it. Until the host applies one, a standalone
+    /// Page counts as focused, so it paints its caret.
+    pub(super) fn IsPageFocused(&self) -> bool {
+        !self.widget.FocusPublished()
+            || self
+                .interaction_engine
+                .Focus()
+                .Controller()
+                .is_some_and(|controller| controller.IsFocused())
+    }
+    /// The Page compositor clock (the injected executor's TimeTicks domain).
+    pub(super) fn CompositorClock(&self) -> PageCompositorClockMapping {
+        PageCompositorClockMapping {
+            origin: self.compositor_executor.origin,
+        }
+    }
     fn InteractionEventClock(
         &self,
     ) -> Rc<dyn interaction::events::EventClock> {
@@ -1065,23 +1059,6 @@ impl PageState {
     fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
         self.MainDocument().document.borrow().GetDocument().Lifecycle().clone()
     }
-    fn CommitRetainedPaintLifecycle(&self) {
-        use dom::document_lifecycle::LifecycleState::*;
-        let lifecycle = self.DocumentLifecycle();
-        match lifecycle.GetState() {
-            PaintClean => return,
-            StyleClean => lifecycle.AdvanceTo(LayoutClean),
-            LayoutClean | CompositingInputsClean | PrePaintClean => {}
-            state => panic!("retained paint requires a completed lifecycle phase: {state:?}"),
-        }
-        if lifecycle.GetState() != PrePaintClean {
-            lifecycle.AdvanceTo(InPrePaint);
-            lifecycle.AdvanceTo(PrePaintClean);
-        }
-        lifecycle.AdvanceTo(InPaint);
-        lifecycle.AdvanceTo(PaintClean);
-    }
-
     /// LayoutImage::Paint owns the observation point while UseCounter remains
     /// document state. Paint publishes the exact LayoutImage resource ids it
     /// visited; Page joins that immutable fact with the live resource-client
@@ -1120,64 +1097,8 @@ impl PageState {
         }
     }
 
-    fn InvalidateStyle(&self) {
-        self.InvalidateLayoutOutput();
-        self.InvalidateStylePreservingGeometry();
-    }
-    fn InvalidateStylePreservingGeometry(&self) {
-        self.InvalidateStylePreservingGeometryWithResources(ResourceReferenceDirty::ALL);
-    }
-    fn InvalidateStylePreservingGeometryWithResources(&self, resources: ResourceReferenceDirty) {
-        self.DocumentLifecycle().ScheduleVisualUpdate();
-        self.MarkResourceReferencesDirty(resources);
-        self.ScheduleVisualUpdate();
-    }
-    fn MarkResourceReferencesDirty(&self, resources: ResourceReferenceDirty) {
-        self.MainDocument().MarkResourceReferencesDirty(resources);
-    }
-    /// Rechrom-only, no Blink counterpart: the animation engine's targeted
-    /// paint batch proves that only Element.animate() samples changed since
-    /// the last committed lifecycle (one BeginFrame can deliver several). Any
-    /// other external input revokes that proof, so each input entry below
-    /// except `TickAnimations` calls this first, as do the compositor scroll
-    /// reflection (`Page::ApplyCompositorScrollOffset`) and a local SVG
-    /// resource change during style resolution. This is the only place that
-    /// ends the batch.
-    fn EndAnimationPaintBatch(&self) {
-        self.ApplyAnimationMutation(animation::AnimationMutation::InvalidatePaintBatch);
-    }
-
-    /// A DOM mutation outside any script turn: no-JS Page mutations and
-    /// interaction control-value/checked actions. JavaScript DOM mutations
-    /// and the public `Page::ApplyDOMMutation` use the runtime scope
-    /// (`LocalDOMWindow::ApplyDOMMutation`).
-    fn ApplyDOMMutationWithoutScript(&self, m: &dom::dom_mutation::DOMMutation) {
-        self.EndAnimationPaintBatch();
-        self.ApplyDOMMutation(m, &mut |_, _| {});
-    }
-
-    // Document::SetFocusedElement / SetHoverElement / SetActiveElement: the
-    // Document records selector and paint invalidation; the geometry stays a
-    // stale-paint candidate.
-    fn SetUserInteractionState(&self, m: dom::InteractionStateMutation) {
-        self.EndAnimationPaintBatch();
-        self.MainFrame().SetUserInteractionState(&self.MainDocument(), m);
-    }
-
-    fn AddParsedStyleSheet(&self, m: document_resources::CSSOMMutation) {
-        self.EndAnimationPaintBatch();
-        let invalidation = self
-            .MainDocument().resources
-            .borrow()
-            .as_ref()
-            .expect("stylesheet before navigation")
-            .AddParsedStyleSheet(m.style_sheet, &m.base_url)
-            .unwrap_or_else(|e| std::panic::panic_any(e));
-        self.ApplyInvalidation(invalidation);
-    }
-
     fn ResizeLayoutViewport(&self, m: document::ViewportMutation) {
-        self.EndAnimationPaintBatch();
+        self.MainFrame().EndAnimationPaintBatch();
         let invalidation = self.MainDocument().ResizeLayoutViewport(m.size);
         // LocalFrameView::SetLayoutSizeInternal -> Document::
         // LayoutViewportWasResized / MediaQueryAffectingValueChanged(
@@ -1186,21 +1107,6 @@ impl PageState {
         // the new size reaches StyleEngine's MediaValues now.
         self.MediaQueryAffectingValueChanged();
         self.ApplyInvalidation(invalidation);
-    }
-
-    // ScrollableArea::SetScrollOffset (core/scroll/scrollable_area.cc): the
-    // resident PaintLayerScrollableArea, the offset's only owner (the
-    // LayoutView's for the document element), takes the offset now, so the
-    // caller's next read sees it; the Document enqueues the scroll event and
-    // keeps the paint-property update for the next lifecycle.
-    fn SetScrollOffset(&self, m: document::ScrollMutation) {
-        self.EndAnimationPaintBatch();
-        let invalidation = self.MainDocument().SetScrollOffset(m);
-        self.ApplyInvalidation(invalidation);
-    }
-
-    fn TickAnimations(&self, m: animation::AnimationTick) {
-        self.ApplyAnimationMutation(animation::AnimationMutation::Tick(m));
     }
 }
 
@@ -1213,12 +1119,6 @@ impl PageState {
 // reaches every local frame's Document, the main frame's included, in one
 // walk; each frame whose style changed schedules its own update.
 impl PageState {
-    /// StyleEngine::StyleEngine (core/css/style_engine.cc:251-286): the main
-    /// frame's new Document binds its CSSFontSelector, LayoutTheme and
-    /// MediaValues, as an iframe's does (LocalFrame::SetRuntime).
-    fn AttachStyleEnvironment(&self) {
-        self.MainDocument().AttachStyleEnvironment(&self.FrameStyleEnvironment());
-    }
     /// LocalFrameView::SetLayoutSizeInternal -> Document::
     /// MediaQueryAffectingValueChanged(kViewport) (core/dom/document.cc:
     /// 1204-1211) for the local root's Document: the host viewport is the
@@ -1334,6 +1234,7 @@ impl PageState {
         resource: image_resource::VideoFrameResource,
     ) -> foundation::LifecycleInvalidation {
         let foreign_layer = self
+            .widget
             .PublishVideoFrame(node_id, &resource)
             .unwrap_or_else(|error| panic!("video child Surface publication failed: {error}"));
         let invalidation = self.ApplyPaintMutation(paint::PaintMutation::SetCcLayer {
@@ -1513,11 +1414,6 @@ pub struct Page {
     // Blink's MouseEventManager marks hover dirty after layout and resolves it
     // from the last native mouse position at the next BeginMainFrame.
     hover_state_dirty: bool,
-    /// ChromeClient screen-info input, supplied by the host independently of
-    /// CSS/viewport size. Absence is an integration error, never a guessed size.
-
-    active: bool,
-    active_state_published: bool,
     editing_paint_dirty: bool,
     // ImageResourceObserver::ImageChanged can invalidate native display-item
     // clients without producing a DOM style impact. Keep that lifecycle proof
@@ -1659,7 +1555,7 @@ impl Page {
         self.state.paint_resources_dirty.set(true);
         self.state.ScheduleVisualUpdate();
         self.state
-            .InvalidatePreparedArtifact();
+            .widget.InvalidatePreparedArtifact();
         self.RequestBeginFrameIfNeeded();
     }
     /// Install the one-shot token backing a CropTarget and schedule the full
@@ -1674,7 +1570,7 @@ impl Page {
             self.state.paint_resources_dirty.set(true);
             self.state.ScheduleVisualUpdate();
             self.state
-                .InvalidatePreparedArtifact();
+                .widget.InvalidatePreparedArtifact();
             self.RequestBeginFrameIfNeeded();
         }
         changed
@@ -1695,7 +1591,7 @@ impl Page {
             self.state.paint_resources_dirty.set(true);
             self.state.ScheduleVisualUpdate();
             self.state
-                .InvalidatePreparedArtifact();
+                .widget.InvalidatePreparedArtifact();
             self.RequestBeginFrameIfNeeded();
         }
         changed
@@ -1712,7 +1608,7 @@ impl Page {
             self.state.paint_resources_dirty.set(true);
             self.state.ScheduleVisualUpdate();
             self.state
-                .InvalidatePreparedArtifact();
+                .widget.InvalidatePreparedArtifact();
             self.RequestBeginFrameIfNeeded();
         }
         changed
@@ -1764,7 +1660,7 @@ impl Page {
         self.state.MainDocument().document.borrow_mut().InvalidatePaint();
         self.state.ScheduleVisualUpdate();
         self.state
-            .InvalidatePreparedArtifact();
+            .widget.InvalidatePreparedArtifact();
         self.RequestBeginFrameIfNeeded();
     }
     pub(crate) fn SetPreferredColorScheme(&mut self, preference: PreferredColorScheme) {
@@ -1774,7 +1670,7 @@ impl Page {
                 window.SetPreferredColorScheme(preference);
             }
         }
-        if self.state.preferred_color_scheme.replace(preference) != preference {
+        if self.state.settings.preferred_color_scheme.replace(preference) != preference {
             {
                 let main = self.state.MainDocument();
                 let images = main
@@ -1795,8 +1691,7 @@ impl Page {
             // Page::SetPreferredColorScheme -> LocalFrame::
             // MediaQueryAffectingValueChangedForLocalSubtree.
             self.state.MediaQueryAffectingValueChangedForLocalSubtree();
-            self.state.InvalidateLayoutOutput();
-            self.state.InvalidateStyle();
+            self.state.MainFrame().InvalidateStyle();
         }
     }
     pub(crate) fn SetForcedColors(&mut self, forced_colors: ForcedColors) {
@@ -1805,12 +1700,11 @@ impl Page {
                 window.SetForcedColors(forced_colors);
             }
         }
-        if self.state.forced_colors.replace(forced_colors) != forced_colors {
+        if self.state.settings.forced_colors.replace(forced_colors) != forced_colors {
             // Page::ForcedColorsChanged / PlatformColorsChanged -> LocalFrame::
             // MediaQueryAffectingValueChangedForLocalSubtree.
             self.state.MediaQueryAffectingValueChangedForLocalSubtree();
-            self.state.InvalidateLayoutOutput();
-            self.state.InvalidateStyle();
+            self.state.MainFrame().InvalidateStyle();
         }
     }
     // cpp: browser/browser.cc:740-799
@@ -1825,7 +1719,7 @@ impl Page {
         &mut self,
         mutation: dom::InteractionStateMutation,
     ) -> io::Result<()> {
-        self.state.SetUserInteractionState(mutation);
+        self.state.MainFrame().ApplyUserInteractionState(mutation);
         self.FinishInputTask()
     }
     /// A parsed sheet added to the document (Document.adoptedStyleSheets).
@@ -1833,17 +1727,17 @@ impl Page {
         &mut self,
         mutation: document_resources::CSSOMMutation,
     ) -> io::Result<()> {
-        self.state.AddParsedStyleSheet(mutation);
+        self.state.MainFrame().AddParsedStyleSheet(mutation);
         self.FinishInputTask()
     }
     /// ScrollableArea::SetScrollOffset for `mutation.target_node_id`.
     pub(crate) fn SetScrollOffset(&mut self, mutation: document::ScrollMutation) -> io::Result<()> {
-        self.state.SetScrollOffset(mutation);
+        self.state.MainFrame().SetScrollOffset(mutation);
         self.FinishInputTask()
     }
     /// One animation-clock tick of the document's AnimationEngine.
     pub fn TickAnimations(&mut self, tick: animation::AnimationTick) -> io::Result<()> {
-        self.state.TickAnimations(tick);
+        self.state.MainFrame().ApplyAnimationTick(tick);
         self.FinishInputTask()
     }
     /// The end of an input task: custom-element reactions and the tasks it
@@ -1915,7 +1809,7 @@ impl Page {
             // zoom media values reach StyleEngine through the layout-size
             // update below (MediaQueryAffectingValueChanged).
             self.state.NativeThemeChanged();
-            self.state.InvalidateStyle();
+            self.state.MainFrame().InvalidateStyle();
         }
         if let Some(window) = self.state.MainFrame().DomWindow() {
             window.ResizeViewport(width, height, device_scale);
@@ -2300,6 +2194,7 @@ impl Page {
         stride: usize,
     ) -> io::Result<RenderUpdate> {
         self.state
+            .widget
             .Render(artifact, width, height, scale, target, format, stride)
     }
 }

@@ -128,10 +128,20 @@ impl Page {
         self.editing_paint_dirty = false;
         self.document_image_environment_dirty = false;
     }
+    /// Each local frame Document's FontFaceSet effects (FontFaceSetDocument:
+    /// its tasks, layout checks and face changes run against that frame's
+    /// own Document).
     pub(super) fn ProcessFontLoadingEffects(&mut self) {
+        for frame in self.state.FrameTree().FramesInTreeOrder() {
+            self.ProcessFrameFontLoadingEffects(&frame);
+        }
+    }
+    fn ProcessFrameFontLoadingEffects(&self, frame: &local_frame::LocalFrame) {
         loop {
-            let main = self.state.MainDocument();
-            let font_loading = main.document.borrow().GetDocument().FontLoading();
+            let Some(doc) = frame.CurrentDocument() else {
+                break;
+            };
+            let font_loading = doc.document.borrow().GetDocument().FontLoading();
             let effects = font_loading.TakeEffects();
             if effects.is_empty() {
                 break;
@@ -140,13 +150,11 @@ impl Page {
                 match effect {
                     dom::font_loading::FontLoadingEffect::Task { run, .. } => run(),
                     dom::font_loading::FontLoadingEffect::CheckStyleAndLayout { set } => {
-                        let _ = self
-                            .state
-                            .UpdateStyleAndLayoutForFrame(self.state.FrameTree().root);
+                        let _ = self.state.UpdateStyleAndLayoutForFrame(frame.state.Identity());
                         set.CompleteLayoutCheck();
                     }
                     dom::font_loading::FontLoadingEffect::FaceDescriptorChanged { face } => {
-                        if let Some(resources) = main.Resources() {
+                        if let Some(resources) = doc.Resources() {
                             resources.FontFaceMembershipChanged(&face);
                         }
                     }
@@ -177,7 +185,11 @@ impl Page {
         if !self.state.MainFrameLoader().Query().HasCommittedDocument() {
             return false;
         }
-        let main = self.state.MainDocument();
+        // The outermost Document's render-blocking state (Document::
+        // RenderingHasBegun of the local root).
+        let Some(main) = self.state.MainFrame().CurrentDocument() else {
+            return false;
+        };
         if !main
             .document
             .borrow()
@@ -219,7 +231,7 @@ impl Page {
         if let Some(window) = self.state.MainFrame().DomWindow() {
             window.ApplyDOMMutation(&mutation)?;
         } else {
-            self.state.ApplyDOMMutationWithoutScript(&mutation);
+            self.state.MainFrame().ApplyDOMMutationWithoutScript(&mutation);
         }
         self.UpdateFrameIfNeeded()
     }

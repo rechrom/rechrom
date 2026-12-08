@@ -65,8 +65,10 @@ fn InvalidateCompositedScrollbarPaint(frame: &LocalFrame, element: foundation::C
         return;
     };
     let frames = page.FrameTree();
-    let requested_main_frame = frames.InvalidateCompositorScrollbarElement(element) || {
-        let main = page.MainDocument();
+    // The child frames' scrollbars first, then the local root's own.
+    let local_root = frames.main_frame.CurrentDocument();
+    let requested_main_frame = frames.InvalidateCompositorScrollbarElement(element)
+        || local_root.is_some_and(|main| {
         let target = {
             let _document_lease = super::LeaseLayoutDocument(&main.document);
             let target = main.layout.borrow().Query().CompositorScrollbarOwner(element);
@@ -78,7 +80,7 @@ fn InvalidateCompositedScrollbarPaint(frame: &LocalFrame, element: foundation::C
             page.ScheduleFrame();
         }
         invalidated
-    };
+    });
     if requested_main_frame {
         frames.CommitCompositorScrollOffsets();
     }
@@ -101,7 +103,7 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
     // VisualViewport::Size is read only where the visible rect depends on it
     // (a scalable page), as the cursor's VisibleContentRect did.
     let visual_viewport_size = if page_scalable {
-        page.PageScaleViewportFacts()
+        page.visual_viewport.ViewportFacts(page.MainFrame())
             .map(|facts| facts.size)
             .unwrap_or_default()
     } else {
@@ -127,6 +129,7 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
     // Page::GetSettings's editing behavior and the UI locale the embedder
     // installed.
     let text_settings = page
+        .settings
         .interaction_text_settings
         .try_borrow()
         .ok()
@@ -135,7 +138,7 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
     // covers the layout viewport (an unscalable page at scale 1), which
     // keeps the main Document's layout unread then, as the visible rect is.
     let visual_viewport_max_scroll_offset = if page_scalable || page_scale != 1.0 {
-        page.PageScaleViewportFacts()
+        page.visual_viewport.ViewportFacts(page.MainFrame())
             .and_then(|facts| {
                 page.visual_viewport.zoom
                     .try_borrow()
@@ -151,7 +154,7 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
         visual_viewport_offset,
         page_scalable,
         visual_viewport_size,
-        page_focused: page.page_focused.get(),
+        page_focused: page.IsPageFocused(),
         has_begin_frame_source: page.has_begin_frame_source.get(),
         accepts_load_drops,
         widget_screen: page.chrome_client.context_menu_widget_geometry.get().map(|widget| WidgetScreenGeometry {
@@ -534,9 +537,7 @@ impl FrameHost for FrameViewHost {
         }
         let target = mutation.target_node_id;
         if local.IsLocalRoot() {
-            if let Some(page) = local.Page() {
-                page.EndAnimationPaintBatch();
-            }
+            local.EndAnimationPaintBatch();
         }
         let invalidation = doc.SetScrollOffset(mutation);
         if local.IsLocalRoot() {
@@ -584,7 +585,7 @@ impl FrameHost for FrameViewHost {
         let Some(page) = local.Page() else {
             return;
         };
-        if !page.ApplyScrollbarPaint(
+        if !page.widget.layer_tree.ApplyScrollbarPaint(
             compositor_values::input_types::ElementId::new(
                 update.compositor_element_id.GetInternalValue(),
             ),

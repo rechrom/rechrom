@@ -510,63 +510,6 @@ fn PrepareFormNavigation(
     lifecycle.ClearClientNavigation();
     true
 }
-/// HTMLFormElement::ScheduleFormSubmission's task runner: the target
-/// frame's LocalDOMWindow task runner (LocalDOMWindow::GetTaskRunner(
-/// kDOMManipulation)). A scriptless Page has no Window (r10 §5.7): the
-/// local root's Page task queue takes the task there.
-struct FormTaskRunner {
-    window: Weak<RefCell<WindowJavaScriptBindings>>,
-    /// The target Window's task runner, held so the post never borrows the
-    /// Window bindings a running script call may hold.
-    task_runner: Option<webapi::realm_global::WindowTaskQueue>,
-    main_frame: Weak<LocalFrame>,
-}
-struct FormTask(Rc<RefCell<Option<Box<dyn FnOnce()>>>>);
-impl interaction::embedder::navigation::CancellableNavigationTask for FormTask {
-    fn IsActive(&self) -> bool {
-        self.0.borrow().is_some()
-    }
-    fn Cancel(&self) {
-        self.0.borrow_mut().take();
-    }
-}
-impl interaction::embedder::navigation::FormSubmissionTaskRunner for FormTaskRunner {
-    fn PostDOMManipulationTask(
-        &self,
-        task: Box<dyn FnOnce()>,
-    ) -> Rc<dyn interaction::embedder::navigation::CancellableNavigationTask> {
-        let task = Rc::new(RefCell::new(Some(task)));
-        if let Some(task_runner) = self
-            .task_runner
-            .as_ref()
-            .filter(|_| self.window.strong_count() > 0)
-        {
-            let callback = task.clone();
-            task_runner.EnqueueDelayedNativeTask(
-                std::time::Duration::ZERO,
-                Box::new(move || {
-                    let task = callback.borrow_mut().take();
-                    if let Some(task) = task {
-                        task();
-                    }
-                }),
-            );
-        } else if let Some((page, main)) = self
-            .main_frame
-            .upgrade()
-            .and_then(|frame| Some((frame.Page()?, frame.CurrentDocument()?)))
-        {
-            let document = main.document.borrow().GetDocument().RootHandle();
-            page.chrome_client.popup_tasks.Post(
-                document,
-                0.0,
-                super::popup_tasks::PageInteractionTask::FormNavigation(task.clone()),
-            );
-        }
-        Rc::new(FormTask(task))
-    }
-}
-
 impl FrameTree {
     /// FrameTree::FindFrameForNavigation (core/page/frame_tree.cc):
     /// reserved names and named frames, the source's subtree first.
@@ -631,10 +574,6 @@ impl FrameTree {
         let Some(tree) = self.main_frame.Tree() else {
             return;
         };
-        let window = target_frame
-            .DomWindow()
-            .map(|window| Rc::downgrade(window.web_api.WindowBindings()))
-            .unwrap_or_default();
         let weak_domain = Rc::downgrade(&tree);
         let generation = target_frame.generation.get();
         let document = self
@@ -643,12 +582,6 @@ impl FrameTree {
         let task_token = scheduling
             .as_ref()
             .map(|scheduling| scheduling.task.clone());
-        let task_runner = window.upgrade().map(|window| window.borrow().TaskRunner());
-        let runner = FormTaskRunner {
-            window,
-            task_runner,
-            main_frame: Rc::downgrade(&self.main_frame),
-        };
         let navigate = Box::new(move || {
             let Some(domain) = weak_domain.upgrade() else {
                 return;
@@ -694,13 +627,33 @@ impl FrameTree {
                 frame.StartNavigation(request, load);
             }
         });
-        if external {
-            interaction::embedder::navigation::FrameNavigationLifecycle::PostFormSubmissionTask(
-                &runner, task_token, navigate,
-            );
-        } else {
-            let cancel = lifecycle.ScheduleFormSubmissionTaskWithToken(&runner, task_token, navigate);
-            drop(cancel);
+        // Frame::ScheduleFormSubmission (frame.cc:639-668): a cancellable
+        // task on the target frame's kDOMManipulation runner, its body in
+        // that frame's Interaction task queue until the Page's task queue
+        // runs the handle back (InteractionMutation::RunTask). A new
+        // browsing context's task posts on the source frame (the target
+        // here) without replacing that frame's pending form task.
+        let Some(frame_interaction) = target_frame
+            .CurrentDocument()
+            .and_then(|document| document.Interaction())
+        else {
+            return;
+        };
+        let body = interaction::embedder::navigation::FrameNavigationLifecycle::FormSubmissionTask(
+            task_token, navigate,
+        );
+        let Ok(handle) = frame_interaction.PostCancellableTask(
+            interaction::embedder::frame::doors::FrameTaskType::DOMManipulation,
+            body,
+            std::time::Duration::ZERO,
+        ) else {
+            // A frame that left its Page runs no task.
+            return;
+        };
+        if !external {
+            if let Some(replaced) = lifecycle.SetFormSubmissionTask(handle) {
+                frame_interaction.CancelTask(replaced);
+            }
         }
     }
     /// A BeginMainFrame is a rendering opportunity for every attached child
@@ -980,8 +933,8 @@ fn FrameDocumentServices(
                 let constraints = constraints.borrow();
                 let values = crate::page::lifecycle::frame_step::MediaValuesForLayout(
                     &constraints,
-                    page.preferred_color_scheme.get(),
-                    page.forced_colors.get(),
+                    page.settings.preferred_color_scheme.get(),
+                    page.settings.forced_colors.get(),
                 );
                 let evaluator =
                     style::parsed_style_sheet::CachedMediaQueryEvaluator::FromCachedData(&values);

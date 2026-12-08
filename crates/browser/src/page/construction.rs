@@ -94,8 +94,6 @@ impl Page {
             painted_sequence: None,
             cursor_position: None,
             hover_state_dirty: false,
-            active: true,
-            active_state_published: false,
             editing_paint_dirty: false,
             document_image_environment_dirty: false,
         }
@@ -170,10 +168,13 @@ impl PageState {
             // frame's Document.
             local_frames: local_frame::FrameTree::new(page.clone()),
             window_agent,
+            widget: widget::WebFrameWidget::new(
+                compositor_executor.clone(),
+                compositor_raster_executor.clone(),
+            ),
             compositor_executor,
             compositor_raster_executor,
             raster_engine,
-            widget: widget::WebFrameWidget::new(),
             visual_viewport: visual_viewport::VisualViewport::new(),
             frame_environment: RefCell::new(frame_environment),
             platform_fonts,
@@ -194,22 +195,26 @@ impl PageState {
             performance_visibility_changed_at: Cell::new(None),
             has_begin_frame_source: Rc::new(Cell::new(false)),
             begin_frame_source: RefCell::new(None),
-            preferred_color_scheme: Rc::new(Cell::new(preferred_color_scheme)),
-            forced_colors: Rc::new(Cell::new(ForcedColors::kNone)),
-            page_focused: Cell::new(true),
+            settings: PageSettings {
+                preferred_color_scheme: Cell::new(preferred_color_scheme),
+                forced_colors: Cell::new(ForcedColors::kNone),
+                // Editing behavior and the UI locale are Page/embedder
+                // settings, not Document state; navigation keeps the live
+                // values.
+                interaction_text_settings: RefCell::new(None),
+            },
             interaction_engine,
             paint_engine: RefCell::new(paint_engine),
             system_fonts: RefCell::new(Box::new(
                 platform::system_font_provider::BrowserSystemFontProvider::default(),
             )),
-            // Editing behavior and the UI locale are Page/embedder settings,
-            // not Document state; navigation keeps the live values.
-            interaction_text_settings: RefCell::new(None),
             paint_resources_dirty: Cell::new(false),
             animation_begin_frame_requested: Cell::new(false),
             // Page::GetChromeClient: the Page's one ChromeClientImpl.
             chrome_client: chrome_client::ChromeClientImpl::new(page.clone()),
         });
+        // The local root's WebFrameWidget (WebFrameWidgetImpl::BindLocalRoot).
+        state.widget.BindLocalRoot(state.MainFrame());
         // WebFrameWidgetImpl::SetCursor: cursor changes reach the embedder.
         let cursor_state = Rc::downgrade(&state);
         state
@@ -301,13 +306,16 @@ impl PageState {
         // document; the input router stamps the gestures it forwards with the
         // old generation, which the replacement document discards.
         if self.widget.IsExternal() {
-            self.PostCompositorTask(CompositorThreadTask::DocumentDetached { generation });
+            self.widget.PostCompositorTask(CompositorThreadTask::DocumentDetached { generation });
         }
         self.FrameTree().AttachStyleEnvironment();
         // The previous main Document's posted tasks run nothing; the new
         // Document's popup task runner was installed when it attached
         // (InteractionEngine::Attach).
-        let document = self.MainDocument().document.borrow().GetDocument().RootHandle();
+        let Some(main) = self.MainFrame().CurrentDocument() else {
+            return;
+        };
+        let document = main.document.borrow().GetDocument().RootHandle();
         self.chrome_client.popup_tasks.RetainDocument(document);
     }
 
@@ -331,6 +339,36 @@ impl PageState {
             (executor::inline(), executor::inline()),
             constraints,
             client,
+            None,
+        )
+    }
+}
+
+/// A fixture loader: unit tests make no network request.
+#[cfg(test)]
+struct NoNetwork;
+#[cfg(test)]
+impl URLLoader for NoNetwork {
+    fn Load(
+        &mut self,
+        _: &URLRequest,
+    ) -> io::Result<Box<dyn loader::network::URLLoadOperation>> {
+        Err(io::Error::other("unexpected fixture network request"))
+    }
+}
+
+#[cfg(test)]
+impl Page {
+    /// A scriptless Page over `constraints` with no network and the null
+    /// host client (unit fixtures of the Page's owners).
+    pub(super) fn ForTesting(constraints: ConstraintSpace) -> Self {
+        let registry = crate::CreateLayoutRegistry();
+        Self::Create(
+            Rc::new(RefCell::new(NoNetwork)),
+            Rc::new(RefCell::new(image_decoders::skia_image_decoder::SkiaImageDecoder)),
+            Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
+            constraints,
+            None,
             None,
         )
     }

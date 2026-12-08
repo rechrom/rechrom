@@ -128,6 +128,6 @@ impl interaction::embedder::frame::doors::FrameScheduler for LocalFrameScheduler
             .upgrade()
             .and_then(|frame| frame.Page())
             .ok_or_else(|| io::Error::other("scrollbar gesture: the frame left its Page"))?;
-        page.InjectScrollbarGesture(request)
+        page.widget.InjectScrollbarGesture(request)
     }
 }

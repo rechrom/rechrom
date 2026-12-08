@@ -148,7 +148,7 @@ impl Page {
         if let interaction::input_events::InputEvent::Gesture(gesture) = input {
             if self.state.widget.IsExternal() && !browser_gesture_dispatched {
                 self.state
-                    .PostCompositorTask(CompositorThreadTask::Gesture(gesture.clone()));
+                    .widget.PostCompositorTask(CompositorThreadTask::Gesture(gesture.clone()));
                 return Ok(interaction::output::InteractionResult::default());
             }
             if self.Interaction().WillHandleCursorControlGesture(gesture) {
@@ -296,20 +296,27 @@ impl Page {
         Ok(result)
     }
     /// Host view activation is independent of the DOM's focused element.
+    /// WebFrameWidgetImpl::SetFocus -> WebViewImpl::SetPageFocus: the Page's
+    /// FocusController takes the activation and focus.
     pub(crate) fn SetActive(&mut self, active: bool) -> io::Result<()> {
+        // The local root's Document receives the widget's input.
+        let document = self
+            .state
+            .MainFrame()
+            .CurrentDocument()
+            .ok_or_else(|| io::Error::other("the main frame has no Document"))?
+            .document
+            .Handle();
         if !active {
             self.Interaction()
                 .Apply(
                     interaction::mutation::InteractionMutation::CaptureMouseEventsToWidget(false),
-                    interaction::mutation::TurnScope::Document(&self.state.MainDocument().document.Handle()),
+                    interaction::mutation::TurnScope::Document(&document),
                 )
                 .unwrap_or_else(|error| panic!("{error}"));
         }
-        if self.active != active || !self.active_state_published {
-            self.active = active;
-            self.active_state_published = true;
-            self.state.page_focused.set(active);
-            let document = self.state.MainDocument().document.Handle();
+        if self.state.IsPageActive() != active || !self.state.widget.FocusPublished() {
+            self.state.widget.DidPublishFocus();
             self.Interaction()
                 .Apply(
                     interaction::mutation::InteractionMutation::SetPageActive(active),
@@ -333,9 +340,9 @@ impl Page {
             .and_then(|artifact| artifact.caret)
     }
     pub fn TextInputState(&self) -> Option<interaction::queries::TextInputState> {
-        self.Interaction()
-            .Query()
-            .TextInputState(&self.state.MainDocument().document.Handle())
+        // WebFrameWidgetImpl::TextInputInfo of the local root's Document.
+        let document = self.state.MainFrame().CurrentDocument()?.document.Handle();
+        self.Interaction().Query().TextInputState(&document)
     }
     pub fn Cursor(&self) -> Cursor {
         self.state.interaction_engine.HitTesting().CurrentCursor()
@@ -376,7 +383,7 @@ impl Page {
         ui_locale: &std::ffi::CStr,
         smart_insert_delete_enabled: bool,
     ) {
-        *self.state.interaction_text_settings.borrow_mut() = Some(
+        *self.state.settings.interaction_text_settings.borrow_mut() = Some(
             interaction::embedder::hit_test::InteractionTextSettings {
                 editing_behavior,
                 smart_insert_delete_enabled,
@@ -431,8 +438,12 @@ impl Page {
         }
         Ok(())
     }
+    /// The main frame Document's focused element (Document::FocusedElement
+    /// of Page::MainFrame).
     pub fn FocusedNodeId(&self) -> Option<u64> {
-        self.state.MainDocument().interaction_state.borrow().focused_element.map(dom::Element::Id)
+        let main = self.state.MainFrame().CurrentDocument()?;
+        let state = main.interaction_state.borrow();
+        state.focused_element.map(dom::Element::Id)
     }
     pub(super) fn UpdateCursor(&mut self) {
         self.UpdateCursorFeedback(false);

@@ -143,7 +143,7 @@ impl local_frame::LocalFrame {
         // The recording conversion is main-side (the LayerizeEngine's Paint
         // services); the raster engine is the document sequence's.
         let (record, raster) = (
-            page.ConvertPaintArtifactSubsetToRecord(
+            page.widget.layer_tree.ConvertPaintArtifactSubsetToRecord(
                 recording.artifact,
                 &recording.border_box_properties,
             )

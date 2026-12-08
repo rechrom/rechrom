@@ -185,7 +185,7 @@ impl interaction::embedder::frame::doors::ChromeClient for ChromeClientImpl {
     /// the embedder installed them (`Page::SetInteractionTextSettings`).
     fn InteractionTextSettings(&self) -> Option<InteractionTextSettings> {
         let page = self.Page()?;
-        let settings = page.interaction_text_settings.borrow().clone();
+        let settings = page.settings.interaction_text_settings.borrow().clone();
         settings
     }
 }
