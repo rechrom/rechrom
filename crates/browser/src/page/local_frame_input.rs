@@ -1,33 +1,29 @@
-//! LocalFrame EventHandler assembly. Chromium event_handler.cc forwards mouse
-//! input to the hit local child; KeyboardEventManager uses the focused Frame.
-//! Document/Interaction/Layout owners remain resident in the same Page domain.
+///! LocalFrame input assembly: the Page-side bodies of the ChromeClient /
+//! LocalFrameClient calls DragController and FileInputType make for any
+//! frame (system drag, directory drops, dropped-URL navigation, plugin
+//! keyboard focus), the frame's input bindings and its effect routing.
+//! EventHandler, DragController, user activation and hit testing are
+//! Interaction's; Document/Interaction/Layout owners stay resident in the
+//! same Page domain.
 use super::local_frame::{LocalFrame, FrameTree};
-use super::pointer_geometry::ClientOwners;
 use super::*;
-use foundation::LayoutUnit;
-use interaction::embedder::event_handler::MouseFrameGeometry;
-use interaction::embedder::hit_test::HitTestLocation;
 
-/// The frame, its Document and its Page while the client's Document is the
-/// frame's current one.
-fn MouseOwners(client: &FrameClient) -> Option<(Rc<LocalFrame>, Rc<FrameDocument>, Rc<PageState>)> {
-    let (frame, doc) = ClientOwners(client).ok()?;
-    let page = frame.Page()?;
-    Some((frame, doc, page))
-}
-
-/// The LocalFrameClient / ChromeClient services of DragController and the
-/// frame's autoscroll owners. LocalFrameView's geometry (zoom, scroll offset,
-/// conversions, layout objects) is read by Interaction from the frame's
-/// `FrameView`.
-impl MouseFrameGeometry for FrameClient {
-    fn LoadDroppedURL(&self, url: &str, foreground: bool, user_activation: bool) {
-        let Some((_, _, state)) = MouseOwners(self) else {
-            return;
-        };
-        // DragController::PerformDrag navigates the local root, opening the
-        // first dropped URL in the foreground and later URLs in background.
-        let Some(main) = state.FrameTree().main_frame.CurrentDocument() else {
+impl PageState {
+    /// ChromeClient::StartDragging (chrome_client.h; DragController::
+    /// DoSystemDrag) for a drag any frame of this Page started.
+    pub(super) fn StartDragging(
+        &self,
+        request: interaction::embedder::drag::SystemDragRequest,
+    ) -> interaction::embedder::drag::SystemDragSupport {
+        let result = self.view_client.borrow().StartSystemDrag(request);
+        result
+    }
+    /// DragController::PerformDrag's navigation of the local root to a
+    /// dropped URL (drag_controller.cc: a FrameLoadRequest with no origin
+    /// window, so the request carries a fresh opaque requestor origin), the
+    /// first URL in the foreground and later URLs in the background.
+    pub(super) fn NavigateDroppedURL(&self, url: &str, foreground: bool, user_activation: bool) {
+        let Some(main) = self.FrameTree().main_frame.CurrentDocument() else {
             return;
         };
         let origin = main
@@ -59,15 +55,29 @@ impl MouseFrameGeometry for FrameClient {
             },
             foreground,
         };
-        state.client.borrow_mut().DidRequestDropNavigation(&request);
+        self.client.borrow_mut().DidRequestDropNavigation(&request);
     }
-    fn EnumerateDroppedDirectory(&self, target: u64, directory: Arc<fileapi::File>) -> bool {
-        // Rechrom: the PageClient's directory enumeration replies reach the
-        // main frame's Document only; a child frame keeps Blink's default.
-        if !self.IsMainFrame() {
-            return false;
+    /// WebPluginContainerImpl::SupportsKeyboardFocus of the plugin `owner`
+    /// hosts (HTMLPlugInElement::SupportsFocus); None without a plugin
+    /// instance.
+    pub(super) fn PluginSupportsKeyboardFocus(&self, owner: dom::Node) -> Option<bool> {
+        match self.plugins.LookupPlugin(owner) {
+            crate::plugin_registry::PluginInstanceLookup::Unsupported => None,
         }
-        let Some((_, doc, state)) = MouseOwners(self) else {
+    }
+}
+
+impl LocalFrame {
+    /// ChromeClient::EnumerateChosenDirectory for FileInputType's
+    /// webkitdirectory drop on the file input `target` of this frame's
+    /// Document: the request is the latest for its input, and its reply
+    /// (`Page::DirectoryFilesChosen`) returns to that Document.
+    pub(super) fn EnumerateDroppedDirectory(
+        &self,
+        target: u64,
+        directory: Arc<fileapi::File>,
+    ) -> bool {
+        let (Some(doc), Some(state)) = (self.CurrentDocument(), self.Page()) else {
             return false;
         };
         static NEXT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -96,109 +106,6 @@ impl MouseFrameGeometry for FrameClient {
         }
         accepted
     }
-    fn DragTargetStateChanged(&self) {
-        let Some((frame, _, state)) = MouseOwners(self) else {
-            return;
-        };
-        // DOM's upload button already owns the source active-state style
-        // mutation. The main frame's lifecycle is the Page's; a child
-        // schedules its own Document's lifecycle through its frame.
-        if self.IsMainFrame() {
-            state.InvalidateStylePreservingGeometry();
-        } else {
-            frame.ScheduleVisualUpdate();
-        }
-    }
-
-    // Drag images paint through the local root's PaintController
-    // (LocalFrameView::PaintOutsideOfLifecycle); Rechrom's child frames have
-    // no drag-image recording yet and keep the default (no image).
-    fn NodeDragImage(
-        &self,
-        node: u64,
-    ) -> io::Result<
-        Option<Arc<interaction::embedder::drag::DragImageBitmap>>,
-    > {
-        if !self.IsMainFrame() {
-            return Ok(None);
-        }
-        if MouseOwners(self).is_none() {
-            return Ok(None);
-        }
-        self.MainFrameNodeDragImage(node)
-    }
-    fn SelectionDragOverlay(
-        &self,
-    ) -> io::Result<interaction::embedder::drag::DragOverlay> {
-        if !self.IsMainFrame() {
-            return Ok(Default::default());
-        }
-        if MouseOwners(self).is_none() {
-            return Ok(Default::default());
-        }
-        self.MainFrameSelectionDragOverlay()
-    }
-    fn ResourceDragImage(
-        &self,
-        node: u64,
-        size: (i32, i32),
-    ) -> io::Result<
-        Option<Arc<interaction::embedder::drag::DragImageBitmap>>,
-    > {
-        if !self.IsMainFrame() {
-            return Ok(None);
-        }
-        if MouseOwners(self).is_none() {
-            return Ok(None);
-        }
-        self.MainFrameResourceDragImage(node, size)
-    }
-    fn LinkDragImage(
-        &self,
-        url: &str,
-        label: &[u16],
-    ) -> io::Result<
-        Option<Arc<interaction::embedder::drag::DragImageBitmap>>,
-    > {
-        if !self.IsMainFrame() {
-            return Ok(None);
-        }
-        if MouseOwners(self).is_none() {
-            return Ok(None);
-        }
-        self.MainFrameLinkDragImage(url, label)
-    }
-
-    fn AutoscrollLayoutForNode(
-        &self,
-        node: u64,
-    ) -> Option<Rc<dyn interaction::embedder::event_handler::AutoscrollLayout>>
-    {
-        super::mouse_autoscroll::LayoutForNode(
-            super::local_frame_scroll::ClientScrollOwner(self),
-            node,
-        )
-    }
-    fn ScheduleAutoscrollAnimation(&self) {
-        if let Some((_, _, page)) = MouseOwners(self) {
-            page.animation_begin_frame_requested.set(true);
-        }
-    }
-
-    fn StartSystemDrag(
-        &self,
-        request: interaction::embedder::drag::SystemDragRequest,
-    ) -> interaction::embedder::drag::SystemDragSupport {
-        // Rechrom: only the main frame's drags reach the PageClient yet.
-        if !self.IsMainFrame() {
-            return interaction::embedder::drag::SystemDragSupport::Unsupported;
-        }
-        let Some((_, _, state)) = MouseOwners(self) else {
-            return interaction::embedder::drag::SystemDragSupport::Unsupported;
-        };
-        let result = state.view_client.borrow().StartSystemDrag(request);
-        result
-    }
 }
 
 impl FrameDocument {
@@ -210,12 +117,9 @@ impl FrameDocument {
         // SelectType's host: the frame's client bound to this Document (it
         // may still be prepared; LocalFrame::DidAttachDocument runs first).
         FrameClient::ForPreparedDocument(frame, self).InstallSelectControlHost(engine, self);
-        // The frame's LocalFrameView services, bound to this Document (it may
-        // not be the frame's current Document yet).
+        // The frame's scrollbar controls, bound to this Document (it may not
+        // be the frame's current Document yet).
         let client = FrameClient::ForPreparedDocument(frame, self);
-        engine.Bind(interaction::mutation::InteractionBinding::MouseFrameGeometry(Some(
-            client.clone(),
-        )));
         engine.Bind(interaction::mutation::InteractionBinding::PointerInput {
             controls: client.clone(),
         });
@@ -319,12 +223,19 @@ impl LocalFrame {
                         .unwrap_or_else(|error| std::panic::panic_any(error))
                 });
             }
-            interaction::output::InteractionEffect::NotifyHistoryUserActivation(now) => {
-                domain.NotifyHistoryUserActivation(self.state.Identity(), now)
-            }
-            interaction::output::InteractionEffect::ConsumeHistoryUserActivation => {
-                domain.ConsumeHistoryUserActivation()
-            }
+            // Frame::NotifyUserActivationInFrameTree's history half and
+            // LocalFrame::ConsumeHistoryUserActivation walk the frame tree in
+            // Interaction.
+            interaction::output::InteractionEffect::NotifyHistoryUserActivation(now) => page
+                .interaction_engine
+                .EventHandling()
+                .Page()
+                .NotifyHistoryUserActivation(self.state.Identity(), now),
+            interaction::output::InteractionEffect::ConsumeHistoryUserActivation => page
+                .interaction_engine
+                .EventHandling()
+                .Page()
+                .ConsumeHistoryUserActivation(self.state.Identity()),
             interaction::output::InteractionEffect::PrepareFormSubmission(submission) => {
                 pending.borrow_mut().push_back(submission)
             }
@@ -384,81 +295,6 @@ impl FrameTree {
             true
         } else {
             false
-        }
-    }
-    // Frame::NotifyUserActivationInFrameTree: ancestors first, then every
-    // accessible same-origin local frame. FrameTree remains the sole owner.
-    pub(super) fn NotifyHistoryUserActivation(
-        &self,
-        source: u64,
-        now: interaction::events::TimeTicks,
-    ) {
-        let notify = |token| {
-            if let (Some(engine), Some(document)) =
-                (self.FocusInteraction(token), self.Document(token))
-            {
-                engine
-                    .Apply(
-                        interaction::mutation::InteractionMutation::NotifyHistoryUserActivation(
-                            now,
-                        ),
-                        interaction::mutation::TurnScope::Document(&document.Handle()),
-                    )
-                    .unwrap_or_else(|error| panic!("{error}"));
-            }
-        };
-        let mut ancestor = Some(source);
-        while let Some(token) = ancestor {
-            notify(token);
-            // Frame::Parent; the main frame has none.
-            ancestor = self.Frame(token).map(|frame| frame.parent);
-        }
-        let Some(source_document) = self.Document(source) else {
-            return;
-        };
-        let source_origin = source_document
-            .borrow()
-            .GetDocument()
-            .SecurityContext()
-            .Origin()
-            .clone();
-        let tokens: Vec<_> = std::iter::once(self.root)
-            .chain(self.frames.borrow().keys().copied())
-            .collect();
-        for token in tokens {
-            if let Some(document) = self.Document(token) {
-                let accessible = weborigin::security::CanAccessSecurityOrigin(
-                    source_origin.as_ref(),
-                    document
-                        .borrow()
-                        .GetDocument()
-                        .SecurityContext()
-                        .Origin()
-                        .as_ref(),
-                );
-                if accessible {
-                    notify(token);
-                }
-            }
-        }
-    }
-    // LocalFrame::ConsumeHistoryUserActivation consumes each live local frame,
-    // preserving the separate UserActivationState and per-window stack owner.
-    pub(super) fn ConsumeHistoryUserActivation(&self) {
-        let tokens: Vec<_> = std::iter::once(self.root)
-            .chain(self.frames.borrow().keys().copied())
-            .collect();
-        for token in tokens {
-            if let (Some(interaction), Some(document)) =
-                (self.FocusInteraction(token), self.Document(token))
-            {
-                interaction
-                    .Apply(
-                        interaction::mutation::InteractionMutation::ConsumeHistoryUserActivationForFrame,
-                        interaction::mutation::TurnScope::Document(&document.Handle()),
-                    )
-                    .unwrap_or_else(|error| panic!("{error}"));
-            }
         }
     }
     pub(super) fn WithInputListeners<T>(
@@ -542,49 +378,6 @@ impl FrameTree {
                 runtime.CompleteNoScriptFormSubmissions(&frame, &engine);
             }
         }
-    }
-    pub(super) fn HitInputTarget(
-        &self,
-        point: Offset,
-    ) -> io::Result<Option<(Rc<LocalFrame>, u64)>> {
-        let page = self
-            .main_frame
-            .Page()
-            .ok_or_else(|| io::Error::other("detached local root"))?;
-        let zoom = page.constraints.borrow().layout_zoom_factor;
-        let location = HitTestLocation::FromPhysicalOffset(foundation::PhysicalOffset::new(
-            LayoutUnit::from_f64(point.x * zoom),
-            LayoutUnit::from_f64(point.y * zoom),
-        ));
-        // The main frame's EventHandler hit test (into child frame content).
-        let hit = super::pointer_geometry::MainFrameHitTest(
-            self,
-            location,
-            interaction::embedder::hit_test::RequestType::kReadOnly as u32,
-        )
-        .map_err(|error| io::Error::other(format!("local frame input hit: {error:?}")))?;
-        let Some(node) = hit.result.InnerNode() else {
-            return Ok(None);
-        };
-        let Some(id) = Some(node.Id()) else {
-            return Ok(None);
-        };
-        let identity = node.Identity();
-        Ok(self
-            .frames
-            .borrow()
-            .values()
-            .find(|frame| {
-                frame.runtime.borrow().as_ref().is_some_and(|runtime| {
-                    let owner = runtime.document.borrow();
-                    let document = owner.GetDocument();
-                    document
-                        .FindNodeById(id)
-                        .is_some_and(|node| document.NodeHandle(node).Identity() == identity)
-                })
-            })
-            .cloned()
-            .map(|frame| (frame, id)))
     }
     pub(super) fn TakeChildUnbufferedInputRequest(&self) -> bool {
         let mut requested = false;

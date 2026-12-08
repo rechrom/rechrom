@@ -50,8 +50,8 @@ impl Page {
     ) -> Result<interaction::output::InteractionResult, interaction::output::InteractionError>
     {
         let root = self.state.FrameTree().root;
-        self.state.interaction_engine.Advance(
-            &root,
+        self.state.interaction_engine.Apply(
+            root,
             mutation,
             interaction::mutation::TurnScope {
                 document: &self.state.MainDocument().document.Handle(),
@@ -59,8 +59,8 @@ impl Page {
                     fragments,
                     &paint_skia::path_hit_test::SkiaPathHitTestFactory,
                 )),
-            },
-            &mut interaction::mutation::NoScriptDispatchHost,
+            }
+            .into(),
         )
     }
     pub(super) fn RecomputeMouseHoverStateWithoutLifecycle(&mut self) -> io::Result<()> {
@@ -300,169 +300,14 @@ impl Page {
             .Query()
             .TextInputState(&self.state.MainDocument().document.Handle())
     }
+    /// FrameCaret::UpdateAppearance, DragCaret and LayoutSelection::Commit's
+    /// paint invalidation (frame_caret.cc, layout_selection.cc), run by the
+    /// frame's Interaction once per lifecycle and per input; `restart`
+    /// restarts the caret blink (FrameCaret::ResetBlinking).
     pub(super) fn UpdateCaret(&mut self, restart: bool) {
-        // Caret geometry can boundary-reshape a ShapeResult even when Layout is
-        // otherwise current (for example the toolbar's first blink after native
-        // activation). Some callers already own a lifecycle scope, but the
-        // BeginFrame-only blink path does not.
-        let mut heap_scope = foundation::LayoutHeapScope::new();
-        heap_scope.DeferCollection();
-        let drag_position = self.interaction.Query().DragCaretSelection().and_then(|selection| {
-            self.state.EnsureLayoutOutput();
-            let current_main = self.state.MainDocument();
-            let layout = current_main.layout.borrow();
-            let current_main = self.state.MainDocument();
-            let document = current_main.document.borrow();
-            let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
-            interaction::embedder::editing::DragCaretForSelection(
-                document.GetDocument(),
-                layout.Query().Output()?,
-                Some(selection),
-            )
-        });
-        let current_main = self.state.MainDocument();
-        let mut drag = current_main.editing.drag_caret.borrow_mut();
-        let previous_drag = drag.paint_state().map(|state| state.node_id);
-        let drag_changed = drag.update(drag_position);
-        let current_drag = drag.paint_state().map(|state| state.node_id);
-        drop(drag);
-        if drag_changed {
-            let current_main = self.state.MainDocument();
-            let mut layout = current_main.layout.borrow_mut();
-            let current_main = self.state.MainDocument();
-            let owner = current_main.document.borrow();
-            for node_id in previous_drag
-                .into_iter()
-                .chain(current_drag)
-                .collect::<HashSet<_>>()
-            {
-                layout.Apply(
-                    owner.GetDocument(),
-                    layout::mutation::LayoutMutation::SelectionPaint { node_id },
-                );
-            }
-        }
-
-        // FrameSelection::UpdateAppearance only asks Layout for caret geometry
-        // when the active frame owns an editable or document selection. Flushing
-        // style and layout unconditionally on every BeginFrame creates a new
-        // layout-only paint sidecar before a transform/opacity animation can
-        // update the resident PrePaint properties.
-        let focused_node = self.state.MainDocument().interaction_state.borrow().focused_element;
-        let has_document_selection = self.state.MainDocument().editing.selections.Document().is_some();
-        let has_text_control_selection = self
-            .interaction
-            .Query()
-            .HasTextInputState(&self.state.MainDocument().document.Handle());
-        self.caret_focused_node = focused_node;
-        let needs_caret_geometry =
-            self.active && (has_text_control_selection || has_document_selection);
-        let position = if needs_caret_geometry {
-            self.state.EnsureLayoutOutput();
-            let current_main = self.state.MainDocument();
-            let layout = current_main.layout.borrow();
-            let current_main = self.state.MainDocument();
-            let document = current_main.document.borrow();
-            let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
-            layout.Query().Output().and_then(|output| {
-                interaction::embedder::editing::FrameCaretForSelection(
-                    document.GetDocument(),
-                    output,
-                    &self.state.MainDocument().editing.selections,
-                    focused_node.map(dom::Element::Id),
-                )
-            })
-        } else {
-            None
-        };
-        let current_main = self.state.MainDocument();
-        let mut caret = current_main.editing.caret.borrow_mut();
-        let previous_node = caret.paint_state().map(|state| state.node_id);
-        let now = std::time::Instant::now();
-        let changed = caret.update(position, now, restart);
-        let paint_state = caret.paint_state();
-        browser_tracing::instant(
-            "input",
-            "Page.CaretState",
-            &[
-                ("restart", restart as u8 as f64),
-                ("geometry_needed", needs_caret_geometry as u8 as f64),
-                ("position", position.is_some() as u8 as f64),
-                ("enabled", caret.IsCaretEnabled() as u8 as f64),
-                (
-                    "visible",
-                    paint_state.is_some_and(|state| state.visible) as u8 as f64,
-                ),
-                ("changed", changed as u8 as f64),
-                (
-                    "next_blink_ms",
-                    caret.NextBlinkDeadline().map_or(-1.0, |deadline| {
-                        deadline.saturating_duration_since(now).as_secs_f64() * 1000.0
-                    }),
-                ),
-            ],
-        );
-        let current_node = paint_state.map(|state| state.node_id);
-        let block_text_invalidations = caret.TakeBlockCaretTextInvalidations();
-        drop(caret);
-        if !block_text_invalidations.is_empty() {
-            self.state
-                .MainDocument().layout
-                .borrow_mut()
-                .Apply(self.state.MainDocument().document.borrow().GetDocument(), layout::mutation::LayoutMutation::Selection(
-                    layout::queries::selection::SelectionMutation::InvalidateBlockCaretText {
-                        anchors: &block_text_invalidations,
-                    },
-                ));
-        }
-        let revision = self.state.MainDocument().editing.selections.Revision();
-        let selection_changed = self.selection_revision != revision;
-        let current_document_selection = self.state.MainDocument().editing.selections.Document();
-        let previous_document_selection = self.document_selection;
-        self.selection_revision = revision;
-        self.document_selection = current_document_selection;
-        if selection_changed || previous_node != current_node {
-            // LayoutSelection::Commit's invalidation set is Interaction's
-            // (layout_selection.cc:287-337); Page routes the owner ids
-            // through the typed Layout boundary. A synchronous focus/edit
-            // dispatch can invalidate Layout after the PageFrame was
-            // published: the handle then has no committed Paint input and
-            // the membership walk waits for the next lifecycle.
-            let affected_nodes =
-                interaction::embedder::editing::SelectionPaintInvalidationNodes(
-                    self.frame
-                        .as_ref()
-                        .and_then(|frame| PaintFragmentCursor::TryFromHandle(&frame.fragments)),
-                    previous_document_selection,
-                    current_document_selection,
-                    previous_node,
-                    current_node,
-                );
-            let current_main = self.state.MainDocument();
-            let mut layout = current_main.layout.borrow_mut();
-            let owner = current_main.document.borrow();
-            for node_id in affected_nodes {
-                layout.Apply(
-                    owner.GetDocument(),
-                    layout::mutation::LayoutMutation::SelectionPaint { node_id },
-                );
-            }
-        }
-        if changed || selection_changed || drag_changed {
-            self.editing_paint_dirty = true;
-            // FrameCaret and CaretDisplayItemClient schedule paint
-            // invalidation; moving/hiding the caret or changing a selection
-            // does not make the text control need layout. Control-value DOM
-            // mutations still invalidate geometry through ApplyDOMMutation.
-            // Keep the completed fragment geometry for the paint-only pass.
-            self.state.MainDocument().document.borrow_mut().InvalidatePaint();
-            self.state.ScheduleVisualUpdate();
-            // UpdateCursorFeedback runs after the immediate input lifecycle.
-            // A composition-only or caret-only change can therefore be the
-            // first work for the next visual update; explicitly schedule it
-            // just as FrameCaret and LayoutSelection do in Blink.
-            self.RequestBeginFrameIfNeeded();
-        }
+        self.state
+            .interaction_engine
+            .UpdateAppearance(self.state.FrameTree().root, restart);
     }
     pub fn Cursor(&self) -> Cursor {
         self.state.interaction_engine.HitTesting().CurrentCursor()
@@ -553,18 +398,8 @@ impl Page {
             width: width_dip,
             height: height_dip,
         };
-        if self
-            .state
-            .native_event_handler_host
-            .system_cursor_size_dip
-            .get()
-            != Some(size)
-        {
-            self.state
-                .native_event_handler_host
-                .system_cursor_size_dip
-                .set(Some(size));
-            self.cursor_hit_test = None;
+        if self.state.system_cursor_size_dip.get() != Some(size) {
+            self.state.system_cursor_size_dip.set(Some(size));
             self.UpdateCursorFeedback(true);
         }
         Ok(())
@@ -575,141 +410,21 @@ impl Page {
     pub(super) fn UpdateCursor(&mut self) {
         self.UpdateCursorFeedback(false);
     }
+    /// EventHandler::UpdateCursor of the local root, in Interaction (its
+    /// HitTestCache proof coalesces repeated updates of a clean tree under an
+    /// unchanged point). A lifecycle that is not clean yet keeps the
+    /// synthetic hover armed, so the next clean BeginFrame retries.
     pub(super) fn UpdateCursorFeedback(&mut self, force: bool) {
-        let activities = self
-            .state
-            .MainDocument().layout
-            .borrow_mut()
-            .ScrollMut()
-            .TakeNativeScrollbarActivities();
-        self.interaction
-            .Apply(
-                interaction::mutation::InteractionMutation::NativeScrollbarActivities(activities),
-                interaction::mutation::TurnScope::Document(&self.state.MainDocument().document.Handle()),
-            )
-            .unwrap_or_else(|error| panic!("{error}"));
-        if self.state.interaction_engine.EventHandling().Page().CursorOverridden() {
-            return;
-        }
-        // Blink LayoutView::HitTestNoLifecycleUpdate consults HitTestCache for
-        // the same point and DOM version. Coalesce repeated cursor queries
-        // from lifecycle and BeginFrame/Flush tails with the same proof here.
-        // Pending mutations/uncertain styles cannot use an old hit result.
-        let query = if !self.state.dirty.get() && self.state.MainDocument().styles_resolved.get() {
-            let current_main = self.state.MainDocument();
-            let owner = current_main.document.borrow();
-            let measurement_revision = owner.GetMeasurementGeometryRevision();
-            let document = owner.GetDocument();
-            let style = document.StyleState();
-            if style.impact.IsEmpty()
-                && !style.all_dirty
-                && style.changes.is_empty()
-                && style.dirty_style_elements.is_empty()
-                && self.state.MainDocument().layout_revision.get() == Some(measurement_revision)
-            {
-                document
-                    .CollectionMembershipKey()
-                    .zip(self.frame.as_ref())
-                    .map(|((owner, revision), frame)| {
-                        (frame.sequence, self.cursor_position, owner, revision)
-                    })
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        // EventHandler::SelectCursor is a no-lifecycle-update hit test.  Blink
-        // simply waits for the next clean lifecycle when style, Layout, or
-        // fragment-local PrePaint state is not current; that transient state is
-        // not a cursor failure.  Keep the synthetic hover request armed so the
-        // clean BeginFrame retries against the newly presented fragment owner.
-        if self.cursor_position.is_some()
-            && (query.is_none()
-                || self.frame.as_ref().is_none_or(|frame| {
-                    PaintFragmentCursor::TryFromHandle(&frame.fragments).is_none()
-                }))
-        {
-            self.cursor_hit_test = None;
-            self.hover_state_dirty = true;
-            self.RequestBeginFrameIfNeeded();
-            return;
-        }
-        if !force && query.is_some() && query == self.cursor_hit_test {
-            return;
-        }
-        self.cursor_hit_test = query;
-        #[cfg(test)]
-        {
-            self.cursor_hit_test_queries += 1;
-        }
-        if query.is_some() {
-            self.EnsureInteractionScrollOwners();
-        }
+        // SelectCursor's resize and autoscroll branches read the frame's
+        // ScrollManager.
+        self.EnsureInteractionScrollOwners();
         let mut image_failures = Vec::new();
-        let selected = match (self.cursor_position, self.frame.as_ref()) {
-            (Some(point), Some(frame)) => (|| {
-                use interaction::embedder::hit_test::{
-                    PreparedResidentCursorQuery, ResidentCursorError,
-                };
-                let screen = self
-                    .state
-                    .CursorScreenInfo()
-                    .ok_or(ResidentCursorError::MissingHostCursorMetrics)?;
-                let scroll = self
-                    .state
-                    .interaction_engine
-                    .Scrolling()
-                    .FrameScroll(self.state.MainFrameIdentity())
-                    .ok_or(ResidentCursorError::MissingScrollOwner)?
-                    .ScrollManager();
-                let current_interaction = &self.state.interaction_engine;
-                let hit_testing = current_interaction.HitTesting();
-                // Source hit traversal borrows the live Layout/Paint owners.
-                // Only canonical node/scrollbar identities escape this scope.
-                let hit = {
-                    let lease_main = self.state.MainDocument();
-                    let _document_lease = LeaseLayoutDocument(&lease_main.document);
-                    let current_main = self.state.MainDocument();
-                    let layout = current_main.layout.borrow();
-                    let output = layout
-                        .Query().Output()
-                        .ok_or(ResidentCursorError::PrePaintNotReady)?;
-                    let paint = self.state.paint_engine.borrow();
-                    let fragments = PaintFragmentCursor::TryFromHandle(&frame.fragments)
-                        .ok_or(ResidentCursorError::PrePaintNotReady)?;
-                    hit_testing.HitTestForCursor(
-                        &self.state.MainDocument().document.Handle(),
-                        point,
-                        PreparedResidentCursorQuery {
-                            layout: output,
-                            fragments,
-                            paint: paint.Query(),
-                            paths: &paint_skia::path_hit_test::SkiaPathHitTestFactory,
-                            lifecycle_clean: query.is_some(),
-                            child_frames: &local_frame::LocalFrameQueries {
-                                domain: self.state.FrameTree(),
-                                paint: &paint,
-                            },
-                            native_paths: Arc::new(
-                                paint_skia::svg_shape_path::SkiaNativePathFactory,
-                            ),
-                            editing_positions: resident_editing_positions::EditingPositions(
-                                &self.state.MainDocument(),
-                            ),
-                        },
-                    )?
-                };
-                hit_testing.SelectAndSetCursor(
-                    &self.interaction,
-                    hit,
-                    &scroll,
-                    screen,
-                    &mut image_failures,
-                )
-            })(),
-            _ => Ok(Some(Cursor::default())),
-        };
+        let update = self
+            .state
+            .interaction_engine
+            .EventHandling()
+            .Page()
+            .UpdateCursor(self.state.FrameTree().root, force, &mut image_failures);
         for failure in image_failures {
             eprintln!(
                 "rechrom-cursor-image-error\t{}",
@@ -719,32 +434,23 @@ impl Page {
                 })
             );
         }
-        let cursor = match selected {
-            Ok(Some(cursor)) => cursor,
-            Ok(None) => return,
-            // A synchronous input default action can invalidate PrePaint after
-            // the cheap lifecycle check above but before the resident layer
-            // query completes. Chromium defers cursor selection until the next
-            // clean lifecycle in this case; it is not a terminal query error.
-            Err(interaction::embedder::hit_test::ResidentCursorError::PrePaintNotReady) => {
-                self.cursor_hit_test = None;
-                self.hover_state_dirty = true;
-                self.RequestBeginFrameIfNeeded();
-                return;
+        use interaction::embedder::event_handler::CursorUpdate;
+        match update {
+            CursorUpdate::Coalesced | CursorUpdate::Updated | CursorUpdate::Overridden => {}
+            CursorUpdate::NotReady => {
+                if self.cursor_position.is_some() {
+                    self.hover_state_dirty = true;
+                    self.RequestBeginFrameIfNeeded();
+                }
             }
-            Err(error) => {
+            CursorUpdate::Failed(error) => {
                 eprintln!(
                     "rechrom-cursor-error\t{}",
                     serde_json::json!({
                         "url": self.URL(), "error": format!("{error:?}"),
                     })
                 );
-                return;
             }
-        };
-        // The embedding restores the active Page's current cursor when routing
-        // changes between toolbar/content. Re-hit-testing a forced mouse move
-        // must not turn an unchanged cursor value into another host event.
-        self.state.interaction_engine.HitTesting().SetCursor(cursor);
+        }
     }
 }

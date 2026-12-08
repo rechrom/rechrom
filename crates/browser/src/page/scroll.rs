@@ -141,33 +141,14 @@ impl Page {
         self.state
             .CommitArtifact(&artifact, width, height, scale)
     }
+    /// WidgetInputHandlerManager's main-thread hit test for the compositor's
+    /// scroll (FindScrollTargetOnMainThread → WebFrameWidgetImpl::
+    /// GetScrollableContainerIdAt): Interaction hit-tests the local root into
+    /// child frame content and returns the scroller of the hit node's frame.
     fn ScrollableContainerAt(
         &mut self,
         point: Offset,
     ) -> io::Result<Option<compositor_values::input_types::ElementId>> {
-        // WidgetInputHandlerManager runs this main-thread hit-test only after
-        // UpdateLifecycle.  A newly committed navigation can already retain a
-        // LayoutResult while its fragment-local PrePaint state is not yet
-        // current; UpdateFrameIfNeeded alone would treat a clean Page as a
-        // no-op and lend that incomplete owner to Interaction.  Use the same
-        // synchronous lifecycle barrier as ordinary EventHandler input before
-        // either the child-frame or local-frame hit-test borrows fragments.
-        self.CompleteLifecycleForImmediateInput()?;
-        let domain = self.state.FrameTree();
-        if let Some((child, node)) = domain.HitInputTarget(point)? {
-            let runtime = child
-                .runtime
-                .borrow()
-                .clone()
-                .ok_or_else(|| io::Error::other("detached child scroll owner"))?;
-            let engine = domain
-                .FocusInteraction(child.state.Identity())
-                .ok_or_else(|| io::Error::other("child scroll input owner required"))?;
-            runtime.EnsureInteractionScrollOwners(&child, &engine);
-            return Ok(runtime.ScrollableContainerForNode(node).map(|id| {
-                compositor_values::input_types::ElementId::new(id.GetInternalValue())
-            }));
-        }
         let WidgetPointResult::ScrollContainer(id) =
             self.WidgetPointAt(point, WidgetPointQuery::ScrollContainer)?
         else {
@@ -175,55 +156,31 @@ impl Page {
         };
         Ok(id.map(|id| compositor_values::input_types::ElementId::new(id.GetInternalValue())))
     }
-    /// Route the source widget query to Interaction's borrowed resident owners.
+    /// The widget's point queries (WebFrameWidgetImpl::
+    /// GetScrollableContainerIdAt, ComputeBlockBound), run by Interaction
+    /// over the local root's view.
     pub(super) fn WidgetPointAt(
         &mut self,
         point: Offset,
         kind: WidgetPointQuery,
     ) -> io::Result<WidgetPointResult> {
-        use interaction::embedder::hit_test::{
-            PreparedResidentCursorQuery, QueryPreparedResidentBlockBounds,
-            QueryPreparedResidentScrollContainer,
-        };
-        // WidgetInputHandlerManager's hit-test task updates Blink's lifecycle
-        // before borrowing the native hit result and returns only the id.
+        // WidgetInputHandlerManager runs this main-thread hit test only after
+        // UpdateLifecycle. A newly committed navigation can already retain a
+        // LayoutResult while its fragment-local PrePaint state is not yet
+        // current; UpdateFrameIfNeeded alone would treat a clean Page as a
+        // no-op. Use the same synchronous lifecycle barrier as ordinary
+        // EventHandler input before the hit test borrows fragments.
         self.CompleteLifecycleForImmediateInput()?;
-        self.EnsureInteractionScrollOwners();
-        let frame = self
-            .frame
-            .as_ref()
-            .ok_or_else(|| io::Error::other("scroll hit test requires a frame"))?;
-        let lease_main = self.state.MainDocument();
-        let _document_lease = super::LeaseLayoutDocument(&lease_main.document);
-        let current_main = self.state.MainDocument();
-        let layout = current_main.layout.borrow();
-        let output = layout
-            .Query().Output()
-            .ok_or_else(|| io::Error::other("scroll hit test requires layout"))?;
-        let paint = self.state.paint_engine.borrow();
-        let query = PreparedResidentCursorQuery {
-            layout: output,
-            fragments: PaintFragmentCursor::FromHandle(&frame.fragments),
-            paint: paint.Query(),
-            paths: &paint_skia::path_hit_test::SkiaPathHitTestFactory,
-            lifecycle_clean: true,
-            child_frames: &super::local_frame::LocalFrameQueries {
-                domain: self.state.FrameTree(),
-                paint: &paint,
-            },
-            native_paths: Arc::new(paint_skia::svg_shape_path::SkiaNativePathFactory),
-            editing_positions: resident_editing_positions::EditingPositions(&self.state.MainDocument()),
-        };
-        let document = self.state.MainDocument().document.Handle();
+        let binding = super::frame_view_host::FrameViewHost::Binding(&self.state.FrameTree().main_frame)
+            .ok_or_else(|| io::Error::other("widget hit test requires the local root"))?;
+        let hit_testing = self.state.interaction_engine.HitTesting();
         match kind {
-            WidgetPointQuery::ScrollContainer => {
-                QueryPreparedResidentScrollContainer(&document, point, query)
-                    .map(WidgetPointResult::ScrollContainer)
-            }
-            WidgetPointQuery::BlockBounds => {
-                QueryPreparedResidentBlockBounds(&document, point, query)
-                    .map(WidgetPointResult::BlockBounds)
-            }
+            WidgetPointQuery::ScrollContainer => hit_testing
+                .ScrollableContainerAt(&binding, point)
+                .map(WidgetPointResult::ScrollContainer),
+            WidgetPointQuery::BlockBounds => hit_testing
+                .BlockBoundsAt(&binding, point)
+                .map(WidgetPointResult::BlockBounds),
         }
         .map_err(|error| io::Error::other(format!("widget hit test: {error:?}")))
     }

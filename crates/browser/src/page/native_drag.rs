@@ -145,33 +145,53 @@ impl Page {
 }
 
 impl Page {
+    /// FileInputType::FilesChosen for a webkitdirectory drop
+    /// (file_input_type.cc): the enumeration ChromeClient started for a file
+    /// input of any frame of this Page returns to that frame's Document,
+    /// while it is still the Document and the request the latest for its
+    /// input.
     pub fn DirectoryFilesChosen(&mut self, result: DirectoryEnumerationResult) -> io::Result<()> {
         let request = result.request;
-        let current = self
-            .state
-            .MainDocument().directory_drop_requests
+        let domain = self.state.FrameTree().clone();
+        // The frame whose current Document started the enumeration.
+        let target = std::iter::once((domain.root, domain.FrameDocument(domain.root)))
+            .chain(domain.frames.borrow().values().map(|frame| {
+                (frame.state.Identity(), frame.runtime.borrow().clone())
+            }))
+            .find_map(|(token, doc)| {
+                let doc = doc?;
+                let identity = doc.document.borrow().GetDocument().RootHandle().Identity();
+                (identity == request.document_identity).then_some((token, doc))
+            });
+        let Some((token, doc)) = target else {
+            return Ok(());
+        };
+        let current = doc
+            .directory_drop_requests
             .borrow()
             .get(&request.target)
             .copied();
         if current != Some(request.request_id) {
             return Ok(());
         }
-        self.state
-            .MainDocument().directory_drop_requests
+        doc.directory_drop_requests
             .borrow_mut()
             .remove(&request.target);
-        if self
-            .state
-            .MainDocument().document
-            .borrow()
-            .GetDocument()
-            .RootHandle()
-            .Identity()
-            != request.document_identity
-        {
-            return Ok(());
-        }
-        if let Some(scripts) = &mut self.scripts {
+        if token != domain.root {
+            // The child frame's turn, with its Window's listeners in scope.
+            domain
+                .WithInputListeners(token, |engine, document| {
+                    engine.Apply(
+                        interaction::mutation::InteractionMutation::DirectoryFilesChosen {
+                            node: request.target,
+                            files: result.files,
+                        },
+                        interaction::mutation::TurnScope::Document(document),
+                    )
+                })
+                .transpose()
+                .map_err(|error| io::Error::other(error.to_string()))?;
+        } else if let Some(scripts) = &mut self.scripts {
             scripts.RunInteractionTask(popup_tasks::PageInteractionTask::DirectoryFilesChosen {
                 target: request.target,
                 files: result.files,
@@ -183,7 +203,7 @@ impl Page {
                         node: request.target,
                         files: result.files,
                     },
-                    interaction::mutation::TurnScope::Document(&self.state.MainDocument().document.Handle()),
+                    interaction::mutation::TurnScope::Document(&doc.document.Handle()),
                 )
                 .map_err(|error| io::Error::other(error.to_string()))?;
         }
