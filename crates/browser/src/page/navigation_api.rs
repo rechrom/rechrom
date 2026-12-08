@@ -211,7 +211,7 @@ impl NavigationPageHost for PageNavigationHost {
     // (EventHandler::StopAutoscroll -> Page::GetAutoscrollController).
     fn StopAutoscroll(&self) {
         if let Some(page) = self.Page() {
-            if let Some(owner) = page.mouse_autoscroll.borrow().upgrade() {
+            if let Some(owner) = page.AutoscrollController() {
                 use interaction::embedder::scroll::ScrollAutoscrollController;
                 owner.StopAutoscroll();
             }

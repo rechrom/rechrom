@@ -103,16 +103,12 @@ pub(super) fn InstallRootDocumentInteraction(
         interaction
             .FormControlState()
             .SetValidationPatternEngine(webapi::form_validation::CreateValidationPatternEngine());
-        // LocalFrame::DidAttachDocument: the engine fans the new Document out
-        // to every unit before anything binds over it. A Window's Interaction
-        // was attached and bound when its script owners were created.
-        let domain = state.FrameTree();
+        // LocalFrame::DidAttachDocument, as for an iframe. A Window's
+        // Interaction was attached when its script owners were created.
         state
-            .interaction_engine.Current()
-            .AttachFrame(domain.root, interaction.clone());
-        state
-            .interaction_engine.Current()
-            .DidBindDocument(domain.root, true, &state.main.Current().document.Handle());
+            .main
+            .Current()
+            .AttachInteraction(&state.FrameTree().main_frame, interaction.clone());
         interaction
     };
     interaction.Bind(interaction::mutation::InteractionBinding::WindowPerformance(

@@ -13,12 +13,11 @@ use interaction::embedder::scroll::ProgrammaticScrollAnimatorRegistry;
 
 /// The scroll owners of one frame and the Document they were bound for, the
 /// main frame's included (Blink: the frame's LocalFrameView
-/// ScrollableAreas). The main frame's Document is the Page's local root, so
-/// its Page-level owners (the retained-scroll queue, the Page's mouse
-/// autoscroll, the cached blocking wheel targets) stay on the Page.
+/// ScrollableAreas). The main frame's retained-scroll queue still stays on
+/// the Page (`ApplyScroll`).
 #[derive(Clone)]
 pub(super) struct InteractionScrollOwner(FrameDocumentRef);
-/// The root frame's blocking wheel targets for one bindings owner and one
+/// A frame Document's blocking wheel targets for one bindings owner and one
 /// Document identity. Blink's EventHandlerRegistry keeps its target set
 /// between listener changes and recomputes nothing per frame
 /// (event_handler_registry.cc:128-170, 207-244).
@@ -26,6 +25,24 @@ pub(super) struct BlockingWheelTargetsCache {
     bindings: usize,
     document: u64,
     targets: Arc<[u64]>,
+}
+
+impl FrameDocument {
+    /// The Document's Window bindings (its EventHandlerRegistry) connect to
+    /// `frame`'s scroll owners: their blocking wheel registry changes
+    /// invalidate this Document's retained targets and its LayoutView
+    /// registry. The same step for the main frame and an iframe.
+    pub(super) fn ConnectDOMBindings(
+        self: &Rc<Self>,
+        frame: &Rc<LocalFrame>,
+        bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
+    ) {
+        *self.bindings.borrow_mut() = Rc::downgrade(bindings);
+        self.blocking_wheel_targets.borrow_mut().take();
+        InteractionScrollOwner::new(frame, self).BindBlockingWheelInvalidation(&bindings.borrow());
+        self.blocking_wheel_invalidation_bindings
+            .set(Rc::as_ptr(bindings) as *const () as usize);
+    }
 }
 
 impl InteractionScrollOwner {
@@ -42,57 +59,26 @@ impl InteractionScrollOwner {
     pub(super) fn MainFromWeak(page: &Weak<PageState>) -> Self {
         Self(FrameDocumentRef::MainFromWeak(page))
     }
+    /// EventHandlerRegistry's blocking wheel targets of the frame's Window
+    /// bindings, retained on its Document while the bindings' registry
+    /// invalidation reaches that Document (`ConnectDOMBindings`).
     pub(super) fn BlockingWheelTargets(&self) -> Arc<[u64]> {
-        let Some((frame, runtime)) = self.CurrentOwners() else {
+        let Some((_, runtime)) = self.CurrentOwners() else {
             return Arc::from([]);
         };
-        if frame.IsMainFrame() {
-            // The local root's targets come from the main Document's
-            // bindings owner and are retained on that Document while the
-            // bindings' registry invalidation reaches the Page.
-            let bindings = runtime.bindings.borrow().upgrade();
-            let bindings_key = bindings
-                .as_ref()
-                .map_or(0, |bindings| Rc::as_ptr(bindings) as *const () as usize);
-            let document_id = runtime.document.borrow().GetDocument().RootHandle().Id();
-            if let Some(cached) = runtime.blocking_wheel_targets.borrow().as_ref() {
-                if cached.bindings == bindings_key && cached.document == document_id {
-                    return cached.targets.clone();
-                }
-            }
-            let mut targets = bindings.map_or_else(Vec::new, |bindings| {
-                bindings.borrow().BlockingListenerTargets("wheel")
-            });
-            for target in &mut targets {
-                if *target == document_id {
-                    *target = 0;
-                }
-            }
-            targets.sort_unstable();
-            targets.dedup();
-            let targets: Arc<[u64]> = targets.into();
-            // Only bindings whose registry invalidation reaches this
-            // Page may retain their targets across frames.
-            if bindings_key != 0
-                && runtime.blocking_wheel_invalidation_bindings.get() == bindings_key
-            {
-                *runtime.blocking_wheel_targets.borrow_mut() = Some(BlockingWheelTargetsCache {
-                    bindings: bindings_key,
-                    document: document_id,
-                    targets: targets.clone(),
-                });
-            }
-            return targets;
-        }
-        let window = runtime.Window();
-        let mut targets = window.map_or_else(Vec::new, |window| {
-            window
-                .web_api
-                .DOMBindings()
-                .borrow()
-                .BlockingListenerTargets("wheel")
-        });
+        let bindings = runtime.bindings.borrow().upgrade();
+        let bindings_key = bindings
+            .as_ref()
+            .map_or(0, |bindings| Rc::as_ptr(bindings) as *const () as usize);
         let document_id = runtime.document.borrow().GetDocument().RootHandle().Id();
+        if let Some(cached) = runtime.blocking_wheel_targets.borrow().as_ref() {
+            if cached.bindings == bindings_key && cached.document == document_id {
+                return cached.targets.clone();
+            }
+        }
+        let mut targets = bindings.map_or_else(Vec::new, |bindings| {
+            bindings.borrow().BlockingListenerTargets("wheel")
+        });
         for target in &mut targets {
             if *target == document_id {
                 *target = 0;
@@ -100,7 +86,17 @@ impl InteractionScrollOwner {
         }
         targets.sort_unstable();
         targets.dedup();
-        targets.into()
+        let targets: Arc<[u64]> = targets.into();
+        // Only bindings whose registry invalidation reaches this Document
+        // may retain their targets across frames.
+        if bindings_key != 0 && runtime.blocking_wheel_invalidation_bindings.get() == bindings_key {
+            *runtime.blocking_wheel_targets.borrow_mut() = Some(BlockingWheelTargetsCache {
+                bindings: bindings_key,
+                document: document_id,
+                targets: targets.clone(),
+            });
+        }
+        targets
     }
     pub(super) fn BindBlockingWheelInvalidation(&self, bindings: &DOMJavaScriptBindings) {
         let document_root = self
@@ -110,19 +106,11 @@ impl InteractionScrollOwner {
             .map(|runtime| runtime.document.borrow().GetDocument().RootHandle());
         let owner = self.clone();
         bindings.SetBlockingWheelInvalidation(Rc::new(move |node| {
-            if owner.0.IsMainFrame() {
-                // EventHandlerRegistry::UpdateEventHandlerInternal changed the
-                // blocking wheel target set: the main Document's retained
-                // targets are stale.
-                let page = owner.0.MainDocumentPage();
-                if let Some(page) = &page {
-                    page.main.Current().blocking_wheel_targets.borrow_mut().take();
-                }
-                if page.is_none_or(|page| {
-                    Some(page.main.Current().document.borrow().GetDocument().RootHandle()) != document_root
-                }) {
-                    return;
-                }
+            // EventHandlerRegistry::UpdateEventHandlerInternal changed the
+            // blocking wheel target set: the bound Document's retained
+            // targets are stale, current or not.
+            if let Some(runtime) = owner.0.document.upgrade() {
+                runtime.blocking_wheel_targets.borrow_mut().take();
             }
             let node = node.filter(|node| Some(*node) != document_root.map(|root| root.Id()));
             owner.WithLayoutAndDocument(|layout, document| {
@@ -145,31 +133,16 @@ impl InteractionScrollOwner {
             }
         }));
     }
-    /// The LocalFrame these owners serve. The main frame (Page::MainFrame)
-    /// is served only while its Document is the Page's main Document; a
-    /// child frame while it lives.
+    /// The LocalFrame these owners serve, while it lives.
     pub(super) fn Frame(&self) -> Option<Rc<LocalFrame>> {
-        let frame = self.0.Frame()?;
-        if frame.IsMainFrame() {
-            self.0.MainDocumentPage()?;
-        }
-        Some(frame)
+        self.0.Frame()
     }
-    /// The frame's LocalFrameView services for these owners: the main
-    /// frame's client follows its current Document (FrameClient::For), a
-    /// child frame's stays bound to these owners' Document.
+    /// The frame's LocalFrameView services, bound to these owners' Document.
     pub(super) fn FrameClient(&self) -> Rc<FrameClient> {
-        match self.Frame() {
-            Some(frame) if frame.IsMainFrame() => FrameClient::For(&frame),
-            Some(_) => Rc::new(FrameClient {
-                frame: self.0.frame.clone(),
-                document: Some(self.0.document.clone()),
-            }),
-            None => Rc::new(FrameClient {
-                frame: Weak::new(),
-                document: None,
-            }),
-        }
+        Rc::new(FrameClient {
+            frame: self.0.frame.clone(),
+            document: self.0.document.clone(),
+        })
     }
     /// The frame and these owners' Document while it is the frame's
     /// current Document.
@@ -286,26 +259,11 @@ impl InteractionScrollOwner {
         }
     }
     pub(super) fn AutoscrollController(&self) -> Option<Rc<dyn ScrollAutoscrollController>> {
+        // Page::GetAutoscrollController (middle click included), the same
+        // owner for every frame.
         let (frame, _) = self.CurrentOwners()?;
-        if frame.IsMainFrame() {
-            // The Page's own mouse autoscroll owner.
-            return frame
-                .Page()?
-                .mouse_autoscroll
-                .borrow()
-                .upgrade()
-                .map(|owner| owner as Rc<dyn ScrollAutoscrollController>);
-        }
-        let domain = frame.domain.upgrade()?;
-        // The Page's AutoscrollController (middle click included).
-        let engine = domain.FocusInteraction(frame.state.Identity())?;
-        let result = engine
-            .PageInputControllers()
-            .autoscroll_services
-            .borrow()
-            .as_ref()
-            .cloned();
-        result.map(|owner| owner as Rc<dyn ScrollAutoscrollController>)
+        let owner = frame.Page()?.AutoscrollController()?;
+        Some(owner as Rc<dyn ScrollAutoscrollController>)
     }
     pub(super) fn BubbleLogicalScrollInParentFrame(
         &self,
@@ -474,19 +432,13 @@ impl interaction::embedder::scroll::LocalFrameScrollHost for FrameClient {
     }
 }
 
-/// The scroll owners `client` serves: the main frame's (while its Document
-/// is the Page's main Document) or the child frame's bound Document's.
+/// The scroll owners `client` serves: its frame's, bound to the client's
+/// Document.
 pub(super) fn ClientScrollOwner(client: &FrameClient) -> InteractionScrollOwner {
-    match &client.document {
-        // The main frame's client follows its current Document.
-        None => InteractionScrollOwner::MainFromWeak(
-            &client.Page().map_or_else(Weak::new, |page| Rc::downgrade(&page)),
-        ),
-        Some(runtime) => InteractionScrollOwner(FrameDocumentRef {
-            frame: client.frame.clone(),
-            document: runtime.clone(),
-        }),
-    }
+    InteractionScrollOwner(FrameDocumentRef {
+        frame: client.frame.clone(),
+        document: client.document.clone(),
+    })
 }
 
 /// The frame's Interaction (its EventHandler managers), the main frame's
@@ -558,19 +510,7 @@ impl FrameDocument {
         }
         let owner = InteractionScrollOwner::new(frame, self);
         if let Some(page) = owner.Page() {
-            let input = engine.PageInputControllers();
-            let autoscroll = input
-                .autoscroll_services
-                .borrow_mut()
-                .get_or_insert_with(|| {
-                    interaction::embedder::event_handler::PageMouseAutoscroll::new(
-                        input.autoscroll_controller.clone(),
-                        Rc::new(super::mouse_autoscroll::PageAutoscrollStop(Rc::downgrade(
-                            &page,
-                        ))),
-                    )
-                })
-                .clone();
+            let autoscroll = page.EnsureAutoscrollController();
             // Page::GetAutoscrollController() for LayoutObject::
             // WillBeDestroyed (layout_object.cc:4086-4091) on this frame's
             // LayoutObjects.

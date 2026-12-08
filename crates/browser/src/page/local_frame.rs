@@ -293,7 +293,7 @@ impl ChildResidentEditingPositions {
     fn Client(&self) -> super::FrameClient {
         super::FrameClient {
             frame: self.frame.clone(),
-            document: Some(self.runtime.clone()),
+            document: self.runtime.clone(),
         }
     }
 }
@@ -341,85 +341,6 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
     ) -> gfx::RectF {
         interaction::embedder::editing::ResidentEditingPositionQueries::MapContentRectToRootAncestorSpace(&self.Client(), rect)
     }
-}
-/// FrameSelection::Contains for a child frame's Document `runtime`: its
-/// selection owner, with the active hit query over the frame's prepared
-/// LayoutView.
-pub(super) fn ChildSelectionContains(
-    frame: &Rc<LocalFrame>,
-    runtime: &FrameDocument,
-    domain: &FrameTree,
-    settings: &interaction::embedder::hit_test::InteractionTextSettings,
-    point: &foundation::PhysicalOffset,
-) -> bool {
-    let document = runtime.document.borrow();
-    let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
-    let layout = runtime.layout.borrow();
-    let Some(output) = layout.Query().Output() else {
-        return false;
-    };
-    interaction::embedder::editing::QuerySelectionContains(
-        document.GetDocument(),
-        output,
-        &runtime.editing.selections,
-        &settings.ui_locale,
-        point,
-        || {
-            use interaction::embedder::hit_test::{
-                RequestType, HitTestPositionAnchor as A, HitTestTextAffinity as F,
-            };
-            let page = frame.Page().expect("child local root");
-            let paint = page.paint_engine.borrow();
-            let queries = LocalFrameQueries {
-                domain,
-                paint: &paint,
-            };
-            let query = CurrentLocalFrameQuery {
-                queries: &queries,
-                frame: frame.clone(),
-                generation: frame.generation.get(),
-            };
-            let location = HitTestLocation::FromPhysicalOffset(*point);
-            let request = HitTestResultRequest::<()>::new(
-                RequestType::kReadOnly as u32 | RequestType::kActive as u32,
-                None,
-            );
-            let result = query
-                .HitTestNoLifecycleUpdate(&location, &request)
-                .expect("prepared child FrameSelection active hit query");
-            let p = result
-                .Result()
-                .GetPositionForInnerNodeOrImageMapImage()?
-                .Value();
-            if p.document != document.GetDocument().RootHandle().Identity() {
-                return None;
-            }
-            Some(layout::values::EditingPositionWithAffinity {
-                position: layout::values::EditingPosition::WithAnchor(
-                    p.node_id?,
-                    p.offset,
-                    match p.anchor {
-                        A::OffsetInAnchor => {
-                            layout::values::EditingPositionAnchorType::OffsetInAnchor
-                        }
-                        A::BeforeAnchor => {
-                            layout::values::EditingPositionAnchorType::BeforeAnchor
-                        }
-                        A::AfterAnchor => {
-                            layout::values::EditingPositionAnchorType::AfterAnchor
-                        }
-                        A::AfterChildren => {
-                            layout::values::EditingPositionAnchorType::AfterChildren
-                        }
-                    },
-                ),
-                affinity: match p.affinity {
-                    F::Downstream => layout::values::EditingTextAffinity::Downstream,
-                    F::Upstream => layout::values::EditingTextAffinity::Upstream,
-                },
-            })
-        },
-    )
 }
 impl PreparedLayoutViewLifecycle for CurrentLocalFrameView<'_> {
     fn Identity(&self) -> LocalChildFrameIdentity {
@@ -474,44 +395,6 @@ impl FrameTree {
         let _document_lease = super::LeaseLayoutDocument(&parent.document);
         let value = read(&parent.layout.borrow());
         value
-    }
-    pub(super) fn MapChildPoint(
-        &self,
-        frame: &LocalFrame,
-        point: gfx::PointF,
-    ) -> gfx::PointF {
-        let point = self.WithParentLayout(frame, |layout| {
-            layout
-                .Query().Output()
-                .expect("prepared parent LayoutView")
-                .Node(frame.state.Owner().unwrap().Id())
-                .expect("native embedded owner")
-                .EmbeddedContentPointToDocument(point)
-        });
-        if frame.parent == self.root {
-            point
-        } else {
-            self.MapChildPoint(&self.Frame(frame.parent).unwrap(), point)
-        }
-    }
-    pub(super) fn MapChildRect(
-        &self,
-        frame: &LocalFrame,
-        rect: gfx::RectF,
-    ) -> gfx::RectF {
-        let rect = self.WithParentLayout(frame, |layout| {
-            layout
-                .Query().Output()
-                .expect("prepared parent LayoutView")
-                .Node(frame.state.Owner().unwrap().Id())
-                .expect("native embedded owner")
-                .EmbeddedContentRectToDocument(rect)
-        });
-        if frame.parent == self.root {
-            rect
-        } else {
-            self.MapChildRect(&self.Frame(frame.parent).unwrap(), rect)
-        }
     }
     /// The non-throttled child LocalFrameViews the local-root Paint walks
     /// (ForAllNonThrottledLocalFrameViews), in tree order, after the
@@ -1178,10 +1061,8 @@ impl LocalFrame {
             // it directly. StyleEngine ignores unchanged values.
             runtime.AttachStyleEnvironment(&page.FrameStyleEnvironment());
             runtime
-                .frame_interaction
-                .get()
+                .Interaction()
                 .expect("Document input owner")
-                .engine
                 .Bind(interaction::mutation::InteractionBinding::WindowPerformance(
                     timing.EventTimingSource(),
                 ));

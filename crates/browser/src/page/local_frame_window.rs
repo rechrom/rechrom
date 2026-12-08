@@ -149,7 +149,7 @@ impl LocalFrameScriptFactory {
                 runtime.interaction_state.clone(),
                 runtime.editing.selections.clone(),
                 clock,
-                owner.engine.clone(),
+                runtime.Interaction().expect("Document input owner precedes Window realm"),
                 owner.controller.clone(),
             ),
         );
@@ -162,8 +162,7 @@ impl LocalFrameScriptFactory {
         }
         interaction.BindFrameDomain(frame.domain.clone());
         interaction.BindRealm(&realm);
-        super::local_frame_scroll::InteractionScrollOwner::new(frame, runtime)
-            .BindBlockingWheelInvalidation(&web_api.DOMBindings().borrow());
+        runtime.ConnectDOMBindings(frame, web_api.DOMBindings());
         if let Some(ring) = frame
             .Page()
             .and_then(|page| page.kill_ring.borrow().clone())

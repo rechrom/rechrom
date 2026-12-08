@@ -44,6 +44,13 @@ pub(crate) struct FrameDocument {
     pub(crate) interaction_scroll:
         RefCell<Option<super::local_frame_scroll::ChildInteractionScroll>>,
     pub(crate) compositor_scroll_pending: Cell<bool>,
+    /// The frame's EventHandler, FrameSelection, Editor and
+    /// InputMethodController for this Document (Blink keeps them on
+    /// LocalFrame and resets them per Document, LocalFrame::
+    /// DidAttachDocument): one `Interaction` per frame, the main frame's as
+    /// an iframe's, attached to the Page's InteractionEngine.
+    pub(crate) interaction: RefCell<Option<interaction::Interaction<'static>>>,
+    /// The Window-less form owners of an iframe Document.
     pub(crate) frame_interaction: std::cell::OnceCell<super::local_frame_focus::FrameInteraction>,
     pub(crate) pending_text_overflow_layout_invalidations: RefCell<Vec<u64>>,
     pub(crate) positions: std::cell::OnceCell<Rc<super::local_frame::ChildResidentEditingPositions>>,
@@ -172,6 +179,7 @@ impl FrameDocument {
             hit_test: Default::default(),
             interaction_scroll: Default::default(),
             compositor_scroll_pending: Default::default(),
+            interaction: Default::default(),
             frame_interaction: Default::default(),
             pending_text_overflow_layout_invalidations: Default::default(),
             positions: Default::default(),
@@ -202,6 +210,28 @@ impl FrameDocument {
         self.document_font_inputs
             .as_ref()
             .expect("a main-frame Document's font inputs")
+    }
+    /// The frame's Interaction for this Document, once attached.
+    pub(super) fn Interaction(&self) -> Option<interaction::Interaction<'static>> {
+        self.interaction.borrow().clone()
+    }
+    /// LocalFrame::DidAttachDocument for `frame` (local_frame.cc:1021-1030):
+    /// the frame's Interaction serves this Document, and the Page's
+    /// InteractionEngine fans the Document out to every unit before anything
+    /// binds over it. The same step for the main frame and an iframe.
+    pub(super) fn AttachInteraction(
+        &self,
+        frame: &super::local_frame::LocalFrame,
+        interaction: interaction::Interaction<'static>,
+    ) {
+        let Some(page) = frame.Page() else {
+            return;
+        };
+        let token = frame.state.Identity();
+        *self.interaction.borrow_mut() = Some(interaction.clone());
+        let engine = page.interaction_engine.Current();
+        engine.AttachFrame(token, interaction);
+        engine.DidBindDocument(token, frame.IsMainFrame(), &self.document.Handle());
     }
     /// The Document's Window, once installed.
     pub(super) fn Window(&self) -> Option<Rc<super::local_frame_window::FrameWindow>> {

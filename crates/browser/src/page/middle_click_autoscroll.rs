@@ -51,12 +51,10 @@ impl AutoscrollFrame for FrameClient {
             .is_some_and(|frame| frame.IsMainFrame())
     }
     fn HasView(&self) -> bool {
-        self.EventHandlerFrameAt().is_some_and(|frame| {
-            if !frame.IsMainFrame() && frame.domain.Frame(frame.token).is_none() {
-                return false;
-            }
-            frame.View().is_some()
-        })
+        // LocalFrame::View of the frame's current Document (none once the
+        // frame left its tree).
+        self.EventHandlerFrameAt()
+            .is_some_and(|frame| frame.View().is_some())
     }
     fn SetPanningCursor(&self, cursor: PanningCursor) {
         use interaction::output::CursorType as C;

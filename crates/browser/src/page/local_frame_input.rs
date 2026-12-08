@@ -8,25 +8,6 @@ use foundation::LayoutUnit;
 use interaction::embedder::event_handler::MouseFrameGeometry;
 use interaction::embedder::hit_test::{HitTestLocation, PagePointerGeometry};
 
-/// The pointer geometry of a child frame's Document `runtime`, until
-/// NativeEventHandlerEmbedding binds the frame's `FrameClient` itself.
-pub(super) struct ChildInputGeometry;
-impl ChildInputGeometry {
-    pub(super) fn new(frame: &Rc<LocalFrame>, runtime: &Rc<FrameDocument>) -> Rc<FrameClient> {
-        ChildFrameClient(frame, runtime)
-    }
-}
-
-/// The client of `frame` bound to its Document `runtime`, which may not be
-/// installed as the frame's current Document yet (FrameClient::For binds the
-/// current one).
-pub(super) fn ChildFrameClient(frame: &Rc<LocalFrame>, runtime: &Rc<FrameDocument>) -> Rc<FrameClient> {
-    Rc::new(FrameClient {
-        frame: Rc::downgrade(frame),
-        document: Some(Rc::downgrade(runtime)),
-    })
-}
-
 /// The frame, its Document and its Page while the client's Document is the
 /// frame's current one.
 fn MouseOwners(client: &FrameClient) -> Option<(Rc<LocalFrame>, Rc<FrameDocument>, Rc<PageState>)> {
@@ -259,13 +240,9 @@ impl MouseFrameGeometry for FrameClient {
             let object = layout.Pointer().MouseCoordinateLayout(node)?;
             layout.Pointer().SimulatedClickRootFrameCenter(&object)?
         };
-        // The root frame view's coordinates are root-frame coordinates
-        // (LocalFrameView::ConvertToRootFrame, ParentFrameView() == nullptr).
-        if self.IsMainFrame() {
-            return Some((point, zoom));
-        }
-        let point = frame.Tree()?.MapChildPoint(
-            &frame,
+        // LocalFrameView::ConvertToRootFrame.
+        let point = frame.Tree()?.MapToRootFrame(
+            frame.state.Identity(),
             gfx::PointF::new(point.left.ToFloat(), point.top.ToFloat()),
         );
         Some((
@@ -351,7 +328,7 @@ impl MouseFrameGeometry for FrameClient {
         let frame = self.Frame()?;
         frame
             .Tree()?
-            .RootPointToFrameFloat(frame.state.Identity(), point)
+            .MapFromRootFrame(frame.state.Identity(), point)
     }
 
     fn RootFrameToViewport(
@@ -393,15 +370,12 @@ impl MouseFrameGeometry for FrameClient {
         &self,
         point: gfx::Point,
     ) -> Option<gfx::Point> {
-        // LocalFrameView::ConvertToRootFrame: the root view
-        // (ParentFrameView() == nullptr) is the identity.
-        if self.IsMainFrame() {
-            return MouseFrameGeometry::HasFrameView(self).then_some(point);
+        // LocalFrameView::ConvertToRootFrame of the frame's view.
+        if !MouseFrameGeometry::HasFrameView(self) {
+            return None;
         }
-        let (frame, _, _) = MouseOwners(self)?;
-        let result = frame
-            .Tree()?
-            .MapChildPoint(&frame, gfx::PointF::new(point.x() as f32, point.y() as f32));
+        let result =
+            self.PointToRootFrame(gfx::PointF::new(point.x() as f32, point.y() as f32))?;
         Some(gfx::Point::new(
             result.x().round() as i32,
             result.y().round() as i32,
@@ -411,17 +385,13 @@ impl MouseFrameGeometry for FrameClient {
         &self,
         rect: gfx::Rect,
     ) -> Option<gfx::Rect> {
-        if self.IsMainFrame() {
-            return MouseFrameGeometry::HasFrameView(self).then_some(rect);
+        if !MouseFrameGeometry::HasFrameView(self) {
+            return None;
         }
-        let (frame, _, _) = MouseOwners(self)?;
-        let rect = frame.Tree()?.MapChildRect(
-            &frame,
-            gfx::RectF::new(
-                gfx::PointF::new(rect.x() as f32, rect.y() as f32),
-                gfx::SizeF::new(rect.width() as f32, rect.height() as f32),
-            ),
-        );
+        let rect = self.RectToRootFrame(gfx::RectF::new(
+            gfx::PointF::new(rect.x() as f32, rect.y() as f32),
+            gfx::SizeF::new(rect.width() as f32, rect.height() as f32),
+        ))?;
         Some(gfx::Rect::new(
             gfx::Point::new(rect.x().floor() as i32, rect.y().floor() as i32),
             gfx::Size::new(rect.width().ceil() as i32, rect.height().ceil() as i32),
@@ -450,7 +420,7 @@ impl FrameDocument {
         FrameClient::ForPreparedDocument(frame, self).InstallSelectControlHost(engine, self);
         // The frame's LocalFrameView services, bound to this Document (it may
         // not be the frame's current Document yet).
-        let client = ChildFrameClient(frame, self);
+        let client = FrameClient::ForPreparedDocument(frame, self);
         engine.Bind(interaction::mutation::InteractionBinding::MouseFrameGeometry(Some(
             client.clone(),
         )));
@@ -640,11 +610,8 @@ impl FrameTree {
         let mut ancestor = Some(source);
         while let Some(token) = ancestor {
             notify(token);
-            ancestor = if token == self.root {
-                None
-            } else {
-                self.Frame(token).map(|frame| frame.parent)
-            };
+            // Frame::Parent; the main frame has none.
+            ancestor = self.Frame(token).map(|frame| frame.parent);
         }
         let Some(source_document) = self.Document(source) else {
             return;
@@ -701,18 +668,12 @@ impl FrameTree {
     ) -> Option<T> {
         let engine = self.FocusInteraction(token)?;
         let document = self.Document(token)?.Handle();
+        // LocalFrame::DomWindow of the frame, the main frame's included.
         let window = self
-            .Frame(token)
+            .FrameOrMain(token)
             .and_then(|frame| frame.DomWindow())
             .filter(|window| Rc::ptr_eq(&window.document.Handle(), &document));
-        let owner = if token == self.root {
-            self.script_factory
-                .get()
-                .and_then(|factory| factory.RootInteraction())
-        } else {
-            window.as_ref().map(|window| window.interaction.clone())
-        };
-        let Some(owner) = owner else {
+        let Some(owner) = window.as_ref().map(|window| window.interaction.clone()) else {
             return Some(run(&engine, &document));
         };
         let script = self.script_factory.get()?.script.upgrade()?;
@@ -777,27 +738,10 @@ impl FrameTree {
                 self.WithInputListeners(frame.state.Identity(), |engine, _| {
                     window.interaction.CompleteFormSubmissions(engine)
                 });
-            } else {
-                runtime.CompleteNoScriptFormSubmissions(&frame, &owner.engine);
+            } else if let Some(engine) = runtime.Interaction() {
+                runtime.CompleteNoScriptFormSubmissions(&frame, &engine);
             }
         }
-    }
-    pub(super) fn RootPointToFrameFloat(
-        &self,
-        token: u64,
-        point: gfx::PointF,
-    ) -> Option<gfx::PointF> {
-        if token == self.root {
-            return Some(point);
-        }
-        let frame = self.Frame(token)?;
-        let point = self.RootPointToFrameFloat(frame.parent, point)?;
-        self.WithParentLayout(&frame, |layout| {
-            layout
-                .Query().Output()?
-                .Node(frame.state.Owner()?.Id())?
-                .DocumentPointToEmbeddedContent(point)
-        })
     }
     pub(super) fn HitInputTarget(
         &self,
