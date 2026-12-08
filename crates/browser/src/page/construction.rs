@@ -90,7 +90,6 @@ impl Page {
         Self {
             previous_document_frame_sequence: 0,
             begin_frame,
-            committed_main: state.MainDocument(),
             state,
             painted_sequence: None,
             cursor_position: None,
@@ -206,7 +205,6 @@ impl PageState {
             // Editing behavior and the UI locale are Page/embedder settings,
             // not Document state; navigation keeps the live values.
             interaction_text_settings: RefCell::new(None),
-            dirty: Cell::new(true),
             paint_resources_dirty: Cell::new(false),
             animation_begin_frame_requested: Cell::new(false),
             // Page::GetChromeClient: the Page's one ChromeClientImpl.
@@ -288,7 +286,7 @@ impl PageState {
             .ValidationMessageClient()
             .HideValidationMessageImmediately();
         *self.paint_engine.borrow_mut() = paint::PaintEngine::new();
-        self.dirty.set(true);
+        self.widget.SetNeedsBeginMainFrame();
         self.paint_resources_dirty.set(false);
         self.animation_begin_frame_requested.set(false);
         // Commit owns the document-token transition. Cancel the old detection

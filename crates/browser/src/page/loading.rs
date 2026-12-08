@@ -116,12 +116,10 @@ impl Page {
     }
 
     /// The main frame committed a Document in this `&mut self` call: the
-    /// Page's `&self` reads move to it and the Page's per-Document UI caches
-    /// start over. Frame-owned adapters carry no retained pointer into the
+    /// Page's per-Document UI caches start over. Frame-owned adapters carry no retained pointer into the
     /// old Document; their next use binds the replacement's Layout and
     /// Interaction.
     pub(super) fn DidInstallNewDocument(&mut self) {
-        self.committed_main = self.state.MainDocument();
         if let Some(sequence) = self.painted_sequence.take() {
             self.previous_document_frame_sequence = sequence;
         }

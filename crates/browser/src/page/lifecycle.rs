@@ -404,7 +404,7 @@ impl Page {
         let mut heap_scope = foundation::LayoutHeapScope::new();
         heap_scope.DeferCollection();
         let mut trace = browser_tracing::span("lifecycle", "Page.UpdateFrameIfNeeded");
-        trace.set("dirty", self.state.dirty.get() as u8 as f64);
+        trace.set("dirty", self.state.widget.NeedsBeginMainFrame() as u8 as f64);
         trace.set("presented", 0.0);
         // ScrollableArea::DidCompositorScroll committed the offset before
         // this lifecycle refreshes the scroll paint properties; a caret
@@ -432,7 +432,7 @@ impl Page {
         }
         // WidgetBase's needs_begin_main_frame: nothing scheduled a visual
         // update (LocalFrameView::ScheduleAnimation) since the last one.
-        if !self.state.dirty.get() {
+        if !self.state.widget.NeedsBeginMainFrame() {
             trace.set("clean", 1.0);
             return Ok(());
         }
@@ -644,7 +644,7 @@ impl Page {
                 // (PaintMutation::CancelDeferredPropertyUpdates).
                 self.state
                     .ApplyAnimationMutation(animation::AnimationMutation::CommitPaint);
-                self.state.dirty.set(false);
+                self.state.widget.ClearNeedsBeginMainFrame();
                 // DirectlyUpdateCompositedOpacityValue / DirectlyUpdateTransform
                 // never enter Blink's paint lifecycle: no post-paint
                 // observers, no LocalDOMWindow::DidPaint.
@@ -770,7 +770,7 @@ impl Page {
                     .ApplyAnimationMutation(animation::AnimationMutation::CommitPaint);
             }
             self.state.paint_resources_dirty.set(false);
-            self.state.dirty.set(false);
+            self.state.widget.ClearNeedsBeginMainFrame();
         }
         if let Some(window) = self.MainWindow() {
             let _trace = browser_tracing::span("lifecycle", "Page.ScriptsDidPaint");
@@ -1175,11 +1175,11 @@ impl PageState {
 impl PageState {
     /// A change that needs the lifecycle on the next frame.
     pub(super) fn ScheduleVisualUpdate(&self) {
-        self.dirty.set(true);
+        self.widget.SetNeedsBeginMainFrame();
     }
     /// Requests a frame (LocalFrameView::ScheduleAnimation).
     pub(super) fn ScheduleFrame(&self) {
-        self.dirty.set(true);
+        self.widget.SetNeedsBeginMainFrame();
     }
 }
 

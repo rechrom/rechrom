@@ -781,8 +781,6 @@ struct PageState {
     system_fonts: RefCell<Box<dyn font_engine::system::SystemFontProvider>>,
     interaction_text_settings:
         RefCell<Option<interaction::embedder::hit_test::InteractionTextSettings>>,
-    /// The widget needs a frame (ChromeClient::ScheduleAnimation).
-    dirty: Cell<bool>,
     /// An owner reported a Paint-visible change that left no Document
     /// impact (a resource's content, a canvas frame, a paint-only
     /// invalidation): the next update runs Paint rather than returning
@@ -1452,22 +1450,61 @@ impl Default for PageThreads {
 }
 
 // cpp: browser/browser.h:69-95
+/// A host read of the main frame's current Document (`Page::Document`,
+/// `GetLayoutEngine`, `LeaseLayoutDocument`): the borrow and the
+/// FrameDocument it borrows from, read from the main LocalFrame per call
+/// and held together, so the borrow never outlives its owner. Derefs to the
+/// borrowed value.
+pub struct MainFrameRef<'a, T> {
+    // Declared first, so it drops before the FrameDocument it borrows.
+    value: T,
+    document: Rc<FrameDocument>,
+    page: std::marker::PhantomData<&'a Page>,
+}
+
+impl<'a, T> MainFrameRef<'a, T> {
+    fn New(page: &'a Page, borrow: impl FnOnce(&'a FrameDocument) -> T) -> Self {
+        let document = page.state.MainDocument();
+        // SAFETY: `borrow` reads the FrameDocument `document` keeps alive.
+        // The guard owns that Rc, never exposes `value` by move, and drops
+        // `value` first; moving the guard moves the Rc, not the
+        // FrameDocument, so the borrowed address stays valid.
+        let main: &'a FrameDocument = unsafe { &*Rc::as_ptr(&document) };
+        Self {
+            value: borrow(main),
+            document,
+            page: std::marker::PhantomData,
+        }
+    }
+}
+
+impl<'a, T> MainFrameRef<'a, Option<T>> {
+    fn Transpose(self) -> Option<MainFrameRef<'a, T>> {
+        let MainFrameRef {
+            value,
+            document,
+            page,
+        } = self;
+        Some(MainFrameRef {
+            value: value?,
+            document,
+            page,
+        })
+    }
+}
+
+impl<T: std::ops::Deref> std::ops::Deref for MainFrameRef<'_, T> {
+    type Target = T::Target;
+    fn deref(&self) -> &T::Target {
+        &self.value
+    }
+}
+
 /// One persistent Page lifecycle, independent of whether scripts are enabled.
 pub struct Page {
     previous_document_frame_sequence: u64,
     begin_frame: widget::PageBeginFrame,
     state: Rc<PageState>,
-    /// The main frame's FrameDocument as of the Page's last completed commit
-    /// (`DidInstallNewDocument`), a cached handle on
-    /// `FrameTree().main_frame`'s current Document. The Page's `&self` reads
-    /// that lend borrows to the host (`Document`, `GetLayoutEngine`,
-    /// `LeaseLayoutDocument`) borrow it: it changes only through
-    /// `&mut self`, so no borrow it lends outlives it. A commit runs inside a
-    /// `&mut self` call and refreshes it before it returns, so it is the
-    /// current Document whenever such a read can run; holding the replaced
-    /// one until then keeps it alive for the rest of that call. (The
-    /// borrowed host doors keep it until they stop lending borrows.)
-    committed_main: Rc<FrameDocument>,
     /// LocalFrameView::paint_frame_count_ of the local root for its current
     /// main Document: the sequence of the last presented frame, None before
     /// the Document's first (Document::RenderingHasBegun).
@@ -1544,7 +1581,7 @@ impl Page {
             .sum();
         let diagnostics = PageMemoryDiagnostics {
             loading: self.IsLoading(),
-            dirty: self.state.dirty.get(),
+            dirty: self.state.widget.NeedsBeginMainFrame(),
             styles_resolved: self.state.FrameStyleAndImpactClean(&self.state.MainDocument()),
             pending_scroll_updates: self.state.MainDocument().document.PendingScrollUpdateCount(),
             frame_sequence: self.painted_sequence,
@@ -1892,8 +1929,9 @@ impl Page {
     pub fn URL(&self) -> String {
         self.state.MainFrameLoader().Query().CurrentURL().to_owned()
     }
-    pub fn Document(&self) -> std::cell::Ref<'_, DOM> {
-        self.CommittedMain().document.borrow()
+    /// The main frame's current Document (LocalFrame::GetDocument).
+    pub fn Document(&self) -> MainFrameRef<'_, std::cell::Ref<'_, DOM>> {
+        MainFrameRef::New(self, |main| main.document.borrow())
     }
     /// The main frame's title as Document::DispatchDidReceiveTitle reports it
     /// to the browser: the canonical document title, shortened to
@@ -1925,22 +1963,16 @@ impl Page {
     }
     /// Read-only access to resident native state for diagnostics.
     #[doc(hidden)]
-    pub fn GetLayoutEngine(
-        &self,
-    ) -> std::cell::Ref<'_, layout::LayoutEngine> {
-        self.CommittedMain().layout.borrow()
+    pub fn GetLayoutEngine(&self) -> MainFrameRef<'_, std::cell::Ref<'_, layout::LayoutEngine>> {
+        MainFrameRef::New(self, |main| main.layout.borrow())
     }
     /// The Document lease a host read over [`Self::GetLayoutEngine`] holds
     /// so the LayoutObjects it reads resolve their nodes
     /// (LayoutObject::GetNode); see [`LeaseLayoutDocument`].
-    pub fn LeaseLayoutDocument(&self) -> Option<layout::lifecycle::HeldDocumentLease<'_>> {
-        LeaseLayoutDocument(&self.CommittedMain().document)
-    }
-    /// The main frame's FrameDocument the Page's `&self` reads borrow
-    /// (`committed_main`).
-    fn CommittedMain(&self) -> &FrameDocument {
-        debug_assert!(self.state.IsMainDocument(&self.committed_main));
-        &self.committed_main
+    pub fn LeaseLayoutDocument(
+        &self,
+    ) -> Option<MainFrameRef<'_, layout::lifecycle::HeldDocumentLease<'_>>> {
+        MainFrameRef::New(self, |main| LeaseLayoutDocument(&main.document)).Transpose()
     }
     /// The presented frame (`PresentedFrame`), built from the lifecycle's
     /// owners when read.

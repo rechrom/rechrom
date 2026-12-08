@@ -59,7 +59,7 @@ impl Page {
     /// below kPaintClean since the presented frame.
     pub(super) fn CompleteLifecycleForImmediateInput(&mut self) -> io::Result<()> {
         let frames_clean = self.HasPresentedFrame() && self.state.AllFramesPaintClean();
-        if !self.state.dirty.get() && frames_clean {
+        if !self.state.widget.NeedsBeginMainFrame() && frames_clean {
             return Ok(());
         }
         if self.HasPresentedFrame() && !frames_clean {

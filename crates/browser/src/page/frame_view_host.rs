@@ -332,7 +332,7 @@ impl FrameHost for FrameViewHost {
         let cursor_cache_key = {
             let dom_document = dom_ref.GetDocument();
             let style_state = dom_document.StyleState();
-            let clean = !page.dirty.get()
+            let clean = !page.widget.NeedsBeginMainFrame()
                 && !style_state.all_dirty
                 && style_state.changes.is_empty()
                 && style_state.dirty_style_elements.is_empty()
