@@ -15,7 +15,7 @@ pub use crate::default_actions_unit::input_type::{
 };
 pub use crate::frame::FormDataCreation;
 pub use crate::interaction_contract::{
-    FormNavigationPreparation, FormSubmissionParameters, FormSubmissionScheduling,
+    FormSubmissionParameters, FormSubmissionScheduling,
     InteractionDOMMutationEmitter, InteractionEffect, InteractionOutput, InteractionOutputEmitter,
     InteractionResult, InteractionStateMutation, PreparedFormSubmission,
 };

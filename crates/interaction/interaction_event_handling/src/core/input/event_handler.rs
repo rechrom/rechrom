@@ -791,7 +791,7 @@ impl EventHandlerCursorState {
 /// services to this owner; it never constructs another mouse/gesture state.
 pub struct EventHandlerState {
     timer_generations_: [Cell<u64>; 3],
-    delayed_navigation_task_handle_: RefCell<Option<Rc<dyn interaction_default::core::html::html_anchor_element::AnchorNavigationTaskHandle>>>,
+    delayed_navigation_task_handle_: RefCell<Option<Rc<dyn std::any::Any>>>,
     cursor_state_: Rc<EventHandlerCursorState>,
     capturing_subframe_element_: RefCell<Option<dom::Node>>,
     last_mouse_move_event_subframe_: RefCell<Option<Rc<()>>>,
@@ -808,8 +808,7 @@ impl EventHandlerState {
     pub fn SetDelayedNavigationTaskHandle(
         &self,
         handle: Rc<
-            dyn interaction_default::core::html::html_anchor_element::AnchorNavigationTaskHandle,
-        >,
+            dyn std::any::Any>,
     ) {
         let previous = self.delayed_navigation_task_handle_.replace(Some(handle));
         drop(previous);
@@ -1395,8 +1394,7 @@ impl<'scope> EventHandler {
     pub fn SetDelayedNavigationTaskHandle(
         &self,
         handle: Rc<
-            dyn interaction_default::core::html::html_anchor_element::AnchorNavigationTaskHandle,
-        >,
+            dyn std::any::Any>,
     ) {
         self.state_.SetDelayedNavigationTaskHandle(handle);
     }

@@ -7,7 +7,9 @@
 //! every outside input through `Apply(InteractionMutation, TurnScope)`, every
 //! construction-time service through `Bind(InteractionBinding)`, and answers
 //! reads through `Query()`; [`InteractionEngine`] owns the Page's frames and
-//! runs `Apply` inside the frame's script realm (`Advance`). Outside code
+//! applies one turn of a frame (`Apply`, with the script runtime the
+//! `TurnScope` lends) and emits every frame's outputs through the Page's one
+//! sink. Outside code
 //! names only these owners and the topics below.
 
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
@@ -23,7 +25,6 @@ pub(crate) mod event_handling_unit;
 pub(crate) mod focus_unit;
 pub(crate) mod frame;
 pub(crate) mod frame_attachment;
-pub(crate) mod frame_client;
 pub(crate) mod frame_host;
 pub(crate) mod frame_tasks;
 pub(crate) mod hit_testing_unit;

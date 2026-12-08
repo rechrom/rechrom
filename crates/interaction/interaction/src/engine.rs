@@ -1,11 +1,11 @@
 //! `InteractionEngine`: the Page-facing interaction entity.
 //!
 //! See `crates/interaction/README.md` ("Ownership and call graph", plan step
-//! B1). The engine owns one entry per LocalFrame document and takes every
-//! input, timer and task as an [`InteractionMutation`] through
-//! [`InteractionEngine::Advance`], which runs the frame's
-//! `Interaction::Apply` door inside the one injected service,
-//! [`DispatchHost`].
+//! B1). The engine owns one entry per LocalFrame document, created by
+//! [`InteractionEngine::Attach`], and takes every input, timer and task as
+//! an [`InteractionMutation`] through [`InteractionEngine::Apply`], one turn
+//! of the frame with the script runtime its [`TurnScope`] lends. Every
+//! frame's outputs leave through the Page's one sink with the frame's id.
 
 use std::cell::RefCell;
 
@@ -14,14 +14,12 @@ use crate::frame_attachment::{
 };
 use crate::frame_host::{FrameClients, FrameHostBinding};
 use crate::interaction_contract::{InteractionDocument, InteractionOutputEmitter, InteractionResult};
-use crate::mutation::{FrameTurn, InteractionBinding};
+use crate::mutation::InteractionBinding;
 use crate::native_interaction::InteractionError;
 use crate::page_interaction::Interaction;
 use interaction_hit_testing::frame::{FrameTreeChildFrames, LifecycleTarget};
 
-pub use crate::mutation::{
-    DispatchHost, InteractionFrameId, InteractionMutation, TurnScope,
-};
+pub use crate::mutation::{InteractionFrameId, InteractionMutation, TurnScope};
 
 #[derive(Default)]
 pub struct InteractionEngine {
@@ -206,7 +204,7 @@ impl InteractionEngine {
     }
 
     /// The frame's current delegate. Transitional: callers that still reach
-    /// the delegate directly move to `Advance` or a unit input in the C steps.
+    /// the delegate directly move to `Apply` or a unit input.
     pub fn Frame(&self, frame: &InteractionFrameId) -> Option<Interaction<'static>> {
         self.frames
             .borrow()
@@ -215,29 +213,6 @@ impl InteractionEngine {
             .map(|(_, interaction)| interaction.clone())
     }
 
-
-    /// One mutation of `frame`, applied through the frame's
-    /// `Interaction::Apply` door inside `host`'s script realm.
-    pub fn Advance(
-        &self,
-        frame: &InteractionFrameId,
-        mutation: InteractionMutation<'_>,
-        turn: TurnScope<'_>,
-        host: &mut dyn DispatchHost,
-    ) -> Result<InteractionResult, InteractionError> {
-        let delegate = self.Frame(frame).ok_or(InteractionError::DetachedFrame)?;
-        let mut mutation = Some((mutation, turn));
-        let mut result = None;
-        host.RunWithListeners(&delegate, &mut |engine| {
-            let Some((mutation, turn)) = mutation.take() else {
-                return;
-            };
-            result = Some(engine.Apply(mutation, turn));
-        });
-        // A host that cannot enter the frame's realm (its Window went away
-        // during the turn) did not run it.
-        result.unwrap_or(Err(InteractionError::DetachedFrame))
-    }
 
     // --- R9 contract: one attach, one sink, one script turn. ---
 
@@ -291,6 +266,9 @@ impl InteractionEngine {
             chrome: clients.clone(),
             scheduler: clients,
         }));
+        // LocalFrame::Client(): anchors and form submission navigate through
+        // the frame's LocalFrameClient.
+        interaction.SetLocalFrameClient(attachment.client.clone());
         let mut attachments = self.attachments.borrow_mut();
         attachments.retain(|(id, _)| *id != frame);
         attachments.push((frame, attachment));
@@ -309,29 +287,19 @@ impl InteractionEngine {
 
     /// The input door of the Page's engine: one mutation of `frame` applied
     /// through the frame's `Interaction::Apply`. When the turn lends a
-    /// script runtime (the caller is already inside script), the frame's
-    /// listeners run in it; otherwise the turn runs with the frame's own
-    /// listeners and the embedder has entered the frame Window's realm around
-    /// the call.
+    /// script runtime (the caller is already inside script, or the embedder
+    /// opened the frame Window's realm around the turn), the frame's
+    /// listeners run in it through the Window's `WindowEventListeners`; a
+    /// turn lending none reaches no author listener.
     pub fn Apply(
         &self,
         frame: InteractionFrameId,
         mutation: InteractionMutation<'_>,
-        turn: FrameTurn<'_>,
+        turn: TurnScope<'_>,
     ) -> Result<InteractionResult, InteractionError> {
         let delegate = self.Frame(&frame).ok_or(InteractionError::DetachedFrame)?;
-        let FrameTurn { scope, script } = turn;
-        let result = match script {
-            Some(script) => {
-                let scoped = delegate.WithScriptInvocation(script);
-                let result = scoped.Apply(mutation, scope);
-                result
-            }
-            None => delegate.Apply(mutation, scope),
-        };
-        result
+        delegate.Apply(mutation, turn)
     }
-
     /// FrameCaret::UpdateAppearance / DragCaret and LayoutSelection::Commit's
     /// paint invalidation for `frame` (frame_caret.cc, layout_selection.cc),
     /// run once per lifecycle and per input; `restart_blink` restarts the

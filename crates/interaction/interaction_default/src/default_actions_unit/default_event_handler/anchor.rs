@@ -1,7 +1,8 @@
 //! Production HTMLAnchorElementBase/HTMLAreaElement default-action projection.
 //! Chromium: html_anchor_element.cc:137-206,366-430,441-531; node.cc:3407-3426.
-//! Live DOM facts, canonical EventRef, resident Layout and retained loader host
-//! reach the translated source directly. This adapter makes no navigation policy.
+//! Live DOM facts, canonical EventRef, resident Layout and the anchor's
+//! LocalFrame (`AnchorFrame`, its LocalFrameClient behind it) reach the
+//! translated source directly. This projection makes no navigation policy.
 use super::*;
 use crate::core::{
     html::{
@@ -49,7 +50,7 @@ pub(super) fn HandleDefaultEvent(
         return false;
     }
     let Some(host) = context.anchor_navigation.clone() else {
-        panic!("anchor default action requires its LocalFrame loader host");
+        panic!("anchor default action requires its LocalFrame and LocalFrameClient");
     };
     let anchor = context.default_action_state.Anchor(owner, || {
         HTMLAnchorElementBase::new(Rc::new(AnchorEnvironment {
@@ -127,7 +128,7 @@ pub(crate) struct AnchorEnvironment {
     node: u64,
     targets: Rc<interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets>,
     state: Rc<RefCell<dom::UserInteractionState>>,
-    host: Rc<dyn AnchorNavigationHost>,
+    host: Rc<dyn AnchorFrame>,
 }
 impl AnchorEnvironment {
     fn Attribute(&self, name: &str) -> Option<String> {
@@ -266,14 +267,8 @@ impl AnchorEnvironment {
             request,
         );
     }
-    pub(crate) fn PostDelayedNavigationTask(
-        &self,
-        task: Box<dyn FnOnce()>,
-    ) -> Rc<dyn AnchorNavigationTaskHandle> {
+    pub(crate) fn PostDelayedNavigationTask(&self, task: Box<dyn FnOnce()>) {
         self.host.PostDelayedNavigationTask(task)
-    }
-    pub(crate) fn SetDelayedNavigationTaskHandle(&self, handle: Rc<dyn AnchorNavigationTaskHandle>) {
-        self.host.SetDelayedNavigationTaskHandle(handle);
     }
     /// The hyperlink FrameLoadRequest of HTMLAnchorElement::NavigateToHyperlink
     /// (html_anchor_element.cc:500-531): `FrameLoadRequest(GetDocument().
@@ -301,7 +296,7 @@ impl AnchorEnvironment {
             environment,
             NavigationInitiator {
                 origin,
-                state_token: self.host.InitiatorStateToken(),
+                state_token: self.host.Client().InitiatorStateToken(),
                 document_token: Some(document_token),
                 world_id: invocation.map_or(0, |i| i.WorldId()),
                 source_location: invocation.and_then(|i| i.CaptureStackSourceLocation()),
@@ -325,7 +320,7 @@ impl AnchorEnvironment {
         request: &Rc<FrameLoadRequest>,
         target: &str,
     ) -> AnchorNavigationLookup {
-        self.host.FindOrCreateFrameForNavigation(request, target)
+        self.host.Client().FindOrCreateFrameForNavigation(request, target)
     }
     /// RuntimeEnabledFeatures::HrefTranslateEnabled (origin trial, off by
     /// default; html_anchor_element.cc:516).

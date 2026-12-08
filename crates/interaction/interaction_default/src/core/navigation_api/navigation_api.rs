@@ -13,7 +13,7 @@ use super::{
 mod methods;
 use crate::bindings::core::v8::script_promise::{ScriptInvocation, ScriptNativeObject};
 use crate::core::html::anchor_element_utils::{
-    AnchorNavigationApi, DownloadNavigateEventParams, NavigateDispatchResult,
+    DownloadNavigateEventParams, NavigateDispatchResult,
 };
 pub use interaction_event_dispatch::bindings::script_invocation::{ScriptValue, SerializedScriptValue};
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
@@ -938,8 +938,10 @@ impl NavigationApi {
         invocation.TraceNativeObject(self.Retain());
     }
 }
-impl AnchorNavigationApi for NavigationApi {
-    fn DispatchNavigateEvent(
+/// The anchor download navigation steps of anchor_element_utils.cc
+/// HandleDownloadAttribute, reached through LocalFrameClient.
+impl NavigationApi {
+    pub fn DispatchNavigateEvent(
         &self,
         invocation: &dyn ScriptInvocation,
         p: DownloadNavigateEventParams,
@@ -956,7 +958,7 @@ impl AnchorNavigationApi for NavigationApi {
         *params.source_element.borrow_mut() = Some(p.source_element);
         self.Dispatch(invocation, Rc::new(params))
     }
-    fn InformAboutCanceledNavigationDropped(&self, invocation: &dyn ScriptInvocation) {
+    pub fn InformAboutCanceledNavigationDropped(&self, invocation: &dyn ScriptInvocation) {
         self.InformAboutCanceledNavigation(invocation, CancelNavigationReason::Dropped);
     }
 }

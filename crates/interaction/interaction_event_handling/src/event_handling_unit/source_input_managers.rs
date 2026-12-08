@@ -12,7 +12,7 @@ use std::rc::Rc;
 /// the unbuffered request inside the synchronous input callback; it is never
 /// a queue of DOM work or a copy of PointerEventManager state.
 pub struct PointerFrameInputState {
-    pub anchor_navigation: RefCell<Option<Rc<dyn interaction_default::core::html::html_anchor_element::AnchorNavigationHost>>>,
+    pub anchor_navigation: RefCell<Option<Rc<dyn interaction_default::core::html::html_anchor_element::AnchorFrame>>>,
     pub identity: Rc<()>,
     pub activation: RefCell<UserActivationState>,
     pub unbuffered_requested: Cell<bool>,

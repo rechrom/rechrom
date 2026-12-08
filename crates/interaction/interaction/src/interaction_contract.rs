@@ -39,8 +39,6 @@ pub struct FormSubmissionParameters {
     pub enctype: String,
 }
 
-/// The DefaultActionsUnit's synchronous FrameLoader preparation (C6b).
-pub use interaction_default::default_actions_unit::FormNavigationPreparation;
 #[derive(Clone, Debug)]
 pub struct PreparedFormSubmission {
     pub token: crate::input_type::FormSubmissionToken,
