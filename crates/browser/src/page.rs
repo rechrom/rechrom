@@ -15,13 +15,12 @@ mod frame_client;
 pub(crate) use frame_client::FrameClient;
 mod frame_dom_host;
 mod frame_events;
-mod frame_loader;
-pub(crate) use frame_document::FrameDocument;
+mod frame_resources;
+pub(crate) use frame_document::{FrameDocument, LocalDOMWindow};
 mod document_images;
 mod tasks;
 mod loading;
 mod compositor_host;
-mod script_host;
 mod animations;
 mod construction;
 mod routing;
@@ -49,7 +48,6 @@ use dom::{
     dom_mutation::DOMMutationType, persistent_document::DOMNodeType, Document,
     UserInteractionState, DOM,
 };
-use weborigin::content_security_policy::CSPRequestPolicy;
 use foundation::LifecycleInvalidation;
 use image_decoders::image_decoder::ImageDecoder;
 use image_resource::DocumentImageDecoder;
@@ -69,7 +67,6 @@ use layout::{
     result::{FragmentKind, PaintResources},
 };
 pub use loader::LoaderStatus;
-use loader::LoaderEngine;
 use script_runner::{script_scheduler::ScriptLoadClient, LoaderScriptHost};
 pub use paint::artifact::{CaretGeometry, PaintArtifact, PaintRect as CaretRect};
 use raster::RasterEngine;
@@ -95,55 +92,6 @@ use webapi::{
     realm_global::WindowJavaScriptBindings,
 };
 
-/// FrameFetchContext's security sources for one Document's fetcher: images
-/// read the document's current security context, fonts read the requesting
-/// document's. Root and child documents install the same pair.
-fn InstallFrameFetchSecurity(
-    resources: &document_resources::DocumentResourceFetcher,
-    document: Rc<RefCell<DOM>>,
-) {
-    resources.SetHTMLImageFetchSecurity(Rc::new(move || {
-        FrameFetchSecurity(document.borrow().GetDocument())
-    }));
-    resources.SetFontFetchSecuritySource(Rc::new(FrameFetchSecurity));
-}
-
-fn FrameFetchSecurity(document: &Document) -> Arc<loader::document_loader::RawFetchSecurityContext> {
-    let security = document.SecurityContext();
-    let client_security = loader::document_loader::DeriveRawLocalNetworkClientSecurityState(
-        security.AddressSpace(),
-        security.IsSecureContext(),
-        false,
-        false,
-        false,
-    );
-    let frame = loader::document_loader::RawFetchFrameSecurity {
-        origin: security.Origin().ProtectedOriginForRequest(),
-        settings: loader::document_loader::RawFetchFrameSettings {
-            strict_mixed_content_checking: false,
-            strictly_block_blockable_mixed_content: false,
-            allow_running_insecure_content: false,
-        },
-        block_all_mixed_content: document
-            .ContentSecurityPolicy()
-            .PrepareRequestURL(document.BaseURL().AsStr())
-            .block_all_mixed_content,
-    };
-    Arc::new(loader::document_loader::RawFetchSecurityContext {
-        current_frame: Some(frame.clone()),
-        top_frame: Some(frame),
-        current_frame_is_top: true,
-        content_settings_client: None,
-        mixed_content_autoupgrade: true,
-        local_network_access_checks: false,
-        target_address_space: security.AddressSpace(),
-        local_network_access_client_security_state: Some(client_security),
-        block_local_request: false,
-        local_network_access_policy: None,
-        keepalive_redirect_frame: None,
-        address_space_overrides: None,
-    })
-}
 struct PageCompositorExecutor {
     executor: Arc<dyn executor::Executor>,
     origin: std::time::Instant,
@@ -584,8 +532,9 @@ pub trait WebViewClient {
 /// frame's LocalFrameClient calls (third_party/blink/renderer/core/frame/
 /// local_frame_client.h), forwarded as LocalFrameClientImpl does: navigation,
 /// commit, history, load progress, focus, clipboard and console reports of
-/// one frame. The Page holds the main frame's; child frames route theirs
-/// through it.
+/// one frame. The host supplies the main frame's; each child frame's
+/// LocalFrameClientImpl binds a SubframeWebClient, which forwards to it
+/// (page/local_frame_client.rs).
 pub trait WebLocalFrameClient {
     /// Clipboard and content-setting facts are per frame in Blink
     /// (`LocalFrame::GetSystemClipboard`, `LocalFrame::GetContentSettingsClient`
@@ -707,50 +656,6 @@ pub trait WebLocalFrameClient {
 /// it into its two up-interfaces at construction.
 pub trait PageClient: WebViewClient + WebLocalFrameClient {}
 impl<T: WebViewClient + WebLocalFrameClient + ?Sized> PageClient for T {}
-/// One main Document's parser client: after a navigation replaced that
-/// Document it no longer drives the Page's lifecycle.
-struct ScriptClient(Rc<RefCell<dyn WebLocalFrameClient>>, MainDocumentPage);
-impl ScriptLoadClient for ScriptClient {
-    fn DidPumpParser(&mut self) {
-        if let Some(state) = self.1.upgrade() {
-            state.InvalidateLayoutOutput();
-            state.InvalidateStyle();
-            // The parser has returned the same Document arena and released
-            // its borrow. Complete allocation/attribute lifecycle effects
-            // before the scheduler admits queued parser or async scripts.
-            dom::attribute_lifecycle::DrainAttributeLifecycle(&state.MainDocument().document.Handle());
-            state.DrainPopupLifecycleWithoutScript();
-        }
-    }
-    fn DidPumpParserWithRuntime(
-        &mut self,
-        runtime: &mut dyn JavaScriptRuntime,
-        realm: &JavaScriptRealm,
-    ) {
-        self.DidPumpParser();
-        if let Some(state) = self.1.upgrade() {
-            runtime
-                .WithHostRuntime(realm, &mut |runtime| {
-                    state.DrainPopupLifecycleWithRuntime(runtime)
-                })
-                .unwrap_or_else(|error| std::panic::panic_any(error));
-        }
-    }
-    fn DidApplyStyleSheet(&mut self, _: &str) {
-        if let Some(state) = self.1.upgrade() {
-            // A stylesheet first invalidates computed style. Whether it also
-            // invalidates geometry is decided by the computed-style diff in
-            // ResolveStyles, matching Blink's style/layout lifecycle split.
-            state.InvalidateStylePreservingGeometry();
-        }
-    }
-    fn DidReportScriptError(&mut self, e: &JavaScriptException) {
-        self.0.borrow_mut().DidReportScriptError(e);
-    }
-    fn DidFailResource(&mut self, url: &str, message: &str) {
-        self.0.borrow_mut().DidFailResource(url, message);
-    }
-}
 
 #[cfg(test)]
 mod layout_output_tests;
@@ -855,11 +760,13 @@ struct PageState {
     native_file_reader: RefCell<Option<Arc<dyn fileapi::NativeFileReader>>>,
     kill_ring: RefCell<Option<Rc<dyn interaction::embedder::editing::KillRingPlatform>>>,
     context_menu_widget_geometry: Cell<Option<interaction::embedder::event_handler::NativeContextMenuWidgetGeometry>>,
-    frame_owner_loading_client: std::cell::OnceCell<Rc<dyn dom::frame_owner_loading::FrameOwnerLoadingClient>>,
+    /// Page::MainFrame and its descendants. Every frame, the main frame
+    /// included, holds its own FrameLoader, LocalFrameClient, Document and
+    /// Window.
     local_frames: Rc<local_frame::FrameTree>,
-    /// The main frame's LocalFrameView; it survives Document swaps, as a
-    /// child frame's view does.
-    main_frame_view: Rc<local_frame::LocalFrameView>,
+    /// The Agent every Window of the Page runs in (WindowAgent with the
+    /// Agent's ScriptController); None for a scriptless Page.
+    window_agent: Option<Rc<script_runner::window_agent::WindowAgent>>,
     // The Page's compositor clock and task runners (cc's injected
     // executors), and the RasterEngine of the document sequence (drag
     // images, VideoFrameSubmitter resources; the internal presenter's impl
@@ -925,9 +832,6 @@ struct PageState {
     constraints: Rc<RefCell<ConstraintSpace>>,
     platform_fonts: font_engine::description::FontFaceCatalog,
     visual_viewport_identity: u64,
-    /// The main frame's LocalFrameClient (local_frame_client.h); child
-    /// frames route their frame-client calls through it, as before.
-    client: Rc<RefCell<dyn WebLocalFrameClient>>,
     /// The Page's ChromeClient (chrome_client.h, `Page::GetChromeClient`).
     view_client: Rc<RefCell<dyn WebViewClient>>,
     should_paint_base_background_color: Rc<Cell<bool>>,
@@ -1232,44 +1136,6 @@ impl PageState {
     fn MainWindowPerformanceTiming(&self) -> Rc<webapi::realm_global::WindowPerformanceTiming> {
         self.FrameTree().main_frame.window_performance_timing.borrow().clone()
     }
-    /// Document::Shutdown releases the resident Layout/Style graph of the
-    /// main frame's Document `main` before the Document lifecycle and Window
-    /// execution context are retired. Root navigation keeps the Page alive,
-    /// so relying on the FrameDocument's eventual Rc destruction leaves
-    /// resolver-owned cycles from the old document detached from every live
-    /// root but still allocated.
-    fn ShutdownDocumentEngines(main: &FrameDocument) {
-        if main.style.borrow().Query().IsDetached() {
-            return;
-        }
-        // Each destroyed LayoutObject stops the Page's AutoscrollController
-        // if it holds it (LayoutObject::WillBeDestroyed, layout_object.cc:
-        // 4086-4091), through the controller installed on the engine.
-        {
-            let mut heap = foundation::LayoutHeapScope::new();
-            heap.DeferCollection();
-            {
-                let document = main.document.borrow();
-                let mut layout = main.layout.borrow_mut();
-                crate::page::lifecycle::layout_step::DetachDocumentLayoutTreeWithEngine(
-                    &mut layout,
-                    &document,
-                );
-            }
-            // cpp: core/dom/document.cc:3315-3478 Document::Shutdown -> StyleEngine
-            // ::DidDetach (core/css/style_engine.cc:1058-1081). The Document is retired; no lifecycle follows.
-            let _ = main.style.borrow_mut().Apply(
-                &mut main.document.borrow_mut(),
-                style::mutation::StyleMutation::Detach,
-            );
-        }
-        // Dropping Persistent roots records heap activity but deliberately
-        // does not use allocation pressure to request a collection. Retiring
-        // a whole Document is the explicit cppgc scheduling point: enqueue a
-        // low-priority owner turn after the non-nestable detach scope exits.
-        foundation::RequestLayoutHeapCollection();
-    }
-
     fn InteractionEventClock(
         &self,
     ) -> Rc<dyn interaction::events::EventClock> {
@@ -1308,21 +1174,12 @@ impl PageState {
         lifecycle.AdvanceTo(InPaint);
         lifecycle.AdvanceTo(PaintClean);
     }
-    pub(super) fn InstallDocumentLoaderOwners(&self, owners: loader::LoaderDocumentOwners) {
-        *self.MainDocument().document_loader_owners.borrow_mut() = Some(owners);
-    }
-
-    pub(super) fn DocumentLoaderOwners(&self) -> loader::LoaderDocumentOwners {
-        self.MainDocument().document_loader_owners
-            .borrow()
-            .clone()
-            .expect("Page installs its current DocumentLoader owners before interaction assembly")
-    }
-
+    /// The main frame's current DocumentLoader navigation state
+    /// (Page::MainFrame()->Loader().GetDocumentLoader()).
     pub(super) fn DocumentLoaderNavigation(
         &self,
     ) -> Rc<loader::document_loader::DocumentLoaderNavigationState> {
-        self.DocumentLoaderOwners().navigation
+        self.MainFrameLoader().GetDocumentLoader()
     }
 
     /// LayoutImage::Paint owns the observation point while UseCounter remains
@@ -1415,9 +1272,7 @@ impl PageState {
         self.ScheduleVisualUpdate();
     }
     fn MarkResourceReferencesDirty(&self, resources: ResourceReferenceDirty) {
-        let mut dirty = self.MainDocument().resource_references_dirty.get();
-        dirty.Insert(resources);
-        self.MainDocument().resource_references_dirty.set(dirty);
+        self.MainDocument().MarkResourceReferencesDirty(resources);
     }
     /// Element::RecalcOwnStyle still installs a visually identical computed
     /// style on its LayoutObject. Chromium performs that owner update during
@@ -1506,23 +1361,7 @@ impl PageState {
     // stale-paint candidate.
     fn SetUserInteractionState(&self, m: dom::InteractionStateMutation) {
         self.EndAnimationPaintBatch();
-        let invalidation = {
-            let current_main = self.MainDocument();
-            let layout = current_main.layout.borrow();
-            self.MainDocument().document.borrow_mut().SetUserInteractionState(
-                &mut self.MainDocument().interaction_state.borrow_mut(),
-                m.state,
-                &|id| layout.Query().HasEffectiveAppearance(id),
-            )
-        };
-        if !invalidation.is_empty() {
-            if let Some(bindings) = self.MainDocument().bindings.borrow().upgrade() {
-                bindings
-                    .borrow_mut()
-                    .SetFocusedNode(m.state.focused_element.map(dom::Element::Id));
-            }
-        }
-        self.ApplyInvalidation(invalidation);
+        self.MainFrame().SetUserInteractionState(&self.MainDocument(), m);
     }
 
     fn AddParsedStyleSheet(&self, m: document_resources::CSSOMMutation) {
@@ -1628,105 +1467,55 @@ impl PageState {
     }
 }
 
-// Lifecycle invalidation merge: the one value an owner returns after
-// changing its objects in place (crates/browser/README.md, "Page flags and
-// LifecycleInvalidation"). Page only maps it onto its lifecycle flags; the
-// owner already marked its own dirty state.
+// Lifecycle invalidation merge for the main frame's owners: the frame's
+// LocalFrame::ApplyInvalidation, as for every frame.
 impl PageState {
     fn ApplyInvalidation(&self, invalidation: foundation::LifecycleInvalidation) {
-        // Merging flags never re-borrows the Document: an owner may report
-        // while it still holds it (the parser's stylesheet receiver lends the
-        // Document under its mutable arena borrow). That owner already
-        // scheduled its own lifecycle (Document::ScheduleLayoutTreeUpdate);
-        // otherwise schedule it here (LocalFrameView::ScheduleRelayout,
-        // ScheduleVisualUpdate), as before the owners returned this value.
-        let lifecycle = self
-            .MainDocument().document
-            .Handle()
-            .try_borrow()
-            .ok()
-            .map(|owner| owner.GetDocument().Lifecycle().clone());
-        // A scroll offset moved Layout's resident ScrollableArea in place; the
-        // geometry that depends on it (sticky offsets, anchoring) settles at
-        // the next layout update, so it drops the published revision too.
-        if invalidation.layout || invalidation.scroll_offset {
-            self.MainDocument().layout_revision.set(None);
-            if let Some(lifecycle) = &lifecycle {
-                lifecycle.ScheduleLayout();
-            }
-        }
-        let mut references = ResourceReferenceDirty::STYLE_ONLY;
-        if invalidation.active_style_sheets {
-            references.Insert(ResourceReferenceDirty(ResourceReferenceDirty::STYLE_SHEETS));
-        }
-        if invalidation.image_sources {
-            references.Insert(ResourceReferenceDirty(ResourceReferenceDirty::IMAGES));
-        }
-        if invalidation.style {
-            if let Some(lifecycle) = &lifecycle {
-                lifecycle.ScheduleVisualUpdate();
-            }
-            self.MainDocument().styles_resolved.set(false);
-        }
-        if invalidation.style || !references.IsEmpty() {
-            self.MarkResourceReferencesDirty(references);
-        }
-        if invalidation.paint_resources {
-            self.paint_resources_dirty.set(true);
-        }
-        if invalidation.animation_frame {
-            self.animation_begin_frame_requested.set(true);
-        }
-        if invalidation.invalidates_retained_paint() {
-            self.scroll_only.set(false);
-        } else if invalidation.scroll_offset && !self.dirty.get() {
-            // Keep the proof across coalesced offset writes, but never admit
-            // a scroll that follows another pending mutation.
-            self.scroll_only.set(true);
-        }
-        if invalidation.needs_lifecycle() {
-            self.ScheduleFrame();
-        }
+        self.MainFrame().ApplyInvalidation(invalidation);
     }
-}
-
-/// The local root's resource host: its fetcher's owners already changed in
-/// place (crates/browser/document_resources); Page merges the invalidation
-/// and routes the frames its compositor and paint engine hold.
-impl document_resources::DocumentResourceHost for PageState {
-    fn InvalidateLifecycle(&self, invalidation: foundation::LifecycleInvalidation) {
-        self.ApplyInvalidation(invalidation);
-    }
-    fn PresentVideoFrame(&self, node_id: u64, resource: image_resource::VideoFrameResource) {
+    /// VideoFrameCompositor / WebMediaPlayerImpl for `document`'s video
+    /// element `node_id`: the local root's compositor publishes the frame's
+    /// child Surface and hands the new cc layer to the element's paint owner
+    /// (HTMLVideoElement::SetCcLayer -> LayoutVideo paint invalidation);
+    /// Paint updates its foreign layer in place. Returns the paint
+    /// invalidation for the Document's frame.
+    pub(super) fn PresentVideoFrame(
+        &self,
+        document: &FrameDocument,
+        node_id: u64,
+        resource: image_resource::VideoFrameResource,
+    ) -> foundation::LifecycleInvalidation {
         let foreign_layer = self
             .PublishVideoFrame(node_id, &resource)
             .unwrap_or_else(|error| panic!("video child Surface publication failed: {error}"));
-        // VideoFrameCompositor / WebMediaPlayerImpl hand the new cc layer to
-        // the element's paint owner (HTMLVideoElement::SetCcLayer ->
-        // LayoutVideo paint invalidation); Paint updates its foreign layer in
-        // place.
         let invalidation = self.ApplyPaintMutation(paint::PaintMutation::SetCcLayer {
             node_id,
             layer: Some(foreign_layer),
         });
-        self.ApplyInvalidation(invalidation);
-        self.MainDocument().video_frame_resources
+        document
+            .video_frame_resources
             .borrow_mut()
             .insert(node_id, resource);
+        invalidation
+    }
+}
+
+/// The main frame Document's resource host, for the lifecycle's font pass
+/// (LayoutFontResourceClient); every fetcher's own host is its Document's
+/// FrameResourceHost (frame_resources.rs).
+impl document_resources::DocumentResourceHost for PageState {
+    fn InvalidateLifecycle(&self, invalidation: foundation::LifecycleInvalidation) {
+        frame_resources::FrameResourceHost::For(&self.MainDocument()).InvalidateLifecycle(invalidation);
+    }
+    fn PresentVideoFrame(&self, node_id: u64, resource: image_resource::VideoFrameResource) {
+        frame_resources::FrameResourceHost::For(&self.MainDocument())
+            .PresentVideoFrame(node_id, resource);
     }
     fn DocumentImageFrameChanged(&self, frame: Arc<image_resource::DocumentImageFrame>) {
-        // LayoutObject::ImageChanged (layout_object.cc:4662-4674,
-        // layout_image.cc:139-196) marks the observers' paint invalidation
-        // synchronously; nothing is queued for a later lifecycle.
-        let invalidation = self.ApplyPaintMutation(paint::PaintMutation::ImageChanged {
-            image_id: frame.resource_id,
-            revision: frame.revision,
-            frame,
-        });
-        self.ApplyInvalidation(invalidation);
+        frame_resources::FrameResourceHost::For(&self.MainDocument()).DocumentImageFrameChanged(frame);
     }
     fn DidFailResource(&self, url: &str, error: &str) {
-        self.client.borrow_mut().DidFailResource(url, error)
+        frame_resources::FrameResourceHost::For(&self.MainDocument()).DidFailResource(url, error);
     }
 }
 
@@ -1748,8 +1537,8 @@ mod local_frame_event_handler;
 mod local_frame_focus;
 mod local_frame_history;
 mod local_frame_input;
+mod local_frame_client;
 mod local_frame_intersection;
-mod local_frame_navigation;
 mod local_frame_scroll;
 mod local_frame_window;
 mod mouse_autoscroll;
@@ -1759,7 +1548,6 @@ pub use native_event_handler_host::EventHandlerChromeEffect;
 mod navigation_api;
 mod select_control_host;
 pub use navigation_api::RestoreHistoryRequest;
-mod opening;
 mod page_scale;
 mod pointer_geometry;
 mod pointer_scroll_controls;
@@ -1778,9 +1566,6 @@ pub use compositor_input::{
     NewCompositorServices, PageCompositorFrame,
     ImplInput, PresentationFeedbackDetails, WheelCompositorInput,
 };
-use frame_loader::{AdvanceLoader, RecordLoadFailure};
-use opening::PageLoaderHost;
-use scripting::PageScripts;
 
 /// Optional execution services. None disables scripting without constructing
 /// a runtime, realm, Window bindings or DOM bindings.
@@ -1827,7 +1612,6 @@ impl Default for PageThreads {
 /// One persistent Page lifecycle, independent of whether scripts are enabled.
 pub struct Page {
     previous_document_frame_sequence: u64,
-    form_controller: Option<Rc<interaction::embedder::forms::PageFormController>>,
     begin_frame: begin_frame::PageBeginFrame,
     state: Rc<PageState>,
     /// The main frame's FrameDocument as of the Page's last completed commit
@@ -1838,13 +1622,9 @@ pub struct Page {
     /// `&mut self`, so no borrow it lends outlives it. A commit runs inside a
     /// `&mut self` call and refreshes it before it returns, so it is the
     /// current Document whenever such a read can run; holding the replaced
-    /// one until then keeps it alive for the rest of that call.
+    /// one until then keeps it alive for the rest of that call. (The
+    /// borrowed host doors keep it until they stop lending borrows.)
     committed_main: Rc<FrameDocument>,
-    interaction: ::interaction::Interaction<'static>,
-    loader_engine: LoaderEngine,
-    resources: Rc<DocumentResourceFetcher>,
-    scripts: Option<Box<PageScripts>>,
-    script_client: Rc<RefCell<dyn ScriptLoadClient>>,
     frame: Option<PageFrame>,
     cursor_position: Option<Offset>,
     // Blink's MouseEventManager marks hover dirty after layout and resolves it
@@ -1907,23 +1687,24 @@ pub struct PageMemoryDiagnostics {
 }
 impl Page {
     pub fn JavaScriptGarbageCollectionRequested(&self) -> bool {
-        self.scripts
-            .as_ref()
-            .is_some_and(|scripts| scripts.GarbageCollectionRequested())
+        self.state
+            .WindowAgent()
+            .is_some_and(|agent| agent.GarbageCollectionRequested())
     }
 
     pub fn CollectJavaScriptGarbage(&mut self) {
-        if let Some(scripts) = &mut self.scripts {
-            scripts.CollectGarbage();
+        if let Some(agent) = self.state.WindowAgent() {
+            agent.CollectGarbage();
         }
     }
 
     /// Does not advance lifecycle, execute JS, load resources or collect heaps.
     pub fn MemoryDiagnostics(&self) -> PageMemoryDiagnostics {
-        let (javascript, host) = self.scripts.as_ref().map_or((None, None), |scripts| {
-            let (js, host) = scripts.MemoryDiagnostics();
-            (js, Some(host))
-        });
+        let (javascript, host) = self
+            .state
+            .WindowAgent()
+            .and_then(|agent| agent.MemoryDiagnostics())
+            .map_or((None, None), |(js, host)| (js, Some(host)));
         let constraints = self.state.constraints.borrow();
         let mut seen = std::collections::HashSet::new();
         let unique_bitmap_capacity = constraints
@@ -1961,7 +1742,12 @@ impl Page {
                 .CustomPropertyMemoryDiagnostics(),
             javascript,
             host,
-            resources: self.resources.MemoryDiagnostics(),
+            resources: self
+                .state
+                .MainDocument()
+                .Resources()
+                .expect("the main frame's Document has its fetcher")
+                .MemoryDiagnostics(),
             catalog_images: constraints.images.len(),
             unique_bitmap_capacity,
         }
@@ -2002,8 +1788,11 @@ impl Page {
                 layout::mutation::ScrollMutation::SetAutoscrollController(autoscroll),
             ),
         );
-        local_frame_scroll::InteractionScrollOwner::Main(&self.state)
-            .Assemble(&self.interaction);
+        let Some(interaction) = self.state.RootInteraction() else {
+            return;
+        };
+        local_frame_scroll::InteractionScrollOwner::new(self.state.MainFrame(), &self.state.MainDocument())
+            .Assemble(&interaction);
     }
     /// Select whether ViewPainter records the main-frame base background.
     ///
@@ -2145,8 +1934,11 @@ impl Page {
         self.RequestBeginFrameIfNeeded();
     }
     pub(crate) fn SetPreferredColorScheme(&mut self, preference: PreferredColorScheme) {
-        if let Some(scripts) = &self.scripts {
-            scripts.SetPreferredColorScheme(preference);
+        // Page::SetPreferredColorScheme reaches every local frame's Window.
+        for frame in self.state.FrameTree().FramesInTreeOrder() {
+            if let Some(window) = frame.DomWindow() {
+                window.SetPreferredColorScheme(preference);
+            }
         }
         if self.state.preferred_color_scheme.replace(preference) != preference {
             {
@@ -2169,8 +1961,10 @@ impl Page {
         }
     }
     pub(crate) fn SetForcedColors(&mut self, forced_colors: ForcedColors) {
-        if let Some(scripts) = &self.scripts {
-            scripts.SetForcedColors(forced_colors);
+        for frame in self.state.FrameTree().FramesInTreeOrder() {
+            if let Some(window) = frame.DomWindow() {
+                window.SetForcedColors(forced_colors);
+            }
         }
         if self.state.forced_colors.replace(forced_colors) != forced_colors {
             // Page::ForcedColorsChanged / PlatformColorsChanged -> LocalFrame::
@@ -2185,7 +1979,7 @@ impl Page {
     /// The host event loop drives `RunTask`; later failures reach DidFail and
     /// that task's result. IsLoading includes pending document resources/scripts.
     pub fn EnableDiagnosticReadAhead(&mut self, scripting: bool) {
-        self.loader_engine.Apply(loader::LoaderMutation::EnableDiagnosticReadAhead { scripting: scripting }).expect("loader input cannot fail");
+        self.state.MainFrameLoader().EnableDiagnosticReadAhead(scripting);
     }
     /// Document::SetFocusedElement / SetHoverElement / SetActiveElement.
     pub(crate) fn SetUserInteractionState(
@@ -2216,8 +2010,8 @@ impl Page {
     /// The end of an input task: custom-element reactions and the tasks it
     /// queued run, then the lifecycle updates if the input dirtied it.
     fn FinishInputTask(&mut self) -> io::Result<()> {
-        if let Some(scripts) = &self.scripts {
-            scripts.FinishInputTask();
+        if let Some(window) = self.state.MainFrame().DomWindow() {
+            window.FinishInputTask();
         }
         self.UpdateFrameIfNeeded()
     }
@@ -2292,16 +2086,17 @@ impl Page {
             self.state.NativeThemeChanged();
             self.state.InvalidateStyle();
         }
-        if let Some(scripts) = &self.scripts {
-            scripts.ResizeViewport(width, height, device_scale);
+        if let Some(window) = self.state.MainFrame().DomWindow() {
+            window.ResizeViewport(width, height, device_scale);
         }
         self.state.ResizeLayoutViewport(document::ViewportMutation {
             size: layout::values::Size { width, height },
         });
         self.FinishInputTask()
     }
-    pub fn URL(&self) -> &str {
-        self.loader_engine.Query().CurrentURL()
+    /// The main frame's current DocumentLoader URL.
+    pub fn URL(&self) -> String {
+        self.state.MainFrameLoader().Query().CurrentURL().to_owned()
     }
     pub fn Document(&self) -> std::cell::Ref<'_, DOM> {
         self.CommittedMain().document.borrow()
@@ -2324,10 +2119,13 @@ impl Page {
     ) {
         (
             self.state.MainDocument().document.clone(),
-            self.scripts
-                .as_ref()
+            self.state
+                .MainFrame()
+                .DomWindow()
                 .expect("scripted Window fixture")
-                .WindowBindingsForTesting(),
+                .web_api
+                .WindowBindings()
+                .clone(),
             self.state.MainWindowPerformanceTiming(),
         )
     }
@@ -2380,7 +2178,10 @@ impl Page {
         // after load it expands to the effective-connection-type margin.
         // Rechrom does not expose an ECT estimate yet, so use kUnknown.
         const LAZY_IMAGE_LOADING_MARGIN_PX_UNKNOWN: f64 = 3000.0;
-        let lazy_image_margin = if matches!(self.loader_engine.Query().Status(), LoaderStatus::Finished) {
+        let lazy_image_margin = if matches!(
+            self.state.MainFrameLoader().Query().Status(),
+            LoaderStatus::Finished
+        ) {
             LAZY_IMAGE_LOADING_MARGIN_PX_UNKNOWN
         } else {
             0.0
@@ -2392,7 +2193,10 @@ impl Page {
                 constraints.available_size.height,
             )
         };
-        if !self.resources.HasViewportImageWork() {
+        let Some(resources) = self.state.MainDocument().Resources() else {
+            return Ok(0);
+        };
+        if !resources.HasViewportImageWork() {
             return Ok(0);
         }
         let lazy_image_nodes = self
@@ -2478,9 +2282,8 @@ impl Page {
             }
             (sources, visible_images)
         };
-        let (started, prioritized) = self.resources.StartVisibleImageSources(&sources)?;
-        let (html_started, html_prioritized) =
-            self.resources.StartVisibleHTMLImages(&visible_images);
+        let (started, prioritized) = resources.StartVisibleImageSources(&sources)?;
+        let (html_started, html_prioritized) = resources.StartVisibleHTMLImages(&visible_images);
         let (started, prioritized) = (started + html_started, prioritized + html_prioritized);
         if started != 0 || prioritized != 0 {
             browser_tracing::instant(
@@ -2503,34 +2306,32 @@ impl Page {
     // Explicit complete-source mutation/fixture callers retain their synchronous
     // resource-completion contract. Network navigation never enters this adapter.
     fn FinishSuppliedDocumentResources(&mut self) -> io::Result<()> {
+        let main = self.state.MainDocument();
+        let resources = main
+            .Resources()
+            .expect("the main frame's Document has its fetcher");
         self.state.ResolveStyles();
-        self.resources.QueueReferencedStyleSheets()?;
-        self.resources.QueueReferencedImages()?;
-        self.resources.PrepareFontFaces();
+        resources.QueueReferencedStyleSheets()?;
+        resources.QueueReferencedImages()?;
+        resources.PrepareFontFaces();
         self.state.EnsureLayoutOutput();
-        self.resources.StartPendingFonts();
-        let mut client = ResourceClient {
-            state: self.state.clone(),
-            scripts: self.scripts.as_deref_mut(),
-        };
-        self.resources.LoadPendingStyleSheets(&mut client);
-        self.resources.LoadPendingImages(&mut client);
-        self.resources.LoadPendingFonts(&mut client);
+        resources.StartPendingFonts();
+        let mut client = main.ResourceClient();
+        resources.LoadPendingStyleSheets(&mut client);
+        resources.LoadPendingImages(&mut client);
+        resources.LoadPendingFonts(&mut client);
         self.state.ResolveStyles();
         Ok(())
     }
 
     // cpp: browser/browser.cc:1761-1771
+    /// The local root's resource pass at a rendering opportunity
+    /// (FrameDocument::LoadResources with its style resolution).
     fn ResolveStylesAndLoadResources(&mut self, completion_allowance: usize) -> io::Result<()> {
-        opening::ResolvePageStylesAndLoadResources(
-            &self.state,
-            &self.resources,
-            &mut self.scripts,
-            completion_allowance,
-            true,
-            false,
-        )
-        .map(|_| ())
+        self.state
+            .MainDocument()
+            .LoadResources(completion_allowance, true, false)
+            .map(|_| ())
     }
 }
 #[cfg(test)]
@@ -2560,7 +2361,7 @@ fn cursor_hit_test_same_point_reuses_clean_frame_and_scroll_invalidates() {
         *page.state.MainDocument().document.borrow_mut() = html_parser::html_parser::ParseHTML(
             "<!doctype html><body style='margin:0'><div id=s style='width:100px;height:40px;overflow:hidden;cursor:crosshair'><div style='height:200px'>scrolling</div></div></body>",
         );
-        page.loader_engine.Apply(loader::LoaderMutation::AdoptDocument).unwrap();
+        page.state.MainFrameLoader().AdoptDocument().unwrap();
         page.cursor_position = Some(Offset { x: 10.0, y: 10.0 });
         page.UpdateFrameIfNeeded().unwrap();
         assert!(page.cursor_hit_test.is_some());
@@ -2641,43 +2442,20 @@ impl DocumentResourceFetcherClient for LayoutFontResourceClient<'_> {
         unreachable!("font completion cannot dispatch a stylesheet event");
     }
 }
-struct ResourceClient<'a> {
-    state: Rc<PageState>,
-    scripts: Option<&'a mut PageScripts>,
-}
-impl DocumentResourceFetcherClient for ResourceClient<'_> {
-    fn HasJavaScript(&self) -> bool {
-        self.scripts.is_some()
-    }
-    fn Host(&self) -> &dyn DocumentResourceHost {
-        &*self.state
-    }
-    fn DispatchImageEvent(&mut self, id: u64, loaded: bool) {
-        self.scripts
-            .as_deref_mut()
-            .expect("image listeners require scripting")
-            .DispatchImageEvent(id, loaded);
-    }
-    fn DispatchStyleSheetEvent(&mut self, id: u64, signature: String, loaded: bool) {
-        self.scripts
-            .as_deref_mut()
-            .expect("stylesheet listeners require scripting")
-            .DispatchStyleSheetEvent(id, signature, loaded);
-    }
-}
 impl Drop for Page {
     fn drop(&mut self) {
         self.state.HideValidationMessage();
         self.state.FrameTree().DetachChildren();
-        PageState::ShutdownDocumentEngines(&self.state.MainDocument());
-        self.state
-            .MainDocument().document
+        // The main frame's loads stop (FrameLoader::StopAllLoaders) and its
+        // Document shuts down (Document::Shutdown), as a detached child's.
+        self.state.MainFrameLoader().StopAllLoaders();
+        let main = self.state.MainDocument();
+        main.Shutdown();
+        main.document
             .borrow()
             .GetDocument()
             .SetLifecycleActive(false);
-        self.state.MainDocument().CancelImageEvents();
-        self.state.MainDocument().CancelStyleSheetEvents();
-        self.state.MainDocument().connected_resources.SetScriptPreparer(None);
+        main.connected_resources.SetScriptPreparer(None);
     }
 }
 impl Drop for PageState {
@@ -2694,26 +2472,6 @@ impl Drop for PageState {
     }
 }
 
-// Mutation notification adapter. Image completion only registers a DOM task;
-// it must not call listeners recursively inside the emitting host operation.
-struct ScopedResourceClient<'a> {
-    state: Rc<PageState>,
-    runtime: &'a mut dyn JavaScriptHostRuntime,
-}
-impl DocumentResourceFetcherClient for ScopedResourceClient<'_> {
-    fn HasJavaScript(&self) -> bool {
-        true
-    }
-    fn Host(&self) -> &dyn DocumentResourceHost {
-        &*self.state
-    }
-    fn DispatchImageEvent(&mut self, id: u64, _: bool) {
-        self.state.MainDocument().QueueImageEvent(id);
-    }
-    fn DispatchStyleSheetEvent(&mut self, id: u64, signature: String, loaded: bool) {
-        self.state.MainDocument().QueueStyleSheetEvent(id, signature, loaded);
-    }
-}
 
 // cpp: browser/browser.cc:1859-1877
 /// Real network navigation with the translated Rust runtime and Page services.

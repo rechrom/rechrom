@@ -14,11 +14,11 @@ use dom::{
     persistent_document::{SecurityOrigin},
 };
 
-pub(super) struct PageFrameOwnerLoadingClient {
+pub(super) struct LocalFrameOwnerLoadingClient {
     pub domain: std::rc::Weak<super::local_frame::FrameTree>,
     pub parent: u64,
 }
-struct PageFrameOwnerLoadingServices {
+struct LocalFrameOwnerLoadingServices {
     document: dom::Node,
     parent: Result<Option<FrameOwnerParentFacts>, FrameOwnerLoadError>,
     origin: Rc<SecurityOrigin>,
@@ -28,7 +28,7 @@ struct PageFrameOwnerLoadingServices {
     public_urls: Rc<dom::public_url_manager::PublicURLManager>,
     intersection_target: Rc<dyn intersection_observer::IntersectionObserverTarget>,
 }
-impl FrameOwnerLoadingClient for PageFrameOwnerLoadingClient {
+impl FrameOwnerLoadingClient for LocalFrameOwnerLoadingClient {
     fn ServicesForOwner(
         &self,
         node: dom::Node,
@@ -42,7 +42,11 @@ impl FrameOwnerLoadingClient for PageFrameOwnerLoadingClient {
             .ok_or(FrameOwnerLoadError::ParentFrameFacts)?;
         let owner = document_owner.borrow();
         let document = owner.GetDocument();
-        let load_type = domain.LoadType(self.parent);
+        // FrameLoader::GetDocumentLoader()->LoadType() of the parent frame
+        // (kStandard before its first navigation).
+        let load_type = domain
+            .FrameOrMain(self.parent)
+            .map(|parent| parent.Loader().LoadType());
         let target =
             domain.EnsureIntersectionTarget(self.parent, &document_owner, document, node)?;
         let parent = if !document.IsActive() {
@@ -66,7 +70,7 @@ impl FrameOwnerLoadingClient for PageFrameOwnerLoadingClient {
                     })
                 })
         };
-        Ok(Box::new(PageFrameOwnerLoadingServices {
+        Ok(Box::new(LocalFrameOwnerLoadingServices {
             document: document.RootHandle(),
             parent,
             origin: document.SecurityContext().Origin().clone(),
@@ -99,7 +103,7 @@ impl FrameOwnerLoadingClient for PageFrameOwnerLoadingClient {
         domain.RouteEffect(effect)
     }
 }
-impl FrameOwnerLoadingServices for PageFrameOwnerLoadingServices {
+impl FrameOwnerLoadingServices for LocalFrameOwnerLoadingServices {
     fn ParentFrame(
         &self,
         document: dom::Node,
@@ -197,18 +201,13 @@ impl FrameOwnerLoadingServices for PageFrameOwnerLoadingServices {
         if child.parent != self.parent_identity || child.State().Owner() != Some(navigation.owner) {
             return Err(FrameOwnerLoadError::RequestAdmission);
         }
-        let Some(url) = navigation.request.url.ParsedURL() else {
-            return Ok(true);
-        };
-        if url.scheme() == "javascript" {
-            // Inline Javascript URL admission is Window/ScriptController's
-            // source capability; neither CSP nor sandbox is bypassed here.
-            return Err(FrameOwnerLoadError::RequestAdmission);
-        }
-        let allowed = self
-            .origin
-            .CanDisplay(url, self.public_urls.OriginForURL(url.as_str()).as_ref());
-        if !allowed {
+        // Inline Javascript URL admission is Window/ScriptController's source
+        // capability; neither CSP nor sandbox is bypassed here.
+        if !loader::FrameLoader::AllowRequestForThisFrame(
+            &self.origin,
+            &navigation.request.url,
+            &self.public_urls,
+        ) {
             return Err(FrameOwnerLoadError::RequestAdmission);
         }
         Ok(true)

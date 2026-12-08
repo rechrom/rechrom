@@ -158,13 +158,3 @@ impl FrameDocument {
         ))
     }
 }
-// The main Document's canvas snapshots for the Page's drag image
-// (drag_image.rs), until it reads the main FrameDocument directly.
-impl super::PageState {
-    pub(super) fn SnapshotCanvasCustomData(
-        &self,
-        visit: impl FnOnce(&mut dyn FnMut(u32)),
-    ) -> BTreeMap<u32, CanvasSnapshotReplacement> {
-        self.MainDocument().SnapshotCanvasCustomData(visit)
-    }
-}

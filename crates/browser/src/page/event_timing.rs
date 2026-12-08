@@ -94,29 +94,36 @@ impl EventTimingEnvironment for WindowEventTimingEnvironment {
         }
     }
 }
-impl PageState {
+impl super::local_frame::LocalFrame {
+    /// WindowPerformance's environment for this frame's Document
+    /// `document`: the frame's event clock and the local root widget's
+    /// presentation timing (LocalDOMWindow::performance of the frame's
+    /// Window, the main frame's as an iframe's).
     pub(super) fn BindWindowEventTiming(
-        self: &Rc<Self>,
-        frame: u64,
+        &self,
         document: &Rc<DocumentEngine>,
         timing: &webapi::realm_global::WindowPerformanceTiming,
     ) {
+        let (Some(page), Some(tree)) = (self.Page(), self.Tree()) else {
+            return;
+        };
         let environment = Rc::new(WindowEventTimingEnvironment {
-            domain: Rc::downgrade(self.FrameTree()),
+            domain: Rc::downgrade(&tree),
             document: Rc::downgrade(document),
-            frame,
+            frame: self.state.Identity(),
             identity: document.borrow().GetDocument().RootHandle(),
-            clock: self.compositor_executor.clone(),
-            widget: Rc::downgrade(&self.event_timing_widget),
+            clock: page.compositor_executor.clone(),
+            widget: Rc::downgrade(&page.event_timing_widget),
         });
         if let Some(performance) = timing.ExistingEventTimingSource() {
             performance.RebindEnvironmentForInitialWindowReuse(environment);
         } else {
             use interaction::input_events::HostInputClock;
-            let origin = self
-                .compositor_executor.TimeForInstant(timing.MonotonicOrigin());
+            let origin = page
+                .compositor_executor
+                .TimeForInstant(timing.MonotonicOrigin());
             timing.BindEventTimingEnvironment(
-                self.InteractionEventClock(),
+                page.InteractionEventClock(),
                 environment,
                 origin,
                 document
@@ -127,14 +134,11 @@ impl PageState {
             );
         }
     }
-    pub(super) fn ForEachWindowPerformance(
-        &self,
-        mut callback: impl FnMut(&Rc<WindowPerformance>),
-    ) {
-        if let Some(performance) = self.MainWindowPerformanceTiming().ExistingEventTimingSource() {
-            callback(&performance);
-        }
-        for frame in self.FrameTree().frames.borrow().values() {
+}
+impl super::local_frame::FrameTree {
+    /// Every local frame's WindowPerformance, the main frame's first.
+    pub(super) fn ForEachWindowPerformance(&self, mut callback: impl FnMut(&Rc<WindowPerformance>)) {
+        for frame in self.FramesInTreeOrder() {
             if let Some(performance) = frame
                 .window_performance_timing
                 .borrow()

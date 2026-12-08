@@ -1,4 +1,6 @@
-//! Document loading: open, pump, parse and loading state.
+//! The host's loading doors over the main frame's FrameLoader
+//! (WebLocalFrame::CommitNavigation and the loading-state queries), the
+//! Page's task-turn loader step and supplied-document parsing.
 use super::*;
 
 /// Opening, loading state, pumping and parsing documents.
@@ -13,6 +15,10 @@ impl Page {
             token_budget,
         )
     }
+    /// WebLocalFrame::CommitNavigation for the main frame: the browser's
+    /// navigation commits into the main frame's FrameLoader
+    /// (FrameLoader::CommitNavigation saves the current history item first
+    /// and reports a failure through LocalFrameClient::DispatchDidFailLoad).
     pub fn OpenRequest(
         &mut self,
         request: &URLRequest,
@@ -22,44 +28,26 @@ impl Page {
         let mut trace = browser_tracing::span("navigation", "OpenRequest");
         trace.set("chunk_size", chunk_size as f64);
         trace.set("token_budget", token_budget as f64);
-        self.SaveHistoryState();
-        let result = self.OpenDocument(request, chunk_size, token_budget);
+        let result = self.state.MainFrameLoader().CommitNavigation(
+            request.clone(),
+            DocumentLoadBudget {
+                body_bytes: chunk_size,
+                parser_tokens: token_budget,
+            },
+        );
         trace.set("failed", result.is_err() as u8 as f64);
-        if let Err(error) = &result {
-            if let Some(message) = RecordLoadFailure(&mut self.loader_engine, error) {
-                self.state.client.borrow_mut().DidFail(&message);
-            }
-        }
         result
     }
     /// Serialize the loader's live HistoryItem on its document sequence before
-    /// the host continues navigation. FormController remains the lazy owner.
+    /// the host continues navigation (LocalFrameClient::
+    /// DidUpdateCurrentHistoryItem). FormController remains the lazy owner.
     pub fn SaveHistoryState(&self) {
-        self.state.SaveHistoryState();
+        use loader::LocalFrameClient as _;
+        self.state.MainFrame().Client().DidUpdateCurrentHistoryItem();
     }
-    pub(super) fn OpenDocument(
-        &mut self,
-        request: &URLRequest,
-        chunk_size: usize,
-        token_budget: usize,
-    ) -> io::Result<()> {
-        loader::frame_loader::PrepareForNavigation(
-            &mut self.loader_engine,
-            self.state.MainDocument().document.Handle(),
-        )?;
-        self.loader_engine
-            .Apply(loader::LoaderMutation::Open {
-                request: request.clone(),
-                budget: DocumentLoadBudget {
-                    body_bytes: chunk_size,
-                    parser_tokens: token_budget,
-                },
-            })
-            .map(|_| ())
-    }
-    /// Drive the ordinary LoaderEngine path to completion for serialized fixtures.
-    /// This method supplies only the host loop; URL loading, parsing, resource
-    /// readiness and load completion remain owned by LoaderEngine.
+    /// Drive the main frame's FrameLoader to completion for serialized
+    /// fixtures. This method supplies only the host loop; URL loading,
+    /// parsing, resource readiness and load completion remain the Loader's.
     #[cfg(test)]
     pub(crate) fn OpenSynchronously(
         &mut self,
@@ -68,71 +56,69 @@ impl Page {
         token_budget: usize,
     ) -> io::Result<()> {
         self.Open(url, chunk_size, token_budget)?;
-        while self.loader_engine.Query().IsLoading() {
+        while self.state.MainFrameLoader().Query().IsLoading() {
             self.RunTask()?;
         }
         Ok(())
     }
     pub fn IsLoading(&self) -> bool {
-        self.loader_engine.Query().IsLoading()
-            || self
-                .state
-                .FrameTree()
-                .HasPendingNavigations()
+        self.state.MainFrameLoader().Query().IsLoading()
+            || self.state.FrameTree().HasPendingNavigations()
     }
     /// A body-stream failure after parser initialization keeps this document.
     /// The host can report the failure without replacing its received content.
     pub fn HasCommittedDocument(&self) -> bool {
-        self.loader_engine.Query().HasCommittedDocument()
+        self.state.MainFrameLoader().Query().HasCommittedDocument()
     }
-    pub fn LoadingFailure(&self) -> Option<&str> {
-        self.loader_engine.Query().LoadingFailure()
+    pub fn LoadingFailure(&self) -> Option<String> {
+        self.state
+            .MainFrameLoader()
+            .Query()
+            .LoadingFailure()
+            .map(str::to_owned)
     }
     pub fn LoaderStatus(&self) -> LoaderStatus {
-        self.loader_engine.Query().Status()
+        self.state.MainFrameLoader().Query().Status()
     }
+    /// The host's loader wake, given to every frame's FrameLoader (frames
+    /// created later take it at FrameLoader::Init).
     pub(crate) fn SetLoadingWakeCallback(&mut self, callback: URLWakeCallback) {
-        *self
-            .state
-            .FrameTree()
-            .loading_wake
-            .borrow_mut() = Some(callback.clone());
-        self.loader_engine.Apply(loader::LoaderMutation::SetWakeCallback(callback)).expect("loader input cannot fail");
+        let tree = self.state.FrameTree();
+        *tree.loading_wake.borrow_mut() = Some(callback.clone());
+        for frame in tree.FramesInTreeOrder() {
+            frame.Loader().SetWakeCallback(callback.clone());
+        }
     }
+    /// FrameLoader::StopAllLoaders for the main frame (WebLocalFrame::
+    /// StopLoading).
     pub fn StopLoading(&mut self) {
-        self.loader_engine.Apply(loader::LoaderMutation::Stop).expect("stopping a navigation cannot fail");
+        self.state.MainFrameLoader().StopAllLoaders();
     }
-    /// LoaderEngine owns navigation admission and completion state. Page adapts
-    /// the selected parser/script implementation and routes lifecycle effects.
+    /// The main frame's loader step of a Page task turn: its DocumentLoader
+    /// advances (body bytes, parser, resources, load completion) and routes
+    /// its commits through the frame's LocalFrameClient.
     pub(super) fn PumpLoading(&mut self) -> io::Result<()> {
+        let loader = self.state.MainFrameLoader().clone();
         let mut trace = browser_tracing::span("lifecycle", "Page.PumpLoading");
-        trace.set("loading", self.loader_engine.Query().IsLoading() as u8 as f64);
-        if !self.loader_engine.Query().IsLoading() {
+        let loading = loader.Query().IsLoading();
+        trace.set("loading", loading as u8 as f64);
+        if !loading {
             return Ok(());
         }
-        let previous_document = self.state.MainDocument().document.clone();
-        let mut host = PageLoaderHost::new(
-            &self.state,
-            &mut self.resources,
-            &mut self.interaction,
-            &mut self.form_controller,
-            &mut self.scripts,
-            &mut self.script_client,
-        );
-        let result = AdvanceLoader(&mut self.loader_engine, &mut host);
-        if !Rc::ptr_eq(&previous_document, &self.state.MainDocument().document) {
+        let previous_document = self.state.MainDocument();
+        let result = loader.Advance();
+        if !Rc::ptr_eq(&previous_document, &self.state.MainDocument()) {
             self.DidInstallNewDocument();
         }
-        result?;
-        Ok(())
+        result
     }
 
-    /// Frame-owned adapters carry no retained pointer into the old Document.
-    /// Their next use binds the replacement's canonical Layout/Interaction.
+    /// The main frame committed a Document in this `&mut self` call: the
+    /// Page's `&self` reads move to it and the Page's per-Document UI caches
+    /// start over. Frame-owned adapters carry no retained pointer into the
+    /// old Document; their next use binds the replacement's Layout and
+    /// Interaction.
     pub(super) fn DidInstallNewDocument(&mut self) {
-        // The commit has returned to the Page's own task: the Page's `&self`
-        // reads move to the new main FrameDocument, releasing the Page's
-        // hold on the replaced one.
         self.committed_main = self.state.MainDocument();
         if let Some(frame) = self.frame.take() {
             self.previous_document_frame_sequence = frame.sequence;
@@ -141,7 +127,7 @@ impl Page {
         self.hover_state_dirty = self.cursor_position.is_some();
         self.wheel_scroll_active = false;
         // The engine's units reset when the new Document bound
-        // (InteractionEngine::DidBindDocument in InstallRootDocumentInteraction).
+        // (InteractionEngine::Attach -> DidBindDocument).
         self.selection_revision = 0;
         self.document_selection = None;
         self.caret_focused_node = None;
@@ -150,11 +136,8 @@ impl Page {
     }
     pub(super) fn ProcessFontLoadingEffects(&mut self) {
         loop {
-            let font_loading = {
-                let current_main = self.state.MainDocument();
-                let owner = current_main.document.borrow();
-                owner.GetDocument().FontLoading()
-            };
+            let main = self.state.MainDocument();
+            let font_loading = main.document.borrow().GetDocument().FontLoading();
             let effects = font_loading.TakeEffects();
             if effects.is_empty() {
                 break;
@@ -167,7 +150,9 @@ impl Page {
                         set.CompleteLayoutCheck();
                     }
                     dom::font_loading::FontLoadingEffect::FaceDescriptorChanged { face } => {
-                        self.resources.FontFaceMembershipChanged(&face);
+                        if let Some(resources) = main.Resources() {
+                            resources.FontFaceMembershipChanged(&face);
+                        }
                     }
                     dom::font_loading::FontLoadingEffect::ConsoleWarning(message) => {
                         browser_tracing::instant_with_text(
@@ -193,61 +178,48 @@ impl Page {
         if self.frame.is_some() {
             return true;
         }
-        if !self.loader_engine.Query().HasCommittedDocument() {
+        if !self.state.MainFrameLoader().Query().HasCommittedDocument() {
             return false;
         }
-        if !self
-            .state
-            .MainDocument().document
+        let main = self.state.MainDocument();
+        if !main
+            .document
             .borrow()
             .GetDocument()
             .HaveRenderBlockingResourcesLoaded()
         {
             return false;
         }
-        self.state.MainDocument().document.HasRenderableRoot()
+        main.document.HasRenderableRoot()
     }
     // cpp: browser/browser.cc:1646-1680
+    /// An embedding-supplied body for the main frame
+    /// (FrameLoader::ParseSuppliedDocument: the commit creates the next
+    /// Document, then `source` is parsed to completion in one turn).
     pub(super) fn ParseDocument(
         &mut self,
         source: &str,
         chunk_size: usize,
         token_budget: usize,
     ) -> io::Result<()> {
-        loader::frame_loader::PrepareForNavigation(
-            &mut self.loader_engine,
-            self.state.MainDocument().document.Handle(),
-        )?;
-        let previous_document = self.state.MainDocument().document.clone();
-        let mut host = PageLoaderHost::new(
-            &self.state,
-            &mut self.resources,
-            &mut self.interaction,
-            &mut self.form_controller,
-            &mut self.scripts,
-            &mut self.script_client,
-        );
-        let result = loader::frame_loader::ParseSuppliedDocument(
-            &mut self.loader_engine,
-            &mut host,
-            source,
-            chunk_size,
-            token_budget,
-        );
-        if !Rc::ptr_eq(&previous_document, &self.state.MainDocument().document) {
+        let loader = self.state.MainFrameLoader().clone();
+        let previous_document = self.state.MainDocument();
+        let result = loader.ParseSuppliedDocument(source, chunk_size, token_budget);
+        if !Rc::ptr_eq(&previous_document, &self.state.MainDocument()) {
             self.DidInstallNewDocument();
         }
         result
     }
-    /// A host or test DOM edit, run in the Page's script turn when a runtime
-    /// exists. `kParseDocument` replaces the document through the parser.
+    /// A host or test DOM edit, run in the main frame Window's script turn
+    /// when it has one. `kParseDocument` replaces the document through the
+    /// parser.
     // cpp: browser/browser.cc:922-929
     pub fn ApplyDOMMutation(&mut self, mutation: dom::dom_mutation::DOMMutation) -> io::Result<()> {
         if mutation.mutation_type == DOMMutationType::kParseDocument {
             return self.ParseDocumentSource(&mutation.value);
         }
-        if let Some(scripts) = &mut self.scripts {
-            scripts.ApplyDOMMutation(mutation)?;
+        if let Some(window) = self.state.MainFrame().DomWindow() {
+            window.ApplyDOMMutation(&mutation)?;
         } else {
             self.state.ApplyDOMMutationWithoutScript(&mutation);
         }
@@ -256,8 +228,8 @@ impl Page {
     /// Replace the document with `source`, parsed as the supplied document.
     pub(crate) fn ParseDocumentSource(&mut self, source: &str) -> io::Result<()> {
         self.ParseDocument(source, 16 * 1024, 4096)?;
-        if let Some(scripts) = &self.scripts {
-            scripts.FlushTasks();
+        if let Some(window) = self.state.MainFrame().DomWindow() {
+            window.FlushTasks();
         }
         self.FinishSuppliedDocumentResources()?;
         self.UpdateFrameIfNeeded()

@@ -30,8 +30,6 @@ pub enum PageHostInput {
     LoadingWakeCallback(URLWakeCallback),
     /// Document interaction state (hover, active, focus-visible, ...).
     UserInteractionState(dom::InteractionStateMutation),
-    /// A host scroll of a scrollable area (ScrollableArea::SetScrollOffset).
-    ScrollOffset(document::ScrollMutation),
     /// FocusController::SetActive (the window became active or inactive).
     Active(bool),
     /// The platform FileReader backend for <input type=file> and drops.
@@ -79,7 +77,6 @@ impl Page {
             PageHostInput::UserInteractionState(mutation) => {
                 return self.SetUserInteractionState(mutation);
             }
-            PageHostInput::ScrollOffset(mutation) => return self.SetScrollOffset(mutation),
             PageHostInput::Active(active) => return self.SetActive(active),
             PageHostInput::NativeFileReader(reader) => self.SetNativeFileReader(reader),
             PageHostInput::KillRing(ring) => self.SetKillRing(ring),

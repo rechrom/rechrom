@@ -1,0 +1,1053 @@
+//! LocalFrameClientImpl (core/exported/local_frame_client_impl.cc): every
+//! LocalFrame's one `loader::LocalFrameClient`, owned by the frame's
+//! FrameLoader. Its embedder binding is the frame's
+//! `WebLocalFrameClient`: the host's for the main frame, a
+//! `SubframeWebClient` for a child frame (Rechrom's in-renderer stand-in for
+//! the browser process's subframe NavigationRequest and
+//! NavigationControllerImpl). What differs between the main frame and an
+//! iframe is that binding and the frame's owner element, never a code path.
+//!
+//! Also here: the frame-owned steps of DocumentLoader::CommitNavigation
+//! (document_loader.cc InitializeWindow / InstallNewDocument) the client
+//! runs on its LocalFrame, the frame's script load client, FrameLoader::
+//! StartNavigation's frame side (target resolution, form submission tasks,
+//! owner navigations) and the frame tree's loader task turn.
+use super::local_frame::{FrameTree, LocalFrame};
+use super::*;
+use dom::frame_owner_loading::FrameOwnerNavigation;
+use loader::{LoaderCommitRequest, LoaderDocumentServices, LoaderResourceReport};
+use navigation_history::{FrameLoadType, HistoryItemOwner, SessionHistoryState};
+use script_runner::{
+    dynamic_scripts::DynamicScriptTasks,
+    local_dom_window::WindowScriptLoadingHost,
+    script_scheduler::ScriptScheduler,
+    LoaderScriptServices, ParserServices, ScriptLoadingHost,
+};
+use javascript::script_engine::ScriptExecutor;
+
+/// core/exported/local_frame_client_impl.h.
+pub(crate) struct LocalFrameClientImpl {
+    frame: Weak<LocalFrame>,
+    /// The frame's WebLocalFrameClient binding (WebLocalFrameImpl::Client).
+    web_client: Rc<RefCell<dyn WebLocalFrameClient>>,
+}
+
+#[allow(non_snake_case)]
+impl LocalFrameClientImpl {
+    pub(super) fn new(frame: &Rc<LocalFrame>, web_client: Rc<RefCell<dyn WebLocalFrameClient>>) -> Self {
+        Self {
+            frame: Rc::downgrade(frame),
+            web_client,
+        }
+    }
+    /// The frame's WebLocalFrameClient (the host's for the main frame; a
+    /// child frame's SubframeWebClient forwards to it).
+    pub(crate) fn WebClient(&self) -> Rc<RefCell<dyn WebLocalFrameClient>> {
+        self.web_client.clone()
+    }
+    fn Frame(&self) -> Option<Rc<LocalFrame>> {
+        self.frame.upgrade()
+    }
+    /// LocalFrameClientImpl::BeginNavigation for the frame's own navigation
+    /// (FrameLoader::StartNavigation). A frame with an owner element runs it
+    /// in this renderer: the browser's subframe NavigationRequest commits
+    /// back into the same frame's FrameLoader (RenderFrameImpl::
+    /// BeginNavigation -> CommitNavigation). The outermost frame's request
+    /// is the host's (RequestContextFrameType::kTopLevel): it comes back
+    /// through Page::OpenRequest -> FrameLoader::CommitNavigation.
+    pub(crate) fn BeginNavigation(&self, request: NavigationRequest, load_type: FrameLoadType) {
+        let Some(frame) = self.Frame() else {
+            return;
+        };
+        if frame.state.Owner().is_none() {
+            self.web_client.borrow_mut().DidRequestNavigation(&request);
+            return;
+        }
+        frame.StartFrameOwnerNavigation(request.request, load_type);
+    }
+}
+
+/// `ScriptLoadingHost` of a frame whose Document has no Window (a
+/// scriptless Page): the parser reports to the frame's script client; no
+/// script-inserted script or Window load event exists.
+struct ScriptlessLoadingHost(Rc<RefCell<dyn ScriptLoadClient>>);
+impl ScriptLoadingHost for ScriptlessLoadingHost {
+    fn WithScriptLoadClient(&mut self, callback: &mut dyn FnMut(&mut dyn ScriptLoadClient)) {
+        callback(&mut *self.0.borrow_mut());
+    }
+    fn InstallDynamicScriptHooks(&mut self, _: &Rc<DynamicScriptTasks>) {}
+    fn DispatchLoadEvent(&mut self, _: &mut ScriptScheduler, _: &dyn ScriptExecutor) {}
+}
+
+impl loader::LocalFrameClient for LocalFrameClientImpl {
+    fn WithScriptHost(&self, run: &mut dyn FnMut(&mut dyn loader::ScriptHost)) {
+        let Some(frame) = self.Frame() else {
+            return;
+        };
+        // The parser's HTMLParserScriptRunnerHost is the Document's Window.
+        match frame.DomWindow() {
+            Some(window) => run(&mut LoaderScriptHost(&mut WindowScriptLoadingHost(&window))),
+            None => run(&mut LoaderScriptHost(&mut ScriptlessLoadingHost(
+                frame.ScriptLoadClient(),
+            ))),
+        }
+    }
+
+    fn InstallNewDocument(
+        &self,
+        commit: &LoaderCommitRequest,
+    ) -> io::Result<Option<loader::LoaderDocumentWindowInstallation>> {
+        if !commit.initialize_document {
+            return Ok(None);
+        }
+        let frame = self
+            .Frame()
+            .ok_or_else(|| io::Error::other("detached LocalFrame commit"))?;
+        frame.CommitNewDocument(commit)
+    }
+
+    fn DidCommitNavigation(
+        &self,
+        url: &str,
+        loader: &Rc<loader::document_loader::DocumentLoaderNavigationState>,
+    ) {
+        let Some(frame) = self.Frame() else {
+            return;
+        };
+        let Some(runtime) = frame.CurrentDocument() else {
+            return;
+        };
+        // DocumentLoader::CommitNavigation's URL step: the Document's
+        // committed token and URL, its fetch context's URL and the Window's
+        // location (the Document's origin was selected at its creation and
+        // stays).
+        runtime.CommitNavigationDocumentURL(url);
+        runtime
+            .document
+            .borrow_mut()
+            .GetDocumentMut()
+            .SetDocumentURL(url.to_owned());
+        let window = runtime.Window();
+        if let Some(window) = &window {
+            window.SetURL(url.to_owned());
+        }
+        // InitializeWindow's navigation state: the committed HistoryItem
+        // (named by the frame's unique name) and the Window's Navigation
+        // API, after the frame's history restore state.
+        loader.EnsureHistoryItemForWindow(runtime.document.borrow().GetDocument());
+        frame.session_history.borrow_mut().pending_history_restore = None;
+        if let Some(item) = loader.CurrentHistoryItem() {
+            item.SetTarget(frame.unique_name.borrow().Value().to_owned());
+        }
+        frame.unique_name.borrow_mut().Freeze();
+        if let Some(tree) = frame.Tree() {
+            tree.InstallHistoryRestore(frame.state.Identity(), loader);
+        }
+        match &window {
+            // The Window's Navigation API publishes the committed entry.
+            Some(window) => window.InitializeNavigation(loader.clone()),
+            // A Document without a Window publishes its item directly
+            // (RenderFrameImpl::DidCommitNavigation).
+            None => {
+                if let (Some(item), Some(tree)) = (loader.CurrentHistoryItem(), frame.Tree()) {
+                    let snapshot = tree.SnapshotHistoryItem(&item, frame.state.Identity());
+                    self.web_client.borrow_mut().DidCommitHistory(
+                        snapshot,
+                        loader.LoadType().unwrap_or(FrameLoadType::Standard),
+                    );
+                }
+            }
+        }
+        // LocalFrameClient::DispatchDidCommitLoad.
+        self.web_client.borrow_mut().DidCommit(url);
+        frame.ScheduleVisualUpdate();
+    }
+
+    fn PrepareDocumentServices(&self, url: &str) -> LoaderDocumentServices {
+        let frame = self.Frame().expect("an attached LocalFrame commits its Document");
+        frame.PrepareDocumentServices(url)
+    }
+
+    fn UpdateDocumentResources(
+        &self,
+        allowance: usize,
+        drain_render_blocking: bool,
+    ) -> io::Result<LoaderResourceReport> {
+        let Some(runtime) = self.Frame().and_then(|frame| frame.CurrentDocument()) else {
+            return Ok(LoaderResourceReport::default());
+        };
+        let completed = runtime.LoadResources(allowance, false, drain_render_blocking)?;
+        if completed != 0 {
+            // A finished sheet, image or font changes the Document's style or
+            // paint (Document::ScheduleVisualUpdate); that paint is also the
+            // frame's first rendering opportunity, which releases its
+            // DOMContentLoaded and load.
+            if let Some(frame) = self.Frame() {
+                frame.ScheduleVisualUpdate();
+            }
+        }
+        Ok(LoaderResourceReport {
+            completed,
+            pending_image_events: runtime.HasPendingImageEvents(),
+            pending_load_blocking_images: runtime
+                .Resources()
+                .is_some_and(|resources| resources.HasPendingLoadBlockingImages()),
+        })
+    }
+
+    fn DispatchDidFinishLoad(&self) {
+        let Some(frame) = self.Frame() else {
+            return;
+        };
+        frame.state.SetIsLoading(false);
+        if let Some(runtime) = frame.CurrentDocument() {
+            // The parser finished with the Document's load.
+            runtime
+                .document
+                .borrow()
+                .GetDocument()
+                .SetParsingState(dom::document_parser_lifecycle::DocumentParsingState::Finished);
+        }
+        // HTMLFrameOwnerElement::DispatchLoad: the owner element's load event
+        // in the parent, releasing the parent's load-event delay after it.
+        if frame.state.Owner().is_some() {
+            let delay = frame.Loader().TakeParentLoadEventDelay();
+            if let Some(tree) = frame.Tree() {
+                tree.QueueOwnerLoadEvent(&frame, delay);
+            }
+        }
+        self.web_client.borrow_mut().DidFinishLoad();
+        frame.ScheduleVisualUpdate();
+    }
+
+    fn DispatchDidFailLoad(&self, message: &str) {
+        if let Some(frame) = self.Frame() {
+            frame.state.SetIsLoading(false);
+        }
+        self.web_client.borrow_mut().DidFail(message);
+    }
+
+    /// LocalFrameClient::DidUpdateCurrentHistoryItem (FrameLoader::
+    /// SaveScrollState before a navigation replaces the current item): the
+    /// browser's current joint entry is refreshed from the main frame's
+    /// item tree.
+    fn DidUpdateCurrentHistoryItem(&self) {
+        let Some(tree) = self.Frame().and_then(|frame| frame.Tree()) else {
+            return;
+        };
+        let main = tree.main_frame.clone();
+        let Some(item) = main.Loader().GetDocumentLoader().CurrentHistoryItem() else {
+            return;
+        };
+        let snapshot = tree.SnapshotHistoryItem(&item, tree.root);
+        self.web_client.borrow_mut().DidUpdateHistoryState(snapshot);
+    }
+
+    fn DidCommitSameDocumentNavigation(&self, item: &Rc<HistoryItemOwner>, load: FrameLoadType) {
+        let Some(frame) = self.Frame() else {
+            return;
+        };
+        let Some(tree) = frame.Tree() else {
+            return;
+        };
+        let snapshot = tree.SnapshotHistoryItem(item, frame.state.Identity());
+        self.web_client.borrow_mut().DidCommitHistory(snapshot, load);
+    }
+
+    fn NavigateBackForward(&self, delta: i32) {
+        self.web_client.borrow_mut().DidRequestHistoryNavigation(delta);
+    }
+
+    fn SessionHistoryState(&self) -> SessionHistoryState {
+        self.Frame()
+            .and_then(|frame| frame.Tree())
+            .map(|tree| tree.session_history_state.get())
+            .unwrap_or_default()
+    }
+}
+
+/// A child frame's WebLocalFrameClient binding: what RenderFrameImpl of a
+/// subframe asks the browser goes to the main frame's host client, except
+/// what the browser's NavigationControllerImpl answers for a subframe
+/// itself: its commit is one FrameNavigationEntry of the main frame's joint
+/// entry (DidCommitChildHistory over the main item tree), and its commit,
+/// load and failure are not the Page's (the host hears about the main
+/// frame's alone).
+pub(crate) struct SubframeWebClient {
+    frame: Weak<LocalFrame>,
+}
+
+#[allow(non_snake_case)]
+impl SubframeWebClient {
+    pub(super) fn new(frame: &Rc<LocalFrame>) -> Self {
+        Self {
+            frame: Rc::downgrade(frame),
+        }
+    }
+    /// The main frame's host client.
+    fn Host(&self) -> Option<Rc<RefCell<dyn WebLocalFrameClient>>> {
+        let tree = self.frame.upgrade()?.Tree()?;
+        let main = tree.main_frame.clone();
+        Some(main.Client().WebClient())
+    }
+}
+
+impl WebLocalFrameClient for SubframeWebClient {
+    fn ClipboardAccessPolicy(&self) -> interaction::embedder::editing::ClipboardAccessPolicy {
+        self.Host()
+            .map(|host| host.borrow().ClipboardAccessPolicy())
+            .unwrap_or_default()
+    }
+    fn DidRequestDropNavigation(&mut self, request: &DropNavigationRequest) {
+        if let Some(host) = self.Host() {
+            host.borrow_mut().DidRequestDropNavigation(request);
+        }
+    }
+    fn CaptureMouseEventsToWidget(&mut self, capture: bool) {
+        if let Some(host) = self.Host() {
+            host.borrow_mut().CaptureMouseEventsToWidget(capture);
+        }
+    }
+    fn ReadPrimarySelection(
+        &self,
+    ) -> Result<
+        interaction::embedder::editing::PrimaryClipboardSnapshot,
+        interaction::embedder::editing::ClipboardHostError,
+    > {
+        self.Host()
+            .ok_or(interaction::embedder::editing::ClipboardHostError::Unavailable)?
+            .borrow()
+            .ReadPrimarySelection()
+    }
+    fn ReadClipboard(
+        &self,
+    ) -> Result<
+        interaction::embedder::editing::PrimaryClipboardSnapshot,
+        interaction::embedder::editing::ClipboardHostError,
+    > {
+        self.Host()
+            .ok_or(interaction::embedder::editing::ClipboardHostError::Unavailable)?
+            .borrow()
+            .ReadClipboard()
+    }
+    fn WriteClipboard(
+        &self,
+        snapshot: &interaction::embedder::editing::PrimaryClipboardSnapshot,
+    ) -> Result<(), interaction::embedder::editing::ClipboardHostError> {
+        self.Host()
+            .ok_or(interaction::embedder::editing::ClipboardHostError::Unavailable)?
+            .borrow()
+            .WriteClipboard(snapshot)
+    }
+    fn DidRequestNavigation(&mut self, request: &NavigationRequest) {
+        if let Some(host) = self.Host() {
+            host.borrow_mut().DidRequestNavigation(request);
+        }
+    }
+    fn AllowsPopupNavigation(&self) -> bool {
+        self.Host()
+            .is_some_and(|host| host.borrow().AllowsPopupNavigation())
+    }
+    fn DidRequestHistoryNavigation(&mut self, delta: i32) {
+        if let Some(host) = self.Host() {
+            host.borrow_mut().DidRequestHistoryNavigation(delta);
+        }
+    }
+    /// A subframe commit is not the Page's commit.
+    fn DidCommit(&mut self, _url: &str) {}
+    /// NavigationControllerImpl's subframe commit: one FrameNavigationEntry
+    /// of the current joint entry, published as the main frame's item tree
+    /// (its new or replaced entry, never the child's item alone).
+    fn DidCommitHistory(
+        &mut self,
+        _item: Arc<navigation_history::HistoryItemSnapshot>,
+        load_type: FrameLoadType,
+    ) {
+        let Some(tree) = self.frame.upgrade().and_then(|frame| frame.Tree()) else {
+            return;
+        };
+        let main = tree.main_frame.clone();
+        let Some(item) = main.Loader().GetDocumentLoader().CurrentHistoryItem() else {
+            return;
+        };
+        let snapshot = tree.SnapshotHistoryItem(&item, tree.root);
+        if let Some(host) = self.Host() {
+            host.borrow_mut().DidCommitChildHistory(snapshot, load_type);
+        }
+        if load_type == FrameLoadType::Standard {
+            tree.session_entry_id.set(None);
+            let mut state = tree.session_history_state.get();
+            state.IncreaseHistoryListFromNavigation();
+            tree.SetMirrorHistoryState(state);
+        }
+    }
+    fn DidCommitChildHistory(
+        &mut self,
+        item: Arc<navigation_history::HistoryItemSnapshot>,
+        load_type: FrameLoadType,
+    ) {
+        if let Some(host) = self.Host() {
+            host.borrow_mut().DidCommitChildHistory(item, load_type);
+        }
+    }
+    fn DidUpdateHistoryState(&mut self, item: Arc<navigation_history::HistoryItemSnapshot>) {
+        if let Some(host) = self.Host() {
+            host.borrow_mut().DidUpdateHistoryState(item);
+        }
+    }
+    fn DidChangeFocusedElement(
+        &mut self,
+        old_node_id: Option<u64>,
+        new_node_id: Option<u64>,
+        focus_type: interaction::embedder::focus::FocusType,
+    ) {
+        if let Some(host) = self.Host() {
+            host.borrow_mut()
+                .DidChangeFocusedElement(old_node_id, new_node_id, focus_type);
+        }
+    }
+    /// A subframe's load is not the Page's.
+    fn DidFinishLoad(&mut self) {}
+    /// A subframe's failed navigation reaches the host's console report.
+    fn DidFail(&mut self, message: &str) {
+        if let Some(host) = self.Host() {
+            host.borrow_mut().DidFail(message);
+        }
+    }
+    fn DidFailResource(&mut self, url: &str, message: &str) {
+        if let Some(host) = self.Host() {
+            host.borrow_mut().DidFailResource(url, message);
+        }
+    }
+    fn DidReportScriptError(&mut self, error: &JavaScriptException) {
+        if let Some(host) = self.Host() {
+            host.borrow_mut().DidReportScriptError(error);
+        }
+    }
+}
+
+/// The parser and script client of one frame's Document
+/// (Document::ScheduleLayoutTreeUpdate from parser notifications, and
+/// LocalFrameClient's console reports): one type for every frame.
+struct FrameScriptLoadClient(Weak<LocalFrame>);
+impl FrameScriptLoadClient {
+    fn Owners(&self) -> Option<(Rc<LocalFrame>, Rc<FrameDocument>)> {
+        let frame = self.0.upgrade()?;
+        let runtime = frame.CurrentDocument()?;
+        Some((frame, runtime))
+    }
+}
+impl ScriptLoadClient for FrameScriptLoadClient {
+    fn DidPumpParser(&mut self) {
+        let Some((frame, runtime)) = self.Owners() else {
+            return;
+        };
+        // The parser has returned the same Document arena and released its
+        // borrow: the Document's style and layout are dirty, and its
+        // allocation/attribute lifecycle effects complete before the
+        // scheduler admits queued parser or async scripts.
+        runtime.layout_revision.set(None);
+        runtime.styles_resolved.set(false);
+        runtime.MarkResourceReferencesDirty(super::ResourceReferenceDirty::ALL);
+        if let Ok(owner) = runtime.document.Handle().try_borrow() {
+            let lifecycle = owner.GetDocument().Lifecycle();
+            lifecycle.ScheduleLayout();
+            lifecycle.ScheduleVisualUpdate();
+        }
+        dom::attribute_lifecycle::DrainAttributeLifecycle(&runtime.document.Handle());
+        if let Some(page) = frame.Page() {
+            page.DrainPopupLifecycleWithoutScript();
+        }
+        frame.ScheduleVisualUpdate();
+    }
+    fn DidPumpParserWithRuntime(
+        &mut self,
+        runtime: &mut dyn JavaScriptRuntime,
+        realm: &JavaScriptRealm,
+    ) {
+        self.DidPumpParser();
+        if let Some(page) = self.0.upgrade().and_then(|frame| frame.Page()) {
+            runtime
+                .WithHostRuntime(realm, &mut |runtime| page.DrainPopupLifecycleWithRuntime(runtime))
+                .unwrap_or_else(|error| std::panic::panic_any(error));
+        }
+    }
+    fn DidApplyStyleSheet(&mut self, _: &str) {
+        let Some((frame, runtime)) = self.Owners() else {
+            return;
+        };
+        // A stylesheet first invalidates computed style. Whether it also
+        // invalidates geometry is decided by the computed-style diff, as in
+        // Blink's style/layout lifecycle split.
+        runtime.styles_resolved.set(false);
+        runtime.MarkResourceReferencesDirty(super::ResourceReferenceDirty::ALL);
+        if let Ok(owner) = runtime.document.Handle().try_borrow() {
+            owner.GetDocument().Lifecycle().ScheduleVisualUpdate();
+        }
+        frame.ScheduleVisualUpdate();
+    }
+    fn DidReportScriptError(&mut self, error: &JavaScriptException) {
+        if let Some(frame) = self.0.upgrade() {
+            frame.Client().WebClient().borrow_mut().DidReportScriptError(error);
+        }
+    }
+    fn DidFailResource(&mut self, url: &str, message: &str) {
+        if let Some(frame) = self.0.upgrade() {
+            frame.Client().WebClient().borrow_mut().DidFailResource(url, message);
+        }
+    }
+}
+
+/// The FrameLoader preparation a form submission runs on its target frame
+/// before navigating (FrameLoadRequest's target resolution, parser
+/// cancellation, pending JavaScript URLs and client navigation).
+fn PrepareFormNavigation(
+    domain: &Rc<FrameTree>,
+    source: u64,
+    target: &super::NavigationTarget,
+    events: &dyn interaction::embedder::navigation::DefaultActionsHost,
+) -> bool {
+    let Some(target) = domain.ResolveNavigationTarget(source, target) else {
+        return true;
+    };
+    let Some(frame) = domain.FrameOrMain(target) else {
+        return true;
+    };
+    let lifecycle = frame.navigation_lifecycle.clone();
+    if !lifecycle.IsNavigationAllowed() {
+        return false;
+    }
+    if let Some(document) = domain.Document(target) {
+        if target == source {
+            let mut cancellation = document.borrow().GetDocument().BeginCancelParsing(true);
+            loop {
+                use dom::document_parser_lifecycle::CancelParsingStage;
+                match cancellation.Next() {
+                    CancelParsingStage::RegisterParserAbortedStickyFeature => {
+                        lifecycle.RegisterParserAbortedStickyFeature()
+                    }
+                    CancelParsingStage::ReadyStateChanged => events.DispatchReadyStateChanged(),
+                    CancelParsingStage::CancelledHttpRefresh => {}
+                    CancelParsingStage::Done => break,
+                }
+            }
+        }
+        document
+            .borrow()
+            .GetDocument()
+            .CancelPendingJavaScriptUrls();
+    }
+    lifecycle.ClearClientNavigation();
+    true
+}
+impl interaction::output::FormNavigationPreparation for super::frame_client::FrameClient {
+    fn Prepare(
+        &self,
+        target: &super::NavigationTarget,
+        events: &dyn interaction::embedder::navigation::DefaultActionsHost,
+    ) -> bool {
+        let (Some(frame), Some(domain)) = (self.Frame(), self.Tree()) else {
+            return false;
+        };
+        PrepareFormNavigation(&domain, frame.state.Identity(), target, events)
+    }
+}
+
+/// HTMLFormElement::ScheduleFormSubmission's task runner: the target
+/// frame's LocalDOMWindow task runner (LocalDOMWindow::GetTaskRunner(
+/// kDOMManipulation)). A scriptless Page has no Window (r10 §5.7): the
+/// local root's Page task queue takes the task there.
+struct FormTaskRunner {
+    window: Weak<RefCell<WindowJavaScriptBindings>>,
+    /// The target Window's task runner, held so the post never borrows the
+    /// Window bindings a running script call may hold.
+    task_runner: Option<webapi::realm_global::WindowTaskQueue>,
+    main_frame: Weak<LocalFrame>,
+}
+struct FormTask(Rc<RefCell<Option<Box<dyn FnOnce()>>>>);
+impl interaction::embedder::navigation::CancellableNavigationTask for FormTask {
+    fn IsActive(&self) -> bool {
+        self.0.borrow().is_some()
+    }
+    fn Cancel(&self) {
+        self.0.borrow_mut().take();
+    }
+}
+impl interaction::embedder::navigation::FormSubmissionTaskRunner for FormTaskRunner {
+    fn PostDOMManipulationTask(
+        &self,
+        task: Box<dyn FnOnce()>,
+    ) -> Rc<dyn interaction::embedder::navigation::CancellableNavigationTask> {
+        let task = Rc::new(RefCell::new(Some(task)));
+        if let Some(task_runner) = self
+            .task_runner
+            .as_ref()
+            .filter(|_| self.window.strong_count() > 0)
+        {
+            let callback = task.clone();
+            task_runner.EnqueueDelayedNativeTask(
+                std::time::Duration::ZERO,
+                Box::new(move || {
+                    let task = callback.borrow_mut().take();
+                    if let Some(task) = task {
+                        task();
+                    }
+                }),
+            );
+        } else if let Some((page, main)) = self
+            .main_frame
+            .upgrade()
+            .and_then(|frame| Some((frame.Page()?, frame.CurrentDocument()?)))
+        {
+            let document = main.document.borrow().GetDocument().RootHandle();
+            page.popup_tasks.Post(
+                document,
+                0.0,
+                super::popup_tasks::PageInteractionTask::FormNavigation(task.clone()),
+            );
+        }
+        Rc::new(FormTask(task))
+    }
+}
+
+impl FrameTree {
+    /// FrameTree::FindFrameForNavigation (core/page/frame_tree.cc):
+    /// reserved names and named frames, the source's subtree first.
+    pub(super) fn ResolveNavigationTarget(
+        &self,
+        source: u64,
+        target: &super::NavigationTarget,
+    ) -> Option<u64> {
+        use super::NavigationTarget;
+        match target {
+            NavigationTarget::SelfFrame => Some(source),
+            NavigationTarget::Parent => {
+                Some(self.Frame(source).map_or(self.root, |frame| frame.parent))
+            }
+            NavigationTarget::Top => Some(self.root),
+            NavigationTarget::NewContext => None,
+            NavigationTarget::Named(name) => {
+                fn find(domain: &FrameTree, parent: u64, name: &[u16]) -> Option<u64> {
+                    for frame in domain.Children(parent) {
+                        if frame.name.borrow().as_ref() == name {
+                            return Some(frame.state.Identity());
+                        }
+                        if let Some(found) = find(domain, frame.state.Identity(), name) {
+                            return Some(found);
+                        }
+                    }
+                    None
+                }
+                let name = name.encode_utf16().collect::<Vec<_>>();
+                let current = self
+                    .Frame(source)
+                    .filter(|frame| frame.name.borrow().as_ref() == name.as_slice())
+                    .map(|frame| frame.state.Identity());
+                current
+                    .or_else(|| find(self, source, &name))
+                    .or_else(|| find(self, self.root, &name))
+            }
+        }
+    }
+    /// A targeted navigation from frame `source` (link, form, Location):
+    /// FrameTree::FindFrameForNavigation picks the target frame, whose
+    /// FrameLoader::StartNavigation runs in a task of the target Window
+    /// (HTMLFormElement::ScheduleFormSubmission's task, versioned by the
+    /// target frame and the originating form). A new browsing context is the
+    /// browser's: the source frame's client asks for it.
+    pub(super) fn RouteTargetNavigation(
+        &self,
+        source: u64,
+        mut request: NavigationRequest,
+        scheduling: Option<interaction::output::FormSubmissionScheduling>,
+    ) {
+        let target = self.ResolveNavigationTarget(source, &request.target);
+        let external = target.is_none();
+        let target = target.unwrap_or(source);
+        let Some(target_frame) = self.FrameOrMain(target) else {
+            return;
+        };
+        let lifecycle = target_frame.navigation_lifecycle.clone();
+        if !lifecycle.IsNavigationAllowed() {
+            return;
+        }
+        let Some(tree) = self.main_frame.Tree() else {
+            return;
+        };
+        let window = target_frame
+            .DomWindow()
+            .map(|window| Rc::downgrade(window.web_api.WindowBindings()))
+            .unwrap_or_default();
+        let weak_domain = Rc::downgrade(&tree);
+        let generation = target_frame.generation.get();
+        let document = self
+            .Document(source)
+            .map(|document| Rc::downgrade(&document));
+        let task_token = scheduling
+            .as_ref()
+            .map(|scheduling| scheduling.task.clone());
+        let task_runner = window.upgrade().map(|window| window.borrow().TaskRunner());
+        let runner = FormTaskRunner {
+            window,
+            task_runner,
+            main_frame: Rc::downgrade(&self.main_frame),
+        };
+        let navigate = Box::new(move || {
+            let Some(domain) = weak_domain.upgrade() else {
+                return;
+            };
+            if let Some(scheduling) = scheduling {
+                let Some(document) = document.as_ref().and_then(Weak::upgrade) else {
+                    return;
+                };
+                let valid = {
+                    let owner = document.borrow();
+                    let document = owner.GetDocument();
+                    scheduling.task.IsCurrent()
+                        && document.Token() == scheduling.document_token
+                        && document.IsActive()
+                        && document
+                            .FindNodeById(scheduling.form_owner.Id())
+                            .is_some_and(|index| {
+                                document.NodeHandle(index) == scheduling.form_owner
+                                    && document.IsConnectedToDocument(index)
+                            })
+                };
+                if !valid {
+                    return;
+                }
+            }
+            if external {
+                // ChromeClient::CreateWindow through the source frame's
+                // client (the browser creates the new browsing context).
+                if let Some(frame) = domain.FrameOrMain(source) {
+                    frame.Client().WebClient().borrow_mut().DidRequestNavigation(&request);
+                }
+            } else if let Some(frame) = domain.FrameOrMain(target) {
+                // The task's frame is still the one it was posted for.
+                if frame.generation.get() != generation || frame.Page().is_none() {
+                    return;
+                }
+                let load = if request.replace_history {
+                    FrameLoadType::ReplaceCurrentItem
+                } else {
+                    FrameLoadType::Standard
+                };
+                request.target = NavigationTarget::SelfFrame;
+                frame.StartNavigation(request, load);
+            }
+        });
+        if external {
+            interaction::embedder::navigation::FrameNavigationLifecycle::PostFormSubmissionTask(
+                &runner, task_token, navigate,
+            );
+        } else {
+            let cancel = lifecycle.ScheduleFormSubmissionTaskWithToken(&runner, task_token, navigate);
+            drop(cancel);
+        }
+    }
+    /// A BeginMainFrame is a rendering opportunity for every attached child
+    /// LocalFrame. A painted frame's loader takes it at its paint commit
+    /// (FrameTree::CommitPaint); a frame this update does not paint (not yet
+    /// laid out, throttled, or committed after the Page's last paint) takes
+    /// it here, so its DOMContentLoaded and load never wait on a rendering
+    /// gate that would not open.
+    pub(super) fn DidBeginRenderingForUnpaintedFrames(&self) {
+        let frames: Vec<_> = self.frames.borrow().values().cloned().collect();
+        for frame in frames {
+            let painted = frame.CurrentDocument().is_some_and(|doc| {
+                doc.view.DidFirstLayout() && !doc.view.ShouldSkipLifecycle(&doc)
+            });
+            if !painted {
+                frame.Loader().DidBeginRendering();
+            }
+        }
+    }
+    /// A child frame has a provisional or loading navigation
+    /// (LocalFrame::IsLoading).
+    pub(super) fn HasPendingNavigations(&self) -> bool {
+        self.frames.borrow().values().any(|frame| {
+            let loader = frame.Loader();
+            loader.HasProvisionalNavigation() || loader.IsLoading()
+        })
+    }
+    /// One host task turn of every child frame's FrameLoader, in frame-tree
+    /// order (the main frame's runs from the Page's task turn): a
+    /// provisional navigation starts, as the browser's commit enters the
+    /// renderer as a new task, then the committed DocumentLoader advances;
+    /// the frame's Window runs its task turn after its loader.
+    pub(super) fn RunChildLoaderTaskTurns(&self, milliseconds: f64) -> io::Result<()> {
+        // FramesInTreeOrder starts at the main frame.
+        for frame in self.FramesInTreeOrder().into_iter().skip(1) {
+            let loader = frame.Loader().clone();
+            let active = loader.HasProvisionalNavigation() || loader.Query().HasCommittedDocument();
+            if active {
+                loader.RunTaskTurn(milliseconds, |pipeline, limit| {
+                    script_runner::DocumentPipeline::PumpModuleScripts(pipeline, limit)
+                })?;
+            }
+            if let Some(window) = frame.DomWindow() {
+                window.RunTaskTurn(milliseconds);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl LocalFrame {
+    /// FrameLoader::StartNavigation -> LocalFrameClient::BeginNavigation for
+    /// this frame's own navigation (`request.target` is the frame itself):
+    /// one entry for script, anchor, form, Location and Navigation API
+    /// requests of every frame.
+    pub(crate) fn StartNavigation(&self, request: NavigationRequest, load_type: FrameLoadType) {
+        // FrameLoader::StartNavigation: a detached frame does not navigate.
+        if self.state.Lifecycle().GetState()
+            != dom::frame_lifecycle::FrameLifecycleState::Attached
+        {
+            return;
+        }
+        self.Client().BeginNavigation(request, load_type);
+    }
+    /// FrameLoader::StartNavigation of a frame with an owner element for
+    /// `request`: the URL completed against the frame's Document, its fetch
+    /// context's referrer policy and the owner's current policy
+    /// (loader::ChildFrameNavigation).
+    pub(crate) fn StartFrameOwnerNavigation(&self, request: URLRequest, load_type: FrameLoadType) {
+        let (Some(parent), Some(runtime), Some(owner)) = (
+            self.owner_document.upgrade(),
+            self.CurrentDocument(),
+            self.state.Owner(),
+        ) else {
+            return;
+        };
+        let policy = {
+            let parent = parent.borrow();
+            let doc = parent.GetDocument();
+            let Some(policy) = doc
+                .FindNodeById(owner.Id())
+                .and_then(|node| doc.FrameOwnerPolicy(node))
+            else {
+                return;
+            };
+            policy
+        };
+        let Some(resources) = runtime.Resources() else {
+            return;
+        };
+        let navigation = loader::ChildFrameNavigation(
+            owner,
+            policy,
+            runtime.document.borrow().GetDocument(),
+            resources.ReferrerPolicy(),
+            request,
+            load_type,
+        );
+        self.StartOwnerNavigation(navigation);
+    }
+    /// HTMLFrameOwnerElement's navigation of this frame (Frame::Navigate):
+    /// the parent Document's load event waits for the child
+    /// (IncrementLoadEventDelayCount), a pending history restore replaces
+    /// the owner's request, and the frame's FrameLoader records the
+    /// provisional navigation for its next task turn.
+    pub(super) fn StartOwnerNavigation(&self, mut navigation: FrameOwnerNavigation) {
+        let loader = self.Loader();
+        let parent = self.owner_document.upgrade();
+        if !loader.HasParentLoadEventDelay() {
+            if let Some(parent) = &parent {
+                let parent = parent.borrow();
+                let doc = parent.GetDocument();
+                loader.SetParentLoadEventDelay(Some(
+                    doc.LoadEventDelayCounterForDocument(doc.RootHandle()).Acquire(),
+                ));
+            }
+        }
+        if let Some(tree) = self.Tree() {
+            tree.RestoreChildNavigation(self, &mut navigation);
+        }
+        let parent = parent.map_or_else(Weak::new, |parent| Rc::downgrade(&parent.Handle()));
+        loader.StartNavigation(loader::ProvisionalNavigation::ForFrameOwner(navigation, parent));
+        self.ScheduleVisualUpdate();
+    }
+    /// FrameLoader::StopAllLoaders and LocalDOMWindow::Reset for a frame
+    /// that stops (its removal): the provisional and committed loads stop
+    /// and the Document's Window is retired.
+    pub(super) fn StopNavigation(&self) {
+        if let Some(loader) = self.loader.get() {
+            loader.StopAllLoaders();
+        }
+        let window = self.CurrentDocument().and_then(|runtime| runtime.TakeWindow());
+        if let Some(window) = window {
+            window
+                .document
+                .borrow()
+                .GetDocument()
+                .SetLifecycleActive(false);
+            window.Retire();
+        }
+    }
+    /// The frame's script load client (its Window's parser and dynamic
+    /// scripts report here).
+    pub(crate) fn ScriptLoadClient(&self) -> Rc<RefCell<dyn ScriptLoadClient>> {
+        let frame = self
+            .Tree()
+            .and_then(|tree| tree.FrameOrMain(self.state.Identity()))
+            .map_or_else(Weak::new, |frame| Rc::downgrade(&frame));
+        Rc::new(RefCell::new(FrameScriptLoadClient(frame)))
+    }
+    /// document_loader.cc CommitNavigation -> InitializeWindow /
+    /// InstallNewDocument, in one order for every frame: the Document the
+    /// Loader created for this commit gets its fetcher and engines
+    /// (PrepareDocument) while the previous Document is current; the
+    /// previous Document retires and the new one is installed
+    /// (InstallPreparedDocument); the frame's Interaction attaches
+    /// (DidAttachDocument; WindowInit takes it); then the Window is created
+    /// or reused (WindowAgent::InitializeWindow), bootstrapped and published
+    /// before the parser or any author script runs.
+    pub(super) fn CommitNewDocument(
+        self: &Rc<Self>,
+        commit: &LoaderCommitRequest,
+    ) -> io::Result<Option<loader::LoaderDocumentWindowInstallation>> {
+        let created = commit
+            .document
+            .as_deref()
+            .ok_or_else(|| io::Error::other("a commit installs the Loader-created Document"))?;
+        let previous = self
+            .CurrentDocument()
+            .ok_or_else(|| io::Error::other("a LocalFrame always has a Document"))?;
+        browser_tracing::instant(
+            "loader",
+            "FrameCommit",
+            &[
+                ("has_owner", self.state.Owner().is_some() as u8 as f64),
+                ("commit_url", commit.commit_url as u8 as f64),
+            ],
+        );
+        let document = Rc::new(DocumentEngine::FromHandle(created.document.clone()));
+        // The frame's LocalFrameView and its constraints survive its
+        // Documents.
+        let constraints = previous.constraints.clone();
+        let resources = FrameDocument::CreateFetcher(
+            self,
+            &document,
+            commit.resources.clone(),
+            constraints.clone(),
+        );
+        let runtime = self
+            .PrepareDocument(document, resources, constraints, created.credentialless)
+            .map_err(|error| io::Error::other(format!("{error:?}")))?;
+        // The previous Document's EventHandler releases the widget's mouse
+        // capture before it leaves.
+        if let Some(interaction) = previous.Interaction() {
+            interaction
+                .Apply(
+                    interaction::mutation::InteractionMutation::CaptureMouseEventsToWidget(false),
+                    interaction::mutation::TurnScope::Document(&previous.document.Handle()),
+                )
+                .unwrap_or_else(|error| panic!("{error}"));
+        }
+        // DocumentLoader::ShouldReuseDOMWindow reads the replaced Document's
+        // Window; it leaves that Document before the new one is installed.
+        let previous_window = previous.TakeWindow();
+        drop(previous);
+        let disposition = created.window_choice.Disposition();
+        let reuse_window = created.ReusesInitialWindow();
+        self.InstallPreparedDocument(runtime.clone(), reuse_window);
+        self.DidAttachDocument(&runtime);
+        let window = self.InitializeWindow(&runtime, previous_window, disposition)?;
+        if let Some(window) = &window {
+            runtime.SetWindow(window.clone());
+        }
+        Ok(Some(loader::LoaderDocumentWindowInstallation {
+            script_executor: window
+                .map(|window| script_runner::LoaderScriptExecutor(window.executor.clone())),
+        }))
+    }
+    /// The committed Document's parser services (DocumentLoader::
+    /// StartLoadingResponse hands the body to this Document's parser).
+    fn PrepareDocumentServices(self: &Rc<Self>, url: &str) -> LoaderDocumentServices {
+        let runtime = self
+            .CurrentDocument()
+            .expect("the committed Document is the frame's current Document");
+        if !runtime
+            .document
+            .borrow()
+            .GetDocument()
+            .HasNavigationSecurityContext()
+        {
+            let origin = dom::persistent_document::SecurityOrigin::CreateForNavigation(
+                url,
+                None,
+                Rc::new(dom::persistent_document::SecurityOriginSchemeRegistry::default()),
+            );
+            runtime
+                .document
+                .borrow_mut()
+                .GetDocumentMut()
+                .InitializeSecurityContextForNavigation(origin, false);
+        }
+        runtime.CancelImageEvents();
+        // The new Document's layout is not current.
+        self.ApplyInvalidation(foundation::LifecycleInvalidation {
+            layout: true,
+            ..Default::default()
+        });
+        FrameDocumentServices(
+            runtime.document.Handle(),
+            runtime.Resources().expect("a committed Document has its fetcher"),
+            runtime.Window().map(|window| window.LoaderServices()),
+            Rc::downgrade(self),
+            runtime.constraints.clone(),
+        )
+    }
+}
+
+/// The committed Document's parser services, for any frame: its
+/// ResourceFetcher, its Window's script services (none without scripting),
+/// and HTMLLinkElement's render-blocking media evaluation over the frame's
+/// ConstraintSpace with the Page's color-scheme and forced-colors state (the
+/// same evaluator style resolution uses).
+fn FrameDocumentServices(
+    document: Rc<RefCell<DOM>>,
+    resources: Rc<DocumentResourceFetcher>,
+    scripts: Option<LoaderScriptServices>,
+    frame: Weak<LocalFrame>,
+    constraints: Rc<RefCell<ConstraintSpace>>,
+) -> LoaderDocumentServices {
+    LoaderDocumentServices {
+        document,
+        parser: Box::new(ParserServices {
+            resources,
+            scripts,
+            render_blocking_media_matches: Rc::new(move |condition| {
+                let Some(page) = frame.upgrade().and_then(|frame| frame.Page()) else {
+                    return false;
+                };
+                let constraints = constraints.borrow();
+                let values = crate::page::lifecycle::style_step::MediaValuesForLayout(
+                    &constraints,
+                    page.preferred_color_scheme.get(),
+                    page.forced_colors.get(),
+                );
+                let evaluator =
+                    style::parsed_style_sheet::CachedMediaQueryEvaluator::FromCachedData(&values);
+                let queries = style::parser::media_query_parser::ParseMediaQuerySet(condition);
+                evaluator.EvalSet(&queries)
+            }),
+        }),
+    }
+}
+
+impl FrameDocument {
+    /// DocumentLoader::CommitNavigation's document step for any frame: the
+    /// Document takes its committed navigation token and its
+    /// ResourceFetcher (FrameFetchContext) the committed URL.
+    pub(super) fn CommitNavigationDocumentURL(&self, url: &str) {
+        self.document
+            .borrow()
+            .GetDocument()
+            .CommitNavigationDocumentToken();
+        if let Some(resources) = self.Resources() {
+            resources.SetDocumentURL(url.to_owned());
+        }
+    }
+}

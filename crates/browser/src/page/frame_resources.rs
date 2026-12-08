@@ -1,0 +1,362 @@
+//! A frame Document's ResourceFetcher (FrameFetchContext) and its resource
+//! clients, one set per FrameDocument, the main frame's as an iframe's: the
+//! fetcher's creation at commit, the Document hooks it reports through
+//! (style sheet receiver, lazy images, LayoutImage updates), the resource
+//! pass that discovers and completes the Document's resources, and the
+//! host the fetcher's owners report their invalidations to.
+use super::local_frame::LocalFrame;
+use super::*;
+
+impl FrameDocument {
+    /// FrameFetchContext for the Document `document` a commit created in
+    /// `frame`, over the navigation's request context `fetcher`: the
+    /// Document's security sources and the Page's responsive-image and
+    /// preload media selection (MediaValues of the frame's view with the
+    /// Page's media preferences).
+    pub(super) fn CreateFetcher(
+        frame: &Rc<LocalFrame>,
+        document: &Rc<DocumentEngine>,
+        fetcher: Rc<ResourceFetcher>,
+        constraints: Rc<RefCell<ConstraintSpace>>,
+    ) -> Rc<DocumentResourceFetcher> {
+        let resources = Rc::new(DocumentResourceFetcher::WithEngine(
+            fetcher,
+            document.Handle(),
+            constraints,
+        ));
+        document_resources::frame_fetch_context::InstallFrameFetchSecurity(
+            &resources,
+            document.Handle(),
+        );
+        let media_frame = Rc::downgrade(frame);
+        resources.SetResponsiveImageSelector(Rc::new(move |document, node, constraints, is_loaded| {
+            let page = media_frame.upgrade()?.Page()?;
+            let media = crate::page::lifecycle::style_step::MediaValuesForLayout(
+                constraints,
+                page.preferred_color_scheme.get(),
+                page.forced_colors.get(),
+            );
+            document_resources::responsive_image::SelectResponsiveImage(
+                document,
+                node,
+                &style::media_queries::MediaValuesCached::new(&media),
+                is_loaded,
+            )
+        }));
+        let media_frame = Rc::downgrade(frame);
+        resources.SetPreloadImageSelector(Rc::new(move |input, constraints, is_loaded| {
+            let page = media_frame.upgrade()?.Page()?;
+            let media = crate::page::lifecycle::style_step::MediaValuesForLayout(
+                constraints,
+                page.preferred_color_scheme.get(),
+                page.forced_colors.get(),
+            );
+            document_resources::responsive_image::SelectResponsiveImageFromAttributes(
+                input,
+                &style::media_queries::MediaValuesCached::new(&media),
+                is_loaded,
+            )
+        }));
+        let media_frame = Rc::downgrade(frame);
+        resources.SetPreloadMediaMatcher(Rc::new(move |query, constraints| {
+            let Some(page) = media_frame.upgrade().and_then(|frame| frame.Page()) else {
+                return false;
+            };
+            let media = crate::page::lifecycle::style_step::MediaValuesForLayout(
+                constraints,
+                page.preferred_color_scheme.get(),
+                page.forced_colors.get(),
+            );
+            let values = style::media_queries::MediaValuesCached::new(&media);
+            document_resources::responsive_image::ResponsiveMediaMatches(query, &values)
+        }));
+        resources
+    }
+
+    /// The Document's fetcher connects to the Document's owners: parsed
+    /// sheets commit into the Document's own CSSOM collection (as Blink's
+    /// Document owns its StyleEngine collection), lazy image candidates and
+    /// LayoutImage updates reach this Document, and the CSSOM and connected
+    /// resource discovery share the fetcher's referrer policy. Every hook is
+    /// bound to this Document: once its frame shows another Document, they
+    /// do nothing.
+    pub(super) fn ConnectResources(
+        self: &Rc<Self>,
+        _frame: &Rc<LocalFrame>,
+        resources: Rc<DocumentResourceFetcher>,
+    ) {
+        let receiver = Rc::downgrade(self);
+        resources.SetStyleSheetReceiver(Rc::new(move |document, sheet| {
+            let effects = DocumentEngine::AppendStyleSheetTo(document, sheet);
+            // A newly connected sheet can change both geometry and the set of
+            // referenced @font-face/image resources. CSSOM owns rule
+            // invalidation; the frame owns lifecycle and resource discovery.
+            // The parser lends this exact Document under its mutable arena
+            // borrow; merging the flags never re-borrows it.
+            if let Some(frame) = receiver.upgrade().and_then(|doc| doc.CurrentFrame()) {
+                frame.ApplyInvalidation(effects.invalidation);
+            }
+        }));
+        let lazy = Rc::downgrade(self);
+        resources.SetHTMLImageLazyMonitoring(Rc::new(move |node, monitored| {
+            let Some(doc) = lazy.upgrade() else {
+                return;
+            };
+            if monitored {
+                doc.lazy_image_nodes.borrow_mut().insert(node);
+            } else {
+                doc.lazy_image_nodes.borrow_mut().remove(&node);
+            }
+        }));
+        // ImageLoader::UpdateLayoutObject and LayoutImage::ImageChanged:
+        // ImageResourceContent completion updates the resident LayoutImage
+        // which observes that exact content owner (LayoutImageResource keeps
+        // its native object identity across lifecycle updates).
+        let image_layout = Rc::downgrade(self);
+        resources.SetHTMLImageLoaderLayoutUpdate(Rc::new(move |node, update| {
+            let Some(doc) = image_layout.upgrade() else {
+                return;
+            };
+            let Some(frame) = doc.CurrentFrame() else {
+                return;
+            };
+            let Some(result) = doc
+                .layout
+                .borrow_mut()
+                .Resources()
+                .UpdateHTMLImageResource(node, update)
+            else {
+                return;
+            };
+            frame.ApplyInvalidation(foundation::LifecycleInvalidation {
+                layout: result.needs_layout,
+                paint: true,
+                ..Default::default()
+            });
+            frame.ScheduleVisualUpdate();
+        }));
+        self.style
+            .borrow()
+            .Query()
+            .CSSOMSource()
+            .BindReferrerPolicy(resources.ReferrerPolicyReadHandle());
+        self.connected_resources.SetResources(resources.clone());
+        *self.resources.borrow_mut() = Some(resources);
+    }
+
+    /// The Document's resource client (ImageLoader / HTMLLinkElement event
+    /// tasks and the fetcher's host).
+    pub(super) fn ResourceClient(self: &Rc<Self>) -> FrameResourceClient {
+        FrameResourceClient {
+            host: FrameResourceHost {
+                document: Rc::downgrade(self),
+            },
+            document: Rc::downgrade(self),
+        }
+    }
+
+    /// One resource pass of this Document: discover the sheets and images
+    /// its mutations referenced, then deliver completions within
+    /// `allowance` (render-blocking sheets drain past it when asked) and
+    /// flush the Window tasks they queued. A rendering opportunity of the
+    /// local root resolves its styles around the pass (ElementStyleResources
+    /// requests a resolved style's images from that element's recalc).
+    /// Returns the number of completions delivered.
+    pub(super) fn LoadResources(
+        self: &Rc<Self>,
+        allowance: usize,
+        rendering_opportunity: bool,
+        drain_render_blocking_styles: bool,
+    ) -> io::Result<usize> {
+        let mut trace = browser_tracing::span("lifecycle", "Page.ResolveStylesAndLoadResources");
+        trace.set(
+            "drain_render_blocking_styles",
+            drain_render_blocking_styles as u8 as f64,
+        );
+        let Some(resources) = self.Resources() else {
+            return Ok(0);
+        };
+        let frame = self.CurrentFrame();
+        let page = frame.as_ref().and_then(|frame| frame.Page());
+        // Network/parser task turns may complete resources, but they are not
+        // a rendering opportunity: Blink batches parser mutations until the
+        // next lifecycle update, and resolving the whole growing document
+        // after every bounded parser pump would make streaming input
+        // quadratic. The local root discovers at its rendering opportunity;
+        // a child frame, whose lifecycle has no resource pass yet (R11),
+        // discovers at its loader turn.
+        let discover_now = rendering_opportunity
+            || !frame.as_ref().is_some_and(|frame| frame.IsLocalRoot());
+        let mut discovery = discover_now
+            .then(|| self.resource_references_dirty.replace(Default::default()))
+            .unwrap_or_default();
+        let resolve_styles = || {
+            if rendering_opportunity {
+                if let Some(page) = &page {
+                    page.ResolveStyles();
+                }
+            }
+        };
+        resolve_styles();
+        if discover_now {
+            let revision = self
+                .document
+                .borrow()
+                .GetDocument()
+                .StyleImageReferenceRevision();
+            if self.discovered_style_image_revision.replace(revision) != revision {
+                discovery.Insert(super::ResourceReferenceDirty(
+                    super::ResourceReferenceDirty::IMAGES,
+                ));
+            }
+        }
+        trace.set("discover", !discovery.IsEmpty() as u8 as f64);
+        trace.set("discovery_flags", discovery.0 as f64);
+        if discovery.Contains(super::ResourceReferenceDirty::STYLE_SHEETS) {
+            let _discovery = browser_tracing::span("lifecycle", "Page.DiscoverStyleSheets");
+            if let Err(error) = resources.QueueReferencedStyleSheets() {
+                self.MarkResourceReferencesDirty(discovery);
+                return Err(error);
+            }
+        }
+        if discovery.Contains(super::ResourceReferenceDirty::IMAGES) {
+            let _discovery = browser_tracing::span("lifecycle", "Page.DiscoverImages");
+            if let Err(error) = resources.QueueReferencedImages() {
+                self.MarkResourceReferencesDirty(super::ResourceReferenceDirty(
+                    super::ResourceReferenceDirty::IMAGES,
+                ));
+                return Err(error);
+            }
+        }
+        // Web font admission (FontFaceSetDocument / CSSFontSelector demand)
+        // runs in PollPendingFontsWithBudget below on every pass. Raw
+        // keepalive fetches share the completion turn without entering
+        // image discovery, decoding, events or load-event accounting.
+        let raw_resources = resources.PollPendingRawResources();
+        trace.set("raw_resource_completions", raw_resources as f64);
+        let mut client = self.ResourceClient();
+        let style_allowance = if drain_render_blocking_styles {
+            usize::MAX
+        } else {
+            allowance
+        };
+        let style_sheets = {
+            let _trace = browser_tracing::span("lifecycle", "Page.PollStyleSheets");
+            resources.PollPendingStyleSheetsWithBudget(&mut client, style_allowance)
+        };
+        // A render-blocking stylesheet drain consumes this task's ordinary
+        // completion opportunity, but never borrows image/font budget from a
+        // future task turn.
+        let remaining_allowance = allowance.saturating_sub(style_sheets.min(allowance));
+        let images = {
+            let _trace = browser_tracing::span("lifecycle", "Page.PollImages");
+            resources.PollPendingImagesWithBudget(&mut client, remaining_allowance)
+        };
+        let fonts = {
+            let _trace = browser_tracing::span("lifecycle", "Page.PollFonts");
+            resources
+                .PollPendingFontsWithBudget(&mut client, remaining_allowance.saturating_sub(images))
+        };
+        trace.set("image_completions", images as f64);
+        trace.set("font_completions", fonts as f64);
+        trace.set("stylesheet_completions", style_sheets as f64);
+        drop(client);
+        resolve_styles();
+        if let Some(window) = self.Window() {
+            let _trace = browser_tracing::span("lifecycle", "Page.FlushScriptTasks");
+            window.FlushTasks();
+        }
+        Ok(style_sheets + images + fonts)
+    }
+}
+
+/// A frame Document's resource host: its fetcher's owners already changed
+/// in place (crates/browser/document_resources); the Document's frame
+/// merges the invalidation, and the local root's compositor and paint
+/// engine take the frames they own.
+pub(super) struct FrameResourceHost {
+    document: Weak<FrameDocument>,
+}
+
+#[allow(non_snake_case)]
+impl FrameResourceHost {
+    pub(super) fn For(document: &Rc<FrameDocument>) -> Self {
+        Self {
+            document: Rc::downgrade(document),
+        }
+    }
+    fn Owners(&self) -> Option<(Rc<LocalFrame>, Rc<FrameDocument>)> {
+        let document = self.document.upgrade()?;
+        let frame = document.CurrentFrame()?;
+        Some((frame, document))
+    }
+}
+
+impl document_resources::DocumentResourceHost for FrameResourceHost {
+    fn InvalidateLifecycle(&self, invalidation: foundation::LifecycleInvalidation) {
+        if let Some((frame, _)) = self.Owners() {
+            frame.ApplyInvalidation(invalidation);
+        }
+    }
+    fn PresentVideoFrame(&self, node_id: u64, resource: image_resource::VideoFrameResource) {
+        let Some((frame, document)) = self.Owners() else {
+            return;
+        };
+        let Some(page) = frame.Page() else {
+            return;
+        };
+        let invalidation = page.PresentVideoFrame(&document, node_id, resource);
+        frame.ApplyInvalidation(invalidation);
+    }
+    fn DocumentImageFrameChanged(&self, image: Arc<image_resource::DocumentImageFrame>) {
+        let Some((frame, _)) = self.Owners() else {
+            return;
+        };
+        let Some(page) = frame.Page() else {
+            return;
+        };
+        // LayoutObject::ImageChanged (layout_object.cc:4662-4674,
+        // layout_image.cc:139-196) marks the observers' paint invalidation
+        // synchronously; nothing is queued for a later lifecycle.
+        let invalidation = page.ApplyPaintMutation(paint::PaintMutation::ImageChanged {
+            image_id: image.resource_id,
+            revision: image.revision,
+            frame: image,
+        });
+        frame.ApplyInvalidation(invalidation);
+    }
+    fn DidFailResource(&self, url: &str, error: &str) {
+        if let Some((frame, _)) = self.Owners() {
+            frame.Client().WebClient().borrow_mut().DidFailResource(url, error);
+        }
+    }
+}
+
+/// A frame Document's resource client: completions queue the Document's
+/// element event tasks on its Window (ImageLoader / HTMLLinkElement post
+/// their load and error events).
+pub(super) struct FrameResourceClient {
+    host: FrameResourceHost,
+    document: Weak<FrameDocument>,
+}
+
+impl DocumentResourceFetcherClient for FrameResourceClient {
+    fn HasJavaScript(&self) -> bool {
+        self.document
+            .upgrade()
+            .is_some_and(|document| document.Window().is_some())
+    }
+    fn Host(&self) -> &dyn DocumentResourceHost {
+        &self.host
+    }
+    fn DispatchImageEvent(&mut self, id: u64, _: bool) {
+        if let Some(document) = self.document.upgrade() {
+            document.QueueImageEvent(id);
+        }
+    }
+    fn DispatchStyleSheetEvent(&mut self, id: u64, signature: String, loaded: bool) {
+        if let Some(document) = self.document.upgrade() {
+            document.QueueStyleSheetEvent(id, signature, loaded);
+        }
+    }
+}

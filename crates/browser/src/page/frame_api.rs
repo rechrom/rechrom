@@ -2,6 +2,7 @@
 //! of its frame, its tree and its Page. Frame code reaches the Page through
 //! these methods, not through PageState fields.
 use super::local_frame::{FrameTree, LocalFrame};
+use super::local_frame_client::LocalFrameClientImpl;
 use super::*;
 
 #[allow(non_snake_case)]
@@ -15,9 +16,15 @@ impl LocalFrame {
         self.Tree()
             .is_some_and(|tree| tree.root == self.state.Identity())
     }
+    /// LocalFrame::IsLocalRoot. Rechrom's Page is the one local root: its
+    /// main frame owns the widget, the PaintController and the cc main
+    /// half; every child frame renders through it.
+    pub(crate) fn IsLocalRoot(&self) -> bool {
+        self.IsMainFrame()
+    }
     /// Frame::GetPage.
     pub(crate) fn Page(&self) -> Option<Rc<PageState>> {
-        self.Tree()?.page.upgrade()
+        self.Tree()?.Page()
     }
     /// Frame::Parent (None for the main frame).
     pub(crate) fn Parent(&self) -> Option<Rc<LocalFrame>> {
@@ -29,6 +36,41 @@ impl LocalFrame {
     /// LocalFrame::GetDocument: the frame's current Document.
     pub(crate) fn CurrentDocument(&self) -> Option<Rc<FrameDocument>> {
         self.runtime.borrow().clone()
+    }
+    /// LocalFrame::DomWindow(): the Window of the frame's current Document
+    /// (None on a scriptless Page, and for a child frame's initial empty
+    /// Document until script first reaches its Window).
+    pub(crate) fn DomWindow(&self) -> Option<Rc<LocalDOMWindow>> {
+        self.runtime.borrow().as_ref().and_then(|runtime| runtime.Window())
+    }
+    /// LocalFrame::Loader (core/frame/local_frame.h): the frame's
+    /// FrameLoader, created with the frame (FrameTree::Create, FrameLoader::
+    /// Init) and living as long as it.
+    pub(crate) fn Loader(&self) -> &Rc<loader::FrameLoader> {
+        self.loader
+            .get()
+            .expect("FrameLoader::Init runs when the LocalFrame is created")
+    }
+    /// LocalFrame::Client: the frame's LocalFrameClient, the one
+    /// LocalFrameClientImpl of every frame (its embedder binding is the
+    /// host's WebLocalFrameClient for the main frame, SubframeWebClient for a
+    /// child).
+    pub(crate) fn Client(&self) -> &Rc<LocalFrameClientImpl> {
+        self.client
+            .get()
+            .expect("the LocalFrameClient is bound when the LocalFrame is created")
+    }
+    /// The frame's Window performance timeline (WindowPerformance's time
+    /// origin); a reused Window keeps it across the Documents it serves.
+    pub(crate) fn WindowPerformanceTiming(
+        &self,
+    ) -> Option<Rc<webapi::realm_global::WindowPerformanceTiming>> {
+        Some(self.window_performance_timing.borrow().clone())
+    }
+    /// The frame's WindowProxyManager (WindowProxy identity survives the
+    /// frame's Document commits).
+    pub(crate) fn WindowProxy(&self) -> &Rc<script_runner::window_proxy::WindowProxyManager> {
+        &self.window_proxy
     }
     /// LocalFrameView::ScheduleAnimation -> PageAnimator::
     /// ScheduleVisualUpdate(frame) (core/frame/local_frame_view.cc,
@@ -68,22 +110,9 @@ impl LocalFrame {
     }
 }
 
-/// The Page the Frame tree belongs to. Both live for the Page's lifetime;
-/// a main-frame navigation replaces only the main frame's Document
-/// (PageState::InstallPreparedMainDocument).
-#[derive(Clone)]
-pub(super) struct LocalFramePageOwner(Weak<PageState>);
-impl LocalFramePageOwner {
-    pub(super) fn new(page: Weak<PageState>) -> Self {
-        Self(page)
-    }
-    pub(super) fn upgrade(&self) -> Option<Rc<PageState>> {
-        self.0.upgrade()
-    }
-    pub(super) fn Downgrade(&self) -> Weak<PageState> {
-        self.0.clone()
-    }
-}
+/// Frame::GetPage's owner as the frame tree holds it (Blink's FrameTree
+/// reaches its Page through its frames): weak, as the Page owns the tree.
+pub(super) type WeakPage = Weak<PageState>;
 
 /// The Page-wide facts a frame's Document StyleEngine binds: the Page's
 /// media preferences and the main Document's CSSFontSelector (Blink reads
@@ -102,10 +131,23 @@ impl PageState {
     pub(super) fn FrameTree(&self) -> &Rc<FrameTree> {
         &self.local_frames
     }
+    /// Page::MainFrame.
+    pub(crate) fn MainFrame(&self) -> &Rc<LocalFrame> {
+        &self.local_frames.main_frame
+    }
+    /// The main frame's FrameLoader (Page::MainFrame()->Loader()).
+    pub(crate) fn MainFrameLoader(&self) -> &Rc<loader::FrameLoader> {
+        self.MainFrame().Loader()
+    }
+    /// The Page's WindowAgent (the Agent every Window of the Page runs in);
+    /// None for a scriptless Page.
+    pub(crate) fn WindowAgent(&self) -> Option<&Rc<script_runner::window_agent::WindowAgent>> {
+        self.window_agent.as_ref()
+    }
     /// Page::MainFrame()->GetDocument(): the main frame's current Document.
-    /// The main frame always has one once the Page is constructed
-    /// (InstallMainDocument); a commit swaps it in place
-    /// (InstallPreparedMainDocument).
+    /// The main frame always has one once the Page is constructed (its
+    /// initial empty Document); a commit swaps it in place
+    /// (LocalFrame::InstallPreparedDocument).
     pub(crate) fn MainDocument(&self) -> Rc<FrameDocument> {
         self.local_frames
             .main_frame
@@ -143,55 +185,5 @@ impl FrameTree {
             return Some(self.main_frame.clone());
         }
         self.Frame(token)
-    }
-}
-
-/// One frame and the Document a frame-scoped owner was bound for (Blink: the
-/// LocalFrame and Document a LocalFrameView, ScrollableArea or
-/// LocalDOMWindow belongs to). The same value serves the main frame and an
-/// iframe; the main frame's Document is the Page's local root Document, so
-/// it is current while it is the Page's main Document.
-#[derive(Clone)]
-pub(super) struct FrameDocumentRef {
-    pub(crate) frame: Weak<LocalFrame>,
-    pub(crate) document: Weak<FrameDocument>,
-}
-
-#[allow(non_snake_case)]
-impl FrameDocumentRef {
-    /// `frame` bound to `document`.
-    pub(crate) fn new(frame: &Rc<LocalFrame>, document: &Rc<FrameDocument>) -> Self {
-        Self {
-            frame: Rc::downgrade(frame),
-            document: Rc::downgrade(document),
-        }
-    }
-    /// The Page's main frame bound to the Page's current main Document.
-    pub(crate) fn Main(page: &PageState) -> Self {
-        Self {
-            frame: Rc::downgrade(&page.FrameTree().main_frame),
-            document: Rc::downgrade(&page.MainDocument()),
-        }
-    }
-    pub(crate) fn Frame(&self) -> Option<Rc<LocalFrame>> {
-        self.frame.upgrade()
-    }
-    /// Frame::IsMainFrame of the live frame.
-    pub(crate) fn IsMainFrame(&self) -> bool {
-        self.Frame().is_some_and(|frame| frame.IsMainFrame())
-    }
-    /// The frame and its bound Document while that Document is the frame's
-    /// current one. The main frame's current Document is the Page's main
-    /// Document (the Page owns the local root's Document); an iframe's is
-    /// its LocalFrame's current runtime.
-    pub(crate) fn CurrentOwners(&self) -> Option<(Rc<LocalFrame>, Rc<FrameDocument>)> {
-        let frame = self.Frame()?;
-        let document = self.document.upgrade()?;
-        let current = if frame.IsMainFrame() {
-            frame.Page().is_some_and(|page| page.IsMainDocument(&document))
-        } else {
-            frame.IsCurrentRuntime(&document)
-        };
-        current.then_some((frame, document))
     }
 }

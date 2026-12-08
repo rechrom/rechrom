@@ -1,6 +1,5 @@
 #![allow(non_snake_case, non_upper_case_globals)]
 
-use layout::result::LayoutResultHandle;
 use layout::values::{ConstraintSpace, OverscrollType, Size, ViewportGeometry};
 use layout::values::{ControlThemeMetrics, IntSize, ScrollbarThemeMetrics};
 use layout::LayoutRegistry;
@@ -362,37 +361,6 @@ pub fn RenderUrl(url: &str, width: u32, height: u32) -> std::io::Result<Vec<u8>>
     )?;
     page.RunTask()?;
     RenderPagePng(&mut page, width, height)
-}
-
-/// Navigate through the persistent Page and drain tasks as the source CLI does.
-pub fn LayoutUrl(url: &str, width: u32, height: u32) -> io::Result<LayoutResultHandle> {
-    let mut page = page::OpenUrl(
-        url,
-        width,
-        height,
-        std::rc::Rc::new(RefCell::new(page::NullPageClient::default())),
-    )?;
-    page.RunTask()?;
-    page.CurrentFrame()
-        .map(|frame| frame.fragments.clone())
-        .ok_or_else(|| io::Error::other("page has no frame"))
-}
-
-pub fn BuildSourceDisplayListUrl(
-    url: &str,
-    width: u32,
-    height: u32,
-) -> io::Result<paint::artifact::PaintArtifact> {
-    let mut page = page::OpenUrl(
-        url,
-        width,
-        height,
-        std::rc::Rc::new(RefCell::new(page::NullPageClient::default())),
-    )?;
-    page.RunTask()?;
-    page.CurrentPaintArtifact()
-        .map(|artifact| (**artifact).clone())
-        .ok_or_else(|| io::Error::other("page has no frame"))
 }
 
 #[cfg(any(test, feature = "synchronous_presenter"))]
