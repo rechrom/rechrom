@@ -60,8 +60,7 @@ pub enum FrameTask {
     /// Scrollbar autoscroll, Mac animation and overlay-fade timers (back as
     /// `InteractionMutation::ScrollbarTimer`).
     ScrollbarTimer(crate::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask),
-    /// Popover / dialog tasks (back as `InteractionMutation::PopupTask`).
-    Popup(interaction_default::default_actions_unit::popup_lifecycle::PopupTask),
+
     /// A task run as posted (select restore, delayed anchor navigation).
     Closure(Box<dyn FnOnce()>),
 }

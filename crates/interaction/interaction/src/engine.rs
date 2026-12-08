@@ -173,7 +173,6 @@ impl InteractionEngine {
         // ◆ ScrollingUnit drops the wheel latch and the previous Document's
         // scroll owners.
         delegate.ClearRetainedWheelTarget();
-        self.scrolling.DidBindDocument(frame);
         // ◆ FocusUnit: the previous Document's focus owner and navigation.
         delegate.DidBindDocumentFocus();
         // ◆ DefaultActionsUnit: input value sanitizing for the new Document.
@@ -270,6 +269,27 @@ impl InteractionEngine {
         // LocalFrame::Client(): anchors and form submission navigate through
         // the frame's LocalFrameClient.
         interaction.SetLocalFrameClient(attachment.client.clone());
+        // The frame view's ProgrammaticScrollAnimators over the frame's doors
+        // (its ScrollManager assembles with its first layout viewport,
+        // `EnsureScrollOwners`), and the ScrollableArea scrollbar controls
+        // the pointer managers drive.
+        self.scrolling.InstallFrame(
+            interaction_scrolling::core::frame::local_frame_scroll::FrameScrollDoors {
+                frame,
+                host: attachment.host.clone(),
+                scheduler: attachment.scheduler.clone(),
+            },
+            document.borrow().GetDocument().RootHandle(),
+        );
+        interaction.BindPointerInput();
+        // Element's popover / dialog task runner (kMiscPlatformAPI) is the
+        // frame's FrameScheduler.
+        interaction_default::default_actions_unit::popup_lifecycle::InstallPopupLifecycleServices(
+            document,
+            frame,
+            attachment.host.clone(),
+            attachment.scheduler.clone(),
+        );
         // The frame's EventHandler (its timers on the FrameScheduler, the
         // managers' LocalFrameView) over the new Document.
         interaction.AttachEventHandler(frame, document, &attachment);
@@ -374,8 +394,9 @@ impl InteractionEngine {
             .is_some_and(|interaction| interaction.UpdateAppearance(restart_blink))
     }
 
-    /// The Page's per-BeginFrame animation tick of the user ScrollAnimators
-    /// (ScrollAnimator::TickAnimation through LocalFrameView::
+    /// The Page's per-BeginFrame animation tick of the ProgrammaticScroll-
+    /// Animators and user ScrollAnimators (ProgrammaticScrollAnimator /
+    /// ScrollAnimator::TickAnimation through LocalFrameView::
     /// UpdateAnimations / PageAnimator::ServiceScriptedAnimations) of every
     /// attached frame. True when an animation still runs and asks for the
     /// next frame.
@@ -383,17 +404,90 @@ impl InteractionEngine {
         &self,
         now: interaction_scrolling::core::frame::local_frame_scroll::TimeTicks,
     ) -> bool {
-        // Snapshot the frame identities: an animator's offset application
-        // may detach a frame.
-        let frames: Vec<InteractionFrameId> =
-            self.frames.borrow().iter().map(|(id, _)| *id).collect();
-        let mut running = false;
-        for frame in frames {
-            if let Some(owners) = self.scrolling.FrameScroll(frame) {
-                running |= owners.TickAnimations(now);
-            }
+        self.scrolling.TickAnimations(now)
+    }
+
+    /// EventHandler construction for each attached frame's current layout
+    /// viewport (event_handler.cc:284): every frame whose view changed
+    /// assembles its ScrollManager, user ScrollAnimators and
+    /// MouseWheelEventManager, after the Page's AutoscrollController exists.
+    /// The embedder calls it before an input turn borrows the frames'
+    /// fragments.
+    pub fn EnsureScrollOwners(&self) {
+        let Some(autoscroll) = self.EnsureAutoscrollController() else {
+            return;
+        };
+        let frames: Vec<(InteractionFrameId, Interaction<'static>)> =
+            self.frames.borrow().iter().cloned().collect();
+        for (frame, interaction) in frames {
+            self.scrolling
+                .EnsureFrameScroll(frame, &interaction, &autoscroll);
         }
-        running
+    }
+
+    /// Page::GetAutoscrollController (page.h autoscroll_controller_): the
+    /// Page's one AutoscrollController with its host (the local root's
+    /// WebFrameWidget and the Page's ChromeClient), created once the local
+    /// root is attached.
+    fn EnsureAutoscrollController(
+        &self,
+    ) -> Option<std::rc::Rc<crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll>> {
+        let page = self.event_handling.Page().clone();
+        if let Some(existing) = page.autoscroll_services.borrow().clone() {
+            return Some(existing);
+        }
+        let host = self
+            .attachments
+            .borrow()
+            .first()
+            .map(|(_, attachment)| attachment.host.clone())?;
+        let root = FrameHostBinding {
+            frame: host.Root(),
+            host,
+        };
+        let stop = crate::event_handling_unit::event_handler_frame::PageAutoscrollHost(
+            root,
+            page.clone(),
+            Some(self.output.Emitter()),
+        );
+        let autoscroll = crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll::new(
+            page.autoscroll_controller.clone(),
+            stop,
+        );
+        *page.autoscroll_services.borrow_mut() = Some(autoscroll.clone());
+        Some(autoscroll)
+    }
+
+    /// Page::Animate's AutoscrollController::Animate runs in the frame of
+    /// the autoscrolling LayoutObject (autoscroll_controller.cc Animate):
+    /// that frame, while a selection or drag autoscroll needs the
+    /// animation. The embedder applies `SelectionAutoscroll(now)` to it once
+    /// per BeginFrame.
+    pub fn AutoscrollAnimationFrame(&self) -> Option<InteractionFrameId> {
+        let owner = self
+            .event_handling
+            .Page()
+            .autoscroll_services
+            .borrow()
+            .clone()?;
+        self.frames
+            .borrow()
+            .iter()
+            .map(|(id, _)| *id)
+            .find(|id| owner.NeedsAnimationInFrame(*id as usize))
+    }
+
+    /// MouseEventManager::HoverStateDirty of `frame` (the local root's
+    /// EventHandler, mouse_event_manager.cc:437-440): a scroll that ended
+    /// marked it (ScrollableArea::OnScrollFinished →
+    /// EventHandler::MarkHoverStateDirty); the embedder then runs
+    /// `RecomputeMouseHoverState` (LocalFrameView::RunPostLifecycleSteps →
+    /// EventHandler::RecomputeMouseHoverStateIfNeeded).
+    pub fn HoverStateDirty(&self, frame: InteractionFrameId) -> bool {
+        self.event_handling
+            .Page()
+            .Frame(frame)
+            .is_some_and(|handling| handling.source_input.mouse.HoverStateDirty())
     }
 
     /// WidgetInputHandlerManager's main-thread hit test for the compositor's

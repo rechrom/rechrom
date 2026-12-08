@@ -119,6 +119,14 @@ pub fn SetProgrammaticScrollOffset(
     smooth: bool,
     source_type: ScrollSourceType,
 ) {
+    // A node no longer in the frame's Document has no ScrollableArea to
+    // scroll (its animator died with it).
+    let connected = (*doors.host)
+        .ReadFrameView(doors.frame, |view| view.dom.GetDocument().FindNodeById(node_id).is_some())
+        .unwrap_or(false);
+    if !connected {
+        return;
+    }
     let resident = doors.LayoutMut(|engine| {
         let element = engine
             .ScrollMut()
@@ -414,7 +422,9 @@ impl FrameScrollOwner {
     // Source: scrollable_area.cc:1001-1043 (ScrollableArea::OnScrollFinished
     // marks the local root's hover state dirty).
     fn ApplyScrollFinished(&self, plan: &NativeScrollFinishedPlan) {
-        if plan.mark_hover_state_dirty {
+        // A finished scroll of a node's area leaves the hover state to
+        // recompute (the hovered node may have moved under the pointer).
+        if plan.mark_hover_state_dirty || plan.node_id.is_some() {
             self.frame.MarkHoverStateDirty();
         }
     }
@@ -702,7 +712,6 @@ impl ScrollableArea for FrameScrollableArea {
         &self,
         kind: SnapScrollKind,
         direction: ScrollDirectionPhysical,
-        _emit: &ScrollEffectEmitter,
     ) -> bool {
         use layout::values::NativeUserSnapScrollKind;
         let kind = match kind {
@@ -731,7 +740,6 @@ impl ScrollableArea for FrameScrollableArea {
         &self,
         request: UserScrollRequest,
         completion: ScrollCompletion,
-        emit: &ScrollEffectEmitter,
     ) -> ScrollConsumption {
         let granularity = NativeGranularity(request.granularity);
         let animation = self.owner.UserAnimationState(&self.area);
@@ -757,11 +765,12 @@ impl ScrollableArea for FrameScrollableArea {
                 if let (Some(node_id), Some(offset)) =
                     (self.NativeFacts().node_id, committed_offset)
                 {
-                    emit(ScrollEffect::SetOffset(ScrollOffsetMutation {
+                    // ScrollableArea::SetScrollOffset(kUserScroll).
+                    self.owner.doors.SetScrollOffset(ScrollOffsetMutation {
                         node_id,
                         offset,
                         scroll_type: ScrollType::kUser,
-                    }));
+                    });
                 }
                 completion(CompletionMode(mode));
                 Consumption(consumption)
@@ -784,7 +793,7 @@ impl ScrollableArea for FrameScrollableArea {
         }
     }
 
-    fn OnScrollFinished(&self, enqueue_scrollend: bool, emit: &ScrollEffectEmitter) {
+    fn OnScrollFinished(&self, enqueue_scrollend: bool) {
         let Some(plan) = self
             .owner
             .WithUserScroll(&self.area, |source| source.OnScrollFinished(enqueue_scrollend))
@@ -793,13 +802,6 @@ impl ScrollableArea for FrameScrollableArea {
             return;
         };
         self.owner.ApplyScrollFinished(&plan);
-        if let Some(node_id) = plan.node_id {
-            emit(ScrollEffect::ScrollFinished {
-                node_id,
-                scroll_element_id: plan.scroll_element_id,
-                enqueue_scrollend: plan.enqueue_scrollend,
-            });
-        }
     }
 }
 
@@ -917,10 +919,6 @@ impl FrameScrollServices {
         foundation::RuntimeEnabledFeatures::RespectOverscrollBehaviorForScrollBubblingEnabled()
     }
 
-    pub fn ScrollEffects(&self) -> ScrollEffectEmitter {
-        self.owner.effects.clone()
-    }
-
     // Source: scroll_manager.cc:225,330-333. Page prepares the existing live
     // layout before entering this transaction. This is a readiness assertion,
     // not a callback that can trigger rendering lifecycle from this package.
@@ -943,47 +941,42 @@ impl FrameScrollServices {
 }
 
 impl LocalFrameScrollOwners {
-    /// The frame's user ScrollAnimators, whose offsets and frame requests
-    /// leave through `effects`. The embedding's ScrollingUnit keeps the
-    /// registry and passes it back to `new`.
-    pub fn UserScrollAnimators(effects: ScrollEffectEmitter) -> UserScrollAnimatorRegistry {
+    /// The frame's user ScrollAnimators: offsets go to the frame's
+    /// ScrollableArea::SetScrollOffset and frame requests to its
+    /// FrameScheduler. The ScrollingUnit keeps the registry and passes it
+    /// back to `new`.
+    pub fn UserScrollAnimators(doors: FrameScrollDoors) -> UserScrollAnimatorRegistry {
         UserScrollAnimatorRegistry::new(
-            Rc::new(UserScrollAnimatorSink { effects }),
+            Rc::new(UserScrollAnimatorSink { doors }),
             Arc::new(Default::default()),
         )
     }
 
-    /// The frame view's ProgrammaticScrollAnimators: offsets
-    /// (ScrollEffect::SetOffset with kProgrammatic) and frame requests
-    /// (ScrollEffect::RequestAnimationFrame) leave through `effects`;
-    /// ScheduleAnimation is accepted from `frame`'s view (read through
-    /// `host`) while the frame still holds `document`.
+    /// The frame view's ProgrammaticScrollAnimators: offsets go to the
+    /// frame's ScrollableArea::SetScrollOffset (kProgrammatic) and frame
+    /// requests to its FrameScheduler; ScheduleAnimation is accepted from the
+    /// frame's view while the frame still holds `document`.
     pub fn ProgrammaticScrollAnimators(
-        frame: InteractionFrameId,
-        host: Rc<dyn FrameHost>,
+        doors: FrameScrollDoors,
         document: dom::Node,
-        effects: ScrollEffectEmitter,
     ) -> ProgrammaticScrollAnimatorRegistry {
         ProgrammaticScrollAnimatorRegistry::new(Rc::new(FrameProgrammaticScrollAnimatorSink {
-            frame,
-            host,
+            doors,
             document,
-            effects,
         }))
     }
 
     /// EventHandler construction (event_handler.cc:284): the ScrollManager
-    /// and the RootFrameViewport over the frame's prepared layout viewport.
+    /// and the RootFrameViewport over the frame's prepared layout viewport;
+    /// None while the frame has no layout viewport ScrollableArea.
     pub fn new(
-        host: Rc<dyn LocalFrameScrollHost>,
+        doors: FrameScrollDoors,
         frame: Rc<dyn LocalFrameScrollFrame>,
-        effects: ScrollEffectEmitter,
         animators: Rc<UserScrollAnimatorRegistry>,
-    ) -> Self {
+    ) -> Option<Self> {
         let owner = Rc::new(FrameScrollOwner {
-            host,
+            doors,
             frame,
-            effects,
             animators,
             root_frame_viewport: RefCell::new(None),
             areas: RefCell::new(HashMap::new()),
@@ -992,8 +985,7 @@ impl LocalFrameScrollOwners {
         let layout_viewport = owner
             .Layout(|engine| engine.Query().LayoutViewportLogicalScrollArea())
             .flatten()
-            .map(|area| owner.NativeArea(area))
-            .expect("prepared local root owns a layout viewport ScrollableArea");
+            .map(|area| owner.NativeArea(area))?;
         let layout_viewport_identity = layout_viewport.area.Identity();
         let root = RootFrameViewport::new(layout_viewport);
         owner
@@ -1005,11 +997,11 @@ impl LocalFrameScrollOwners {
         let services = Rc::new(FrameScrollServices {
             owner: owner.clone(),
         });
-        Self {
+        Some(Self {
             manager: Rc::new(ScrollManager::new(scroll_frame, services)),
             owner,
             layout_viewport_identity,
-        }
+        })
     }
 
     /// HitTestResult::GetScrollableContainer (hit_test_result.cc:304-314).
@@ -1032,11 +1024,6 @@ impl LocalFrameScrollOwners {
         self.manager.clone()
     }
 
-    /// The frame and keyboard managers emit through the same frame emitter.
-    // Source: scroll_manager.cc:310-311, keyboard_event_manager.cc:487,518.
-    pub fn ScrollEffects(&self) -> ScrollEffectEmitter {
-        self.owner.effects.clone()
-    }
 
     /// The frame's user ScrollAnimators (ScrollableArea::GetScrollAnimator).
     pub fn Animators(&self) -> &Rc<UserScrollAnimatorRegistry> {

@@ -248,25 +248,22 @@ pub mod navigation {
 /// Popover / dialog / CloseWatcher lifecycle services
     /// (core/html popover and dialog, closewatcher).
 pub mod popup {
-    pub use interaction_default::default_actions_unit::popup_lifecycle::{
-        InstallPopupLifecycleServices, PointerDomError, PopupLifecycleServices,
-    };
-    pub use crate::default_actions_unit::FramePopupTaskRunner;
+    pub use interaction_default::default_actions_unit::popup_lifecycle::PointerDomError;
 }
 
 /// LocalFrame scroll owners, ScrollManager and scrollbar values
     /// (core/scroll, core/input/scroll_manager.cc).
 pub mod scroll {
     pub use crate::scrolling_unit::pointer_scroll_controls::{
-        PagePointerScrollControls, ScrollbarPaintInvalidation, ScrollbarTimerKind,
+        ScrollbarPaintInvalidation, ScrollbarTimerKind,
     };
     pub use interaction_scrolling::core::frame::local_frame_scroll::{
-        LocalFrameScrollHost, LocalFrameScrollOwners,
+        FrameScrollDoors, LocalFrameScrollOwners, SetProgrammaticScrollOffset,
     };
     pub use interaction_scrolling::core::input::mouse_wheel_event_manager::MouseWheelFeatures;
     pub use interaction_scrolling::core::input::scroll_manager::{
-        ScrollAutoscrollController, ScrollDirection, ScrollEffect, ScrollEffectEmitter,
-        ScrollGranularity, ScrollKeyboardEventManager, ScrollSourceType,
+        ScrollAutoscrollController, ScrollDirection, ScrollGranularity,
+        ScrollKeyboardEventManager, ScrollSourceType,
     };
     pub use interaction_scrolling::core::scroll::programmatic_scroll_animator::{
         ProgrammaticScrollAnimatorRegistry, ProgrammaticScrollRequest,

@@ -47,18 +47,6 @@ pub enum ScrollbarTimerKind {
 /// step published (ScrollableArea::SetScrollbarNeedsPaintInvalidation), the
 /// value `FrameHost::SetScrollbarNeedsPaintInvalidation` carries.
 pub use interaction_hit_testing::frame::ScrollbarPaintInvalidation;
-/// The scrollbar paint invalidation whose routing the Page owns: the
-/// composited scrollbar layer (cc PaintedScrollbarLayer, pushed through the
-/// Page's Layerize) takes the values, or the Page runs the targeted paint
-/// invalidation of the owning frame. Every read, the overlay-fade timers,
-/// the resize's inline-style mutation and Layout's mutations are this
-/// unit's (FrameView, FrameScheduler, FrameHost::ApplyLayout).
-// Kept: embedder service (the composited scrollbar layer lives in the Page's
-// Layerize / compositor, scrollable_area.cc SetScrollbarNeedsPaintInvalidation;
-// implemented in browser).
-pub trait PagePointerScrollControls {
-    fn SetScrollbarNeedsPaintInvalidation(&self, update: ScrollbarPaintInvalidation);
-}
 
 /// ScrollableArea::fade_overlay_scrollbars_timer_: one pending overlay fade
 /// per scrollable area, keyed by the area's identity.
@@ -326,10 +314,11 @@ impl FrameScrollbarServices {
     }
     /// The Mac overlay-scrollbar animation step on the live scrollbar
     /// (ScrollbarAnimatorMac): Layout stores the painted values; the
-    /// composited layer's update leaves through the Page.
+    /// composited layer takes them through ScrollableArea::
+    /// SetScrollbarNeedsPaintInvalidation (`FrameHost::
+    /// SetScrollbarNeedsPaintInvalidation`).
     fn PublishMacScrollbarAnimation(
         &self,
-        controls: &dyn PagePointerScrollControls,
         owner: &Persistent<Scrollbar>,
         values: (f32, f32, i32, bool, bool, Option<bool>),
     ) {
@@ -347,8 +336,8 @@ impl FrameScrollbarServices {
                 )
             })
             .flatten();
-        if let Some(update) = update {
-            controls.SetScrollbarNeedsPaintInvalidation(ScrollbarPaintInvalidation {
+        if let (Some(update), Some(host)) = (update, self.Host()) {
+            host.host.SetScrollbarNeedsPaintInvalidation(host.frame, ScrollbarPaintInvalidation {
                 compositor_element_id: update.compositor_element_id,
                 target_node_id: update.target_node_id,
                 painted_opacity: update.painted_opacity,
@@ -485,18 +474,13 @@ impl FrameScrollbarServices {
 /// PointerManager's capture members are Weak; per-hit wrappers would otherwise
 /// expire between down and move. Clear this registry at source Clear/dispose.
 pub struct PagePointerScrollControlOwners {
-    controls: Rc<dyn PagePointerScrollControls>,
     frame: Rc<FrameScrollbarServices>,
     scrollbars: RefCell<HashMap<usize, Rc<NativePointerScrollbar>>>,
     areas: RefCell<HashMap<usize, Rc<NativePointerResizeOwner>>>,
 }
 impl PagePointerScrollControlOwners {
-    pub(crate) fn new(
-        controls: Rc<dyn PagePointerScrollControls>,
-        frame: Rc<FrameScrollbarServices>,
-    ) -> Self {
+    pub(crate) fn new(frame: Rc<FrameScrollbarServices>) -> Self {
         Self {
-            controls,
             frame,
             scrollbars: Default::default(),
             areas: Default::default(),
@@ -523,7 +507,6 @@ impl PagePointerScrollControlOwners {
             .or_insert_with(|| {
                 Rc::new(NativePointerScrollbar {
                     owner,
-                    controls: self.controls.clone(),
                     frame: self.frame.clone(),
                     error: RefCell::new(None),
                     timer_token: Cell::new(None),
@@ -693,7 +676,6 @@ impl PagePointerScrollControlOwners {
 }
 struct NativePointerScrollbar {
     owner: Persistent<Scrollbar>,
-    controls: Rc<dyn PagePointerScrollControls>,
     frame: Rc<FrameScrollbarServices>,
     error: RefCell<Option<io::Error>>,
     timer_token: Cell<Option<u64>>,
@@ -759,7 +741,6 @@ impl NativePointerScrollbar {
                     track_dirty,
                     hidden,
                 } => self.frame.PublishMacScrollbarAnimation(
-                    self.controls.as_ref(),
                     &self.owner,
                     (thumb, track, width, thumb_dirty, track_dirty, hidden),
                 ),

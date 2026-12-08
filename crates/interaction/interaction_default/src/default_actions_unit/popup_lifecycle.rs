@@ -17,8 +17,8 @@
 //! DefaultActionsUnit's `FrameDefaultActions::history_activation`. Event
 //! dispatch, the turn's focus events and the frame's embedder leaves go
 //! through the dispatcher's `DefaultActionsHost`; toggle / close / interest
-//! tasks are Blink's own posted tasks (`PopupLifecycleServices::PostTask`),
-//! nothing else is queued.
+//! tasks are Blink's own posted tasks (`PopupTaskRunner::PostTask`, on the
+//! frame's FrameScheduler), nothing else is queued.
 use super::{FrameDefaultActions, InputTypeContext, InteractionDocument};
 use crate::core::html::closewatcher::close_watcher::{
     AllowCancel, CloseWatcher, NativeCloseWatcher, WatcherStack, WatcherState,
@@ -43,8 +43,11 @@ use interaction_focus::core::dom::focus_delegate;
 use interaction_focus::core::page::focus_navigation_owner::PageFocusNavigation;
 use interaction_input::public::common::frame::history_user_activation_state::HistoryUserActivationState;
 use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
-use interaction_hit_testing::frame::{FrameHost, FrameView, InteractionFrameId, LifecycleTarget};
-use std::{cell::RefCell, rc::Rc};
+use interaction_hit_testing::frame::{
+    FrameHost, FrameScheduler, FrameTaskHandle, FrameTaskType, FrameView, InteractionFrameId,
+    LifecycleTarget,
+};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 #[derive(Clone, Debug)]
 pub enum PointerDomError {
@@ -90,39 +93,88 @@ pub enum PopupTask {
         triangle: MenuTriangleId,
     },
 }
-// Kept: documented upward facet, Element's kMiscPlatformAPI task runner
-// (element.cc:12910-12977): Blink's posted toggle / close / interest tasks.
-// This package cannot name the facade's FrameScheduler; the facade's
-// `FramePopupTaskRunner` implements it over the frame's FrameScheduler. The
-// dialog rect and absolute quads are read here from the frame's FrameView.
-pub trait PopupLifecycleServices {
-    fn PostTask(&self, delay_seconds: f64, task: PopupTask) -> PopupTaskId;
-    fn CancelTask(&self, task: PopupTaskId);
+/// Element's kMiscPlatformAPI task runner (element.cc:12910-12977: the
+/// toggle / close / interest tasks Blink posts with
+/// PostCancellableDelayedTask) on the frame's FrameScheduler. The scheduler
+/// holds only the handle; the task body stays here under it and comes back
+/// through `InteractionMutation::RunTask(handle)` ([`TakePopupTask`]).
+pub struct PopupTaskRunner {
+    frame: InteractionFrameId,
+    scheduler: Rc<dyn FrameScheduler>,
+    tasks: RefCell<HashMap<FrameTaskHandle, PopupTask>>,
+}
+impl PopupTaskRunner {
+    /// GetTaskRunner(TaskType::kMiscPlatformAPI)->PostCancellableDelayedTask
+    /// (element.cc:12910-12977). A frame that left its Page posts nothing:
+    /// the returned id runs no task.
+    pub fn PostTask(&self, delay_seconds: f64, task: PopupTask) -> PopupTaskId {
+        let delay = Duration::try_from_secs_f64(delay_seconds.max(0.0)).unwrap_or(Duration::MAX);
+        match self
+            .scheduler
+            .PostDelayedTask(self.frame, FrameTaskType::UserInteraction, delay)
+        {
+            Ok(handle) => {
+                self.tasks.borrow_mut().insert(handle, task);
+                PopupTaskId(handle.0)
+            }
+            Err(_) => PopupTaskId(0),
+        }
+    }
+    /// TaskHandle::Cancel.
+    pub fn CancelTask(&self, task: PopupTaskId) {
+        let handle = FrameTaskHandle(task.0);
+        if self.tasks.borrow_mut().remove(&handle).is_some() {
+            self.scheduler.CancelTask(self.frame, handle);
+        }
+    }
+    /// The body of the due task `handle`, once; None when it was cancelled,
+    /// already ran or is not a popup task.
+    pub fn Take(&self, handle: FrameTaskHandle) -> Option<PopupTask> {
+        self.tasks.borrow_mut().remove(&handle)
+    }
 }
 /// The Document's popup services: its task runner and its frame (the frame
 /// tree's FrameHost the layout reads go through).
 pub struct PopupLifecycleServicesHandle {
-    services: Rc<dyn PopupLifecycleServices>,
+    services: Rc<PopupTaskRunner>,
     frame: InteractionFrameId,
     host: Rc<dyn FrameHost>,
 }
+/// LocalFrame::DidAttachDocument for the Document's popover / dialog
+/// services: the frame's task runner and its frame tree's FrameHost. Every
+/// frame's Document installs them once (`InteractionEngine::Attach`).
 pub fn InstallPopupLifecycleServices(
     document: &InteractionDocument,
-    services: Rc<dyn PopupLifecycleServices>,
     frame: InteractionFrameId,
     host: Rc<dyn FrameHost>,
+    scheduler: Rc<dyn FrameScheduler>,
 ) {
     let mut owner = document.borrow_mut();
     let state = owner.GetDocumentMut().PopupLifecycleStateMut();
-    assert!(
-        state.pointer_dom_services.is_none(),
-        "one popup lifecycle service per Document"
-    );
+    if state.pointer_dom_services.is_some() {
+        return;
+    }
     state.pointer_dom_services = Some(Rc::new(PopupLifecycleServicesHandle {
-        services,
+        services: Rc::new(PopupTaskRunner {
+            frame,
+            scheduler,
+            tasks: RefCell::new(HashMap::new()),
+        }),
         frame,
         host,
     }));
+}
+/// The popover / dialog task `document`'s task runner posted under
+/// `handle`, once (`InteractionMutation::RunTask`).
+pub fn TakePopupTask(document: &InteractionDocument, handle: FrameTaskHandle) -> Option<PopupTask> {
+    let services = document
+        .borrow()
+        .GetDocument()
+        .PopupLifecycleState()
+        .pointer_dom_services
+        .clone()?;
+    let services = services.downcast::<PopupLifecycleServicesHandle>().ok()?;
+    services.services.Take(handle)
 }
 
 /// One turn's view of the frame's popup lifecycle: the DefaultActionsUnit
@@ -612,7 +664,7 @@ impl PopupLifecycle<'_> {
             .and_then(|owner| owner.downcast::<PopupLifecycleServicesHandle>().ok())
             .ok_or(PointerDomError::MissingLifecycleService)
     }
-    fn Services(&self) -> Result<Rc<dyn PopupLifecycleServices>, PointerDomError> {
+    fn Services(&self) -> Result<Rc<PopupTaskRunner>, PointerDomError> {
         Ok(self.Handle()?.services.clone())
     }
     /// Document::UpdateStyleAndLayoutForNode (html_dialog_element.cc:272-291,

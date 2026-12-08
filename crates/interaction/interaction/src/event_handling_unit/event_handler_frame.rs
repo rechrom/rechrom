@@ -358,6 +358,22 @@ impl MiddleClickAutoscrollFrame {
         }
     }
 }
+/// Page::GetAutoscrollController()'s host (autoscroll_controller.cc:
+/// 60-120,357-456): the local root's WebFrameWidget and the Page's
+/// ChromeClient, whose autoscroll notifications leave as ChromeEffects of
+/// `root`, and the local root's EventHandler cursor update. The Page's one
+/// AutoscrollController (`PageMouseAutoscroll`) stops through it.
+pub(crate) fn PageAutoscrollHost(
+    root: FrameHostBinding,
+    page: Rc<PageInputControllers>,
+    output: Option<interaction_output::OutputEmitter>,
+) -> Rc<dyn AutoscrollStopServices> {
+    Rc::new(MiddleClickAutoscrollFrame {
+        host: root,
+        page,
+        output,
+    })
+}
 impl AutoscrollStopServices for MiddleClickAutoscrollFrame {
     /// WebFrameWidgetImpl::NotifyAutoscrollForSelectionInMainFrame
     /// (web_frame_widget_impl.cc:4549-4566): the widget host hears it, and an

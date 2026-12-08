@@ -1514,6 +1514,10 @@ impl MouseEventManagerState {
     pub fn MarkHoverStateDirty(&self) {
         self.hover_state_dirty_.set(true);
     }
+    // Source: mouse_event_manager.cc:437-440 (HoverStateDirty).
+    pub fn HoverStateDirty(&self) -> bool {
+        self.hover_state_dirty_.get()
+    }
     // Source: mouse_event_manager.cc:659-661
     pub fn IsMousePositionUnknown(&self) -> bool {
         self.is_mouse_position_unknown_.get()

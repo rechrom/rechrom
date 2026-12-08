@@ -35,7 +35,7 @@ use interaction_input::public::common::input::web_input_event::{Type, WebInputEv
 use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent;
 use interaction_input::ui::events::types::scroll_types::ScrollGranularity;
 use interaction_scrolling::core::input::scroll_manager::{
-    LogicalScrollResult, ScrollEffectEmitter, ScrollKeyboardEventManager, ScrollManager,
+    LogicalScrollResult, ScrollKeyboardEventManager, ScrollManager,
     ScrollNodeRef, ScrollableArea, ScrollableAreaRef,
 };
 use interaction_scrolling::core::scroll::scroll_types::ScrollDirection;
@@ -459,7 +459,6 @@ pub trait KeyboardFrame<'scope> {
     fn CloseWatcherEscapeKeyHandler(&self, event: &KeyboardEventRef);
     fn MacDisableCtrlHomeEndEnabled(&self) -> bool;
     fn MiddleClickAutoscrollEnabled(&self) -> bool;
-    fn ScrollEffects(&self) -> ScrollEffectEmitter;
 }
 
 // Source: keyboard_event_manager.cc:204,228 (base::AutoReset).
@@ -873,7 +872,7 @@ impl<'scope> KeyboardEventManager<'scope> {
                     .and_then(Weak::upgrade);
                 if let Some(area) = area {
                     if self.has_pending_scrollend_on_key_up_.get() {
-                        area.OnScrollFinished(true, &self.frame_.ScrollEffects());
+                        area.OnScrollFinished(true);
                     }
                 }
                 self.scrollend_event_target_.borrow_mut().take();

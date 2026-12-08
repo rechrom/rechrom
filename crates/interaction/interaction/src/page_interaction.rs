@@ -264,6 +264,19 @@ impl<'listener> Interaction<'listener> {
                     if let Some(task) = self.stages.units.event_handling.TakeTimerTask(handle) {
                         return self.RunEventHandlerTimer(&task).map(done);
                     }
+                    // Element's popover / dialog task runner (the Document's
+                    // kMiscPlatformAPI tasks, element.cc:12910-12977).
+                    if let Some(task) =
+                        interaction_default::default_actions_unit::popup_lifecycle::TakePopupTask(
+                            document, handle,
+                        )
+                    {
+                        return self
+                            .stages
+                            .RunPopupTask(document, task)
+                            .map(done)
+                            .map_err(|error| source_error(error.to_string()));
+                    }
                     return Ok(InteractionResult::default());
                 };
                 match task {
@@ -273,11 +286,6 @@ impl<'listener> Interaction<'listener> {
                     crate::frame_host::FrameTask::ScrollbarTimer(task) => self
                         .stages
                         .RunScrollbarTimerTask(task)
-                        .map(done)
-                        .map_err(|error| source_error(error.to_string())),
-                    crate::frame_host::FrameTask::Popup(task) => self
-                        .stages
-                        .RunPopupTask(document, task)
                         .map(done)
                         .map_err(|error| source_error(error.to_string())),
                     crate::frame_host::FrameTask::Closure(task) => {
@@ -291,9 +299,7 @@ impl<'listener> Interaction<'listener> {
 
     /// The construction door: one service the Page's LocalFrame,
     /// LocalFrameView or LocalDOMWindow hands this frame when it is created
-    /// (see [`InteractionBinding`]). Answers whether the binding took; only
-    /// `FocusNavigation` and `NativeWheelEventHandler` can decline (the
-    /// frame's Document is not bound yet).
+    /// (see [`InteractionBinding`]). Answers whether the binding took.
     pub fn Bind(&self, binding: InteractionBinding) -> bool {
         let stages = &self.stages;
         match binding {
@@ -304,10 +310,6 @@ impl<'listener> Interaction<'listener> {
                 stages.SetEventListenerInterest(interest)
             }
             InteractionBinding::WindowListeners(listeners) => stages.SetWindowListeners(listeners),
-            InteractionBinding::PointerInput { controls } => stages.BindPointerInput(controls),
-            InteractionBinding::NativeWheelEventHandler { scroll, features } => {
-                return stages.BindNativeWheelEventHandler(scroll, features)
-            }
             InteractionBinding::KillRing(ring) => stages.SetKillRing(ring),
 
             InteractionBinding::GestureSettings(settings) => stages.SetGestureSettings(settings),

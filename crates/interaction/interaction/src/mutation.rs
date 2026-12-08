@@ -202,19 +202,6 @@ pub enum InteractionBinding {
     /// WindowAgent::InitializeWindow; None for a frame whose Document has
     /// no Window.
     WindowListeners(Option<Rc<dyn WindowEventListeners>>),
-    /// The ScrollableArea scrollbar controls the pointer managers drive
-    /// (scrollbar.cc). Hit testing reads the frame's `FrameView`
-    /// (event_handler.cc HitTestResult paths).
-    PointerInput {
-        controls: Rc<dyn crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControls>,
-    },
-    /// EventHandler's ScrollManager and MouseWheelEventManager over the
-    /// Page's LocalFrame scroll owners (event_handler.cc:269-302). `Bind`
-    /// answers false when the frame's Document is not bound yet.
-    NativeWheelEventHandler {
-        scroll: Rc<interaction_scrolling::core::frame::local_frame_scroll::LocalFrameScrollOwners>,
-        features: interaction_scrolling::core::input::mouse_wheel_event_manager::MouseWheelFeatures,
-    },
     /// Editor's KillRing (editor.h kill_ring_), the platform kill ring.
     KillRing(Rc<dyn interaction_editing::core::editing::kill_ring::KillRingPlatform>),
     /// GestureManager's settings (gesture_manager.cc, from Settings).

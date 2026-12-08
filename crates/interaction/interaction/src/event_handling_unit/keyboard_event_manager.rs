@@ -29,7 +29,6 @@ use interaction_event_dispatch::core::{
     },
 };
 use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent;
-use interaction_scrolling::core::input::scroll_manager::ScrollEffectEmitter;
 use interaction_scrolling::core::input::scroll_manager::{ScrollManager, ScrollNodeRef};
 
 use crate::{
@@ -249,7 +248,6 @@ struct PageKeyboardFrameForDispatch<'listener, 'frame> {
     document: Rc<KeyboardDocument<'frame>>,
     page: Rc<PageKeyboardPage>,
     editor: PageKeyboardEditor<'listener, 'frame>,
-    effects: ScrollEffectEmitter,
 }
 impl<'listener: 'frame, 'frame> KeyboardFrame<'frame>
     for PageKeyboardFrameForDispatch<'listener, 'frame>
@@ -304,9 +302,6 @@ impl<'listener: 'frame, 'frame> KeyboardFrame<'frame>
     }
     fn MiddleClickAutoscrollEnabled(&self) -> bool {
         false
-    }
-    fn ScrollEffects(&self) -> ScrollEffectEmitter {
-        self.effects.clone()
     }
 }
 
@@ -391,7 +386,6 @@ impl PageKeyboardEventManagerFrameOwner {
                 edit_commands: self.edit_commands.clone(),
                 error: self.error.clone(),
             },
-            effects: scroll.ScrollEffects(),
         });
         KeyboardCall {
             turn,

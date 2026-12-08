@@ -332,13 +332,12 @@ impl<'a> Interaction<'a> {
     pub(crate) fn SetEventListenerInterest(&self, interest: Option<EventListenerInterestRef>) {
         *self.units.event_dispatch.listener_interest.borrow_mut() = interest;
     }
-    pub(crate) fn BindPointerInput(
-        &self,
-        controls: Rc<dyn crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControls>,
-    ) {
+    /// The frame's ScrollableArea scrollbar and resizer controls the pointer
+    /// managers drive (scrollbar.cc, paint_layer_scrollable_area.cc), over
+    /// the frame's doors (`InteractionEngine::Attach`).
+    pub(crate) fn BindPointerInput(&self) {
         let controls = Rc::new(
             crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners::new(
-                controls,
                 crate::scrolling_unit::pointer_scroll_controls::FrameScrollbarServices::new(
                     Rc::downgrade(&self.units),
                 ),
