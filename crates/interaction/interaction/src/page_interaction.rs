@@ -110,6 +110,33 @@ impl<'listener> Interaction<'listener> {
     pub(crate) fn Tasks(&self) -> &Rc<crate::frame_tasks::FrameTaskQueue> {
         &self.tasks
     }
+    /// PostCancellableTask(*frame_scheduler->GetTaskRunner(task_type), ...)
+    /// (post_cancellable_task.h) for a task the frame's owner posts in this
+    /// frame, as Frame::ScheduleFormSubmission does (frame.cc:639-668): the
+    /// body waits in the frame's task queue under the handle the frame's
+    /// FrameScheduler returned and runs back through
+    /// `InteractionMutation::RunTask`. Fails once the frame left its Page.
+    pub fn PostCancellableTask(
+        &self,
+        task_type: crate::frame_host::FrameTaskType,
+        task: Box<dyn FnOnce()>,
+        delay: std::time::Duration,
+    ) -> std::io::Result<crate::frame_host::FrameTaskHandle> {
+        let detached = || std::io::Error::other("frame task runner: the frame is not attached");
+        let frame = self.FrameHost().ok_or_else(detached)?.frame;
+        let clients = self.FrameClients().ok_or_else(detached)?;
+        clients
+            .scheduler
+            .PostTask(frame, task_type, crate::frame_host::FrameTask::Closure(task), delay)
+    }
+    /// TaskHandle::Cancel of a task posted with [`Self::PostCancellableTask`].
+    pub fn CancelTask(&self, handle: crate::frame_host::FrameTaskHandle) {
+        let (Some(host), Some(clients)) = (self.FrameHost(), self.FrameClients()) else {
+            self.tasks.Take(handle);
+            return;
+        };
+        clients.scheduler.CancelTask(host.frame, handle);
+    }
     /// The document bind of an `Interaction` that no `InteractionEngine`
     /// owns (the standalone `script_runner::window_interaction::
     /// WindowInteraction::Install`): the same unit steps, in the same order, as

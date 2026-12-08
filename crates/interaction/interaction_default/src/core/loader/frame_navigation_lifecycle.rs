@@ -3,24 +3,12 @@
 //! local_frame.cc:2043,2541-2548; frame.cc:639-668;
 //! frame_loader.cc:1376-1381,1835-1854.
 use super::frame_load_request::FrameLoadRequest;
-use crate::core::html::forms::html_form_element::CancelSubmission;
-use navigation_history::FrameLoadType;
+use interaction_hit_testing::frame::FrameTaskHandle;
 use std::{
     cell::{Cell, RefCell},
-    rc::{Rc, Weak},
+    rc::Rc,
 };
-// Kept: embedder service, the handle of a task posted on the frame's
-// DOM-manipulation task runner (Blink TaskHandle), implemented by the Page.
-pub trait CancellableNavigationTask {
-    fn IsActive(&self) -> bool;
-    fn Cancel(&self);
-}
-// Kept: embedder service, the frame's DOM-manipulation task runner that
-// Frame::ScheduleFormSubmission posts to (frame.cc:639-668).
-pub trait FormSubmissionTaskRunner {
-    fn PostDOMManipulationTask(&self, task: Box<dyn FnOnce()>)
-        -> Rc<dyn CancellableNavigationTask>;
-}
+use navigation_history::FrameLoadType;
 struct ClientNavigationState {
     url: String,
 }
@@ -35,7 +23,11 @@ impl Eq for ClientNavigationIdentity {}
 #[derive(Default)]
 pub struct FrameNavigationLifecycle {
     navigation_disable_count: Cell<u32>,
-    form_task: RefCell<Option<Rc<dyn CancellableNavigationTask>>>,
+    /// Frame::form_submit_navigation_task_: the TaskHandle of the pending
+    /// form submission, posted on the frame's kDOMManipulation runner (its
+    /// body waits in the frame's Interaction task queue, back through
+    /// `InteractionMutation::RunTask`).
+    form_task: Cell<Option<FrameTaskHandle>>,
     form_version: Cell<u64>,
     client_navigation: RefCell<Option<Rc<ClientNavigationState>>>,
     parser_aborted_sticky_feature: Cell<bool>,
@@ -94,77 +86,40 @@ impl FrameNavigationLifecycle {
     pub fn ClearClientNavigation(&self) -> bool {
         self.client_navigation.borrow_mut().take().is_some()
     }
-    /// Frame::ScheduleFormSubmission's task/version ownership is shared by
-    /// embeddings whose immutable request representation crosses a package
-    /// boundary. The callback navigates that same frozen submission.
-    pub fn ScheduleFormSubmissionTask(
-        self: &Rc<Self>,
-        runner: &dyn FormSubmissionTaskRunner,
-        navigate: Box<dyn FnOnce()>,
-    ) -> CancelSubmission {
-        self.ScheduleFormSubmissionTaskWithToken(runner, None, navigate)
-    }
-    pub fn ScheduleFormSubmissionTaskWithToken(
-        self: &Rc<Self>,
-        runner: &dyn FormSubmissionTaskRunner,
-        token: Option<crate::core::html::forms::html_form_element::FormSubmissionTaskToken>,
-        navigate: Box<dyn FnOnce()>,
-    ) -> CancelSubmission {
-        let task = Self::PostFormSubmissionTask(runner, token, navigate);
-        let old = self.form_task.borrow_mut().replace(task);
-        if let Some(old) = old {
-            old.Cancel();
-        }
+    /// Frame::ScheduleFormSubmission (frame.cc:639-668): the new form task's
+    /// handle replaces the pending one, whose TaskHandle the caller cancels
+    /// (assigning `form_submit_navigation_task_` drops the old handle), and
+    /// the task version advances. Returns the replaced handle.
+    pub fn SetFormSubmissionTask(&self, handle: FrameTaskHandle) -> Option<FrameTaskHandle> {
+        let old = self.form_task.replace(Some(handle));
         let version = self
             .form_version
             .get()
             .checked_add(1)
             .expect("form task version");
         self.form_version.set(version);
-        let frame: Weak<Self> = Rc::downgrade(self);
-        Box::new(move || {
-            if let Some(frame) = frame.upgrade() {
-                frame.CancelFormSubmissionWithVersion(version);
-            }
-        })
+        old
     }
-    /// A new auxiliary context has no target Frame until its host creates it.
-    /// Its originating form token supplies cancellation without replacing an
-    /// unrelated pending task on the source frame.
-    pub fn PostFormSubmissionTask(
-        runner: &dyn FormSubmissionTaskRunner,
+    /// The body of a form submission task: it navigates only while the
+    /// originating form's submission token is current
+    /// (HTMLFormElement::ScheduleFormSubmission's task versioning). A new
+    /// auxiliary context has no target Frame until its host creates it; its
+    /// token supplies cancellation without replacing an unrelated pending
+    /// task on the source frame.
+    pub fn FormSubmissionTask(
         token: Option<crate::core::html::forms::html_form_element::FormSubmissionTaskToken>,
         navigate: Box<dyn FnOnce()>,
-    ) -> Rc<dyn CancellableNavigationTask> {
-        runner.PostDOMManipulationTask(Box::new(move || {
+    ) -> Box<dyn FnOnce()> {
+        Box::new(move || {
             if token.as_ref().is_none_or(|token| token.IsCurrent()) {
                 navigate();
             }
-        }))
+        })
     }
-    pub fn CancelFormSubmission(&self) {
-        let task = self.form_task.borrow_mut().take();
-        if let Some(task) = task {
-            task.Cancel();
-        }
-    }
-    pub fn CancelFormSubmissionWithVersion(&self, version: u64) {
-        if self.form_version.get() == version {
-            self.CancelFormSubmission();
-        }
-    }
-    pub fn IsFormSubmissionPending(&self) -> bool {
-        self.form_task
-            .borrow()
-            .as_ref()
-            .is_some_and(|task| task.IsActive())
-    }
-}
-impl Drop for FrameNavigationLifecycle {
-    fn drop(&mut self) {
-        if let Some(task) = self.form_task.get_mut().take() {
-            task.Cancel();
-        }
+    /// Frame::CancelFormSubmission: the pending form task's handle, for the
+    /// caller to cancel on the frame's task runner.
+    pub fn TakeFormSubmissionTask(&self) -> Option<FrameTaskHandle> {
+        self.form_task.take()
     }
 }
 /// local_frame.cc:646-699 with the source Form() branch (same-URL replacement
