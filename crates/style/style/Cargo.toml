@@ -19,6 +19,10 @@ foundation = { path = "../../base" }
 layout_style = { path = "../../layout/layout_style" }
 paint_input_types = { path = "../../layout/paint_input_types" }
 font_engine = { path = "../../text/font_engine" }
+# core/css -> core/animation: StyleResolver::ApplyAnimatedStyle calls
+# CSSAnimations::CalculateAnimationUpdate (core/animation/css/css_animations.cc),
+# whose CSSAnimationUpdate is the animation engine's input value.
+animation = { path = "../../animation" }
 
 # The node tree below Layout (`dom_node`), named `dom` in source; Style no
 # longer sits above Layout through the LayoutTreeBuilder host.

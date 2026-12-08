@@ -10,3 +10,6 @@ compositor_animation = { path = "../compositor/compositor_animation" }
 # gfx::CubicBezier for script effects' cubic-bezier easing
 # (script_animation::ScriptTimingFunction).
 scroll_animation = { path = "../compositor/scroll_animation" }
+# cc's ElementId and TargetProperty for the KeyframeModels CompositorAnimations
+# builds (core/animation/compositor_animations.cc).
+compositor_tree = { path = "../compositor/compositor_tree" }

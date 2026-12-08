@@ -16,6 +16,9 @@ pub use crate::system_fonts::{
 /// Shared collector of glyph fallback misses and web-font requests. Page
 /// binds it; Layout's synchronous adapter records into it.
 pub use crate::system_fonts::FontQueryCollector;
+/// The result of `FontEngine::CompleteSystemQueries`, the door through which
+/// the embedding completes those misses with its provider.
+pub use crate::system_fonts::FontCompletion;
 /// A document web font registered with the collector. Document resources
 /// build it.
 pub use crate::web_fonts::WebFontFace;

@@ -144,6 +144,8 @@ pub mod css_computed_style_declaration;
 pub mod editing_style;
 
 mod document_style_error;
+/// The Document's CSSFontSelector, owned by its StyleEngine.
+mod css_font_selector;
 pub mod serialization_style_query;
 
 pub mod form_control_color;

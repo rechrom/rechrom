@@ -14,6 +14,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 pub mod script_animation;
+/// CompositorAnimations: the CSS animations' cc KeyframeModels
+/// (core/animation/compositor_animations.cc).
+pub mod compositor_animations;
 use script_animation::ScriptAnimations;
 
 /// Cascade bucket that owns an already-sampled effect value.
@@ -150,6 +153,33 @@ pub struct CSSAnimationDefinition {
     pub keyframes: Vec<CSSKeyframe>,
 }
 
+/// One element's part of a CSSAnimationUpdate
+/// (core/animation/css/css_animation_update.h), computed by Style's
+/// CSSAnimations::CalculateAnimationUpdate when the element's style recalc
+/// changed its animation list or its @keyframes rule: the element's complete
+/// CSS animation list, in animation-name order. An empty list cancels every
+/// CSS animation of the element (CSSAnimations::Cancel).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ElementCSSAnimationUpdate {
+    pub node_id: u64,
+    pub animations: Vec<CSSAnimationDefinition>,
+}
+
+/// The pending CSSAnimationUpdates of one style update, applied after it by
+/// `AnimationMutation::ApplyCSSAnimationUpdate`
+/// (CSSAnimations::MaybeApplyPendingUpdate, run from
+/// PostStyleUpdateScope::ApplyAnimations, post_style_update_scope.cc).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CSSAnimationUpdate {
+    pub elements: Vec<ElementCSSAnimationUpdate>,
+}
+
+impl CSSAnimationUpdate {
+    pub fn IsEmpty(&self) -> bool {
+        self.elements.is_empty()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum CompositorPropertyCurve {
     Opacity(Vec<(f64, f32)>),
@@ -194,7 +224,13 @@ pub enum AnimationMutation {
         frame_time: Instant,
     },
     Tick(AnimationTick),
+    /// R11: removed in wave 2. The Page's whole-document list of every CSS
+    /// animation; replaced by the per-element `ApplyCSSAnimationUpdate`.
     SynchronizeCSSAnimations(Vec<CSSAnimationDefinition>),
+    /// CSSAnimations::MaybeApplyPendingUpdate for every element Style's
+    /// recalc gave a pending update (PostStyleUpdateScope::ApplyAnimations):
+    /// starts, updates and cancels only those elements' CSS animations.
+    ApplyCSSAnimationUpdate(CSSAnimationUpdate),
     InvalidatePaintBatch,
     CommitPaint,
     /// DocumentAnimations::UpdateAnimationTimingForAnimationFrame at a
@@ -263,6 +299,9 @@ pub struct AnimationEngine {
     /// The Web Animations API animations of the document timeline
     /// (`script_animation`).
     script: ScriptAnimations,
+    /// Which CSS animation properties run on the compositor
+    /// (`compositor_animations`).
+    compositor: compositor_animations::CompositorAnimations,
 }
 
 struct RetainedCSSAnimation {
@@ -292,6 +331,7 @@ impl Default for AnimationEngine {
             css_animations: BTreeMap::new(),
             published_property_flags: Vec::new(),
             script: ScriptAnimations::default(),
+            compositor: Default::default(),
         }
     }
 }
@@ -305,13 +345,49 @@ impl AnimationEngine {
         self.last_time
     }
 
+    /// CSSAnimations::MaybeApplyPendingUpdate (css_animations.cc) for the
+    /// elements of one style update's CSSAnimationUpdate: only those
+    /// elements' animations are started, updated or cancelled.
+    fn ApplyCSSAnimationUpdate(&mut self, update: CSSAnimationUpdate) -> AnimationOutput {
+        if update.IsEmpty() {
+            return AnimationOutput::default();
+        }
+        let affected = update
+            .elements
+            .iter()
+            .map(|element| element.node_id)
+            .collect::<BTreeSet<_>>();
+        let definitions = update
+            .elements
+            .into_iter()
+            .flat_map(|element| element.animations)
+            .collect::<Vec<_>>();
+        self.UpdateCSSAnimations(definitions, Some(&affected))
+    }
+
     fn SynchronizeCSSAnimations(
         &mut self,
         definitions: Vec<CSSAnimationDefinition>,
     ) -> AnimationOutput {
+        self.UpdateCSSAnimations(definitions, None)
+    }
+
+    /// Start, update and cancel CSS animations to match `definitions`.
+    /// `affected` names the elements the definitions are complete for; an
+    /// animation of another element is left as it is. `None` means the
+    /// definitions are the whole document's.
+    fn UpdateCSSAnimations(
+        &mut self,
+        definitions: Vec<CSSAnimationDefinition>,
+        affected: Option<&BTreeSet<u64>>,
+    ) -> AnimationOutput {
         let mut trace = browser_tracing::span("animation", "Animation.SynchronizeCSSAnimations");
         trace.set("existing", self.css_animations.len() as f64);
         trace.set("incoming", definitions.len() as f64);
+        trace.set(
+            "affected_elements",
+            affected.map_or(-1.0, |nodes| nodes.len() as f64),
+        );
         let mut incoming = definitions
             .into_iter()
             .map(|definition| (definition.key, definition))
@@ -319,7 +395,10 @@ impl AnimationEngine {
         let removed = self
             .css_animations
             .keys()
-            .filter(|key| !incoming.contains_key(key))
+            .filter(|key| {
+                affected.is_none_or(|nodes| nodes.contains(&key.node_id))
+                    && !incoming.contains_key(key)
+            })
             .copied()
             .collect::<Vec<_>>();
         trace.set("removed", removed.len() as f64);
@@ -639,6 +718,9 @@ impl AnimationEngine {
             AnimationMutation::Tick(tick) => self.ApplyTick(tick),
             AnimationMutation::SynchronizeCSSAnimations(definitions) => {
                 Ok(self.SynchronizeCSSAnimations(definitions))
+            }
+            AnimationMutation::ApplyCSSAnimationUpdate(update) => {
+                Ok(self.ApplyCSSAnimationUpdate(update))
             }
             AnimationMutation::InvalidatePaintBatch => {
                 self.targeted_nodes.clear();

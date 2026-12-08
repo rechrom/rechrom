@@ -48,6 +48,22 @@ pub enum StyleMutation<'a> {
     /// called from LayoutBox::UpdateContainerQueryContainerSize via
     /// StyleEngine::UpdateStyleAndLayoutTreeForContainer.
     ContainerSizesChanged(&'a [(dom::Element, f64, f64)]),
+    /// The same container sizes, keyed by the node ids Layout's size
+    /// snapshot carries (`(node_id, width, height)`), so the caller needs no
+    /// id -> Element map: it passes Layout's snapshot as an iterator.
+    /// cpp: container_query_evaluator.cc ContainerQueryEvaluator::SizeContainerChanged,
+    /// called per container from LayoutBox::UpdateContainerQueryContainerSize
+    /// through StyleEngine::UpdateStyleAndLayoutTreeForContainer.
+    ContainerSizesChangedForNodes(&'a mut dyn Iterator<Item = (u64, f64, f64)>),
+    /// The Page's settings and the frame's view facts MediaValues reads
+    /// (FrameMediaFacts). StyleEngine computes its MediaValuesCachedData from
+    /// them (media_values_cached.cc MediaValuesCached::MediaValuesCachedData
+    /// (Document&) -> MediaValues::Calculate*) and handles it as
+    /// `MediaChanged`, and the LayoutTheme menu-list metrics as
+    /// `ThemeChanged`. cpp: Document::MediaQueryAffectingValueChanged,
+    /// called by LocalFrameView::SetLayoutSizeInternal, Page::SetDeviceScaleFactor,
+    /// Page::SettingsChanged (preferred color scheme, forced colors).
+    FrameMediaChanged(&'a crate::media_queries::FrameMediaFacts),
     /// The Document is going away. cpp: style_engine.cc:1041-1081
     /// StyleEngine::DidDetach / ClearResolvers.
     Detach,
