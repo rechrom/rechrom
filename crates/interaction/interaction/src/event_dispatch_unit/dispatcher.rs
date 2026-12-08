@@ -173,10 +173,10 @@ pub(crate) use std::{
     rc::Rc,
 };
 
-/// The frame's LocalFrameView reads and the embedder's drop / drag services
+/// The frame's LocalFrameView reads and its upward doors
 /// (`interaction_event_handling`).
 pub use interaction_event_handling::event_handling_unit::mouse_frame_geometry::{
-    MouseFrame, MouseFrameGeometry, MouseFrameGeometryRef,
+    MouseFrame, MouseFrameGeometryRef,
 };
 
 struct PageMouseViewGeometry {

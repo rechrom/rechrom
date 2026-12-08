@@ -203,7 +203,7 @@ pub trait LocalFramePage {
     /// images and StartDragging); None without the frame's client.
     fn GetChromeClient(
         &self,
-    ) -> Option<Rc<dyn interaction_default::core::page::chrome_client::ChromeClient + '_>>;
+    ) -> Option<Rc<interaction_default::core::page::chrome_client::DragSourceChromeClient<'_>>>;
     /// frame_->GetPage()->GetChromeClient().WindowToViewportScalar(frame_,
     /// 1.0f) (pointer_event_manager.cc AdjustPointerEvent's device scale).
     fn DeviceScaleFactor(&self) -> f32;

@@ -13,9 +13,8 @@ pub mod drag {
     pub use interaction_default::core::page::drag_controller::{
         DragOverlay, SystemDragRequest, SystemDragSupport,
     };
-    pub use interaction_default::core::page::drag_image::DragLabelFontContext;
     pub use interaction_event_dispatch::core::clipboard::data_transfer::{
-        DragImageBitmap, DragVisualViewportClip, WebDragData,
+        DragImageBitmap, WebDragData,
     };
 }
 
@@ -74,22 +73,17 @@ pub mod editing {
     /// EventHandler managers call (core/input, core/frame, core/events input
     /// conversion; AutoscrollController).
 pub mod event_handler {
-    pub use crate::event_dispatch_unit::dispatcher::MouseFrameGeometry;
-    pub use crate::event_handling_unit::event_handler_binding::{
-        PageEventHandlerEmbedding, PageEventHandlerSource,
-    };
-    pub use crate::event_handling_unit::event_handler_frame::{
-        PageEventHandlerChromeClient, PageEventHandlerSubframe,
-    };
-    pub use crate::event_handling_unit::event_handler_services::{
-        EventHandlerTaskRunner, EventHandlerTimerKind,
-    };
+    pub use crate::event_handling_unit::event_handler_binding::PageEventHandlerSource;
+    pub use crate::event_handling_unit::event_handler_frame::PageEventHandlerSubframe;
+    pub use crate::event_handling_unit::event_handler_services::EventHandlerTimerKind;
+    /// What EventHandler::UpdateCursor did (`PageInputControllers::UpdateCursor`).
+    pub use crate::event_handling_unit::CursorUpdate;
     pub use crate::event_handling_unit::keyboard_event_manager::UpdatePasswordCapsLockIndicator;
     pub use crate::event_handling_unit::mouse_autoscroll::{AutoscrollHostEffect, PageMouseAutoscroll};
     pub use crate::event_handling_unit::nonlocated_context_menu_coordinates::{
         NativeContextMenuFrameCoordinates, NativeContextMenuWidgetGeometry,
     };
-    pub use crate::native_interaction::{InteractionHost, WithCurrentInputEvent};
+    pub use crate::native_interaction::WithCurrentInputEvent;
     pub use interaction_default::core::page::autoscroll_controller::{
         AutoscrollFrame, AutoscrollLayout, AutoscrollStopServices, PanningCursor,
     };
@@ -293,9 +287,7 @@ pub mod timing {
     pub use interaction_default::core::exported::web_view_zoom::{
         PageScaleSettings, ViewportFacts, WebViewZoom,
     };
-    pub use interaction_default::core::layout::layout_shift_tracker::{
-        LayoutShiftInputTimer, LayoutShiftInputTracker,
-    };
+    pub use interaction_default::core::layout::layout_shift_tracker::LayoutShiftInputTracker;
     pub use interaction_default::core::timing::event_timing::NavigationEventTiming;
     pub use interaction_default::core::timing::widget_presentation_timing::WidgetPresentationTiming;
     pub use interaction_default::core::timing::window_performance::{

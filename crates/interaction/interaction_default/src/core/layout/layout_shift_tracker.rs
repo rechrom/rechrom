@@ -4,11 +4,17 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: third_party/blink/renderer/core/layout/layout_shift_tracker.h:237-268
 // Source: third_party/blink/renderer/core/layout/layout_shift_tracker.cc:47,708-837,900-909
-//! The retained input-notification portion of LocalFrameView's tracker.
+///! The retained input-notification portion of LocalFrameView's tracker.
 //! Layout-shift geometry, scoring and PerformanceEntry publication remain with
 //! the unimplemented prepaint observer; no shift values are synthesized here.
+//! Its kInternalDefault timer posts on the frame's FrameScheduler
+//! (LocalFrame::GetTaskRunner, layout_shift_tracker.cc:47 timer_); the
+//! scheduler holds only the handle and the due task comes back as
+//! `InteractionMutation::RunTask(handle)` ([`LayoutShiftInputTracker::TakeTask`]).
 
-use interaction_event_dispatch::core::dom::events::event::EventClock;
+use interaction_hit_testing::frame::{
+    FrameScheduler, FrameTaskHandle, FrameTaskType, InteractionFrameId,
+};
 use interaction_input::{
     base::time::time::TimeTicks,
     public::common::input::{
@@ -20,19 +26,15 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 const kTimerDelay: Duration = Duration::from_millis(500);
 
-/// The document's kInternalDefault task runner owns this cancellable one-shot.
-/// Its source TimerFired callback is empty: IsActive becomes false when the
-/// ordinary timer task is taken, rather than when its wall-clock deadline passes.
-// Kept: embedder service, a one-shot timer on the document's task runner.
-pub trait LayoutShiftInputTimer {
-    fn StartOneShot(&self, delay: Duration);
-    fn IsActive(&self) -> bool;
-    fn Stop(&self);
-}
-
 pub struct LayoutShiftInputTracker {
-    clock: Rc<dyn EventClock>,
-    timer: Rc<dyn LayoutShiftInputTimer>,
+    /// LocalFrame::GetTaskRunner(TaskType::kInternalDefault) and the frame's
+    /// clock (base::TimeTicks::Now()).
+    scheduler: Rc<dyn FrameScheduler>,
+    frame: InteractionFrameId,
+    /// TaskRunnerTimer's pending handle. Its source TimerFired callback is
+    /// empty: IsActive becomes false when the ordinary timer task is taken,
+    /// rather than when its wall-clock deadline passes.
+    timer: Cell<Option<FrameTaskHandle>>,
     timestamp_based_tracking: bool,
     num_pointerdowns: Cell<i32>,
     num_pressed_mouse_buttons: Cell<i32>,
@@ -44,13 +46,14 @@ pub struct LayoutShiftInputTracker {
 
 impl LayoutShiftInputTracker {
     pub fn new(
-        clock: Rc<dyn EventClock>,
-        timer: Rc<dyn LayoutShiftInputTimer>,
+        scheduler: Rc<dyn FrameScheduler>,
+        frame: InteractionFrameId,
         timestamp_based_tracking: bool,
     ) -> Self {
         Self {
-            clock,
-            timer,
+            scheduler,
+            frame,
+            timer: Cell::new(None),
             timestamp_based_tracking,
             num_pointerdowns: Cell::new(0),
             num_pressed_mouse_buttons: Cell::new(0),
@@ -59,6 +62,34 @@ impl LayoutShiftInputTracker {
             most_recent_input_timestamp_initialized: Cell::new(false),
             most_recent_input_processing_timestamp: Cell::new(TimeTicks::new()),
         }
+    }
+
+    /// timer_.StartOneShot(kTimerDelay): a pending task is cancelled first.
+    fn StartTimer(&self) {
+        self.StopTimer();
+        if let Ok(handle) =
+            self.scheduler
+                .PostDelayedTask(self.frame, FrameTaskType::InternalDefault, kTimerDelay)
+        {
+            self.timer.set(Some(handle));
+        }
+    }
+
+    /// timer_.Stop().
+    fn StopTimer(&self) {
+        if let Some(handle) = self.timer.take() {
+            self.scheduler.CancelTask(self.frame, handle);
+        }
+    }
+
+    /// The scheduler fired `handle`: when it is the timer's task, the timer
+    /// is no longer active (LayoutShiftTracker::TimerFired is empty).
+    pub fn TakeTask(&self, handle: FrameTaskHandle) -> bool {
+        if self.timer.get() == Some(handle) {
+            self.timer.set(None);
+            return true;
+        }
+        false
     }
 
     // Source: layout_shift_tracker.cc:708-763. Preserve release-before-exclusion
@@ -97,7 +128,7 @@ impl LayoutShiftInputTracker {
         if should_trigger_shift_exclusion {
             self.observed_input_or_scroll.set(true);
             if !self.timestamp_based_tracking {
-                self.timer.StartOneShot(kTimerDelay);
+                self.StartTimer();
             }
             self.UpdateInputTimestamps(event.Event().TimeStamp());
         }
@@ -123,14 +154,14 @@ impl LayoutShiftInputTracker {
         self.most_recent_input_timestamp
             .set(timestamp.max(self.most_recent_input_timestamp.get()));
         self.most_recent_input_processing_timestamp
-            .set(self.clock.Now());
+            .set(self.scheduler.Now());
     }
 
     // Source: layout_shift_tracker.cc:772-788. The experimental branch uses
     // the current task's start, not the event timestamp or a fresh clock read.
     pub fn HasRecentInput(&self, current_task_start: TimeTicks) -> bool {
         if !self.timestamp_based_tracking {
-            return self.timer.IsActive();
+            return self.timer.get().is_some();
         }
         let processed = self.most_recent_input_processing_timestamp.get();
         if processed.is_null() {
@@ -166,14 +197,14 @@ impl LayoutShiftInputTracker {
 
     pub fn Dispose(&self) {
         if !self.timestamp_based_tracking {
-            self.timer.Stop();
+            self.StopTimer();
         }
     }
 
     pub fn ResetTimerForTesting(&self) {
         self.most_recent_input_processing_timestamp
             .set(TimeTicks::new());
-        self.timer.Stop();
+        self.StopTimer();
     }
 }
 

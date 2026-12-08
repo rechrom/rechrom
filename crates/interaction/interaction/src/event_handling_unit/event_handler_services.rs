@@ -6,5 +6,5 @@
 //! by identity only; listener and path state remain in that owner.
 
 pub use crate::core::input::event_handler::{
-    EventHandlerTaskRunner, EventHandlerTimerKind, EventHandlerTimerTask,
+    EventHandlerTimerKind, EventHandlerTimerTask, EventHandlerTimers,
 };

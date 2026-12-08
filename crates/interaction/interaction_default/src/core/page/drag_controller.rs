@@ -1,6 +1,6 @@
 //! Retained source-side DragController state.
 //! Chromium core/page/drag_controller.h:154-166, .cc:1507-1515.
-use super::chrome_client::ChromeClient;
+use super::chrome_client::DragSourceChromeClient;
 use super::drag_state::{DragSourceAction, DragState};
 use style_values::{EUserDrag};
 use interaction_event_dispatch::core::clipboard::data_transfer::{
@@ -205,7 +205,7 @@ pub trait DragSourceContext {
     fn FrameToViewport(&self, point: gfx::Point) -> gfx::Point;
     /// frame_->GetPage()->GetChromeClient(); None without the frame's
     /// client.
-    fn GetChromeClient(&self) -> Option<Rc<dyn ChromeClient + '_>>;
+    fn GetChromeClient(&self) -> Option<Rc<DragSourceChromeClient<'_>>>;
     /// A source leaf that could not run fails the input.
     fn MissingSourceLeaf(&self, leaf: &'static str);
 }

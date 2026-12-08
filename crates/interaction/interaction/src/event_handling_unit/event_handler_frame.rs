@@ -9,9 +9,11 @@
 //! tooltip and the cursor are Interaction's: the frame reaches its Page's
 //! other LocalFrames through the frame tree (`FrameTreeView`, from its
 //! FrameHost) and the Page's attached frames (`PageInputControllers`), as
-//! Blink's LocalFrame reaches FrameTree and Page. The embedder supplies only
-//! the genuinely upward ChromeClient / LocalFrameClient calls
-//! ([`PageEventHandlerChromeClient`]). The frame holds no input state:
+//! Blink's LocalFrame reaches FrameTree and Page. What leaves the renderer
+//! goes through the frame's upward doors (the Page's ChromeClient, the
+//! frame's LocalFrameClient and FrameScheduler) or out as a ChromeEffect /
+//! InteractionEffect output; the screen's cursor metrics and the visual
+//! viewport's extent are Page facts its view lends. The frame holds no input state:
 //! other frames, the frame's dispatcher and its Document's hover state are
 //! reached through the input's turn (`EventHandlerTurn`), which every method
 //! that needs them takes.
@@ -26,7 +28,7 @@
 //! EventTarget of a node of this frame's Document, and back.
 use crate::event_handling_unit::PageInputControllers;
 use crate::frame_host::FrameHostBinding;
-use crate::native_interaction::{InteractionError, InteractionHost};
+use crate::native_interaction::InteractionError;
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::{
     event_dispatch_unit::dom_event::DomEventTargets,
@@ -54,7 +56,8 @@ use interaction_hit_testing::core::layout::{
     hit_test_location::HitTestLocation, hit_test_request::RequestType,
     hit_test_result::HitTestResultRequest,
 };
-use interaction_hit_testing::frame::{FrameRef, FrameView, InteractionFrameId};
+use interaction_hit_testing::frame::{ChromeClient, FrameRef, FrameView, InteractionFrameId};
+use interaction_output::ChromeEffect;
 use interaction_input::base::time::time::TimeTicks;
 use interaction_input::public::common::input::{
     web_gesture_event::WebGestureEvent, web_input_event::WebInputEvent,
@@ -70,51 +73,6 @@ pub enum PageEventHandlerSubframe {
     Remote,
 }
 
-/// The ChromeClient / LocalFrameClient calls of a frame's EventHandler and of
-/// the Page's middle-click AutoscrollController: what leaves the renderer
-/// (the widget's mouse capture, the embedder's autofill / record-replay /
-/// prescient-networking clients, the screen's cursor metrics, the browser's
-/// autoscroll), plus the FrameCaret blink suspension whose owner the
-/// embedder still holds. Everything a view or Interaction's own owners can
-/// answer is computed here, not asked for.
-// Kept: Chromium virtual (ChromeClient, chrome_client.h; LocalFrameClient,
-// local_frame_client.h; implemented in browser).
-pub trait PageEventHandlerChromeClient {
-    /// LocalFrameClient::SetMouseCapture (event_handler.cc
-    /// SetMouseCapture): the widget captures mouse input.
-    fn SetMouseCapture(&self, capture: bool);
-    /// FrameSelection::SetCaretBlinkingSuspended on the frame's FrameCaret
-    /// (event_handler.cc:1650): the caret's owner is still the embedder's
-    /// frame Document (layout's CaretState), not Interaction's.
-    fn SetCaretBlinkingSuspended(&self, suspended: bool);
-    /// ChromeClientImpl::WillDispatchPointerDown's AutofillAgent
-    /// (chrome_client_impl.cc), for `node` of the frame's Document.
-    fn WillDispatchPointerDown(&self, node: u64);
-    /// ChromeClientImpl::DidDispatchMouseDown's AutofillAgent and
-    /// RecordReplay clients.
-    fn DidDispatchMouseDown(&self, node: u64);
-    /// ChromeClientImpl::MouseDidMoveOverElement's
-    /// PrescientNetworking::PrefetchDNS of the hovered link
-    /// (chrome_client_impl.cc), when the frame's client enables it.
-    fn PrefetchDNSForMouseOver(&self, url: Option<&str>);
-    /// ChromeClient::GetScreenInfo's cursor metrics and the preferred color
-    /// scheme cursor selection reads.
-    fn CursorScreenInfo(&self) -> Option<crate::hit_testing_unit::cursor::CursorScreenInfo>;
-    /// VisualViewport::MaximumScrollOffset of the Page's visual viewport
-    /// (visual_viewport.cc), which the embedder's WebViewImpl owns.
-    fn VisualViewportMaximumScrollOffset(&self) -> (f64, f64);
-    /// ChromeClient::AutoscrollStart (chrome_client.h).
-    fn AutoscrollStart(&self, position: PointF);
-    /// ChromeClient::AutoscrollFling.
-    fn AutoscrollFling(&self, velocity: (f32, f32));
-    /// ChromeClient::AutoscrollEnd.
-    fn AutoscrollEnd(&self);
-    /// WebFrameWidgetImpl::NotifyAutoscrollForSelectionInMainFrame.
-    fn NotifyAutoscrollForSelectionInMainFrame(&self, active: bool);
-    /// EventHandler::ScheduleCursorUpdate after an autoscroll stops: the
-    /// Page's post-input cursor refresh.
-    fn ScheduleCursorUpdate(&self);
-}
 
 /// The frame's place in its Page's frame tree: its FrameHost (FrameTree,
 /// the frames' views) and the Page's attached frames' EventHandlers
@@ -270,7 +228,7 @@ impl PageEventHandlerFrameDomain {
     /// the embedder's (its plugin registry).
     pub(crate) fn FocusedPluginKeyboardState(
         &self,
-        host: &dyn InteractionHost,
+        chrome: &dyn ChromeClient,
     ) -> Result<FocusedPluginKeyboardState, InteractionError> {
         let Some(frame) = self
             .FocusedLocalFrameInWidgetIdentity()
@@ -305,7 +263,7 @@ impl PageEventHandlerFrameDomain {
             return Ok(FocusedPluginKeyboardState::NotEmbeddedObject);
         };
         Ok(FocusedPluginKeyboardState::EmbeddedObject {
-            supports_keyboard_focus: host.PluginSupportsKeyboardFocus(owner),
+            supports_keyboard_focus: chrome.PluginSupportsKeyboardFocus(owner),
         })
     }
     /// WidgetEventHandler's accessibility hover target
@@ -347,10 +305,11 @@ impl PageEventHandlerFrameDomain {
 }
 
 /// The owners one frame's LocalFrame is constructed over; a frame whose
-/// owners change (a new Document, embedding, EventHandler or resident
+/// owners change (a new Document, ChromeClient, EventHandler or resident
 /// geometry) constructs a new one.
 pub struct PageEventHandlerFrameOwners {
-    pub embedding: Rc<dyn crate::event_handling_unit::event_handler_binding::PageEventHandlerEmbedding>,
+    /// Page::GetChromeClient().
+    pub chrome: Rc<dyn ChromeClient>,
     pub document: InteractionDocument,
     pub targets: Rc<DomEventTargets>,
     /// The frame and its tree's FrameHost: the frame's view, lifecycle and
@@ -370,7 +329,7 @@ pub struct PageEventHandlerFrameOwners {
 }
 impl PageEventHandlerFrameOwners {
     fn Same(&self, other: &Self) -> bool {
-        Rc::as_ptr(&self.embedding) as *const () == Rc::as_ptr(&other.embedding) as *const ()
+        Rc::as_ptr(&self.chrome) as *const () == Rc::as_ptr(&other.chrome) as *const ()
             && Rc::ptr_eq(&self.document, &other.document)
             && Rc::ptr_eq(&self.targets, &other.targets)
             && self.host.frame == other.host.frame
@@ -386,29 +345,73 @@ impl PageEventHandlerFrameOwners {
 
 /// The Page's middle-click AutoscrollController frame (autoscroll_controller.cc
 /// :357-456,539-613): the frame's view, the Page's widget cursor and cursor
-/// override, and the ChromeClient's autoscroll calls.
+/// override; the ChromeClient's autoscroll calls leave as ChromeEffects.
 struct MiddleClickAutoscrollFrame {
     host: FrameHostBinding,
     page: Rc<PageInputControllers>,
-    chrome: Rc<dyn PageEventHandlerChromeClient>,
+    output: Option<interaction_output::OutputEmitter>,
+}
+impl MiddleClickAutoscrollFrame {
+    fn Emit(&self, effect: ChromeEffect) {
+        if let Some(output) = &self.output {
+            output.Emit(effect);
+        }
+    }
 }
 impl AutoscrollStopServices for MiddleClickAutoscrollFrame {
+    /// WebFrameWidgetImpl::NotifyAutoscrollForSelectionInMainFrame
+    /// (web_frame_widget_impl.cc:4549-4566): the widget host hears it, and an
+    /// ended autoscroll resets the local root Window's EventTiming autoscroll
+    /// state.
     fn NotifyAutoscrollForSelectionInMainFrame(&self, active: bool) {
-        self.chrome.NotifyAutoscrollForSelectionInMainFrame(active);
+        let root = self.host.host.Root();
+        self.Emit(ChromeEffect::AutoscrollForSelectionInMainFrame {
+            frame: root,
+            active,
+        });
+        if !active {
+            let performance = self.page.Source(root).and_then(|source| {
+                source.interaction.units.event_dispatch.event_timing.borrow().clone()
+            });
+            if let Some(performance) = performance {
+                performance.ResetAutoscroll();
+            }
+        }
     }
+    /// ChromeClient::AutoscrollEnd (chrome_client.h).
     fn SystemAutoscrollEnd(&self) {
-        self.chrome.AutoscrollEnd();
+        self.Emit(ChromeEffect::AutoscrollEnd {
+            frame: self.host.frame,
+        });
     }
     fn SetCursorOverridden(&self, overridden: bool) {
         self.page.SetCursorOverridden(overridden);
     }
+    /// frame->LocalFrameRoot().GetEventHandler().ScheduleCursorUpdate()
+    /// (autoscroll_controller.cc StopMiddleClickAutoscroll;
+    /// event_handler.cc:2391-2399): the local root's cursor-update timer.
     fn UpdateCursor(&self) {
-        self.chrome.ScheduleCursorUpdate();
+        let timers = self
+            .page
+            .Frame(self.host.host.Root())
+            .and_then(|handling| handling.Timers());
+        if let Some(timers) = timers {
+            if !timers.cursor_update.IsActive() {
+                timers.cursor_update.StartOneShotMilliseconds(20);
+            }
+        }
     }
 }
 impl AutoscrollFrame for MiddleClickAutoscrollFrame {
+    /// VisualViewport::MaximumScrollOffset of the Page's visual viewport
+    /// (visual_viewport.cc), a Page fact the frame's view lends.
     fn VisualViewportMaximumScrollOffset(&self) -> (f64, f64) {
-        self.chrome.VisualViewportMaximumScrollOffset()
+        self.host
+            .ReadView(|view| {
+                let maximum = view.page.visual_viewport_max_scroll_offset;
+                (maximum.x() as f64, maximum.y() as f64)
+            })
+            .unwrap_or((0.0, 0.0))
     }
     /// The frame's device scale (its ConstraintSpace).
     fn DevicePixelRatio(&self) -> f32 {
@@ -444,11 +447,19 @@ impl AutoscrollFrame for MiddleClickAutoscrollFrame {
             .hit_testing
             .ForceCursor(crate::output::Cursor::Standard(kind));
     }
+    /// ChromeClient::AutoscrollStart (chrome_client.h).
     fn SystemAutoscrollStart(&self, position: PointF) {
-        self.chrome.AutoscrollStart(position);
+        self.Emit(ChromeEffect::AutoscrollStart {
+            frame: self.host.frame,
+            position: (position.x(), position.y()),
+        });
     }
+    /// ChromeClient::AutoscrollFling.
     fn SystemAutoscrollFling(&self, velocity: (f32, f32)) {
-        self.chrome.AutoscrollFling(velocity);
+        self.Emit(ChromeEffect::AutoscrollFling {
+            frame: self.host.frame,
+            velocity,
+        });
     }
 }
 
@@ -456,7 +467,6 @@ impl AutoscrollFrame for MiddleClickAutoscrollFrame {
 pub struct PageEventHandlerFrame {
     owners: PageEventHandlerFrameOwners,
     domain: PageEventHandlerFrameDomain,
-    chrome: Rc<dyn PageEventHandlerChromeClient>,
     middle_click_frame: Rc<MiddleClickAutoscrollFrame>,
     hit: PageEventHandlerHitTest,
     nodes: Rc<PageEventHandlerNodes>,
@@ -464,7 +474,6 @@ pub struct PageEventHandlerFrame {
 impl PageEventHandlerFrame {
     /// The frame's LocalFrame over its owners; every leaf is required.
     pub fn new(owners: PageEventHandlerFrameOwners) -> Result<Rc<Self>, RequiredEventHandlerPort> {
-        let chrome = owners.embedding.ChromeClient();
         let nodes = PageEventHandlerNodes::new(owners.targets.clone());
         assert!(Rc::ptr_eq(&owners.document, &nodes.Targets().DocumentOwner()));
         // EventHandler's own hit tests read no Settings (only touch
@@ -477,11 +486,10 @@ impl PageEventHandlerFrame {
         let middle_click_frame = Rc::new(MiddleClickAutoscrollFrame {
             host: owners.host.clone(),
             page: owners.page.clone(),
-            chrome: chrome.clone(),
+            output: owners.output.clone(),
         });
         Ok(Rc::new(Self {
             domain: PageEventHandlerFrameDomain::new(owners.host.clone(), owners.page.clone()),
-            chrome,
             middle_click_frame,
             hit,
             nodes,
@@ -491,6 +499,13 @@ impl PageEventHandlerFrame {
     /// Whether this frame was constructed over these owners.
     pub fn IsConstructedWith(&self, owners: &PageEventHandlerFrameOwners) -> bool {
         self.owners.Same(owners)
+    }
+    /// A ChromeClient notification of this frame, through the Page's
+    /// OutputUnit.
+    fn Emit(&self, effect: ChromeEffect) {
+        if let Some(output) = &self.owners.output {
+            output.Emit(effect);
+        }
     }
     /// The EventTarget of a node of any local frame, named by the node's
     /// own frame (binding it to the input first).
@@ -638,9 +653,11 @@ impl PageEventHandlerFrame {
         let source = page
             .Source(frame)
             .expect("cursor target source Interaction");
+        // ChromeClient::GetScreenInfo's cursor metrics: a Page fact the
+        // frame's view lends.
         let screen = self
-            .chrome
-            .CursorScreenInfo()
+            .ReadView(|view| view.page.cursor_screen_info)
+            .flatten()
             .expect("native widget installs immutable cursor metrics before input");
         let mut failures = Vec::new();
         let cursor = page.hit_testing.SelectAndSetCursorForHitTestResult(
@@ -749,8 +766,14 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
     fn HasClient(&self) -> bool {
         self.ReadView(|view| view.IsAttached()).unwrap_or(false)
     }
+    /// LocalFrameClient::SetMouseCapture (event_handler.cc SetMouseCapture):
+    /// the widget captures mouse input, the frame's output.
     fn SetMouseCapture(&self, capture: bool) {
-        self.chrome.SetMouseCapture(capture);
+        if let Some(source) = self.owners.page.Source(self.owners.host.frame) {
+            (source.interaction.units.emit)(crate::interaction_contract::InteractionOutput::Effect(
+                crate::interaction_contract::InteractionEffect::CaptureMouseEventsToWidget(capture),
+            ));
+        }
     }
     fn EventTarget(&self, node: &dom::Node) -> Option<EventTargetRef> {
         self.nodes.EventTarget(node)
@@ -783,44 +806,20 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
             return;
         };
         let now = source.interaction.EventClock().Now();
-        let activate = |frame: InteractionFrameId| {
-            if let Some(handling) = page.Frame(frame) {
-                handling
-                    .source_input
-                    .pointer_frame
-                    .activation
-                    .borrow_mut()
-                    .Activate(UserActivationNotificationType::kInteraction, now);
-            }
-        };
-        let mut frame = Some(host.frame);
-        while let Some(current) = frame {
-            activate(current);
-            frame = host.host.Parent(current);
-        }
-        let origin = source
-            .document
-            .borrow()
-            .GetDocument()
-            .SecurityContext()
-            .Origin()
-            .clone();
-        for frame in page.FrameIds() {
-            let same_origin = page.Source(frame).is_some_and(|other| {
-                origin.CanAccess(
-                    other
-                        .document
-                        .borrow()
-                        .GetDocument()
-                        .SecurityContext()
-                        .Origin()
-                        .as_ref(),
-                )
-            });
-            if same_origin {
-                activate(frame);
-            }
-        }
+        interaction_default::core::frame::user_activation::NotifyUserActivationInFrameTree(
+            &*host.host,
+            host.frame,
+            &mut |frame| {
+                if let Some(handling) = page.Frame(frame) {
+                    handling
+                        .source_input
+                        .pointer_frame
+                        .activation
+                        .borrow_mut()
+                        .Activate(UserActivationNotificationType::kInteraction, now);
+                }
+            },
+        );
     }
     fn MiddleClickAutoscrollEnabled(&self) -> bool {
         foundation::RuntimeEnabledFeatures::MiddleClickAutoscrollEnabled()
@@ -844,8 +843,17 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
         self.MiddleClickController()
             .StartMiddleClickAutoscroll(scrollable, position, screen_position);
     }
+    /// FrameSelection::SetCaretBlinkingSuspended (event_handler.cc:1650):
+    /// the frame's FrameCaret in the editing state Paint reads.
     fn SetCaretBlinkingSuspended(&self, suspended: bool) {
-        self.chrome.SetCaretBlinkingSuspended(suspended);
+        let editing = self
+            .owners
+            .page
+            .Frame(self.owners.host.frame)
+            .and_then(|handling| handling.EditingState());
+        if let Some(editing) = editing {
+            editing.caret.borrow_mut().SetCaretBlinkingSuspended(suspended);
+        }
     }
     fn FiresTouchEvents(&self, from_touch: bool) -> InputDeviceCapabilitiesRef {
         self.nodes.Targets().InputDeviceCapabilities(from_touch)
@@ -855,14 +863,24 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
             self.nodes.OwnsNode(&node),
             "pointer-down node belongs to the bound DOM owner"
         );
-        self.chrome.WillDispatchPointerDown(node.Id());
+        // ChromeClientImpl::WillDispatchPointerDown (chrome_client_impl.cc):
+        // the embedder's AutofillAgent hears it.
+        self.Emit(ChromeEffect::WillDispatchPointerDown {
+            frame: self.owners.host.frame,
+            node: node.Id(),
+        });
     }
     fn DidDispatchMouseDown(&self, node: dom::Node) {
         assert!(
             self.nodes.OwnsNode(&node),
             "mouse-down node belongs to the bound DOM owner"
         );
-        self.chrome.DidDispatchMouseDown(node.Id());
+        // ChromeClientImpl::DidDispatchMouseDown: the embedder's AutofillAgent
+        // and RecordReplay clients hear it.
+        self.Emit(ChromeEffect::DidDispatchMouseDown {
+            frame: self.owners.host.frame,
+            node: node.Id(),
+        });
     }
     fn TargetSubframe(
         &self,
@@ -910,8 +928,20 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
         let url = result
             .AbsoluteLinkURL()
             .map(|url| url.GetString().to_owned());
+        // ChromeClientImpl::MouseDidMoveOverElement's
+        // WebPrescientNetworking::PrefetchDNS of the hovered link, through the
+        // frame's LocalFrameClient.
         if result.GetScrollbar().is_none() && result.InnerNode().is_some() {
-            self.chrome.PrefetchDNSForMouseOver(url.as_deref());
+            if let Some(url) = url.as_deref() {
+                if let Some(frame) = self
+                    .owners
+                    .page
+                    .Frame(self.owners.host.frame)
+                    .and_then(|handling| handling.mouse_frame_geometry.borrow().clone())
+                {
+                    frame.client.PrefetchDNS(url);
+                }
+            }
         }
         let mut direction = foundation::TextDirection::kLtr;
         let mut title = result.Title(&mut direction);

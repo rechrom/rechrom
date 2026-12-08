@@ -319,6 +319,19 @@ pub fn QueryPreparedResidentScrollContainer(
     Ok(selected)
 }
 
+/// WebFrameWidgetImpl::GetScrollableContainerIdAt's read-only hit
+/// (web_frame_widget_impl.cc, HitTestResultAtLocation into child frame
+/// content): the hit node under `point`, whichever local frame's Document
+/// holds it.
+pub fn QueryPreparedResidentHitNode(
+    document: &crate::ownership::InteractionDocument,
+    point: layout::values::Offset,
+    query: PreparedResidentCursorQuery<'_>,
+) -> Result<Option<dom::Node>, ResidentCursorError> {
+    let (result, _) = HitTestPreparedResident(document, point, &query, 0)?;
+    Ok(result.InnerNode().cloned())
+}
+
 /// WebFrameWidgetImpl::ComputeBlockBound, cc:616-651. Uses the same source
 /// read-only layer query; DOM supplies its live LayoutTreeBuilder parent and
 /// Layout supplies the original object's inline classification and bounds.

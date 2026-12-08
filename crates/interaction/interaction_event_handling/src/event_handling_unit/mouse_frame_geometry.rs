@@ -1,118 +1,61 @@
-//! A frame's LocalFrameView as EventHandler's managers, DragController's
-//! ChromeClient (`page_chrome_client`) and the frame's default actions read
-//! it ([`MouseFrame`]): the LocalFrameView / VisualViewport facts are
-//! computed here over the frame's borrowed `FrameView` (local_frame_view.cc,
-//! visual_viewport.cc); only the embedder's remaining drop, drag, autoscroll
-//! and pointer-lock services cross the [`MouseFrameGeometry`] facet.
-//! Re-exported as `interaction::event_dispatcher::{MouseFrameGeometry,
-//! MouseFrame}`.
+//! A frame's LocalFrameView as EventHandler's managers, DragController and
+//! the frame's default actions read it ([`MouseFrame`]): the LocalFrameView /
+//! VisualViewport facts are computed here over the frame's borrowed
+//! `FrameView` (local_frame_view.cc, visual_viewport.cc); what leaves the
+//! renderer goes through the frame's upward doors, as Blink's LocalFrame
+//! reaches them: Page::GetChromeClient (drag start, directory enumeration),
+//! LocalFrame::Client (the dropped URL's navigation), LocalFrame::
+//! GetFrameScheduler (visual-update and animation requests) and the frame
+//! tree's FrameHost (LocalFrameView::PaintOutsideOfLifecycle for drag
+//! images). Re-exported as `interaction::event_dispatcher::MouseFrame`.
+//!
+//! Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15:
+//! third_party/blink/renderer/core/page/drag_controller.cc (PerformDrag,
+//! DoSystemDrag), core/html/forms/file_input_type.cc (directory drops),
+//! core/page/autoscroll_controller.cc (ScheduleAnimation),
+//! core/frame/local_frame_view.cc, core/frame/visual_viewport.cc.
 use std::rc::Rc;
 
-use interaction_hit_testing::frame::{FrameHost, FrameView, InteractionFrameId, LifecycleTarget};
+use interaction_default::core::frame::local_frame_client::LocalFrameClient;
+use interaction_hit_testing::frame::{
+    ChromeClient, FrameHost, FrameScheduler, FrameView, InteractionFrameId, LifecycleTarget,
+};
 use interaction_input::public::common::input::web_pointer_properties::PointF;
 
 use crate::core::frame::context_menu_coordinates::NativeContextMenuFrameCoordinates;
 
-/// The embedder's LocalFrame / LocalFrameClient / ChromeClient services a
-/// frame's drop, drag and autoscroll still call: Page navigation and
-/// directory enumeration for drops, the platform drag session, the drag
-/// images painted outside the lifecycle (LocalFrameView::
-/// PaintOutsideOfLifecycle), the autoscroll layout (Layout's scroll
-/// mutation through the frame's scroll owner) and its animation request
-/// (PageAnimator). The frame's layout read and pointer lock are computed in
-/// [`MouseFrame`].
-// Kept: embedder service (DragController's LocalFrameClient / ChromeClient
-// calls and LocalFrameView's autoscroll owners; implemented in browser).
-pub trait MouseFrameGeometry {
-    fn LoadDroppedURL(&self, url: &str, foreground: bool, user_activation: bool);
-    fn DragTargetStateChanged(&self);
-    fn EnumerateDroppedDirectory(
-        &self,
-        _target: u64,
-        _directory: std::sync::Arc<fileapi::File>,
-    ) -> bool {
-        false
-    }
-
-    fn NodeDragImage(
-        &self,
-        _node: u64,
-    ) -> std::io::Result<
-        Option<
-            std::sync::Arc<interaction_event_dispatch::core::clipboard::data_transfer::DragImageBitmap>,
-        >,
-    > {
-        Ok(None)
-    }
-    fn SelectionDragOverlay(
-        &self,
-    ) -> std::io::Result<interaction_default::core::page::drag_controller::DragOverlay> {
-        Ok(Default::default())
-    }
-    fn ResourceDragImage(
-        &self,
-        _node: u64,
-        _size: (i32, i32),
-    ) -> std::io::Result<
-        Option<
-            std::sync::Arc<interaction_event_dispatch::core::clipboard::data_transfer::DragImageBitmap>,
-        >,
-    > {
-        Ok(None)
-    }
-    fn LinkDragImage(
-        &self,
-        _url: &str,
-        _label: &[u16],
-    ) -> std::io::Result<
-        Option<
-            std::sync::Arc<interaction_event_dispatch::core::clipboard::data_transfer::DragImageBitmap>,
-        >,
-    > {
-        Ok(None)
-    }
-
-    fn AutoscrollLayoutForNode(
-        &self,
-        _node: u64,
-    ) -> Option<Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollLayout>>
-    {
-        None
-    }
-    fn ScheduleAutoscrollAnimation(&self);
-
-    fn StartSystemDrag(
-        &self,
-        _request: interaction_default::core::page::drag_controller::SystemDragRequest,
-    ) -> interaction_default::core::page::drag_controller::SystemDragSupport {
-        interaction_default::core::page::drag_controller::SystemDragSupport::Unsupported
-    }
-}
-
 /// One frame's LocalFrameView for EventHandler's managers: the
 /// LocalFrameView / VisualViewport reads over the frame's `FrameView`, plus
-/// the embedder's [`MouseFrameGeometry`] services.
+/// the frame's upward doors.
 pub struct MouseFrame {
-    /// The embedder's drop / drag / autoscroll services of the frame.
-    pub embedder: Rc<dyn MouseFrameGeometry>,
     /// The frame tree's host the frame's view is read through.
     pub host: Rc<dyn FrameHost>,
     /// The frame's identity.
     pub frame: InteractionFrameId,
+    /// Page::GetChromeClient().
+    pub chrome: Rc<dyn ChromeClient>,
+    /// LocalFrame::Client().
+    pub client: Rc<dyn LocalFrameClient>,
+    /// LocalFrame::GetFrameScheduler().
+    pub scheduler: Rc<dyn FrameScheduler>,
 }
 
 pub type MouseFrameGeometryRef = Rc<MouseFrame>;
 
 impl MouseFrame {
     pub fn new(
-        embedder: Rc<dyn MouseFrameGeometry>,
         host: Rc<dyn FrameHost>,
         frame: InteractionFrameId,
+        chrome: Rc<dyn ChromeClient>,
+        client: Rc<dyn LocalFrameClient>,
+        scheduler: Rc<dyn FrameScheduler>,
     ) -> Self {
         Self {
-            embedder,
             host,
             frame,
+            chrome,
+            client,
+            scheduler,
         }
     }
 
@@ -257,73 +200,53 @@ impl MouseFrame {
         .flatten()
     }
 
-    // ---- The embedder's services. ----
+    // ---- The frame's upward doors. ----
 
+    /// DragController::PerformDrag's navigation of the local root to a
+    /// dropped URL (drag_controller.cc: FrameLoadRequest with no origin
+    /// window, LocalFrame::Navigate): the first URL in the foreground, later
+    /// ones in the background; `user_activation` is the frame's transient
+    /// activation.
     pub fn LoadDroppedURL(&self, url: &str, foreground: bool, user_activation: bool) {
-        self.embedder.LoadDroppedURL(url, foreground, user_activation)
+        self.client
+            .NavigateDroppedURL(url, foreground, user_activation)
     }
+    /// HTMLInputElement's upload-button active state changed under a drag
+    /// (FileInputType::SetCanReceiveDroppedFiles): the frame's DOM already
+    /// marked the style change; its view schedules the visual update
+    /// (LocalFrameView::ScheduleAnimation).
     pub fn DragTargetStateChanged(&self) {
-        self.embedder.DragTargetStateChanged()
+        self.scheduler.ScheduleVisualUpdate(self.frame)
     }
+    /// FileInputType's webkitdirectory drop: ChromeClient's
+    /// EnumerateChosenDirectory for `directory` dropped on `target`.
     pub fn EnumerateDroppedDirectory(
         &self,
         target: u64,
         directory: std::sync::Arc<fileapi::File>,
     ) -> bool {
-        self.embedder.EnumerateDroppedDirectory(target, directory)
+        self.chrome
+            .EnumerateDroppedDirectory(self.frame, target, directory)
     }
-    pub fn NodeDragImage(
-        &self,
-        node: u64,
-    ) -> std::io::Result<
-        Option<
-            std::sync::Arc<interaction_event_dispatch::core::clipboard::data_transfer::DragImageBitmap>,
-        >,
-    > {
-        self.embedder.NodeDragImage(node)
-    }
-    pub fn SelectionDragOverlay(
-        &self,
-    ) -> std::io::Result<interaction_default::core::page::drag_controller::DragOverlay> {
-        self.embedder.SelectionDragOverlay()
-    }
-    pub fn ResourceDragImage(
-        &self,
-        node: u64,
-        size: (i32, i32),
-    ) -> std::io::Result<
-        Option<
-            std::sync::Arc<interaction_event_dispatch::core::clipboard::data_transfer::DragImageBitmap>,
-        >,
-    > {
-        self.embedder.ResourceDragImage(node, size)
-    }
-    pub fn LinkDragImage(
-        &self,
-        url: &str,
-        label: &[u16],
-    ) -> std::io::Result<
-        Option<
-            std::sync::Arc<interaction_event_dispatch::core::clipboard::data_transfer::DragImageBitmap>,
-        >,
-    > {
-        self.embedder.LinkDragImage(url, label)
-    }
+    /// LayoutBox's autoscroll box for `node` of this frame (LayoutBox::
+    /// FindAutoscrollable and the autoscroll geometry, autoscroll_controller
+    /// .cc), over the frame's Layout through its FrameHost.
     pub fn AutoscrollLayoutForNode(
         &self,
         node: u64,
     ) -> Option<Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollLayout>>
     {
-        self.embedder.AutoscrollLayoutForNode(node)
+        interaction_default::core::page::autoscroll_controller::AutoscrollBox::ForNode(
+            self.host.clone(),
+            self.frame,
+            node,
+        )
     }
+    /// ChromeClient::ScheduleAnimation(frame view) for the autoscroll
+    /// (AutoscrollController::StartAutoscroll): the next BeginFrame runs
+    /// AutoscrollController::Animate.
     pub fn ScheduleAutoscrollAnimation(&self) {
-        self.embedder.ScheduleAutoscrollAnimation()
-    }
-    pub fn StartSystemDrag(
-        &self,
-        request: interaction_default::core::page::drag_controller::SystemDragRequest,
-    ) -> interaction_default::core::page::drag_controller::SystemDragSupport {
-        self.embedder.StartSystemDrag(request)
+        self.scheduler.RequestAnimationFrame(self.frame)
     }
     /// LocalFrameView's resident LayoutView lent for one call after
     /// Document::UpdateStyleAndLayout of the frame (the frame's lifecycle

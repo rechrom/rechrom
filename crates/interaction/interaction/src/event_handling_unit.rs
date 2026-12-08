@@ -31,7 +31,6 @@ pub use interaction_event_handling::event_handling_unit::mouse_autoscroll;
 /// The embedding's VisualViewport / widget coordinate values for the
 /// non-located context menu (core `context_menu_coordinates`).
 pub use crate::core::frame::context_menu_coordinates as nonlocated_context_menu_coordinates;
-pub(crate) use interaction_event_handling::event_handling_unit::page_chrome_client;
 pub(crate) mod event_handler_operations;
 pub mod input_errors;
 pub use interaction_event_handling::event_handling_unit::source_input_managers;
@@ -55,9 +54,11 @@ use crate::core::frame::web_frame_widget_impl::WidgetKeyboardState;
 use crate::event_handling_unit::event_handler_operations::PageEventHandlerOperations;
 use crate::core::input::event_handler_managers::EventHandlerManagerStates;
 use crate::core::input::event_handler::{
-    EventHandler, EventHandlerManagers, EventHandlerMembers, EventHandlerTaskRunner,
+    EventHandler, EventHandlerManagers, EventHandlerMembers, EventHandlerTimerTask,
     EventHandlerTimers,
 };
+use interaction_default::core::layout::layout_shift_tracker::LayoutShiftInputTracker;
+use interaction_hit_testing::frame::FrameTaskHandle;
 use crate::event_handling_unit::event_handler_frame::{
     PageEventHandlerFrame, PageEventHandlerFrameOwners, RequiredEventHandlerPort,
 };
@@ -94,6 +95,28 @@ pub struct PageInputControllers {
     /// ChromeClient::SetCursorOverridden: the middle-click autoscroll's
     /// panning cursor overrides EventHandler's cursor updates until it stops.
     cursor_overridden: std::cell::Cell<bool>,
+    /// HitTestCache's proof for the last cursor update (layout_view.h
+    /// hit_test_cache_): the local root's view revision, Document
+    /// collection-membership key and revision, and the mouse point in the
+    /// root frame. The same proof under the same point reuses the last hit.
+    cursor_hit_test: std::cell::Cell<Option<((u64, u64, u64), (u32, u32))>>,
+}
+
+/// What EventHandler::UpdateCursor did for the widget
+/// ([`PageInputControllers::UpdateCursor`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CursorUpdate {
+    /// The HitTestCache proof and the mouse point are unchanged: no hit test
+    /// ran.
+    Coalesced,
+    /// The cursor was selected and set (the widget hears only a change).
+    Updated,
+    /// The middle-click autoscroll's cursor overrides EventHandler's.
+    Overridden,
+    /// The local root's style, layout or PrePaint is not clean: EventHandler
+    /// waits for the next clean lifecycle (a transient state, not a failure).
+    NotReady,
+    Failed(crate::hit_testing_unit::cursor::ResidentCursorError),
 }
 
 impl PageInputControllers {
@@ -145,6 +168,55 @@ impl PageInputControllers {
         })
     }
 
+    /// LocalFrame::NotifyUserActivation's history half over the frame tree
+    /// (local_frame.cc:3064-3071, LocalFrame::SetHadUserInteraction, in
+    /// Frame::NotifyUserActivationInFrameTree's order, frame.cc:306-344):
+    /// each reached frame records the interaction on its own Document. The
+    /// frame `frame` reaches the tree through its FrameHost.
+    pub fn NotifyHistoryUserActivation(
+        &self,
+        frame: InteractionFrameId,
+        now: interaction_input::base::time::time::TimeTicks,
+    ) {
+        let Some(source) = self.Source(frame) else {
+            return;
+        };
+        let Some(host) = source.interaction.units.frame_host.borrow().clone() else {
+            return;
+        };
+        interaction_default::core::frame::user_activation::NotifyUserActivationInFrameTree(
+            &*host.host,
+            frame,
+            &mut |reached| {
+                if let Some(source) = self.Source(reached) {
+                    source
+                        .interaction
+                        .NotifyHistoryUserActivationForFrame(&source.document, now);
+                }
+            },
+        );
+    }
+
+    /// LocalFrame::ConsumeHistoryUserActivation (local_frame.cc:3083-3092):
+    /// every local frame of the Page consumes its history user activation;
+    /// transient activation is left unchanged.
+    pub fn ConsumeHistoryUserActivation(&self, frame: InteractionFrameId) {
+        let Some(source) = self.Source(frame) else {
+            return;
+        };
+        let Some(host) = source.interaction.units.frame_host.borrow().clone() else {
+            return;
+        };
+        interaction_default::core::frame::user_activation::ConsumeHistoryUserActivationInFrameTree(
+            &*host.host,
+            &mut |reached| {
+                if let Some(source) = self.Source(reached) {
+                    source.interaction.ConsumeHistoryUserActivationForFrame();
+                }
+            },
+        );
+    }
+
     /// ChromeClient::SetCursorOverridden.
     pub fn SetCursorOverridden(&self, overridden: bool) {
         self.cursor_overridden.set(overridden);
@@ -153,6 +225,130 @@ impl PageInputControllers {
     /// Whether the middle-click autoscroll's cursor overrides EventHandler's.
     pub fn CursorOverridden(&self) -> bool {
         self.cursor_overridden.get()
+    }
+
+    /// EventHandler::UpdateCursor of the local root `root` (event_handler.cc:
+    /// 2184-2223), run after each lifecycle and input: the scrollbar
+    /// activity Layout recorded reaches the frame's scrollbar controls, then,
+    /// unless the autoscroll overrides the cursor, the local root hit-tests
+    /// the last known mouse position into child frame content (read-only)
+    /// and the hit frame's EventHandler selects the cursor
+    /// (EventHandler::SelectCursor, WebFrameWidgetImpl::SetCursor). A clean
+    /// tree under an unchanged point reuses the last hit (HitTestCache);
+    /// `force` re-selects anyway (a changed system cursor size).
+    pub fn UpdateCursor(
+        &self,
+        root: InteractionFrameId,
+        force: bool,
+        image_failures: &mut Vec<crate::hit_testing_unit::cursor::ResidentCursorImageFailure>,
+    ) -> CursorUpdate {
+        use crate::hit_testing_unit::cursor::ResidentCursorError;
+        use crate::hit_testing_unit::pointer_hit_test::{FramePointerGeometry, PointerGeometryError};
+        use interaction_hit_testing::core::layout::{
+            hit_test_location::HitTestLocation, hit_test_request::RequestType,
+        };
+        let Some(source) = self.Source(root) else {
+            return CursorUpdate::Failed(ResidentCursorError::MissingFrameGeometry);
+        };
+        let Some(host) = source.interaction.units.frame_host.borrow().clone() else {
+            return CursorUpdate::Failed(ResidentCursorError::MissingFrameGeometry);
+        };
+        // Scrollbar::MouseDown / MouseUp / MouseMoved activity the Layout
+        // ScrollableArea recorded (scrollbar.cc) reaches the frame's
+        // scrollbar controls first.
+        if let Some(activities) = (*host.host).MutateLayout(root, |layout| {
+            layout.ScrollMut().TakeNativeScrollbarActivities()
+        }) {
+            if let Err(error) = source.interaction.HandleNativeScrollbarActivities(activities) {
+                std::panic::panic_any(crate::native_interaction::InteractionError::SourceInput(
+                    format!("native scrollbar activity: {error}"),
+                ));
+            }
+        }
+        if self.CursorOverridden() {
+            return CursorUpdate::Overridden;
+        }
+        let mouse = source.interaction.units.event_handling.source_input.mouse.clone();
+        // WebFrameWidgetImpl's cursor over a widget the mouse left is the
+        // default pointer.
+        if mouse.IsMousePositionUnknown() {
+            self.cursor_hit_test.set(None);
+            self.hit_testing.SetCursor(crate::cursor::Cursor::default());
+            return CursorUpdate::Updated;
+        }
+        let viewport_point = mouse.LastKnownMousePositionInViewport();
+        let read = host.ReadView(|view| {
+            let prepared = view
+                .LayoutResult()
+                .is_some_and(|result| {
+                    layout::result::PaintFragmentCursor::TryFromHandle(result.Handle()).is_some()
+                });
+            (
+                view.view.cursor_cache_key.filter(|_| prepared),
+                view.ViewportToRootFrame(viewport_point),
+                view.page.cursor_screen_info,
+            )
+        });
+        let Ok((key, point, screen)) = read else {
+            return CursorUpdate::Failed(ResidentCursorError::MissingFrameGeometry);
+        };
+        // EventHandler::SelectCursor is a no-lifecycle-update hit test:
+        // Blink waits for the next clean lifecycle when style, Layout or
+        // PrePaint is not current.
+        let Some(key) = key else {
+            self.cursor_hit_test.set(None);
+            return CursorUpdate::NotReady;
+        };
+        let proof = (key, (point.x().to_bits(), point.y().to_bits()));
+        if !force && self.cursor_hit_test.get() == Some(proof) {
+            return CursorUpdate::Coalesced;
+        }
+        self.cursor_hit_test.set(Some(proof));
+        let Some(screen) = screen else {
+            return CursorUpdate::Failed(ResidentCursorError::MissingHostCursorMetrics);
+        };
+        let location = HitTestLocation::FromPointF(point);
+        let hit = FramePointerGeometry::new(host, None).HitTest(
+            location.clone(),
+            RequestType::kReadOnly as u32 | RequestType::kAllowChildFrameContent as u32,
+        );
+        let result = match hit {
+            Ok(hit) => hit.result,
+            Err(PointerGeometryError::NoLayout) => {
+                self.cursor_hit_test.set(None);
+                return CursorUpdate::NotReady;
+            }
+            Err(PointerGeometryError::Resident(error)) => {
+                return CursorUpdate::Failed(ResidentCursorError::HitTest(error));
+            }
+            Err(PointerGeometryError::Detached | PointerGeometryError::MissingTextSettings) => {
+                return CursorUpdate::Failed(ResidentCursorError::MissingFrameGeometry);
+            }
+        };
+        // result.InnerNodeFrame()'s EventHandler selects the cursor; with no
+        // node the local root's SelectAutoCursor picks the pointer.
+        let Some(frame_source) = result
+            .InnerNode()
+            .and_then(|node| self.FrameOfNode(node))
+            .and_then(|frame| self.Source(frame))
+        else {
+            self.hit_testing.SetCursor(crate::cursor::Cursor::default());
+            return CursorUpdate::Updated;
+        };
+        match self.hit_testing.SelectAndSetCursorForHitTestResult(
+            &frame_source.interaction,
+            &location,
+            &result,
+            screen,
+            image_failures,
+        ) {
+            Ok(_) => CursorUpdate::Updated,
+            Err(ResidentCursorError::PrePaintNotReady) => {
+                self.cursor_hit_test.set(None);
+                CursorUpdate::NotReady
+            }
+            Err(error) => CursorUpdate::Failed(error),
+        }
     }
 }
 
@@ -167,13 +363,18 @@ pub(crate) struct FrameEventHandling {
     /// The frame's resident pointer geometry and scroll controls.
     pub(crate) pointer_binding: Rc<RefCell<Option<PointerInputBinding>>>,
     /// The frame's LocalFrameView for the managers: its `FrameView` reads
-    /// and the embedder's drop / drag services, once both are bound.
+    /// and the frame's upward doors, once the frame is attached
+    /// ([`AttachEventHandler`]).
     pub(crate) mouse_frame_geometry:
         Rc<RefCell<Option<crate::event_dispatcher::MouseFrameGeometryRef>>>,
-    /// The embedder's drop / drag services (`InteractionBinding::
-    /// MouseFrameGeometry`).
-    pub(crate) mouse_frame_embedder:
-        RefCell<Option<Rc<dyn crate::event_dispatcher::MouseFrameGeometry>>>,
+    /// LocalFrameView::GetLayoutShiftTracker()'s input half
+    /// (layout_shift_tracker.cc:708-788), constructed per frame Document over
+    /// the frame's FrameScheduler.
+    layout_shift_tracker: RefCell<Option<Rc<LayoutShiftInputTracker>>>,
+    /// The frame's FrameSelection / FrameCaret paint state Paint reads
+    /// (EventHandler suspends the caret blink during a press,
+    /// event_handler.cc:1650).
+    editing_state: RefCell<Option<Rc<layout::values::LayoutEditingState>>>,
     pub(crate) widget_cursor_control: Rc<
         RefCell<
             interaction_input::platform::widget::input::cursor_control_handler::WidgetCursorControl,
@@ -201,8 +402,8 @@ pub(crate) struct FrameEventHandling {
     /// `EventHandlerHitTest`), constructed once per frame Document and
     /// replaced only with one of its owners.
     local_frame: RefCell<Option<Rc<PageEventHandlerFrame>>>,
-    /// The frame's EventHandler source, once its embedding bound it
-    /// (`Interaction::SetEventHandlerEmbedding`, which owns it).
+    /// The frame's EventHandler source, once the frame attached
+    /// ([`AttachEventHandler`]; the frame's Interaction owns it).
     source: RefCell<std::rc::Weak<event_handler_binding::PageEventHandlerSource>>,
 }
 
@@ -213,7 +414,8 @@ impl FrameEventHandling {
             page: Default::default(),
             pointer_binding: Rc::new(RefCell::new(None)),
             mouse_frame_geometry: Rc::new(RefCell::new(None)),
-            mouse_frame_embedder: RefCell::new(None),
+            layout_shift_tracker: RefCell::new(None),
+            editing_state: RefCell::new(None),
             widget_cursor_control: Default::default(),
             widget_keyboard: Default::default(),
             timers: RefCell::new(None),
@@ -230,7 +432,7 @@ impl FrameEventHandling {
         self.source.borrow().upgrade()
     }
 
-    /// `Interaction::SetEventHandlerEmbedding` bound the frame's source.
+    /// [`AttachEventHandler`] bound the frame's source.
     pub(crate) fn SetSource(&self, source: &Rc<event_handler_binding::PageEventHandlerSource>) {
         *self.source.borrow_mut() = Rc::downgrade(source);
     }
@@ -284,20 +486,76 @@ impl FrameEventHandling {
         Ok(frame)
     }
 
-    /// LocalFrame::GetTaskRunner(TaskType::kUserInteraction) became
-    /// available: construct EventHandler's timers over it, once.
-    pub(crate) fn BindTimers(&self, task_runner: Rc<dyn EventHandlerTaskRunner>) {
+    /// LocalFrame::LocalFrame / DidAttachDocument for the frame's EventHandler
+    /// owners (local_frame.cc:1021-1030; event_handler.cc:269-302): its
+    /// timers on LocalFrame::GetTaskRunner(TaskType::kUserInteraction), the
+    /// managers' LocalFrameView over the frame's upward doors and the
+    /// LocalFrameView's LayoutShiftTracker, all over `attachment`.
+    fn BindFrame(
+        &self,
+        frame: InteractionFrameId,
+        attachment: &crate::frame_attachment::FrameAttachment,
+    ) {
+        if let Some(timers) = self.timers.borrow_mut().take() {
+            timers.StopAll();
+        }
         let state = self.source_input.EventHandlerState();
         let timers = EventHandlerTimers::new(
-            task_runner,
+            attachment.scheduler.clone(),
+            frame,
             &state,
             &self.source_input.pointer_frame.identity,
         );
         *self.timers.borrow_mut() = Some(Rc::new(timers));
+        *self.mouse_frame_geometry.borrow_mut() =
+            Some(Rc::new(crate::event_dispatcher::MouseFrame::new(
+                attachment.host.clone(),
+                frame,
+                attachment.chrome.clone(),
+                attachment.client.clone(),
+                attachment.scheduler.clone(),
+            )));
+        // TimestampBasedCLSTracking is experimental in Chromium; the default
+        // document-task timer branch serves normal Page input.
+        let tracker = LayoutShiftInputTracker::new(attachment.scheduler.clone(), frame, false);
+        *self.layout_shift_tracker.borrow_mut() = Some(Rc::new(tracker));
+        *self.editing_state.borrow_mut() = Some(attachment.editing.clone());
+    }
+
+    /// The frame's FrameCaret / FrameSelection paint state, once attached.
+    pub(crate) fn EditingState(&self) -> Option<Rc<layout::values::LayoutEditingState>> {
+        self.editing_state.borrow().clone()
     }
 
     pub(crate) fn Timers(&self) -> Option<Rc<EventHandlerTimers>> {
         self.timers.borrow().clone()
+    }
+
+    /// EventHandler::Clear's hover, cursor-update and active-interval timer
+    /// stops (event_handler.cc:328-330).
+    pub(crate) fn StopTimers(&self) {
+        if let Some(timers) = self.Timers() {
+            timers.StopAll();
+        }
+    }
+
+    /// A task the frame's FrameScheduler fired that one of the frame's
+    /// TaskRunnerTimers posted (`InteractionMutation::RunTask`): an
+    /// EventHandler timer's task to run, or the LayoutShiftTracker's empty
+    /// TimerFired (consumed here). None when `handle` is neither's.
+    pub(crate) fn TakeTimerTask(&self, handle: FrameTaskHandle) -> Option<EventHandlerTimerTask> {
+        if let Some(task) = self.Timers().and_then(|timers| timers.TakeTask(handle)) {
+            return Some(task);
+        }
+        if let Some(tracker) = self.LayoutShiftTracker() {
+            tracker.TakeTask(handle);
+        }
+        None
+    }
+
+    /// LocalFrameView::GetLayoutShiftTracker(), once the frame is attached.
+    pub(crate) fn LayoutShiftTracker(&self) -> Option<Rc<LayoutShiftInputTracker>> {
+        self.layout_shift_tracker.borrow().clone()
     }
 
     /// The frame's EventHandler managers, constructed on first use over the
@@ -421,4 +679,32 @@ impl EventHandlingUnit {
     pub fn Page(&self) -> &Rc<PageInputControllers> {
         &self.page
     }
+}
+
+/// LocalFrame::LocalFrame and LocalFrame::DidAttachDocument for the frame's
+/// EventHandler (local_frame.cc:1021-1030, event_handler.cc:269-302): binds
+/// the frame's EventHandler owners to its upward doors (its timers on the
+/// FrameScheduler, the managers' LocalFrameView, the LayoutShiftTracker) and
+/// returns the frame's EventHandler source over `document`, which the frame's
+/// Interaction owns. `InteractionEngine::Attach` calls it for every frame,
+/// the main frame and an iframe alike.
+pub(crate) fn AttachEventHandler(
+    interaction: &crate::frame::Interaction<'static>,
+    frame: InteractionFrameId,
+    document: &crate::InteractionDocument,
+    attachment: &crate::frame_attachment::FrameAttachment,
+) -> Rc<event_handler_binding::PageEventHandlerSource> {
+    let handling = &interaction.units.event_handling;
+    handling.BindFrame(frame, attachment);
+    let source = Rc::new(event_handler_binding::PageEventHandlerSource {
+        interaction: interaction.clone(),
+        document: document.clone(),
+        frame,
+        chrome: attachment.chrome.clone(),
+        scheduler: attachment.scheduler.clone(),
+    });
+    // The frame tree reaches the frame's EventHandler through its unit entry
+    // (`PageInputControllers::Source`).
+    handling.SetSource(&source);
+    source
 }

@@ -329,7 +329,7 @@ impl DragSourceContext for FrameMouseDrag<'_, '_> {
     }
     fn GetChromeClient(
         &self,
-    ) -> Option<Rc<dyn interaction_default::core::page::chrome_client::ChromeClient + '_>> {
+    ) -> Option<Rc<interaction_default::core::page::chrome_client::DragSourceChromeClient<'_>>> {
         self.page.GetChromeClient()
     }
     fn MissingSourceLeaf(&self, leaf: &'static str) {

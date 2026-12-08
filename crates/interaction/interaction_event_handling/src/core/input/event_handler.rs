@@ -57,6 +57,9 @@ use interaction_event_dispatch::core::events::ui_event::InputDeviceCapabilitiesR
 use interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult;
 use interaction_hit_testing::core::layout::hit_test_location::HitTestLocation;
 use interaction_hit_testing::core::layout::hit_test_request::RequestType;
+use interaction_hit_testing::frame::{
+    FrameScheduler, FrameTaskHandle, FrameTaskType, InteractionFrameId,
+};
 use interaction_input::base::time::time::TimeTicks;
 use interaction_input::public::common::input::pointer_id::PointerId;
 use interaction_input::public::common::input::web_input_event::{Type, WebInputEvent};
@@ -272,68 +275,94 @@ pub fn HandleLastScrollbarMouseMove(
     false
 }
 
-// Source: event_handler.h:441-443 (HeapTaskRunnerTimer<EventHandler>
+/// Source: event_handler.h:441-443 (HeapTaskRunnerTimer<EventHandler>
 // hover_timer_, cursor_update_timer_, active_interval_timer_);
-// event_handler.cc:273-276,299-302,327-330,2384-2403.
-// LocalFrame::GetTaskRunner(TaskType::kUserInteraction) is the embedding's
-// ordered task runner: it holds the cancellable token and delivers the task
-// back as InteractionMutation::EventHandlerTimer. No clock or event pump is
-// owned by the translated EventHandler.
-// Kept: embedder service (the frame's task runner, implemented by the browser Page).
-pub trait EventHandlerTaskRunner {
-    fn Stop(&self, timer: EventHandlerTimerKind);
-    fn IsActive(&self, timer: EventHandlerTimerKind) -> bool;
-    fn StartOneShot(&self, task: EventHandlerTimerTask, delay: std::time::Duration);
-}
+// event_handler.cc:273-276,299-302,327-330,2384-2403; platform/timer.h
+// TaskRunnerTimer (StartOneShot cancels the pending task; the timer keeps
+// its TaskHandle). The timers post on the frame's FrameScheduler
+// (LocalFrame::GetTaskRunner(TaskType::kUserInteraction)): the scheduler
+// holds only the cancellable handle, the due task comes back as
+// `InteractionMutation::RunTask(handle)` and the timer itself keeps the body
+// ([`EventHandlerTimers::TakeTask`]). No clock or event pump is owned by the
+// translated EventHandler.
 
 /// One of EventHandler's three task-runner timers, constructed once with the
 /// frame's EventHandler owners. Stopping or restarting it advances the
 /// retained generation, so a delivery posted before is discarded.
 pub struct EventHandlerTimer {
-    task_runner: Rc<dyn EventHandlerTaskRunner>,
+    scheduler: Rc<dyn FrameScheduler>,
+    frame: InteractionFrameId,
     kind: EventHandlerTimerKind,
     state: Rc<EventHandlerState>,
     frame_identity: Rc<()>,
+    /// TaskRunnerTimer's pending TaskHandle and the task it fires.
+    pending: RefCell<Option<(FrameTaskHandle, EventHandlerTimerTask)>>,
 }
 impl EventHandlerTimer {
     pub fn new(
-        task_runner: Rc<dyn EventHandlerTaskRunner>,
+        scheduler: Rc<dyn FrameScheduler>,
+        frame: InteractionFrameId,
         kind: EventHandlerTimerKind,
         state: Rc<EventHandlerState>,
         frame_identity: Rc<()>,
     ) -> Rc<Self> {
         Rc::new(Self {
-            task_runner,
+            scheduler,
+            frame,
             kind,
             state,
             frame_identity,
+            pending: RefCell::new(None),
         })
+    }
+    /// TaskHandle::Cancel of the pending task, if any.
+    fn CancelPending(&self) {
+        let pending = self.pending.borrow_mut().take();
+        if let Some((handle, _)) = pending {
+            self.scheduler.CancelTask(self.frame, handle);
+        }
     }
     pub fn Stop(&self) {
         self.state.InvalidateTimer(self.kind);
-        self.task_runner.Stop(self.kind);
+        self.CancelPending();
     }
     pub fn IsActive(&self) -> bool {
-        self.task_runner.IsActive(self.kind)
+        self.pending.borrow().is_some()
+    }
+    fn StartOneShot(&self, delay: std::time::Duration) {
+        self.CancelPending();
+        let task = self
+            .state
+            .NextTimerTask(self.frame_identity.clone(), self.kind);
+        // A frame that left its Page has no task runner: the timer stays
+        // inactive, as the task would die with the frame's queues.
+        if let Ok(handle) =
+            self.scheduler
+                .PostDelayedTask(self.frame, FrameTaskType::UserInteraction, delay)
+        {
+            *self.pending.borrow_mut() = Some((handle, task));
+        }
     }
     pub fn StartOneShotMilliseconds(&self, milliseconds: u32) {
-        self.task_runner.StartOneShot(
-            self.state
-                .NextTimerTask(self.frame_identity.clone(), self.kind),
-            std::time::Duration::from_millis(milliseconds.into()),
-        );
+        self.StartOneShot(std::time::Duration::from_millis(milliseconds.into()));
     }
     pub fn StartOneShotMicroseconds(&self, microseconds: u64) {
-        self.task_runner.StartOneShot(
-            self.state
-                .NextTimerTask(self.frame_identity.clone(), self.kind),
-            std::time::Duration::from_micros(microseconds),
-        );
+        self.StartOneShot(std::time::Duration::from_micros(microseconds));
+    }
+    /// The task the scheduler fired under `handle`, once; the timer is no
+    /// longer active (TaskRunnerTimer::RunInternal).
+    fn TakeTask(&self, handle: FrameTaskHandle) -> Option<EventHandlerTimerTask> {
+        let mut pending = self.pending.borrow_mut();
+        if pending.as_ref().is_some_and(|(posted, _)| *posted == handle) {
+            return pending.take().map(|(_, task)| task);
+        }
+        None
     }
 }
 
 /// EventHandler's timers in member order (event_handler.cc:273-276,299-302),
-/// constructed once per frame Document by the EventHandlingUnit.
+/// constructed once per frame Document by the EventHandlingUnit over the
+/// frame's FrameScheduler.
 pub struct EventHandlerTimers {
     pub hover: Rc<EventHandlerTimer>,
     pub cursor_update: Rc<EventHandlerTimer>,
@@ -341,13 +370,15 @@ pub struct EventHandlerTimers {
 }
 impl EventHandlerTimers {
     pub fn new(
-        task_runner: Rc<dyn EventHandlerTaskRunner>,
+        scheduler: Rc<dyn FrameScheduler>,
+        frame: InteractionFrameId,
         state: &Rc<EventHandlerState>,
         frame_identity: &Rc<()>,
     ) -> Self {
         let timer = |kind| {
             EventHandlerTimer::new(
-                task_runner.clone(),
+                scheduler.clone(),
+                frame,
                 kind,
                 state.clone(),
                 frame_identity.clone(),
@@ -358,6 +389,19 @@ impl EventHandlerTimers {
             cursor_update: timer(EventHandlerTimerKind::CursorUpdate),
             active_interval: timer(EventHandlerTimerKind::ActiveInterval),
         }
+    }
+    /// The timer task the frame's FrameScheduler fired under `handle`, when
+    /// it is one of these timers' pending task.
+    pub fn TakeTask(&self, handle: FrameTaskHandle) -> Option<EventHandlerTimerTask> {
+        [&self.hover, &self.cursor_update, &self.active_interval]
+            .into_iter()
+            .find_map(|timer| timer.TakeTask(handle))
+    }
+    /// EventHandler::Clear's timer stops (event_handler.cc:328-330).
+    pub fn StopAll(&self) {
+        self.hover.Stop();
+        self.cursor_update.Stop();
+        self.active_interval.Stop();
     }
 }
 
