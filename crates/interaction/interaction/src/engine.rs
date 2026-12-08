@@ -335,13 +335,12 @@ impl InteractionEngine {
     /// FrameCaret::UpdateAppearance / DragCaret and LayoutSelection::Commit's
     /// paint invalidation for `frame` (frame_caret.cc, layout_selection.cc),
     /// run once per lifecycle and per input; `restart_blink` restarts the
-    /// caret blink (FrameCaret::ResetBlinking).
-    ///
-    /// Contract only (R9 P0): the FrameCaret update still runs in the
-    /// embedder's lifecycle; the editing slice moves it here and the event
-    /// handling slice calls this door.
-    pub fn UpdateAppearance(&self, frame: InteractionFrameId, restart_blink: bool) {
-        let _ = (frame, restart_blink);
+    /// caret blink (FrameCaret::ResetBlinking). True when the frame's editing
+    /// paint changed (its paint is invalidated and a visual update was
+    /// scheduled).
+    pub fn UpdateAppearance(&self, frame: InteractionFrameId, restart_blink: bool) -> bool {
+        self.Frame(&frame)
+            .is_some_and(|interaction| interaction.UpdateAppearance(restart_blink))
     }
 
     /// The Page's per-BeginFrame animation tick of the user ScrollAnimators
@@ -417,11 +416,11 @@ impl InteractionEngine {
 
     /// The Page lifecycle's end for `frame` (LocalFrameView::
     /// UpdateAllLifecyclePhases's post-lifecycle steps the Page controllers
-    /// run: ValidationMessageClientImpl::LayoutOverlay / CheckAnchorStatus).
-    ///
-    /// Contract only (R9 P0): the validation message still updates in the
-    /// embedder; the forms slice moves ValidationMessageClient here.
+    /// run: ValidationMessageClientImpl::UpdatePrePaint's CheckAnchorStatus
+    /// and LayoutOverlay). The Page's one bubble follows its anchor in
+    /// whichever frame owns it.
     pub fn DidUpdateLifecycle(&self, frame: InteractionFrameId) {
         let _ = frame;
+        self.focus.ValidationMessageClient().UpdatePrePaint();
     }
 }

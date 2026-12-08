@@ -1519,14 +1519,16 @@ impl document_resources::DocumentResourceHost for PageState {
     }
 }
 
-mod validation_message;
-pub use validation_message::{
+// ValidationMessageClientImpl's overlay values (the Page's client lives in
+// Interaction).
+pub use interaction::embedder::focus::{
     ValidationMessageRect, ValidationMessageUpdate, ValidationMessageVisibility,
 };
 
 mod begin_frame;
 mod drag_image;
 mod event_timing;
+mod frame_caret;
 mod frame_owner_loading;
 mod frame_clients;
 mod frame_selection_host;

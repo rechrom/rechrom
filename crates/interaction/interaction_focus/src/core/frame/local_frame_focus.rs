@@ -12,16 +12,16 @@
 //! LocalFrame. The Layout reads, the snap-area / editing-fact updates, the
 //! Document's own leaves (GetFrame, clear-focused-element timer, the
 //! Navigation API notification) and the Page-paused fact are translated
-//! here over the live Document, the frame's FrameView (reads) and its
-//! FrameHost (Layout writes, scroll results); only the real Page -> engine
-//! edges stay behind [`LocalFrameFocusHost`]: the FrameTree's focus
-//! identities, ChromeClient's focus traversal, the autoscroll owner and the
-//! embedder's focus notifications. One host implementation serves the root
-//! and every child LocalFrame.
+//! here over the live Document, the frame's FrameView (reads) and the Page's
+//! FrameHost (Layout writes, scroll results); the frame and its Page are the
+//! concrete `FocusFrame` / `FocusPage` (ChromeClient's focus traversal
+//! included). Only the notifications to owners above this package stay
+//! behind [`LocalFrameFocusClient`]. The same type serves the main frame and
+//! every child LocalFrame.
 
 use std::rc::Rc;
 
-use interaction_hit_testing::frame::{FrameHost, FrameView, InteractionFrameId};
+use interaction_hit_testing::frame::{FrameHost, FrameView};
 use layout::{LayoutEngine, result::LayoutFocusNavigationFacts};
 
 use crate::core::dom::{
@@ -30,29 +30,23 @@ use crate::core::dom::{
 use crate::core::page::{
     focus_controller::{FocusController, FocusDispatchScope, FocusFrameRef},
     focus_navigation_owner::{
-        FocusNavigationFrameEffect, FocusNavigationFrameTree, FocusgroupGridQuery,
-        FocusgroupGridResult, QueryGridFocusgroup,
+        FocusNavigationFrameEffect, FocusgroupGridQuery, FocusgroupGridResult,
+        QueryGridFocusgroup,
     },
 };
 use crate::public::mojom::input::focus_type::FocusType;
 
-/// The Page -> engine edges of one LocalFrame's focus owners. Each call is
-/// answered at the time it is made; nothing is queued past a focus/blur
-/// listener, and none has a successful missing-owner default. The Layout
-/// reads and writes (snap areas, scroll into view) go through the frame's
-/// FrameHost / FrameView, and the FocusController target is resolved here.
-// Kept: upward facet. The FrameTree's FocusFrame identities (shared with
-// EventHandler's frame domain in the embedder), ChromeClient's focus
-// traversal (CanTakeFocus / TakeFocus) and FocusedElementChanged, the
-// Page's AutoscrollController and InterestTargetController, and the
-// LocalFrame notifications of FocusController (FrameEffect).
-pub trait LocalFrameFocusHost {
-    /// The Page's FrameTree relations seen from this frame.
-    fn FrameTree(&self) -> Option<Rc<dyn FocusNavigationFrameTree>>;
-    /// ChromeClient::CanTakeFocus.
-    fn CanTakeFocus(&self, direction: FocusType) -> bool;
-    /// ChromeClient::TakeFocus.
-    fn TakeFocus(&self, direction: FocusType);
+/// The LocalFrame owners above this package that a Document's focus code
+/// notifies. Each call is answered at the time it is made; nothing is
+/// queued past a focus/blur listener.
+// Kept: upward facet. The frame's EventHandler and the Page's
+// AutoscrollController (EventHandler::StopAutoscroll), the Page's
+// ValidationMessageClient and ChromeClient::FocusedElementChanged
+// (Document::NotifyFocusedElementChanged) and the frame's FrameSelection /
+// InputMethodController notifications of FocusController live in the
+// facade, above interaction_focus; one implementing type
+// (`focus_unit::FrameFocusLeaves`).
+pub trait LocalFrameFocusClient {
     /// LocalFrame / FrameSelection / InputMethodController notifications of
     /// FocusController::FocusHasChanged and SetActive.
     fn FrameEffect(&self, effect: FocusNavigationFrameEffect);
@@ -61,8 +55,9 @@ pub trait LocalFrameFocusHost {
     fn StopAutoscroll(&self, scope: &FocusDispatchScope<'_>);
     /// InterestTargetController::HandleInterestForHoverOrFocus.
     fn HandleInterestForHoverOrFocus(&self, node_id: u64, focused: bool);
-    /// ChromeClient::FocusedElementChanged and the frame's focus-dependent
-    /// owners (validation message, repaint) after Document::SetFocusedElement.
+    /// ChromeClient::FocusedElementChanged and the Page's focus-dependent
+    /// owners (ValidationMessageClient::DidChangeFocusTo, the frame's
+    /// repaint) after Document::SetFocusedElement.
     fn FocusedElementChanged(
         &self,
         old_node_id: Option<u64>,
@@ -74,30 +69,36 @@ pub trait LocalFrameFocusHost {
 /// One LocalFrame's focus leaves for its current Document: the Layout reads
 /// and lifecycle steps the focus owners (Document focus transaction,
 /// sequential navigation, focusgroups, Element::UpdateSelectionOnFocus)
-/// take, over the live Document and the frame's [`LocalFrameFocusHost`].
+/// take, over the live Document, the frame and its Page.
 pub struct LocalFrameFocus {
     document: DOMOwner,
-    host: Rc<dyn LocalFrameFocusHost>,
-    /// The frame and its frame tree's FrameHost: the Layout reads and the
-    /// view / Page facts come from the frame's borrowed FrameView.
-    frame: Option<(InteractionFrameId, Rc<dyn FrameHost>)>,
+    /// The LocalFrame of this Document; its Page lends the FrameHost the
+    /// Layout reads (FrameView) and writes go through.
+    frame: FocusFrameRef,
+    client: Rc<dyn LocalFrameFocusClient>,
 }
 
 impl LocalFrameFocus {
     pub fn new(
         document: DOMOwner,
-        host: Rc<dyn LocalFrameFocusHost>,
-        frame: Option<(InteractionFrameId, Rc<dyn FrameHost>)>,
+        frame: FocusFrameRef,
+        client: Rc<dyn LocalFrameFocusClient>,
     ) -> Rc<Self> {
         Rc::new(Self {
             document,
-            host,
             frame,
+            client,
         })
     }
 
-    pub fn Host(&self) -> &Rc<dyn LocalFrameFocusHost> {
-        &self.host
+    /// The LocalFrame of this Document.
+    pub fn Frame(&self) -> &FocusFrameRef {
+        &self.frame
+    }
+
+    /// The Page's FrameHost, while the Page lives.
+    fn Host(&self) -> Option<Rc<dyn FrameHost>> {
+        Some(self.frame.Page()?.Host().clone())
     }
 
     /// The Document's lifecycle, whose frame view runs
@@ -110,9 +111,9 @@ impl LocalFrameFocus {
     /// (LocalFrame::GetDocument); None once the Document was replaced, the
     /// frame detached or an owner is borrowed up the stack.
     fn ReadView<T>(&self, read: impl FnOnce(&FrameView<'_>) -> T) -> Option<T> {
-        let (frame, host) = self.frame.as_ref()?;
-        (**host)
-            .ReadFrameView(*frame, |view| {
+        let host = self.Host()?;
+        (*host)
+            .ReadFrameView(self.frame.Id(), |view| {
                 Rc::ptr_eq(view.document, &self.document).then(|| read(view))
             })
             .ok()
@@ -127,8 +128,8 @@ impl LocalFrameFocus {
     /// LocalFrameView's LayoutView lent mutably for one change, through the
     /// frame's FrameHost Layout door.
     fn Write<T>(&self, write: impl FnOnce(&mut LayoutEngine) -> T) -> Option<T> {
-        let (frame, host) = self.frame.as_ref()?;
-        (**host).MutateLayout(*frame, write)
+        let host = self.Host()?;
+        (*host).MutateLayout(self.frame.Id(), write)
     }
 
     // --- Layout reads at the synchronous focus lifecycle barrier. ---
@@ -186,9 +187,8 @@ impl LocalFrameFocus {
         if !self.HasFrame() {
             return None;
         }
-        let tree = self.host.FrameTree()?;
-        let controller = tree.Controller()?;
-        let frame = tree.Frame()?;
+        let controller = self.frame.Page()?.Controller();
+        let frame = self.frame.clone();
         let element = {
             let owner = self.document.borrow();
             let document = owner.GetDocument();
@@ -248,9 +248,9 @@ impl LocalFrameFocus {
                     .map(|mut source| source.ScrollFocusIntoView(true))
             })
             .flatten();
-        if let (Some(result), Some((frame, host))) = (result, self.frame.as_ref()) {
+        if let (Some(result), Some(host)) = (result, self.Host()) {
             interaction_hit_testing::frame::AssertNoFrameViewOpen("FrameHost::DidScroll");
-            host.DidScroll(*frame, result);
+            host.DidScroll(self.frame.Id(), result);
         }
     }
 
@@ -284,15 +284,11 @@ impl LocalFrameFocus {
         if let Some(navigation) = navigation {
             navigation.FocusedElementChanged();
         }
-        self.host
+        self.client
             .FocusedElementChanged(old_node_id, new_node_id, focus_type);
     }
 
     // --- LocalFrame / Page leaves of focus navigation. ---
-
-    pub fn FrameTree(&self) -> Option<Rc<dyn FocusNavigationFrameTree>> {
-        self.host.FrameTree()
-    }
 
     /// LocalFrame::View() is live: the frame's view serves focus navigation
     /// once its Document is active and laid out.
@@ -307,24 +303,16 @@ impl LocalFrameFocus {
         false
     }
 
-    pub fn CanTakeFocus(&self, direction: FocusType) -> bool {
-        self.host.CanTakeFocus(direction)
-    }
-
-    pub fn TakeFocus(&self, direction: FocusType) {
-        self.host.TakeFocus(direction)
-    }
-
     pub fn FrameEffect(&self, effect: FocusNavigationFrameEffect) {
-        self.host.FrameEffect(effect)
+        self.client.FrameEffect(effect)
     }
 
     pub fn StopAutoscroll(&self, scope: &FocusDispatchScope<'_>) {
-        self.host.StopAutoscroll(scope)
+        self.client.StopAutoscroll(scope)
     }
 
     pub fn HandleInterestForHoverOrFocus(&self, node_id: u64, focused: bool) {
-        self.host.HandleInterestForHoverOrFocus(node_id, focused)
+        self.client.HandleInterestForHoverOrFocus(node_id, focused)
     }
 }
 

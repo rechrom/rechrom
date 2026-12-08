@@ -67,17 +67,6 @@ pub fn DefaultParagraphElementTag(separator: EditorParagraphSeparator) -> &'stat
         EditorParagraphSeparator::kIsP => "p",
     }
 }
-/// public/web/web_local_frame_client.h:158-161, passed through unchanged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SyncCondition {
-    kNotForced,
-    kForced,
-}
-/// Original nullable LocalFrameClient, not a selection-paint commit hook.
-// Kept: embedder service (Blink LocalFrameClient, web_local_frame_client.h).
-pub trait EditorFrameClient {
-    fn DidChangeSelection(&self, is_selection_empty: bool, force_sync: SyncCondition);
-}
 pub struct Editor<'scope> {
     pub(crate) selection: Rc<TextSelection<'scope>>,
     pub(crate) commands: Rc<TextCommands<'scope>>,

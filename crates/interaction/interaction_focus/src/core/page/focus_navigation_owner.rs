@@ -14,8 +14,9 @@
 //! pseudo-element and embedder operations are required ports, rather than
 //! feature guesses or successful no-op default handlers.
 //!
-//! The Page view is this owner and the Frame view an interface (`FocusFrame`) over the
-//! Page's FrameTree, which DOM does not own; the Document view's leaves
+//! The Page and Frame views are the concrete `FocusPage` / `FocusFrame` over
+//! the embedder's frame tree (focus_page.rs), which DOM does not own; the
+//! Document view's leaves
 //! (`DocumentFocusHost`) and its traversal (`FocusNavigationTree`) are the
 //! concrete `PageFocusNavigationOwner` and `FocusNavigationTree` below. The
 //! LocalFrame's Layout reads and frame leaves are the frame's one
@@ -35,8 +36,7 @@ use layout_style::style::computed_style_constants::PseudoId;
 
 use super::{
     focus_controller::{
-        FocusController, FocusDispatchScope, FocusDocumentRef, FocusEffectEmitter, FocusEventDispatch,
-        FocusFrame, FocusFrameRef, FocusPageRef,
+        FocusController, FocusDispatchScope, FocusDocumentRef, FocusEventDispatch, FocusFrameRef,
     },
     focus_navigation::{FocusNavigationFacts, FocusNavigationNode as Node, FocusgroupSegment},
     focusgroup_controller_utils,
@@ -92,22 +92,6 @@ pub enum FocusNavigationFrameEffect {
     SelectionPageActivationChanged,
 }
 
-/// Native FrameTree relations and the Page-owned focus controller. Only retained
-/// Interaction identities cross this port; DOM nodes remain in their Document.
-// Kept: upward facet (FocusController -> the Page's FrameTree), the one facet
-// of its implementing type (the browser's NativeFocusFrameTree);
-// LocalFrameFocusHost is the separate facet of the frame's Document services
-// (LocalFrameFocusServices).
-pub trait FocusNavigationFrameTree {
-    fn PageIdentity(&self) -> Rc<()>;
-    fn Frame(&self) -> Option<FocusFrameRef>;
-    fn Root(&self) -> Option<FocusFrameRef>;
-    fn Parent(&self) -> Option<FocusFrameRef>;
-    fn Owner(&self) -> Option<dom::Element>;
-    fn TraverseNext(&self) -> Option<FocusFrameRef>;
-    fn ContentFrame(&self, owner_node: u64) -> Option<FocusFrameRef>;
-    fn Controller(&self) -> Option<Rc<FocusController>>;
-}
 
 
 /// Synchronous source focus actions of retained navigation: the frame and
@@ -170,14 +154,6 @@ impl PageFocusNavigationActions {
         }
     }
 
-    fn CanTakeFocus(&self, direction: FocusType) -> bool {
-        self.frame.CanTakeFocus(direction)
-    }
-
-    fn TakeFocus(&self, direction: FocusType) {
-        self.frame.TakeFocus(direction)
-    }
-
     fn Focus(&self, node_id: u64, params: &FocusParams, scope: &FocusDispatchScope<'_>) {
         if self.IsFocusable(node_id) {
             self.focus.FocusWithParamsAndScope(node_id, params, scope);
@@ -237,7 +213,9 @@ pub struct PageFocusNavigationSpecialOwners {
     state: Rc<RefCell<UserInteractionState>>,
     layout: Rc<LocalFrameFocus>,
     policy: FocusNavigationPolicy,
-    frame_tree: Option<Rc<dyn FocusNavigationFrameTree>>,
+    /// The LocalFrame whose Document this is (HTMLFrameOwnerElement::
+    /// ContentFrame resolves through its Page).
+    frame: FocusFrameRef,
 }
 
 impl PageFocusNavigationSpecialOwners {
@@ -246,14 +224,14 @@ impl PageFocusNavigationSpecialOwners {
         state: Rc<RefCell<UserInteractionState>>,
         layout: Rc<LocalFrameFocus>,
         policy: FocusNavigationPolicy,
-        frame_tree: Option<Rc<dyn FocusNavigationFrameTree>>,
+        frame: FocusFrameRef,
     ) -> Rc<Self> {
         Rc::new(Self {
             document,
             state,
             layout,
             policy,
-            frame_tree,
+            frame,
         })
     }
 
@@ -394,7 +372,9 @@ impl PageFocusNavigationSpecialOwners {
     }
 
     fn ContentFrame(&self, target: &EventTargetRef) -> Option<FocusFrameRef> {
-        self.frame_tree.as_ref()?.ContentFrame(self.NodeId(target)?)
+        self.frame
+            .Page()?
+            .ContentFrame(self.frame.Id(), self.NodeId(target)?)
     }
 
     fn LayoutTreeBuilderLayoutParent(&self, node_id: u64) -> Option<u64> {
@@ -442,6 +422,9 @@ impl PageFocusNavigation {
     ) -> bool {
         focusgroup::HandleKeyboardEvent(self, turn, event)
     }
+    /// The retained focus owners of `frame`'s current Document
+    /// (LocalFrame::DidAttachDocument); the Document's focus owner registers
+    /// with the frame's Page, whose FocusController it shares.
     pub fn new(
         document: DOMOwner,
         state: Rc<RefCell<UserInteractionState>>,
@@ -449,13 +432,15 @@ impl PageFocusNavigation {
         layout: Rc<LocalFrameFocus>,
         special: Rc<PageFocusNavigationSpecialOwners>,
         actions: Rc<PageFocusNavigationActions>,
-        effects: FocusEffectEmitter,
-        frame_tree: Option<Rc<dyn FocusNavigationFrameTree>>,
+        frame: FocusFrameRef,
     ) -> Self {
         assert!(
             Rc::ptr_eq(&document, &targets.DocumentOwner()),
             "focus navigation and dispatch must retain the same Document owner"
         );
+        let page = frame
+            .Page()
+            .expect("a frame binds its Document within its Page");
         let owner = Rc::new_cyclic(|weak: &Weak<PageFocusNavigationOwner>| {
             let focus_document =
                 focus_document::Document::new(document.clone(), state.clone(), weak.clone());
@@ -464,12 +449,10 @@ impl PageFocusNavigation {
                 targets: targets.clone(),
                 layout: layout.clone(),
                 special: special.clone(),
-                frame_tree: frame_tree.clone(),
+                frame: frame.clone(),
                 focus_document: focus_document.clone(),
             });
             PageFocusNavigationOwner {
-                self_: weak.clone(),
-                identity: Rc::new(()),
                 focus_document,
                 tree,
                 document,
@@ -478,16 +461,11 @@ impl PageFocusNavigation {
                 layout,
                 special,
                 actions,
-                frame_tree: frame_tree.clone(),
+                frame: frame.clone(),
             }
         });
-        let controller = frame_tree
-            .as_ref()
-            .and_then(|tree| tree.Controller())
-            .unwrap_or_else(|| {
-                let page: FocusPageRef = owner.clone();
-                Rc::new(FocusController::new(page, effects))
-            });
+        page.RegisterFrameOwner(frame.Id(), &owner);
+        let controller = page.Controller();
         Self { owner, controller }
     }
 
@@ -513,18 +491,9 @@ impl PageFocusNavigation {
     pub fn AdjustedTabIndex(&self, node: u64) -> i32 {
         super::focus_navigation::AdjustedTabIndex(self.owner.tree.as_ref(), Node(node))
     }
-    pub fn Page(&self) -> FocusPageRef {
-        self.owner.clone()
-    }
+    /// The LocalFrame of this Document.
     pub fn Frame(&self) -> FocusFrameRef {
-        self.owner
-            .frame_tree
-            .as_ref()
-            .and_then(|tree| tree.Frame())
-            .unwrap_or_else(|| self.owner.clone())
-    }
-    pub fn LocalFrameEvents(&self) -> FocusFrameRef {
-        self.owner.clone()
+        self.owner.frame.clone()
     }
     pub fn Document(&self) -> FocusDocumentRef {
         self.owner.focus_document.clone()
@@ -544,18 +513,19 @@ impl PageFocusNavigation {
     }
 }
 
-/// The frame's Page / LocalFrame view and the Document's focus host
-/// (`DocumentFocusHost`): its LocalFrame, lifecycle and transaction leaves.
+/// The LocalFrame leaves of one Document's focus code and the Document's
+/// focus host (`DocumentFocusHost`): its LocalFrame, lifecycle and
+/// transaction leaves. The frame's `FocusFrame` runs FocusController's frame
+/// leaves here while this is the frame's current Document.
 pub struct PageFocusNavigationOwner {
-    self_: Weak<Self>,
-    identity: Rc<()>,
     document: DOMOwner,
     state: Rc<RefCell<UserInteractionState>>,
     targets: Rc<DomEventTargets>,
     layout: Rc<LocalFrameFocus>,
     special: Rc<PageFocusNavigationSpecialOwners>,
     actions: Rc<PageFocusNavigationActions>,
-    frame_tree: Option<Rc<dyn FocusNavigationFrameTree>>,
+    /// The LocalFrame whose Document this is.
+    frame: FocusFrameRef,
     // The one focus Document view of this document for the owner's lifetime;
     // its Elements are (Document, node id) handles over the live DOM.
     focus_document: FocusDocumentRef,
@@ -563,119 +533,46 @@ pub struct PageFocusNavigationOwner {
     tree: Rc<FocusNavigationTree>,
 }
 
+// Source: focus_controller.cc:1808-1852,1862-1908,1957-1972,2397-2405,
+// 2433-2443: the LocalFrame leaves FocusController calls on a frame
+// (LocalFrame::View, GetDocument, Selection, DomWindow, GetEventHandler,
+// GetInputMethodController, Client), for this Document.
 impl PageFocusNavigationOwner {
-    fn Owner(&self) -> Rc<Self> {
-        self.self_.upgrade().expect("live focus owner")
+    /// The Document's DOM owner.
+    pub fn DOMOwner(&self) -> &DOMOwner {
+        &self.document
     }
-}
-
-// Source: focus_controller.cc:1785,1858,1901-1908,1989,2001-2005 (the Page
-// facts FocusController reads).
-impl PageFocusNavigationOwner {
-    pub fn Identity(&self) -> Rc<()> {
-        self.frame_tree
-            .as_ref()
-            .map_or_else(|| self.identity.clone(), |tree| tree.PageIdentity())
+    /// LocalFrame::GetDocument's focus view.
+    pub fn FocusDocument(&self) -> FocusDocumentRef {
+        self.focus_document.clone()
     }
-    pub fn MainFrame(&self) -> Option<FocusFrameRef> {
-        self.frame_tree
-            .as_ref()
-            .and_then(|tree| tree.Root())
-            .or_else(|| Some(self.Owner()))
-    }
-    // This assembly is the outermost local Page domain, never a fenced frame.
-    pub fn IsMainFrameFencedFrameRoot(&self) -> bool {
-        false
-    }
-    pub fn CanTakeFocus(&self, direction: FocusType) -> bool {
-        self.actions.CanTakeFocus(direction)
-    }
-    pub fn TakeFocus(&self, direction: FocusType) {
-        self.actions.TakeFocus(direction)
-    }
-}
-
-impl FocusFrame for PageFocusNavigationOwner {
-    fn PageIdentity(&self) -> Option<Rc<()>> {
-        Some(PageFocusNavigationOwner::Identity(self))
-    }
-    fn IsLocalFrame(&self) -> bool {
-        true
-    }
-    fn IsAttached(&self) -> bool {
+    /// The Document is attached to its frame's Window.
+    pub fn IsAttached(&self) -> bool {
         self.targets.WindowDocument().IsAttached()
     }
-    fn IsOutermostMainFrame(&self) -> bool {
-        self.frame_tree
-            .as_ref()
-            .is_none_or(|tree| tree.Parent().is_none())
-    }
-    fn HasView(&self) -> bool {
+    /// LocalFrame::View() is live.
+    pub fn HasView(&self) -> bool {
         self.actions.FrameState().has_view
     }
-    fn Owner(&self) -> Option<dom::Element> {
-        self.frame_tree.as_ref()?.Owner()
-    }
-    fn Document(&self) -> Option<FocusDocumentRef> {
-        Some(self.focus_document.clone())
-    }
-    fn LocalFrameRootDocument(&self) -> FocusDocumentRef {
-        self.Top().Document().expect("attached local root Document")
-    }
-    fn Parent(&self) -> Option<FocusFrameRef> {
-        self.frame_tree.as_ref()?.Parent()
-    }
-    fn Top(&self) -> FocusFrameRef {
-        self.frame_tree
-            .as_ref()
-            .and_then(|tree| tree.Root())
-            .unwrap_or_else(|| self.Owner())
-    }
-    fn LocalFrameRoot(&self) -> FocusFrameRef {
-        self.Top()
-    }
-    fn AdvanceFocusFromRemote(&self, _: FocusType, _: &FocusFrameRef) {
-        unreachable!("a single local Page frame cannot receive a remote-frame focus handoff")
-    }
-    fn TraverseNext(&self) -> Option<FocusFrameRef> {
-        self.frame_tree.as_ref()?.TraverseNext()
-    }
-    fn IsDescendantOf(&self, frame: Option<&FocusFrameRef>) -> bool {
-        let Some(frame) = frame else {
-            return false;
-        };
-        let mut current: Option<FocusFrameRef> = Some(self.Owner());
-        while let Some(candidate) = current {
-            if Rc::ptr_eq(frame, &candidate) {
-                return true;
-            }
-            current = candidate.Parent();
-        }
-        false
-    }
-    fn SetSelectionFrameIsFocused(&self, focused: bool) {
+    pub fn SetSelectionFrameIsFocused(&self, focused: bool) {
         self.actions
             .FrameEffect(FocusNavigationFrameEffect::SelectionFrameIsFocused(focused));
     }
-    fn DispatchWindowEvent(&self, event_type: &'static str, scope: &FocusDispatchScope<'_>) {
+    pub fn DispatchWindowEvent(&self, event_type: &'static str, scope: &FocusDispatchScope<'_>) {
         self.actions.DispatchWindowEvent(event_type, scope)
     }
-    fn DidFocus(&self) {
+    pub fn DidFocus(&self) {
         self.actions
             .FrameEffect(FocusNavigationFrameEffect::DidFocus)
     }
-    fn StopAutoscroll(&self) {
-        self.actions
-            .FrameEffect(FocusNavigationFrameEffect::StopAutoscroll)
-    }
-    fn StopAutoscrollWithScope(&self, scope: &FocusDispatchScope<'_>) {
+    pub fn StopAutoscroll(&self, scope: &FocusDispatchScope<'_>) {
         self.actions.StopAutoscroll(scope);
     }
-    fn WillChangeInputMethodFocus(&self) {
+    pub fn WillChangeInputMethodFocus(&self) {
         self.actions
             .FrameEffect(FocusNavigationFrameEffect::WillChangeInputMethodFocus)
     }
-    fn SelectionPageActivationChanged(&self) {
+    pub fn SelectionPageActivationChanged(&self) {
         self.actions
             .FrameEffect(FocusNavigationFrameEffect::SelectionPageActivationChanged)
     }
@@ -687,13 +584,10 @@ impl FocusFrame for PageFocusNavigationOwner {
 impl PageFocusNavigationOwner {
     // LocalFrame (document.h GetFrame, LocalFrame::View, Page::Paused).
     pub fn Frame(&self) -> Option<FocusFrameRef> {
-        self.frame_tree
-            .as_ref()
-            .and_then(|tree| tree.Frame())
-            .or_else(|| Some(self.Owner()))
+        Some(self.frame.clone())
     }
     pub fn FocusController(&self) -> Option<Rc<FocusController>> {
-        self.frame_tree.as_ref()?.Controller()
+        Some(self.frame.Page()?.Controller())
     }
     pub fn IsPagePaused(&self) -> bool {
         self.actions.FrameState().is_page_paused
@@ -747,7 +641,7 @@ pub struct FocusNavigationTree {
     targets: Rc<DomEventTargets>,
     layout: Rc<LocalFrameFocus>,
     special: Rc<PageFocusNavigationSpecialOwners>,
-    frame_tree: Option<Rc<dyn FocusNavigationFrameTree>>,
+    frame: FocusFrameRef,
     focus_document: FocusDocumentRef,
 }
 
@@ -929,11 +823,11 @@ impl FocusNavigationTree {
     /// The source owner lives in the parent frame's Document; its handle names
     /// that Document's arena, never a node of this tree.
     pub fn FrameOwnerElement(&self) -> Option<dom::Element> {
-        self.frame_tree.as_ref()?.Owner()
+        self.frame.Owner()
     }
     /// FrameOwnerElement()->GetDocument(): the parent frame's Document.
     pub fn FrameOwnerDocument(&self) -> Option<FocusDocumentRef> {
-        self.frame_tree.as_ref()?.Parent()?.Document()
+        self.frame.Parent()?.Document()
     }
     pub fn Element(&self, node: Node) -> Option<dom::Element> {
         self.focus_document.ElementForNode(node.0)

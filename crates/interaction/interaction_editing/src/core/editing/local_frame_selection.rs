@@ -6,13 +6,13 @@
 use crate::core::editing::editing_owners::InteractionDocument;
 use crate::core::editing::frame_selection_view::FrameSelectionView;
 use crate::core::editing::{
-    editor::EditorFrameClient,
     frame_selection::{
         FrameSelection, FrameSelectionFeatures, RevealExtentOption, SelectionAlignment,
         SelectionFocusEffects,
     },
     set_selection_options::{SetSelectionBy, SetSelectionOptions},
 };
+use interaction_hit_testing::frame::InteractionFrameId;
 use layout::values::{DOMSelection, EditingPosition, EditingTextAffinity, SelectionState};
 use std::rc::{Rc, Weak};
 
@@ -117,72 +117,205 @@ pub enum FrameSelectionEffect {
     MarkInitialScrollWasScrolledByUser,
 }
 
-// Kept: upward facet. What FrameSelection asks of its frame that neither its
-// own owners nor the frame's FrameHost / FrameView can answer: the platform
-// (keyboard modifiers, clipboard, markup sanitization; WebViewClient /
-// ClipboardHost), Page::GetSettings, the EditorClient, the styled-markup
-// serializer (it resolves styles through the StyleEngine mutably during its
-// Layout walk, which no borrowed view lends) and the effects on owners
-// Interaction does not hold (`FrameSelectionEffect`). The reads (visible
-// selection, caret and selection bounds, composition geometry, editing
-// style, viewport conversion, caret hit, scroll-anchor scope), the selection
-// scroll, the LayoutSelection commit and the focus-state invalidations run in
-// Interaction over the frame's FrameHost.
-pub trait PageFrameSelectionHost {
-    /// WebViewClient's platform keyboard modifiers (caps lock).
-    fn CurrentKeyboardModifiers(
-        &self,
-    ) -> Result<interaction_input::ui::events::keyboard_modifiers::NativeKeyboardModifiers, &'static str>;
-    fn ClipboardAccessPolicy(
-        &self,
-    ) -> crate::core::editing::commands::clipboard_commands::ClipboardAccessPolicy
-    {
-        Default::default()
-    }
-    /// Page::GetSettings's editing behavior and the platform UI locale.
-    fn InteractionTextSettings(
-        &self,
-    ) -> Option<crate::core::editing::editing_behavior::InteractionTextSettings>;
-    /// StyledMarkupSerializer (CreateMarkup with `options`) over the frame's
-    /// Document, its updated LayoutView and StyleEngine.
+/// StyledMarkupSerializer over a frame's Document, its updated LayoutView and
+/// StyleEngine, and the staging-Document factory of markup sanitization.
+// Kept: embedder service. StyledMarkupSerializer resolves its wrapping and
+// inline styles through the frame's StyleEngine mutably during its Layout
+// walk (styled_markup_serializer.cc CreateInlineStyle, EditingStyle::
+// CreateWrappingStyleForSerialization); a borrowed FrameView lends Style
+// read-only and FrameHost::ComputeEditingStyle runs outside any view, so the
+// embedder runs the walk over its owners, as it stages markup sanitization's
+// Document (serialization.cc:783-824). One Page-level instance.
+pub trait EditingMarkupSerializer {
+    /// CreateMarkup with `options` over `frame`'s Document after
+    /// Document::UpdateStyleAndLayout.
     fn SerializeEditingRange(
         &self,
+        frame: InteractionFrameId,
         selection: DOMSelection,
         options: crate::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions,
         constraining_ancestor: Option<u64>,
     ) -> Result<Vec<u16>, crate::core::editing::serializers::styled_markup_serializer::SerializationError>;
+    /// CreateStagingDocumentForMarkupSanitization's lifecycle factory.
     fn MarkupSanitizationHost(
         &self,
     ) -> Rc<dyn crate::core::editing::serializers::markup_sanitization::MarkupSanitizationHost>;
-    fn ReadPrimarySelection(
+}
+
+/// The frame-level outputs of FrameSelection whose owners sit above
+/// core/editing: ChromeClient::SetCursor(PointerCursor()), the Window's
+/// selectionchange task (Document::ScheduleSelectionchangeEvent) and
+/// LocalFrameClient::DidChangeInitialScrollState. The frame's Interaction
+/// routes them when it binds the FrameSelection.
+pub type FrameSelectionEffectEmitter = Rc<dyn Fn(FrameSelectionEffect)>;
+
+/// What a LocalFrame's FrameSelection reaches beyond its own owners and the
+/// frame's FrameView (frame_selection.cc, selection_editor.cc,
+/// frame_caret.cc): the Page's ChromeClient (keyboard modifiers, clipboard),
+/// PageViewState's editing settings, the frame's FrameCaret (the caret
+/// blink timer and enabled state in the frame's editing state, which Paint
+/// reads), the FrameScheduler's visual update and the frame's outward
+/// effects. One per frame and Document, the main frame's as an iframe's.
+pub struct FrameSelectionHost {
+    frame: InteractionFrameId,
+    host: Rc<dyn interaction_hit_testing::frame::FrameHost>,
+    chrome: Rc<dyn interaction_hit_testing::frame::ChromeClient>,
+    scheduler: Rc<dyn interaction_hit_testing::frame::FrameScheduler>,
+    /// LocalFrame's FrameCaret / DragCaret / SelectionState paint owner.
+    editing: Rc<layout::values::LayoutEditingState>,
+    serializer: Rc<dyn EditingMarkupSerializer>,
+    effects: FrameSelectionEffectEmitter,
+}
+
+impl FrameSelectionHost {
+    pub fn new(
+        frame: InteractionFrameId,
+        host: Rc<dyn interaction_hit_testing::frame::FrameHost>,
+        chrome: Rc<dyn interaction_hit_testing::frame::ChromeClient>,
+        scheduler: Rc<dyn interaction_hit_testing::frame::FrameScheduler>,
+        editing: Rc<layout::values::LayoutEditingState>,
+        serializer: Rc<dyn EditingMarkupSerializer>,
+        effects: FrameSelectionEffectEmitter,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            frame,
+            host,
+            chrome,
+            scheduler,
+            editing,
+            serializer,
+            effects,
+        })
+    }
+    /// The LocalFrame of this FrameSelection.
+    pub fn Frame(&self) -> InteractionFrameId {
+        self.frame
+    }
+    /// LocalFrame's editing paint owners (FrameCaret, DragCaret,
+    /// SelectionState).
+    pub fn EditingState(&self) -> &Rc<layout::values::LayoutEditingState> {
+        &self.editing
+    }
+    /// The platform keyboard modifiers (caps lock), through the Page's
+    /// ChromeClient.
+    pub fn CurrentKeyboardModifiers(
+        &self,
+    ) -> Result<interaction_input::ui::events::keyboard_modifiers::NativeKeyboardModifiers, &'static str>
+    {
+        self.chrome.CurrentKeyboardModifiers()
+    }
+    /// Settings::GetJavaScriptCanAccessClipboard / GetDOMPasteAllowed for
+    /// this frame.
+    pub fn ClipboardAccessPolicy(
+        &self,
+    ) -> crate::core::editing::commands::clipboard_commands::ClipboardAccessPolicy {
+        self.chrome.ClipboardAccessPolicy(self.frame)
+    }
+    /// Page::GetSettings's editing behavior and the platform UI locale, as
+    /// the frame's view carries them (PageViewState::text_settings).
+    pub fn InteractionTextSettings(
+        &self,
+    ) -> Option<crate::core::editing::editing_behavior::InteractionTextSettings> {
+        (*self.host)
+            .ReadFrameView(self.frame, |view| view.page.text_settings.clone())
+            .ok()
+            .flatten()
+    }
+    /// StyledMarkupSerializer (CreateMarkup with `options`) over the frame's
+    /// Document, its updated LayoutView and StyleEngine.
+    pub fn SerializeEditingRange(
+        &self,
+        selection: DOMSelection,
+        options: crate::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions,
+        constraining_ancestor: Option<u64>,
+    ) -> Result<Vec<u16>, crate::core::editing::serializers::styled_markup_serializer::SerializationError>
+    {
+        interaction_hit_testing::frame::AssertNoFrameViewOpen("SerializeEditingRange");
+        self.serializer
+            .SerializeEditingRange(self.frame, selection, options, constraining_ancestor)
+    }
+    pub fn MarkupSanitizationHost(
+        &self,
+    ) -> Rc<dyn crate::core::editing::serializers::markup_sanitization::MarkupSanitizationHost> {
+        self.serializer.MarkupSanitizationHost()
+    }
+    /// SystemClipboard::Read* of the selection buffer.
+    pub fn ReadPrimarySelection(
         &self,
     ) -> Result<
         crate::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
         crate::core::editing::commands::clipboard_commands::ClipboardHostError,
-    >;
-    fn ReadClipboard(
+    > {
+        self.chrome.ReadPrimarySelection()
+    }
+    /// SystemClipboard::Read* (kStandard).
+    pub fn ReadClipboard(
         &self,
     ) -> Result<
         crate::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
         crate::core::editing::commands::clipboard_commands::ClipboardHostError,
-    >;
-    fn WriteClipboard(
+    > {
+        self.chrome.ReadClipboard()
+    }
+    /// SystemClipboard::Write* + CommitWrite (kStandard).
+    pub fn WriteClipboard(
         &self,
         snapshot: &crate::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-    ) -> Result<
-        (),
-        crate::core::editing::commands::clipboard_commands::ClipboardHostError,
-    >;
-    fn ApplyEffect(&self, effect: FrameSelectionEffect);
-    /// LocalFrameClient's EditorClient (editor.cc).
-    fn EditorFrameClient(&self) -> Option<Rc<dyn EditorFrameClient>>;
+    ) -> Result<(), crate::core::editing::commands::clipboard_commands::ClipboardHostError> {
+        self.chrome.WriteClipboard(snapshot)
+    }
+    /// FrameSelection's effect on its frame: the FrameCaret runs here
+    /// (frame_caret.cc StopCaretBlinkTimer, SetCaretEnabled), the
+    /// notifications that converge on the frame's selection and caret paint
+    /// ask LocalFrameView::ScheduleAnimation (the caret, LayoutSelection and
+    /// their paint invalidation are updated by FrameCaret::UpdateAppearance
+    /// in the next lifecycle), and the outputs above core/editing leave
+    /// through the frame's effect emitter. AX, spell checking and the
+    /// EditorClient have no owner in this embedding (their null clients).
+    pub fn ApplyEffect(&self, effect: FrameSelectionEffect) {
+        use FrameSelectionEffect as E;
+        let schedule = match effect {
+            E::StopCaretBlinkTimer => self.editing.caret.borrow_mut().StopCaretBlinkTimer(),
+            E::SetCaretEnabled(enabled) => self.editing.caret.borrow_mut().SetCaretEnabled(enabled),
+            E::SetPointerCursor
+            | E::ScheduleSelectionchange { .. }
+            | E::MarkInitialScrollWasScrolledByUser => {
+                (self.effects)(effect);
+                false
+            }
+            // Interaction closed the typing command and cleared the Editor's
+            // style owner before routing these facts.
+            E::CloseTyping | E::ClearTypingStyle | E::ClearDocumentCachedRange => false,
+            // SelectionEditor marked the containing block's
+            // SetContainsSelectionFocus on the frame's LayoutSelection; the
+            // frame relayouts it at its next lifecycle.
+            E::TextOverflowSelectionFocusChanged(_)
+            | E::NotifyDisplayLock
+            | E::ScheduleVisualUpdate
+            | E::ScheduleVisualUpdateForVisualOverflow
+            | E::UpdateAppearance
+            | E::NotifyCompositorForSelectionChange
+            | E::NotifyEventHandlerForSelectionChange
+            | E::RespondToChangedSelection
+            | E::DidChangeSelectionAfterCommand { .. }
+            | E::HandleAXEditableTextContentChanged { .. }
+            | E::NotifyAccessibilityForSelectionChange
+            | E::NotifyTextControlOfSelectionChange(_)
+            | E::SpellCheckerRespondToChangedContents
+            | E::SpellCheckerRespondToChangedSelection
+            | E::FrameClientDidChangeContents => true,
+        };
+        if schedule {
+            self.scheduler.ScheduleVisualUpdate(self.frame);
+        }
+    }
 }
 
 /// SelectionEditor: the canonical selection owner (selection_editor.cc).
 pub(crate) struct CanonicalSelectionOwner {
     document: InteractionDocument,
     selections: Rc<SelectionState>,
-    host: Rc<dyn PageFrameSelectionHost>,
+    host: Rc<FrameSelectionHost>,
     /// The frame's FrameHost and resident hit test (None: a frame without
     /// a LocalFrameView).
     frame: Option<FrameSelectionView>,
@@ -299,7 +432,7 @@ impl CanonicalSelectionOwner {
 /// frame (frame_selection.cc:313-465).
 pub(crate) struct NativeSelectionEffects {
     owner: Weak<PageFrameSelection>,
-    host: Rc<dyn PageFrameSelectionHost>,
+    host: Rc<FrameSelectionHost>,
 }
 impl NativeSelectionEffects {
     fn Emit(&self, effect: FrameSelectionEffect) {
@@ -449,9 +582,6 @@ impl NativeSelectionEffects {
                 .SetStartNewKillRingSequence(true);
         }
     }
-    pub(crate) fn GetEditorFrameClient(&self) -> Option<Rc<dyn EditorFrameClient>> {
-        self.host.EditorFrameClient()
-    }
     /// LocalDOMWindow::CurrentEvent()'s type (frame_selection.cc:269-290).
     /// The frame's Window does not expose its current event to
     /// FrameSelection, so no event type suppresses the unchanged-selection
@@ -468,7 +598,7 @@ pub struct PageFrameSelection {
     editor: Rc<crate::core::editing::editing_owners::PageEditingOwners>,
     frame: FrameSelection,
     selections: Rc<SelectionState>,
-    host: Rc<dyn PageFrameSelectionHost>,
+    host: Rc<FrameSelectionHost>,
     /// LocalFrame / LocalFrameView of this FrameSelection: the frame's
     /// FrameHost (lifecycle door, borrowed view, editing style) and its
     /// resident hit test. None for a frame without a LocalFrameView.
@@ -722,7 +852,7 @@ impl PageFrameSelection {
         &self.document
     }
     /// The live frame/layout/Editor leaves this FrameSelection was bound to.
-    pub fn Host(&self) -> &Rc<dyn PageFrameSelectionHost> {
+    pub fn Host(&self) -> &Rc<FrameSelectionHost> {
         &self.host
     }
     pub fn SelectionControllerFlags(
@@ -892,7 +1022,7 @@ impl PageFrameSelection {
         document: InteractionDocument,
         selections: Rc<SelectionState>,
         editor: Rc<crate::core::editing::editing_owners::PageEditingOwners>,
-        host: Rc<dyn PageFrameSelectionHost>,
+        host: Rc<FrameSelectionHost>,
         frame_view: Option<FrameSelectionView>,
         focus_effects: Rc<dyn SelectionFocusEffects<FrameSelectionValue>>,
     ) -> Rc<Self> {

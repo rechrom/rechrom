@@ -526,18 +526,12 @@ impl FrameSelection {
         if selection.IsNone() {
             return;
         }
-        let unchanged = self.owner.Current() == *selection
-            && options.is_directional == self.is_directional.get();
         options.should_show_handle = self.is_handle_visible.get() && !is_caret(selection);
         self.SetSelection(selection, options);
-        if unchanged {
-            if let Some(client) = self.effects.GetEditorFrameClient() {
-                client.DidChangeSelection(
-                    is_caret(&self.owner.Current()),
-                    super::editor::SyncCondition::kNotForced,
-                );
-            }
-        }
+        // editing_commands_utilities.cc:820-828: an unchanged selection tells
+        // LocalFrameClient::DidChangeSelection; this embedding's
+        // WebLocalFrameClient has no DidChangeSelection receiver (its
+        // text-input state is read from the FrameSelection on demand).
     }
 }
 
