@@ -55,6 +55,9 @@ pub(super) fn FrameWindowDOMHost(
     let focus_domain = domain.clone();
     DOMBindingsHost {
         convert_window_view: Some(agent.WindowViewConverter()),
+        // The Document's AnimationEngine (Document::Timeline,
+        // Element::animate): every frame's Window reaches its own.
+        animation: Some(super::web_animations::CreateFrameAnimationHost(&doc)),
         project_window_view: Some(agent.WindowViewProjector()),
         read_layout_zoom: Some({
             let constraints = constraints.clone();
