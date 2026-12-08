@@ -51,8 +51,5 @@ pub mod host {
     pub use crate::runtime::main_host_params::{
         CreateMainHostParams, CreateThreaded, MainHostParams, ThreadedLayerTreeHost,
     };
-    // R11: `MainFrameClient` and `ProxyMainClient` are removed in wave 2.
-    pub use crate::runtime::proxy_main::{
-        MainFrameClient, MainFrameResult, ProxyMain, ProxyMainClient, ProxyMainState,
-    };
+    pub use crate::runtime::proxy_main::{MainFrameResult, ProxyMain, ProxyMainState};
 }

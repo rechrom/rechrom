@@ -122,7 +122,7 @@ pub struct ThreadedLayerTreeHost {
     pub layerize: crate::LayerizeEngine,
     pub proxy: super::proxy_main::ProxyMain,
     /// The feature values LayerTreeHost::UpdateLayers reads
-    /// (`ProxyMain::BeginMainFrameWithClient`'s `features`).
+    /// (`ProxyMain::BeginMainFrame`'s `features`).
     pub property_tree_features: PropertyTreeFeatureValues,
     /// The widget's first parent LocalSurfaceId
     /// (ParentLocalSurfaceIdAllocator::GenerateId), which
