@@ -198,30 +198,40 @@ impl PagePopupTasks {
     }
 }
 
-impl PageState {
+impl super::local_frame::LocalFrame {
+    /// HTMLElement's popover / dialog attribute steps for a mutation of the
+    /// frame's Document that runs outside script (a Document without Window
+    /// bindings): the frame's Interaction applies the popup mutation. With
+    /// bindings, the Window's script turn runs them.
     pub(super) fn ApplyPopupMutationWithoutScript(
         &self,
         mutation: &dom::dom_mutation::DOMMutation,
     ) -> Result<bool, dom::dom_mutation::DOMMutationError> {
-        if self.MainDocument().bindings.borrow().upgrade().is_some() {
+        let Some(doc) = self.CurrentDocument() else {
+            return Ok(false);
+        };
+        if doc.bindings.borrow().upgrade().is_some() {
             return Ok(false);
         }
-        let engine = self.RootInteraction();
-        match engine {
+        match doc.Interaction() {
             Some(engine) => engine
-                .ApplyPopupMutation(&self.MainDocument().document.Handle(), mutation)
+                .ApplyPopupMutation(&doc.document.Handle(), mutation)
                 .map_err(PopupMutationError),
             None => Ok(false),
         }
     }
+    /// The popup lifecycle facts the frame's Document recorded, run outside
+    /// script for a Document without Window bindings.
     pub(super) fn DrainPopupLifecycleWithoutScript(&self) {
-        if self.MainDocument().bindings.borrow().upgrade().is_some() {
+        let Some(doc) = self.CurrentDocument() else {
+            return;
+        };
+        if doc.bindings.borrow().upgrade().is_some() {
             return;
         }
-        let engine = self.RootInteraction();
-        if let Some(engine) = engine {
+        if let Some(engine) = doc.Interaction() {
             engine
-                .DrainPopupLifecycle(&self.MainDocument().document.Handle())
+                .DrainPopupLifecycle(&doc.document.Handle())
                 .unwrap_or_else(|error| std::panic::panic_any(error));
         }
     }
@@ -270,28 +280,31 @@ impl Page {
                 }
                 return Ok(true);
             }
-            let active = {
-                let current_main = self.state.MainDocument();
-                let owner = current_main.document.borrow();
-                owner.GetDocument().RootHandle() == task.document && owner.GetDocument().IsActive()
-            };
-            if !active {
+            // The task runs in the frame whose active Document posted it, in
+            // that frame's Window's realm.
+            let posted_by = self.state.FrameTree().FramesInTreeOrder().into_iter().find(|local| {
+                local.CurrentDocument().is_some_and(|doc| {
+                    let owner = doc.document.borrow();
+                    owner.GetDocument().RootHandle() == task.document
+                        && owner.GetDocument().IsActive()
+                })
+            });
+            let Some(local) = posted_by else {
                 continue;
-            }
-            // The main frame's task runs in its Window's realm.
-            let root = self.state.FrameTree().root;
+            };
+            let token = local.state.Identity();
             let ran = self
                 .state
-                .WithFrameTurn(root, |engine, document, script| {
+                .WithFrameTurn(token, |engine, document, script| {
                     task.task.AdvanceInteraction(&mut |mutation| {
                         engine.Apply(
-                            root,
+                            token,
                             mutation,
                             interaction::mutation::TurnScope::Document(document).WithScript(script),
                         )
                     })
                 })
-                .ok_or_else(|| io::Error::other("the main frame has no Document"))?;
+                .ok_or_else(|| io::Error::other("the frame has no Document"))?;
             match ran {
                 Ok(result) => result?,
                 Err(
@@ -299,7 +312,7 @@ impl Page {
                     | PageInteractionTask::AnchorNavigation(task),
                 ) => {
                     if let Some(task) = task.borrow_mut().take() {
-                        match self.state.FrameTree().main_frame.DomWindow() {
+                        match local.DomWindow() {
                             Some(window) => window.RunInteractionClosureTask(task)?,
                             None => task(),
                         }

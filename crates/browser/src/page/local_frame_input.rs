@@ -8,22 +8,17 @@
 use super::local_frame::{LocalFrame, FrameTree};
 use super::*;
 
-impl PageState {
-    /// ChromeClient::StartDragging (chrome_client.h; DragController::
-    /// DoSystemDrag) for a drag any frame of this Page started.
-    pub(super) fn StartDragging(
-        &self,
-        request: interaction::embedder::drag::SystemDragRequest,
-    ) -> interaction::embedder::drag::SystemDragSupport {
-        let result = self.view_client.borrow().StartSystemDrag(request);
-        result
-    }
+impl LocalFrame {
     /// DragController::PerformDrag's navigation of the local root to a
     /// dropped URL (drag_controller.cc: a FrameLoadRequest with no origin
     /// window, so the request carries a fresh opaque requestor origin), the
-    /// first URL in the foreground and later URLs in the background.
+    /// first URL in the foreground and later URLs in the background. The
+    /// local root's client asks its host (LocalFrameClient::BeginNavigation).
     pub(super) fn NavigateDroppedURL(&self, url: &str, foreground: bool, user_activation: bool) {
-        let Some(main) = self.FrameTree().main_frame.CurrentDocument() else {
+        let Some(root) = self.Tree().map(|tree| tree.main_frame.clone()) else {
+            return;
+        };
+        let Some(main) = root.CurrentDocument() else {
             return;
         };
         let origin = main
@@ -55,56 +50,7 @@ impl PageState {
             },
             foreground,
         };
-        self.MainFrame().WebClient().borrow_mut().DidRequestDropNavigation(&request);
-    }
-    /// WebPluginContainerImpl::SupportsKeyboardFocus of the plugin `owner`
-    /// hosts (HTMLPlugInElement::SupportsFocus); None without a plugin
-    /// instance.
-    pub(super) fn PluginSupportsKeyboardFocus(&self, owner: dom::Node) -> Option<bool> {
-        match self.plugins.LookupPlugin(owner) {
-            crate::plugin_registry::PluginInstanceLookup::Unsupported => None,
-        }
-    }
-}
-
-impl LocalFrame {
-    /// ChromeClient::EnumerateChosenDirectory for FileInputType's
-    /// webkitdirectory drop on the file input `target` of this frame's
-    /// Document: the request is the latest for its input, and its reply
-    /// (`Page::DirectoryFilesChosen`) returns to that Document.
-    pub(super) fn EnumerateDroppedDirectory(
-        &self,
-        target: u64,
-        directory: Arc<fileapi::File>,
-    ) -> bool {
-        let (Some(doc), Some(state)) = (self.CurrentDocument(), self.Page()) else {
-            return false;
-        };
-        static NEXT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let request_id = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let document_identity = doc
-            .document
-            .borrow()
-            .GetDocument()
-            .RootHandle()
-            .Identity();
-        doc.directory_drop_requests
-            .borrow_mut()
-            .insert(target, request_id);
-        let accepted =
-            state
-                .view_client
-                .borrow()
-                .EnumerateDroppedDirectory(DirectoryEnumerationRequest {
-                    request_id,
-                    document_identity,
-                    target,
-                    directory,
-                });
-        if !accepted {
-            doc.directory_drop_requests.borrow_mut().remove(&target);
-        }
-        accepted
+        root.WebClient().borrow_mut().DidRequestDropNavigation(&request);
     }
 }
 

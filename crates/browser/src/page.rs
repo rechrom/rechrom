@@ -1506,7 +1506,6 @@ mod local_frame_scroll;
 mod local_frame_window;
 mod native_drag;
 pub use interaction::output::ChromeEffect as EventHandlerChromeEffect;
-mod select_control_host;
 pub use script_runner::navigation_window::RestoreHistoryRequest;
 mod page_scale;
 mod popup_tasks;

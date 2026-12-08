@@ -685,7 +685,6 @@ impl FrameHost for FrameViewHost {
             .map_err(|error| io::Error::other(format!("drag image frame: {error:?}")))?;
         // LocalFrameView::PaintOutsideOfLifecycle through the frame's
         // drag-image painters.
-        let page = local.Page().ok_or_else(|| io::Error::other("drag image frame detached"))?;
-        page.PaintDragImage(&local, &doc, request)
+        local.PaintDragImage(&doc, request)
     }
 }

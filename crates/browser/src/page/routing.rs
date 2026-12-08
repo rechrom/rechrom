@@ -9,135 +9,22 @@ use interaction::embedder::frame::InteractionFrameId;
 
 /// DOM mutation, animation and interaction output routing.
 impl PageState {
-    // cpp: browser/browser.cc:947-981
-    pub(super) fn TryApplyDOMMutation(
-        &self,
-        m: &dom::dom_mutation::DOMMutation,
-        dispatch_image: &mut dyn FnMut(u64, bool),
-    ) -> Result<(), dom::dom_mutation::DOMMutationError> {
-        self.TryApplyDOMMutationInTurn(m, dispatch_image, None)
-    }
-    /// `TryApplyDOMMutation` from a script turn: the turn is lent to the
-    /// DOM for the removal's synchronous focus step (container_node.cc:982,
-    /// document.cc:5788-5822), so blur and focusout reach its listeners.
-    pub(super) fn TryApplyDOMMutationInTurn(
-        &self,
-        m: &dom::dom_mutation::DOMMutation,
-        dispatch_image: &mut dyn FnMut(u64, bool),
-        turn: Option<&mut dyn dom::node_removal_observer::MutationFocusTurn>,
-    ) -> Result<(), dom::dom_mutation::DOMMutationError> {
-        if self.ApplyPopupMutationWithoutScript(m)? {
-            self.DrainPopupLifecycleWithoutScript();
-            return Ok(());
-        }
-        let mut mutation_trace = browser_tracing::span("dom", "Page.ApplyDOMMutation");
-        mutation_trace.set("mutation_type", m.mutation_type as u8 as f64);
-        mutation_trace.set("node_id", m.target_node_id as f64);
-        let result = {
-            let _trace = browser_tracing::span("dom", "Page.DocumentApplyDOMMutation");
-            self.MainDocument().document.ApplyDOMMutationInTurn(m, turn)
-        };
-        {
-            let _trace = browser_tracing::span("dom", "Page.ProcessRenderBlockingMutations");
-            self.MainDocument().connected_resources.ProcessRenderBlockingMutations();
-        }
-        // Canonical CharacterData/Element removal supplements run even when
-        // a throwing compound mutation already changed part of the DOM.
-        let effect = result?;
-        {
-            let _trace = browser_tracing::span("dom", "Page.DrainAttributeLifecycle");
-            dom::attribute_lifecycle::DrainAttributeLifecycle(&self.MainDocument().document.Handle());
-        }
-        self.ApplyInvalidation(effect.invalidation);
-        self.DrainPopupLifecycleWithoutScript();
-        // A changed image request cancels its queued event, even if src later
-        // changes back to the same URL before the event task runs.
-        for request in &effect.resource {
-            let Some(resources) = self.MainDocument().resources.borrow().as_ref().cloned() else {
-                continue;
-            };
-            if let ResourceRequest::LoadDeferredImage { node_id } = request {
-                resources.LoadDeferredHTMLImage(*node_id);
-                continue;
-            }
-            let node_id = match request {
-                ResourceRequest::ResetImage { node_id }
-                | ResourceRequest::ImageReferrerPolicyChanged { node_id, .. } => *node_id,
-                _ => continue,
-            };
-            let Some(index) = ({ self.MainDocument().document.borrow().GetDocument().FindNodeById(node_id) })
-            else {
-                continue;
-            };
-            if let ResourceRequest::ImageReferrerPolicyChanged { previous, .. } = request {
-                if !resources.ImageReferrerPolicyChangeRequiresUpdate(index, previous.as_deref()) {
-                    continue;
-                }
-            }
-            self.MainDocument().CancelImageEvent(node_id);
-            resources
-                .UpdateHTMLImageLoader(
-                    index,
-                    dom::persistent_document::ImageLoaderUpdate::IgnorePreviousError,
-                    false,
-                )
-                .expect("image attribute update");
-        }
-        let Some(connected) = effect
-            .resource
-            .into_iter()
-            .find_map(|request| match request {
-                ResourceRequest::DiscoverConnectedSubtree(request) => Some(request),
-                ResourceRequest::ResetImage { .. }
-                | ResourceRequest::ImageReferrerPolicyChanged { .. }
-                | ResourceRequest::LoadDeferredImage { .. } => None,
-            })
-        else {
-            return Ok(());
-        };
-        let node = self
-            .MainDocument().document
-            .borrow()
-            .GetDocument()
-            .FindNodeById(connected.root_node_id);
-        if let Some(i) = node {
-            // Attribute parsing belongs to this element. Descendant style
-            // resource discovery still runs through the invalidated StyleState;
-            // only insertion/content replacement prepares a connected subtree.
-            let result = if m.mutation_type == DOMMutationType::kSetAttribute {
-                // HTMLImageElement::ParseAttribute only updates the image
-                // request for source/request attributes. Styling an already
-                // loaded image must not post another load event.
-                self.MainDocument().connected_resources.PrepareNode(
-                    i,
-                    connected.prepare_scripts,
-                    connected.image_request,
-                    dispatch_image,
-                )
-            } else {
-                self.MainDocument().connected_resources.PrepareSubtree(
-                    i,
-                    connected.prepare_scripts,
-                    dispatch_image,
-                )
-            };
-            let resource_effects = result.unwrap_or_else(|e| std::panic::panic_any(e));
-            if resource_effects.style_sheet_changed {
-                self.InvalidateStylePreservingGeometry();
-            }
-        }
-        // Preparation invalidates newly parsed sheets itself. Image completion
-        // registers a later DOM task; its listener writes use this same path.
-        Ok(())
-    }
-
+    /// A DOM mutation of the main frame's Document outside any script turn
+    /// (no-JS Page mutations, interaction control-value actions and test
+    /// fixtures): the main frame's LocalFrame applies it as it applies every
+    /// frame's (DOMWindowFrame::ApplyDOMMutation: the Document, its resource
+    /// clients and its popup steps). Image events queue on the Document.
     pub(super) fn ApplyDOMMutation(
         &self,
         m: &dom::dom_mutation::DOMMutation,
-        dispatch_image: &mut dyn FnMut(u64, bool),
+        _dispatch_image: &mut dyn FnMut(u64, bool),
     ) {
-        self.TryApplyDOMMutation(m, dispatch_image)
-            .unwrap_or_else(|error| std::panic::panic_any(error));
+        script_runner::local_dom_window::DOMWindowFrame::ApplyDOMMutation(
+            &**self.MainFrame(),
+            m,
+            None,
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     }
 
     pub(super) fn ApplyAnimationOutput(&self, output: animation::AnimationOutput) {

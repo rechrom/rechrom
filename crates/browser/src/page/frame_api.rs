@@ -167,6 +167,11 @@ impl PageState {
             .as_ref()
             .is_some_and(|current| std::ptr::eq(Rc::as_ptr(current), document))
     }
+    /// Any local frame's Document has a scroll event queued for the next
+    /// rendering opportunity's scroll steps (FrameTree::HasPendingScrollEvents).
+    pub(super) fn HasPendingScrollEvents(&self) -> bool {
+        self.FrameTree().HasPendingScrollEvents()
+    }
     /// The Page facts a frame's Document StyleEngine binds.
     pub(super) fn FrameStyleEnvironment(&self) -> FrameStyleEnvironment {
         FrameStyleEnvironment {

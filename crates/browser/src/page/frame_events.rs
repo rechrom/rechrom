@@ -330,9 +330,10 @@ impl super::local_frame::FrameTree {
         }
         order
     }
-    /// Some child frame's Document has a scroll event queued.
-    fn ChildFramesHavePendingScrollEvents(&self) -> bool {
-        self.frames.borrow().values().any(|frame| {
+    /// Some local frame's Document, the main frame's included, has a
+    /// scroll event queued for the next rendering opportunity's scroll steps.
+    pub(super) fn HasPendingScrollEvents(&self) -> bool {
+        self.FramesInTreeOrder().iter().any(|frame| {
             frame
                 .CurrentDocument()
                 .is_some_and(|runtime| runtime.document.HasPendingScrollEvents())
@@ -361,16 +362,5 @@ impl super::local_frame::FrameTree {
             };
             window.DispatchScrollEvents();
         }
-    }
-}
-
-impl PageState {
-    /// Any local frame's Document has a scroll event queued for the next
-    /// rendering opportunity's scroll steps.
-    pub(super) fn HasPendingScrollEvents(&self) -> bool {
-        self.MainDocument().document.HasPendingScrollEvents()
-            || self
-                .FrameTree()
-                .ChildFramesHavePendingScrollEvents()
     }
 }

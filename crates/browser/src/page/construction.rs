@@ -278,7 +278,7 @@ impl PageState {
         // The Page's ValidationMessageClient host and StyledMarkupSerializer,
         // before the first frame attaches.
         state.InstallValidationMessageSink();
-        state.InstallMarkupSerializer();
+        frame_selection_host::InstallMarkupSerializer(&state.interaction_engine, state.FrameTree());
         // The main LocalFrame: FrameLoader::Init with the host binding, then
         // its initial empty Document installed as a child frame's is.
         let main_frame = state.MainFrame().clone();

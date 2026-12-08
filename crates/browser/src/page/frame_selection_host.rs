@@ -72,14 +72,15 @@ impl interaction::embedder::editing::EditingMarkupSerializer for PageMarkupSeria
     }
 }
 
-impl PageState {
-    /// The Page's StyledMarkupSerializer, installed on its Interaction
-    /// engine once, before the Page's first frame attaches.
-    pub(super) fn InstallMarkupSerializer(&self) {
-        self.interaction_engine
-            .Editing()
-            .SetMarkupSerializer(Rc::new(PageMarkupSerializer {
-                tree: Rc::downgrade(self.FrameTree()),
-            }));
-    }
+/// The Page's StyledMarkupSerializer over its frame tree, installed on
+/// the Page's Interaction engine once, before its first frame attaches.
+pub(super) fn InstallMarkupSerializer(
+    engine: &interaction::InteractionEngine,
+    tree: &Rc<super::local_frame::FrameTree>,
+) {
+    engine
+        .Editing()
+        .SetMarkupSerializer(Rc::new(PageMarkupSerializer {
+            tree: Rc::downgrade(tree),
+        }));
 }

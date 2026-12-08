@@ -132,25 +132,27 @@ impl Drop for DraggedNode {
         self.Set(false);
     }
 }
-impl PageState {
+impl local_frame::LocalFrame {
     fn RasterDragRecording(
         &self,
+        doc: &FrameDocument,
         recording: paint::artifact::drag_image::DragImageRecording,
         opacity: f32,
     ) -> io::Result<Option<Arc<DragImageBitmap>>> {
+        let page = self.Page().ok_or_else(|| io::Error::other("drag image of a detached frame"))?;
         // The recording conversion is main-side (the LayerizeEngine's Paint
         // services); the raster engine is the document sequence's.
         let (record, raster) = (
-            self.ConvertPaintArtifactSubsetToRecord(
+            page.ConvertPaintArtifactSubsetToRecord(
                 recording.artifact,
                 &recording.border_box_properties,
             )
             .ok_or_else(|| {
                 io::Error::other("drag image requires the Page compositor's Paint services")
             })?,
-            self.raster_engine.clone(),
+            page.raster_engine.clone(),
         );
-        let snapshots = self.MainDocument().SnapshotCanvasCustomData(|visitor| record.VisitCustomData(visitor));
+        let snapshots = doc.SnapshotCanvasCustomData(|visitor| record.VisitCustomData(visitor));
         // Page's VisualViewport scale is currently 1; device scale is already
         // represented by its source Layout/Paint coordinate contract.
         raster
@@ -172,17 +174,16 @@ impl PageState {
     /// of the Page. The images paint through the local root's
     /// PaintController after the PrePaintClean barrier.
     pub(super) fn PaintDragImage(
-        &self,
-        frame: &Rc<local_frame::LocalFrame>,
+        self: &Rc<Self>,
         doc: &Rc<FrameDocument>,
         request: DragImageRequest,
     ) -> io::Result<DragImageResult> {
         Ok(match request {
             DragImageRequest::Node(node) => {
-                DragImageResult::Image(self.NodeDragImage(frame, doc, node)?.map(Painted))
+                DragImageResult::Image(self.NodeDragImage(doc, node)?.map(Painted))
             }
             DragImageRequest::SelectionOverlay => {
-                let (image, rect) = self.SelectionDragImage(frame, doc)?;
+                let (image, rect) = self.SelectionDragImage(doc)?;
                 DragImageResult::Overlay {
                     image: image.map(Painted),
                     rect,
@@ -200,18 +201,18 @@ impl PageState {
     /// DataTransfer::NodeImage (data_transfer.cc): the node painted on its own
     /// with its subtree marked dragged.
     fn NodeDragImage(
-        &self,
-        frame: &Rc<local_frame::LocalFrame>,
+        self: &Rc<Self>,
         doc: &Rc<FrameDocument>,
         node: u64,
     ) -> io::Result<Option<Arc<DragImageBitmap>>> {
+        let page = self.Page().ok_or_else(|| io::Error::other("drag image of a detached frame"))?;
         let guard = DraggedNode {
-            frame: frame.clone(),
+            frame: self.clone(),
             doc: doc.clone(),
             node,
         };
         guard.Set(true);
-        PrepareDragLifecycle(frame)?;
+        PrepareDragLifecycle(self)?;
         let geometry = {
             let layout = doc.layout.borrow();
             layout
@@ -226,7 +227,7 @@ impl PageState {
         // LocalFrameView::PaintOutsideOfLifecycle still paints on the
         // document's sequence (LayoutObject::GetNode).
         let document_lease = super::LeaseLayoutDocument(&doc.document);
-        let recording = self.paint_engine.borrow_mut().RecordNodeDragImage(
+        let recording = page.paint_engine.borrow_mut().RecordNodeDragImage(
             geometry.layer_client_id,
             paint::artifact::PaintRect {
                 x: f64::from(b.x()),
@@ -235,11 +236,11 @@ impl PageState {
                 height: f64::from(b.height()),
             },
             doc.editing.PaintState(),
-            &PagePaintLifecycle(self.DocumentLifecycle()),
+            &PagePaintLifecycle(page.DocumentLifecycle()),
         );
         drop(document_lease);
         let result = recording
-            .map(|record| self.RasterDragRecording(record, 1.))
+            .map(|record| self.RasterDragRecording(doc, record, 1.))
             .transpose()
             .map(Option::flatten);
         drop(guard);
@@ -250,10 +251,11 @@ impl PageState {
     /// bounds clipped by the visual viewport (DataTransfer::
     /// ClipByVisualViewport), painted at 0.75 opacity, with its rect.
     fn SelectionDragImage(
-        &self,
-        frame: &Rc<local_frame::LocalFrame>,
+        self: &Rc<Self>,
         doc: &Rc<FrameDocument>,
     ) -> io::Result<(Option<Arc<DragImageBitmap>>, gfx::Rect)> {
+        let page = self.Page().ok_or_else(|| io::Error::other("drag image of a detached frame"))?;
+        let frame = self;
         let selection = {
             let owner = doc.document.borrow();
             interaction::embedder::editing::CurrentDOMSelectionForFocus(
@@ -278,7 +280,7 @@ impl PageState {
         // ConstraintSpace), into the frame by LocalFrameView::
         // ConvertFromRootFrame and the frame's layout-viewport scroll.
         let visible = {
-            let main = self.MainDocument();
+            let main = page.MainDocument();
             let c = main.constraints.borrow();
             gfx::RectF::new(
                 gfx::PointF::default(),
@@ -313,7 +315,7 @@ impl PageState {
             )
         });
         let document_lease = super::LeaseLayoutDocument(&doc.document);
-        let recording = self.paint_engine.borrow_mut().RecordSelectionDragImage(
+        let recording = page.paint_engine.borrow_mut().RecordSelectionDragImage(
             paint::artifact::PaintRect {
                 x: f64::from(rect.x()),
                 y: f64::from(rect.y()),
@@ -321,11 +323,11 @@ impl PageState {
                 height: f64::from(rect.height()),
             },
             doc.editing.PaintState(),
-            &PagePaintLifecycle(self.DocumentLifecycle()),
+            &PagePaintLifecycle(page.DocumentLifecycle()),
         );
         drop(document_lease);
         let image = recording
-            .map(|record| self.RasterDragRecording(record, 0.75))
+            .map(|record| self.RasterDragRecording(doc, record, 0.75))
             .transpose()?
             .flatten();
         Ok((image, gfx::ToEnclosingRect(rect)))
@@ -417,6 +419,7 @@ impl PageState {
         url: &str,
         label: &[u16],
     ) -> io::Result<Option<Arc<DragImageBitmap>>> {
+        let page = self.Page().ok_or_else(|| io::Error::other("drag image of a detached frame"))?;
         let scale = doc.constraints.borrow().device_pixel_ratio as f32;
         let image = loop {
             let result = doc.DocumentFontInputs().engine.with_mut(|engine| {
@@ -427,14 +430,14 @@ impl PageState {
                 font_engine::FontCompute::Error(error) => {
                     return Err(io::Error::other(format!("drag label font: {error:?}")));
                 }
-                font_engine::FontCompute::Pending(pending) => self
+                font_engine::FontCompute::Pending(pending) => page
                     .system_fonts
                     .borrow_mut()
                     .CompletePending(pending, &mut doc.constraints.borrow_mut())
                     .map_err(|error| io::Error::other(format!("drag label font: {error:?}")))?,
             }
         };
-        self.raster_engine
+        page.raster_engine
             .RasterizeLinkDragImage(image.size, scale, &image.text)
             .map(|image| image.map(Packet))
     }

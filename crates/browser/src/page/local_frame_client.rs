@@ -423,9 +423,7 @@ impl ScriptLoadClient for FrameScriptLoadClient {
             lifecycle.ScheduleVisualUpdate();
         }
         dom::attribute_lifecycle::DrainAttributeLifecycle(&runtime.document.Handle());
-        if let Some(page) = frame.Page() {
-            page.DrainPopupLifecycleWithoutScript();
-        }
+        frame.DrainPopupLifecycleWithoutScript();
         frame.ScheduleVisualUpdate();
     }
     fn DidPumpParserWithRuntime(

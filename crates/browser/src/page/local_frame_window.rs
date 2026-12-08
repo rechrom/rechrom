@@ -227,6 +227,12 @@ impl DOMWindowFrame for LocalFrame {
         let Some(doc) = self.CurrentDocument() else {
             return Ok(());
         };
+        // A Document without Window bindings runs its popover / dialog
+        // attribute steps here, outside script.
+        if self.ApplyPopupMutationWithoutScript(mutation)? {
+            self.DrainPopupLifecycleWithoutScript();
+            return Ok(());
+        }
         let mut trace = browser_tracing::span("dom", "Page.ApplyDOMMutation");
         trace.set("mutation_type", mutation.mutation_type as u8 as f64);
         trace.set("node_id", mutation.target_node_id as f64);
@@ -237,6 +243,7 @@ impl DOMWindowFrame for LocalFrame {
         let effect = result?;
         dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.document.Handle());
         self.ApplyInvalidation(effect.invalidation);
+        self.DrainPopupLifecycleWithoutScript();
         let resources = doc.Resources();
         // A changed image request cancels its queued event, even if src
         // later changes back to the same URL before the event task runs.
@@ -323,7 +330,7 @@ impl DOMWindowFrame for LocalFrame {
         let (Some(page), Some(doc)) = (self.Page(), self.CurrentDocument()) else {
             return;
         };
-        if !page.IsMainDocument(&doc) {
+        if !self.IsLocalRoot() {
             // An iframe's AnimationEngine ticks in its frame's lifecycle.
             LocalFrame::ScheduleVisualUpdate(self);
             return;

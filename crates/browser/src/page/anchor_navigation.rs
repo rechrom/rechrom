@@ -105,9 +105,6 @@ impl FrameNavigationClient {
     fn Frame(&self) -> Option<Rc<LocalFrame>> {
         self.frame.upgrade()
     }
-    fn Page(&self) -> Option<Rc<PageState>> {
-        self.Frame()?.Page()
-    }
     fn Tree(&self) -> Option<Rc<FrameTree>> {
         self.Frame()?.Tree()
     }
@@ -137,8 +134,7 @@ impl FrameNavigationClient {
     }
     /// The frame's Interaction (its EventHandler's activation state).
     fn Engine(&self) -> Option<interaction::Interaction<'static>> {
-        let token = self.Frame()?.state.Identity();
-        self.Page()?.interaction_engine.Frame(&token)
+        self.Frame()?.CurrentDocument()?.Interaction()
     }
     fn Active(&self) -> bool {
         self.Engine()
@@ -252,8 +248,8 @@ impl interaction::embedder::frame::doors::LocalFrameClient for FrameNavigationCl
     /// DragController::PerformDrag's navigation of the local root
     /// (drag_controller.cc: FrameLoadRequest with no origin window).
     fn NavigateDroppedURL(&self, url: &str, foreground: bool, user_activation: bool) {
-        if let Some(page) = self.Page() {
-            page.NavigateDroppedURL(url, foreground, user_activation);
+        if let Some(frame) = self.Frame() {
+            frame.NavigateDroppedURL(url, foreground, user_activation);
         }
     }
     fn FindOrCreateFrameForNavigation(
