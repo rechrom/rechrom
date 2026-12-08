@@ -77,8 +77,20 @@ pub(crate) fn ValidateGestureCompositorInput(
     GestureCompositorInput(gesture).map(drop)
 }
 
+/// InputHandlerProxy's request for a main-thread hit test of a wheel scroll
+/// at the root-widget `position` (WidgetInputHandlerManager::
+/// FindScrollTargetOnMainThread, widget_input_handler_manager.cc:504-520):
+/// the main thread answers with `InputToImpl::ContinueWheelScroll` on the
+/// compositor thread's input-blocking runner
+/// (`Page::FindScrollTargetsOnMainThread`).
+#[derive(Clone, Copy, Debug)]
+pub struct FindScrollTargetRequest {
+    pub request: u64,
+    pub position: CompositorPointF,
+}
+
 /// The synchronous InputHandlerProxy results of one impl input call, sorted
-/// for the input owner, plus the main-thread effects the caller routes to
+/// for the input owner, plus the main-thread hit tests the caller posts to
 /// the Page.
 #[derive(Default)]
 pub struct CompositorWheelResult {
@@ -87,7 +99,7 @@ pub struct CompositorWheelResult {
     pub gesture_acks: Vec<(u64, bool)>,
     pub compositor_owned: bool,
     pub submitted: bool,
-    pub effects: Vec<CompositorMainThreadEffect>,
+    pub effects: Vec<FindScrollTargetRequest>,
 }
 impl CompositorWheelResult {
     pub fn AddInputEffect(&mut self, effect: compositor::output::CompositorInputEffect) {
@@ -107,10 +119,7 @@ impl CompositorWheelResult {
             // WidgetInputHandlerManager's main-thread hit test.
             E::WheelRequiresMainThreadHitTest { request, position } => self
                 .effects
-                .push(CompositorMainThreadEffect::WheelRequiresMainThreadHitTest {
-                    request,
-                    position,
-                }),
+                .push(FindScrollTargetRequest { request, position }),
         }
     }
 }
@@ -156,18 +165,18 @@ pub fn GestureCompositorInputWithDispatchId(
     Ok(input)
 }
 
-/// The Page's presentation feedback as cc FrameTimingDetails, or the
-/// main-thread effect of a presentation without a timestamp.
+/// The Page's presentation feedback as cc FrameTimingDetails for the impl
+/// half (`CompositorMutation::DidPresentCompositorFrame`); None for a
+/// presentation without a timestamp, which reports nothing to cc.
 pub fn PresentationFeedbackDetails(
     feedback: PageFramePresentationFeedback,
     clock: PageCompositorClockMapping,
-) -> Result<(u32, viz_common::frame_timing_details::FrameTimingDetails), CompositorMainThreadEffect> {
+) -> Option<(u32, viz_common::frame_timing_details::FrameTimingDetails)> {
     let PageFramePresentationFeedback {
-        surface_id,
-        viz_submission,
         frame_token,
         frame_id,
         outcome,
+        ..
     } = feedback;
     let PagePresentationOutcome::Presented {
         timestamp,
@@ -175,26 +184,7 @@ pub fn PresentationFeedbackDetails(
         flags,
     } = outcome
     else {
-        let PagePresentationOutcome::Unavailable(reason) = outcome else {
-            unreachable!()
-        };
-        let reason = match reason {
-            PagePresentationUnavailableReason::BackendHasNoTimestamp => {
-                PresentationUnavailableReason::BackendHasNoTimestamp
-            }
-            PagePresentationUnavailableReason::OffscreenTarget => {
-                PresentationUnavailableReason::OffscreenTarget
-            }
-            PagePresentationUnavailableReason::DiscardedBeforePresentation => {
-                PresentationUnavailableReason::DiscardedBeforePresentation
-            }
-        };
-        return Err(CompositorMainThreadEffect::PresentationFeedbackUnavailable {
-            frame_token,
-            surface_id,
-            viz_submission,
-            reason,
-        });
+        return None;
     };
     let mut details = viz_common::frame_timing_details::FrameTimingDetails::default();
     details.frame_id = frame_id;
@@ -202,7 +192,7 @@ pub fn PresentationFeedbackDetails(
     details.presentation_feedback.interval =
         CompositorTimeDelta::Microseconds(interval.as_micros().min(i64::MAX as u128) as i64);
     details.presentation_feedback.flags = flags;
-    Ok((frame_token, details))
+    Some((frame_token, details))
 }
 
 /// The impl half's injected services (`CompositorEngine::new`) for an
@@ -235,11 +225,8 @@ pub fn EmbedderCompositorConfig(
     scale: f64,
     transparent_background: bool,
 ) -> io::Result<CompositorConfig> {
-    let viewport = PageState::InitialCompositorViewport(width, height, scale)?;
-    Ok(PageState::CompositorConfigWith(
-        viewport,
-        transparent_background,
-    ))
+    let viewport = widget::InitialCompositorViewport(width, height, scale)?;
+    Ok(widget::CompositorConfigWith(viewport, transparent_background))
 }
 
 /// A Page's RasterEngine (one command-buffer identity per engine).

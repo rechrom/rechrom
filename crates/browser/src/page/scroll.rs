@@ -1,146 +1,29 @@
-//! Page-side synchronization for compositor and main-thread wheel routes.
+//! The widget's input routes to the compositor thread
+//! (WidgetInputHandlerManager): the impl input handler's requests, its
+//! main-thread hit tests and the LayerTreeHost setters input handling
+//! makes. The embedding's compositor thread runs the posted tasks; the test
+//! presenter runs them here, where its compositor task runner would.
 //! Interaction calculates main-thread updates from the resident fragments;
-//! Page applies their typed mutations and routes compositor continuations.
+//! the compositor's scroll reflection is the widget's LayerTreeHostClient
+//! (`widget::WidgetClient`).
 use super::*;
-use interaction::input_events::{WheelEvent, WheelPhase};
-
-impl PageState {
-    /// ChromeClientImpl::InjectScrollbarGestureScroll, cc:442-449, and
-    /// WebFrameWidgetImpl::InjectScrollbarGestureScroll, cc:4326-4355.
-    ///
-    /// Interaction has already selected the ScrollableArea and applied the
-    /// local-root input scale. The generated event retains that opaque scroll
-    /// identity and is posted at once to the compositor thread's task runner
-    /// (WidgetInputHandlerManager::DispatchScrollGestureToCompositor,
-    /// widget_input_handler_manager.cc:626-638), whose input handler
-    /// (HandleInputEventWithLatencyOnInputHandlingThread, cc:640-647) runs
-    /// it; neither this callback nor a scrollbar timer mutates DOM scroll
-    /// offsets. With single-thread compositing the in-process runner runs it
-    /// as a main-thread task (cc:1257-1258).
-    pub(super) fn InjectScrollbarGesture(
-        &self,
-        request: interaction::embedder::scroll::ScrollbarGesture,
-    ) -> io::Result<()> {
-        use compositor_values::input_types::{ElementId, ScrollGranularity};
-        use interaction::{
-            events::TimeTicks,
-            input_events::web::{WebGestureEvent, Type, ScrollGranularity as SourceGranularity},
-        };
-
-        let element = request.scroll_element_id.GetInternalValue();
-        if !ElementId::IsValidInternalValue(element)
-            || !request.delta.x().is_finite()
-            || !request.delta.y().is_finite()
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "invalid injected scrollbar gesture",
-            ));
-        }
-        let phase = match request.gesture_type {
-            Type::kGestureScrollBegin => ScrollPhase::Begin,
-            Type::kGestureScrollUpdate => ScrollPhase::Update,
-            Type::kGestureScrollEnd => ScrollPhase::End,
-            _ => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "scrollbar injection requires a scroll gesture",
-                ));
-            }
-        };
-        // The external compositor supplies its own absolute clock domain.
-        // Local pipelines use the identical mapping owned by their executor.
-        let now = std::time::Instant::now();
-        let timestamp = self.external_compositor_clock.borrow().map_or_else(
-            || self.compositor_executor.TimeTicks(now),
-            |mapping| mapping.TimeTicks(now),
-        );
-        let mut gesture = WebGestureEvent::GenerateInjectedScrollbarGestureScroll(
-            request.gesture_type,
-            TimeTicks::FromInternalValue(timestamp.since_origin().InMicroseconds()),
-            gfx::PointF::default(),
-            request.delta,
-            request.granularity,
-        );
-        if phase == ScrollPhase::Begin {
-            gesture.data.scroll_begin.scrollable_area_element_id = element;
-        }
-        let delta = match phase {
-            ScrollPhase::Begin => Vector2dF::new(
-                gesture.data.scroll_begin.delta_x_hint,
-                gesture.data.scroll_begin.delta_y_hint,
-            ),
-            ScrollPhase::Update => Vector2dF::new(
-                gesture.data.scroll_update.delta_x,
-                gesture.data.scroll_update.delta_y,
-            ),
-            ScrollPhase::End => Vector2dF::default(),
-        };
-        let granularity = match request.granularity {
-            SourceGranularity::kScrollByPrecisePixel => ScrollGranularity::kScrollByPrecisePixel,
-            SourceGranularity::kScrollByPixel => ScrollGranularity::kScrollByPixel,
-            SourceGranularity::kScrollByLine => ScrollGranularity::kScrollByLine,
-            SourceGranularity::kScrollByPage => ScrollGranularity::kScrollByPage,
-            SourceGranularity::kScrollByDocument => ScrollGranularity::kScrollByDocument,
-        };
-        self.PostCompositorTask(CompositorThreadTask::ImplInput(InputToImpl::ScrollbarGesture {
-            scroll_element_id: ElementId::new(element),
-            delta,
-            granularity,
-            event_timestamp: timestamp,
-            phase,
-        }));
-        Ok(())
-    }
-    /// PostTask on the compositor thread's task runner. A stopped compositor
-    /// thread drops the task, as a deleted task runner does.
-    pub(super) fn PostCompositorTask(&self, task: CompositorThreadTask) {
-        let _ = self.compositor_task_runner.borrow().PostTask(task);
-    }
-}
-
-pub(super) enum WidgetPointQuery {
-    ScrollContainer,
-    BlockBounds,
-}
-pub(super) enum WidgetPointResult {
-    ScrollContainer(Option<foundation::CompositorElementId>),
-    BlockBounds(gfx::Rect),
-}
+use super::compositor_input::FindScrollTargetRequest;
+use interaction::input_events::WheelEvent;
 
 impl Page {
-    fn EnsureInternalWheelCompositor(&mut self) -> io::Result<()> {
-        if self.external_compositor {
-            return Ok(());
-        }
-        // Share the PaintController-owned artifact with Layerize, which
-        // retains it (local_frame_view.cc:3348-3351).
-        let artifact = self
-            .CurrentPaintArtifact()
-            .map(|artifact| Arc::clone(&artifact))
-            .ok_or_else(|| io::Error::other("wheel input requires a committed Page frame"))?;
-        let constraints = self.state.constraints.borrow();
-        let scale = constraints.device_pixel_ratio;
-        let physical = |value: f64, name: &str| -> io::Result<u32> {
-            let value = value * scale;
-            if !value.is_finite() || value <= 0.0 || value > u32::MAX as f64 {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("invalid {name} for wheel compositor"),
-                ));
-            }
-            Ok(value.round() as u32)
-        };
-        let width = physical(constraints.available_size.width, "viewport width")?;
-        let height = physical(constraints.available_size.height, "viewport height")?;
-        drop(constraints);
-        // An internal/headless Page has no host presentation loop to perform
-        // this commit. Install the already-published immutable PaintArtifact
-        // on the Page-owned compositor before input; repeated commits of the
-        // same artifact are admitted by PageRendering's presentable fast path.
-        self.state
-            .CommitArtifact(&artifact, width, height, scale)
+    /// The widget's main-thread hit test over the local root (WebFrameWidgetImpl::
+    /// GetScrollableContainerIdAt, ComputeBlockBound), run by Interaction.
+    /// WidgetInputHandlerManager runs it only after UpdateLifecycle: a newly
+    /// committed navigation can already retain a LayoutResult while its
+    /// fragment-local PrePaint state is not yet current, so the same
+    /// synchronous lifecycle barrier as ordinary EventHandler input runs
+    /// before the hit test borrows fragments.
+    fn LocalRootHitTestBinding(&mut self) -> io::Result<interaction::mutation::FrameHostBinding> {
+        self.CompleteLifecycleForImmediateInput()?;
+        super::frame_view_host::FrameViewHost::Binding(&self.state.FrameTree().main_frame)
+            .ok_or_else(|| io::Error::other("widget hit test requires the local root"))
     }
+
     /// WidgetInputHandlerManager's main-thread hit test for the compositor's
     /// scroll (FindScrollTargetOnMainThread → WebFrameWidgetImpl::
     /// GetScrollableContainerIdAt): Interaction hit-tests the local root into
@@ -149,558 +32,121 @@ impl Page {
         &mut self,
         point: Offset,
     ) -> io::Result<Option<compositor_values::input_types::ElementId>> {
-        let WidgetPointResult::ScrollContainer(id) =
-            self.WidgetPointAt(point, WidgetPointQuery::ScrollContainer)?
-        else {
-            unreachable!()
-        };
+        let binding = self.LocalRootHitTestBinding()?;
+        let id = self
+            .state
+            .interaction_engine
+            .HitTesting()
+            .ScrollableContainerAt(&binding, point)
+            .map_err(|error| io::Error::other(format!("widget hit test: {error:?}")))?;
         Ok(id.map(|id| compositor_values::input_types::ElementId::new(id.GetInternalValue())))
     }
-    /// The widget's point queries (WebFrameWidgetImpl::
-    /// GetScrollableContainerIdAt, ComputeBlockBound), run by Interaction
-    /// over the local root's view.
-    pub(super) fn WidgetPointAt(
-        &mut self,
-        point: Offset,
-        kind: WidgetPointQuery,
-    ) -> io::Result<WidgetPointResult> {
-        // WidgetInputHandlerManager runs this main-thread hit test only after
-        // UpdateLifecycle. A newly committed navigation can already retain a
-        // LayoutResult while its fragment-local PrePaint state is not yet
-        // current; UpdateFrameIfNeeded alone would treat a clean Page as a
-        // no-op. Use the same synchronous lifecycle barrier as ordinary
-        // EventHandler input before the hit test borrows fragments.
-        self.CompleteLifecycleForImmediateInput()?;
-        let binding = super::frame_view_host::FrameViewHost::Binding(&self.state.FrameTree().main_frame)
-            .ok_or_else(|| io::Error::other("widget hit test requires the local root"))?;
-        let hit_testing = self.state.interaction_engine.HitTesting();
-        match kind {
-            WidgetPointQuery::ScrollContainer => hit_testing
-                .ScrollableContainerAt(&binding, point)
-                .map(WidgetPointResult::ScrollContainer),
-            WidgetPointQuery::BlockBounds => hit_testing
-                .BlockBoundsAt(&binding, point)
-                .map(WidgetPointResult::BlockBounds),
-        }
-        .map_err(|error| io::Error::other(format!("widget hit test: {error:?}")))
-    }
-    fn CommitCompositorScrollOffsets(&mut self) {
+
+    /// WebFrameWidgetImpl::ComputeBlockBound for double-tap zoom.
+    pub(super) fn BlockBoundsAt(&mut self, point: Offset) -> io::Result<gfx::Rect> {
+        let binding = self.LocalRootHitTestBinding()?;
         self.state
-            .FrameTree()
-            .CommitCompositorScrollOffsets();
+            .interaction_engine
+            .HitTesting()
+            .BlockBoundsAt(&binding, point)
+            .map_err(|error| io::Error::other(format!("widget hit test: {error:?}")))
     }
-    fn IsVisualViewportScrollElement(
-        &self,
-        element: compositor_values::input_types::ElementId,
-    ) -> bool {
-        self.CurrentPaintArtifact().is_some_and(|artifact| {
-            artifact.compositor_viewport.as_ref().is_some_and(|viewport| {
-                paint::artifact::property_cell::with_access(|access| {
-                    viewport
-                        .visual_scroll_translation
-                        .ScrollNode(access)
-                        .is_some_and(|scroll| {
-                            scroll.GetCompositorElementId(access).GetInternalValue()
-                                == element.GetInternalValue()
-                        })
-                })
-            })
-        })
-    }
-    fn ApplyCompositorScrollOffset(
+
+    /// WidgetInputHandlerManager::FindScrollTargetOnMainThread for each
+    /// request InputHandlerProxy made (widget_input_handler_manager.cc:
+    /// 504-520,989-1015): the reply (FindScrollTargetReply ->
+    /// ContinueScrollBeginAfterMainThreadHitTest) goes to the compositor
+    /// thread's input-blocking runner.
+    pub fn FindScrollTargetsOnMainThread(
         &mut self,
-        sequence: u64,
-        element: compositor_values::input_types::ElementId,
-        offset: Offset,
-        source_type: compositor_values::scroll_source_type::ScrollSourceType,
-    ) -> io::Result<Option<u64>> {
-        if sequence <= self.processed_compositor_scroll_sequence {
-            return Ok(None);
-        }
-        if !offset.x.is_finite() || !offset.y.is_finite() {
-            return Err(io::Error::other("nonfinite compositor scroll offset"));
-        }
-        if !self.state.MainDocument().document.HasRenderableRoot() {
-            self.processed_compositor_scroll_sequence = sequence;
-            return Ok(None);
-        }
-        // ScrollingCoordinator reflects an impl-thread offset against the
-        // already committed layout state.  It must not enter the document
-        // lifecycle from input dispatch: a dirty style tree is serviced by
-        // the next normal lifecycle update.
-        let native_element = foundation::CompositorElementId::new(element.GetInternalValue());
-        // Paint's resident scroll nodes and cc's scroll tree share Layout's
-        // zoomed coordinate space. InputRouter scales pixel wheel deltas into
-        // that space before cc consumes them, so the absolute impl offset is
-        // already the value ScrollingCoordinator must reflect. Multiplying it
-        // again here made every main-thread commit reset the active tree to a
-        // different offset, observed as a jump or rebound at DPR != 1.
-        let main = self.state.MainDocument().layout.borrow_mut().ScrollMut().DidCompositorScroll(
-            native_element,
-            offset,
-            source_type,
-        );
-        let Some(update) = main else {
-            let target = self
-                .state
-                .FrameTree()
-                .ReflectCompositorScrollElement(native_element, offset, source_type);
-            self.processed_compositor_scroll_sequence = sequence;
-            return Ok(target);
-        };
-        self.state.EndAnimationPaintBatch();
-        // DidCompositorScroll has already committed the resident native area,
-        // the offset's only owner; the Document enqueues the scroll event and
-        // queues the compositor acknowledgement for the retained
-        // fragment/property state.
-        let invalidation = self.state.MainDocument().document.DidCompositorScroll(
-            update.target_node_id,
-            update.before,
-            update.offset,
-        );
-        self.state.ApplyInvalidation(invalidation);
-        self.processed_compositor_scroll_sequence = sequence;
-        Ok(Some(update.target_node_id))
-    }
-    pub fn ApplyCompositorWheelEffects(
-        &mut self,
-        effects: Vec<CompositorMainThreadEffect>,
+        requests: Vec<FindScrollTargetRequest>,
     ) -> io::Result<()> {
-        let mut requested_main_frame = false;
-        for effect in effects {
+        for FindScrollTargetRequest { request, position } in requests {
             if browser_tracing::profile_input() {
-                eprintln!("page-compositor-main-effect {effect:?}");
+                eprintln!("page-find-scroll-target request={request} position={position:?}");
             }
-            match effect {
-                CompositorMainThreadEffect::MainFrameCommitCompleted { commit_finish_time } => {
-                    let time = self
-                        .state
-                        .CompositorClock()
-                        .Instant(commit_finish_time);
-                    if let Some(time) = time {
-                        self.EventTimingDidCommit(time);
-                    }
+            // InputRouter hands cc a root-widget point after applying the
+            // layout zoom. WidgetInputHandlerManager performs its fallback
+            // hit test in Blink's CSS viewport coordinates, so cross back
+            // through the same current active-artifact scale before
+            // borrowing Interaction's resident cursor.
+            let widget_scale = f64::from(super::compositor_input::InputWidgetScale(
+                self.state.widget.PresenterInputScale(),
+            ));
+            let scroll_element_id = self.ScrollableContainerAt(Offset {
+                x: f64::from(position.x()) / widget_scale,
+                y: f64::from(position.y()) / widget_scale,
+            })?;
+            let reply = InputToImpl::ContinueWheelScroll {
+                request,
+                scroll_element_id,
+            };
+            let runner = self.state.widget.InputBlockingTaskRunner();
+            match runner {
+                Some(runner) if self.state.widget.IsExternal() => {
+                    let _ = runner.PostTask(CompositorThreadTask::ImplInput(reply));
                 }
-                CompositorMainThreadEffect::ScrollAnimationCompleted(_) => {
-                    return Err(io::Error::other(
-                        "compositor scroll animation requires an interaction animation owner",
-                    ));
-                }
-                CompositorMainThreadEffect::WheelRequiresMainThreadHitTest {
-                    request,
-                    position,
-                } => {
-                    // InputRouter hands cc a root-widget point after applying
-                    // the layout zoom. WidgetInputHandlerManager performs its
-                    // fallback hit test in Blink's CSS viewport coordinates,
-                    // so cross back through the same current active-artifact
-                    // scale before borrowing Interaction's resident cursor.
-                    let widget_scale = f64::from(super::compositor_input::InputWidgetScale(
-                        self.state.SynchronousPresenterInputScale(),
-                    ));
-                    let scroll_element_id = self.ScrollableContainerAt(Offset {
-                        x: f64::from(position.x()) / widget_scale,
-                        y: f64::from(position.y()) / widget_scale,
-                    })?;
-                    // FindScrollTargetOnMainThread posts the reply
-                    // (FindScrollTargetReply ->
-                    // ContinueScrollBeginAfterMainThreadHitTest) to the
-                    // compositor thread's input-blocking runner
-                    // (widget_input_handler_manager.cc:504-520,989-1015).
-                    let reply = InputToImpl::ContinueWheelScroll {
-                        request,
-                        scroll_element_id,
-                    };
-                    let runner = self.state.compositor_input_blocking_task_runner.borrow().clone();
-                    match runner {
-                        Some(runner) if self.external_compositor => {
-                            let _ = runner.PostTask(CompositorThreadTask::ImplInput(reply));
-                        }
-                        _ => self.RouteImplInput(reply)?,
-                    }
-                }
-                CompositorMainThreadEffect::ViewportScaleChanged {
-                    delta,
-                    inner_scroll_delta,
-                    ..
-                } => {
-                    {
-                        let mut zoom = self.state.web_view_zoom.borrow_mut();
-                        zoom.ApplyScaleDelta(delta);
-                        zoom.ApplyVisualOffsetDelta(gfx::Vector2dF::new(
-                            inner_scroll_delta.x(),
-                            inner_scroll_delta.y(),
-                        ));
-                    }
-                    self.state.SyncVisualViewportPaintState();
-                    self.state.ScheduleFrame();
-                    requested_main_frame = true;
-                }
-                CompositorMainThreadEffect::PageScaleAnimationCompleted => {
-                    self.state
-                        .web_view_zoom
-                        .borrow_mut()
-                        .DidCompletePageScaleAnimation();
-                }
-                CompositorMainThreadEffect::CanvasChildPaintRecords(records) => {
-                    self.state
-                        .MainDocument().document
-                        .borrow()
-                        .GetDocument()
-                        .PublishCanvasChildRecords(records);
-                }
-                CompositorMainThreadEffect::BeginMainFrame => requested_main_frame = true,
-                CompositorMainThreadEffect::UpdateCompositorScrollState(scroll) => {
-                    let gesture_ended = self.wheel_scroll_active && !scroll.is_scroll_active;
-                    self.wheel_scroll_active = scroll.is_scroll_active;
-                    if gesture_ended || !scroll.done_containers.is_empty() {
-                        // The final native offsets precede completion. Active
-                        // commits retain their ordinary compositor-only route.
-                        // Do not consume the root's typed pending update here:
-                        // this callback is still inside the compositor-effect
-                        // batch. The enclosing UpdateFrameIfNeeded transaction
-                        // publishes it with the retained PageFrame after the
-                        // batch releases its compositor owners.
-                        self.CommitCompositorScrollOffsets();
-                    }
-                    if gesture_ended {
-                        self.hover_state_dirty = self.cursor_position.is_some();
-                    }
-                }
-                CompositorMainThreadEffect::ScrollOffsetChanged {
-                    sequence,
-                    element,
-                    offset,
-                    source,
-                    ..
-                } => {
-                    // ProxyImpl reports the inner viewport delta separately in
-                    // ViewportScaleChanged. Its PAC callback carries the same
-                    // synthetic VisualViewport element, which deliberately has
-                    // no DOM/Layout owner. Acknowledge that callback here after
-                    // the typed viewport effect has entered this batch; do not
-                    // reflect it through ScrollingCoordinator's DOM path.
-                    if self.IsVisualViewportScrollElement(element) {
-                        self.processed_compositor_scroll_sequence =
-                            self.processed_compositor_scroll_sequence.max(sequence);
-                        browser_tracing::instant(
-                            "input",
-                            "Page.VisualViewportScrollOffsetApplied",
-                            &[
-                                ("sequence", sequence as f64),
-                                ("element", element.GetInternalValue() as f64),
-                                ("offset_x", f64::from(offset.x())),
-                                ("offset_y", f64::from(offset.y())),
-                            ],
-                        );
-                        continue;
-                    }
-                    let target = self.ApplyCompositorScrollOffset(
-                        sequence,
-                        element,
-                        Offset {
-                            x: f64::from(offset.x()),
-                            y: f64::from(offset.y()),
-                        },
-                        source,
-                    )?;
-                    let Some(target) = target else {
-                        browser_tracing::instant(
-                            "input",
-                            "Page.CompositorScrollOwnerMissing",
-                            &[
-                                ("sequence", sequence as f64),
-                                ("element", element.GetInternalValue() as f64),
-                            ],
-                        );
-                        continue;
-                    };
-                    browser_tracing::instant(
-                        "input",
-                        "Page.CompositorScrollOffsetApplied",
-                        &[
-                            ("sequence", sequence as f64),
-                            ("element", element.GetInternalValue() as f64),
-                            ("target", target as f64),
-                        ],
-                    );
-                }
-                // Source: core/page/scrolling/scrolling_coordinator.cc:88-100.
-                // Element-id lookup is shared with compositor scroll offsets;
-                // the native PaintLayerScrollableArea retains the visibility.
-                CompositorMainThreadEffect::ScrollbarsHiddenChanged { element, hidden } => {
-                    let native_element =
-                        foundation::CompositorElementId::new(element.GetInternalValue());
-                    if self
-                        .state
-                        .FrameTree()
-                        .UpdateCompositorScrollbarsHiddenElement(native_element, hidden)
-                    {
-                        requested_main_frame = true;
-                        continue;
-                    }
-                    let target = self
-                        .state
-                        .MainDocument().layout
-                        .borrow()
-                        .Query().CompositorScrollArea(native_element)
-                        .map(|area| area.target_node_id);
-                    if target.is_some_and(|target| {
-                        !self
-                            .state
-                            .MainDocument().layout
-                            .borrow_mut()
-                            .Apply(self.state.MainDocument().document.borrow().GetDocument(), layout::mutation::LayoutMutation::Scroll(
-                                layout::mutation::ScrollMutation::UpdateScrollbarsHiddenIfOverlay {
-                                    node_id: target,
-                                    hidden,
-                                },
-                            ))
-                            .is_empty()
-                    }) {
-                        self.state.InvalidateLayoutOutput();
-                        self.state.ScheduleScrollOnlyUpdate();
-                        requested_main_frame = true;
-                    }
-                }
-                _ => {}
+                _ => self.RouteImplInput(reply)?,
             }
-        }
-        // Source: ProxyMain::BeginMainFrame. The applied compositor delta and
-        // the property-tree commit belong to one main-frame transaction.
-        if requested_main_frame {
-            self.CommitCompositorScrollOffsets();
         }
         Ok(())
     }
+
+    /// An impl-only draw presents the active compositor tree; it does not
+    /// publish a new main-thread PaintArtifact. Keep the content sequence
+    /// stable so PaintArtifactCompositor's direct property updates remain
+    /// admissible while scrolling. The independently acknowledged scroll
+    /// generation below is the only PageFrame provenance changed here.
+    ///
+    /// Source: cc/trees/layer_tree_host_impl.cc::DrawLayers and
+    /// cc/trees/layer_tree_host.cc::FinishCommitOnImplThread. A compositor
+    /// draw advances frame-token/submission state, not the source-frame
+    /// number owned by the last main-thread commit.
     pub(super) fn PresentCompositorOnlyFrame(&mut self) {
         let Some(frame) = self.frame.as_mut() else {
             return;
         };
-        // An impl-only draw presents the active compositor tree; it does not
-        // publish a new main-thread PaintArtifact. Keep the content sequence
-        // stable so PaintArtifactCompositor's direct property updates remain
-        // admissible while scrolling. The independently acknowledged scroll
-        // generation below is the only PageFrame provenance changed here.
-        //
-        // Source: cc/trees/layer_tree_host_impl.cc::DrawLayers and
-        // cc/trees/layer_tree_host.cc::FinishCommitOnImplThread. A compositor
-        // draw advances frame-token/submission state, not the source-frame
-        // number owned by the last main-thread commit.
-        frame.compositor_scroll_sequence = self.processed_compositor_scroll_sequence;
+        frame.compositor_scroll_sequence = self
+            .state
+            .widget
+            .processed_compositor_scroll_sequence
+            .get();
         let Some(artifact) = self.state.CurrentPaintArtifact() else {
             return;
         };
         self.state.view_client.borrow_mut().DidPresentFrame(frame, &artifact);
     }
 
-    /// Apply cc's scroll-and-scale delta batch before the main rendering
-    /// opportunity. The host verifies document identity; Page owns DOM lookup
-    /// and publishes this acknowledgement only with a completed paint frame.
-    pub fn ApplyCompositorScrollDelta(
-        &mut self,
-        sequence: u64,
-        owner_client_id: u64,
-        delta: Offset,
-    ) -> io::Result<()> {
-        if sequence <= self.processed_compositor_scroll_sequence {
-            return Ok(());
-        }
-        if !delta.x.is_finite() || !delta.y.is_finite() {
-            return Err(io::Error::other("nonfinite compositor scroll delta"));
-        }
-        // ScrollingCoordinator ignores callbacks for deleted scroll owners.
-        // Never force measurement before a replacement document has a root.
-        if !self.state.MainDocument().document.HasRenderableRoot() {
-            self.processed_compositor_scroll_sequence = sequence;
-            return Ok(());
-        }
-        // Consume the resident committed output.  Pulling layout forward here
-        // would put style recalculation and layout on the wheel dispatch path.
-        let range = {
-            let lease_main = self.state.MainDocument();
-            let _document_lease = super::LeaseLayoutDocument(&lease_main.document);
-            let range = self
-                .state
-                .MainDocument().layout
-                .borrow()
-                .Query().Output()
-                .map(|output| output.Root())
-                .filter(|node| node.PaintClientId() == owner_client_id)
-                .map(|node| node.ScrollRange());
-            range
-        };
-        let Some(range) = range else {
-            self.processed_compositor_scroll_sequence = sequence;
-            return Ok(());
-        };
-        let (target_node_id, accumulated) = {
-            let current_main = self.state.MainDocument();
-            let owner = current_main.document.borrow();
-            let document = owner.GetDocument();
-            let root = document
-                .Node(document.Root())
-                .Children()
-                .iter()
-                .copied()
-                .find(|&index| document.Node(index).IsHTMLElement("html"))
-                .ok_or_else(|| io::Error::other("compositor scroll has no document root"))?;
-            let root_id = document.Node(root).Id();
-            // The LayoutView's PaintLayerScrollableArea holds the page's
-            // current scroll offset.
-            let current = self
-                .state
-                .MainDocument().layout
-                .borrow()
-                .Scroll()
-                .ScrollOffset(root_id)
-                .unwrap_or_default();
-            (
-                root_id,
-                Offset {
-                    x: current.x + delta.x,
-                    y: current.y + delta.y,
-                },
-            )
-        };
-        // Blink reflects the impl batch through its real scroll range. The
-        // next delta-bearing main frame waits for this commit to activate,
-        // matching the non-overlapping cc main/pending scheduler branch.
-        let offset = Offset {
-            x: accumulated.x.clamp(range.minimum.x, range.maximum.x),
-            y: accumulated.y.clamp(range.minimum.y, range.maximum.y),
-        };
-        self.state.SetScrollOffset(document::ScrollMutation {
-            target_node_id,
-            offset,
-            scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType::kCompositor,
-        });
-        if let Some(scripts) = self.MainWindow() {
-            scripts.FinishInputTask();
-        }
-        self.processed_compositor_scroll_sequence = sequence;
-        self.RequestBeginFrameIfNeeded();
-        Ok(())
-    }
-
-    /// Explicit default-action entry: cancellation was already resolved by the
-    /// caller. Normal input uses the original DOM acknowledgement tokens.
-    pub fn ScrollWheelDefault(&mut self, wheel: &WheelEvent) -> io::Result<()> {
-        // EventHandler enters wheel default handling only after the current
-        // document lifecycle has a committed hit-test/compositor snapshot.
-        // This public explicit-default entry can follow a synchronous script
-        // mutation directly (for example requestFullscreen), so establish the
-        // same barrier before asking the compositor to route the wheel. Never
-        // fall back to a Page-owned scroll calculation when that owner is
-        // temporarily absent.
-        self.CompleteLifecycleForImmediateInput()?;
-        self.EnsureInternalWheelCompositor()?;
-        self.ApplyWheelDefaultWithoutLifecycle(wheel, wheel.target_node_id)?;
-        self.CompleteInternalCompositorInputTransaction()?;
-        self.UpdateFrameIfNeeded()
-    }
-    fn CompleteInternalCompositorInputTransaction(&mut self) -> io::Result<()> {
-        if self.external_compositor {
-            return Ok(());
-        }
-        // The native embedding posts an impl Pump to the Page's
-        // impl sequence whenever cc leaves an immediately runnable owner turn.
-        // The internal/offscreen presenter has no separate impl task runner,
-        // so the explicit synchronous default-action entry must execute those
-        // same typed turn before returning.  In particular, the input frame
-        // may stop at kWaitingOnMain and publish ScrollOffsetChanged from the
-        // following owner turn.  Match the native runtime's one posted
-        // ImplCommand::Pump for that wake, then run the Page lifecycle requested
-        // by its effects.  Do not try to drain cc to quiescence here: after
-        // BeginMainFrame/commit it can legitimately be waiting for the next
-        // BeginFrame.  Drive the existing compositor scheduler and lifecycle;
-        // never calculate a replacement scroll in Page.
-        //
-        // Source: content/renderer/input/input_handler_proxy.cc;
-        //         cc/trees/proxy_impl.cc ProcessScheduledActions.
-        if self.state.SynchronousPresenterNeedsPump() {
-            let result = self
-                .state
-                .WithResidentSynchronousPresenter(|presenter, main| presenter.Pump(main))?;
-            self.ApplyCompositorWheelEffects(result.effects)?;
-            if result.submitted {
-                self.PresentCompositorOnlyFrame();
-            }
-            self.UpdateFrameIfNeeded()?;
-        }
-        Ok(())
-    }
-    pub(super) fn ApplyWheelDefaultWithoutLifecycle(
+    /// The test presenter's InputHandlerProxy::HandleInputEventWithLatencyInfo
+    /// for a wheel the document dispatches inline; its impl results return
+    /// with the call, as the compositor thread's synchronous disposition.
+    pub(super) fn SynchronousCompositorWheel(
         &mut self,
         wheel: &WheelEvent,
-        _target_node_id: Option<u64>,
-    ) -> io::Result<()> {
-        // User scrolling interrupts ProgrammaticScrollAnimator in Chromium.
-        self.state
-            .interaction_engine
-            .Scrolling()
-            .CancelProgrammaticScrolls(self.state.FrameTree().root);
-        let ending_phase = matches!(wheel.phase, WheelPhase::kEnded | WheelPhase::kCancelled);
-        if wheel.compositor_owned {
-            // InputHandler already moved the impl tree. Main receives its
-            // actual (clamped) delta at BeginMainFrame, including corrections.
-            if ending_phase {
-                self.CommitCompositorScrollOffsets();
-                if std::mem::take(&mut self.wheel_scroll_active) {
-                    self.hover_state_dirty = self.cursor_position.is_some();
-                }
-            } else if wheel.delta.x != 0.0 || wheel.delta.y != 0.0 {
-                self.wheel_scroll_active = true;
-            }
-            return Ok(());
-        }
-        if !wheel.compositor_ack.is_empty() {
-            for acknowledgement in ::interaction::output::WheelDOMAcknowledgements(wheel, false) {
-                self.RouteImplInput(InputToImpl::WheelDOMAcknowledgement {
-                    request: acknowledgement.request,
-                    default_prevented: acknowledgement.default_prevented,
-                })?;
-            }
-            return Ok(());
-        }
-        if self.external_compositor {
-            return Err(io::Error::other(
-                "external wheel default requires its original compositor acknowledgement",
-            ));
-        }
+    ) -> io::Result<CompositorWheelResult> {
         let result = self
             .state
-            .WithResidentSynchronousPresenter(|presenter, main| presenter.Wheel(main, wheel))?;
-        if let Some(request) = result.dom_ack {
-            self.RouteImplInput(InputToImpl::WheelDOMAcknowledgement {
-                request,
-                default_prevented: false,
-            })?;
-        }
-        self.ApplyCompositorWheelEffects(result.effects)?;
-        if result.submitted {
-            self.PresentCompositorOnlyFrame();
-        }
-        self.wheel_scroll_active |= result.compositor_owned;
-        if ending_phase && std::mem::take(&mut self.wheel_scroll_active) {
-            self.CommitCompositorScrollOffsets();
-            self.hover_state_dirty = self.cursor_position.is_some();
-        }
-        Ok(())
+            .WithPresenter(false, |presenter, host, client| presenter.Wheel(host, client, wheel));
+        self.TakeScrollFinishedHoverDirty();
+        result
     }
+
     /// Posts `input` to the impl input handler on the compositor thread's
     /// task runner at once (WidgetInputHandlerManager::FindScrollTargetReply
     /// and DidHandleInputEventSentToMain, widget_input_handler_manager.cc:
-    /// 504-520,1171-1230); the synchronous presenter runs it here, where its
+    /// 504-520,1171-1230); the test presenter runs it here, where its
     /// compositor task runner would.
     pub(super) fn RouteImplInput(&mut self, input: InputToImpl) -> io::Result<()> {
-        if self.external_compositor {
+        if self.state.widget.IsExternal() {
             self.state.PostCompositorTask(CompositorThreadTask::ImplInput(input));
             return Ok(());
         }
-        let result = self.state.ContinueImplInput(input)?;
+        let result = self.state.WithPresenter(true, |presenter, host, client| {
+            presenter.ImplInput(host, client, input)
+        });
         self.FinishSynchronousContinuation(result)
     }
+
     /// A browser-dispatched scroll or pinch gesture for the impl input
     /// handler, through the same ordered ingress.
     pub(super) fn RouteGestureScrollToImpl(
@@ -708,55 +154,53 @@ impl Page {
         gesture: &interaction::input_events::WebGestureEvent,
     ) -> io::Result<()> {
         compositor_input::ValidateGestureCompositorInput(gesture)?;
-        if self.external_compositor {
+        if self.state.widget.IsExternal() {
             self.state
                 .PostCompositorTask(CompositorThreadTask::GestureScroll(gesture.clone()));
             return Ok(());
         }
-        let result = self.state.ContinueGestureScroll(gesture)?;
+        let result = self.state.WithPresenter(true, |presenter, host, client| {
+            presenter.GestureScroll(host, client, gesture)
+        });
         self.FinishSynchronousContinuation(result)
     }
+
     /// A LayerTreeHost setter on this Page's own main half, applied at the
     /// call as Blink calls LayerTreeHost (web_frame_widget_impl.cc:1738-1744,
     /// 2220-2232). ProxyMain posts what it needs to the compositor thread
-    /// itself; the synchronous presenter also runs the Proxy tasks it posted.
+    /// itself; the test presenter also runs the Proxy tasks it posted.
     pub(super) fn RouteMainCompositorMutation(
         &mut self,
         mutation: layerize::mutation::LayerizeMutation<'_>,
     ) -> io::Result<()> {
-        if self.external_compositor {
-            if !self.state.HasMainCompositor() {
+        if self.state.widget.IsExternal() {
+            if !self.state.widget.layer_tree.HasHost() {
                 return Err(io::Error::other("external compositor is not started"));
             }
-            self.state.MutateMainCompositor(mutation)?;
-            let effects = self.state.TakeMainCompositorEffects();
-            return self.ApplyCompositorWheelEffects(effects);
+            return self.state.widget.layer_tree.Mutate(mutation);
         }
-        let result = self.state.ContinueMainCompositorMutation(mutation)?;
-        self.FinishSynchronousContinuation(result)
+        self.state.EnsureCompositor()?;
+        self.state.widget.layer_tree.Mutate(mutation)?;
+        self.DidMutateMainCompositor()
     }
-    fn FinishSynchronousContinuation(&mut self, result: CompositorWheelResult) -> io::Result<()> {
+
+    /// Ends a test-presenter call of a continued input (main-thread hit-test
+    /// reply, DOM acknowledgement, injected scrollbar gesture, browser
+    /// gesture); the presenter creates the impl half if needed.
+    fn FinishSynchronousContinuation(
+        &mut self,
+        result: io::Result<CompositorWheelResult>,
+    ) -> io::Result<()> {
+        self.TakeScrollFinishedHoverDirty();
+        let result = result?;
         assert!(
             result.dom_ack.is_none(),
             "continuation cannot dispatch the original DOM wheel twice"
         );
-        self.ApplyCompositorWheelEffects(result.effects)?;
+        self.FindScrollTargetsOnMainThread(result.effects)?;
         if result.submitted {
             self.PresentCompositorOnlyFrame();
         }
         Ok(())
-    }
-    /// The tail of synchronous main-half calls made by the Page (PAC direct
-    /// updates, main AnimationHost KeyframeModels, scrollbar layers). The
-    /// internal presenter runs the in-process Proxy tasks they posted and
-    /// the Page applies the main-half effects, in the continuations'
-    /// order. The external runtime's ProxyMain posts to the compositor thread
-    /// itself.
-    pub(super) fn DidMutateMainCompositor(&mut self) -> io::Result<()> {
-        if self.external_compositor {
-            return Ok(());
-        }
-        let effects = self.state.DidMutateMainCompositor()?;
-        self.ApplyCompositorWheelEffects(effects)
     }
 }
