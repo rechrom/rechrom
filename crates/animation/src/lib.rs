@@ -224,9 +224,6 @@ pub enum AnimationMutation {
         frame_time: Instant,
     },
     Tick(AnimationTick),
-    /// R11: removed in wave 2. The Page's whole-document list of every CSS
-    /// animation; replaced by the per-element `ApplyCSSAnimationUpdate`.
-    SynchronizeCSSAnimations(Vec<CSSAnimationDefinition>),
     /// CSSAnimations::MaybeApplyPendingUpdate for every element Style's
     /// recalc gave a pending update (PostStyleUpdateScope::ApplyAnimations):
     /// starts, updates and cancels only those elements' CSS animations.
@@ -363,13 +360,6 @@ impl AnimationEngine {
             .flat_map(|element| element.animations)
             .collect::<Vec<_>>();
         self.UpdateCSSAnimations(definitions, Some(&affected))
-    }
-
-    fn SynchronizeCSSAnimations(
-        &mut self,
-        definitions: Vec<CSSAnimationDefinition>,
-    ) -> AnimationOutput {
-        self.UpdateCSSAnimations(definitions, None)
     }
 
     /// Start, update and cancel CSS animations to match `definitions`.
@@ -716,9 +706,6 @@ impl AnimationEngine {
                 Ok(self.SampleCSSAnimations())
             }
             AnimationMutation::Tick(tick) => self.ApplyTick(tick),
-            AnimationMutation::SynchronizeCSSAnimations(definitions) => {
-                Ok(self.SynchronizeCSSAnimations(definitions))
-            }
             AnimationMutation::ApplyCSSAnimationUpdate(update) => {
                 Ok(self.ApplyCSSAnimationUpdate(update))
             }

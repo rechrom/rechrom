@@ -241,7 +241,6 @@ impl Page {
             if !delivered {
                 break;
             }
-            self.state.ScheduleFrame();
             self.UpdateFrameIfNeededInternal()?;
         }
         for window in &windows {
@@ -486,6 +485,21 @@ impl Page {
         // PaintRenderingResultsToCanvas: each frame's canvases hand Layout
         // one immutable front buffer for this whole update.
         self.state.SnapshotCanvasPaintResources();
+        // LocalFrameView::SetBaseBackgroundColor's facts, which Paint owns:
+        // an unchanged value is rejected, a committed artifact takes a new
+        // one in place, and without one the next recording publishes it.
+        // Kept: the Page's setters still write cells; they will send the
+        // mutation themselves.
+        let base_background = self.state.ApplyPaintMutation(
+            paint::PaintMutation::SetBaseBackgroundColor {
+                color: self.state.base_background_color.get(),
+                paints_opaque: self.state.should_paint_base_background_color.get(),
+                clear: self.state.should_clear_document_background.get(),
+            },
+        );
+        if base_background.paint {
+            self.state.paint_resources_dirty.set(true);
+        }
         // Resource completions are separate Page tasks. A rendering update
         // whose Documents have no pending style work (an offset or a paint
         // resource changed) must not discover or decode resources before
@@ -519,11 +533,14 @@ impl Page {
             trace.set("frame_retained", 1.0);
             return self.FinishRenderingUpdate(None, Vec::new(), Vec::new(), trace);
         }
+        let main_layout_revision = self.state.MainDocument().view.revision.get();
         {
             let _trace = browser_tracing::span("lifecycle", "Page.UpdateStyleAndLayout");
             self.state
                 .UpdateStyleAndLayoutRecursive(LayoutUpdateKind::Paint)?;
         }
+        let main_laid_out = self.state.MainDocument().view.revision.get() != main_layout_revision;
+        trace.set("layout_advanced", main_laid_out as u8 as f64);
         if defer_caret_for_scroll {
             self.UpdateFramesAppearance(false);
         }
@@ -533,8 +550,16 @@ impl Page {
             trace.set("layout_clean_frame_retained", 1.0);
             return self.FinishRenderingUpdate(None, Vec::new(), Vec::new(), trace);
         }
-        self.ReconcileResponsiveAutoSizes()?;
+        // The replaced-content sizes these read change only with the main
+        // frame's layout or its resources; a scroll or paint-only update
+        // keeps them.
+        if main_laid_out
+            || self.state.paint_resources_dirty.get()
+            || !self.state.MainDocument().document.borrow().GetStyleImpact().IsEmpty()
+            || self.document_image_environment_dirty
+            || !self.HasPresentedFrame()
         {
+            self.ReconcileResponsiveAutoSizes()?;
             let _trace = browser_tracing::span("lifecycle", "Page.ConfigureDocumentImageContainers");
             self.ConfigureDocumentImageContainers()?;
         }
@@ -551,15 +576,6 @@ impl Page {
                     });
                 }
             }
-            // LocalFrameView::SetBaseBackgroundColor's facts, which Paint
-            // owns; an unchanged value is rejected.
-            let _base_background = self.state.ApplyPaintMutation(
-                paint::PaintMutation::SetBaseBackgroundColor {
-                    color: self.state.base_background_color.get(),
-                    paints_opaque: self.state.should_paint_base_background_color.get(),
-                    clear: self.state.should_clear_document_background.get(),
-                },
-            );
             // EventHandlerRegistry's blocking wheel targets feed this
             // PrePaint (PaintPropertyTreeBuilder reads LocalFrameView's
             // blocking wheel event handler state while building hit-test
@@ -578,7 +594,11 @@ impl Page {
         // on the main half; otherwise LocalFrameView::RemoveAllPendingUpdates
         // (local_frame_view.cc:5527): this update's full PrePaint supersedes
         // the pending deferred property updates.
-        let direct_compositor_ready = !self.state.paint_engine.borrow().AnimationTargetedNodes().is_empty()
+        // A resource frame that arrived while animation style was sampled
+        // must reach the recording first (Blink rejects the deferred update
+        // when the object already needs a full paint-property update).
+        let direct_compositor_ready = !self.state.paint_resources_dirty.get()
+            && !self.state.paint_engine.borrow().AnimationTargetedNodes().is_empty()
             && self.state.HasResidentPaintArtifact();
         trace.set("animation_direct_compositor_ready", direct_compositor_ready as u8 as f64);
         if !direct_compositor_ready {
@@ -751,6 +771,7 @@ impl Page {
                 self.state
                     .ApplyAnimationMutation(animation::AnimationMutation::CommitPaint);
             }
+            self.state.paint_resources_dirty.set(false);
             self.state.dirty.set(false);
         }
         if let Some(window) = self.MainWindow() {
@@ -901,7 +922,7 @@ impl PageState {
     /// the Page's resources. A frame not laid out yet (its owner has no
     /// LayoutObject) is not painted and does not count.
     pub(super) fn AllFramesPaintClean(&self) -> bool {
-        if self.FrameTree().NeedsLifecycle() {
+        if self.FrameTree().NeedsLifecycle() || self.paint_resources_dirty.get() {
             return false;
         }
         let resident = self.MainDocument().layout.borrow().GetLayoutResult().is_some_and(|result| {
@@ -945,30 +966,46 @@ impl PageState {
                 .any(|canvas| artifact.image_dependencies.dependencies(canvas.resource_id).is_empty())
     }
 
-    /// HTMLCanvasElement::DidDraw for every frame: the canvases' current
-    /// front buffers, snapshotted once for the whole update, reach the
-    /// frame's Layout (LayoutHTMLCanvas::InvalidatePaint) when they changed.
+    /// Each frame's document resources reach its Layout before this
+    /// update: HTMLCanvasElement::DidDraw (the canvases' current front
+    /// buffers, snapshotted once for the whole update; LayoutHTMLCanvas::
+    /// InvalidatePaint) and ImageResourceContent::NotifyObservers (the
+    /// frame's image catalog; LayoutImage::ImageChanged). Layout rejects an
+    /// unchanged catalog by identity, invalidates the clients whose entry
+    /// changed and reports whether layout or only Paint must run.
+    /// Kept: the frame's ConstraintSpace still holds the catalogs its
+    /// resource clients write (R11 ConstraintSpace removal, unfinished); the
+    /// writers will send these doors themselves.
     fn SnapshotCanvasPaintResources(&self) {
         let _trace = browser_tracing::span("lifecycle", "Page.SnapshotCanvasPaintResources");
         for frame in self.FrameTree().FramesInTreeOrder() {
             let Some(doc) = frame.CurrentDocument() else {
                 continue;
             };
+            let mut invalidation = foundation::LifecycleInvalidation::NONE;
             let canvases = doc.document.borrow().GetDocument().SnapshotCanvasPaintResources();
-            if doc.constraints.borrow().canvases[..] == canvases[..] {
-                continue;
-            }
-            let canvases: Arc<[_]> = canvases.into();
-            doc.constraints.borrow_mut().canvases = canvases.clone();
-            let invalidation = {
+            if doc.constraints.borrow().canvases[..] != canvases[..] {
+                let canvases: Arc<[_]> = canvases.into();
+                doc.constraints.borrow_mut().canvases = canvases.clone();
                 let owner = doc.document.borrow();
-                doc.layout.borrow_mut().Apply(
+                invalidation |= doc.layout.borrow_mut().Apply(
                     owner.GetDocument(),
                     layout::mutation::LayoutMutation::CanvasesChanged(canvases),
-                )
-            };
-            if !invalidation.is_empty() {
-                doc.document.borrow_mut().InvalidatePaint();
+                );
+            }
+            {
+                let images = doc.constraints.borrow().images.clone();
+                let owner = doc.document.borrow();
+                invalidation |= doc.layout.borrow_mut().Apply(
+                    owner.GetDocument(),
+                    layout::mutation::LayoutMutation::ImagesChanged(images),
+                );
+            }
+            if invalidation.layout {
+                doc.document.borrow().GetDocument().Lifecycle().ScheduleLayout();
+            }
+            if invalidation.paint || invalidation.paint_resources {
+                self.paint_resources_dirty.set(true);
             }
         }
     }

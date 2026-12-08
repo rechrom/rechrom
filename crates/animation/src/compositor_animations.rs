@@ -377,6 +377,22 @@ impl AnimationEngine {
         });
     }
 
+    /// Animation::CancelAnimationOnCompositor for every CSS animation
+    /// property running on the compositor, as the Document's animations go
+    /// away with it (a main-frame navigation replaces the Document while
+    /// the Page's AnimationHost survives): the cc KeyframeModel identities
+    /// the main AnimationHost must remove, the queued cancels included.
+    pub fn CancelAllCompositorAnimations(&mut self) -> Vec<u64> {
+        let mut identities = std::mem::take(&mut self.compositor.pending_removals);
+        identities.extend(
+            std::mem::take(&mut self.compositor.installed)
+                .into_values()
+                .map(|installed| installed.identity),
+        );
+        self.compositor.pending_replacements.clear();
+        identities.into_iter().collect()
+    }
+
     /// The queued Animation::CancelAnimationOnCompositor calls, taken.
     pub fn TakeCompositorAnimationRemovals(&mut self) -> Vec<PropertyAnimationMutation> {
         std::mem::take(&mut self.compositor.pending_removals)

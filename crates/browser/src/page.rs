@@ -868,6 +868,13 @@ struct PageState {
         RefCell<Option<interaction::embedder::hit_test::InteractionTextSettings>>,
     /// The widget needs a frame (ChromeClient::ScheduleAnimation).
     dirty: Cell<bool>,
+    /// An owner reported a Paint-visible change that left no Document
+    /// impact (a resource's content, a canvas frame, a paint-only
+    /// invalidation): the next update runs Paint rather than returning
+    /// early with every frame at kPaintClean (Blink runs PrePaint and
+    /// Paint at every BeginMainFrame; this is their dirty bit for that
+    /// early return).
+    paint_resources_dirty: Cell<bool>,
     /// LayerTreeHost::SetNeedsAnimate for the next BeginFrame.
     animation_begin_frame_requested: Cell<bool>,
     /// Page::GetChromeClient: the Page's one ChromeClientImpl, which every

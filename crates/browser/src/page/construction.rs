@@ -256,6 +256,7 @@ impl PageState {
             // not Document state; navigation keeps the live values.
             interaction_text_settings: RefCell::new(None),
             dirty: Cell::new(true),
+            paint_resources_dirty: Cell::new(false),
             animation_begin_frame_requested: Cell::new(false),
             chrome_client: Default::default(),
         });
@@ -446,10 +447,9 @@ impl PageState {
         let mut removals = previous.pending_property_animation_removals.borrow().clone();
         removals.extend(
             previous
-                .compositor_driven_animations
-                .borrow()
-                .values()
-                .map(|installed| installed.identity),
+                .animation_engine
+                .borrow_mut()
+                .CancelAllCompositorAnimations(),
         );
         Self::CreateMainFrameDocument(
             document,
@@ -476,6 +476,7 @@ impl PageState {
             .HideValidationMessageImmediately();
         *self.paint_engine.borrow_mut() = paint::PaintEngine::new();
         self.dirty.set(true);
+        self.paint_resources_dirty.set(false);
         self.animation_begin_frame_requested.set(false);
         // Commit owns the document-token transition. Cancel the old detection
         // and ACK/timer state on the same source queue; a provisional request
