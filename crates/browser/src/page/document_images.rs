@@ -181,7 +181,9 @@ impl Page {
             PreferredColorScheme::kDark => 1,
             _ => 0,
         };
-        let main = self.state.MainDocument();
+        let Some(main) = self.state.MainFrame().CurrentDocument() else {
+            return Ok(false);
+        };
         let resources = main.Resources().expect("main Document resources");
         let requirements = {
             let images = resources.Images();
@@ -235,7 +237,9 @@ impl Page {
             PreferredColorScheme::kDark => 1,
             _ => 0,
         };
-        let main = self.state.MainDocument();
+        let Some(main) = self.state.MainFrame().CurrentDocument() else {
+            return Ok(false);
+        };
         let resources = main.Resources().expect("main Document resources");
         let mut client = main.ResourceClient();
         let mut changed = false;

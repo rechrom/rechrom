@@ -94,7 +94,9 @@ impl Page {
     /// KeyframeModels are cancelled with them.
     pub(super) fn ApplyPendingCompositorAnimationUpdates(&mut self) -> io::Result<()> {
         let _trace = browser_tracing::span("lifecycle", "Page.ApplyPendingPropertyAnimations");
-        let main = self.state.MainDocument();
+        let Some(main) = self.state.MainFrame().CurrentDocument() else {
+            return Ok(());
+        };
         let (replacements, mut removals) = {
             let mut animations = main.animation_engine.borrow_mut();
             (
@@ -150,7 +152,9 @@ impl Page {
                 element_id: binding.element_id.GetInternalValue(),
             })
             .collect::<Vec<_>>();
-        let main = self.state.MainDocument();
+        let Some(main) = self.state.MainFrame().CurrentDocument() else {
+            return Ok(());
+        };
         let executor = self.state.compositor_executor.clone();
         let starts = main
             .animation_engine

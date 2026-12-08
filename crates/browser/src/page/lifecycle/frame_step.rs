@@ -1,56 +1,41 @@
-//! The per-frame step of the rendering lifecycle: Document::
-//! UpdateStyleAndLayout for one frame's Document, the same for the main
-//! frame and every iframe (LocalFrameView::
-//! UpdateStyleAndLayoutIfNeededRecursive runs it for each local frame, the
-//! parent first, core/frame/local_frame_view.cc). The frame's size reaches
-//! its LocalFrameView from its owner, style recalc completes the
-//! CSSFontSelector's font loads, the scroll offsets the frame's
-//! ScrollableAreas took refresh their paint properties, and layout runs to
-//! its target with its font and container-query loops. The rendering update
-//! and every synchronous Document::UpdateStyleAndLayout* reader take this
-//! same step.
+//! The per-frame step: Document::UpdateStyleAndLayout for one frame's
+//! Document, the main frame's and every iframe's, the parent first
+//! (LocalFrameView::UpdateStyleAndLayoutIfNeededRecursive).
 use super::*;
+use dom::document_lifecycle::LifecycleState;
 use dom::DOMLayoutMutations;
 use layout::lifecycle::{ScrollLayoutUpdate, Until};
 use layout::mutation::LayoutMutation;
 
-/// What the scroll step of a frame's layout did with the offsets its
-/// ScrollableAreas took since the last lifecycle.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FrameScrollUpdate {
-    /// No scroller moved.
-    None,
-    /// Layout kept its resident geometry and refreshed only the scrolled
-    /// areas' paint properties (PaintLayerScrollableArea::UpdateScrollOffset
-    /// -> SetNeedsPaintPropertyUpdate).
-    Retained,
-    /// The scroll needed layout (a pending layout input, a non-resident
-    /// scroller, a cull-rect refresh that relaid out): the ordinary layout
-    /// below runs.
-    Layout,
+/// Document::NeedsLayoutTreeUpdate's style half is clean.
+pub(super) fn StyleClean(document: &Document) -> bool {
+    let pending = document.StyleState();
+    document.Lifecycle().GetState() >= LifecycleState::StyleClean
+        && !pending.all_dirty
+        && pending.changes.is_empty()
+}
+
+/// PrePaint can walk `doc`'s resident LayoutView result.
+pub(super) fn HasPaintReadyLayoutResult(doc: &FrameDocument) -> bool {
+    doc.layout
+        .borrow()
+        .GetLayoutResult()
+        .is_some_and(|result| PaintFragmentCursor::TryFromHandle(result.Handle()).is_some())
 }
 
 impl PageState {
     /// Document::UpdateStyleAndLayoutTree's style half (document.cc:
-    /// 2630-2670) for `frame`'s Document `doc`: the attribute lifecycle and
-    /// the form-control validity first, then StyleEngine::Update over the
-    /// live Document. A style update that consumed a provisional font
-    /// metric completes the Document's CSSFontSelector loads through the
-    /// Page's platform font provider and runs again (CSSFontSelector::
-    /// FontsNeedUpdate). The CSSAnimationUpdates the recalc computed per
-    /// element are applied to the Document's animations after it
-    /// (PostStyleUpdateScope::ApplyAnimations).
+    /// 2630-2670) for `frame`'s Document `doc`. A recalc that consumed a
+    /// provisional font metric runs again once FontCache answered
+    /// (CSSFontSelector::FontsNeedUpdate).
     pub(crate) fn UpdateFrameStyle(&self, frame: &LocalFrame, doc: &FrameDocument) {
         // document.cc:2633-2636: a retained, stopped Document has no live
         // View to update after its Window/DocumentLoader is replaced.
         if !doc.document.borrow().GetDocument().IsActive() {
             return;
         }
-        let mut trace = browser_tracing::span("lifecycle", "Page.ResolveStyles");
-        // HTMLInputElement::InitializeTypeInParsing completes after the
-        // parser installed the element's initial attributes and before the
-        // first style recalc observes its UA shadow tree or value; the
-        // owners are released before the callback constructs the InputType.
+        let _trace = browser_tracing::span("lifecycle", "Page.ResolveStyles");
+        // HTMLInputElement::InitializeTypeInParsing before the first recalc.
         dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.document.Handle());
         if let Some(interaction) = self.FrameTree().FocusInteraction(frame.state.Identity()) {
             interaction::forms::RefreshControlValidity(
@@ -59,128 +44,79 @@ impl PageState {
             )
             .expect("Page installs native constraint-validation collaborators before Style");
         }
-        {
-            // Document::SetFocusedElement / SetHoverElement /
-            // SetActiveElement marked the DOM; StyleEngine receives the same
-            // state (Element::PseudoStateChanged) and dirties only on change.
-            let interaction = *doc.interaction_state.borrow();
-            let _ = doc.style.borrow_mut().Apply(
-                &mut doc.document.borrow_mut(),
-                style::mutation::StyleMutation::InteractionStateChanged(interaction),
-            );
-        }
-        // Document::NeedsLayoutTreeUpdate: the lifecycle state and the
-        // Document's pending style changes say whether style is dirty; a
-        // clean Document runs no recalc (StyleEngine::Update would skip the
-        // tree as well).
-        let clean = {
-            let owner = doc.document.borrow();
-            let document = owner.GetDocument();
-            let pending = document.StyleState();
-            document.Lifecycle().GetState() >= dom::document_lifecycle::LifecycleState::StyleClean
-                && !pending.all_dirty
-                && pending.changes.is_empty()
-        };
-        trace.set("cache_hit", clean as u8 as f64);
-        if clean {
+        // Element::PseudoStateChanged; StyleEngine dirties only on change.
+        let interaction = *doc.interaction_state.borrow();
+        let _ = doc.style.borrow_mut().Apply(
+            &mut doc.document.borrow_mut(),
+            style::mutation::StyleMutation::InteractionStateChanged(interaction),
+        );
+        if StyleClean(doc.document.borrow().GetDocument()) {
             return;
         }
         let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
-        lifecycle.EnsureStateAtMost(dom::document_lifecycle::LifecycleState::StyleClean);
-        lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::InStyleRecalc);
-        let mut font_style_retries = 0;
+        lifecycle.EnsureStateAtMost(LifecycleState::StyleClean);
+        lifecycle.AdvanceTo(LifecycleState::InStyleRecalc);
         loop {
-            let style_complete;
-            {
-                let interaction = *doc.interaction_state.borrow();
+            let style_complete = {
                 let mut style_engine = doc.style.borrow_mut();
                 let mut document = doc.document.borrow_mut();
                 document.GetDocumentMut().UpdateSVGUseInstances();
-                // Blink style resolution allocates ComputedStyle and its
-                // rare data on the document's cppgc heap before Layout
-                // begins; the owner-thread heap boundary is this assembly's.
                 let mut heap_scope = foundation::LayoutHeapScope::new();
-                style_complete = match style_engine.Update(&mut document) {
+                let complete = match style_engine.Update(&mut document) {
                     Ok(_) => true,
                     Err(style::DocumentStyleError::FontPending) => false,
                     Err(error) => panic!("StyleEngine update failed: {error}"),
                 };
                 heap_scope.DeferCollection();
                 drop(heap_scope);
-                if style_complete {
-                    // Source: core/paint/image_painter.cc:73-86. The focused
-                    // HTMLAreaElement takes part in image-map focus painting
-                    // without a LayoutObject; its query-only style is
-                    // resolved before its LayoutImage's input is exported.
-                    if let Some(area) = interaction.focused_element.filter(|area| {
-                        area.Index(document.GetDocument()).is_some_and(|node| {
+                // core/paint/image_painter.cc:73-86: the focused
+                // HTMLAreaElement paints its focus ring without a LayoutObject.
+                if let Some(area) = interaction.focused_element.filter(|area| {
+                    complete
+                        && area.Index(document.GetDocument()).is_some_and(|node| {
                             document.GetDocument().Node(node).IsHTMLElement("area")
                         })
-                    }) {
-                        let area_id = area.Id();
-                        let mut heap_scope = foundation::LayoutHeapScope::new();
-                        style_engine
-                            .UpdateForElement(&mut document, area)
-                            .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
-                        heap_scope.DeferCollection();
-                        if document.GetDocument().ImageMapAreaHasPotentialPath(area_id) {
-                            document
-                                .GetDocumentMut()
-                                .InvalidateImageMapPaintOwnerForAreaId(area_id);
-                        }
+                }) {
+                    let area_id = area.Id();
+                    let mut heap_scope = foundation::LayoutHeapScope::new();
+                    style_engine
+                        .UpdateForElement(&mut document, area)
+                        .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
+                    heap_scope.DeferCollection();
+                    if document.GetDocument().ImageMapAreaHasPotentialPath(area_id) {
+                        document
+                            .GetDocumentMut()
+                            .InvalidateImageMapPaintOwnerForAreaId(area_id);
                     }
                 }
-            }
-            // HTML DidRecalcStyle runs after the DOM/style borrows are
-            // released and before attachment; no script runs here.
+                complete
+            };
+            // HTML DidRecalcStyle, before attachment.
             if style_complete {
                 dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.document.Handle());
             }
-            // CSSFontSelector::WillUseFontData reaches FontCache
-            // synchronously in Chromium. Style recorded pure misses; the
-            // Page completes them now. Only a consumed metric (ex, ch, a
-            // measured width) needs another style pass.
+            // CSSFontSelector::WillUseFontData: only a consumed metric (ex,
+            // ch, a measured width) needs another pass.
             let metrics_pending = doc.style.borrow_mut().TakeFontMetricsPending();
             let font_completion = self.CompleteSystemFontQueries(doc);
             if !style_complete && !font_completion.changed {
                 panic!("native custom style has no usable font after completing its source queries");
             }
             if style_complete && (!font_completion.changed || !metrics_pending) {
-                trace.set("font_style_retries", font_style_retries as f64);
                 break;
             }
-            font_style_retries += 1;
-            let invalidated = doc
-                .document
-                .borrow_mut()
-                .GetDocumentMut()
-                .InvalidateStylesForFontMetrics();
-            trace.set("font_metric_style_invalidations", invalidated as f64);
+            let _ = doc.document.borrow_mut().GetDocumentMut().InvalidateStylesForFontMetrics();
         }
-        {
-            let document = doc.document.borrow();
-            let stats = &document.GetDocument().StyleState().stats;
-            trace.set("resolved_nodes", stats.resolved_nodes as f64);
-            trace.set("changed_nodes", stats.changed_nodes as f64);
-            trace.set("rule_sets_built", stats.rule_sets_built as f64);
-        }
-        lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::StyleClean);
-        // PostStyleUpdateScope::ApplyAnimations -> CSSAnimations::
-        // MaybeApplyPendingUpdate: the elements whose animation list or
-        // @keyframes rule changed in this recalc start, update or cancel
-        // their CSS animations. A first sample takes part in the animation
-        // cascade, so the Document is restyled once more; an unchanged
-        // definition produces no Document mutation, so this converges.
+        lifecycle.AdvanceTo(LifecycleState::StyleClean);
+        // PostStyleUpdateScope::ApplyAnimations: a first sample takes part in
+        // the animation cascade, so the Document is restyled once more.
         if self.ApplyPendingCSSAnimationUpdate(frame, doc) {
             self.UpdateFrameStyle(frame, doc);
         }
     }
 
-    /// CSSAnimations::MaybeApplyPendingUpdate for `doc`'s pending
-    /// CSSAnimationUpdate (css_animations.cc), then the compositor half
-    /// (CompositorAnimations: cancel or restart the cc KeyframeModels whose
-    /// animation changed). Returns whether the Document's animated style
-    /// changed.
+    /// CSSAnimations::MaybeApplyPendingUpdate (css_animations.cc) and its
+    /// compositor half. Returns whether the animated style changed.
     fn ApplyPendingCSSAnimationUpdate(&self, frame: &LocalFrame, doc: &FrameDocument) -> bool {
         let update = doc.style.borrow_mut().TakePendingAnimationUpdate();
         if update.IsEmpty() {
@@ -200,11 +136,8 @@ impl PageState {
         changed
     }
 
-    /// FontCache's platform lookups for the misses `doc`'s style and
-    /// layout recorded (FontEngine::CompleteSystemQueries through the
-    /// Page's one platform provider), over the FontCache the Document's
-    /// CSSFontSelector asks. Layout reads the resolved catalog from the same
-    /// FontCache at its next pass (`LayoutMutation::FontCatalogChanged`).
+    /// FontCache's platform lookups for the misses `doc` recorded, through
+    /// the Page's one platform provider.
     fn CompleteSystemFontQueries(&self, doc: &FrameDocument) -> font_engine::system::FontCompletion {
         let Some(engine) = doc.FontEngine() else {
             return Default::default();
@@ -214,20 +147,15 @@ impl PageState {
             .expect("host font response must match its pending request and version")
     }
 
-    /// LayoutEmbeddedContent::UpdateGeometry -> FrameView::SetFrameRect /
-    /// LocalFrameView::SetLayoutSizeInternal for `frame`: the content-box
-    /// size its owner's LayoutObject has in the parent's layout becomes the
-    /// frame's viewport, followed by Document::
-    /// MediaQueryAffectingValueChanged(kViewport). A frame without an owner
-    /// element is the local root, whose viewport the host sets. Returns
-    /// whether the size changed; None while the owner has no LayoutObject
-    /// (a display:none iframe has no LocalFrameView size).
+    /// LayoutEmbeddedContent::UpdateGeometry -> LocalFrameView::
+    /// SetLayoutSizeInternal and MediaQueryAffectingValueChanged(kViewport)
+    /// for a child `frame` (the local root's viewport is the host's).
+    /// Returns whether the size changed; None while the owner has no
+    /// LayoutObject.
     fn UpdateFrameViewSize(&self, frame: &LocalFrame, doc: &FrameDocument) -> Option<bool> {
         let Some(owner) = frame.state.Owner() else {
             return Some(false);
         };
-        // The parent LayoutView's objects read their nodes on the parent
-        // document's sequence (LayoutObject::GetNode).
         let size = self.FrameTree().WithParentLayout(frame, |layout| {
             layout
                 .Query()
@@ -235,77 +163,53 @@ impl PageState {
                 .and_then(|output| output.Node(owner.Id()))
                 .and_then(|node| node.EmbeddedChildFrameSize())
         })?;
-        let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
         let changed = doc.view.size.replace(size) != size;
         if !changed && doc.layout.borrow().Query().Output().is_some() {
             return Some(false);
         }
+        let (width, height) = (size.width(), size.height());
         doc.SetLayoutSize(
-            layout::values::Size {
-                width: size.width() as f64,
-                height: size.height() as f64,
-            },
+            layout::values::Size { width: width as f64, height: height as f64 },
             Some(layout::values::ViewportGeometry {
-                size: layout::values::IntSize {
-                    width: size.width(),
-                    height: size.height(),
-                },
+                size: layout::values::IntSize { width, height },
                 ..Default::default()
             }),
         );
         let media = doc.MediaFacts(self);
-        // LocalFrameView::SetLayoutSizeInternal -> Document::
-        // MediaQueryAffectingValueChanged(kViewport): the frame's
-        // StyleEngine takes the new MediaValues (and ignores an unchanged
-        // value).
         let invalidation = doc.style.borrow_mut().Apply(
             &mut doc.document.borrow_mut(),
             style::mutation::StyleMutation::FrameMediaChanged(&media),
         );
         if changed || invalidation.style {
-            lifecycle.ScheduleVisualUpdate();
+            doc.document.borrow().GetDocument().Lifecycle().ScheduleVisualUpdate();
         }
         Some(changed)
     }
 
-    /// The scroll step of `doc`'s layout: the scrollers whose resident
-    /// PaintLayerScrollableArea took a new offset since the last lifecycle
-    /// (ScrollableArea::SetScrollOffset / DidCompositorScroll, which
-    /// enqueued their scroll events and marked them
-    /// SetNeedsPaintPropertyUpdate; paint_layer_scrollable_area.cc:427-509).
-    /// No offset is replayed: Layout refreshes only those areas' paint
-    /// properties on its resident result (O(scrollers)), unless another
-    /// pending input needs layout, and the local root's Paint then updates
-    /// the scroll translations directly (PaintArtifactCompositor::
-    /// DirectlyUpdateScrollOffsetTransform). An offset cc already applied
-    /// needs no Paint at all when nothing else changed.
-    fn UpdateFrameScrollOffsets(&self, doc: &FrameDocument) -> FrameScrollUpdate {
+    /// The scroll step of `frame`'s layout: the areas that took an offset
+    /// (SetNeedsPaintPropertyUpdate; paint_layer_scrollable_area.cc:
+    /// 427-509) refresh only their paint properties on the resident result
+    /// (O(scrollers)), and the local root's Paint updates the scroll
+    /// translations directly (DirectlyUpdateScrollOffsetTransform). An
+    /// offset cc already applied needs no Paint when nothing else changed.
+    fn UpdateFrameScrollOffsets(&self, frame: &LocalFrame, doc: &FrameDocument) {
         if !doc.document.HasPendingScrollUpdates() {
-            return FrameScrollUpdate::None;
+            return;
         }
         let mut trace = browser_tracing::span("lifecycle", "Page.UpdateFrameScrollOffsets");
         trace.set("pending_scrolls", doc.document.PendingScrollUpdateCount() as f64);
-        let document::PendingScrollUpdates {
-            updates,
-            compositor_owned,
-        } = doc.document.TakePendingScrollUpdates();
+        let document::PendingScrollUpdates { updates, compositor_owned } = doc.document.TakePendingScrollUpdates();
         let scrollers: Vec<u64> = updates.iter().map(|update| update.node_id).collect();
         let style_impact = doc.document.borrow().GetStyleImpact();
-        // A pending tree or layout change replaces the resident geometry;
-        // the offsets are already on their areas, so that layout covers
-        // them (PaintLayerScrollableArea::UpdateScrollOffset never
-        // invalidates layout).
-        let resident_paint_current = doc.layout.borrow().GetLayoutResult().is_some_and(|result| {
-            PaintFragmentCursor::TryFromHandle(result.Handle()).is_some()
-        });
-        if style_impact.layout || style_impact.reattach || !resident_paint_current {
-            trace.set("impact_rejected", 1.0);
+        // The offsets sit on their areas: a layout covers them.
+        let relayout = || {
             doc.document.borrow_mut().InvalidateLayoutGeometry();
             doc.document.borrow().GetDocument().Lifecycle().ScheduleLayout();
-            return FrameScrollUpdate::Layout;
+        };
+        if style_impact.layout || style_impact.reattach || !HasPaintReadyLayoutResult(doc) {
+            return relayout();
         }
-        // CullRectUpdater's admission (cull_rect_updater.cc,
-        // CullRect::HasScrolledEnough), per scroller through its own box.
+        // CullRect::HasScrolledEnough (cull_rect_updater.cc) per scroller.
         let admission = {
             let owner = doc.document.borrow();
             self.paint_engine.borrow().ScrollCullRectAdmission(
@@ -315,124 +219,70 @@ impl PageState {
             )
         };
         let Some(admission) = admission.filter(|admission| admission.all_resident) else {
-            trace.set("scroller_not_resident", 1.0);
-            doc.document.borrow_mut().InvalidateLayoutGeometry();
-            doc.document.borrow().GetDocument().Lifecycle().ScheduleLayout();
-            return FrameScrollUpdate::Layout;
+            return relayout();
         };
         let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
-        lifecycle.EnsureStateAtMost(dom::document_lifecycle::LifecycleState::StyleClean);
-        lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::InPerformLayout);
+        lifecycle.EnsureStateAtMost(LifecycleState::StyleClean);
+        lifecycle.AdvanceTo(LifecycleState::InPerformLayout);
         let scroll = {
-            // CullRectUpdater may rebuild paint properties while scrolling;
-            // cppgc does not collect when that call returns.
             let mut heap_scope = foundation::LayoutHeapScope::new();
             heap_scope.DeferCollection();
             let owner = doc.document.borrow();
-            doc.layout
-                .borrow_mut()
-                .Update(
-                    owner.GetDocument(),
-                    Until::Scroll {
-                        offset_only: true,
-                        refresh_cull_rect: admission.refresh_cull_rect,
-                    },
-                )
-                .scroll
-                .expect("Until::Scroll reports its scroll outcome")
+            let until = Until::Scroll { offset_only: true, refresh_cull_rect: admission.refresh_cull_rect };
+            doc.layout.borrow_mut().Update(owner.GetDocument(), until).scroll.expect("Until::Scroll reports its outcome")
         };
-        lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::AfterPerformLayout);
-        lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::LayoutClean);
-        // Why the retained-geometry direct path was not taken
-        // (layout::lifecycle::ScrollLayoutFallback discriminant).
+        lifecycle.AdvanceTo(LifecycleState::AfterPerformLayout);
+        lifecycle.AdvanceTo(LifecycleState::LayoutClean);
         trace.set("scroll_layout_fallback", scroll.FallbackTraceValue());
         let Some(update) = scroll.update else {
-            lifecycle.ScheduleLayout();
-            doc.document.borrow_mut().InvalidateLayoutGeometry();
-            return FrameScrollUpdate::Layout;
+            return relayout();
         };
-        let retained = update == ScrollLayoutUpdate::RetainedGeometry;
-        trace.set("retained_geometry", retained as u8 as f64);
-        let other_work_pending = !style_impact.IsEmpty() || {
-            let owner = doc.document.borrow();
-            let pending = owner.GetDocument().StyleState();
-            pending.all_dirty || !pending.changes.is_empty()
-        };
-        if !retained {
-            // A cull-rect refresh relaid out paint inputs: Paint re-records
-            // what the new rect admits.
+        if update != ScrollLayoutUpdate::RetainedGeometry {
+            // A cull-rect refresh: Paint re-records what the new rect admits.
             if style_impact.IsEmpty() {
                 doc.document.borrow_mut().InvalidatePaint();
             }
-            return FrameScrollUpdate::Retained;
+            return;
         }
-        if !self.IsMainDocument(doc) || other_work_pending {
-            // The update's PrePaint walk visits the areas' dirty paint
-            // properties (the local root's Paint walks a child
-            // LocalFrameView; pending style or paint work records anyway).
-            return FrameScrollUpdate::Retained;
+        // Only the local root's PaintArtifactCompositor updates scroll
+        // translations directly; otherwise the update's PrePaint visits them.
+        if !frame.IsLocalRoot() || !style_impact.IsEmpty() || !StyleClean(doc.document.borrow().GetDocument()) {
+            return;
         }
         if compositor_owned {
-            // cc's active tree already shows the offset
-            // (SyncedScrollOffset retires the reflected delta when the
-            // BeginMainFrame finishes): the resident geometry and the
-            // committed artifact stay current.
-            trace.set("compositor_geometry_only", 1.0);
+            // cc's active tree already shows the offset (SyncedScrollOffset).
             CommitRetainedPaintLifecycle(&lifecycle);
-            return FrameScrollUpdate::Retained;
+            return;
         }
-        // PaintLayerScrollableArea::UpdateScrollOffset's dirty scroll
-        // translation: Paint's next Update applies the offset directly and
-        // records nothing when that succeeds.
         let _consumed_by_paint = self.ApplyPaintMutation(paint::PaintMutation::ScrollOffsetChanged);
-        FrameScrollUpdate::Retained
     }
 
-    /// Whether `doc`'s resident layout result is current for `purpose`
-    /// after its style step, so no layout runs: the lifecycle never left
-    /// LayoutClean (a layout input rewinds it, LocalFrameView::
-    /// SetNeedsLayout), no element or text input a LayoutObject reads is
-    /// pending, and the result is paint-ready when PrePaint consumes it.
+    /// `doc`'s resident layout result is current for `purpose`: still
+    /// LayoutClean (LocalFrameView::SetNeedsLayout rewinds it), no pending
+    /// element input, and for PrePaint paint-ready with no impact.
     fn FrameLayoutCurrent(&self, doc: &FrameDocument, purpose: LayoutUpdateKind) -> bool {
         let owner = doc.document.borrow();
         let document = owner.GetDocument();
-        if document.Lifecycle().GetState() < dom::document_lifecycle::LifecycleState::LayoutClean
+        if document.Lifecycle().GetState() < LifecycleState::LayoutClean
             || document.HasPendingGeometryInputs()
         {
             return false;
         }
-        let layout = doc.layout.borrow();
         match purpose {
-            // Geometry for a synchronous reader: the Document's impact stays
-            // accumulated until Paint commits, so only the lifecycle and the
-            // pending element inputs decide.
-            LayoutUpdateKind::Layout => layout.Query().Output().is_some(),
-            // PrePaint consumes the resident result's paint inputs: any
-            // impact since the last Paint or a geometry-only result (a forced
-            // layout to LayoutClean) still needs Layout's paint-input step.
+            LayoutUpdateKind::Layout => doc.layout.borrow().Query().Output().is_some(),
             LayoutUpdateKind::Paint => {
-                owner.GetStyleImpact().IsEmpty()
-                    && layout.GetLayoutResult().is_some_and(|result| {
-                        PaintFragmentCursor::TryFromHandle(result.Handle()).is_some()
-                    })
+                owner.GetStyleImpact().IsEmpty() && HasPaintReadyLayoutResult(doc)
             }
         }
     }
 
     // cpp: local_frame_view.cc LocalFrameView::UpdateLayout; style_engine.cc:
-    // 3865-3950 and container_query_evaluator.cc:369-385 for the container
-    // queries. LocalFrameView::UpdateLayout for `frame`'s Document `doc`:
-    // Document::UpdateStyleAndLayoutTree's layout-tree stage, then Layout to
-    // `purpose` with Layout choosing its scope (paint-only inputs, clean
-    // early return, provisional font pass). Chromium interleaves a sized
-    // container's descendant style recalc with its layout; this assembly
-    // lays out the whole document, so style and layout repeat until the
-    // published container sizes are unchanged. Returns whether layout
-    // advanced.
+    // 3865-3950, container_query_evaluator.cc:369-385. The layout-tree
+    // stage, then Layout to `purpose`; style and layout repeat until the
+    // container sizes are unchanged. Returns whether layout advanced.
     fn UpdateFrameLayout(&self, frame: &LocalFrame, doc: &FrameDocument, purpose: LayoutUpdateKind) -> bool {
-        // Source: PaintLayerScrollableArea::UserInputScrollable. Fullscreen is
-        // DOM state; Layout owns the scrollbar policy. Only the document-level
-        // fact crosses (Fullscreen::FullscreenElementChanged).
+        // PaintLayerScrollableArea::UserInputScrollable. Kept: read here, not
+        // sent by Fullscreen::FullscreenElementChanged (R11 gap).
         let fullscreen_blocks_layout_view_scroll = {
             let owner = doc.document.borrow();
             let document = owner.GetDocument();
@@ -454,22 +304,13 @@ impl PageState {
             doc.full_layout_lifecycles
                 .set(doc.full_layout_lifecycles.get() + 1);
             loop {
-                lifecycle.EnsureStateAtMost(dom::document_lifecycle::LifecycleState::StyleClean);
+                lifecycle.EnsureStateAtMost(LifecycleState::StyleClean);
                 {
-                    // LayoutObjectTreeBuilder::Attach creates the object
-                    // before HTMLInputElement::AttachLayoutTree runs: the
-                    // tree is synchronized first, then the borrows are
-                    // released for the attachment callbacks, and Layout
-                    // consumes the same attached tree afterwards.
+                    // LayoutObjectTreeBuilder::Attach, then the attachment
+                    // callbacks with the borrows released.
                     let _trace = browser_tracing::span("layout", "Page.SynchronizeLayoutTree");
                     let mut layout = doc.layout.borrow_mut();
                     let mut document = doc.document.borrow_mut();
-                    // Fullscreen::FullscreenElementChanged and FontCache's
-                    // resolved faces (FontFaceCache and system-font
-                    // completions) reach the LayoutView; Layout rejects an
-                    // unchanged value.
-                    // Kept: the fullscreen fact is still read here rather
-                    // than sent by Fullscreen at its change (R11 gap).
                     layout.Apply(
                         document.GetDocument(),
                         LayoutMutation::FullscreenElementChanged {
@@ -477,10 +318,8 @@ impl PageState {
                         },
                     );
                     layout.Apply(document.GetDocument(), LayoutMutation::FontCatalogChanged);
-                    // ImageResourceContent::NotifyObservers: the Document's
-                    // image catalog (rejected by identity when unchanged).
-                    // Kept: the fetcher does not yet notify Layout at the
-                    // completion itself (R11 gap).
+                    // ImageResourceContent::NotifyObservers. Kept: the
+                    // fetcher does not yet notify Layout itself (R11 gap).
                     if let Some(resources) = doc.Resources() {
                         layout.Apply(
                             document.GetDocument(),
@@ -490,8 +329,7 @@ impl PageState {
                     document.UpdateLayoutTree(&mut layout, &doc.interaction_state.borrow());
                 }
                 dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.document.Handle());
-                lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::InPerformLayout);
-                let mut font_passes = 0usize;
+                lifecycle.AdvanceTo(LifecycleState::InPerformLayout);
                 loop {
                     let result = {
                         let mut heap_scope = foundation::LayoutHeapScope::new();
@@ -506,10 +344,8 @@ impl PageState {
                         break;
                     }
                     // FontCache answers inside Blink's layout; here the
-                    // provisional pass recorded its misses and published
-                    // nothing. Complete them and let Layout finish on the
-                    // same resident result, reshaping what changed.
-                    font_passes += 1;
+                    // provisional pass recorded misses and Layout finishes
+                    // on the same resident result.
                     let completion = self.CompleteSystemFontQueries(doc);
                     if completion.changed {
                         let owner = doc.document.borrow();
@@ -520,21 +356,14 @@ impl PageState {
                         }
                     }
                 }
-                browser_tracing::instant(
-                    "layout",
-                    "Page.LayoutFontPasses",
-                    &[("passes", font_passes as f64)],
-                );
-                lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::AfterPerformLayout);
-                lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::LayoutClean);
+                lifecycle.AdvanceTo(LifecycleState::AfterPerformLayout);
+                lifecycle.AdvanceTo(LifecycleState::LayoutClean);
                 doc.view.DidLayout();
-                // FontFaceSetDocument's ready font responses (MemoryCache
-                // included), applied at the host boundary before the layout
-                // is exposed; an outstanding load never waits here.
-                let mut font_trace =
-                    browser_tracing::span("lifecycle", "Page.PollPendingFontsAfterLayout");
-                let completed = self.PollFrameFontsAfterLayout(frame);
-                font_trace.set("completed", completed as f64);
+                // FontFaceSetDocument's ready font responses; an outstanding
+                // load never waits here.
+                let completed = doc
+                    .Resources()
+                    .map_or(0, |resources| resources.PollPendingFonts(&mut doc.LayoutResourceClient()));
                 if completed == 0 {
                     break;
                 }
@@ -543,8 +372,6 @@ impl PageState {
                     LayoutMutation::InvalidateLayoutForFontUpdates,
                 );
             }
-            // LocalFrameView::EnqueueScrollEvents: the scroll events the
-            // layout's clamping and anchoring queued.
             self.EnqueueFrameLayoutScrollEvents(doc);
             if !doc.style.borrow().Query().HasContainerQueries() {
                 return updated;
@@ -553,25 +380,17 @@ impl PageState {
                 let _document_lease = LeaseLayoutDocument(&doc.document);
                 doc.layout.borrow().Query().ContainerQuerySizes()
             };
-            let changed = {
-                let mut container_trace =
-                    browser_tracing::span("lifecycle", "Page.PublishContainerSizes");
-                container_trace.set("containers", sizes.len() as f64);
-                let mut published = sizes.iter().map(|size| (size.node_id, size.width, size.height));
-                // The cited gap (style_engine.cc:3865): Blink calls
-                // UpdateStyleAndLayoutTreeForContainer from layout; here
-                // style runs again when the published sizes dirtied it.
-                let changed = !doc
-                    .style
-                    .borrow_mut()
-                    .Apply(
-                        &mut doc.document.borrow_mut(),
-                        style::mutation::StyleMutation::ContainerSizesChangedForNodes(&mut published),
-                    )
-                    .is_empty();
-                container_trace.set("changed", changed as u8 as f64);
-                changed
-            };
+            // The cited gap (style_engine.cc:3865): Blink calls
+            // UpdateStyleAndLayoutTreeForContainer from layout.
+            let mut published = sizes.iter().map(|size| (size.node_id, size.width, size.height));
+            let changed = !doc
+                .style
+                .borrow_mut()
+                .Apply(
+                    &mut doc.document.borrow_mut(),
+                    style::mutation::StyleMutation::ContainerSizesChangedForNodes(&mut published),
+                )
+                .is_empty();
             if !changed {
                 return updated;
             }
@@ -589,12 +408,8 @@ impl PageState {
         }
     }
 
-    /// LocalFrameView::EnqueueScrollEvents after `doc`'s layout: Layout's
-    /// clamping and scroll anchoring moved these areas
-    /// (PaintLayerScrollableArea::UpdateScrollOffset with kClamping /
-    /// kAnchoring); their scroll events are queued on the frame's own
-    /// Document. This is no new scroll request and invalidates nothing; an
-    /// earlier queued update of the same area is superseded.
+    /// LocalFrameView::EnqueueScrollEvents for the areas layout clamping and
+    /// anchoring moved (UpdateScrollOffset with kClamping / kAnchoring).
     fn EnqueueFrameLayoutScrollEvents(&self, doc: &FrameDocument) {
         let moved = doc.layout.borrow().Scroll().TakeScrollEventTargets();
         for node_id in moved {
@@ -605,33 +420,18 @@ impl PageState {
                     document.Node(index).Type() == DOMNodeType::kElement
                 })
             };
-            if !is_element {
-                continue;
+            if is_element {
+                doc.document.DropPendingScrollUpdate(node_id);
+                doc.document.EnqueueScrollEventForScroller(node_id);
             }
-            doc.document.DropPendingScrollUpdate(node_id);
-            doc.document.EnqueueScrollEventForScroller(node_id);
         }
     }
 
-    /// FontFaceSetDocument's ready font responses for `frame`'s Document,
-    /// applied after its layout. Each frame's ResourceFetcher reports to its
-    /// own frame's resource host, the main frame's as an iframe's.
-    fn PollFrameFontsAfterLayout(&self, frame: &LocalFrame) -> usize {
-        let Some(doc) = frame.CurrentDocument() else {
-            return 0;
-        };
-        let Some(resources) = doc.Resources() else {
-            return 0;
-        };
-        resources.PollPendingFonts(&mut doc.LayoutResourceClient())
-    }
-
-    /// The animated paint styles this animation batch sampled for the
-    /// local root (`LayoutMutation::PaintStyle` on the nodes Paint holds as
-    /// deferred property updates), on the resident result. Returns whether
-    /// the result is current for PrePaint without layout.
-    fn UpdateAnimatedPaintInputs(&self, doc: &FrameDocument) -> bool {
-        if !self.IsMainDocument(doc) {
+    /// The local root's sampled animated paint styles on the nodes its Paint
+    /// holds as deferred property updates. Returns whether the resident
+    /// result is current for PrePaint without layout.
+    fn UpdateAnimatedPaintInputs(&self, frame: &LocalFrame, doc: &FrameDocument) -> bool {
+        if !frame.IsLocalRoot() {
             return false;
         }
         let impact = doc.document.borrow().GetStyleImpact();
@@ -646,11 +446,10 @@ impl PageState {
         owner.UpdateAnimatedPaintInputs(&mut doc.layout.borrow_mut(), &nodes)
     }
 
-    /// Document::UpdateStyleAndLayout's per-Document body for `frame`'s
-    /// Document `doc`, the same for the main frame and every iframe: the
-    /// frame's size from its owner, style, the scroll step, and layout
-    /// unless the resident result is still current for `purpose`. Returns
-    /// whether layout ran; None while an iframe's owner has no LayoutObject.
+    /// Document::UpdateStyleAndLayout's body for `frame`'s Document `doc`:
+    /// size, style, the scroll step, and layout unless the resident result
+    /// is current. Returns whether layout ran; None while an iframe's owner
+    /// has no LayoutObject.
     pub(crate) fn UpdateFrameStyleAndLayout(
         &self,
         frame: &LocalFrame,
@@ -660,95 +459,76 @@ impl PageState {
         let mut trace = browser_tracing::span("layout", "Page.UpdateFrameStyleAndLayout");
         let size_changed = self.UpdateFrameViewSize(frame, doc)?;
         self.UpdateFrameStyle(frame, doc);
-        let scroll = self.UpdateFrameScrollOffsets(doc);
-        trace.set("scroll_retained", (scroll == FrameScrollUpdate::Retained) as u8 as f64);
+        self.UpdateFrameScrollOffsets(frame, doc);
         let current = !size_changed
             && (self.FrameLayoutCurrent(doc, purpose)
-                || (purpose == LayoutUpdateKind::Paint && self.UpdateAnimatedPaintInputs(doc)));
+                || (purpose == LayoutUpdateKind::Paint && self.UpdateAnimatedPaintInputs(frame, doc)));
         trace.set("cache_hit", current as u8 as f64);
         if current {
-            // The retained geometry is the LayoutClean result PrePaint
-            // starts from.
             let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
-            if lifecycle.GetState() == dom::document_lifecycle::LifecycleState::StyleClean {
-                lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::LayoutClean);
+            if lifecycle.GetState() == LifecycleState::StyleClean {
+                lifecycle.AdvanceTo(LifecycleState::LayoutClean);
             }
             return Some(false);
         }
-        // Layout decides whether its resident result advanced (its clean
-        // early return keeps it).
         let updated = self.UpdateFrameLayout(frame, doc, purpose);
         if updated {
-            // Hit testing proves a child LayoutView's prepared revision
-            // against this counter (PreparedLayoutViewLifecycle::
-            // PreparedRevision).
+            // PreparedLayoutViewLifecycle::PreparedRevision.
             doc.view.revision.set(doc.view.revision.get().wrapping_add(1));
         }
         Some(updated)
     }
 
-    /// LocalFrameView::UpdateStyleAndLayoutIfNeededRecursive from frame
-    /// `parent` down, in tree order: a frame whose lifecycle updates are
-    /// throttled is skipped with its subtree; every other frame runs
-    /// UpdateFrameStyleAndLayout after its parent, then its children.
-    pub(crate) fn UpdateChildFramesStyleAndLayout(
+    /// LocalFrameView::UpdateStyleAndLayoutIfNeededRecursive from the local
+    /// root.
+    pub(crate) fn UpdateStyleAndLayoutRecursive(&self, purpose: LayoutUpdateKind) -> io::Result<()> {
+        let tree = self.FrameTree().clone();
+        self.UpdateFrameSubtreeStyleAndLayout(&tree, &tree.main_frame, purpose)
+    }
+
+    /// `frame`'s step, then its children's; a throttled child frame or one
+    /// whose owner has no LayoutObject is skipped with its subtree.
+    fn UpdateFrameSubtreeStyleAndLayout(
         &self,
-        parent: u64,
+        tree: &FrameTree,
+        frame: &Rc<LocalFrame>,
         purpose: LayoutUpdateKind,
     ) -> io::Result<()> {
-        let tree = self.FrameTree().clone();
-        for frame in tree.Children(parent) {
-            let Some(doc) = frame.CurrentDocument() else {
-                continue;
-            };
-            if doc.view.ShouldSkipLifecycle(&doc) {
-                continue;
-            }
-            // An owner without a LayoutObject gives the frame no size; its
-            // view is neither laid out nor painted.
-            if self.UpdateFrameStyleAndLayout(&frame, &doc, purpose).is_none() {
-                continue;
-            }
-            if doc.layout.borrow().GetLayoutResult().is_none() {
-                return Err(io::Error::other("child LayoutView result required"));
-            }
-            self.UpdateChildFramesStyleAndLayout(frame.state.Identity(), purpose)?;
+        let Some(doc) = frame.CurrentDocument() else {
+            return Ok(());
+        };
+        // The local root's throttling is the rendering gate
+        // (Document::RenderingHasBegun).
+        if !frame.IsLocalRoot() && doc.view.ShouldSkipLifecycle(&doc) {
+            return Ok(());
+        }
+        if self.UpdateFrameStyleAndLayout(frame, &doc, purpose).is_none() {
+            return Ok(());
+        }
+        if doc.layout.borrow().GetLayoutResult().is_none() {
+            return Err(io::Error::other("a laid-out LocalFrameView has no LayoutView result"));
+        }
+        for child in tree.Children(frame.state.Identity()) {
+            self.UpdateFrameSubtreeStyleAndLayout(tree, &child, purpose)?;
         }
         Ok(())
     }
-
-    /// LocalFrameView::UpdateStyleAndLayoutIfNeededRecursive from the local
-    /// root: the main frame's step, then every child frame's in tree order.
-    pub(crate) fn UpdateStyleAndLayoutRecursive(&self, purpose: LayoutUpdateKind) -> io::Result<()> {
-        let tree = self.FrameTree().clone();
-        let main = tree.main_frame.clone();
-        let doc = self.MainDocument();
-        self.UpdateFrameStyleAndLayout(&main, &doc, purpose);
-        if doc.layout.borrow().GetLayoutResult().is_none() {
-            return Err(io::Error::other("the local root's LayoutView has no result"));
-        }
-        self.UpdateChildFramesStyleAndLayout(tree.root, purpose)
-    }
 }
 
-/// DocumentLifecycle after a rendering update whose Paint had nothing to
-/// record for the Document (its committed PaintArtifact stays current, or
-/// PaintArtifactCompositor updated the scroll or animation properties
-/// directly): the Document reaches kPaintClean through the phases it
-/// skipped (LocalFrameView::RunPrePaintLifecyclePhase /
-/// RunPaintLifecyclePhase advance it once per update).
+/// A rendering update whose Paint recorded nothing for the Document
+/// advances it to kPaintClean through the phases it skipped
+/// (RunPrePaintLifecyclePhase / RunPaintLifecyclePhase).
 pub(super) fn CommitRetainedPaintLifecycle(lifecycle: &dom::document_lifecycle::DocumentLifecycle) {
-    use dom::document_lifecycle::LifecycleState::*;
-    if lifecycle.GetState() == StyleClean {
-        lifecycle.AdvanceTo(LayoutClean);
+    use LifecycleState as S;
+    if lifecycle.GetState() == S::StyleClean {
+        lifecycle.AdvanceTo(S::LayoutClean);
     }
-    if matches!(lifecycle.GetState(), LayoutClean | CompositingInputsClean) {
-        lifecycle.AdvanceTo(InPrePaint);
-        lifecycle.AdvanceTo(PrePaintClean);
+    if matches!(lifecycle.GetState(), S::LayoutClean | S::CompositingInputsClean) {
+        lifecycle.AdvanceTo(S::InPrePaint);
+        lifecycle.AdvanceTo(S::PrePaintClean);
     }
-    if lifecycle.GetState() == PrePaintClean {
-        lifecycle.AdvanceTo(InPaint);
-        lifecycle.AdvanceTo(PaintClean);
+    if lifecycle.GetState() == S::PrePaintClean {
+        lifecycle.AdvanceTo(S::InPaint);
+        lifecycle.AdvanceTo(S::PaintClean);
     }
 }
-

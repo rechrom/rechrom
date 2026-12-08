@@ -22,11 +22,15 @@ fn constraints() -> ConstraintSpace {
 }
 fn state(html: &str) -> Rc<PageState> {
     let state = PageState::new(constraints(), Rc::new(RefCell::new(Client::default())));
-    *state.MainDocument().document.borrow_mut() = html_parser::html_parser::ParseHTML(html);
+    *main_document(&state).document.borrow_mut() = html_parser::html_parser::ParseHTML(html);
     state
 }
+/// The main frame's current Document (Page::MainFrame()->GetDocument()).
+fn main_document(state: &PageState) -> Rc<FrameDocument> {
+    state.MainFrame().CurrentDocument().expect("the main frame has a current Document")
+}
 fn id(state: &PageState, name: &str) -> u64 {
-    let current_main = state.MainDocument();
+    let current_main = main_document(&state);
     let owner = current_main.document.borrow();
     let document = owner.GetDocument();
     (0..document.NodeCount())
@@ -50,7 +54,7 @@ fn layout_invalidated(state: &PageState) -> bool {
 }
 /// Document::NeedsLayoutTreeUpdate's style half is clean.
 fn styles_resolved(state: &PageState) -> bool {
-    let main = state.MainDocument();
+    let main = main_document(&state);
     let owner = main.document.borrow();
     let document = owner.GetDocument();
     let pending = document.StyleState();
@@ -60,8 +64,8 @@ fn styles_resolved(state: &PageState) -> bool {
 }
 fn geometry(state: &PageState, id: u64) -> Vec<PaintRect> {
     update_style_and_layout(state);
-    state
-        .MainDocument().layout
+    main_document(state)
+        .layout
         .borrow()
         .Query().Output()
         .unwrap()
@@ -81,7 +85,7 @@ fn geometry(state: &PageState, id: u64) -> Vec<PaintRect> {
 /// every layout that ran): equal values mean the resident result was kept.
 fn held(state: &PageState) -> u64 {
     update_style_and_layout(state);
-    state.MainDocument().view.revision.get()
+    main_document(&state).view.revision.get()
 }
 #[test]
 fn empty_animation_tick_same_scroll_same_interaction_and_failed_resource_keep_layout() {
@@ -101,7 +105,7 @@ fn empty_animation_tick_same_scroll_same_interaction_and_failed_resource_keep_la
             &mut |_, _| panic!("unexpected image callback"),
         );
         let (document_id, next_id) = {
-            let current_main = state.MainDocument();
+            let current_main = main_document(&state);
             let owner = current_main.document.borrow();
             (
                 owner.GetDocument().Node(owner.GetDocument().Root()).Id(),
@@ -238,7 +242,7 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
         let _ = geometry(&state, node);
         // FontFaceCache::Add of a loaded face, as the fetcher applies it.
         {
-            let engine = state.MainDocument().FontEngine().expect("main Document FontCache");
+            let engine = main_document(&state).FontEngine().expect("main Document FontCache");
             let font = engine.with_mut(|engine| engine.ResolvedFaces())[0].clone();
             engine.with_mut(|engine| {
                 use font_engine::mutation::{FontFaceState, FontMutation, FontRule};
@@ -251,17 +255,17 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
                     .expect("source FontFaceCache mutation");
             });
         }
-        let invalidation = state.MainDocument().document.borrow_mut().FontsNeedUpdate();
+        let invalidation = main_document(&state).document.borrow_mut().FontsNeedUpdate();
         state.ApplyInvalidation(invalidation);
         assert!(layout_invalidated(&state));
         assert!(
             !styles_resolved(&state),
             "web-font completion must recompute font-relative ch/ex/cap/ic lengths"
         );
-        assert!(state.MainDocument().document.borrow().GetStyleImpact().layout);
+        assert!(main_document(&state).document.borrow().GetStyleImpact().layout);
         assert!(
-            !state
-                .MainDocument().document
+            !main_document(&state)
+                .document
                 .borrow()
                 .GetDocument()
                 .StyleState()
@@ -271,7 +275,7 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
         let _ = geometry(&state, node);
         assert!(styles_resolved(&state));
         let invalidation = dom::image_resource::ImageNotifyFinished(
-            &mut state.MainDocument().document.borrow_mut(),
+            &mut main_document(&state).document.borrow_mut(),
             &mut Default::default(),
             "fixture.png".into(),
             PaintImage {
@@ -311,13 +315,13 @@ fn completed_frame_retains_layout_output_without_a_second_measurement_layout() {
             None,
             None,
         );
-        *page.state.MainDocument().document.borrow_mut() = html_parser::html_parser::ParseHTML(
+        *main_document(&page.state).document.borrow_mut() = html_parser::html_parser::ParseHTML(
             "<html><body><div id=b style='width:40px;height:20px'></div></body></html>",
         );
         page.state.MainFrameLoader().AdoptDocument().unwrap();
         page.UpdateFrameIfNeeded().unwrap();
         assert!(page.HasPresentedFrame(), "completed frame");
-        assert!(page.state.MainDocument().layout.borrow().Query().Output().is_some());
+        assert!(main_document(&page.state).layout.borrow().Query().Output().is_some());
         let node = id(&page.state, "b");
         assert_eq!(geometry(&page.state, node)[0].width, 40.);
         // An effective CSSOM change must still invalidate the shared frame.
@@ -345,12 +349,12 @@ fn style_write_geometry_and_frame_share_source_layout_and_match_fresh_pixels() {
             None,
             None,
         );
-        *page.state.MainDocument().document.borrow_mut() = html_parser::html_parser::ParseHTML(
+        *main_document(&page.state).document.borrow_mut() = html_parser::html_parser::ParseHTML(
             "<html><body style='margin:0'><div id=b style='width:40px;height:20px;background:red'></div></body></html>",
         );
         page.state.MainFrameLoader().AdoptDocument().unwrap();
         page.UpdateFrameIfNeeded().unwrap();
-        assert_eq!(page.state.MainDocument().full_layout_lifecycles.get(), 1);
+        assert_eq!(main_document(&page.state).full_layout_lifecycles.get(), 1);
         let node = id(&page.state, "b");
         page.state.ApplyDOMMutation(
             &DOMMutation {
@@ -364,10 +368,10 @@ fn style_write_geometry_and_frame_share_source_layout_and_match_fresh_pixels() {
         );
         assert_eq!(geometry(&page.state, node)[0].width, 80.);
         let measured = held(&page.state);
-        assert_eq!(page.state.MainDocument().full_layout_lifecycles.get(), 2);
+        assert_eq!(main_document(&page.state).full_layout_lifecycles.get(), 2);
         page.UpdateFrameIfNeeded().unwrap();
         assert_eq!(
-            page.state.MainDocument().full_layout_lifecycles.get(),
+            main_document(&page.state).full_layout_lifecycles.get(),
             2,
             "the CSSOM query already updated native layout"
         );
@@ -417,7 +421,7 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
             None,
             None,
         );
-        *page.state.MainDocument().document.borrow_mut() = html_parser::html_parser::ParseHTML(
+        *main_document(&page.state).document.borrow_mut() = html_parser::html_parser::ParseHTML(
             "<html><body style='margin:0'><div id=b style='width:40px;height:20px;background:red;opacity:.3'></div></body></html>",
         );
         page.state.MainFrameLoader().AdoptDocument().unwrap();
@@ -439,14 +443,14 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
             assert_eq!(geometry(&page.state, node), before);
             assert_eq!(original, held(&page.state));
             assert_eq!(
-                page.state.MainDocument().full_layout_lifecycles.get(),
+                main_document(&page.state).full_layout_lifecycles.get(),
                 1,
                 "paint-only writes must not rebuild query geometry"
             );
         }
         page.UpdateFrameIfNeeded().unwrap();
         assert_eq!(
-            page.state.MainDocument().full_layout_lifecycles.get(),
+            main_document(&page.state).full_layout_lifecycles.get(),
             1,
             "paint-only style must export current paint without rerunning layout"
         );
