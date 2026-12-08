@@ -699,10 +699,13 @@ impl FrameTree {
             .collect()
     }
     /// After Paint's commit, which validated the clients of every painted
-    /// child LayoutView itself: the child documents' post-paint steps.
+    /// child LayoutView itself: the child documents' post-paint steps. Each
+    /// painted frame's loader reaches its rendering opportunity here, at its
+    /// paint commit, as the local root's does after the Page's commit.
     pub fn CommitPaint(&self, prepared: Vec<LocalFramePaint>) {
         for child in prepared {
             child.runtime.document.borrow_mut().DidCommitPaint();
+            child.frame.DidBeginRendering();
             if let Some(performance) = child
                 .frame
                 .window_performance_timing
@@ -943,8 +946,7 @@ impl FrameTree {
             frame.DetachForRemove();
             return Err(error);
         }
-        self.main_frame.ScheduleVisualUpdate();
-        self.dirty.set(true);
+        frame.ScheduleVisualUpdate();
         Ok(frame)
     }
     pub fn Children(&self, parent: u64) -> Vec<Rc<LocalFrame>> {
@@ -995,36 +997,30 @@ impl FrameTree {
     ) -> Option<Rc<interaction::embedder::focus::FocusController>> {
         self.main_frame.Page()?.interaction_engine.Current().Focus().Controller()
     }
-    fn ChildFrameRuntimes(&self) -> Vec<Rc<FrameDocument>> {
-        self.frames
-            .borrow()
-            .values()
-            .filter_map(|frame| frame.runtime.borrow().clone())
-            .collect()
-    }
-    /// The child half of LocalFrame::
-    /// MediaQueryAffectingValueChangedForLocalSubtree (core/frame/
-    /// local_frame.cc:1824-1833): a Page-wide media fact reaches every local child
-    /// frame's Document StyleEngine.
-    pub(super) fn ChildFramesMediaQueryAffectingValueChanged(&self) {
-        let Some(page) = self.Page() else {
-            return;
-        };
-        let environment = page.FrameStyleEnvironment();
-        for runtime in self.ChildFrameRuntimes() {
-            runtime.MediaQueryAffectingValueChanged(&environment);
+    /// Every local frame, the main frame first, in frame-tree order
+    /// (FrameTree::TraverseNext from Page::MainFrame).
+    pub(super) fn FramesInTreeOrder(&self) -> Vec<Rc<LocalFrame>> {
+        let mut order = Vec::new();
+        let mut stack = vec![self.main_frame.clone()];
+        while let Some(frame) = stack.pop() {
+            stack.extend(self.Children(frame.state.Identity()).into_iter().rev());
+            order.push(frame);
         }
+        order
     }
-    /// The main frame committed a new Document: every child Document's
+    /// The main frame committed a new Document: every frame's Document
     /// StyleEngine binds that Document's CSSFontSelector and the current
-    /// media/theme facts (AttachStyleEnvironment).
-    pub(super) fn ChildFramesAttachStyleEnvironment(&self) {
+    /// media/theme facts (AttachStyleEnvironment; StyleEngine ignores
+    /// unchanged values).
+    pub(super) fn AttachStyleEnvironment(&self) {
         let Some(page) = self.Page() else {
             return;
         };
         let environment = page.FrameStyleEnvironment();
-        for runtime in self.ChildFrameRuntimes() {
-            runtime.AttachStyleEnvironment(&environment);
+        for frame in self.FramesInTreeOrder() {
+            if let Some(doc) = frame.CurrentDocument() {
+                doc.AttachStyleEnvironment(&environment);
+            }
         }
     }
 }
@@ -1237,11 +1233,8 @@ impl LocalFrame {
         *self.runtime.borrow_mut() = Some(runtime);
         if let Some(domain) = self.Tree() {
             domain.BindChildEventHandler(self.state.Identity());
-            domain.dirty.set(true);
-            if let Some(page) = &page {
-                page.ScheduleVisualUpdate();
-            }
         }
+        self.ScheduleVisualUpdate();
     }
 }
 impl ContentFrameSource for LocalFrame {

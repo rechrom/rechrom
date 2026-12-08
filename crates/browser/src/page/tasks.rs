@@ -179,12 +179,13 @@ impl Page {
     /// wake the owner through `SetLoadingWakeCallback`; this value covers
     /// timers and the remaining poll-based Window task sources.
     pub fn NextTaskDeadline(&self, now: std::time::Instant) -> Option<std::time::Instant> {
-        if !self
-            .state
-            .main.Current().pending_text_overflow_layout_invalidations
-            .borrow()
-            .is_empty()
-        {
+        // A frame's posted text-overflow invalidation task is ready now
+        // (PageState::RunTextOverflowLayoutInvalidationTasks).
+        if self.state.FrameTree().FramesInTreeOrder().iter().any(|frame| {
+            frame.CurrentDocument().is_some_and(|doc| {
+                !doc.pending_text_overflow_layout_invalidations.borrow().is_empty()
+            })
+        }) {
             return Some(now);
         }
         let script_deadline = self

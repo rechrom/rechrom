@@ -126,7 +126,7 @@ impl MouseFrameGeometry for FrameClient {
         if self.IsMainFrame() {
             state.InvalidateStylePreservingGeometry();
         } else {
-            frame.MarkNavigationDirty();
+            frame.ScheduleVisualUpdate();
         }
     }
 

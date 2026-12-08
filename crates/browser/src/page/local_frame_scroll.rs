@@ -282,7 +282,7 @@ impl InteractionScrollOwner {
         doc.document.DropPendingScrollUpdate(target);
         if invalidation != LifecycleInvalidation::NONE {
             doc.document.borrow_mut().InvalidatePaint();
-            frame.MarkNavigationDirty();
+            frame.ScheduleVisualUpdate();
         }
     }
     pub(super) fn AutoscrollController(&self) -> Option<Rc<dyn ScrollAutoscrollController>> {
@@ -671,7 +671,7 @@ impl FrameTree {
             };
             if runtime.compositor_scroll_pending.replace(false) {
                 runtime.document.borrow_mut().InvalidatePaint();
-                frame.MarkNavigationDirty();
+                frame.ScheduleVisualUpdate();
             }
         }
     }
@@ -709,7 +709,7 @@ impl FrameTree {
                 .is_empty();
             if changed {
                 runtime.document.borrow_mut().InvalidatePaint();
-                frame.MarkNavigationDirty();
+                frame.ScheduleVisualUpdate();
             }
             return changed;
         }
@@ -733,7 +733,7 @@ impl FrameTree {
                 continue;
             };
             if runtime.document.borrow_mut().InvalidatePaintForNode(target) {
-                frame.MarkNavigationDirty();
+                frame.ScheduleVisualUpdate();
             }
             return true;
         }

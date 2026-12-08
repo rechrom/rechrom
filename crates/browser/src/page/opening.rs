@@ -621,12 +621,10 @@ impl PageLoaderHost<'_> {
         } else {
             state.PublishPreparedDocumentInputs();
         }
-        // Surviving child frames read the new Document's CSSFontSelector and
-        // media facts (before, their next style update compared and re-sent
-        // them).
-        state
-            .FrameTree()
-            .ChildFramesAttachStyleEnvironment();
+        // Every frame's Document reads the new main Document's
+        // CSSFontSelector and the media facts (surviving child frames
+        // included).
+        state.FrameTree().AttachStyleEnvironment();
         let (interaction, form_controller) = InstallRootDocumentInteraction(&state, self.scripts);
         *self.resources = resources;
         *self.script_client = script_client;

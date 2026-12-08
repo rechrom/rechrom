@@ -523,7 +523,7 @@ impl LocalFrame {
         }
         if result.did_scroll {
             runtime.document.borrow_mut().InvalidatePaint();
-            self.MarkNavigationDirty();
+            self.ScheduleVisualUpdate();
         }
     }
     pub(super) fn DetachFocus(&self) {
@@ -792,7 +792,7 @@ impl FrameDocument {
                             .document
                             .ApplyDOMMutation(&mutation)
                             .unwrap_or_else(|error| std::panic::panic_any(error));
-                        frame.MarkNavigationDirty();
+                        frame.ScheduleVisualUpdate();
                     }
                     interaction::output::InteractionOutput::StateMutation(mutation) => {
                         *runtime.interaction_state.borrow_mut() = mutation.state;
@@ -815,7 +815,7 @@ impl FrameDocument {
                                 paint: true,
                                 ..Default::default()
                             });
-                        frame.MarkNavigationDirty();
+                        frame.ScheduleVisualUpdate();
                     }
                     interaction::output::InteractionOutput::Effect(effect) => {
                         frame.ApplyFrameInteractionEffect(&runtime, &effect_pending, effect);
@@ -865,7 +865,7 @@ impl FrameDocument {
             },
             effects: Rc::new(move |_| {
                 if let Some(frame) = focus_frame.upgrade() {
-                    frame.MarkNavigationDirty();
+                    frame.ScheduleVisualUpdate();
                 }
             }),
         }));

@@ -99,7 +99,7 @@ impl ScriptLoadClient for FrameLoadClient {
             if let Some(runtime) = frame.runtime.borrow().clone() {
                 dom::attribute_lifecycle::DrainAttributeLifecycle(&runtime.document.Handle());
             }
-            frame.MarkNavigationDirty();
+            frame.ScheduleVisualUpdate();
         }
     }
     fn DidApplyStyleSheet(&mut self, _: &str) {
@@ -406,7 +406,7 @@ impl FrameTree {
                 let mut navigation = navigation.clone();
                 self.RestoreChildNavigation(&target, &mut navigation);
                 target.navigation.borrow_mut().pending = Some(navigation);
-                target.MarkNavigationDirty();
+                target.ScheduleVisualUpdate();
                 Ok(())
             }
             FrameOwnerLoadEffect::SrcDocChanged {
@@ -422,29 +422,20 @@ impl FrameTree {
             _ => Err(FrameOwnerLoadError::HostEffect),
         }
     }
-    /// Each Page rendering opportunity (BeginMainFrame) covers every attached
-    /// LocalFrame, since the main LocalFrameView lifecycle updates child local
-    /// frames, so each committed child loader reaches its first rendering
-    /// opportunity with the Page. Without it a child's DOMContentLoaded and
-    /// load wait on a rendering gate that never opens.
-    pub(super) fn DidBeginRendering(&self) {
+    /// A BeginMainFrame is a rendering opportunity for every attached
+    /// LocalFrame. A painted frame's loader takes it at its paint commit
+    /// (FrameTree::CommitPaint); a frame this update does not paint (not yet
+    /// laid out, throttled, or committed after the Page's last paint) takes
+    /// it here, so its DOMContentLoaded and load never wait on a rendering
+    /// gate that would not open.
+    pub(super) fn DidBeginRenderingForUnpaintedFrames(&self) {
         let frames: Vec<_> = self.frames.borrow().values().cloned().collect();
         for frame in frames {
-            let active = frame.navigation.borrow().active.clone();
-            if let Some(active) = active {
-                let committed = active.committed.get();
-                let engine = active.engine.try_borrow_mut();
-                browser_tracing::instant(
-                    "loader",
-                    "ChildFrameRenderingOpportunity",
-                    &[
-                        ("committed", committed as u8 as f64),
-                        ("engine_available", engine.is_ok() as u8 as f64),
-                    ],
-                );
-                if let (true, Ok(mut engine)) = (committed, engine) {
-                    engine.Apply(loader::LoaderMutation::DidBeginRendering).expect("loader input cannot fail");
-                }
+            let painted = frame.CurrentDocument().is_some_and(|doc| {
+                doc.view.DidFirstLayout() && !doc.view.ShouldSkipLifecycle(&doc)
+            });
+            if !painted {
+                frame.DidBeginRendering();
             }
         }
     }
@@ -489,26 +480,30 @@ impl FrameTree {
     }
 }
 impl LocalFrame {
+    /// DocumentLoader's rendering opportunity for this frame's committed
+    /// child loader (the local root's runs through the Page's LoaderEngine).
+    pub(super) fn DidBeginRendering(&self) {
+        let active = self.navigation.borrow().active.clone();
+        if let Some(active) = active {
+            let committed = active.committed.get();
+            let engine = active.engine.try_borrow_mut();
+            browser_tracing::instant(
+                "loader",
+                "ChildFrameRenderingOpportunity",
+                &[
+                    ("committed", committed as u8 as f64),
+                    ("engine_available", engine.is_ok() as u8 as f64),
+                ],
+            );
+            if let (true, Ok(mut engine)) = (committed, engine) {
+                engine.Apply(loader::LoaderMutation::DidBeginRendering).expect("loader input cannot fail");
+            }
+        }
+    }
     pub(super) fn WindowPerformanceTiming(
         &self,
     ) -> Option<Rc<webapi::realm_global::WindowPerformanceTiming>> {
         Some(self.window_performance_timing.borrow().clone())
-    }
-    pub(super) fn MarkNavigationDirty(&self) {
-        if let Some(domain) = self.domain.upgrade() {
-            domain.dirty.set(true);
-            if let Some(page) = domain.main_frame.Page() {
-                page.ScheduleVisualUpdate();
-                if let Some(runtime) = self.runtime.borrow().as_ref() {
-                    runtime
-                        .document
-                        .borrow()
-                        .GetDocument()
-                        .Lifecycle()
-                        .ScheduleVisualUpdate();
-                }
-            }
-        }
     }
     /// FrameLoader::StartNavigation -> LocalFrameClient::BeginNavigation for
     /// this frame's own navigation (`request.target` is the frame itself):
@@ -1046,7 +1041,7 @@ impl LoaderHost for FrameLoaderHost {
             domain.BindChildEventHandler(frame.state.Identity());
         }
         owner.committed.set(true);
-        frame.MarkNavigationDirty();
+        frame.ScheduleVisualUpdate();
     }
     fn PrepareDocumentServices(&mut self, _: &str) -> LoaderDocumentServices {
         let owner = &self.0;
@@ -1073,7 +1068,7 @@ impl LoaderHost for FrameLoaderHost {
             // render it; that paint is also the child's first rendering
             // opportunity, which releases its DOMContentLoaded and load.
             if let Some(frame) = self.0.frame.upgrade() {
-                frame.MarkNavigationDirty();
+                frame.ScheduleVisualUpdate();
             }
         }
         Ok(LoaderResourceReport {
@@ -1093,7 +1088,7 @@ impl LoaderHost for FrameLoaderHost {
             if let Some(domain) = frame.domain.upgrade() {
                 domain.QueueOwnerLoadEvent(&frame, delay);
             }
-            frame.MarkNavigationDirty();
+            frame.ScheduleVisualUpdate();
         }
     }
     fn DidFailLoad(&mut self, message: &str) {
@@ -1117,7 +1112,7 @@ impl document_resources::DocumentResourceHost for FrameDocumentLoader {
             return;
         }
         if let Some(frame) = self.frame.upgrade() {
-            frame.MarkNavigationDirty();
+            frame.ScheduleVisualUpdate();
         }
     }
     fn PresentVideoFrame(&self, _: u64, _: image_resource::VideoFrameResource) {

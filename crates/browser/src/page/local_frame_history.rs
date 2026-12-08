@@ -119,7 +119,7 @@ impl FrameTree {
         loader.CommitHistoryTraversalWithoutScript(&mut document.borrow_mut(), snapshot);
         if let Some(child) = self.Frame(frame) {
             child.navigation.borrow_mut().pending_history_restore = None;
-            child.MarkNavigationDirty();
+            child.ScheduleVisualUpdate();
         }
         if let Some(page) = self.main_frame.Page() {
             if frame == self.root {

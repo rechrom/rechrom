@@ -1810,9 +1810,10 @@ impl PageState {
     }
 
     /// SelectionEditor's posted text-overflow layout invalidations for `doc`
-    /// (LayoutMutation::Selection), applied before its layout. Returns
+    /// (LayoutMutation::Selection), run as the posted task (PageState::
+    /// RunTextOverflowLayoutInvalidationTasks) for every frame. Returns
     /// whether layout was invalidated.
-    fn ApplyFrameTextOverflowLayoutInvalidations(&self, doc: &FrameDocument) -> bool {
+    pub(super) fn ApplyFrameTextOverflowLayoutInvalidations(&self, doc: &FrameDocument) -> bool {
         let pending =
             std::mem::take(&mut *doc.pending_text_overflow_layout_invalidations.borrow_mut());
         if pending.is_empty() {
@@ -1853,16 +1854,9 @@ impl PageState {
     ) -> Option<bool> {
         let mut trace = browser_tracing::span("layout", "Page.UpdateFrameStyleAndLayout");
         let size_changed = self.UpdateFrameViewSize(frame, doc)?;
-        // Kept: the local root's text-overflow invalidations run as their
-        // posted task (PageState::RunTextOverflowLayoutInvalidationTasks); an
-        // iframe's are applied at its next layout until those tasks reach
-        // every frame (R1 step 2).
-        let text_overflow_invalidated = frame.state.Owner().is_some()
-            && self.ApplyFrameTextOverflowLayoutInvalidations(doc);
         self.UpdateFrameStyle(frame, doc);
         let revision = doc.document.borrow().GetMeasurementGeometryRevision();
         let geometry_current = !size_changed
-            && !text_overflow_invalidated
             && doc.layout_revision.get() == Some(revision)
             && doc.layout.borrow().Query().Output().is_some()
             && crate::page::lifecycle::layout_step::MeasurementInputsMatch(

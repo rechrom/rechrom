@@ -150,7 +150,7 @@ impl SelectControlHost for FrameClient {
                 },
             ));
         }
-        owners.page.ScheduleVisualUpdate();
+        owners.frame.ScheduleVisualUpdate();
     }
     fn HasLayoutBox(&self, node: u64) -> bool {
         self.SelectControlWithLayout(|layout| {

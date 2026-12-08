@@ -486,7 +486,7 @@ impl PointerFrameState {
                 .document
                 .ApplyDOMMutation(&mutation)
                 .unwrap_or_else(|error| std::panic::panic_any(error));
-            frame.MarkNavigationDirty();
+            frame.ScheduleVisualUpdate();
         } else {
             self.page.ApplyDOMMutationWithoutScript(&mutation);
         }
@@ -494,7 +494,7 @@ impl PointerFrameState {
     fn InvalidatePaintForNode(&self, node: u64) {
         if self.Document().borrow_mut().InvalidatePaintForNode(node) {
             if let Some((frame, _)) = &self.child {
-                frame.MarkNavigationDirty();
+                frame.ScheduleVisualUpdate();
             } else {
                 self.page.ScheduleFrame();
             }

@@ -59,7 +59,7 @@ impl LocalFrameScriptFactory {
                     .ApplyDOMMutation(&mutation)
                     .unwrap_or_else(|error| std::panic::panic_any(error));
                 if let Some(frame) = target.upgrade() {
-                    frame.MarkNavigationDirty();
+                    frame.ScheduleVisualUpdate();
                 }
             }
             WebApiEffect::Navigate(navigation) => {
@@ -69,7 +69,7 @@ impl LocalFrameScriptFactory {
             }
             WebApiEffect::AnimationTick { .. } => {
                 if let Some(frame) = target.upgrade() {
-                    frame.MarkNavigationDirty();
+                    frame.ScheduleVisualUpdate();
                 }
             }
         });
@@ -90,7 +90,7 @@ impl LocalFrameScriptFactory {
                     return;
                 }
                 if let Some(frame) = invalidation_frame.upgrade() {
-                    frame.MarkNavigationDirty();
+                    frame.ScheduleVisualUpdate();
                 }
             }),
         );
@@ -317,7 +317,7 @@ impl LocalFrameScriptFactory {
                     }
                 }
             }
-            if let Some(frame) = target.upgrade() { frame.MarkNavigationDirty(); }
+            if let Some(frame) = target.upgrade() { frame.ScheduleVisualUpdate(); }
             Ok(())
         }));
         window

@@ -30,14 +30,40 @@ impl LocalFrame {
     pub(crate) fn CurrentDocument(&self) -> Option<Rc<FrameDocument>> {
         self.runtime.borrow().clone()
     }
-    /// PageAnimator::ScheduleVisualUpdate for this frame.
+    /// LocalFrameView::ScheduleAnimation -> PageAnimator::
+    /// ScheduleVisualUpdate(frame) (core/frame/local_frame_view.cc,
+    /// core/page/page_animator.cc), the same for the main frame and every
+    /// iframe: the frame tree records that a local frame needs its
+    /// lifecycle, so no retained artifact skips it (LocalFrameView::
+    /// UpdateLifecyclePhases runs every non-throttled local frame), and the
+    /// local root's Page schedules the animation frame. The Document's
+    /// lifecycle state is left as it is.
+    pub(crate) fn ScheduleAnimation(&self) -> bool {
+        let Some(tree) = self.Tree() else {
+            return false;
+        };
+        tree.dirty.set(true);
+        let Some(page) = tree.Page() else {
+            return false;
+        };
+        page.ScheduleVisualUpdate();
+        true
+    }
+    /// Document::ScheduleLayoutTreeUpdate (core/dom/document.cc) for this
+    /// frame's Document, then ScheduleAnimation: one request for the main
+    /// frame and every iframe. The Document rewinds its lifecycle to
+    /// kVisualUpdatePending.
     pub(crate) fn ScheduleVisualUpdate(&self) {
-        if self.IsMainFrame() {
-            if let Some(page) = self.Page() {
-                page.ScheduleVisualUpdate();
+        if !self.ScheduleAnimation() {
+            return;
+        }
+        if let Some(doc) = self.CurrentDocument() {
+            // An owner that reports while it still holds its Document (a
+            // focus-state or parser receiver) already scheduled that
+            // Document's update; never re-borrow it here.
+            if let Ok(owner) = doc.document.Handle().try_borrow() {
+                owner.GetDocument().Lifecycle().ScheduleVisualUpdate();
             }
-        } else {
-            self.MarkNavigationDirty();
         }
     }
 }

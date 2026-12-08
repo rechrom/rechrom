@@ -313,10 +313,10 @@ impl Page {
         }
         self.begin_frame.last_frame = Some((args.source_id, args.sequence_number));
         // BeginMainFrame is a rendering opportunity for every attached local
-        // frame, whether or not this update produces new paint for it. A
-        // child Document that commits after the Page's last paint commit
-        // still reaches its first rendering opportunity here.
-        self.state.FrameTree().DidBeginRendering();
+        // frame. Painted frames take it at their paint commit; a frame this
+        // update cannot paint (not laid out yet, throttled, or committed
+        // after the Page's last paint) takes it here.
+        self.state.FrameTree().DidBeginRenderingForUnpaintedFrames();
         let prologue_trace = browser_tracing::span("lifecycle", "Page.BeginMainFramePrologue");
         let render_start = self.state.InteractionEventClock().Now();
         let performance = self.state.MainWindowPerformanceTiming().EventTimingSource();

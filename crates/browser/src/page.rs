@@ -1412,32 +1412,20 @@ impl PageState {
     /// SelectionEditor posts this invalidation to the internal-default task
     /// runner so the synchronous selection/hit-test transaction has fully
     /// unwound before LayoutNG is dirtied. Page owns only task routing; the
-    /// source invalidation walk remains in Layout.
+    /// source invalidation walk remains in Layout. Each local frame's
+    /// SelectionEditor posts to its own Document's runner; one task turn
+    /// runs them for every frame, the main frame's included.
     fn RunTextOverflowLayoutInvalidationTasks(&self) {
-        let pending =
-            std::mem::take(&mut *self.main.Current().pending_text_overflow_layout_invalidations.borrow_mut());
-        if pending.is_empty() {
-            return;
-        }
-        let invalidated = {
-            let current_main = self.main.Current();
-            let mut layout = current_main.layout.borrow_mut();
-            let current_main = self.main.Current();
-            let owner = current_main.document.borrow();
-            pending.into_iter().fold(false, |changed, node_id| {
-                layout
-                    .Apply(owner.GetDocument(), layout::mutation::LayoutMutation::Selection(
-                        layout::queries::selection::SelectionMutation::InvalidateTextOverflowLayoutForNode {
-                            node_id,
-                        },
-                    ))
-                    .layout
-                    || changed
-            })
-        };
-        if invalidated {
-            self.InvalidateLayoutOutput();
-            self.ScheduleVisualUpdate();
+        for frame in self.FrameTree().FramesInTreeOrder() {
+            let Some(doc) = frame.CurrentDocument() else {
+                continue;
+            };
+            if self.ApplyFrameTextOverflowLayoutInvalidations(&doc) {
+                // LayoutObject::SetNeedsLayout: the frame's resident result
+                // is no longer current for its next layout.
+                doc.layout_revision.set(None);
+                frame.ScheduleVisualUpdate();
+            }
         }
     }
 
@@ -1607,62 +1595,64 @@ impl PageState {
     }
 }
 
-// The frame environment's change points into the Document's StyleEngine
+// The frame environment's change points into each Document's StyleEngine
 // (StyleMutation::{FontMetricsChanged, ThemeChanged, MediaChanged}). Each
 // writer of an underlying fact (ConstraintSpace size, device scale and zoom,
 // preferred color scheme, forced colors) calls the matching method right
 // after its write, as Blink's writers call StyleEngine::
-// MediaQueryAffectingValueChanged / PlatformColorsChanged. The returned
-// invalidation is dropped: every writer already dirties style through its
-// own path (InvalidateStyle / ApplyInvalidation), and StyleEngine records
-// its own dirty state.
+// MediaQueryAffectingValueChanged / PlatformColorsChanged. A Page-wide fact
+// reaches every local frame's Document, the main frame's included, in one
+// walk; each frame whose style changed schedules its own update.
 impl PageState {
-    fn FrameMediaValues(
-        &self,
-    ) -> style::media_queries::media_values_cached::MediaValuesCachedData {
-        crate::page::lifecycle::style_step::MediaValuesForLayout(
-            &self.constraints.borrow(),
-            self.preferred_color_scheme.get(),
-            self.forced_colors.get(),
-        )
-    }
-    /// StyleEngine::StyleEngine (core/css/style_engine.cc:251-286): a new Document's
-    /// StyleEngine binds its CSSFontSelector, LayoutTheme and MediaValues.
+    /// StyleEngine::StyleEngine (core/css/style_engine.cc:251-286): the main
+    /// frame's new Document binds its CSSFontSelector, LayoutTheme and
+    /// MediaValues, as an iframe's does (LocalFrame::SetRuntime).
     fn AttachStyleEnvironment(&self) {
-        let media = self.FrameMediaValues();
-        let _ = crate::page::lifecycle::style_step::AttachStyleEnvironment(
-            &mut self.main.Current().style.borrow_mut(),
-            &mut self.main.Current().document.borrow_mut(),
-            &self.constraints.borrow(),
-            media,
-            self.main.Current().StyleFontMetrics(),
-        );
+        self.main.Current().AttachStyleEnvironment(&self.FrameStyleEnvironment());
     }
-    /// Document::MediaQueryAffectingValueChanged (core/dom/document.cc:1204-1211).
-    pub(super) fn MediaQueryAffectingValueChanged(&self) {
-        let media = self.FrameMediaValues();
-        let _ = crate::page::lifecycle::style_step::MediaQueryAffectingValueChanged(
-            &mut self.main.Current().style.borrow_mut(),
-            &mut self.main.Current().document.borrow_mut(),
-            media,
-        );
+    /// LocalFrameView::SetLayoutSizeInternal -> Document::
+    /// MediaQueryAffectingValueChanged(kViewport) (core/dom/document.cc:
+    /// 1204-1211) for the local root's Document: the host viewport is the
+    /// main frame's size (an iframe's comes from its owner's layout,
+    /// PageState::UpdateFrameViewSize).
+    fn MediaQueryAffectingValueChanged(&self) {
+        self.main.Current().MediaQueryAffectingValueChanged(&self.FrameStyleEnvironment());
     }
     /// LocalFrame::MediaQueryAffectingValueChangedForLocalSubtree
     /// (core/frame/local_frame.cc:1824-1833): a Page-wide media fact (preferred color
-    /// scheme, forced colors) reaches the root Document and every local child
-    /// frame's Document.
+    /// scheme, forced colors) reaches every local frame's Document.
     pub(super) fn MediaQueryAffectingValueChangedForLocalSubtree(&self) {
-        self.MediaQueryAffectingValueChanged();
-        self.FrameTree().ChildFramesMediaQueryAffectingValueChanged();
+        let environment = self.FrameStyleEnvironment();
+        for frame in self.FrameTree().FramesInTreeOrder() {
+            let Some(doc) = frame.CurrentDocument() else {
+                continue;
+            };
+            doc.MediaQueryAffectingValueChanged(&environment);
+            if !doc.styles_resolved.get() {
+                frame.ScheduleVisualUpdate();
+            }
+        }
     }
     /// LayoutTheme platform change -> StyleEngine::PlatformColorsChanged
-    /// (core/css/style_engine.cc:1388-1402).
+    /// (core/css/style_engine.cc:1388-1402) for every local frame's Document
+    /// (Page::PlatformColorsChanged walks every frame).
     fn NativeThemeChanged(&self) {
-        let _ = crate::page::lifecycle::style_step::NativeThemeChanged(
-            &mut self.main.Current().style.borrow_mut(),
-            &mut self.main.Current().document.borrow_mut(),
-            &self.constraints.borrow(),
-        );
+        for frame in self.FrameTree().FramesInTreeOrder() {
+            let Some(doc) = frame.CurrentDocument() else {
+                continue;
+            };
+            let invalidation = crate::page::lifecycle::style_step::NativeThemeChanged(
+                &mut doc.style.borrow_mut(),
+                &mut doc.document.borrow_mut(),
+                &doc.constraints.borrow(),
+            );
+            if invalidation.style {
+                doc.styles_resolved.set(false);
+            }
+            if invalidation.needs_lifecycle() {
+                frame.ScheduleVisualUpdate();
+            }
+        }
     }
 }
 
