@@ -756,7 +756,6 @@ const IMPL_OWNER_MODULES: &[&str] = &[
     // The in-Page presenter (tests and RenderHtml) holds the impl half; its
     // production stand-in mirrors the same entry signatures.
     "crates/browser/src/page/synchronous_presenter/present.rs",
-    "crates/browser/src/page/synchronous_presenter/absent.rs",
     "crates/browser/src/page/compositor_input.rs",
 ];
 
@@ -1189,7 +1188,8 @@ fn check_facade_names(file: &Path, krate: &str, allowed: &dyn Fn(&str, bool) -> 
     let test_file = file.components().any(|c| c.as_os_str() == "tests")
         || name == "tests.rs"
         || name.ends_with("_tests.rs")
-        || name.ends_with("_test.rs");
+        || name.ends_with("_test.rs")
+        || declared_under_cfg_test(file);
     // Rust line comments may cite anything; code may not name it.
     let lines: Vec<&str> = text.lines().map(|line| line.split("//").next().unwrap_or("")).collect();
 
@@ -3235,13 +3235,9 @@ fn browser_reaches_frame_tree_through_accessor() {
 #[test]
 fn browser_frame_code_page_access_only_goes_down() {
     const ALLOWED: &[(&str, usize)] = &[
-        ("page/animations.rs", 1),
-        ("page/compositor_input.rs", 2),
-        ("page/main_compositor.rs", 2),
-        ("page/page_scale.rs", 1),
-        ("page/scroll.rs", 1),
-        ("page/synchronous_presenter/absent.rs", 6),
-        ("page/synchronous_presenter/present.rs", 9),
+        ("page/synchronous_presenter/present.rs", 1),
+        ("page/visual_viewport.rs", 1),
+        ("page/widget.rs", 3),
     ];
     // The Page core may name PageState freely: its lifecycle, construction
     // and frame API, and the Page-level owner Page::GetChromeClient's
@@ -3319,6 +3315,7 @@ fn browser_main_frame_branches_are_cited() {
         // FrameNavigationClient::IsMainFrame (FrameLoadRequest and the
         // Navigation API top-level gate) and FrameLoader::StartNavigation's
         // SetRequestContextFrameType.
+        ("page/anchor_navigation.rs", 2),
         // LocalFrameView::GetScrollableArea: the RootFrameViewport is the
         // main frame's alone.
         ("page/frame_view_host.rs", 1),
