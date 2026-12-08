@@ -88,6 +88,31 @@ fn new_engine(space: &ConstraintSpace) -> LayoutEngine {
     engine
 }
 
+/// Document::UpdateStyleAndLayoutTree's layout-tree stage and
+/// LocalFrameView::UpdateLayout to PrePaint over `owner`, through the DOM and
+/// Layout doors the Page's lifecycle drives; returns a second owner of the
+/// resident result.
+fn layout_persistent_document(
+    engine: &mut LayoutEngine,
+    owner: &mut dom::DOM,
+    interaction: &dom::UserInteractionState,
+    space: &ConstraintSpace,
+) -> LayoutResultHandle {
+    use dom::DOMLayoutMutations;
+    let mut heap_scope = foundation::LayoutHeapScope::new();
+    owner.EmitConstraints(space, |document, mutation| {
+        engine.Apply(document, mutation);
+    });
+    owner.UpdateLayoutTree(engine, interaction);
+    engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
+    heap_scope.DeferCollection();
+    engine
+        .GetLayoutResult()
+        .expect("successful layout has fragments")
+        .Handle()
+        .clone()
+}
+
 fn geometry(handle: &LayoutResultHandle, out: &mut Vec<(u64, f64, f64, f64, f64)>) {
     fn visit(fragment: PaintFragmentCursor<'_>, out: &mut Vec<(u64, f64, f64, f64, f64)>) {
         let offset = fragment.ViewOffsetInContainer();
@@ -223,7 +248,7 @@ fn retained_style_inputs_survive_dom_replacement_and_collection() {
                 style::mutation::StyleMutation::InteractionStateChanged(interaction.clone()),
             );
             styles.Update(&mut owner).unwrap();
-            browser::LayoutPersistentDocument(&mut engine, &mut owner, &interaction, &space);
+            layout_persistent_document(&mut engine, &mut owner, &interaction, &space);
             let canonical = owner
                 .GetDocument()
                 .ResolvedStyleFor(html)
@@ -262,10 +287,10 @@ fn retained_style_inputs_survive_dom_replacement_and_collection() {
             "resident comparison inputs must survive collection"
         );
         let actual =
-            browser::LayoutPersistentDocument(&mut engine, &mut owner, &interaction, &space);
+            layout_persistent_document(&mut engine, &mut owner, &interaction, &space);
         let mut fresh = LayoutEngine::new(&registry);
         let expected =
-            browser::LayoutPersistentDocument(&mut fresh, &mut owner, &interaction, &space);
+            layout_persistent_document(&mut fresh, &mut owner, &interaction, &space);
         let mut actual_geometry = Vec::new();
         let mut expected_geometry = Vec::new();
         geometry(&actual, &mut actual_geometry);
@@ -405,7 +430,7 @@ fn complete_dom_projection_matches_fresh_after_input_changes() {
             style_engine
                 .Update(&mut owner)
                 .expect("style update");
-            let actual = browser::LayoutPersistentDocument(
+            let actual = layout_persistent_document(
                 &mut engine,
                 &mut owner,
                 &Default::default(),
@@ -423,7 +448,7 @@ fn complete_dom_projection_matches_fresh_after_input_changes() {
                 }
             }
             let mut fresh_engine = LayoutEngine::new(&registry);
-            let fresh = browser::LayoutPersistentDocument(
+            let fresh = layout_persistent_document(
                 &mut fresh_engine,
                 &mut owner,
                 &Default::default(),

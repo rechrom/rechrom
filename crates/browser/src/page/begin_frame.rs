@@ -52,35 +52,20 @@ impl Page {
         }
         Ok(())
     }
-    pub(super) fn PresentedFrameHasCurrentLayoutResult(&self) -> bool {
-        self.frame.as_ref().is_some_and(|frame| {
-            self.state
-                .MainDocument().layout
-                .borrow()
-                .GetLayoutResult()
-                .is_some_and(|resident| {
-                    resident.PtrEq(&frame.fragments)
-                        && PaintFragmentCursor::TryFromHandle(&frame.fragments).is_some()
-                })
-        })
-    }
-
     /// EventHandler requires a committed fragment/PrePaint snapshot before it
     /// enters hit testing. An ordinary input task is not itself a BeginFrame,
     /// but it cannot defer this synchronous lifecycle barrier to the next pulse:
-    /// a retained LayoutResult handle may already have had its paint state
-    /// invalidated by script, focus, or a geometry query.
+    /// script, focus or a geometry query may have left a frame's Document
+    /// below kPaintClean since the presented frame.
     pub(super) fn CompleteLifecycleForImmediateInput(&mut self) -> io::Result<()> {
-        let frame_current = self.PresentedFrameHasCurrentLayoutResult();
-        if !self.state.dirty.get() && self.frame.is_some() && frame_current {
+        let frames_clean = self.HasPresentedFrame() && self.state.AllFramesPaintClean();
+        if !self.state.dirty.get() && frames_clean {
             return Ok(());
         }
-        if self.frame.is_some() && !frame_current {
-            // A shared resident paint sidecar can be superseded by a newer
-            // Layout publication before Page has frozen its replacement frame.
-            // Immediate EventHandler input requires PrePaint/Paint now; merely
-            // entering UpdateFrameIfNeeded while `dirty == false` would return
-            // the stale handle straight back to hit testing.
+        if self.HasPresentedFrame() && !frames_clean {
+            // A forced layout replaced the resident result without Paint:
+            // the lifecycle must run even though no visual update was
+            // scheduled since.
             self.state.ScheduleVisualUpdate();
         }
         let executing = std::mem::replace(&mut self.begin_frame.executing, true);
@@ -235,9 +220,26 @@ impl Page {
         self.state.FrameTree().DidBeginRenderingForUnpaintedFrames();
         let prologue_trace = browser_tracing::span("lifecycle", "Page.BeginMainFramePrologue");
         let render_start = self.state.InteractionEventClock().Now();
-        let performance = self.state.MainWindowPerformanceTiming().EventTimingSource();
-        performance.OnBeginMainFrame(args.source_id);
-        performance.SetRenderStartTimeForPendingEvents(render_start);
+        // WindowPerformance::OnBeginMainFrame / SetRenderStartTime of every
+        // local frame's Window (event timing is per Window).
+        {
+            let main = self.state.MainWindowPerformanceTiming().EventTimingSource();
+            main.OnBeginMainFrame(args.source_id);
+            main.SetRenderStartTimeForPendingEvents(render_start);
+        }
+        for frame in self.state.FrameTree().FramesInTreeOrder() {
+            if Rc::ptr_eq(&frame, &self.state.FrameTree().main_frame) {
+                continue;
+            }
+            if let Some(performance) = frame
+                .window_performance_timing
+                .borrow()
+                .ExistingEventTimingSource()
+            {
+                performance.OnBeginMainFrame(args.source_id);
+                performance.SetRenderStartTimeForPendingEvents(render_start);
+            }
+        }
         drop(prologue_trace);
         self.begin_frame.requested = false;
         self.state.animation_begin_frame_requested.set(false);
@@ -248,27 +250,10 @@ impl Page {
         let result = (|| {
             let profile = browser_tracing::profile_input()
                 .then(Instant::now);
-            // A synchronous CSSOM geometry query may have advanced Layout
-            // without running PrePaint/Paint.  That retires the fragment
-            // result owned by the presented frame, so hit testing must first
-            // finish the pending lifecycle and use the new canonical result.
-            // This is only an ownership/currentness check; no fragment data is
-            // copied across the Page boundary.
-            let frame_layout_current = self.PresentedFrameHasCurrentLayoutResult();
-            trace.set(
-                "frame_layout_current_before_input",
-                frame_layout_current as u8 as f64,
-            );
-            if self.frame.is_none() || !frame_layout_current {
-                if self.frame.is_some() {
-                    self.state.ScheduleVisualUpdate();
-                }
-                debug_assert!(
-                    self.frame.is_none() || self.state.dirty.get(),
-                    "a newer Layout result must keep the Page lifecycle dirty until Paint"
-                );
-                self.UpdateFrameAndStartVisibleDeferredImages()?;
-            }
+            // WebFrameWidgetImpl::BeginMainFrame runs input and animation
+            // before the one lifecycle update; a hit test that needs current
+            // geometry forces its own (LayoutView::HitTest ->
+            // UpdateLifecycleToPrePaintClean through the frame view).
             if self.state.MainDocument().Resources().expect("main Document resources").HasAnimatedImages() {
                 let mut client = self.state.MainDocument().ResourceClient();
                 self.state.MainDocument().Resources().expect("main Document resources").SampleAnimatedImages(
@@ -346,77 +331,95 @@ impl Page {
                     return Err(io::Error::other(error.to_string()));
                 }
             }
-            // The scroll event observes the new visual scroll offset. Commit
-            // the retained scroll properties before script geometry queries;
-            // otherwise getBoundingClientRect() would rebuild layout merely to
-            // discover the offset that the compositor already applied.
-            if self.state.HasPendingScrollEvents() {
-                self.state.ApplyPendingScrollUpdates(self.frame.as_mut());
-            }
-            // CSSOM View scroll steps run in the rendering opportunity before
-            // requestAnimationFrame callbacks. Keep them off the ordinary task
-            // queue so page loading cannot delay scroll-driven lazy loading.
             scroll_trace.set("autoscroll", autoscroll_active as u8 as f64);
             drop(scroll_trace);
-            if let Some(scripts) = self.MainWindow() {
-                let _trace = browser_tracing::span("lifecycle", "Page.DispatchPendingScrollEvents");
-                scripts.DispatchScrollEvents();
+            // PageAnimator::ServiceScriptedAnimations
+            // (core/page/page_animator.cc) for every local frame in tree
+            // order: the scroll events the frame's ScrollableAreas queued
+            // (CSSOM View scroll steps run before requestAnimationFrame; they
+            // stay off the ordinary task queue so page loading cannot delay
+            // scroll-driven lazy loading), the document timeline takes the
+            // frame time (DocumentAnimations::
+            // UpdateAnimationTimingForAnimationFrame, document_animations.cc:
+            // 189-207), then the frame's requestAnimationFrame callbacks.
+            let frames = self.state.FrameTree().FramesInTreeOrder();
+            for frame in &frames {
+                if let Some(window) = frame.DomWindow() {
+                    let _trace =
+                        browser_tracing::span("lifecycle", "Page.DispatchPendingScrollEvents");
+                    window.DispatchScrollEvents();
+                }
             }
             let input_done = profile.map(|start| start.elapsed());
-            {
+            for frame in &frames {
+                let Some(doc) = frame.CurrentDocument() else {
+                    continue;
+                };
                 let _trace = browser_tracing::span("lifecycle", "Page.AnimateBeginFrame");
-                self.state
-                    .ApplyAnimationMutation(animation::AnimationMutation::BeginFrame {
+                self.state.ApplyFrameAnimationMutation(
+                    frame,
+                    &doc,
+                    animation::AnimationMutation::BeginFrame {
                         source_id: args.source_id,
                         begin_frame_sequence: args.sequence_number,
                         frame_time: args.frame_time,
-                    });
-                // PageAnimator::ServiceScriptedAnimations: the document
-                // timeline takes the frame time (a DOMHighResTimeStamp) and
-                // DocumentAnimations::UpdateAnimationTimingForAnimationFrame
-                // runs before the requestAnimationFrame callbacks
-                // (page_animator.cc, document_animations.cc:189-207).
-                let timeline_time = self
-                    .state
-                    .MainWindowPerformanceTiming()
+                    },
+                );
+                // The frame's own Window clock maps the frame time to its
+                // DOMHighResTimeStamp.
+                let timeline_time = frame
+                    .window_performance_timing
+                    .borrow()
                     .MonotonicTimeToDOMHighResTimeStamp(args.frame_time);
-                self.state.ApplyAnimationMutation(
+                self.state.ApplyFrameAnimationMutation(
+                    frame,
+                    &doc,
                     animation::AnimationMutation::UpdateAnimationTimingForAnimationFrame {
                         timeline_time,
                     },
                 );
+                if let Some(window) = frame.DomWindow() {
+                    let _trace =
+                        browser_tracing::span("lifecycle", "Page.RunAnimationFrameCallbacks");
+                    window.ServiceScriptedAnimations(args.frame_time);
+                }
             }
-            if let Some(scripts) = self.MainWindow() {
-                let _trace = browser_tracing::span("lifecycle", "Page.RunAnimationFrameCallbacks");
-                scripts.ServiceScriptedAnimations(args.frame_time);
-            }
-            {
+            for frame in &frames {
+                let Some(doc) = frame.CurrentDocument() else {
+                    continue;
+                };
                 // PendingAnimations::Update (pending_animations.cc:62-200):
                 // the script animations' pending play / pause tasks commit
                 // at this frame's timeline time; their ready promises settle
                 // in a posted task. PageAnimator::PostAnimate then unlocks
                 // the animation clock when no requestAnimationFrame waits.
                 let _trace = browser_tracing::span("lifecycle", "Page.UpdatePendingAnimations");
-                self.state
-                    .ApplyAnimationMutation(animation::AnimationMutation::UpdatePendingAnimations);
-                let notified = self
-                    .state
-                    .MainDocument().animation_engine
+                self.state.ApplyFrameAnimationMutation(
+                    frame,
+                    &doc,
+                    animation::AnimationMutation::UpdatePendingAnimations,
+                );
+                let notified = doc
+                    .animation_engine
                     .borrow()
                     .ScriptAnimations()
                     .HasNotifications();
-                let pending_raf = self
-                    .MainWindow()
-                    .is_some_and(|scripts| scripts.HasPendingAnimationFrames());
-                if let Some(scripts) = self.MainWindow() {
-                    if notified {
-                        scripts.PostAnimationNotifications();
-                    }
+                let window = frame.DomWindow();
+                let pending_raf = window
+                    .as_ref()
+                    .is_some_and(|window| window.HasPendingAnimationFrames());
+                if let (Some(window), true) = (&window, notified) {
+                    window.PostAnimationNotifications();
                 }
-                self.state.ApplyAnimationMutation(animation::AnimationMutation::PostAnimate {
-                    next_frame_has_pending_raf: pending_raf,
-                });
+                self.state.ApplyFrameAnimationMutation(
+                    frame,
+                    &doc,
+                    animation::AnimationMutation::PostAnimate {
+                        next_frame_has_pending_raf: pending_raf,
+                    },
+                );
             }
+            drop(frames);
             let animation_done = profile.map(|start| start.elapsed());
             self.UpdateFrameAndStartVisibleDeferredImages()?;
             let lifecycle_done = profile.map(|start| start.elapsed());
@@ -451,7 +454,14 @@ impl Page {
             // paint plus any synchronous script queries since the last frame.
             // TakeMetrics emits the full `FontEngine.Metrics.*` instants; the
             // frame span carries the headline counts for attribution.
-            let fonts = self.state.system_fonts.borrow().TakeFontEngineMetrics();
+            let fonts = self
+                .state
+                .constraints
+                .borrow()
+                .font_engine
+                .clone()
+                .map(|engine| engine.with_mut(|engine| engine.TakeMetrics()))
+                .unwrap_or_default();
             trace.set("font_shape_calls", fonts.shape_calls as f64);
             trace.set("font_shaped_code_units", fonts.shaped_code_units as f64);
             trace.set("font_shape_cache_hits", fonts.shape_cache_hits as f64);
@@ -463,7 +473,7 @@ impl Page {
         trace.set("success", result.is_ok() as u8 as f64);
         trace.set(
             "presented_sequence",
-            self.frame.as_ref().map_or(0, |frame| frame.sequence) as f64,
+            self.painted_sequence.unwrap_or(0) as f64,
         );
         result
     }
@@ -481,20 +491,15 @@ impl Page {
         let executing = std::mem::replace(&mut self.begin_frame.executing, true);
         let completion_scope = self.state.MainFrameLoader().BeginRenderingOpportunity();
         let result = (|| {
-            let frame_layout_current = self.PresentedFrameHasCurrentLayoutResult();
-            if self.frame.is_none() || !frame_layout_current {
-                debug_assert!(
-                    self.frame.is_none() || self.state.dirty.get(),
-                    "a newer Layout result must keep the Page lifecycle dirty until Paint"
-                );
+            // Before the first frame, the queued input waits for geometry.
+            if !self.HasPresentedFrame() {
                 self.UpdateFrameAndStartVisibleDeferredImages()?;
             }
             self.DrainFrameInputsWith(raf_aligned)?;
-            if self.state.HasPendingScrollEvents() {
-                self.state.ApplyPendingScrollUpdates(self.frame.as_mut());
-            }
-            if let Some(scripts) = self.MainWindow() {
-                scripts.DispatchScrollEvents();
+            for frame in self.state.FrameTree().FramesInTreeOrder() {
+                if let Some(window) = frame.DomWindow() {
+                    window.DispatchScrollEvents();
+                }
             }
             self.UpdateFrameAndStartVisibleDeferredImages()?;
             self.UpdateCursor();
@@ -514,7 +519,7 @@ impl Page {
         let mut dispatched = 0usize;
         // Loading may not have produced any hit-test geometry yet. Keep these
         // events queued rather than dispatching against an invented empty page.
-        if self.frame.is_none() {
+        if !self.HasPresentedFrame() {
             return Ok(());
         }
         // Clone only the queue owner so its client callback can synchronously

@@ -45,13 +45,12 @@ impl Page {
 
         // A candidate change can alter intrinsic geometry. Re-run the native
         // layout batch until the rounded content widths and selected sources
-        // stabilize, with the document size as the same finite convergence
-        // bound used by the container-query lifecycle.
-        let limit = self.state.MainDocument().document.borrow().GetDocument().NodeCount() + 1;
+        // stabilize; a repeated width set ends it, as the container-query
+        // lifecycle's convergence does.
         let mut observed = std::collections::HashSet::new();
         let mut iterations = 0usize;
         let mut responsive_images = 0usize;
-        for _ in 0..limit {
+        loop {
             let widths = {
                 let _trace = browser_tracing::span("lifecycle", "Page.CollectResponsiveAutoSizes");
                 let current_main = self.state.MainDocument();
@@ -98,8 +97,10 @@ impl Page {
                 break;
             }
             let _trace = browser_tracing::span("lifecycle", "Page.RelayoutResponsiveImages");
+            // The main frame's Document::UpdateStyleAndLayout step.
+            let main_frame = self.state.FrameTree().main_frame.clone();
             self.state
-                .LayoutWithContainerQueries(LayoutUpdateKind::Paint);
+                .UpdateFrameStyleAndLayout(&main_frame, &self.state.MainDocument(), LayoutUpdateKind::Paint);
         }
         trace.set("iterations", iterations as f64);
         trace.set("responsive_images", responsive_images as f64);

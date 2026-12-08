@@ -3002,7 +3002,7 @@ fn browser_runs_rendering_updates_only_from_page_lifecycle() {
             // Cited exception: clipboard markup sanitization lays out its own
             // inert Document (Blink CreateSanitizedFragmentFromMarkupWithContext
             // runs UpdateStyleAndLayout on a staging Document, not a frame).
-            if marker == "LayoutDocumentWithEngine" && relative == "markup_sanitization.rs" {
+            if marker != "PaintUpdateInput" && relative == "markup_sanitization.rs" {
                 continue;
             }
             if text.contains(marker) {

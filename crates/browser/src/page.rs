@@ -21,7 +21,6 @@ mod document_images;
 mod tasks;
 mod loading;
 mod compositor_host;
-mod animations;
 mod construction;
 mod routing;
 mod input;
@@ -857,15 +856,20 @@ struct PageState {
     /// The root LocalFrameView's PaintController and PaintArtifactCompositor
     /// inputs; a main-frame commit starts a new one.
     paint_engine: RefCell<paint::PaintEngine>,
-    system_fonts: RefCell<crate::page::lifecycle::font_step::SystemFontSession>,
+    /// The Page's platform font service (FontCache's platform half), lent to
+    /// a Document's FontEngine when its recorded system-font misses are
+    /// completed (FontEngine::CompleteSystemQueries).
+    system_fonts: RefCell<Box<dyn font_engine::system::SystemFontProvider>>,
     interaction_text_settings:
         RefCell<Option<interaction::embedder::hit_test::InteractionTextSettings>>,
     /// The widget needs a frame (ChromeClient::ScheduleAnimation).
     dirty: Cell<bool>,
-    // Only offsets have changed since the last completed presentation.
-    scroll_only: Cell<bool>,
-    // A stable image resource id published a new immutable content snapshot.
-    // This never means DOM, layout geometry or display-item recording changed.
+    /// An owner reported a Paint-visible change that left no Document
+    /// impact (a resource's content, a canvas frame, a paint-only
+    /// invalidation): the next update runs Paint rather than returning
+    /// early with every frame at kPaintClean (Blink runs PrePaint and
+    /// Paint at every BeginMainFrame; this is their dirty bit for that
+    /// early return).
     paint_resources_dirty: Cell<bool>,
     /// LayerTreeHost::SetNeedsAnimate for the next BeginFrame.
     animation_begin_frame_requested: Cell<bool>,
@@ -1207,7 +1211,6 @@ impl PageState {
             if self.ApplyFrameTextOverflowLayoutInvalidations(&doc) {
                 // LayoutObject::SetNeedsLayout: the frame's resident result
                 // is no longer current for its next layout.
-                doc.layout_revision.set(None);
                 frame.ScheduleVisualUpdate();
             }
         }
@@ -1222,69 +1225,11 @@ impl PageState {
     }
     fn InvalidateStylePreservingGeometryWithResources(&self, resources: ResourceReferenceDirty) {
         self.DocumentLifecycle().ScheduleVisualUpdate();
-        self.MainDocument().styles_resolved.set(false);
         self.MarkResourceReferencesDirty(resources);
         self.ScheduleVisualUpdate();
     }
     fn MarkResourceReferencesDirty(&self, resources: ResourceReferenceDirty) {
         self.MainDocument().MarkResourceReferencesDirty(resources);
-    }
-    /// Element::RecalcOwnStyle still installs a visually identical computed
-    /// style on its LayoutObject. Chromium performs that owner update during
-    /// UpdateStyleAndLayoutTree without scheduling Layout/PrePaint/Paint. Keep
-    /// the same identity/lifecycle here before a retained scroll or frame can
-    /// observe the canonical Element style.
-    fn SynchronizeNonVisualStyleOwners(&self) {
-        let main = self.MainDocument();
-        let (geometry_can_remain_current, owner_updates, geometry_revision) = {
-            let current_main = main.clone();
-            let owner = current_main.document.borrow();
-            let state = owner.GetDocument().StyleState();
-            (
-                main.styles_resolved.get()
-                    && state.impact.IsEmpty()
-                    && state.paint_style_nodes.is_empty()
-                    && !state.layout_inputs_require_tree
-                    && state.layout_tree_roots.is_empty()
-                    && state.layout_reattach_nodes.is_empty()
-                    && state.geometry_input_nodes.is_empty()
-                    && state.editing_input_nodes.is_empty(),
-                !state.layout_style_nodes.is_empty(),
-                state.measurement_geometry_revision,
-            )
-        };
-        let revision_needs_certification = main.layout_revision.get() != Some(geometry_revision);
-        if !geometry_can_remain_current || (!owner_updates && !revision_needs_certification) {
-            return;
-        }
-        let mut trace = browser_tracing::span("lifecycle", "Page.SynchronizeNonVisualStyleOwners");
-        if owner_updates {
-            crate::page::lifecycle::layout_step::SynchronizeLayoutTreeWithEngine(
-                &mut main.layout.borrow_mut(),
-                &mut main.document.borrow_mut(),
-                &main.interaction_state.borrow(),
-                &self.constraints.borrow(),
-            );
-        }
-        let geometry_current = main.layout.borrow().Query().Output().is_some();
-        if geometry_current {
-            // Style recalc may have conservatively revoked Page's revision
-            // before the native SetStyle diff proved that no LayoutObject needs
-            // layout. Re-certify the same resident result; never do this when
-            // the owning LayoutEngine reports a dirty root.
-            self.MarkLayoutCurrent();
-        }
-        trace.set("owner_updates", owner_updates as u8 as f64);
-        trace.set("geometry_current", geometry_current as u8 as f64);
-        trace.set(
-            "remaining",
-            main.document
-                .borrow()
-                .GetDocument()
-                .StyleState()
-                .layout_style_nodes
-                .len() as f64,
-        );
     }
     /// Rechrom-only, no Blink counterpart: the animation engine's targeted
     /// paint batch proves that only Element.animate() samples changed since
@@ -1390,7 +1335,7 @@ impl PageState {
                 continue;
             };
             doc.MediaQueryAffectingValueChanged(&environment);
-            if !doc.styles_resolved.get() {
+            if !self.FrameStyleAndImpactClean(&doc) {
                 frame.ScheduleVisualUpdate();
             }
         }
@@ -1403,13 +1348,19 @@ impl PageState {
             let Some(doc) = frame.CurrentDocument() else {
                 continue;
             };
-            let invalidation = crate::page::lifecycle::style_step::NativeThemeChanged(
-                &mut doc.style.borrow_mut(),
-                &mut doc.document.borrow_mut(),
+            // The frame's media facts carry LayoutTheme's platform inputs;
+            // StyleEngine restyles only on a real change.
+            let facts = crate::page::lifecycle::FrameMediaFactsFor(
                 &doc.constraints.borrow(),
+                self.preferred_color_scheme.get(),
+                self.forced_colors.get(),
+            );
+            let invalidation = doc.style.borrow_mut().Apply(
+                &mut doc.document.borrow_mut(),
+                style::mutation::StyleMutation::FrameMediaChanged(&facts),
             );
             if invalidation.style {
-                doc.styles_resolved.set(false);
+                doc.document.borrow().GetDocument().Lifecycle().ScheduleVisualUpdate();
             }
             if invalidation.needs_lifecycle() {
                 frame.ScheduleVisualUpdate();
@@ -1618,7 +1569,10 @@ pub struct Page {
     /// one until then keeps it alive for the rest of that call. (The
     /// borrowed host doors keep it until they stop lending borrows.)
     committed_main: Rc<FrameDocument>,
-    frame: Option<PageFrame>,
+    /// LocalFrameView::paint_frame_count_ of the local root for its current
+    /// main Document: the sequence of the last presented frame, None before
+    /// the Document's first (Document::RenderingHasBegun).
+    painted_sequence: Option<u64>,
     cursor_position: Option<Offset>,
     // Blink's MouseEventManager marks hover dirty after layout and resolves it
     // from the last native mouse position at the next BeginMainFrame.
@@ -1700,9 +1654,9 @@ impl Page {
         PageMemoryDiagnostics {
             loading: self.IsLoading(),
             dirty: self.state.dirty.get(),
-            styles_resolved: main.styles_resolved.get(),
-            pending_scroll_updates: main.document.PendingScrollUpdateCount(),
-            frame_sequence: self.frame.as_ref().map(|f| f.sequence),
+            styles_resolved: self.state.FrameStyleAndImpactClean(&self.state.MainDocument()),
+            pending_scroll_updates: self.state.MainDocument().document.PendingScrollUpdateCount(),
+            frame_sequence: self.painted_sequence,
             recording_revision: self
                 .CurrentPaintArtifact()
                 .map(|artifact| artifact.recording_revision),
@@ -1836,11 +1790,17 @@ impl Page {
     }
     /// Inject an embedding-owned platform font service. Discovery/opening run
     /// at the host boundary, never inside FontEngine or Layout computation.
-    pub(crate) fn SetSystemFontProvider(&mut self, provider: Box<dyn font_engine::system::SystemFontProvider>) {
-        self.state
-            .system_fonts
-            .borrow_mut()
-            .SetProvider(provider, &mut self.state.constraints.borrow_mut());
+    pub(crate) fn SetSystemFontProvider(&mut self, mut provider: Box<dyn font_engine::system::SystemFontProvider>) {
+        // FontCache::Invalidate: the Document's FontEngine and the new
+        // provider advance to the next context together.
+        let engine = self.state.constraints.borrow().font_engine.clone();
+        if let Some(engine) = engine {
+            engine
+                .with_mut(|engine| engine.SystemFontEnvironmentChanged(&mut *provider))
+                .expect("font environment mutation");
+            self.state.constraints.borrow_mut().fonts = engine.with_mut(|engine| engine.ResolvedFaces());
+        }
+        *self.state.system_fonts.borrow_mut() = provider;
         self.state.InvalidateLayoutOutput();
         // A different platform font catalog invalidates text measurement, not
         // the DOM-to-LayoutObject attachment tree.
@@ -1852,10 +1812,17 @@ impl Page {
     /// change. Existing frames retain their immutable bytes; the next lifecycle
     /// re-resolves only the fonts actually requested by the document.
     pub fn SystemFontsChanged(&mut self) {
-        self.state
-            .system_fonts
-            .borrow_mut()
-            .EnvironmentChanged(&mut self.state.constraints.borrow_mut());
+        // FontCache::Invalidate for the Document's FontEngine and the
+        // Page's provider.
+        let engine = self.state.constraints.borrow().font_engine.clone();
+        if let Some(engine) = engine {
+            engine
+                .with_mut(|engine| {
+                    engine.SystemFontEnvironmentChanged(&mut **self.state.system_fonts.borrow_mut())
+                })
+                .expect("font environment mutation");
+            self.state.constraints.borrow_mut().fonts = engine.with_mut(|engine| engine.ResolvedFaces());
+        }
         self.state.InvalidateLayoutOutput();
         self.state.MainDocument().document.borrow_mut().InvalidateLayoutGeometry();
         self.state.ScheduleVisualUpdate();
@@ -2086,8 +2053,10 @@ impl Page {
         debug_assert!(self.state.IsMainDocument(&self.committed_main));
         &self.committed_main
     }
-    pub fn CurrentFrame(&self) -> Option<&PageFrame> {
-        self.frame.as_ref()
+    /// The presented frame (`PresentedFrame`), built from the lifecycle's
+    /// owners when read.
+    pub fn CurrentFrame(&self) -> Option<PageFrame> {
+        self.PresentedFrame()
     }
 
     /// LocalFrameView::GetPaintArtifact (local_frame_view.cc:4399-4406): the
@@ -2098,7 +2067,7 @@ impl Page {
     pub fn CurrentPaintArtifact(
         &self,
     ) -> Option<std::cell::Ref<'_, Arc<paint::artifact::PaintArtifact>>> {
-        self.frame.as_ref()?;
+        self.painted_sequence?;
         self.state.CurrentPaintArtifact()
     }
 
@@ -2247,17 +2216,17 @@ impl Page {
         let resources = main
             .Resources()
             .expect("the main frame's Document has its fetcher");
-        self.state.ResolveStyles();
+        self.state.UpdateStyleAndLayoutTree(self.state.FrameTree().root);
         resources.QueueReferencedStyleSheets()?;
         resources.QueueReferencedImages()?;
         resources.PrepareFontFaces();
-        self.state.EnsureLayoutOutput();
+        let _ = self.state.UpdateStyleAndLayoutForFrame(self.state.FrameTree().root);
         resources.StartPendingFonts();
         let mut client = main.ResourceClient();
         resources.LoadPendingStyleSheets(&mut client);
         resources.LoadPendingImages(&mut client);
         resources.LoadPendingFonts(&mut client);
-        self.state.ResolveStyles();
+        self.state.UpdateStyleAndLayoutTree(self.state.FrameTree().root);
         Ok(())
     }
 

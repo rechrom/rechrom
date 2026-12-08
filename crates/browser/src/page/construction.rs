@@ -92,7 +92,7 @@ impl Page {
             begin_frame,
             committed_main: state.MainDocument(),
             state,
-            frame: None,
+            painted_sequence: None,
             cursor_position: None,
             hover_state_dirty: false,
             wheel_scroll_active: false,
@@ -132,16 +132,6 @@ impl PageState {
         } else {
             PreferredColorScheme::kLight
         };
-        // FontCache's platform session; the main frame's first Document binds
-        // its own CSSFontSelector engine at its install
-        // (DidCommitMainFrameDocument).
-        let system_fonts = crate::page::lifecycle::font_step::SystemFontSession::with_engine(
-            font_engine::FontEngineHandle::new(font_engine::FontEngine::new(
-                font_engine::mutation::FontContextVersion::default(),
-                constraints.font_backend_factory.clone(),
-            )),
-            Box::new(platform::system_font_provider::BrowserSystemFontProvider::default()),
-        );
         let visual_viewport_identity = foundation::NewUniqueObjectId();
         let compositor_executor = Arc::new(PageCompositorExecutor::new(
             compositor_executors.0.clone(),
@@ -230,12 +220,13 @@ impl PageState {
             page_focused: Cell::new(true),
             interaction_engine,
             paint_engine: RefCell::new(paint_engine),
-            system_fonts: RefCell::new(system_fonts),
+            system_fonts: RefCell::new(Box::new(
+                platform::system_font_provider::BrowserSystemFontProvider::default(),
+            )),
             // Editing behavior and the UI locale are Page/embedder settings,
             // not Document state; navigation keeps the live values.
             interaction_text_settings: RefCell::new(None),
             dirty: Cell::new(true),
-            scroll_only: Cell::new(false),
             paint_resources_dirty: Cell::new(false),
             animation_begin_frame_requested: Cell::new(false),
             // Page::GetChromeClient: the Page's one ChromeClientImpl.
@@ -305,12 +296,6 @@ impl PageState {
     /// the Page's validation bubble and frame flags, then every frame's
     /// StyleEngine binds the new main Document's CSSFontSelector.
     pub(super) fn DidCommitMainFrameDocument(self: &Rc<Self>) {
-        let main = self.MainDocument();
-        let session = self
-            .system_fonts
-            .borrow()
-            .ForDocument(main.DocumentFontInputs().engine.clone());
-        *self.system_fonts.borrow_mut() = session;
         self.PublishPreparedDocumentInputs();
         self.interaction_engine
             .Focus()
@@ -318,7 +303,6 @@ impl PageState {
             .HideValidationMessageImmediately();
         *self.paint_engine.borrow_mut() = paint::PaintEngine::new();
         self.dirty.set(true);
-        self.scroll_only.set(false);
         self.paint_resources_dirty.set(false);
         self.animation_begin_frame_requested.set(false);
         // Commit owns the document-token transition. Cancel the old detection
