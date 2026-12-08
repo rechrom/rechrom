@@ -31,6 +31,9 @@ pub mod input_method_controller;
 /// list and style families (`interaction_editing`'s
 /// `commands::local_editor_commands`).
 pub mod editor_commands;
+/// The frame view's resident hit test FrameSelection and SelectionController
+/// read, over the frame's FrameHost.
+pub(crate) mod frame_selection_view;
 
 /// One LocalFrame's editing owners.
 pub(crate) struct FrameEditing {

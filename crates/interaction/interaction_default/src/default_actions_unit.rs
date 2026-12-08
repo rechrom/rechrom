@@ -235,6 +235,9 @@ pub trait DefaultActionsHost {
 #[derive(Clone)]
 pub struct InputTypeContext<'a> {
     pub anchor_navigation: Option<Rc<dyn crate::core::html::html_anchor_element::AnchorNavigationHost>>,
+    /// The frame's FrameHost (LocalFrame::View / GetDocument): its
+    /// lifecycle door and borrowed FrameView, once bound.
+    pub frame_host: Option<interaction_editing::core::editing::frame_selection_view::FrameHostRef>,
     pub event_targets: Rc<DomEventTargets>,
     pub script_invocation: Option<&'a dyn ScriptInvocation>,
     pub document: InteractionDocument,

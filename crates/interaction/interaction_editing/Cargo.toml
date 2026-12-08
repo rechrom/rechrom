@@ -21,6 +21,9 @@ interaction_input = { path = "../interaction_input" }
 dom = { path = "../../dom" }
 # EditingAttributeValue keeps the compiled inline style Element stores.
 cssom = { path = "../../dom/cssom" }
+# EditingStyle reads the frame's computed style (core/editing/editing_style.cc
+# ElementIsStyledSpanOrHTMLEquivalent) through style::editing_style.
+style = { path = "../../style/style" }
 
 foundation = { path = "../../base" }
 font_engine = { path = "../../text/font_engine" }

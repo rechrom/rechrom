@@ -60,6 +60,15 @@ pub trait SelectionFrameView {
     /// A hit test of the frame's resident layout at `location` (contents
     /// coordinates) with the request type bits.
     fn HitTest(&self, location: HitTestLocation, request: u32) -> Result<PointerHitResult, String>;
+    /// LayoutView::HitTest of this frame only (no child-frame content), as
+    /// visible_units.cc:490-505 PositionForContentsPoint runs it.
+    fn HitTestInLocalFrame(
+        &self,
+        location: HitTestLocation,
+        request: u32,
+    ) -> Result<PointerHitResult, String> {
+        self.HitTest(location, request)
+    }
 }
 
 #[derive(Clone)]

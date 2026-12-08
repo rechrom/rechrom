@@ -1,22 +1,26 @@
-//! Call-scoped assembly of native position and cursor frame queries, served
-//! by the frame's `FrameClient`. Results retain source identities/DOM
-//! position values, never a Layout/Paint loan.
-use super::local_frame::{FrameTree, LocalFrame};
-use super::pointer_geometry::{ClientDocument, PreparePointerLifecycle, SharedClient};
+//! The frame's resident editing positions a hit node hands on
+//! (`FrameView::editing_positions`: PositionForPoint, CaretPosition,
+//! FrameSelection::Contains and EventHandler's cursor queries), served by
+//! the frame's `FrameClient` until FrameCaret / FrameSelection's
+//! position owners move into Interaction. Every read goes through the
+//! frame tree's `FrameViewHost` (one lifecycle door, then a borrowed
+//! `FrameView`); results keep source identities and DOM position values,
+//! never a Layout/Paint loan.
+use super::frame_view_host::{FrameViewHost, PreparePrePaintClean, UpdateStyleAndLayoutTreeForNode};
+use super::local_frame::LocalFrame;
 use super::*;
 use foundation::{Persistent, PhysicalOffset};
 use interaction::embedder::editing::ResidentEditingPositionQueries;
+use interaction::embedder::frame::{FrameHost, FrameView};
 use interaction::embedder::hit_test::{CaretPositionQuery, HitTestPositionData};
 use layout::object::LayoutObject;
 
-/// The frame, the Document the client serves (an iframe's bound Document,
-/// current or not) and the frame tree. Editing queries run only on live
-/// owners.
-fn EditingOwners(client: &FrameClient) -> (Rc<LocalFrame>, Rc<FrameDocument>, Rc<FrameTree>) {
+/// The frame and the Document the client serves (an iframe's bound
+/// Document, current or not). Editing queries run only on live owners.
+fn EditingOwners(client: &FrameClient) -> (Rc<LocalFrame>, Rc<FrameDocument>) {
     let frame = client.Frame().expect("live cursor frame");
-    let doc = ClientDocument(client).expect("live cursor Document");
-    let domain = frame.Tree().expect("live local root");
-    (frame, doc, domain)
+    let doc = client.document.upgrade().expect("live cursor Document");
+    (frame, doc)
 }
 fn EditingSettings(
     frame: &LocalFrame,
@@ -29,38 +33,32 @@ fn EditingSettings(
         .clone()
         .expect("embedding interaction text settings")
 }
+/// One read of the client's frame view (LocalFrameView of the frame).
+fn ReadView<T>(client: &FrameClient, read: impl FnOnce(&FrameView<'_>) -> T) -> T {
+    let (frame, _) = EditingOwners(client);
+    let host: Rc<dyn FrameHost> = FrameViewHost::For(&frame.Tree().expect("live local root"));
+    (*host)
+        .ReadFrameView(frame.state.Identity(), read)
+        .expect("cursor frame view")
+}
 
 impl ResidentEditingPositionQueries for FrameClient {
     fn VisibleContentRectExcludingScrollbars(&self) -> gfx::RectF {
-        let (frame, doc, _) = EditingOwners(self);
-        // The VisualViewport belongs to the main frame (visual_viewport.h):
-        // a scalable page reports its visible rect.
-        if self.IsMainFrame() {
-            let state = frame.Page().expect("live cursor frame");
-            if state.web_view_zoom.borrow().Settings().minimum_scale
-                != state.web_view_zoom.borrow().Settings().maximum_scale
-            {
-                let facts = state
-                    .PageScaleViewportFacts()
-                    .expect("active viewport geometry");
-                return state.web_view_zoom.borrow().VisibleRect(facts.size);
-            }
-        }
-        let _document_lease = super::LeaseLayoutDocument(&doc.document);
-        let layout = doc.layout.borrow();
-        let result = layout
-            .Query().Output()
-            .expect("cursor layout view")
-            .CursorVisibleContentRectExcludingScrollbars()
-            .expect("cursor frame geometry");
-        result
+        // LocalFrameView::VisibleContentRect(kExcludeScrollbars): the
+        // VisualViewport's visible rect for a scalable main frame, else the
+        // LayoutView scroller's (FrameView conversions).
+        ReadView(self, |view| {
+            view.VisibleContentRectExcludingScrollbars()
+                .expect("cursor frame geometry")
+        })
     }
     fn SelectionContains(&self, point: &PhysicalOffset) -> bool {
-        let (frame, doc, _) = EditingOwners(self);
+        let (frame, doc) = EditingOwners(self);
         let settings = EditingSettings(&frame);
         // LocalFrame::Selection().Contains: the frame's FrameSelection, owned
         // by the EditingUnit for every attached frame, hit-tests the frame's
-        // LayoutView (frame_selection.cc FrameSelection::Contains).
+        // LayoutView through its own frame view (frame_selection.cc
+        // FrameSelection::Contains).
         let Some(selection) = frame
             .Page()
             .expect("live hit document")
@@ -70,11 +68,14 @@ impl ResidentEditingPositionQueries for FrameClient {
         else {
             return false;
         };
+        let Some(view) = selection.SelectionView() else {
+            return false;
+        };
         let has_layout_view = doc.layout.borrow().Query().Output().is_some();
         interaction::embedder::editing::ContainsPoint(
             selection,
             doc.document.Handle(),
-            &interaction::embedder::hit_test::PointerGeometrySelectionView(SharedClient(self)),
+            view.as_ref(),
             settings,
             *point,
             has_layout_view,
@@ -83,14 +84,14 @@ impl ResidentEditingPositionQueries for FrameClient {
         .unwrap_or(false)
     }
     fn VisibleSelectionInDomTreeIsNone(&self) -> bool {
-        let (_, doc, _) = EditingOwners(self);
+        let (_, doc) = EditingOwners(self);
         let selections = &doc.editing.selections;
         selections.DOMSelection().is_none()
             && selections.Document().is_none()
             && selections.ActiveControl().is_none()
     }
     fn UpdateCursorStyleAndLayout(&self) {
-        let (frame, _, _) = EditingOwners(self);
+        let (frame, _) = EditingOwners(self);
         // Document::UpdateStyleAndLayout for the frame's Document (its
         // ancestors' first), the same lifecycle step for every frame.
         let _ = frame
@@ -101,40 +102,26 @@ impl ResidentEditingPositionQueries for FrameClient {
     fn UpdateSelectionStyleTree(&self, node: u64) {
         // The FrameHost's node-scoped forced style/tree lifecycle step
         // (LifecycleTarget::StyleAndLayoutTreeForNode).
-        let (frame, doc, _) = EditingOwners(self);
-        super::frame_view_host::UpdateStyleAndLayoutTreeForNode(&frame, &doc, node);
+        let (frame, doc) = EditingOwners(self);
+        UpdateStyleAndLayoutTreeForNode(&frame, &doc, node);
     }
-    fn ContentLocalToRootAncestorPoint(
-        &self,
-        point: gfx::PointF,
-    ) -> gfx::PointF {
-        let (frame, doc, domain) = EditingOwners(self);
-        let point = {
-            let _document_lease = super::LeaseLayoutDocument(&doc.document);
-            let layout = doc.layout.borrow();
-            let point = layout
-                .Query().Output()
+    fn ContentLocalToRootAncestorPoint(&self, point: gfx::PointF) -> gfx::PointF {
+        ReadView(self, |view| {
+            let point = view
+                .LayoutOutput()
                 .expect("cursor layout view")
                 .CursorContentLocalToRootAncestorPoint(point);
-            point
-        };
-        domain.MapToRootFrame(frame.state.Identity(), point)
+            view.ConvertToRootFrame(point)
+        })
     }
-    fn MapContentRectToRootAncestorSpace(
-        &self,
-        rect: gfx::RectF,
-    ) -> gfx::RectF {
-        let (frame, doc, domain) = EditingOwners(self);
-        let rect = {
-            let _document_lease = super::LeaseLayoutDocument(&doc.document);
-            let layout = doc.layout.borrow();
-            let rect = layout
-                .Query().Output()
+    fn MapContentRectToRootAncestorSpace(&self, rect: gfx::RectF) -> gfx::RectF {
+        ReadView(self, |view| {
+            let rect = view
+                .LayoutOutput()
                 .expect("cursor layout view")
                 .CursorMapContentRectToRootAncestorSpace(rect);
-            rect
-        };
-        domain.MapRectToRootFrame(frame.state.Identity(), rect)
+            view.ConvertToRootFrameRect(rect)
+        })
     }
 
     fn PositionForPoint(
@@ -142,11 +129,11 @@ impl ResidentEditingPositionQueries for FrameClient {
         object: &Persistent<LayoutObject>,
         point: &PhysicalOffset,
     ) -> Option<HitTestPositionData> {
-        let (frame, doc, _) = EditingOwners(self);
+        let (frame, doc) = EditingOwners(self);
         // Rechrom: the main frame's query runs the local root's pre-paint
         // barrier; a child frame's is admitted only after its own.
-        if self.IsMainFrame() {
-            PreparePointerLifecycle(self).expect("resident editing pre-paint query");
+        if frame.IsMainFrame() {
+            PreparePrePaintClean(&frame).expect("resident editing pre-paint query");
         }
         let settings = EditingSettings(&frame);
         let document = doc.document.borrow();
@@ -167,9 +154,9 @@ impl ResidentEditingPositionQueries for FrameClient {
         )
     }
     fn CaretPosition(&self, node: u64, kind: CaretPositionQuery) -> Option<HitTestPositionData> {
-        let (frame, doc, _) = EditingOwners(self);
-        if self.IsMainFrame() {
-            PreparePointerLifecycle(self).expect("resident editing pre-paint query");
+        let (frame, doc) = EditingOwners(self);
+        if frame.IsMainFrame() {
+            PreparePrePaintClean(&frame).expect("resident editing pre-paint query");
         }
         let settings = EditingSettings(&frame);
         let document = doc.document.borrow();

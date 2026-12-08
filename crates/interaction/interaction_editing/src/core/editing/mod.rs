@@ -71,6 +71,7 @@ pub mod editing_position_context;
 
 pub mod editing_owners;
 pub mod local_frame_selection;
+pub mod frame_selection_view;
 /// The frame's SelectionController specialization over its FrameSelection
 /// (selection positions, flat selections and the controller's geometry).
 pub mod frame_selection_positions;

@@ -1743,6 +1743,12 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 .InputFrame()
                 .as_ref()
                 .and_then(|frame| frame.anchor_navigation.borrow().clone()),
+            frame_host: self.units.frame_host.borrow().as_ref().map(|binding| {
+                interaction_editing::core::editing::frame_selection_view::FrameHostRef {
+                    frame: binding.frame,
+                    host: binding.host.clone(),
+                }
+            }),
             event_targets: self.targets.clone(),
             script_invocation: self.turn.script_invocation,
             selection_controller_state: self.units.event_handling.source_input.selection.clone(),
