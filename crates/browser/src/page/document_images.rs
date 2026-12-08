@@ -8,22 +8,32 @@ impl Page {
     /// The content-box width is unzoomed and rounded before it becomes the
     /// retained `last auto-sizes width`.
     pub(super) fn ReconcileResponsiveAutoSizes(&mut self) -> io::Result<()> {
-        let mut trace = browser_tracing::span("lifecycle", "Page.ReconcileResponsiveAutoSizes");
+        // ResizeObserverController::GatherObservations runs for every frame's
+        // Document (LocalFrameView::RunResizeObserverSteps).
+        for frame in self.state.FrameTree().FramesInTreeOrder() {
+            if let Some(doc) = frame.CurrentDocument() {
+                self.state.ReconcileFrameResponsiveAutoSizes(&frame, &doc)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl PageState {
+    /// The responsive auto sizes of `frame`'s Document `doc`.
+    fn ReconcileFrameResponsiveAutoSizes(
+        &self,
+        frame: &super::local_frame::LocalFrame,
+        doc: &FrameDocument,
+    ) -> io::Result<()> {
         // ResizeObserverController::GatherObservations visits observer
         // targets only. Without a lazy-loaded auto-sized <img> target
         // (Document::ObserveForLazyLoadedAutoSizedImg) Blink has no such
         // observer, so no fragment walk runs.
-        if !self
-            .state
-            .MainDocument().document
-            .borrow()
-            .GetDocument()
-            .HasLazyLoadedAutoSizedImages()
-        {
-            trace.set("iterations", 0.0);
-            trace.set("responsive_images", 0.0);
+        if !doc.document.borrow().GetDocument().HasLazyLoadedAutoSizedImages() {
             return Ok(());
         }
+        let mut trace = browser_tracing::span("lifecycle", "Page.ReconcileResponsiveAutoSizes");
         fn collect(
             document: &Document,
             node: PaintFragmentCursor<'_>,
@@ -53,14 +63,12 @@ impl Page {
         loop {
             let widths = {
                 let _trace = browser_tracing::span("lifecycle", "Page.CollectResponsiveAutoSizes");
-                let current_main = self.state.MainDocument();
-                let owner = current_main.document.borrow();
+                let owner = doc.document.borrow();
                 let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
-                let current_main = self.state.MainDocument();
-                let layout = current_main.layout.borrow();
-                let output = layout
-                    .GetLayoutResult()
-                    .expect("responsive auto-size layout has fragments");
+                let layout = doc.layout.borrow();
+                let Some(output) = layout.GetLayoutResult() else {
+                    break;
+                };
                 let mut widths = Vec::new();
                 collect(owner.GetDocument(), output.PaintCursor(), &mut widths);
                 widths
@@ -79,8 +87,7 @@ impl Page {
             }
             let width_changed = {
                 let _trace = browser_tracing::span("lifecycle", "Page.PublishResponsiveAutoSizes");
-                let current_main = self.state.MainDocument();
-                let mut owner = current_main.document.borrow_mut();
+                let mut owner = doc.document.borrow_mut();
                 let document = owner.GetDocumentMut();
                 widths.into_iter().fold(false, |changed, (node, width)| {
                     document.SetResponsiveImageAutoSize(node, width) || changed
@@ -91,21 +98,26 @@ impl Page {
             }
             let selection_changed = {
                 let _trace = browser_tracing::span("lifecycle", "Page.ReselectResponsiveImages");
-                self.state.MainDocument().Resources().expect("main Document resources").QueueReferencedImages()?
+                let Some(resources) = doc.Resources() else {
+                    break;
+                };
+                resources.QueueReferencedImages()?
             };
             if !selection_changed {
                 break;
             }
             let _trace = browser_tracing::span("lifecycle", "Page.RelayoutResponsiveImages");
-            // The main frame's Document::UpdateStyleAndLayout step.
-            let main_frame = self.state.FrameTree().main_frame.clone();
-            self.state
-                .UpdateFrameStyleAndLayout(&main_frame, &self.state.MainDocument(), LayoutUpdateKind::Paint);
+            // The frame's Document::UpdateStyleAndLayout step.
+            self.UpdateFrameStyleAndLayout(frame, doc, LayoutUpdateKind::Paint);
         }
         trace.set("iterations", iterations as f64);
         trace.set("responsive_images", responsive_images as f64);
         Ok(())
     }
+}
+
+/// Document-image containers of the main frame's Document.
+impl Page {
 
     /// Resolve the per-use SVG viewport after Layout has produced the replaced
     /// content rectangle and before Paint snapshots image resources. Blink

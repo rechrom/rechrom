@@ -254,13 +254,22 @@ impl Page {
             // before the one lifecycle update; a hit test that needs current
             // geometry forces its own (LayoutView::HitTest ->
             // UpdateLifecycleToPrePaintClean through the frame view).
-            if self.state.MainDocument().Resources().expect("main Document resources").HasAnimatedImages() {
-                let mut client = self.state.MainDocument().ResourceClient();
-                self.state.MainDocument().Resources().expect("main Document resources").SampleAnimatedImages(
-                    args.frame_time,
-                    args.sequence_number,
-                    &mut client,
-                )?;
+            // BitmapImage / SVGImage animation: every frame's Document
+            // advances its animated images at this BeginFrame.
+            for frame in self.state.FrameTree().FramesInTreeOrder() {
+                let Some(doc) = frame.CurrentDocument() else {
+                    continue;
+                };
+                let Some(resources) = doc.Resources() else {
+                    continue;
+                };
+                if resources.HasAnimatedImages() {
+                    resources.SampleAnimatedImages(
+                        args.frame_time,
+                        args.sequence_number,
+                        &mut doc.ResourceClient(),
+                    )?;
+                }
             }
             // WebFrameWidgetImpl::BeginMainFrame performs this before Animate.
             // Clear first because listeners may force layout and mark it dirty
