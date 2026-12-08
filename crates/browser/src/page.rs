@@ -11,8 +11,8 @@ mod main_compositor_effect;
 pub(crate) mod lifecycle;
 mod frame_document;
 mod frame_api;
-mod frame_client;
-pub(crate) use frame_client::FrameClient;
+mod chrome_client;
+mod anchor_navigation;
 mod frame_dom_host;
 mod frame_events;
 mod frame_loader;
@@ -1756,16 +1756,14 @@ mod mouse_autoscroll;
 mod native_drag;
 mod native_event_handler_host;
 pub use native_event_handler_host::EventHandlerChromeEffect;
-mod navigation_api;
 mod select_control_host;
-pub use navigation_api::RestoreHistoryRequest;
+pub use script_runner::navigation_window::RestoreHistoryRequest;
 mod opening;
 mod page_scale;
 mod pointer_geometry;
 mod pointer_scroll_controls;
 mod popup_tasks;
 mod programmatic_scroll;
-mod scripting;
 mod scroll;
 mod web_animations;
 pub(crate) mod main_compositor;
@@ -1780,7 +1778,6 @@ pub use compositor_input::{
 };
 use frame_loader::{AdvanceLoader, RecordLoadFailure};
 use opening::PageLoaderHost;
-use scripting::PageScripts;
 
 /// Optional execution services. None disables scripting without constructing
 /// a runtime, realm, Window bindings or DOM bindings.

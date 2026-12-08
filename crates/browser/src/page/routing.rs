@@ -1,5 +1,11 @@
-//! Page effect routing: DOM mutations, interaction outputs and animation outputs to their engines.
+//! Page effect routing: DOM mutations, interaction outputs and animation
+//! outputs to their engines. Every frame's Interaction emits through the
+//! Page's one sink (`PageState::ApplyInteractionOutput`, the
+//! `InteractionEngine`'s output) with its frame id; a turn the embedder
+//! starts from outside script opens the frame Window's realm once
+//! (`PageState::WithFrameTurn`).
 use super::*;
+use interaction::embedder::frame::InteractionFrameId;
 
 /// DOM mutation, animation and interaction output routing.
 impl PageState {
@@ -226,185 +232,144 @@ impl PageState {
         }
         self.ApplyAnimationOutput(output);
     }
-    pub(super) fn ApplyInteractionOutput(&self, output: ::interaction::output::InteractionOutput) {
+    /// The Page's one InteractionOutput sink (`InteractionEngine::new`):
+    /// every frame's outputs, applied the same way for every frame.
+    pub(super) fn ApplyInteractionOutput(
+        &self,
+        frame: InteractionFrameId,
+        output: ::interaction::output::InteractionOutput,
+    ) {
+        use ::interaction::output::{InteractionEffect as E, InteractionOutput as O};
+        let tree = self.FrameTree().clone();
+        let Some(local) = tree.FrameOrMain(frame) else {
+            return;
+        };
+        let Some(doc) = local.CurrentDocument() else {
+            return;
+        };
         match output {
-            ::interaction::output::InteractionOutput::Effect(
-                ::interaction::output::InteractionEffect::MouseClickActivation { target_node_id },
-            ) => {
-                let document = self.MainDocument().document.borrow().GetDocument().RootHandle().Identity();
+            // The frame's DOM mutation through its resource clients
+            // (ImageLoader, connected-subtree discovery, render blocking).
+            O::DocumentMutation(mutation) => {
+                script_runner::local_dom_window::DOMWindowFrame::ApplyDOMMutation(
+                    &*local, &mutation, None,
+                )
+                .unwrap_or_else(|error| std::panic::panic_any(error));
+            }
+            // Document::SetFocusedElement / SetHoverElement /
+            // SetActiveElement: the Document records selector and paint
+            // invalidation; the geometry stays a stale-paint candidate.
+            O::StateMutation(mutation) => {
+                let invalidation = {
+                    let layout = doc.layout.borrow();
+                    doc.document.borrow_mut().SetUserInteractionState(
+                        &mut doc.interaction_state.borrow_mut(),
+                        mutation.state,
+                        &|id| layout.Query().HasEffectiveAppearance(id),
+                    )
+                };
+                if !invalidation.is_empty() {
+                    if let Some(window) = local.DomWindow() {
+                        if let Ok(mut bindings) = window.web_api.DOMBindings().try_borrow_mut() {
+                            bindings
+                                .SetFocusedNode(mutation.state.focused_element.map(dom::Element::Id));
+                        }
+                    }
+                }
+                local.ApplyInvalidation(invalidation);
+            }
+            O::Effect(E::MouseClickActivation { target_node_id }) => {
+                let document = doc.document.borrow().GetDocument().RootHandle().Identity();
                 self.view_client
                     .borrow_mut()
                     .DidDispatchClick(document, target_node_id);
             }
-            ::interaction::output::InteractionOutput::Effect(
-                ::interaction::output::InteractionEffect::SignalCloseWatchers,
-            ) => {
-                let domain = self.FrameTree();
-                domain.WithInputListeners(domain.root, |engine, document| {
-                    engine
-                        .SignalCloseWatchers(document)
-                        .unwrap_or_else(|error| std::panic::panic_any(error))
+            // CloseWatcherManager::HandleCloseRequest of the frame, in the
+            // frame Window's realm.
+            O::Effect(E::SignalCloseWatchers) => {
+                self.WithFrameTurn(frame, |engine, document, script| {
+                    let Some(delegate) = engine.Frame(&frame) else {
+                        return;
+                    };
+                    let result = match script {
+                        Some(script) => delegate.WithScriptInvocation(script).SignalCloseWatchers(document),
+                        None => delegate.SignalCloseWatchers(document),
+                    };
+                    result.unwrap_or_else(|error| std::panic::panic_any(error))
                 });
             }
-            ::interaction::output::InteractionOutput::Effect(
-                ::interaction::output::InteractionEffect::NotifyHistoryUserActivation(now),
-            ) => {
-                let domain = self.FrameTree();
-                domain.NotifyHistoryUserActivation(domain.root, now);
+            O::Effect(E::NotifyHistoryUserActivation(now)) => {
+                tree.NotifyHistoryUserActivation(frame, now);
             }
-            ::interaction::output::InteractionOutput::Effect(
-                ::interaction::output::InteractionEffect::ConsumeHistoryUserActivation,
-            ) => {
-                self.FrameTree()
-                    .ConsumeHistoryUserActivation();
+            O::Effect(E::ConsumeHistoryUserActivation) => {
+                tree.ConsumeHistoryUserActivation();
             }
-            ::interaction::output::InteractionOutput::Effect(
-                ::interaction::output::InteractionEffect::CaptureMouseEventsToWidget(capture),
-            ) => {
-                self.client.borrow_mut().CaptureMouseEventsToWidget(capture);
+            // EventHandler::CaptureMouseEventsToWidget → the frame's
+            // LocalFrameClient::SetMouseCapture.
+            O::Effect(E::CaptureMouseEventsToWidget(capture)) => {
+                local.WebClient().borrow_mut().CaptureMouseEventsToWidget(capture);
             }
-            ::interaction::output::InteractionOutput::DocumentMutation(mutation) => {
-                self.ApplyDOMMutationWithoutScript(&mutation);
+            // FormSubmission::Navigate (form_submission.cc): the request is
+            // built against the form's Document and routed to its target.
+            O::Effect(E::SubmitForm {
+                parameters,
+                entries,
+            }) => {
+                let base = doc
+                    .document
+                    .borrow()
+                    .GetDocument()
+                    .BaseURL()
+                    .AsStr()
+                    .to_owned();
+                match crate::form_submission::BuildRequest(&base, &parameters, &entries) {
+                    Ok(Some(request)) => {
+                        tree.RouteTargetNavigation(frame, request, parameters.scheduling.clone())
+                    }
+                    Err(error) => local.WebClient().borrow_mut().DidFail(&error.to_string()),
+                    Ok(None) => {}
+                }
             }
-            ::interaction::output::InteractionOutput::StateMutation(mutation) => {
-                self.SetUserInteractionState(mutation);
-            }
-            ::interaction::output::InteractionOutput::Effect(
-                ::interaction::output::InteractionEffect::PrepareFormSubmission(submission),
-            ) => {
-                self.MainDocument().pending_form_submissions
-                    .borrow_mut()
-                    .push_back(submission);
-            }
-            ::interaction::output::InteractionOutput::Effect(
-                ::interaction::output::InteractionEffect::FormSubmissionError(error),
-            ) => {
+            O::Effect(E::FormSubmissionError(error)) => {
                 // Removal/document replacement during synchronous listeners
                 // abandons this source transaction without navigating.
                 if !matches!(
                     error,
                     interaction::output::FormDataAdmission::StaleSubmission { .. }
                 ) {
-                    self.client
+                    local
+                        .WebClient()
                         .borrow_mut()
                         .DidFail(&format!("form submission: {error:?}"));
                 }
             }
-            ::interaction::output::InteractionOutput::Effect(
-                ::interaction::output::InteractionEffect::SubmitForm {
-                    parameters,
-                    entries,
-                },
-            ) => {
-                let base = self
-                    .MainDocument().resources
-                    .borrow()
-                    .as_ref()
-                    .map(|resources| resources.BaseURL())
-                    .unwrap_or_default();
-                match crate::form_submission::BuildRequest(&base, &parameters, &entries) {
-                    Ok(Some(request)) => self.FrameTree().RouteTargetNavigation(
-                        self.FrameTree().root,
-                        request,
-                        parameters.scheduling.clone(),
-                    ),
-                    Err(error) => self.client.borrow_mut().DidFail(&error.to_string()),
-                    Ok(None) => {}
-                }
-            }
         }
     }
-    /// Page owns lifecycle preparation; Interaction owns all entry decisions
-    /// and synchronous formdata dispatch. Resume's Layout borrow ends before
-    /// Finish can enter any author listener.
-    pub(super) fn CompleteFormDataConstruction(
+
+    /// One turn of `frame`'s Interaction started from outside script (host
+    /// input, a frame task, a BeginFrame step): the frame Window's realm is
+    /// entered once and its ScriptState lent as the turn's script
+    /// (LocalDOMWindow::RunInteractionTurn), followed by the Window's
+    /// task-end checkpoint. A frame whose Document has no Window runs the
+    /// turn with no author listener. None when the frame has no Interaction.
+    pub(super) fn WithFrameTurn<R>(
         &self,
-        interaction: &interaction::Interaction<'_>,
-        document: &interaction::mutation::InteractionDocument,
-        token: interaction::output::FormSubmissionToken,
-    ) -> Result<
-        Rc<interaction::fileapi::FormDataObject>,
-        interaction::fileapi::FormDataConstructionError,
-    > {
-        use interaction::{
-            fileapi::FormDataConstructionError as E, output::PrepareFormEntryListResult,
-        };
-        if !Rc::ptr_eq(document, &self.MainDocument().document.Handle()) {
-            return Err(E::InvalidState("The form belongs to a different Document."));
-        }
-        self.EnsureLayoutOutput();
-        let prepared = {
-            let current_main = self.MainDocument();
-            let layout = current_main.layout.borrow();
-            let output = layout
-                .Query().Output()
-                .ok_or(E::InvalidState("FormData requires current form layout."))?;
-            interaction
-                .ResumeFormSubmission(
-                    document,
-                    token,
-                    interaction::embedder::editing::PreparedEditingGeometry::new(
-                        output,
-                    ),
-                )
-                .map_err(interaction::output::FormDataConstructionErrorFor)?
-        };
-        // The resident Layout borrow above is gone before author formdata
-        // listeners run, in this same constructor binding invocation.
-        match prepared {
-            Some(PrepareFormEntryListResult::Ready(pending)) => {
-                interaction.FinishFormData(document, pending)
-            }
-            Some(PrepareFormEntryListResult::NeedsLifecycle(_)) => Err(E::InvalidState(
-                "FormData layout preparation did not complete.",
-            )),
-            None => Err(E::InvalidState("The form is constructing entry list.")),
-        }
-    }
-    pub(super) fn CompleteFormSubmissions(
-        &self,
-        interaction: &interaction::Interaction<'_>,
-        document: &interaction::mutation::InteractionDocument,
-    ) {
-        loop {
-            let Some(submission) = self.MainDocument().pending_form_submissions.borrow_mut().pop_front() else {
-                break;
-            };
-            self.EnsureLayoutOutput();
-            let prepared = {
-                let current_main = self.MainDocument();
-                let layout = current_main.layout.borrow();
-                layout.Query().Output().map(|output| {
-                    interaction.ResumeFormSubmission(
-                        document,
-                        submission.token,
-                        interaction::embedder::editing::PreparedEditingGeometry::new(
-                            output,
-                        ),
-                    )
-                })
-            };
-            match prepared {
-                Some(Ok(Some(interaction::output::PrepareFormEntryListResult::Ready(
-                    pending,
-                )))) => {
-                    interaction.FinishFormSubmission(document, pending, submission.parameters);
-                }
-                Some(Ok(None)) => {}
-                Some(Err(error)) => {
-                    self.ApplyInteractionOutput(interaction::output::InteractionOutput::Effect(
-                        interaction::output::InteractionEffect::FormSubmissionError(error),
-                    ))
-                }
-                Some(Ok(Some(
-                    interaction::output::PrepareFormEntryListResult::NeedsLifecycle(_),
-                )))
-                | None => {
-                    self.client
-                        .borrow_mut()
-                        .DidFail("form submission has no prepared layout output");
-                }
-            }
+        frame: InteractionFrameId,
+        run: impl FnOnce(
+            &interaction::InteractionEngine,
+            &interaction::mutation::InteractionDocument,
+            Option<&dyn interaction::mutation::ScriptInvocation>,
+        ) -> R,
+    ) -> Option<R> {
+        let local = self.FrameTree().FrameOrMain(frame)?;
+        let doc = local.CurrentDocument()?;
+        let document = doc.document.Handle();
+        let engine = &self.interaction_engine;
+        match local.DomWindow() {
+            Some(window) => window
+                .RunInteractionTurn(|script| run(engine, &document, Some(script)))
+                .ok(),
+            None => Some(run(engine, &document, None)),
         }
     }
 }

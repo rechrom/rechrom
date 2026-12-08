@@ -1,4 +1,8 @@
-//! Script evaluation and the Page's task turns.
+//! Script evaluation and the Page's task turns. Every frame's Window takes
+//! its own task turn, scroll events and deadline (EventLoop task selection
+//! over the Agent's Windows, in frame tree order); the main frame's Window
+//! evaluates the embedder's scripts (ScriptController::
+//! ExecuteScriptInMainWorld).
 use super::*;
 
 /// Script evaluation and task turns.
@@ -27,7 +31,7 @@ impl Page {
         // otherwise a DevTools-driven readiness loop can see "loading"
         // forever while the completed resource waits for an unrelated wake.
         self.PumpLoading()?;
-        let Some(scripts) = &mut self.scripts else {
+        let Some(window) = self.MainFrame().DomWindow() else {
             return Ok(JavaScriptResult::Failure(
                 javascript::javascript_runtime::JavaScriptExceptionKind::kRuntimeError,
                 "No JavaScript runtime",
@@ -36,11 +40,8 @@ impl Page {
                 0,
             ));
         };
-        let result = if inspector {
-            scripts.EvaluateForInspector(source, source_name)?
-        } else {
-            scripts.Evaluate(source, source_name)?
-        };
+        // An inspector evaluation reports its own direct exception.
+        let result = window.Evaluate(source, source_name, !inspector)?;
         self.UpdateFrameAndStartVisibleDeferredImages()?;
         Ok(result)
     }
@@ -61,7 +62,8 @@ impl Page {
     pub(super) fn RunTaskTurn(&mut self, milliseconds: f64) -> io::Result<()> {
         let mut trace = browser_tracing::span("lifecycle", "Page.RunTask");
         trace.set("budget_ms", milliseconds);
-        trace.set("loading", self.loader_engine.Query().IsLoading() as u8 as f64);
+        let main_loader = self.MainFrameLoader();
+        trace.set("loading", main_loader.IsLoading() as u8 as f64);
         let prologue_trace = browser_tracing::span("lifecycle", "Page.TaskTurnPrologue");
         self.state.RunTextOverflowLayoutInvalidationTasks();
         {
@@ -69,8 +71,8 @@ impl Page {
             // kInternalIntersectionObserver: the root Window's callbacks run
             // in its invocation.
             let domain = self.state.FrameTree().clone();
-            match &mut self.scripts {
-                Some(scripts) => scripts.RunIntersectionTask(&domain),
+            match self.MainFrame().DomWindow() {
+                Some(window) => window.RunIntersectionTask(&mut || domain.RunIntersectionTask()),
                 None => domain.RunIntersectionTask(),
             }
         }
@@ -79,7 +81,7 @@ impl Page {
         if self.begin_frame.source.is_none() {
             self.FlushFrameInputs()?;
         }
-        self.loader_engine.Apply(loader::LoaderMutation::BeginTaskTurn { milliseconds: milliseconds }).expect("loader input cannot fail");
+        main_loader.BeginTaskTurn(milliseconds);
         drop(prologue_trace);
         let result = (|| {
             self.state
@@ -89,16 +91,17 @@ impl Page {
                 .FireDueRenderBlockingTimers(std::time::Instant::now());
             let started = browser_tracing::profile_input()
                 .then(std::time::Instant::now);
-            let was_loading = self.loader_engine.Query().IsLoading();
+            let was_loading = main_loader.IsLoading();
             self.PumpLoading()?;
             // A clean frame does not imply that late image/font requests have no
             // work. Continue their transport/completion lifecycle after window load.
-            if !was_loading
-                && (self.resources.HasPendingStyleSheets()
-                    || self.resources.HasPendingImages()
-                    || self.resources.HasPendingFonts()
-                    || self.resources.HasPendingRawResources())
-            {
+            let pending_resources = self.state.MainDocument().Resources().is_some_and(|resources| {
+                resources.HasPendingStyleSheets()
+                    || resources.HasPendingImages()
+                    || resources.HasPendingFonts()
+                    || resources.HasPendingRawResources()
+            });
+            if !was_loading && pending_resources {
                 // Resource completion is an ordinary Page task. Keep the
                 // same one-completion admission used while the document is
                 // loading; a late image/font must not turn one wake into an
@@ -111,28 +114,31 @@ impl Page {
             let loading_done = started.map(|start| start.elapsed());
             let ran_popup_task = self.RunDuePopupTask(std::time::Instant::now())?;
             drop(housekeeping_trace);
-            let run_host_tasks = if !ran_popup_task {
-                if let Some(scripts) = &mut self.scripts {
-                    self.loader_engine.RunScriptTaskTurn(
-                        milliseconds,
-                        |pipeline, limit| {
-                            let (scheduler, executor) = script_runner::DocumentPipeline::Of(pipeline)
-                                .SchedulerMut()
-                                .expect("RunScriptTaskTurn runs a script pipeline");
-                            scripts.PumpModuleTasks(scheduler, executor, limit)
-                        },
-                    )?
-                } else {
-                    false
-                }
-            } else {
-                false
+            // The main frame's loader-owned module script work runs first; a
+            // turn it fills leaves ordinary Window tasks for a later turn.
+            let main_window = self.MainFrame().DomWindow();
+            let run_host_tasks = match (&main_window, ran_popup_task) {
+                (Some(window), false) => main_loader.RunScriptTaskTurn(
+                    milliseconds,
+                    |pipeline, limit| {
+                        let (scheduler, executor) = script_runner::DocumentPipeline::Of(pipeline)
+                            .SchedulerMut()
+                            .expect("RunScriptTaskTurn runs a script pipeline");
+                        window.PumpModuleTasks(scheduler, executor, limit)
+                    },
+                )?,
+                _ => false,
             };
-            if run_host_tasks {
-                self.scripts
-                    .as_deref_mut()
-                    .expect("host tasks require a script environment")
-                    .RunHostTaskTurn(milliseconds)?;
+            // One task turn of every frame's Window, in frame tree order.
+            for frame in self.state.FrameTree().FramesInTreeOrder() {
+                let Some(window) = frame.DomWindow() else {
+                    continue;
+                };
+                // The main frame's module work gates its own Window's tasks.
+                if Rc::ptr_eq(&frame, &self.MainFrame()) && !run_host_tasks {
+                    continue;
+                }
+                window.RunTaskTurn(milliseconds);
             }
             // Hosts without a BeginFrameSource treat this task turn as their
             // rendering opportunity. Native hosts dispatch the same queue in
@@ -141,8 +147,10 @@ impl Page {
                 if self.state.HasPendingScrollEvents() {
                     self.state.ApplyPendingScrollUpdates(self.frame.as_mut());
                 }
-                if let Some(scripts) = &mut self.scripts {
-                    scripts.DispatchPendingScrollEvents();
+                for frame in self.state.FrameTree().FramesInTreeOrder() {
+                    if let Some(window) = frame.DomWindow() {
+                        window.DispatchScrollEvents();
+                    }
                 }
             }
             {
@@ -168,7 +176,7 @@ impl Page {
         })();
         // IO failures must not leave a one-turn allowance attached to later
         // Evaluate/Apply/Dispatch or the explicit synchronous parser adapter.
-        self.loader_engine.Apply(loader::LoaderMutation::EndTaskTurn).expect("loader input cannot fail");
+        main_loader.EndTaskTurn();
         {
             let _trace = browser_tracing::span("lifecycle", "Page.UpdateCursor");
             self.UpdateCursor();
@@ -189,9 +197,12 @@ impl Page {
             return Some(now);
         }
         let script_deadline = self
-            .scripts
-            .as_ref()
-            .and_then(|scripts| scripts.NextTaskDeadline(now));
+            .state
+            .FrameTree()
+            .FramesInTreeOrder()
+            .iter()
+            .filter_map(|frame| frame.DomWindow()?.NextTaskDeadline(now))
+            .min();
         let render_blocking_deadline = self
             .state
             .MainDocument().document

@@ -15,7 +15,6 @@ mod form_submission;
 mod image_bitmap_service;
 #[cfg(test)]
 mod incremental_style_tests;
-pub mod interaction_services;
 mod markup_sanitization;
 pub mod page;
 #[cfg(test)]

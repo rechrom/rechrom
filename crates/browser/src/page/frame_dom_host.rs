@@ -32,7 +32,9 @@ fn UpdateStyleAndLayoutForNode(doc: &FrameDocument, id: u64) -> bool {
 }
 
 /// The DOM bindings host of the Window whose Document is `doc`, the frame
-/// `frame` of `domain`.
+/// `frame` of `domain`, in the Agent `agent` (whose Window registry converts
+/// and projects WebIDL Window values, V8Window::ToWrappable / DOMWindow::
+/// Wrap).
 /// - `constraints`: the frame's ConstraintSpace (LocalFrame::LayoutZoomFactor).
 /// - `scroll`: the frame's scroll owner (its ScrollableAreas'
 ///   ProgrammaticScrollAnimators).
@@ -42,6 +44,7 @@ fn UpdateStyleAndLayoutForNode(doc: &FrameDocument, id: u64) -> bool {
 ///   for phases the owner already marked).
 pub(super) fn FrameWindowDOMHost(
     doc: Rc<FrameDocument>,
+    agent: &Rc<script_runner::window_agent::WindowAgent>,
     domain: Weak<FrameTree>,
     frame: u64,
     constraints: Rc<RefCell<ConstraintSpace>>,
@@ -51,8 +54,8 @@ pub(super) fn FrameWindowDOMHost(
 ) -> DOMBindingsHost {
     let focus_domain = domain.clone();
     DOMBindingsHost {
-        convert_window_view: Some(local_frame_window::WindowViewConverter(domain.clone())),
-        project_window_view: Some(local_frame_window::WindowViewProjector(domain.clone())),
+        convert_window_view: Some(agent.WindowViewConverter()),
+        project_window_view: Some(agent.WindowViewProjector()),
         read_layout_zoom: Some({
             let constraints = constraints.clone();
             Rc::new(move || constraints.borrow().layout_zoom_factor as f32)
