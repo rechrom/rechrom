@@ -196,3 +196,11 @@ impl FrameTree {
         self.Frame(token)
     }
 }
+
+#[allow(non_snake_case)]
+impl super::local_frame_scroll::InteractionScrollOwner {
+    /// The main frame's owners, bound to the Page's current main Document.
+    pub(super) fn Main(page: &PageState) -> Self {
+        Self::new(page.MainFrame(), &page.MainDocument())
+    }
+}

@@ -49,10 +49,6 @@ impl InteractionScrollOwner {
         debug_assert!(document.Frame().map_or(true, |bound| Rc::ptr_eq(&bound, frame)));
         Self(Rc::downgrade(document))
     }
-    /// The main frame's owners, bound to the Page's current main Document.
-    pub(super) fn Main(page: &PageState) -> Self {
-        Self(Rc::downgrade(&page.MainDocument()))
-    }
     /// EventHandlerRegistry's blocking wheel targets of the frame's Window
     /// bindings, retained on its Document while the bindings' registry
     /// invalidation reaches that Document (`ConnectDOMBindings`).

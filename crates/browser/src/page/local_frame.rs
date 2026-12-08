@@ -820,11 +820,11 @@ impl LocalFrame {
     /// retired property-tree element id.
     fn PrepareOutermostDocument(
         &self,
-        page: &PageState,
         document: Rc<DocumentEngine>,
         view: Rc<LocalFrameView>,
         constraints: Rc<RefCell<ConstraintSpace>>,
-    ) -> Rc<FrameDocument> {
+    ) -> Result<Rc<FrameDocument>, FrameOwnerLoadError> {
+        let page = self.Page().ok_or(FrameOwnerLoadError::MissingClient)?;
         let mut fonts = constraints.borrow().clone();
         fonts.fonts = page.platform_fonts.clone();
         fonts.font_queries = Some(font_engine::system::FontQueryCollector::default());
@@ -878,7 +878,7 @@ impl LocalFrame {
                     .map(|installed| installed.identity),
             );
         }
-        Rc::new(FrameDocument {
+        Ok(Rc::new(FrameDocument {
             style_font_metrics: Some(style_font_metrics),
             document_font_inputs: Some(document_font_inputs),
             pending_property_animation_removals: RefCell::new(removals),
@@ -889,7 +889,7 @@ impl LocalFrame {
                 view,
                 constraints,
             )
-        })
+        }))
     }
     /// DocumentLoader::CommitNavigation's new Document for this frame,
     /// built while the previous Document is still current: its StyleEngine
@@ -909,7 +909,7 @@ impl LocalFrame {
         // (StyleEngine::StyleEngine, style_engine.cc:251-286); every child
         // Document binds that one.
         let runtime = if self.IsMainFrame() {
-            self.PrepareOutermostDocument(&page, document, view, constraints)
+            self.PrepareOutermostDocument(document, view, constraints)?
         } else {
             let mut style = style::StyleEngine::new(&document.borrow());
             // StyleEngine::StyleEngine: the child Document's StyleEngine

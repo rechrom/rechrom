@@ -3231,32 +3231,22 @@ fn browser_reaches_frame_tree_through_accessor() {
 #[test]
 fn browser_frame_code_page_access_only_goes_down() {
     const ALLOWED: &[(&str, usize)] = &[
-        ("page/anchor_navigation.rs", 1),
         ("page/animations.rs", 1),
         ("page/compositor_input.rs", 2),
-        ("page/drag_image.rs", 1),
-        ("page/frame_events.rs", 1),
-        ("page/frame_selection_host.rs", 1),
-        ("page/local_frame_input.rs", 1),
-        ("page/local_frame_scroll.rs", 2),
         ("page/main_compositor.rs", 2),
         ("page/page_scale.rs", 1),
-        ("page/popup_tasks.rs", 1),
-        ("page/routing.rs", 1),
         ("page/scroll.rs", 1),
-        ("page/select_control_host.rs", 1),
         ("page/synchronous_presenter/absent.rs", 6),
         ("page/synchronous_presenter/present.rs", 9),
     ];
     // The Page core may name PageState freely: its lifecycle, construction
-    // and frame API, and the Page-level owners (Page::GetChromeClient's
-    // ChromeClientImpl and the Page's session-history publication).
+    // and frame API, and the Page-level owner Page::GetChromeClient's
+    // ChromeClientImpl (with its ChromeClient output routing).
     const CORE: &[&str] = &[
         "page/lifecycle.rs",
         "page/construction.rs",
         "page/frame_api.rs",
         "page/chrome_client.rs",
-        "page/session_history.rs",
     ];
     fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(dir).expect("read browser src").flatten() {
@@ -3314,21 +3304,20 @@ fn browser_frame_code_page_access_only_goes_down() {
 }
 
 /// The main frame is an ordinary LocalFrame (Blink): page code branches on
-/// `IsMainFrame()` only where Blink does (VisualViewport, outermost main
-/// frame, page scale, top-level navigation and session history). Each
-/// file's count may only go down; a new branch needs that Blink reason and
-/// a raised entry here.
+/// `IsMainFrame()` only where Blink does, and each such branch is preceded
+/// by a `// Blink:` comment naming the Blink code that branches (the
+/// comment block directly above the line, or a comment on the line itself).
+/// The allow-list holds each file's exact count; a removed branch lowers it,
+/// a new branch needs its Blink reason and a raised entry.
 #[test]
-fn browser_main_frame_branches_only_go_down() {
+fn browser_main_frame_branches_are_cited() {
     const ALLOWED: &[(&str, usize)] = &[
-        // FrameNavigationClient: FrameLoadRequest's frame type and the
-        // top-level navigation target (frame_load_request.cc, local_frame.cc
-        // Navigate).
-        ("page/anchor_navigation.rs", 3),
-        ("page/frame_api.rs", 2),
-        // The local root's ScrollableArea::SetScrollOffset runs through the
-        // Page's retained-scroll queue (FrameHost::SetScrollOffset).
-        ("page/frame_view_host.rs", 4),
+        // FrameNavigationClient::IsMainFrame (FrameLoadRequest and the
+        // Navigation API top-level gate) and FrameLoader::StartNavigation's
+        // SetRequestContextFrameType.
+        // LocalFrameView::GetScrollableArea: the RootFrameViewport is the
+        // main frame's alone.
+        ("page/frame_view_host.rs", 1),
         // StyleEngine::StyleEngine: the outermost Document creates the
         // Page's CSSFontSelector (style_engine.cc:251-286).
         ("page/local_frame.rs", 1),
@@ -3336,28 +3325,191 @@ fn browser_main_frame_branches_only_go_down() {
     let src = root().join("crates/browser/src");
     let mut files = Vec::new();
     rust_files(&src, &mut files);
-    let mut over = Vec::new();
+    let mut found: Vec<(String, usize)> = Vec::new();
+    let mut uncited = Vec::new();
     for path in files {
         let relative = path.strip_prefix(&src).unwrap().to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
         if relative.contains("test") {
             continue;
         }
         let text = std::fs::read_to_string(&path).expect("read source");
-        let count: usize = text
-            .lines()
-            .filter(|line| !line.trim_start().starts_with("//"))
-            .map(|line| line.matches("IsMainFrame()").count())
-            .sum();
-        let allowed = ALLOWED
-            .iter()
-            .find(|(file, _)| *file == relative)
-            .map_or(0, |(_, n)| *n);
-        if count > allowed {
-            over.push(format!("{relative}: {count} (allowed {allowed})"));
+        let lines: Vec<&str> = text.lines().collect();
+        let mut count = 0;
+        for (index, line) in lines.iter().enumerate() {
+            if line.trim_start().starts_with("//") || !strip_rust_line_comment(line).contains("IsMainFrame()") {
+                continue;
+            }
+            count += strip_rust_line_comment(line).matches("IsMainFrame()").count();
+            let mut cited = line.contains("// Blink:");
+            let mut above = index;
+            while !cited && above > 0 {
+                above -= 1;
+                let previous = lines[above].trim_start();
+                if !previous.starts_with("//") {
+                    break;
+                }
+                cited = previous.starts_with("// Blink:");
+            }
+            if !cited {
+                uncited.push(format!("{relative}:{}", index + 1));
+            }
+        }
+        if count != 0 {
+            found.push((relative, count));
         }
     }
     assert!(
+        uncited.is_empty(),
+        "IsMainFrame() branches without a `// Blink:` citation in crates/browser/src: {uncited:?}"
+    );
+    let over: Vec<_> = found
+        .iter()
+        .filter(|(file, count)| {
+            *count > ALLOWED.iter().find(|(f, _)| f == file).map_or(0, |(_, n)| *n)
+        })
+        .map(|(file, count)| format!("{file}: {count}"))
+        .collect();
+    assert!(
         over.is_empty(),
-        "new main-frame branches in crates/browser/src; the main frame is an ordinary LocalFrame (branch only where Blink does): {over:?}"
+        "new main-frame branches in crates/browser/src; the main frame is an ordinary LocalFrame (branch only where Blink does, with a `// Blink:` citation and a raised entry): {over:?}"
+    );
+    let stale: Vec<_> = ALLOWED
+        .iter()
+        .filter(|(file, n)| found.iter().find(|(f, _)| f == file).map_or(0, |(_, c)| *c) < *n)
+        .map(|(file, n)| format!("{file}: {n}"))
+        .collect();
+    assert!(stale.is_empty(), "main-frame branches removed, lower their ALLOWED entries: {stale:?}");
+}
+
+/// `code` with the contents of its string literals blanked (escapes and the
+/// char literal `'"'` handled as `strip_rust_line_comment` does).
+fn blank_rust_strings(code: &str) -> String {
+    let mut out = String::with_capacity(code.len());
+    let mut in_string = false;
+    let mut chars = code.chars().peekable();
+    let mut previous = '\0';
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if in_string => {
+                chars.next();
+                out.push(' ');
+                out.push(' ');
+                previous = ' ';
+                continue;
+            }
+            '"' if !in_string && previous == '\'' && chars.peek() == Some(&'\'') => out.push(c),
+            '"' => {
+                in_string = !in_string;
+                out.push(c);
+            }
+            '\n' => out.push(c),
+            _ if in_string => out.push(' '),
+            _ => out.push(c),
+        }
+        previous = c;
+    }
+    out
+}
+
+/// R10: the Page holds no loader, script or frame client. Every frame's
+/// FrameLoader is its LocalFrame's, every Document's Window its
+/// FrameDocument's, and every frame's WebLocalFrameClient binding its
+/// LocalFrameClientImpl's; `struct Page` and `struct PageState` name none of
+/// them, and `LoaderEngine` (the FrameLoader's DocumentLoader engine) is
+/// named only inside `crates/loader`.
+#[test]
+fn browser_page_owns_no_loader_or_script() {
+    const FORBIDDEN: &[&str] = &[
+        "LoaderEngine",
+        "FrameLoader",
+        "ScriptEngine",
+        "WebApiEngine",
+        "LocalDOMWindow",
+        "DocumentResourceFetcher",
+        "WebLocalFrameClient",
+        "LocalFrameClientImpl",
+    ];
+    let mut offenders = Vec::new();
+    for (relative, code) in browser_page_sources() {
+        let lines: Vec<&str> = code.lines().collect();
+        for (index, line) in lines.iter().enumerate() {
+            let trimmed = line.trim_start();
+            let Some(rest) = trimmed
+                .strip_prefix("pub struct ")
+                .or_else(|| trimmed.strip_prefix("pub(crate) struct "))
+                .or_else(|| trimmed.strip_prefix("pub(super) struct "))
+                .or_else(|| trimmed.strip_prefix("struct "))
+            else {
+                continue;
+            };
+            let name: String = rest.chars().take_while(|c| is_ident_char(*c)).collect();
+            if name != "Page" && name != "PageState" {
+                continue;
+            }
+            for field in brace_block(&lines, index) {
+                for forbidden in FORBIDDEN {
+                    if names_identifier(field, forbidden) {
+                        offenders.push(format!("{relative}: struct {name} names {forbidden}"));
+                    }
+                }
+            }
+        }
+    }
+    let mut files = Vec::new();
+    for dir in ["crates", "apps"] {
+        rust_files(&root().join(dir), &mut files);
+    }
+    let loader = root().join("crates/loader");
+    for path in files {
+        if path.starts_with(&loader) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("read source");
+        let code: Vec<&str> = text.lines().map(strip_rust_line_comment).collect();
+        if names_identifier(&blank_rust_strings(&code.join("\n")), "LoaderEngine") {
+            offenders.push(format!("{}: names LoaderEngine outside crates/loader", path.display()));
+        }
+    }
+    assert!(offenders.is_empty(), "the Page owns a loader, script or frame client: {offenders:?}");
+}
+
+/// R10: every LocalFrame's `loader::LocalFrameClient` is the one
+/// LocalFrameClientImpl (core/exported/local_frame_client_impl.h) in
+/// crates/browser/src/page/local_frame_client.rs; the main frame and a child
+/// differ only by its WebLocalFrameClient binding, never by another client
+/// type. Test files may implement it for fixtures.
+#[test]
+fn one_local_frame_client_impl() {
+    let mut files = Vec::new();
+    for dir in ["crates", "apps"] {
+        rust_files(&root().join(dir), &mut files);
+    }
+    let mut impls = Vec::new();
+    for path in files {
+        let display = path.strip_prefix(root()).unwrap_or(&path).to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
+        if display.contains("test") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("read source");
+        for line in text.lines().map(strip_rust_line_comment) {
+            let trimmed = line.trim_start();
+            if !trimmed.starts_with("impl") {
+                continue;
+            }
+            let Some(at) = trimmed.find("LocalFrameClient for ") else {
+                continue;
+            };
+            let path_before = trimmed[..at].rsplit(|c: char| c.is_whitespace() || c == '<').next().unwrap_or("");
+            // WebLocalFrameClient and Interaction's doors::LocalFrameClient
+            // are other interfaces.
+            if path_before.ends_with("Web") || path_before.ends_with("doors::") {
+                continue;
+            }
+            impls.push(format!("{display}: {}", trimmed.trim()));
+        }
+    }
+    assert!(
+        impls.len() == 1 && impls[0].contains("crates/browser/src/page/local_frame_client.rs"),
+        "exactly one `impl loader::LocalFrameClient` (LocalFrameClientImpl in page/local_frame_client.rs) expected: {impls:?}"
     );
 }
