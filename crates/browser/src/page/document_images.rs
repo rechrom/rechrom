@@ -12,20 +12,19 @@ impl Page {
         // Document (LocalFrameView::RunResizeObserverSteps).
         for frame in self.state.FrameTree().FramesInTreeOrder() {
             if let Some(doc) = frame.CurrentDocument() {
-                self.state.ReconcileFrameResponsiveAutoSizes(&frame, &doc)?;
+                frame.ReconcileResponsiveAutoSizes(&doc)?;
             }
         }
         Ok(())
     }
 }
 
-impl PageState {
-    /// The responsive auto sizes of `frame`'s Document `doc`.
-    fn ReconcileFrameResponsiveAutoSizes(
-        &self,
-        frame: &super::local_frame::LocalFrame,
-        doc: &FrameDocument,
-    ) -> io::Result<()> {
+impl super::local_frame::LocalFrame {
+    /// The responsive auto sizes of this frame's Document `doc`.
+    fn ReconcileResponsiveAutoSizes(&self, doc: &FrameDocument) -> io::Result<()> {
+        let Some(page) = self.Page() else {
+            return Ok(());
+        };
         // ResizeObserverController::GatherObservations visits observer
         // targets only. Without a lazy-loaded auto-sized <img> target
         // (Document::ObserveForLazyLoadedAutoSizedImg) Blink has no such
@@ -108,7 +107,7 @@ impl PageState {
             }
             let _trace = browser_tracing::span("lifecycle", "Page.RelayoutResponsiveImages");
             // The frame's Document::UpdateStyleAndLayout step.
-            self.UpdateFrameStyleAndLayout(frame, doc, LayoutUpdateKind::Paint);
+            page.UpdateFrameStyleAndLayout(self, doc, LayoutUpdateKind::Paint);
         }
         trace.set("iterations", iterations as f64);
         trace.set("responsive_images", responsive_images as f64);
