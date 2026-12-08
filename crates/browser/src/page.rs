@@ -21,7 +21,6 @@ mod document_images;
 mod tasks;
 mod loading;
 mod compositor_host;
-mod animations;
 mod construction;
 mod routing;
 mod input;
@@ -861,16 +860,14 @@ struct PageState {
     /// The root LocalFrameView's PaintController and PaintArtifactCompositor
     /// inputs; a main-frame commit starts a new one.
     paint_engine: RefCell<paint::PaintEngine>,
-    system_fonts: RefCell<crate::page::lifecycle::font_step::SystemFontSession>,
+    /// The Page's platform font service (FontCache's platform half), lent to
+    /// a Document's FontEngine when its recorded system-font misses are
+    /// completed (FontEngine::CompleteSystemQueries).
+    system_fonts: RefCell<Box<dyn font_engine::system::SystemFontProvider>>,
     interaction_text_settings:
         RefCell<Option<interaction::embedder::hit_test::InteractionTextSettings>>,
     /// The widget needs a frame (ChromeClient::ScheduleAnimation).
     dirty: Cell<bool>,
-    // Only offsets have changed since the last completed presentation.
-    scroll_only: Cell<bool>,
-    // A stable image resource id published a new immutable content snapshot.
-    // This never means DOM, layout geometry or display-item recording changed.
-    paint_resources_dirty: Cell<bool>,
     /// LayerTreeHost::SetNeedsAnimate for the next BeginFrame.
     animation_begin_frame_requested: Cell<bool>,
     /// Page::GetChromeClient: the Page's one ChromeClientImpl, which every
@@ -1585,7 +1582,10 @@ pub struct Page {
     /// one until then keeps it alive for the rest of that call. (The
     /// borrowed host doors keep it until they stop lending borrows.)
     committed_main: Rc<FrameDocument>,
-    frame: Option<PageFrame>,
+    /// LocalFrameView::paint_frame_count_ of the local root for its current
+    /// main Document: the sequence of the last presented frame, None before
+    /// the Document's first (Document::RenderingHasBegun).
+    painted_sequence: Option<u64>,
     cursor_position: Option<Offset>,
     // Blink's MouseEventManager marks hover dirty after layout and resolves it
     // from the last native mouse position at the next BeginMainFrame.
@@ -1666,9 +1666,9 @@ impl Page {
         PageMemoryDiagnostics {
             loading: self.IsLoading(),
             dirty: self.state.dirty.get(),
-            styles_resolved: self.state.MainDocument().styles_resolved.get(),
+            styles_resolved: self.state.FrameStyleAndImpactClean(&self.state.MainDocument()),
             pending_scroll_updates: self.state.MainDocument().document.PendingScrollUpdateCount(),
-            frame_sequence: self.frame.as_ref().map(|f| f.sequence),
+            frame_sequence: self.painted_sequence,
             recording_revision: self
                 .CurrentPaintArtifact()
                 .map(|artifact| artifact.recording_revision),
@@ -2058,8 +2058,10 @@ impl Page {
         debug_assert!(self.state.IsMainDocument(&self.committed_main));
         &self.committed_main
     }
-    pub fn CurrentFrame(&self) -> Option<&PageFrame> {
-        self.frame.as_ref()
+    /// The presented frame (`PresentedFrame`), built from the lifecycle's
+    /// owners when read.
+    pub fn CurrentFrame(&self) -> Option<PageFrame> {
+        self.PresentedFrame()
     }
 
     /// LocalFrameView::GetPaintArtifact (local_frame_view.cc:4399-4406): the
@@ -2070,7 +2072,7 @@ impl Page {
     pub fn CurrentPaintArtifact(
         &self,
     ) -> Option<std::cell::Ref<'_, Arc<paint::artifact::PaintArtifact>>> {
-        self.frame.as_ref()?;
+        self.painted_sequence?;
         self.state.CurrentPaintArtifact()
     }
 

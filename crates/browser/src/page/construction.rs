@@ -91,7 +91,7 @@ impl Page {
             begin_frame,
             committed_main: state.MainDocument(),
             state,
-            frame: None,
+            painted_sequence: None,
             cursor_position: None,
             hover_state_dirty: false,
             wheel_scroll_active: false,
@@ -105,12 +105,12 @@ impl Page {
     }
 }
 
-/// A main-frame Document's own font owners: its FontEngine, the
-/// CSSFontSelector over it and the inputs the Page publishes into the
-/// surviving ConstraintSpace once the Document is installed.
+/// A main-frame Document's own font owners: its FontEngine (the Document's
+/// StyleEngine holds the CSSFontSelector over it) and the inputs the Page
+/// publishes into the surviving ConstraintSpace once the Document is
+/// installed.
 struct MainDocumentFonts {
     font_engine: font_engine::FontEngineHandle,
-    style_font_metrics: Rc<crate::page::lifecycle::style_step::StyleFontMetricsResolver>,
     document_font_inputs: PageDocumentFontInputs,
 }
 
@@ -157,10 +157,6 @@ impl PageState {
         } else {
             PreferredColorScheme::kLight
         };
-        let system_fonts = crate::page::lifecycle::font_step::SystemFontSession::with_engine(
-            fonts.font_engine.clone(),
-            Box::new(platform::system_font_provider::BrowserSystemFontProvider::default()),
-        );
         let visual_viewport_identity = foundation::NewUniqueObjectId();
         let compositor_executor = Arc::new(PageCompositorExecutor::new(
             compositor_executors.0.clone(),
@@ -253,13 +249,13 @@ impl PageState {
             popup_tasks: Default::default(),
             interaction_engine,
             paint_engine: RefCell::new(paint_engine),
-            system_fonts: RefCell::new(system_fonts),
+            system_fonts: RefCell::new(Box::new(
+                platform::system_font_provider::BrowserSystemFontProvider::default(),
+            )),
             // Editing behavior and the UI locale are Page/embedder settings,
             // not Document state; navigation keeps the live values.
             interaction_text_settings: RefCell::new(None),
             dirty: Cell::new(true),
-            scroll_only: Cell::new(false),
-            paint_resources_dirty: Cell::new(false),
             animation_begin_frame_requested: Cell::new(false),
             chrome_client: Default::default(),
         });
@@ -351,7 +347,6 @@ impl PageState {
             );
         document.borrow_mut().GetDocumentMut().BindDOMWindow();
         document.borrow().GetDocument().SetLifecycleActive(true);
-        let style_engine = style::StyleEngine::new(&document.borrow());
         let mut font_engine = font_engine::FontEngine::new(
             font_context,
             constraints.font_backend_factory.clone(),
@@ -382,16 +377,15 @@ impl PageState {
             .expect("query collector binding");
         let font_engine = font_engine::FontEngineHandle::new(font_engine);
         constraints.font_engine = Some(font_engine.clone());
-        let style_font_metrics = Rc::new(crate::page::lifecycle::style_step::StyleFontMetricsResolver::new(
-            constraints,
-        ));
+        // StyleEngine::StyleEngine creates the Document's CSSFontSelector
+        // over the FontCache (style_engine.cc:251-286).
+        let style_engine = style::StyleEngine::WithFontEngine(&document.borrow(), font_engine.clone());
         let document_font_inputs = PageDocumentFontInputs::Initial(constraints);
         document_font_inputs.pending.set(replacing);
         (
             style_engine,
             MainDocumentFonts {
                 font_engine,
-                style_font_metrics,
                 document_font_inputs,
             },
         )
@@ -409,7 +403,6 @@ impl PageState {
         pending_property_animation_removals: BTreeSet<u64>,
     ) -> Rc<FrameDocument> {
         Rc::new(FrameDocument {
-            style_font_metrics: Some(fonts.style_font_metrics),
             document_font_inputs: Some(fonts.document_font_inputs),
             pending_property_animation_removals: RefCell::new(pending_property_animation_removals),
             ..FrameDocument::new(document, style_engine, layout_engine, view, constraints)
@@ -433,7 +426,15 @@ impl PageState {
         let (style_engine, fonts) = Self::PrepareMainDocumentEngines(
             &document,
             &mut constraints,
-            self.system_fonts.borrow().ContextVersion(),
+            // The platform provider's context (FontCache::Invalidate
+            // advances both together); the replaced Document's FontEngine
+            // holds it.
+            self.constraints
+                .borrow()
+                .font_engine
+                .as_ref()
+                .map(|engine| engine.with_mut(|engine| engine.Query().ContextVersion()))
+                .unwrap_or_default(),
             true,
         );
         // A navigation replaces the document-owned AnimationEngine while the
@@ -468,12 +469,6 @@ impl PageState {
     /// the Page's validation bubble and frame flags, then every frame's
     /// StyleEngine binds the new main Document's CSSFontSelector.
     pub(super) fn DidCommitMainFrameDocument(self: &Rc<Self>) {
-        let main = self.MainDocument();
-        let session = self
-            .system_fonts
-            .borrow()
-            .ForDocument(main.DocumentFontInputs().engine.clone());
-        *self.system_fonts.borrow_mut() = session;
         self.PublishPreparedDocumentInputs();
         self.interaction_engine
             .Focus()
@@ -481,8 +476,6 @@ impl PageState {
             .HideValidationMessageImmediately();
         *self.paint_engine.borrow_mut() = paint::PaintEngine::new();
         self.dirty.set(true);
-        self.scroll_only.set(false);
-        self.paint_resources_dirty.set(false);
         self.animation_begin_frame_requested.set(false);
         // Commit owns the document-token transition. Cancel the old detection
         // and ACK/timer state on the same source queue; a provisional request

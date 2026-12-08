@@ -120,8 +120,8 @@ impl Page {
     /// Interaction.
     pub(super) fn DidInstallNewDocument(&mut self) {
         self.committed_main = self.state.MainDocument();
-        if let Some(frame) = self.frame.take() {
-            self.previous_document_frame_sequence = frame.sequence;
+        if let Some(sequence) = self.painted_sequence.take() {
+            self.previous_document_frame_sequence = sequence;
         }
         self.hover_state_dirty = self.cursor_position.is_some();
         self.wheel_scroll_active = false;
@@ -140,7 +140,9 @@ impl Page {
                 match effect {
                     dom::font_loading::FontLoadingEffect::Task { run, .. } => run(),
                     dom::font_loading::FontLoadingEffect::CheckStyleAndLayout { set } => {
-                        self.state.EnsureLayoutOutput();
+                        let _ = self
+                            .state
+                            .UpdateStyleAndLayoutForFrame(self.state.FrameTree().root);
                         set.CompleteLayoutCheck();
                     }
                     dom::font_loading::FontLoadingEffect::FaceDescriptorChanged { face } => {
@@ -169,7 +171,7 @@ impl Page {
         // before body insertion; renderer and host presentation never infer
         // loading policy. Once the first frame exists, later sheets restyle
         // normally without freezing input, matching rendering_has_begun_.
-        if self.frame.is_some() {
+        if self.HasPresentedFrame() {
             return true;
         }
         if !self.state.MainFrameLoader().Query().HasCommittedDocument() {

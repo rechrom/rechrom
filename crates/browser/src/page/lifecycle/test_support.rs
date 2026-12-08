@@ -1,56 +1,46 @@
+//! Test fixtures over the engines' doors, without a Page, and the tests that
+//! use them: a Document's style through its StyleEngine, its layout through
+//! the DOM's layout-tree update and LayoutEngine::Update, and Paint over the
+//! resident result. They drive the same doors the Page's lifecycle
+//! (`frame_step`) drives.
 #![allow(non_snake_case)]
 use dom::{DOMLayoutMutations, UserInteractionState, DOM};
-use layout::result::LayoutResultHandle;
-use layout::lifecycle::{PrePaintInputUpdate, Until};
-use layout::{LayoutEngine, values::ConstraintSpace};
-/// Document::UpdateStyleAndLayoutTree's attachment stage. The document emits
-/// its existing incremental mutations into the same resident LayoutObject tree;
-/// this stage does not calculate or publish fragment geometry.
+use layout::lifecycle::{ScrollLayoutFallback, ScrollLayoutResult, Until};
+use layout::result::{LayoutResultHandle, PaintFragmentCursor};
+use layout::{values::ConstraintSpace, LayoutEngine};
+use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc};
+use style::media_queries::{
+    media_values_cached::MediaValuesCachedData,
+    web_preferences::{HoverType, PointerType},
+};
+use webapi::dom_bindings::DOMBindingsHost;
+
+/// Document::UpdateStyleAndLayoutTree's layout-tree stage over `owner`
+/// with the fixture's environment `constraints`.
 pub(crate) fn SynchronizeLayoutTreeWithEngine(
     engine: &mut LayoutEngine,
     owner: &mut DOM,
     interaction: &UserInteractionState,
     constraints: &ConstraintSpace,
 ) {
-    let _trace = browser_tracing::span("layout", "Page.SynchronizeLayoutTree");
-    // Attachment is part of the synchronous style/layout lifecycle, including
-    // forced layout from script. Its per-node LayoutHeapScopes must not run a
-    // stop-the-world collection at each exit: allocation pressure requests
-    // collection and the owner services it from a low-priority turn, matching
-    // cppgc's scheduled-GC boundary (see LayoutDocumentWithEngineAtStage).
     let mut heap_scope = foundation::LayoutHeapScope::new();
     heap_scope.DeferCollection();
     owner.EmitConstraints(constraints, |document, mutation| {
         engine.Apply(document, mutation);
     });
-    owner.EmitLayoutMutations(interaction, |document, mutation| !engine.Apply(document, mutation).is_empty());
-    RecordLayoutDetachEffects(engine, owner);
-}
-fn RecordLayoutDetachEffects(engine: &mut LayoutEngine, owner: &DOM) {
-    let queue = owner.GetDocument().AttributeLifecycle();
-    for id in engine.TakeDetachedElements() {
-        queue.RecordElementLayoutDetached(id);
-    }
-}
-/// Document::Shutdown uses the same native destruction and identity effects
-/// as an ordinary tree-sync detach, before StyleEngine::DidDetach.
-pub(crate) fn DetachDocumentLayoutTreeWithEngine(engine: &mut LayoutEngine, owner: &DOM) {
-    owner.DetachLayoutTree(|document, mutation| {
-        engine.Apply(document, mutation);
-    });
-    RecordLayoutDetachEffects(engine, owner);
+    owner.UpdateLayoutTree(engine, interaction);
 }
 
-// cpp: browser/browser.cc:1733-1743
-pub fn LayoutPersistentDocument(
+/// The fixture's layout to PrePaint, returning a second owner of the
+/// resident result.
+pub(crate) fn LayoutPersistentDocument(
     engine: &mut LayoutEngine,
     owner: &mut DOM,
     interaction: &UserInteractionState,
     constraints: &ConstraintSpace,
 ) -> LayoutResultHandle {
     LayoutDocumentWithEngine(engine, owner, interaction, constraints);
-    // A second owner of the same resident result for the embedder API; the
-    // engine keeps it published.
     engine
         .GetLayoutResult()
         .expect("successful layout has fragments")
@@ -58,8 +48,6 @@ pub fn LayoutPersistentDocument(
         .clone()
 }
 
-/// Synchronize the document's resident tree, then update the retained engine's
-/// current native layout result through its single layout publication entry point.
 pub(crate) fn LayoutDocumentWithEngine(
     engine: &mut LayoutEngine,
     owner: &mut DOM,
@@ -82,190 +70,21 @@ pub(crate) fn LayoutDocumentWithEngineAtStage(
     constraints: &ConstraintSpace,
     purpose: layout::lifecycle::LayoutUpdateKind,
 ) -> bool {
-    let _trace = browser_tracing::span("layout", "Page.LayoutDocumentWithEngine");
-    // Tree synchronization, layout and export form one synchronous lifecycle.
-    // Their nested scopes must not collect every resident Page on this thread.
-    // Allocation pressure requests collection; the host services it from a
-    // low-priority owner turn, matching cppgc's scheduled-GC boundary.
-    let profile = browser_tracing::profile_input()
-        .then(std::time::Instant::now);
     let mut heap_scope = foundation::LayoutHeapScope::new();
     SynchronizeLayoutTreeWithEngine(engine, owner, interaction, constraints);
-    let build_done = profile.map(|start| start.elapsed());
-    let updated = match purpose {
-        layout::lifecycle::LayoutUpdateKind::Paint => {
-            engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint).updated
-        }
-        layout::lifecycle::LayoutUpdateKind::Layout => {
-            engine.Update(owner.GetDocument(), layout::lifecycle::Until::LayoutClean).updated
-        }
-    };
-    let layout_done = profile.map(|start| start.elapsed());
+    let updated = engine
+        .Update(
+            owner.GetDocument(),
+            match purpose {
+                layout::lifecycle::LayoutUpdateKind::Paint => Until::PrePaint,
+                layout::lifecycle::LayoutUpdateKind::Layout => Until::LayoutClean,
+            },
+        )
+        .updated;
     heap_scope.DeferCollection();
-    {
-        let _trace = browser_tracing::span("layout", "LayoutHeapScopeExit");
-        drop(heap_scope);
-    }
-    if let Some(start) = profile {
-        let elapsed = start.elapsed();
-        eprintln!("page-layout-phase-profile sync_ms={:.3} layout_engine_ms={:.3} heap_scope_exit_ms={:.3} total_ms={:.3}",
-            build_done.unwrap().as_secs_f64() * 1000.0,
-            (layout_done.unwrap() - build_done.unwrap()).as_secs_f64() * 1000.0,
-            (elapsed - layout_done.unwrap()).as_secs_f64() * 1000.0,
-            elapsed.as_secs_f64() * 1000.0);
-    }
     updated
 }
 
-/// Run a provisional source layout for host effects such as system-font
-/// misses, but do not export a fragment graph that Page could publish. The
-/// native LayoutObject tree retains the result so the final certified pass can
-/// reuse it after the host has completed every effect.
-pub(crate) fn LayoutDocumentWithEngineWithoutPublication(
-    engine: &mut LayoutEngine,
-    owner: &mut DOM,
-    interaction: &UserInteractionState,
-    constraints: &ConstraintSpace,
-) {
-    let _trace = browser_tracing::span("layout", "Page.LayoutWithoutPublication");
-    let mut heap_scope = foundation::LayoutHeapScope::new();
-    SynchronizeLayoutTreeWithEngine(engine, owner, interaction, constraints);
-    engine.Update(owner.GetDocument(), layout::lifecycle::Until::Provisional);
-    heap_scope.DeferCollection();
-}
-
-/// Continue the provisional pass after Page has synchronized the native tree
-/// and released the DOM borrow to run synchronous HTML attachment callbacks.
-/// The callback boundary must sit between LayoutObject attachment and layout;
-/// this entry point avoids repeating the incremental tree synchronization.
-pub(crate) fn LayoutDocumentWithEngineWithoutPublicationAfterSynchronization(
-    engine: &mut LayoutEngine,
-    document: &dom::Document,
-) {
-    let _trace = browser_tracing::span(
-        "layout",
-        "Page.LayoutWithoutPublicationAfterSynchronization",
-    );
-    let mut heap_scope = foundation::LayoutHeapScope::new();
-    engine.Update(document, layout::lifecycle::Until::Provisional);
-    heap_scope.DeferCollection();
-}
-
-/// Whether query geometry is current for the pending element-state inputs.
-/// This does not synchronize paint: the ordinary frame still consumes the
-/// document impact. Element state a LayoutObject reads from its node
-/// (Element::AttributeChanged -> LayoutObject::UpdateFromElement) invalidates
-/// layout, so pending element-state or editing inputs need the ordinary
-/// synchronization transaction.
-pub(crate) fn MeasurementInputsMatch(
-    _engine: &LayoutEngine,
-    owner: &mut DOM,
-    _interaction: &UserInteractionState,
-) -> bool {
-    let state = owner.GetDocument().StyleState();
-    state.editing_input_nodes.is_empty() && state.geometry_input_nodes.is_empty()
-}
-
-/// Synchronize paint-only style inputs on the current native fragment owners
-/// from the resident layout result. This is Blink's ordinary paint-only style
-/// lifecycle: style and PrePaint/Paint advance, while layout geometry remains
-/// the previously committed result. Returns whether the resident result is
-/// current for PrePaint (`LayoutEngine::GetLayoutResult`); false means the
-/// caller must run layout.
-pub(crate) fn PublishPaintDataWithEngine(
-    engine: &mut LayoutEngine,
-    owner: &mut DOM,
-    interaction: &UserInteractionState,
-) -> bool {
-    let mut trace = browser_tracing::span("layout", "Page.PublishPaintDataWithEngine");
-    let mut heap_scope = foundation::LayoutHeapScope::new();
-    heap_scope.DeferCollection();
-    let state = owner.GetDocument().StyleState();
-    let mut nodes = Vec::new();
-    let mut area_images = Vec::new();
-    // ImagePainter reads the focused HTMLAreaElement through its LayoutImage.
-    // A style/focus change on the display:none area therefore notifies the
-    // associated image's LayoutImage (LayoutImage::AreaElementFocusChanged),
-    // not an invented area box.
-    for id in state.paint_style_nodes.iter().copied() {
-        if let Some(image) = owner.GetDocument().ImageMapImageForAreaId(id) {
-            if owner.GetDocument().ImageMapAreaHasPotentialPath(id) && !area_images.contains(&image)
-            {
-                area_images.push(image);
-            }
-            continue;
-        }
-        if !nodes.contains(&id) {
-            nodes.push(id);
-        }
-    }
-    trace.set(
-        "requires_export",
-        state.paint_style_requires_export as u8 as f64,
-    );
-    trace.set("input_nodes", nodes.len() as f64);
-    // Pending SVG resource invalidations (Document::
-    // InvalidatePendingSVGResources) are delivered by EmitLayoutMutations.
-    let targeted = !state.paint_style_requires_export
-        && !owner.GetDocument().HasPendingSVGResourceInvalidations()
-        && area_images.is_empty()
-        && !nodes.is_empty()
-        && nodes.iter().all(|&id| {
-            owner.EmitPaintInputs(id, interaction, |document, mutation| !engine.Apply(document, mutation).is_empty())
-        })
-        && engine.Update(owner.GetDocument(), Until::PaintInputs(PrePaintInputUpdate::PendingNodes)).updated;
-    if targeted {
-        return true;
-    }
-    for image in area_images {
-        owner.EmitGeometryInput(image, interaction, |document, mutation| {
-            !engine.Apply(document, mutation).is_empty()
-        });
-    }
-    owner.EmitLayoutMutations(interaction, |document, mutation| !engine.Apply(document, mutation).is_empty());
-    RecordLayoutDetachEffects(engine, owner);
-    if !engine.Update(owner.GetDocument(), Until::PaintInputs(PrePaintInputUpdate::Document)).updated {
-        return false;
-    }
-    heap_scope.DeferCollection();
-    true
-}
-
-/// Direct animation update for compositor-friendly paint properties. The Page
-/// supplies only nodes sampled in the current animation batch; any missing or
-/// geometry-dirty native object rejects the whole fast path. Returns whether
-/// the resident result is current for PrePaint.
-pub(crate) fn RefreshTargetedPaintDataWithEngine(
-    engine: &mut LayoutEngine,
-    owner: &DOM,
-    nodes: &[u64],
-) -> bool {
-    let _trace = browser_tracing::span("layout", "Page.RefreshTargetedPaintDataWithEngine");
-    if nodes.is_empty() {
-        return false;
-    }
-    for &node_id in nodes {
-        let mut applied = false;
-        if !owner.EmitPaintStyle(node_id, |document, mutation| {
-            applied = !engine.Apply(document, mutation).is_empty();
-        }) || !applied
-        {
-            return false;
-        }
-    }
-    engine
-        .Update(owner.GetDocument(), Until::PaintInputs(PrePaintInputUpdate::AnimatedNodes))
-        .updated
-}
-
-/// A proven offset-only change retains the completed frame's geometry. Mixed
-/// mutations still enter LayoutEngine::Update and verify result identity before
-/// refreshing paint-only scroll, sticky and scrollbar properties.
-pub(crate) use layout::lifecycle::ScrollLayoutUpdate;
-
-pub(crate) use layout::lifecycle::{ScrollLayoutFallback, ScrollLayoutResult};
-
-#[cfg(test)]
 pub(crate) fn LayoutPersistentScrollDocument(
     engine: &mut LayoutEngine,
     owner: &mut DOM,
@@ -273,25 +92,14 @@ pub(crate) fn LayoutPersistentScrollDocument(
     scrollers: &[u64],
     scroll_only: bool,
 ) -> bool {
-    LayoutPersistentScrollDocumentWithMode(
-        engine,
-        owner,
-        constraints,
-        scrollers,
-        scroll_only,
-    )
-    .update
-    .is_some()
+    LayoutPersistentScrollDocumentWithMode(engine, owner, constraints, scrollers, scroll_only)
+        .update
+        .is_some()
 }
 
-/// The scroll lifecycle for `scrollers`, whose resident
-/// PaintLayerScrollableAreas already took their offsets
-/// (ScrollableArea::SetScrollOffset / DidCompositorScroll ->
-/// PaintLayerScrollableArea::UpdateScrollOffset, core/paint/
-/// paint_layer_scrollable_area.cc:427-453 at Chromium
-/// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15). Nothing replays an offset:
-/// the areas carry SetNeedsPaintPropertyUpdate, and Layout refreshes their
-/// paint properties on the resident result.
+/// The scroll step of the frame's layout for `scrollers`, whose resident
+/// PaintLayerScrollableAreas already took their offsets, with
+/// CullRectUpdater's admission over the resident result.
 pub(crate) fn LayoutPersistentScrollDocumentWithMode(
     engine: &mut LayoutEngine,
     owner: &mut DOM,
@@ -299,27 +107,9 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
     scrollers: &[u64],
     scroll_only: bool,
 ) -> ScrollLayoutResult {
-    // Read the resident result (LayoutView::GetPhysicalFragment) only for
-    // the admission below; the scroll update then runs on the same owner.
     let admission = {
-        // Scroll-investigation trace: the cost of this cull admission. The
-        // lookups are per scroller, so no fragment is walked.
-        let mut admission_trace = browser_tracing::span("layout", "Page.CullRectAdmission");
-        let admission_start = admission_trace.is_recording().then(std::time::Instant::now);
         let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
-        let admission = engine.GetLayoutResult().map(|result| {
-            // Source: core/paint/cull_rect_updater.cc and
-            // platform/graphics/paint/cull_rect.cc (HasScrolledEnough).
-            // Chromium keeps the old expanded cull rect until the scroll delta
-            // reaches the changed-enough distance, then CullRectUpdater
-            // refreshes it and forces repaint if the painted extent changes.
-            // Rechrom culls while projecting native fragments, so request a
-            // fresh projection from the unchanged LayoutResult at the same
-            // boundary. CullRectUpdater runs during each PrePaint lifecycle;
-            // a wheel phase does not defer that decision until the gesture
-            // ends. Each scroller is reached in O(1) through its own
-            // PaintLayerScrollableArea's box (PaintLayerScrollableArea::
-            // FromNode), and the current offset is the area's own.
+        engine.GetLayoutResult().map(|result| {
             let refresh_cull_rect = scrollers.iter().any(|&id| {
                 let (Some(scroller), Some(offset)) =
                     (result.ScrollerPaintCursor(id), engine.Scroll().ScrollOffset(id))
@@ -334,17 +124,7 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
             });
             let all_resident = scrollers.iter().all(|&id| result.HasLayoutObjectForNode(id));
             (refresh_cull_rect, all_resident)
-        });
-        if let Some(start) = admission_start {
-            admission_trace.set("scrollers", scrollers.len() as f64);
-            admission_trace.set("fragments_walked", 0.0);
-            if let Some((refresh_cull_rect, all_resident)) = admission {
-                admission_trace.set("changed_enough", refresh_cull_rect as u8 as f64);
-                admission_trace.set("all_resident", all_resident as u8 as f64);
-            }
-            admission_trace.set("elapsed_us", start.elapsed().as_secs_f64() * 1e6);
-        }
-        admission
+        })
     };
     let Some((refresh_cull_rect, all_resident)) = admission else {
         return ScrollLayoutResult::Refused(ScrollLayoutFallback::NoResidentResult);
@@ -356,11 +136,6 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
     if !all_resident {
         return ScrollLayoutResult::Refused(ScrollLayoutFallback::ScrollerNotResident);
     }
-    // Chromium's CullRectUpdater may rebuild paint properties while scrolling,
-    // but cppgc does not synchronously collect when that API call returns.
-    // Keep this frame-aligned path inside the Page's scheduled-GC boundary;
-    // allocation pressure is serviced by the document queue after input goes
-    // quiet instead of pausing the gesture at each cull-rect refresh.
     let mut heap_scope = foundation::LayoutHeapScope::new();
     heap_scope.DeferCollection();
     if !scroll_only {
@@ -369,100 +144,260 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
         });
     }
     engine
-        .Update(owner.GetDocument(), Until::Scroll {
-            offset_only: scroll_only,
-            refresh_cull_rect,
-        })
+        .Update(
+            owner.GetDocument(),
+            Until::Scroll {
+                offset_only: scroll_only,
+                refresh_cull_rect,
+            },
+        )
         .scroll
         .expect("Until::Scroll reports its scroll outcome")
 }
 
-#[cfg(test)]
-pub(crate) mod test_support {
-    //! Test-only readers over a LayoutEngine's resident result, through the
-    //! same doors the Page uses (boundary 4: `GetLayoutResult` borrowed by
-    //! `PaintEngine::Update`).
-    use layout::result::PaintFragmentCursor;
-    use layout::LayoutEngine;
-    use std::sync::Arc;
+/// The fixture's FontCache: `constraints`' FontEngine, or one over its
+/// font catalog.
+pub(crate) fn FixtureFontEngine(constraints: &ConstraintSpace) -> font_engine::FontEngineHandle {
+    constraints.font_engine.clone().unwrap_or_else(|| {
+        let mut engine = font_engine::FontEngine::new(
+            font_engine::mutation::FontContextVersion::default(),
+            constraints.font_backend_factory.clone(),
+        );
+        engine
+            .Apply(font_engine::mutation::FontMutation::SetFaces(
+                constraints.fonts.iter().cloned().collect(),
+            ))
+            .expect("fixture font catalog");
+        font_engine::FontEngineHandle::new(engine)
+    })
+}
 
-    /// LocalFrameView::UpdateLifecyclePhases up to kPaintClean over the
-    /// engine's resident LayoutView result, with a new PaintEngine (no paint
-    /// cache), as the Page's paint step runs it.
-    pub(crate) fn PaintCurrentLayout(
-        engine: &LayoutEngine,
-        document: &layout::lifecycle::LayoutDocument,
-    ) -> Arc<paint::artifact::PaintArtifact> {
-        let layout = engine
-            .GetLayoutResult()
-            .expect("Paint borrows the resident LayoutView result");
-        let _svg_resources = engine.Pointer().SVGResourceQueryScope();
-        let mut paint_engine = paint::PaintEngine::new();
-        paint_engine
-            .Update(
-                paint::PaintUpdateInput {
-                    layout: &layout,
-                    dom: document,
-                    frames: None,
-                    editing: Default::default(),
-                    lifecycle: None,
-                    document: None,
-                },
-                paint::Until::Paint,
-            )
-            .output
-            .expect("Until::Paint commits")
-            .IntoArtifact()
+/// MediaValues for the fixture frame `constraints` describes.
+pub(crate) fn MediaValuesForLayout(
+    constraints: &ConstraintSpace,
+    preferred_color_scheme: style::PreferredColorScheme,
+    forced_colors: style::media_queries::forced_colors::ForcedColors,
+) -> MediaValuesCachedData {
+    MediaValuesCachedData::FromFrame(&super::FrameMediaFactsFor(
+        constraints,
+        preferred_color_scheme,
+        forced_colors,
+    ))
+}
+
+// cpp: browser/browser.cc:1748-1758
+// One fresh Document StyleEngine over the fixture's constraints, through the
+// same doors the Page uses: the Document's CSSFontSelector over its
+// FontCache and the frame's media facts.
+pub(crate) fn ResolveLayoutStyles(owner: &mut DOM, constraints: &ConstraintSpace) -> style::StyleEngine {
+    let mut heap_scope = foundation::LayoutHeapScope::new();
+    let mut engine = style::StyleEngine::WithFontEngine(owner, FixtureFontEngine(constraints));
+    let facts = super::FrameMediaFactsFor(
+        constraints,
+        style::PreferredColorScheme::kLight,
+        style::media_queries::forced_colors::ForcedColors::kNone,
+    );
+    let _ = engine.Apply(owner, style::mutation::StyleMutation::FrameMediaChanged(&facts));
+    engine
+        .Update(owner)
+        .unwrap_or_else(|error| panic!("StyleEngine update failed: {error}"));
+    heap_scope.DeferCollection();
+    engine
+}
+
+// cpp: browser/browser.cc:641-641,1748-1758
+// Source computed-style resolution on the same DOM arena the script runtime
+// uses; this callback computes current styles on demand.
+pub(crate) fn CreateStyleBindingsHost(
+    document: Rc<RefCell<DOM>>,
+    environment: MediaValuesCachedData,
+) -> DOMBindingsHost {
+    let mut engine = style::StyleEngine::new(&document.borrow());
+    let _ = engine.Apply(
+        &mut document.borrow_mut(),
+        style::mutation::StyleMutation::MediaChanged(environment),
+    );
+    let engine = RefCell::new(engine);
+    DOMBindingsHost {
+        update_style: Some(Box::new(move |node: dom::Node| {
+            let mut heap_scope = foundation::LayoutHeapScope::new();
+            let mut owner = document.borrow_mut();
+            let mut engine = engine.borrow_mut();
+            engine
+                .Update(&mut owner)
+                .unwrap_or_else(|error| panic!("StyleEngine update failed: {error}"));
+            if let Some(element) = node.AsElement(owner.GetDocument()) {
+                engine
+                    .UpdateForElement(&mut owner, element)
+                    .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
+            }
+            heap_scope.DeferCollection();
+        })),
+        ..Default::default()
     }
+}
 
-    /// Paint the resident result and rasterize it onto a transparent target.
-    pub(crate) fn RasterizeCurrentLayout(
-        engine: &LayoutEngine,
-        document: &layout::lifecycle::LayoutDocument,
-        width: u32,
-        height: u32,
-    ) -> Vec<u8> {
-        crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-            &PaintCurrentLayout(engine, document),
-            width,
-            height,
+/// LocalFrameView::UpdateLifecyclePhases up to kPaintClean over the
+/// engine's resident LayoutView result, with a new PaintEngine (no paint
+/// cache), as the Page's paint step runs it.
+pub(crate) fn PaintCurrentLayout(
+    engine: &LayoutEngine,
+    document: &layout::lifecycle::LayoutDocument,
+) -> Arc<paint::artifact::PaintArtifact> {
+    let layout = engine
+        .GetLayoutResult()
+        .expect("Paint borrows the resident LayoutView result");
+    let _svg_resources = engine.Pointer().SVGResourceQueryScope();
+    let mut paint_engine = paint::PaintEngine::new();
+    paint_engine
+        .Update(
+            paint::PaintUpdateInput {
+                layout: &layout,
+                dom: document,
+                frames: None,
+                editing: Default::default(),
+                lifecycle: None,
+                document: None,
+            },
+            paint::Until::Paint,
         )
-    }
+        .output
+        .expect("Until::Paint commits")
+        .IntoArtifact()
+}
 
-    /// Element::getClientRects for `node_id` over the resident result.
-    pub(crate) fn ClientRects(
-        engine: &LayoutEngine,
-        document: &layout::lifecycle::LayoutDocument,
-        node_id: u64,
-    ) -> Vec<paint::artifact::PaintRect> {
-        let _lease = layout::lifecycle::DocumentLease::new(document);
-        let layout = engine
-            .GetLayoutResult()
-            .expect("client rects read the resident LayoutView result");
-        paint::testing::FragmentClientRectsByNode(layout.PaintCursor())
-            .remove(&node_id)
-            .unwrap_or_default()
-    }
+/// Paint the resident result and rasterize it onto a transparent target.
+pub(crate) fn RasterizeCurrentLayout(
+    engine: &LayoutEngine,
+    document: &layout::lifecycle::LayoutDocument,
+    width: u32,
+    height: u32,
+) -> Vec<u8> {
+    crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
+        &PaintCurrentLayout(engine, document),
+        width,
+        height,
+    )
+}
 
-    /// The first fragment in paint-tree pre-order whose LayoutObject's node
-    /// is `node_id`.
-    pub(crate) fn FindFragment(
-        root: PaintFragmentCursor<'_>,
-        node_id: u64,
-    ) -> Option<PaintFragmentCursor<'_>> {
-        if root
-            .PaintDataOption()
-            .is_some_and(|data| data.ViewNodeId() == node_id)
-        {
-            return Some(root);
-        }
-        root.Children().find_map(|child| FindFragment(child, node_id))
+/// Element::getClientRects for `node_id` over the resident result.
+pub(crate) fn ClientRects(
+    engine: &LayoutEngine,
+    document: &layout::lifecycle::LayoutDocument,
+    node_id: u64,
+) -> Vec<paint::artifact::PaintRect> {
+    let _lease = layout::lifecycle::DocumentLease::new(document);
+    let layout = engine
+        .GetLayoutResult()
+        .expect("client rects read the resident LayoutView result");
+    paint::testing::FragmentClientRectsByNode(layout.PaintCursor())
+        .remove(&node_id)
+        .unwrap_or_default()
+}
+
+/// The first fragment in paint-tree pre-order whose LayoutObject's node
+/// is `node_id`.
+pub(crate) fn FindFragment(
+    root: PaintFragmentCursor<'_>,
+    node_id: u64,
+) -> Option<PaintFragmentCursor<'_>> {
+    if root
+        .PaintDataOption()
+        .is_some_and(|data| data.ViewNodeId() == node_id)
+    {
+        return Some(root);
+    }
+    root.Children().find_map(|child| FindFragment(child, node_id))
+}
+
+// cpp: browser/browser.cc:641-648,932-939
+// The callback adapter measures on demand. Page's mutation-invalidated cache
+// will own these same inputs; no cached snapshot is used by this adapter.
+#[cfg(test)]
+pub(crate) fn CreateLayoutBindingsHost(
+    document: Rc<RefCell<DOM>>,
+    constraints: Rc<RefCell<ConstraintSpace>>,
+    interaction: Rc<RefCell<UserInteractionState>>,
+) -> DOMBindingsHost {
+    let resolve_document = document.clone();
+    let resolve_constraints = constraints.clone();
+    let geometry_document = document.clone();
+    let metric_document = document.clone();
+    let geometry_constraints = constraints.clone();
+    let engine = Rc::new(RefCell::new(crate::LayoutEngine::new(
+        &crate::CreateLayoutRegistry(),
+    )));
+    let measure = Rc::new(move || {
+        let constraints = constraints.borrow();
+        let mut document = document.borrow_mut();
+        ResolveLayoutStyles(&mut document, &constraints);
+        let mut layout = engine.borrow_mut();
+        crate::page::lifecycle::test_support::LayoutDocumentWithEngineAtStage(
+            &mut layout,
+            &mut document,
+            &interaction.borrow(),
+            &constraints,
+            layout::lifecycle::LayoutUpdateKind::Layout,
+        );
+        drop(layout);
+        engine.clone()
+    });
+    let geometry = measure.clone();
+    DOMBindingsHost {
+        update_style: Some(Box::new(move |node: dom::Node| {
+            let mut document = resolve_document.borrow_mut();
+            let constraints = resolve_constraints.borrow();
+            let mut engine = ResolveLayoutStyles(&mut document, &constraints);
+            if let Some(element) = node.AsElement(document.GetDocument()) {
+                engine
+                    .UpdateForElement(&mut document, element)
+                    .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
+            }
+        })),
+        read_metric: Some(Box::new(move |element: dom::Element, name: &str| {
+            let id = element.Id();
+            let layout = measure();
+            let _document_lease =
+                layout::lifecycle::HeldDocumentLease::TryNew(&metric_document);
+            let layout = layout.borrow();
+            let metric = layout::result::LayoutMetric::try_from(name).ok()?;
+            layout
+                .Query().Output()?
+                .Node(id)
+                .map_or(Some(0.), |node| node.Metric(metric))
+        })),
+        read_geometry: Some(Box::new(move |element: dom::Element| {
+            let id = element.Id();
+            let layout = geometry();
+            let layout = layout.borrow();
+            let frame_layout_zoom = geometry_constraints.borrow().layout_zoom_factor as f32;
+            let standardized_browser_zoom = geometry_document
+                .borrow()
+                .GetDocument()
+                .StandardizedBrowserZoomEnabled();
+            let _document_lease =
+                layout::lifecycle::HeldDocumentLease::TryNew(&geometry_document);
+            layout
+                .Query().Output()
+                .and_then(|output| output.Node(id))
+                .map_or_else(Vec::new, |node| {
+                    node.HTMLClientRectsForDocument(frame_layout_zoom, standardized_browser_zoom)
+                        .into_iter()
+                        .map(|r| paint::artifact::PaintRect {
+                            x: r.x,
+                            y: r.y,
+                            width: r.width,
+                            height: r.height,
+                        })
+                        .collect()
+                })
+        })),
+        ..Default::default()
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::test_support::{FindFragment, RasterizeCurrentLayout};
+mod layout_tests {
     use super::*;
     use dom::persistent_document::DOMNodeType;
     use layout::result::PaintFragmentCursor;
@@ -473,7 +408,7 @@ mod tests {
         resolve_for(owner, 800, 600);
     }
     fn resolve_for(owner: &mut DOM, width: u32, height: u32) {
-        crate::page::lifecycle::style_step::ResolveLayoutStyles(
+        crate::page::lifecycle::test_support::ResolveLayoutStyles(
             owner,
             &crate::CreateBrowserConstraints(width, height),
         );
@@ -632,7 +567,7 @@ mod tests {
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
             let mut owner=html_parser::html_parser::ParseHTML("<html><body style='margin:0'><div id=s style='width:100px;height:40px;overflow:hidden;zoom:80%'><div style='width:200px;height:120px;background:red'>scrolling text</div></div></body></html>");
             let cs = crate::CreateBrowserConstraints(320, 200);
-            crate::page::lifecycle::style_step::ResolveLayoutStyles(&mut owner, &cs);
+            crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut owner, &cs);
             let registry = crate::CreateLayoutRegistry();
             let mut fragments = LayoutPersistentDocument(
                 &mut engine,
@@ -1340,7 +1275,7 @@ mod heap_lifecycle_tests {
             let mut owner =
                 html_parser::html_parser::ParseHTML("<html><body><input value=address></body></html>");
             let cs = crate::CreateBrowserConstraints(320, 200);
-            crate::page::lifecycle::style_step::ResolveLayoutStyles(&mut owner, &cs);
+            crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut owner, &cs);
             let interaction = UserInteractionState::default();
             LayoutPersistentDocument(&mut engine, &mut owner, &interaction, &cs);
             let before = traces.get();
@@ -1356,13 +1291,442 @@ mod heap_lifecycle_tests {
             assert_eq!(foundation::LayoutHeapAllocationCountForTesting(), count);
             let mut second_engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
             let mut second = html_parser::html_parser::ParseHTML("<html><body>another Page</body></html>");
-            crate::page::lifecycle::style_step::ResolveLayoutStyles(&mut second, &cs);
+            crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut second, &cs);
             LayoutPersistentDocument(&mut second_engine, &mut second, &interaction, &cs);
             assert!(
                 traces.get() > before,
                 "new allocations still require collection at lifecycle end"
             );
             std::hint::black_box(anchor);
+        });
+    }
+}
+
+mod style_tests {
+    // The Page composes its media values with document_resources' source
+    // selection (page/opening.rs); these wrappers compose them the same way.
+    fn SelectResponsiveImage(
+        document: &dom::Document,
+        index: usize,
+        constraints: &ConstraintSpace,
+        scheme: style::PreferredColorScheme,
+        forced: style::media_queries::forced_colors::ForcedColors,
+        is_loaded: &dyn Fn(&str) -> bool,
+    ) -> Option<dom::persistent_document::ResponsiveImageSelection> {
+        let media = super::MediaValuesForLayout(constraints, scheme, forced);
+        document_resources::responsive_image::SelectResponsiveImage(
+            document,
+            index,
+            &style::media_queries::MediaValuesCached::new(&media),
+            is_loaded,
+        )
+    }
+    fn SelectResponsiveImageFromAttributes(
+        input: &document_resources::ResponsiveImageInput,
+        constraints: &ConstraintSpace,
+        scheme: style::PreferredColorScheme,
+        forced: style::media_queries::forced_colors::ForcedColors,
+        is_loaded: &dyn Fn(&str) -> bool,
+    ) -> Option<dom::persistent_document::ResponsiveImageSelection> {
+        let media = super::MediaValuesForLayout(constraints, scheme, forced);
+        document_resources::responsive_image::SelectResponsiveImageFromAttributes(
+            input,
+            &style::media_queries::MediaValuesCached::new(&media),
+            is_loaded,
+        )
+    }
+    use super::*;
+    use crate::dom_mutation::ApplyDOMTreeMutation;
+    use javascript::{
+        javascript_runtime::JavaScriptRuntime, quickjs_javascript_runtime::QuickJsJavaScriptRuntime,
+    };
+    use webapi::dom_bindings::DOMJavaScriptBindings;
+
+    #[test]
+    fn desktop_media_values_expose_fine_pointer_and_hover() {
+        let mut constraints = ConstraintSpace::default();
+        constraints.available_size.width = 1280.0;
+        constraints.available_size.height = 800.0;
+        let values = MediaValuesForLayout(
+            &constraints,
+            style::PreferredColorScheme::kLight,
+            style::media_queries::forced_colors::ForcedColors::kNone,
+        );
+        assert_eq!(values.primary_pointer_type, PointerType::kPointerFineType);
+        assert_eq!(
+            values.available_pointer_types,
+            PointerType::kPointerFineType as i32
+        );
+        assert_eq!(values.primary_hover_type, HoverType::kHoverHoverType);
+        assert_eq!(
+            values.available_hover_types,
+            HoverType::kHoverHoverType as i32
+        );
+    }
+
+    #[test]
+    fn responsive_picture_uses_css_media_sizes_and_effective_dpr() {
+        let owner = html_parser::html_parser::ParseHTML(
+            "<picture><source media='(min-width:600px)' sizes='50vw' \
+             srcset='bad.png 1.x, wide-1.png 400w, wide-2.png 800w'>\
+             <img src='fallback.png' sizes='100vw' \
+             srcset='narrow-1.png 400w, narrow-2.png 800w'></picture>",
+        );
+        let document = owner.GetDocument();
+        let image = (0..document.NodeCount())
+            .find(|&node| document.Node(node).IsHTMLElement("img"))
+            .unwrap();
+        let mut constraints = ConstraintSpace::default();
+        constraints.available_size.width = 800.0;
+        constraints.available_size.height = 600.0;
+        constraints.device_pixel_ratio = 1.0;
+        constraints.layout_zoom_factor = 2.0;
+        assert_eq!(
+            SelectResponsiveImage(
+                document,
+                image,
+                &constraints,
+                style::PreferredColorScheme::kLight,
+                style::media_queries::forced_colors::ForcedColors::kNone,
+                &|_| false,
+            )
+            .unwrap()
+            .source,
+            "wide-2.png"
+        );
+    }
+
+    #[test]
+    fn preload_picture_selection_matches_dom_and_loaded_candidate_policy() {
+        let owner = html_parser::html_parser::ParseHTML(
+            "<picture><source type='image/unsupported' srcset='unsupported.png 2x'>\
+             <source media='(max-width:600px)' srcset='small.png 2x'>\
+             <source type='image/png; codecs=example' sizes='50vw' \
+             srcset='one.png 400w, two.png 800w, cached.png 1600w'>\
+             <img src='fallback.png' srcset='fallback-2.png 2x'>\
+             <source srcset='after-image.png 4x'></picture>",
+        );
+        let document = owner.GetDocument();
+        let image = (0..document.NodeCount())
+            .find(|&node| document.Node(node).IsHTMLElement("img"))
+            .unwrap();
+        let input = document_resources::ResponsiveImageInput {
+            src: Some("fallback.png".into()),
+            srcset: Some("fallback-2.png 2x".into()),
+            picture_sources: vec![
+                document_resources::ResponsiveImageSourceInput {
+                    image_type: Some("image/unsupported".into()),
+                    srcset: Some("unsupported.png 2x".into()),
+                    ..Default::default()
+                },
+                document_resources::ResponsiveImageSourceInput {
+                    media: Some("(max-width:600px)".into()),
+                    srcset: Some("small.png 2x".into()),
+                    ..Default::default()
+                },
+                document_resources::ResponsiveImageSourceInput {
+                    image_type: Some("image/png; codecs=example".into()),
+                    sizes: Some("50vw".into()),
+                    srcset: Some("one.png 400w, two.png 800w, cached.png 1600w".into()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let mut constraints = ConstraintSpace::default();
+        constraints.available_size.width = 800.0;
+        constraints.available_size.height = 600.0;
+        constraints.device_pixel_ratio = 1.0;
+        constraints.layout_zoom_factor = 2.0;
+        for (loaded, expected_source, expected_density) in
+            [(false, "two.png", 2.0), (true, "cached.png", 4.0)]
+        {
+            let cache = |source: &str| loaded && source == "cached.png";
+            let speculative = SelectResponsiveImageFromAttributes(
+                &input,
+                &constraints,
+                style::PreferredColorScheme::kLight,
+                style::media_queries::forced_colors::ForcedColors::kNone,
+                &cache,
+            )
+            .unwrap();
+            let authoritative = SelectResponsiveImage(
+                document,
+                image,
+                &constraints,
+                style::PreferredColorScheme::kLight,
+                style::media_queries::forced_colors::ForcedColors::kNone,
+                &cache,
+            )
+            .unwrap();
+            assert_eq!(speculative.source, expected_source);
+            assert_eq!(speculative.density, Some(expected_density));
+            assert_eq!(authoritative.source, speculative.source);
+            assert_eq!(authoritative.density, speculative.density);
+        }
+    }
+
+    #[test]
+    fn javascript_computed_style_reads_real_cascade_and_live_mutations() {
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
+            "<html><body><style>.old{font-size:20px;padding-left:3px}.new{font-size:30px;padding-left:7px}input:placeholder-shown{font-weight:600}input:not(:placeholder-shown){font-weight:800}</style><div id=box class=old></div><input id=search placeholder=search></body></html>",
+        )));
+        let sheet = style::ParseCSS(
+            ".old{font-size:20px;padding-left:3px}.new{font-size:30px;padding-left:7px}input:placeholder-shown{font-weight:600}input:not(:placeholder-shown){font-weight:800}",
+        );
+        document
+            .borrow_mut()
+            .GetDocumentMut()
+            .AppendStyleSheet(sheet);
+        let environment = MediaValuesCachedData {
+            viewport_width: 1024.0,
+            viewport_height: 768.0,
+            small_viewport_width: 1024.0,
+            small_viewport_height: 768.0,
+            large_viewport_width: 1024.0,
+            large_viewport_height: 768.0,
+            dynamic_viewport_width: 1024.0,
+            dynamic_viewport_height: 768.0,
+            device_width: 1024,
+            device_height: 768,
+            em_size: 16.0,
+            media_type: foundation::String::from("screen"),
+            scripting: Scripting::kEnabled,
+            ..Default::default()
+        };
+        let host = CreateStyleBindingsHost(document.clone(), environment);
+        let mutated = document.clone();
+        let bindings = Rc::new(RefCell::new(DOMJavaScriptBindings::WithHost(
+            document,
+            Box::new(move |mutation| ApplyDOMTreeMutation(&mut mutated.borrow_mut(), mutation)),
+            host,
+        )));
+        let mut runtime = QuickJsJavaScriptRuntime::new();
+        let realm = runtime.CreateRealm(bindings);
+        assert!(runtime
+            .Evaluate(&realm, webapi::DOMBootstrapSource(), "dom-webidl")
+            .Succeeded());
+        let result=runtime.Evaluate(&realm,r#"
+            function check(v,m){if(!v)throw Error(m)}
+            var box=document.getElementById('box'), input=document.getElementById('search');
+            var style=getComputedStyle(box);
+            check(style.fontSize==='20px','resolved font');check(style.paddingLeft==='3px','resolved padding');
+            box.className='new';check(style.fontSize==='30px','live class');check(style.paddingLeft==='7px','live padding');
+            check(getComputedStyle(input).fontWeight==='600','placeholder selector');input.value='typed';check(getComputedStyle(input).fontWeight==='800','current control state');
+            box.style.fontSize='40px';check(style.fontSize==='40px','inline style mutation');
+        "#,"live-styles");
+        assert!(result.Succeeded(), "{:?}", result.exception);
+    }
+}
+
+#[cfg(test)]
+mod measurement_tests {
+    use super::*;
+    use crate::dom_mutation::ApplyDOMTreeMutation;
+    use javascript::{
+        javascript_runtime::JavaScriptRuntime, quickjs_javascript_runtime::QuickJsJavaScriptRuntime,
+    };
+    use webapi::dom_bindings::DOMJavaScriptBindings;
+    // The C++ reference fixtures live in the untracked
+    // `artifacts/cpp-reference/` directory; they are read at run time so the
+    // crate compiles without them.
+    fn CppReference(name: &str) -> String {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../artifacts/cpp-reference")
+            .join(name);
+        std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("missing C++ reference {}: {error}", path.display()))
+    }
+    #[test]
+    #[ignore = "TODO(test-repair): needs the untracked artifacts/cpp-reference/persistent-measurement* fixtures"]
+    fn live_javascript_metrics_and_client_rects_match_cpp_after_mutations() {
+        crate::test_thread::run(live_measurement_body);
+    }
+    fn live_measurement_body() {
+        let results = CppReference("persistent-measurement-results.tsv");
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(&CppReference(
+            "persistent-measurement.html",
+        ))));
+        document
+            .borrow_mut()
+            .GetDocumentMut()
+            .AppendStyleSheet(style::ParseCSS(&CppReference("persistent-measurement.css")));
+        assert_eq!(
+            results.lines().count(),
+            36,
+            "frozen C++ evidence must contain all 12 nodes in all 3 stages"
+        );
+        let mut space = ConstraintSpace::default();
+        space
+            .fonts
+            .push(layout::values::FontFace {
+                family: "sans-serif".into(),
+                bytes: include_bytes!("../../../../../assets/fonts/Roboto-Regular.ttf")
+                    .as_slice()
+                    .into(),
+                ..Default::default()
+            });
+        space.viewport = Some(
+            layout::values::ViewportGeometry {
+                size: layout::values::IntSize {
+                    width: 1024,
+                    height: 768,
+                },
+                overscroll_type:
+                    layout::values::OverscrollType::kTransform,
+                ..Default::default()
+            },
+        );
+        space.scrollbar_theme = Some(
+            layout::values::ScrollbarThemeMetrics {
+                auto_thickness: 15,
+                thin_thickness: 7,
+                minimum_thumb_length: 24,
+                has_buttons: true,
+                uses_overlay_scrollbars: true,
+                ..Default::default()
+            },
+        );
+        space.available_size = layout::values::Size {
+            width: 1024.0,
+            height: 768.0,
+        };
+        let constraints = Rc::new(RefCell::new(space));
+        let host = CreateLayoutBindingsHost(
+            document.clone(),
+            constraints,
+            Rc::new(RefCell::new(UserInteractionState::default())),
+        );
+        let mutated = document.clone();
+        let bindings = Rc::new(RefCell::new(DOMJavaScriptBindings::WithHost(
+            document,
+            Box::new(move |mutation| ApplyDOMTreeMutation(&mut mutated.borrow_mut(), mutation)),
+            host,
+        )));
+        let mut runtime = QuickJsJavaScriptRuntime::new();
+        let realm = runtime.CreateRealm(bindings);
+        assert!(runtime
+            .Evaluate(&realm, webapi::DOMBootstrapSource(), "dom-webidl")
+            .Succeeded());
+        for stage in 0..3 {
+            let mutate = match stage {
+                1 => "document.getElementById('box').className='wide'",
+                2 => {
+                    "document.getElementById('box').style.cssText='width:55.5px;height:40.75px';document.getElementById('box').appendChild(document.getElementById('move'))"
+                }
+                _ => "",
+            };
+            let result = runtime.Evaluate(&realm, mutate, "measurement-mutation");
+            assert!(result.Succeeded(), "{:?}", result.exception);
+            for line in results.lines() {
+                let (key, rest) = line.split_once('\t').unwrap();
+                let (s, id) = key.split_once(':').unwrap();
+                if s.parse::<usize>().unwrap() != stage {
+                    continue;
+                }
+                let expected = rest
+                    .split('\t')
+                    .map(|v| v.parse::<f64>().unwrap())
+                    .collect::<Vec<_>>();
+                let values = expected
+                    .iter()
+                    .map(|v| v.to_string())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let script = format!(
+                    r#"(function() {{
+                    const node=document.getElementById('{id}'), style=getComputedStyle(node);
+                    const actual=[node.offsetWidth,node.offsetHeight,node.clientWidth,node.clientHeight,parseFloat(style.width),parseFloat(style.height),node.clientLeft,node.clientTop,node.scrollWidth,node.scrollHeight];
+                    const rects=node.getClientRects(); actual.push(rects.length);for(const r of rects)actual.push(r.x,r.y,r.width,r.height);
+                    const expected=[{values}];if(actual.length!==expected.length)throw Error('rect count '+actual+' != '+expected);
+                    for(let i=0;i<actual.length;i++)if(actual[i]!==expected[i])throw Error('stage {stage} id {id} field '+i+' '+actual[i]+' != '+expected[i]);
+                    const bounds=node.getBoundingClientRect();if(rects.length===1&&(bounds.x!==rects[0].x||bounds.y!==rects[0].y||bounds.width!==rects[0].width||bounds.height!==rects[0].height))throw Error('bounding rect');
+                }})()"#
+                );
+                let result = runtime.Evaluate(&realm, &script, "cpp-native-measurement");
+                assert!(result.Succeeded(), "{:?}", result.exception);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod font_tests {
+    use font_engine::{
+        description::FontFace,
+        mutation::{FontContextVersion, FontMutation},
+        system::{
+            FontQueryCollector, SystemFontAnswer, SystemFontFace, SystemFontFaceId,
+            SystemFontProvider, SystemFontQuery, SystemFontRequest,
+        },
+        FontEngine,
+    };
+    use std::{cell::RefCell, rc::Rc};
+    struct Provider {
+        calls: Rc<RefCell<Vec<SystemFontQuery>>>,
+    }
+    impl SystemFontProvider for Provider {
+        fn Resolve(&mut self, request: &SystemFontRequest) -> SystemFontAnswer {
+            self.calls.borrow_mut().push(request.query.clone());
+            match &request.query {
+                SystemFontQuery::MatchFamily { family, .. } if family == "RequestedFont" => {
+                    SystemFontAnswer::Faces(vec![SystemFontFace {
+                        id: SystemFontFaceId("test-exact".into()),
+                        face: FontFace {
+                            family: family.clone(),
+                            ..Default::default()
+                        },
+                    }])
+                }
+                SystemFontQuery::OpenFace { .. } => SystemFontAnswer::Face(FontFace {
+                    family: "Real Native Name".into(),
+                    bytes: include_bytes!("../../../../../assets/fonts/Roboto-Regular.ttf")
+                        .as_slice()
+                        .into(),
+                    ..Default::default()
+                }),
+                _ => SystemFontAnswer::Unavailable,
+            }
+        }
+    }
+    /// FontEngine::CompleteSystemQueries, as the lifecycle's font step
+    /// calls it: discovery then the exact open, known answers without I/O,
+    /// and a cached terminal negative answer.
+    #[test]
+    fn query_completion_preserves_alias_and_negative_answers_terminate() {
+        crate::test_thread::run(|| {
+            let calls = Rc::new(RefCell::new(vec![]));
+            let mut provider = Provider {
+                calls: calls.clone(),
+            };
+            let collector = FontQueryCollector::default();
+            let mut engine = FontEngine::new(FontContextVersion::default(), None);
+            engine
+                .Apply(FontMutation::BindQueryCollector(Some(collector.clone())))
+                .expect("query collector binding");
+            let query = SystemFontQuery::MatchFamily {
+                family: "RequestedFont".into(),
+                weight: 400.,
+                italic: false,
+                locale: "en".into(),
+            };
+            collector.Push(query.clone());
+            assert!(engine.CompleteSystemQueries(&mut provider).unwrap().changed);
+            assert_eq!(calls.borrow().len(), 2, "metadata then exact byte open");
+            let faces = engine.ResolvedFaces();
+            assert_eq!(faces[0].family, "RequestedFont");
+            assert!(!faces[0].bytes.is_empty());
+            collector.Push(query);
+            assert!(!engine.CompleteSystemQueries(&mut provider).unwrap().changed);
+            assert_eq!(calls.borrow().len(), 2, "known answers do not perform I/O");
+            let missing = SystemFontQuery::MatchUniqueName {
+                name: "no such face".into(),
+            };
+            collector.Push(missing.clone());
+            assert!(!engine.CompleteSystemQueries(&mut provider).unwrap().changed);
+            collector.Push(missing);
+            assert!(!engine.CompleteSystemQueries(&mut provider).unwrap().changed);
+            assert_eq!(calls.borrow().len(), 3, "negative reply is terminal and cached");
         });
     }
 }

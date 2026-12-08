@@ -152,10 +152,25 @@ impl super::local_frame::FrameTree {
 impl Page {
     pub(crate) fn EventTimingDidCommit(&self, time: std::time::Instant) {
         let time = self.state.CompositorClock().InputTime(time);
+        // WindowPerformance::SetCommitFinishTimeStampForPendingEvents of
+        // every local frame's Window (the main frame's creates its source).
         self.state
             .MainWindowPerformanceTiming()
             .EventTimingSource()
             .SetCommitFinishTimeStampForPendingEvents(time);
+        let main = Rc::as_ptr(&self.state.FrameTree().main_frame);
+        for frame in self.state.FrameTree().FramesInTreeOrder() {
+            if Rc::as_ptr(&frame) == main {
+                continue;
+            }
+            if let Some(performance) = frame
+                .window_performance_timing
+                .borrow()
+                .ExistingEventTimingSource()
+            {
+                performance.SetCommitFinishTimeStampForPendingEvents(time);
+            }
+        }
     }
     /// Move only promise identities across the document/impl sequence boundary.
     pub fn TakeEventTimingPresentationRequests(&self) -> Vec<u64> {

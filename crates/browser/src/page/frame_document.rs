@@ -75,11 +75,6 @@ pub(crate) struct FrameDocument {
     /// The bindings (by address) whose blocking-wheel invalidation callback
     /// reaches this Document; 0 when none was bound.
     pub(super) blocking_wheel_invalidation_bindings: Cell<usize>,
-    /// The Document's CSSFontSelector metrics resolver (Document::
-    /// GetStyleEngine().GetFontSelector()). None for a child frame, whose
-    /// StyleEngine still binds the main Document's (`StyleFontMetrics`).
-    pub(super) style_font_metrics:
-        Option<Rc<crate::page::lifecycle::style_step::StyleFontMetricsResolver>>,
     /// The CSSFontSelector inputs the Page publishes into the surviving
     /// ConstraintSpace once this Document is the main frame's. None for a
     /// child frame.
@@ -88,16 +83,11 @@ pub(crate) struct FrameDocument {
     /// (Node::InsertedInto → HTMLLinkElement / HTMLStyleElement /
     /// ScriptLoader).
     pub(super) connected_resources: Rc<document_resources::ConnectedResourceDiscovery>,
-    /// Document::NeedsLayoutTreeUpdate's style half, as the lifecycle cache
-    /// records it: the Document's styles are clean.
-    pub(super) styles_resolved: Cell<bool>,
     /// The document-wide resource reference walks the Document's mutations
     /// require.
     pub(super) resource_references_dirty: Cell<super::ResourceReferenceDirty>,
     /// Document::StyleImageReferenceRevision last handed to image discovery.
     pub(super) discovered_style_image_revision: Cell<u64>,
-    /// LocalFrameView's layout revision of the published layout output.
-    pub(super) layout_revision: Cell<Option<u64>>,
     #[cfg(test)]
     pub(super) full_layout_lifecycles: Cell<usize>,
     /// DocumentAnimations / DocumentTimeline.
@@ -135,13 +125,10 @@ impl FrameDocument {
         let connected_resources =
             Rc::new(document_resources::ConnectedResourceDiscovery::new(document.Handle()));
         Self {
-            style_font_metrics: None,
             document_font_inputs: None,
             connected_resources,
-            styles_resolved: Cell::new(false),
             resource_references_dirty: Cell::new(super::ResourceReferenceDirty::ALL),
             discovered_style_image_revision: Cell::new(0),
-            layout_revision: Cell::new(None),
             #[cfg(test)]
             full_layout_lifecycles: Cell::new(0),
             animation_engine: RefCell::new(animation::AnimationEngine::new()),
@@ -173,15 +160,6 @@ impl FrameDocument {
             blocking_wheel_invalidation_bindings: Cell::new(0),
             window: Default::default(),
         }
-    }
-    /// The Document's CSSFontSelector metrics resolver. Only a main-frame
-    /// Document builds its own; child frames bind the main Document's.
-    pub(super) fn StyleFontMetrics(
-        &self,
-    ) -> &Rc<crate::page::lifecycle::style_step::StyleFontMetricsResolver> {
-        self.style_font_metrics
-            .as_ref()
-            .expect("a main-frame Document's CSSFontSelector")
     }
     /// The CSSFontSelector inputs of a main-frame Document.
     pub(super) fn DocumentFontInputs(&self) -> &super::PageDocumentFontInputs {
@@ -233,10 +211,7 @@ impl FrameDocument {
             {
                 let document = self.document.borrow();
                 let mut layout = self.layout.borrow_mut();
-                crate::page::lifecycle::layout_step::DetachDocumentLayoutTreeWithEngine(
-                    &mut layout,
-                    &document,
-                );
+                dom::DOMLayoutMutations::DetachLayoutTreeFromEngine(&*document, &mut layout);
             }
             // StyleEngine::DidDetach (core/css/style_engine.cc:1058-1081).
             // The Document is retired; no lifecycle follows.

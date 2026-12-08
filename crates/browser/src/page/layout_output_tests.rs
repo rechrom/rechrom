@@ -39,8 +39,27 @@ fn id(state: &PageState, name: &str) -> u64 {
         })
         .unwrap()
 }
+/// Document::UpdateStyleAndLayout for the main frame's Document.
+fn update_style_and_layout(state: &PageState) {
+    let _ = state.UpdateStyleAndLayoutForFrame(state.FrameTree().root);
+}
+/// The main Document's lifecycle was rewound below kLayoutClean (a layout
+/// input arrived since the last layout).
+fn layout_invalidated(state: &PageState) -> bool {
+    state.DocumentLifecycle().GetState() < dom::document_lifecycle::LifecycleState::LayoutClean
+}
+/// Document::NeedsLayoutTreeUpdate's style half is clean.
+fn styles_resolved(state: &PageState) -> bool {
+    let main = state.MainDocument();
+    let owner = main.document.borrow();
+    let document = owner.GetDocument();
+    let pending = document.StyleState();
+    document.Lifecycle().GetState() >= dom::document_lifecycle::LifecycleState::StyleClean
+        && !pending.all_dirty
+        && pending.changes.is_empty()
+}
 fn geometry(state: &PageState, id: u64) -> Vec<PaintRect> {
-    state.EnsureLayoutOutput();
+    update_style_and_layout(state);
     state
         .MainDocument().layout
         .borrow()
@@ -58,9 +77,11 @@ fn geometry(state: &PageState, id: u64) -> Vec<PaintRect> {
         })
         .collect()
 }
+/// The main frame's layout count (LocalFrameView's revision, advanced by
+/// every layout that ran): equal values mean the resident result was kept.
 fn held(state: &PageState) -> u64 {
-    state.EnsureLayoutOutput();
-    state.MainDocument().layout_revision.get().unwrap()
+    update_style_and_layout(state);
+    state.MainDocument().view.revision.get()
 }
 #[test]
 fn empty_animation_tick_same_scroll_same_interaction_and_failed_resource_keep_layout() {
@@ -193,7 +214,7 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
             scroll_type:
                 layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
         });
-        assert!(state.MainDocument().layout_revision.get().is_none());
+        assert!(layout_invalidated(&state));
         assert_eq!(geometry(&state, node)[0].y, y - 10.);
         state.TickAnimations(AnimationTick {
             monotonic_time: 1.,
@@ -205,7 +226,7 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
             }],
             ..Default::default()
         });
-        assert!(state.MainDocument().layout_revision.get().is_none());
+        assert!(layout_invalidated(&state));
         let _ = geometry(&state, node);
         state.ResizeLayoutViewport(ViewportMutation {
             size: Size {
@@ -213,7 +234,7 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
                 height: 200.,
             },
         });
-        assert!(state.MainDocument().layout_revision.get().is_none());
+        assert!(layout_invalidated(&state));
         let _ = geometry(&state, node);
         let font = state.constraints.borrow().fonts[0].clone();
         // FontFaceCache::Add of a loaded face, as the fetcher applies it.
@@ -235,9 +256,9 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
         }
         let invalidation = state.MainDocument().document.borrow_mut().FontsNeedUpdate();
         state.ApplyInvalidation(invalidation);
-        assert!(state.MainDocument().layout_revision.get().is_none());
+        assert!(layout_invalidated(&state));
         assert!(
-            !state.MainDocument().styles_resolved.get(),
+            !styles_resolved(&state),
             "web-font completion must recompute font-relative ch/ex/cap/ic lengths"
         );
         assert!(state.MainDocument().document.borrow().GetStyleImpact().layout);
@@ -251,7 +272,7 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
             "font completion invalidates text geometry without rebuilding the resident tree"
         );
         let _ = geometry(&state, node);
-        assert!(state.MainDocument().styles_resolved.get());
+        assert!(styles_resolved(&state));
         let invalidation = dom::image_resource::ImageNotifyFinished(
             &mut state.MainDocument().document.borrow_mut(),
             &mut state.constraints.borrow_mut(),
@@ -267,7 +288,7 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
             None,
         );
         state.ApplyInvalidation(invalidation);
-        assert!(state.MainDocument().layout_revision.get().is_none());
+        assert!(layout_invalidated(&state));
     });
 }
 struct NoNetwork;
@@ -298,7 +319,7 @@ fn completed_frame_retains_layout_output_without_a_second_measurement_layout() {
         );
         page.state.MainFrameLoader().AdoptDocument().unwrap();
         page.UpdateFrameIfNeeded().unwrap();
-        assert!(page.frame.is_some(), "completed frame");
+        assert!(page.HasPresentedFrame(), "completed frame");
         assert!(page.state.MainDocument().layout.borrow().Query().Output().is_some());
         let node = id(&page.state, "b");
         assert_eq!(geometry(&page.state, node)[0].width, 40.);
@@ -308,7 +329,7 @@ fn completed_frame_retains_layout_output_without_a_second_measurement_layout() {
                 style_sheet: style::ParseCSS("#b {width:42px!important}"),
                 base_url: "https://fixture.test/".into(),
             });
-        assert!(!page.state.MainDocument().styles_resolved.get());
+        assert!(!styles_resolved(&page.state));
         assert_eq!(geometry(&page.state, node)[0].width, 42.);
     });
 }
@@ -363,7 +384,7 @@ fn style_write_geometry_and_frame_share_source_layout_and_match_fresh_pixels() {
         let mut owner = html_parser::html_parser::ParseHTML(
             "<html><body style='margin:0'><div id=b style='width:80px;height:20px;background:blue'></div></body></html>",
         );
-        crate::page::lifecycle::style_step::ResolveLayoutStyles(&mut owner, &page.state.constraints.borrow());
+        crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut owner, &page.state.constraints.borrow());
         let mut layout_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
         crate::LayoutPersistentDocument(
             &mut layout_engine,
@@ -371,7 +392,7 @@ fn style_write_geometry_and_frame_share_source_layout_and_match_fresh_pixels() {
             &dom::UserInteractionState::default(),
             &page.state.constraints.borrow(),
         );
-        let expected = crate::page::lifecycle::layout_step::test_support::RasterizeCurrentLayout(
+        let expected = crate::page::lifecycle::test_support::RasterizeCurrentLayout(
             &layout_engine,
             owner.GetDocument(),
             320,
@@ -439,7 +460,7 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
         let mut owner = html_parser::html_parser::ParseHTML(
             "<html><body style='margin:0'><div id=b style='width:40px;height:20px;background:blue;opacity:.6'></div></body></html>",
         );
-        crate::page::lifecycle::style_step::ResolveLayoutStyles(&mut owner, &page.state.constraints.borrow());
+        crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut owner, &page.state.constraints.borrow());
         let mut layout_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
         crate::LayoutPersistentDocument(
             &mut layout_engine,
@@ -449,7 +470,7 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
         );
         assert_eq!(
             actual,
-            crate::page::lifecycle::layout_step::test_support::RasterizeCurrentLayout(
+            crate::page::lifecycle::test_support::RasterizeCurrentLayout(
             &layout_engine,
             owner.GetDocument(),
             320,

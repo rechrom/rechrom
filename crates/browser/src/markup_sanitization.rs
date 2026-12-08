@@ -2,11 +2,11 @@
 //! Private Style/Layout assembly for serialization.cc:783-824's nonordinary staging
 //! document. This lifecycle has a fixed viewport and no resource/script loader,
 //! Paint, Compositor, render target, scheduler, or Page presentation owner.
-use dom::{Document, DOM};
+use dom::{DOMLayoutMutations, Document, DOM};
 use interaction::embedder::editing::{MarkupSanitizationHost, MarkupSanitizationLifecycle};
 use interaction::embedder::editing::{FragmentError, MarkupStyleQueries, SerializeMarkupBody};
 use layout::{LayoutEngine, values::ConstraintSpace};
-use std::{cell::RefCell, rc::Rc};
+use std::cell::RefCell;
 
 pub(crate) struct BrowserMarkupSanitizationHost;
 impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
@@ -26,16 +26,15 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
         // This private document admits no URL/resource effects. Its already
         // decoded emergency face supplies ordinary shaping without I/O.
         constraints.font_queries = None;
-        constraints.font_engine = Some(font_engine::FontEngineHandle::new(fonts));
-        let font_metrics = Rc::new(crate::page::lifecycle::style_step::StyleFontMetricsResolver::new(
-            &constraints,
-        ));
-        let style = style::StyleEngine::new(document);
+        let fonts = font_engine::FontEngineHandle::new(fonts);
+        constraints.font_engine = Some(fonts.clone());
+        // StyleEngine::StyleEngine creates the Document's CSSFontSelector
+        // over the staging FontCache.
+        let style = style::StyleEngine::WithFontEngine(document, fonts);
         Box::new(StagingLifecycle {
             style: RefCell::new(style),
             layout: LayoutEngine::new(&crate::CreateLayoutRegistry()),
             constraints,
-            font_metrics,
             environment_attached: false,
         })
     }
@@ -44,10 +43,9 @@ struct StagingLifecycle {
     style: RefCell<style::StyleEngine>,
     layout: LayoutEngine,
     constraints: ConstraintSpace,
-    font_metrics: Rc<crate::page::lifecycle::style_step::StyleFontMetricsResolver>,
-    // The staging frame's environment is fixed: it is attached to `style`
-    // once (AttachStyleEnvironment), at the first update that owns the
-    // Document mutably, and never changes afterwards.
+    // The staging frame's environment is fixed: its media facts reach
+    // `style` once, at the first update that owns the Document mutably, and
+    // never change afterwards.
     environment_attached: bool,
 }
 struct StagingStyleQueries<'a> {
@@ -77,32 +75,43 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
         heap.DeferCollection();
         document.GetDocumentMut().UpdateSVGUseInstances();
         if !std::mem::replace(&mut self.environment_attached, true) {
-            let mut media = crate::page::lifecycle::style_step::MediaValuesForLayout(
+            let facts = crate::page::lifecycle::FrameMediaFactsFor(
                 &self.constraints,
                 style::PreferredColorScheme::kLight,
                 style::media_queries::forced_colors::ForcedColors::kNone,
             );
-            media.scripting = style::media_queries::scripting::Scripting::kNone;
-            let _ = crate::page::lifecycle::style_step::AttachStyleEnvironment(
-                &mut self.style.borrow_mut(),
+            let mut style = self.style.borrow_mut();
+            // LayoutTheme's metrics and the frame's MediaValues; the staging
+            // document runs no script (MediaValues::CalculateScripting).
+            let _ = style.Apply(
                 document,
-                &self.constraints,
-                media,
-                &self.font_metrics,
+                style::mutation::StyleMutation::FrameMediaChanged(&facts),
             );
+            let mut media =
+                style::media_queries::media_values_cached::MediaValuesCachedData::FromFrame(&facts);
+            media.scripting = style::media_queries::scripting::Scripting::kNone;
+            let _ = style.Apply(document, style::mutation::StyleMutation::MediaChanged(media));
         }
         let mut style = self.style.borrow_mut();
         style
             .Update(document)
             .map_err(|_| FragmentError::RequiresStyleSanitization)?;
         drop(style);
-        crate::page::lifecycle::layout_step::LayoutDocumentWithEngineAtStage(
-            &mut self.layout,
-            document,
-            &dom::UserInteractionState::default(),
-            &self.constraints,
-            layout::lifecycle::LayoutUpdateKind::Layout,
-        );
+        // Document::UpdateStyleAndLayout's layout half to kLayoutClean: the
+        // layout-tree stage, then LocalFrameView::UpdateLayout.
+        {
+            let mut heap = foundation::LayoutHeapScope::new();
+            heap.DeferCollection();
+            let layout = &mut self.layout;
+            document.EmitConstraints(&self.constraints, |owner, mutation| {
+                layout.Apply(owner, mutation);
+            });
+            document.UpdateLayoutTree(&mut self.layout, &dom::UserInteractionState::default());
+            let _ = self.layout.Update(
+                document.GetDocument(),
+                layout::lifecycle::Until::LayoutClean,
+            );
+        }
         let document = &*document;
         let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
         let output = self.layout.Query().Output().ok_or(FragmentError::ParseFailed)?;
@@ -120,7 +129,7 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
         // Document::Shutdown detaches Layout before detaching the Style owner.
         let mut heap = foundation::LayoutHeapScope::new();
         heap.DeferCollection();
-        crate::page::lifecycle::layout_step::DetachDocumentLayoutTreeWithEngine(&mut self.layout, document);
+        document.DetachLayoutTreeFromEngine(&mut self.layout);
         let _ = self
             .style
             .borrow_mut()
