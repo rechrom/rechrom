@@ -244,9 +244,11 @@ impl Default for LocalFrameViewOwners {
     }
 }
 
-/// The embedding's LocalFrameView::ScrollableAreas owner (the frame view's
-/// registered scrollable areas, local_frame_view.h scrollable_areas_).
-// Kept: upward facet (LocalFrameView -> the browser's registered ScrollableAreas). The one facet of its implementing type.
+/// LocalFrameView::ScrollableAreas (the frame view's registered scrollable
+/// areas, local_frame_view.h scrollable_areas_), read by the facade from the
+/// frame's FrameView with the frame's user ScrollAnimators.
+// Kept: upward facet (the facade's ScrollingUnit owns the ScrollAnimators
+// this package cannot name). The one facet of its implementing type.
 pub trait LocalFrameViewScrollableAreas {
     fn ScrollableAreas(&self) -> Vec<Rc<dyn GestureScrollableArea>>;
 }

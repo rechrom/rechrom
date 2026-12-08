@@ -5,7 +5,6 @@
 //! lends the current dispatcher only while that task runs.
 use super::*;
 use dom_values::popup_types::PopupTaskId;
-use interaction::embedder::event_handler::LocalFrameViewScrollableAreas;
 use interaction::{
     embedder::popup::{InstallPopupLifecycleServices, PointerDomError, PopupLifecycleServices},
     mutation::PopupTask,
@@ -322,20 +321,9 @@ impl FrameClient {
         let document = document.ok_or_else(detached)?;
         Ok((owners, document))
     }
-    /// Document::UpdateStyleAndLayoutForNode over the frame's Document.
-    fn PopupEnsureLayoutForNode(
-        &self,
-        node: u64,
-    ) -> Result<Rc<FrameDocument>, PointerDomError> {
-        let (owners, _) = self.PopupOwners()?;
-        if owners.is_main {
-            owners.page.EnsureLayoutOutputForNode(node);
-        } else {
-            owners.EnsureLayoutOutput();
-        }
-        Ok(owners.DocOwner())
-    }
 }
+/// Element's popover / dialog task runner (kMiscPlatformAPI); the dialog
+/// rect and absolute quads are Interaction's reads of the frame's view.
 impl PopupLifecycleServices for FrameClient {
     fn PostTask(&self, delay_seconds: f64, task: PopupTask) -> PopupTaskId {
         let (owners, document) = self.PopupOwners().expect("live popup task runner");
@@ -349,90 +337,6 @@ impl PopupLifecycleServices for FrameClient {
         if let Some(page) = self.Page() {
             page.popup_tasks.Cancel(task);
         }
-    }
-    fn DialogRectContains(&self, node: u64, x: f64, y: f64) -> Result<bool, PointerDomError> {
-        let main = self.PopupEnsureLayoutForNode(node)?;
-        let _document_lease = super::LeaseLayoutDocument(&main.document);
-        let layout = main.layout.borrow();
-        let output = layout
-            .Query().Output()
-            .ok_or(PointerDomError::MissingDialogGeometry(node))?;
-        let Some(node) = output.Node(node) else {
-            // Element::GetBoundingClientRect returns an empty DOMRect when
-            // the element has no associated layout object.
-            return Ok(false);
-        };
-        let zoom = main.constraints.borrow().layout_zoom_factor as f32;
-        let standardized_zoom = main
-            .document
-            .borrow()
-            .GetDocument()
-            .StandardizedBrowserZoomEnabled();
-        let rect = node.HTMLBoundingClientRectForDocument(zoom, standardized_zoom);
-        Ok(x >= rect.x() as f64
-            && x < rect.right() as f64
-            && y >= rect.y() as f64
-            && y < rect.bottom() as f64)
-    }
-    fn AbsoluteQuads(
-        &self,
-        node: u64,
-    ) -> Result<Option<Vec<gfx::QuadF>>, PointerDomError> {
-        let main = self.PopupEnsureLayoutForNode(node)?;
-        let _document_lease = super::LeaseLayoutDocument(&main.document);
-        let layout = main.layout.borrow();
-        let output = layout
-            .Query().Output()
-            .ok_or(PointerDomError::MissingDialogGeometry(node))?;
-        Ok(output.Node(node).map(|node| node.AbsoluteQuads()))
-    }
-}
-
-struct PageGestureScrollableArea {
-    area: layout::queries::NativeRegisteredScrollableArea,
-    animators: Option<
-        Rc<interaction::embedder::scroll::UserScrollAnimatorRegistry>,
-    >,
-}
-impl interaction::embedder::event_handler::GestureScrollableArea
-    for PageGestureScrollableArea
-{
-    fn ScrollsOverflow(&self) -> bool {
-        self.area.ScrollsOverflow()
-    }
-    fn CancelScrollAnimation(&self) {
-        // ScrollableArea::CancelScrollAnimation cancels the existing user
-        // animator only; programmatic animation has its separate source API.
-        if let Some(animators) = &self.animators {
-            animators.Cancel(self.area.Identity());
-        }
-    }
-}
-/// The frame view's scrollable areas for GestureManager's gesture-start
-/// animation cancellation (gesture_manager.cc:216-224): the LocalFrameView's
-/// registered areas with the frame's user ScrollAnimators.
-impl LocalFrameViewScrollableAreas for FrameClient {
-    fn ScrollableAreas(
-        &self,
-    ) -> Vec<Rc<dyn interaction::embedder::event_handler::GestureScrollableArea>> {
-        let (Some(frame), Some(document)) = (self.Frame(), self.Document()) else {
-            return Vec::new();
-        };
-        let Some(page) = frame.Page() else {
-            return Vec::new();
-        };
-        let animators = page.interaction_engine.Scrolling().UserScrollAnimators(frame.state.Identity());
-        let areas = document.layout.borrow().Pointer().RegisteredScrollableAreas();
-        areas
-            .into_iter()
-            .map(|area| {
-                Rc::new(PageGestureScrollableArea {
-                    area,
-                    animators: animators.clone(),
-                })
-                    as Rc<dyn interaction::embedder::event_handler::GestureScrollableArea>
-            })
-            .collect()
     }
 }
 impl PageState {
@@ -483,9 +387,14 @@ impl PageState {
         {
             return;
         }
+        let main = self.FrameTree().main_frame.clone();
+        let frame = super::frame_view_host::FrameViewHost::Binding(&main)
+            .expect("main frame's popup services bind in its frame tree");
         InstallPopupLifecycleServices(
             &self.MainDocument().document.Handle(),
-            FrameClient::For(&self.FrameTree().main_frame),
+            FrameClient::For(&main),
+            frame.frame,
+            frame.host,
         );
     }
 }

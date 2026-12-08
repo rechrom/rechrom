@@ -188,10 +188,6 @@ pub enum InteractionBinding {
     /// FrameLoader's form-submission preparation (frame_loader.cc
     /// ScheduleFormSubmission preconditions).
     FormNavigationPreparation(Option<Rc<dyn crate::interaction_contract::FormNavigationPreparation>>),
-    /// LocalFrameView::ScrollableAreas (local_frame_view.h).
-    FrameViewScrollableAreas(
-        Rc<dyn interaction_event_handling::core::frame::local_frame_view::LocalFrameViewScrollableAreas>,
-    ),
     /// GestureManager's settings (gesture_manager.cc, from Settings).
     GestureSettings(GestureSettings),
     /// The LocalFrame's identity and its frame tree's owner doors: the

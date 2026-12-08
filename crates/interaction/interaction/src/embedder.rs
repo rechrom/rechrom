@@ -99,7 +99,6 @@ pub mod event_handler {
     };
     pub use interaction_event_handling::core::events::web_input_event_conversion;
     pub use interaction_event_handling::core::events::web_input_event_conversion::LocalFrameView;
-    pub use interaction_event_handling::core::frame::local_frame_view::LocalFrameViewScrollableAreas;
     pub use interaction_event_handling::core::frame::web_frame_widget_impl::FocusedPluginKeyboardState;
     pub use interaction_event_handling::core::input::event_handler::HitTestResult;
     pub use interaction_event_handling::core::input::gesture_manager::GestureScrollableArea;
@@ -258,7 +257,7 @@ pub mod scroll {
         PagePointerScrollControls, ScrollbarTimerKind,
     };
     pub use interaction_scrolling::core::frame::local_frame_scroll::{
-        LocalFrameScrollHost, LocalFrameScrollOwners, ProgrammaticScrollFrameHost,
+        LocalFrameScrollHost, LocalFrameScrollOwners,
     };
     pub use interaction_scrolling::core::input::mouse_wheel_event_manager::MouseWheelFeatures;
     pub use interaction_scrolling::core::input::scroll_manager::{

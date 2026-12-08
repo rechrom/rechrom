@@ -21,6 +21,7 @@
 
 use std::rc::Rc;
 
+use interaction_hit_testing::frame::{FrameHost, FrameView, InteractionFrameId};
 use layout::{LayoutEngine, result::LayoutFocusNavigationFacts};
 
 use crate::core::dom::{
@@ -41,15 +42,9 @@ use crate::public::mojom::input::focus_type::FocusType;
 // Kept: upward facet (LocalFrame focus owners -> the browser Page's Document
 // lifecycle and LayoutView).
 pub trait LocalFrameFocusHost {
-    /// LocalFrameView's LayoutView, lent for one read. False when the frame
-    /// no longer has a live Layout owner (the read did not run).
-    fn WithLayout(&self, read: &mut dyn FnMut(&LayoutEngine)) -> bool;
-    /// The same LayoutView, lent for one Layout mutation.
+    /// LocalFrameView's LayoutView, lent for one Layout mutation (snap-area
+    /// and editing-fact updates). Reads go through the frame's FrameView.
     fn WithLayoutMut(&self, write: &mut dyn FnMut(&mut LayoutEngine)) -> bool;
-    /// LocalFrame::View() is live.
-    fn HasView(&self) -> bool;
-    /// FocusController::IsFocused of the frame's Page.
-    fn IsPageFocused(&self) -> bool;
     /// The Page's FrameTree relations seen from this frame.
     fn FrameTree(&self) -> Option<Rc<dyn FocusNavigationFrameTree>>;
     /// FocusController::FocusedOrMainFrame's controller, this frame and the
@@ -89,11 +84,22 @@ pub trait LocalFrameFocusHost {
 pub struct LocalFrameFocus {
     document: DOMOwner,
     host: Rc<dyn LocalFrameFocusHost>,
+    /// The frame and its frame tree's FrameHost: the Layout reads and the
+    /// view / Page facts come from the frame's borrowed FrameView.
+    frame: Option<(InteractionFrameId, Rc<dyn FrameHost>)>,
 }
 
 impl LocalFrameFocus {
-    pub fn new(document: DOMOwner, host: Rc<dyn LocalFrameFocusHost>) -> Rc<Self> {
-        Rc::new(Self { document, host })
+    pub fn new(
+        document: DOMOwner,
+        host: Rc<dyn LocalFrameFocusHost>,
+        frame: Option<(InteractionFrameId, Rc<dyn FrameHost>)>,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            document,
+            host,
+            frame,
+        })
     }
 
     pub fn Host(&self) -> &Rc<dyn LocalFrameFocusHost> {
@@ -106,15 +112,22 @@ impl LocalFrameFocus {
         self.document.borrow().GetDocument().Lifecycle().clone()
     }
 
+    /// One read of the frame's view while it holds this Document
+    /// (LocalFrame::GetDocument); None once the Document was replaced, the
+    /// frame detached or an owner is borrowed up the stack.
+    fn ReadView<T>(&self, read: impl FnOnce(&FrameView<'_>) -> T) -> Option<T> {
+        let (frame, host) = self.frame.as_ref()?;
+        (**host)
+            .ReadFrameView(*frame, |view| {
+                Rc::ptr_eq(view.document, &self.document).then(|| read(view))
+            })
+            .ok()
+            .flatten()
+    }
+
+    /// LocalFrameView's LayoutView, for one read.
     fn Read<T>(&self, read: impl FnOnce(&LayoutEngine) -> T) -> Option<T> {
-        let mut read = Some(read);
-        let mut result = None;
-        self.host.WithLayout(&mut |engine: &LayoutEngine| {
-            if let Some(read) = read.take() {
-                result = Some(read(engine));
-            }
-        });
-        result
+        self.ReadView(|view| read(view.layout))
     }
 
     fn Write<T>(&self, write: impl FnOnce(&mut LayoutEngine) -> T) -> Option<T> {
@@ -189,8 +202,9 @@ impl LocalFrameFocus {
         self.document.borrow().GetDocument().IsActive()
     }
 
+    /// FocusController::IsFocused of the frame's Page.
     pub fn IsPageFocused(&self) -> bool {
-        self.host.IsPageFocused()
+        self.ReadView(|view| view.page.page_focused).unwrap_or(false)
     }
 
     /// Document::UpdateStyleAndLayoutTreeForElement: the style and layout
@@ -273,8 +287,11 @@ impl LocalFrameFocus {
         self.host.FrameTree()
     }
 
+    /// LocalFrame::View() is live: the frame's view serves focus navigation
+    /// once its Document is active and laid out.
     pub fn HasView(&self) -> bool {
-        self.host.HasView()
+        self.ReadView(|view| view.view.has_view && view.LayoutOutput().is_some())
+            .unwrap_or(false)
     }
 
     /// Page::Paused. Rechrom has no Page pauser (no nested message loop or

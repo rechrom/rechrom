@@ -32,6 +32,7 @@ use layout::{
     queries::{NativeAutoscrollLayout, NativeLogicalScrollArea, NativeLogicalScrollingArea, NativeWheelScrollableArea},
     values::{NativeLayoutSnapPlan, NativeLogicalScrollBoxFacts, NativeLogicalScrollNodeFacts, NativeScrollCompletionMode, NativeScrollFinishedPlan, NativeSnapAnimationState, NativeUserScrollAnimationRequest, NativeUserScrollAnimationState, NativeUserScrollAreaFacts, NativeUserScrollGranularity, NativeUserScrollPlan},
 };
+use interaction_hit_testing::frame::{FrameHost, InteractionFrameId};
 use layout::LayoutEngine;
 use scroll_animation::TimeTicks;
 
@@ -58,34 +59,46 @@ use crate::core::scroll::scroll_animator::{
 };
 use crate::core::scroll::scroll_types::ScrollConsumption;
 
-/// What the LocalFrame lends its scroll owners. `WithLayout` borrows the
-/// frame's live LayoutEngine for one call; the rest are frame facts and
-/// frame-owned services Blink reads through LocalFrame / Page, answered at the
-/// time of the call.
-// Kept: embedder service; the Page (browser) lends the frame's LayoutEngine,
-// compositor clock and Page-owned controllers.
+/// What the LocalFrame lends its scroll owners that only the embedding has:
+/// the borrow of the frame's live LayoutEngine (ScrollableArea mutation needs
+/// it mutably), the compositor clock, the Document's focused element and the
+/// parent frame's EventHandler for bubbling. What Interaction owns itself (the
+/// frame's EventHandler managers, the Page's AutoscrollController, the frame
+/// view's ProgrammaticScrollAnimators) or reads from the frame's view is
+/// answered by [`LocalFrameScrollFrame`], which the facade implements.
+// Kept: embedder service; the Page (browser) lends the frame's LayoutEngine
+// mutably, the compositor clock and the parent frame's EventHandler.
 pub trait LocalFrameScrollHost {
     /// LocalFrameView's LayoutView, lent for `query`. False when the frame no
     /// longer has a live view (the query did not run).
     fn WithLayout(&self, query: &mut dyn FnMut(&mut LayoutEngine)) -> bool;
-    /// ScrollAnimatorBase is enabled when the frame's widget has a BeginFrame
-    /// source (Settings::ScrollAnimatorEnabled in a composited frame).
-    fn ScrollAnimatorEnabled(&self) -> bool;
     /// base::TimeTicks::Now() in the frame's compositor clock domain; None
     /// once the frame's widget is gone.
     fn AnimationTime(&self) -> Option<TimeTicks>;
-    /// The frame view's ProgrammaticScrollAnimators (ScrollingUnit, C7a).
-    fn ProgrammaticScrollAnimators(&self) -> Option<Rc<ProgrammaticScrollAnimatorRegistry>>;
     /// Document::FocusedElement (scroll_manager.cc:204).
     fn FocusedNodeId(&self) -> Option<u64>;
-    /// EventHandler::MousePressed (scroll_manager.cc:216).
-    fn MousePressed(&self) -> bool;
     /// LocalFrame::BubbleLogicalScrollInParentFrame (scroll_manager.cc:262-266).
     fn BubbleLogicalScrollInParentFrame(
         &self,
         direction: ScrollDirection,
         granularity: ScrollGranularity,
     ) -> bool;
+}
+
+/// The frame facts and Interaction-owned owners ScrollManager reads through
+/// LocalFrame / Page (scroll_manager.cc:47-65,216,294-311; ScrollAnimatorBase
+/// enablement): computed by the Interaction facade from the frame's own units
+/// and its borrowed FrameView, never by the embedder.
+// Kept: upward facet; the frame's EventHandler managers and the Page's
+// AutoscrollController live in the facade, above this package.
+pub trait LocalFrameScrollFrame {
+    /// ScrollAnimatorBase is enabled when the frame's widget has a BeginFrame
+    /// source (Settings::ScrollAnimatorEnabled in a composited frame).
+    fn ScrollAnimatorEnabled(&self) -> bool;
+    /// The frame view's ProgrammaticScrollAnimators (ScrollingUnit, C7a).
+    fn ProgrammaticScrollAnimators(&self) -> Option<Rc<ProgrammaticScrollAnimatorRegistry>>;
+    /// EventHandler::MousePressed (scroll_manager.cc:216).
+    fn MousePressed(&self) -> bool;
     /// Page::GetAutoscrollController (scroll_manager.cc:47-65).
     fn AutoscrollController(&self) -> Option<Rc<dyn ScrollAutoscrollController>>;
     /// EventHandler's KeyboardEventManager (scroll_manager.cc:294-311).
@@ -103,6 +116,7 @@ pub struct LocalFrameScrollOwners {
 
 struct FrameScrollOwner {
     host: Rc<dyn LocalFrameScrollHost>,
+    frame: Rc<dyn LocalFrameScrollFrame>,
     effects: ScrollEffectEmitter,
     animators: Rc<UserScrollAnimatorRegistry>,
     root_frame_viewport: RefCell<Option<ScrollableAreaRef>>,
@@ -213,7 +227,7 @@ impl FrameScrollOwner {
     fn UserAnimationState(&self, area: &NativeLogicalScrollArea) -> NativeUserScrollAnimationState {
         let snapshot = self
             .animators
-            .GetOrCreate(area.Identity(), self.host.ScrollAnimatorEnabled())
+            .GetOrCreate(area.Identity(), self.frame.ScrollAnimatorEnabled())
             .Snapshot();
         NativeUserScrollAnimationState {
             enabled: snapshot.enabled,
@@ -226,7 +240,7 @@ impl FrameScrollOwner {
         let user = self.UserAnimationState(area);
         let scroll_element_id = area.GetScrollElementId();
         let programmatic_target = self
-            .host
+            .frame
             .ProgrammaticScrollAnimators()
             .and_then(|animators| animators.TargetForElement(scroll_element_id));
         NativeSnapAnimationState {
@@ -237,7 +251,7 @@ impl FrameScrollOwner {
     }
 
     fn CancelProgrammaticAnimation(&self, area: &NativeLogicalScrollArea) {
-        if let Some(animators) = self.host.ProgrammaticScrollAnimators() {
+        if let Some(animators) = self.frame.ProgrammaticScrollAnimators() {
             animators.Cancel(area.GetScrollElementId());
         }
     }
@@ -286,7 +300,7 @@ impl FrameScrollOwner {
     ) -> Result<(), ScrollCompletion> {
         let animator = self
             .animators
-            .GetOrCreate(area.Identity(), self.host.ScrollAnimatorEnabled());
+            .GetOrCreate(area.Identity(), self.frame.ScrollAnimatorEnabled());
         let Some(current_offset) = self.WithUserScroll(area, |source| source.GetScrollOffset())
         else {
             return Err(completion);
@@ -363,29 +377,40 @@ impl UserScrollAnimatorSink {
     }
 }
 
-/// What a frame's ProgrammaticScrollAnimators ask of the frame itself:
-/// PaintLayerScrollableArea::ScheduleAnimation's acceptance
-/// (`if (ChromeClient* client = GetChromeClient()) { client->ScheduleAnimation(...); return true; } return false;`).
-/// True while the frame's current document is live in a widget that has a
-/// BeginFrame source; false selects the animator's immediate-scroll fallback.
-// Kept: embedder service; the Page (browser) answers for its widget.
-pub trait ProgrammaticScrollFrameHost {
-    fn CanScheduleAnimation(&self) -> bool;
-}
-
 /// The ProgrammaticScrollAnimators' ScrollableArea / animation-host edge:
 /// offsets and frame requests leave through the frame's ScrollEffect emitter,
 /// synchronously at the point the animator calls them.
 struct FrameProgrammaticScrollAnimatorSink {
-    host: Rc<dyn ProgrammaticScrollFrameHost>,
+    /// The frame view the animators belong to, read through its frame tree's
+    /// host, and the Document (its root node) they were installed for.
+    frame: InteractionFrameId,
+    host: Rc<dyn FrameHost>,
+    document: dom::Node,
     effects: ScrollEffectEmitter,
+}
+
+impl FrameProgrammaticScrollAnimatorSink {
+    /// PaintLayerScrollableArea::ScheduleAnimation's acceptance
+    /// (`if (ChromeClient* client = GetChromeClient()) {
+    /// client->ScheduleAnimation(...); return true; } return false;`): true
+    /// while the animators' Document is still the frame's current one in a
+    /// widget that has a BeginFrame source; false selects the animator's
+    /// immediate-scroll fallback (the previous Document's ScrollableAreas no
+    /// longer have a ChromeClient).
+    fn CanScheduleAnimation(&self) -> bool {
+        (*self.host)
+            .ReadFrameView(self.frame, |view| {
+                view.dom.GetDocument().RootHandle() == self.document && view.page.has_begin_frame_source
+            })
+            .unwrap_or(false)
+    }
 }
 
 impl ProgrammaticScrollAnimatorSink for FrameProgrammaticScrollAnimatorSink {
     // Source: ScrollableArea::RegisterForAnimation + ScheduleAnimation
     // (programmatic_scroll_animator.cc AnimateToOffset / TickAnimation).
     fn ScheduleAnimation(&self) -> bool {
-        if !self.host.CanScheduleAnimation() {
+        if !self.CanScheduleAnimation() {
             return false;
         }
         (self.effects)(ScrollEffect::RequestAnimationFrame);
@@ -772,7 +797,7 @@ impl ScrollFrame {
                 .map(|layout| self.owner.Node(layout)),
             // The frame has no resident VisualViewport ScrollableArea.
             visual_viewport_is_active: false,
-            mouse_pressed: self.owner.host.MousePressed(),
+            mouse_pressed: self.owner.frame.MousePressed(),
         }
     }
 
@@ -801,11 +826,11 @@ impl FrameScrollServices {
     }
 
     pub fn AutoscrollController(&self) -> Option<Rc<dyn ScrollAutoscrollController>> {
-        self.owner.host.AutoscrollController()
+        self.owner.frame.AutoscrollController()
     }
 
     pub fn KeyboardEventManager(&self) -> Option<Rc<dyn ScrollKeyboardEventManager>> {
-        self.owner.host.KeyboardEventManager()
+        self.owner.frame.KeyboardEventManager()
     }
 
     pub fn RespectOverscrollBehaviorForScrollBubbling(&self) -> bool {
@@ -848,14 +873,19 @@ impl LocalFrameScrollOwners {
 
     /// The frame view's ProgrammaticScrollAnimators: offsets
     /// (ScrollEffect::SetOffset with kProgrammatic) and frame requests
-    /// (ScrollEffect::RequestAnimationFrame) leave through `effects`; `host`
-    /// answers ScheduleAnimation's acceptance.
+    /// (ScrollEffect::RequestAnimationFrame) leave through `effects`;
+    /// ScheduleAnimation is accepted from `frame`'s view (read through
+    /// `host`) while the frame still holds `document`.
     pub fn ProgrammaticScrollAnimators(
-        host: Rc<dyn ProgrammaticScrollFrameHost>,
+        frame: InteractionFrameId,
+        host: Rc<dyn FrameHost>,
+        document: dom::Node,
         effects: ScrollEffectEmitter,
     ) -> ProgrammaticScrollAnimatorRegistry {
         ProgrammaticScrollAnimatorRegistry::new(Rc::new(FrameProgrammaticScrollAnimatorSink {
+            frame,
             host,
+            document,
             effects,
         }))
     }
@@ -864,11 +894,13 @@ impl LocalFrameScrollOwners {
     /// and the RootFrameViewport over the frame's prepared layout viewport.
     pub fn new(
         host: Rc<dyn LocalFrameScrollHost>,
+        frame: Rc<dyn LocalFrameScrollFrame>,
         effects: ScrollEffectEmitter,
         animators: Rc<UserScrollAnimatorRegistry>,
     ) -> Self {
         let owner = Rc::new(FrameScrollOwner {
             host,
+            frame,
             effects,
             animators,
             root_frame_viewport: RefCell::new(None),

@@ -1,11 +1,14 @@
-//! Leaf assembly of native scroll-control queries and source-owned effects.
+//! The scrollbar and resizer mutations whose routing the Page owns: the
+//! overlay-fade timer bookkeeping on the frame's Document, the composited
+//! scrollbar layer's Mac animation values and the resize's inline-style DOM
+//! mutation. Every read and the clock / timer / gesture services are
+//! Interaction's (FrameView, FrameScheduler).
 use super::*;
 use foundation::{ Persistent};
 use interaction::{
     embedder::scroll::{PagePointerScrollControls, ScrollbarTimerKind},
     mutation::ScrollbarTimerTask,
 };
-use interaction::embedder::scroll::{ScrollbarGesture, ScrollbarThumbUse};
 use layout::mutation::{LayoutMutation, PointerMutation};
 use layout::{object::Scrollbar, queries::NativePointerResizeArea};
 impl PageState {
@@ -50,20 +53,22 @@ pub(crate) struct OverlayTimer {
 fn PointerState(client: &FrameClient) -> PointerFrameState {
     // A child's owners resolve only while its Document is the frame's
     // current one.
-    let (frame, doc) =
-        super::pointer_geometry::ClientOwners(client).expect("pointer runtime was retired");
-    let page = frame.Page().expect("live pointer scroll-control Page");
-    let identity = frame.state.Identity();
-    let child = (!frame.IsMainFrame()).then(|| (frame, doc.clone()));
+    let owners = client.BoundOwners().expect("pointer runtime was retired");
+    let identity = owners.frame.state.Identity();
+    let child = (!owners.is_main).then(|| (owners.frame.clone(), owners.document.clone()));
     PointerFrameState {
-        page,
-        doc,
+        page: owners.page,
+        doc: owners.document,
         identity,
         child,
     }
 }
 
-fn TimerTask(client: &FrameClient, task: ScrollbarTimerTask) -> super::popup_tasks::PageInteractionTask {
+/// The Page task a frame's scrollbar timer runs as.
+pub(super) fn TimerTask(
+    client: &FrameClient,
+    task: ScrollbarTimerTask,
+) -> super::popup_tasks::PageInteractionTask {
     // The main frame's scrollbar timers are the Page's own task; a child's
     // carry its frame identity and generation.
     if client.IsMainFrame() {
@@ -79,30 +84,6 @@ fn TimerTask(client: &FrameClient, task: ScrollbarTimerTask) -> super::popup_tas
 }
 
 impl PagePointerScrollControls for FrameClient {
-    fn MouseInScrollbarFrameRect(&self, owner: &Persistent<Scrollbar>) -> bool {
-        // The frame's MouseEventManager (EventHandler::GetMouseEventManager).
-        let Some(interaction) = super::local_frame_scroll::ClientInteraction(self) else {
-            return false;
-        };
-        let point = interaction
-            .SourceInputOwners()
-            .mouse
-            .LastKnownMousePositionInRootFrame();
-        let point = PointerState(self).PointFromRoot(gfx::Point::new(
-            point.x().floor() as i32,
-            point.y().floor() as i32,
-        ));
-        let bar = unsafe { &*owner.Get() };
-        bar.IsConnectedToScrollableArea() && bar.FrameRect().ContainsPoint(point)
-    }
-    fn MonotonicTimeMicros(&self) -> i64 {
-        PointerState(self)
-            .page
-            .MainWindowPerformanceTiming()
-            .MonotonicElapsed()
-            .as_micros()
-            .min(i64::MAX as u128) as i64
-    }
     fn ScrollbarInteraction(
         &self,
         owner: &Persistent<Scrollbar>,
@@ -231,152 +212,6 @@ impl PagePointerScrollControls for FrameClient {
             }
             state.page.ScheduleFrame();
         }
-    }
-    fn ScrollbarPaintArtifactCompositorNeedsUpdate(&self) {
-        PointerState(self).page.ScheduleFrame();
-    }
-    fn TargetThumbGeometry(&self, owner: &Persistent<Scrollbar>) -> (i32, i32) {
-        let state = PointerState(self);
-        let scrollbar = unsafe { &*owner.Get() };
-        let input = scrollbar
-            .InputScrollState()
-            .expect("connected source scrollbar");
-        // The frame's ScrollAnimators, kept by its ScrollingUnit entry.
-        let target = state
-            .page
-            .interaction_engine
-            .Scrolling()
-            .UserScrollAnimators(state.identity)
-            .and_then(|animators| animators.Get(input.area_identity))
-            .and_then(|animator| animator.Snapshot().desired_target_offset)
-            .unwrap_or(input.current_offset);
-        let geometry = state
-            .Layout()
-            .borrow()
-            .Pointer().PointerScrollbarTargetThumbGeometry(scrollbar, target);
-        geometry
-    }
-    fn StartScrollbarTimer(
-        &self,
-        delay: std::time::Duration,
-        task: ScrollbarTimerTask,
-    ) -> io::Result<u64> {
-        let state = PointerState(self);
-        let document = state.page.MainDocument().document.borrow().GetDocument().RootHandle();
-        Ok(state
-            .page
-            .popup_tasks
-            .Post(document, delay.as_secs_f64(), TimerTask(self, task))
-            .0)
-    }
-    fn CancelScrollbarTimer(&self, token: u64) {
-        if let Some(page) = self.frame.upgrade().and_then(|frame| frame.Page()) {
-            page
-                .popup_tasks
-                .Cancel(dom_values::popup_types::PopupTaskId(token));
-        }
-    }
-    fn ScrollbarPointFromRootFrame(
-        &self,
-        owner: &Persistent<Scrollbar>,
-        point: gfx::Point,
-    ) -> gfx::Point {
-        let state = PointerState(self);
-        // Each Page is its own local root. FrameView conversion is identity;
-        // the resident scrollbar owner then performs its box-local conversion.
-        let point = state.Layout().borrow().Pointer().PointerScrollbarPointFromRootFrame(
-            unsafe { &*owner.Get() },
-            state.PointFromRoot(point),
-        );
-        point
-    }
-    fn InputEventsScaleFactor(&self) -> f32 {
-        // LocalFrameView::InputEventsScaleFactor, cc:2082-2085: the
-        // current Page has an inactive VisualViewport (scale 1) and no device
-        // emulation transform. CSS/layout zoom is deliberately not this scale.
-        1.0
-    }
-    fn CountScrollbarUse(&self, feature: ScrollbarThumbUse) {
-        use dom::use_counter::WebFeature;
-        let feature = match feature {
-            ScrollbarThumbUse::VerticalMouse => {
-                WebFeature::kVerticalScrollbarThumbScrollingWithMouse
-            }
-            ScrollbarThumbUse::VerticalTouch => {
-                WebFeature::kVerticalScrollbarThumbScrollingWithTouch
-            }
-            ScrollbarThumbUse::HorizontalMouse => {
-                WebFeature::kHorizontalScrollbarThumbScrollingWithMouse
-            }
-            ScrollbarThumbUse::HorizontalTouch => {
-                WebFeature::kHorizontalScrollbarThumbScrollingWithTouch
-            }
-            ScrollbarThumbUse::ReversedButtonDirection => {
-                WebFeature::kScrollbarUseScrollbarButtonReversedDirection
-            }
-            ScrollbarThumbUse::VerticalButton => WebFeature::kScrollbarUseVerticalScrollbarButton,
-            ScrollbarThumbUse::HorizontalButton => {
-                WebFeature::kScrollbarUseHorizontalScrollbarButton
-            }
-            ScrollbarThumbUse::VerticalTrack => WebFeature::kScrollbarUseVerticalScrollbarTrack,
-            ScrollbarThumbUse::HorizontalTrack => WebFeature::kScrollbarUseHorizontalScrollbarTrack,
-        };
-        PointerState(self)
-            .Document()
-            .borrow()
-            .GetDocument()
-            .CountUse(feature);
-    }
-    fn InjectScrollbarGesture(&self, request: ScrollbarGesture) -> io::Result<()> {
-        PointerState(self).page.InjectScrollbarGesture(request)
-    }
-    fn ResizeAreaForNode(&self, node: u64) -> Option<NativePointerResizeArea> {
-        let state = PointerState(self);
-        state.EnsureLayoutOutput();
-        let area = state.Layout().borrow().Pointer().PointerResizeAreaForNode(node);
-        area
-    }
-    fn IsAbsolutePointInResizeControl(
-        &self,
-        area: &NativePointerResizeArea,
-        point: gfx::Point,
-    ) -> bool {
-        let state = PointerState(self);
-        let contains = state
-            .Layout()
-            .borrow()
-            .Pointer().PointerResizeAreaContainsTouchPoint(area, state.PointFromRoot(point));
-        contains
-    }
-    fn SetInResizeMode(&self, area: &NativePointerResizeArea, value: bool) {
-        let state = PointerState(self);
-        state.Layout().borrow_mut().Apply(state.Document().borrow().GetDocument(), LayoutMutation::Pointer(
-            PointerMutation::SetResizeAreaInResizeMode { area, value },
-        ));
-    }
-    fn InResizeMode(&self, area: &NativePointerResizeArea) -> bool {
-        PointerState(self)
-            .Layout()
-            .borrow()
-            .Pointer().PointerResizeAreaInResizeMode(area)
-    }
-    fn HasLayerAndLayoutBox(&self, area: &NativePointerResizeArea) -> bool {
-        PointerState(self)
-            .Layout()
-            .borrow()
-            .Pointer().PointerResizeAreaHasLayerAndLayoutBox(area)
-    }
-    fn InitializeResizeTransform(
-        &self,
-        area: &NativePointerResizeArea,
-        point: gfx::Point,
-    ) -> gfx::Transform {
-        let state = PointerState(self);
-        let transform = state
-            .Layout()
-            .borrow()
-            .Pointer().InitializePointerResizeTransform(area, state.PointFromRoot(point));
-        transform
     }
     fn Resize(
         &self,

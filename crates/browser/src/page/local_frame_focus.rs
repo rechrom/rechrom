@@ -327,23 +327,11 @@ impl super::frame_client::LocalFrameOwners {
 }
 
 // One LocalFrame's focus host (`LocalFrameFocusHost`, `FrameFocusEmbedder`)
-// over the frame's own owners. Interaction reads Layout, updates snap areas
-// and runs the Document focus leaves itself; this assembly only lends the
-// frame's LayoutEngine, enters its lifecycle barrier and routes the Page /
-// embedder effects.
+// over the frame's own owners. Interaction reads Layout and the view / Page
+// facts from the frame's FrameView, updates snap areas and runs the Document
+// focus leaves itself; this assembly only lends the frame's LayoutEngine for
+// mutation and routes the Page / embedder effects.
 impl LocalFrameFocusHost for FrameClient {
-    fn WithLayout(&self, read: &mut dyn FnMut(&layout::LayoutEngine)) -> bool {
-        let Some(owners) = self.BoundOwners() else {
-            return false;
-        };
-        let doc = owners.Doc();
-        // Focus navigation reads each LayoutObject's node on the document's
-        // sequence (LayoutObject::GetNode).
-        let _document_lease = super::LeaseLayoutDocument(&doc.document);
-        let layout = doc.layout.borrow();
-        read(&*layout);
-        true
-    }
     fn WithLayoutMut(&self, write: &mut dyn FnMut(&mut layout::LayoutEngine)) -> bool {
         let Some(owners) = self.BoundOwners() else {
             return false;
@@ -351,19 +339,6 @@ impl LocalFrameFocusHost for FrameClient {
         let mut layout = owners.Doc().layout.borrow_mut();
         write(&mut *layout);
         true
-    }
-    fn HasView(&self) -> bool {
-        self.BoundOwners().is_some_and(|owners| {
-            let doc = owners.Doc();
-            // The frame's view serves focus navigation once its Document is
-            // active and laid out (every frame's lifecycle is the same step).
-            let active = doc.document.borrow().GetDocument().IsActive();
-            active && doc.layout.borrow().Query().Output().is_some()
-        })
-    }
-    fn IsPageFocused(&self) -> bool {
-        self.BoundOwners()
-            .is_some_and(|owners| owners.page.page_focused.get())
     }
     fn FrameTree(&self) -> Option<Rc<dyn FocusNavigationFrameTree>> {
         let (domain, token) = self.FocusDomain()?;

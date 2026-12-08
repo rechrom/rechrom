@@ -64,16 +64,7 @@ pub(crate) fn BindTestFrame(engine: &Interaction<'static>, document: &Interactio
 pub(crate) struct TestFrameHost;
 
 impl LocalFrameFocusHost for TestFrameHost {
-    fn WithLayout(&self, _: &mut dyn FnMut(&layout::LayoutEngine)) -> bool {
-        false
-    }
     fn WithLayoutMut(&self, _: &mut dyn FnMut(&mut layout::LayoutEngine)) -> bool {
-        false
-    }
-    fn HasView(&self) -> bool {
-        false
-    }
-    fn IsPageFocused(&self) -> bool {
         false
     }
     fn FrameTree(&self) -> Option<Rc<dyn FocusNavigationFrameTree>> {
