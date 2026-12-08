@@ -124,6 +124,26 @@ pub mod frame_client {
     pub use crate::frame_client::{ChromeClient, FrameServices, FrameViewServices, LocalFrameClient};
 }
 
+/// The borrowed per-query LocalFrameView ([`frame::FrameView`]) the embedder
+/// builds under the Document lease, the frame tree it is reached through,
+/// the one [`frame::FrameHost`] (lifecycle, view, Layout mutation, scroll
+/// routing, editing style, drag-image paint) and the outward ChromeClient /
+/// LocalFrameClient / FrameScheduler (core/frame local_frame_view.cc,
+/// core/page frame_tree.h and chrome_client.h, local_frame_client.h,
+/// frame_scheduler.h).
+pub mod frame {
+    pub use crate::frame_host::{
+        AssertNoFrameViewOpen, ChromeClient, DragImageRequest, DragImageResult,
+        EditingStyleAnswer, EditingStyleQuery, FrameClients, FrameHost, FrameHostBinding,
+        FrameRef, FrameScheduler, FrameTask, FrameTaskHandle, FrameTaskType,
+        FrameTreeChildFrames, FrameTreeView, FrameView, FrameViewError, FrameViewLifecycle,
+        FrameViewProof, FrameViewScope, FrameViewState, InteractionFrameId, IsFrameViewOpen,
+        LifecycleTarget, LocalFrameClient, PageViewState, PaintedDragImage,
+        WidgetScreenGeometry,
+    };
+    pub use crate::hit_testing_unit::frame_hit_test::WithPreparedHitTest;
+}
+
 pub mod focus {
     pub use crate::focus_unit::{FocusDocumentEventTarget, FrameFocusEmbedder};
     pub use interaction_default::public::mojom::input::focus_type::FocusType;

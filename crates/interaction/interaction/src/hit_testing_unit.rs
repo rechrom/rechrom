@@ -20,6 +20,8 @@ use std::{cell::RefCell, rc::Rc};
 pub mod cursor;
 /// Call-scoped PointerEventManager geometry leaves.
 pub mod pointer_hit_test;
+/// LayoutView::HitTest's prepared query built from one borrowed FrameView.
+pub mod frame_hit_test;
 
 use crate::frame::Interaction;
 use cursor::{

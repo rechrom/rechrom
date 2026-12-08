@@ -130,6 +130,9 @@ impl<'listener> Interaction<'listener> {
         mutation: InteractionMutation<'_>,
         turn: TurnScope<'frame>,
     ) -> Result<InteractionResult, InteractionError> {
+        // Dispatch never starts inside a borrowed FrameView (Blink's
+        // EventDispatchForbiddenScope around view reads).
+        crate::frame_host::AssertNoFrameViewOpen("Interaction::Apply");
         let TurnScope {
             document,
             fragments,
@@ -265,6 +268,8 @@ impl<'listener> Interaction<'listener> {
                 stages.SetFrameViewScrollableAreas(areas)
             }
             InteractionBinding::GestureSettings(settings) => stages.SetGestureSettings(settings),
+            InteractionBinding::FrameHost(host) => stages.SetFrameHost(host),
+            InteractionBinding::FrameClients(clients) => stages.SetFrameClients(clients),
         }
         true
     }

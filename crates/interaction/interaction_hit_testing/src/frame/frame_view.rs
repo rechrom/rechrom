@@ -1,0 +1,223 @@
+//! [`FrameView`]: Blink's LocalFrameView with its Document, LayoutView,
+//! PaintLayers and StyleEngine as core/input, core/editing and core/page read
+//! them directly (local_frame_view.h, layout_view.h, document.h). Built by
+//! the embedder for one query under the Document lease, lent to a closure,
+//! never stored. It holds shared borrows only.
+use std::marker::PhantomData;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use super::frame_tree::FrameTreeView;
+use super::{FrameViewScope, InteractionFrameId};
+use crate::core::dom::node::InteractionDocument;
+use crate::core::layout::layout_view::LayoutViewHitTestState;
+use crate::resident::editing_positions::ResidentEditingPositionQueries;
+
+/// Why a frame's view (or a door over it) is unavailable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameViewError {
+    /// The frame detached, or its Document was replaced since the caller
+    /// named it (FrameTree generation / LocalFrame::GetDocument check).
+    Detached,
+    /// An owner the view borrows is mutably borrowed up the stack (the DOM is
+    /// being changed, Layout or Style is updating): the read is refused
+    /// instead of panicking (`HeldDocumentLease::TryNew` contract).
+    Busy,
+    /// The frame has no resident LayoutView / layout result to read.
+    NoLayout,
+    /// A lifecycle door could not bring the frame to its target.
+    Lifecycle,
+}
+
+/// LocalFrameView facts (local_frame_view.h), one Copy value per view.
+#[derive(Clone, Copy, Debug)]
+pub struct FrameViewState {
+    /// Frame::IsOutermostMainFrame / IsLocalRoot (one local root per Page).
+    pub is_main_frame: bool,
+    /// Frame::IsAttached.
+    pub attached: bool,
+    /// LocalFrame::View() is not null.
+    pub has_view: bool,
+    /// LocalFrameView::DidFirstLayout.
+    pub did_first_layout: bool,
+    /// LocalFrameView::LifecycleUpdatesActive.
+    pub lifecycle_updates_active: bool,
+    /// LocalFrameView::ShouldThrottleRendering.
+    pub should_throttle_rendering: bool,
+    /// LocalFrameView::Size (a child view's frame rect size; the main view's
+    /// is the Page's available size).
+    pub size: ::gfx::Size,
+    /// The frame's Document generation (bumped when a navigation replaces
+    /// the frame's Document); re-validated by every nested view.
+    pub generation: u64,
+    /// The local root's frame identity (LocalFrame::LocalFrameRoot).
+    pub local_root: InteractionFrameId,
+    /// The LocalFrameView's prepared layout revision (the hit-test cache key
+    /// LayoutView::HitTestNoLifecycleUpdate compares).
+    pub prepared_revision: u64,
+    /// The frame's ConstraintSpace device pixel ratio (LocalFrame::
+    /// DevicePixelRatio; the main frame shares the Page's).
+    pub device_pixel_ratio: f64,
+    /// The frame's ConstraintSpace layout zoom (LocalFrame::LayoutZoomFactor).
+    pub layout_zoom_factor: f64,
+}
+
+/// The local root widget's screen placement (WebFrameWidgetImpl's screen
+/// rects and Blink-to-DIP scale), for the non-located context menu.
+#[derive(Clone, Copy, Debug)]
+pub struct WidgetScreenGeometry {
+    pub screen_origin_dip: ::gfx::Point,
+    pub blink_to_dip_scale: f32,
+}
+
+/// The Page, WebViewImpl and VisualViewport values a frame reaches through
+/// LocalFrame::GetPage (page.h, visual_viewport.h, web_view_impl.h). One
+/// value per Page view; every frame's view lends the same one.
+#[derive(Clone, Copy, Debug)]
+pub struct PageViewState {
+    /// VisualViewport::Scale (the page scale factor).
+    pub page_scale: f32,
+    /// VisualViewport::GetScrollOffset, in root-frame coordinates.
+    pub visual_viewport_offset: ::gfx::Vector2dF,
+    /// Whether the page scale can change (WebViewImpl minimum != maximum
+    /// page scale): VisualViewport::VisibleRect is the visible rect then.
+    pub page_scalable: bool,
+    /// VisualViewport::Size (the outermost main frame's widget size, DIPs
+    /// scaled by the device scale), for VisibleRect.
+    pub visual_viewport_size: ::gfx::Size,
+    /// FocusController::IsFocused.
+    pub page_focused: bool,
+    /// ChromeClient can schedule an animation frame (a BeginFrame source is
+    /// attached to the local root's widget).
+    pub has_begin_frame_source: bool,
+    /// WebViewClient::AcceptsLoadDrops.
+    pub accepts_load_drops: bool,
+    /// The local root widget's screen placement, when known.
+    pub widget_screen: Option<WidgetScreenGeometry>,
+}
+
+impl Default for PageViewState {
+    fn default() -> Self {
+        Self {
+            page_scale: 1.0,
+            visual_viewport_offset: ::gfx::Vector2dF::default(),
+            page_scalable: false,
+            visual_viewport_size: ::gfx::Size::default(),
+            page_focused: false,
+            has_begin_frame_source: false,
+            accepts_load_drops: false,
+            widget_screen: None,
+        }
+    }
+}
+
+/// Proof that a view was built under the frame Document's lease and inside
+/// a [`FrameViewScope`]; only [`FrameViewProof::new`] makes one.
+#[derive(Clone, Copy)]
+pub struct FrameViewProof<'v> {
+    _lease: PhantomData<&'v ()>,
+}
+
+impl<'v> FrameViewProof<'v> {
+    /// `lease` is the frame Document's open lease (LayoutObject::GetNode
+    /// reads the live node through it); `scope` marks the view open.
+    pub fn new(
+        _lease: &'v ::layout::lifecycle::HeldDocumentLease<'_>,
+        _scope: &'v FrameViewScope,
+    ) -> Self {
+        Self {
+            _lease: PhantomData,
+        }
+    }
+}
+
+/// One frame's borrowed, read-only view. Built by the embedder
+/// (`FrameHost::WithFrameView`, `FrameTreeView::WithFrame`) for one query;
+/// reachable only inside that closure.
+pub struct FrameView<'v> {
+    /// LocalFrame identity.
+    pub frame: InteractionFrameId,
+    /// The frame Document's owner (Blink's Document); shared-borrowable for
+    /// as long as the view lives.
+    pub document: &'v InteractionDocument,
+    /// The same Document, borrowed shared for the view's lifetime.
+    pub dom: &'v ::dom::DOM,
+    /// LocalFrameView's LayoutView and resident LayoutObjects
+    /// (`Query()`, `Pointer()`, `EventRegistry()`, `GetLayoutResult()`).
+    /// Mutation goes through `FrameHost::ApplyLayout`, never through this.
+    pub layout: &'v ::layout::LayoutEngine,
+    /// The Page's PaintLayers and committed FragmentData (one PaintEngine for
+    /// every frame of the local root).
+    pub paint: ::paint::queries::PaintQuery<'v>,
+    /// Document::GetStyleEngine as Element flags and computed-style readers
+    /// reach it (read only).
+    pub style: ::style::queries::StyleQuery<'v>,
+    /// LayoutView's hit-test cache.
+    pub hit_test: &'v LayoutViewHitTestState,
+    /// The frame's resident editing-position queries the hit-test DOM
+    /// resolver hands to hit nodes (PositionForPoint, CaretPosition).
+    pub editing_positions: Rc<dyn ResidentEditingPositionQueries>,
+    /// The platform path hit-test service (Skia in production).
+    pub paths: &'v dyn ::paint_shape::path_hit_test::PaintPathHitTestFactory,
+    /// The platform native path factory (SVG shapes).
+    pub native_paths: Arc<dyn ::foundation::native_path::NativePathFactory>,
+    /// LocalFrameView facts.
+    pub view: FrameViewState,
+    /// Page-level values.
+    pub page: &'v PageViewState,
+    /// The frame tree, for parent/child views (nested `WithFrame`).
+    pub tree: &'v dyn FrameTreeView,
+    pub proof: FrameViewProof<'v>,
+}
+
+impl<'v> FrameView<'v> {
+    /// LocalFrame::IsMainFrame / IsOutermostMainFrame.
+    pub fn IsMainFrame(&self) -> bool {
+        self.view.is_main_frame
+    }
+    /// Document::Lifecycle().GetState().
+    pub fn LifecycleState(&self) -> ::dom::document_lifecycle::LifecycleState {
+        self.dom.GetDocument().Lifecycle().GetState()
+    }
+    /// DocumentLifecycle state >= kPrePaintClean (and not stopping): the
+    /// barrier LayoutView::HitTestNoLifecycleUpdate reads.
+    pub fn IsPrePaintClean(&self) -> bool {
+        let state = self.LifecycleState();
+        state >= ::dom::document_lifecycle::LifecycleState::PrePaintClean
+            && state < ::dom::document_lifecycle::LifecycleState::Stopping
+    }
+    /// LayoutView::GetPhysicalFragment(0) and the resident LayoutObjects
+    /// behind it, when layout is clean.
+    pub fn LayoutOutput(&self) -> Option<::layout::result::LayoutOutput<'v>> {
+        self.layout.Query().Output()
+    }
+    /// The borrowed resident root fragment (boundary 4's output), for the
+    /// fragment cursor hit testing walks.
+    pub fn LayoutResult(&self) -> Option<::layout::result::LayoutPaintOutput<'v>> {
+        self.layout.GetLayoutResult()
+    }
+    /// LocalFrame::DevicePixelRatio / the frame's ConstraintSpace DPR.
+    pub fn DeviceScaleFactor(&self) -> f32 {
+        self.view.device_pixel_ratio as f32
+    }
+    /// LocalFrame::LayoutZoomFactor.
+    pub fn LayoutZoomFactor(&self) -> f32 {
+        self.view.layout_zoom_factor as f32
+    }
+    /// VisualViewport::Scale.
+    pub fn PageScaleFactor(&self) -> f32 {
+        self.page.page_scale
+    }
+    /// LayoutObject of `node` exists in the resident tree.
+    pub fn HasLayoutObject(&self, node: u64) -> bool {
+        self.LayoutOutput()
+            .is_some_and(|output| output.Node(node).is_some())
+    }
+    /// Element::ChildrenOrSiblingsAffectedByActive / ByHover
+    /// (touch_adjustment.cc:112-114), recorded by the StyleEngine's
+    /// selector matching.
+    pub fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, node: u64) -> bool {
+        self.style
+            .ChildrenOrSiblingsAffectedByActiveOrHover(self.dom.GetDocument(), node)
+    }
+}

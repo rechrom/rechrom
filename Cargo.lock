@@ -2331,6 +2331,7 @@ dependencies = [
 name = "interaction_hit_testing"
 version = "0.0.1"
 dependencies = [
+ "cssom",
  "dom",
  "foundation",
  "gfx",
@@ -2344,6 +2345,7 @@ dependencies = [
  "paint_artifact",
  "paint_input_types",
  "paint_shape",
+ "style",
  "style_values",
 ]
 

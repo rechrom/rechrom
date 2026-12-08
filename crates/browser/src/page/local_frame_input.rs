@@ -428,6 +428,11 @@ impl FrameDocument {
             geometry: client.clone(),
             controls: client,
         });
+        // The frame's identity and its tree's FrameHost (lifecycle, the
+        // borrowed FrameView, Layout mutation and scroll routing).
+        if let Some(binding) = super::frame_view_host::FrameViewHost::Binding(frame) {
+            engine.Bind(interaction::mutation::InteractionBinding::FrameHost(binding));
+        }
     }
     pub(super) fn CompleteNoScriptFormSubmissions(
         self: &Rc<Self>,

@@ -61,6 +61,12 @@ pub(crate) struct FrameUnits {
     pub(crate) scrolling: FrameScrolling,
     /// The frame's handle on the engine's OutputUnit, given when it attaches.
     pub(crate) output: RefCell<Option<interaction_output::OutputEmitter>>,
+    /// The frame's identity and its frame tree's FrameHost
+    /// (`InteractionBinding::FrameHost`).
+    pub(crate) frame_host: RefCell<Option<crate::frame_host::FrameHostBinding>>,
+    /// The frame's ChromeClient, LocalFrameClient and FrameScheduler
+    /// (`InteractionBinding::FrameClients`).
+    pub(crate) frame_clients: RefCell<Option<crate::frame_host::FrameClients>>,
 }
 
 
@@ -205,6 +211,8 @@ impl<'a> Interaction<'a> {
                     native_scroll: Rc::new(RefCell::new(None)),
                 },
                 output: RefCell::new(None),
+                frame_host: RefCell::new(None),
+                frame_clients: RefCell::new(None),
             }),
             script_invocation: None,
             listeners: Rc::new(RefCell::new(listeners)),
@@ -1362,6 +1370,25 @@ impl<'a> Interaction<'a> {
         settings: crate::core::input::gesture_manager::GestureSettings,
     ) {
         self.units.event_handling.source_input.frame_view.settings.set(settings);
+    }
+    /// The frame's identity and FrameHost (LocalFrame / LocalFrameView).
+    pub(crate) fn SetFrameHost(&self, host: crate::frame_host::FrameHostBinding) {
+        *self.units.frame_host.borrow_mut() = Some(host);
+    }
+    /// The frame's ChromeClient, LocalFrameClient and FrameScheduler.
+    pub(crate) fn SetFrameClients(&self, clients: crate::frame_host::FrameClients) {
+        *self.units.frame_clients.borrow_mut() = Some(clients);
+    }
+    /// The frame's identity and FrameHost, once bound. Units read a view
+    /// through it (`FrameHostBinding::ReadView`) and never hold the view.
+    #[allow(dead_code)] // read by the units once they move onto FrameHost
+    pub(crate) fn FrameHost(&self) -> Option<crate::frame_host::FrameHostBinding> {
+        self.units.frame_host.borrow().clone()
+    }
+    /// The frame's outward clients, once bound.
+    #[allow(dead_code)] // read by the units once they move onto the clients
+    pub(crate) fn FrameClients(&self) -> Option<crate::frame_host::FrameClients> {
+        self.units.frame_clients.borrow().clone()
     }
     pub(crate) fn DirectoryFilesChosen(
         &self,

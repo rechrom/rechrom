@@ -1,0 +1,447 @@
+//! The frame tree's `FrameHost` and `FrameTreeView` for Interaction
+//! (`interaction::embedder::frame`): the one lifecycle door, the borrowed
+//! per-query `FrameView` (LocalFrameView + Document + LayoutView + the Page's
+//! PaintLayers + StyleEngine, built under the Document lease), Layout's
+//! mutation door, scroll-result routing, the editing-style computation and
+//! drag-image paint. Assembly only: every computation over a view runs in
+//! Interaction; this file resolves the frame's owners, borrows them and
+//! routes the doors to the Page lifecycle.
+use super::frame_client::FrameClient;
+use super::local_frame::{FrameTree, LocalFrame};
+use super::*;
+use interaction::embedder::event_handler::MouseFrameGeometry;
+use interaction::embedder::frame::{
+    AssertNoFrameViewOpen, DragImageRequest, DragImageResult, EditingStyleAnswer,
+    EditingStyleQuery, FrameHost, FrameRef, FrameTreeView, FrameView, FrameViewError,
+    FrameViewProof, FrameViewScope, FrameViewState, InteractionFrameId, LifecycleTarget,
+    PageViewState, PaintedDragImage, WidgetScreenGeometry,
+};
+
+/// The FrameHost of one Page's frame tree, shared by every frame's
+/// Interaction (bound as `InteractionBinding::FrameHost` with the frame's
+/// identity). Holds the tree weakly: the tree owns the frames whose
+/// Interactions hold this host.
+pub(crate) struct FrameViewHost {
+    tree: Weak<FrameTree>,
+}
+
+#[allow(non_snake_case)]
+impl FrameViewHost {
+    pub(crate) fn For(tree: &Rc<FrameTree>) -> Rc<Self> {
+        Rc::new(Self {
+            tree: Rc::downgrade(tree),
+        })
+    }
+
+    /// `InteractionBinding::FrameHost` for `frame`.
+    pub(crate) fn Binding(frame: &Rc<LocalFrame>) -> Option<interaction::mutation::FrameHostBinding> {
+        let tree = frame.Tree()?;
+        Some(interaction::mutation::FrameHostBinding {
+            frame: frame.state.Identity(),
+            host: Self::For(&tree),
+        })
+    }
+
+    /// LocalFrame::GetDocument of `frame` while the frame is attached to a
+    /// live Page and that Document is its current one.
+    fn Owners(
+        &self,
+        frame: InteractionFrameId,
+    ) -> Result<(Rc<FrameTree>, Rc<LocalFrame>, Rc<FrameDocument>), FrameViewError> {
+        let tree = self.tree.upgrade().ok_or(FrameViewError::Detached)?;
+        let local = tree.FrameOrMain(frame).ok_or(FrameViewError::Detached)?;
+        let doc = local.CurrentDocument().ok_or(FrameViewError::Detached)?;
+        if !local.IsCurrentRuntime(&doc) || local.Page().is_none() {
+            return Err(FrameViewError::Detached);
+        }
+        Ok((tree, local, doc))
+    }
+
+    /// The frame's client bound to `doc`, for the LocalFrameView services
+    /// still served by the per-area embedder traits.
+    fn Client(frame: &Rc<LocalFrame>, doc: &Rc<FrameDocument>) -> FrameClient {
+        FrameClient {
+            frame: Rc::downgrade(frame),
+            document: Rc::downgrade(doc),
+        }
+    }
+}
+
+/// The Page / WebViewImpl / VisualViewport values every frame's view lends
+/// (LocalFrame::GetPage).
+#[allow(non_snake_case)]
+fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
+    let page = frame.Page()?;
+    let (page_scale, visual_viewport_offset, page_scalable) = {
+        let zoom = page.web_view_zoom.borrow();
+        let settings = zoom.Settings();
+        (
+            zoom.Scale(),
+            zoom.VisualOffset(),
+            settings.minimum_scale != settings.maximum_scale,
+        )
+    };
+    // VisualViewport::Size is read only where the visible rect depends on it
+    // (a scalable page), as the cursor's VisibleContentRect did.
+    let visual_viewport_size = if page_scalable {
+        page.PageScaleViewportFacts()
+            .map(|facts| facts.size)
+            .unwrap_or_default()
+    } else {
+        gfx::Size::default()
+    };
+    let accepts_load_drops = page
+        .view_client
+        .try_borrow()
+        .is_ok_and(|client| client.AcceptsLoadDrops());
+    Some(PageViewState {
+        page_scale,
+        visual_viewport_offset,
+        page_scalable,
+        visual_viewport_size,
+        page_focused: page.page_focused.get(),
+        has_begin_frame_source: page.has_begin_frame_source.get(),
+        accepts_load_drops,
+        widget_screen: page.context_menu_widget_geometry.get().map(|widget| WidgetScreenGeometry {
+            screen_origin_dip: widget.screen_origin_dip,
+            blink_to_dip_scale: widget.blink_to_dip_scale,
+        }),
+    })
+}
+
+/// LayoutView::HitTest's lifecycle barrier: the local root's LocalFrameView
+/// is updated to PrePaintClean before a resident layer query; a child
+/// frame's query prepares the same local-root lifecycle.
+#[allow(non_snake_case)]
+pub(super) fn PreparePrePaintClean(frame: &LocalFrame) -> Result<(), FrameViewError> {
+    let state = frame.Page().ok_or(FrameViewError::Detached)?;
+    let has_layout = state
+        .FrameTree()
+        .main_frame
+        .CurrentDocument()
+        .ok_or(FrameViewError::Detached)?
+        .layout
+        .borrow()
+        .Query()
+        .HasCompletedLayoutForHitTest();
+    if !has_layout || !state.DocumentLifecycle().IsActive() {
+        return Err(FrameViewError::NoLayout);
+    }
+    // The same synchronous lifecycle barrier used by native geometry
+    // bindings completes before borrowing a source output or running JS.
+    state.EnsureLayoutOutput();
+    // LayoutView::HitTest updates the LocalFrameView lifecycle to
+    // PrePaintClean before its resident layer query.
+    super::lifecycle::UpdateLifecycleToPrePaintClean(&state).ok_or(FrameViewError::NoLayout)?;
+    Ok(())
+}
+
+/// Node::UpdateStyleAndLayoutTree's forced ancestor style/tree phase for
+/// `node` of `doc` (node.cc:2038-2044; document.cc:2933-2958): force only the
+/// ancestor style/tree phase through the DisplayLock forced scope, then sync
+/// the existing attachment owner. A child frame's cursor is admitted only
+/// after its own lifecycle preparation.
+#[allow(non_snake_case)]
+pub(super) fn UpdateStyleAndLayoutTreeForNode(frame: &LocalFrame, doc: &FrameDocument, node: u64) {
+    if !frame.IsMainFrame() {
+        let document = doc.document.borrow();
+        assert!(
+            document.GetDocument().Lifecycle().GetState()
+                >= dom::document_lifecycle::LifecycleState::PrePaintClean,
+            "child cursor admitted only after its own lifecycle preparation"
+        );
+        return;
+    }
+    let state = frame.Page().expect("live selection document");
+    let scope = {
+        let mut owner = doc.document.borrow_mut();
+        let document = owner.GetDocumentMut();
+        let Some(index) = document
+            .FindNodeById(node)
+            .filter(|&index| document.IsActive() && document.IsConnectedToDocument(index))
+        else {
+            return;
+        };
+        document.BeginNodeDisplayLockForcedScope(
+            Some(index),
+            dom::persistent_document::DisplayLockForcedPhase::StyleAndLayoutTree,
+            false,
+            false,
+            true,
+            false,
+        )
+    };
+    state.ResolveStyles();
+    {
+        let mut layout = doc.layout.borrow_mut();
+        let mut document = doc.document.borrow_mut();
+        crate::page::lifecycle::layout_step::SynchronizeLayoutTreeWithEngine(
+            &mut layout,
+            &mut document,
+            &doc.interaction_state.borrow(),
+            &state.constraints.borrow(),
+        );
+    }
+    dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.document.Handle());
+    doc.document
+        .borrow_mut()
+        .GetDocumentMut()
+        .EndDisplayLockForcedUpdate(scope);
+}
+
+#[allow(non_snake_case)]
+fn Painted(bitmap: Arc<interaction::embedder::drag::DragImageBitmap>) -> PaintedDragImage {
+    PaintedDragImage {
+        width: bitmap.width,
+        height: bitmap.height,
+        row_bytes: bitmap.row_bytes,
+        rgba8: bitmap.rgba8.clone(),
+    }
+}
+
+impl FrameTreeView for FrameViewHost {
+    fn Root(&self) -> InteractionFrameId {
+        self.tree.upgrade().map_or(0, |tree| tree.root)
+    }
+    fn Parent(&self, frame: InteractionFrameId) -> Option<InteractionFrameId> {
+        let tree = self.tree.upgrade()?;
+        let parent = tree.FrameOrMain(frame)?.Parent()?;
+        Some(parent.state.Identity())
+    }
+    fn Children(&self, frame: InteractionFrameId) -> Vec<InteractionFrameId> {
+        self.tree.upgrade().map_or_else(Vec::new, |tree| {
+            tree.Children(frame)
+                .iter()
+                .map(|child| child.state.Identity())
+                .collect()
+        })
+    }
+    fn OwnerElement(&self, frame: InteractionFrameId) -> Option<dom::Node> {
+        self.tree.upgrade()?.Frame(frame)?.state.Owner()
+    }
+    fn ContentFrame(&self, parent: InteractionFrameId, owner: &dom::Node) -> FrameRef {
+        let Some(tree) = self.tree.upgrade() else {
+            return FrameRef::None;
+        };
+        let owner = owner.Id();
+        tree.Children(parent)
+            .iter()
+            .find(|child| child.state.Owner().is_some_and(|node| node.Id() == owner))
+            .map_or(FrameRef::None, |child| FrameRef::Local(child.state.Identity()))
+    }
+    fn Generation(&self, frame: InteractionFrameId) -> Option<u64> {
+        let tree = self.tree.upgrade()?;
+        let frame = tree.FrameOrMain(frame)?;
+        Some(frame.generation.get())
+    }
+    /// The view under the frame Document's lease: shared borrows of the
+    /// Document, its LayoutEngine and StyleEngine and the Page's
+    /// PaintEngine; `Busy` when any is borrowed mutably up the stack.
+    fn WithFrame(
+        &self,
+        frame: InteractionFrameId,
+        read: &mut dyn FnMut(&FrameView<'_>),
+    ) -> Result<(), FrameViewError> {
+        let (tree, local, doc) = self.Owners(frame)?;
+        let page = local.Page().ok_or(FrameViewError::Detached)?;
+        let page_view = PageView(&local).ok_or(FrameViewError::Detached)?;
+        let (device_pixel_ratio, layout_zoom_factor) = {
+            let constraints = doc.constraints.try_borrow().map_err(|_| FrameViewError::Busy)?;
+            (constraints.device_pixel_ratio, constraints.layout_zoom_factor)
+        };
+        // LayoutObject::GetNode reads the live node on the frame Document's
+        // sequence for as long as the view lives.
+        let lease = layout::lifecycle::HeldDocumentLease::TryNew(doc.document.Cell())
+            .ok_or(FrameViewError::Busy)?;
+        let dom_ref = doc.document.Cell().try_borrow().map_err(|_| FrameViewError::Busy)?;
+        let layout = doc.layout.try_borrow().map_err(|_| FrameViewError::Busy)?;
+        let paint = page.paint_engine.try_borrow().map_err(|_| FrameViewError::Busy)?;
+        let style = doc.style.try_borrow().map_err(|_| FrameViewError::Busy)?;
+        let document = doc.document.Handle();
+        let state = FrameViewState {
+            is_main_frame: local.IsMainFrame(),
+            attached: local.state.Lifecycle().GetState()
+                == dom::frame_lifecycle::FrameLifecycleState::Attached,
+            has_view: dom_ref.GetDocument().IsActive(),
+            did_first_layout: doc.view.DidFirstLayout(),
+            lifecycle_updates_active: doc.view.LifecycleUpdatesActive(),
+            should_throttle_rendering: doc.view.should_throttle.get(),
+            size: doc.view.size.get(),
+            generation: local.generation.get(),
+            local_root: tree.root,
+            prepared_revision: doc.view.revision.get(),
+            device_pixel_ratio,
+            layout_zoom_factor,
+        };
+        // Hit nodes hand the frame's editing positions on (PositionForPoint,
+        // CaretPosition), served by the frame's client bound to `doc`.
+        let editing_positions: Rc<dyn interaction::embedder::editing::ResidentEditingPositionQueries> =
+            Rc::new(FrameViewHost::Client(&local, &doc));
+        let scope = FrameViewScope::Enter();
+        let view = FrameView {
+            frame,
+            document: &document,
+            dom: &dom_ref,
+            layout: &layout,
+            paint: paint.Query(),
+            style: style.Query(),
+            hit_test: &doc.hit_test,
+            editing_positions,
+            paths: &paint_skia::path_hit_test::SkiaPathHitTestFactory,
+            native_paths: Arc::new(paint_skia::svg_shape_path::SkiaNativePathFactory),
+            view: state,
+            page: &page_view,
+            tree: self,
+            proof: FrameViewProof::new(&lease, &scope),
+        };
+        read(&view);
+        Ok(())
+    }
+}
+
+impl FrameHost for FrameViewHost {
+    fn UpdateLifecycle(
+        &self,
+        frame: InteractionFrameId,
+        target: LifecycleTarget,
+    ) -> Result<(), FrameViewError> {
+        AssertNoFrameViewOpen("FrameHost::UpdateLifecycle");
+        let (_, local, doc) = self.Owners(frame)?;
+        let page = local.Page().ok_or(FrameViewError::Detached)?;
+        match target {
+            // Document::UpdateStyleAndLayout: the frame's ancestors first,
+            // then the frame (the main frame included).
+            LifecycleTarget::StyleAndLayout => page
+                .UpdateStyleAndLayoutForFrame(frame)
+                .map_err(|_| FrameViewError::Lifecycle),
+            // Document::UpdateStyleAndLayoutForNode: a node outside the
+            // active Document flushes nothing.
+            LifecycleTarget::StyleAndLayoutForNode(node) => {
+                let connected = {
+                    let owner = doc.document.borrow();
+                    let document = owner.GetDocument();
+                    document.IsActive()
+                        && document
+                            .FindNodeById(node)
+                            .is_some_and(|index| document.IsConnectedToDocument(index))
+                };
+                if !connected {
+                    return Ok(());
+                }
+                page.UpdateStyleAndLayoutForFrame(frame)
+                    .map_err(|_| FrameViewError::Lifecycle)
+            }
+            LifecycleTarget::PrePaintClean => PreparePrePaintClean(&local),
+            LifecycleTarget::StyleAndLayoutTreeForNode(node) => {
+                UpdateStyleAndLayoutTreeForNode(&local, &doc, node);
+                Ok(())
+            }
+        }
+    }
+
+    fn ApplyLayout(
+        &self,
+        frame: InteractionFrameId,
+        mutation: layout::mutation::LayoutMutation<'_>,
+    ) -> foundation::LifecycleInvalidation {
+        AssertNoFrameViewOpen("FrameHost::ApplyLayout");
+        let Ok((_, local, doc)) = self.Owners(frame) else {
+            return foundation::LifecycleInvalidation::NONE;
+        };
+        let invalidation = {
+            let owner = doc.document.borrow();
+            let invalidation = doc.layout.borrow_mut().Apply(owner.GetDocument(), mutation);
+            invalidation
+        };
+        // The owner already marked its dirty state; the Page only schedules
+        // (LocalFrameView::ScheduleAnimation for the frame's view).
+        if local.IsMainFrame() {
+            if let Some(page) = local.Page() {
+                page.ApplyInvalidation(invalidation);
+            }
+        } else if invalidation.needs_lifecycle() {
+            local.ScheduleVisualUpdate();
+        }
+        invalidation
+    }
+
+    fn DidScroll(&self, frame: InteractionFrameId, result: layout::values::NativeScrollResult) {
+        AssertNoFrameViewOpen("FrameHost::DidScroll");
+        let Ok((_, local, doc)) = self.Owners(frame) else {
+            return;
+        };
+        if let Some(owners) = FrameViewHost::Client(&local, &doc).BoundOwners() {
+            owners.ApplyNativeScrollResult(result);
+        }
+    }
+
+    fn ComputeEditingStyle(
+        &self,
+        frame: InteractionFrameId,
+        query: EditingStyleQuery<'_>,
+    ) -> Result<EditingStyleAnswer, cssom::editing_style::EditingStyleError> {
+        use cssom::editing_style::EditingStyleError;
+        AssertNoFrameViewOpen("FrameHost::ComputeEditingStyle");
+        let (_, local, doc) = self.Owners(frame).map_err(|_| EditingStyleError::MissingStyle)?;
+        let page = local.Page().ok_or(EditingStyleError::MissingStyle)?;
+        // Document::UpdateStyleAndLayout before EditingStyle reads computed
+        // values (editing_style.cc).
+        page.UpdateStyleAndLayoutForFrameOrFail(frame);
+        let owner = doc.document.borrow();
+        let document = owner.GetDocument();
+        match query {
+            EditingStyleQuery::Apply(operation) => {
+                style::editing_style::QueryApplyEditingStyle(document, operation)
+                    .map(EditingStyleAnswer::Apply)
+            }
+            EditingStyleQuery::Application {
+                declaration,
+                originals,
+            } => style::editing_style::QueryEditingStyleApplication(document, declaration, originals)
+                .map(EditingStyleAnswer::Application),
+            EditingStyleQuery::Replacement(operation) => {
+                let mut style = doc.style.borrow_mut();
+                let result = style::editing_style::QueryReplacementEditingStyle(
+                    &mut style, document, operation, None,
+                )
+                .map(EditingStyleAnswer::Replacement);
+                result
+            }
+            EditingStyleQuery::Style(operation) => {
+                style::editing_style::QueryEditingStyle(document, operation)
+                    .map(EditingStyleAnswer::Style)
+            }
+        }
+    }
+
+    fn PaintDragImage(
+        &self,
+        frame: InteractionFrameId,
+        request: DragImageRequest,
+    ) -> io::Result<DragImageResult> {
+        let (_, local, doc) = self
+            .Owners(frame)
+            .map_err(|error| io::Error::other(format!("drag image frame: {error:?}")))?;
+        // LocalFrameView::PaintOutsideOfLifecycle through the frame's
+        // drag-image painters (main frame only; a child answers nothing).
+        let client = FrameViewHost::Client(&local, &doc);
+        Ok(match request {
+            DragImageRequest::Node(node) => {
+                DragImageResult::Image(MouseFrameGeometry::NodeDragImage(&client, node)?.map(Painted))
+            }
+            DragImageRequest::SelectionOverlay => {
+                let overlay = MouseFrameGeometry::SelectionDragOverlay(&client)?;
+                DragImageResult::Overlay {
+                    image: overlay.image.map(Painted),
+                    rect: overlay.rect,
+                }
+            }
+            DragImageRequest::Resource { node, size } => DragImageResult::Image(
+                MouseFrameGeometry::ResourceDragImage(&client, node, size)?.map(Painted),
+            ),
+            DragImageRequest::Link { url, label } => DragImageResult::Image(
+                MouseFrameGeometry::LinkDragImage(&client, &url, &label)?.map(Painted),
+            ),
+        })
+    }
+}
