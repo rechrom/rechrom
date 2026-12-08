@@ -92,24 +92,24 @@ pub(super) fn UpdateLifecycleToPrePaintClean(state: &Rc<PageState>) -> Option<()
     // pending LayoutSelection before context-menu queries read the native
     // per-LayoutText selection bits and endpoint offsets.
     let pending_selection = state
-        .main.Current().editing
+        .MainDocument().editing
         .selections
         .layout_selection
         .borrow()
         .HasPendingSelection();
     if pending_selection {
         let selection = PageMouseFrameGeometry::CurrentSelection(&state);
-        let current_main = state.main.Current();
+        let current_main = state.MainDocument();
         let document = current_main.document.borrow();
         interaction::embedder::editing::CommitLayoutSelectionForFocus(
             document.GetDocument(),
-            &mut state.main.Current().layout.borrow_mut(),
+            &mut state.MainDocument().layout.borrow_mut(),
             selection,
             false,
         );
     }
     let resident_hit_test_ready = {
-        let current_main = state.main.Current();
+        let current_main = state.MainDocument();
         let layout = current_main.layout.borrow();
         layout
             .GetLayoutResult()
@@ -142,12 +142,12 @@ pub(super) fn UpdateLifecycleToPrePaintClean(state: &Rc<PageState>) -> Option<()
         || state.FrameTree().NeedsLifecycle()
         || !resident_hit_test_ready
     {
-        let current_main = state.main.Current();
+        let current_main = state.MainDocument();
         let mut layout = current_main.layout.borrow_mut();
         if !crate::page::lifecycle::layout_step::PublishPaintDataWithEngine(
             &mut layout,
-            &mut state.main.Current().document.borrow_mut(),
-            &state.main.Current().interaction_state.borrow(),
+            &mut state.MainDocument().document.borrow_mut(),
+            &state.MainDocument().interaction_state.borrow(),
         ) {
             return None;
         }
@@ -159,7 +159,7 @@ pub(super) fn UpdateLifecycleToPrePaintClean(state: &Rc<PageState>) -> Option<()
             .ok()?;
         let children = state.FrameTree().CollectPaintFrames().ok()?;
         {
-            let current_main = state.main.Current();
+            let current_main = state.MainDocument();
             let layout = current_main.layout.borrow();
             // LayoutView::GetPhysicalFragment(0), borrowed for this PrePaint.
             let output = layout
@@ -181,7 +181,7 @@ pub(super) fn UpdateLifecycleToPrePaintClean(state: &Rc<PageState>) -> Option<()
                 &child_outputs,
                 &child_documents,
             );
-            let current_main = state.main.Current();
+            let current_main = state.MainDocument();
             let dom = current_main.document.borrow();
             state.SyncVisualViewportPaintState();
             // The PrePaint below consumes the dirty bits Paint marks for
@@ -340,7 +340,7 @@ impl Page {
     /// frame_selection.cc). Only then does a deferred task turn update the
     /// caret; every other caret update belongs to the BeginMainFrame.
     fn CaretAppearanceNeedsUpdate(&self) -> bool {
-        let current_main = self.state.main.Current();
+        let current_main = self.state.MainDocument();
         let editing = &current_main.editing;
         editing
             .caret
@@ -348,7 +348,7 @@ impl Page {
             .NextBlinkDeadline()
             .is_some_and(|deadline| deadline <= std::time::Instant::now())
             || editing.selections.Revision() != self.selection_revision
-            || self.state.main.Current().interaction_state.borrow().focused_element != self.caret_focused_node
+            || self.state.MainDocument().interaction_state.borrow().focused_element != self.caret_focused_node
             || editing.drag_caret.borrow().paint_state().is_some()
             || self.interaction.Query().DragCaretSelection().is_some()
     }
@@ -357,7 +357,7 @@ impl Page {
     // animation, synchronously on the main AnimationHost in this lifecycle.
     fn ApplyPendingPropertyAnimationRemovals(&mut self) -> io::Result<()> {
         let removals =
-            std::mem::take(&mut *self.state.main.Current().pending_property_animation_removals.borrow_mut());
+            std::mem::take(&mut *self.state.MainDocument().pending_property_animation_removals.borrow_mut());
         let mut mutated = false;
         for identity in removals {
             mutated |= self.state.ApplySourcePropertyAnimation(
@@ -374,7 +374,7 @@ impl Page {
         let replacements = std::mem::take(
             &mut *self
                 .state
-                .main.Current().pending_property_animation_replacements
+                .MainDocument().pending_property_animation_replacements
                 .borrow_mut(),
         );
         let mut mutated = false;
@@ -393,7 +393,7 @@ impl Page {
     ) -> io::Result<()> {
         let mut trace =
             browser_tracing::span("animation", "Animation.InstallCompositorPropertyAnimations");
-        let candidates = self.state.main.Current().animation_engine.borrow().CompositorCandidates();
+        let candidates = self.state.MainDocument().animation_engine.borrow().CompositorCandidates();
         trace.set("bindings", bindings.len() as f64);
         trace.set("candidates", candidates.len() as f64);
         for candidate in &candidates {
@@ -469,7 +469,7 @@ impl Page {
             let identity = CompositorAnimationIdentity(candidate.effect_id, property);
             if self
                 .state
-                .main.Current().compositor_driven_animations
+                .MainDocument().compositor_driven_animations
                 .borrow()
                 .get(&(candidate.key, property))
                 .is_some_and(|current| {
@@ -525,11 +525,11 @@ impl Page {
         trace.set("installed", applied.len() as f64);
         for (key, property, installation) in applied {
             self.state
-                .main.Current().animation_engine
+                .MainDocument().animation_engine
                 .borrow_mut()
                 .SetCompositorDriven(key, [property.CSSPropertyName().to_owned()]);
             self.state
-                .main.Current().compositor_driven_animations
+                .MainDocument().compositor_driven_animations
                 .borrow_mut()
                 .insert((key, property), installation);
         }
@@ -573,7 +573,7 @@ impl Page {
         // fragment owner for an otherwise property-only scroll. Defer only
         // that caret update until the typed scroll mutation has reached the
         // resident LayoutNG result; ordinary frames keep their existing order.
-        let defer_caret_for_scroll = self.state.main.Current().document.HasPendingScrollUpdates();
+        let defer_caret_for_scroll = self.state.MainDocument().document.HasPendingScrollUpdates();
         // FrameSelection::UpdateAppearance runs in the lifecycle
         // (LocalFrameView::PerformPostLayoutTasks -> FrameSelection::
         // DidLayout). A task turn whose lifecycle is deferred only services
@@ -604,11 +604,11 @@ impl Page {
             let document_committed = self.loader_engine.Query().HasCommittedDocument();
             let render_blocking_resources = !self
                 .state
-                .main.Current().document
+                .MainDocument().document
                 .borrow()
                 .GetDocument()
                 .HaveRenderBlockingResourcesLoaded();
-            let renderable_root = self.state.main.Current().document.HasRenderableRoot();
+            let renderable_root = self.state.MainDocument().document.HasRenderableRoot();
             trace.set("document_committed", document_committed as u8 as f64);
             trace.set(
                 "render_blocking_resources",
@@ -617,7 +617,7 @@ impl Page {
             if browser_tracing::enabled() {
                 if let Some(manager) = self
                     .state
-                    .main.Current().document
+                    .MainDocument().document
                     .borrow()
                     .GetDocument()
                     .GetRenderBlockingResourceManager()
@@ -659,7 +659,7 @@ impl Page {
             let _trace = browser_tracing::span("lifecycle", "Page.SnapshotCanvasPaintResources");
             let canvases = self
                 .state
-                .main.Current().document
+                .MainDocument().document
                 .borrow()
                 .GetDocument()
                 .SnapshotCanvasPaintResources();
@@ -676,8 +676,8 @@ impl Page {
             && self.frame.is_some()
             && !self.editing_paint_dirty
             && !self.document_image_environment_dirty
-            && self.state.main.Current().styles_resolved.get()
-            && self.state.main.Current().document.borrow().GetStyleImpact().IsEmpty();
+            && self.state.MainDocument().styles_resolved.get()
+            && self.state.MainDocument().document.borrow().GetStyleImpact().IsEmpty();
         trace.set("retained_input_only", retained_input_only as u8 as f64);
         if !retained_input_only {
             // Blink runs resource completion callbacks as ordinary tasks.
@@ -741,19 +741,19 @@ impl Page {
         // the document's frame impact remains pending until Paint commits.
         let revision = self
             .state
-            .main.Current().document
+            .MainDocument().document
             .borrow()
             .GetMeasurementGeometryRevision();
-        let published_layout_revision = self.state.main.Current().layout_revision.get();
+        let published_layout_revision = self.state.MainDocument().layout_revision.get();
         let layout_revision_current = published_layout_revision == Some(revision);
-        let layout_output_current = self.state.main.Current().layout.borrow().Query().Output().is_some();
+        let layout_output_current = self.state.MainDocument().layout.borrow().Query().Output().is_some();
         let measurement_trace = browser_tracing::span("lifecycle", "Page.MeasurementInputsMatch");
         let measurement_inputs_match = layout_revision_current
             && layout_output_current
             && crate::page::lifecycle::layout_step::MeasurementInputsMatch(
-                &self.state.main.Current().layout.borrow(),
-                &mut self.state.main.Current().document.borrow_mut(),
-                &self.state.main.Current().interaction_state.borrow(),
+                &self.state.MainDocument().layout.borrow(),
+                &mut self.state.MainDocument().document.borrow_mut(),
+                &self.state.MainDocument().interaction_state.borrow(),
             );
         drop(measurement_trace);
         let layout_geometry_current =
@@ -781,7 +781,7 @@ impl Page {
         trace.set(
             "resident_fragments_before_layout",
             self.state
-                .main.Current().layout
+                .MainDocument().layout
                 .borrow()
                 .GetLayoutResult()
                 .is_some() as u8 as f64,
@@ -794,7 +794,7 @@ impl Page {
                 (
                     "resident",
                     self.state
-                        .main.Current().layout
+                        .MainDocument().layout
                         .borrow()
                         .GetLayoutResult()
                         .is_some() as u8 as f64,
@@ -803,13 +803,13 @@ impl Page {
         );
         let paint_only_style = layout_geometry_current
             || (self.frame.is_some() && {
-                let impact = self.state.main.Current().document.borrow().GetStyleImpact();
+                let impact = self.state.MainDocument().document.borrow().GetStyleImpact();
                 impact.paint && !impact.layout && !impact.reattach
             });
         trace.set("paint_only_style", paint_only_style as u8 as f64);
         let frame_present = self.frame.is_some();
         let presented_layout_current = self.PresentedFrameHasCurrentLayoutResult();
-        let style_impact_empty = self.state.main.Current().document.borrow().GetStyleImpact().IsEmpty();
+        let style_impact_empty = self.state.MainDocument().document.borrow().GetStyleImpact().IsEmpty();
         let local_frame_lifecycle_pending = self.state.FrameTree().NeedsLifecycle();
         browser_tracing::instant(
             "lifecycle",
@@ -878,7 +878,7 @@ impl Page {
             frame.compositor_scroll_sequence = self.processed_compositor_scroll_sequence;
             self.state.scroll_only.set(false);
             self.state.dirty.set(false);
-            self.state.main.Current().document.borrow_mut().DidCommitPaint();
+            self.state.MainDocument().document.borrow_mut().DidCommitPaint();
             if let Some(scripts) = &mut self.scripts {
                 scripts.DidPaint();
             }
@@ -917,18 +917,18 @@ impl Page {
             (!animation_paint_nodes.is_empty()) as u8 as f64,
         );
         let paint_only_current = paint_only_style && {
-                let current_main = self.state.main.Current();
+                let current_main = self.state.MainDocument();
                 let mut layout = current_main.layout.borrow_mut();
                 if animation_paint_nodes.is_empty() {
                     crate::page::lifecycle::layout_step::PublishPaintDataWithEngine(
                         &mut layout,
-                        &mut self.state.main.Current().document.borrow_mut(),
-                        &self.state.main.Current().interaction_state.borrow(),
+                        &mut self.state.MainDocument().document.borrow_mut(),
+                        &self.state.MainDocument().interaction_state.borrow(),
                     )
                 } else {
                     crate::page::lifecycle::layout_step::RefreshTargetedPaintDataWithEngine(
                         &mut layout,
-                        &self.state.main.Current().document.borrow(),
+                        &self.state.MainDocument().document.borrow(),
                         &animation_paint_nodes,
                     )
                 }
@@ -948,7 +948,7 @@ impl Page {
                 .state
                 .LayoutWithContainerQueries(LayoutUpdateKind::Paint);
             assert!(
-                self.state.main.Current().layout.borrow().GetLayoutResult().is_some(),
+                self.state.MainDocument().layout.borrow().GetLayoutResult().is_some(),
                 "successful layout has fragments"
             );
             layout_advanced
@@ -1004,7 +1004,7 @@ impl Page {
             frame.compositor_scroll_sequence = self.processed_compositor_scroll_sequence;
             self.state.scroll_only.set(false);
             self.state.dirty.set(false);
-            self.state.main.Current().document.borrow_mut().DidCommitPaint();
+            self.state.MainDocument().document.borrow_mut().DidCommitPaint();
             self.state.paint_resources_dirty.set(false);
             if let Some(scripts) = &mut self.scripts {
                 scripts.DidPaint();
@@ -1025,7 +1025,7 @@ impl Page {
         // set dirty bits on the resident LayoutObjects (through
         // LayoutMutation::EventRegistry and NotifyPaintResourcesChanged);
         // PrePaint reads them at each visit, so nothing is republished.
-        self.state.main.Current().blocking_wheel_registry_dirty.set(false);
+        self.state.MainDocument().blocking_wheel_registry_dirty.set(false);
         let document_image_trace =
             browser_tracing::span("lifecycle", "Page.ConfigureDocumentImageContainers");
         self.ConfigureDocumentImageContainers()?;
@@ -1038,29 +1038,29 @@ impl Page {
         // keep the rendering lifecycle as the authoritative commit point.
         let pending_layout_selection = self
             .state
-            .main.Current().editing
+            .MainDocument().editing
             .selections
             .layout_selection
             .borrow()
             .HasPendingSelection();
         if pending_layout_selection {
             let selection = PageMouseFrameGeometry::CurrentSelection(&self.state);
-            let current_main = self.state.main.Current();
+            let current_main = self.state.MainDocument();
             let document = current_main.document.borrow();
             let committed =
                 interaction::embedder::editing::CommitLayoutSelectionForFocus(
                     document.GetDocument(),
-                    &mut self.state.main.Current().layout.borrow_mut(),
+                    &mut self.state.MainDocument().layout.borrow_mut(),
                     selection,
                     false,
                 );
             trace.set("layout_selection_committed", committed as u8 as f64);
         }
-        self.state.main.Current().document.borrow().EmitEditingState(
-            self.state.main.Current().editing.clone(),
+        self.state.MainDocument().document.borrow().EmitEditingState(
+            self.state.MainDocument().editing.clone(),
             |document, mutation| {
                 self.state
-                    .main.Current().layout
+                    .MainDocument().layout
                     .borrow_mut()
                     .Apply(document, mutation);
             },
@@ -1162,7 +1162,7 @@ impl Page {
                 frame.fragments = fragments;
                 frame.compositor_scroll_sequence = self.processed_compositor_scroll_sequence;
                 self.state.MarkLayoutCurrent();
-                self.state.main.Current().document.borrow_mut().DidCommitPaint();
+                self.state.MainDocument().document.borrow_mut().DidCommitPaint();
                 // Ends the rendering update in Paint too: the pending set and
                 // the PrePaint retained for a continuation are dropped
                 // (PaintMutation::CancelDeferredPropertyUpdates).
@@ -1189,7 +1189,7 @@ impl Page {
         let candidates_trace = browser_tracing::span("lifecycle", "Page.CompositorAnimationNodes");
         let compositor_animation_nodes = self
             .state
-            .main.Current().animation_engine
+            .MainDocument().animation_engine
             .borrow()
             .CompositorCandidates()
             .into_iter()
@@ -1249,7 +1249,7 @@ impl Page {
         trace.set(
             "resident_fragments_after_paint",
             self.state
-                .main.Current().layout
+                .MainDocument().layout
                 .borrow()
                 .GetLayoutResult()
                 .is_some() as u8 as f64,
@@ -1262,7 +1262,7 @@ impl Page {
                 (
                     "resident",
                     self.state
-                        .main.Current().layout
+                        .MainDocument().layout
                         .borrow()
                         .GetLayoutResult()
                         .is_some() as u8 as f64,
@@ -1312,7 +1312,7 @@ impl Page {
         // cannot re-enter the layout that just completed.
         self.hover_state_dirty = self.cursor_position.is_some();
         let commit_trace = browser_tracing::span("lifecycle", "Page.DidCommitPaint");
-        self.state.main.Current().document.borrow_mut().DidCommitPaint();
+        self.state.MainDocument().document.borrow_mut().DidCommitPaint();
         self.state.paint_resources_dirty.set(false);
         self.state
             .ApplyAnimationMutation(animation::AnimationMutation::CommitPaint);
@@ -1359,13 +1359,13 @@ impl PageState {
     /// outside the flat tree (Element::EnsureComputedStyle).
     pub(super) fn UpdateStyleAndLayoutTreeForNode(&self, node: dom::Node) {
         self.ResolveStyles();
-        let current_main = self.main.Current();
+        let current_main = self.MainDocument();
         let mut document = current_main.document.borrow_mut();
         let Some(element) = node.AsElement(document.GetDocument()) else {
             return;
         };
         let mut heap_scope = foundation::LayoutHeapScope::new();
-        self.main.Current().style
+        self.MainDocument().style
             .borrow_mut()
             .UpdateForElement(&mut document, element)
             .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
@@ -1377,7 +1377,7 @@ impl PageState {
     /// root's Document).
     pub(super) fn ResolveStyles(&self) {
         let main_frame = self.FrameTree().main_frame.clone();
-        self.UpdateFrameStyle(&main_frame, &self.main.Current());
+        self.UpdateFrameStyle(&main_frame, &self.MainDocument());
     }
 
     /// Document::UpdateStyleAndLayoutTree's style half (document.cc:
@@ -1418,7 +1418,7 @@ impl PageState {
         // Document reports to yet. A child Document's own pending style impact
         // stands in for it until its invalidations reach its frame
         // (R1 step 2); StyleEngine::Update itself skips a clean tree.
-        let invalidations_routed = self.main.Is(doc);
+        let invalidations_routed = self.IsMainDocument(doc);
         let cache_hit = doc.styles_resolved.get()
             && !has_native_style_changes
             && (invalidations_routed || doc.document.borrow().GetStyleImpact().IsEmpty());
@@ -1451,7 +1451,7 @@ impl PageState {
                 // NativeThemeChanged); only the font selector's catalog is
                 // refreshed here. Every frame's StyleEngine shares the main
                 // Document's CSSFontSelector, over this frame's catalog.
-                self.main.Current().StyleFontMetrics().Update(&doc.constraints.borrow());
+                self.MainDocument().StyleFontMetrics().Update(&doc.constraints.borrow());
                 // Blink style resolution allocates ComputedStyle and its
                 // rare-data on the document's cppgc heap before Layout begins.
                 // Keep that owner-thread heap boundary in the browser assembly
@@ -1503,7 +1503,7 @@ impl PageState {
             // Style emits pure misses and Page completes them before Layout.
             // Only metric-dependent CSS values require a style retry; an
             // ordinary font-family miss can enter Layout with its face ready.
-            let metrics_pending = self.main.Current().StyleFontMetrics().TakeMetricsPending();
+            let metrics_pending = self.MainDocument().StyleFontMetrics().TakeMetricsPending();
             let font_completion = self
                 .system_fonts
                 .borrow_mut()
@@ -1557,7 +1557,7 @@ impl PageState {
     /// Document).
     pub(super) fn LayoutWithContainerQueries(&self, purpose: LayoutUpdateKind) -> bool {
         let main_frame = self.FrameTree().main_frame.clone();
-        self.LayoutFrame(&main_frame, &self.main.Current(), purpose)
+        self.LayoutFrame(&main_frame, &self.MainDocument(), purpose)
     }
 
     // cpp: style_engine.cc:3865-3950; container_query_evaluator.cc:369-385.
@@ -1704,7 +1704,7 @@ impl PageState {
         let Some(resources) = doc.Resources() else {
             return 0;
         };
-        if self.main.Is(doc) {
+        if self.IsMainDocument(doc) {
             resources.PollPendingFonts(&mut LayoutFontResourceClient { state: self })
         } else {
             resources.PollPendingFonts(&mut FrameLayoutFontClient { frame })
@@ -1975,7 +1975,7 @@ impl PageState {
     // layout object and must not flush the active document's lifecycle.
     pub(super) fn EnsureLayoutOutputForNode(&self, id: u64) -> bool {
         let connected = {
-            let current_main = self.main.Current();
+            let current_main = self.MainDocument();
             let owner = current_main.document.borrow();
             let tree = owner.GetDocument();
             tree.IsActive()
@@ -2042,10 +2042,10 @@ impl PageState {
         let mut trace = browser_tracing::span("lifecycle", "Page.ApplyPendingScrollUpdates");
         trace.set(
             "pending_scrolls",
-            self.main.Current().document.PendingScrollUpdateCount() as f64,
+            self.MainDocument().document.PendingScrollUpdateCount() as f64,
         );
         trace.set("records_reused", 0.0);
-        if !self.main.Current().document.HasPendingScrollUpdates() {
+        if !self.MainDocument().document.HasPendingScrollUpdates() {
             return false;
         }
         // SetScrollOffset / DidCompositorScroll already moved each scroller's
@@ -2059,7 +2059,7 @@ impl PageState {
         let document::PendingScrollUpdates {
             updates,
             compositor_owned,
-        } = self.main.Current().document.TakePendingScrollUpdates();
+        } = self.MainDocument().document.TakePendingScrollUpdates();
         let scrollers: Vec<u64> = updates.iter().map(|update| update.node_id).collect();
         // 0 means the retained-geometry direct path was taken (or not tried).
         trace.set("scroll_layout_fallback", 0.0);
@@ -2071,7 +2071,7 @@ impl PageState {
             // its existing ScrollableArea before scroll events run.  Do not
             // manufacture a layout invalidation merely because style recalc
             // has not classified that mutation yet.
-            let style_impact = self.main.Current().document.borrow().GetStyleImpact();
+            let style_impact = self.MainDocument().document.borrow().GetStyleImpact();
             if style_impact.layout || style_impact.reattach {
                 trace.set("impact_rejected", 1.0);
                 return false;
@@ -2087,7 +2087,7 @@ impl PageState {
             trace.set("offset_only", offset_only as u8 as f64);
             trace.set(
                 "resolved_noop",
-                (self.main.Current().styles_resolved.get()
+                (self.MainDocument().styles_resolved.get()
                     && style_impact.IsEmpty()
                     && offset_only
                     && !self.scroll_only.get()) as u8 as f64,
@@ -2100,7 +2100,7 @@ impl PageState {
             // the shortcut before moving the frame owner; the ordinary
             // LayoutUpdateKind::Paint lifecycle below will recertify it.
             let resident_paint_current = self
-                .main.Current().layout
+                .MainDocument().layout
                 .borrow()
                 .GetLayoutResult()
                 .is_some_and(|fragments| {
@@ -2119,11 +2119,11 @@ impl PageState {
             lifecycle.EnsureStateAtMost(dom::document_lifecycle::LifecycleState::StyleClean);
             lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::InPerformLayout);
             let scroll_layout = {
-                let current_main = self.main.Current();
+                let current_main = self.MainDocument();
                 let mut engine = current_main.layout.borrow_mut();
                 crate::page::lifecycle::layout_step::LayoutPersistentScrollDocumentWithMode(
                     &mut engine,
-                    &mut self.main.Current().document.borrow_mut(),
+                    &mut self.MainDocument().document.borrow_mut(),
                     &self.constraints.borrow(),
                     &scrollers,
                     offset_only,
@@ -2138,12 +2138,12 @@ impl PageState {
             lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::LayoutClean);
             let Some(scroll_layout) = scroll_layout.update else {
                 lifecycle.ScheduleLayout();
-                if let Some(result) = self.main.Current().layout.borrow().GetLayoutResult() {
+                if let Some(result) = self.MainDocument().layout.borrow().GetLayoutResult() {
                     frame.fragments = result.Handle().clone();
                 }
                 return false;
             };
-            let style_or_paint_pending = !self.main.Current().styles_resolved.get() || style_impact.paint;
+            let style_or_paint_pending = !self.MainDocument().styles_resolved.get() || style_impact.paint;
             if style_or_paint_pending {
                 // The scroll event must observe the synchronized ScrollableArea,
                 // but the ordinary rendering update still owns pending Style
@@ -2155,7 +2155,7 @@ impl PageState {
                 if scroll_layout != crate::page::lifecycle::layout_step::ScrollLayoutUpdate::RetainedGeometry
                     && style_impact.IsEmpty()
                 {
-                    self.main.Current().document.borrow_mut().InvalidatePaint();
+                    self.MainDocument().document.borrow_mut().InvalidatePaint();
                 }
                 trace.set("deferred_lifecycle", 1.0);
                 trace.set(
@@ -2232,7 +2232,7 @@ impl PageState {
                 let _consumed_by_update = paint.Apply(paint::PaintMutation::ScrollOffsetChanged);
             }
             let paint_update = {
-                let current_main = self.main.Current();
+                let current_main = self.MainDocument();
                 let layout = current_main.layout.borrow();
                 let layout_output = layout
                     .GetLayoutResult()
@@ -2241,14 +2241,14 @@ impl PageState {
                 // reads no SVG resource.
                 let _svg_resources = layout.Pointer().SVGResourceQueryScope();
                 let lifecycle = PagePaintLifecycle(self.DocumentLifecycle());
-                let current_main = self.main.Current();
+                let current_main = self.MainDocument();
                 let dom = current_main.document.borrow();
                 let update = paint.Update(
                     paint::PaintUpdateInput {
                         layout: &layout_output,
                         dom: dom.GetDocument(),
                         frames: None,
-                        editing: self.main.Current().editing.PaintState(),
+                        editing: self.MainDocument().editing.PaintState(),
                         lifecycle: Some(&lifecycle),
                         document: Some(dom.GetDocument().CanvasDocumentIdentity()),
                     },
@@ -2300,7 +2300,7 @@ impl PageState {
             // Chromium runs layout over the same LayoutObject tree here; it
             // does not rebuild the tree.
             trace.set("mixed_scrollers", scrollers.len() as f64);
-            self.main.Current().document.borrow_mut().InvalidateLayoutGeometry();
+            self.MainDocument().document.borrow_mut().InvalidateLayoutGeometry();
         }
         trace.set("records_reused", reused_recordings as u8 as f64);
         reused_recordings
@@ -2311,12 +2311,12 @@ impl PageState {
 /// The Paint step: layout-output invalidation, the paint update over the root and child frames, and publication of the paint resources the artifact names.
 impl PageState {
     pub(super) fn InvalidateLayoutOutput(&self) {
-        self.main.Current().layout_revision.set(None);
+        self.MainDocument().layout_revision.set(None);
         self.DocumentLifecycle().ScheduleLayout();
     }
     pub(super) fn MarkLayoutCurrent(&self) {
-        self.main.Current().layout_revision.set(Some(
-            self.main.Current().document.borrow().GetMeasurementGeometryRevision(),
+        self.MainDocument().layout_revision.set(Some(
+            self.MainDocument().document.borrow().GetMeasurementGeometryRevision(),
         ));
     }
 
@@ -2349,7 +2349,7 @@ impl PageState {
     /// keeps resident (LayoutView::GetPhysicalFragment(0)). A second owner of
     /// the same LayoutResult, not a copy.
     pub(super) fn ResidentLayoutResultHandle(&self) -> LayoutResultHandle {
-        self.main.Current().layout
+        self.MainDocument().layout
             .borrow()
             .GetLayoutResult()
             .expect("committed frame has a resident layout result")
@@ -2374,7 +2374,7 @@ impl PageState {
         child_paint: &[local_frame::LocalFramePaint],
         until: paint::Until,
     ) -> paint::PaintUpdateResult {
-        let current_main = self.main.Current();
+        let current_main = self.MainDocument();
         let layout = current_main.layout.borrow();
         let layout_output = layout
             .GetLayoutResult()
@@ -2402,13 +2402,13 @@ impl PageState {
         // PaintRecorded updates held open: nothing is recorded, so no
         // recording input is supplied.
         let records = !matches!(until, paint::Until::Paint);
-        let document = records.then(|| self.main.Current().document.borrow().GetDocument().CanvasDocumentIdentity());
+        let document = records.then(|| self.MainDocument().document.borrow().GetDocument().CanvasDocumentIdentity());
         if records {
             self.SyncVisualViewportPaintState();
         }
         // Borrowed after SyncVisualViewportPaintState, which may write the
         // Document; Paint's Update leases it for the call.
-        let current_main = self.main.Current();
+        let current_main = self.MainDocument();
         let dom = current_main.document.borrow();
         let result = self.paint_engine.borrow_mut().Update(
             paint::PaintUpdateInput {
@@ -2416,7 +2416,7 @@ impl PageState {
                 dom: dom.GetDocument(),
                 frames: Some(views.as_slice()),
                 editing: if records {
-                    self.main.Current().editing.PaintState()
+                    self.MainDocument().editing.PaintState()
                 } else {
                     Default::default()
                 },

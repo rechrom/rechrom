@@ -109,7 +109,7 @@ impl PageState {
         let media = style::media_queries::MediaValuesCached::new(&media_data);
         let definitions =
             {
-                let current_main = self.main.Current();
+                let current_main = self.MainDocument();
                 let owner = current_main.document.borrow();
                 let document = owner.GetDocument();
                 let mut rules = HashMap::<&str, &cssom::CSSKeyframesRule>::new();
@@ -193,7 +193,7 @@ impl PageState {
                 definitions
             };
         let output = self
-            .main.Current().animation_engine
+            .MainDocument().animation_engine
             .borrow_mut()
             .ApplyMutation(animation::AnimationMutation::SynchronizeCSSAnimations(
                 definitions,
@@ -206,7 +206,7 @@ impl PageState {
         // thread sampling. Multiple effects targeting one property require
         // Blink's group-composition path; until that path is translated, keep
         // them on the document sequence instead of choosing one arbitrarily.
-        let candidates = self.main.Current().animation_engine.borrow().CompositorCandidates();
+        let candidates = self.MainDocument().animation_engine.borrow().CompositorCandidates();
         let mut eligible =
             BTreeMap::<(animation::CSSAnimationKey, CompositedPropertyKey), Option<(u64, u64)>>::new();
         for candidate in &candidates {
@@ -219,9 +219,9 @@ impl PageState {
         }
         let mut replacements = Vec::new();
         {
-            let current_main = self.main.Current();
+            let current_main = self.MainDocument();
             let mut removals = current_main.pending_property_animation_removals.borrow_mut();
-            self.main.Current().compositor_driven_animations
+            self.MainDocument().compositor_driven_animations
                 .borrow_mut()
                 .retain(|(key, property), installed| {
                     let current = eligible
@@ -266,7 +266,7 @@ impl PageState {
                     true
                 });
         }
-        self.main.Current().pending_property_animation_replacements
+        self.MainDocument().pending_property_animation_replacements
             .borrow_mut()
             .extend(replacements);
         let changed = !output.document.is_empty();

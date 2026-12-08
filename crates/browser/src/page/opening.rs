@@ -15,7 +15,7 @@ pub(super) fn ResetRootDocumentInputForCommit(state: &Rc<PageState>) {
     // and ACK/timer state on the same source queue; a provisional request
     // must leave the current document's active gesture intact.
     let generation = state
-        .interaction_engine.Current()
+        .interaction_engine
         .EventHandling()
         .MainThreadEventQueue()
         .ResetGestureDetectionForDocumentCommit();
@@ -33,10 +33,10 @@ pub(super) fn CreateRootDocumentResources(
 ) -> Rc<DocumentResourceFetcher> {
     let resources = Rc::new(DocumentResourceFetcher::WithEngine(
         resource_engine.clone(),
-        state.main.Current().document.Handle(),
+        state.MainDocument().document.Handle(),
         state.constraints.clone(),
     ));
-    InstallFrameFetchSecurity(&resources, state.main.Current().document.Handle());
+    InstallFrameFetchSecurity(&resources, state.MainDocument().document.Handle());
     let responsive_state = Rc::downgrade(&state);
     resources.SetResponsiveImageSelector(Rc::new(move |document, node, constraints, is_loaded| {
         let state = responsive_state.upgrade()?;
@@ -97,7 +97,7 @@ pub(super) fn InstallRootDocumentInteraction(
         let interaction = ::interaction::Interaction::WithSelectionState(
             Rc::new(move |output| mutate.ApplyInteractionOutput(output)),
             None,
-            state.main.Current().editing.selections.clone(),
+            state.MainDocument().editing.selections.clone(),
             state.InteractionEventClock(),
         );
         interaction
@@ -106,8 +106,7 @@ pub(super) fn InstallRootDocumentInteraction(
         // LocalFrame::DidAttachDocument, as for an iframe. A Window's
         // Interaction was attached when its script owners were created.
         state
-            .main
-            .Current()
+            .MainDocument()
             .AttachInteraction(&state.FrameTree().main_frame, interaction.clone());
         interaction
     };
@@ -116,13 +115,13 @@ pub(super) fn InstallRootDocumentInteraction(
     ));
     let form_controller = if scripts.is_none() {
         let controller = interaction::embedder::forms::PageFormController::Install(
-            state.main.Current().document.Handle(),
+            state.MainDocument().document.Handle(),
             interaction.clone(),
         );
         // The controller belongs to this main Document: once a navigation
         // replaces it, its restore tasks are no longer posted.
         let page = MainDocumentPage::new(&state);
-        let identity = state.main.Current().document.borrow().GetDocument().RootHandle();
+        let identity = state.MainDocument().document.borrow().GetDocument().RootHandle();
         controller.SetTaskRunner(Rc::new(move |task| {
             if let Some(page) = page.upgrade() {
                 page.popup_tasks.Post(
@@ -149,7 +148,7 @@ pub(super) fn InstallRootDocumentInteraction(
         geometry: frame_client.clone(),
         controls: frame_client.clone(),
     });
-    frame_client.InstallSelectControlHost(&interaction, &state.main.Current());
+    frame_client.InstallSelectControlHost(&interaction, &state.MainDocument());
     let focus_effect_state = Rc::downgrade(&state);
     let focus_effects: interaction::embedder::focus::FocusEffectEmitter =
         Rc::new(move |_effect| {
@@ -177,7 +176,7 @@ pub(super) fn InstallRootDocumentInteraction(
         frame_client.clone(),
     )));
     state
-        .interaction_engine.Current()
+        .interaction_engine
         .Focus()
         .SetController(interaction.FocusControllerOwner());
     if let Some(controller) = interaction.FocusControllerOwner() {
@@ -187,7 +186,7 @@ pub(super) fn InstallRootDocumentInteraction(
     {
         let domain = state.FrameTree();
         interaction.SetEventHandlerEmbedding(
-            &state.main.Current().document.Handle(),
+            &state.MainDocument().document.Handle(),
             native_event_handler_host::NativeEventHandlerEmbedding::new(domain, domain.root),
         );
         interaction.Bind(interaction::mutation::InteractionBinding::AnchorNavigationHost(
@@ -235,7 +234,7 @@ pub(super) fn ResolvePageStylesAndLoadResources(
     let mut discovery = rendering_opportunity
         .then(|| {
             state
-                .main.Current().resource_references_dirty
+                .MainDocument().resource_references_dirty
                 .replace(ResourceReferenceDirty::default())
         })
         .unwrap_or_default();
@@ -248,11 +247,11 @@ pub(super) fn ResolvePageStylesAndLoadResources(
         // query since the last pass) newly references image sources; only
         // then does a style-only mutation need image admission.
         let revision = state
-            .main.Current().document
+            .MainDocument().document
             .borrow()
             .GetDocument()
             .StyleImageReferenceRevision();
-        if state.main.Current().discovered_style_image_revision.replace(revision) != revision {
+        if state.MainDocument().discovered_style_image_revision.replace(revision) != revision {
             discovery.Insert(ResourceReferenceDirty(ResourceReferenceDirty::IMAGES));
         }
     }
@@ -423,7 +422,7 @@ impl LoaderHost for PageLoaderHost<'_> {
         &mut self,
         loader: Rc<loader::document_loader::DocumentLoaderNavigationState>,
     ) {
-        loader.EnsureHistoryItemForWindow(self.state.main.Current().document.borrow().GetDocument());
+        loader.EnsureHistoryItemForWindow(self.state.MainDocument().document.borrow().GetDocument());
         let domain = self.state.FrameTree();
         domain.InstallHistoryRestore(domain.root, &loader);
         if let Some(scripts) = self.scripts.as_ref() {
@@ -443,9 +442,9 @@ impl LoaderHost for PageLoaderHost<'_> {
         self.state.HideValidationMessage();
         // InitializeDocument selected the immutable origin before bindings
         // and fetch contexts retained it. URL publication keeps that owner.
-        self.state.main.Current().CommitNavigationDocumentURL(url);
+        self.state.MainDocument().CommitNavigationDocumentURL(url);
         self.state
-            .main.Current().document
+            .MainDocument().document
             .borrow_mut()
             .GetDocumentMut()
             .SetDocumentURL(url.to_owned());
@@ -458,10 +457,10 @@ impl LoaderHost for PageLoaderHost<'_> {
     fn PrepareDocumentServices(&mut self, document_url: &str) -> LoaderDocumentServices {
         self.state.InstallPopupTaskServices();
         FrameClient::For(&self.state.FrameTree().main_frame)
-            .InstallSelectControlHost(&self.interaction, &self.state.main.Current());
+            .InstallSelectControlHost(&self.interaction, &self.state.MainDocument());
         if !self
             .state
-            .main.Current().document
+            .MainDocument().document
             .borrow()
             .GetDocument()
             .HasNavigationSecurityContext()
@@ -472,15 +471,15 @@ impl LoaderHost for PageLoaderHost<'_> {
                 Rc::new(dom::persistent_document::SecurityOriginSchemeRegistry::default()),
             );
             self.state
-                .main.Current().document
+                .MainDocument().document
                 .borrow_mut()
                 .GetDocumentMut()
                 .InitializeSecurityContextForNavigation(origin, false);
         }
-        self.state.main.Current().CancelImageEvents();
+        self.state.MainDocument().CancelImageEvents();
         self.state.InvalidateLayoutOutput();
         FrameDocumentServices(
-            self.state.main.Current().document.Handle(),
+            self.state.MainDocument().document.Handle(),
             self.resources.clone(),
             self.scripts.as_deref().map(PageScripts::LoaderServices),
             Rc::downgrade(&self.state.FrameTree().main_frame),
@@ -503,7 +502,7 @@ impl LoaderHost for PageLoaderHost<'_> {
         )?;
         Ok(LoaderResourceReport {
             completed,
-            pending_image_events: self.state.main.Current().HasPendingImageEvents(),
+            pending_image_events: self.state.MainDocument().HasPendingImageEvents(),
             pending_load_blocking_images: self.resources.HasPendingLoadBlockingImages(),
         })
     }
@@ -512,7 +511,7 @@ impl LoaderHost for PageLoaderHost<'_> {
         // LoaderEngine already marked the document complete; Page also
         // records the parser as finished before notifying its client.
         self.state
-            .main.Current().document
+            .MainDocument().document
             .borrow()
             .GetDocument()
             .SetParsingState(dom::document_parser_lifecycle::DocumentParsingState::Finished);
@@ -548,7 +547,7 @@ impl PageLoaderHost<'_> {
         let prepared = state.PrepareMainDocument(document, timing);
         *prepared.main.document_loader_owners.borrow_mut() = Some(owners);
         // The previous Document is still the main frame's while it retires.
-        let previous = state.main.Current();
+        let previous = state.MainDocument();
         state.HideValidationMessage();
         let previous_resources = previous.resources.borrow().clone();
         if let Some(resources) = previous_resources {

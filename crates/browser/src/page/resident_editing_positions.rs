@@ -65,7 +65,6 @@ impl ResidentEditingPositionQueries for FrameClient {
             .Page()
             .expect("live hit document")
             .interaction_engine
-            .Current()
             .Editing()
             .FrameSelection(frame.state.Identity())
         else {

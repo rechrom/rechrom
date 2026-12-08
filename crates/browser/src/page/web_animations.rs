@@ -26,7 +26,7 @@ impl webapi::AnimationHost for PageAnimationHost {
         // clock (the DOMHighResTimeStamp of now).
         let now = state.MainWindowPerformanceTiming().Now();
         let output = state
-            .main.Current().animation_engine
+            .MainDocument().animation_engine
             .borrow_mut()
             .RunScriptAnimations(now, operation);
         state.ApplyAnimationOutput(output);
@@ -39,7 +39,7 @@ impl webapi::AnimationHost for PageAnimationHost {
             return;
         };
         let handle = {
-            let current_main = style.main.Current();
+            let current_main = style.MainDocument();
             let document = current_main.document.borrow();
             let document = document.GetDocument();
             document

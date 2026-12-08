@@ -50,11 +50,11 @@ impl Page {
     ) -> Result<interaction::output::InteractionResult, interaction::output::InteractionError>
     {
         let root = self.state.FrameTree().root;
-        self.state.interaction_engine.Current().Advance(
+        self.state.interaction_engine.Advance(
             &root,
             mutation,
             interaction::mutation::TurnScope {
-                document: &self.state.main.Current().document.Handle(),
+                document: &self.state.MainDocument().document.Handle(),
                 fragments: Some(interaction::mutation::InteractionFragmentSource::new(
                     fragments,
                     &paint_skia::path_hit_test::SkiaPathHitTestFactory,
@@ -79,7 +79,7 @@ impl Page {
             )
             .map_err(|error| io::Error::other(format!("native synthetic hover: {error:?}")))?;
             self.state
-                .CompleteFormSubmissions(&self.interaction, &self.state.main.Current().document.Handle());
+                .CompleteFormSubmissions(&self.interaction, &self.state.MainDocument().document.Handle());
         }
         self.state
             .FrameTree()
@@ -186,7 +186,7 @@ impl Page {
             let result =
                 result.map_err(|error| io::Error::other(format!("native input: {error:?}")))?;
             self.state
-                .CompleteFormSubmissions(&self.interaction, &self.state.main.Current().document.Handle());
+                .CompleteFormSubmissions(&self.interaction, &self.state.MainDocument().document.Handle());
             result
         };
         self.state
@@ -268,7 +268,7 @@ impl Page {
             self.interaction
                 .Apply(
                     interaction::mutation::InteractionMutation::CaptureMouseEventsToWidget(false),
-                    interaction::mutation::TurnScope::Document(&self.state.main.Current().document.Handle()),
+                    interaction::mutation::TurnScope::Document(&self.state.MainDocument().document.Handle()),
                 )
                 .unwrap_or_else(|error| panic!("{error}"));
         }
@@ -276,7 +276,7 @@ impl Page {
             self.active = active;
             self.active_state_published = true;
             self.state.page_focused.set(active);
-            let document = self.state.main.Current().document.Handle();
+            let document = self.state.MainDocument().document.Handle();
             self.interaction
                 .Apply(
                     interaction::mutation::InteractionMutation::SetPageActive(active),
@@ -298,7 +298,7 @@ impl Page {
     pub fn TextInputState(&self) -> Option<interaction::queries::TextInputState> {
         self.interaction
             .Query()
-            .TextInputState(&self.state.main.Current().document.Handle())
+            .TextInputState(&self.state.MainDocument().document.Handle())
     }
     pub(super) fn UpdateCaret(&mut self, restart: bool) {
         // Caret geometry can boundary-reshape a ShapeResult even when Layout is
@@ -309,9 +309,9 @@ impl Page {
         heap_scope.DeferCollection();
         let drag_position = self.interaction.Query().DragCaretSelection().and_then(|selection| {
             self.state.EnsureLayoutOutput();
-            let current_main = self.state.main.Current();
+            let current_main = self.state.MainDocument();
             let layout = current_main.layout.borrow();
-            let current_main = self.state.main.Current();
+            let current_main = self.state.MainDocument();
             let document = current_main.document.borrow();
             let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
             interaction::embedder::editing::DragCaretForSelection(
@@ -320,16 +320,16 @@ impl Page {
                 Some(selection),
             )
         });
-        let current_main = self.state.main.Current();
+        let current_main = self.state.MainDocument();
         let mut drag = current_main.editing.drag_caret.borrow_mut();
         let previous_drag = drag.paint_state().map(|state| state.node_id);
         let drag_changed = drag.update(drag_position);
         let current_drag = drag.paint_state().map(|state| state.node_id);
         drop(drag);
         if drag_changed {
-            let current_main = self.state.main.Current();
+            let current_main = self.state.MainDocument();
             let mut layout = current_main.layout.borrow_mut();
-            let current_main = self.state.main.Current();
+            let current_main = self.state.MainDocument();
             let owner = current_main.document.borrow();
             for node_id in previous_drag
                 .into_iter()
@@ -348,34 +348,34 @@ impl Page {
         // style and layout unconditionally on every BeginFrame creates a new
         // layout-only paint sidecar before a transform/opacity animation can
         // update the resident PrePaint properties.
-        let focused_node = self.state.main.Current().interaction_state.borrow().focused_element;
-        let has_document_selection = self.state.main.Current().editing.selections.Document().is_some();
+        let focused_node = self.state.MainDocument().interaction_state.borrow().focused_element;
+        let has_document_selection = self.state.MainDocument().editing.selections.Document().is_some();
         let has_text_control_selection = self
             .interaction
             .Query()
-            .HasTextInputState(&self.state.main.Current().document.Handle());
+            .HasTextInputState(&self.state.MainDocument().document.Handle());
         self.caret_focused_node = focused_node;
         let needs_caret_geometry =
             self.active && (has_text_control_selection || has_document_selection);
         let position = if needs_caret_geometry {
             self.state.EnsureLayoutOutput();
-            let current_main = self.state.main.Current();
+            let current_main = self.state.MainDocument();
             let layout = current_main.layout.borrow();
-            let current_main = self.state.main.Current();
+            let current_main = self.state.MainDocument();
             let document = current_main.document.borrow();
             let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
             layout.Query().Output().and_then(|output| {
                 interaction::embedder::editing::FrameCaretForSelection(
                     document.GetDocument(),
                     output,
-                    &self.state.main.Current().editing.selections,
+                    &self.state.MainDocument().editing.selections,
                     focused_node.map(dom::Element::Id),
                 )
             })
         } else {
             None
         };
-        let current_main = self.state.main.Current();
+        let current_main = self.state.MainDocument();
         let mut caret = current_main.editing.caret.borrow_mut();
         let previous_node = caret.paint_state().map(|state| state.node_id);
         let now = std::time::Instant::now();
@@ -407,17 +407,17 @@ impl Page {
         drop(caret);
         if !block_text_invalidations.is_empty() {
             self.state
-                .main.Current().layout
+                .MainDocument().layout
                 .borrow_mut()
-                .Apply(self.state.main.Current().document.borrow().GetDocument(), layout::mutation::LayoutMutation::Selection(
+                .Apply(self.state.MainDocument().document.borrow().GetDocument(), layout::mutation::LayoutMutation::Selection(
                     layout::queries::selection::SelectionMutation::InvalidateBlockCaretText {
                         anchors: &block_text_invalidations,
                     },
                 ));
         }
-        let revision = self.state.main.Current().editing.selections.Revision();
+        let revision = self.state.MainDocument().editing.selections.Revision();
         let selection_changed = self.selection_revision != revision;
-        let current_document_selection = self.state.main.Current().editing.selections.Document();
+        let current_document_selection = self.state.MainDocument().editing.selections.Document();
         let previous_document_selection = self.document_selection;
         self.selection_revision = revision;
         self.document_selection = current_document_selection;
@@ -438,7 +438,7 @@ impl Page {
                     previous_node,
                     current_node,
                 );
-            let current_main = self.state.main.Current();
+            let current_main = self.state.MainDocument();
             let mut layout = current_main.layout.borrow_mut();
             let owner = current_main.document.borrow();
             for node_id in affected_nodes {
@@ -455,7 +455,7 @@ impl Page {
             // does not make the text control need layout. Control-value DOM
             // mutations still invalidate geometry through ApplyDOMMutation.
             // Keep the completed fragment geometry for the paint-only pass.
-            self.state.main.Current().document.borrow_mut().InvalidatePaint();
+            self.state.MainDocument().document.borrow_mut().InvalidatePaint();
             self.state.ScheduleVisualUpdate();
             // UpdateCursorFeedback runs after the immediate input lifecycle.
             // A composition-only or caret-only change can therefore be the
@@ -465,7 +465,7 @@ impl Page {
         }
     }
     pub fn Cursor(&self) -> Cursor {
-        self.state.interaction_engine.Current().HitTesting().CurrentCursor()
+        self.state.interaction_engine.HitTesting().CurrentCursor()
     }
     /// Platform/default-locale and WebPreferences inputs for the frame's
     /// editing behavior. Neither value is derived from author document state.
@@ -477,7 +477,7 @@ impl Page {
         if let Some(controller) = &self.form_controller {
             controller.SetFileReader(reader.clone());
         }
-        if let Some(interaction) = self.state.main.Current().popup_interaction.borrow().upgrade() {
+        if let Some(interaction) = self.state.MainDocument().popup_interaction.borrow().upgrade() {
             interaction.SetFormStateFileReader(reader.clone());
         }
         for frame in self.state.FrameTree().frames.borrow().values() {
@@ -581,7 +581,7 @@ impl Page {
         }
     }
     pub fn FocusedNodeId(&self) -> Option<u64> {
-        self.state.main.Current().interaction_state.borrow().focused_element.map(dom::Element::Id)
+        self.state.MainDocument().interaction_state.borrow().focused_element.map(dom::Element::Id)
     }
     pub(super) fn UpdateCursor(&mut self) {
         self.UpdateCursorFeedback(false);
@@ -589,14 +589,14 @@ impl Page {
     pub(super) fn UpdateCursorFeedback(&mut self, force: bool) {
         let activities = self
             .state
-            .main.Current().layout
+            .MainDocument().layout
             .borrow_mut()
             .ScrollMut()
             .TakeNativeScrollbarActivities();
         self.interaction
             .Apply(
                 interaction::mutation::InteractionMutation::NativeScrollbarActivities(activities),
-                interaction::mutation::TurnScope::Document(&self.state.main.Current().document.Handle()),
+                interaction::mutation::TurnScope::Document(&self.state.MainDocument().document.Handle()),
             )
             .unwrap_or_else(|error| panic!("{error}"));
         if self.state.autoscroll_cursor_overridden.get() {
@@ -606,8 +606,8 @@ impl Page {
         // the same point and DOM version. Coalesce repeated cursor queries
         // from lifecycle and BeginFrame/Flush tails with the same proof here.
         // Pending mutations/uncertain styles cannot use an old hit result.
-        let query = if !self.state.dirty.get() && self.state.main.Current().styles_resolved.get() {
-            let current_main = self.state.main.Current();
+        let query = if !self.state.dirty.get() && self.state.MainDocument().styles_resolved.get() {
+            let current_main = self.state.MainDocument();
             let owner = current_main.document.borrow();
             let measurement_revision = owner.GetMeasurementGeometryRevision();
             let document = owner.GetDocument();
@@ -616,7 +616,7 @@ impl Page {
                 && !style.all_dirty
                 && style.changes.is_empty()
                 && style.dirty_style_elements.is_empty()
-                && self.state.main.Current().layout_revision.get() == Some(measurement_revision)
+                && self.state.MainDocument().layout_revision.get() == Some(measurement_revision)
             {
                 document
                     .CollectionMembershipKey()
@@ -669,19 +669,19 @@ impl Page {
                     .ok_or(ResidentCursorError::MissingHostCursorMetrics)?;
                 let scroll = self
                     .state
-                    .interaction_engine.Current()
+                    .interaction_engine
                     .Scrolling()
                     .FrameScroll(self.state.MainFrameIdentity())
                     .ok_or(ResidentCursorError::MissingScrollOwner)?
                     .ScrollManager();
-                let current_interaction = self.state.interaction_engine.Current();
+                let current_interaction = &self.state.interaction_engine;
                 let hit_testing = current_interaction.HitTesting();
                 // Source hit traversal borrows the live Layout/Paint owners.
                 // Only canonical node/scrollbar identities escape this scope.
                 let hit = {
-                    let lease_main = self.state.main.Current();
+                    let lease_main = self.state.MainDocument();
                     let _document_lease = LeaseLayoutDocument(&lease_main.document);
-                    let current_main = self.state.main.Current();
+                    let current_main = self.state.MainDocument();
                     let layout = current_main.layout.borrow();
                     let output = layout
                         .Query().Output()
@@ -690,7 +690,7 @@ impl Page {
                     let fragments = PaintFragmentCursor::TryFromHandle(&frame.fragments)
                         .ok_or(ResidentCursorError::PrePaintNotReady)?;
                     hit_testing.HitTestForCursor(
-                        &self.state.main.Current().document.Handle(),
+                        &self.state.MainDocument().document.Handle(),
                         point,
                         PreparedResidentCursorQuery {
                             layout: output,
@@ -756,6 +756,6 @@ impl Page {
         // The embedding restores the active Page's current cursor when routing
         // changes between toolbar/content. Re-hit-testing a forced mouse move
         // must not turn an unchanged cursor value into another host event.
-        self.state.interaction_engine.Current().HitTesting().SetCursor(cursor);
+        self.state.interaction_engine.HitTesting().SetCursor(cursor);
     }
 }

@@ -161,7 +161,7 @@ impl PageState {
     pub(super) fn AutoscrollController(
         &self,
     ) -> Option<Rc<interaction::embedder::event_handler::PageMouseAutoscroll>> {
-        let engine = self.interaction_engine.Current();
+        let engine = &self.interaction_engine;
         let services = engine.EventHandling().Page().autoscroll_services.borrow().clone();
         services
     }
@@ -170,7 +170,7 @@ impl PageState {
     pub(super) fn EnsureAutoscrollController(
         self: &Rc<Self>,
     ) -> Rc<interaction::embedder::event_handler::PageMouseAutoscroll> {
-        let engine = self.interaction_engine.Current();
+        let engine = &self.interaction_engine;
         let input = engine.EventHandling().Page().clone();
         let autoscroll = input
             .autoscroll_services

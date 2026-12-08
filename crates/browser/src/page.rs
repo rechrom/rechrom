@@ -18,7 +18,6 @@ mod frame_dom_host;
 mod frame_events;
 mod frame_loader;
 pub(crate) use frame_document::FrameDocument;
-use frame_document::CommittedDocumentOwner;
 mod document_images;
 mod tasks;
 mod loading;
@@ -721,7 +720,7 @@ impl ScriptLoadClient for ScriptClient {
             // The parser has returned the same Document arena and released
             // its borrow. Complete allocation/attribute lifecycle effects
             // before the scheduler admits queued parser or async scripts.
-            dom::attribute_lifecycle::DrainAttributeLifecycle(&state.main.Current().document.Handle());
+            dom::attribute_lifecycle::DrainAttributeLifecycle(&state.MainDocument().document.Handle());
             state.DrainPopupLifecycleWithoutScript();
         }
     }
@@ -951,12 +950,12 @@ struct PageState {
     validation_message_visibility: RefCell<Option<ValidationMessageVisibility>>,
     popup_tasks: popup_tasks::PagePopupTasks,
     /// The Page's one interaction engine; frames attach as their documents
-    /// install (crates/interaction/README.md, step B2). A main-frame commit
-    /// replaces it with the engine of the widget's next Document
-    /// (InteractionEngine::ForNextDocument).
-    interaction_engine: CommittedDocumentOwner<interaction::InteractionEngine>,
-    /// The main frame's current Document and per-document engines and state.
-    main: CommittedDocumentOwner<FrameDocument>,
+    /// install (crates/interaction/README.md, step B2) and detach as they
+    /// leave. It lives for the Page, as Blink's Page-level FocusController,
+    /// DragController, AutoscrollController and ChromeClient do; the main
+    /// frame's current Document is `FrameTree().main_frame`'s
+    /// (`MainDocument`).
+    interaction_engine: interaction::InteractionEngine,
     /// The root LocalFrameView's PaintController and PaintArtifactCompositor
     /// inputs; a main-frame commit starts a new one.
     paint_engine: RefCell<paint::PaintEngine>,
@@ -1177,7 +1176,7 @@ impl MainDocumentPage {
     pub(super) fn new(page: &Rc<PageState>) -> Self {
         Self {
             page: Rc::downgrade(page),
-            document: page.main.Downgrade(),
+            document: Rc::downgrade(&page.MainDocument()),
         }
     }
     /// The Page for its current main Document, if the Page is alive.
@@ -1193,7 +1192,7 @@ impl MainDocumentPage {
     pub(super) fn upgrade(&self) -> Option<Rc<PageState>> {
         let page = self.page.upgrade()?;
         let document = self.document.upgrade()?;
-        page.main.Is(&document).then_some(page)
+        page.IsMainDocument(&document).then_some(page)
     }
     /// 1 while the Document is still the Page's main Document, else 0.
     pub(super) fn strong_count(&self) -> usize {
@@ -1213,11 +1212,11 @@ impl PageMouseFrameGeometry {
     fn CurrentSelection(
         state: &PageState,
     ) -> Option<layout::values::DOMSelection> {
-        let current_main = state.main.Current();
+        let current_main = state.MainDocument();
         let owner = current_main.document.borrow();
         interaction::embedder::editing::CurrentDOMSelectionForFocus(
             owner.GetDocument(),
-            &state.main.Current().editing.selections,
+            &state.MainDocument().editing.selections,
         )
     }
 }
@@ -1301,18 +1300,18 @@ impl PageState {
     }
 
     pub(super) fn PublishPreparedDocumentInputs(&self) {
-        if self.main.Current().DocumentFontInputs().pending.replace(false) {
+        if self.MainDocument().DocumentFontInputs().pending.replace(false) {
             let mut constraints = self.constraints.borrow_mut();
             constraints.images = Default::default();
             constraints.canvases = Default::default();
             constraints.fullscreen_element_blocks_layout_view_scroll = false;
-            constraints.font_engine = Some(self.main.Current().DocumentFontInputs().engine.clone());
-            constraints.font_queries = self.main.Current().DocumentFontInputs().queries.clone();
-            constraints.fonts = self.main.Current().DocumentFontInputs().faces.clone();
+            constraints.font_engine = Some(self.MainDocument().DocumentFontInputs().engine.clone());
+            constraints.font_queries = self.MainDocument().DocumentFontInputs().queries.clone();
+            constraints.fonts = self.MainDocument().DocumentFontInputs().faces.clone();
         }
     }
     fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
-        self.main.Current().document.borrow().GetDocument().Lifecycle().clone()
+        self.MainDocument().document.borrow().GetDocument().Lifecycle().clone()
     }
     fn CommitRetainedPaintLifecycle(&self) {
         use dom::document_lifecycle::LifecycleState::*;
@@ -1331,11 +1330,11 @@ impl PageState {
         lifecycle.AdvanceTo(PaintClean);
     }
     pub(super) fn InstallDocumentLoaderOwners(&self, owners: loader::LoaderDocumentOwners) {
-        *self.main.Current().document_loader_owners.borrow_mut() = Some(owners);
+        *self.MainDocument().document_loader_owners.borrow_mut() = Some(owners);
     }
 
     pub(super) fn DocumentLoaderOwners(&self) -> loader::LoaderDocumentOwners {
-        self.main.Current().document_loader_owners
+        self.MainDocument().document_loader_owners
             .borrow()
             .clone()
             .expect("Page installs its current DocumentLoader owners before interaction assembly")
@@ -1358,7 +1357,7 @@ impl PageState {
     ///
     /// cpp: core/layout/layout_image.cc:302-314
     fn CountPaintUseCounters(&self, artifact: &paint::artifact::PaintArtifact) {
-        let current_main = self.main.Current();
+        let current_main = self.MainDocument();
         let mut owner = current_main.document.borrow_mut();
         let document = owner.GetDocumentMut();
         for image_id in artifact.PaintedLayoutImageResourceIds() {
@@ -1381,7 +1380,7 @@ impl PageState {
     ) {
         let did_scroll = result.did_scroll;
         for update in result.offsets {
-            self.main.Current().document.EnqueueScrollEventForScroller(update.node_id);
+            self.MainDocument().document.EnqueueScrollEventForScroller(update.node_id);
         }
         for request in result.programmatic_requests {
             let behavior = if request.behavior
@@ -1402,7 +1401,7 @@ impl PageState {
             );
         }
         if did_scroll {
-            self.main.Current().document.borrow_mut().InvalidatePaint();
+            self.MainDocument().document.borrow_mut().InvalidatePaint();
             self.ScheduleFrame();
         }
     }
@@ -1436,14 +1435,14 @@ impl PageState {
     }
     fn InvalidateStylePreservingGeometryWithResources(&self, resources: ResourceReferenceDirty) {
         self.DocumentLifecycle().ScheduleVisualUpdate();
-        self.main.Current().styles_resolved.set(false);
+        self.MainDocument().styles_resolved.set(false);
         self.MarkResourceReferencesDirty(resources);
         self.ScheduleVisualUpdate();
     }
     fn MarkResourceReferencesDirty(&self, resources: ResourceReferenceDirty) {
-        let mut dirty = self.main.Current().resource_references_dirty.get();
+        let mut dirty = self.MainDocument().resource_references_dirty.get();
         dirty.Insert(resources);
-        self.main.Current().resource_references_dirty.set(dirty);
+        self.MainDocument().resource_references_dirty.set(dirty);
     }
     /// Element::RecalcOwnStyle still installs a visually identical computed
     /// style on its LayoutObject. Chromium performs that owner update during
@@ -1452,11 +1451,11 @@ impl PageState {
     /// observe the canonical Element style.
     fn SynchronizeNonVisualStyleOwners(&self) {
         let (geometry_can_remain_current, owner_updates, geometry_revision) = {
-            let current_main = self.main.Current();
+            let current_main = self.MainDocument();
             let owner = current_main.document.borrow();
             let state = owner.GetDocument().StyleState();
             (
-                self.main.Current().styles_resolved.get()
+                self.MainDocument().styles_resolved.get()
                     && state.impact.IsEmpty()
                     && state.paint_style_nodes.is_empty()
                     && !state.layout_inputs_require_tree
@@ -1468,20 +1467,20 @@ impl PageState {
                 state.measurement_geometry_revision,
             )
         };
-        let revision_needs_certification = self.main.Current().layout_revision.get() != Some(geometry_revision);
+        let revision_needs_certification = self.MainDocument().layout_revision.get() != Some(geometry_revision);
         if !geometry_can_remain_current || (!owner_updates && !revision_needs_certification) {
             return;
         }
         let mut trace = browser_tracing::span("lifecycle", "Page.SynchronizeNonVisualStyleOwners");
         if owner_updates {
             crate::page::lifecycle::layout_step::SynchronizeLayoutTreeWithEngine(
-                &mut self.main.Current().layout.borrow_mut(),
-                &mut self.main.Current().document.borrow_mut(),
-                &self.main.Current().interaction_state.borrow(),
+                &mut self.MainDocument().layout.borrow_mut(),
+                &mut self.MainDocument().document.borrow_mut(),
+                &self.MainDocument().interaction_state.borrow(),
                 &self.constraints.borrow(),
             );
         }
-        let geometry_current = self.main.Current().layout.borrow().Query().Output().is_some();
+        let geometry_current = self.MainDocument().layout.borrow().Query().Output().is_some();
         if geometry_current {
             // Style recalc may have conservatively revoked Page's revision
             // before the native SetStyle diff proved that no LayoutObject needs
@@ -1493,7 +1492,7 @@ impl PageState {
         trace.set("geometry_current", geometry_current as u8 as f64);
         trace.set(
             "remaining",
-            self.main.Current().document
+            self.MainDocument().document
                 .borrow()
                 .GetDocument()
                 .StyleState()
@@ -1521,7 +1520,7 @@ impl PageState {
         self.EndAnimationPaintBatch();
         self.ApplyDOMMutation(m, &mut |_, _| {
             assert!(
-                self.main.Current().bindings.borrow().upgrade().is_none(),
+                self.MainDocument().bindings.borrow().upgrade().is_none(),
                 "cached image event requires the Page runtime scope"
             );
         });
@@ -1533,16 +1532,16 @@ impl PageState {
     fn SetUserInteractionState(&self, m: dom::InteractionStateMutation) {
         self.EndAnimationPaintBatch();
         let invalidation = {
-            let current_main = self.main.Current();
+            let current_main = self.MainDocument();
             let layout = current_main.layout.borrow();
-            self.main.Current().document.borrow_mut().SetUserInteractionState(
-                &mut self.main.Current().interaction_state.borrow_mut(),
+            self.MainDocument().document.borrow_mut().SetUserInteractionState(
+                &mut self.MainDocument().interaction_state.borrow_mut(),
                 m.state,
                 &|id| layout.Query().HasEffectiveAppearance(id),
             )
         };
         if !invalidation.is_empty() {
-            if let Some(bindings) = self.main.Current().bindings.borrow().upgrade() {
+            if let Some(bindings) = self.MainDocument().bindings.borrow().upgrade() {
                 bindings
                     .borrow_mut()
                     .SetFocusedNode(m.state.focused_element.map(dom::Element::Id));
@@ -1554,7 +1553,7 @@ impl PageState {
     fn AddParsedStyleSheet(&self, m: document_resources::CSSOMMutation) {
         self.EndAnimationPaintBatch();
         let invalidation = self
-            .main.Current().resources
+            .MainDocument().resources
             .borrow()
             .as_ref()
             .expect("stylesheet before navigation")
@@ -1566,7 +1565,7 @@ impl PageState {
     fn ResizeLayoutViewport(&self, m: document::ViewportMutation) {
         self.EndAnimationPaintBatch();
         let invalidation = self
-            .main.Current().document
+            .MainDocument().document
             .ResizeViewport(&mut self.constraints.borrow_mut(), m.size);
         // LocalFrameView::SetLayoutSizeInternal -> Document::
         // LayoutViewportWasResized / MediaQueryAffectingValueChanged(
@@ -1584,7 +1583,7 @@ impl PageState {
     // keeps the paint-property update for the next lifecycle.
     fn SetScrollOffset(&self, m: document::ScrollMutation) {
         self.EndAnimationPaintBatch();
-        let invalidation = self.main.Current().SetScrollOffset(m);
+        let invalidation = self.MainDocument().SetScrollOffset(m);
         self.ApplyInvalidation(invalidation);
     }
 
@@ -1606,7 +1605,7 @@ impl PageState {
     /// frame's new Document binds its CSSFontSelector, LayoutTheme and
     /// MediaValues, as an iframe's does (LocalFrame::SetRuntime).
     fn AttachStyleEnvironment(&self) {
-        self.main.Current().AttachStyleEnvironment(&self.FrameStyleEnvironment());
+        self.MainDocument().AttachStyleEnvironment(&self.FrameStyleEnvironment());
     }
     /// LocalFrameView::SetLayoutSizeInternal -> Document::
     /// MediaQueryAffectingValueChanged(kViewport) (core/dom/document.cc:
@@ -1614,7 +1613,7 @@ impl PageState {
     /// main frame's size (an iframe's comes from its owner's layout,
     /// PageState::UpdateFrameViewSize).
     fn MediaQueryAffectingValueChanged(&self) {
-        self.main.Current().MediaQueryAffectingValueChanged(&self.FrameStyleEnvironment());
+        self.MainDocument().MediaQueryAffectingValueChanged(&self.FrameStyleEnvironment());
     }
     /// LocalFrame::MediaQueryAffectingValueChangedForLocalSubtree
     /// (core/frame/local_frame.cc:1824-1833): a Page-wide media fact (preferred color
@@ -1667,7 +1666,7 @@ impl PageState {
         // otherwise schedule it here (LocalFrameView::ScheduleRelayout,
         // ScheduleVisualUpdate), as before the owners returned this value.
         let lifecycle = self
-            .main.Current().document
+            .MainDocument().document
             .Handle()
             .try_borrow()
             .ok()
@@ -1676,7 +1675,7 @@ impl PageState {
         // geometry that depends on it (sticky offsets, anchoring) settles at
         // the next layout update, so it drops the published revision too.
         if invalidation.layout || invalidation.scroll_offset {
-            self.main.Current().layout_revision.set(None);
+            self.MainDocument().layout_revision.set(None);
             if let Some(lifecycle) = &lifecycle {
                 lifecycle.ScheduleLayout();
             }
@@ -1692,7 +1691,7 @@ impl PageState {
             if let Some(lifecycle) = &lifecycle {
                 lifecycle.ScheduleVisualUpdate();
             }
-            self.main.Current().styles_resolved.set(false);
+            self.MainDocument().styles_resolved.set(false);
         }
         if invalidation.style || !references.IsEmpty() {
             self.MarkResourceReferencesDirty(references);
@@ -1736,7 +1735,7 @@ impl document_resources::DocumentResourceHost for PageState {
             layer: Some(foreign_layer),
         });
         self.ApplyInvalidation(invalidation);
-        self.main.Current().video_frame_resources
+        self.MainDocument().video_frame_resources
             .borrow_mut()
             .insert(node_id, resource);
     }
@@ -1856,17 +1855,16 @@ pub struct Page {
     threads: PageThreads,
     begin_frame: begin_frame::PageBeginFrame,
     state: Rc<PageState>,
-    /// The main frame's FrameDocument and Interaction engine as of the
-    /// Page's last completed commit (`DidInstallNewDocument`). The Page's
-    /// `&self` reads that lend borrows to the host (`Document`,
-    /// `GetLayoutEngine`, `LeaseLayoutDocument`, `MainThreadEventQueue`)
-    /// borrow these: they change only through `&mut self`, so no borrow
-    /// they lend outlives them. A commit runs inside a `&mut self` call and
-    /// refreshes them before it returns, so they are the current owners
-    /// whenever such a read can run; holding the replaced ones until then
-    /// keeps them alive for the rest of that call.
+    /// The main frame's FrameDocument as of the Page's last completed commit
+    /// (`DidInstallNewDocument`), a cached handle on
+    /// `FrameTree().main_frame`'s current Document. The Page's `&self` reads
+    /// that lend borrows to the host (`Document`, `GetLayoutEngine`,
+    /// `LeaseLayoutDocument`) borrow it: it changes only through
+    /// `&mut self`, so no borrow it lends outlives it. A commit runs inside a
+    /// `&mut self` call and refreshes it before it returns, so it is the
+    /// current Document whenever such a read can run; holding the replaced
+    /// one until then keeps it alive for the rest of that call.
     committed_main: Rc<FrameDocument>,
-    committed_interaction_engine: Rc<interaction::InteractionEngine>,
     interaction: ::interaction::Interaction<'static>,
     loader_engine: LoaderEngine,
     resources: Rc<DocumentResourceFetcher>,
@@ -1968,21 +1966,21 @@ impl Page {
         PageMemoryDiagnostics {
             loading: self.IsLoading(),
             dirty: self.state.dirty.get(),
-            styles_resolved: self.state.main.Current().styles_resolved.get(),
-            pending_scroll_updates: self.state.main.Current().document.PendingScrollUpdateCount(),
+            styles_resolved: self.state.MainDocument().styles_resolved.get(),
+            pending_scroll_updates: self.state.MainDocument().document.PendingScrollUpdateCount(),
             frame_sequence: self.frame.as_ref().map(|f| f.sequence),
             recording_revision: self
                 .CurrentPaintArtifact()
                 .map(|artifact| artifact.recording_revision),
             dom: self
                 .state
-                .main.Current().document
+                .MainDocument().document
                 .borrow()
                 .GetDocument()
                 .MemoryDiagnostics(),
             custom_properties: self
                 .state
-                .main.Current().style
+                .MainDocument().style
                 .borrow()
                 .Query()
                 .CustomPropertyMemoryDiagnostics(),
@@ -2010,11 +2008,11 @@ impl Page {
     pub(crate) fn BlockingWheelEventRegions(&self) -> ::interaction::output::BlockingWheelEventRegions {
         let frame_sequence = self.frame.as_ref().map_or(0, |frame| frame.sequence);
         let (child_targets, child_pending) = self.state.FrameTree().BlockingWheelListenerTargets();
-        let registry_dirty = child_pending || self.state.main.Current().blocking_wheel_registry_dirty.get();
+        let registry_dirty = child_pending || self.state.MainDocument().blocking_wheel_registry_dirty.get();
         let artifact = self.CurrentPaintArtifact();
-        let current_main = self.state.main.Current();
+        let current_main = self.state.MainDocument();
         let owner = current_main.document.borrow();
-        self.state.interaction_engine.Current().Scrolling().BlockingWheelEventRegions(
+        self.state.interaction_engine.Scrolling().BlockingWheelEventRegions(
             frame_sequence,
             self.scripts
                 .as_ref()
@@ -2035,11 +2033,11 @@ impl Page {
     /// domain and reused by every later wheel transaction.
     fn EnsureInteractionScrollOwners(&mut self) {
         let layout_viewport_identity = {
-            let lease_main = self.state.main.Current();
+            let lease_main = self.state.MainDocument();
             let _document_lease = LeaseLayoutDocument(&lease_main.document);
             let identity = self
                 .state
-                .main.Current().layout
+                .MainDocument().layout
                 .borrow()
                 .Query().LayoutViewportLogicalScrollArea()
                 .expect("prepared local root owns a layout viewport ScrollableArea")
@@ -2048,19 +2046,19 @@ impl Page {
         };
         if self
             .state
-            .interaction_engine.Current()
+            .interaction_engine
             .Scrolling()
             .FrameScroll(self.state.MainFrameIdentity())
             .is_some_and(|owners| owners.LayoutViewportIdentity() == layout_viewport_identity)
         {
             return;
         }
-        debug_assert!(self.state.main.Current().layout.borrow().Query().Output().is_some());
+        debug_assert!(self.state.MainDocument().layout.borrow().Query().Output().is_some());
         let autoscroll = self.state.EnsureAutoscrollController();
         // Page::GetAutoscrollController() for LayoutObject::WillBeDestroyed
         // (layout_object.cc:4086-4091) on this frame's LayoutObjects.
-        self.state.main.Current().layout.borrow_mut().Apply(
-            self.state.main.Current().document.borrow().GetDocument(),
+        self.state.MainDocument().layout.borrow_mut().Apply(
+            self.state.MainDocument().document.borrow().GetDocument(),
             layout::mutation::LayoutMutation::Scroll(
                 layout::mutation::ScrollMutation::SetAutoscrollController(autoscroll),
             ),
@@ -2108,7 +2106,7 @@ impl Page {
         // LocalFrameView::SetBaseBackgroundColor invalidates the complete
         // background and schedules a visual update. The root backdrop is a
         // display item, so this cannot be a resource-only retained update.
-        self.state.main.Current().document.borrow_mut().InvalidatePaint();
+        self.state.MainDocument().document.borrow_mut().InvalidatePaint();
         self.state.paint_resources_dirty.set(true);
         self.state.ScheduleVisualUpdate();
         self.state
@@ -2120,7 +2118,7 @@ impl Page {
     pub fn SetRegionCaptureCropId(&mut self, node_id: u64, crop_id: [u64; 2]) -> bool {
         let changed = self
             .state
-            .main.Current().document
+            .MainDocument().document
             .borrow_mut()
             .SetRegionCaptureCropId(node_id, crop_id);
         if changed {
@@ -2141,7 +2139,7 @@ impl Page {
     ) -> bool {
         let changed = self
             .state
-            .main.Current().document
+            .MainDocument().document
             .borrow_mut()
             .SetTrackedElementSubRect(node_id, tracked);
         if changed {
@@ -2158,7 +2156,7 @@ impl Page {
     pub fn ClearTrackedElementSubRect(&mut self, node_id: u64, feature: i32) -> bool {
         let changed = self
             .state
-            .main.Current().document
+            .MainDocument().document
             .borrow_mut()
             .ClearTrackedElementSubRect(node_id, feature);
         if changed {
@@ -2180,7 +2178,7 @@ impl Page {
         self.state.InvalidateLayoutOutput();
         // A different platform font catalog invalidates text measurement, not
         // the DOM-to-LayoutObject attachment tree.
-        self.state.main.Current().document.borrow_mut().InvalidateLayoutGeometry();
+        self.state.MainDocument().document.borrow_mut().InvalidateLayoutGeometry();
         self.state.ScheduleVisualUpdate();
         self.RequestBeginFrameIfNeeded();
     }
@@ -2193,7 +2191,7 @@ impl Page {
             .borrow_mut()
             .EnvironmentChanged(&mut self.state.constraints.borrow_mut());
         self.state.InvalidateLayoutOutput();
-        self.state.main.Current().document.borrow_mut().InvalidateLayoutGeometry();
+        self.state.MainDocument().document.borrow_mut().InvalidateLayoutGeometry();
         self.state.ScheduleVisualUpdate();
         self.RequestBeginFrameIfNeeded();
     }
@@ -2201,7 +2199,7 @@ impl Page {
     /// Paint for one new artifact. The active compositor tree remains valid
     /// until that replacement reaches raster.
     pub(crate) fn RecoverRetainedRaster(&mut self) {
-        self.state.main.Current().document.borrow_mut().InvalidatePaint();
+        self.state.MainDocument().document.borrow_mut().InvalidatePaint();
         self.state.ScheduleVisualUpdate();
         self.state
             .InvalidatePreparedArtifact();
@@ -2218,7 +2216,7 @@ impl Page {
                     u8::from(preference == PreferredColorScheme::kDark);
                 let invalidated = self
                     .state
-                    .main.Current().layout
+                    .MainDocument().layout
                     .borrow_mut()
                     .Resources()
                     .NotifyDocumentImageEnvironmentChanged(&constraints.images);
@@ -2326,7 +2324,7 @@ impl Page {
         let device_scale_changed = old_device_scale.to_bits() != device_scale.to_bits();
         let layout_zoom_changed = old_layout_zoom.to_bits() != layout_zoom.to_bits();
         if device_scale_changed || layout_zoom_changed {
-            self.state.main.Current().document.borrow_mut().InvalidateLayoutGeometry();
+            self.state.MainDocument().document.borrow_mut().InvalidateLayoutGeometry();
         }
         {
             let mut constraints = self.state.constraints.borrow_mut();
@@ -2374,7 +2372,7 @@ impl Page {
     /// mojom::blink::kMaxTitleChars.
     pub fn Title(&self) -> String {
         const kMaxTitleChars: usize = 4 * 1024;
-        let title = self.state.main.Current().document.borrow().GetDocument().Title();
+        let title = self.state.MainDocument().document.borrow().GetDocument().Title();
         title.chars().take(kMaxTitleChars).collect()
     }
     #[cfg(test)]
@@ -2386,7 +2384,7 @@ impl Page {
         Rc<webapi::realm_global::WindowPerformanceTiming>,
     ) {
         (
-            self.state.main.Current().document.clone(),
+            self.state.MainDocument().document.clone(),
             self.scripts
                 .as_ref()
                 .expect("scripted Window fixture")
@@ -2411,14 +2409,8 @@ impl Page {
     /// The main frame's FrameDocument the Page's `&self` reads borrow
     /// (`committed_main`).
     fn CommittedMain(&self) -> &FrameDocument {
-        debug_assert!(self.state.main.Is(&self.committed_main));
+        debug_assert!(self.state.IsMainDocument(&self.committed_main));
         &self.committed_main
-    }
-    /// The Interaction engine the Page's `&self` reads borrow
-    /// (`committed_interaction_engine`).
-    pub(super) fn CommittedInteractionEngine(&self) -> &interaction::InteractionEngine {
-        debug_assert!(self.state.interaction_engine.Is(&self.committed_interaction_engine));
-        &self.committed_interaction_engine
     }
     /// Last semantic alert/visibility event, shared by native and headless hosts.
     pub(crate) fn ValidationMessageVisibility(&self) -> Option<ValidationMessageVisibility> {
@@ -2483,17 +2475,17 @@ impl Page {
         }
         let lazy_image_nodes = self
             .state
-            .main.Current().lazy_image_nodes
+            .MainDocument().lazy_image_nodes
             .borrow()
             .iter()
             .copied()
             .collect::<Vec<_>>();
         let (sources, visible_images) = {
-            let current_main = self.state.main.Current();
+            let current_main = self.state.MainDocument();
             let owner = current_main.document.borrow();
             let document = owner.GetDocument();
             let _document_lease = layout::lifecycle::DocumentLease::new(document);
-            let current_main = self.state.main.Current();
+            let current_main = self.state.MainDocument();
             let layout = current_main.layout.borrow();
             let Some(output) = layout.Query().Output() else {
                 return Ok(0);
@@ -2583,7 +2575,7 @@ impl Page {
     }
     #[cfg(test)]
     pub(crate) fn FullLayoutLifecycleCount(&self) -> usize {
-        self.state.main.Current().full_layout_lifecycles.get()
+        self.state.MainDocument().full_layout_lifecycles.get()
     }
 
     // Explicit complete-source mutation/fixture callers retain their synchronous
@@ -2643,7 +2635,7 @@ fn cursor_hit_test_same_point_reuses_clean_frame_and_scroll_invalidates() {
             None,
             None,
         );
-        *page.state.main.Current().document.borrow_mut() = html_parser::html_parser::ParseHTML(
+        *page.state.MainDocument().document.borrow_mut() = html_parser::html_parser::ParseHTML(
             "<!doctype html><body style='margin:0'><div id=s style='width:100px;height:40px;overflow:hidden;cursor:crosshair'><div style='height:200px'>scrolling</div></div></body>",
         );
         page.loader_engine.Apply(loader::LoaderMutation::AdoptDocument).unwrap();
@@ -2657,7 +2649,7 @@ fn cursor_hit_test_same_point_reuses_clean_frame_and_scroll_invalidates() {
             "the lifecycle tail must reuse its clean hit"
         );
         let scroller = {
-            let current_main = page.state.main.Current();
+            let current_main = page.state.MainDocument();
             let owner = current_main.document.borrow();
             let document = owner.GetDocument();
             (0..document.NodeCount())
@@ -2755,22 +2747,22 @@ impl Drop for Page {
     fn drop(&mut self) {
         self.state.HideValidationMessage();
         self.state.FrameTree().DetachChildren();
-        PageState::ShutdownDocumentEngines(&self.state.main.Current());
+        PageState::ShutdownDocumentEngines(&self.state.MainDocument());
         self.state
-            .main.Current().document
+            .MainDocument().document
             .borrow()
             .GetDocument()
             .SetLifecycleActive(false);
-        self.state.main.Current().CancelImageEvents();
-        self.state.main.Current().CancelStyleSheetEvents();
-        self.state.main.Current().connected_resources.SetScriptPreparer(None);
+        self.state.MainDocument().CancelImageEvents();
+        self.state.MainDocument().CancelStyleSheetEvents();
+        self.state.MainDocument().connected_resources.SetScriptPreparer(None);
     }
 }
 impl Drop for PageState {
     fn drop(&mut self) {
         // The main Window's DOM host holds this FrameDocument; the Document
         // leaves its Window with the PageState that owns it.
-        self.main.Current().TakeWindow();
+        self.MainDocument().TakeWindow();
         // The impl half is destroyed before the main half (ProxyMain::Stop,
         // proxy_main.cc:916-946).
         if let Some(mut presenter) = self.synchronous_presenter.get_mut().take() {
@@ -2794,10 +2786,10 @@ impl DocumentResourceFetcherClient for ScopedResourceClient<'_> {
         &*self.state
     }
     fn DispatchImageEvent(&mut self, id: u64, _: bool) {
-        self.state.main.Current().QueueImageEvent(id);
+        self.state.MainDocument().QueueImageEvent(id);
     }
     fn DispatchStyleSheetEvent(&mut self, id: u64, signature: String, loaded: bool) {
-        self.state.main.Current().QueueStyleSheetEvent(id, signature, loaded);
+        self.state.MainDocument().QueueStyleSheetEvent(id, signature, loaded);
     }
 }
 

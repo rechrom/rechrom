@@ -196,7 +196,7 @@ impl InteractionScrollOwner {
     /// The frame's ProgrammaticScrollAnimators, owned by the ScrollingUnit.
     pub(super) fn ProgrammaticAnimators(&self) -> Option<Rc<ProgrammaticScrollAnimatorRegistry>> {
         self.Page()?
-            .interaction_engine.Current()
+            .interaction_engine
             .Scrolling()
             .FrameAnimators(self.FrameIdentity()?)
     }
@@ -301,7 +301,7 @@ impl InteractionScrollOwner {
         let owners = self
             .Page()
             .expect("frame scroll owners assemble in a live Page")
-            .interaction_engine.Current()
+            .interaction_engine
             .Scrolling()
             .AssembleFrameScroll(
                 self.FrameIdentity().expect("live frame identity"),

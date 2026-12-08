@@ -55,7 +55,7 @@ impl Page {
                         event: &event,
                         operation,
                     },
-                    interaction::mutation::TurnScope::Document(&self.state.main.Current().document.Handle()),
+                    interaction::mutation::TurnScope::Document(&self.state.MainDocument().document.Handle()),
                 )
                 .map_err(|error| io::Error::other(error.to_string()))?;
         }
@@ -98,7 +98,7 @@ impl Page {
                         action: &action,
                         result: &result,
                     },
-                    interaction::mutation::TurnScope::Document(&self.state.main.Current().document.Handle()),
+                    interaction::mutation::TurnScope::Document(&self.state.MainDocument().document.Handle()),
                 )
                 .map_err(|error| io::Error::other(error.to_string()))?;
             result
@@ -149,7 +149,7 @@ impl Page {
         let request = result.request;
         let current = self
             .state
-            .main.Current().directory_drop_requests
+            .MainDocument().directory_drop_requests
             .borrow()
             .get(&request.target)
             .copied();
@@ -157,12 +157,12 @@ impl Page {
             return Ok(());
         }
         self.state
-            .main.Current().directory_drop_requests
+            .MainDocument().directory_drop_requests
             .borrow_mut()
             .remove(&request.target);
         if self
             .state
-            .main.Current().document
+            .MainDocument().document
             .borrow()
             .GetDocument()
             .RootHandle()
@@ -183,7 +183,7 @@ impl Page {
                         node: request.target,
                         files: result.files,
                     },
-                    interaction::mutation::TurnScope::Document(&self.state.main.Current().document.Handle()),
+                    interaction::mutation::TurnScope::Document(&self.state.MainDocument().document.Handle()),
                 )
                 .map_err(|error| io::Error::other(error.to_string()))?;
         }

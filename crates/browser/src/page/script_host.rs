@@ -26,9 +26,9 @@ impl PageState {
                 return;
             };
             if monitored {
-                state.main.Current().lazy_image_nodes.borrow_mut().insert(node);
+                state.MainDocument().lazy_image_nodes.borrow_mut().insert(node);
             } else {
-                state.main.Current().lazy_image_nodes.borrow_mut().remove(&node);
+                state.MainDocument().lazy_image_nodes.borrow_mut().remove(&node);
             }
         }));
         // Source: ImageLoader::UpdateLayoutObject and
@@ -43,7 +43,7 @@ impl PageState {
                 return;
             };
             let Some(result) = state
-                .main.Current().layout
+                .MainDocument().layout
                 .borrow_mut()
                 .Resources()
                 .UpdateHTMLImageResource(node, update)
@@ -57,13 +57,13 @@ impl PageState {
             }
             state.ScheduleVisualUpdate();
         }));
-        self.main.Current().style
+        self.MainDocument().style
             .borrow()
             .Query()
             .CSSOMSource()
             .BindReferrerPolicy(resources.ReferrerPolicyReadHandle());
-        self.main.Current().connected_resources.SetResources(resources.clone());
-        *self.main.Current().resources.borrow_mut() = Some(resources);
+        self.MainDocument().connected_resources.SetResources(resources.clone());
+        *self.MainDocument().resources.borrow_mut() = Some(resources);
     }
     pub(super) fn CreateWebApiDOMHost(self: &Rc<Self>) -> DOMBindingsHost {
         let domain = self.FrameTree();
@@ -73,7 +73,7 @@ impl PageState {
             // Document's AnimationEngine.
             animation: Some(web_animations::WebAnimationHost(MainDocumentPage::new(self))),
             ..frame_dom_host::FrameWindowDOMHost(
-                self.main.Current(),
+                self.MainDocument(),
                 Rc::downgrade(domain),
                 domain.root,
                 self.constraints.clone(),
@@ -93,8 +93,7 @@ impl PageState {
     pub(super) fn ConnectDOMBindings(&self, bindings: &Rc<RefCell<DOMJavaScriptBindings>>) {
         // The main frame's Document connects its Window bindings as an
         // iframe's does (FrameDocument::ConnectDOMBindings).
-        self.main
-            .Current()
+        self.MainDocument()
             .ConnectDOMBindings(&self.FrameTree().main_frame, bindings);
     }
 }

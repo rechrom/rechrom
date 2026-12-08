@@ -18,7 +18,7 @@ impl Page {
     /// `input_event_queue_` (widget_input_handler_manager.cc:307-312), owned
     /// by the EventHandlingUnit; the Page only routes its inputs through it.
     pub(super) fn MainThreadEventQueue(&self) -> &FrameAlignedInputQueue {
-        self.CommittedInteractionEngine().EventHandling().MainThreadEventQueue()
+        self.state.interaction_engine.EventHandling().MainThreadEventQueue()
     }
     pub fn InputDocumentGeneration(&self) -> u64 {
         self.MainThreadEventQueue().InputDocumentGeneration()
@@ -63,7 +63,7 @@ impl Page {
     pub(super) fn PresentedFrameHasCurrentLayoutResult(&self) -> bool {
         self.frame.as_ref().is_some_and(|frame| {
             self.state
-                .main.Current().layout
+                .MainDocument().layout
                 .borrow()
                 .GetLayoutResult()
                 .is_some_and(|resident| {
@@ -397,7 +397,7 @@ impl Page {
             // scroll events and requestAnimationFrame observe the new offset.
             self.state.TickProgrammaticScroll(args.frame_time);
             // ScrollAnimator::TickAnimation for the root frame's user scrolls.
-            if let Some(owners) = self.state.interaction_engine.Current().Scrolling().FrameScroll(self.state.MainFrameIdentity()) {
+            if let Some(owners) = self.state.interaction_engine.Scrolling().FrameScroll(self.state.MainFrameIdentity()) {
                 let now = self.state.compositor_executor.TimeTicks(args.frame_time);
                 if owners.TickAnimations(now) {
                     self.state.animation_begin_frame_requested.set(true);
@@ -440,7 +440,7 @@ impl Page {
                                 autoscroll_now,
                             ),
                             interaction::mutation::TurnScope::Document(
-                                &self.state.main.Current().document.Handle(),
+                                &self.state.MainDocument().document.Handle(),
                             ),
                         )
                         .map_err(|error| io::Error::other(error.to_string()))?;
@@ -504,7 +504,7 @@ impl Page {
                     .ApplyAnimationMutation(animation::AnimationMutation::UpdatePendingAnimations);
                 let notified = self
                     .state
-                    .main.Current().animation_engine
+                    .MainDocument().animation_engine
                     .borrow()
                     .ScriptAnimations()
                     .HasNotifications();

@@ -13,12 +13,12 @@ impl PageState {
     pub(super) fn InstallProgrammaticScroll(self: &Rc<Self>) {
         let owner = InteractionScrollOwner::Main(self);
         let effects = owner.ScrollEffects();
-        self.interaction_engine.Current()
+        self.interaction_engine
             .Scrolling()
             .InstallFrameAnimators(self.MainFrameIdentity(), owner.FrameClient(), effects);
     }
     pub(super) fn ProgrammaticAnimations(&self) -> Rc<ProgrammaticScrollAnimatorRegistry> {
-        self.interaction_engine.Current()
+        self.interaction_engine
             .Scrolling()
             .FrameAnimators(self.MainFrameIdentity())
             .expect("Frame installed ProgrammaticScrollAnimator")
@@ -33,7 +33,7 @@ impl PageState {
         // The main frame's current Document, through the same frame path as
         // a child frame's.
         self.FrameTree().main_frame.SetProgrammaticScrollOffsetInDocument(
-            &self.main.Current(),
+            &self.MainDocument(),
             node,
             offset,
             behavior,
@@ -58,7 +58,7 @@ impl FrameDocument {
         // document's ScrollableAreas no longer have a ChromeClient.
         let owner = InteractionScrollOwner::new(frame, self);
         let effects = owner.ScrollEffects();
-        page.interaction_engine.Current().Scrolling().InstallFrameAnimators(
+        page.interaction_engine.Scrolling().InstallFrameAnimators(
             frame.state.Identity(),
             owner.FrameClient(),
             effects,
@@ -69,7 +69,7 @@ impl local_frame::LocalFrame {
     /// This frame's scroll animators, owned by the engine's ScrollingUnit.
     pub(super) fn ProgrammaticAnimations(&self) -> Option<Rc<ProgrammaticScrollAnimatorRegistry>> {
         self.Page()?
-            .interaction_engine.Current()
+            .interaction_engine
             .Scrolling()
             .FrameAnimators(self.state.Identity())
     }

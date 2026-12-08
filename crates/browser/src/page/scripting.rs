@@ -100,7 +100,7 @@ impl PageScripts {
         let window_factory = owners::PageWindowScriptFactory::new(xhr, user_agent);
         let web_api = window_factory.Create(
             MainDocumentPage::new(&state),
-            &state.main.Current().document,
+            &state.MainDocument().document,
             state.CreateWebApiDOMHost(),
             state.MainWindowPerformanceTiming(),
         );
@@ -148,7 +148,7 @@ impl PageScripts {
         let script = Rc::new(RefCell::new(script));
         let owners = owners::PageWindowScriptSnapshot::Create(
             &state,
-            state.main.Current().document.clone(),
+            state.MainDocument().document.clone(),
             web_api,
             &script,
             true,
@@ -157,10 +157,10 @@ impl PageScripts {
         // LocalDOMWindow::InstallNewDocument: the Document's element event
         // tasks (frame_events) post to this Window.
         state
-            .main.Current()
+            .MainDocument()
             .BindEventWindow(&owners.window.web_api, &owners.window.interaction, client.clone());
         // The main Document's Window record (LocalFrame::DomWindow()).
-        state.main.Current().SetWindow(owners.window.clone());
+        state.MainDocument().SetWindow(owners.window.clone());
         let factory = Rc::new(super::local_frame_navigation::LocalFrameScriptFactory::new(
             Rc::downgrade(&script),
             window_factory.xhr.clone(),
@@ -240,7 +240,7 @@ impl PageScripts {
     pub(super) fn FinishLoad(&mut self, scheduler: &mut ScriptScheduler, executor: &dyn ScriptExecutor) {
         let owners = self.owners.clone();
         let dispatched = super::frame_loader::DispatchWindowLoadEvent(
-            &owners.state.main.Current().document,
+            &owners.state.MainDocument().document,
             &owners.window.web_api,
             &mut |event: LifecycleEventType| {
                 executor.WithRuntimeAndRealm(&mut |runtime, realm| {
@@ -328,7 +328,7 @@ impl PageScripts {
     /// (`FrameDocument::DispatchScrollEvents`), in this Window's realm, then
     /// this Window's task-end checkpoint.
     fn DispatchMainFramePendingScrollEvents(&mut self) {
-        let document = self.owners.state.main.Current();
+        let document = self.owners.state.MainDocument();
         let targets = document.document.TakePendingScrollEvents();
         if targets.is_empty() {
             return;
@@ -349,13 +349,12 @@ impl PageScripts {
         self.Checkpoint();
     }
     pub(super) fn DispatchImageEvent(&mut self, id: u64, _: bool) {
-        self.owners.state.main.Current().QueueImageEvent(id);
+        self.owners.state.MainDocument().QueueImageEvent(id);
     }
     pub(super) fn DispatchStyleSheetEvent(&mut self, id: u64, signature: String, loaded: bool) {
         self.owners
             .state
-            .main
-            .Current()
+            .MainDocument()
             .QueueStyleSheetEvent(id, signature, loaded);
     }
     pub(super) fn LoaderServices(&self) -> LoaderScriptServices {
@@ -366,7 +365,7 @@ impl PageScripts {
         let weak_prepare = Rc::downgrade(&dynamic);
         self.owners
             .state
-            .main.Current().connected_resources
+            .MainDocument().connected_resources
             .SetScriptPreparer(Some(Rc::new(move |tree, node| {
                 if let Some(dynamic) = weak_prepare.upgrade() {
                     dynamic.PrepareConnectedScript(tree, node, true)?;
@@ -396,7 +395,7 @@ impl PageScripts {
     }
     #[cfg(test)]
     pub(super) fn DrainImageEventTasks(&mut self) {
-        while self.owners.state.main.Current().HasPendingImageEvents() {
+        while self.owners.state.MainDocument().HasPendingImageEvents() {
             self.FlushTasks();
             let client = self.owners.state.client.clone();
             let mut script = self.script.borrow_mut();
@@ -638,7 +637,7 @@ impl PageScripts {
                 interaction: &interaction,
                 runtime,
             };
-            result = Some(state.interaction_engine.Current().Advance(
+            result = Some(state.interaction_engine.Advance(
                 &root,
                 mutation.take().expect("one interaction turn"),
                 ::interaction::mutation::TurnScope {
@@ -683,7 +682,7 @@ impl PageScripts {
                                 .TryApplyDOMMutationInTurn(
                                     &mutation,
                                     &mut |id, _| {
-                                        self.owners.state.main.Current().QueueImageEvent(id);
+                                        self.owners.state.MainDocument().QueueImageEvent(id);
                                     },
                                     Some(&mut turn),
                                 )

@@ -473,7 +473,7 @@ impl PageEventHandlerEmbedding for NativeEventHandlerEmbedding {
 
 fn ApplyChromeEffect(frame: &EventHandlerFrameAt, effect: EventHandlerChromeEffect) {
     frame.domain.Page().expect("live WebViewClient Page")
-        .interaction_engine.Current()
+        .interaction_engine
         .Output()
         .EmitChromeEffect(effect);
 }
@@ -567,7 +567,7 @@ fn SelectNativeCursor(
         .expect("cursor target source Interaction");
     let mut failures = Vec::new();
     let cursor = page
-        .interaction_engine.Current()
+        .interaction_engine
         .HitTesting()
         .SelectAndSetCursorForHitTestResult(
             &engine,
@@ -678,7 +678,7 @@ impl PageEventHandlerChromeClient for FrameClient {
                 ConvertedWebInputEvent::Keyboard(event) => event.GetModifiers(),
             })
         });
-        page.interaction_engine.Current().Output().MouseDidMoveOverElement(
+        page.interaction_engine.Output().MouseDidMoveOverElement(
             frame.token,
             interaction::output::MouseOverFacts {
                 point: *location.Point(),
@@ -699,7 +699,7 @@ impl PageEventHandlerChromeClient for FrameClient {
     fn ClearToolTip(&self) {
         let frame = self.EventHandlerFrame();
         frame.domain.Page().expect("live WebViewClient Page")
-            .interaction_engine.Current()
+            .interaction_engine
             .Output()
             .ClearToolTip(frame.token);
     }

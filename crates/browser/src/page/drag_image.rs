@@ -204,7 +204,7 @@ impl FrameClient {
         guard.Set(true);
         PagePointerGeometry::PrepareLifecycleExceptPaint(self)
             .map_err(|error| io::Error::other(format!("{error:?}")))?;
-        let main = state.main.Current();
+        let main = state.MainDocument();
         let geometry = {
             let layout = main.layout.borrow();
             layout
@@ -249,7 +249,7 @@ impl FrameClient {
         }
         PagePointerGeometry::PrepareLifecycleExceptPaint(self)
             .map_err(|error| io::Error::other(format!("{error:?}")))?;
-        let main = state.main.Current();
+        let main = state.MainDocument();
         let selection_host = FrameClient::For(&state.FrameTree().main_frame);
         let bounds = interaction::embedder::editing::PageFrameSelectionHost::AbsoluteSelectionBounds(
             selection_host.as_ref(),
@@ -287,7 +287,7 @@ impl FrameClient {
         let state = self
             .Page()
             .ok_or_else(|| io::Error::other("detached drag document"))?;
-        let main = state.main.Current();
+        let main = state.MainDocument();
         let Some(facts) = main
             .layout
             .borrow()
@@ -364,7 +364,7 @@ impl FrameClient {
             .Page()
             .ok_or_else(|| io::Error::other("detached drag document"))?;
         let scale = state.constraints.borrow().device_pixel_ratio as f32;
-        let main = state.main.Current();
+        let main = state.MainDocument();
         let fonts = DragFontContext {
             document: &main,
             system_fonts: &state.system_fonts,

@@ -82,7 +82,7 @@ impl SelectControlHost for FrameClient {
         };
         let page = owners.page;
         // Kept: the task is keyed by the main frame's Document, as before.
-        let document = page.main.Current().document.borrow().GetDocument().RootHandle();
+        let document = page.MainDocument().document.borrow().GetDocument().RootHandle();
         page.popup_tasks.Post(
             document,
             0.0,

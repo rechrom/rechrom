@@ -83,7 +83,7 @@ impl Page {
         drop(prologue_trace);
         let result = (|| {
             self.state
-                .main.Current().document
+                .MainDocument().document
                 .borrow()
                 .GetDocument()
                 .FireDueRenderBlockingTimers(std::time::Instant::now());
@@ -194,11 +194,11 @@ impl Page {
             .and_then(|scripts| scripts.NextTaskDeadline(now));
         let render_blocking_deadline = self
             .state
-            .main.Current().document
+            .MainDocument().document
             .borrow()
             .GetDocument()
             .NextRenderBlockingTimerDeadline();
-        let caret_deadline = self.state.main.Current().editing.caret.borrow().NextBlinkDeadline();
+        let caret_deadline = self.state.MainDocument().editing.caret.borrow().NextBlinkDeadline();
         [
             script_deadline,
             self.NextGestureDeadline(now),

@@ -102,12 +102,31 @@ impl PageState {
     pub(super) fn FrameTree(&self) -> &Rc<FrameTree> {
         &self.local_frames
     }
+    /// Page::MainFrame()->GetDocument(): the main frame's current Document.
+    /// The main frame always has one once the Page is constructed
+    /// (InstallMainDocument); a commit swaps it in place
+    /// (InstallPreparedMainDocument).
+    pub(crate) fn MainDocument(&self) -> Rc<FrameDocument> {
+        self.local_frames
+            .main_frame
+            .CurrentDocument()
+            .expect("the main frame has a current Document")
+    }
+    /// Whether `document` is the main frame's current Document.
+    pub(crate) fn IsMainDocument(&self, document: &FrameDocument) -> bool {
+        self.local_frames
+            .main_frame
+            .runtime
+            .borrow()
+            .as_ref()
+            .is_some_and(|current| std::ptr::eq(Rc::as_ptr(current), document))
+    }
     /// The Page facts a frame's Document StyleEngine binds.
     pub(super) fn FrameStyleEnvironment(&self) -> FrameStyleEnvironment {
         FrameStyleEnvironment {
             preferred_color_scheme: self.preferred_color_scheme.get(),
             forced_colors: self.forced_colors.get(),
-            main_document: self.main.Current(),
+            main_document: self.MainDocument(),
         }
     }
 }
@@ -151,7 +170,7 @@ impl FrameDocumentRef {
     pub(crate) fn Main(page: &PageState) -> Self {
         Self {
             frame: Rc::downgrade(&page.FrameTree().main_frame),
-            document: page.main.Downgrade(),
+            document: Rc::downgrade(&page.MainDocument()),
         }
     }
     /// The main frame of the Page behind `page`, bound to its current main
@@ -178,7 +197,7 @@ impl FrameDocumentRef {
         let frame = self.Frame().filter(|frame| frame.IsMainFrame())?;
         let page = frame.Page()?;
         let document = self.document.upgrade()?;
-        page.main.Is(&document).then_some(page)
+        page.IsMainDocument(&document).then_some(page)
     }
     /// The frame and its bound Document while that Document is the frame's
     /// current one. The main frame's current Document is the Page's main
@@ -188,7 +207,7 @@ impl FrameDocumentRef {
         let frame = self.Frame()?;
         let document = self.document.upgrade()?;
         let current = if frame.IsMainFrame() {
-            frame.Page().is_some_and(|page| page.main.Is(&document))
+            frame.Page().is_some_and(|page| page.IsMainDocument(&document))
         } else {
             frame.IsCurrentRuntime(&document)
         };

@@ -73,7 +73,7 @@ impl AutoscrollFrame for FrameClient {
         };
         let page = self.Page().expect("live middle-click Page");
         let cursor = interaction::output::Cursor::Standard(kind);
-        page.interaction_engine.Current().HitTesting().ForceCursor(cursor);
+        page.interaction_engine.HitTesting().ForceCursor(cursor);
     }
     fn SystemAutoscrollStart(
         &self,

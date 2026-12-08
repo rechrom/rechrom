@@ -507,7 +507,7 @@ impl AnchorNavigationHost for FrameClient {
             );
         } else if let Some(page) = self.Page() {
             page.popup_tasks.Post(
-                page.main.Current().document.borrow().GetDocument().RootHandle(),
+                page.MainDocument().document.borrow().GetDocument().RootHandle(),
                 0.5,
                 super::super::popup_tasks::PageInteractionTask::AnchorNavigation(task.clone()),
             );

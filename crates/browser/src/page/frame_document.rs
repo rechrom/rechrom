@@ -229,7 +229,7 @@ impl FrameDocument {
         };
         let token = frame.state.Identity();
         *self.interaction.borrow_mut() = Some(interaction.clone());
-        let engine = page.interaction_engine.Current();
+        let engine = &page.interaction_engine;
         engine.AttachFrame(token, interaction);
         engine.DidBindDocument(token, frame.IsMainFrame(), &self.document.Handle());
     }
@@ -267,43 +267,6 @@ impl FrameDocument {
             .unwrap_or_default();
         self.document
             .SetScrollOffset(m.target_node_id, before, m.offset, m.scroll_type)
-    }
-}
-
-/// An owner the main frame replaces when it commits a new Document (its
-/// FrameDocument, the Interaction engine serving that Document), held by the
-/// PageState, which lives across those commits.
-///
-/// Readers take the current owner as a strong reference (`Current`), so a
-/// reader up the stack keeps the owner it read alive while a commit inside
-/// its call replaces it (the loader commits from within the Page's own
-/// task); the replaced owner is dropped once its last such reader and the
-/// Page's committed reference (`Page::DidInstallNewDocument`) let go.
-pub(super) struct CommittedDocumentOwner<T> {
-    current: RefCell<Rc<T>>,
-}
-
-impl<T> CommittedDocumentOwner<T> {
-    pub(super) fn new(owner: Rc<T>) -> Self {
-        Self {
-            current: RefCell::new(owner),
-        }
-    }
-    /// The current owner, shared.
-    pub(super) fn Current(&self) -> Rc<T> {
-        self.current.borrow().clone()
-    }
-    /// The current owner, as a weak reference.
-    pub(super) fn Downgrade(&self) -> Weak<T> {
-        Rc::downgrade(&self.current.borrow())
-    }
-    /// Whether `owner` is the current owner.
-    pub(super) fn Is(&self, owner: &T) -> bool {
-        std::ptr::eq(Rc::as_ptr(&self.current.borrow()), owner)
-    }
-    /// Install `next`; the previous owner is returned.
-    pub(super) fn Replace(&self, next: Rc<T>) -> Rc<T> {
-        std::mem::replace(&mut *self.current.borrow_mut(), next)
     }
 }
 

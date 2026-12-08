@@ -46,7 +46,7 @@ impl Page {
         self.loader_engine.Apply(loader::LoaderMutation::PrepareForDocumentNavigation).expect("loader input cannot fail");
         self.loader_engine
             .Apply(loader::LoaderMutation::BindDocument(
-                self.state.main.Current().document.Handle(),
+                self.state.MainDocument().document.Handle(),
             ))?;
         self.loader_engine
             .Apply(loader::LoaderMutation::Open {
@@ -115,7 +115,7 @@ impl Page {
         if !self.loader_engine.Query().IsLoading() {
             return Ok(());
         }
-        let previous_document = self.state.main.Current().document.clone();
+        let previous_document = self.state.MainDocument().document.clone();
         let mut host = PageLoaderHost::new(
             &self.state,
             &mut self.resources,
@@ -125,7 +125,7 @@ impl Page {
             &mut self.script_client,
         );
         let result = AdvanceLoader(&mut self.loader_engine, &mut host);
-        if !Rc::ptr_eq(&previous_document, &self.state.main.Current().document) {
+        if !Rc::ptr_eq(&previous_document, &self.state.MainDocument().document) {
             self.DidInstallNewDocument();
         }
         result?;
@@ -136,10 +136,9 @@ impl Page {
     /// Their next use binds the replacement's canonical Layout/Interaction.
     pub(super) fn DidInstallNewDocument(&mut self) {
         // The commit has returned to the Page's own task: the Page's `&self`
-        // reads move to the new main FrameDocument and Interaction engine,
-        // releasing the Page's hold on the replaced ones.
-        self.committed_main = self.state.main.Current();
-        self.committed_interaction_engine = self.state.interaction_engine.Current();
+        // reads move to the new main FrameDocument, releasing the Page's
+        // hold on the replaced one.
+        self.committed_main = self.state.MainDocument();
         if let Some(frame) = self.frame.take() {
             self.previous_document_frame_sequence = frame.sequence;
         }
@@ -157,7 +156,7 @@ impl Page {
     pub(super) fn ProcessFontLoadingEffects(&mut self) {
         loop {
             let font_loading = {
-                let current_main = self.state.main.Current();
+                let current_main = self.state.MainDocument();
                 let owner = current_main.document.borrow();
                 owner.GetDocument().FontLoading()
             };
@@ -204,14 +203,14 @@ impl Page {
         }
         if !self
             .state
-            .main.Current().document
+            .MainDocument().document
             .borrow()
             .GetDocument()
             .HaveRenderBlockingResourcesLoaded()
         {
             return false;
         }
-        self.state.main.Current().document.HasRenderableRoot()
+        self.state.MainDocument().document.HasRenderableRoot()
     }
     // cpp: browser/browser.cc:1646-1680
     pub(super) fn ParseDocument(
@@ -223,9 +222,9 @@ impl Page {
         self.loader_engine.Apply(loader::LoaderMutation::PrepareForDocumentNavigation).expect("loader input cannot fail");
         self.loader_engine
             .Apply(loader::LoaderMutation::BindDocument(
-                self.state.main.Current().document.Handle(),
+                self.state.MainDocument().document.Handle(),
             ))?;
-        let previous_document = self.state.main.Current().document.clone();
+        let previous_document = self.state.MainDocument().document.clone();
         let mut host = PageLoaderHost::new(
             &self.state,
             &mut self.resources,
@@ -251,7 +250,7 @@ impl Page {
                 )
                 .map(|_| ());
         }
-        if !Rc::ptr_eq(&previous_document, &self.state.main.Current().document) {
+        if !Rc::ptr_eq(&previous_document, &self.state.MainDocument().document) {
             self.DidInstallNewDocument();
         }
         result

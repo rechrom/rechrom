@@ -105,7 +105,7 @@ impl Page {
                 .map(|scripts| script_runner::LoaderScriptExecutor(scripts.Executor())),
         );
         loader_engine
-            .Apply(loader::LoaderMutation::BindDocument(state.main.Current().document.Handle()))
+            .Apply(loader::LoaderMutation::BindDocument(state.MainDocument().document.Handle()))
             .expect("binding the initial document cannot fail");
         state.InstallDocumentLoaderOwners(loader_engine.Query().DocumentOwners());
         let (interaction, form_controller) =
@@ -116,8 +116,7 @@ impl Page {
             form_controller,
             threads,
             begin_frame,
-            committed_main: state.main.Current(),
-            committed_interaction_engine: state.interaction_engine.Current(),
+            committed_main: state.MainDocument(),
             state,
             interaction,
             loader_engine,
@@ -158,7 +157,6 @@ struct MainDocumentFonts {
 /// built while the previous Document is still the main frame's.
 pub(super) struct PreparedMainDocument {
     pub(super) main: Rc<FrameDocument>,
-    interaction_engine: interaction::InteractionEngine,
     system_fonts: crate::page::lifecycle::font_step::SystemFontSession,
     /// The Window's WindowPerformance clock the main LocalFrame holds
     /// once the Document is installed: the previous Document's when the
@@ -233,11 +231,14 @@ impl PageState {
         ));
         let raster_engine = compositor_input::NewPageRasterEngine();
         let constraints = Rc::new(RefCell::new(constraints));
-        // The first Document's EventHandlingUnit constructs the widget's
-        // MainThreadEventQueue over the embedding's input clock
-        // (WidgetBase::InitializeCompositing, widget_base.cc:264-269); a
-        // committed replacement Document keeps that widget's queue
-        // (PrepareMainDocument).
+        // The Page's one InteractionEngine, created with the Page as Blink's
+        // Page-level controllers are (Page::Page: FocusController,
+        // DragController, AutoscrollController; ChromeClient). Its
+        // EventHandlingUnit constructs the widget's MainThreadEventQueue over
+        // the embedding's input clock (WidgetBase::InitializeCompositing,
+        // widget_base.cc:264-269). Main-frame commits keep it: the replaced
+        // Document's frame entry leaves through `DetachFrame` and the new
+        // Document's attaches (InstallPreparedMainDocument).
         let interaction_engine =
             interaction::InteractionEngine::ForWidget(compositor_executor.clone());
         let main = Self::CreateMainFrameDocument(
@@ -314,8 +315,7 @@ impl PageState {
             validation_message: Default::default(),
             validation_message_visibility: Default::default(),
             popup_tasks: Default::default(),
-            interaction_engine: CommittedDocumentOwner::new(Rc::new(interaction_engine)),
-            main: CommittedDocumentOwner::new(main),
+            interaction_engine,
             paint_engine: RefCell::new(paint_engine),
             system_fonts: RefCell::new(system_fonts),
             // Editing behavior and the UI locale are Page/embedder settings,
@@ -337,6 +337,29 @@ impl PageState {
         assert!(state.frame_owner_loading_client.set(frame_client).is_ok());
         // The main LocalFrame's Window clock for its first Document.
         *state.FrameTree().main_frame.window_performance_timing.borrow_mut() = window_performance_timing;
+        // WebFrameWidgetImpl::SetCursor: cursor changes reach the embedder.
+        let cursor_state = Rc::downgrade(&state);
+        state
+            .interaction_engine
+            .HitTesting()
+            .SetCursorSink(Rc::new(move |cursor| {
+                if let Some(state) = cursor_state.upgrade() {
+                    state.view_client.borrow_mut().DidChangeCursor(cursor);
+                }
+            }));
+        // ChromeClientImpl: the engine's ChromeClient effects reach the
+        // embedder's ChromeClient as they are emitted.
+        let chrome_state = Rc::downgrade(&state);
+        state
+            .interaction_engine
+            .Output()
+            .SetChromeEffectSink(Rc::new(move |effect| {
+                if let Some(state) = chrome_state.upgrade() {
+                    state.ApplyChromeOutput(effect);
+                }
+            }));
+        // LocalFrame::SetDocument: the main frame's first Document.
+        *state.FrameTree().main_frame.runtime.borrow_mut() = Some(main);
         state.InstallMainDocument();
         state
     }
@@ -427,8 +450,7 @@ impl PageState {
 
     /// DocumentLoader::CommitNavigation's new Document for the main frame,
     /// built while the previous Document is still current: its engines and
-    /// FontEngine session, and the Interaction engine of the widget's next
-    /// Document.
+    /// FontEngine session.
     pub(super) fn PrepareMainDocument(
         &self,
         document: Rc<DocumentEngine>,
@@ -450,20 +472,18 @@ impl PageState {
         // transaction so animations cannot keep ticking against retired
         // property-tree element ids.
         let mut removals = self
-            .main.Current()
+            .MainDocument()
             .pending_property_animation_removals
             .borrow()
             .clone();
         removals.extend(
-            self.main.Current()
+            self.MainDocument()
                 .compositor_driven_animations
                 .borrow()
                 .values()
                 .map(|installed| installed.identity),
         );
         let system_fonts = self.system_fonts.borrow().ForDocument(fonts.font_engine.clone());
-        let interaction_engine =
-            interaction::InteractionEngine::ForNextDocument(&self.interaction_engine.Current());
         let main = Self::CreateMainFrameDocument(
             document,
             style_engine,
@@ -475,34 +495,51 @@ impl PageState {
         );
         PreparedMainDocument {
             main,
-            interaction_engine,
             system_fonts,
             window_performance_timing: timing,
         }
     }
 
     /// LocalFrame's Document replacement for the main frame: `prepared`
-    /// becomes the main frame's Document, served by its own Interaction
-    /// engine, FontEngine session and a fresh root PaintController; the
-    /// Page's per-Document UI state starts over. Returns the previous
-    /// FrameDocument, which the caller has already shut down.
+    /// becomes the main frame's Document, served by its own FontEngine
+    /// session and a fresh root PaintController; the Page's InteractionEngine
+    /// drops the replaced Document's frame entry and the Page's per-Document
+    /// UI state starts over. Returns the previous FrameDocument, which the
+    /// caller has already shut down.
     pub(super) fn InstallPreparedMainDocument(
         self: &Rc<Self>,
         prepared: PreparedMainDocument,
     ) -> Rc<FrameDocument> {
         let PreparedMainDocument {
             main,
-            interaction_engine,
             system_fonts,
             window_performance_timing,
         } = prepared;
-        let previous = self.main.Replace(main);
+        // LocalFrame::SetDocument: the main frame's runtime is swapped in
+        // place; the returned `previous` keeps the replaced Document alive
+        // for the caller, and every reader up the stack holds its own Rc.
+        let previous = self
+            .FrameTree()
+            .main_frame
+            .runtime
+            .replace(Some(main))
+            .expect("the main frame has a current Document");
         *self.FrameTree().main_frame.window_performance_timing.borrow_mut() = window_performance_timing;
         // The replaced Document leaves its Window (LocalDOMWindow::
         // InstallNewDocument); the Window's DOM host holds that
         // FrameDocument.
         previous.TakeWindow();
-        self.interaction_engine.Replace(Rc::new(interaction_engine));
+        // The Page's InteractionEngine survives the commit, as Blink's
+        // Page-level controllers do (Page::Page). LocalFrame::Detach's
+        // per-frame half for the replaced Document: its observer leaves the
+        // Document and every unit drops the main frame's entry
+        // (DragController::ContextDestroyed included). The new Document's
+        // Interaction attaches in InstallRootDocumentInteraction
+        // (FrameDocument::AttachInteraction -> DidBindDocument), where the
+        // root Document's focus navigation also hands over its
+        // FocusController again.
+        self.interaction_engine.DetachFrame(&self.MainFrameIdentity());
+        self.interaction_engine.Focus().SetController(None);
         *self.system_fonts.borrow_mut() = system_fonts;
         *self.paint_engine.borrow_mut() = paint::PaintEngine::new();
         *self.validation_message.borrow_mut() = None;
@@ -522,43 +559,22 @@ impl PageState {
     fn InstallMainDocument(self: &Rc<Self>) {
         // The main frame's current Document, as a child frame's runtime is.
         let main_frame = self.FrameTree().main_frame.clone();
-        let document = self.main.Current();
-        document.BindFrame(&main_frame);
-        *main_frame.runtime.borrow_mut() = Some(document);
+        self.MainDocument().BindFrame(&main_frame);
         // StyleEngine::StyleEngine: the new Document's StyleEngine binds its
         // CSSFontSelector and reads the frame's MediaValues and LayoutTheme.
         // The ConstraintSpace is the Page domain's live owner, which survives
         // navigation.
         self.AttachStyleEnvironment();
-        // WebFrameWidgetImpl::SetCursor: cursor changes reach the embedder.
-        let cursor_state = Rc::downgrade(self);
-        self.interaction_engine.Current()
-            .HitTesting()
-            .SetCursorSink(Rc::new(move |cursor| {
-                if let Some(state) = cursor_state.upgrade() {
-                    state.view_client.borrow_mut().DidChangeCursor(cursor);
-                }
-            }));
-        // ChromeClientImpl: the engine's ChromeClient effects reach the
-        // embedder's ChromeClient as they are emitted.
-        let chrome_state = Rc::downgrade(self);
-        self.interaction_engine.Current()
-            .Output()
-            .SetChromeEffectSink(Rc::new(move |effect| {
-                if let Some(state) = chrome_state.upgrade() {
-                    state.ApplyChromeOutput(effect);
-                }
-            }));
         // After the frame tree exists: the animators are keyed by the main
         // frame's identity.
         self.InstallProgrammaticScroll();
         self.BindWindowEventTiming(
             self.FrameTree().root,
-            &self.main.Current().document,
+            &self.MainDocument().document,
             &self.MainWindowPerformanceTiming(),
         );
         dom::frame_owner_loading::BindFrameOwnerLoadingClient(
-            &self.main.Current().document.Handle(),
+            &self.MainDocument().document.Handle(),
             self.frame_owner_loading_client.get().unwrap(),
         );
         self.InstallPopupTaskServices();
