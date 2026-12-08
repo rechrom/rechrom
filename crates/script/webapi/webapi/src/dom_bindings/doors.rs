@@ -5,15 +5,14 @@
 use super::*;
 use javascript::javascript_runtime::JavaScriptHostRuntime;
 
-// The HTML area's Page doors (Blink core/html: the CloseWatcher stack, form
-// validation and FormData construction; `webapi_html::doors`).
-pub use webapi_html::doors::{CloseWatcherHost, FormDataConstructor, FormValidationHandler};
+// The HTML area's doors over the frame's Interaction (Blink core/html: the
+// CloseWatcher stack and FormData construction; `webapi_html::doors`),
+// built from the Window's bound Interaction.
+pub use webapi_html::doors::{CloseWatcherHost, FormDataConstructor};
 
-/// Dispatches a script-dispatched Blink Event at its target (the events
-/// area's door type).
-pub use webapi_events::realm_events::SyntheticEventHandler;
 // The DOM area's editing doors (Blink core/editing: execCommand and the
-// FrameSelection behind DOMSelection; `webapi_dom::doors`).
+// FrameSelection behind DOMSelection; `webapi_dom::doors`), built from the
+// Window's bound Interaction.
 pub use webapi_dom::doors::{
     DOMSelectionHost, DocumentEditorCommandExecutor, DocumentEditorCommandHandler,
     DocumentEditorCommandValueCheck,
@@ -60,13 +59,6 @@ pub struct DocumentFocusState {
 
 #[derive(Default)]
 pub struct DOMBindingsHost {
-    pub execute_document_editor_command: Option<DocumentEditorCommandExecutor>,
-    pub document_editor_command: Option<DocumentEditorCommandHandler>,
-    pub selection: Option<DOMSelectionHost>,
-    pub text_control_selection: Option<TextControlSelectionHost>,
-    /// Maps this original Document's wrapper id to its existing Interaction
-    /// dispatch target. WebAPI never constructs a parallel DOM target owner.
-    pub resolve_event_target: Option<DOMEventTargetResolver>,
     /// Existing LocalFrame Window/proxy bindings supply cross-realm conversion
     /// and projection. No WebAPI-owned Window or Frame identity table is made.
     pub convert_window_view: Option<DOMWindowViewConverter>,
@@ -85,19 +77,16 @@ pub struct DOMBindingsHost {
     >,
     /// Live page/frame focus projected for this original Document identity.
     pub read_document_focus: Option<Rc<dyn Fn(dom::Node) -> Option<DocumentFocusState>>>,
-    pub validate_form: Option<FormValidationHandler>,
     pub read_frame: Option<FramePropertyGetter>,
     /// Page supplies its clock domain. Standalone bindings use a real local
     /// monotonic host clock when no embedding override is supplied.
     pub event_clock: Option<Rc<dyn interaction::events::EventClock>>,
-    pub dispatch_synthetic: Option<SyntheticEventHandler>,
     /// Same Style source and the fetcher's read-only policy slot. Bindings only
     /// route the current Document/world; parser decisions remain inside Style.
     pub cssom_document: Option<(
         Rc<style::DocumentCSSOMSource>,
         weborigin::referrer_policy::ReferrerPolicyReadHandle,
     )>,
-    pub submit_form: Option<webapi_html::doors::SubmitFormHandler>,
     /// The animation area's door (`webapi_animation::doors`): the
     /// Document's AnimationEngine.
     pub animation: Option<Rc<dyn webapi_animation::doors::AnimationHost>>,

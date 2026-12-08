@@ -182,8 +182,19 @@ impl RealmEventHost for DOMJavaScriptBindings {
             constructed,
         )
     }
+    /// EventTarget::dispatchEventForBindings of a script-dispatched Event
+    /// through the frame's event dispatcher, in the calling ScriptState with
+    /// the Event in flight (`ActiveSyntheticDispatch`) read when the call
+    /// runs.
     fn SyntheticDispatcher(&self) -> Option<SyntheticEventHandler> {
-        self.services.host.dispatch_synthetic.clone()
+        self.native_store.FrameInteraction()?;
+        let store = self.native_store.clone();
+        let synthetic = self.services.SyntheticDispatchSource();
+        Some(Rc::new(move |event: EventRef, target: HostObjectId, runtime: &mut dyn JavaScriptHostRuntime| {
+            store.WithFrameInteraction(runtime, synthetic(), |engine, document| {
+                engine.DispatchEventForBindings(event, target, document);
+            });
+        }))
     }
     fn RealmIsValid(&self) -> bool {
         self.runtime_realm.IsValid()
@@ -264,20 +275,6 @@ impl DOMJavaScriptBindings {
         )
     }
 
-    pub fn SetSyntheticEventHandler(&mut self, handler: Option<SyntheticEventHandler>) {
-        self.services.host.dispatch_synthetic = handler;
-    }
-
-    pub fn SetFormDataConstructor(&mut self, constructor: Option<doors::FormDataConstructor>) {
-        self.native_store.BindFormDataConstructor(constructor);
-    }
-
-    pub fn SetFormSubmissionHandler(
-        &mut self,
-        handler: Option<webapi_html::doors::SubmitFormHandler>,
-    ) {
-        self.services.host.submit_form = handler;
-    }
 }
 
 #[cfg(test)]

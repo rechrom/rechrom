@@ -499,27 +499,30 @@ impl DOMJavaScriptBindings {
         // Copy callback out of bindings
         //
         // caller executes only after host/window/DOM borrows are released.
+        // HTMLElement::focus / blur (element.cc Element::focus, blur) on the
+        // frame's FocusController, in this call's ScriptState.
         if call.operation == HostOperation::kCall && matches!(member, "focus" | "blur") {
-            let handler = self.change_focus.clone();
+            let store = self.native_store.clone();
             let focus = member == "focus";
             return Some(Box::new(move |runtime| {
-                if let Some(handler) = handler {
-                    handler(id, focus, runtime);
-                }
+                store.WithFrameInteraction(runtime, None, |engine, document| {
+                    engine.FocusElementFromScript(document, id, focus)
+                });
                 HostResult::default()
             }));
         }
-        // HTMLElement::click (a host member of the generated HTMLElement):
-        // the Page's simulated click from script.
+        // HTMLElement::click (html_element.cc:3689-3695, a host member of the
+        // generated HTMLElement): DispatchSimulatedClick(nullptr,
+        // kFromScript) through the frame's event dispatcher.
         if call.operation == HostOperation::kCall && member == "click" {
             if !self.ImplementsDOMInterface(id, "HTMLElement") {
                 return Some(Box::new(|_| Self::type_error("Illegal invocation")));
             }
-            let handler = self.simulated_click.clone();
+            let store = self.native_store.clone();
             return Some(Box::new(move |runtime| {
-                if let Some(handler) = handler {
-                    handler(id, runtime);
-                }
+                store.WithFrameInteraction(runtime, None, |engine, document| {
+                    engine.DispatchSimulatedClickFromScript(id, document)
+                });
                 HostResult::default()
             }));
         }
@@ -529,16 +532,20 @@ impl DOMJavaScriptBindings {
             if !webapi_html::form_validation::IsValidationTarget(&self.document, id) {
                 return Some(Box::new(|_| Self::type_error("Illegal invocation")));
             }
-            let handler = self.services.host.validate_form.clone();
+            // ListedElement / HTMLFormElement checkValidity and
+            // reportValidity on the frame's form owners.
+            let store = self.native_store.clone();
             let report = member == "reportValidity";
-            return Some(Box::new(move |runtime| match handler {
-                Some(handler) => match handler(id, report, runtime) {
-                    Ok(value) => Self::value(HostValue::Boolean(value)),
-                    Err(error) => {
+            return Some(Box::new(move |runtime| {
+                match store.WithFrameInteraction(runtime, None, |engine, document| {
+                    engine.CheckValidity(document, id, report)
+                }) {
+                    Some(Ok(value)) => Self::value(HostValue::Boolean(value)),
+                    Some(Err(error)) => {
                         Self::type_error(&format!("Form validation service required: {error:?}"))
                     }
-                },
-                None => Self::type_error("Native validation dispatcher required"),
+                    None => Self::type_error("Native validation dispatcher required"),
+                }
             }));
         }
         if call.operation == HostOperation::kCall && matches!(member, "submit" | "requestSubmit") {
@@ -561,12 +568,14 @@ impl DOMJavaScriptBindings {
                     return Some(Box::new(move |_| error));
                 }
             }
-            let handler = self.services.host.submit_form.clone();
+            // HTMLFormElement::submit / requestSubmit on the frame's form
+            // owner; the submission completes before the call returns.
+            let store = self.native_store.clone();
             let dispatch_event = member == "requestSubmit";
             return Some(Box::new(move |runtime| {
-                if let Some(handler) = handler {
-                    handler(id, submitter, dispatch_event, runtime);
-                }
+                store.WithFrameInteraction(runtime, None, |engine, document| {
+                    let _ = engine.SubmitForm(document, id, submitter, dispatch_event);
+                });
                 HostResult::default()
             }));
         }

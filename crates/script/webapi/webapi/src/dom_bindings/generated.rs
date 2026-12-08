@@ -239,10 +239,10 @@ impl DOMJavaScriptBindings {
                 }
                 result
             }
-            // TextControlElement selection through Interaction's retained
-            // selection owner (the Page's TextControlSelectionHost door).
+            // TextControlElement selection through the frame's Interaction
+            // (its retained SelectionState).
             GeneratedOperation::Html(HTMLOperation::TextSelection(request)) => {
-                let host = self.services.host.text_control_selection.clone();
+                let host = self.TextControlSelectionHost();
                 webapi_html::text_control_selection::Run(
                     request,
                     receiver,

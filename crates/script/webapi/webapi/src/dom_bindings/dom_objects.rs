@@ -74,8 +74,9 @@ impl DOMJavaScriptBindings {
         member: &str,
         arguments: &[HostValue],
     ) -> Option<HostResult> {
-        let selection = self.services.host.selection.as_ref();
-        self.DOMArea().DispatchDOMObject(receiver, operation, member, arguments, &|nodes| self.StaticNodeList(nodes), selection)
+        // DOMSelection over the frame's FrameSelection.
+        let selection = self.DOMSelectionHost();
+        self.DOMArea().DispatchDOMObject(receiver, operation, member, arguments, &|nodes| self.StaticNodeList(nodes), selection.as_ref())
     }
 
     pub(super) fn ConstructDOMObject(&self, interface: &str, arguments: &[HostValue]) -> Option<HostResult> {

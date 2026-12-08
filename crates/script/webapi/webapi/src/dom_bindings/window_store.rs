@@ -39,6 +39,17 @@ mod animation_port;
 type Invocation<'a, 'r> = EventInvocation<'a, 'r, WindowWrapperStore>;
 type ScriptState<'a, 'r> = ScriptStateInvocation<'a, 'r, WindowWrapperStore>;
 
+/// LocalDOMWindow::GetFrame()'s Interaction (EventHandler, FrameSelection,
+/// Editor, FocusController, the CloseWatcher stack, HTMLFormElement
+/// submission) over the Window's Document, bound once per Window
+/// (`DOMJavaScriptBindings::BindInteraction`). The areas call it directly,
+/// each call lending its own runtime as the turn's script.
+#[derive(Clone)]
+pub(super) struct FrameInteraction {
+    pub(super) engine: interaction::Interaction<'static>,
+    pub(super) document: Rc<RefCell<DOM>>,
+}
+
 pub(super) struct WindowWrapperStore {
     self_: Weak<Self>,
     wrappers: WrapperStore<dyn ScriptNativeObject>,
@@ -48,10 +59,11 @@ pub(super) struct WindowWrapperStore {
     fetch: WindowFetchState,
     gpu: webapi_webgpu::window_gpu::WindowGPUState,
     pub(super) observers: webapi_dom::observers::WindowObservers,
-    // The Page's doors into the HTML area (form construction, the
-    // CloseWatcher stack) and the Window's CustomElementRegistry.
-    form_data_constructor: RefCell<Option<doors::FormDataConstructor>>,
-    close_watcher_host: RefCell<Option<doors::CloseWatcherHost>>,
+    // LocalDOMWindow::GetFrame()'s Interaction, which the areas call
+    // directly (form construction, the CloseWatcher stack, focus, click,
+    // selection, editing, pointer capture), and the Window's
+    // CustomElementRegistry.
+    frame_interaction: RefCell<Option<FrameInteraction>>,
     custom_elements: Rc<webapi_html::custom_element_registry::NativeCustomElementRegistry>,
     // The Window's Animation / KeyframeEffect / DocumentTimeline objects
     // (`webapi_animation::window_animations`, `animation_port`).
@@ -127,8 +139,7 @@ impl WindowWrapperStore {
             fetch: Default::default(),
             gpu: Default::default(),
             observers: Default::default(),
-            form_data_constructor: Default::default(),
-            close_watcher_host: Default::default(),
+            frame_interaction: Default::default(),
             custom_elements: Default::default(),
             animation: Default::default(),
         });
@@ -159,8 +170,102 @@ impl WindowWrapperStore {
 
     // ---- Page edges (doors bound by the Page) ----
     pub(super) fn BindScheduler(&self, scheduler: AbortTaskScheduler) { self.fetch.abort.BindScheduler(scheduler) }
-    pub(super) fn BindCloseWatcherHost(&self, host: doors::CloseWatcherHost) { *self.close_watcher_host.borrow_mut() = Some(host) }
-    pub(super) fn BindFormDataConstructor(&self, constructor: Option<doors::FormDataConstructor>) { *self.form_data_constructor.borrow_mut() = constructor }
+    pub(super) fn BindFrameInteraction(&self, frame: FrameInteraction) { *self.frame_interaction.borrow_mut() = Some(frame) }
+    /// The frame's Interaction, while the Window has one.
+    pub(super) fn FrameInteraction(&self) -> Option<FrameInteraction> { self.frame_interaction.borrow().clone() }
+    /// One binding call on the frame's Interaction with `runtime` lent as
+    /// the turn's script (the Window's ScriptState; `synthetic` is the
+    /// script-dispatched Event in flight): the frame's listeners run in it,
+    /// each entering its own ScriptState (JSBasedEventListener::Invoke), and
+    /// the form submissions the call prepared complete before it returns.
+    /// None when the Window has no frame Interaction.
+    pub(super) fn WithFrameInteraction<T>(
+        &self,
+        runtime: &mut dyn JavaScriptHostRuntime,
+        synthetic: Option<(HostValue, HostObjectId)>,
+        run: impl FnOnce(&interaction::Interaction<'_>, &Rc<RefCell<DOM>>) -> T,
+    ) -> Option<T> {
+        let frame = self.FrameInteraction()?;
+        let invocation = ScriptStateInvocation::new(self, runtime, synthetic);
+        let scoped = frame.engine.WithScriptInvocation(&invocation);
+        let result = run(&scoped, &frame.document);
+        scoped.CompleteFormSubmissions(&frame.document);
+        Some(result)
+    }
+    /// Document.execCommand (editor_command.cc) on the frame's Editor: the
+    /// command is prepared in this call's ScriptState, the value checked by
+    /// Trusted Types in the same runtime, then executed.
+    pub(super) fn ExecuteEditorCommand(
+        &self,
+        name: &str,
+        check_value: &mut webapi_dom::doors::DocumentEditorCommandValueCheck<'_>,
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> HostResult {
+        use javascript::javascript_runtime::JavaScriptExceptionKind;
+        let Some(frame) = self.FrameInteraction() else {
+            return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Editing command service required");
+        };
+        let invocation = ScriptStateInvocation::new(self, runtime, None);
+        let scoped = frame.engine.WithScriptInvocation(&invocation);
+        let result = (|| {
+            let prepared = match scoped.PrepareDocumentEditorCommand(&frame.document, name) {
+                Ok(Some(prepared)) => prepared,
+                Ok(None) => {
+                    return HostResult { value: HostValue::Boolean(false), ..Default::default() };
+                }
+                Err(error) => {
+                    return HostResult::Failure(
+                        JavaScriptExceptionKind::kTypeError,
+                        &format!("Editing command service required: {error:?}"),
+                    );
+                }
+            };
+            let html = prepared.IsValueInterpretedAsHtml();
+            let value = match invocation.WithRuntime(|runtime| check_value(html, runtime)) {
+                Ok(value) => value,
+                Err(error) => return error,
+            };
+            match prepared.Execute(&value) {
+                Ok(value) => HostResult { value: HostValue::Boolean(value), ..Default::default() },
+                Err(error) => HostResult::Failure(
+                    JavaScriptExceptionKind::kTypeError,
+                    &format!("Editing command service required: {error:?}"),
+                ),
+            }
+        })();
+        scoped.CompleteFormSubmissions(&frame.document);
+        result
+    }
+    /// The CloseWatcher stack of the frame's Document (Interaction's
+    /// popup lifecycle), its invocation run in the calling ScriptState.
+    fn CloseWatcherHost(&self) -> Option<doors::CloseWatcherHost> {
+        let frame = self.FrameInteraction()?;
+        let (create, destroy) = (frame.clone(), frame);
+        let store = self.self_.clone();
+        Some(doors::CloseWatcherHost {
+            create: Rc::new(move |host_id, target, aborted| {
+                create
+                    .engine
+                    .CreateScriptCloseWatcher(&create.document, host_id, target, aborted)
+                    .map_err(|error| error.to_string())
+            }),
+            invoke: Rc::new(move |watcher, request, runtime| {
+                let store = store
+                    .upgrade()
+                    .ok_or_else(|| String::from("the CloseWatcher's Window is gone"))?;
+                store
+                    .WithFrameInteraction(runtime, None, |engine, document| {
+                        engine
+                            .InvokeScriptCloseWatcher(document, watcher, request)
+                            .map_err(|error| error.to_string())
+                    })
+                    .unwrap_or_else(|| Err(String::from("the CloseWatcher's frame is gone")))
+            }),
+            destroy: Rc::new(move |watcher| {
+                destroy.engine.DestroyScriptCloseWatcher(&destroy.document, watcher)
+            }),
+        })
+    }
     /// One task with the realm runtime on the Window's host task queue (the
     /// Page's timeout door); `false` before the door is bound.
     pub(super) fn PostWindowTask(&self, task: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool { self.fetch.abort.PostTask(task) }
@@ -263,7 +368,9 @@ impl WindowWrapperStore {
         }
         self.PerformanceContextDestroyed();
         self.GPUContextDestroyed();
-        if let Some(host) = self.close_watcher_host.borrow_mut().take() {
+        let host = self.CloseWatcherHost();
+        *self.frame_interaction.borrow_mut() = None;
+        if let Some(host) = host {
             webapi_html::close_watcher::ContextDestroyed(&host, &self.wrappers.Objects());
         }
         webapi_fetch::abort_context::ContextDestroyed(self, &self.wrappers.Objects());
@@ -330,7 +437,25 @@ impl WindowFetchStore for WindowWrapperStore {
     fn AddResourceTiming(&self, name: String, initiator_type: &str, start: f64, end: f64) { WindowMembers::AddResourceTiming(self, name, initiator_type, start, end) }
     // Two areas (and a Page door): FormData over html's form construction.
     fn ConstructFormData(&self, args: &[HostValue], runtime: &mut dyn JavaScriptHostRuntime) -> HostResult {
-        let constructor = self.form_data_constructor.borrow().clone();
+        // FormData::Create(form, submitter) on the frame's HTMLFormElement
+        // submission owner, in this call's ScriptState.
+        let store = self.self_.clone();
+        let constructor: Option<doors::FormDataConstructor> = self.FrameInteraction().map(|_| {
+            Rc::new(move |form, submitter, runtime: &mut dyn JavaScriptHostRuntime| {
+                let store = store.upgrade().ok_or(
+                    interaction::fileapi::FormDataConstructionError::InvalidState(
+                        "The form's Window is no longer active.",
+                    ),
+                )?;
+                store
+                    .WithFrameInteraction(runtime, None, |engine, document| {
+                        engine.ConstructFormData(document, form, submitter)
+                    })
+                    .unwrap_or(Err(interaction::fileapi::FormDataConstructionError::InvalidState(
+                        "The form's Frame is no longer active.",
+                    )))
+            }) as doors::FormDataConstructor
+        });
         webapi_html::form_data::ConstructFormData(self, constructor, args, runtime)
     }
     // Two areas: an AbortSignal's EventTarget is the events area's listener target.
@@ -389,8 +514,8 @@ impl webapi_html::close_watcher::CloseWatcherBindings for WindowWrapperStore {
             }
         })
     }
-    // A Page door.
-    fn Host(&self) -> Option<doors::CloseWatcherHost> { self.close_watcher_host.borrow().clone() }
+    // The frame's Interaction.
+    fn Host(&self) -> Option<doors::CloseWatcherHost> { self.CloseWatcherHost() }
 }
 
 // ---- Page edges: the Window's Navigation and History owners and invocations ----

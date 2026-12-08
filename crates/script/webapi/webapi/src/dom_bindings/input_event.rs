@@ -10,11 +10,12 @@ impl DOMJavaScriptBindings {
     /// over the Page's zoom, image-resource and event-target doors.
     pub(super) fn SetInputDataTransferDragImage(&mut self, receiver: HostObjectId, arguments: &[HostValue]) -> HostResult {
         let (host, graph) = (&self.services.host, &self.host_graph);
+        let resolve_event_target = self.DOMEventTargetResolver();
         let services = webapi_events::data_transfer::DragImageServices {
             document: &self.document,
             read_layout_zoom: host.read_layout_zoom.as_deref(),
             retain_drag_image: host.retain_drag_image.as_deref(),
-            resolve_event_target: host.resolve_event_target.as_deref(),
+            resolve_event_target: resolve_event_target.as_deref(),
             publish: &|change| graph.Publish([change]),
         };
         webapi_events::data_transfer::SetDragImageOn(&*self.native_store, &services, receiver, arguments)

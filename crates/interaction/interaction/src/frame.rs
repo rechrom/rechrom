@@ -1882,6 +1882,24 @@ impl<'a> Interaction<'a> {
     /// 6c1d401f): DispatchSimulatedClick(nullptr, kFromScript) on `target`
     /// through the frame's EventDispatcher (event_dispatcher.cc:95-157,
     /// which skips an element already dispatching a simulated click).
+    /// HTMLElement::focus() / blur() from script (element.cc Element::focus
+    /// → FocusController::SetFocusedElement, Element::blur): the frame's
+    /// focus and blur events, in this scope's listener turn.
+    pub fn FocusElementFromScript(&self, document: &InteractionDocument, node: u64, focus: bool) {
+        use crate::input_event::{FocusEvent, FocusEventType};
+        let _ = self.DispatchTargeted(
+            &InputEvent::Focus(FocusEvent {
+                r#type: if focus {
+                    FocusEventType::kFocus
+                } else {
+                    FocusEventType::kBlur
+                },
+                target_node_id: node,
+                related_target_node_id: None,
+            }),
+            document,
+        );
+    }
     pub fn DispatchSimulatedClickFromScript(&self, target: u64, document: &InteractionDocument) {
         use interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope;
         let _emit_state = self.ExitGuard();
