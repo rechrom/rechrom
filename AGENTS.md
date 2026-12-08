@@ -86,8 +86,14 @@ code does. `tools/crate_ladder`
 (`browser_runs_rendering_updates_only_from_page_lifecycle`) enforces it.
 The Page has three state concepts, as Blink's Page / LocalFrame / Document:
 the Page's state (`PageState`, living for the Page: page-level engines,
-the `ChromeClientImpl`, compositor routing, the `FrameTree`; it holds no
-loader, Window, script engine or frame client), each frame (`LocalFrame`:
+the `ChromeClientImpl`, the local root's `WebFrameWidget` with its
+`LayerTreeView` (`page/widget.rs`: cc's main half, the widget's
+`LayerTreeHostClient` and the compositor task runners), the
+`VisualViewport` (`page/visual_viewport.rs`), the `PageSettings`
+(preferred color scheme, forced colors, editing text settings), the
+`FrameTree`; it holds no loader, Window, script engine or frame client;
+the Page's activation and focus are the Interaction FocusController's),
+each frame (`LocalFrame`:
 the main frame `FrameTree::main_frame` or an iframe; identity, tree links,
 owner element, its `FrameLoader`, its one `LocalFrameClientImpl` and its
 session-history match state) and each frame's current Document state
@@ -101,13 +107,18 @@ navigation, in the main frame as in an iframe, replaces only that frame's
 NavigationControllerImpl) is `page/session_history.rs` over the frame
 tree and each frame's client. Frame code reaches upward through the frame
 (`page/frame_api.rs`: `LocalFrame::Page`, `Parent`, `CurrentDocument`,
-`Client`, `ScheduleAnimation`, `ScheduleVisualUpdate`), not by holding the
-`PageState`. Interaction reaches each frame through its doors, attached
+`Client`, `ScheduleAnimation`, `ScheduleVisualUpdate`), and the widget
+through its local root (`WebFrameWidget::LocalRoot`, `Page`), not by
+holding the `PageState`. Interaction reaches each frame through its doors, attached
 per frame by `InteractionEngine::Attach`: `FrameHost` (Blink
 LocalFrameView, `page/frame_view_host.rs`), `ChromeClient` (the Page's
 `ChromeClientImpl`), `LocalFrameClient` (the frame's navigation client,
 `page/anchor_navigation.rs`) and `FrameScheduler`
-(`page/frame_scheduler.rs`); its outputs return through one Page sink to
+(`page/frame_scheduler.rs`: handle-only tasks whose bodies stay in the
+frame's Interaction and run back as `InteractionMutation::RunTask`, the
+form-submission task included); besides these the browser implements only
+the cited `EditingMarkupSerializer` and the `HostInputClock` /
+`EventClock` clocks. Its outputs return through one Page sink to
 the frame that produced them (`LocalFrame::ApplyInteractionOutput`).
 Per-document owners are one type for the main frame and an iframe and hold
 the `FrameDocument` they serve (`Weak<FrameDocument>`, reaching the frame
@@ -117,12 +128,13 @@ the local root; local-root state branches on `IsLocalRoot()`).
 `tools/crate_ladder` (`browser_frame_model_names_no_retired_concepts`,
 `browser_adds_no_root_child_owner_split`,
 `browser_reaches_frame_tree_through_accessor`,
-`browser_frame_code_page_access_only_goes_down`,
+`browser_frame_code_names_no_page_state`,
 `browser_main_frame_branches_are_cited`,
 `browser_page_owns_no_loader_or_script`, `one_local_frame_client_impl`)
 keeps retired frame names and Root/Child owner splits out, keeps the frame
-tree behind `PageState::FrameTree()`, ratchets frame code's direct
-`PageState` use down, requires a Blink citation for each main-frame
+tree behind `PageState::FrameTree()`, bans `PageState` from frame code
+outside the Page core files (lifecycle, construction, frame API,
+ChromeClientImpl), requires a Blink citation for each main-frame
 branch, keeps loader, script and frame-client owners off the Page and
 keeps one `loader::LocalFrameClient` implementation.
 The application embedding (`apps/rechrom`) supplies platform services,
@@ -143,8 +155,8 @@ document thread and pushes its artifact inside `ProxyMain::BeginMainFrame`; no
 | # | Boundary | Interface | How data crosses |
 |---|---|---|---|
 | 1 | Loader → DOM | `loader_network` request/response bytes feed `loader`'s `HTMLDocumentParser` (`html_parser`); edits are `dom::DOMMutation`; navigation lifecycle is `loader::LoaderMutation` → `LoaderEffect`, with `loader::ScriptHost` as the only injected service (parser-blocking script runs mid-parse). | The parser builds into the Page's shared `Rc<RefCell<DOM>>` owner. |
-| 2 | DOM → Style | Doors on `style::StyleEngine`: `Apply(&mut DOM, StyleMutation) -> LifecycleInvalidation` for every outside input (media values, font metrics, theme, interaction and page-focus state, ...; Blink `StyleEngine::MediaQueryAffectingValueChanged` and friends) and `Update(&mut DOM) -> Result<StyleUpdateResult, DocumentStyleError>` for the lifecycle (Blink `Document::UpdateStyleAndLayoutTree`); `UpdateForElement` resolves one script-queried element (`Element::EnsureComputedStyle`); `Query()` is the borrowed read view. | Style reads the live DOM, its sheets and the media values `Apply` stored, and stores each `ComputedStyle` owner on its element. |
-| 3 | Style → Layout | Doors on `layout::LayoutEngine`: `Apply(LayoutMutation<'_>) -> LifecycleInvalidation` for every outside input (each variant cites its Blink call), `Update(Until) -> LayoutUpdateResult` for the layout lifecycle (Blink `LocalFrameView::UpdateLayout`; `Until` names the provisional, layout-clean, pre-paint, paint-input and retained-scroll targets), `GetLayoutResult()`, which lends the resident root fragment as a borrowed `LayoutPaintOutput<'_>` (boundary 4), and `Query()`, the borrowed `layout::queries::LayoutQuery` read view; `LayoutEngine::new` takes the registry `CreateLayoutRegistry` builds; the `LayoutMutation::TreeUpdate(&mut dyn FnMut(&mut LayoutTreeUpdate))` variant lends Layout's tree builder for one synchronous attach transaction. Side commands (form controls, selection, scroll, pointer, event registry) are `LayoutMutation` family variants; engine queries are borrowed `layout::queries` views; the facade topics are `layout::{registry, mutation, lifecycle, result, queries, values, object}`. | DOM's `LayoutTreeBuilder` attaches layout objects in place, sharing the same `ComputedStyle` owner. |
+| 2 | DOM → Style | Doors on `style::StyleEngine`: `Apply(&mut DOM, StyleMutation) -> LifecycleInvalidation` for every outside input (media values, font metrics, theme, interaction and page-focus state, ...; Blink `StyleEngine::MediaQueryAffectingValueChanged` and friends), each sent once by the writer of its fact (the frame's media facts as a typed value, never a copied constraint snapshot), and `Update(&mut DOM) -> Result<StyleUpdateResult, DocumentStyleError>` for the lifecycle (Blink `Document::UpdateStyleAndLayoutTree`); `UpdateForElement` resolves one script-queried element (`Element::EnsureComputedStyle`); `Query()` is the borrowed read view. | Style reads the live DOM, its sheets and the media values `Apply` stored, and stores each `ComputedStyle` owner on its element. |
+| 3 | Style → Layout | Doors on `layout::LayoutEngine`: `Apply(LayoutMutation<'_>) -> LifecycleInvalidation` for every outside input (each variant cites its Blink call; the frame environment arrives as typed mutations from each fact's writer, `SetLayoutSize` from LocalFrameView::SetLayoutSizeInternal and `SetFrameEnvironment` for device scale, zoom, theme and settings, never as a `ConstraintSpace` snapshot diffed on each layout), `Update(Until) -> LayoutUpdateResult` for the layout lifecycle (Blink `LocalFrameView::UpdateLayout`; `Until` names the provisional, layout-clean, pre-paint, paint-input and retained-scroll targets), `GetLayoutResult()`, which lends the resident root fragment as a borrowed `LayoutPaintOutput<'_>` (boundary 4), and `Query()`, the borrowed `layout::queries::LayoutQuery` read view; `LayoutEngine::new` takes the registry `CreateLayoutRegistry` builds; the `LayoutMutation::TreeUpdate(&mut dyn FnMut(&mut LayoutTreeUpdate))` variant lends Layout's tree builder for one synchronous attach transaction. Side commands (form controls, selection, scroll, pointer, event registry) are `LayoutMutation` family variants; engine queries are borrowed `layout::queries` views; the facade topics are `layout::{registry, mutation, lifecycle, result, queries, values, object}`. | DOM's `LayoutTreeBuilder` attaches layout objects in place, sharing the same `ComputedStyle` owner. |
 | 4 | Layout → Paint | Two doors on `PaintEngine`: `Apply(PaintMutation) -> LifecycleInvalidation` for every outside input (resources, viewport, cc layers, deferred property updates, scroll offsets) and `Update(PaintUpdateInput { layout, dom, frames, editing, lifecycle, document }, Until) -> PaintUpdateResult` for the lifecycle (Blink `LocalFrameView::UpdateLifecyclePhases(target)`); Paint chooses how PrePaint starts from its own state. `Update` leases `dom` (and each child frame's `dom`) as Layout's `DocumentLease` for the call, so LayoutObjects read their nodes (Blink `LayoutObject::GetNode`); synchronous readers over `Query()` / `GetLayoutResult()` hold a `layout::lifecycle::DocumentLease` / `HeldDocumentLease` over the Document they borrow. `layout` is the borrowed root fragment `LayoutEngine::GetLayoutResult()` lends (`LayoutPaintOutput<'_>`, Blink `LayoutView::GetPhysicalFragment(0)`), walked with `PaintFragmentCursor`; nothing is taken out of Layout and returned. Paint writes FragmentData through that shared borrow (sequence-confined sidecar cells) and validates the painted clients in its own commit. | Paint walks the resident fragments and their attached Paint sidecars in place. |
 | 5 | Paint → Layerize | Doors on `layerize::LayerizeEngine`: `Apply(LayerizeMutation) -> LifecycleInvalidation` for every outside input and `Update(LayerizeUpdateInput { artifact }) -> Result<LayerizeUpdateResult, LayerizeError>`, which runs Blink's `PaintArtifactCompositor::Update` over the `PaintArtifact`, viewport and scroll translations (Blink `LocalFrameView::PushPaintArtifactToCompositor`); cc's `UpdateLayers` / `WillCommit` run inside `ProxyMain::BeginMainFrame`; `Query()` is the borrowed read view. The Page names only `layerize::{LayerizeEngine, mutation, queries, host, commit}`. | Borrowed artifact on the document sequence. |
 | 6 | Layerize → Compositor | `layerize::commit` (the ProxyMain side is `layerize::host`; commit deferral is `ProxyMain::Start/StopDeferringCommits`): impl → main `BeginMainFrame` with impl deltas as values; main → impl `ReadyToCommit(CommitState)` or `BeginMainFrameAborted`; impl `FinishCommit` pushes dirty main-layer and animation properties through the push-target traits. The impl side takes the ProxyMain → ProxyImpl tasks through one door, `compositor::CompositorEngine::RunMainThreadTask(MainToImplTask)` (`NotifyReadyToCommit`, `BeginMainFrameAborted`, ...), and posts `ImplToMainTask`s on the `to_main` queue it was built with. | `CommitState` moved (cc property trees as a value inside it); main layers stay on main and are borrowed through `ThreadUnsafeCommitState` while main is parked (`ProtectedCommitLease`, `CompletionEvent`); display lists and paint records share their existing `Arc`. `compositor` may use only `layerize_commit` (re-exported to the Page as `layerize::commit`); no Layerize package depends on `compositor`. |
@@ -773,7 +785,10 @@ swap/present are host responsibilities.
   LCD text; no global statics); `Query()` (a `FontEngineQuery` read view);
   the `&mut` compute calls `Shape`, `GetMetrics`, `MeasureTextForStyle`,
   `ResolveFont`, `ResolvedFaces` and `PrepareSystemQuery`, which return
-  `FontCompute` / `FontPending` when a host lookup is needed; and
+  `FontCompute` / `FontPending` when a host lookup is needed;
+  `CompleteSystemQueries(&mut dyn SystemFontProvider)`, through which the
+  Page lends its platform font service so the engine completes the
+  system-font misses it recorded (FontCache's platform half); and
   `TakeMetrics()`, the per-frame `FontEngineMetrics` the Page drains. A
   Blink call between platform/fonts and core is a direct call through these
   doors or an injected embedder service (FontSelector is a constructor
