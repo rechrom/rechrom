@@ -11,26 +11,25 @@ impl LocalFrame {
     pub(crate) fn Tree(&self) -> Option<Rc<FrameTree>> {
         self.domain.upgrade()
     }
-    /// Frame::IsMainFrame.
+    /// Frame::IsMainFrame (frame.h: `!Tree().Parent()`). Every child
+    /// LocalFrame is created for its owner element (FrameTree::Create); the
+    /// main frame alone has none.
     pub(crate) fn IsMainFrame(&self) -> bool {
-        self.Tree()
-            .is_some_and(|tree| tree.root == self.state.Identity())
+        self.state.Owner().is_none()
     }
-    /// LocalFrame::IsLocalRoot. Rechrom's Page is the one local root: its
-    /// main frame owns the widget, the PaintController and the cc main
-    /// half; every child frame renders through it.
+    /// LocalFrame::IsLocalRoot. Rechrom's Page is the one local root: the
+    /// frame without a parent owns the widget, the PaintController and the
+    /// cc main half; every child frame renders through it.
     pub(crate) fn IsLocalRoot(&self) -> bool {
-        self.IsMainFrame()
+        self.state.Owner().is_none()
     }
     /// Frame::GetPage.
     pub(crate) fn Page(&self) -> Option<Rc<PageState>> {
         self.Tree()?.Page()
     }
-    /// Frame::Parent (None for the main frame).
+    /// Frame::Parent (None for the main frame, which has no owner element).
     pub(crate) fn Parent(&self) -> Option<Rc<LocalFrame>> {
-        if self.IsMainFrame() {
-            return None;
-        }
+        self.state.Owner()?;
         self.Tree()?.FrameOrMain(self.parent)
     }
     /// LocalFrame::GetDocument: the frame's current Document.

@@ -209,7 +209,9 @@ pub(super) fn PreparePrePaintClean(frame: &LocalFrame) -> Result<(), FrameViewEr
 /// after its own lifecycle preparation.
 #[allow(non_snake_case)]
 pub(super) fn UpdateStyleAndLayoutTreeForNode(frame: &LocalFrame, doc: &FrameDocument, node: u64) {
-    if !frame.IsMainFrame() {
+    // A child frame's lifecycle runs inside its local root's
+    // (LocalFrameView::UpdateLifecyclePhases walks every local frame).
+    if !frame.IsLocalRoot() {
         let document = doc.document.borrow();
         assert!(
             document.GetDocument().Lifecycle().GetState()
@@ -316,9 +318,10 @@ impl FrameHost for FrameViewHost {
             let constraints = doc.constraints.try_borrow().map_err(|_| FrameViewError::Busy)?;
             (constraints.device_pixel_ratio, constraints.layout_zoom_factor)
         };
-        // LocalFrameView::Size: the main frame's view is sized by the Page's
-        // available size; a child's view carries its own size.
-        let physical_size = if local.IsMainFrame() {
+        // LocalFrameView::Size: the local root's view is sized by the
+        // widget (the Page's available size); a child's view carries its own
+        // size.
+        let physical_size = if local.IsLocalRoot() {
             let constraints = page.constraints.try_borrow().map_err(|_| FrameViewError::Busy)?;
             foundation::PhysicalSize::new(
                 foundation::LayoutUnit::from_f64(constraints.available_size.width),
@@ -363,6 +366,8 @@ impl FrameHost for FrameViewHost {
             }
         };
         let state = FrameViewState {
+            // Blink: LocalFrameView::GetScrollableArea returns the
+            // RootFrameViewport only for the main frame (local_frame_view.cc).
             is_main_frame: local.IsMainFrame(),
             attached: local.state.Lifecycle().GetState()
                 == dom::frame_lifecycle::FrameLifecycleState::Attached,
@@ -546,16 +551,19 @@ impl FrameHost for FrameViewHost {
         {
             return;
         }
-        if local.IsMainFrame() {
-            // The local root's scroll runs through the Page, whose lifecycle
-            // drains the retained-scroll update queue.
+        let target = mutation.target_node_id;
+        if local.IsLocalRoot() {
             if let Some(page) = local.Page() {
-                page.SetScrollOffset(mutation);
+                page.EndAnimationPaintBatch();
             }
+        }
+        let invalidation = doc.SetScrollOffset(mutation);
+        if local.IsLocalRoot() {
+            // The local root's lifecycle drains its retained-scroll update
+            // queue; the offset change reaches its frame's owners.
+            local.ApplyInvalidation(invalidation);
             return;
         }
-        let target = mutation.target_node_id;
-        let invalidation = doc.SetScrollOffset(mutation);
         // The child frame repaints through its own document-wide paint
         // invalidation below; only the main frame's lifecycle drains the
         // retained-scroll update queue (PageState::ApplyPendingScrollUpdates),

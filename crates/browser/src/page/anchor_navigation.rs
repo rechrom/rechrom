@@ -145,6 +145,8 @@ impl FrameNavigationClient {
             .is_some_and(|engine| engine.Query().HasTransientUserActivation())
     }
     fn IsMainFrame(&self) -> bool {
+        // Blink: LocalFrame::IsMainFrame, read by FrameLoadRequest and the
+        // Navigation API top-level gate (navigation_api.cc).
         self.Frame().is_some_and(|frame| frame.IsMainFrame())
     }
     /// FrameLoader::GetDocumentLoader of the frame.
@@ -369,9 +371,11 @@ impl interaction::embedder::frame::doors::LocalFrameClient for FrameNavigationCl
                 weborigin::content_security_policy::CSPWorld::Isolated(invocation.WorldIdentity())
             });
         let source = document.document.borrow();
-        let top = (!self.IsMainFrame())
-            .then(|| domain.Document(domain.root))
-            .flatten();
+        // PingLoader::SendLinkAuditPing reads the top frame's Document
+        // (Frame::Tree().Top()) when the source is not that Document.
+        let top = domain
+            .Document(domain.root)
+            .filter(|top| !Rc::ptr_eq(top, &document.document));
         let top = top.as_ref().map(|top| top.borrow());
         document_resources::ping_loader::SendLinkAuditPing(
             &resources,
@@ -563,6 +567,8 @@ impl AnchorNavigationTarget for LocalNavigationTarget {
             }));
             return;
         }
+        // Blink: FrameLoader::StartNavigation's SetRequestContextFrameType
+        // (frame_loader.cc: kTopLevel for the main frame, kNested otherwise).
         request.SetFrameType(destination.IsMainFrame());
         if let (Some(invocation), Some(window)) = (invocation, destination.WindowNavigation()) {
             NavigationApiEnvironment::Navigate(

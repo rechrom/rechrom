@@ -1,5 +1,6 @@
-//! Page and PageState construction, the main frame's Document font owners
-//! and the local root's resets at a main-frame commit.
+//! Page and PageState construction and the local root's resets at a
+//! main-frame commit. The main frame installs its Documents through the
+//! LocalFrame path every frame takes (local_frame.rs).
 use super::*;
 
 /// Page construction.
@@ -105,60 +106,40 @@ impl Page {
     }
 }
 
-/// A main-frame Document's own font owners: its FontEngine, the
-/// CSSFontSelector over it and the inputs the Page publishes into the
-/// surviving ConstraintSpace once the Document is installed.
-struct MainDocumentFonts {
-    font_engine: font_engine::FontEngineHandle,
-    style_font_metrics: Rc<crate::page::lifecycle::style_step::StyleFontMetricsResolver>,
-    document_font_inputs: PageDocumentFontInputs,
-}
-
-/// PageState construction, the main frame's Document font owners and the
-/// local root's resets at a main-frame commit.
+/// PageState construction and the local root's resets at a main-frame
+/// commit.
 impl PageState {
     /// Page::Page: the Page's owners and its main LocalFrame, initialized as
-    /// FrameTree::Create initializes a child (FrameLoader::Init on the
-    /// frame's initial empty Document, the Document's install and the
-    /// frame's Interaction attach), plus the host binding: the main frame's
-    /// LocalFrameClientImpl wraps the host's WebLocalFrameClient. A
-    /// scripting Page's WindowAgent then creates the main frame's initial
-    /// Window (FrameLoader::Init's InitializeWindow for the initial empty
-    /// Document; a child frame's initial Window is created when script first
-    /// reaches it).
+    /// FrameTree::Create initializes a child (LocalFrame::InitMainFrame:
+    /// FrameLoader::Init on the frame's initial empty Document, the
+    /// Document's install and the frame's Interaction attach), plus the host
+    /// binding: the main frame's LocalFrameClientImpl wraps the host's
+    /// WebLocalFrameClient. A scripting Page's WindowAgent then creates the
+    /// main frame's initial Window (FrameLoader::Init's InitializeWindow for
+    /// the initial empty Document; a child frame's initial Window is created
+    /// when script first reaches it).
     pub(super) fn WithEngines(
         resource_engine: Rc<ResourceFetcher>,
         paint_engine: paint::PaintEngine,
         compositor_executors: (Arc<dyn executor::Executor>, Arc<dyn executor::Executor>),
-        mut constraints: ConstraintSpace,
+        constraints: ConstraintSpace,
         client: Rc<RefCell<dyn PageClient>>,
         scripting: Option<ScriptEnvironment>,
     ) -> Rc<Self> {
-        // The main frame's initial empty Document (FrameLoader::Init:
-        // about:blank with the initial empty document's security context).
-        let document = Rc::new(DocumentEngine::new());
-        {
-            let mut owner = document.borrow_mut();
-            let document = owner.GetDocumentMut();
-            document.SetIsInitialEmptyDocument(true);
-            document.SetDocumentURL("about:blank".into());
-            let origin = document.SecurityContext().Origin().clone();
-            document.InitializeSecurityContextForNavigation(origin, false);
-        }
         let platform_fonts = constraints.fonts.clone();
-        let (style_engine, fonts) = Self::PrepareMainDocumentEngines(
-            &document,
-            &mut constraints,
-            font_engine::mutation::FontContextVersion::default(),
-            false,
-        );
         let preferred_color_scheme = if constraints.preferred_color_scheme == 1 {
             PreferredColorScheme::kDark
         } else {
             PreferredColorScheme::kLight
         };
+        // FontCache's platform session; the main frame's first Document binds
+        // its own CSSFontSelector engine at its install
+        // (DidCommitMainFrameDocument).
         let system_fonts = crate::page::lifecycle::font_step::SystemFontSession::with_engine(
-            fonts.font_engine.clone(),
+            font_engine::FontEngineHandle::new(font_engine::FontEngine::new(
+                font_engine::mutation::FontContextVersion::default(),
+                constraints.font_backend_factory.clone(),
+            )),
             Box::new(platform::system_font_provider::BrowserSystemFontProvider::default()),
         );
         let visual_viewport_identity = foundation::NewUniqueObjectId();
@@ -302,21 +283,9 @@ impl PageState {
         // its initial empty Document installed as a child frame's is.
         let main_frame = state.MainFrame().clone();
         let web_client: Rc<RefCell<dyn WebLocalFrameClient>> = client;
-        main_frame.InitLoader(resource_engine.clone(), &document, web_client);
-        let resources =
-            FrameDocument::CreateFetcher(&main_frame, &document, resource_engine, constraints.clone());
-        let main = Self::CreateMainFrameDocument(
-            document,
-            style_engine,
-            layout::LayoutEngine::new(&crate::CreateLayoutRegistry()),
-            main_frame.View(),
-            constraints,
-            fonts,
-            BTreeSet::new(),
-        );
-        main_frame.ConnectDocument(&main, resources);
-        main_frame.InstallPreparedDocument(main.clone(), true);
-        main_frame.DidAttachDocument(&main);
+        let main = main_frame
+            .InitMainFrame(resource_engine, constraints, web_client)
+            .unwrap_or_else(|error| panic!("main LocalFrame initialization: {error:?}"));
         if state.window_agent.is_some() {
             let window = main_frame
                 .InitializeWindow(
@@ -330,135 +299,6 @@ impl PageState {
             }
         }
         state
-    }
-
-    /// The per-Document half of a main-frame Document's creation: the
-    /// Document binds its Window and becomes active, its StyleEngine is
-    /// created, and its FontEngine and CSSFontSelector are built over
-    /// `constraints`, which keeps the Document's font owner.
-    fn PrepareMainDocumentEngines(
-        document: &Rc<DocumentEngine>,
-        constraints: &mut ConstraintSpace,
-        font_context: font_engine::mutation::FontContextVersion,
-        replacing: bool,
-    ) -> (style::StyleEngine, MainDocumentFonts) {
-        document
-            .borrow()
-            .GetDocument()
-            .InitializeCanvasRuntimeFeatures(
-                constraints.canvas_draw_element_enabled,
-                foundation::RuntimeEnabledFeatures::ElementCanvasTransformEnabled(),
-            );
-        document.borrow_mut().GetDocumentMut().BindDOMWindow();
-        document.borrow().GetDocument().SetLifecycleActive(true);
-        let style_engine = style::StyleEngine::new(&document.borrow());
-        let mut font_engine = font_engine::FontEngine::new(
-            font_context,
-            constraints.font_backend_factory.clone(),
-        );
-        font_engine
-            .Apply(font_engine::mutation::FontMutation::DeviceScaleFactorChanged(
-            (constraints.device_pixel_ratio / constraints.layout_zoom_factor.max(f64::MIN_POSITIVE))
-                as f32,
-            ))
-            .expect("device scale factor mutation");
-        font_engine
-            .Apply(font_engine::mutation::FontMutation::SetFaces(
-                constraints.fonts.iter().cloned().collect(),
-            ))
-            .expect("initial font catalog mutation");
-        // WebViewImpl::UpdateFontRenderingFromRendererPrefs
-        // (web_view_impl.cc:3647-3668) stores the renderer preferences' system
-        // fonts and text rendering in FontCache before the document styles.
-        font_engine
-            .Apply(font_engine::mutation::FontMutation::SystemSettingsChanged(
-                platform::system_font_provider::PlatformSystemFontSettings().clone(),
-            ))
-            .expect("system font settings mutation");
-        font_engine
-            .Apply(font_engine::mutation::FontMutation::BindQueryCollector(
-                constraints.font_queries.clone(),
-            ))
-            .expect("query collector binding");
-        let font_engine = font_engine::FontEngineHandle::new(font_engine);
-        constraints.font_engine = Some(font_engine.clone());
-        let style_font_metrics = Rc::new(crate::page::lifecycle::style_step::StyleFontMetricsResolver::new(
-            constraints,
-        ));
-        let document_font_inputs = PageDocumentFontInputs::Initial(constraints);
-        document_font_inputs.pending.set(replacing);
-        (
-            style_engine,
-            MainDocumentFonts {
-                font_engine,
-                style_font_metrics,
-                document_font_inputs,
-            },
-        )
-    }
-
-    /// The main frame's FrameDocument for `document`, with its own
-    /// CSSFontSelector and the compositor animation removals it inherits.
-    fn CreateMainFrameDocument(
-        document: Rc<DocumentEngine>,
-        style_engine: style::StyleEngine,
-        layout_engine: layout::LayoutEngine,
-        view: Rc<local_frame::LocalFrameView>,
-        constraints: Rc<RefCell<ConstraintSpace>>,
-        fonts: MainDocumentFonts,
-        pending_property_animation_removals: BTreeSet<u64>,
-    ) -> Rc<FrameDocument> {
-        Rc::new(FrameDocument {
-            style_font_metrics: Some(fonts.style_font_metrics),
-            document_font_inputs: Some(fonts.document_font_inputs),
-            pending_property_animation_removals: RefCell::new(pending_property_animation_removals),
-            ..FrameDocument::new(document, style_engine, layout_engine, view, constraints)
-        })
-    }
-
-    /// DocumentLoader::CommitNavigation's new Document for the main frame
-    /// (LocalFrame::PrepareDocument's outermost-frame step), built while the
-    /// previous Document is still current: its engines over the Page's
-    /// surviving ConstraintSpace and its own FontEngine, whose inputs the
-    /// Page publishes when the Document is installed.
-    pub(super) fn PrepareMainDocument(
-        &self,
-        document: Rc<DocumentEngine>,
-        view: Rc<local_frame::LocalFrameView>,
-    ) -> Rc<FrameDocument> {
-        let layout_engine = layout::LayoutEngine::new(&crate::CreateLayoutRegistry());
-        let mut constraints = self.constraints.borrow().clone();
-        constraints.fonts = self.platform_fonts.clone();
-        constraints.font_queries = Some(font_engine::system::FontQueryCollector::default());
-        let (style_engine, fonts) = Self::PrepareMainDocumentEngines(
-            &document,
-            &mut constraints,
-            self.system_fonts.borrow().ContextVersion(),
-            true,
-        );
-        // A navigation replaces the document-owned AnimationEngine while the
-        // Page-domain compositor intentionally survives. Carry the old
-        // KeyframeModel identities into the replacement document's first
-        // transaction so animations cannot keep ticking against retired
-        // property-tree element ids.
-        let previous = self.MainDocument();
-        let mut removals = previous.pending_property_animation_removals.borrow().clone();
-        removals.extend(
-            previous
-                .compositor_driven_animations
-                .borrow()
-                .values()
-                .map(|installed| installed.identity),
-        );
-        Self::CreateMainFrameDocument(
-            document,
-            style_engine,
-            layout_engine,
-            view,
-            self.constraints.clone(),
-            fonts,
-            removals,
-        )
     }
 
     /// The local root's half of a main-frame commit

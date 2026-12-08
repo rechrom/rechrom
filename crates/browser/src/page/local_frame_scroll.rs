@@ -3,39 +3,6 @@
 //! ProgrammaticScrollAnimators live in Interaction (its ScrollingUnit) and
 //! reach the frame only through its doors (`FrameHost::SetScrollOffset`,
 //! `FrameHost::DidScroll`, the FrameScheduler).
-/// One frame and the Document a scroll owner was bound for (Blink: the
-/// LocalFrame and Document a ScrollableArea belongs to); the main frame and
-/// an iframe alike.
-#[derive(Clone)]
-pub(super) struct FrameDocumentRef {
-    pub(crate) frame: Weak<LocalFrame>,
-    pub(crate) document: Weak<FrameDocument>,
-}
-
-#[allow(non_snake_case)]
-impl FrameDocumentRef {
-    pub(crate) fn new(frame: &Rc<LocalFrame>, document: &Rc<FrameDocument>) -> Self {
-        Self {
-            frame: Rc::downgrade(frame),
-            document: Rc::downgrade(document),
-        }
-    }
-    /// The Page's main frame bound to its current Document.
-    pub(crate) fn Main(page: &PageState) -> Self {
-        Self {
-            frame: Rc::downgrade(&page.FrameTree().main_frame),
-            document: Rc::downgrade(&page.MainDocument()),
-        }
-    }
-    pub(crate) fn Frame(&self) -> Option<Rc<LocalFrame>> {
-        self.frame.upgrade()
-    }
-    /// The frame and its bound Document while that Document is current.
-    pub(crate) fn CurrentOwners(&self) -> Option<(Rc<LocalFrame>, Rc<FrameDocument>)> {
-        let document = self.document.upgrade()?;
-        Some((document.CurrentFrame()?, document))
-    }
-}
 use super::local_frame::{LocalFrame, FrameTree};
 use super::*;
 /// One frame's Document-side scroll routing, the main frame's included: its
@@ -43,9 +10,11 @@ use super::*;
 /// the Document until the registry moves to Interaction), its layout lends
 /// and the routing of a frame's programmatic scroll and Layout scroll result
 /// to the frame's owners. The scroll owners themselves (ScrollManager,
-/// ScrollAnimators, ProgrammaticScrollAnimators) are Interaction's.
+/// ScrollAnimators, ProgrammaticScrollAnimators) are Interaction's. It holds
+/// the Document it was bound for (Blink: the Document a ScrollableArea
+/// belongs to) and reaches its frame through Document::GetFrame.
 #[derive(Clone)]
-pub(super) struct InteractionScrollOwner(FrameDocumentRef);
+pub(super) struct InteractionScrollOwner(Weak<FrameDocument>);
 /// A frame Document's blocking wheel targets for one bindings owner and one
 /// Document identity. Blink's EventHandlerRegistry keeps its target set
 /// between listener changes and recomputes nothing per frame
@@ -75,13 +44,14 @@ impl FrameDocument {
 }
 
 impl InteractionScrollOwner {
-    /// The owners of `frame` bound to `document`.
+    /// The owners of `frame` bound to `document`, `frame`'s Document.
     pub(super) fn new(frame: &Rc<LocalFrame>, document: &Rc<FrameDocument>) -> Self {
-        Self(FrameDocumentRef::new(frame, document))
+        debug_assert!(document.Frame().map_or(true, |bound| Rc::ptr_eq(&bound, frame)));
+        Self(Rc::downgrade(document))
     }
     /// The main frame's owners, bound to the Page's current main Document.
     pub(super) fn Main(page: &PageState) -> Self {
-        Self(FrameDocumentRef::Main(page))
+        Self(Rc::downgrade(&page.MainDocument()))
     }
     /// EventHandlerRegistry's blocking wheel targets of the frame's Window
     /// bindings, retained on its Document while the bindings' registry
@@ -125,7 +95,6 @@ impl InteractionScrollOwner {
     pub(super) fn BindBlockingWheelInvalidation(&self, bindings: &DOMJavaScriptBindings) {
         let document_root = self
             .0
-            .document
             .upgrade()
             .map(|runtime| runtime.document.borrow().GetDocument().RootHandle());
         let owner = self.clone();
@@ -133,7 +102,7 @@ impl InteractionScrollOwner {
             // EventHandlerRegistry::UpdateEventHandlerInternal changed the
             // blocking wheel target set: the bound Document's retained
             // targets are stale, current or not.
-            if let Some(runtime) = owner.0.document.upgrade() {
+            if let Some(runtime) = owner.0.upgrade() {
                 runtime.blocking_wheel_targets.borrow_mut().take();
             }
             let node = node.filter(|node| Some(*node) != document_root.map(|root| root.Id()));
@@ -158,12 +127,13 @@ impl InteractionScrollOwner {
     }
     /// The LocalFrame these owners serve, while it lives.
     pub(super) fn Frame(&self) -> Option<Rc<LocalFrame>> {
-        self.0.Frame()
+        self.0.upgrade()?.Frame()
     }
     /// The frame and these owners' Document while it is the frame's
     /// current Document.
     pub(super) fn CurrentOwners(&self) -> Option<(Rc<LocalFrame>, Rc<FrameDocument>)> {
-        self.0.CurrentOwners()
+        let document = self.0.upgrade()?;
+        Some((document.CurrentFrame()?, document))
     }
     /// The frame's Document and per-document engines, while current.
     pub(super) fn Doc(&self) -> Option<Rc<FrameDocument>> {
