@@ -479,7 +479,7 @@ impl PageEventHandlerEmbedding for NativeEventHandlerEmbedding {
 }
 
 fn ApplyChromeEffect(frame: &EventHandlerFrameAt, effect: EventHandlerChromeEffect) {
-    frame.domain.Page().expect("live ChromeClient Page")
+    frame.domain.Page().expect("live WebViewClient Page")
         .interaction_engine.Current()
         .Output()
         .EmitChromeEffect(effect);
@@ -561,7 +561,7 @@ fn SelectNativeCursor(
     result: &interaction::embedder::hit_test::PointerHitResult,
 ) {
     let domain = &frame.domain;
-    let page = frame.domain.Page().expect("live ChromeClient Page");
+    let page = frame.domain.Page().expect("live WebViewClient Page");
     let identity = result
         .InnerNode()
         .and_then(|node| frame.HitNodeFrameIdentity(node));
@@ -596,7 +596,7 @@ fn SelectNativeCursor(
 impl PageEventHandlerChromeClient for FrameClient {
     fn WillDispatchPointerDown(&self, target: &EventTargetRef) {
         let frame = self.EventHandlerFrame();
-        let client = frame.domain.Page().expect("live ChromeClient Page")
+        let client = frame.domain.Page().expect("live WebViewClient Page")
             .native_event_handler_host
             .autofill_clients
             .borrow()
@@ -616,7 +616,7 @@ impl PageEventHandlerChromeClient for FrameClient {
     }
     fn DidDispatchMouseDown(&self, target: &EventTargetRef) {
         let frame = self.EventHandlerFrame();
-        let page = frame.domain.Page().expect("live ChromeClient Page");
+        let page = frame.domain.Page().expect("live WebViewClient Page");
         let autofill = page
             .native_event_handler_host
             .autofill_clients
@@ -652,7 +652,7 @@ impl PageEventHandlerChromeClient for FrameClient {
         result: &interaction::embedder::event_handler::HitTestResult,
     ) {
         let frame = self.EventHandlerFrame();
-        let page = frame.domain.Page().expect("live ChromeClient Page");
+        let page = frame.domain.Page().expect("live WebViewClient Page");
         let url = result
             .AbsoluteLinkURL()
             .map(|url| url.GetString().to_owned());
@@ -705,7 +705,7 @@ impl PageEventHandlerChromeClient for FrameClient {
     }
     fn ClearToolTip(&self) {
         let frame = self.EventHandlerFrame();
-        frame.domain.Page().expect("live ChromeClient Page")
+        frame.domain.Page().expect("live WebViewClient Page")
             .interaction_engine.Current()
             .Output()
             .ClearToolTip(frame.token);
@@ -718,7 +718,7 @@ impl PageEventHandlerCursorClient for FrameClient {
     fn CursorUpdateTimerFired(&self) {
         let frame = self.EventHandlerFrame();
         let domain = &frame.domain;
-        let page = frame.domain.Page().expect("live ChromeClient Page");
+        let page = frame.domain.Page().expect("live WebViewClient Page");
         if page.autoscroll_cursor_overridden.get() {
             return;
         }

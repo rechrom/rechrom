@@ -82,7 +82,7 @@ impl AutoscrollFrame for FrameClient {
         position: interaction::input_events::web::PointF,
     ) {
         self.Page().expect("live middle-click Page")
-            .chrome_client
+            .view_client
             .borrow_mut()
             .DidAutoscroll(AutoscrollHostEffect::AutoscrollStart {
                 position: (position.x(), position.y()),
@@ -90,7 +90,7 @@ impl AutoscrollFrame for FrameClient {
     }
     fn SystemAutoscrollFling(&self, velocity: (f32, f32)) {
         self.Page().expect("live middle-click Page")
-            .chrome_client
+            .view_client
             .borrow_mut()
             .DidAutoscroll(AutoscrollHostEffect::AutoscrollFling { velocity });
     }

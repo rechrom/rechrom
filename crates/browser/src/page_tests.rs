@@ -1,4 +1,4 @@
-use crate::page::{Page, ChromeClient, LocalFrameClient, PageFrame};
+use crate::page::{Page, WebViewClient, WebLocalFrameClient, PageFrame};
 use dom::Document;
 use image_decoders::skia_image_decoder::SkiaImageDecoder;
 use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
@@ -119,7 +119,7 @@ struct Client {
     trace: Rc<RefCell<Vec<String>>>,
     frames: Rc<RefCell<Vec<Vec<u8>>>>,
 }
-impl ChromeClient for Client {
+impl WebViewClient for Client {
     fn DidEventHandlerChromeEffect(&mut self, effect: crate::page::EventHandlerChromeEffect) {
         self.chrome.Apply(effect);
     }
@@ -136,7 +136,7 @@ impl ChromeClient for Client {
             ));
     }
 }
-impl LocalFrameClient for Client {
+impl WebLocalFrameClient for Client {
     fn DidCommit(&mut self, url: &str) {
         self.trace.borrow_mut().push(format!("commit\t{url}"));
     }

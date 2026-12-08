@@ -1,14 +1,14 @@
-use browser::page::{Page, ChromeClient, LocalFrameClient};
+use browser::page::{Page, WebViewClient, WebLocalFrameClient};
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Default)]
 struct Client(browser::page::PageChromeState);
-impl ChromeClient for Client {
+impl WebViewClient for Client {
     fn DidEventHandlerChromeEffect(&mut self, effect: browser::page::EventHandlerChromeEffect) {
         self.0.Apply(effect);
     }
 }
-impl LocalFrameClient for Client {}
+impl WebLocalFrameClient for Client {}
 
 fn open(url: &str, width: u32, height: u32, scale: f64) -> Page {
     let options = loader::network::DefaultURLLoaderOptions::default();

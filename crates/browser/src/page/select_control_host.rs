@@ -168,7 +168,7 @@ impl SelectControlHost for FrameClient {
     }
     fn MultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]> {
         let page = self.BoundOwners().expect("live select locale owner").page;
-        let text = page.chrome_client.borrow().MultipleOptionsSelectedText(count);
+        let text = page.view_client.borrow().MultipleOptionsSelectedText(count);
         text
     }
 }
@@ -182,7 +182,7 @@ impl PageState {
     pub(super) fn ApplyChromeOutput(&self, effect: EventHandlerChromeEffect) {
         match effect {
             EventHandlerChromeEffect::DidChangeSelectionInSelectControl { document, select } => {
-                self.chrome_client
+                self.view_client
                     .borrow_mut()
                     .DidChangeSelectionInSelectControl(document, select);
             }
@@ -193,7 +193,7 @@ impl PageState {
             | EventHandlerChromeEffect::ControlAccessibility { .. }
             | EventHandlerChromeEffect::CancelActiveScriptTool { .. } => {}
             EventHandlerChromeEffect::DidResetFormElement { document, form } => {
-                self.chrome_client.borrow_mut().DidResetFormElement(document, form);
+                self.view_client.borrow_mut().DidResetFormElement(document, form);
             }
             EventHandlerChromeEffect::DidUpdateCurrentHistoryItem { .. } => {
                 self.SaveHistoryState();
@@ -207,7 +207,7 @@ impl PageState {
             EventHandlerChromeEffect::HideValidationMessage { document, anchor } => {
                 self.ApplyValidationMessageOutput(document, anchor, None)
             }
-            effect => self.chrome_client.borrow_mut().DidEventHandlerChromeEffect(effect),
+            effect => self.view_client.borrow_mut().DidEventHandlerChromeEffect(effect),
         }
     }
 }

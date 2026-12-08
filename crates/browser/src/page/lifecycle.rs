@@ -882,7 +882,7 @@ impl Page {
             if let Some(scripts) = &mut self.scripts {
                 scripts.DidPaint();
             }
-            self.state.chrome_client.borrow_mut().DidPresentFrame(
+            self.state.view_client.borrow_mut().DidPresentFrame(
                 frame,
                 &self
                     .state
@@ -1009,7 +1009,7 @@ impl Page {
             if let Some(scripts) = &mut self.scripts {
                 scripts.DidPaint();
             }
-            self.state.chrome_client.borrow_mut().DidPresentFrame(
+            self.state.view_client.borrow_mut().DidPresentFrame(
                 frame,
                 &self
                     .state
@@ -1330,7 +1330,7 @@ impl Page {
                 .CurrentPaintArtifact()
                 .expect("committed frame has a PaintController artifact");
             self.state
-                .chrome_client
+                .view_client
                 .borrow_mut()
                 .DidPresentFrame(self.frame.as_ref().unwrap(), &artifact);
         }

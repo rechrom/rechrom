@@ -12,7 +12,7 @@ impl AutoscrollStopServices for PageAutoscrollStop {
             return;
         };
         state
-            .chrome_client
+            .view_client
             .borrow_mut()
             .DidAutoscroll(AutoscrollHostEffect::AutoscrollSelectionActive(active));
         if !active {
@@ -24,7 +24,7 @@ impl AutoscrollStopServices for PageAutoscrollStop {
     fn SystemAutoscrollEnd(&self) {
         if let Some(state) = self.0.upgrade() {
             state
-                .chrome_client
+                .view_client
                 .borrow_mut()
                 .DidAutoscroll(AutoscrollHostEffect::AutoscrollEnd);
         }

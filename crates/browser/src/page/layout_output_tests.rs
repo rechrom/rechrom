@@ -1,5 +1,5 @@
 use super::*;
-use crate::page::{Page, ChromeClient, LocalFrameClient, PageState};
+use crate::page::{Page, WebViewClient, WebLocalFrameClient, PageState};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::values::{ConstraintSpace, Offset, PaintImage, Size};
 use animation::{AnimationStyleSample, AnimationTick};
@@ -10,12 +10,12 @@ use std::cell::RefCell;
 
 #[derive(Default)]
 struct Client(crate::page::PageChromeState);
-impl ChromeClient for Client {
+impl WebViewClient for Client {
     fn DidEventHandlerChromeEffect(&mut self, effect: crate::page::EventHandlerChromeEffect) {
         self.0.Apply(effect);
     }
 }
-impl LocalFrameClient for Client {}
+impl WebLocalFrameClient for Client {}
 fn constraints() -> ConstraintSpace {
     // Match the live browser's viewport, themes, font catalog and native backend.
     crate::CreateBrowserConstraints(320, 200)

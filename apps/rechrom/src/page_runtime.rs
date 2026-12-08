@@ -15,7 +15,7 @@ use browser::page::{
     CompositorMainThreadEffect, CompositorWheelResult, PageChildCompositorFrame,
     PageReturnedResource,
 };
-use browser::page::{Page, ChromeClient, LocalFrameClient};
+use browser::page::{Page, WebViewClient, WebLocalFrameClient};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use foundation::begin_frame::BeginFrameSource;
 use interaction::input_events::web::GestureTouchActionFilterHandle;
@@ -2328,7 +2328,7 @@ fn loading_wake_callback(wake: mpsc::Sender<Command>) -> loader::network::URLWak
     })
 }
 
-impl ChromeClient for Client {
+impl WebViewClient for Client {
     fn DidDispatchClick(&mut self, source_document: u128, target_node_id: u64) {
         if self.controls {
             let _ = self.document_sender.send(Command::ClickActivated {
@@ -2433,7 +2433,7 @@ impl ChromeClient for Client {
         );
     }
 }
-impl LocalFrameClient for Client {
+impl WebLocalFrameClient for Client {
     fn CaptureMouseEventsToWidget(&mut self, capture: bool) {
         (self.events)(self.document, Event::CaptureMouseEventsToWidget(capture));
     }

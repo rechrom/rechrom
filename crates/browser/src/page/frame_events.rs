@@ -16,7 +16,7 @@ struct FrameEventWindow {
     /// resource or DOM mutation can arrive from inside a host callback.
     task_runner: WindowTaskQueue,
     interaction: Weak<PageInteraction>,
-    client: Rc<RefCell<dyn LocalFrameClient>>,
+    client: Rc<RefCell<dyn WebLocalFrameClient>>,
 }
 
 /// The Document's pending element event tasks. Blink keeps one TaskHandle
@@ -68,7 +68,7 @@ impl FrameEventTasks {
 struct EventTaskTurn<'a> {
     doc: Rc<FrameDocument>,
     interaction: Weak<PageInteraction>,
-    client: Rc<RefCell<dyn LocalFrameClient>>,
+    client: Rc<RefCell<dyn WebLocalFrameClient>>,
     runtime: &'a mut dyn JavaScriptRuntime,
     realm: &'a JavaScriptRealm,
 }
@@ -151,7 +151,7 @@ impl FrameDocument {
         &self,
         web_api: &WebApiEngine,
         interaction: &Rc<PageInteraction>,
-        client: Rc<RefCell<dyn LocalFrameClient>>,
+        client: Rc<RefCell<dyn WebLocalFrameClient>>,
     ) {
         let task_runner = web_api.WindowBindings().borrow().TaskRunner();
         *self.events.window.borrow_mut() = Some(FrameEventWindow {
@@ -367,7 +367,7 @@ impl FrameDocument {
         interaction: &PageInteraction,
         runtime: &mut dyn JavaScriptRuntime,
         realm: &JavaScriptRealm,
-        client: &Rc<RefCell<dyn LocalFrameClient>>,
+        client: &Rc<RefCell<dyn WebLocalFrameClient>>,
     ) {
         let engine = interaction.Engine().clone();
         let runtime = RefCell::new(runtime);

@@ -1,4 +1,4 @@
-use browser::page::{Page, ChromeClient, LocalFrameClient, ScriptEnvironment};
+use browser::page::{Page, WebViewClient, WebLocalFrameClient, ScriptEnvironment};
 use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
 use layout::result::PaintFragmentCursor;
 use std::{
@@ -50,12 +50,12 @@ struct Client {
     errors: Rc<RefCell<Vec<String>>>,
     resource_errors: Rc<RefCell<Vec<String>>>,
 }
-impl ChromeClient for Client {
+impl WebViewClient for Client {
     fn DidEventHandlerChromeEffect(&mut self, effect: browser::page::EventHandlerChromeEffect) {
         self.chrome.Apply(effect);
     }
 }
-impl LocalFrameClient for Client {
+impl WebLocalFrameClient for Client {
     fn DidReportScriptError(
         &mut self,
         error: &javascript::javascript_runtime::JavaScriptException,

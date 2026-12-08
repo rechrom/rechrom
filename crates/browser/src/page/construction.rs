@@ -292,7 +292,7 @@ impl PageState {
             platform_fonts,
             // The host's one object serves as the Page's ChromeClient and the
             // main frame's LocalFrameClient (trait upcasts of the same owner).
-            chrome_client: client.clone(),
+            view_client: client.clone(),
             client: client.clone(),
             should_paint_base_background_color: Rc::new(Cell::new(true)),
             base_background_color: Rc::new(Cell::new(Color {
@@ -538,7 +538,7 @@ impl PageState {
             .HitTesting()
             .SetCursorSink(Rc::new(move |cursor| {
                 if let Some(state) = cursor_state.upgrade() {
-                    state.chrome_client.borrow_mut().DidChangeCursor(cursor);
+                    state.view_client.borrow_mut().DidChangeCursor(cursor);
                 }
             }));
         // ChromeClientImpl: the engine's ChromeClient effects reach the

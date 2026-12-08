@@ -480,11 +480,12 @@ mod chrome_state;
 pub use chrome_state::{PageChromeMouseOver, PageChromeState};
 
 // cpp: browser/browser.h:53-67
-/// The host's page-level up-interface, Blink's ChromeClient
-/// (third_party/blink/renderer/core/page/chrome_client.h): one per Page, for
+/// The host's page-level up-interface, Blink's public WebViewClient: the
+/// Page's ChromeClient calls (third_party/blink/renderer/core/page/
+/// chrome_client.h), forwarded as ChromeClientImpl does. One per Page, for
 /// widget, window, cursor, drag, popup-window, form-control chrome and
 /// presentation notifications that belong to the Page rather than to one frame.
-pub trait ChromeClient {
+pub trait WebViewClient {
     /// Completion of the source trusted primary click, after cancellation and
     /// default handlers. This is a semantic notification, never raw input.
     /// Rechrom host notification; Blink's nearest page-level hook is
@@ -582,12 +583,13 @@ pub trait ChromeClient {
     }
 }
 
-/// The host's per-frame up-interface, Blink's LocalFrameClient
-/// (third_party/blink/renderer/core/frame/local_frame_client.h): navigation,
+/// The host's per-frame up-interface, Blink's public WebLocalFrameClient: the
+/// frame's LocalFrameClient calls (third_party/blink/renderer/core/frame/
+/// local_frame_client.h), forwarded as LocalFrameClientImpl does: navigation,
 /// commit, history, load progress, focus, clipboard and console reports of
 /// one frame. The Page holds the main frame's; child frames route theirs
 /// through it.
-pub trait LocalFrameClient {
+pub trait WebLocalFrameClient {
     /// Clipboard and content-setting facts are per frame in Blink
     /// (`LocalFrame::GetSystemClipboard`, `LocalFrame::GetContentSettingsClient`
     /// `AllowReadFromClipboard` / `AllowWriteToClipboard`).
@@ -703,14 +705,14 @@ pub trait LocalFrameClient {
 }
 
 /// The one host object an embedding supplies today: it implements both the
-/// Page's ChromeClient and the main frame's LocalFrameClient (as content's
+/// Page's WebViewClient and the main frame's WebLocalFrameClient (as content's
 /// RenderFrameImpl/WebViewImpl pair serves both in Chromium). The Page splits
 /// it into its two up-interfaces at construction.
-pub trait PageClient: ChromeClient + LocalFrameClient {}
-impl<T: ChromeClient + LocalFrameClient + ?Sized> PageClient for T {}
+pub trait PageClient: WebViewClient + WebLocalFrameClient {}
+impl<T: WebViewClient + WebLocalFrameClient + ?Sized> PageClient for T {}
 /// One main Document's parser client: after a navigation replaced that
 /// Document it no longer drives the Page's lifecycle.
-struct ScriptClient(Rc<RefCell<dyn LocalFrameClient>>, MainDocumentPage);
+struct ScriptClient(Rc<RefCell<dyn WebLocalFrameClient>>, MainDocumentPage);
 impl ScriptLoadClient for ScriptClient {
     fn DidPumpParser(&mut self) {
         if let Some(state) = self.1.upgrade() {
@@ -928,9 +930,9 @@ struct PageState {
     visual_viewport_identity: u64,
     /// The main frame's LocalFrameClient (local_frame_client.h); child
     /// frames route their frame-client calls through it, as before.
-    client: Rc<RefCell<dyn LocalFrameClient>>,
+    client: Rc<RefCell<dyn WebLocalFrameClient>>,
     /// The Page's ChromeClient (chrome_client.h, `Page::GetChromeClient`).
-    chrome_client: Rc<RefCell<dyn ChromeClient>>,
+    view_client: Rc<RefCell<dyn WebViewClient>>,
     should_paint_base_background_color: Rc<Cell<bool>>,
     base_background_color: Rc<Cell<Color>>,
     should_clear_document_background: Rc<Cell<bool>>,
@@ -2875,12 +2877,12 @@ pub(crate) fn OpenUrlWithDefaultLoader(
 
 #[derive(Default)]
 pub(crate) struct NullPageClient(pub PageChromeState);
-impl ChromeClient for NullPageClient {
+impl WebViewClient for NullPageClient {
     fn DidEventHandlerChromeEffect(&mut self, effect: EventHandlerChromeEffect) {
         self.0.Apply(effect);
     }
 }
-impl LocalFrameClient for NullPageClient {}
+impl WebLocalFrameClient for NullPageClient {}
 impl Page {
     /// Plan and raster the current Page artifact into the host's borrowed target.
     pub fn PaintInto(

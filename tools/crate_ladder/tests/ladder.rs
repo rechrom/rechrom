@@ -2992,7 +2992,13 @@ fn browser_runs_rendering_updates_only_from_page_lifecycle() {
             continue;
         }
         let text = std::fs::read_to_string(&path).expect("read source");
-        for marker in ["PaintUpdateInput", "lifecycle::Until"] {
+        for marker in ["PaintUpdateInput", "lifecycle::Until", "LayoutDocumentWithEngine"] {
+            // Cited exception: clipboard markup sanitization lays out its own
+            // inert Document (Blink CreateSanitizedFragmentFromMarkupWithContext
+            // runs UpdateStyleAndLayout on a staging Document, not a frame).
+            if marker == "LayoutDocumentWithEngine" && relative == "markup_sanitization.rs" {
+                continue;
+            }
             if text.contains(marker) {
                 offenders.push(format!("{relative}: {marker}"));
             }
