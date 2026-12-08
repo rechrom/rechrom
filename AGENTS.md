@@ -694,9 +694,15 @@ swap/present are host responsibilities.
   `_event_handling` → facade) and declare no adapter layer (`*Backend`,
   `*Family`, `*Adapter`, `Production*`, `Persistent*`, `adapter`
   modules). `tools/crate_ladder` (`interaction_three_doors`) enforces it.
-  These packages never
-  invoke Style, Layout, Paint, Compositor or Renderer, never retain a copied
-  interaction tree, never buffer synchronous DOM effects past listener
+  Each frame reaches Interaction as one borrowed, read-only
+  `interaction::embedder::frame::FrameView` (its Document and the Style,
+  Layout and Paint query views, taken per query inside a closure and never
+  held across event dispatch), plus the frame's `FrameHost` for the one
+  lifecycle door (Blink `Document::UpdateStyleAndLayout`) and the few
+  upward calls; Interaction computes hit tests, caret, selection and scroll
+  geometry itself, as Blink core/input and core/editing do. These packages
+  read those query views but never run a Style, Layout, Paint, Compositor
+  or Renderer update, never retain a copied interaction tree, never buffer synchronous DOM effects past listener
   reentry, and never depend back on the facade.
 - **`javascript` / `webapi`**: input is an explicit task, event or host
   binding call; output is script-visible values and typed DOM/CSSOM/resource

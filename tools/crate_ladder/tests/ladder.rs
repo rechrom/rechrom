@@ -282,7 +282,10 @@ const ENGINES: &[Engine] = &[
         // PaintLayer classification: core/paint/paint_layer.cc HitTestLayer,
         // core/paint/clip_path_clipper.cc. Paint values come from paint_artifact
         // and paint_shape.
-        uses: &["dom", "cssom", "html_parser", "layout", "paint"],
+        // Style: the borrowed StyleQuery read view and editing style values
+        // (core/editing reads ComputedStyle and EditingStyle directly, as
+        // core/editing/editing_style.cc); never Style's Update door.
+        uses: &["dom", "cssom", "html_parser", "style", "layout", "paint"],
     },
     Engine {
         name: "javascript",
