@@ -948,7 +948,7 @@ impl LocalFrame {
         let document = runtime.document.Handle();
         // LocalFrame::GetFrameScheduler (the frame's task runners and
         // clocks).
-        let scheduler = FrameClient::For(self);
+        let scheduler = super::frame_scheduler::LocalFrameScheduler::For(self);
         let engine = page.interaction_engine.Attach(
             token,
             &document,
@@ -958,21 +958,13 @@ impl LocalFrame {
                 chrome: page.ChromeClient(),
                 // LocalFrame::Client.
                 client: super::anchor_navigation::FrameNavigationClient::new(self, runtime),
-                scheduler: scheduler.clone(),
+                scheduler,
                 editing: runtime.editing.clone(),
                 // The Window's listener invoker binds when the Window exists.
                 listeners: None,
             },
         );
         *runtime.interaction.borrow_mut() = Some(engine.clone());
-        // The Document's ProgrammaticScrollAnimators (its ScrollableAreas'
-        // animators), after the replaced Document's frame entry left the
-        // engine.
-        runtime.InstallProgrammaticScroll(self);
-        // The ScrollableArea scrollbar controls the pointer managers drive.
-        engine.Bind(interaction::mutation::InteractionBinding::PointerInput {
-            controls: scheduler.clone(),
-        });
         engine.Bind(interaction::mutation::InteractionBinding::WindowPerformance(
             self.window_performance_timing.borrow().EventTimingSource(),
         ));

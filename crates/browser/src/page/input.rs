@@ -236,7 +236,13 @@ impl Page {
         }
         let dom_done = dispatch_profile.map(|start| start.elapsed());
 
-        if self.state.scroll_finished_hover_dirty.replace(false) {
+        // ScrollableArea::OnScrollFinished marked the local root's hover
+        // state dirty (EventHandler::MarkHoverStateDirty).
+        if self
+            .state
+            .interaction_engine
+            .HoverStateDirty(self.state.FrameTree().root)
+        {
             self.hover_state_dirty = true;
         }
 

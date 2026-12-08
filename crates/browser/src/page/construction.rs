@@ -257,7 +257,6 @@ impl PageState {
             // Editing behavior and the UI locale are Page/embedder settings,
             // not Document state; navigation keeps the live values.
             interaction_text_settings: RefCell::new(None),
-            scroll_finished_hover_dirty: Cell::new(false),
             dirty: Cell::new(true),
             scroll_only: Cell::new(false),
             paint_resources_dirty: Cell::new(false),
@@ -481,7 +480,6 @@ impl PageState {
             .ValidationMessageClient()
             .HideValidationMessageImmediately();
         *self.paint_engine.borrow_mut() = paint::PaintEngine::new();
-        self.scroll_finished_hover_dirty.set(false);
         self.dirty.set(true);
         self.scroll_only.set(false);
         self.paint_resources_dirty.set(false);
@@ -501,7 +499,11 @@ impl PageState {
             self.PostCompositorTask(CompositorThreadTask::DocumentDetached { generation });
         }
         self.FrameTree().AttachStyleEnvironment();
-        self.InstallPopupTaskServices();
+        // The previous main Document's posted tasks run nothing; the new
+        // Document's popup task runner was installed when it attached
+        // (InteractionEngine::Attach).
+        let document = self.MainDocument().document.borrow().GetDocument().RootHandle();
+        self.popup_tasks.RetainDocument(document);
     }
 
     #[cfg(test)]

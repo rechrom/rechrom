@@ -55,13 +55,32 @@ impl FrameViewHost {
         }
         Ok((tree, local, doc))
     }
-    /// The frame's scheduler client bound to `doc`, for the scroll owners
-    /// it still serves.
-    fn Client(frame: &Rc<LocalFrame>, doc: &Rc<FrameDocument>) -> FrameClient {
-        FrameClient {
-            frame: Rc::downgrade(frame),
-            document: Rc::downgrade(doc),
+}
+
+/// The scrollbar has no resident composited PaintedScrollbarLayer: Blink's
+/// ordinary targeted scrollbar paint invalidation, in the owning frame, then
+/// the pending compositor scroll offsets of that main frame.
+fn InvalidateCompositedScrollbarPaint(frame: &LocalFrame, element: foundation::CompositorElementId) {
+    let Some(page) = frame.Page() else {
+        return;
+    };
+    let frames = page.FrameTree();
+    let requested_main_frame = frames.InvalidateCompositorScrollbarElement(element) || {
+        let main = page.MainDocument();
+        let target = {
+            let _document_lease = super::LeaseLayoutDocument(&main.document);
+            let target = main.layout.borrow().Query().CompositorScrollbarOwner(element);
+            target
+        };
+        let invalidated =
+            target.is_some_and(|target| main.document.borrow_mut().InvalidatePaintForNode(target));
+        if invalidated {
+            page.ScheduleFrame();
         }
+        invalidated
+    };
+    if requested_main_frame {
+        frames.CommitCompositorScrollOffsets();
     }
 }
 
@@ -448,15 +467,10 @@ impl FrameHost for FrameViewHost {
             let invalidation = doc.layout.borrow_mut().Apply(owner.GetDocument(), mutation);
             invalidation
         };
-        // The owner already marked its dirty state; the Page only schedules
-        // (LocalFrameView::ScheduleAnimation for the frame's view).
-        if local.IsMainFrame() {
-            if let Some(page) = local.Page() {
-                page.ApplyInvalidation(invalidation);
-            }
-        } else if invalidation.needs_lifecycle() {
-            local.ScheduleVisualUpdate();
-        }
+        // The owner already marked its dirty state; the frame only schedules
+        // (LocalFrameView::ScheduleAnimation for the frame's view, through
+        // its local root for a child view).
+        local.ApplyInvalidation(invalidation);
         invalidation
     }
 
@@ -502,37 +516,74 @@ impl FrameHost for FrameViewHost {
     }
 
     /// ScrollableArea::SetScrollOffset with PaintLayerScrollableArea::
-    /// UpdateScrollOffset's scroll event, through the frame's scroll owner:
-    /// the local root's offset goes through the Page's retained-scroll
-    /// queue, a child frame repaints and schedules its own view.
+    /// UpdateScrollOffset's scroll event (the event is enqueued on the
+    /// frame's own Document, as UpdateScrollOffset calls
+    /// Document::EnqueueScrollEventForNode on its LayoutBox's Document): the
+    /// local root's offset goes through the Page's retained-scroll queue, a
+    /// child frame repaints and schedules its own view.
     fn SetScrollOffset(&self, frame: InteractionFrameId, mutation: ScrollOffsetMutation) {
         AssertNoFrameViewOpen("FrameHost::SetScrollOffset");
         let Ok((_, local, doc)) = self.Owners(frame) else {
             return;
         };
-        let client = FrameViewHost::Client(&local, &doc);
-        super::local_frame_scroll::ClientScrollOwner(&client).ApplyScroll(::document::ScrollMutation {
+        let mutation = ::document::ScrollMutation {
             target_node_id: mutation.node_id,
             offset: layout::values::Offset {
                 x: f64::from(mutation.offset.x()),
                 y: f64::from(mutation.offset.y()),
             },
             scroll_type: mutation.scroll_type,
-        });
+        };
+        // A ProgrammaticScrollAnimator tick may outlive its node: the source
+        // animator dies with its ScrollableArea, so an offset for a removed
+        // node has no area to apply to.
+        if doc
+            .document
+            .borrow()
+            .GetDocument()
+            .FindNodeById(mutation.target_node_id)
+            .is_none()
+        {
+            return;
+        }
+        if local.IsMainFrame() {
+            // The local root's scroll runs through the Page, whose lifecycle
+            // drains the retained-scroll update queue.
+            if let Some(page) = local.Page() {
+                page.SetScrollOffset(mutation);
+            }
+            return;
+        }
+        let target = mutation.target_node_id;
+        let invalidation = doc.SetScrollOffset(mutation);
+        // The child frame repaints through its own document-wide paint
+        // invalidation below; only the main frame's lifecycle drains the
+        // retained-scroll update queue (PageState::ApplyPendingScrollUpdates),
+        // so the child's entry ends here.
+        doc.document.DropPendingScrollUpdate(target);
+        if invalidation != LifecycleInvalidation::NONE {
+            doc.document.borrow_mut().InvalidatePaint();
+            local.ScheduleVisualUpdate();
+        }
     }
 
+    /// Layout's ScrollRectToVisible / autoscroll result routed to the
+    /// frame's owners (LocalFrame::ApplyNativeScrollResult): each moved
+    /// scroller's scroll event is enqueued on the frame's own Document, its
+    /// smooth requests go to the frame view's ProgrammaticScrollAnimators
+    /// and a scroll repaints the frame.
     fn DidScroll(&self, frame: InteractionFrameId, result: layout::values::NativeScrollResult) {
         AssertNoFrameViewOpen("FrameHost::DidScroll");
         let Ok((_, local, doc)) = self.Owners(frame) else {
             return;
         };
-        super::local_frame_scroll::InteractionScrollOwner::new(&local, &doc)
-            .ApplyNativeScrollResult(result);
+        local.ApplyNativeScrollResult(&doc, result);
     }
 
     /// ScrollableArea::SetScrollbarNeedsPaintInvalidation for a scrollbar of
-    /// `frame`: the composited scrollbar layer takes the values, or the
-    /// targeted scrollbar paint invalidation runs.
+    /// `frame` (scrollable_area.cc): the composited scrollbar layer takes
+    /// the values in this task; without one, Blink's targeted scrollbar
+    /// paint invalidation runs in the owning frame.
     fn SetScrollbarNeedsPaintInvalidation(
         &self,
         frame: InteractionFrameId,
@@ -541,10 +592,31 @@ impl FrameHost for FrameViewHost {
         let Ok((_, local, doc)) = self.Owners(frame) else {
             return;
         };
-        let client = FrameViewHost::Client(&local, &doc);
-        interaction::embedder::scroll::PagePointerScrollControls::SetScrollbarNeedsPaintInvalidation(
-            &client, update,
-        );
+        let Some(page) = local.Page() else {
+            return;
+        };
+        if !page.ApplyScrollbarPaint(
+            compositor_values::input_types::ElementId::new(
+                update.compositor_element_id.GetInternalValue(),
+            ),
+            update.painted_opacity,
+            update.painted_thumb_width,
+            update.needs_repaint,
+        ) {
+            InvalidateCompositedScrollbarPaint(&local, update.compositor_element_id);
+        }
+        // Scrollbar visibility lives in the scroll property tree rather than
+        // the painted layer snapshot. Admit only its native owner to Paint;
+        // ordinary opacity/width animation stays compositor-direct.
+        if update.hidden_changed
+            && doc
+                .document
+                .borrow_mut()
+                .InvalidatePaintForNode(update.target_node_id)
+        {
+            local.ScheduleVisualUpdate();
+        }
+        page.ScheduleFrame();
     }
 
     fn ComputeEditingStyle(

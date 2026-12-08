@@ -1,0 +1,133 @@
+//! LocalFrame::GetFrameScheduler for a frame's Interaction
+//! (`interaction::embedder::frame::doors::FrameScheduler`): the frame's task
+//! runners, clocks, PageAnimator's visual-update request and the compositor
+//! input queue. Tasks carry no payload: the frame's Interaction keeps every
+//! body under the returned handle, and the Page's ordered interaction task
+//! queue runs the handle back as `InteractionMutation::RunTask` in the frame
+//! while the Document that posted it is still the frame's active one.
+//!
+//! Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15:
+//! third_party/blink/renderer/platform/scheduler/public/frame_scheduler.h,
+//! platform/scheduler/public/post_cancellable_task.h,
+//! core/frame/local_frame_view.cc (ScheduleAnimation),
+//! core/page/page_animator.cc (ScheduleVisualUpdate),
+//! core/page/chrome_client.h (ScheduleAnimation).
+use super::local_frame::LocalFrame;
+use super::popup_tasks::PageInteractionTask;
+use super::*;
+use dom_values::popup_types::PopupTaskId;
+use interaction::embedder::frame::doors::{FrameTaskHandle, FrameTaskType, ScrollbarGesture};
+use interaction::embedder::frame::InteractionFrameId;
+
+/// One frame's FrameScheduler, bound to the Document it was created for
+/// (LocalFrame::DidAttachDocument); a replaced Document's scheduler posts
+/// nothing.
+pub(crate) struct LocalFrameScheduler {
+    frame: Weak<LocalFrame>,
+    document: Weak<FrameDocument>,
+}
+
+#[allow(non_snake_case)]
+impl LocalFrameScheduler {
+    /// The scheduler of `frame` for its current Document.
+    pub(crate) fn For(frame: &Rc<LocalFrame>) -> Rc<Self> {
+        let document = frame
+            .CurrentDocument()
+            .map_or_else(Weak::new, |document| Rc::downgrade(&document));
+        Rc::new(Self {
+            frame: Rc::downgrade(frame),
+            document,
+        })
+    }
+    /// The bound Document while it is the frame's current one.
+    fn Document(&self) -> Option<Rc<FrameDocument>> {
+        let current = self.frame.upgrade()?.CurrentDocument()?;
+        let bound = self.document.upgrade()?;
+        Rc::ptr_eq(&bound, &current).then_some(bound)
+    }
+}
+
+impl interaction::embedder::frame::doors::FrameScheduler for LocalFrameScheduler {
+    /// FrameScheduler::GetTaskRunner(task_type)->PostCancellableDelayedTask
+    /// with no payload: the handle is the Page task's own id, keyed by the
+    /// frame's active Document (a replaced Document's tasks are discarded).
+    fn PostDelayedTask(
+        &self,
+        frame: InteractionFrameId,
+        _task_type: FrameTaskType,
+        delay: std::time::Duration,
+    ) -> io::Result<FrameTaskHandle> {
+        let detached = || io::Error::other("frame task runner: the frame left its Page");
+        let frame_owner = self.frame.upgrade().ok_or_else(detached)?;
+        let page = frame_owner.Page().ok_or_else(detached)?;
+        let doc = self.Document().ok_or_else(detached)?;
+        let key = {
+            let owner = doc.document.borrow();
+            let document = owner.GetDocument();
+            document.IsActive().then(|| document.RootHandle())
+        }
+        .ok_or_else(detached)?;
+        let id = page.popup_tasks.Reserve();
+        let handle = FrameTaskHandle(id.0);
+        page.popup_tasks.PostReserved(
+            id,
+            key,
+            delay.as_secs_f64(),
+            PageInteractionTask::Interaction { frame, handle },
+        );
+        Ok(handle)
+    }
+    /// TaskHandle::Cancel.
+    fn CancelTask(&self, _frame: InteractionFrameId, handle: FrameTaskHandle) {
+        if let Some(page) = self.frame.upgrade().and_then(|frame| frame.Page()) {
+            page.popup_tasks.Cancel(PopupTaskId(handle.0));
+        }
+    }
+    /// base::TimeTicks::Now() on the Page's event clock.
+    fn Now(&self) -> interaction::events::TimeTicks {
+        self.frame.upgrade().and_then(|frame| frame.Page()).map_or_else(interaction::events::TimeTicks::new, |page| {
+            let clock = page.InteractionEventClock();
+            interaction::events::EventClock::Now(&*clock)
+        })
+    }
+    /// base::TimeTicks::Now() in the Page's compositor clock domain (the
+    /// clock user ScrollAnimators tick in).
+    fn AnimationTime(&self) -> Option<CompositorTimeTicks> {
+        let page = self.frame.upgrade()?.Page()?;
+        Some(page.compositor_executor.TimeTicks(std::time::Instant::now()))
+    }
+    /// WebInputEvent::TimeStamp through the widget's input clock.
+    fn InputTime(&self, instant: std::time::Instant) -> interaction::events::TimeTicks {
+        self.frame.upgrade().and_then(|frame| frame.Page()).map_or_else(interaction::events::TimeTicks::new, |page| {
+            interaction::input_events::HostInputClock::TimeForInstant(
+                &*page.compositor_executor,
+                instant,
+            )
+        })
+    }
+    /// LocalFrameView::ScheduleAnimation → PageAnimator::
+    /// ScheduleVisualUpdate: the Page schedules its next frame.
+    fn ScheduleVisualUpdate(&self, _frame: InteractionFrameId) {
+        if let Some(page) = self.frame.upgrade().and_then(|frame| frame.Page()) {
+            page.ScheduleFrame();
+        }
+    }
+    /// ChromeClient::ScheduleAnimation for an animation the frame ticks
+    /// itself: the Page's next BeginFrame runs the animations
+    /// (`InteractionEngine::TickAnimations`).
+    fn RequestAnimationFrame(&self, _frame: InteractionFrameId) {
+        if let Some(page) = self.frame.upgrade().and_then(|frame| frame.Page()) {
+            page.animation_begin_frame_requested.set(true);
+        }
+    }
+    /// InputHandlerProxy scrollbar gesture injection through the compositor
+    /// input queue (WidgetInputHandlerManager, InputToImpl).
+    fn PostInputToImpl(&self, request: ScrollbarGesture) -> io::Result<()> {
+        let page = self
+            .frame
+            .upgrade()
+            .and_then(|frame| frame.Page())
+            .ok_or_else(|| io::Error::other("scrollbar gesture: the frame left its Page"))?;
+        page.InjectScrollbarGesture(request)
+    }
+}

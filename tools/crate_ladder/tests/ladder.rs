@@ -3238,13 +3238,10 @@ fn browser_frame_code_page_access_only_goes_down() {
         ("page/frame_events.rs", 1),
         ("page/frame_selection_host.rs", 1),
         ("page/local_frame_input.rs", 1),
-        ("page/local_frame_scroll.rs", 3),
+        ("page/local_frame_scroll.rs", 2),
         ("page/main_compositor.rs", 2),
-        ("page/mouse_autoscroll.rs", 1),
         ("page/page_scale.rs", 1),
-        ("page/pointer_scroll_controls.rs", 1),
         ("page/popup_tasks.rs", 1),
-        ("page/programmatic_scroll.rs", 1),
         ("page/routing.rs", 1),
         ("page/scroll.rs", 1),
         ("page/select_control_host.rs", 1),
@@ -3258,7 +3255,6 @@ fn browser_frame_code_page_access_only_goes_down() {
         "page/lifecycle.rs",
         "page/construction.rs",
         "page/frame_api.rs",
-        "page/frame_client.rs",
         "page/chrome_client.rs",
         "page/session_history.rs",
     ];
@@ -3330,14 +3326,12 @@ fn browser_main_frame_branches_only_go_down() {
         // Navigate).
         ("page/anchor_navigation.rs", 3),
         ("page/frame_api.rs", 2),
-        ("page/frame_client.rs", 2),
+        // The local root's ScrollableArea::SetScrollOffset runs through the
+        // Page's retained-scroll queue (FrameHost::SetScrollOffset).
         ("page/frame_view_host.rs", 4),
         // StyleEngine::StyleEngine: the outermost Document creates the
         // Page's CSSFontSelector (style_engine.cc:251-286).
         ("page/local_frame.rs", 1),
-        ("page/local_frame_scroll.rs", 1),
-        ("page/mouse_autoscroll.rs", 2),
-        ("page/pointer_scroll_controls.rs", 1),
     ];
     let src = root().join("crates/browser/src");
     let mut files = Vec::new();

@@ -1,16 +1,14 @@
-//! Page task-runner assembly for weak Document popup tasks.
-//! Source: element.cc:12910-12977 (kMiscPlatformAPI delayed cancellable tasks),
-//! html_dialog_element.cc:272-291 (live bounding-client-rect query).
-//! Interaction owns the task bodies; Page selects one due ordinary task and
-//! lends the current dispatcher only while that task runs.
+//! The Page's ordered interaction task queue: the delayed queue behind each
+//! frame's FrameScheduler (`frame_scheduler.rs`) and the Page's own host
+//! tasks. A frame's task carries only its handle; its body stays in the
+//! frame's Interaction and runs back as `InteractionMutation::RunTask` in
+//! the frame's Window while the Document that posted it is the frame's
+//! active one.
+//! Source: element.cc:12910-12977 (kMiscPlatformAPI delayed cancellable
+//! tasks), platform/scheduler/public/post_cancellable_task.h.
 use super::*;
 use dom_values::popup_types::PopupTaskId;
-use interaction::{
-    embedder::popup::{
-        FramePopupTaskRunner, InstallPopupLifecycleServices, PointerDomError, PopupLifecycleServices,
-    },
-    mutation::PopupTask,
-};
+use interaction::embedder::popup::PointerDomError;
 use std::time::{Duration, Instant};
 
 #[derive(Clone)]
@@ -22,10 +20,8 @@ pub(super) enum PageInteractionTask {
         frame: u64,
         handle: interaction::embedder::frame::FrameTaskHandle,
     },
-    FormRestore(Rc<RefCell<Option<Box<dyn FnOnce()>>>>),
     FormNavigation(Rc<RefCell<Option<Box<dyn FnOnce()>>>>),
     AnchorNavigation(Rc<RefCell<Option<Box<dyn FnOnce()>>>>),
-    SelectionAutoscroll(interaction::events::TimeTicks),
 
     DirectoryFilesChosen {
         target: u64,
@@ -42,19 +38,12 @@ pub(super) enum PageInteractionTask {
         event: Arc<interaction::input_events::web::WebMouseEvent>,
         operation: interaction::mutation::DragOperation,
     },
-    Popup(PopupTask),
-    Scrollbar(interaction::mutation::ScrollbarTimerTask),
-    ChildScrollbar {
-        frame: u64,
-        generation: u64,
-        task: interaction::mutation::ScrollbarTimerTask,
-    },
 }
 
 impl PageInteractionTask {
     /// Runs this task through `advance` when it is an interaction task (the
-    /// engine owns its body). Page tasks (layout-shift timer, closure tasks,
-    /// child scrollbar routing) come back unchanged.
+    /// engine owns its body). Page tasks (closure tasks) come back
+    /// unchanged.
     pub(super) fn AdvanceInteraction(
         self,
         advance: &mut dyn FnMut(
@@ -66,7 +55,6 @@ impl PageInteractionTask {
     ) -> Result<io::Result<()>, Self> {
         use interaction::mutation::InteractionMutation as M;
         let result = match self {
-            PageInteractionTask::SelectionAutoscroll(now) => advance(M::SelectionAutoscroll(now)),
             PageInteractionTask::DirectoryFilesChosen { target, files } => {
                 advance(M::DirectoryFilesChosen {
                     node: target,
@@ -88,13 +76,9 @@ impl PageInteractionTask {
                     operation,
                 })
             }
-            PageInteractionTask::Popup(task) => advance(M::PopupTask(task)),
-            PageInteractionTask::Scrollbar(task) => advance(M::ScrollbarTimer(task)),
             task @ (PageInteractionTask::Interaction { .. }
-            | PageInteractionTask::FormRestore(_)
             | PageInteractionTask::FormNavigation(_)
-            | PageInteractionTask::AnchorNavigation(_)
-            | PageInteractionTask::ChildScrollbar { .. }) => return Err(task),
+            | PageInteractionTask::AnchorNavigation(_)) => return Err(task),
         };
         Ok(result.map(|_| ()).map_err(io::Error::other))
     }
@@ -199,7 +183,9 @@ impl PagePopupTasks {
         self.ready_order.borrow_mut().remove(&key);
         self.tasks.borrow_mut().remove(&key.1)
     }
-    fn RetainDocument(&self, document: dom::Node) {
+    /// A new main Document committed: every task another Document posted
+    /// runs nothing.
+    pub(super) fn RetainDocument(&self, document: dom::Node) {
         let expired: Vec<_> = self
             .tasks
             .borrow()
@@ -212,28 +198,6 @@ impl PagePopupTasks {
     }
 }
 
-/// Element's popover / dialog task runner: Interaction's
-/// `FramePopupTaskRunner` over the frame's FrameScheduler is what each
-/// Document installs. This forward only keeps `FrameClient` a whole
-/// `FrameServices` group until that group drops PopupLifecycleServices.
-impl PopupLifecycleServices for FrameClient {
-    fn PostTask(&self, delay_seconds: f64, task: PopupTask) -> PopupTaskId {
-        let frame = self.Frame().map_or(0, |frame| frame.state.Identity());
-        let handle = FrameClient::PostTask(
-            self,
-            frame,
-            interaction::embedder::frame::FrameTaskType::UserInteraction,
-            interaction::embedder::frame::FrameTask::Popup(task),
-            Duration::from_secs_f64(delay_seconds.max(0.0)),
-        )
-        .expect("live popup task runner");
-        PopupTaskId(handle.0)
-    }
-    fn CancelTask(&self, task: PopupTaskId) {
-        let frame = self.Frame().map_or(0, |frame| frame.state.Identity());
-        FrameClient::CancelTask(self, frame, interaction::embedder::frame::FrameTaskHandle(task.0))
-    }
-}
 impl PageState {
     pub(super) fn ApplyPopupMutationWithoutScript(
         &self,
@@ -260,32 +224,6 @@ impl PageState {
                 .DrainPopupLifecycle(&self.MainDocument().document.Handle())
                 .unwrap_or_else(|error| std::panic::panic_any(error));
         }
-    }
-    pub(super) fn InstallPopupTaskServices(self: &Rc<Self>) {
-        let identity = self.MainDocument().document.borrow().GetDocument().RootHandle();
-        self.popup_tasks.RetainDocument(identity);
-        if self
-            .MainDocument().document
-            .borrow()
-            .GetDocument()
-            .PopupLifecycleState()
-            .pointer_dom_services
-            .is_some()
-        {
-            return;
-        }
-        let main = self.FrameTree().main_frame.clone();
-        let frame = super::frame_view_host::FrameViewHost::Binding(&main)
-            .expect("main frame's popup services bind in its frame tree");
-        // Element's popover / dialog task runner (kMiscPlatformAPI) is the
-        // frame's FrameScheduler.
-        let scheduler: Rc<dyn interaction::embedder::frame::FrameScheduler> = FrameClient::For(&main);
-        InstallPopupLifecycleServices(
-            &self.MainDocument().document.Handle(),
-            Rc::new(FramePopupTaskRunner::new(frame.frame, scheduler)),
-            frame.frame,
-            frame.host,
-        );
     }
 }
 
@@ -340,31 +278,6 @@ impl Page {
             if !active {
                 continue;
             }
-            if let PageInteractionTask::ChildScrollbar {
-                frame,
-                generation,
-                task,
-            } = &task.task
-            {
-                let domain = self.state.FrameTree();
-                if let Some(frame_owner) = domain.Frame(*frame) {
-                    if frame_owner.generation.get() == *generation {
-                        if let (Some(engine), Some(document)) =
-                            (domain.FocusInteraction(*frame), domain.Document(*frame))
-                        {
-                            engine
-                                .Apply(
-                                    interaction::mutation::InteractionMutation::ScrollbarTimer(
-                                        *task,
-                                    ),
-                                    interaction::mutation::TurnScope::Document(&document.Handle()),
-                                )
-                                .map_err(|error| io::Error::other(error.to_string()))?;
-                        }
-                    }
-                }
-                return Ok(true);
-            }
             // The main frame's task runs in its Window's realm.
             let root = self.state.FrameTree().root;
             let ran = self
@@ -382,8 +295,7 @@ impl Page {
             match ran {
                 Ok(result) => result?,
                 Err(
-                    PageInteractionTask::FormRestore(task)
-                    | PageInteractionTask::FormNavigation(task)
+                    PageInteractionTask::FormNavigation(task)
                     | PageInteractionTask::AnchorNavigation(task),
                 ) => {
                     if let Some(task) = task.borrow_mut().take() {
@@ -393,7 +305,7 @@ impl Page {
                         }
                     }
                 }
-                Err(_) => unreachable!("frame and child tasks routed above"),
+                Err(_) => unreachable!("frame tasks routed above"),
             }
             return Ok(true);
         }

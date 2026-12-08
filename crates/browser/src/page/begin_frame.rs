@@ -359,7 +359,15 @@ impl Page {
             // WebFrameWidgetImpl::BeginMainFrame performs this before Animate.
             // Clear first because listeners may force layout and mark it dirty
             // again for the following frame.
-            if std::mem::take(&mut self.hover_state_dirty) && self.active {
+            // A scroll that ended marked the local root's hover state dirty
+            // (ScrollableArea::OnScrollFinished → EventHandler::
+            // MarkHoverStateDirty; LocalFrameView::RunPostLifecycleSteps
+            // recomputes it).
+            let scroll_hover_dirty = self
+                .state
+                .interaction_engine
+                .HoverStateDirty(self.state.FrameTree().root);
+            if (std::mem::take(&mut self.hover_state_dirty) || scroll_hover_dirty) && self.active {
                 if self.cursor_position.is_some() {
                     // This synthetic move deliberately bypasses the ordinary
                     // input lifecycle wrapper. A compositor scroll can retain
@@ -385,47 +393,38 @@ impl Page {
             // Source: ProgrammaticScrollAnimator::TickAnimation. Smooth CSSOM
             // viewport scrolling samples on the rendering opportunity before
             // scroll events and requestAnimationFrame observe the new offset.
-            self.state.TickProgrammaticScroll(args.frame_time);
-            // ScrollAnimator::TickAnimation for the root frame's user scrolls.
-            if let Some(owners) = self.state.interaction_engine.Scrolling().FrameScroll(self.state.MainFrameIdentity()) {
-                let now = self.state.compositor_executor.TimeTicks(args.frame_time);
-                if owners.TickAnimations(now) {
-                    self.state.animation_begin_frame_requested.set(true);
-                }
+            // ScrollAnimator::TickAnimation of every frame's programmatic and
+            // user scrolls (LocalFrameView::UpdateAnimations).
+            let compositor_now = self.state.compositor_executor.TimeTicks(args.frame_time);
+            if self.state.interaction_engine.TickAnimations(compositor_now) {
+                self.state.animation_begin_frame_requested.set(true);
             }
-            self.state
-                .FrameTree()
-                .TickInteractionScroll(args.frame_time);
             // AutoscrollController::Animate updates selection and invokes the
-            // same resident LayoutBox autoscroll on each rendering opportunity.
-            // Script listeners borrow this frame's runtime only for this call.
-            let autoscroll_active = self
-                .state
-                .AutoscrollController()
-                .is_some_and(|owner| {
-                    owner.NeedsAnimationInFrame(
-                        self.state.FrameTree().root as usize,
-                    )
-                });
-            if autoscroll_active {
-                let compositor_now = self
-                    .state
-                    .compositor_executor.TimeTicks(args.frame_time);
+            // same resident LayoutBox autoscroll on each rendering opportunity,
+            // in the frame of the autoscrolling LayoutObject. Script listeners
+            // borrow that frame's runtime only for this call.
+            let autoscroll_frame = self.state.interaction_engine.AutoscrollAnimationFrame();
+            let autoscroll_active = autoscroll_frame.is_some();
+            if let Some(frame) = autoscroll_frame {
                 // Preserve the compositor clock origin while crossing into
                 // Blink's independent source input timestamp value type.
                 let autoscroll_now =
                     interaction::events::TimeTicks::FromInternalValue(
                         compositor_now.since_origin().InMicroseconds(),
                     );
-                self.RootFrameTurn(
-                    interaction::mutation::InteractionMutation::SelectionAutoscroll(
-                        autoscroll_now,
-                    ),
-                )?;
+                let result = self.state.WithFrameTurn(frame, |engine, document, script| {
+                    engine.Apply(
+                        frame,
+                        interaction::mutation::InteractionMutation::SelectionAutoscroll(
+                            autoscroll_now,
+                        ),
+                        interaction::mutation::TurnScope::Document(document).WithScript(script),
+                    )
+                });
+                if let Some(Err(error)) = result {
+                    return Err(io::Error::other(error.to_string()));
+                }
             }
-            self.state
-                .FrameTree()
-                .AnimateChildAutoscroll(args.frame_time)?;
             // The scroll event observes the new visual scroll offset. Commit
             // the retained scroll properties before script geometry queries;
             // otherwise getBoundingClientRect() would rebuild layout merely to

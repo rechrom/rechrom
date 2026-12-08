@@ -30,8 +30,6 @@ pub(crate) struct FrameDocument {
     /// Loader read at commit, NavigationDocument::credentialless).
     pub(crate) window_credentialless: bool,
     pub(crate) hit_test: interaction::embedder::hit_test::LayoutViewHitTestState,
-    pub(crate) interaction_scroll:
-        RefCell<Option<super::local_frame_scroll::ChildInteractionScroll>>,
     pub(crate) compositor_scroll_pending: Cell<bool>,
     /// The frame's EventHandler, FrameSelection, Editor and
     /// InputMethodController for this Document (Blink keeps them on
@@ -161,7 +159,6 @@ impl FrameDocument {
             constraints,
             window_credentialless: false,
             hit_test: Default::default(),
-            interaction_scroll: Default::default(),
             compositor_scroll_pending: Default::default(),
             interaction: Default::default(),
             form_controller: Default::default(),

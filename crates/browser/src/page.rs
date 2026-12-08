@@ -864,7 +864,6 @@ struct PageState {
     system_fonts: RefCell<crate::page::lifecycle::font_step::SystemFontSession>,
     interaction_text_settings:
         RefCell<Option<interaction::embedder::hit_test::InteractionTextSettings>>,
-    scroll_finished_hover_dirty: Cell<bool>,
     /// The widget needs a frame (ChromeClient::ScheduleAnimation).
     dirty: Cell<bool>,
     // Only offsets have changed since the last completed presentation.
@@ -1091,8 +1090,7 @@ impl MainDocumentPage {
 }
 
 /// The main frame's current DOM selection, as drag images and the
-/// lifecycle read it. The main frame's MouseFrameGeometry is its
-/// `FrameClient`.
+/// lifecycle read it.
 struct PageMouseFrameGeometry;
 impl PageMouseFrameGeometry {
     fn CurrentSelection(
@@ -1201,43 +1199,6 @@ impl PageState {
             {
                 document.CountUse(dom::WebFeature::kAnimatedImageUsedMoreThanOnce);
             }
-        }
-    }
-
-    /// Route Layout's source ScrollRectToVisible result back through the Page
-    /// owners. Layout has already moved its resident ScrollableAreas, the
-    /// offsets' only owners; each moved scroller's event is enqueued
-    /// (EnqueueScrollEventIfNeeded) and smooth requests retain the existing
-    /// programmatic animator owner.
-    fn ApplyNativeScrollResult(
-        &self,
-        result: layout::values::NativeScrollResult,
-    ) {
-        let did_scroll = result.did_scroll;
-        for update in result.offsets {
-            self.MainDocument().document.EnqueueScrollEventForScroller(update.node_id);
-        }
-        for request in result.programmatic_requests {
-            let behavior = if request.behavior
-                == layout_style::style::scroll_enums::mojom::blink::ScrollBehavior::kSmooth
-            {
-                ViewportScrollBehavior::Smooth
-            } else {
-                ViewportScrollBehavior::Instant
-            };
-            self.SetProgrammaticScrollOffset(
-                request.node_id,
-                Offset {
-                    x: request.offset.x() as f64,
-                    y: request.offset.y() as f64,
-                },
-                behavior,
-                request.source_type,
-            );
-        }
-        if did_scroll {
-            self.MainDocument().document.borrow_mut().InvalidatePaint();
-            self.ScheduleFrame();
         }
     }
 
@@ -1533,9 +1494,7 @@ mod drag_image;
 mod event_timing;
 mod frame_caret;
 mod frame_owner_loading;
-mod frame_client;
-mod frame_clients;
-pub(crate) use frame_client::FrameClient;
+mod frame_scheduler;
 mod frame_selection_host;
 mod frame_view_host;
 pub(crate) mod local_frame;
@@ -1546,13 +1505,11 @@ mod local_frame_client;
 mod local_frame_intersection;
 mod local_frame_scroll;
 mod local_frame_window;
-mod mouse_autoscroll;
 mod native_drag;
 pub use interaction::output::ChromeEffect as EventHandlerChromeEffect;
 mod select_control_host;
 pub use script_runner::navigation_window::RestoreHistoryRequest;
 mod page_scale;
-mod pointer_scroll_controls;
 mod popup_tasks;
 mod programmatic_scroll;
 mod scroll;
@@ -1740,49 +1697,11 @@ impl Page {
     }
 
     /// EventHandler is created after the first prepared LayoutView, matching
-    /// Blink's frame lifecycle. The resulting owner is retained for the Page
-    /// domain and reused by every later wheel transaction.
+    /// Blink's frame lifecycle: every frame's Interaction assembles its
+    /// ScrollManager for its current layout viewport before the input turn
+    /// borrows the frames' fragments.
     fn EnsureInteractionScrollOwners(&mut self) {
-        let layout_viewport_identity = {
-            let lease_main = self.state.MainDocument();
-            let _document_lease = LeaseLayoutDocument(&lease_main.document);
-            let identity = self
-                .state
-                .MainDocument().layout
-                .borrow()
-                .Query().LayoutViewportLogicalScrollArea()
-                .map(|area| area.Identity());
-            identity
-        };
-        // EventHandler's ScrollManager is created with the first prepared
-        // LayoutView; before it there is nothing to scroll.
-        let Some(layout_viewport_identity) = layout_viewport_identity else {
-            return;
-        };
-        if self
-            .state
-            .interaction_engine
-            .Scrolling()
-            .FrameScroll(self.state.MainFrameIdentity())
-            .is_some_and(|owners| owners.LayoutViewportIdentity() == layout_viewport_identity)
-        {
-            return;
-        }
-        debug_assert!(self.state.MainDocument().layout.borrow().Query().Output().is_some());
-        let autoscroll = self.state.EnsureAutoscrollController();
-        // Page::GetAutoscrollController() for LayoutObject::WillBeDestroyed
-        // (layout_object.cc:4086-4091) on this frame's LayoutObjects.
-        self.state.MainDocument().layout.borrow_mut().Apply(
-            self.state.MainDocument().document.borrow().GetDocument(),
-            layout::mutation::LayoutMutation::Scroll(
-                layout::mutation::ScrollMutation::SetAutoscrollController(autoscroll),
-            ),
-        );
-        let Some(interaction) = self.state.RootInteraction() else {
-            return;
-        };
-        local_frame_scroll::InteractionScrollOwner::new(self.state.MainFrame(), &self.state.MainDocument())
-            .Assemble(&interaction);
+        self.state.interaction_engine.EnsureScrollOwners();
     }
     /// Select whether ViewPainter records the main-frame base background.
     ///

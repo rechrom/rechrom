@@ -1,6 +1,8 @@
-//! Frame-owned ScrollManager assembly. Layout queries borrow the original
-//! LocalFrameView/LayoutObject owners; input and animator state stays attached
-//! to the corresponding document runtime (scroll_manager.cc:201-342).
+//! A frame's Document-side scroll routing and the compositor → main scroll
+//! reflection. The frame's ScrollManager, ScrollAnimators and
+//! ProgrammaticScrollAnimators live in Interaction (its ScrollingUnit) and
+//! reach the frame only through its doors (`FrameHost::SetScrollOffset`,
+//! `FrameHost::DidScroll`, the FrameScheduler).
 /// One frame and the Document a scroll owner was bound for (Blink: the
 /// LocalFrame and Document a ScrollableArea belongs to); the main frame and
 /// an iframe alike.
@@ -36,13 +38,12 @@ impl FrameDocumentRef {
 }
 use super::local_frame::{LocalFrame, FrameTree};
 use super::*;
-use interaction::embedder::scroll::LocalFrameScrollOwners;
-use interaction::embedder::scroll::{ScrollEffect, ScrollEffectEmitter};
-
-/// The scroll owners of one frame and the Document they were bound for, the
-/// main frame's included (Blink: the frame's LocalFrameView
-/// ScrollableAreas). The main frame's retained-scroll queue still stays on
-/// the Page (`ApplyScroll`).
+/// One frame's Document-side scroll routing, the main frame's included: its
+/// Window bindings' blocking wheel targets (EventHandlerRegistry, still on
+/// the Document until the registry moves to Interaction), its layout lends
+/// and the routing of a frame's programmatic scroll and Layout scroll result
+/// to the frame's owners. The scroll owners themselves (ScrollManager,
+/// ScrollAnimators, ProgrammaticScrollAnimators) are Interaction's.
 #[derive(Clone)]
 pub(super) struct InteractionScrollOwner(FrameDocumentRef);
 /// A frame Document's blocking wheel targets for one bindings owner and one
@@ -159,31 +160,16 @@ impl InteractionScrollOwner {
     pub(super) fn Frame(&self) -> Option<Rc<LocalFrame>> {
         self.0.Frame()
     }
-    /// The frame's LocalFrameView services, bound to these owners' Document.
-    pub(super) fn FrameClient(&self) -> Rc<FrameClient> {
-        Rc::new(FrameClient {
-            frame: self.0.frame.clone(),
-            document: self.0.document.clone(),
-        })
-    }
     /// The frame and these owners' Document while it is the frame's
     /// current Document.
     pub(super) fn CurrentOwners(&self) -> Option<(Rc<LocalFrame>, Rc<FrameDocument>)> {
         self.0.CurrentOwners()
     }
-    /// The ScrollingUnit's key for this frame (the main frame's included).
-    pub(super) fn FrameIdentity(&self) -> Option<interaction::mutation::InteractionFrameId> {
-        Some(self.Frame()?.state.Identity())
-    }
     /// The frame's Document and per-document engines, while current.
     pub(super) fn Doc(&self) -> Option<Rc<FrameDocument>> {
         Some(self.CurrentOwners()?.1)
     }
-    /// Frame::GetPage, while this frame's Document is still current.
-    pub(super) fn Page(&self) -> Option<Rc<PageState>> {
-        self.Doc()?;
-        self.Frame()?.Page()
-    }
+
     pub(super) fn WithLayout<T>(
         &self,
         query: impl FnOnce(&mut layout::LayoutEngine) -> T,
@@ -220,223 +206,16 @@ impl InteractionScrollOwner {
             frame.SetProgrammaticScrollOffsetInDocument(&doc, node, offset, behavior, source_type);
         }
     }
-    /// ScrollableArea::SetScrollOffset on the frame's resident
-    /// PaintLayerScrollableArea, then the frame's Document side
-    /// (FrameDocument::SetScrollOffset: the scroll event is enqueued on this
-    /// frame's own Document, as PaintLayerScrollableArea::UpdateScrollOffset
-    /// calls Document::EnqueueScrollEventForNode on its LayoutBox's
-    /// Document). Only the frame's invalidation differs.
-    pub(super) fn ApplyScroll(&self, mutation: document::ScrollMutation) {
-        let Some(doc) = self.Doc() else {
+    /// Route Layout's ScrollRectToVisible result to the frame's owners
+    /// (LocalFrame::ApplyNativeScrollResult, the same for every frame).
+    pub(super) fn ApplyNativeScrollResult(&self, result: layout::values::NativeScrollResult) {
+        let Some((frame, runtime)) = self.CurrentOwners() else {
             return;
         };
-        // A ProgrammaticScrollAnimator tick may outlive its node: the
-        // source animator dies with its ScrollableArea, so an offset
-        // for a removed node has no area to apply to.
-        if doc
-            .document
-            .borrow()
-            .GetDocument()
-            .FindNodeById(mutation.target_node_id)
-            .is_none()
-        {
-            return;
-        }
-        let Some((frame, _)) = self.CurrentOwners() else {
-            return;
-        };
-        if frame.IsMainFrame() {
-            // The local root's scroll runs through the Page, whose
-            // lifecycle drains the retained-scroll update queue.
-            if let Some(page) = frame.Page() {
-                page.SetScrollOffset(mutation);
-            }
-            return;
-        }
-        let target = mutation.target_node_id;
-        let invalidation = doc.SetScrollOffset(mutation);
-        // The child frame repaints through its own document-wide
-        // paint invalidation below; only the main frame's lifecycle
-        // drains the retained-scroll update queue
-        // (PageState::ApplyPendingScrollUpdates), so the child's
-        // entry ends here.
-        doc.document.DropPendingScrollUpdate(target);
-        if invalidation != LifecycleInvalidation::NONE {
-            doc.document.borrow_mut().InvalidatePaint();
-            frame.ScheduleVisualUpdate();
-        }
-    }
-    /// EventHandler construction for the frame's current layout viewport:
-    /// the ScrollingUnit assembles and keeps the frame's scroll owners; the
-    /// Page applies each ScrollEffect they emit at the moment it is emitted.
-    pub(super) fn Assemble(&self, engine: &interaction::Interaction<'_>) -> Rc<LocalFrameScrollOwners> {
-        // The frame's LocalFrameView services lend the scroll owners its
-        // LayoutEngine and frame facts.
-        let host = self.FrameClient();
-        let owners = self
-            .Page()
-            .expect("frame scroll owners assemble in a live Page")
-            .interaction_engine
-            .Scrolling()
-            .AssembleFrameScroll(
-                self.FrameIdentity().expect("live frame identity"),
-                host,
-                engine,
-                self.ScrollEffects(),
-            );
-        assert!(engine.Bind(interaction::mutation::InteractionBinding::NativeWheelEventHandler {
-            scroll: owners.clone(),
-            features: interaction::embedder::scroll::MouseWheelFeatures {
-                fade_in_scrollbar_when_mouse_wheel_may_begin: cfg!(target_os = "macos"),
-                defer_fade_out_scrollbar_until_mouse_wheel_ended: true,
-            },
-        }));
-        owners
-    }
-    /// The frame's ScrollEffect sink: the frame's scroll owners and its
-    /// ProgrammaticScrollAnimators emit each effect where Blink performs it,
-    /// and the Page applies it at that moment.
-    pub(super) fn ScrollEffects(&self) -> ScrollEffectEmitter {
-        let owner = self.clone();
-        Rc::new(move |effect| match effect {
-            ScrollEffect::SetOffset(mutation) => owner.ApplyScroll(document::ScrollMutation {
-                target_node_id: mutation.node_id,
-                offset: Offset {
-                    x: f64::from(mutation.offset.x()),
-                    y: f64::from(mutation.offset.y()),
-                },
-                scroll_type: mutation.scroll_type,
-            }),
-            ScrollEffect::ScrollFinished { .. } | ScrollEffect::MarkHoverStateDirty => {
-                if let Some(page) = owner.Page() {
-                    page.scroll_finished_hover_dirty.set(true);
-                }
-            }
-            ScrollEffect::ProgrammaticScroll {
-                node_id,
-                offset,
-                smooth,
-                source_type,
-            } => owner.SetProgrammaticScrollOffset(
-                node_id,
-                Offset {
-                    x: f64::from(offset.x()),
-                    y: f64::from(offset.y()),
-                },
-                if smooth {
-                    ViewportScrollBehavior::Smooth
-                } else {
-                    ViewportScrollBehavior::Instant
-                },
-                source_type,
-            ),
-            ScrollEffect::RequestAnimationFrame => {
-                if let Some(page) = owner.Page() {
-                    page.animation_begin_frame_requested.set(true);
-                }
-            }
-            ScrollEffect::AnimationCompleted { .. } => {}
-        })
+        frame.ApplyNativeScrollResult(&runtime, result);
     }
 }
 
-/// What a frame's scroll owners borrow from the frame that only the Page
-/// has: the frame's live LayoutEngine for one call, mutably, for the scroll
-/// sources that change a ScrollableArea. Every read, the clock, the focused
-/// element and the parent frame's bubbling are Interaction's (FrameView,
-/// FrameScheduler, FrameTreeView).
-impl interaction::embedder::scroll::LocalFrameScrollHost for FrameClient {
-    fn WithLayoutMut(&self, query: &mut dyn FnMut(&mut layout::LayoutEngine)) -> bool {
-        ClientScrollOwner(self).WithLayout(|layout| query(layout)).is_some()
-    }
-}
-
-/// The scroll owners `client` serves: its frame's, bound to the client's
-/// Document.
-pub(super) fn ClientScrollOwner(client: &FrameClient) -> InteractionScrollOwner {
-    InteractionScrollOwner(FrameDocumentRef {
-        frame: client.frame.clone(),
-        document: client.document.clone(),
-    })
-}
-
-/// The child frame's handle on the scroll owners its ScrollingUnit entry
-/// keeps, and the MouseEventManager state they were bound to.
-pub(super) struct ChildInteractionScroll {
-    owners: Rc<LocalFrameScrollOwners>,
-    mouse: Weak<interaction::embedder::event_handler::MouseEventManagerState>,
-}
-impl FrameDocument {
-    pub(super) fn ScrollableContainerForNode(
-        &self,
-        node_id: u64,
-    ) -> Option<foundation::CompositorElementId> {
-        self.interaction_scroll
-            .borrow()
-            .as_ref()?
-            .owners
-            .ScrollableContainerForNode(node_id)
-    }
-    pub(super) fn EnsureInteractionScrollOwners(
-        self: &Rc<Self>,
-        frame: &Rc<LocalFrame>,
-        engine: &interaction::Interaction<'_>,
-    ) {
-        if !frame.IsCurrentRuntime(self) {
-            return;
-        }
-        if let Some(domain) = frame.domain.upgrade() {
-            if let Some(parent) = domain.Frame(frame.parent) {
-                let parent_runtime = parent.runtime.borrow().clone();
-                let parent_input = domain.FocusInteraction(parent.state.Identity());
-                if let (Some(runtime), Some(engine)) = (parent_runtime, parent_input) {
-                    runtime.EnsureInteractionScrollOwners(&parent, &engine);
-                }
-            }
-        }
-        let identity = {
-            let _document_lease = super::LeaseLayoutDocument(&self.document);
-            let identity = self
-                .layout
-                .borrow()
-                .Query().LayoutViewportLogicalScrollArea()
-                .map(|area| area.Identity());
-            identity
-        };
-        let Some(identity) = identity else {
-            return;
-        };
-        if self
-            .interaction_scroll
-            .borrow()
-            .as_ref()
-            .is_some_and(|scroll| {
-                scroll.owners.LayoutViewportIdentity() == identity
-                    && scroll
-                        .mouse
-                        .upgrade()
-                        .is_some_and(|mouse| Rc::ptr_eq(&mouse, &engine.SourceInputOwners().mouse))
-            })
-        {
-            return;
-        }
-        let owner = InteractionScrollOwner::new(frame, self);
-        if let Some(page) = owner.Page() {
-            let autoscroll = page.EnsureAutoscrollController();
-            // Page::GetAutoscrollController() for LayoutObject::
-            // WillBeDestroyed (layout_object.cc:4086-4091) on this frame's
-            // LayoutObjects.
-            self.layout.borrow_mut().Apply(self.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Scroll(
-                layout::mutation::ScrollMutation::SetAutoscrollController(autoscroll),
-            ));
-        }
-        let owners = owner.Assemble(engine);
-        *self.interaction_scroll.borrow_mut() = Some(ChildInteractionScroll {
-            owners,
-            mouse: Rc::downgrade(&engine.SourceInputOwners().mouse),
-        });
-    }
-}
 impl FrameTree {
     pub(super) fn ReflectCompositorScrollElement(
         &self,
@@ -551,30 +330,5 @@ impl FrameTree {
             return true;
         }
         false
-    }
-    pub(super) fn TickInteractionScroll(&self, frame_time: std::time::Instant) {
-        // Snapshot Frame identities, never their Layout/DOM trees. Animator
-        // callbacks may navigate or detach a frame during offset application.
-        let frames = self.frames.borrow().values().cloned().collect::<Vec<_>>();
-        for frame in frames {
-            let Some(runtime) = frame.runtime.borrow().clone() else {
-                continue;
-            };
-            let owners = runtime
-                .interaction_scroll
-                .borrow()
-                .as_ref()
-                .map(|scroll| scroll.owners.clone());
-            let Some(owners) = owners else {
-                continue;
-            };
-            let Some(page) = frame.Page() else {
-                continue;
-            };
-            let now = page.compositor_executor.TimeTicks(frame_time);
-            if owners.TickAnimations(now) {
-                page.animation_begin_frame_requested.set(true);
-            }
-        }
     }
 }

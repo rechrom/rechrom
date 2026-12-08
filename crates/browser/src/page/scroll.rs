@@ -636,7 +636,10 @@ impl Page {
         _target_node_id: Option<u64>,
     ) -> io::Result<()> {
         // User scrolling interrupts ProgrammaticScrollAnimator in Chromium.
-        self.state.ProgrammaticAnimations().CancelAll();
+        self.state
+            .interaction_engine
+            .Scrolling()
+            .CancelProgrammaticScrolls(self.state.FrameTree().root);
         let ending_phase = matches!(wheel.phase, WheelPhase::kEnded | WheelPhase::kCancelled);
         if wheel.compositor_owned {
             // InputHandler already moved the impl tree. Main receives its
